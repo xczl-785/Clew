@@ -98,7 +98,7 @@ await page.addInitScript(() => {
   window.cba = {
     projects: async () => {
       await new Promise((done) => setTimeout(done, 280));
-      return projects;
+      return new URLSearchParams(location.search).has("empty") ? [] : projects;
     },
     readUI: async () => ui,
     saveUI: async (o) => {
@@ -154,7 +154,7 @@ await page.addInitScript(() => {
       binary: false,
       truncated: false,
       patch:
-        "diff --git a/src/app.ts b/src/app.ts\n@@ -1,2 +1,3 @@\n import main\n+return ready\n" +
+        "diff --git a/src/app.ts b/src/app.ts\n@@ -1,321 +1,322 @@\n import main\n+return ready\n" +
         Array.from({ length: 320 }, (_, i) => " unchanged " + i).join("\n"),
     }),
     openReviewFile: async () => {},
@@ -164,8 +164,10 @@ await page.addInitScript(() => {
   };
 });
 const by = (id) => page.getByTestId(id);
-const h = () =>
-  page.goto(new URL("../../dist/renderer/index.html", import.meta.url).href);
+const h = (params = "") =>
+  page.goto(
+    new URL("../../dist/renderer/index.html" + params, import.meta.url).href,
+  );
 const snap = async (name) => {
   if (artifacts)
     await page.screenshot({ path: path.join(artifacts, name + ".png") });
@@ -197,8 +199,25 @@ try {
   await by("project-tools").click();
   await by("thread-thread-b").click();
   await by("project-orchard").click();
-  await by("thread-thread-a").click();
+  await page.getByRole("heading", { name: "审阅应用入口" }).waitFor();
   assert.equal(await by("composer-input").inputValue(), "需要保留的草稿");
+  const menu = page.getByRole("button", { name: "整理当前会话" });
+  await menu.click();
+  await page.getByRole("menuitem", { name: "重命名" }).click();
+  const rename = page.getByRole("dialog", { name: "重命名会话" });
+  await rename.waitFor();
+  await rename
+    .getByRole("textbox", { name: "会话标题" })
+    .fill("不提交的新标题");
+  assert.ok(
+    await rename
+      .getByText("当前名称：审阅应用入口", { exact: true })
+      .isVisible(),
+  );
+  await page.keyboard.press("Escape");
+  await page.getByRole("heading", { name: "审阅应用入口" }).waitFor();
+  assert.equal(await by("composer-input").inputValue(), "需要保留的草稿");
+
   assert.equal(
     await page.evaluate(() => window.fixture.opens.length),
     0,
@@ -209,11 +228,53 @@ try {
   await by("composer-input").fill("检查工作区");
   await by("send").click();
   await by("stop").waitFor();
+  await page.waitForFunction(
+    () => document.querySelector('[data-testid="composer-input"]').value === "",
+  );
   await by("composer-input").fill("下轮执行");
   await by("queue-add").click();
   await page.getByRole("region", { name: "待发消息" }).waitFor();
   await page.evaluate(() => window.fixture.approval("live-thread-a", 0));
   await by("approve-once").waitFor();
+  await page.evaluate(() =>
+    window.fixture.emit("live-thread-a", {
+      type: "preview",
+      text: Array.from({ length: 90 }, (_, i) => "Reading sample " + i).join(
+        "\n\n",
+      ),
+    }),
+  );
+  const timeline = page.getByLabel("会话记录", { exact: true });
+  await page.waitForFunction(() => {
+    const box = document.querySelector(".timeline");
+    return box?.scrollHeight > box?.clientHeight + 200;
+  });
+  await timeline.evaluate((t) => (t.scrollTop = 48));
+  await page.waitForFunction(
+    () => document.querySelector(".timeline").scrollTop === 48,
+  );
+  await page.evaluate(
+    () =>
+      new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(done)),
+      ),
+  );
+  await page.evaluate(() =>
+    window.fixture.emit("live-thread-a", {
+      type: "preview",
+      text: Array.from({ length: 100 }, (_, i) => "Reading update " + i).join(
+        "\n\n",
+      ),
+    }),
+  );
+  await page
+    .getByText("Reading update 99", { exact: true })
+    .waitFor({ state: "attached" });
+  assert.ok(
+    Math.abs((await timeline.evaluate((t) => t.scrollTop)) - 48) < 6,
+    "stream growth must not displace an older reading position",
+  );
+
   await by("review-toggle").click();
   await by("review-file").first().click();
   await page.getByRole("button", { name: "下页" }).click();
@@ -308,6 +369,35 @@ try {
       })),
     );
   assert.ok(regions[0].h > 150 && regions[1].h > 135);
+  assert.ok(
+    await by("composer-input").evaluate(
+      (t) => t.getBoundingClientRect().bottom <= innerHeight,
+    ),
+  );
+
+  await by("review-file").first().click();
+  await page.getByLabel("文件差异").waitFor();
+  await page.getByRole("button", { name: /^文件/ }).click();
+  assert.equal(await by("review-file").first().isVisible(), false);
+  const wrap = page.getByRole("button", { name: "长行换行" });
+  await wrap.click();
+  assert.equal(await wrap.getAttribute("aria-pressed"), "true");
+  await page
+    .getByRole("button", { name: /给第 .*行写反馈/ })
+    .first()
+    .click();
+  const note = page.getByRole("textbox", { name: /行的反馈/ });
+  await note.fill("窄窗备注不发送");
+  await page.keyboard.press("Escape");
+  assert.equal(
+    await note.isVisible(),
+    false,
+    "Escape must close the line draft, not the review pane",
+  );
+  assert.equal(
+    await page.getByRole("complementary", { name: "改动审阅" }).isVisible(),
+    true,
+  );
   await snap("05-compact-review");
   await page.getByRole("button", { name: "关闭审阅" }).click();
   const bounded = await page.evaluate(
@@ -323,6 +413,30 @@ try {
   await by("composer-input").fill("第一行");
   await page.keyboard.press("Shift+Enter");
   assert.match(await by("composer-input").inputValue(), /\n/);
+  await page.setViewportSize({ width: 1180, height: 800 });
+  await h("?empty=1");
+  await page.getByRole("heading", { name: "打开一个项目" }).waitFor();
+  assert.equal(
+    await by("composer-input").count(),
+    0,
+    "empty workbench must not display a disabled pretend composer",
+  );
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: "打开文件夹" })
+    .click();
+  await by("composer-input").waitFor();
+  const initialHeight = await by("composer-input").evaluate(
+    (e) => e.getBoundingClientRect().height,
+  );
+  await by("composer-input").fill("第一行\n第二行\n第三行\n第四行");
+  assert.ok(
+    (await by("composer-input").evaluate(
+      (e) => e.getBoundingClientRect().height,
+    )) >=
+      initialHeight + 30,
+  );
+  await snap("06-editor-expanded");
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({
@@ -339,6 +453,11 @@ try {
         "keyboard panel resizing",
         "line draft",
         "dialog Escape, keyboard multiline",
+        "selected thread and draft persist across projects",
+        "rename labels original target and never switches content",
+        "deferred streaming preserves an older read position",
+        "compact review preserves dock, inline Escape, long-line layout",
+        "no-project CTA and bounded auto-growing composer",
       ],
       artifacts,
     }),

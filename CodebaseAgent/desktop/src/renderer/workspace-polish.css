@@ -1,0 +1,363 @@
+/*
+ * Main workbench rhythm. The project rail, message UI and diff reader own
+ * their contents; this stylesheet owns the thread chrome and input dock.
+ */
+.conversation {
+  --reading: 760px;
+  --workbench-gutter: clamp(18px, 3.2vw, 55px);
+  --header-height: 55px;
+}
+.conversation .thread-head {
+  height: var(--header-height);
+  gap: 12px;
+  padding-inline: 17px;
+  background: var(--bg);
+}
+.conversation .title-block {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 9px;
+}
+.conversation .title-block h1 {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 640;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.conversation .title-block .active-project {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 37%;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.active-project > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.conversation .title-block .header-slash {
+  color: var(--edge);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.thread-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 3px;
+}
+.review-entry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 29px;
+  padding: 0 8px;
+  gap: 5px;
+  margin-left: 3px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-size: 12px;
+}
+.review-entry[aria-pressed="true"] {
+  color: var(--fg);
+  background: var(--sel);
+}
+.conversation-content {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.conversation.fresh .conversation-content {
+  justify-content: center;
+  overflow-y: auto;
+  padding-block: 18px max(36px, 10dvh);
+}
+.conversation .welcome {
+  flex: 0 0 auto;
+  justify-content: center;
+  padding: 8px 16px clamp(20px, 3.2dvh, 33px);
+  gap: 8px;
+}
+.conversation .welcome > .mark-large {
+  color: var(--fg);
+  border-radius: 13px;
+  height: 45px;
+  width: 45px;
+  margin-bottom: 5px;
+  border-color: var(--line);
+  background: var(--panel);
+  box-shadow: none;
+}
+.conversation .welcome h2 {
+  font-size: clamp(22px, 2.9vw, 30px);
+  font-weight: 620;
+  line-height: 1.25;
+}
+.conversation .welcome p {
+  line-height: 1.45;
+  font-size: 13px;
+  text-wrap: balance;
+  max-width: 34em;
+}
+.conversation .welcome-pick {
+  min-height: 34px;
+  padding-inline: 13px;
+  margin-top: 7px;
+}
+.conversation .timeline {
+  min-height: 0;
+  overflow-anchor: none;
+}
+.conversation .transcript {
+  width: min(100%, calc(var(--reading) + var(--workbench-gutter) * 2));
+  padding: 22px var(--workbench-gutter) 17px;
+  margin: 0 auto;
+}
+.conversation .older {
+  color: var(--muted);
+  padding: 5px 8px;
+  margin-bottom: 15px;
+}
+.conversation .message.preview {
+  padding-inline-start: 0;
+  border-inline-start: 0;
+}
+.turn-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  padding: 8px 0 4px;
+}
+.turn-status[data-state="failed"] {
+  color: var(--red);
+}
+.conversation .composer-wrap {
+  flex-shrink: 0;
+  padding: 8px var(--workbench-gutter) 12px;
+  max-height: 66%;
+  display: flex;
+  overflow: hidden;
+  scrollbar-gutter: stable both-edges;
+}
+.conversation.fresh .composer-wrap {
+  margin: 0;
+  max-height: 65%;
+}
+.conversation .composer-inner {
+  width: min(100%, var(--reading));
+  max-width: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.composer-context {
+  min-height: 0;
+  flex-shrink: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.composer-context:empty {
+  display: none;
+}
+.conversation .composer-inner > form,
+.conversation .compose-foot {
+  flex-shrink: 0;
+}
+.conversation .composer {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 11px 7px;
+  border-radius: 15px;
+  border-color: var(--edge);
+  background: var(--bg);
+  box-shadow: 0 2px 10px #0000000b;
+}
+.conversation .composer:focus-within {
+  border-color: var(--muted);
+}
+.conversation .composer:has(textarea:focus-visible) {
+  outline: none;
+  border-color: var(--ring);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ring) 47%, transparent);
+}
+.conversation .composer textarea {
+  display: block;
+  field-sizing: content;
+  resize: none;
+  min-height: 33px;
+  max-height: min(140px, 22dvh);
+  width: 100%;
+  padding: 3px 4px 5px;
+  overflow: auto;
+  color: var(--fg);
+  line-height: 1.55;
+}
+.conversation .composer textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+.conversation .compose-bar {
+  min-height: 29px;
+  gap: 5px;
+}
+.conversation .compose-foot {
+  justify-content: flex-end;
+  padding: 5px 3px 0;
+  min-height: 19px;
+  color: var(--muted);
+}
+.compose-phase {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.compose-phase > span {
+  border-radius: 50%;
+  width: 6px;
+  height: 6px;
+  background: var(--blue);
+}
+.compose-phase[data-state="approval"] > span {
+  background: var(--amber);
+}
+.conversation .queue-add {
+  white-space: nowrap;
+  min-height: 26px;
+  padding-inline: 6px;
+  color: var(--muted);
+}
+.conversation .queue-add:not(:disabled):hover {
+  color: var(--fg);
+}
+.conversation .read-badge {
+  min-height: 30px;
+  margin-bottom: 7px;
+  font-size: 12px;
+  padding: 4px 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.conversation .read-badge > span {
+  flex: 1;
+}
+.conversation .read-badge > button {
+  white-space: nowrap;
+}
+.conversation .queued {
+  margin-bottom: 8px;
+  padding: 5px 8px 3px;
+  border-radius: 8px;
+  border-color: var(--line);
+  background: var(--panel);
+}
+.conversation .queued header {
+  min-height: 23px;
+}
+.conversation .queued li {
+  min-height: 23px;
+}
+.conversation .queued li > button {
+  min-width: 23px;
+  line-height: 1;
+}
+.workbench-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--red) 32%, var(--line));
+  background: color-mix(in srgb, var(--red) 7%, var(--bg));
+}
+.workbench-error b {
+  flex: 0 0 auto;
+}
+.workbench-error span {
+  flex: 1 1 180px;
+  max-height: 5em;
+  overflow: auto;
+}
+@media (max-width: 1050px) {
+  .conversation {
+    --workbench-gutter: clamp(15px, 2.4vw, 26px);
+  }
+  .app.review-on .conversation {
+    --workbench-gutter: 15px;
+  }
+  .app.review-on .conversation .review-entry span {
+    display: none;
+  }
+}
+@media (max-width: 750px) {
+  .conversation .thread-head {
+    padding-left: 54px;
+  }
+  .app.review-on .conversation .thread-head {
+    padding-left: 12px;
+  }
+  .conversation.fresh .conversation-content {
+    padding-block: 12px 5vmin;
+  }
+  .conversation .composer-wrap {
+    max-height: 69%;
+  }
+  .conversation .compose-foot {
+    display: none;
+  }
+}
+@media (max-height: 580px) {
+  .conversation .welcome {
+    padding-bottom: 14px;
+  }
+  .conversation .welcome > .mark-large {
+    width: 36px;
+    height: 36px;
+  }
+  .conversation.fresh .conversation-content {
+    padding-block: 9px 22px;
+  }
+}
+@media (max-width: 750px) {
+  .app.review-on .conversation.fresh .conversation-content {
+    padding-block: 4px;
+  }
+  .app.review-on .conversation .welcome {
+    gap: 2px;
+    padding: 4px 12px;
+  }
+  .app.review-on .conversation .welcome > .mark-large {
+    display: none;
+  }
+  .app.review-on .conversation .welcome h2 {
+    font-size: 18px;
+  }
+}
+@media (forced-colors: active) {
+  .compose-phase > span {
+    background: CanvasText;
+  }
+}
+
+.thread-actions .nav-thread-more.ib {
+  opacity: 1;
+  width: 30px;
+  height: 30px;
+}

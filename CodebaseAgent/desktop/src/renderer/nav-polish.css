@@ -1,0 +1,255 @@
+.nav-workbench .brand {
+  padding-inline: 15px 45px;
+}
+.nav-workbench .nav-primary {
+  padding-block: 4px 10px;
+}
+.nav-project-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px 4px 18px;
+  gap: 8px;
+}
+.nav-project-heading h2 {
+  font-size: 12px;
+  margin: 0;
+  color: var(--muted);
+  font-weight: 600;
+}
+.nav-project-heading button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  padding: 4px 6px;
+  white-space: nowrap;
+}
+.nav-workbench .project-row {
+  gap: 6px;
+  min-height: 34px;
+}
+.nav-project-row[aria-current] {
+  background: var(--chip);
+}
+.nav-project-row[aria-current] svg {
+  color: var(--fg);
+}
+.nav-workbench .thread-list {
+  margin: 1px 0 6px 15px;
+  padding: 1px 0 0 6px;
+  border-inline-start: 1px solid var(--line);
+}
+.nav-thread-wrap {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) 26px;
+  margin: 1px 0;
+  border-radius: 6px;
+}
+.nav-thread-wrap.active {
+  background: var(--sel);
+}
+.nav-thread-wrap:not(.active):hover {
+  background: var(--hover);
+}
+.nav-thread-wrap .thread-row {
+  min-width: 0;
+  background: transparent;
+  padding-inline: 7px 3px;
+  gap: 5px;
+}
+.nav-thread-title i {
+  color: var(--amber);
+  margin-inline-end: 5px;
+  font-style: normal;
+}
+.nav-thread-status {
+  font-size: 10px;
+  color: var(--blue);
+  flex-shrink: 0;
+}
+.nav-thread-status.approval {
+  color: var(--amber);
+  font-weight: 600;
+}
+.nav-thread-more.ib {
+  width: 24px;
+  height: 26px;
+  justify-self: center;
+}
+.nav-thread-wrap > .nav-thread-more {
+  opacity: 0;
+}
+.nav-thread-wrap:hover .nav-thread-more,
+.nav-thread-wrap:focus-within .nav-thread-more,
+.nav-thread-wrap.active .nav-thread-more,
+.nav-thread-more:focus-visible,
+.nav-thread-more[aria-expanded="true"] {
+  opacity: 1;
+}
+@media (hover: none) {
+  .nav-thread-more.ib {
+    opacity: 1;
+  }
+}
+.nav-thread-menu {
+  position: fixed;
+  z-index: 20;
+  display: grid;
+  width: min(184px, calc(100vw - 12px));
+  padding: 5px;
+  border-radius: 9px;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  box-shadow: var(--shadow);
+}
+.nav-thread-menu button {
+  text-align: start;
+  padding: 6px 7px;
+  min-height: 33px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.nav-thread-menu button span {
+  color: var(--muted);
+  width: 16px;
+  text-align: center;
+}
+.nav-thread-menu button:focus {
+  background: var(--sel);
+}
+.nav-rename {
+  display: grid;
+  gap: 9px;
+  padding: 15px 17px 16px;
+}
+.nav-rename label {
+  display: grid;
+  gap: 6px;
+}
+.nav-rename input {
+  padding: 7px 9px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  width: 100%;
+  background: var(--bg);
+}
+.nav-rename p {
+  margin: 0;
+}
+.nav-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.nav-dialog-actions button,
+.nav-settings [data-testid="project-rename"] {
+  padding: 5px 9px;
+  border: 1px solid var(--edge);
+}
+.nav-settings {
+  display: flex;
+  flex-direction: column;
+  padding: 3px 17px 13px;
+}
+.nav-settings section {
+  display: grid;
+  gap: 8px;
+  padding: 11px 0;
+}
+.nav-settings section + section {
+  border-top: 1px solid var(--line);
+}
+.nav-settings header h3 {
+  font-size: 13px;
+  margin: 0;
+}
+.nav-settings header p,
+.nav-settings .minor {
+  margin: 1px 0;
+}
+.nav-settings header p {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.nav-settings-themes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+.nav-settings-themes button {
+  border: 1px solid var(--line);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 3px;
+}
+.nav-settings-themes button[aria-pressed="true"] {
+  background: var(--sel);
+  border-color: var(--edge);
+}
+.nav-setting-control {
+  display: grid;
+  grid-template-columns: minmax(88px, 1fr) minmax(0, 2fr);
+  align-items: center;
+  gap: 10px;
+}
+.nav-setting-control select {
+  color: var(--fg);
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  background: var(--bg);
+  padding: 4px 6px;
+}
+.nav-settings-model {
+  display: grid;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 6px 8px;
+}
+.nav-settings-missing {
+  margin: 0;
+  color: var(--amber);
+  font-size: 12px;
+}
+.nav-settings details {
+  color: var(--muted);
+  font-size: 12px;
+}
+.nav-settings summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.nav-settings dl {
+  margin: 5px 0 0;
+}
+.nav-settings dl > div {
+  display: grid;
+  grid-template-columns: 82px 1fr;
+}
+.nav-settings dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.nav-project-path {
+  display: block;
+  overflow-wrap: anywhere;
+  padding-top: 4px;
+}
+.nav-settings .inline-error button {
+  margin-inline-start: 4px;
+  text-decoration: underline;
+}
+.nav-settings [data-testid="project-rename"] {
+  justify-self: start;
+}

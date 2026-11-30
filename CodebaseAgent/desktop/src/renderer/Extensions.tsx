@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Dialog, Icon } from "./parts";
 import type { History } from "../shared";
 import "./extensions.css";
@@ -30,36 +30,57 @@ function useLoad<T>(
   fetch: () => Promise<T>,
   deps: (string | number)[],
 ): Load<T> {
-  const [s, set] = useState<Load<T>>({ loading: true });
+  const key = JSON.stringify(deps);
+  const [s, set] = useState<{ key: string; result: Load<T> }>();
   useEffect(() => {
     let current = true;
-    set({ loading: true });
     fetch().then(
       (value) => {
-        if (current) set({ value });
+        if (current) set({ key, result: { value } });
       },
       () => {
-        if (current) set({ error: true });
+        if (current) set({ key, result: { error: true } });
       },
     );
     return () => {
       current = false;
     };
-  }, deps);
-  return s;
+  }, [key]);
+  return s?.key === key ? s.result : { loading: true };
 }
-function Pending({ error, retry }: { error: boolean; retry: () => void }) {
+function Pending({
+  error,
+  retry,
+  topic,
+}: {
+  error: boolean;
+  retry: () => void;
+  topic: string;
+}) {
   return error ? (
-    <div role="alert" className="ext-notice">
-      无法读取当前项目的记录。
-      <button className="link" onClick={retry}>
+    <div role="alert" className="ext-notice ext-state ext-error">
+      <p>无法读取{topic}。</p>
+      <button className="link" type="button" onClick={retry}>
         重试
       </button>
     </div>
   ) : (
-    <p className="ext-notice" role="status">
-      正在读取…
+    <p className="ext-notice ext-state" role="status">
+      正在读取{topic}…
     </p>
+  );
+}
+function Refresh({ busy, action }: { busy: boolean; action: () => void }) {
+  return (
+    <button
+      type="button"
+      className="ext-refresh"
+      disabled={busy}
+      onClick={action}
+    >
+      <Icon n="refresh" size={14} />
+      刷新
+    </button>
   );
 }
 function Skills({ pid }: { pid: string }) {
@@ -67,60 +88,70 @@ function Skills({ pid }: { pid: string }) {
     [q, query] = useState("");
   const retry = () => refresh((n) => n + 1),
     res = useLoad<Catalog>(() => window.cba.skills(pid), [pid, epoch]);
-  if (!("value" in res))
-    return <Pending error={"error" in res} retry={retry} />;
-  const data = res.value,
+  const data = "value" in res ? res.value : null,
     needle = q.trim().toLocaleLowerCase(),
-    rows = data.items.filter((s) =>
-      (s.name + " " + s.description).toLocaleLowerCase().includes(needle),
-    );
+    rows =
+      data?.items.filter((s) =>
+        (s.name + " " + s.description).toLocaleLowerCase().includes(needle),
+      ) ?? [];
   return (
-    <div className="ext-body">
+    <div className="ext-body ext-surface">
       <div className="ext-toolbar">
         <label className="search-box">
-          <Icon n="search" />
+          <Icon n="search" size={16} />
           <input
-            autoFocus
+            data-dialog-focus
             placeholder="查找技能"
             aria-label="查找技能"
             value={q}
             onChange={(e) => query(e.target.value)}
           />
         </label>
-        <button onClick={retry}>刷新</button>
+        <Refresh busy={"loading" in res} action={retry} />
       </div>
-      {(!data.complete || data.diagnosticCount > 0) && (
-        <p className="ext-notice">
-          部分技能无法读取
-          {data.diagnosticCount > 0
-            ? "（" + data.diagnosticCount + " 条诊断）"
-            : ""}
-          。
-        </p>
+      {!data ? (
+        <Pending error={"error" in res} retry={retry} topic="技能" />
+      ) : (
+        <>
+          {(!data.complete || data.diagnosticCount > 0) && (
+            <p className="ext-notice ext-warning">
+              部分技能无法读取
+              {data.diagnosticCount > 0
+                ? "（" + data.diagnosticCount + " 条诊断）"
+                : ""}
+              。
+            </p>
+          )}
+          {rows.length === 0 ? (
+            <p className="ext-notice ext-state">
+              {data.items.length
+                ? "没有匹配的技能。"
+                : "没有发现已配置的技能。"}
+            </p>
+          ) : (
+            <ul className="ext-list">
+              {rows.map((s, i) => (
+                <li key={i}>
+                  <div className="ext-item">
+                    <strong>{s.name}</strong>
+                    <div className="ext-tags">
+                      <span>{sources[s.source] ?? s.source}</span>
+                      <span>
+                        {!s.enabled
+                          ? "已禁用"
+                          : s.implicit
+                            ? "允许自动使用"
+                            : "仅显式调用"}
+                      </span>
+                    </div>
+                  </div>
+                  {s.description && <p>{s.description}</p>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       )}
-      {rows.length === 0 && (
-        <p className="ext-notice">
-          {data.items.length ? "没有匹配的技能。" : "没有发现已配置的技能。"}
-        </p>
-      )}
-      <ul className="ext-list">
-        {rows.map((s, i) => (
-          <li key={i}>
-            <div className="ext-item">
-              <strong>{s.name}</strong>
-              <span>
-                {sources[s.source] ?? s.source} ·{" "}
-                {!s.enabled
-                  ? "已禁用"
-                  : s.implicit
-                    ? "允许自动使用"
-                    : "仅显式调用"}
-              </span>
-            </div>
-            {s.description && <p>{s.description}</p>}
-          </li>
-        ))}
-      </ul>
     </div>
   );
 }
@@ -135,6 +166,10 @@ function ChildLog({
   child: Child;
   back: () => void;
 }) {
+  const backRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    backRef.current?.focus({ preventScroll: true });
+  }, []);
   const [step, move] = useState<number[]>([]),
     [epoch, refresh] = useState(0),
     retry = () => refresh((n) => n + 1);
@@ -144,19 +179,22 @@ function ChildLog({
     [pid, parent, child.id, before ?? -1, epoch],
   );
   return (
-    <div className="ext-body">
-      <div className="ext-toolbar">
-        <button onClick={back}>返回列表</button>
-        <strong>{child.name}</strong>
-        <button onClick={retry}>刷新</button>
+    <div className="ext-body ext-surface">
+      <div className="ext-toolbar ext-child-toolbar">
+        <button type="button" className="ext-back" ref={backRef} onClick={back}>
+          <Icon n="back" size={14} />
+          返回列表
+        </button>
+        <Refresh busy={"loading" in res} action={retry} />
       </div>
+      <h3 className="ext-detail-title">{child.name}</h3>
       {!("value" in res) ? (
-        <Pending error={"error" in res} retry={retry} />
+        <Pending error={"error" in res} retry={retry} topic="子代理详情" />
       ) : (
         <>
           <ol className="ext-log">
             {res.value.entries.map((e) => (
-              <li key={e.id}>
+              <li key={e.id} data-role={e.kind}>
                 <small>
                   {
                     {
@@ -172,11 +210,12 @@ function ChildLog({
             ))}
           </ol>
           {!res.value.entries.length && (
-            <p className="ext-notice">这条记录没有已保存的消息。</p>
+            <p className="ext-notice ext-state">这条记录没有已保存的消息。</p>
           )}
           {(res.value.before !== null || step.length > 0) && (
             <div className="ext-pagination">
               <button
+                type="button"
                 disabled={res.value.before === null}
                 onClick={() => {
                   if (res.value.before !== null)
@@ -186,6 +225,7 @@ function ChildLog({
                 较早记录
               </button>
               <button
+                type="button"
                 disabled={!step.length}
                 onClick={() => move(step.slice(0, -1))}
               >
@@ -198,59 +238,99 @@ function ChildLog({
     </div>
   );
 }
-function Children({ pid, parent }: { pid: string; parent: string }) {
+function Children({
+  pid,
+  parent,
+  close,
+}: {
+  pid: string;
+  parent: string;
+  close: () => void;
+}) {
   const [epoch, refresh] = useState(0),
     [child, select] = useState<Child | null>(null),
     retry = () => refresh((n) => n + 1);
+  const rowRefs = useRef(new Map<string, HTMLButtonElement>());
+  const returnFocus = useRef("");
   const res = useLoad<Agents>(
     () => window.cba.childAgents(pid, parent),
     [pid, parent, epoch],
   );
-  if (child)
-    return (
-      <ChildLog
-        key={child.id}
-        pid={pid}
-        parent={parent}
-        child={child}
-        back={() => select(null)}
-      />
-    );
-  if (!("value" in res))
-    return <Pending error={"error" in res} retry={retry} />;
+  const back = () => {
+    if (child) returnFocus.current = child.id;
+    select(null);
+  };
+  useEffect(() => {
+    if (!child && returnFocus.current) {
+      rowRefs.current.get(returnFocus.current)?.focus();
+      returnFocus.current = "";
+    }
+  }, [child]);
   return (
-    <div className="ext-body">
-      <div className="ext-toolbar">
-        <span>当前会话的已保存记录</span>
-        <button onClick={retry}>刷新</button>
-      </div>
-      {!res.value.items.length && (
-        <p className="ext-notice">此会话没有保存子代理记录。</p>
+    <Dialog
+      label="子代理"
+      size="wide"
+      close={close}
+      onEscape={child ? back : undefined}
+      description="浏览当前会话保存的子代理记录。"
+    >
+      {child ? (
+        <ChildLog
+          key={child.id}
+          pid={pid}
+          parent={parent}
+          child={child}
+          back={back}
+        />
+      ) : (
+        <div className="ext-body ext-surface">
+          <div className="ext-toolbar">
+            <span>已保存的记录</span>
+            <Refresh busy={"loading" in res} action={retry} />
+          </div>
+          {!("value" in res) ? (
+            <Pending error={"error" in res} retry={retry} topic="子代理记录" />
+          ) : (
+            <>
+              {res.value.truncated && (
+                <p className="ext-notice ext-warning">仅显示前 256 条记录。</p>
+              )}
+              {res.value.items.length ? (
+                <ul className="ext-list ext-agents">
+                  {res.value.items.map((c) => (
+                    <li key={c.id}>
+                      <button
+                        type="button"
+                        className="ext-child"
+                        ref={(el) => {
+                          if (el) rowRefs.current.set(c.id, el);
+                          else rowRefs.current.delete(c.id);
+                        }}
+                        disabled={c.state === "unavailable"}
+                        onClick={() => select(c)}
+                      >
+                        <span className="ext-child-copy">
+                          <strong>{c.name}</strong>
+                          <small>
+                            {states[c.state] ?? c.state}
+                            {c.model ? " · " + c.model : ""}
+                          </small>
+                        </span>
+                        <Icon n="right" size={14} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="ext-notice ext-state">
+                  此会话没有保存子代理记录。
+                </p>
+              )}
+            </>
+          )}
+        </div>
       )}
-      {res.value.truncated && (
-        <p className="ext-notice">仅显示前 256 条记录。</p>
-      )}
-      <ul className="ext-list">
-        {res.value.items.map((c) => (
-          <li key={c.id}>
-            <button
-              className="ext-child"
-              disabled={c.state === "unavailable"}
-              onClick={() => select(c)}
-            >
-              <span>
-                <strong>{c.name}</strong>
-                <small>
-                  {states[c.state] ?? c.state}
-                  {c.model ? " · " + c.model : ""}
-                </small>
-              </span>
-              <Icon n="right" />
-            </button>
-          </li>
-        ))}
-      </ul>
-    </div>
+    </Dialog>
   );
 }
 export function Extensions({
@@ -264,19 +344,31 @@ export function Extensions({
   mode: "skills" | "agents";
   onClose: () => void;
 }) {
-  return (
-    <Dialog label={mode === "skills" ? "技能" : "子代理"} close={onClose}>
-      {mode === "skills" ? (
+  if (mode === "skills")
+    return (
+      <Dialog
+        label="技能"
+        size="wide"
+        close={onClose}
+        description="查看当前项目发现的技能及其启用状态。"
+      >
         <Skills key={projectId} pid={projectId} />
-      ) : threadId ? (
-        <Children
-          key={projectId + "|" + threadId}
-          pid={projectId}
-          parent={threadId}
-        />
-      ) : (
-        <p className="ext-notice">先选择一条已保存的会话。</p>
-      )}
+      </Dialog>
+    );
+  if (threadId)
+    return (
+      <Children
+        key={projectId + "|" + threadId}
+        pid={projectId}
+        parent={threadId}
+        close={onClose}
+      />
+    );
+  return (
+    <Dialog label="子代理" size="compact" close={onClose}>
+      <div className="ext-body ext-surface">
+        <p className="ext-notice ext-state">先选择一条已保存的会话。</p>
+      </div>
     </Dialog>
   );
 }
@@ -327,12 +419,17 @@ export function FileReference({
         aria-label="引用项目文件路径"
         title="插入项目文件的相对路径，不附加正文"
         disabled={busy}
+        aria-busy={busy}
         data-testid="file-reference"
         onClick={() => void choose()}
       >
-        <Icon n="folder" size={16} />
+        <Icon n="file" size={16} />
       </button>
-      {err && <span role="alert">不能引用该文件</span>}
+      {err && (
+        <span className="ext-file-error" role="alert">
+          不能引用该文件。请选择项目内的文件。
+        </span>
+      )}
     </span>
   );
 }
@@ -358,6 +455,8 @@ export function InlineReferences({
   draft: string;
   onChange: (text: string) => void;
 }) {
+  const listId = useId();
+  const list = useRef<HTMLUListElement>(null);
   const [caret, setCaret] = useState(0),
     [focused, focus] = useState(false),
     [dismissed, dismiss] = useState(""),
@@ -375,6 +474,30 @@ export function InlineReferences({
   const res =
       out.key === requestKey ? out.res : { status: "searching", items: [] },
     idx = Math.min(selection, res.items.length - 1);
+  const hasOptions = !!sessionId && show && res.items.length > 0;
+  const optionId = hasOptions && idx >= 0 ? listId + "-" + idx : "";
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el || !hasOptions) return;
+    el.setAttribute("aria-autocomplete", "list");
+    el.setAttribute("aria-controls", listId);
+    if (optionId) el.setAttribute("aria-activedescendant", optionId);
+    return () => {
+      el.removeAttribute("aria-autocomplete");
+      el.removeAttribute("aria-controls");
+      el.removeAttribute("aria-activedescendant");
+    };
+  }, [inputRef, hasOptions, listId, optionId]);
+  useEffect(() => {
+    const box = list.current;
+    const option = optionId && document.getElementById(optionId);
+    if (!box || !option) return;
+    const outer = box.getBoundingClientRect(),
+      inner = option.getBoundingClientRect();
+    if (inner.top < outer.top) box.scrollTop -= outer.top - inner.top;
+    else if (inner.bottom > outer.bottom)
+      box.scrollTop += inner.bottom - outer.bottom;
+  }, [optionId, out]);
   useEffect(() => {
     const el = inputRef.current;
     if (!el) return;
@@ -523,7 +646,7 @@ export function InlineReferences({
         } as Record<string, string>
       )[res.status];
   return (
-    <div className="ext-completion">
+    <div className="ext-completion ext-candidate-card">
       <div className="ext-toolbar">
         <small>项目路径</small>
         {sessionId && (
@@ -532,6 +655,7 @@ export function InlineReferences({
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => includeIgnored((b) => !b)}
             aria-pressed={include}
+            title="包含忽略项（F9）"
           >
             包含忽略项
           </button>
@@ -542,17 +666,18 @@ export function InlineReferences({
           {note}
         </div>
       )}
-      {sessionId && res.items.length > 0 && (
-        <ul role="listbox" aria-label="项目路径候选">
+      {hasOptions && (
+        <ul role="listbox" id={listId} ref={list} aria-label="项目路径候选">
           {res.items.map((r, i) => (
             <li
               key={r.path}
               role="option"
+              id={listId + "-" + i}
               aria-selected={i === idx}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => pick(r)}
             >
-              <Icon n={r.isDirectory ? "folder" : "layers"} size={13} />
+              <Icon n={r.isDirectory ? "folder" : "file"} size={14} />
               <span>{r.path}</span>
             </li>
           ))}

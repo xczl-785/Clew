@@ -18,6 +18,13 @@ import type {
 } from "../shared";
 import { Ask, Dialog, IB, Icon, Mark, Message, Rich } from "./parts";
 import { Divider } from "./resize";
+import {
+  RenameDialog,
+  SettingsDialog,
+  ThreadMenu,
+  WorkbenchNav,
+  type ThreadAction,
+} from "./WorkbenchNav";
 import { Extensions, FileReference, InlineReferences } from "./Extensions";
 import { ReviewPane, errText } from "./review";
 import {
@@ -34,6 +41,7 @@ import {
   type Live,
 } from "./session";
 import "./style.css";
+import "./workspace-polish.css";
 
 const api = window.cba;
 type View = {
@@ -60,20 +68,7 @@ function useLive(sid?: string) {
   const sub = useCallback((fn: () => void) => subscribe(sid || "", fn), [sid]);
   return useSyncExternalStore(sub, () => live(sid || ""));
 }
-const newView = (p: string): View => ({ key: "new:" + p, pid: p });
 const byThread = (p: string, t: string) => p + ":" + t;
-const effortOf = (r: unknown) => {
-  if (typeof r === "string") return r;
-  if (r && typeof r === "object") {
-    const v = r as { mode?: string; effort?: string };
-    return v.mode === "off"
-      ? "none"
-      : v.mode === "service_default"
-        ? "service_default"
-        : v.effort || v.mode || "";
-  }
-  return "";
-};
 const cssTheme = (theme: ShellUI["theme"]) => {
   if (theme && theme !== "system")
     document.documentElement.dataset.theme = theme;
@@ -88,7 +83,11 @@ function Conversation({
   resume,
   release,
   review,
+  reviewing,
   openProject,
+  projectOpening,
+  composeFocus,
+  consumeComposeFocus,
   prev,
   historyBusy,
   queue,
@@ -97,6 +96,8 @@ function Conversation({
   startQueue,
   queueBusy,
   manage,
+  favorite,
+  hidden,
   pauseQueue,
 }: {
   v: View | undefined;
@@ -107,6 +108,10 @@ function Conversation({
   resume: () => void;
   release: () => void;
   review: () => void;
+  reviewing: boolean;
+  projectOpening: boolean;
+  composeFocus: number;
+  consumeComposeFocus: () => void;
   openProject: () => void;
   prev: () => void;
   historyBusy: boolean;
@@ -115,7 +120,9 @@ function Conversation({
   unqueue: (n: number) => void;
   startQueue: () => void;
   queueBusy: boolean;
-  manage: () => void;
+  manage: (action: ThreadAction) => void;
+  favorite: boolean;
+  hidden: boolean;
   pauseQueue: (id: string) => void;
 }) {
   const s = useLive(v?.sid),
@@ -125,7 +132,9 @@ function Conversation({
   const near = useRef(true),
     sc = useRef<HTMLDivElement>(null),
     input = useRef<HTMLTextAreaElement>(null),
-    prevHeight = useRef<number | null>(null);
+    content = useRef<HTMLDivElement>(null),
+    pinnedFirst = useRef<number | null>(null),
+    beforeLoad = useRef<{ top: number; height: number } | null>(null);
   const history = React.useMemo(
       () =>
         (v?.base?.entries || [])
@@ -139,24 +148,60 @@ function Conversation({
     running = s.status === "running" || s.status === "finishing",
     empty = !v?.tid && !s.messages.length && !s.preview && !running,
     count = history.length + s.messages.length;
-  useEffect(() => {
+  const normalFirst = Math.max(0, count - visible);
+  const baseFirst = Math.min(normalFirst, pinnedFirst.current ?? normalFirst);
+  const state = s.asks.length
+    ? "approval"
+    : s.status === "closed"
+      ? "closed"
+      : running
+        ? "busy"
+        : s.outcome === "本轮失败"
+          ? "failed"
+          : "normal";
+  const canSubmit =
+    !!project &&
+    !!draft.trim() &&
+    !waiting &&
+    !historyBusy &&
+    s.status !== "finishing";
+  const error = v?.error || s.notice || localErr;
+  const jumpLatest = () => {
     near.current = true;
-    setVisible(64);
-    showErr("");
-    setApproving([]);
-    prevHeight.current = null;
-  }, [v?.key]);
+    pinnedFirst.current = null;
+    if (sc.current) sc.current.scrollTop = sc.current.scrollHeight;
+  };
+  useLayoutEffect(() => {
+    if (composeFocus && input.current) {
+      input.current.focus({ preventScroll: true });
+      consumeComposeFocus();
+    }
+  }, [composeFocus]);
   useLayoutEffect(() => {
     if (!sc.current) return;
-    if (prevHeight.current !== null && !historyBusy) {
-      sc.current.scrollTop += sc.current.scrollHeight - prevHeight.current;
-      prevHeight.current = null;
+    if (beforeLoad.current !== null && !historyBusy) {
+      const { top, height } = beforeLoad.current;
+      sc.current.scrollTop = top + (sc.current.scrollHeight - height);
+      beforeLoad.current = null;
     } else if (near.current) sc.current.scrollTop = sc.current.scrollHeight;
   }, [count, s.preview, s.process, visible, historyBusy, v?.key]);
+  useEffect(() => {
+    const box = content.current;
+    const timeline = sc.current;
+    if (!box || !timeline) return;
+    // Rich renders deferred Markdown and the dock can change height independently.
+    // Keep following only while the user is at the tail.
+    const resize = new ResizeObserver(() => {
+      if (near.current) timeline.scrollTop = timeline.scrollHeight;
+    });
+    resize.observe(box);
+    resize.observe(timeline);
+    return () => resize.disconnect();
+  }, [empty]);
   const send = () => {
-    if (!draft.trim() || !project || waiting || s.status === "finishing")
-      return;
+    if (!canSubmit) return;
     showErr("");
+    jumpLatest();
     void act(draft);
   };
   const answer = async (id: number, d: Decision) => {
@@ -175,332 +220,395 @@ function Conversation({
     }
   };
   const title = v?.label || s.title || "新对话";
-  const baseFirst = Math.max(0, count - visible);
   return (
     <main
-      className={"conversation" + (empty ? " fresh" : "")}
+      className={
+        "conversation" +
+        (empty ? " fresh" : "") +
+        (!project ? " no-project" : "")
+      }
       aria-label="对话"
     >
       <div className="thread-head">
         <div className="title-block">
-          <h1 title={title}>{title}</h1>
-          {project && <span title={project.path}>{project.name}</span>}
+          {project && (
+            <span className="active-project" title={project.name}>
+              <Icon n="folder" size={13} />
+              <span>{project.name}</span>
+            </span>
+          )}
+          {project && (
+            <span className="header-slash" aria-hidden="true">
+              /
+            </span>
+          )}
+          <h1 title={title}>{project ? title : "工作台"}</h1>
         </div>
-        <div className="grow" />
-        {(v?.tid || s.thread) && (
-          <IB n="more" label="整理当前会话" onClick={manage} />
-        )}
-        {hasOwner && (
-          <IB
-            n="release"
-            label="释放会话"
-            test="release-session"
-            disabled={running || waiting}
-            onClick={release}
-          />
-        )}
-        <IB
-          n="diff"
-          label="查看更改"
-          test="review-toggle"
-          disabled={!project}
-          onClick={review}
-        />
-      </div>
-      {empty ? (
-        <section className="welcome">
-          <Mark large />
-          <h2>{project ? "从哪里开始？" : "打开一个项目"}</h2>
-          <p>
-            {project ? project.name : "选择本地文件夹，开始和 CBA 一起工作。"}
-          </p>
-          {!project && (
-            <button className="welcome-pick" onClick={openProject}>
-              <Icon n="folder" size={15} />
-              选择文件夹
-            </button>
-          )}
-        </section>
-      ) : (
-        <div
-          ref={sc}
-          className="timeline"
-          aria-label="会话记录"
-          onScroll={(e) => {
-            const a = e.currentTarget;
-            near.current = a.scrollHeight - a.scrollTop - a.clientHeight < 90;
-          }}
-        >
-          <div className="transcript">
-            {(baseFirst > 0 || v?.base?.before != null) && (
-              <button
-                className="link older"
-                disabled={historyBusy}
-                data-testid="thread-history-more"
-                onClick={() => {
-                  if (sc.current) prevHeight.current = sc.current.scrollHeight;
-                  near.current = false;
-                  if (baseFirst > 0) setVisible((n) => n + 64);
-                  else {
-                    setVisible((n) => n + 64);
-                    prev();
-                  }
-                }}
-              >
-                {historyBusy ? "正在读取…" : "查看更早的记录"}
-              </button>
-            )}
-            {history.slice(baseFirst, history.length).map((m, i) => (
-              <Message key={"h" + m.id + ":" + i} item={m} />
-            ))}
-            {s.messages
-              .slice(Math.max(0, baseFirst - history.length))
-              .map((m) => (
-                <Message key={m.id} item={m} />
-              ))}
-            {s.process && (
-              <details className="activity">
-                <summary>
-                  <Icon n="layers" size={15} />
-                  工作过程
-                </summary>
-                <Rich text={s.process} />
-              </details>
-            )}
-            {s.preview && (
-              <article className="message assistant preview">
-                <Rich text={s.preview} />
-              </article>
-            )}
-            {(running || s.outcome) && (
-              <p
-                className={"fact " + (running ? "working" : "")}
-                aria-live="polite"
-              >
-                {statusLabel(s)}
-              </p>
-            )}
-            {!count && readOnly && (
-              <p className="minor">
-                {historyBusy ? "正在读取会话…" : "尚无可显示的消息。"}
-              </p>
-            )}
-          </div>
-        </div>
-      )}
-      <div className="composer-wrap">
-        <div className="composer-inner">
-          {readOnly && (
-            <div className="read-badge">
-              <Icon n="lock" size={14} />
-              <span>只读浏览 · 草稿仅保存在桌面端</span>
-              <button
-                className="link"
-                data-testid="resume-session"
-                disabled={waiting || historyBusy}
-                onClick={resume}
-              >
-                接手会话
-              </button>
-            </div>
-          )}
-          {!!queue.length && (
-            <section aria-label="待发消息" className="queued">
-              <header>
-                <b>待发 · {queue.length}</b>
-                {!running && (
-                  <button
-                    type="button"
-                    className="link"
-                    data-testid="queue-next"
-                    disabled={queueBusy || waiting || (!s.thread && !v?.tid)}
-                    onClick={startQueue}
-                  >
-                    发送下一条
-                  </button>
-                )}
-              </header>
-              <ol>
-                {queue.slice(0, 3).map((q, i) => (
-                  <li key={i}>
-                    <span title={q}>{q}</span>
-                    <button
-                      disabled={queueBusy}
-                      aria-label={"移除第 " + (i + 1) + " 条待发消息"}
-                      onClick={() => unqueue(i)}
-                    >
-                      ×
-                    </button>
-                  </li>
-                ))}
-              </ol>
-              {queue.length > 3 && (
-                <small>另有 {queue.length - 3} 条待发消息</small>
-              )}
-            </section>
-          )}
-          {(v?.error || s.notice || localErr) && (
-            <p className="inline-error" role="alert">
-              {v?.error || s.notice || localErr}
-            </p>
-          )}
-          {s.asks.map((a) => (
-            <Ask
-              key={a.request_id}
-              a={a}
-              disabled={approving.includes(a.request_id)}
-              answer={(d) => void answer(a.request_id, d)}
+        <div className="thread-actions">
+          {(v?.tid || s.thread) && (
+            <ThreadMenu
+              title={title}
+              ariaLabel="整理当前会话"
+              favorite={favorite}
+              hidden={hidden}
+              onAction={manage}
             />
-          ))}
-          <form
-            className="composer"
-            onSubmit={(e) => {
-              e.preventDefault();
-              send();
+          )}
+          {hasOwner && (
+            <IB
+              n="release"
+              label="释放会话"
+              test="release-session"
+              disabled={running || waiting}
+              onClick={release}
+            />
+          )}
+          <button
+            type="button"
+            className="review-entry"
+            data-testid="review-toggle"
+            aria-label="查看更改"
+            aria-pressed={reviewing}
+            title={reviewing ? "关闭更改" : "查看更改"}
+            disabled={!project}
+            onClick={review}
+          >
+            <Icon n="diff" size={16} />
+            <span>更改</span>
+          </button>
+        </div>
+      </div>
+      <div className="conversation-content">
+        {empty ? (
+          <section className="welcome">
+            <Mark large />
+            <h2>{project ? "从哪里开始？" : "打开一个项目"}</h2>
+            <p>
+              {project
+                ? "告诉 CBA 你想了解或修改什么。"
+                : "选择本地项目文件夹，让 CBA 在工作区内开始协作。"}
+            </p>
+            {!project && (
+              <button
+                type="button"
+                className="welcome-pick primary"
+                onClick={openProject}
+                disabled={projectOpening}
+              >
+                <Icon n="folder" size={16} />
+                {projectOpening ? "正在选择…" : "打开文件夹"}
+              </button>
+            )}
+          </section>
+        ) : (
+          <div
+            ref={sc}
+            className="timeline"
+            aria-label="会话记录"
+            onScroll={(e) => {
+              const a = e.currentTarget;
+              const atTail = a.scrollHeight - a.scrollTop - a.clientHeight < 80;
+              near.current = atTail;
+              pinnedFirst.current = atTail
+                ? null
+                : (pinnedFirst.current ?? baseFirst);
             }}
           >
-            <textarea
-              aria-label="消息"
-              data-testid="composer-input"
-              ref={input}
-              rows={2}
-              disabled={!project}
-              placeholder={
-                project
-                  ? readOnly
-                    ? "写下草稿，或接手后继续…"
-                    : running
-                      ? "添加本轮指示…"
-                      : "向 CBA 描述任务…"
-                  : "先打开一个本地项目…"
-              }
-              value={draft}
-              onChange={(e) => change(e.target.value)}
-              onKeyDown={(e) => {
-                if (
-                  e.key === "Enter" &&
-                  !e.shiftKey &&
-                  !e.nativeEvent.isComposing &&
-                  e.nativeEvent.keyCode !== 229
-                ) {
+            <div className="transcript" ref={content}>
+              {(baseFirst > 0 || v?.base?.before != null) && (
+                <button
+                  className="link older"
+                  disabled={historyBusy}
+                  data-testid="thread-history-more"
+                  onClick={() => {
+                    if (sc.current)
+                      beforeLoad.current = {
+                        top: sc.current.scrollTop,
+                        height: sc.current.scrollHeight,
+                      };
+                    near.current = false;
+                    pinnedFirst.current = null;
+                    // Ensure the preceding chunk actually mounts even after a long turn.
+                    setVisible(Math.max(visible + 64, count - baseFirst + 64));
+                    if (baseFirst === 0) prev();
+                  }}
+                >
+                  {historyBusy ? "正在读取…" : "查看更早的记录"}
+                </button>
+              )}
+              {history.slice(baseFirst, history.length).map((m) => (
+                <Message key={"h" + m.id} item={m} />
+              ))}
+              {s.messages
+                .slice(Math.max(0, baseFirst - history.length))
+                .map((m) => (
+                  <Message key={m.id} item={m} />
+                ))}
+              {s.process && (
+                <details className="activity">
+                  <summary>
+                    <Icon n="layers" size={15} />
+                    工作过程
+                  </summary>
+                  <Rich text={s.process} />
+                </details>
+              )}
+              {s.preview && (
+                <article className="message assistant preview">
+                  <Rich text={s.preview} />
+                </article>
+              )}
+              {state === "failed" && !error && (
+                <p
+                  className="fact turn-status"
+                  data-state="failed"
+                  aria-live="polite"
+                >
+                  本轮未完成。可以修改草稿后再试。
+                </p>
+              )}
+              {s.outcome === "已停止" && (
+                <p
+                  className="fact turn-status"
+                  data-state="stopped"
+                  aria-live="polite"
+                >
+                  已停止
+                </p>
+              )}
+              {!count && readOnly && (
+                <p className="minor">
+                  {historyBusy ? "正在读取会话…" : "尚无可显示的消息。"}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+        {project && (
+          <div className="composer-wrap" data-phase={state}>
+            <div className="composer-inner">
+              <div className="composer-context">
+                {readOnly && (
+                  <div className="read-badge">
+                    <Icon n="lock" size={14} />
+                    <span>只读浏览 · 草稿仅保存在桌面端</span>
+                    <button
+                      className="link"
+                      data-testid="resume-session"
+                      disabled={waiting || historyBusy}
+                      onClick={resume}
+                    >
+                      接手会话
+                    </button>
+                  </div>
+                )}
+                {!!queue.length && (
+                  <section aria-label="待发消息" className="queued">
+                    <header>
+                      <b>待发 · {queue.length}</b>
+                      {!running && (
+                        <button
+                          type="button"
+                          className="link"
+                          data-testid="queue-next"
+                          disabled={
+                            queueBusy || waiting || (!s.thread && !v?.tid)
+                          }
+                          onClick={startQueue}
+                        >
+                          发送下一条
+                        </button>
+                      )}
+                    </header>
+                    <ol>
+                      {queue.slice(0, 3).map((q, i) => (
+                        <li key={i}>
+                          <span title={q}>{q}</span>
+                          <button
+                            disabled={queueBusy}
+                            aria-label={"移除第 " + (i + 1) + " 条待发消息"}
+                            onClick={() => unqueue(i)}
+                          >
+                            ×
+                          </button>
+                        </li>
+                      ))}
+                    </ol>
+                    {queue.length > 3 && (
+                      <small>另有 {queue.length - 3} 条待发消息</small>
+                    )}
+                  </section>
+                )}
+                {error && (
+                  <div className="inline-error workbench-error" role="alert">
+                    <b>{state === "closed" ? "连接已断开" : "未能完成操作"}</b>
+                    <span>{error}</span>
+                  </div>
+                )}
+                {s.asks.map((a) => (
+                  <Ask
+                    key={a.request_id}
+                    a={a}
+                    disabled={approving.includes(a.request_id)}
+                    answer={(d) => void answer(a.request_id, d)}
+                  />
+                ))}
+              </div>
+              <form
+                className="composer"
+                onSubmit={(e) => {
                   e.preventDefault();
                   send();
-                }
-              }}
-            />
-            {project && (
-              <InlineReferences
-                key={v?.key || project.id}
-                sessionId={v?.sid}
-                inputRef={input}
-                draft={draft}
-                onChange={change}
-              />
-            )}
-            <div className="compose-bar">
-              {project && (
-                <FileReference
-                  key={v?.key || project.id}
-                  projectId={project.id}
-                  onInsert={(path) => {
-                    const el = input.current;
-                    const a = el?.selectionStart ?? draft.length,
-                      b = el?.selectionEnd ?? a,
-                      left = draft.slice(0, a),
-                      right = draft.slice(b),
-                      str =
-                        (left && !/\s$/.test(left) ? " " : "") +
-                        path +
-                        (right && !/^\s/.test(right) ? " " : "");
-                    change(left + str + right);
-                    requestAnimationFrame(() => {
-                      el?.focus();
-                      el?.setSelectionRange(a + str.length, a + str.length);
-                    });
-                  }}
-                />
-              )}
-              <span className="local-chip">
-                <Icon n="terminal" size={14} />
-                本地
-              </span>
-              {running && (
-                <span className="minor">
-                  {s.asks.length ? "等待审批" : "执行中"}
-                </span>
-              )}
-              <span className="grow" />
-              {running && (
-                <button
-                  type="button"
-                  className="queue-add"
-                  data-testid="queue-add"
-                  disabled={
-                    waiting || !draft.trim() || s.status === "finishing"
+                }}
+              >
+                <textarea
+                  aria-label="消息"
+                  data-testid="composer-input"
+                  ref={input}
+                  rows={1}
+                  aria-describedby="compose-hint"
+                  disabled={!project}
+                  placeholder={
+                    project
+                      ? readOnly
+                        ? "写下草稿，或接手后继续…"
+                        : running
+                          ? "添加本轮指示…"
+                          : "向 CBA 描述任务…"
+                      : "先打开一个本地项目…"
                   }
-                  onClick={() => queueItem(draft)}
-                >
-                  排到下一轮
-                </button>
-              )}
-              {running && v?.sid && (
-                <button
-                  data-testid="stop"
-                  className="round stop"
-                  title="停止"
-                  aria-label="停止"
-                  type="button"
-                  disabled={s.turn === null}
-                  onClick={() => {
-                    if (s.turn !== null && v.sid) {
-                      pauseQueue(v.sid);
-                      void api
-                        .interrupt(v.sid, s.turn)
-                        .catch((e) => showErr(apiError(e)));
+                  value={draft}
+                  onChange={(e) => change(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === "Enter" &&
+                      !e.shiftKey &&
+                      !e.nativeEvent.isComposing &&
+                      e.nativeEvent.keyCode !== 229
+                    ) {
+                      e.preventDefault();
+                      send();
                     }
                   }}
-                >
-                  <Icon n="stop" size={14} />
-                </button>
-              )}
-              <button
-                className="round send"
-                type="submit"
-                data-testid="send"
-                aria-label={running ? "插入指示" : "发送"}
-                title={running ? "插入指示" : "发送"}
-                disabled={
-                  !project ||
-                  waiting ||
-                  historyBusy ||
-                  !draft.trim() ||
-                  s.status === "finishing"
-                }
-              >
-                <Icon n="send" size={16} />
-              </button>
+                />
+                {project && (
+                  <InlineReferences
+                    key={v?.key || project.id}
+                    sessionId={v?.sid}
+                    inputRef={input}
+                    draft={draft}
+                    onChange={change}
+                  />
+                )}
+                <div className="compose-bar">
+                  {project && (
+                    <FileReference
+                      key={v?.key || project.id}
+                      projectId={project.id}
+                      onInsert={(path) => {
+                        const el = input.current;
+                        const a = el?.selectionStart ?? draft.length,
+                          b = el?.selectionEnd ?? a,
+                          left = draft.slice(0, a),
+                          right = draft.slice(b),
+                          str =
+                            (left && !/\s$/.test(left) ? " " : "") +
+                            path +
+                            (right && !/^\s/.test(right) ? " " : "");
+                        change(left + str + right);
+                        requestAnimationFrame(() => {
+                          el?.focus();
+                          el?.setSelectionRange(a + str.length, a + str.length);
+                        });
+                      }}
+                    />
+                  )}
+                  {waiting && !running && (
+                    <span className="compose-phase" role="status">
+                      正在准备会话
+                    </span>
+                  )}
+                  {running && (
+                    <span
+                      className="compose-phase"
+                      role="status"
+                      data-state={state}
+                    >
+                      <span aria-hidden="true" />
+                      {s.asks.length
+                        ? "等待审批"
+                        : s.status === "finishing"
+                          ? "正在收尾"
+                          : "执行中"}
+                    </span>
+                  )}
+                  <span className="grow" />
+                  {running && (
+                    <button
+                      type="button"
+                      className="queue-add"
+                      data-testid="queue-add"
+                      disabled={!canSubmit}
+                      onClick={() => queueItem(draft)}
+                    >
+                      排到下一轮
+                    </button>
+                  )}
+                  {running && v?.sid && (
+                    <button
+                      data-testid="stop"
+                      className="round stop"
+                      title="停止"
+                      aria-label="停止"
+                      type="button"
+                      disabled={s.turn === null}
+                      onClick={() => {
+                        if (s.turn !== null && v.sid) {
+                          pauseQueue(v.sid);
+                          void api
+                            .interrupt(v.sid, s.turn)
+                            .catch((e) => showErr(apiError(e)));
+                        }
+                      }}
+                    >
+                      <Icon n="stop" size={14} />
+                    </button>
+                  )}
+                  <button
+                    className="round send"
+                    type="submit"
+                    data-testid="send"
+                    aria-label={running ? "插入指示" : "发送"}
+                    title={running ? "插入指示" : "发送"}
+                    disabled={!canSubmit}
+                  >
+                    <Icon n="send" size={16} />
+                  </button>
+                </div>
+              </form>
+              <div className="compose-foot" id="compose-hint">
+                <span>Shift + Enter 换行</span>
+              </div>
             </div>
-          </form>
-          <div className="compose-foot">
-            <span>
-              <span className={"dot " + (hasOwner ? "ready" : "")} />
-              {hasOwner ? "已连接本地 CBA" : readOnly ? "只读" : "本地工作区"}
-            </span>
-            <span>Shift + Enter 换行</span>
           </div>
-        </div>
+        )}
       </div>
     </main>
   );
 }
 function App() {
-  const [hydrated, setHydrated] = useState(false);
+  const [hydrated, setHydrated] = useState(false),
+    [focusConversation, setFocusConversation] = useState<{
+      key: string;
+      revision: number;
+    } | null>(null);
   const [metaBusy, workingMeta] = useState(false),
     [metaProblem, flagMeta] = useState("");
   const [mg, setMg] = useState<{
       kind: "thread" | "project";
       id: string;
       name: string;
+      projectId: string;
     } | null>(null),
     [showHidden, setShowHidden] = useState(false),
     [menuName, setMenuName] = useState("");
@@ -523,12 +631,18 @@ function App() {
     [settings, setSettings] = useState<Settings | null>(null),
     [settingsBusy, setSettingsBusy] = useState(false),
     [settingsProblem, setSettingsProblem] = useState(""),
+    [settingsRetry, setSettingsRetry] = useState(0),
     [problem, fail] = useState(""),
     [isAdd, adding] = useState(false),
     [historyBusy, busyHist] = useState<Record<string, boolean>>({}),
     [, revision] = useState(0);
   const viewRefs = useRef(views);
   viewRefs.current = views;
+  const recentView = useRef(new Map<string, string>());
+  const selectView = (projectId: string, key: string) => {
+    recentView.current.set(projectId, key);
+    select(key);
+  };
   const locks = useRef(new Set<string>()),
     pageSeq = useRef(new Map<string, number>()),
     settingReq = useRef(0),
@@ -540,7 +654,6 @@ function App() {
     onTerminal = useRef<(sid: string, success: boolean) => void>(() => {});
   const v = views[sel],
     p = projects.find((p) => p.id === pid),
-    freshKey = p ? "new:" + p.id : "",
     visibleView = v || undefined;
   const patchView = (key: string, fn: (x: View) => View) =>
     setViews((vs) => (vs[key] ? { ...vs, [key]: fn(vs[key]) } : vs));
@@ -621,16 +734,25 @@ function App() {
       pid: id,
     };
   };
-  const navigateProject = (pr: Project) => {
+  const navigateProject = (pr: Project, forceNew = false) => {
     setPid(pr.id);
-    const v = blankFor(pr.id);
+    const last = recentView.current.get(pr.id);
+    const v =
+      !forceNew && last && viewRefs.current[last]
+        ? viewRefs.current[last]
+        : blankFor(pr.id);
     setViews((old) => ({ ...old, [v.key]: old[v.key] || v }));
-    select(v.key);
+    selectView(pr.id, v.key);
     if (window.innerWidth <= 750) openNav(false);
+    return v.key;
   };
   const newThread = () => {
     if (!p) return;
-    navigateProject(p);
+    const key = navigateProject(p, true);
+    setFocusConversation((old) => ({
+      key,
+      revision: (old?.revision || 0) + 1,
+    }));
     setReviews(false);
   };
   useEffect(() => {
@@ -750,7 +872,7 @@ function App() {
       .finally(() => {
         if (settingReq.current === seq) setSettingsBusy(false);
       });
-  }, [dlg, pid]);
+  }, [dlg, pid, settingsRetry]);
   const saveProfile = async (id: string) => {
     if (!settings || !p) return;
     const seq = ++settingReq.current;
@@ -843,7 +965,7 @@ function App() {
         (v.tid === id || (v.sid && live(v.sid).thread === id)),
     );
     const key = known?.key || byThread(proj.id, id);
-    select(key);
+    selectView(proj.id, key);
     if (known?.sid && live(known.sid).status !== "closed") return;
     setViews((old) => ({
       ...old,
@@ -1034,9 +1156,14 @@ function App() {
     armed.current.set(sid, dk);
     dispatch.current(sid);
   };
-  const editMeta = (kind: "thread" | "project", id: string, name: string) => {
+  const editMeta = (
+    kind: "thread" | "project",
+    id: string,
+    name: string,
+    projectId = id,
+  ) => {
     flagMeta("");
-    setMg({ kind, id, name });
+    setMg({ kind, id, name, projectId });
     setMenuName(name);
     dialog("manage");
   };
@@ -1053,16 +1180,15 @@ function App() {
       dialog("");
       return;
     }
-    if (!p) return;
     workingMeta(true);
     try {
-      const tid = mg.id.slice(p.id.length + 1),
-        r = await api.renameThread(p.id, tid, label);
+      const { projectId, id: tid } = mg,
+        r = await api.renameThread(projectId, tid, label);
       setViews((vs) =>
         Object.fromEntries(
           Object.entries(vs).map(([key, v]) => [
             key,
-            v.pid === p.id &&
+            v.pid === projectId &&
             (v.tid === tid || (v.sid && live(v.sid).thread === tid))
               ? { ...v, label: r.title }
               : v,
@@ -1070,12 +1196,12 @@ function App() {
         ),
       );
       setPages((ps) =>
-        ps[p.id]
+        ps[projectId]
           ? {
               ...ps,
-              [p.id]: {
-                ...ps[p.id],
-                threads: ps[p.id].threads.map((t) =>
+              [projectId]: {
+                ...ps[projectId],
+                threads: ps[projectId].threads.map((t) =>
                   t.id === tid ? { ...t, title: r.title } : t,
                 ),
               },
@@ -1088,6 +1214,29 @@ function App() {
     } finally {
       workingMeta(false);
     }
+  };
+  const threadAction = (
+    pid: string,
+    id: string,
+    name: string,
+    action: ThreadAction,
+  ) => {
+    if (!id) return;
+    if (action === "rename") {
+      editMeta("thread", id, name, pid);
+      return;
+    }
+    const field = action === "favorite" ? "favoriteThreads" : "archivedThreads";
+    const key = byThread(pid, id);
+    setLocal((old) => {
+      const items = old[field] || [];
+      return {
+        ...old,
+        [field]: items.includes(key)
+          ? items.filter((x) => x !== key)
+          : [...items, key],
+      };
+    });
   };
   const sideRows = (proj: Project, includeHidden = false) => {
     const owned = Object.values(views).filter(
@@ -1131,7 +1280,7 @@ function App() {
   const goRow = (proj: Project, row: ReturnType<typeof sideRows>[number]) => {
     if (row.live) {
       setPid(proj.id);
-      select(row.key);
+      selectView(proj.id, row.key);
       dialog("");
       if (window.innerWidth <= 750) openNav(false);
     } else void openHistorical(proj, row.id, row.title);
@@ -1197,162 +1346,77 @@ function App() {
             aria-label="关闭侧栏"
             onClick={() => openNav(false)}
           />
-          <nav className="sidebar" aria-label="项目与会话">
-            <header className="brand">
-              <Mark />
-              <strong>CBA</strong>
-              <span>Desktop</span>
-            </header>
-            <div className="nav-primary">
-              <button
-                disabled={!p}
-                onClick={newThread}
-                data-testid="new-thread"
-              >
-                <Icon n="compose" />
-                新建对话
-              </button>
-              <button onClick={openSearch}>
-                <Icon n="search" />
-                查找会话
-                <kbd>
-                  {navigator.platform.toLowerCase().includes("mac")
-                    ? "⌘ K"
-                    : "Ctrl K"}
-                </kbd>
-              </button>
-            </div>
-            <div className="project-label">
-              项目
-              <span className="grow" />
-              <IB
-                n="plus"
-                label="打开项目"
-                test="project-open"
-                disabled={isAdd}
-                onClick={() => void add()}
-              />
-            </div>
-            <div className="project-list">
-              {projects.map((pr) => (
-                <div className="project-group" key={pr.id}>
-                  <button
-                    data-testid={"project-" + pr.id}
-                    title={pr.path}
-                    className={
-                      "project-row" + (pid === pr.id ? " current" : "")
-                    }
-                    onClick={() => navigateProject(pr)}
-                  >
-                    <Icon n="folder" />
-                    <span>{ui.projectLabels?.[pr.id] || pr.name}</span>
-                    <Icon n={pid === pr.id ? "down" : "right"} size={12} />
-                  </button>
-                  {pid === pr.id && (
-                    <div className="thread-list">
-                      {sideRows(pr).map((row) => {
-                        const st = row.live ? live(row.live) : null;
-                        const here =
-                          v?.key === row.key ||
-                          (!!row.id &&
-                            (v?.tid === row.id ||
-                              (v?.sid && live(v.sid).thread === row.id)));
-                        return (
-                          <div className="thread-wrap" key={row.key}>
-                            <button
-                              className={
-                                "thread-row" + (here ? " selected" : "")
-                              }
-                              aria-current={here ? "page" : undefined}
-                              title={row.title}
-                              data-testid={
-                                row.id ? "thread-" + row.id : "live-" + row.live
-                              }
-                              key={row.key}
-                              onClick={() => goRow(pr, row)}
-                            >
-                              <span>
-                                {row.favorite ? "★ " : ""}
-                                {row.title}
-                              </span>
-                              {st &&
-                              (st.asks.length ||
-                                st.status === "running" ||
-                                st.status === "finishing") ? (
-                                <small
-                                  className={
-                                    "activity-dot" +
-                                    (st.asks.length ? " ask" : "")
-                                  }
-                                  title={statusLabel(st)}
-                                  aria-label={statusLabel(st)}
-                                >
-                                  {st.asks.length ? "待批" : ""}
-                                </small>
-                              ) : null}
-                            </button>
-                            {row.id && (
-                              <button
-                                type="button"
-                                className="thread-more ib"
-                                aria-label={"整理会话 " + row.title}
-                                onClick={() =>
-                                  editMeta("thread", row.meta, row.title)
-                                }
-                              >
-                                <Icon n="more" size={14} />
-                              </button>
-                            )}
-                          </div>
-                        );
-                      })}
-                      {!sideRows(pr).length && (
-                        <p className="sidebar-empty">
-                          {pendingPages[pr.id] ? "读取中…" : "还没有对话"}
-                        </p>
-                      )}
-                      {pages[pr.id]?.nextOffset != null && (
-                        <button
-                          className="link"
-                          disabled={pendingPages[pr.id]}
-                          onClick={() =>
-                            void page(pr.id, pages[pr.id].nextOffset!)
-                          }
-                        >
-                          载入更多
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-            <footer className="nav-footer">
-              {p && (
-                <div className="nav-tools">
-                  <button data-testid="skills" onClick={() => dialog("skills")}>
-                    <Icon n="layers" size={15} />
-                    技能
-                  </button>
-                  <button
-                    data-testid="child-agents"
-                    onClick={() => dialog("agents")}
-                  >
-                    <Icon n="branch" size={15} />
-                    子代理
-                  </button>
-                </div>
-              )}
-              <button data-testid="settings" onClick={() => dialog("settings")}>
-                <Icon n="settings" />
-                设置
-              </button>
-            </footer>
-          </nav>
+          <WorkbenchNav
+            activeId={pid}
+            projects={projects.map((pr) => ({
+              id: pr.id,
+              label: ui.projectLabels?.[pr.id] || pr.name,
+              loading: !!pendingPages[pr.id],
+              hasMore: pages[pr.id]?.nextOffset != null,
+              rows: sideRows(pr).map((r) => {
+                const state = r.live ? live(r.live) : null;
+                return {
+                  ...r,
+                  selected:
+                    v?.key === r.key ||
+                    (!!r.id &&
+                      v?.pid === pr.id &&
+                      (v?.tid === r.id ||
+                        (!!v?.sid && live(v.sid).thread === r.id))),
+                  activity: state?.asks.length
+                    ? "approval"
+                    : state?.status === "running" ||
+                        state?.status === "finishing"
+                      ? "busy"
+                      : undefined,
+                };
+              }),
+            }))}
+            opening={isAdd}
+            onProject={(id) => {
+              const pr = projects.find((x) => x.id === id);
+              if (pr) navigateProject(pr);
+            }}
+            onThread={(id, key) => {
+              const pr = projects.find((x) => x.id === id);
+              if (pr) {
+                const row = sideRows(pr, true).find((x) => x.key === key);
+                if (row) goRow(pr, row);
+              }
+            }}
+            onThreadAction={(id, key, action) => {
+              const pr = projects.find((x) => x.id === id);
+              if (pr) {
+                const row = sideRows(pr, true).find((x) => x.key === key);
+                if (row) threadAction(id, row.id, row.title, action);
+              }
+            }}
+            onMore={(id) => {
+              const offset = pages[id]?.nextOffset;
+              if (offset != null) void page(id, offset);
+            }}
+            onOpen={() => void add()}
+            onNew={newThread}
+            onSearch={openSearch}
+            onSkills={() => dialog("skills")}
+            onAgents={() => dialog("agents")}
+            onSettings={() => dialog("settings")}
+          />
         </>
       )}
       <Conversation
+        key={visibleView?.key || "empty"}
         v={visibleView}
+        composeFocus={
+          focusConversation?.key === visibleView?.key
+            ? focusConversation?.revision || 0
+            : 0
+        }
+        consumeComposeFocus={() => setFocusConversation(null)}
+        reviewing={reviews}
+        favorite={!!ui.favoriteThreads?.includes(dk)}
+        hidden={!!ui.archivedThreads?.includes(dk)}
+        projectOpening={isAdd}
         project={
           p ? { ...p, name: ui.projectLabels?.[p.id] || p.name } : undefined
         }
@@ -1374,13 +1438,17 @@ function App() {
           armed.current.delete(sid);
           queueDue.current.delete(sid);
         }}
-        manage={() => {
-          if (v)
-            editMeta(
-              "thread",
-              dk,
-              v.label || (v.sid && live(v.sid).title) || "会话",
-            );
+        manage={(action) => {
+          if (v && p) {
+            const tid = v.tid || (v.sid && live(v.sid).thread);
+            if (tid)
+              threadAction(
+                p.id,
+                tid,
+                v.label || (v.sid && live(v.sid).title) || "会话",
+                action,
+              );
+          }
         }}
       />
       {reviews && p && (
@@ -1414,7 +1482,12 @@ function App() {
         />
       )}
       {dlg === "search" && (
-        <Dialog label="查找会话" close={() => dialog("")}>
+        <Dialog
+          label="查找会话"
+          size="regular"
+          description="按标题查找已载入的会话。"
+          close={() => dialog("")}
+        >
           <label className="search-box">
             <Icon n="search" />
             <input
@@ -1442,7 +1515,7 @@ function App() {
                 .map((r) => (
                   <button key={r.key} onClick={() => goRow(pr, r)}>
                     <span>{r.title}</span>
-                    <small>{pr.name}</small>
+                    <small>{ui.projectLabels?.[pr.id] || pr.name}</small>
                   </button>
                 )),
             )}
@@ -1470,243 +1543,39 @@ function App() {
         </Dialog>
       )}
       {dlg === "manage" && mg && (
-        <Dialog
-          label={mg.kind === "thread" ? "整理会话" : "整理项目"}
+        <RenameDialog
+          kind={mg.kind}
+          name={menuName}
+          targetName={mg.name}
+          onName={setMenuName}
+          busy={metaBusy}
+          error={metaProblem}
+          save={() => void rename()}
           close={() => dialog("")}
-        >
-          <div className="settings-body">
-            <form
-              className="name-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void rename();
-              }}
-            >
-              <label>
-                {mg.kind === "thread" ? "共享会话标题" : "桌面显示名称"}
-                <input
-                  maxLength={mg.kind === "thread" ? 112 : 400}
-                  value={menuName}
-                  autoFocus
-                  onChange={(e) => setMenuName(e.target.value)}
-                />
-              </label>
-              <button disabled={metaBusy} className="primary">
-                保存名称
-              </button>
-            </form>
-            {metaProblem && (
-              <p role="alert" className="inline-error">
-                {metaProblem}
-              </p>
-            )}
-            {mg.kind === "thread" && (
-              <div className="organize-actions">
-                {(["favoriteThreads", "archivedThreads"] as const).map(
-                  (k, i) => {
-                    const active = ui[k]?.includes(mg.id) || false;
-                    return (
-                      <button
-                        key={k}
-                        aria-pressed={active}
-                        onClick={() => {
-                          setLocal((o) => ({
-                            ...o,
-                            [k]: active
-                              ? (o[k] || []).filter((id) => id !== mg.id)
-                              : [...(o[k] || []), mg.id],
-                          }));
-                          dialog("");
-                        }}
-                      >
-                        {i
-                          ? active
-                            ? "在侧栏恢复显示"
-                            : "在桌面隐藏"
-                          : active
-                            ? "取消收藏"
-                            : "收藏会话"}
-                      </button>
-                    );
-                  },
-                )}
-              </div>
-            )}
-            <p className="minor">
-              {mg.kind === "thread"
-                ? "标题和 CLI 共用。收藏和隐藏仅影响桌面导航，不删除历史。"
-                : "项目名称仅用于桌面显示，不改磁盘目录。"}
-            </p>
-          </div>
-        </Dialog>
+        />
       )}
       {dlg === "settings" && (
-        <Dialog label="设置" close={() => dialog("")}>
-          <div className="settings-body">
-            <h3>外观</h3>
-            <div className="themes">
-              {(["system", "light", "dark"] as const).map((t, i) => (
-                <button
-                  key={t}
-                  className={(ui.theme || "system") === t ? "selected" : ""}
-                  aria-pressed={(ui.theme || "system") === t}
-                  onClick={() => setLocal((o) => ({ ...o, theme: t }))}
-                >
-                  <Icon n={(["screen", "sun", "moon"] as const)[i]} />
-                  {["跟随系统", "浅色", "深色"][i]}
-                </button>
-              ))}
-            </div>
-            {p && (
-              <>
-                <h3>模型与权限</h3>
-                {settingsProblem && (
-                  <p role="alert" className="inline-error">
-                    {settingsProblem}
-                  </p>
-                )}
-                {settings ? (
-                  <>
-                    <label className="setting-row">
-                      默认模型配置
-                      <select
-                        disabled={
-                          settingsBusy || settings.profiles.length === 0
-                        }
-                        value={settings.defaultProfile || ""}
-                        onChange={(e) => void saveProfile(e.target.value)}
-                      >
-                        <option value="" disabled>
-                          未选择
-                        </option>
-                        {settings.profiles.map((pr) => (
-                          <option key={pr.id} value={pr.id}>
-                            {pr.id} · {pr.model}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="setting-row">
-                      新会话默认权限
-                      <select
-                        disabled={settingsBusy}
-                        value={settings.permission}
-                        onChange={(e) => void changePermission(e.target.value)}
-                      >
-                        {["ask", "auto", "full_access"].map((x, i) => (
-                          <option key={x} value={x}>
-                            {
-                              [
-                                "询问 · Ask",
-                                "自动 · Auto",
-                                "完全访问 · Full access",
-                              ][i]
-                            }
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    {!settings.profiles.length && (
-                      <p className="minor">
-                        还没有可见的模型配置。请先在 CBA CLI/TUI
-                        配置接入和模型，再重新打开设置。
-                      </p>
-                    )}
-                    <p className="minor">
-                      仅影响新会话，与 CLI 共享。放宽权限前系统会再次确认。
-                    </p>
-                    {settings.profiles
-                      .filter((x) => x.id === settings.defaultProfile)
-                      .map((x) => (
-                        <div className="model-details" key={x.id}>
-                          {[
-                            ["接入", x.service],
-                            ["后端", x.backend],
-                            ["协议", x.protocol],
-                            ["推理配置", effortOf(x.reasoning)],
-                          ]
-                            .filter((pair) => pair[1])
-                            .map(([l, t]) => (
-                              <div key={l}>
-                                <span>{l}</span>
-                                <code>{t}</code>
-                              </div>
-                            ))}
-                          {x.credentialStatus && (
-                            <p
-                              className={
-                                "credential-help " +
-                                (x.credentialStatus === "env_missing"
-                                  ? "missing"
-                                  : "")
-                              }
-                            >
-                              {
-                                {
-                                  env_missing:
-                                    "桌面进程未继承此模型所需的环境凭据。请配置后从相同环境重新打开 Desktop。",
-                                  unverified: "凭据尚未验证，未发起联网测试。",
-                                  not_required:
-                                    "此接入不要求环境凭据，未发起联网测试。",
-                                  unknown: "无法离线判断此接入的凭据状态。",
-                                }[x.credentialStatus]
-                              }
-                            </p>
-                          )}
-                          {!!x.reasoningLevels?.length && (
-                            <label className="setting-row">
-                              推理等级
-                              <select
-                                value={effortOf(x.reasoning)}
-                                disabled={settingsBusy}
-                                onChange={(e) =>
-                                  void changeReasoning(x.id, e.target.value)
-                                }
-                              >
-                                {!x.reasoningLevels.includes(
-                                  effortOf(x.reasoning),
-                                ) && (
-                                  <option
-                                    value={effortOf(x.reasoning)}
-                                    disabled
-                                  >
-                                    {effortOf(x.reasoning) || "服务默认"}
-                                  </option>
-                                )}
-                                {x.reasoningLevels.map((l) => (
-                                  <option key={l}>{l}</option>
-                                ))}
-                              </select>
-                            </label>
-                          )}
-                        </div>
-                      ))}
-                  </>
-                ) : (
-                  settingsBusy && <p className="minor">正在读取本地配置…</p>
-                )}
-                <h3>工作区</h3>
-                <div className="setting-row path-row">
-                  <span>{p.name}</span>
-                  <code>{p.path}</code>
-                </div>
-                <button
-                  data-testid="project-rename"
-                  onClick={() =>
-                    editMeta(
-                      "project",
-                      p.id,
-                      ui.projectLabels?.[p.id] || p.name,
-                    )
-                  }
-                >
-                  设置项目显示名称
-                </button>
-                <p className="minor">已有的 Git 工作树可以作为独立项目打开。</p>
-              </>
-            )}
-          </div>
-        </Dialog>
+        <SettingsDialog
+          theme={ui.theme || "system"}
+          setTheme={(theme) => setLocal((old) => ({ ...old, theme }))}
+          project={
+            p
+              ? { label: ui.projectLabels?.[p.id] || p.name, path: p.path }
+              : undefined
+          }
+          settings={settings}
+          busy={settingsBusy}
+          error={settingsProblem}
+          retry={() => setSettingsRetry((n) => n + 1)}
+          close={() => dialog("")}
+          onProfile={(id) => void saveProfile(id)}
+          onPermission={(mode) => void changePermission(mode)}
+          onReasoning={(id, effort) => void changeReasoning(id, effort)}
+          onRenameProject={() => {
+            if (p)
+              editMeta("project", p.id, ui.projectLabels?.[p.id] || p.name);
+          }}
+        />
       )}
     </div>
   );

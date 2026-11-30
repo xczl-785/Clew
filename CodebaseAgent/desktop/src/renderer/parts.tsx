@@ -1,9 +1,10 @@
-import React, { memo, useEffect, useRef, useState } from "react";
+import React, { memo, useId, useLayoutEffect, useRef } from "react";
 import type { Item, Approval } from "./session";
 import { Rich, CopyText } from "./rich";
 import { approvalContext } from "./approval";
 export { Rich };
 import { detail } from "./session";
+import "./dialogs-polish.css";
 
 export type IconName =
   | "side"
@@ -173,7 +174,7 @@ export function IB({
   n,
   label,
   onClick,
-  active = false,
+  active,
   test,
   disabled = false,
 }: {
@@ -189,6 +190,7 @@ export function IB({
       type="button"
       className={"ib" + (active ? " active" : "")}
       aria-label={label}
+      aria-pressed={active}
       title={label}
       onClick={onClick}
       data-testid={test}
@@ -202,57 +204,98 @@ export function Dialog({
   label,
   close,
   children,
+  size,
+  description,
+  onEscape,
 }: {
   label: string;
   close: () => void;
   children: React.ReactNode;
+  size?: "compact" | "regular" | "wide";
+  description?: string;
+  onEscape?: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  const title = useRef<HTMLHeadingElement>(null);
+  const outsidePress = useRef(false);
+  const headingId = useId();
+  const descriptionId = useId();
+  useLayoutEffect(() => {
     const d = ref.current;
-    if (d && !d.open) d.showModal();
+    if (!d || d.open) return;
+    const previous = document.activeElement;
+    d.showModal();
+    const first = d.querySelector<HTMLElement>(
+      "[data-dialog-focus], .search-box input:not(:disabled), .name-form input:not(:disabled)",
+    );
+    (first ?? title.current)?.focus({ preventScroll: true });
     return () => {
-      if (d?.open) d.close();
+      d.close();
+      if (
+        document.activeElement === document.body &&
+        previous instanceof HTMLElement &&
+        previous.isConnected &&
+        !d.contains(previous)
+      )
+        previous.focus({ preventScroll: true });
     };
   }, []);
+  const isBackdrop = (e: React.MouseEvent<HTMLDialogElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return (
+      e.target === e.currentTarget &&
+      (e.clientX < r.left ||
+        e.clientX > r.right ||
+        e.clientY < r.top ||
+        e.clientY > r.bottom)
+    );
+  };
   return (
     <dialog
+      className="desktop-dialog"
+      data-dialog-size={size}
       ref={ref}
-      aria-label={label}
+      aria-labelledby={headingId}
+      aria-describedby={description ? descriptionId : undefined}
       onCancel={(e) => {
         e.preventDefault();
-        close();
+        (onEscape ?? close)();
+      }}
+      onPointerDown={(e) => {
+        outsidePress.current = e.button === 0 && isBackdrop(e);
       }}
       onClick={(e) => {
-        if (e.target === ref.current) {
-          const r = ref.current!.getBoundingClientRect();
-          if (
-            e.clientX < r.left ||
-            e.clientX > r.right ||
-            e.clientY < r.top ||
-            e.clientY > r.bottom
-          )
-            close();
-        }
+        if (outsidePress.current && isBackdrop(e)) close();
+        outsidePress.current = false;
       }}
     >
       <header className="dialog-title">
-        <h2>{label}</h2>
+        <div className="desktop-dialog-heading">
+          <h2 id={headingId} ref={title} tabIndex={-1}>
+            {label}
+          </h2>
+          {description && <p id={descriptionId}>{description}</p>}
+        </div>
         <IB n="close" label="关闭" onClick={close} />
       </header>
-      {children}
+      <div className="desktop-dialog-body">{children}</div>
     </dialog>
   );
 }
 export const Message = memo(function Message({ item }: { item: Item }) {
   return item.kind === "tool" || item.kind === "process" ? (
-    <details className={"activity" + (item.error ? " error" : "")}>
+    <details
+      className={"activity message-activity" + (item.error ? " error" : "")}
+    >
       <summary>
         <Icon n={item.kind === "tool" ? "terminal" : "layers"} size={15} />
-        {item.kind === "tool" ? item.text : "工作过程"}
+        <span className="message-activity-title">
+          {item.kind === "tool" ? item.text : "工作过程"}
+        </span>
+        {item.error && <small>失败</small>}
         <Icon n="right" size={12} />
       </summary>
-      <div>
+      <div className="message-activity-body">
         <Rich
           text={
             item.detail ?? (item.kind === "process" ? item.text : "尚无输出")
@@ -285,27 +328,66 @@ export function Ask({
 }) {
   const context = approvalContext(a);
   return (
-    <section className="approval" role="group" aria-label="待审批的操作">
+    <section
+      className="approval approval-card"
+      role="group"
+      aria-label="待审批的操作"
+      aria-busy={disabled}
+    >
       <h3>
-        <Icon n="lock" />
+        <span className="approval-mark">
+          <Icon n="lock" size={16} />
+        </span>
         允许这次操作？
       </h3>
-      <p>
-        <code>{a.tool}</code> {context.target}
+      <p className="approval-target">
+        <code>{a.tool}</code> <span>{context.target}</span>
       </p>
-      {a.reason && <p>{a.reason}</p>}
-      {context.rights.length > 0 && <p>{context.rights.join(" · ")}</p>}
-      <details>
-        <summary>操作详情</summary>
-        <pre>{detail(a.arguments)}</pre>
-        {[a.scope, a.extra, a.policy]
-          .filter((v) => v != null && v !== false)
-          .map((v, i) => (
-            <pre key={i}>{detail(v)}</pre>
+      {context.rights.length > 0 && (
+        <ul className="approval-rights" aria-label="请求的权限">
+          {context.rights.map((right) => (
+            <li key={right}>{right}</li>
           ))}
+        </ul>
+      )}
+      {a.reason && (
+        <p
+          className="approval-reason"
+          tabIndex={a.reason.length > 220 ? 0 : undefined}
+        >
+          {a.reason}
+        </p>
+      )}
+      <details className="approval-card-details">
+        <summary>
+          <Icon n="right" size={12} />
+          操作详情
+        </summary>
+        <div
+          className="approval-card-detail-body"
+          tabIndex={0}
+          aria-label="操作详情正文"
+        >
+          {(
+            [
+              ["操作参数", a.arguments],
+              ["宿主权限范围", a.scope],
+              ["额外权限", a.extra],
+              ["命令策略", a.policy],
+            ] as const
+          ).map(([label, value]) =>
+            value != null && value !== false ? (
+              <section key={label}>
+                <h4>{label}</h4>
+                <pre>{detail(value)}</pre>
+              </section>
+            ) : null,
+          )}
+        </div>
       </details>
       <div className="approval-actions">
         <button
+          type="button"
           disabled={disabled}
           data-testid="approve-once"
           onClick={() => answer("once")}
@@ -314,6 +396,7 @@ export function Ask({
           允许一次
         </button>
         <button
+          type="button"
           disabled={disabled}
           data-testid="approve-deny"
           onClick={() => answer("deny")}
@@ -321,6 +404,7 @@ export function Ask({
           拒绝
         </button>
         <button
+          type="button"
           disabled={disabled}
           onClick={() => answer("abort")}
           className="plain"

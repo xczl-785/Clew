@@ -1,33 +1,53 @@
-import React, { useEffect, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { Patch, Project, Review } from "../shared";
 import { Icon, IB } from "./parts";
+import "./review-polish.css";
+
 export const errText = (e: unknown) =>
   String(e instanceof Error ? e.message : e).replace(
     /^Error invoking remote method '[^']+': (?:Error: )?/,
     "",
   );
-export function diffLines(patch: string) {
+
+const PAGE_SIZE = 150;
+type DiffLine = {
+  i: number;
+  text: string;
+  kind: "chunk" | "meta" | "add" | "del" | "context";
+  old: string;
+  now: string;
+};
+
+/** Parse only the existing unified patch. Hunk counts distinguish metadata from
+ * actual edited lines beginning with "++ " or "-- ". */
+export function diffLines(patch: string): DiffLine[] {
+  if (!patch) return [];
   let old = 0,
-    now = 0;
-  return patch.split("\n").map((text, i) => {
-    const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(text);
+    now = 0,
+    oldLeft = 0,
+    newLeft = 0;
+  const rows = patch.split("\n");
+  if (rows.at(-1) === "") rows.pop();
+  return rows.map((text, i) => {
+    const h = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(text);
     if (h) {
       old = Number(h[1]);
-      now = Number(h[2]);
+      oldLeft = h[2] === undefined ? 1 : Number(h[2]);
+      now = Number(h[3]);
+      newLeft = h[4] === undefined ? 1 : Number(h[4]);
       return { i, text, kind: "chunk", old: "", now: "" };
     }
-    if (
-      (!old && !now) ||
-      /^(?:diff --git|index |--- |\+\+\+ |\\ No newline|new file mode|deleted file mode)/.test(
-        text,
-      )
-    )
-      return { i, text, kind: "meta", old: "", now: "" };
-    if (text.startsWith("+"))
+    if (text.startsWith("+") && newLeft > 0) {
+      newLeft--;
       return { i, text, kind: "add", old: "", now: String(now++) };
-    if (text.startsWith("-"))
+    }
+    if (text.startsWith("-") && oldLeft > 0) {
+      oldLeft--;
       return { i, text, kind: "del", old: String(old++), now: "" };
-    if (text.startsWith(" "))
+    }
+    if (text.startsWith(" ") && oldLeft > 0 && newLeft > 0) {
+      oldLeft--;
+      newLeft--;
       return {
         i,
         text,
@@ -35,9 +55,61 @@ export function diffLines(patch: string) {
         old: String(old++),
         now: String(now++),
       };
+    }
     return { i, text, kind: "meta", old: "", now: "" };
   });
 }
+
+/** For text hunks, omit redundant transport headers before the first hunk.
+ * Without hunks those records are the only evidence of metadata-only changes. */
+export function visibleDiffLines(patch: string): DiffLine[] {
+  const rows = diffLines(patch);
+  const firstHunk = rows.findIndex((l) => l.kind === "chunk");
+  if (firstHunk < 0) return rows;
+  return rows.filter(
+    (l, i) =>
+      i >= firstHunk ||
+      l.kind !== "meta" ||
+      !/^(diff --git |index |--- |\+\+\+ )/.test(l.text),
+  );
+}
+
+type ChangedFile = Review["files"][number];
+function statusLabel(f: ChangedFile) {
+  if (f.status === "??") return "未跟踪";
+  if (f.status.includes("U") || /^(AA|DD)$/.test(f.status)) return "冲突";
+  if (f.status[1] === "D" || (f.status[0] === "D" && !f.unstaged))
+    return "已删除";
+  if (f.status.includes("A")) return "新增";
+  return "修改";
+}
+const pathParts = (file: string) => {
+  const index = file.lastIndexOf("/");
+  return {
+    name: file.slice(index + 1),
+    parent: index < 0 ? "" : file.slice(0, index),
+  };
+};
+
+function ReviewEmpty({
+  icon,
+  title,
+  description,
+}: {
+  icon: "branch" | "check" | "diff" | "file";
+  title: string;
+  description: string;
+}) {
+  return (
+    <div className="review-empty">
+      <Icon n={icon} size={20} />
+      <strong>{title}</strong>
+      <p>{description}</p>
+    </div>
+  );
+}
+type LineNote = { row: number; line: string; body: string; file: string };
+
 export function ReviewPane({
   project,
   close,
@@ -47,250 +119,467 @@ export function ReviewPane({
   close: () => void;
   onNote: (s: string) => void;
 }) {
-  const [refresh, tick] = useState(0),
-    [review, rev] = useState<Review | null>(null),
-    [file, pick] = useState<string | null>(null),
-    [patch, setPatch] = useState<Patch | null>(null),
-    [problem, fail] = useState(""),
-    [range, setRange] = useState(0),
-    [note, noteAt] = useState<{ line: string; body: string } | null>(null);
+  const [refresh, tick] = useState(0);
+  const [review, rev] = useState<Review | null>(null);
+  const [file, pick] = useState<string | null>(null);
+  const [patch, setPatch] = useState<Patch | null>(null);
+  const [listProblem, failList] = useState("");
+  const [patchProblem, failPatch] = useState("");
+  const [editorProblem, failEditor] = useState("");
+  const [editorPending, setEditorPending] = useState(false);
+  const [range, setRange] = useState(0);
+  const [note, noteAt] = useState<LineNote | null>(null);
+  const [showFiles, show] = useState(true);
+  const [wrap, setWrap] = useState(false);
+  const code = useRef<HTMLDivElement>(null);
+  const noteAnchor = useRef<HTMLButtonElement | null>(null);
+  const noteInput = useRef<HTMLTextAreaElement | null>(null);
+  const editorSequence = useRef(0);
+
   useEffect(() => {
     let ok = true;
-    rev(null);
-    fail("");
     void window.cba
       .reviewFiles(project.id)
       .then((r) => {
-        if (ok) {
-          rev(r);
-          pick((p) => (r.files.some((f) => f.path === p) ? p : null));
-        }
+        if (!ok) return;
+        rev(r);
+        pick((p) => (r.files.some((f) => f.path === p) ? p : null));
       })
       .catch((e) => {
-        if (ok) fail(errText(e));
+        if (ok) failList(errText(e));
       });
     return () => {
       ok = false;
     };
   }, [project.id, refresh]);
+
   useEffect(() => {
     let ok = true;
-    setPatch(null);
-    setRange(0);
-    noteAt(null);
     if (file)
       void window.cba
         .reviewPatch(project.id, file)
         .then((p) => {
-          if (ok) setPatch(p);
+          if (ok && p.path === file) setPatch(p);
         })
         .catch((e) => {
-          if (ok) fail(errText(e));
+          if (ok) failPatch(errText(e));
         });
     return () => {
       ok = false;
     };
   }, [project.id, file, refresh]);
-  const lines = React.useMemo(() => diffLines(patch?.patch || ""), [patch]);
+
+  function keepDraft() {
+    if (!note?.body.trim()) return false;
+    noteInput.current?.focus();
+    return true;
+  }
+  function select(next: string) {
+    if (next === file || keepDraft()) return;
+    noteAt(null);
+    pick(next);
+    setPatch(null);
+    setRange(0);
+    failPatch("");
+    failEditor("");
+    setEditorPending(false);
+    editorSequence.current++;
+  }
+  function refreshNow() {
+    if (keepDraft()) return;
+    rev(null);
+    setPatch(null);
+    setRange(0);
+    noteAt(null);
+    failList("");
+    failPatch("");
+    failEditor("");
+    setEditorPending(false);
+    editorSequence.current++;
+    tick((x) => x + 1);
+  }
+  function page(next: number) {
+    if (keepDraft()) return;
+    setRange(next);
+    code.current?.scrollTo({ top: 0, left: 0 });
+  }
+  function dismissNote() {
+    noteAt(null);
+    noteAnchor.current?.focus();
+  }
   const selected = review?.files.find((f) => f.path === file);
+  const displayedPatch = patch?.path === selected?.path ? patch : null;
+  const lines = useMemo(
+    () => visibleDiffLines(displayedPatch?.patch || ""),
+    [displayedPatch],
+  );
+  const added = useMemo(
+    () => lines.filter((l) => l.kind === "add").length,
+    [lines],
+  );
+  const removed = useMemo(
+    () => lines.filter((l) => l.kind === "del").length,
+    [lines],
+  );
+  const path = selected ? pathParts(selected.path) : null;
+  const editable =
+    !!selected &&
+    statusLabel(selected) !== "已删除" &&
+    !!displayedPatch &&
+    !displayedPatch.binary &&
+    !displayedPatch?.patch.startsWith("(untracked symbolic link");
+
+  async function openEditor() {
+    if (!selected || !editable || editorPending) return;
+    failEditor("");
+    setEditorPending(true);
+    const visit = ++editorSequence.current;
+    try {
+      await window.cba.openReviewFile(project.id, selected.path);
+    } catch (e) {
+      if (visit === editorSequence.current) failEditor(errText(e));
+    } finally {
+      if (visit === editorSequence.current) setEditorPending(false);
+    }
+  }
+
   return (
-    <aside className="review-panel" aria-label="改动审阅">
-      <header className="pane-head">
-        <h2>
-          <Icon n="diff" />
+    <aside className="review-panel review-polish" aria-label="改动审阅">
+      <header className="pane-head review-bar">
+        <h2 className="review-tab">
+          <Icon n="diff" size={16} />
           更改
         </h2>
         <span className="grow" />
-        <IB n="refresh" label="刷新更改" onClick={() => tick((x) => x + 1)} />
-        <IB n="close" label="关闭审阅" onClick={close} />
+        <IB n="refresh" label="刷新更改" onClick={refreshNow} />
+        <IB
+          n="close"
+          label="关闭审阅"
+          onClick={() => {
+            if (!keepDraft()) close();
+          }}
+        />
       </header>
-      <div className="review-body">
-        <div className="section-caption">
-          本地工作树
-          {review?.kind === "git" && (
-            <span>
-              {review.files.length}
-              {review.truncated ? "+" : ""} 个文件
-            </span>
-          )}
+      <div className="review-body review-flow">
+        <div
+          className="review-scope"
+          title="涵盖整个本地工作树的未提交修改，包括你和 CBA 的改动，不只这一轮。"
+        >
+          <Icon n="branch" size={14} />
+          <strong>整个本地工作树</strong>
+          <span>未提交的更改</span>
         </div>
-        {problem && (
-          <p className="inline-error" role="alert">
-            {problem}
+        {listProblem && (
+          <p className="review-alert" role="alert">
+            {listProblem}
           </p>
         )}
-        {!review && !problem && <p className="muted">正在读取更改…</p>}
+        {!review && !listProblem && (
+          <p className="review-helper" role="status">
+            正在读取更改…
+          </p>
+        )}
         {review?.kind === "not-repo" && (
-          <div className="pane-empty">
-            <Icon n="branch" size={25} />
-            <b>当前项目不是 Git 仓库</b>
-            <p>可在已有 Git 项目中审阅更改。</p>
-          </div>
+          <ReviewEmpty
+            icon="branch"
+            title="当前项目不是 Git 仓库"
+            description="打开已有 Git 工作区，即可查看未提交的更改。"
+          />
         )}
         {review?.kind === "git" && review.files.length === 0 && (
-          <div className="pane-empty">
-            <Icon n="check" size={25} />
-            <b>工作树干净</b>
-            <p>有未提交的更改时，文件会出现在这里。</p>
-          </div>
+          <ReviewEmpty
+            icon="check"
+            title="没有未提交的更改"
+            description="你和 CBA 的本地改动都会显示在这里。"
+          />
         )}
         {!!review?.files.length && (
-          <>
-            <p className="minor">包括你和 Agent 的未提交更改。</p>
-            <div className="file-list">
-              {review.files.map((f) => (
-                <button
-                  data-testid="review-file"
-                  className={"file-row" + (file === f.path ? " selected" : "")}
-                  onClick={() => {
-                    pick(f.path);
-                    fail("");
-                  }}
-                  key={f.path}
-                  title={f.path}
-                >
-                  <Icon n="file" size={15} />
-                  <span dir="auto">{f.path}</span>
-                  <small
-                    className={f.status.includes("D") ? "deletion" : "addition"}
+          <div className="review-files">
+            <button
+              type="button"
+              className="review-files-toggle"
+              aria-expanded={showFiles}
+              aria-controls="review-file-list"
+              onClick={() => show((v) => !v)}
+            >
+              <Icon n={showFiles ? "down" : "right"} size={13} />
+              <strong>文件</strong>
+              <span>
+                {review.files.length}
+                {review.truncated ? "+" : ""}
+              </span>
+            </button>
+            <div
+              className="review-file-list"
+              id="review-file-list"
+              hidden={!showFiles}
+            >
+              {review.files.map((f) => {
+                const display = pathParts(f.path),
+                  label = statusLabel(f);
+                return (
+                  <button
+                    type="button"
+                    data-testid="review-file"
+                    aria-pressed={file === f.path}
+                    className="review-file-option"
+                    onClick={() => select(f.path)}
+                    key={f.path}
+                    title={f.path}
                   >
-                    {f.status.trim() || "M"}
-                  </small>
-                </button>
-              ))}
+                    <Icon n="file" size={14} />
+                    <span className="review-file-path">
+                      <bdi>{display.name}</bdi>
+                      {display.parent && (
+                        <small dir="auto">{display.parent}</small>
+                      )}
+                    </span>
+                    <small className="review-file-status" data-status={label}>
+                      {label}
+                    </small>
+                  </button>
+                );
+              })}
             </div>
-            {review.truncated && (
-              <p className="minor">文件太多，清单仅显示前一部分。</p>
+            {showFiles && review.truncated && (
+              <p className="review-helper">文件太多，清单仅显示一部分。</p>
             )}
-          </>
+          </div>
         )}
-        {file && (
-          <section className="patch">
-            <div className="patch-title">
-              <h3 title={file}>{file}</h3>
-              <IB
-                n="arrow"
-                label="在编辑器打开"
-                test="review-open-editor"
-                onClick={() =>
-                  void window.cba
-                    .openReviewFile(project.id, file)
-                    .catch((e) => fail(errText(e)))
-                }
-              />
+        {review?.files.length && !selected ? (
+          <ReviewEmpty
+            icon="diff"
+            title="选择文件查看差异"
+            description="这里显示完整工作树相对于基线的文本更改。"
+          />
+        ) : null}
+        {selected && path && (
+          <section className="review-diff" aria-label="当前文件">
+            <div className="review-diff-header">
+              <div className="review-file-heading">
+                <h3 title={selected.path}>
+                  <bdi>{path.name}</bdi>
+                </h3>
+                {path.parent && <span dir="auto">{path.parent}</span>}
+              </div>
+              {!!(added || removed) && (
+                <span
+                  className="review-summary"
+                  title={
+                    displayedPatch?.truncated
+                      ? "仅统计已加载的差异"
+                      : "当前文件的新增和删除行数"
+                  }
+                >
+                  {displayedPatch?.truncated && (
+                    <span className="review-count-label">预览</span>
+                  )}
+                  {added > 0 && <span className="addition">+{added}</span>}
+                  {removed > 0 && <span className="deletion">−{removed}</span>}
+                </span>
+              )}
+              {editable && (
+                <IB
+                  n="arrow"
+                  label="在编辑器打开"
+                  test="review-open-editor"
+                  disabled={editorPending}
+                  onClick={() => void openEditor()}
+                />
+              )}
             </div>
-            {selected && (
-              <p className="minor">
-                {[
-                  selected.staged ? "已暂存" : "",
-                  selected.unstaged ? "未暂存" : "",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
+            <div className="review-diff-subhead">
+              <span>
+                {selected.status === "??"
+                  ? "未跟踪"
+                  : [selected.staged && "已暂存", selected.unstaged && "未暂存"]
+                      .filter(Boolean)
+                      .join(" · ")}
+              </span>
+              {displayedPatch?.truncated && (
+                <span className="review-limit" title="部分内容未加载。">
+                  预览已截断
+                </span>
+              )}
+              {lines.length > 0 && !displayedPatch?.binary && (
+                <button
+                  type="button"
+                  aria-pressed={wrap}
+                  className="review-wrap"
+                  onClick={() => setWrap((v) => !v)}
+                >
+                  长行换行
+                </button>
+              )}
+            </div>
+            {patchProblem && (
+              <p className="review-alert" role="alert">
+                {patchProblem}
               </p>
             )}
-            {!patch && !problem && <p className="minor">正在读取差异…</p>}
-            {patch?.binary && <p>二进制文件，无文本预览。</p>}
-            {patch && !patch.binary && (
+            {editorProblem && (
+              <p className="review-alert" role="alert">
+                {editorProblem}
+              </p>
+            )}
+            {!displayedPatch && !patchProblem && (
+              <p className="review-helper" role="status">
+                正在读取差异…
+              </p>
+            )}
+            {displayedPatch?.binary && (
+              <ReviewEmpty
+                icon="file"
+                title="二进制文件"
+                description="此文件没有可显示的文本差异。"
+              />
+            )}
+            {displayedPatch && !displayedPatch.binary && lines.length === 0 && (
+              <p className="review-helper">没有可显示的文本差异。</p>
+            )}
+            {displayedPatch && !displayedPatch.binary && lines.length > 0 && (
               <>
-                {patch.patch ? (
-                  <>
-                    <div
-                      className="patch-code"
-                      tabIndex={0}
-                      aria-label="文件差异"
-                    >
-                      {lines.slice(range, range + 150).map((l) => (
-                        <div key={l.i} className={"code-line " + l.kind}>
-                          {l.now || l.old ? (
+                <div
+                  ref={code}
+                  className="review-code"
+                  data-wrap={wrap}
+                  tabIndex={0}
+                  aria-label="文件差异"
+                >
+                  {lines.slice(range, range + PAGE_SIZE).map((l) => {
+                    const line = l.now || l.old,
+                      active = note?.row === l.i && note.file === selected.path;
+                    return (
+                      <Fragment key={l.i}>
+                        <div className={"code-line review-line " + l.kind}>
+                          <span className="review-line-col" aria-hidden="true">
+                            {l.old}
+                          </span>
+                          <span className="review-line-col" aria-hidden="true">
+                            {l.now}
+                          </span>
+                          {line ? (
                             <button
-                              className="line-number"
-                              title="针对这一行写反馈"
+                              type="button"
+                              className="review-line-action"
+                              aria-expanded={active}
                               aria-label={
-                                "给第 " + (l.now || l.old) + " 行写反馈"
+                                "给第 " +
+                                line +
+                                " 行写反馈" +
+                                (l.now ? "（新）" : "（旧）")
                               }
-                              onClick={() =>
+                              title={
+                                "针对这一行写反馈（" +
+                                (l.now ? "新 " : "旧 ") +
+                                line +
+                                "）"
+                              }
+                              onClick={(e) => {
+                                if (active) {
+                                  dismissNote();
+                                  return;
+                                }
+                                if (keepDraft()) return;
+                                noteAnchor.current = e.currentTarget;
                                 noteAt({
-                                  line:
-                                    (l.now ? "新" : "旧") +
-                                    " " +
-                                    (l.now || l.old),
+                                  row: l.i,
+                                  line: (l.now ? "新 " : "旧 ") + line,
                                   body: "",
-                                })
-                              }
+                                  file: selected.path,
+                                });
+                              }}
                             >
-                              {l.now || l.old}
+                              +
                             </button>
                           ) : (
-                            <span className="line-number" />
+                            <span />
                           )}
-                          <code>
+                          <code dir="ltr">
                             {l.text.slice(0, 4096)}
                             {l.text.length > 4096 ? " …" : ""}
                           </code>
                         </div>
-                      ))}
-                    </div>
-                    {lines.length > 150 && (
-                      <div className="pager">
-                        <button
-                          disabled={range === 0}
-                          onClick={() => setRange((v) => Math.max(0, v - 150))}
-                        >
-                          上页
-                        </button>
-                        <small>
-                          {range + 1}–{Math.min(lines.length, range + 150)} /{" "}
-                          {lines.length}
-                        </small>
-                        <button
-                          disabled={range + 150 >= lines.length}
-                          onClick={() => setRange((v) => v + 150)}
-                        >
-                          下页
-                        </button>
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <p className="minor">没有可显示的文本差异。</p>
+                        {active && note && (
+                          <form
+                            className="review-note"
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              if (!note.body.trim()) return;
+                              onNote(
+                                selected.path +
+                                  "（" +
+                                  note.line +
+                                  " 行）：" +
+                                  note.body.trim(),
+                              );
+                              noteAt(null);
+                            }}
+                          >
+                            <label htmlFor="review-note-input">
+                              对 {note.line} 行的反馈
+                            </label>
+                            <textarea
+                              id="review-note-input"
+                              ref={noteInput}
+                              aria-label={"对 " + note.line + " 行的反馈"}
+                              maxLength={8000}
+                              autoFocus
+                              value={note.body}
+                              placeholder="告诉 CBA 这行有什么问题"
+                              onChange={(e) =>
+                                noteAt({ ...note, body: e.target.value })
+                              }
+                              onKeyDown={(e) => {
+                                if (
+                                  e.key === "Escape" &&
+                                  !e.nativeEvent.isComposing
+                                ) {
+                                  e.stopPropagation();
+                                  dismissNote();
+                                }
+                              }}
+                            />
+                            <div className="review-note-actions">
+                              <button type="button" onClick={dismissNote}>
+                                取消
+                              </button>
+                              <button
+                                className="primary"
+                                disabled={!note.body.trim()}
+                              >
+                                加入对话草稿
+                              </button>
+                            </div>
+                          </form>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </div>
+                {lines.length > PAGE_SIZE && (
+                  <div className="pager review-pager" aria-label="差异分页">
+                    <button
+                      type="button"
+                      disabled={range === 0}
+                      onClick={() => page(range - PAGE_SIZE)}
+                    >
+                      上页
+                    </button>
+                    <small>
+                      {range + 1}–{Math.min(lines.length, range + PAGE_SIZE)} /{" "}
+                      {lines.length}
+                    </small>
+                    <button
+                      type="button"
+                      disabled={range + PAGE_SIZE >= lines.length}
+                      onClick={() => page(range + PAGE_SIZE)}
+                    >
+                      下页
+                    </button>
+                  </div>
                 )}
               </>
-            )}
-            {patch?.truncated && (
-              <p className="minor">预览已截断，请在编辑器中查看完整文件。</p>
-            )}
-            {note && (
-              <form
-                className="line-note"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!note.body.trim()) return;
-                  onNote(
-                    file + "（" + note.line + " 行）：" + note.body.trim(),
-                  );
-                  noteAt(null);
-                }}
-              >
-                <label>
-                  对 {note.line} 行的反馈
-                  <textarea
-                    autoFocus
-                    value={note.body}
-                    onChange={(e) => noteAt({ ...note, body: e.target.value })}
-                  />
-                </label>
-                <button className="primary" disabled={!note.body.trim()}>
-                  加入对话草稿
-                </button>
-                <button
-                  type="button"
-                  className="plain"
-                  onClick={() => noteAt(null)}
-                >
-                  取消
-                </button>
-              </form>
             )}
           </section>
         )}

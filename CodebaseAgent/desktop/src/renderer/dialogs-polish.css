@@ -1,0 +1,521 @@
+/* Shared surfaces only; the conversation shell retains its own layout. */
+.desktop-dialog {
+  --dialog-gutter: 22px;
+  --dialog-width: 510px;
+  background: var(--bg);
+  color: var(--fg);
+  width: min(var(--dialog-width), calc(100vw - 32px));
+  max-width: none;
+  max-height: min(745px, calc(100dvh - 48px));
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+  box-shadow:
+    0 20px 54px #0003,
+    0 3px 12px #0002;
+  overflow: hidden;
+}
+.desktop-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.desktop-dialog:not([data-dialog-size]):has(.name-form),
+.desktop-dialog[data-dialog-size="compact"] {
+  --dialog-width: 440px;
+}
+.desktop-dialog:not([data-dialog-size]):has(.themes),
+.desktop-dialog[data-dialog-size="wide"] {
+  --dialog-width: 620px;
+}
+.desktop-dialog::backdrop {
+  background: rgb(22 25 29 / 23%);
+  backdrop-filter: none;
+}
+.desktop-dialog .dialog-title {
+  flex: none;
+  position: static;
+  gap: 12px;
+  min-height: 58px;
+  padding: 13px var(--dialog-gutter);
+  background: var(--bg);
+  align-items: flex-start;
+}
+.desktop-dialog-heading {
+  flex: auto;
+  min-width: 0;
+  align-self: center;
+}
+.desktop-dialog .desktop-dialog-heading h2 {
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.desktop-dialog-heading p {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.desktop-dialog .desktop-dialog-heading h2:focus {
+  outline: none;
+}
+.desktop-dialog .dialog-title .ib {
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+}
+.desktop-dialog .dialog-title .ib:hover {
+  color: var(--fg);
+  border-color: var(--line);
+}
+.desktop-dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.desktop-dialog .settings-body,
+.desktop-dialog .search-results {
+  padding: 16px var(--dialog-gutter) 20px;
+}
+.desktop-dialog .search-results {
+  max-height: none;
+  overflow: visible;
+  padding-top: 8px;
+}
+.desktop-dialog .desktop-dialog-body > .search-box {
+  margin: 15px var(--dialog-gutter) 8px;
+}
+.desktop-dialog .desktop-dialog-body > .search-hidden {
+  margin-inline: var(--dialog-gutter);
+}
+.desktop-dialog .organize-actions,
+.desktop-dialog .themes {
+  flex-wrap: wrap;
+}
+.desktop-dialog .themes button {
+  flex: 1 1 max-content;
+}
+.desktop-dialog .themes button.selected {
+  background: var(--chip);
+  font-weight: 600;
+}
+.desktop-dialog .setting-row select {
+  min-height: 29px;
+}
+.desktop-dialog .settings-body > h3 {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--fg);
+}
+.desktop-dialog .settings-body > h3:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.desktop-dialog .name-form {
+  margin-top: 0;
+}
+.desktop-dialog .name-form input {
+  min-height: 32px;
+  margin-top: 4px;
+  padding-inline: 8px;
+}
+
+.message.user {
+  padding: 9px 13px;
+  border-radius: 13px;
+}
+.desktop-dialog .ext-log {
+  min-width: 0;
+}
+.message-activity > summary {
+  max-width: 100%;
+  min-height: 28px;
+  padding: 3px 7px;
+  border-radius: 6px;
+}
+.message-activity > summary:hover {
+  color: var(--fg);
+  background: var(--chip);
+}
+.message-activity-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.message-activity > summary > small {
+  color: var(--red);
+  font-size: 11px;
+}
+.message-activity > .message-activity-body {
+  margin-left: 13px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+
+.approval.approval-card {
+  padding: 11px 13px 9px;
+  border-radius: 12px;
+  border-color: color-mix(in srgb, var(--warnedge), var(--line) 24%);
+}
+.approval-card h3 {
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.approval-mark {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--warnedge) 38%, var(--warn));
+  color: var(--amber);
+}
+.approval .approval-target {
+  color: var(--fg);
+}
+.approval .approval-target code {
+  display: inline-block;
+  max-width: 100%;
+  background: color-mix(in srgb, var(--warnedge) 23%, var(--warn));
+}
+.approval-rights {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  padding: 0;
+  margin: 6px 0;
+  list-style: none;
+}
+.approval-rights li {
+  color: var(--fg);
+  border: 1px solid color-mix(in srgb, var(--warnedge) 62%, transparent);
+  background: var(--warn);
+  padding: 1px 7px;
+  border-radius: 100px;
+  font-size: 11px;
+}
+.approval .approval-reason {
+  color: var(--muted);
+  font-size: 12px;
+  max-height: min(14vh, 90px);
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+.approval .approval-card-details {
+  max-height: none;
+  overflow: visible;
+}
+.approval-card-details summary {
+  width: fit-content;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  list-style: none;
+  min-height: 24px;
+  color: var(--fg);
+  border-radius: 4px;
+}
+.approval-card-details summary::-webkit-details-marker,
+.message-activity > summary::-webkit-details-marker {
+  display: none;
+}
+.approval-card-details[open] summary > svg {
+  transform: rotate(90deg);
+}
+.approval-card-detail-body {
+  padding: 3px 1px;
+  min-width: 0;
+  max-height: min(18vh, 145px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.approval-card-detail-body section + section {
+  margin-top: 7px;
+}
+.approval-card-detail-body h4 {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  margin: 1px 0 2px;
+}
+.approval .approval-card-detail-body pre {
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+.approval-card .approval-actions {
+  padding-top: 8px;
+  margin-top: 5px;
+  border-top: 1px solid color-mix(in srgb, var(--warnedge) 60%, transparent);
+  justify-content: flex-start;
+  row-gap: 5px;
+}
+.approval-card .approval-actions > button {
+  min-height: 30px;
+  padding: 4px 10px;
+  white-space: nowrap;
+}
+@media (max-width: 570px), (max-height: 550px) {
+  .desktop-dialog {
+    --dialog-gutter: 15px;
+    width: min(var(--dialog-width), calc(100vw - 24px));
+    max-height: calc(100dvh - 26px);
+    border-radius: 13px;
+  }
+  .desktop-dialog .dialog-title {
+    min-height: 50px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+}
+@media (max-width: 395px) {
+  .desktop-dialog .name-form {
+    flex-wrap: wrap;
+  }
+  .desktop-dialog .name-form label {
+    flex: 1 1 100%;
+  }
+  .desktop-dialog .name-form button {
+    margin-inline-start: auto;
+  }
+  .desktop-dialog .model-details {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Modal forms should read top-to-bottom; only the commit button is prominent. */
+.desktop-dialog[data-dialog-size="compact"] .name-form,
+.desktop-dialog:has(.name-form) .name-form {
+  display: grid;
+  gap: 10px;
+}
+.desktop-dialog .name-form label {
+  font-size: 13px;
+}
+.desktop-dialog .name-form button {
+  justify-self: end;
+  min-height: 32px;
+}
+.desktop-dialog .organize-actions {
+  align-items: center;
+  gap: 5px;
+  border-block-start: 1px solid var(--line);
+  padding-block-start: 8px;
+  margin-block: 10px 8px;
+}
+.desktop-dialog .organize-actions > button {
+  border-color: transparent;
+  color: var(--muted);
+  min-height: 30px;
+}
+.desktop-dialog .organize-actions > button:hover {
+  color: var(--fg);
+  border-color: var(--line);
+}
+
+/* Skills and child histories share the shell, type rhythm and status style. */
+.desktop-dialog .ext-surface {
+  overflow: visible;
+  max-height: none;
+  padding: 15px var(--dialog-gutter) 18px;
+  gap: 12px;
+  align-content: start;
+}
+.desktop-dialog .ext-surface .ext-toolbar {
+  gap: 10px;
+}
+.desktop-dialog .ext-toolbar > span {
+  font-size: 13px;
+  opacity: 1;
+  color: var(--muted);
+}
+.desktop-dialog .ext-surface .search-box {
+  margin: 0;
+  min-height: 34px;
+  border-color: var(--line);
+  background: var(--panel);
+}
+.ext-surface .ext-refresh,
+.ext-surface .ext-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 31px;
+  padding: 4px 8px;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12px;
+}
+.ext-surface .ext-refresh:hover:not(:disabled),
+.ext-surface .ext-back:hover:not(:disabled) {
+  color: var(--fg);
+}
+.desktop-dialog .ext-surface .ext-notice {
+  opacity: 1;
+  color: var(--muted);
+  margin: 0;
+}
+.desktop-dialog .ext-surface .ext-state {
+  text-align: center;
+  padding: 24px 13px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.desktop-dialog .ext-surface .ext-error,
+.desktop-dialog .ext-surface .ext-warning {
+  padding: 10px 12px;
+  border-radius: 8px;
+  text-align: left;
+}
+.desktop-dialog .ext-surface .ext-error {
+  color: var(--red);
+  border-color: transparent;
+  background: var(--del);
+}
+.desktop-dialog .ext-surface .ext-error button {
+  margin: 6px 0 0;
+  padding-inline: 0;
+}
+.desktop-dialog .ext-surface .ext-warning {
+  color: var(--amber);
+  border: 1px solid var(--warnedge);
+  background: var(--warn);
+}
+.desktop-dialog .ext-surface .ext-list > li,
+.desktop-dialog .ext-surface .ext-log > li {
+  padding: 10px 0;
+  border-color: var(--line);
+}
+.desktop-dialog .ext-surface .ext-list > li:first-child,
+.desktop-dialog .ext-surface .ext-log > li:first-child {
+  border-top: 0;
+}
+.desktop-dialog .ext-surface .ext-item {
+  gap: 4px 9px;
+}
+.ext-tags {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.desktop-dialog .ext-surface .ext-tags > span {
+  font-size: 11px;
+  opacity: 1;
+  color: var(--muted);
+  padding: 1px 6px;
+  background: var(--chip);
+  border-radius: 5px;
+}
+.desktop-dialog .ext-surface .ext-list p,
+.desktop-dialog .ext-surface .ext-child small {
+  font-size: 12px;
+  opacity: 1;
+  color: var(--muted);
+}
+.desktop-dialog .ext-surface .ext-agents > li {
+  padding: 3px 0;
+}
+.desktop-dialog .ext-surface .ext-child {
+  background: var(--panel);
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: var(--fg);
+}
+.desktop-dialog .ext-surface .ext-child:hover:not(:disabled) {
+  background: var(--hover);
+}
+.desktop-dialog .ext-surface .ext-child:disabled {
+  opacity: 1;
+  color: var(--muted);
+}
+.ext-child-copy {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ext-detail-title {
+  font-size: 15px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.desktop-dialog .ext-surface .ext-log pre {
+  font-size: 13px;
+  margin: 3px 0 0;
+}
+.desktop-dialog .ext-surface .ext-log small {
+  color: var(--muted);
+  opacity: 1;
+  letter-spacing: 0.03em;
+}
+.desktop-dialog .ext-surface .ext-pagination {
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+}
+.ext-pagination button {
+  min-height: 30px;
+}
+
+/* Keep candidates attached to the composer without widening the workspace. */
+.ext-completion.ext-candidate-card {
+  padding: 4px;
+  border-color: var(--line);
+  background: var(--panel);
+  border-radius: 9px;
+  margin: 4px 0;
+  max-height: none;
+  overflow: visible;
+}
+.ext-candidate-card > .ext-toolbar {
+  gap: 5px;
+  padding: 0 5px 3px 7px;
+}
+.ext-candidate-card > .ext-toolbar > small {
+  opacity: 1;
+  color: var(--muted);
+  font-size: 11px;
+}
+.ext-candidate-card > .ext-toolbar > button {
+  white-space: nowrap;
+  color: var(--muted);
+}
+.ext-candidate-card > .ext-toolbar > button[aria-pressed="true"] {
+  background: var(--chip);
+  color: var(--fg);
+}
+.ext-candidate-card > [role="status"] {
+  padding: 3px 7px 5px;
+  opacity: 1;
+  color: var(--muted);
+}
+.ext-candidate-card > ul {
+  max-height: clamp(45px, 24vh, 155px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 0 1px;
+}
+.ext-candidate-card > ul > li {
+  min-height: 25px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  color: var(--fg);
+}
+.ext-candidate-card > ul > li[aria-selected="true"] {
+  background: color-mix(in srgb, var(--blue) 12%, var(--panel));
+  box-shadow: inset 2px 0 0 var(--blue);
+}
+.ext-file .ext-file-error {
+  color: var(--red);
+  max-width: 140px;
+  white-space: normal;
+  line-height: 1.3;
+}

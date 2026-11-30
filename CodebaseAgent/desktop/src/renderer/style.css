@@ -1,4 +1,4 @@
-/* Independently drawn desktop chrome. System theme is used unless the user overrides it. */
+/* Desktop workbench: quiet neutrals, one focus accent, semantic states, and independent light/dark palettes. */
 :root {
   font:
     14px/1.5 -apple-system,
@@ -8,83 +8,100 @@
     "Microsoft YaHei",
     sans-serif;
   color-scheme: light;
-  --bg: #fff;
-  --side: #f7f7f6;
-  --panel: #fcfcfb;
-  --fg: #20201f;
-  --muted: #666664;
-  --line: #e4e4e1;
-  --edge: #c5c6c3;
-  --hover: #ebebe8;
-  --sel: #e3e3df;
-  --chip: #f1f1ef;
-  --ink: #242424;
+  scrollbar-color: var(--scroll-thumb) transparent;
+  --bg: #fefefe;
+  --side: #f4f5f6;
+  --panel: #f9fafb;
+  --fg: #23262d;
+  --muted: #5d646e;
+  --line: #e4e7ec;
+  --edge: #c6ccd4;
+  --hover: #eef0f3;
+  --sel: #e5e9ee;
+  --chip: #f0f2f5;
+  --ink: #24272e;
   --inv: #fff;
-  --blue: #145ca6;
-  --ring: #0078db;
-  --green: #23764b;
-  --amber: #925707;
-  --warn: #fffbef;
-  --warnedge: #e6cf94;
-  --red: #a12d36;
-  --add: #eaf6ed;
-  --del: #fff0ef;
-  --shadow: 0 8px 30px #16171810;
+  --blue: #235e98;
+  --ring: #216cb6;
+  --green: #257348;
+  --amber: #845514;
+  --warn: #fff9ed;
+  --warnedge: #e9d6ac;
+  --red: #a13644;
+  --add: #eaf5ed;
+  --del: #fcedee;
+  --shadow: 0 10px 34px #18223512;
+  --dialog-scrim: #17223430;
+  --scroll-thumb: #929ba756;
+  --selection: #d6e8fc;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #181818;
-  --side: #20201f;
-  --panel: #1c1c1b;
-  --fg: #eeeeec;
-  --muted: #b0b0ab;
-  --line: #373735;
-  --edge: #555550;
-  --hover: #30302d;
-  --sel: #3a3a36;
-  --chip: #292927;
-  --ink: #ecece9;
-  --inv: #191919;
-  --blue: #82baff;
-  --ring: #54adff;
-  --green: #7ec99e;
-  --amber: #e8ba68;
-  --warn: #28241c;
-  --warnedge: #655138;
-  --red: #ffa6a4;
-  --add: #203329;
-  --del: #382628;
-  --shadow: 0 8px 30px #0004;
+  --bg: #1b1d21;
+  --side: #202329;
+  --panel: #22252a;
+  --fg: #eceef2;
+  --muted: #aeb5bf;
+  --line: #373d46;
+  --edge: #545d6a;
+  --hover: #2c3139;
+  --sel: #313743;
+  --chip: #2a2e36;
+  --ink: #edf0f3;
+  --inv: #20232a;
+  --blue: #9acaff;
+  --ring: #75baff;
+  --green: #94d8aa;
+  --amber: #ebc487;
+  --warn: #2c2820;
+  --warnedge: #655438;
+  --red: #f9a7ad;
+  --add: #23352b;
+  --del: #3a292e;
+  --shadow: 0 10px 34px #0006;
+  --dialog-scrim: #06080c64;
+  --scroll-thumb: #bac7d25c;
+  --selection: #3a536d;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #181818;
-    --side: #20201f;
-    --panel: #1c1c1b;
-    --fg: #eeeeec;
-    --muted: #b0b0ab;
-    --line: #373735;
-    --edge: #555550;
-    --hover: #30302d;
-    --sel: #3a3a36;
-    --chip: #292927;
-    --ink: #ecece9;
-    --inv: #191919;
-    --blue: #82baff;
-    --ring: #54adff;
-    --green: #7ec99e;
-    --amber: #e8ba68;
-    --warn: #28241c;
-    --warnedge: #655138;
-    --red: #ffa6a4;
-    --add: #203329;
-    --del: #382628;
-    --shadow: 0 8px 30px #0004;
+    --bg: #1b1d21;
+    --side: #202329;
+    --panel: #22252a;
+    --fg: #eceef2;
+    --muted: #aeb5bf;
+    --line: #373d46;
+    --edge: #545d6a;
+    --hover: #2c3139;
+    --sel: #313743;
+    --chip: #2a2e36;
+    --ink: #edf0f3;
+    --inv: #20232a;
+    --blue: #9acaff;
+    --ring: #75baff;
+    --green: #94d8aa;
+    --amber: #ebc487;
+    --warn: #2c2820;
+    --warnedge: #655438;
+    --red: #f9a7ad;
+    --add: #23352b;
+    --del: #3a292e;
+    --shadow: 0 10px 34px #0006;
+    --dialog-scrim: #06080c64;
+    --scroll-thumb: #bac7d25c;
+    --selection: #3a536d;
   }
 }
 * {
   box-sizing: border-box;
+}
+::selection {
+  color: var(--fg);
+  background: var(--selection);
+}
+:where(.timeline, .project-list, .pane-scroll, .settings-body) {
+  scrollbar-width: thin;
 }
 body,
 #root {
