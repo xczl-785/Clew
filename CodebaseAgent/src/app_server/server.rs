@@ -1,0 +1,869 @@
+use super::wire::{self, Command, Frame, HumanDecision, Request};
+use crate::application_host::{ApprovalPort, EscapePort, SessionPort, TurnCompletion, TurnRequest};
+use codebase_agent::approvals::{ApprovalMode, ApprovalRequest, Decision};
+use codebase_agent::{
+    Compactor, Model, RunObservation, ToolExecutor, TraceEvent, TurnError, TurnInput,
+};
+use futures::{FutureExt, StreamExt};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::io;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::{mpsc, oneshot};
+
+const CONTROL_WINDOW: usize = 12;
+const READER_OPEN: u8 = 0;
+const READER_EOF: u8 = 1;
+const READER_BAD_FRAME: u8 = 2;
+const WRITE_DEADLINE: Duration = Duration::from_secs(4);
+
+pub(super) struct Outbound {
+    pub(super) frame: Frame,
+    pub(super) written: Option<oneshot::Sender<()>>,
+}
+
+/// Only these threads touch child-pipe blocking IO. They cannot own a session
+/// or approval. A stalled OS write cannot prevent the application from closing.
+pub struct Transport {
+    incoming: mpsc::Receiver<io::Result<Request>>,
+    control: mpsc::Sender<Outbound>,
+    events: mpsc::Sender<Outbound>,
+    approvals: mpsc::Sender<Outbound>,
+    writer_closed: oneshot::Receiver<()>,
+    reader_state: Arc<AtomicU8>,
+    write_started: Arc<Mutex<Option<std::time::Instant>>>,
+    last_id: u64,
+    initialized: bool,
+    next_event: u64,
+}
+
+impl Transport {
+    pub fn stdio() -> io::Result<Self> {
+        Self::attach(io::BufReader::new(io::stdin()), io::stdout())
+    }
+
+    pub(super) fn attach(
+        mut input: impl io::BufRead + Send + 'static,
+        mut output: impl io::Write + Send + 'static,
+    ) -> io::Result<Self> {
+        let (commands, incoming) = mpsc::channel(wire::REQUEST_WINDOW);
+        let (control, mut responses) = mpsc::channel::<Outbound>(CONTROL_WINDOW);
+        let (approvals, mut prompts) = mpsc::channel::<Outbound>(wire::APPROVAL_WINDOW);
+        let (events, mut facts) = mpsc::channel::<Outbound>(wire::EVENT_WINDOW);
+        let (closed_tx, writer_closed) = oneshot::channel();
+        let reader_state = Arc::new(AtomicU8::new(READER_OPEN));
+        let reader_health = reader_state.clone();
+        std::thread::Builder::new()
+            .name("cba-stdio-requests".into())
+            .spawn(move || {
+                loop {
+                    match wire::read_blocking(&mut input) {
+                        Ok(Some(request)) => {
+                            if commands.blocking_send(Ok(request)).is_err() {
+                                break;
+                            }
+                        }
+                        Ok(None) => break,
+                        Err(error) => {
+                            reader_health.store(READER_BAD_FRAME, Ordering::Release);
+                            let _ = commands.blocking_send(Err(error));
+                            break;
+                        }
+                    }
+                }
+                let _ = reader_health.compare_exchange(
+                    READER_OPEN,
+                    READER_EOF,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                );
+            })?;
+        let rt = tokio::runtime::Handle::current();
+        let write_started = Arc::new(Mutex::new(None));
+        let write_health = write_started.clone();
+        std::thread::Builder::new()
+            .name("cba-stdio-output".into())
+            .spawn(move || {
+                loop {
+                    let message = rt.block_on(async {
+                        tokio::select! {
+                            Some(response) = responses.recv() => Some(response),
+                            Some(prompt) = prompts.recv() => Some(prompt),
+                            Some(event) = facts.recv() => Some(event),
+                            else => None,
+                        }
+                    });
+                    let Some(message) = message else {
+                        break;
+                    };
+                    *write_health.lock().unwrap() = Some(std::time::Instant::now());
+                    let result = wire::write_blocking(&mut output, &message.frame);
+                    *write_health.lock().unwrap() = None;
+                    if let Err(error) = result {
+                        if matches!(message.frame, Frame::Event { seq: 0, .. })
+                            && error.kind() == io::ErrorKind::InvalidData
+                        {
+                            continue; // oversized preview never puts a partial frame on the pipe
+                        }
+                        break;
+                    }
+                    if let Some(written) = message.written {
+                        let _ = written.send(());
+                    }
+                }
+                let _ = closed_tx.send(());
+            })?;
+        Ok(Self {
+            incoming,
+            control,
+            events,
+            approvals,
+            writer_closed,
+            reader_state,
+            write_started,
+            last_id: 0,
+            initialized: false,
+            next_event: 0,
+        })
+    }
+
+    fn validate(&mut self, request: &Request) -> io::Result<()> {
+        if request.id <= self.last_id {
+            return Err(wire::invalid("out_of_order_request_id"));
+        }
+        self.last_id = request.id;
+        Ok(())
+    }
+    fn response(&self, id: u64, result: Result<Value, &str>) -> io::Result<()> {
+        if self.reader_state.load(Ordering::Acquire) != READER_OPEN {
+            return Err(wire::invalid("peer_disconnected"));
+        }
+        self.control
+            .try_send(Outbound {
+                frame: Frame::Response {
+                    id,
+                    result: result.map_err(str::to_owned),
+                },
+                written: None,
+            })
+            .map_err(|_| wire::invalid("response_transport_unavailable"))
+    }
+
+    async fn close(&self, id: u64) -> io::Result<()> {
+        let (tx, rx) = oneshot::channel();
+        self.control
+            .try_send(Outbound {
+                frame: Frame::Response {
+                    id,
+                    result: Ok(json!({"closed":true})),
+                },
+                written: Some(tx),
+            })
+            .map_err(|_| wire::invalid("response_transport_unavailable"))?;
+        tokio::time::timeout(WRITE_DEADLINE, rx)
+            .await
+            .map_err(|_| wire::invalid("write_deadline"))?
+            .map_err(|_| wire::invalid("writer_closed"))
+    }
+
+    // A preview can be replaced; it is deliberately outside the reliable seq.
+    fn preview(&self, event: Value) {
+        let _ = self.events.try_send(Outbound {
+            frame: Frame::Event { seq: 0, event },
+            written: None,
+        });
+    }
+
+    async fn command(&mut self) -> io::Result<Option<Request>> {
+        let mut watchdog = tokio::time::interval(Duration::from_millis(75));
+        let incoming = loop {
+            tokio::select! {
+                biased;
+                _ = &mut self.writer_closed => return Err(wire::invalid("writer_closed")),
+                _ = watchdog.tick() => {
+                    if self.write_started.lock().unwrap().is_some_and(|start| start.elapsed() >= WRITE_DEADLINE) {
+                        return Err(wire::invalid("write_deadline"));
+                    }
+                }
+                incoming = self.incoming.recv() => break incoming,
+            }
+        };
+        match self.reader_state.load(Ordering::Acquire) {
+            READER_BAD_FRAME => {
+                return Err(incoming
+                    .and_then(Result::err)
+                    .unwrap_or_else(|| wire::invalid("invalid_frame")));
+            }
+            READER_EOF => return Ok(None),
+            _ => {}
+        }
+        if let Some(request) = incoming {
+            let request = request?;
+            self.validate(&request)?;
+            Ok(Some(request))
+        } else {
+            Ok(None)
+        }
+    }
+}
+
+fn input(id: String, text: String) -> Result<TurnInput, &'static str> {
+    if id.len() > 160 || text.len() > 128 * 1024 {
+        return Err("input_too_large");
+    }
+    TurnInput::new(id, text).map_err(|_| "invalid_input")
+}
+
+pub async fn serve<M, T, C, F, Prepare>(
+    mut transport: Transport,
+    mut port: Option<SessionPort<M, T, C>>,
+    mut prepare: F,
+) -> io::Result<()>
+where
+    M: Model + Send,
+    T: ToolExecutor,
+    C: Compactor,
+    F: FnMut() -> Prepare,
+    Prepare: std::future::Future<Output = Result<SessionPort<M, T, C>, &'static str>>,
+{
+    let mut approvals = BTreeMap::new();
+    let mut check = tokio::time::interval(Duration::from_millis(15));
+    check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        let request = tokio::select! {
+            _ = check.tick(), if transport.initialized && port.is_some() => {
+                let approval = port.as_ref().and_then(SessionPort::approvals);
+                publish_approvals(&transport, approval.as_ref(), &mut approvals)?;
+                continue;
+            }
+            incoming = transport.command() => incoming?,
+        };
+        let Some(request) = request else {
+            return Ok(());
+        };
+        match request.command {
+            Command::Hello { version } if !transport.initialized && version == wire::VERSION => {
+                transport.initialized = true;
+                let restored = port.as_mut().and_then(SessionPort::take_initial_view).map(|view| {
+                    json!({"history_entries":view.history_entries,
+                        "conversation":view.conversation.into_iter().map(snapshot_item).collect::<Vec<_>>()})
+                });
+                transport.response(
+                    request.id,
+                    Ok(json!({"version":wire::VERSION,"restored":restored})),
+                )?;
+            }
+            Command::Close => return transport.close(request.id).await,
+            _ if !transport.initialized => {
+                transport.response(request.id, Err("handshake_required"))?
+            }
+            Command::Ping => transport.response(request.id, Ok(json!({"busy":false})))?,
+            Command::Approval {
+                request_id,
+                decision,
+            } => {
+                let approval = port.as_ref().and_then(SessionPort::approvals);
+                transport.response(
+                    request.id,
+                    answer(approval.as_ref(), &mut approvals, request_id, decision),
+                )?;
+            }
+            Command::Start { input_id, text } => {
+                let input = match input(input_id, text) {
+                    Ok(input) => input,
+                    Err(code) => {
+                        transport.response(request.id, Err(code))?;
+                        continue;
+                    }
+                };
+                if port.is_none() {
+                    match prepare().await {
+                        Ok(prepared) => port = Some(prepared),
+                        Err(code) => {
+                            transport.response(request.id, Err(code))?;
+                            continue;
+                        }
+                    }
+                }
+                transport.response(request.id, Ok(json!({"accepted":true})))?;
+                if !active(
+                    &mut transport,
+                    port.as_mut().unwrap(),
+                    input,
+                    &mut approvals,
+                )
+                .await?
+                {
+                    return Ok(());
+                }
+            }
+            _ => transport.response(request.id, Err("invalid_idle_command"))?,
+        }
+    }
+}
+
+async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
+    transport: &mut Transport,
+    port: &mut SessionPort<M, T, C>,
+    input: TurnInput,
+    approvals: &mut BTreeMap<u64, PendingApproval>,
+) -> io::Result<bool> {
+    let approval = port.approvals();
+    let escape = port.cancel_route();
+    let (turn, events, steer, _) = port.start(TurnRequest::Steered(input));
+    let mut turn = std::pin::pin!(turn);
+    let mut check = tokio::time::interval(Duration::from_millis(15));
+    check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut completion = None;
+    let mut finalizing = false;
+    let (event_tx, mut event_rx) = mpsc::channel::<Value>(1);
+    let writer_sender = transport.events.clone();
+    let mut sequence = transport.next_event;
+    let mut delivery = None;
+    loop {
+        if delivery.is_none() {
+            let next = if let Ok(event) = event_rx.try_recv() {
+                Some(event)
+            } else if completion.is_some() {
+                match events.next().now_or_never() {
+                    Some(Some(event)) => {
+                        project(transport, &event_tx, event)?;
+                        continue;
+                    }
+                    _ => {
+                        publish_approvals(transport, approval.as_ref(), approvals)?;
+                        finalizing = true;
+                        Some(completed(completion.take().unwrap()))
+                    }
+                }
+            } else {
+                None
+            };
+            if let Some(event) = next {
+                sequence = sequence
+                    .checked_add(1)
+                    .ok_or_else(|| wire::invalid("event_sequence_exhausted"))?;
+                let (ack, written) = oneshot::channel();
+                let outbound = Outbound {
+                    frame: Frame::Event {
+                        seq: sequence,
+                        event,
+                    },
+                    written: Some(ack),
+                };
+                let writer = writer_sender.clone();
+                delivery = Some(Box::pin(async move {
+                    tokio::time::timeout(WRITE_DEADLINE, async {
+                        writer
+                            .send(outbound)
+                            .await
+                            .map_err(|_| wire::invalid("writer_closed"))?;
+                        written.await.map_err(|_| wire::invalid("writer_closed"))
+                    })
+                    .await
+                    .map_err(|_| wire::invalid("write_deadline"))?
+                }));
+            }
+        }
+
+        tokio::select! {
+            // Poll fairly: a flood of cheap requests must not starve writes,
+            // execution, or the live approval checks.
+            request = transport.command() => {
+                let Some(request) = request? else { return Ok(false); };
+                let result = match request.command {
+                    Command::Ping => Ok(json!({"busy":true})),
+                    Command::Close => {
+                        transport.close(request.id).await?;
+                        return Ok(false);
+                    }
+                    Command::Steer {turn,input_id,text} => input_for_turn(&steer, turn, input_id, text),
+                    Command::Interrupt {turn} =>
+                        interrupt(&steer, &escape, turn),
+                    Command::Approval {request_id,decision} =>
+                        answer(approval.as_ref(), approvals, request_id, decision),
+                    Command::Start { .. } => Err("turn_busy"),
+                    _ => Err("invalid_active_command"),
+                };
+                transport.response(request.id,result)?;
+            }
+            result = async { delivery.as_mut().unwrap().await }, if delivery.is_some() => {
+                result?;
+                delivery = None;
+                if finalizing {
+                    transport.next_event = sequence;
+                    return Ok(true);
+                }
+            }
+            _ = check.tick() => publish_approvals(transport,approval.as_ref(),approvals)?,
+            event = events.next(), if delivery.is_none() && completion.is_none() => {
+                if let Some(event) = event { project(transport, &event_tx, event)?; }
+            }
+            result = &mut turn, if delivery.is_none() && completion.is_none() => {
+                completion = Some(result);
+            }
+        }
+    }
+}
+
+fn input_for_turn(
+    steer: &crate::application_host::SteerPort,
+    turn: u64,
+    id: String,
+    text: String,
+) -> Result<Value, &'static str> {
+    let active = steer
+        .active_turn_id()
+        .filter(|active| active.value() == turn)
+        .ok_or("turn_mismatch")?;
+    steer
+        .steer(active, input(id, text)?)
+        .map_err(|_| "steer_rejected")?;
+    Ok(json!({"accepted":true}))
+}
+
+fn interrupt(
+    steer: &crate::application_host::SteerPort,
+    escape: &EscapePort,
+    turn: u64,
+) -> Result<Value, &'static str> {
+    if !steer.active_turn_id().is_some_and(|id| id.value() == turn) {
+        return Err("turn_mismatch");
+    }
+    if !escape.interrupt_if_no_ask() {
+        return Err("approval_pending_or_turn_closed");
+    }
+    Ok(json!({"accepted":true}))
+}
+
+struct PendingApproval {
+    request: ApprovalRequest,
+    delivery: Option<(tokio::time::Instant, oneshot::Receiver<()>)>,
+}
+
+fn publish_approvals(
+    transport: &Transport,
+    approval: Option<&ApprovalPort>,
+    sent: &mut BTreeMap<u64, PendingApproval>,
+) -> io::Result<()> {
+    let Some(approval) = approval else {
+        return Ok(());
+    };
+    let pending = approval.pending();
+    sent.retain(|_, old| pending.contains(&old.request));
+    for old in sent.values_mut() {
+        if let Some((deadline, written)) = old.delivery.as_mut() {
+            match written.try_recv() {
+                Ok(()) => old.delivery = None,
+                Err(oneshot::error::TryRecvError::Empty)
+                    if tokio::time::Instant::now() < *deadline => {}
+                Err(_) => {
+                    let _ = approval.respond(&old.request, Decision::Abort);
+                    return Err(wire::invalid("approval_delivery_failed"));
+                }
+            }
+        }
+    }
+    for request in pending.into_iter().filter(|r| r.mode == ApprovalMode::Ask) {
+        if sent.contains_key(&request.request_id) {
+            continue;
+        }
+        let action = &request.action;
+        let scope = action.permission_scope().map(|scope| json!({"readwrite":scope.readwrite,"network":scope.network,"unrestricted":scope.unrestricted}));
+        let view = json!({"request_id":request.request_id,"thread_id":request.identity.thread_id,
+            "session_id":request.identity.session_id,"turn":request.identity.turn,"step":request.identity.step,
+            "call":request.identity.call_id,"tool":action.tool_name(),"arguments": action.arguments(),
+            "reason":action.reason(),"command_policy_reason":action.command_policy_reason(),
+            "additional_permissions":action.additional_permissions(),"scope":scope});
+        let (written, received) = oneshot::channel();
+        let failure = if view.to_string().len() > 512 * 1024 {
+            Some("approval_details_too_large")
+        } else {
+            transport
+                .approvals
+                .try_send(Outbound {
+                    frame: Frame::Approval { request: view },
+                    written: Some(written),
+                })
+                .err()
+                .map(|_| "approval_transport_overloaded")
+        };
+        if let Some(reason) = failure {
+            let _ = approval.respond(&request, Decision::Abort);
+            transport
+                .control
+                .try_send(Outbound {
+                    frame: Frame::ApprovalFailed {
+                        request_id: request.request_id,
+                        reason: reason.into(),
+                    },
+                    written: None,
+                })
+                .map_err(|_| wire::invalid(reason))?;
+        } else {
+            sent.insert(
+                request.request_id,
+                PendingApproval {
+                    request,
+                    delivery: Some((tokio::time::Instant::now() + WRITE_DEADLINE, received)),
+                },
+            );
+        }
+    }
+    Ok(())
+}
+
+fn answer(
+    approval: Option<&ApprovalPort>,
+    sent: &mut BTreeMap<u64, PendingApproval>,
+    id: u64,
+    decision: HumanDecision,
+) -> Result<Value, &'static str> {
+    let pending = sent.get_mut(&id).ok_or("unknown_approval")?;
+    if let Some((deadline, written)) = pending.delivery.as_mut() {
+        if tokio::time::Instant::now() >= *deadline {
+            return Err("approval_delivery_expired");
+        }
+        match written.try_recv() {
+            Ok(()) => pending.delivery = None,
+            Err(_) => return Err("approval_not_delivered"),
+        }
+    }
+    let request = sent.remove(&id).expect("checked above");
+    let decision = match decision {
+        HumanDecision::Once => Decision::Approved,
+        HumanDecision::Deny => Decision::Denied,
+        HumanDecision::Abort => Decision::Abort,
+    };
+    approval
+        .ok_or("approval_unavailable")?
+        .respond(&request.request, decision)
+        .map_err(|_| "stale_approval")?;
+    Ok(json!({"accepted":true}))
+}
+
+enum Projection {
+    Required(Value),
+    Preview(Value),
+}
+
+fn project(
+    transport: &Transport,
+    events: &mpsc::Sender<Value>,
+    event: RunObservation,
+) -> io::Result<()> {
+    match event_data(event) {
+        Projection::Required(body) => events
+            .try_send(body)
+            .map_err(|_| wire::invalid("ordered_event_stage_full")),
+        Projection::Preview(body) => {
+            transport.preview(body);
+            Ok(())
+        }
+    }
+}
+
+fn event_data(event: RunObservation) -> Projection {
+    use Projection::{Preview, Required};
+    match event {
+        RunObservation::ContentSnapshot { scope, text } => {
+            Preview(json!({"type":"preview","turn":scope.turn_id.value(),"text":text}))
+        }
+        RunObservation::ProcessSnapshot { scope, messages } => Preview(
+            json!({"type":"process_preview","turn":scope.turn_id.value(),
+            "items":messages.into_iter().map(|m| json!({"index":m.output_index,"content":m.content})).collect::<Vec<_>>()}),
+        ),
+        RunObservation::ContentStarted(scope) => Required(
+            json!({"type":"preview_started","turn":scope.turn_id.value(),"step":scope.step_id.value(),"attempt":scope.attempt}),
+        ),
+        RunObservation::ContentWithdrawn(scope) => Required(
+            json!({"type":"preview_withdrawn","turn":scope.turn_id.value(),"step":scope.step_id.value(),"attempt":scope.attempt}),
+        ),
+        RunObservation::TurnFinishing {
+            thread_id,
+            session_id,
+            turn_id,
+        } => Required(
+            json!({"type":"turn_finishing","thread":thread_id.as_str(),"session":session_id.as_str(),"turn":turn_id.value()}),
+        ),
+        RunObservation::UserMessageRecorded {
+            thread_id,
+            session_id,
+            turn_id,
+            input_id,
+            content,
+        } => Required(
+            json!({"type":"input_recorded","thread":thread_id.as_str(),"session":session_id.as_str(),"turn":turn_id.value(),"input_id":input_id,"content":content}),
+        ),
+        RunObservation::AssistantMessageCommitted {
+            thread_id,
+            session_id,
+            turn_id,
+            step_id,
+            content,
+        } => Required(
+            json!({"type":"assistant_committed","thread":thread_id.as_str(),"session":session_id.as_str(),"turn":turn_id.value(),"step":step_id.value(),"content":content}),
+        ),
+        RunObservation::AssistantProcessMessageCommitted {
+            thread_id,
+            session_id,
+            turn_id,
+            step_id,
+            message_id,
+            content,
+        } => Required(
+            json!({"type":"assistant_process_committed","thread":thread_id.as_str(),"session":session_id.as_str(),"turn":turn_id.value(),"step":step_id.value(),"message_id":message_id,"content":content}),
+        ),
+        RunObservation::Trace(record) => {
+            let name = match record.event() {
+                TraceEvent::TurnStarted { .. } => "turn_started",
+                TraceEvent::TurnCompleted => "turn_completed",
+                TraceEvent::TurnCancelled => "turn_cancelled",
+                TraceEvent::TurnFailed { .. } => "turn_failed",
+                TraceEvent::CallRecorded { .. } => "call_recorded",
+                TraceEvent::OutputRecorded { .. } => "output_recorded",
+                TraceEvent::SkillsLoaded { .. } => "skills_loaded",
+                TraceEvent::ModelRequested { .. } => "model_requested",
+                TraceEvent::ModelWaitThresholdReached { .. } => "model_wait_threshold",
+                TraceEvent::ModelRetryScheduled { .. } => "model_retry_scheduled",
+                TraceEvent::ModelRetryStarted { .. } => "model_retry_started",
+                TraceEvent::ModelReturnedToolCalls { .. } => "model_returned_tool_calls",
+                TraceEvent::ModelReturnedFinalAnswer => "model_returned_final_answer",
+                TraceEvent::ModelUsageMeasured { .. } => "model_usage_measured",
+                TraceEvent::ModelFailed { .. } => "model_failed",
+                TraceEvent::ContextTokensMeasured { .. } => "context_tokens_measured",
+                TraceEvent::ContextLimitReached { .. } => "context_limit",
+                TraceEvent::ContextTokenLimitReached { .. } => "context_token_limit",
+                TraceEvent::CompactionStarted { .. } => "compaction_started",
+                TraceEvent::CompactionWaitThresholdReached { .. } => "compaction_wait_threshold",
+                TraceEvent::CompactionRetryScheduled { .. } => "compaction_retry_scheduled",
+                TraceEvent::CompactionRetryStarted { .. } => "compaction_retry_started",
+                TraceEvent::CompactionSucceeded { .. } => "compaction_succeeded",
+                TraceEvent::CompactionFailed { .. } => "compaction_failed",
+                TraceEvent::CallIdAllocated { .. } => "call_id_allocated",
+                TraceEvent::ToolQueued { .. } => "tool_queued",
+                TraceEvent::ToolAdmitted { .. } => "tool_admitted",
+                TraceEvent::ToolStarted { .. } => "tool_started",
+                TraceEvent::ToolFinished { .. } => "tool_finished",
+                TraceEvent::ToolSkipped { .. } => "tool_skipped",
+                TraceEvent::ToolAborted { .. } => "tool_aborted",
+                TraceEvent::ToolRejected { .. } => "tool_rejected",
+                TraceEvent::HistoryRejected { .. } => "history_rejected",
+            };
+            let call = match record.event() {
+                TraceEvent::CallRecorded { call_id }
+                | TraceEvent::OutputRecorded { call_id }
+                | TraceEvent::CallIdAllocated { call_id, .. }
+                | TraceEvent::ToolQueued { call_id, .. }
+                | TraceEvent::ToolAdmitted { call_id, .. }
+                | TraceEvent::ToolStarted { call_id, .. }
+                | TraceEvent::ToolFinished { call_id, .. }
+                | TraceEvent::ToolSkipped { call_id }
+                | TraceEvent::ToolAborted { call_id }
+                | TraceEvent::ToolRejected { call_id } => Some(call_id.value()),
+                _ => None,
+            };
+            Required(
+                json!({"type":name,"thread":record.thread_id().as_str(),"session":record.session_id().as_str(),"turn":record.turn_id().value(),"step":record.step_id().map(|step|step.value()),"call":call}),
+            )
+        }
+        RunObservation::ToolInvocation {
+            turn_id,
+            step_id,
+            call_id,
+            tool_name,
+            ..
+        } => Required(
+            json!({"type":"tool_invocation","turn":turn_id.value(),"step":step_id.value(),"call":call_id.value(),"tool":tool_name}),
+        ),
+        RunObservation::ToolOutput {
+            turn_id,
+            step_id,
+            call_id,
+            content,
+            is_error,
+            ..
+        } => Required(
+            json!({"type":"tool_output","turn":turn_id.value(),"step":step_id.value(),"call":call_id.value(),"content":content,"is_error":is_error}),
+        ),
+    }
+}
+
+fn completed(completion: TurnCompletion) -> Value {
+    match completion {
+        TurnCompletion::Regular(Ok(answer)) => {
+            json!({"type":"turn_result","outcome":"completed","content":answer.content()})
+        }
+        TurnCompletion::Regular(Err(TurnError::Cancelled)) => {
+            json!({"type":"turn_result","outcome":"cancelled"})
+        }
+        _ => json!({"type":"turn_result","outcome":"failed"}),
+    }
+}
+
+fn snapshot_item(item: codebase_agent::RestoredConversationEntry) -> Value {
+    use codebase_agent::RestoredConversationEntry::*;
+    match item {
+        UserMessage(text) => json!({"type":"user","text":text}),
+        AssistantMessage { content, delivered } => {
+            json!({"type":"assistant","text":content,"delivered":delivered})
+        }
+        AssistantProcessMessage {
+            session_id,
+            turn_id,
+            message_id,
+            content,
+        } => {
+            json!({"type":"assistant_process","session":session_id,"turn":turn_id,"id":message_id,"text":content})
+        }
+        SessionBoundary(session) => json!({"type":"session","session":session}),
+        TurnStarted {
+            session_id,
+            turn_id,
+            ..
+        } => json!({"type":"turn_started","session":session_id,"turn":turn_id}),
+        TurnCompleted { .. } => json!({"type":"turn_completed"}),
+        TurnFailed(_) => json!({"type":"turn_failed"}),
+        TurnCancelled => json!({"type":"turn_cancelled"}),
+        Interrupted => json!({"type":"interrupted"}),
+        CompactionBoundary { .. } => json!({"type":"compaction"}),
+        CollaborationMessage(_) => json!({"type":"collaboration"}),
+        ToolCalls { count } => json!({"type":"tool_calls","count":count}),
+        ToolOutput { is_error } => json!({"type":"tool_output","is_error":is_error}),
+        ToolCall(_) => json!({"type":"tool_call"}),
+        CallOutcomeUnknown => json!({"type":"unknown_call_outcome"}),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use codebase_agent::TurnCancellation;
+    use codebase_agent::approvals::{Action, ApprovalBroker, ApprovalError, Identity};
+
+    struct Endpoint {
+        transport: Transport,
+        control: mpsc::Receiver<Outbound>,
+        prompts: mpsc::Receiver<Outbound>,
+    }
+
+    fn endpoint() -> Endpoint {
+        let (_, incoming) = mpsc::channel(1);
+        let (control, replies) = mpsc::channel(1);
+        let (events, _) = mpsc::channel(1);
+        let (approvals, prompts) = mpsc::channel(1);
+        let (_, writer_closed) = oneshot::channel();
+        Endpoint {
+            transport: Transport {
+                incoming,
+                control,
+                events,
+                approvals,
+                writer_closed,
+                reader_state: Arc::new(AtomicU8::new(READER_OPEN)),
+                write_started: Arc::new(Mutex::new(None)),
+                last_id: 0,
+                initialized: true,
+                next_event: 0,
+            },
+            control: replies,
+            prompts,
+        }
+    }
+
+    async fn ask(
+        broker: &ApprovalBroker,
+    ) -> (
+        u64,
+        tokio::task::JoinHandle<Result<codebase_agent::approvals::Authorization, ApprovalError>>,
+    ) {
+        let session = broker.session("thread", "session");
+        let task = tokio::spawn(async move {
+            session
+                .authorize(
+                    Identity {
+                        thread_id: "thread".into(),
+                        session_id: "session".into(),
+                        turn: 2,
+                        step: 3,
+                        call_id: 4,
+                    },
+                    Action::new("fixture", json!({}), None, false),
+                    true,
+                    &TurnCancellation::new(),
+                )
+                .await
+        });
+        let id = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Some(request) = broker.pending().first() {
+                    break request.request_id;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        (id, task)
+    }
+
+    #[tokio::test]
+    async fn saturated_approval_lane_explicitly_aborts_original_request() {
+        let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+        let approval = ApprovalPort::from(broker.clone());
+        let (id, waiting) = ask(&broker).await;
+        let mut link = endpoint();
+        link.transport
+            .approvals
+            .try_send(Outbound {
+                frame: Frame::Approval {
+                    request: json!({"fixture":"previous prompt"}),
+                },
+                written: None,
+            })
+            .unwrap_or_else(|_| panic!("fill approval lane"));
+        let mut sent = BTreeMap::new();
+        publish_approvals(&link.transport, Some(&approval), &mut sent).unwrap();
+        assert!(sent.is_empty());
+        assert!(matches!(
+            link.control.recv().await.unwrap().frame,
+            Frame::ApprovalFailed {request_id,reason} if request_id==id && reason=="approval_transport_overloaded"
+        ));
+        assert!(matches!(waiting.await.unwrap(), Err(ApprovalError::Abort)));
+        assert!(broker.pending().is_empty());
+    }
+
+    #[tokio::test]
+    async fn prompt_must_have_reached_pipe_and_approval_is_single_use() {
+        let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+        let approval = ApprovalPort::from(broker.clone());
+        let (id, waiting) = ask(&broker).await;
+        let mut link = endpoint();
+        let mut sent = BTreeMap::new();
+        publish_approvals(&link.transport, Some(&approval), &mut sent).unwrap();
+        assert_eq!(
+            answer(Some(&approval), &mut sent, id, HumanDecision::Once),
+            Err("approval_not_delivered")
+        );
+        assert_eq!(broker.pending().len(), 1);
+        link.prompts
+            .recv()
+            .await
+            .unwrap()
+            .written
+            .unwrap()
+            .send(())
+            .unwrap();
+        assert_eq!(
+            answer(Some(&approval), &mut sent, id, HumanDecision::Once).unwrap()["accepted"],
+            true
+        );
+        assert!(waiting.await.unwrap().is_ok());
+        assert_eq!(
+            answer(Some(&approval), &mut sent, id, HumanDecision::Once),
+            Err("unknown_approval")
+        );
+    }
+}

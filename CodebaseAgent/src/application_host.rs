@@ -406,7 +406,7 @@ impl EscapePort {
     ) -> Self {
         Self { active, approvals }
     }
-    pub(crate) fn interrupt_if_no_ask(&self) {
+    pub(crate) fn interrupt_if_no_ask(&self) -> bool {
         if !self.approvals.as_ref().is_some_and(|approvals| {
             approvals
                 .pending()
@@ -415,7 +415,9 @@ impl EscapePort {
         }) && let Some(cancellation) = self.active.lock().unwrap().as_ref()
         {
             cancellation.cancel();
+            return true;
         }
+        false
     }
 }
 

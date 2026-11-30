@@ -18,6 +18,7 @@ use tracing::Instrument;
 
 mod access_diagnostics;
 mod app_config;
+mod app_server;
 mod application_host;
 mod config_store;
 mod conversation_title;
@@ -181,9 +182,20 @@ async fn application_main() -> ExitCode {
         println!("{report}");
         return ExitCode::SUCCESS;
     }
-    let startup = if raw_arguments
+    let local_stdio = raw_arguments
         .first()
-        .is_some_and(|value| matches!(value.as_str(), "thread" | "config"))
+        .is_some_and(|command| command == "app-server");
+    if local_stdio {
+        if raw_arguments.get(1).map(String::as_str) != Some("--stdio") {
+            eprintln!("Usage: app-server --stdio [--repo PATH | --resume ID]");
+            return ExitCode::FAILURE;
+        }
+        raw_arguments.drain(..2);
+    }
+    let startup = if !local_stdio
+        && raw_arguments
+            .first()
+            .is_some_and(|value| matches!(value.as_str(), "thread" | "config"))
     {
         None
     } else {
@@ -214,11 +226,15 @@ async fn application_main() -> ExitCode {
             eprintln!("{}", locale.format(&message));
         }
     }
-    let command = match raw_arguments.first().map(String::as_str) {
-        Some("thread") => "thread",
-        Some("config") => "config",
-        Some("logs") => "logs",
-        _ => "tui_or_invalid",
+    let command = if local_stdio {
+        "app_server_stdio"
+    } else {
+        match raw_arguments.first().map(String::as_str) {
+            Some("thread") => "thread",
+            Some("config") => "config",
+            Some("logs") => "logs",
+            _ => "tui_or_invalid",
+        }
     };
     let operation_id = logging::new_operation_id();
     let operation = tracing::info_span!(target: "codebase_agent::application", "command", operation_id = operation_id.as_str(), command);
@@ -231,6 +247,7 @@ async fn application_main() -> ExitCode {
     let result = Box::pin(
         run(
             raw_arguments,
+            local_stdio,
             startup,
             data_root.as_ref().ok(),
             language.clone(),
@@ -308,15 +325,16 @@ fn logging_repositories(arguments: &[String]) -> Result<Vec<PathBuf>, &'static s
 
 async fn run(
     raw_arguments: Vec<String>,
+    local_stdio: bool,
     startup: Option<Result<StartupTarget, String>>,
     data_root: Option<&LocalDataRoot>,
     language: codebase_agent::application_settings::SharedLanguage,
 ) -> Result<(), String> {
     let locale = language.lock().unwrap().selection.locale.clone();
-    if raw_arguments.first().map(String::as_str) == Some("thread") {
+    if !local_stdio && raw_arguments.first().map(String::as_str) == Some("thread") {
         return run_thread_command(&raw_arguments[1..], &locale);
     }
-    if raw_arguments.first().map(String::as_str) == Some("config") {
+    if !local_stdio && raw_arguments.first().map(String::as_str) == Some("config") {
         return run_config_command(&raw_arguments[1..], data_root, &locale);
     }
     let target = startup.expect("interactive startup was resolved")?;
@@ -341,6 +359,12 @@ async fn run(
         .selection(arguments.profile_name.as_deref())
         .map_err(|error| locale.text(&error))?
         .map(|model| apply_debug_model(model, arguments.debug_compact));
+    if local_stdio {
+        return Box::pin(app_server::run(
+            target, management, selected, data_root, &locale,
+        ))
+        .await;
+    }
     Box::pin(run_managed_tui(
         target, management, selected, data_root, language,
     ))
