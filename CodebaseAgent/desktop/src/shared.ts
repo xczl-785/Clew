@@ -64,7 +64,14 @@ export type Patch = {
   truncated: boolean;
   binary: boolean;
 };
+export type LastView = {
+  projectId: string;
+  threadId?: string;
+  draftKey?: string;
+};
 export type ShellUI = {
+  /** Navigation only: never a running session, permission, or execution request. */
+  lastView?: LastView;
   drafts: Record<string, string>;
   queuedDrafts?: Record<string, string[]>;
   threadLabels?: Record<string, string>;

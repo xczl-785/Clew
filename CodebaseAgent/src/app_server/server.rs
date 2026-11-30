@@ -2,8 +2,8 @@ use super::wire::{self, Command, Frame, HumanDecision, Request};
 use crate::application_host::{ApprovalPort, EscapePort, SessionPort, TurnCompletion, TurnRequest};
 use codebase_agent::approvals::{ApprovalMode, ApprovalRequest, Decision};
 use codebase_agent::{
-    Compactor, ContextTokenSource, Model, RunObservation, ToolExecutor, TraceEvent, TurnError,
-    TurnInput,
+    Compactor, ContextTokenSource, Model, ModelErrorKind, ModelErrorReason, RunObservation,
+    ToolExecutor, TraceEvent, TurnError, TurnInput,
 };
 use futures::{FutureExt, StreamExt};
 use serde_json::{Value, json};
@@ -829,7 +829,42 @@ fn completed(completion: TurnCompletion) -> Value {
         TurnCompletion::Regular(Err(TurnError::Cancelled)) => {
             json!({"type":"turn_result","outcome":"cancelled"})
         }
-        _ => json!({"type":"turn_result","outcome":"failed"}),
+        TurnCompletion::Regular(Err(error)) => {
+            json!({"type":"turn_result","outcome":"failed","failure_kind":public_turn_failure(&error)})
+        }
+        TurnCompletion::Compact(_) => json!({"type":"turn_result","outcome":"failed"}),
+    }
+}
+
+// Project an existing fixed class, not diagnostics, provider bytes, credentials,
+// paths or a Display/Debug representation. This never changes a turn outcome.
+fn public_turn_failure(error: &TurnError) -> &'static str {
+    match error {
+        TurnError::Model {
+            reason: Some(ModelErrorReason::UnsupportedReasoningEffort),
+            ..
+        } => "model_reasoning",
+        TurnError::Model { kind, .. } => match kind {
+            ModelErrorKind::Authentication => "model_auth",
+            ModelErrorKind::RateLimited => "model_rate_limited",
+            ModelErrorKind::RequestRejected => "model_rejected",
+            ModelErrorKind::Unavailable | ModelErrorKind::DeadlineExceeded => "model_unavailable",
+            ModelErrorKind::InvalidResponse => "model_invalid_response",
+        },
+        TurnError::History(_) => "history",
+        TurnError::Skills(_) => "skills",
+        TurnError::ContextLimitExceeded { .. } | TurnError::ContextTokenLimitExceeded { .. } => {
+            "context_limit"
+        }
+        TurnError::CompactionFailed { .. } | TurnError::IneffectiveCompaction { .. } => {
+            "compaction"
+        }
+        TurnError::ContextLimitExceededAfterCompaction { .. }
+        | TurnError::ContextTokenLimitExceededAfterCompaction { .. } => "context_limit",
+        TurnError::ThreadStore(_) | TurnError::SessionUnavailableAfterPersistenceFailure => {
+            "persistence"
+        }
+        TurnError::Cancelled => "unknown",
     }
 }
 
@@ -1060,5 +1095,34 @@ mod context_projection_tests {
         assert!(context_projection(1, 1 << 53, 80, Estimated).is_none());
         assert!(context_projection(1, 79, 80, Estimated).is_none());
         assert!(context_projection(0, 0, 0, Estimated).is_none());
+    }
+}
+
+#[cfg(test)]
+mod turn_failure_projection_tests {
+    use super::*;
+
+    #[test]
+    fn terminal_failure_projects_only_the_existing_public_class() {
+        let event = completed(TurnCompletion::Regular(Err(TurnError::Model {
+            kind: ModelErrorKind::Authentication,
+            reason: None,
+            diagnostic: "Bearer private provider response and path".into(),
+            facts: None,
+        })));
+        assert_eq!(
+            event,
+            json!({"type":"turn_result","outcome":"failed","failure_kind":"model_auth"})
+        );
+        assert_eq!(
+            completed(TurnCompletion::Regular(Err(
+                TurnError::SessionUnavailableAfterPersistenceFailure
+            )))["failure_kind"],
+            "persistence"
+        );
+        assert_eq!(
+            completed(TurnCompletion::Regular(Err(TurnError::Cancelled))),
+            json!({"type":"turn_result","outcome":"cancelled"})
+        );
     }
 }

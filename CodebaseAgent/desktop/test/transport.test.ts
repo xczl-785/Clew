@@ -457,6 +457,56 @@ test("GUI metadata is bounded, local, and restored as inert draft data", () => {
     /invalid_label/,
   );
 });
+test("last view is a bounded, optional UI navigation pointer and invalid data cannot hide other state", () => {
+  const projectId = "c".repeat(32);
+  const drafts = { original: "retain this user data" };
+  const raw = checkedUI({ drafts, theme: "dark" });
+  assert.equal(raw.lastView, undefined);
+  assert.deepEqual(
+    checkedUI({
+      drafts,
+      lastView: {
+        projectId,
+        threadId: "thread_1",
+        sid: "untrusted",
+        permission: "full_access",
+      },
+    }).lastView,
+    { projectId, threadId: "thread_1" },
+  );
+  assert.deepEqual(
+    checkedUI({
+      drafts,
+      lastView: {
+        projectId,
+        draftKey: "new:" + projectId + ":a64371f9-52c7-4934-ab86-d88ff20ddc26",
+      },
+    }).lastView,
+    {
+      projectId,
+      draftKey: "new:" + projectId + ":a64371f9-52c7-4934-ab86-d88ff20ddc26",
+    },
+  );
+  for (const lastView of [
+    { projectId: "/some/root", threadId: "thread_1" },
+    { projectId, threadId: "../other" },
+    { projectId, threadId: "a".repeat(241) },
+    { projectId, threadId: "thread_1", draftKey: "new:" + projectId },
+  ]) {
+    const ui = checkedUI({ drafts, lastView, theme: "dark" });
+    assert.equal(ui.lastView, undefined);
+    assert.equal(ui.drafts.original, drafts.original);
+    assert.equal(ui.theme, "dark");
+  }
+  assert.deepEqual(
+    checkedUI({
+      drafts,
+      lastView: { projectId, draftKey: "new:" + "a".repeat(32) },
+    }).lastView,
+    { projectId },
+  );
+});
+
 test("UI drafts and selected roots persist independently of agent data, rejected writes preserve previous file", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "cba-store-test-"));
   try {

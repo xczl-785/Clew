@@ -53,9 +53,11 @@ import {
   forget,
   historyItem,
   dispatchPolicy,
+  failureHint,
   type Item,
   type Live,
 } from "./session";
+import { checkedLastView } from "../continuity";
 import "./style.css";
 import "./workspace-polish.css";
 import "./windows-chrome";
@@ -155,6 +157,7 @@ function Conversation({
   project,
   draft,
   change,
+  recallFailedInput,
   act,
   archiveFailure,
   dismissArchiveFailure,
@@ -193,6 +196,7 @@ function Conversation({
   project: Project | undefined;
   draft: string;
   change: (s: string) => void;
+  recallFailedInput: (text: string) => boolean;
   act: (text: string) => Promise<unknown>;
   archiveFailure?: ArchiveFailure;
   dismissArchiveFailure: () => void;
@@ -429,7 +433,7 @@ function Conversation({
       return true;
     };
   };
-  const title = v?.label || s.title || "新对话";
+  const title = v?.label || s.title || (v?.tid ? "已保存的会话" : "新对话");
   const parentThread =
     project && v?.pid === project.id
       ? v.tid || s.thread || undefined
@@ -654,13 +658,28 @@ function Conversation({
                 </div>
               )}
               {state === "failed" && !error && (
-                <p
-                  className="fact turn-status"
-                  data-state="failed"
-                  aria-live="polite"
-                >
-                  本轮未完成。可以修改草稿后再试。
-                </p>
+                <div className="fact turn-status" data-state="failed">
+                  <p role="status">
+                    {failureHint(s.failureKind)}
+                    {s.initialInput
+                      ? "再次发送前，先核对本轮已产生的改动。"
+                      : ""}
+                  </p>
+                  {!draft && !lockedHistory && s.initialInput && (
+                    <button
+                      className="link"
+                      type="button"
+                      disabled={waiting || historyBusy}
+                      data-testid="recall-failed-input"
+                      onClick={() => {
+                        if (s.initialInput && recallFailedInput(s.initialInput))
+                          input.current?.focus({ preventScroll: true });
+                      }}
+                    >
+                      将本轮首条输入放回草稿
+                    </button>
+                  )}
+                </div>
               )}
               {s.outcome === "已停止" && (
                 <p
@@ -1088,7 +1107,13 @@ function App() {
     onTerminal = useRef<(sid: string, success: boolean) => void>(() => {});
   const v = views[sel],
     p = projects.find((p) => p.id === pid),
-    visibleView = v || undefined;
+    catalogTitle = v?.tid
+      ? pages[catalogKey(v.pid, v.archiveState === "archived")]?.threads.find(
+          (thread) => thread.id === v.tid,
+        )?.title
+      : undefined,
+    visibleView =
+      v && !v.label && catalogTitle ? { ...v, label: catalogTitle } : v;
   const agentsOpen = dlg === "agents" && agentsFor === visibleView?.key;
   useEffect(() => {
     if (dlg === "agents" && !agentsOpen) dialog("");
@@ -1147,6 +1172,25 @@ function App() {
         .catch((e) => fail(apiError(e)));
     }, 180);
   };
+  useEffect(() => {
+    if (!hydrated) return;
+    const next =
+      p && v
+        ? checkedLastView(
+            selectedThreadId
+              ? { projectId: p.id, threadId: selectedThreadId }
+              : { projectId: p.id, draftKey: v.key },
+          )
+        : undefined;
+    const previous = uiCurrent.current.lastView;
+    if (
+      previous?.projectId === next?.projectId &&
+      previous?.threadId === next?.threadId &&
+      previous?.draftKey === next?.draftKey
+    )
+      return;
+    setLocal((old) => ({ ...old, lastView: next }));
+  }, [hydrated, p?.id, v?.key, selectedThreadId]);
   const sourceDraftKey = (view: View | undefined) => {
     if (!view) return "";
     const tid = view.tid || (view.sid && live(view.sid).thread);
@@ -1367,7 +1411,7 @@ function App() {
       // The next visible pulse retries; startup, focus and navigation also reconcile.
     }
   };
-  const blankFor = (id: string) => {
+  const blankFor = (id: string, draftKey?: string) => {
     const old = Object.values(viewRefs.current).find(
       (v) =>
         v.pid === id &&
@@ -1379,6 +1423,8 @@ function App() {
     );
     if (old) return old;
     const key = "new:" + id;
+    if (draftKey && !viewRefs.current[draftKey])
+      return { key: draftKey, pid: id };
     return {
       key:
         Object.keys(uiCurrent.current.drafts).find(
@@ -1387,14 +1433,18 @@ function App() {
       pid: id,
     };
   };
-  const navigateProject = (pr: Project, forceNew = false) => {
+  const navigateProject = (
+    pr: Project,
+    forceNew = false,
+    draftKey?: string,
+  ) => {
     setPid(pr.id);
     if (forceNew) setArchiveTabs((old) => ({ ...old, [pr.id]: false }));
     const last = recentView.current.get(pr.id);
     const v =
       !forceNew && last && viewRefs.current[last]
         ? viewRefs.current[last]
-        : blankFor(pr.id);
+        : blankFor(pr.id, draftKey);
     setViews((old) => ({ ...old, [v.key]: old[v.key] || v }));
     selectView(pr.id, v.key);
     if (window.innerWidth <= 750) openNav(false);
@@ -1453,11 +1503,31 @@ function App() {
       });
     void Promise.all([restoredUI, api.projects()])
       .then(([, ps]) => ps)
-      .then((ps) => {
-        if (mounted) {
-          setProjects(ps);
+      .then(async (ps) => {
+        if (!mounted) return;
+        setProjects(ps);
+        const last = checkedLastView(uiCurrent.current.lastView);
+        const project = ps.find((entry) => entry.id === last?.projectId);
+        if (!project) {
           if (ps[0]) navigateProject(ps[0]);
+          return;
         }
+        if (last?.threadId) {
+          // An initial read of the exact last visible record never opens a
+          // writer, resumes the Agent, or dispatches queued drafts.
+          const restored = await openHistorical(
+            project,
+            last.threadId,
+            "",
+            false,
+            true,
+          );
+          if (!mounted || restored) return;
+          setCatalogNotice(
+            "未能打开上次的会话。原记录和草稿未改动，可从项目的会话列表重试。",
+          );
+        }
+        navigateProject(project, true, last?.draftKey);
       })
       .catch((e) => mounted && fail(apiError(e)))
       .finally(() => {
@@ -1693,8 +1763,9 @@ function App() {
     id: string,
     label: string,
     archived = false,
+    startup = false,
   ) => {
-    if (!canReadProject(proj.id)) return;
+    if (!canReadProject(proj.id)) return false;
     clearArchiveFailure(proj.id, id, true);
     setPid(proj.id);
     dialog("");
@@ -1706,7 +1777,7 @@ function App() {
     );
     const key = known?.key || byThread(proj.id, id);
     selectView(proj.id, key);
-    if (known?.sid && live(known.sid).status !== "closed") return;
+    if (known?.sid && live(known.sid).status !== "closed") return true;
     const valid = knownLifetime(proj.id);
     const current = stateEpoch.current.begin(byThread(proj.id, id));
     setViews((old) => ({
@@ -1725,18 +1796,31 @@ function App() {
     busyHist((b) => ({ ...b, [key]: true }));
     try {
       const h = await api.history(proj.id, id, undefined, 60);
-      if (valid())
-        patchView(key, (x) => ({
-          ...x,
-          base: h,
-          error: "",
-          archiveState: current()
-            ? h.archiveState || (archived ? "archived" : "active")
-            : x.archiveState,
-        }));
+      if (!valid()) return false;
+      patchView(key, (x) => ({
+        ...x,
+        base: h,
+        error: "",
+        archiveState: current()
+          ? h.archiveState || (archived ? "archived" : "active")
+          : x.archiveState,
+      }));
+      if (startup && current() && h.archiveState === "archived") {
+        setArchiveTabs((old) => ({ ...old, [proj.id]: true }));
+        void page(proj.id, 0, true);
+      }
+      return true;
     } catch (e) {
-      if (valid() && current())
-        patchView(key, (x) => ({ ...x, error: apiError(e) }));
+      if (valid() && current()) {
+        if (startup) {
+          setViews((old) => {
+            const next = { ...old };
+            delete next[key];
+            return next;
+          });
+        } else patchView(key, (x) => ({ ...x, error: apiError(e) }));
+      }
+      return false;
     } finally {
       if (valid()) busyHist((b) => ({ ...b, [key]: false }));
     }
@@ -2488,6 +2572,20 @@ function App() {
         }
         draft={draft}
         change={(text) => editDraft(dk, text, v?.key)}
+        recallFailedInput={(text) => {
+          if (!v?.sid || !dk || v.busy || uiCurrent.current.drafts[dk])
+            return false;
+          const current = live(v.sid);
+          if (
+            current.status !== "idle" ||
+            current.outcome !== "本轮失败" ||
+            current.initialInput !== text ||
+            (v.archiveState && v.archiveState !== "active")
+          )
+            return false;
+          editDraft(dk, text, v.key);
+          return true;
+        }}
         act={execute}
         archiveFailure={inlineArchiveFailure}
         dismissArchiveFailure={() => {
@@ -2535,7 +2633,7 @@ function App() {
               threadAction(
                 p.id,
                 tid,
-                v.label || (v.sid && live(v.sid).title) || "会话",
+                visibleView?.label || (v.sid && live(v.sid).title) || "会话",
                 action,
               );
           }
