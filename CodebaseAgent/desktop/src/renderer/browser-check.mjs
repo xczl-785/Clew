@@ -206,14 +206,9 @@ try {
   await page.getByRole("menuitem", { name: "重命名" }).click();
   const rename = page.getByRole("dialog", { name: "重命名会话" });
   await rename.waitFor();
-  await rename
-    .getByRole("textbox", { name: "会话标题" })
-    .fill("不提交的新标题");
-  assert.ok(
-    await rename
-      .getByText("当前名称：审阅应用入口", { exact: true })
-      .isVisible(),
-  );
+  const renameField = rename.getByRole("textbox", { name: "会话标题" });
+  assert.equal(await renameField.inputValue(), "审阅应用入口");
+  await renameField.fill("不提交的新标题");
   await page.keyboard.press("Escape");
   await page.getByRole("heading", { name: "审阅应用入口" }).waitFor();
   assert.equal(await by("composer-input").inputValue(), "需要保留的草稿");

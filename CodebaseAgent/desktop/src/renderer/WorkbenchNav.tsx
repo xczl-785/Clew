@@ -86,7 +86,7 @@ function RowMenu<Action extends string>({
     origin.current = target || ref.current;
     const r = ref.current.getBoundingClientRect();
     const width = 184,
-      height = items.length * 35 + 12;
+      height = items.length * 32 + 18;
     move({
       top:
         r.bottom + height > window.innerHeight
@@ -409,7 +409,10 @@ export function WorkbenchNav({
                           </span>
                           {t.activity && (
                             <small
-                              className={"nav-thread-status " + t.activity}
+                              className={
+                                "nav-thread-status nav-thread-status--" +
+                                t.activity
+                              }
                             >
                               {t.activity === "approval" ? "待批" : "运行中"}
                             </small>
@@ -503,7 +506,6 @@ type RenameProps = {
 export function RenameDialog({
   kind,
   name,
-  targetName,
   onName,
   busy,
   error,
@@ -520,7 +522,6 @@ export function RenameDialog({
     <Dialog
       label={project ? "项目显示名称" : "重命名会话"}
       size="compact"
-      description={targetName ? "当前名称：" + targetName : undefined}
       close={busy ? () => {} : close}
     >
       <form

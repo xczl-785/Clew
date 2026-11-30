@@ -84,7 +84,21 @@
   max-width: 100%;
 }
 .markdown-table table {
+  width: 100%;
   border-collapse: collapse;
+}
+/* Keep the row label legible; wrap long technical values within their cells. */
+.markdown-table :is(th, td):first-child {
+  min-width: min(10em, 45vw);
+  text-align: start;
+}
+.markdown-table :is(th, td) {
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+.markdown-table :is(code, .markdown-link) {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .markdown-table td,
 .markdown-table th {
