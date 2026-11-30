@@ -1,3 +1,59 @@
+/* Keep the chooser's own vertical box and search header stable while its result
+ * pane grows, empties or changes groups. Other composer popups remain natural. */
+.compose-popup.compose-popup-fixed-model,
+.compose-popup-fixed-model .compose-popup-form,
+.compose-popup-fixed-model .compose-model-choices {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.compose-popup.compose-popup-fixed-model {
+  overflow: hidden;
+}
+.compose-popup-fixed-model > header,
+.compose-popup-fixed-model .compose-popup-form > p,
+.compose-popup-fixed-model .compose-choice-search {
+  flex: none;
+}
+.compose-popup-fixed-model .compose-popup-form,
+.compose-popup-fixed-model .compose-model-choices,
+.compose-popup-fixed-model .compose-model-results {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.compose-model-results {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.compose-model-results > * {
+  flex: none;
+}
+.compose-popup-fixed-model .compose-popup-setting {
+  flex: 0 1 auto;
+  min-height: 38px;
+  max-height: min(120px, 25dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.compose-popup-fixed-model .compose-popup-scope {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-height: 460px) {
+  .compose-popup-fixed-model .compose-popup-form {
+    gap: 5px;
+  }
+  .compose-popup-fixed-model .compose-model-choices {
+    gap: 4px;
+  }
+}
 .compose-model-choices {
   display: grid;
   min-width: 0;

@@ -47,6 +47,8 @@ export function LaunchModelChoices({
   selected,
   defaultProfile,
   waiting,
+  loaded,
+  feedback,
   onChoose,
 }: {
   label: string;
@@ -55,6 +57,8 @@ export function LaunchModelChoices({
   selected?: string;
   defaultProfile?: string | null;
   waiting: boolean;
+  loaded: boolean;
+  feedback: React.ReactNode;
   onChoose: (id?: string) => void;
 }) {
   const id = useId();
@@ -88,14 +92,14 @@ export function LaunchModelChoices({
       else if (choice.id === selected) available.unshift(choice);
       else available.push(choice);
     }
-    if (!needle)
+    if ((loaded || selected) && !needle)
       available.unshift({
         id: "",
         label: "使用共享默认",
         detail: (defaultProfile && labels.get(defaultProfile)) || undefined,
       });
     return { available, unavailable };
-  }, [profiles, labels, needle, selected, defaultProfile]);
+  }, [profiles, labels, needle, selected, defaultProfile, loaded]);
 
   const items = match.available;
   const choiceIndex = items.findIndex((c) => c.id === cursor);
@@ -181,98 +185,106 @@ export function LaunchModelChoices({
           onKeyDown={(e) => keys(e, true)}
         />
       </label>
-      <div className="compose-choice-section-title">{label}</div>
-      {stale && (
-        <p className="compose-choice-stale" role="status">
-          原选项 {selectedProfile ? labels.get(selectedProfile.id) : selected}{" "}
-          已无法选择；可重新选择或使用共享默认。
-        </p>
-      )}
-      <div
-        ref={list}
-        role="listbox"
-        aria-label={label}
-        aria-activedescendant={
-          active ? id + "-option-" + activeIndex : undefined
-        }
-        className="compose-choice-list"
-        data-testid="composer-start-profile"
-        tabIndex={items.length ? 0 : -1}
-        onKeyDown={(e) => keys(e, false)}
-      >
-        {items.map((c, index) => {
-          const checked = (selected ?? "") === c.id;
-          return (
-            <div
-              id={id + "-option-" + index}
-              key={c.id}
-              role="option"
-              aria-selected={checked}
-              aria-disabled={waiting || undefined}
-              className="compose-choice-row"
-              data-at={activeIndex === index || undefined}
-              data-testid="composer-profile-option"
-              data-value={c.id}
-              onClick={() => {
-                if (!waiting) onChoose(c.id || undefined);
-              }}
-            >
-              <span className="compose-choice-copy">
-                <b title={c.label}>{c.label}</b>
-                {c.detail && <small title={c.detail}>{c.detail}</small>}
-              </span>
-              {checked && <Icon n="check" size={15} />}
-            </div>
-          );
-        })}
-      </div>
-      {!items.length && (
-        <p className="compose-choice-empty" role="status">
-          没有匹配的可选模型。
-        </p>
-      )}
-      {!!match.unavailable.length && (
+      <div className="compose-model-results">
+        {feedback}
+        <div className="compose-choice-section-title">{label}</div>
+        {loaded && stale && (
+          <p className="compose-choice-stale" role="status">
+            原选项 {selectedProfile ? labels.get(selectedProfile.id) : selected}{" "}
+            已无法选择；可重新选择或使用共享默认。
+          </p>
+        )}
         <div
-          className="compose-choice-unavailable"
-          data-testid="composer-unavailable-profiles"
-          data-expanded={expanded}
+          ref={list}
+          role="listbox"
+          aria-label={label}
+          aria-activedescendant={
+            active ? id + "-option-" + activeIndex : undefined
+          }
+          className="compose-choice-list"
+          data-testid="composer-start-profile"
+          tabIndex={items.length ? 0 : -1}
+          onKeyDown={(e) => keys(e, false)}
         >
-          <button
-            type="button"
-            className="compose-choice-unavailable-trigger"
-            data-testid="composer-unavailable-trigger"
-            aria-expanded={expanded}
-            aria-controls={id + "-pending"}
-            onClick={() => setExpanded((previous) => !previous)}
-          >
-            <Icon n="right" size={13} />
-            凭据待确认（{match.unavailable.length}）
-          </button>
-          <div
-            id={id + "-pending"}
-            role="list"
-            aria-label="凭据待确认的模型"
-            hidden={!expanded}
-            className="compose-choice-unavailable-list"
-          >
-            {expanded &&
-              match.unavailable.map((c) => (
-                <div
-                  className="compose-choice-row"
-                  role="listitem"
-                  key={c.id}
-                  data-testid="composer-unavailable-profile"
-                  data-value={c.id}
-                >
-                  <span className="compose-choice-copy">
-                    <b title={c.label}>{c.label}</b>
-                    <small>{c.detail}</small>
-                  </span>
-                </div>
-              ))}
-          </div>
+          {items.map((c, index) => {
+            const checked = (selected ?? "") === c.id;
+            return (
+              <div
+                id={id + "-option-" + index}
+                key={c.id}
+                role="option"
+                aria-selected={checked}
+                aria-disabled={waiting || undefined}
+                className="compose-choice-row"
+                data-at={activeIndex === index || undefined}
+                data-testid="composer-profile-option"
+                data-value={c.id}
+                onClick={() => {
+                  if (!waiting) onChoose(c.id || undefined);
+                }}
+              >
+                <span className="compose-choice-copy">
+                  <b title={c.label}>{c.label}</b>
+                  {c.detail && <small title={c.detail}>{c.detail}</small>}
+                </span>
+                {checked && <Icon n="check" size={15} />}
+              </div>
+            );
+          })}
         </div>
-      )}
+        {loaded && !items.length && (
+          <p className="compose-choice-empty" role="status">
+            没有匹配的可选模型。
+          </p>
+        )}
+        {!!match.unavailable.length && (
+          <div
+            className="compose-choice-unavailable"
+            data-testid="composer-unavailable-profiles"
+            data-expanded={expanded}
+          >
+            <button
+              type="button"
+              className="compose-choice-unavailable-trigger"
+              data-testid="composer-unavailable-trigger"
+              aria-expanded={expanded}
+              aria-controls={id + "-pending"}
+              onClick={() => setExpanded((previous) => !previous)}
+            >
+              <Icon n="right" size={13} />
+              凭据待确认（{match.unavailable.length}）
+            </button>
+            <div
+              id={id + "-pending"}
+              role="list"
+              aria-label="凭据待确认的模型"
+              hidden={!expanded}
+              className="compose-choice-unavailable-list"
+            >
+              {expanded &&
+                match.unavailable.map((c) => (
+                  <div
+                    className="compose-choice-row"
+                    role="listitem"
+                    key={c.id}
+                    data-testid="composer-unavailable-profile"
+                    data-value={c.id}
+                  >
+                    <span className="compose-choice-copy">
+                      <b title={c.label}>{c.label}</b>
+                      <small>{c.detail}</small>
+                    </span>
+                  </div>
+                ))}
+            </div>
+          </div>
+        )}
+        {loaded && !profiles.length && (
+          <p className="compose-choice-empty">
+            未找到可选模型。请先在 CBA CLI/TUI 配置可见模型。
+          </p>
+        )}
+      </div>
     </section>
   );
 }

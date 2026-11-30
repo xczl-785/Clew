@@ -311,6 +311,7 @@ try {
   const search = by("composer-model-search");
   const choices = by("composer-start-profile");
   await waitFocus("composer-model-search");
+  await profileOption("").waitFor();
   assert(
     await page
       .getByRole("listbox", { name: "首次发送时", exact: true })
@@ -561,11 +562,14 @@ try {
     exact: true,
   });
   await permissionPanel.waitFor();
+  assert.equal(await permissionPanel.evaluate((el) => el.style.height), "");
   await permissionOption("full_access").waitFor();
   await dismiss();
 
   await selectModel("");
+  const searchGeometry = [];
   for (const [width, height, theme] of [
+    [1330, 870, "light"],
     [820, 650, "dark"],
     [680, 510, "dark"],
     [680, 510, "light"],
@@ -590,33 +594,85 @@ try {
           ?.getAttribute("aria-disabled") !== "true",
     );
     assert(await by("composer-effort").isVisible());
-    const result = await modelPanel().evaluate((el) => {
-      const panel = el.getBoundingClientRect();
-      const list = el.querySelector(".compose-choice-list");
-      const settings = el
-        .querySelector(".compose-popup-setting")
-        ?.getBoundingClientRect();
-      return {
-        left: panel.left,
-        top: panel.top,
-        right: panel.right,
-        bottom: panel.bottom,
-        viewport: innerWidth,
-        contentHeight: list.scrollHeight,
-        listHeight: list.clientHeight,
-        footerBottom: settings?.bottom,
-      };
-    });
+    const readGeometry = () =>
+      modelPanel().evaluate((el) => {
+        const panel = el.getBoundingClientRect();
+        const list = el.querySelector(".compose-choice-list");
+        const input = el.querySelector('input[type="search"]');
+        const search = input.getBoundingClientRect();
+        const settings = el
+          .querySelector(".compose-popup-setting")
+          .getBoundingClientRect();
+        return {
+          left: panel.left,
+          top: panel.top,
+          right: panel.right,
+          bottom: panel.bottom,
+          viewport: innerWidth,
+          contentHeight: list.scrollHeight,
+          listHeight: list.clientHeight,
+          footerBottom: settings.bottom,
+          searchY: search.top,
+          panelScroll: el.scrollTop,
+          inputFocused: document.activeElement === input,
+        };
+      });
+    const result = await readGeometry();
     assert(
       result.left >= 0 &&
         result.top >= 0 &&
         result.right <= result.viewport + 1 &&
         result.contentHeight > result.listHeight &&
-        result.listHeight <= 126 &&
+        result.listHeight >= 64 &&
+        result.listHeight <= 140 &&
         result.footerBottom <= result.bottom + 1,
-      "long model list stays bounded and does not displace the footer: " +
+      "long model list stays locally scrollable and does not displace the footer: " +
         JSON.stringify(result),
     );
+    await choices.hover();
+    await page.mouse.wheel(0, 210);
+    await page.waitForFunction(
+      () => document.querySelector(".compose-choice-list")?.scrollTop > 0,
+    );
+    assert.equal(
+      (await readGeometry()).panelScroll,
+      0,
+      "wheel must stay in results",
+    );
+
+    const variants = [];
+    for (const keyword of [
+      "环境变量",
+      "model that does not exist",
+      "CHOSEN",
+      "",
+    ]) {
+      await search.fill(keyword);
+      const state = await readGeometry();
+      variants.push(state.searchY);
+      assert.equal(
+        state.searchY,
+        result.searchY,
+        "search moved while filtering at " + width + " / " + theme,
+      );
+      assert.equal(state.top, result.top);
+      assert.equal(state.bottom, result.bottom);
+      assert.equal(state.panelScroll, 0);
+      assert(state.inputFocused, "filtering moved input focus");
+      assert.equal(
+        state.footerBottom,
+        result.footerBottom,
+        "shared settings moved with results",
+      );
+    }
+    searchGeometry.push({
+      width,
+      height,
+      theme,
+      searchY: result.searchY,
+      listHeight: result.listHeight,
+      variants,
+    });
     await dismiss();
   }
   await by("review-toggle").click();
@@ -625,6 +681,7 @@ try {
     await page.getByRole("button", { name: "切换侧栏", exact: true }).click();
   checks.push(
     "compressed fresh toolbar has clear model and default permission actions",
+    "model query keeps search coordinates and shared controls stable in four layouts",
   );
 
   await selectModel("chosen");
@@ -661,6 +718,7 @@ try {
   await by("composer-model").click();
   await page.getByText(/不会立刻替换该连接/).waitFor();
   assert.equal(await by("composer-start-profile").count(), 0);
+  assert.equal(await modelPanel().evaluate((el) => el.style.height), "");
   await dismiss();
   checks.push(
     "IME gate, first-send anchors, actual launch argument, connected model read scope",
@@ -751,7 +809,7 @@ try {
     await dismiss();
   }
   checks.push("narrow and stacked review popup bounds");
-  console.log(JSON.stringify({ passed: true, checks }));
+  console.log(JSON.stringify({ passed: true, checks, searchGeometry }));
 } finally {
   await browser.close();
 }

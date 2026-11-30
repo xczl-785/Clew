@@ -82,6 +82,7 @@ function AnchoredPopup({
   title,
   id,
   model,
+  fixedModel,
   close,
   children,
 }: {
@@ -91,6 +92,7 @@ function AnchoredPopup({
   title: string;
   id: string;
   model: boolean;
+  fixedModel: boolean;
   close: (focus?: boolean) => void;
   children: ReactNode;
 }) {
@@ -109,14 +111,15 @@ function AnchoredPopup({
           Math.max(gutter, align === "end" ? a.right - width : a.left),
           innerWidth - width - gutter,
         );
+      const available = Math.max(1, a.top - gutter - 5);
+      const limit = model && innerHeight >= 680 ? 432 : 397;
+      const height = Math.min(limit, available);
       setGeometry({
         left,
         width,
         bottom: Math.max(gutter, innerHeight - a.top + 5),
-        maxHeight: Math.max(
-          48,
-          Math.min(model && innerHeight >= 680 ? 432 : 397, a.top - gutter - 5),
-        ),
+        maxHeight: fixedModel ? height : Math.max(48, height),
+        height: fixedModel ? height : undefined,
       });
     };
     const outside = (e: PointerEvent) => {
@@ -152,7 +155,7 @@ function AnchoredPopup({
       window.removeEventListener("resize", place);
       observe.disconnect();
     };
-  }, [anchor, align, area, model]);
+  }, [anchor, align, area, model, fixedModel]);
 
   const keyboardTargets = () =>
     [
@@ -174,7 +177,9 @@ function AnchoredPopup({
     <div
       id={id}
       ref={root}
-      className="compose-popup"
+      className={
+        "compose-popup" + (fixedModel ? " compose-popup-fixed-model" : "")
+      }
       role="dialog"
       aria-labelledby={id + "-title"}
       tabIndex={-1}
@@ -502,6 +507,7 @@ export function ComposerToolbar({
           }
           id={id}
           model={menu.type === "model"}
+          fixedModel={menu.type === "model" && !connected}
           close={close}
         >
           {menu.type === "add" && (
@@ -579,7 +585,7 @@ export function ComposerToolbar({
               </div>
             </>
           )}
-          {panelSetup}
+          {(menu.type !== "model" || connected) && panelSetup}
           {menu.type === "model" && (
             <div className="compose-popup-form">
               <p>
@@ -587,8 +593,10 @@ export function ComposerToolbar({
                   ? "此对话已连接。下方共享配置不会立刻替换该连接。"
                   : `本对话${launchLabel}生效，不改共享默认。`}
               </p>
-              {!connected && (settings || profile) && (
+              {!connected && (
                 <LaunchModelChoices
+                  loaded={!!settings}
+                  feedback={panelSetup}
                   label={launchLabel}
                   profiles={profileEntries}
                   labels={modelLabels}
@@ -602,12 +610,15 @@ export function ComposerToolbar({
                   }}
                 />
               )}
-              {settings && !profileEntries.length && (
+              {connected && settings && !profileEntries.length && (
                 <p>未找到可选模型。请先在 CBA CLI/TUI 配置可见模型。</p>
               )}
               {sharedProfile && (
                 <div className="compose-popup-setting">
-                  <div className="compose-popup-scope">
+                  <div
+                    className="compose-popup-scope"
+                    title={modelLabels.get(sharedProfile.id)}
+                  >
                     共享推理配置 · {modelLabels.get(sharedProfile.id)}
                   </div>
                   {sharedProfile.reasoningLevels?.length ? (
