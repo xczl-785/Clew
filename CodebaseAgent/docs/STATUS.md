@@ -6,10 +6,10 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Model storage and dot-cba root accepted; no active implementation slice` |
-| Active | 用户已确认本轮存储调整通过；原计划归档，现行保存位置及维护操作归本地数据指南。没有因本次收口新增活动实现 |
-| Recommended action | 本轮结束；后续按用户选定专题进入方案。旧模型清理脚本按需手动使用，不作为阻塞项；打包分发、MCP及其他Deferred不自动启动 |
-| Delivery constraint | 不把体验通过扩大为全部平台/模型质量或原P5理解复核已完成；保留边界见权限收口与Deferred |
+| State | `CBA UI separation R0 baseline in progress` |
+| Active | `feature/cba-ui-separation` 已按授权启动[渐进重构计划](practice/cba-ui-separation-plan.md)；当前为 R0 环境与基线 |
+| Recommended action | 记录现有入口、伪模型基线及平台限制；按门禁连续推进 R1–R4，不同步启动其他 Deferred |
+| Delivery constraint | 本分支仅非功能重构；既有行为不变，GUI、IPC、后台服务另行选定；旧验收与地区/平台验证边界保留 |
 | Open verification | 权限的独立平台/模型专项与理解复核见[Deferred](DEFERRED.md#权限审批专项验证与理解复核)；其他前序主题保持原验收边界 |
 
 ## Active
