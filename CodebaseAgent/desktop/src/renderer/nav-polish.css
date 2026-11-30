@@ -115,7 +115,7 @@
   text-align: end;
   white-space: nowrap;
 }
-.nav-thread-status.approval {
+.nav-thread-status--approval {
   color: var(--intent-warn);
   font-weight: 600;
 }

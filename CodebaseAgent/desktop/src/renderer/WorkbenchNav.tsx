@@ -449,7 +449,10 @@ export function WorkbenchNav({
                           </span>
                           {t.activity && (
                             <small
-                              className={"nav-thread-status " + t.activity}
+                              className={
+                                "nav-thread-status nav-thread-status--" +
+                                t.activity
+                              }
                             >
                               {t.activity === "approval" ? "待批" : "运行中"}
                             </small>
