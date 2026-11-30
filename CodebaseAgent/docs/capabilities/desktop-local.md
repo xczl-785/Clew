@@ -25,3 +25,7 @@
 ## 对话内容安全呈现
 
 使用 React Markdown / GFM；不将模型文本当 HTML，不自动加载远端资源，不执行代码块。系统浏览器只处理用户点击并在本机二次确认的 HTTP(S) URL，不打开文件或自定义协议。复制消息是原始文本；复制代码只复制眼前代码段，可分段展开长回复。测试使用注入的假写入端，不触碰系统剪贴板。`cd desktop && node scripts/test-rich.mjs` 验证合法 Markdown、拒绝活跃内容、受限链接、折叠长文、精确复制和真实审批目标摘要；实际运行的 Rust 审批是否落盘由[独立场景](evidence/desktop-acceptance.md)覆盖。
+
+## 集成基线 / 复验
+
+2026-11-30，macOS arm64，本地 `cargo test --offline --workspace -- --test-threads=1`：83 个 harness 结果合计 **1,713 通过、0 失败、21 ignored**。这是 Rust workspace，不含 Electron 实操；ignored 未计入通过。Rust 格式检查、桌面 TypeScript、桌面格式检查和生成 release 目录包均完成。宿主 8 项、工作树 5 项、对话投影 4 项、Markdown/审批摘要 5 项均通过。应用没有使用账号或付费模型；合成服务用于验证整个 GUI 到真实 Rust、真实 git 仓库与独立 CLI 的路径，而不是回答质量。最终打包哈希、实测平台和可视证据详见[独立验收](evidence/desktop-acceptance.md)。

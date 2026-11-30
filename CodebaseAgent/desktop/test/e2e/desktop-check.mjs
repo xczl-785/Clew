@@ -1,0 +1,558 @@
+// Run from the desktop package after build + sidecar. --packaged is the actual app executable.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+  mkdir,
+  readFile,
+  readdir,
+  stat,
+  writeFile,
+  access,
+} from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+import { _electron } from "playwright-core";
+import {
+  newFixture,
+  question,
+  deniedQuestion,
+  longQuestion,
+  nextQuestion,
+  beforeText,
+  afterText,
+  receipt,
+} from "./fixture.mjs";
+import { deadline } from "./sidecar-check.mjs";
+const here = path.dirname(fileURLToPath(import.meta.url)),
+  desktop = path.resolve(here, "../..");
+const packageIdx = process.argv.indexOf("--packaged"),
+  executable =
+    packageIdx < 0
+      ? createRequire(import.meta.url)("electron")
+      : process.argv[packageIdx + 1];
+const artifactsIdx = process.argv.indexOf("--artifacts"),
+  artifacts =
+    artifactsIdx < 0 ? null : path.resolve(process.argv[artifactsIdx + 1]);
+const mode = packageIdx < 0 ? "dev" : "packaged";
+const verifyTerminal =
+  process.platform !== "win32" && !process.argv.includes("--skip-terminal");
+const cliIdx = process.argv.indexOf("--cli"),
+  installedCLI = cliIdx < 0 ? null : path.resolve(process.argv[cliIdx + 1]);
+async function cli(bin, f, id, locked, hold = false) {
+  const child = spawn(
+    "python3",
+    [
+      path.join(here, "cli-handoff.py"),
+      bin,
+      id,
+      f.repo,
+      ...(locked ? ["--locked"] : []),
+      ...(hold ? ["--hold"] : []),
+    ],
+    { cwd: f.repo, env: f.env },
+  );
+  let data = "";
+  child.stdout.on("data", (b) => {
+    data += b;
+  });
+  child.stderr.on("data", (b) => {
+    data += b;
+  });
+  try {
+    const [code] = await deadline(once(child, "exit"), 26000, "real CLI PTY");
+    assert.equal(code, 0, data);
+  } finally {
+    if (child.exitCode === null) child.kill();
+  }
+}
+async function threadOf(f, msg) {
+  const root = path.join(f.home, ".cba", "threads");
+  for (const shard of await readdir(root, { withFileTypes: true })) {
+    if (!shard.isDirectory()) continue;
+    for (const name of await readdir(path.join(root, shard.name))) {
+      if (!name.endsWith(".jsonl")) continue;
+      const raw = await readFile(path.join(root, shard.name, name), "utf8");
+      if (raw.includes(msg)) return JSON.parse(raw.split("\n")[0]).thread_id;
+    }
+  }
+  throw Error("no durable thread for fixture input");
+}
+const f = await newFixture();
+let app, page;
+const milestones = [];
+const mark = (name, details = {}) => {
+  milestones.push({ name, ...details });
+  console.log("PASS", name, JSON.stringify(details));
+};
+try {
+  if (artifacts) await mkdir(artifacts, { recursive: true });
+  const env = {
+    ...f.env,
+    PATH:
+      process.platform === "darwin"
+        ? "/usr/bin:/bin:/usr/sbin:/sbin"
+        : f.env.PATH,
+  };
+  app = await _electron.launch({
+    executablePath: executable,
+    args: [
+      ...(packageIdx < 0 ? [desktop] : []),
+      "--user-data-dir=" + f.userData,
+    ],
+    env,
+    cwd: f.repo,
+    timeout: 22000,
+  });
+  const win = () => app.firstWindow({ timeout: 15000 });
+  page = await win();
+  page.setDefaultTimeout(9000);
+  const pageErrors = [];
+  page.on("pageerror", (e) => pageErrors.push(e.message));
+  await app.evaluate(({ dialog }, dir) => {
+    dialog.showOpenDialog = async () => ({ filePaths: [dir], canceled: false });
+  }, f.repo);
+  const by = (id) => page.getByTestId(id);
+  const shot = async (name) => {
+    if (artifacts)
+      await page.screenshot({
+        path: path.join(artifacts, mode + "-" + name + ".png"),
+      });
+  };
+  await by("project-open").click();
+  await page
+    .getByText(path.basename(f.repo), { exact: true })
+    .first()
+    .waitFor();
+  await by("new-thread").first().click();
+  const send = async (msg) => {
+    await by("composer-input").fill(msg);
+    await by("send").click();
+  };
+  await send(question);
+  await by("approve-once").waitFor();
+  assert.equal(
+    await readFile(path.join(f.repo, "review.txt"), "utf8"),
+    beforeText,
+  );
+  await by("review-toggle").click();
+  await by("review-file").filter({ hasText: "untracked-large.txt" }).click();
+  await page.getByLabel("文件差异").waitFor();
+  assert(
+    await page
+      .getByLabel("文件差异")
+      .innerText()
+      .then((t) => t.includes("Independent diff row")),
+  );
+  assert(
+    (await page.locator(".code-line").count()) <= 151,
+    "diff UI must not mount every line",
+  );
+  await page.getByRole("button", { name: "下页" }).click();
+  assert.match(
+    await page.getByLabel("文件差异").innerText(),
+    /Independent diff row 200/,
+  );
+  await shot("approval-and-review");
+  const approvalCard = page.getByRole("group", { name: "待审批的操作" });
+  await approvalCard.getByText("操作详情", { exact: true }).click();
+  assert(
+    (await approvalCard.innerText()).includes("review.txt"),
+    "detail must name the actual patch target, not the selected file in Review",
+  );
+  await by("approve-once").click();
+  await page.getByText(receipt, { exact: true }).first().waitFor();
+  assert.equal(
+    await readFile(path.join(f.repo, "review.txt"), "utf8"),
+    afterText,
+  );
+  await page.getByRole("button", { name: "刷新更改" }).click();
+  await by("review-file").filter({ hasText: "review.txt" }).click();
+  const code = page.getByLabel("文件差异");
+  await page.waitForFunction(() =>
+    document
+      .querySelector('[aria-label="文件差异"]')
+      ?.textContent.includes("+After independent review."),
+  );
+  assert.match(await code.innerText(), /-Before independent review/);
+  assert.match(f.git("diff", "--", "review.txt"), /After independent review/);
+  mark(
+    "selected project, real Ask, concurrent large diff, single permitted patch, truthful Git preview",
+  );
+  await shot("turn-and-diff");
+  const id = await threadOf(f, question);
+  const bundled =
+    packageIdx < 0
+      ? path.join(desktop, "resources/bin/codebase-agent")
+      : process.platform === "darwin"
+        ? path.resolve(executable, "../../Resources/bin/codebase-agent")
+        : path.join(
+            path.dirname(executable),
+            "resources/bin/codebase-agent.exe",
+          );
+  assert((await stat(bundled)).isFile());
+  const terminal = installedCLI || bundled;
+  if (installedCLI)
+    assert.notEqual(
+      installedCLI,
+      bundled,
+      "standalone CLI must not be the embedded sidecar",
+    );
+  if (verifyTerminal) await cli(terminal, f, id, true);
+  await by("release-session").click();
+  if (verifyTerminal) {
+    const held = cli(terminal, f, id, false, true);
+    held.catch(() => {});
+    try {
+      await deadline(
+        (async () => {
+          while (
+            !(await access(path.join(f.root, "cli-holding")).then(
+              () => true,
+              () => false,
+            ))
+          )
+            await new Promise((r) => setTimeout(r, 80));
+        })(),
+        9000,
+        "normal TUI holds live session",
+      );
+      await by("thread-" + id)
+        .first()
+        .click();
+      await page
+        .getByText("QA: second session complete.", { exact: true })
+        .first()
+        .waitFor();
+      await by("composer-input").fill("retain me on conflict");
+      await by("resume-session").click();
+      await page
+        .getByRole("alert")
+        .filter({ hasText: /另一个客户端|thread_already_active/ })
+        .waitFor();
+      assert.equal(
+        await by("composer-input").inputValue(),
+        "retain me on conflict",
+      );
+    } finally {
+      await writeFile(path.join(f.root, "cli-release"), "ok");
+      await held;
+    }
+    mark(
+      "normal CLI PTY: both writer-conflict directions; successful after-release turn + draft retained",
+      { independentInstall: !!installedCLI },
+    );
+  }
+  if (await page.getByRole("button", { name: "关闭审阅" }).isVisible())
+    await page.getByRole("button", { name: "关闭审阅" }).click();
+  await by("new-thread").first().click();
+  await send(deniedQuestion);
+  await by("approve-deny").waitFor();
+  const largeSize = await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].getContentSize(),
+  );
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].setContentSize(710, 530),
+  );
+  await page.waitForFunction(() => window.innerWidth <= 750);
+  const navSwitch = page.getByRole("button", { name: "切换侧栏" });
+  if ((await navSwitch.getAttribute("aria-expanded")) === "true")
+    await navSwitch.click();
+  await by("approve-deny").click({ trial: true });
+  assert(
+    await by("approve-deny").evaluate((button) => {
+      const r = button.getBoundingClientRect();
+      return button.contains(
+        document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2),
+      );
+    }),
+    "narrow-window pending action is occluded",
+  );
+  await by("approve-deny").click();
+  await app.evaluate(
+    ({ BrowserWindow }, size) =>
+      BrowserWindow.getAllWindows()[0].setContentSize(...size),
+    largeSize,
+  );
+  if ((await navSwitch.getAttribute("aria-expanded")) === "false")
+    await navSwitch.click();
+  await page.getByText(receipt, { exact: true }).first().waitFor();
+  assert.equal(
+    await readFile(path.join(f.repo, "denied.txt"), "utf8"),
+    beforeText,
+  );
+  const deniedId = await threadOf(f, deniedQuestion);
+  assert.notEqual(
+    deniedId,
+    id,
+    "new conversation after release reused the original transcript",
+  );
+  mark("denial resolved via UI without a new mutation");
+  await by("new-thread").first().click();
+  await send(longQuestion);
+  await page
+    .getByText("QA stream is active.", { exact: false })
+    .first()
+    .waitFor();
+  const liveId = await threadOf(f, longQuestion);
+  const t = performance.now();
+  await by("composer-input").fill("QA: queued after the stream.");
+  await by("queue-add").click();
+  await page.getByLabel("待发消息", { exact: true }).waitFor();
+  assert.equal(
+    f.seen.some((e) => e.user === "QA: queued after the stream."),
+    false,
+  );
+  const draft = "unsent private draft A";
+  await by("composer-input").fill(draft);
+  await app.evaluate(({ dialog }, dir) => {
+    dialog.showOpenDialog = async () => ({ filePaths: [dir], canceled: false });
+  }, f.worktree);
+  await by("project-open").click();
+  await page
+    .getByText(path.basename(f.worktree), { exact: true })
+    .first()
+    .waitFor();
+  assert.equal(await by("composer-input").inputValue(), "");
+  await send(nextQuestion);
+  await page
+    .getByText("QA: second session complete.", { exact: true })
+    .first()
+    .waitFor();
+  assert(f.metrics.streamBytes >= 65536);
+  mark("separate session submitted and answered while A is still streaming", {
+    streamBytes: f.metrics.streamBytes,
+    switchNewSendAnswerMs: Math.round(performance.now() - t),
+  });
+  f.releaseStream();
+  await page
+    .getByRole("button", { name: path.basename(f.repo), exact: true })
+    .click();
+  await by("thread-" + liveId)
+    .first()
+    .click();
+  assert.equal(await by("composer-input").inputValue(), draft);
+  const expand = page
+    .getByRole("button", { name: /展开完整内容|继续显示/ })
+    .first();
+  await expand.waitFor();
+  for (let i = 0; i < 12 && (await expand.isVisible()); i++)
+    await expand.click();
+  await page
+    .getByText("QA stream finished.", { exact: false })
+    .first()
+    .waitFor();
+  await page.getByText(receipt, { exact: true }).first().waitFor();
+  assert(f.seen.some((e) => e.user === "QA: queued after the stream."));
+  await by("skills").click();
+  await page
+    .getByRole("dialog", { name: "技能" })
+    .getByText("qa-workflow", { exact: true })
+    .waitFor();
+  await page.keyboard.press("Escape");
+  await by("child-agents").click();
+  await page.getByText("此会话没有保存子代理记录。").waitFor();
+  // Seed a historical child (not a live worker). The sole patch intentionally
+  // never appends to, overwrites or acquires the already-owned parent thread.
+  const root = path.join(f.home, ".cba", "threads"),
+    shards = await readdir(root, { withFileTypes: true });
+  const shard = (
+    await Promise.all(
+      shards
+        .filter((d) => d.isDirectory())
+        .map(
+          async (d) =>
+            await access(path.join(root, d.name, liveId + ".jsonl")).then(
+              () => d.name,
+              () => null,
+            ),
+        ),
+    )
+  ).find(Boolean);
+  assert(shard);
+  const kids = path.join(root, shard, "subagents");
+  await mkdir(kids, { recursive: true });
+  const shortParent = JSON.parse(
+    (await readFile(path.join(root, shard, deniedId + ".jsonl"), "utf8"))
+      .trim()
+      .split("\n")[0],
+  );
+  assert.equal(shortParent.repository_root, f.repo);
+  const childId = "qa-saved-child",
+    childFile = path.join(kids, childId + ".jsonl"),
+    childMsg = "QA saved child observation.";
+  const childHeader = {
+    schema_version: 2,
+    sequence: 1,
+    thread_id: childId,
+    event: "thread_created",
+    repository_root: f.repo,
+    subagent_origin: {
+      parent_thread_id: liveId,
+      name: "qa-reader",
+      fork_history: "all",
+      background: [
+        { role: "user", content: "private inherited fixture context" },
+      ],
+    },
+  };
+  const original = (
+    await readFile(path.join(root, shard, deniedId + ".jsonl"), "utf8")
+  )
+    .trim()
+    .split("\n")
+    .map(JSON.parse);
+  const body = original.slice(1).map((e) => ({
+    ...e,
+    schema_version: 2,
+    thread_id: childId,
+    ...(e.event === "assistant_message_committed" ? { content: childMsg } : {}),
+  }));
+  const seeded =
+    [childHeader, ...body].map((x) => JSON.stringify(x)).join("\n") + "\n";
+  await writeFile(childFile, seeded, { flag: "wx" });
+  await page.getByRole("dialog").getByRole("button", { name: "刷新" }).click();
+  await page.getByRole("button", { name: /qa-reader/ }).click();
+  await page.getByRole("dialog").getByText(childMsg, { exact: true }).waitFor();
+  assert(
+    !(await page.getByRole("dialog").innerText()).includes(
+      "private inherited fixture context",
+    ),
+  );
+  assert.equal(await readFile(childFile, "utf8"), seeded);
+  await page.keyboard.press("Escape");
+  await app.evaluate(
+    ({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({
+        filePaths: [file],
+        canceled: false,
+      });
+    },
+    path.join(f.repo, "review.txt"),
+  );
+  await by("composer-input").fill("");
+  await by("file-reference").click();
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-testid="composer-input"]')?.value.trim() ===
+      "review.txt",
+  );
+  const nBefore = f.seen.length;
+  await by("composer-input").fill("@rev");
+  await page.getByRole("option", { name: "review.txt", exact: true }).waitFor();
+  await by("composer-input").press("Enter");
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-testid="composer-input"]')?.value.trim() ===
+      "review.txt",
+  );
+  assert.equal(
+    f.seen.length,
+    nBefore,
+    "file completion submitted a model request",
+  );
+  mark(
+    "queue after stream, skill discovery, empty & nonempty scoped read-only child log, file chooser and inline @file",
+  );
+  await page
+    .getByRole("button", { name: path.basename(f.worktree), exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: nextQuestion, exact: true })
+    .first()
+    .click();
+  await page
+    .getByText("QA: second session complete.", { exact: true })
+    .first()
+    .waitFor();
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].setContentSize(840, 620),
+  );
+  await page.emulateMedia({ colorScheme: "dark" });
+  await shot("narrow-dark");
+  assert(await by("composer-input").isVisible());
+  assert.deepEqual(pageErrors, []);
+  await page.keyboard.press(
+    process.platform === "darwin" ? "Meta+," : "Control+,",
+  );
+  await page.getByRole("dialog", { name: "设置" }).waitFor();
+  const model = page.getByLabel("默认模型配置"),
+    permission = page.getByLabel("新会话默认权限");
+  await model.selectOption("qa-alternate");
+  await page.waitForFunction(() =>
+    Array.from(document.querySelectorAll("select")).find(
+      (s) => s.value === "qa-alternate" && !s.disabled,
+    ),
+  );
+  const cfg = () =>
+    readFile(path.join(f.home, ".cba", "config.json"), "utf8").then(JSON.parse);
+  assert.equal((await cfg()).models.default_profile, "qa-alternate");
+  assert.equal((await cfg()).permissions.mode, "ask");
+  // Native confirmation is the only authority. Answer CANCEL, never auto-approve.
+  await app.evaluate(({ dialog }) => {
+    globalThis.qaCancelDialog = null;
+    dialog.showMessageBox = async (_win, options) => {
+      globalThis.qaCancelDialog = {
+        cancelId: options.cancelId,
+        defaultId: options.defaultId,
+        buttons: options.buttons,
+      };
+      return { response: options.cancelId, checkboxChecked: false };
+    };
+  });
+  await permission.selectOption("auto");
+  await page.waitForFunction(() =>
+    Array.from(document.querySelectorAll("select")).some(
+      (s) => s.value === "ask" && !s.disabled,
+    ),
+  );
+  const cancel = await app.evaluate(() => globalThis.qaCancelDialog);
+  assert.deepEqual(cancel, {
+    cancelId: 0,
+    defaultId: 0,
+    buttons: ["取消", "更改默认权限"],
+  });
+  assert.equal(
+    (await cfg()).permissions.mode,
+    "ask",
+    "cancel must not change shared permission",
+  );
+  mark(
+    "shared default model persisted, cancellation does not weaken permission",
+  );
+  await page.getByRole("button", { name: "浅色" }).click();
+  await page.keyboard.press("Escape");
+  await by("composer-input").click();
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+  assert(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+    "unintended horizontal overflow",
+  );
+  assert.deepEqual(f.errors, []);
+  mark("responsive/renderer sanity (not subjective visual parity)");
+  console.log(JSON.stringify({ mode, verifyTerminal, milestones }));
+} catch (e) {
+  if (page) {
+    console.error(
+      "UI at failure:",
+      (
+        await page
+          .locator("body")
+          .innerText()
+          .catch(() => "")
+      ).slice(-3000),
+    );
+    if (artifacts)
+      await page
+        .screenshot({ path: path.join(artifacts, mode + "-failure.png") })
+        .catch(() => {});
+  }
+  throw e;
+} finally {
+  f.releaseStream();
+  if (app) await app.close().catch(() => {});
+  await f.clean();
+}

@@ -1,0 +1,277 @@
+// Synthetic QA only. No credentials, account, user history or network service other than loopback.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+export const question = "QA: patch the review fixture.";
+export const deniedQuestion = "QA: prepare the denied change.";
+export const longQuestion =
+  "QA: stream until the independent observer releases the gate.";
+export const nextQuestion = "QA: second workspace task.";
+export const receipt = "QA: request complete.";
+export const beforeText = "Before independent review.\n";
+export const afterText = "After independent review.\n";
+
+export async function newFixture() {
+  const root = await realpath(
+    await mkdtemp(path.join(process.env.CBA_QA_TMPDIR || tmpdir(), "cba-qa-")),
+  );
+  const home = path.join(root, "home"),
+    repo = path.join(root, "demo-repo"),
+    userData = path.join(root, "app-state");
+  let permit;
+  const streamGate = new Promise((resolve) => {
+    permit = resolve;
+  });
+  const seen = [],
+    errors = [],
+    metrics = { streamBytes: 0 };
+  let server;
+  const clean = async () => {
+    permit();
+    if (server) {
+      server.closeAllConnections?.();
+      await new Promise((resolve) => server.close(resolve));
+    }
+    await rm(root, { recursive: true, force: true });
+  };
+  try {
+    for (const dir of [repo, userData, path.join(home, ".cba")])
+      await mkdir(dir, { recursive: true });
+    const env = {
+      PATH: process.env.PATH,
+      HOME: home,
+      USERPROFILE: home,
+      LOCALAPPDATA: home,
+      APPDATA: userData,
+      XDG_DATA_HOME: home,
+      XDG_CONFIG_HOME: userData,
+      TMPDIR: root,
+      LANG: "en_US.UTF-8",
+      TERM: "xterm-256color",
+      NO_PROXY: "127.0.0.1",
+      no_proxy: "127.0.0.1",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: path.join(root, "no-global-git-config"),
+      GIT_TERMINAL_PROMPT: "0",
+    };
+    if (process.platform === "win32")
+      Object.assign(env, {
+        SYSTEMROOT: process.env.SYSTEMROOT,
+        TEMP: root,
+        TMP: root,
+      });
+    const worktree = path.join(root, "demo-linked-tree");
+    const git = (...args) =>
+      execFileSync("git", args, {
+        cwd: repo,
+        env,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    git("init", "-q");
+    await writeFile(path.join(repo, "review.txt"), beforeText);
+    await writeFile(path.join(repo, "denied.txt"), beforeText);
+    git("add", "review.txt", "denied.txt");
+    git(
+      "-c",
+      "user.name=CBA QA",
+      "-c",
+      "user.email=qa@example.invalid",
+      "commit",
+      "-qm",
+      "Independent QA baseline",
+    );
+    await mkdir(path.join(repo, ".agents", "skills", "qa-workflow"), {
+      recursive: true,
+    });
+    await writeFile(
+      path.join(repo, ".agents", "skills", "qa-workflow", "SKILL.md"),
+      "---\nname: qa-workflow\ndescription: A deterministic synthetic workflow.\n---\n# QA workflow\nFixture text.\n",
+    );
+    git("add", ".agents");
+    git(
+      "-c",
+      "user.name=CBA QA",
+      "-c",
+      "user.email=qa@example.invalid",
+      "commit",
+      "-qm",
+      "Synthetic project skill",
+    );
+    git("worktree", "add", "-q", "-b", "qa-linked", worktree, "HEAD");
+    await writeFile(
+      path.join(repo, "untracked-large.txt"),
+      Array.from(
+        { length: 9000 },
+        (_, i) => "Independent diff row " + i + " " + "x".repeat(40),
+      ).join("\n") + "\n",
+    );
+    server = createServer(async (req, res) => {
+      try {
+        assert.equal(req.headers.authorization, undefined);
+        assert(req.socket.remoteAddress === "127.0.0.1");
+        if (req.url === "/v1/models") {
+          res.setHeader("Content-Type", "application/json");
+          res.end(
+            JSON.stringify({
+              object: "list",
+              data: [{ id: "qa-model", object: "model", owned_by: "fixture" }],
+            }),
+          );
+          return;
+        }
+        assert.equal(req.method, "POST");
+        assert.equal(req.url, "/v1/chat/completions");
+        let buf = "";
+        for await (const b of req) {
+          buf += b;
+          assert(buf.length < 8 * 1024 * 1024);
+        }
+        const body = JSON.parse(buf);
+        const msgs = body.messages;
+        const user = msgs.findLast((x) => x.role === "user")?.content || "";
+        const toolReply = msgs.at(-1)?.role === "tool";
+        seen.push({ user, toolReply });
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache",
+        });
+        const emit = (delta, finish_reason = null) =>
+          res.write(
+            "data: " +
+              JSON.stringify({
+                id: "qa",
+                object: "chat.completion.chunk",
+                created: 1,
+                model: "qa-model",
+                choices: [{ index: 0, delta, finish_reason }],
+              }) +
+              "\n\n",
+          );
+        if ((user === question || user === deniedQuestion) && !toolReply) {
+          const patch =
+            "*** Begin Patch\n*** Update File: " +
+            (user === question ? "review.txt" : "denied.txt") +
+            "\n@@\n-Before independent review.\n+After independent review.\n*** End Patch";
+          emit(
+            {
+              role: "assistant",
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "qa-patch",
+                  type: "function",
+                  function: {
+                    name: "apply_patch",
+                    arguments: JSON.stringify({ patch }),
+                  },
+                },
+              ],
+            },
+            "tool_calls",
+          );
+        } else if (user === longQuestion) {
+          const initial =
+            "QA stream is active.\n" +
+            "Background stream fixture row; do not block independent projects.\n".repeat(
+              1024,
+            );
+          metrics.streamBytes += Buffer.byteLength(initial);
+          emit({ role: "assistant", content: initial });
+          const timer = setInterval(() => {
+            if (!res.destroyed) {
+              const content = "Live cursor test. ".repeat(64);
+              metrics.streamBytes += Buffer.byteLength(content);
+              emit({ content });
+            }
+          }, 40);
+          await streamGate;
+          clearInterval(timer);
+          if (res.destroyed) return;
+          emit({ content: " QA stream finished." }, "stop");
+        } else {
+          emit(
+            {
+              role: "assistant",
+              content:
+                user === nextQuestion
+                  ? "QA: second session complete."
+                  : receipt,
+            },
+            "stop",
+          );
+        }
+        res.end("data: [DONE]\n\n");
+      } catch (e) {
+        errors.push(e.message);
+        if (!res.headersSent) res.writeHead(500);
+        res.end();
+      }
+    });
+    await new Promise((ok, bad) => {
+      server.once("error", bad);
+      server.listen(0, "127.0.0.1", ok);
+    });
+    // A real read-only path asks the existing broker about the exact proposed patch.
+    const config = {
+      permissions: {
+        mode: "ask",
+        readonly: [
+          path.join(repo, "review.txt"),
+          path.join(repo, "denied.txt"),
+        ],
+        include_temp: false,
+      },
+      models: {
+        default_profile: "qa",
+        services: {
+          qa: {
+            base_url: "http://127.0.0.1:" + server.address().port + "/v1",
+            auth: { type: "none" },
+          },
+        },
+        profiles: {
+          qa: {
+            service: "qa",
+            model: "qa-model",
+            protocol: "chat_completions",
+            context_window_tokens: 65536,
+            max_output_tokens: 1024,
+            output_reserve_tokens: 1024,
+            compact_threshold_tokens: 40960,
+            connect_timeout_seconds: 4,
+            wait_notice_seconds: 5,
+            read_timeout_seconds: 90,
+            request_deadline_seconds: 120,
+          },
+        },
+      },
+    };
+    config.models.profiles["qa-alternate"] = { ...config.models.profiles.qa };
+    await writeFile(
+      path.join(home, ".cba", "config.json"),
+      JSON.stringify(config),
+    );
+    return {
+      root,
+      home,
+      repo,
+      worktree,
+      userData,
+      env,
+      git,
+      seen,
+      errors,
+      metrics,
+      releaseStream: permit,
+      clean,
+    };
+  } catch (error) {
+    await clean();
+    throw error;
+  }
+}
