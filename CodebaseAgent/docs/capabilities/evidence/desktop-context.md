@@ -25,3 +25,15 @@ CBA 原有上下文预检会产生 `ContextTokensMeasured`。桌面在输入栏�
 ## 前端复验
 
 在 `desktop/` 运行 `npm run typecheck && npm run build`、`node --test src/renderer/session.test.mjs` 及 `CHROME_BIN=<本机 Chrome 路径> node src/renderer/context-meter-check.mjs`。浏览器覆盖窄宽与深浅、键盘返回焦点、切换与断开、真实绑定字段模拟、压缩前后清理、超限和无阈值；不把它作安装态或真实账号验收。
+
+
+## 独立 Mac 目录包
+
+产品 `6a5ccf1132b5de993a8b2366bb4ec05b9a1346cd`，macOS arm64 本地签名验证。asar `75d45ac12a83dd7424d9fe9af71f5845a135fac21867a71f837c9b89855c51d5`，Rust `cc2617bf8c7ac761e4968eac70259903ef6c74563bf778a8ba078636651645dd`。独立工程、实际 Electron 与 Rust、loopback 合成模型；不使用日常账号或文件。四组原生操作均通过：
+
+1. [第一次估算](desktop-context-images/02-first-real-estimated-context.png)为 7,296 / 64,512，剩余 57,216，阈值 40,000；打开说明没发送请求，Escape 返回小环。
+2. [压缩前](desktop-context-images/03-before-real-automatic-compaction.png)看到混合估算 42,033，压缩前最后可靠采样 44,000。真实追加触发自动压缩，[进行中](desktop-context-images/04a-compacting-status-without-stale-measurement.png)只有状态、无旧值或伪 0；新的同轮预检后显示 [7,315 / 64,512](desktop-context-images/04-after-real-automatic-compaction.png)。
+3. [/usage](desktop-context-images/05-usage-independent-from-context.png) 的累计输入 86,073、最近 73 与占用独立。查看没有发模型请求，不覆盖当前估算。
+4. 空会话不出现假的 0；切回原来仍连接的线程，能看它自己的估算；冷启同历史时不复活旧估算，历史累计仍在。
+
+在 `desktop/` 运行 `node test/e2e/desktop-context-check.mjs --fixtures "$PWD/test/e2e" --packaged <Mac App 可执行文件> --artifacts <独立截图目录>`；先设置已存在且隔离的绝对 `CBA_QA_TMPDIR`。不外推 Windows，也不用合成样本评价线上模型的估算质量。 同一组合包还通过独立真窗查找/用量/审批 5、原输入栏 7、以及严格单滚区密度复验。独立视觉审看首发、压缩、恢复及累计用量四张图，无阻塞；这一视觉判断限所看窗口。

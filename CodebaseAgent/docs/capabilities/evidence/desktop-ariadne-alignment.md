@@ -33,7 +33,7 @@ Ariadne 设置把「模型与接入」分层，并单分用量；CBA 只取清�
 
 ### 上下文与用量不是一个数据
 
-Ariadne 的圆环吃 `ConversationStatus.context`（最近输入容量估计及运行限值），不是历史累计。CBA TUI 从 runtime 收到 `ContextTokensMeasured` 的 `tokens` 和 `input_capacity_tokens`，后者是当前运行设置下给输入的容量，不等于型号标称上限。现有 stdio 观察投影只提供事件类型和 thread/session/turn 身份，不提供两个数字或恢复快照；因此 CBA Desktop 本轮**不显示占用/剩余百分比**，不据用量反推，不造开关。`/usage` 保留这条主会话历史累计及最近一条已记录请求，明确不是上下文、账户余额或花费。
+Ariadne 的圆环吃 `ConversationStatus.context`（最近输入容量估计及运行限值），不是历史累计。CBA TUI 从 runtime 收到 `ContextTokensMeasured` 的 `tokens` 和 `input_capacity_tokens`，后者是当前运行设置下给输入的容量，不等于型号标称上限。现有 stdio 观察投影只提供事件类型和 thread/session/turn 身份，不提供两个数字或恢复快照；因此 CBA Desktop **第一批精修**不显示占用/剩余百分比，不据用量反推，不造开关。`/usage` 保留这条主会话历史累计及最近一条已记录请求，明确不是上下文、账户余额或花费。
 
 现有有序压缩事件可以可靠反映当前会话正在压缩时，显示「正在压缩上下文」，不改协议，不持久写新历史、不妨碍审批。会话、轮次、调用必须匹配；成功、失败、收尾、结束或断开清提示，不把一条压缩诊断当作整轮失败。
 
@@ -46,7 +46,7 @@ Ariadne 的圆环吃 `ConversationStatus.context`（最近输入容量估计及�
 
 ## 最终 Mac 包与复跑
 
-`24b2e78a2161a6ec1a84552ce637a527ede7001e`，asar `9f5139ec7bd7138b0c78f57e3369af1f06d68fc51b622b0f69bd41126e693efc`，随包 Rust `4294422ff0d43bd4cf379cadb2f157943a0d12f676adc1ab4c370f2536ae43a3`，macOS arm64 本地签名校验通过。A/B 用同一隔离程序入口、主题与 133 个合成缺凭据配置，无账号或实际报价。
+`24b2e78a2161a6ec1a84552ce637a527ede7001e`，asar `9f5139ec7bd7138b0c78f57e3369af1f06d68fc51b622b0f69bd41126e693efc`，随包 Rust `4294422ff0d43bd4cf379cadb2f157943a0d12f676adc1ab4c370f2536ae43a3`，macOS arm64 本地签名校验通过。A/B 用同一隔离程序入口、主题与 133 个合成缺凭据配置，无账号或真实模型。
 
 | 窗口 / 场景 | 基线 | 通过候选 |
 | --- | --- | --- |
@@ -59,4 +59,4 @@ Ariadne 的圆环吃 `ConversationStatus.context`（最近输入容量估计及�
 - 真实 Rust 验证选项源与凭据状态相互独立（4 项）。当保存的等级无能力证据，只读而不伪造可选项；合法的配置变更不意味着缺凭据模型可启动。绑定真实连接后不冒称该轮档位。另有接口 14 项、合成同账号目录 1 项、真实 stdio 改档 1 项。
 - 长回复的并发翻页锚定与选中文字，在隔离 Chromium 的针对性测试里由基线 **1468 CSS px** 漂移降为 **0**；真正用户入口的独立 Mac 流式阅读/分页亦通过，但不把隔离浏览器里的竞争注入当物理 UI 事件。浏览器工作流 27 项、输入框 12 项。Mac 基础 11、输入栏 7、查找/用量/审批 5；R1 的同代码生命周期 14、抽屉 5。
 
-桌面目录中运行 `node test/e2e/desktop-model-density-check.mjs --fixtures "$PWD/test/e2e" --packaged <Mac-App-Executable> --artifacts <临时证据目录> --no-default --narrow`，混合版用 `--mixed`，基线用 `--baseline`。另运行 `node test/e2e/desktop-reasoning-check.mjs` 传同样 `--fixtures / --packaged / --artifacts`；缺凭据默认场景加 `--missing-default`。设存在且隔离的绝对 `CBA_QA_TMPDIR`。系统中文输入法与 Windows 未实测，不从 Mac 和 DOM 合成事件外推。独立视觉复核无阻塞：固定单轨、作用域只显示一次、设置模块分清。已知长缺凭据项在窄面板可能显示相同前缀，完整名仍可查看；后续可让同原因组共用说明，非本轮新功能。文档仅此批的行为，上下文计量另有证据。
+桌面目录中运行 `node test/e2e/desktop-model-density-check.mjs --fixtures "$PWD/test/e2e" --packaged <Mac-App-Executable> --artifacts <临时证据目录> --no-default --narrow`，混合版用 `--mixed`，基线用 `--baseline`。另运行 `node test/e2e/desktop-reasoning-check.mjs` 传同样 `--fixtures / --packaged / --artifacts`；缺凭据默认场景加 `--missing-default`。设存在且隔离的绝对 `CBA_QA_TMPDIR`。系统中文输入法与 Windows 未实测，不从 Mac 和 DOM 合成事件外推。独立视觉复核无阻塞：固定单轨、作用域只显示一次、设置模块分清。已知长缺凭据项在窄面板可能显示相同前缀，完整名仍可查看；后续可让同原因组共用说明，非本轮新功能。文档仅此批的行为，上下文计量见[独立小批](desktop-context.md)。
