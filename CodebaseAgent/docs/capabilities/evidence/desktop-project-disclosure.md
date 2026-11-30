@@ -10,3 +10,9 @@
 
 - 生产 renderer：`cd desktop && npm run typecheck && npm run build`。
 - 使用实际 Chrome 加载该 renderer 的隔离合成桥：`CHROME_BIN="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" node src/renderer/browser-check.mjs`。验证两个项目同时展开、Space 操作独立箭头、折叠当前项目时草稿和标题不变、外部发现不折已有两组、再展开旁组读到新标题、查看旁组归档不切走、既有流/审批不中断，及 640×570 点击箭头不关侧栏。旧基线同回归先失败于缺少独立箭头。浏览器夹具不替代原生应用、真实 TUI 及各平台体验验收。
+
+## 独立 macOS 实包
+
+`f9b8016`（asar `96897e15b4b3b031a988d962504ce73f81cf45bb5dab3854c855e6a3f32756d4`）用两个真实合成 Git 根和单独发起的普通 CBA 进程，**3/3**。箭头键盘用 Space，两个项目能同时展；折当前组不切会话；切 A/B 两条未发草稿保持。独立 CLI 刚写当前根的会话 2318ms 后自动出现，两组与选择、草稿不变。非当前项目停止常驻刷新，核验的是重新展开时取到在此期间保存的新历史。没有个人目录或账号，不是 Windows 验收。[双组真窗](desktop-project-disclosure-images/01-two-projects-open-with-current-history.png)。
+
+复跑：`test/e2e/desktop-project-rows-check.mjs`，在 Mac 图形会话指定 `CBA_QA_TMPDIR`、`--packaged`、`--cli`（独立同版 CLI）、`--fixtures "$PWD/test/e2e"` 与可选 `--artifacts`。
