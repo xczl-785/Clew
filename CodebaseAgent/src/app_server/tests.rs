@@ -331,3 +331,335 @@ async fn oversized_approval_is_not_silently_approved_and_does_not_strand_turn() 
     assert_eq!(starts.load(Ordering::SeqCst), 0);
     assert!(broker.pending().is_empty());
 }
+
+struct RawPipes {
+    requests: AsyncSocket,
+    output: BufReader<AsyncSocket>,
+    next_id: u64,
+}
+
+impl RawPipes {
+    fn pair<W: io::Write + Send + 'static>(
+        window: usize,
+        wrap: impl FnOnce(UnixStream) -> W,
+    ) -> (server::Transport, Self) {
+        // Independent kernel sockets model independent stdin and stdout. In
+        // particular closing the stdout reader leaves stdin open for this test.
+        let (requests, server_in) = UnixStream::pair().unwrap();
+        let (server_out, output) = UnixStream::pair().unwrap();
+        let transport = server::Transport::attach_with_event_window(
+            io::BufReader::new(server_in),
+            wrap(server_out),
+            window,
+        )
+        .unwrap();
+        requests.set_nonblocking(true).unwrap();
+        output.set_nonblocking(true).unwrap();
+        (
+            transport,
+            Self {
+                requests: AsyncSocket::from_std(requests).unwrap(),
+                output: BufReader::new(AsyncSocket::from_std(output).unwrap()),
+                next_id: 0,
+            },
+        )
+    }
+
+    async fn command(&mut self, command: Command) -> u64 {
+        self.next_id += 1;
+        wire::write_frame(
+            &mut self.requests,
+            &Request {
+                id: self.next_id,
+                command,
+            },
+        )
+        .await
+        .unwrap();
+        self.next_id
+    }
+
+    async fn next(&mut self) -> Frame {
+        time(wire::read_frame(&mut self.output))
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    async fn response(&mut self, id: u64) {
+        loop {
+            if let Frame::Response {
+                id: received,
+                result,
+            } = self.next().await
+            {
+                assert_eq!(id, received);
+                result.unwrap();
+                break;
+            }
+        }
+    }
+}
+
+struct FirstFactGate {
+    output: UnixStream,
+    entered: Option<tokio::sync::oneshot::Sender<()>>,
+    release: std::sync::mpsc::Receiver<()>,
+}
+impl io::Write for FirstFactGate {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes
+            .windows(b"\"type\":\"turn_started\"".len())
+            .any(|part| part == b"\"type\":\"turn_started\"")
+            && let Some(entered) = self.entered.take()
+        {
+            let _ = entered.send(());
+            self.release
+                .recv_timeout(Duration::from_secs(4))
+                .map_err(io::Error::other)?;
+        }
+        self.output.write(bytes)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.output.flush()
+    }
+}
+
+struct HeldReply {
+    permit: Option<tokio::sync::oneshot::Receiver<()>>,
+    resumed: Option<tokio::sync::oneshot::Sender<()>>,
+}
+impl Model for HeldReply {
+    async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
+        self.permit.take().unwrap().await.unwrap();
+        self.resumed.take().unwrap().send(()).unwrap();
+        Ok(ModelResponse::final_text("released"))
+    }
+}
+
+#[tokio::test]
+async fn normal_fact_enqueued_and_not_written_does_not_pin_turn_polling() {
+    let (entered, gate) = tokio::sync::oneshot::channel();
+    let (release, block) = std::sync::mpsc::channel();
+    let (resume_reply, permit) = tokio::sync::oneshot::channel();
+    let (resumed, proof) = tokio::sync::oneshot::channel();
+    let (transport, mut peer) = RawPipes::pair(24, |output| FirstFactGate {
+        output,
+        entered: Some(entered),
+        release: block,
+    });
+    let agent = Agent::new(
+        HeldReply {
+            permit: Some(permit),
+            resumed: Some(resumed),
+        },
+        AgentLimits::new(1, 1_000_000).unwrap(),
+        SessionIdentity::new("fixture-thread", "fixture-session").unwrap(),
+    );
+    let host = tokio::spawn(server::serve(
+        transport,
+        Some(SessionPort::new(agent)),
+        || async { Err("unexpected") },
+    ));
+    // Send Start but don't require its response to precede turn_started on the pipe.
+    let hi = peer.command(Command::Hello { version: VERSION }).await;
+    peer.response(hi).await;
+    let start = peer
+        .command(Command::Start {
+            input_id: "fixture-input".into(),
+            text: "fixture-question".into(),
+        })
+        .await;
+    time(gate).await.unwrap();
+    resume_reply.send(()).unwrap();
+    // The physical writer is still held while the previously suspended model is polled again.
+    tokio::time::timeout(Duration::from_secs(2), proof)
+        .await
+        .expect("turn waited for a physical write despite spare capacity")
+        .unwrap();
+    release.send(()).unwrap();
+    peer.response(start).await;
+    let close = peer.command(Command::Close).await;
+    peer.response(close).await;
+    time(host).await.unwrap().unwrap();
+}
+
+struct LargeWrite {
+    output: UnixStream,
+    entered: Option<tokio::sync::oneshot::Sender<()>>,
+    written: Arc<AtomicUsize>,
+}
+impl io::Write for LargeWrite {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() < 512 * 1024 || self.entered.is_none() {
+            return self.output.write(bytes);
+        }
+        let _ = self.entered.take().unwrap().send(());
+        self.output.write_all(bytes)?;
+        self.written.store(1, Ordering::Release);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.output.flush()
+    }
+}
+
+struct DurableFixture(std::path::PathBuf);
+impl DurableFixture {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(crate::new_runtime_id("stdio-backpressure"));
+        std::fs::create_dir_all(path.join("repo")).unwrap();
+        Self(path)
+    }
+    fn log(&self) -> std::path::PathBuf {
+        self.0.join("history.jsonl")
+    }
+}
+impl Drop for DurableFixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum SaturationEnd {
+    Drain,
+    BrokenOutput,
+    GracefulClose,
+}
+
+async fn physical_saturation(end: SaturationEnd) {
+    let (entered, large_write) = tokio::sync::oneshot::channel();
+    let written = Arc::new(AtomicUsize::new(0));
+    let observed = written.clone();
+    let (transport, mut peer) = RawPipes::pair(1, |output| LargeWrite {
+        output,
+        entered: Some(entered),
+        written,
+    });
+    let free_slots = transport.facts_probe();
+    let fixture = DurableFixture::new();
+    let repo = codebase_agent::RepositoryBinding::new(fixture.0.join("repo")).unwrap();
+    let store =
+        codebase_agent::JsonlThreadStore::create(fixture.log(), "fixture-thread", &repo).unwrap();
+    let body = "x".repeat(2 * 1024 * 1024);
+    let agent = Agent::new(
+        ModelFixture([ModelResponse::final_text(body.clone())].into()),
+        AgentLimits::new(1, 8_000_000).unwrap(),
+        SessionIdentity::new("fixture-thread", "fixture-session").unwrap(),
+    )
+    .with_thread_store(store)
+    .unwrap();
+    let host = tokio::spawn(server::serve(
+        transport,
+        Some(SessionPort::new(agent)),
+        || async { Err("unexpected") },
+    ));
+
+    let hello = peer.command(Command::Hello { version: VERSION }).await;
+    peer.response(hello).await;
+    let start = peer
+        .command(Command::Start {
+            input_id: "fixture-input".into(),
+            text: "fixture-question".into(),
+        })
+        .await;
+    // Stop reading the OS stream completely, not just the UI queue. The
+    // preceding small observations fit in the pipe, the 2 MiB frame cannot.
+    time(large_write).await.unwrap();
+    time(async {
+        while free_slots() != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    assert_eq!(
+        observed.load(Ordering::Acquire),
+        0,
+        "writer unexpectedly finished while peer was physically paused"
+    );
+
+    if matches!(end, SaturationEnd::BrokenOutput) {
+        drop(peer.output);
+        let error = time(host).await.unwrap().unwrap_err();
+        assert!(error.to_string().contains("writer_closed"), "{error:?}");
+        return;
+    }
+    let ping = peer.command(Command::Ping).await;
+    let close_inside_pressure = if matches!(end, SaturationEnd::GracefulClose) {
+        Some(peer.command(Command::Close).await)
+    } else {
+        None
+    };
+    let mut saw_close = close_inside_pressure.is_none();
+    let mut seen_start = false;
+    let mut seen_ping = false;
+    let mut seen_terminal = false;
+    let mut facts = Vec::new();
+    while !seen_start || !seen_ping || !seen_terminal || !saw_close {
+        let frame = peer.next().await;
+        match frame {
+            Frame::Response { id, result } if id == start => {
+                seen_start = true;
+                result.unwrap();
+            }
+            Frame::Response { id, result } if id == ping => {
+                seen_ping = true;
+                result.unwrap();
+            }
+            Frame::Response { id, result } if Some(id) == close_inside_pressure => {
+                assert!(
+                    seen_terminal,
+                    "close bypassed already-produced terminal facts"
+                );
+                assert_eq!(result.unwrap()["closed"], true);
+                saw_close = true;
+            }
+            Frame::Event { seq, event } if seq != 0 => {
+                seen_terminal |= event["type"] == "turn_result";
+                facts.push((seq, event));
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(observed.load(Ordering::Acquire), 1);
+    assert_eq!(
+        facts.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
+        (1..=facts.len() as u64).collect::<Vec<_>>()
+    );
+    let names = facts
+        .iter()
+        .map(|(_, event)| event["type"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    let unique = |name| {
+        assert_eq!(names.iter().filter(|value| **value == name).count(), 1);
+        names.iter().position(|value| *value == name).unwrap()
+    };
+    assert!(unique("input_recorded") < unique("assistant_committed"));
+    assert!(unique("assistant_committed") < unique("turn_completed"));
+    assert!(unique("turn_completed") < unique("turn_result"));
+    if close_inside_pressure.is_none() {
+        let close = peer.command(Command::Close).await;
+        peer.response(close).await;
+    }
+    time(host).await.unwrap().unwrap();
+    let log = codebase_agent::JsonlThreadStore::open(fixture.log()).unwrap();
+    assert!(log.restored_history().entries().iter().any(
+        |entry| matches!(entry, codebase_agent::HistoryEntry::AssistantMessage(text) if text==&body)
+    ));
+}
+
+#[tokio::test]
+async fn physical_stdout_saturation_then_recovery_preserves_committed_sequence() {
+    physical_saturation(SaturationEnd::Drain).await;
+}
+
+#[tokio::test]
+async fn physical_stdout_disconnect_reports_failure_instead_of_hanging() {
+    physical_saturation(SaturationEnd::BrokenOutput).await;
+}
+
+#[tokio::test]
+async fn saturated_close_delivers_preexisting_facts_before_success() {
+    physical_saturation(SaturationEnd::GracefulClose).await;
+}

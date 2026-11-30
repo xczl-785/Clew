@@ -45,13 +45,21 @@ impl Transport {
     }
 
     pub(super) fn attach(
+        input: impl io::BufRead + Send + 'static,
+        output: impl io::Write + Send + 'static,
+    ) -> io::Result<Self> {
+        Self::attach_with_event_window(input, output, wire::EVENT_WINDOW)
+    }
+
+    pub(super) fn attach_with_event_window(
         mut input: impl io::BufRead + Send + 'static,
         mut output: impl io::Write + Send + 'static,
+        event_window: usize,
     ) -> io::Result<Self> {
         let (commands, incoming) = mpsc::channel(wire::REQUEST_WINDOW);
         let (control, mut responses) = mpsc::channel::<Outbound>(CONTROL_WINDOW);
         let (approvals, mut prompts) = mpsc::channel::<Outbound>(wire::APPROVAL_WINDOW);
-        let (events, mut facts) = mpsc::channel::<Outbound>(wire::EVENT_WINDOW);
+        let (events, mut facts) = mpsc::channel::<Outbound>(event_window);
         let (closed_tx, writer_closed) = oneshot::channel();
         let reader_state = Arc::new(AtomicU8::new(READER_OPEN));
         let reader_health = reader_state.clone();
@@ -152,20 +160,52 @@ impl Transport {
     }
 
     async fn close(&self, id: u64) -> io::Result<()> {
+        with_write_deadline(self.close_fence(id)).await
+    }
+
+    async fn close_fence(&self, id: u64) -> io::Result<()> {
         let (tx, rx) = oneshot::channel();
-        self.control
-            .try_send(Outbound {
+        // A successful close is a physical-write fence after previously
+        // enqueued facts. The control lane could overtake those facts.
+        self.events
+            .send(Outbound {
                 frame: Frame::Response {
                     id,
                     result: Ok(json!({"closed":true})),
                 },
                 written: Some(tx),
             })
-            .map_err(|_| wire::invalid("response_transport_unavailable"))?;
-        tokio::time::timeout(WRITE_DEADLINE, rx)
             .await
-            .map_err(|_| wire::invalid("write_deadline"))?
-            .map_err(|_| wire::invalid("writer_closed"))
+            .map_err(|_| wire::invalid("writer_closed"))?;
+        rx.await.map_err(|_| wire::invalid("writer_closed"))
+    }
+
+    async fn enqueue_required(&mut self, body: Value) -> io::Result<()> {
+        let writer = self.events.clone();
+        let slot = writer
+            .reserve()
+            .await
+            .map_err(|_| wire::invalid("writer_closed"))?;
+        self.commit_fact(slot, body)
+    }
+
+    fn commit_fact(&mut self, slot: mpsc::Permit<'_, Outbound>, body: Value) -> io::Result<()> {
+        let seq = self
+            .next_event
+            .checked_add(1)
+            .ok_or_else(|| wire::invalid("event_sequence_exhausted"))?;
+        slot.send(Outbound {
+            frame: Frame::Event { seq, event: body },
+            written: None,
+        });
+        self.next_event = seq;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(super) fn facts_probe(&self) -> impl Fn() -> usize + use<> {
+        let facts = self.events.clone();
+        move || facts.capacity()
     }
 
     // A preview can be replaced; it is deliberately outside the reliable seq.
@@ -207,6 +247,14 @@ impl Transport {
             Ok(None)
         }
     }
+}
+
+async fn with_write_deadline<T>(
+    operation: impl std::future::Future<Output = io::Result<T>>,
+) -> io::Result<T> {
+    tokio::time::timeout(WRITE_DEADLINE, operation)
+        .await
+        .map_err(|_| wire::invalid("write_deadline"))?
 }
 
 fn input(id: String, text: String) -> Result<TurnInput, &'static str> {
@@ -313,70 +361,72 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
     let approval = port.approvals();
     let escape = port.cancel_route();
     let (turn, events, steer, _) = port.start(TurnRequest::Steered(input));
-    let mut turn = std::pin::pin!(turn);
+    let mut turn = Box::pin(turn);
     let mut check = tokio::time::interval(Duration::from_millis(15));
     check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let writer = transport.events.clone();
     let mut completion = None;
-    let mut finalizing = false;
-    let (event_tx, mut event_rx) = mpsc::channel::<Value>(1);
-    let writer_sender = transport.events.clone();
-    let mut sequence = transport.next_event;
-    let mut delivery = None;
+    // At most one fact lives outside the bounded writer queue on this side
+    // of the projection, and only while waiting for a writer slot.
+    let mut pending: Option<(Value, bool)> = None;
     loop {
-        if delivery.is_none() {
-            let next = if let Ok(event) = event_rx.try_recv() {
-                Some(event)
-            } else if completion.is_some() {
-                match events.next().now_or_never() {
-                    Some(Some(event)) => {
-                        project(transport, &event_tx, event)?;
-                        continue;
-                    }
-                    _ => {
-                        publish_approvals(transport, approval.as_ref(), approvals)?;
-                        finalizing = true;
-                        Some(completed(completion.take().unwrap()))
+        if pending.is_none() && completion.is_some() {
+            match events.next().now_or_never() {
+                Some(Some(event)) => pending = project(transport, event),
+                _ => {
+                    publish_approvals(transport, approval.as_ref(), approvals)?;
+                    pending = Some((completed(completion.take().unwrap()), true));
+                }
+            }
+            if pending.is_none() {
+                // A coalescible preview may be emitted before the terminal.
+                continue;
+            }
+        }
+        if let Some((body, terminal)) = pending.take() {
+            match writer.try_reserve() {
+                Ok(slot) => {
+                    transport.commit_fact(slot, body)?;
+                    if terminal {
+                        return Ok(true);
                     }
                 }
-            } else {
-                None
-            };
-            if let Some(event) = next {
-                sequence = sequence
-                    .checked_add(1)
-                    .ok_or_else(|| wire::invalid("event_sequence_exhausted"))?;
-                let (ack, written) = oneshot::channel();
-                let outbound = Outbound {
-                    frame: Frame::Event {
-                        seq: sequence,
-                        event,
-                    },
-                    written: Some(ack),
-                };
-                let writer = writer_sender.clone();
-                delivery = Some(Box::pin(async move {
-                    tokio::time::timeout(WRITE_DEADLINE, async {
-                        writer
-                            .send(outbound)
-                            .await
-                            .map_err(|_| wire::invalid("writer_closed"))?;
-                        written.await.map_err(|_| wire::invalid("writer_closed"))
-                    })
-                    .await
-                    .map_err(|_| wire::invalid("write_deadline"))?
-                }));
+                Err(mpsc::error::TrySendError::Full(_)) => {
+                    pending = Some((body, terminal));
+                }
+                Err(mpsc::error::TrySendError::Closed(_)) => {
+                    return Err(wire::invalid("writer_closed"));
+                }
             }
         }
 
+        let waiting_for_space = pending.is_some() || writer.capacity() == 0;
         tokio::select! {
-            // Poll fairly: a flood of cheap requests must not starve writes,
-            // execution, or the live approval checks.
+            // Even at capacity, keep checking cancellation, approvals and
+            // transport health. Never wait with an owned response/Ask slot.
             request = transport.command() => {
                 let Some(request) = request? else { return Ok(false); };
                 let result = match request.command {
                     Command::Ping => Ok(json!({"busy":true})),
                     Command::Close => {
-                        transport.close(request.id).await?;
+                        // Stop the active producer first, then fence facts
+                        // which already exist. All draining and the final
+                        // physical Close ACK share one deadline.
+                        drop(turn);
+                        with_write_deadline(async {
+                            if let Some((body, _)) = pending.take() {
+                                transport.enqueue_required(body).await?;
+                            }
+                            while let Some(Some(event)) = events.next().now_or_never() {
+                                if let Projection::Required(body) = event_data(event) {
+                                    transport.enqueue_required(body).await?;
+                                }
+                            }
+                            if let Some(result) = completion.take() {
+                                transport.enqueue_required(completed(result)).await?;
+                            }
+                            transport.close_fence(request.id).await
+                        }).await?;
                         return Ok(false);
                     }
                     Command::Steer {turn,input_id,text} => input_for_turn(&steer, turn, input_id, text),
@@ -389,19 +439,16 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                 };
                 transport.response(request.id,result)?;
             }
-            result = async { delivery.as_mut().unwrap().await }, if delivery.is_some() => {
-                result?;
-                delivery = None;
-                if finalizing {
-                    transport.next_event = sequence;
-                    return Ok(true);
-                }
+            slot = writer.reserve(), if waiting_for_space => {
+                // Only this task produces facts/previews. Releasing the permit
+                // wakes the loop into the same single-producer enqueue point.
+                drop(slot.map_err(|_| wire::invalid("writer_closed"))?);
             }
             _ = check.tick() => publish_approvals(transport,approval.as_ref(),approvals)?,
-            event = events.next(), if delivery.is_none() && completion.is_none() => {
-                if let Some(event) = event { project(transport, &event_tx, event)?; }
+            event = events.next(), if !waiting_for_space => {
+                if let Some(event) = event { pending = project(transport, event); }
             }
-            result = &mut turn, if delivery.is_none() && completion.is_none() => {
+            result = &mut turn, if !waiting_for_space && completion.is_none() => {
                 completion = Some(result);
             }
         }
@@ -549,18 +596,12 @@ enum Projection {
     Preview(Value),
 }
 
-fn project(
-    transport: &Transport,
-    events: &mpsc::Sender<Value>,
-    event: RunObservation,
-) -> io::Result<()> {
+fn project(transport: &Transport, event: RunObservation) -> Option<(Value, bool)> {
     match event_data(event) {
-        Projection::Required(body) => events
-            .try_send(body)
-            .map_err(|_| wire::invalid("ordered_event_stage_full")),
+        Projection::Required(body) => Some((body, false)),
         Projection::Preview(body) => {
             transport.preview(body);
-            Ok(())
+            None
         }
     }
 }
@@ -747,12 +788,13 @@ mod tests {
         transport: Transport,
         control: mpsc::Receiver<Outbound>,
         prompts: mpsc::Receiver<Outbound>,
+        facts: mpsc::Receiver<Outbound>,
     }
 
     fn endpoint() -> Endpoint {
         let (_, incoming) = mpsc::channel(1);
         let (control, replies) = mpsc::channel(1);
-        let (events, _) = mpsc::channel(1);
+        let (events, facts) = mpsc::channel(1);
         let (approvals, prompts) = mpsc::channel(1);
         let (_, writer_closed) = oneshot::channel();
         Endpoint {
@@ -770,6 +812,7 @@ mod tests {
             },
             control: replies,
             prompts,
+            facts,
         }
     }
 
@@ -807,6 +850,41 @@ mod tests {
         .await
         .unwrap();
         (id, task)
+    }
+
+    #[tokio::test]
+    async fn close_waits_after_previously_enqueued_facts_and_requires_write_ack() {
+        let Endpoint {
+            transport,
+            mut facts,
+            ..
+        } = endpoint();
+        transport
+            .events
+            .try_send(Outbound {
+                frame: Frame::Event {
+                    seq: 1,
+                    event: json!({"type":"input_recorded"}),
+                },
+                written: None,
+            })
+            .unwrap_or_else(|_| panic!("initial fact must fit"));
+        let closed = tokio::spawn(async move { transport.close(7).await });
+        assert!(matches!(
+            facts.recv().await.unwrap().frame,
+            Frame::Event { seq: 1, .. }
+        ));
+        let fence = facts.recv().await.unwrap();
+        assert!(matches!(
+            fence.frame,
+            Frame::Response {
+                id: 7,
+                result: Ok(_)
+            }
+        ));
+        assert!(!closed.is_finished());
+        fence.written.unwrap().send(()).unwrap();
+        assert!(closed.await.unwrap().is_ok());
     }
 
     #[tokio::test]
