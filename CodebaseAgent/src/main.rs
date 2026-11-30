@@ -428,10 +428,11 @@ async fn run_managed_tui(
                 context.collaboration = collaboration.view(&thread_id);
                 terminal.titles.model = Some(title_config);
                 terminal.titles.turn_model = Some(turn_model.clone());
-                let session = application_host::SessionPort::new(agent);
+                let mut session = application_host::SessionPort::new(agent);
                 let restored_session = initial_question
                     .is_none()
-                    .then(|| session.restored_session_view());
+                    .then(|| session.take_initial_view())
+                    .flatten();
                 let outcome = terminal
                     .run_agent(
                         session,

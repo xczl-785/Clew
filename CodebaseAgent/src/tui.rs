@@ -6,10 +6,12 @@ use std::time::{Duration, Instant, SystemTime};
 use codebase_agent::application_settings::{LanguageSelection, LanguageSource, SharedLanguage};
 use codebase_agent::i18n::{LocaleSnapshot, Text, messages};
 use codebase_agent::usage::{UsageSample, UsageSnapshot, billed_input_tokens};
+#[cfg(test)]
+use codebase_agent::{Agent, RunObserver};
 use codebase_agent::{
-    Agent, CompactionOutcome, Compactor, ContextTokenSource, ConversationCatalog, Model,
-    RestoredConversationEntry, RestoredSessionView, RunObservation, RunObserver, TaskKind,
-    ThreadRecoveryEvent, ToolExecutor, TraceEvent, TurnCancellation, TurnError,
+    CompactionOutcome, Compactor, ContextTokenSource, ConversationCatalog, Model,
+    RestoredConversationEntry, RestoredSessionView, RunObservation, TaskKind, ThreadRecoveryEvent,
+    ToolExecutor, TraceEvent, TurnCancellation, TurnError,
 };
 use crossterm::cursor::SetCursorStyle;
 use crossterm::event::{
@@ -8854,4 +8856,37 @@ mod tests {
             UiAction::OpenSessions
         ));
     }
+}
+
+#[cfg(test)]
+pub(crate) fn application_port_projection_fixture(
+    view: codebase_agent::RestoredSessionView,
+    observations: Vec<RunObservation>,
+    answer: codebase_agent::FinalAnswer,
+) -> Vec<String> {
+    let mut state = TuiState::new(TuiMetadata {
+        access_context: Default::default(),
+        thread_id: "fixture-thread".into(),
+        session_id: "fixture-session".into(),
+        repository_root: "fixture".into(),
+        model_presentation: None,
+        model_profiles: Vec::new(),
+        restored_session: Some(view),
+        recovery_events: Vec::new(),
+        instruction_notice: None,
+        initial_question: None,
+    });
+    state.delivery.steering_enabled = true;
+    state.begin_input_turn(
+        &codebase_agent::TurnInput::new("second-input", "second question").unwrap(),
+    );
+    for observation in observations {
+        state.observe(observation);
+    }
+    state.finish_turn(Ok(answer));
+    state
+        .conversation
+        .iter()
+        .map(|entry| entry.to_string())
+        .collect()
 }

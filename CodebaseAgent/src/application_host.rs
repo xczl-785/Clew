@@ -222,7 +222,8 @@ pub(crate) enum TurnRequest {
 pub(crate) struct SessionPort<M, T, C> {
     _approval_scope: ApprovalSessionGuard,
     agent: Agent<M, T, C>,
-    pub(crate) observations: content_channel::ObservationReceiver,
+    observations: content_channel::ObservationReceiver,
+    initial_projection_open: bool,
     active_cancel: Arc<Mutex<Option<TurnCancellation>>>,
 }
 
@@ -233,12 +234,23 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
             _approval_scope: ApprovalSessionGuard(agent.approval_session()),
             agent: agent.with_run_observer(observer),
             observations,
+            initial_projection_open: true,
             active_cancel: Arc::default(),
         }
     }
 
-    pub(crate) fn restored_session_view(&self) -> codebase_agent::RestoredSessionView {
-        self.agent.restored_session_view()
+    /// New receiver and initial view belong to the same session generation.
+    /// Before the first turn is polled this receiver has published no facts;
+    /// committed history belongs to the snapshot, later facts to the stream.
+    /// This is a one-shot handoff, not a reconnect API.
+    pub(crate) fn take_initial_view(&mut self) -> Option<codebase_agent::RestoredSessionView> {
+        std::mem::take(&mut self.initial_projection_open)
+            .then(|| self.agent.restored_session_view())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn observations(&mut self) -> &mut content_channel::ObservationReceiver {
+        &mut self.observations
     }
 
     pub(crate) fn approvals(&self) -> Option<ApprovalPort> {
@@ -272,6 +284,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
         SteerPort,
         RunningStatus,
     ) {
+        self.initial_projection_open = false;
         let cancellation = TurnCancellation::new();
         *self.active_cancel.lock().unwrap() = Some(cancellation.clone());
         let input = SteerPort(self.agent.turn_input_handle());
@@ -405,3 +418,6 @@ impl EscapePort {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -244,7 +244,7 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 
 默认根为用户主目录下的`.cba`，Windows读取`USERPROFILE`，Unix读取`HOME`，运行时不探测或回退旧平台目录。目录计算不授予写入权限：`conversation_catalog`继续拥有workspace分区及规范化/只读仓库检查，`config_store`继续拥有配置和sidecar事务。显式配置路径独立于默认根，SIWC记录、模型状态和目录缓存继续跟随选定配置文件；凭据管理、Thread显式路径和身份作用域不迁入路径类型。一次性旧数据搬移由独立维护脚本负责，用法与边界见[本地数据指南](../guides/local-data.md)。
 
-### 交互与组合入口：`src/main.rs`、`src/tui.rs`、`src/conversation_catalog.rs`
+### 交互与组合入口：`src/main.rs`、`src/application_host.rs`、`src/tui.rs`、`src/conversation_catalog.rs`
 
 `src/runtime_entry.rs`只拥有应用异步入口的线程与Tokio装配：在显式16 MiB线程内构造顶层Future、创建runtime并装箱后`block_on`，Tokio工作/阻塞线程沿同一预算；同步OS入口等待join并原样返回退出码或继续传播panic。Windows EXE的8 MiB预留由`.cargo/config.toml`按MSVC/GNU目标设置，非Windows不接收这些链接参数。`main.rs`先检查显式repo/resume互斥，再解析普通工作区或完整Thread ID。ID定位由会话目录层在LocalDataRoot的`threads`工作区分区直接根日志中跨工作区查找，返回目标路径和保存的RepositoryBinding；不递归子目录，不提供外部文件导入或路径fallback。日志保护范围、配置和正式启动共用已解析目标。随后统一装配ModelManagement、ModelRuntime、SessionFactory及受管TUI循环，不保留resume专用的Agent/工具清单；保留必要的Future装箱和既有取消归属。
 
@@ -259,6 +259,10 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 - 应用托管会话目录的 workspace 分区、只读枚举和确认删除由 `conversation_catalog` 应用服务拥有；它复用 Thread store 的独占锁协调，但不把列表和删除变成持久 Thread 领域事件。
 - `--resume`按完整ID定位应用受管根对话，定位失败、歧义或目标不可恢复均明确失败，不使用当前目录或文件路径兜底；`/new`与`/sessions`继续面向保存工作区对应的受管目录。Catalog原有路径校验继续限定标题、改名和删除的目录所有权，不因增加ID定位而放宽操作边界。
 - 无参数 TUI 的空白态与 Session 切换由 composition root 编排；切换通过销毁旧 Agent 后恢复目标 Thread 创建新 Session，不在旧 Agent 中替换 History。
+
+受管启动和恢复由 `application_host::StartupSession` 复用原工厂与目录装配；`SessionPort` 持有唯一 Agent、观测接收端和审批生命周期。TUI 投递请求、协作式轮询端口给出的 Turn future 并渲染，不再构造执行 future 或持有原始输入/审批句柄。取消控制读取当前 broker 的 Ask 状态；审批只接受与当前待答请求完整匹配的回复，执行权仍由 broker 决定。丢弃活动 future 清理路由而不提交取消；显式 Escape 走原取消链。
+
+每次进入受管 Session 用独立事件流与首个 Turn 之前的一次恢复快照，避免先前记录重复作为实时事件；不支持运行中重订阅或持久化游标。保留顺序事实通道、可合并且节流的内容预览和有限批次消费；批次限制不是事实队列的容量限制。
 
 CLI/TUI 不直接操作 History 或 Tool Handler，不保存不可重建的重复领域状态。TUI 的屏幕模型只是当前进程中的展示投影，观察通道关闭或渲染失败不反向改变 Agent 结果。
 
