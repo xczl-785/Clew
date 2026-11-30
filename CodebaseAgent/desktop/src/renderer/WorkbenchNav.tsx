@@ -1,4 +1,9 @@
 import {
+  reasoningLabel,
+  reasoningOptions,
+  reasoningValue,
+} from "./composer-reasoning";
+import {
   type KeyboardEvent as ReactKeyEvent,
   type MouseEvent as ReactMouseEvent,
   useEffect,
@@ -589,10 +594,10 @@ type SettingsProps = {
 };
 const statusText = {
   env_missing:
-    "桌面进程未继承此模型所需的环境凭据。请完成本机配置，再从相同环境启动桌面。",
-  unverified: "已找到环境凭据，尚未验证能否连接。",
-  not_required: "此接入在配置中不要求凭据，尚未验证能否连接。",
-  unknown: "无法离线判断此接入的凭据状态。",
+    "本桌面缺少所需的环境凭据。设为默认不会补上凭据，请从正确配置的环境重启。",
+  unverified: "已找到环境凭据，未验证连通性。",
+  not_required: "配置不要求凭据，未验证连通性。",
+  unknown: "离线无法确认凭据或连通性。",
 };
 function modeLabel(mode?: string) {
   switch (mode) {
@@ -605,13 +610,6 @@ function modeLabel(mode?: string) {
     default:
       return "未知";
   }
-}
-function effortOf(policy: unknown): string {
-  if (typeof policy === "string") return policy;
-  if (typeof policy !== "object" || policy === null) return "";
-  const p = policy as { mode?: string; effort?: unknown };
-  if (p.mode === "off") return "none";
-  return typeof p.effort === "string" ? p.effort : "";
 }
 export function SettingsDialog({
   theme,
@@ -630,9 +628,12 @@ export function SettingsDialog({
   const current = settings?.profiles.find(
     (p) => p.id === settings.defaultProfile,
   );
+  const effortChoices = reasoningOptions(current);
+  const selectedEffort = reasoningValue(current?.reasoning);
   const profiles = (settings?.profiles ?? []).map((p) => ({
     id: p.id,
     label: p.displayName || p.model,
+    credentialStatus: p.credentialStatus,
   }));
   const labelCounts = new Map<string, number>();
   for (const { label } of profiles) {
@@ -660,10 +661,12 @@ export function SettingsDialog({
             ))}
           </div>
         </section>
-        <section aria-label="新会话默认值" aria-busy={busy || undefined}>
+        <section aria-label="共享模型配置" aria-busy={busy || undefined}>
           <header>
-            <h3>新会话默认值</h3>
-            <p>与 CLI/TUI 共享，不改变正在运行的会话。</p>
+            <h3>共享模型配置</h3>
+            <p>
+              默认模型与 CLI/TUI 共用。输入框临时选的模型只用于本次打开会话。
+            </p>
           </header>
           {error && (
             <div className="inline-error" role="alert">
@@ -689,8 +692,9 @@ export function SettingsDialog({
             <>
               {settings.profiles.length ? (
                 <label className="nav-setting-control">
-                  默认模型
+                  共享默认模型
                   <select
+                    data-testid="settings-default-model"
                     disabled={busy}
                     value={current?.id || ""}
                     onChange={(e) => onProfile(e.target.value)}
@@ -700,11 +704,16 @@ export function SettingsDialog({
                         尚未选择
                       </option>
                     )}
-                    {profiles.map(({ id, label }) => (
+                    {profiles.map(({ id, label, credentialStatus }) => (
                       <option key={id} value={id}>
                         {labelCounts.get(label) === 1
                           ? label
                           : `${label} · ${id}`}
+                        {credentialStatus === "env_missing"
+                          ? "（缺凭据）"
+                          : credentialStatus === "unknown"
+                            ? "（凭据待确认）"
+                            : ""}
                       </option>
                     ))}
                   </select>
@@ -727,31 +736,38 @@ export function SettingsDialog({
                       ? statusText[current.credentialStatus]
                       : null}
                   </p>
-                  {!!current.reasoningLevels?.length && (
+                  {effortChoices.length > 0 ? (
                     <label className="nav-setting-control">
-                      推理等级
+                      共享思考等级
                       <select
+                        data-testid="settings-reasoning"
                         disabled={busy}
-                        value={effortOf(current.reasoning)}
+                        value={selectedEffort}
                         onChange={(e) =>
                           onReasoning(current.id, e.target.value)
                         }
                       >
-                        {!current.reasoningLevels.includes(
-                          effortOf(current.reasoning),
-                        ) && (
-                          <option value={effortOf(current.reasoning)} disabled>
-                            {effortOf(current.reasoning) || "服务默认"}
+                        {!effortChoices.includes(selectedEffort) && (
+                          <option value={selectedEffort} disabled>
+                            {reasoningLabel(selectedEffort)}
                           </option>
                         )}
-                        {current.reasoningLevels.map((effort) => (
+                        {effortChoices.map((effort) => (
                           <option key={effort} value={effort}>
-                            {effort}
+                            {reasoningLabel(effort)}
                           </option>
                         ))}
                       </select>
                     </label>
+                  ) : (
+                    <p className="minor">
+                      共享思考等级：{reasoningLabel(selectedEffort)}
+                      。此模型没有已声明的可调等级。
+                    </p>
                   )}
+                  <p className="minor">
+                    思考等级影响该模型的后续轮，不改正在执行的轮。
+                  </p>
                   <details>
                     <summary>模型接入详情</summary>
                     <dl>
@@ -759,7 +775,10 @@ export function SettingsDialog({
                         ["接入", current.service],
                         ["后端", current.backend],
                         ["协议", current.protocol],
-                        ["推理配置", effortOf(current.reasoning)],
+                        [
+                          "共享思考等级",
+                          selectedEffort && reasoningLabel(selectedEffort),
+                        ],
                       ]
                         .filter(([, value]) => value)
                         .map(([label, value]) => (
@@ -774,24 +793,31 @@ export function SettingsDialog({
                   </details>
                 </div>
               )}
-              <label className="nav-setting-control">
-                默认权限
-                <select
-                  disabled={busy}
-                  value={settings.permission}
-                  onChange={(e) => onPermission(e.target.value)}
-                >
-                  {["ask", "auto", "full_access"].map((mode) => (
-                    <option key={mode} value={mode}>
-                      {modeLabel(mode)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <p className="minor">提高权限前会再次确认。</p>
             </>
           )}
         </section>
+        {project && settings && (
+          <section aria-label="共享默认权限" aria-busy={busy || undefined}>
+            <header>
+              <h3>共享默认权限</h3>
+              <p>与 CLI/TUI 共用，只影响新建会话。提高权限前会再次确认。</p>
+            </header>
+            <label className="nav-setting-control">
+              默认权限
+              <select
+                disabled={busy}
+                value={settings.permission}
+                onChange={(e) => onPermission(e.target.value)}
+              >
+                {["ask", "auto", "full_access"].map((mode) => (
+                  <option key={mode} value={mode}>
+                    {modeLabel(mode)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </section>
+        )}
         {project && (
           <section aria-label="当前文件夹">
             <header>

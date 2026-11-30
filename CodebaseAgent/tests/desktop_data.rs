@@ -811,3 +811,137 @@ fn revision_ignores_untrusted_partition_links_and_rejects_linked_state_roots() {
         "protected_path"
     );
 }
+
+#[test]
+fn desktop_reasoning_enumerates_known_policies_and_uses_the_same_allowlist_for_cas() {
+    let c = Case::new();
+    fs::create_dir_all(c.root.path()).unwrap();
+    let mut cfg: Value = serde_json::from_str(include_str!("../config.example.json")).unwrap();
+    let template = cfg["models"]["profiles"]["strata-responses"].clone();
+    let mut add = |id: &str, backend, model, initial, endpoint: Option<&str>| {
+        let mut service = json!({"backend":backend,"auth":{"type":"none"}});
+        if let Some(url) = endpoint {
+            service["base_url"] = json!(url);
+        }
+        cfg["models"]["services"][id] = service;
+        let mut profile = template.clone();
+        profile["model"] = json!(model);
+        profile["service"] = json!(id);
+        profile["reasoning"] = initial;
+        cfg["models"]["profiles"][id] = profile;
+    };
+    add(
+        "native-openai",
+        "openai_sdk",
+        "gpt-6.1-sol",
+        json!({"mode":"service_default"}),
+        None,
+    );
+    add(
+        "mimo-switch",
+        "mimo_api_sdk",
+        "mimo-v2.6-flash",
+        json!({"mode":"off"}),
+        None,
+    );
+    add(
+        "kimi-forced",
+        "kimi_sdk",
+        "kimi-k3",
+        json!({"mode":"service_default"}),
+        None,
+    );
+    add(
+        "unknown-openai",
+        "openai_sdk",
+        "unverified-model",
+        json!({"mode":"service_default"}),
+        None,
+    );
+    add(
+        "other-endpoint",
+        "openai_sdk",
+        "gpt-6.1-sol",
+        json!({"mode":"service_default"}),
+        Some("https://fixture.invalid/v1"),
+    );
+    cfg["models"]["profiles"]["strata-responses"]["responses_reasoning_levels"] =
+        json!(["low", "high"]);
+    fs::write(c.root.config_path(), cfg.to_string()).unwrap();
+    let snapshot = || c.call(json!({"op":"settings","repo":c.repo}), true);
+    fn profile<'a>(snapshot: &'a Value, name: &str) -> &'a Value {
+        snapshot["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == name)
+            .unwrap()
+    }
+    fn choices(profile: &Value) -> Vec<&str> {
+        profile["reasoningChoices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["value"].as_str().unwrap())
+            .collect()
+    }
+    let ready = snapshot();
+    assert_eq!(
+        profile(&ready, "native-openai")["reasoningSource"],
+        "official_reference"
+    );
+    assert_eq!(
+        choices(profile(&ready, "native-openai")),
+        vec!["service_default", "low", "medium", "high", "xhigh", "max"]
+    );
+    assert_eq!(
+        choices(profile(&ready, "mimo-switch")),
+        vec!["service_default", "none", "enabled"]
+    );
+    assert!(choices(profile(&ready, "kimi-forced")).contains(&"high"));
+    assert!(!choices(profile(&ready, "kimi-forced")).contains(&"none"));
+    assert_eq!(
+        profile(&ready, "strata-responses")["reasoningSource"],
+        "declared"
+    );
+    assert_eq!(
+        choices(profile(&ready, "strata-responses")),
+        vec!["service_default", "low", "high"]
+    );
+    for unknown in ["unknown-openai", "other-endpoint", "strata"] {
+        assert_eq!(profile(&ready, unknown)["reasoningSource"], "unknown");
+        assert!(choices(profile(&ready, unknown)).is_empty());
+    }
+    let original = fs::read(c.root.config_path()).unwrap();
+    for (id, value) in [
+        ("mimo-switch", "high"),
+        ("kimi-forced", "none"),
+        ("unknown-openai", "service_default"),
+        ("other-endpoint", "xhigh"),
+        ("native-openai", "4096"),
+        ("strata-responses", "none"),
+    ] {
+        assert_eq!(c.call(json!({"op":"setReasoning","repo":c.repo,"profile":id,"effort":value,"version":ready["version"]}),false)["error"]["code"],"undeclared_effort");
+        assert_eq!(fs::read(c.root.config_path()).unwrap(), original);
+    }
+    let enabled=c.call(json!({"op":"setReasoning","repo":c.repo,"profile":"mimo-switch","effort":"enabled","version":ready["version"]}),true);
+    assert_eq!(
+        profile(&enabled, "mimo-switch")["reasoning"],
+        json!({"mode":"enabled"})
+    );
+    let high=c.call(json!({"op":"setReasoning","repo":c.repo,"profile":"native-openai","effort":"xhigh","version":enabled["version"]}),true);
+    assert_eq!(
+        profile(&high, "native-openai")["reasoning"],
+        json!({"mode":"enabled","effort":"xhigh"})
+    );
+    let defaults=c.call(json!({"op":"setReasoning","repo":c.repo,"profile":"native-openai","effort":"service_default","version":high["version"]}),true);
+    assert_eq!(
+        profile(&defaults, "native-openai")["reasoning"],
+        json!({"mode":"service_default"})
+    );
+    assert_eq!(defaults["defaultProfile"], ready["defaultProfile"]);
+    assert_eq!(
+        profile(&defaults, "strata-responses")["reasoning"],
+        profile(&ready, "strata-responses")["reasoning"]
+    );
+}

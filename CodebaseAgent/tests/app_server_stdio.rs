@@ -705,3 +705,157 @@ async fn desktop_file_suggestions_are_scoped_paths_not_turns() {
     bounded(client.close()).await.unwrap();
     assert!(!fixture.has_thread());
 }
+
+#[tokio::test]
+async fn desktop_reasoning_cas_is_loaded_only_at_the_next_turn_on_the_same_connection() {
+    let f = Fixture::new();
+    let sidecar_config = f.0.join("home/.cba/config.json");
+    fs::create_dir_all(sidecar_config.parent().unwrap()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let profile = json!({
+        "service":"fixture","model":"fixture-model","protocol":"chat_completions",
+        "context_window_tokens":65536,"max_output_tokens":1024,
+        "output_reserve_tokens":1024,"compact_threshold_tokens":40960,
+        "reasoning":{"mode":"enabled","effort":"low"}
+    });
+    fs::write(&sidecar_config, json!({"models":{
+        "default_profile":"fixture",
+        "services":{"fixture":{"base_url":format!("http://{address}/v1"),
+            "auth":{"type":"none"},"reasoning":{"dialect":"deepseek","supported_levels":["low","high"]}}},
+        "profiles":{"fixture":profile,"other":profile}
+    }}).to_string()).unwrap();
+    let (arrived, first_received) = oneshot::channel();
+    let (release, held) = oneshot::channel();
+    let model = tokio::spawn(async move {
+        let mut first = Some((arrived, held));
+        for (question, effort) in [
+            ("first fixture question", "low"),
+            ("second fixture question", "high"),
+        ] {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (r, mut w) = stream.into_split();
+            let mut r = BufReader::new(r);
+            let mut line = String::new();
+            r.read_line(&mut line).await.unwrap();
+            assert!(line.contains("/v1/chat/completions"));
+            let mut length = None;
+            loop {
+                line.clear();
+                assert_ne!(r.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((key, value)) = line.split_once(':') {
+                    assert!(!key.eq_ignore_ascii_case("authorization"));
+                    if key.eq_ignore_ascii_case("content-length") {
+                        length = Some(value.trim().parse().unwrap());
+                    }
+                }
+            }
+            let mut bytes = vec![0; length.unwrap()];
+            r.read_exact(&mut bytes).await.unwrap();
+            let body: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body["reasoning_effort"], effort);
+            assert_eq!(body["thinking"]["type"], "enabled");
+            assert_eq!(
+                body["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .rfind(|m| m["role"] == "user")
+                    .unwrap()["content"],
+                question
+            );
+            if let Some((arrived, held)) = first.take() {
+                arrived.send(()).unwrap();
+                held.await.unwrap();
+            }
+            let delta = json!({"id":"fixture","object":"chat.completion.chunk","created":1,"model":"fixture-model",
+                "choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"synthetic reasoning","content":"fixture answer"},"finish_reason":"stop"}]});
+            let body = format!("data: {delta}\n\ndata: [DONE]\n\n");
+            w.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
+        }
+    });
+    async fn desktop(f: &Fixture, request: Value) -> (bool, Value) {
+        let mut child = f
+            .command()
+            .arg("desktop-data")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(request.to_string().as_bytes())
+            .await
+            .unwrap();
+        let out = bounded(child.wait_with_output()).await.unwrap();
+        (
+            out.status.success(),
+            serde_json::from_slice(&out.stdout).unwrap(),
+        )
+    }
+    async fn terminal(client: &mut Client) {
+        bounded(async {
+            loop {
+                if let Some(Frame::Event { event, .. }) = client.next_event().await
+                    && event["type"] == "turn_result"
+                {
+                    assert_eq!(event["outcome"], "completed", "{event}");
+                    break;
+                }
+            }
+        })
+        .await;
+    }
+    let repo = f.0.join("repo");
+    let mut process = f.command();
+    process
+        .args(["app-server", "--stdio", "--repo"])
+        .arg(&repo)
+        .current_dir(&repo)
+        .stderr(Stdio::null());
+    let mut client = Client::spawn(process, 4).unwrap();
+    bounded(client.request(Command::HelloIdentity { version: VERSION }))
+        .await
+        .unwrap();
+    let (ok, base) = desktop(&f, json!({"op":"settings","repo":repo})).await;
+    assert!(ok);
+    bounded(client.request(Command::Start {
+        input_id: "one".into(),
+        text: "first fixture question".into(),
+    }))
+    .await
+    .unwrap();
+    bounded(first_received).await.unwrap();
+    let (ok, updated)=desktop(&f,json!({"op":"setReasoning","repo":repo,"profile":"fixture","effort":"high","version":base["version"]})).await;
+    assert!(ok, "{updated}");
+    let (ok, stale)=desktop(&f,json!({"op":"setReasoning","repo":repo,"profile":"fixture","effort":"low","version":base["version"]})).await;
+    assert!(!ok);
+    assert_eq!(stale["error"]["code"], "version_conflict");
+    let saved: Value = serde_json::from_slice(&fs::read(&sidecar_config).unwrap()).unwrap();
+    assert_eq!(saved["models"]["default_profile"], "fixture");
+    assert_eq!(
+        saved["models"]["profiles"]["other"]["reasoning"]["effort"],
+        "low"
+    );
+    assert_eq!(
+        saved["models"]["profiles"]["fixture"]["reasoning"]["effort"],
+        "high"
+    );
+    release.send(()).unwrap();
+    terminal(&mut client).await;
+    bounded(client.request(Command::Start {
+        input_id: "two".into(),
+        text: "second fixture question".into(),
+    }))
+    .await
+    .unwrap();
+    terminal(&mut client).await;
+    bounded(client.request(Command::Close)).await.unwrap();
+    bounded(client.close()).await.unwrap();
+    bounded(model).await.unwrap();
+}

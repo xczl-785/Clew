@@ -3,13 +3,17 @@
 //! delegate to the native catalog. Recheck selected project and full identity
 //! rather than accepting a path from a thread-list result.
 use crate::{
-    app_config::{Authentication, ConfigFile, ServiceSettings},
+    app_config::{Authentication, ConfigFile, ProfileSettings, ServiceBackend, ServiceSettings},
     config_store::{ConfigSnapshot, ConfigStore, ConfigStoreErrorKind},
+    model_catalog::{CatalogModel, CatalogScope},
+    model_management::ModelManagement,
+    model_memory::ModelMemory,
 };
 use codebase_agent::{
-    ConversationCatalog, ConversationCatalogError, JsonlThreadStore, RepositoryBinding,
-    ThreadDisplayEntry as Entry, ThreadDisplaySnapshot, approvals::ApprovalMode,
-    desktop_catalog as catalog, local_data_root::LocalDataRoot,
+    ConversationCatalog, ConversationCatalogError, JsonlThreadStore, ModelAuth, ModelProtocol,
+    ReasoningOptions, ReasoningPolicy, RepositoryBinding, ThreadDisplayEntry as Entry,
+    ThreadDisplaySnapshot, approvals::ApprovalMode, desktop_catalog as catalog,
+    local_data_root::LocalDataRoot,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -446,6 +450,13 @@ fn settings(root: &LocalDataRoot, repo: &Path, change: Option<(Setting, String)>
         .as_ref()
         .map_err(|_| "settings_unavailable")?
         .clone();
+    let memory = doc
+        .models
+        .services
+        .values()
+        .any(|service| service.visible && service.backend == ServiceBackend::ChatgptSiwc)
+        .then(|| store.desktop_model_memory())
+        .flatten();
     if let Some((setting, version)) = change {
         if version != base.desktop_revision() {
             return Err("version_conflict");
@@ -459,22 +470,19 @@ fn settings(root: &LocalDataRoot, repo: &Path, change: Option<(Setting, String)>
             }
             Setting::Permission(mode) => doc.permissions.mode = mode,
             Setting::Reasoning { profile, effort } => {
-                if !available(&doc, &profile) || !declared_levels(&doc, &profile).contains(&effort)
-                {
+                if !available(&doc, &profile) {
                     return Err("undeclared_effort");
                 }
-                let policy = if effort == "none" {
-                    codebase_agent::ReasoningPolicy::Off
-                } else {
-                    codebase_agent::ReasoningPolicy::Enabled {
-                        effort: Some(effort),
-                    }
-                };
+                let choice = reasoning(&doc, &profile, &store, memory.as_ref())
+                    .1
+                    .into_iter()
+                    .find(|choice| choice.value == effort)
+                    .ok_or("undeclared_effort")?;
                 doc.models
                     .profiles
                     .get_mut(&profile)
                     .expect("available profile")
-                    .reasoning = policy;
+                    .reasoning = choice.policy;
             }
         }
         let saved = store.save(&base, &doc).map_err(|e| match e.kind {
@@ -483,9 +491,9 @@ fn settings(root: &LocalDataRoot, repo: &Path, change: Option<(Setting, String)>
             ConfigStoreErrorKind::WriteProtected => "protected_path",
             _ => "settings_unavailable",
         })?;
-        return view(&saved);
+        return view(&saved, &store, memory.as_ref());
     }
-    view(&base)
+    view(&base, &store, memory.as_ref())
 }
 fn available(doc: &ConfigFile, id: &str) -> bool {
     doc.models.profiles.get(id).is_some_and(|p| {
@@ -497,23 +505,181 @@ fn available(doc: &ConfigFile, id: &str) -> bool {
                 .is_some_and(|s| s.visible)
     })
 }
-/// Only explicit operator declarations are available offline. A backend or
-/// model name alone is never evidence of support; account-dependent choices
-/// continue to be owned by the existing model selector.
-fn declared_levels<'a>(doc: &'a ConfigFile, id: &str) -> &'a [String] {
-    let p = &doc.models.profiles[id];
-    let service = &doc.models.services[&p.service];
-    if !service.backend.is_custom() {
-        return &[];
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ReasoningSource {
+    Declared,
+    OfficialReference,
+    CachedAccount,
+    Unknown,
+}
+
+#[derive(Serialize)]
+struct DesktopReasoningChoice {
+    value: String,
+    #[serde(flatten)]
+    policy: ReasoningPolicy,
+}
+
+impl DesktopReasoningChoice {
+    fn new(policy: ReasoningPolicy) -> Self {
+        let value = match &policy {
+            ReasoningPolicy::Off => "none",
+            ReasoningPolicy::ServiceDefault => "service_default",
+            ReasoningPolicy::Enabled { effort } => effort.as_deref().unwrap_or("enabled"),
+        };
+        Self {
+            value: value.to_owned(),
+            policy,
+        }
     }
-    if p.protocol == "responses" {
-        &p.responses_reasoning_levels
+}
+
+// SIWC's existing catalog scope binds to the configured account registration,
+// not its token. No other backend cache is reopened here: its scope may need
+// secrets. Reading/reusing this sanitized cache never instantiates Accounts.
+fn siwc_cached_model<'a>(
+    store: &ConfigStore,
+    memory: &'a ModelMemory,
+    service: &ServiceSettings,
+    profile: &ProfileSettings,
+) -> Option<&'a CatalogModel> {
+    if service.backend != ServiceBackend::ChatgptSiwc
+        || !matches!(service.auth, Authentication::SiwcAccount { .. })
+    {
+        return None;
+    }
+    let scope = CatalogScope {
+        backend: service.backend,
+        endpoint: service.effective_url().to_owned(),
+        auth_source: service.auth.clone(),
+        auth: ModelAuth::None,
+        accounts_root: None,
+    };
+    let catalog = memory.catalogs.get(&profile.service)?;
+    if catalog.scope != memory.catalog_scope(store.path(), &profile.service, &scope) {
+        return None;
+    }
+    let mut matches = catalog
+        .models
+        .iter()
+        .filter(|model| model.id == profile.model);
+    let model = matches.next()?;
+    matches.next().is_none().then_some(model)
+}
+
+fn compatible_reasoning(
+    service: &ServiceSettings,
+    profile: &ProfileSettings,
+    policy: &ReasoningPolicy,
+) -> bool {
+    if service.backend == ServiceBackend::ChatgptSiwc {
+        return profile.protocol == "responses"
+            && policy.effort().is_none_or(|level| {
+                !level.is_empty()
+                    && level.len() <= 32
+                    && level
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            });
+    }
+    let provider = service.backend.provider();
+    let protocol = if profile.protocol == "responses" {
+        ModelProtocol::Responses
     } else {
-        service
-            .reasoning
-            .as_ref()
-            .map_or(&[], |r| r.supported_levels.as_slice())
+        ModelProtocol::ChatCompletions
+    };
+    let options = ReasoningOptions {
+        dialect: if protocol == ModelProtocol::Responses {
+            None
+        } else {
+            provider
+                .and_then(|p| p.reasoning_dialect())
+                .or_else(|| service.reasoning.as_ref().map(|declared| declared.dialect))
+        },
+        policy: policy.clone(),
+    };
+    let valid_protocol = if protocol == ModelProtocol::Responses {
+        options.validate_responses()
+    } else {
+        options.validate()
     }
+    .is_ok();
+    valid_protocol
+        && provider.is_none_or(|p| {
+            p.validate_reasoning(&profile.model, protocol, policy)
+                .is_ok()
+        })
+}
+
+fn reasoning(
+    doc: &ConfigFile,
+    id: &str,
+    store: &ConfigStore,
+    memory: Option<&ModelMemory>,
+) -> (ReasoningSource, Vec<DesktopReasoningChoice>) {
+    use ReasoningPolicy::{Enabled, Off, ServiceDefault};
+    use ServiceBackend::{ChatgptSiwc, Custom, MimoApiSdk, MimoTokenPlanSdk};
+    let profile = &doc.models.profiles[id];
+    let service = &doc.models.services[&profile.service];
+    let actual = memory.and_then(|memory| siwc_cached_model(store, memory, service, profile));
+    let capability = ModelManagement::capability_for(service, profile, actual);
+    let native = profile.protocol == "responses";
+    let has_chat_switch = !native
+        && (service
+            .backend
+            .provider()
+            .and_then(|p| p.reasoning_dialect())
+            .is_some()
+            || service.reasoning.is_some());
+    let mimo_switch = native && matches!(service.backend, MimoApiSdk | MimoTokenPlanSdk);
+    let source = match service.backend {
+        ChatgptSiwc
+            if actual.and_then(|model| model.effort.as_ref()).is_some()
+                && !capability.levels.is_empty() =>
+        {
+            ReasoningSource::CachedAccount
+        }
+        Custom
+            if (!native && service.reasoning.is_some())
+                || (native && !profile.responses_reasoning_levels.is_empty()) =>
+        {
+            ReasoningSource::Declared
+        }
+        backend
+            if !matches!(backend, ChatgptSiwc | Custom)
+                && capability.available
+                && (!capability.levels.is_empty() || has_chat_switch || mimo_switch) =>
+        {
+            ReasoningSource::OfficialReference
+        }
+        _ => return (ReasoningSource::Unknown, Vec::new()),
+    };
+    let mut policies = vec![ServiceDefault];
+    if capability.levels.iter().any(|level| level == "none") || has_chat_switch || mimo_switch {
+        policies.push(Off);
+    }
+    if has_chat_switch || mimo_switch {
+        policies.push(Enabled { effort: None });
+    }
+    for level in capability
+        .levels
+        .into_iter()
+        .filter(|level| !matches!(level.as_str(), "none" | "service_default" | "enabled"))
+    {
+        let policy = Enabled {
+            effort: Some(level),
+        };
+        if !policies.contains(&policy) {
+            policies.push(policy);
+        }
+    }
+    let choices = policies
+        .into_iter()
+        .filter(|policy| compatible_reasoning(service, profile, policy))
+        .map(DesktopReasoningChoice::new)
+        .collect();
+    (source, choices)
 }
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -547,7 +713,7 @@ fn credential_status(service: &ServiceSettings) -> CredentialStatus {
     }
 }
 
-fn view(snapshot: &ConfigSnapshot) -> Reply {
+fn view(snapshot: &ConfigSnapshot, store: &ConfigStore, memory: Option<&ModelMemory>) -> Reply {
     let doc = snapshot
         .document
         .as_ref()
@@ -559,10 +725,22 @@ fn view(snapshot: &ConfigSnapshot) -> Reply {
         .filter(|(id, _)| available(doc, id))
         .map(|(id, p)| {
             let service = &doc.models.services[&p.service];
+            let (reasoning_source, choices) = reasoning(doc, id, store, memory);
+            let levels: Vec<_> = choices
+                .iter()
+                .filter_map(|choice| match &choice.policy {
+                    ReasoningPolicy::Off => Some("none"),
+                    ReasoningPolicy::Enabled {
+                        effort: Some(effort),
+                    } => Some(effort.as_str()),
+                    _ => None,
+                })
+                .collect();
             json!({
                 "id": id, "model": p.model, "displayName": p.display_name,
                 "service": p.service, "backend": service.backend.label(),
-                "reasoning": p.reasoning, "reasoningLevels": declared_levels(doc,id),
+                "reasoning": p.reasoning, "reasoningLevels": levels,
+                "reasoningChoices": choices, "reasoningSource": reasoning_source,
                 "protocol": p.protocol, "credentialStatus": credential_status(service),
             })
         })
@@ -577,4 +755,146 @@ fn view(snapshot: &ConfigSnapshot) -> Reply {
         "version": snapshot.desktop_revision(), "permission": doc.permissions.mode,
         "diagnostic": diagnostic,
     }))
+}
+
+#[cfg(test)]
+mod reasoning_tests {
+    use super::*;
+    use crate::model_memory::Catalog;
+
+    #[test]
+    fn cached_account_options_require_matching_registration_model_and_regular_metadata() {
+        let base = std::env::temp_dir().join(crate::new_runtime_id("desktop-model-metadata"));
+        fs::create_dir_all(base.join("repo")).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(base.clone());
+        let root = LocalDataRoot::new(base.join("data"));
+        fs::create_dir_all(root.path()).unwrap();
+        let repo = base.join("repo");
+        let store = ConfigStore::new(root.config_path(), Some(&repo)).unwrap();
+        let mut raw: Value = serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        raw["models"]["services"]["acct"] = json!({"backend":"chatgpt_siwc","auth":{"type":"siwc_account","registration":"synthetic-registration"}});
+        let mut profile = raw["models"]["profiles"]["strata-responses"].clone();
+        profile["service"] = json!("acct");
+        profile["model"] = json!("account-model");
+        profile["reasoning"] = json!({"mode":"service_default"});
+        raw["models"]["profiles"]["acct"] = profile;
+        fs::write(store.path(), raw.to_string()).unwrap();
+        let snapshot = store.load_unobserved().unwrap();
+        let doc = snapshot.document.as_ref().unwrap();
+        let service = &doc.models.services["acct"];
+        let mut memory = ModelMemory::empty().unwrap();
+        let scope = CatalogScope {
+            backend: service.backend,
+            endpoint: service.effective_url().to_owned(),
+            auth_source: service.auth.clone(),
+            auth: ModelAuth::None,
+            accounts_root: None,
+        };
+        let models = crate::model_catalog::parse(&json!({"data":[
+            {"id":"account-model","effort":{"supported_levels":["high","xhigh"],"default_level":"high"}},
+            {"id":"other-model","effort":{"supported_levels":["low"],"default_level":"low"}}
+        ]})).unwrap();
+        memory.catalogs.insert(
+            "acct".to_owned(),
+            Catalog {
+                scope: memory.catalog_scope(store.path(), "acct", &scope),
+                models,
+                updated_at_unix_seconds: None,
+            },
+        );
+        let first = settings(&root, &repo, None).unwrap();
+        let find = |s: &Value| {
+            s["profiles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["id"] == "acct")
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(find(&first)["reasoningSource"], "unknown");
+        assert!(
+            find(&first)["reasoningChoices"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        let state_path = root.path().join("config.json.model-state.json");
+        let cache_path = root.path().join("config.json.model-cache.json");
+        let state = memory.encode().unwrap();
+        let cache = memory.encode_cache().unwrap();
+        fs::write(&state_path, &state).unwrap();
+        fs::write(&cache_path, &cache).unwrap();
+        let known = settings(&root, &repo, None).unwrap();
+        assert_eq!(find(&known)["reasoningSource"], "cached_account");
+        assert_eq!(find(&known)["reasoningLevels"], json!(["high", "xhigh"]));
+        assert_eq!(
+            find(&known)["reasoningChoices"][0],
+            json!({"value":"service_default","mode":"service_default"})
+        );
+        assert!(!known.to_string().contains("synthetic-registration"));
+        assert!(!known.to_string().contains("other-model"));
+        assert_eq!(
+            settings(
+                &root,
+                &repo,
+                Some((
+                    Setting::Reasoning {
+                        profile: "acct".into(),
+                        effort: "low".into(),
+                    },
+                    known["version"].as_str().unwrap().to_owned()
+                ))
+            ),
+            Err("undeclared_effort")
+        );
+
+        let applied = settings(
+            &root,
+            &repo,
+            Some((
+                Setting::Reasoning {
+                    profile: "acct".into(),
+                    effort: "xhigh".into(),
+                },
+                known["version"].as_str().unwrap().to_owned(),
+            )),
+        )
+        .unwrap();
+        assert_eq!(
+            find(&applied)["reasoning"],
+            json!({"mode":"enabled","effort":"xhigh"})
+        );
+        assert_eq!(fs::read(&state_path).unwrap(), state);
+        assert_eq!(fs::read(&cache_path).unwrap(), cache);
+
+        // An edited registration is not the cached registration.
+        raw["models"]["services"]["acct"]["auth"]["registration"] = json!("changed-registration");
+        fs::write(store.path(), raw.to_string()).unwrap();
+        assert_eq!(
+            find(&settings(&root, &repo, None).unwrap())["reasoningSource"],
+            "unknown"
+        );
+
+        // A linked cache is never selected, even if it has valid contents and scope.
+        #[cfg(unix)]
+        {
+            raw["models"]["services"]["acct"]["auth"]["registration"] =
+                json!("synthetic-registration");
+            fs::write(store.path(), raw.to_string()).unwrap();
+            let elsewhere = base.join("outside-cache");
+            fs::rename(&cache_path, &elsewhere).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, &cache_path).unwrap();
+            assert_eq!(
+                find(&settings(&root, &repo, None).unwrap())["reasoningSource"],
+                "unknown"
+            );
+        }
+    }
 }

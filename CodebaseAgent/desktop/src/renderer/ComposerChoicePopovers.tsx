@@ -8,6 +8,7 @@ import React, {
 } from "react";
 import type { Settings } from "../shared";
 import { Icon } from "./parts";
+import { reasoningLabel } from "./composer-reasoning";
 import "./composer-choice-popovers.css";
 
 type Profile = Settings["profiles"][number];
@@ -63,6 +64,7 @@ export function LaunchModelChoices({
 }) {
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
+  const results = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   useFocusWhenReady(search);
   const composing = useRef(false);
@@ -180,12 +182,16 @@ export function LaunchModelChoices({
             setQuery(next);
             setExpanded(!!normalize(next));
             setCursor(undefined);
-            if (list.current) list.current.scrollTop = 0;
+            if (results.current) results.current.scrollTop = 0;
           }}
           onKeyDown={(e) => keys(e, true)}
         />
       </label>
-      <div className="compose-model-results">
+      <div
+        ref={results}
+        className="compose-model-results"
+        data-testid="composer-model-results"
+      >
         {feedback}
         <div className="compose-choice-section-title">{label}</div>
         {loaded && stale && (
@@ -300,6 +306,8 @@ export function EffortChoices({
   waiting: boolean;
   onChoose: (level: string) => void;
 }) {
+  const selected = useRef<HTMLButtonElement>(null);
+  useFocusWhenReady(selected);
   return (
     <div
       className="compose-effort-options"
@@ -314,15 +322,21 @@ export function EffortChoices({
           data-compose-menu-item
           data-testid="composer-effort-option"
           data-value={level}
+          ref={current === level ? selected : undefined}
+          data-compose-autofocus={current === level || undefined}
           aria-pressed={current === level}
+          className="compose-choice-row"
+          title={level}
           aria-disabled={waiting || undefined}
           key={level}
           onClick={() => {
             if (!waiting && current !== level) onChoose(level);
           }}
         >
-          {current === level && <Icon n="check" size={13} />}
-          {level === "none" ? "关闭" : level}
+          <span className="compose-choice-copy">
+            <b>{reasoningLabel(level)}</b>
+          </span>
+          {current === level && <Icon n="check" size={15} />}
         </button>
       ))}
     </div>

@@ -46,6 +46,15 @@ await page.addInitScript(() => {
     ],
     "thread-b": [{ id: "3", kind: "user", text: "Run tests" }],
   };
+  const readingFixture = new URLSearchParams(location.search).has("reading");
+  const readingEntries = (label, length) =>
+    Array.from({ length }, (_, i) => ({
+      id: label + "-" + i,
+      kind: i % 2 === 0 ? "user" : "assistant",
+      text: label + " " + (i + 1),
+    }));
+  if (readingFixture) history["thread-a"] = readingEntries("历史锚点", 26);
+  let finishOlderHistory;
   const projectSettings = {
     profiles: [
       {
@@ -110,7 +119,12 @@ await page.addInitScript(() => {
       frame: {
         kind: "event",
         seq: ++seq,
-        event: { thread: "thread-a", turn: 1, ...body },
+        event: {
+          thread: "thread-a",
+          session: "fixture-session",
+          turn: 1,
+          ...body,
+        },
       },
     });
   window.fixture = {
@@ -177,6 +191,8 @@ await page.addInitScript(() => {
       directoryRevision = "changed-again";
     },
     history,
+    olderHistoryPending: () => !!finishOlderHistory,
+    resolveOlderHistory: () => finishOlderHistory?.(),
     ui: () => ui,
   };
   window.cba = {
@@ -209,7 +225,18 @@ await page.addInitScript(() => {
       catalog: directoryRevision,
       project: "unchanged",
     }),
-    history: async (p, id) => ({ entries: history[id], before: null }),
+    history: async (p, id, before) => {
+      if (readingFixture && id === "thread-a") {
+        if (before != null) {
+          await new Promise((done) => {
+            finishOlderHistory = done;
+          });
+          return { entries: readingEntries("更早记录", 20), before: null };
+        }
+        return { entries: history[id], before: 26 };
+      }
+      return { entries: history[id], before: null };
+    },
     settings: async () => projectSettings,
     setProfile: async () => projectSettings,
     setPermission: async (p, mode) => ({
@@ -913,6 +940,172 @@ try {
   await page.keyboard.press("Shift+Enter");
   assert.match(await by("composer-input").inputValue(), /\n/);
   await page.setViewportSize({ width: 1180, height: 800 });
+  // Match a paused stream and a real native text selection, not an inactive
+  // timeline polling assertion. In this renderer-only fixture the wire and
+  // history cursor are synthetic; the rendered DOM, selection and scroll are not.
+  await h("?reading=1");
+  await by("thread-thread-a").click();
+  const reading = page.getByLabel("会话记录", { exact: true });
+  const olderButton = by("thread-history-more");
+  await olderButton.waitFor();
+  await by("composer-input").fill("开始阅读回归");
+  await by("send").click();
+  await by("stop").waitFor();
+  await reading.getByText("历史锚点 26", { exact: true }).waitFor();
+  await reading.evaluate((box) => (box.scrollTop = 0));
+  await page.waitForFunction(
+    () => document.querySelector(".timeline").scrollTop === 0,
+  );
+  const firstRow = reading.getByText("历史锚点 1", { exact: true });
+  const readingY = (row) =>
+    row.evaluate(
+      (el) =>
+        el.getBoundingClientRect().top -
+        el.closest(".timeline").getBoundingClientRect().top,
+    );
+  const yBefore = await readingY(firstRow);
+  await olderButton.click();
+  await page.waitForFunction(() => window.fixture.olderHistoryPending());
+  await page.evaluate(() =>
+    window.fixture.emit("live-thread-a", {
+      type: "preview",
+      text: Array.from({ length: 45 }, (_, i) => "Competing append " + i).join(
+        "\n\n",
+      ),
+    }),
+  );
+  await reading
+    .getByText("Competing append 44", { exact: true })
+    .waitFor({ state: "attached" });
+  await page.evaluate(() => window.fixture.resolveOlderHistory());
+  await reading
+    .getByText("更早记录 20", { exact: true })
+    .waitFor({ state: "attached" });
+  await page.evaluate(
+    () =>
+      new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(done)),
+      ),
+  );
+  const displacedAnchor = Math.abs((await readingY(firstRow)) - yBefore);
+
+  // Replace the transient preview with a committed target near the bottom,
+  // select it as a reader would, then deliver another long preview.
+  await page.evaluate(() =>
+    window.fixture.emit("live-thread-a", {
+      type: "assistant_committed",
+      content: "Select this committed reply without jumping.",
+    }),
+  );
+  const selectedReply = reading.getByText(
+    "Select this committed reply without jumping.",
+    { exact: true },
+  );
+  await selectedReply.waitFor();
+  await reading.evaluate((box) => (box.scrollTop = box.scrollHeight));
+  await page.waitForFunction(() => {
+    const box = document.querySelector(".timeline");
+    return box.scrollHeight - box.scrollTop - box.clientHeight < 3;
+  });
+  await selectedReply.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const selection = document.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  const selectedY = await readingY(selectedReply);
+  const selectionText = (
+    await page.evaluate(() => document.getSelection().toString())
+  ).trim();
+  await page.evaluate(() =>
+    window.fixture.emit("live-thread-a", {
+      type: "preview",
+      text: Array.from({ length: 45 }, (_, i) => "While selecting " + i).join(
+        "\n\n",
+      ),
+    }),
+  );
+  await reading
+    .getByText("While selecting 44", { exact: true })
+    .waitFor({ state: "attached" });
+  await page.evaluate(
+    () =>
+      new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(done)),
+      ),
+  );
+  const displacedSelection = Math.abs(
+    (await readingY(selectedReply)) - selectedY,
+  );
+  const actualSelection = (
+    await page.evaluate(() => document.getSelection().toString())
+  ).trim();
+
+  await page.evaluate(() => document.getSelection().removeAllRanges());
+  await by("thread-find-toggle").click();
+  await by("thread-jump-latest").click();
+  await page.waitForFunction(() => {
+    const box = document.querySelector(".timeline");
+    return box.scrollHeight - box.scrollTop - box.clientHeight < 3;
+  });
+  assert.equal(await page.evaluate(() => window.fixture.sent.length), 1);
+  assert.ok(
+    displacedAnchor < 3 &&
+      displacedSelection < 3 &&
+      actualSelection === selectionText &&
+      selectionText.length > 0,
+    "reading must preserve earlier-page anchor and selected text during live growth: " +
+      JSON.stringify({
+        displacedAnchor,
+        displacedSelection,
+        actualSelection,
+        selectionText,
+      }),
+  );
+
+  await page.evaluate(() =>
+    window.fixture.emit("live-thread-a", {
+      type: "preview",
+      text: Array.from({ length: 52 }, (_, i) => "Resumed follow " + i).join(
+        "\n\n",
+      ),
+    }),
+  );
+  await reading.getByText("Resumed follow 51", { exact: true }).waitFor();
+  await page.waitForFunction(() => {
+    const t = document.querySelector(".timeline");
+    return t.scrollHeight - t.scrollTop - t.clientHeight < 3;
+  });
+  const phase = page.locator(".compose-phase");
+  await page.evaluate(() =>
+    window.fixture.emit("live-thread-a", {
+      type: "compaction_started",
+      session: "other-fixture-session",
+    }),
+  );
+  assert.equal(await phase.innerText(), "执行中");
+  await page.evaluate(() =>
+    window.fixture.emit("live-thread-a", { type: "compaction_started" }),
+  );
+  await phase.getByText("正在压缩上下文", { exact: true }).waitFor();
+  await page.evaluate(() => window.fixture.approval("live-thread-a", 9));
+  await phase.getByText("等待审批", { exact: true }).waitFor();
+  await page.evaluate(() =>
+    window.fixture.emit("live-thread-a", { type: "turn_finishing" }),
+  );
+  assert.equal(await phase.innerText(), "等待审批");
+  await by("approve-once").click();
+  await phase.getByText("正在收尾", { exact: true }).waitFor();
+  assert.equal(
+    await reading.getByText("正在压缩上下文", { exact: true }).count(),
+    0,
+  );
+  await disclose("tools").click();
+  await by("thread-thread-b").click();
+  await page.getByText("Run tests", { exact: true }).waitFor();
+  assert.equal(await page.getByText("更早记录 20", { exact: true }).count(), 0);
+
   await h("?empty=1");
   await page.getByRole("heading", { name: "打开一个项目" }).waitFor();
   assert.equal(
@@ -963,9 +1156,12 @@ try {
         "same-name child details each read their exact parent and child ID; failed list refresh preserves an identified browsable snapshot",
         "child dialog Escape returns in order to focused entry",
         "deferred streaming preserves an older read position",
+        "precise read anchor through concurrent history load and stream; native selection holds, jump to latest resumes, and switching views cannot reuse the anchor",
+        "compaction is a transient running label only for the current event identity; actual approval takes priority and finishing clears it",
         "compact review preserves dock, inline Escape, long-line layout",
         "no-project CTA and bounded auto-growing composer",
       ],
+      reading: { displacedAnchor, displacedSelection },
       artifacts,
     }),
   );

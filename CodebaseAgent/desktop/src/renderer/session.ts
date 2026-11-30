@@ -29,6 +29,13 @@ export type Live = {
   lastSeq: number;
   childCatalogRevision: number;
   childCatalogTouched: boolean;
+  // Informational phase only; never infer context size or keep this in history.
+  contextCompaction: {
+    thread: string;
+    session: string;
+    turn: number;
+    active: boolean;
+  } | null;
   outcome: string;
 };
 export const initial = (): Live => ({
@@ -44,6 +51,7 @@ export const initial = (): Live => ({
   lastSeq: 0,
   childCatalogRevision: 0,
   childCatalogTouched: false,
+  contextCompaction: null,
   outcome: "",
 });
 export const obj = (v: unknown): Record<string, unknown> =>
@@ -69,6 +77,7 @@ export function fromWire(s: Live, input: unknown): Live {
       ...s,
       status: "closed",
       turn: null,
+      contextCompaction: null,
       asks: [],
       preview: "",
       process: "",
@@ -121,7 +130,9 @@ export function fromWire(s: Live, input: unknown): Live {
     messages: [...next.messages, it],
   });
   switch (t) {
-    case "turn_started":
+    case "turn_started": {
+      const thread = txt(e.thread),
+        session = txt(e.session);
       return {
         ...next,
         status: "running",
@@ -129,11 +140,38 @@ export function fromWire(s: Live, input: unknown): Live {
         notice: "",
         outcome: "",
         childCatalogTouched: false,
+        contextCompaction:
+          seq > 0 && thread && session && e.turn === turn && turn >= 0
+            ? { thread, session, turn, active: false }
+            : null,
         preview: "",
         process: "",
       };
+    }
     case "turn_finishing":
-      return { ...next, status: "finishing" };
+      return { ...next, status: "finishing", contextCompaction: null };
+    case "compaction_started":
+    case "compaction_succeeded":
+    case "compaction_failed": {
+      const scope = s.contextCompaction;
+      if (
+        seq <= 0 ||
+        s.status !== "running" ||
+        !scope ||
+        e.thread !== scope.thread ||
+        e.session !== scope.session ||
+        e.turn !== scope.turn ||
+        s.turn !== scope.turn
+      )
+        return seq > 0 ? { ...s, lastSeq: seq } : s;
+      return {
+        ...next,
+        contextCompaction: {
+          ...scope,
+          active: t === "compaction_started",
+        },
+      };
+    }
     case "input_recorded":
       return {
         ...append({ id: "e" + seq, kind: "user", text: txt(e.content) }),
@@ -205,6 +243,7 @@ export function fromWire(s: Live, input: unknown): Live {
         ...next,
         status: "idle",
         turn: null,
+        contextCompaction: null,
         childCatalogRevision:
           s.turn !== null && s.childCatalogTouched
             ? seq
@@ -225,6 +264,7 @@ export function fromWire(s: Live, input: unknown): Live {
         ...next,
         status: "idle",
         turn: null,
+        contextCompaction: null,
         childCatalogRevision:
           s.turn !== null && s.childCatalogTouched
             ? seq

@@ -412,11 +412,17 @@ try {
     await model.waitFor({ state: "hidden" });
     await by("composer-model").click();
     await assertChoice(model, declaredProfile);
+    const independentEffort = by("composer-reasoning");
+    if (await independentEffort.isVisible()) {
+      await page.keyboard.press("Escape");
+      await model.waitFor({ state: "hidden" });
+      await independentEffort.click();
+    }
   }
   const effort = by("composer-effort");
   await effort.waitFor();
   await assertChoice(effort, "medium");
-  await page.getByText(/不是当前轮的实际推理等级/).waitFor();
+  await page.getByText(/不改正在执行的轮|不是当前轮的实际推理等级/).waitFor();
   await choose(effort, "high");
   await wait(
     async () =>
@@ -425,6 +431,11 @@ try {
     "shared configured-profile effort on disk",
   );
   assert.equal((await config()).models.default_profile, "qa");
+  if (await by("composer-reasoning").isVisible()) {
+    await page.keyboard.press("Escape");
+    await by("composer-model").click();
+    await model.waitFor();
+  }
   await choose(model, "qa-alternate");
   if (nativePicker) await page.keyboard.press("Escape");
   await model.waitFor({ state: "hidden" });

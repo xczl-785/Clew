@@ -33,19 +33,6 @@
 .compose-model-results > * {
   flex: none;
 }
-.compose-popup-fixed-model .compose-popup-setting {
-  flex: 0 1 auto;
-  min-height: 38px;
-  max-height: min(120px, 25dvh);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-}
-.compose-popup-fixed-model .compose-popup-scope {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 @media (max-height: 460px) {
   .compose-popup-fixed-model .compose-popup-form {
     gap: 5px;
@@ -104,20 +91,8 @@
   font-weight: 600;
 }
 .compose-choice-list {
-  max-height: min(108px, 22dvh);
-  border-radius: var(--desk-radius);
-}
-@media (min-height: 680px) {
-  .compose-choice-list {
-    max-height: 140px;
-  }
-}
-.compose-choice-list,
-.compose-choice-unavailable-list {
   min-width: 0;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  overscroll-behavior: contain;
+  border-radius: var(--desk-radius);
 }
 .compose-choice-list:empty {
   display: none;
@@ -214,12 +189,7 @@
 .compose-choice-unavailable-trigger[aria-expanded="true"] svg {
   rotate: 90deg;
 }
-.compose-model-choices:has(.compose-choice-unavailable[data-expanded="true"])
-  .compose-choice-list {
-  max-height: min(66px, 14dvh);
-}
 .compose-choice-unavailable-list {
-  max-height: min(56px, 12dvh);
   border-left: 1px solid var(--border-subtle);
   margin-left: 10px;
 }
@@ -241,36 +211,16 @@
   background: var(--intent-warn-tint);
 }
 .compose-effort-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  max-height: 76px;
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
+  display: grid;
+  gap: 2px;
 }
-.compose-effort-options button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-height: 28px;
-  min-width: 32px;
-  max-width: 100%;
-  padding: 3px 7px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--desk-radius);
-  font-size: 12px;
-  line-height: 18px;
-  overflow-wrap: anywhere;
+.compose-effort-options [aria-pressed="false"]:hover {
+  background: var(--surface-hover);
 }
-.compose-effort-options button[aria-pressed="true"] {
-  border-color: var(--border-control);
+.compose-effort-options .compose-choice-row {
+  min-height: 31px;
 }
 @media (max-height: 570px) {
-  .compose-choice-list {
-    max-height: min(94px, 20dvh);
-  }
   .compose-choice-row {
     min-height: 32px;
   }

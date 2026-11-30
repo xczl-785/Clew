@@ -288,7 +288,7 @@ try {
     const settings = page.getByRole("dialog", { name: "设置" });
     await settings
       .getByRole("combobox", {
-        name: verifyPolish ? /^默认模型/ : /^默认模型配置/,
+        name: verifyPolish ? /^(共享)?默认模型/ : /^默认模型配置/,
       })
       .waitFor();
     await visualShot("07-settings-wide-light");
@@ -753,7 +753,7 @@ try {
   await page.getByRole("dialog", { name: "设置" }).waitFor();
   await visualShot("11-settings-narrow-dark");
   const model = page.getByRole("combobox", {
-      name: verifyPolish ? /^默认模型/ : /^默认模型配置/,
+      name: verifyPolish ? /^(共享)?默认模型/ : /^默认模型配置/,
     }),
     permission = page.getByRole("combobox", {
       name: verifyPolish ? /^默认权限/ : /^新会话默认权限/,

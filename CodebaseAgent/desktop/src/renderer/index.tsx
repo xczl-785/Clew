@@ -109,6 +109,47 @@ const cssTheme = (theme: ShellUI["theme"]) => {
     document.documentElement.dataset.theme = theme;
   else delete document.documentElement.dataset.theme;
 };
+type TranscriptAnchor = {
+  top: number;
+  height: number;
+  element?: HTMLElement;
+  offset?: number;
+};
+
+function transcriptSelection(box: HTMLElement) {
+  const selection = box.ownerDocument.getSelection();
+  return (
+    !!selection &&
+    !selection.isCollapsed &&
+    (box.contains(selection.anchorNode) || box.contains(selection.focusNode))
+  );
+}
+
+function captureTranscriptAnchor(box: HTMLElement): TranscriptAnchor {
+  const viewport = box.getBoundingClientRect();
+  const isVisible = (row: HTMLElement) => {
+    const bounds = row.getBoundingClientRect();
+    return bounds.bottom > viewport.top && bounds.top < viewport.bottom;
+  };
+  const match = box.querySelector<HTMLElement>(
+    '[data-conversation-find-active="true"]',
+  );
+  const element =
+    match && isVisible(match)
+      ? match
+      : Array.from(
+          box.querySelectorAll<HTMLElement>("[data-transcript-entry]"),
+        ).find(isVisible);
+  return {
+    top: box.scrollTop,
+    height: box.scrollHeight,
+    element,
+    offset: element
+      ? element.getBoundingClientRect().top - viewport.top
+      : undefined,
+  };
+}
+
 function Conversation({
   v,
   project,
@@ -131,6 +172,7 @@ function Conversation({
   openComposerProject,
   chooseComposerProject,
   composerProjects,
+  composerSettings,
   openSkills,
   setLaunchProfile,
   projectOpening,
@@ -171,6 +213,7 @@ function Conversation({
   openComposerProject: () => void;
   chooseComposerProject: (id: string) => void;
   composerProjects: Project[];
+  composerSettings?: Settings;
   openSkills: (insert?: (text: string) => boolean) => void;
   setLaunchProfile: (id?: string) => void;
   prev: () => void;
@@ -193,12 +236,7 @@ function Conversation({
     input = useRef<HTMLTextAreaElement>(null),
     content = useRef<HTMLDivElement>(null),
     pinnedFirst = useRef<number | null>(null),
-    beforeLoad = useRef<{
-      top: number;
-      height: number;
-      element?: HTMLElement;
-      elementTop?: number;
-    } | null>(null);
+    beforeLoad = useRef<TranscriptAnchor | null>(null);
   const history = React.useMemo(
       () =>
         (v?.base?.entries || [])
@@ -246,6 +284,7 @@ function Conversation({
     prepareFind,
   );
   const jumpLatest = () => {
+    beforeLoad.current = null;
     find.pinned.current = false;
     near.current = true;
     pinnedFirst.current = null;
@@ -254,33 +293,25 @@ function Conversation({
   const older = baseFirst > 0 || v?.base?.before != null;
   const loadOlder = () => {
     if (historyBusy || !older) return;
-    if (sc.current) {
-      const element =
-        sc.current.querySelector<HTMLElement>(
-          '[data-conversation-find-active="true"]',
-        ) ?? undefined;
-      beforeLoad.current = {
-        top: sc.current.scrollTop,
-        height: sc.current.scrollHeight,
-        element,
-        elementTop: element?.getBoundingClientRect().top,
-      };
-    }
+    if (sc.current) beforeLoad.current = captureTranscriptAnchor(sc.current);
     near.current = false;
-    pinnedFirst.current = null;
-    setVisible(Math.max(visible + 64, count - baseFirst + 64));
+    pinnedFirst.current = baseFirst;
+    setVisible((value) => Math.max(value + 64, count - baseFirst + 64));
     if (baseFirst === 0) prev();
   };
   const renderItem = (m: Item, key: string) => {
-    if (m.kind !== "tool" && m.kind !== "user" && m.kind !== "assistant")
-      return <Message key={key} item={m} />;
+    const searchable =
+      m.kind === "tool" || m.kind === "user" || m.kind === "assistant";
     return (
       <div
         key={key}
-        data-conversation-find-row={key}
-        data-find-surface={m.kind === "tool" ? "summary" : "message"}
+        data-transcript-entry=""
+        data-conversation-find-row={searchable ? key : undefined}
+        data-find-surface={
+          searchable ? (m.kind === "tool" ? "summary" : "message") : undefined
+        }
         data-conversation-find-active={
-          find.current === key ? "true" : undefined
+          searchable && find.current === key ? "true" : undefined
         }
       >
         <Message item={m} />
@@ -294,29 +325,55 @@ function Conversation({
     }
   }, [composeFocus]);
   useLayoutEffect(() => {
-    if (!sc.current) return;
-    if (beforeLoad.current !== null && !historyBusy) {
-      const { top, height, element, elementTop } = beforeLoad.current;
-      if (element?.isConnected && elementTop !== undefined)
-        sc.current.scrollTop +=
-          element.getBoundingClientRect().top - elementTop;
-      else sc.current.scrollTop = top + (sc.current.scrollHeight - height);
+    const box = sc.current;
+    if (!box) return;
+    const anchor = beforeLoad.current;
+    if (anchor && !historyBusy) {
       beforeLoad.current = null;
-    } else if (near.current) sc.current.scrollTop = sc.current.scrollHeight;
+      const { top, height, element, offset } = anchor;
+      // The whole-height delta can include streaming appended *after* the
+      // viewport while an earlier page was loading. Use the same surviving
+      // visible entry first; retain height compensation only as fallback.
+      if (element && box.contains(element) && offset !== undefined)
+        box.scrollTop +=
+          element.getBoundingClientRect().top -
+          box.getBoundingClientRect().top -
+          offset;
+      else box.scrollTop = top + (box.scrollHeight - height);
+    } else if (near.current && !transcriptSelection(box)) {
+      box.scrollTop = box.scrollHeight;
+    }
   }, [count, s.preview, s.process, visible, historyBusy, v?.key]);
   useEffect(() => {
     const box = content.current;
     const timeline = sc.current;
     if (!box || !timeline) return;
-    // Rich renders deferred Markdown and the dock can change height independently.
-    // Keep following only while the user is at the tail.
+    // Markdown and the dock can resize without changing the event log.
     const resize = new ResizeObserver(() => {
-      if (near.current) timeline.scrollTop = timeline.scrollHeight;
+      if (near.current && !transcriptSelection(timeline))
+        timeline.scrollTop = timeline.scrollHeight;
     });
     resize.observe(box);
     resize.observe(timeline);
     return () => resize.disconnect();
   }, [empty]);
+  useEffect(() => {
+    const timeline = sc.current;
+    if (!timeline) return;
+    const preserveSelection = () => {
+      if (transcriptSelection(timeline)) pinnedFirst.current ??= baseFirst;
+      else if (near.current && !find.pinned.current) pinnedFirst.current = null;
+    };
+    timeline.ownerDocument.addEventListener(
+      "selectionchange",
+      preserveSelection,
+    );
+    return () =>
+      timeline.ownerDocument.removeEventListener(
+        "selectionchange",
+        preserveSelection,
+      );
+  }, [baseFirst, empty, find.pinned]);
   const handleUsage = () => {
     change("");
     openUsage();
@@ -545,13 +602,16 @@ function Conversation({
             aria-label="会话记录"
             onScroll={(e) => {
               const a = e.currentTarget;
+              if (beforeLoad.current && historyBusy)
+                beforeLoad.current = captureTranscriptAnchor(a);
               const atTail =
                 !find.pinned.current &&
                 a.scrollHeight - a.scrollTop - a.clientHeight < 80;
               near.current = atTail;
-              pinnedFirst.current = atTail
-                ? null
-                : (pinnedFirst.current ?? baseFirst);
+              pinnedFirst.current =
+                atTail && !transcriptSelection(a)
+                  ? null
+                  : (pinnedFirst.current ?? baseFirst);
             }}
           >
             <div className="transcript" ref={content}>
@@ -713,7 +773,7 @@ function Conversation({
                 ))}
               </div>
               <form
-                className="composer"
+                className="composer composer-surface"
                 onSubmit={(e) => {
                   e.preventDefault();
                   send();
@@ -760,8 +820,10 @@ function Conversation({
                   />
                 )}
                 <ComposerToolbar
+                  key={project.id}
                   project={project}
                   projects={composerProjects}
+                  sharedSettings={composerSettings}
                   fresh={!v?.tid && !s.thread && !hasOwner && empty}
                   locked={lockedHistory}
                   connected={hasOwner}
@@ -801,7 +863,9 @@ function Conversation({
                             ? "等待审批"
                             : s.status === "finishing"
                               ? "正在收尾"
-                              : "执行中"}
+                              : s.contextCompaction?.active
+                                ? "正在压缩上下文"
+                                : "执行中"}
                         </span>
                       )}
                     </>
@@ -875,7 +939,7 @@ function Conversation({
                         }
                         disabled={!canSubmit && !usageCommand}
                       >
-                        <Icon n="send" size={16} />
+                        <Icon n="send" size={18} />
                       </button>
                     </>
                   }
@@ -953,6 +1017,10 @@ function App() {
     }>(),
     [filter, setFilter] = useState(""),
     [settings, setSettings] = useState<Settings | null>(null),
+    [composerSettings, setComposerSettings] = useState<{
+      projectId: string;
+      value: Settings;
+    }>(),
     [settingsBusy, setSettingsBusy] = useState(false),
     [settingsProblem, setSettingsProblem] = useState(""),
     [settingsRetry, setSettingsRetry] = useState(0),
@@ -1489,6 +1557,10 @@ function App() {
     window.addEventListener("keydown", f);
     return () => window.removeEventListener("keydown", f);
   }, [dlg, drawerOpen, reviews]);
+  const acceptSettings = (projectId: string, value: Settings) => {
+    setSettings(value);
+    setComposerSettings({ projectId, value });
+  };
   useEffect(() => {
     const seq = ++settingReq.current;
     if (dlg !== "settings" || !pid) return;
@@ -1498,7 +1570,7 @@ function App() {
     void api
       .settings(pid)
       .then((r) => {
-        if (settingReq.current === seq) setSettings(r);
+        if (settingReq.current === seq) acceptSettings(pid, r);
       })
       .catch((e) => {
         if (settingReq.current === seq) setSettingsProblem(apiError(e));
@@ -1514,13 +1586,13 @@ function App() {
     setSettingsProblem("");
     try {
       const r = await api.setProfile(p.id, id, settings.version);
-      if (seq === settingReq.current) setSettings(r);
+      if (seq === settingReq.current) acceptSettings(p.id, r);
     } catch (e) {
       if (seq === settingReq.current) {
         setSettingsProblem(apiError(e));
         try {
           const r = await api.settings(p.id);
-          if (seq === settingReq.current) setSettings(r);
+          if (seq === settingReq.current) acceptSettings(p.id, r);
         } catch {}
       }
     } finally {
@@ -1534,13 +1606,13 @@ function App() {
     setSettingsProblem("");
     try {
       const r = await api.setReasoning(p.id, profile, level, settings.version);
-      if (seq === settingReq.current) setSettings(r);
+      if (seq === settingReq.current) acceptSettings(p.id, r);
     } catch (e) {
       if (seq === settingReq.current) {
         setSettingsProblem(apiError(e));
         try {
           const r = await api.settings(p.id);
-          if (seq === settingReq.current) setSettings(r);
+          if (seq === settingReq.current) acceptSettings(p.id, r);
         } catch {}
       }
     } finally {
@@ -1559,14 +1631,14 @@ function App() {
         settings.version,
       );
       if (seq === settingReq.current) {
-        setSettings(r);
+        acceptSettings(p.id, r);
       }
     } catch (e) {
       if (seq === settingReq.current) {
         setSettingsProblem(apiError(e));
         try {
           const updated = await api.settings(p.id);
-          if (seq === settingReq.current) setSettings(updated);
+          if (seq === settingReq.current) acceptSettings(p.id, updated);
         } catch {}
       }
     } finally {
@@ -2398,6 +2470,11 @@ function App() {
         }}
         favorite={!!ui.favoriteThreads?.includes(dk)}
         projectOpening={isAdd}
+        composerSettings={
+          composerSettings?.projectId === p?.id
+            ? composerSettings?.value
+            : undefined
+        }
         project={
           p ? { ...p, name: ui.projectLabels?.[p.id] || p.name } : undefined
         }

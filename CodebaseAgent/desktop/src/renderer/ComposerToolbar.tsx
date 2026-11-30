@@ -1,4 +1,6 @@
 import React, {
+  useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -18,13 +20,19 @@ import {
   LaunchModelChoices,
   PermissionChoices,
 } from "./ComposerChoicePopovers";
+import {
+  reasoningLabel,
+  reasoningOptions,
+  reasoningValue,
+} from "./composer-reasoning";
 import "./composer-toolbar.css";
 
-type Popup = "add" | "project" | "model" | "permission";
+type Popup = "add" | "project" | "model" | "reasoning" | "permission";
 type Profile = Settings["profiles"][number];
 type Props = {
   project: Project;
   projects: Project[];
+  sharedSettings?: Settings;
   fresh: boolean;
   locked: boolean;
   connected: boolean;
@@ -56,13 +64,6 @@ function profileLabels(profiles: Profile[]) {
     }),
   );
 }
-function configuredEffort(policy: unknown) {
-  if (typeof policy === "string") return policy;
-  if (typeof policy !== "object" || policy === null) return "";
-  const p = policy as { mode?: string; effort?: unknown };
-  if (p.mode === "off") return "none";
-  return typeof p.effort === "string" ? p.effort : "";
-}
 function settingIssue(e: unknown, read: boolean) {
   const code = e instanceof Error ? e.message : String(e);
   if (/\b(?:stale_version|version_conflict)\b/.test(code))
@@ -81,7 +82,7 @@ function AnchoredPopup({
   align,
   title,
   id,
-  model,
+  kind,
   fixedModel,
   close,
   children,
@@ -91,7 +92,7 @@ function AnchoredPopup({
   align: "start" | "end";
   title: string;
   id: string;
-  model: boolean;
+  kind: Popup;
   fixedModel: boolean;
   close: (focus?: boolean) => void;
   children: ReactNode;
@@ -106,13 +107,16 @@ function AnchoredPopup({
     const place = () => {
       const a = anchor.getBoundingClientRect(),
         gutter = 8,
-        width = Math.min(304, innerWidth - gutter * 2),
+        width = Math.min(
+          kind === "model" ? 320 : kind === "reasoning" ? 260 : 304,
+          innerWidth - gutter * 2,
+        ),
         left = Math.min(
           Math.max(gutter, align === "end" ? a.right - width : a.left),
           innerWidth - width - gutter,
         );
       const available = Math.max(1, a.top - gutter - 5);
-      const limit = model && innerHeight >= 680 ? 432 : 397;
+      const limit = kind === "model" ? 370 : 397;
       const height = Math.min(limit, available);
       setGeometry({
         left,
@@ -155,7 +159,7 @@ function AnchoredPopup({
       window.removeEventListener("resize", place);
       observe.disconnect();
     };
-  }, [anchor, align, area, model, fixedModel]);
+  }, [anchor, align, area, kind, fixedModel]);
 
   const keyboardTargets = () =>
     [
@@ -243,6 +247,7 @@ function AnchoredPopup({
 export function ComposerToolbar({
   project,
   projects,
+  sharedSettings,
   fresh,
   locked,
   connected,
@@ -272,6 +277,7 @@ export function ComposerToolbar({
   const [saving, setSaving] = useState(false);
   const seq = useRef(0);
   const occupied = useRef(false);
+  const initialSettings = useRef(false);
   const mounted = useRef(true);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -280,7 +286,16 @@ export function ComposerToolbar({
       seq.current++;
     };
   }, []);
-  const readSettings = async () => {
+  useLayoutEffect(() => {
+    if (!sharedSettings || occupied.current) return;
+    // Settings already has a scoped, confirmed result; do not call IPC again.
+    // In-flight composer reads predate this result and must not overwrite it.
+    seq.current++;
+    setSettings(sharedSettings);
+    setReading(false);
+    setProblem("");
+  }, [sharedSettings]);
+  const readSettings = useCallback(async () => {
     if (occupied.current) return;
     const revision = ++seq.current;
     setReading(true);
@@ -296,7 +311,13 @@ export function ComposerToolbar({
     } finally {
       if (revision === seq.current) setReading(false);
     }
-  };
+  }, [project.id]);
+  useEffect(() => {
+    if (!locked && !connected && !initialSettings.current) {
+      initialSettings.current = true;
+      if (!sharedSettings) void readSettings();
+    }
+  }, [locked, connected, readSettings, sharedSettings]);
   const save = async (write: (version: string) => Promise<Settings>) => {
     if (!settings || occupied.current || reading) return;
     occupied.current = true;
@@ -332,14 +353,17 @@ export function ComposerToolbar({
     () => profileLabels(profileEntries),
     [profileEntries],
   );
-  const sharedProfile = profileEntries.find(
-    (p) =>
-      p.id ===
-      (connected
-        ? settings?.defaultProfile
-        : profile || settings?.defaultProfile),
-  );
-  const effort = configuredEffort(sharedProfile?.reasoning);
+  const sharedProfile = !connected
+    ? profileEntries.find((p) => p.id === (profile || settings?.defaultProfile))
+    : undefined;
+  const effortOptions = reasoningOptions(sharedProfile);
+  const effort = reasoningValue(sharedProfile?.reasoning);
+  const effortLabel = reasoningLabel(effort);
+  const modelLabel = connected
+    ? "模型"
+    : (profile && (modelLabels.get(profile) || profile)) ||
+      (settings?.defaultProfile && modelLabels.get(settings.defaultProfile)) ||
+      "模型";
   const launchLabel = fresh ? "首次发送时" : "下次续写时";
   const menu = locked
     ? undefined
@@ -360,7 +384,11 @@ export function ComposerToolbar({
       if (menu?.type === name) close(true);
       else {
         show({ type: name, anchor: e.currentTarget });
-        if (name === "model" || name === "permission") void readSettings();
+        if (
+          (!connected && (name === "model" || name === "reasoning")) ||
+          name === "permission"
+        )
+          void readSettings();
       }
     },
   });
@@ -392,7 +420,8 @@ export function ComposerToolbar({
       }
     }
   };
-  const panelSetup = (menu?.type === "model" ||
+  const panelSetup = ((!connected &&
+    (menu?.type === "model" || menu?.type === "reasoning")) ||
     menu?.type === "permission") && (
     <>
       {problem && (
@@ -464,14 +493,26 @@ export function ComposerToolbar({
                 : `选择${launchLabel}使用的模型；不更改共享默认`
             }
           >
-            <Icon n="layers" size={15} />
-            <span className="compose-model-full">
-              {connected
-                ? "模型配置"
-                : (profile && (modelLabels.get(profile) || profile)) || "模型"}
-            </span>
+            <span className="compose-model-full">{modelLabel}</span>
             <span className="compose-model-compact" aria-hidden="true">
               模型
+            </span>
+            <Icon n="down" size={12} />
+          </button>
+          <button
+            {...trigger("reasoning", "思考等级")}
+            className="compose-control compose-reasoning-control"
+            title={
+              sharedProfile && !connected
+                ? `共享思考配置：${effortLabel}，不是当前轮实际等级`
+                : "查看共享思考配置"
+            }
+          >
+            <span>
+              思考
+              {sharedProfile && effort && !connected && (
+                <span className="compose-reasoning-value"> {effortLabel}</span>
+              )}
             </span>
             <Icon n="down" size={12} />
           </button>
@@ -493,7 +534,7 @@ export function ComposerToolbar({
           area={area}
           anchor={menu.anchor}
           align={
-            menu.type === "model" || menu.type === "permission"
+            ["model", "reasoning", "permission"].includes(menu.type)
               ? "end"
               : "start"
           }
@@ -502,11 +543,12 @@ export function ComposerToolbar({
               add: "添加到消息",
               project: "本地项目",
               model: "模型配置",
+              reasoning: "思考等级",
               permission: "新会话默认权限",
             }[menu.type]
           }
           id={id}
-          model={menu.type === "model"}
+          kind={menu.type}
           fixedModel={menu.type === "model" && !connected}
           close={close}
         >
@@ -590,7 +632,7 @@ export function ComposerToolbar({
             <div className="compose-popup-form">
               <p>
                 {connected
-                  ? "此对话已连接。下方共享配置不会立刻替换该连接。"
+                  ? "此对话已连接，修改共享设置也不会立刻替换该连接。"
                   : `本对话${launchLabel}生效，不改共享默认。`}
               </p>
               {!connected && (
@@ -613,24 +655,32 @@ export function ComposerToolbar({
               {connected && settings && !profileEntries.length && (
                 <p>未找到可选模型。请先在 CBA CLI/TUI 配置可见模型。</p>
               )}
-              {sharedProfile && (
-                <div className="compose-popup-setting">
+            </div>
+          )}
+          {menu.type === "reasoning" && (
+            <div className="compose-popup-form compose-reasoning-panel">
+              {connected ? (
+                <p>
+                  此会话没有报告当前档位。可在「设置」调整共享默认；这里不修改当前会话。
+                </p>
+              ) : sharedProfile ? (
+                <>
                   <div
                     className="compose-popup-scope"
                     title={modelLabels.get(sharedProfile.id)}
                   >
-                    共享推理配置 · {modelLabels.get(sharedProfile.id)}
+                    共享配置 · {modelLabels.get(sharedProfile.id)}
                   </div>
-                  {sharedProfile.reasoningLevels?.length ? (
+                  <p>
+                    与 CLI/TUI 共享，影响使用此模型的后续轮；不改正在执行的轮。
+                  </p>
+                  {effortOptions.length ? (
                     <>
-                      {!sharedProfile.reasoningLevels.includes(effort) && (
-                        <p>
-                          推理等级 ·{" "}
-                          {effort === "none" ? "关闭" : effort || "服务默认"}
-                        </p>
+                      {!effortOptions.includes(effort) && (
+                        <p>当前共享值：{effortLabel}</p>
                       )}
                       <EffortChoices
-                        options={sharedProfile.reasoningLevels}
+                        options={effortOptions}
                         current={effort}
                         waiting={reading || saving}
                         onChoose={(level) =>
@@ -647,13 +697,14 @@ export function ComposerToolbar({
                     </>
                   ) : (
                     <p>
-                      推理配置：
-                      {effort === "none" ? "关闭" : effort || "服务默认"}
-                      。没有已声明的可调等级。
+                      当前共享值：{effortLabel}。此模型没有已声明的可调等级。
                     </p>
                   )}
-                  <p>与 CLI/TUI 共享，不是当前轮的实际推理等级。</p>
-                </div>
+                </>
+              ) : (
+                settings && (
+                  <p>没有可用的模型配置可供调整。请先选择有效模型。</p>
+                )
               )}
             </div>
           )}

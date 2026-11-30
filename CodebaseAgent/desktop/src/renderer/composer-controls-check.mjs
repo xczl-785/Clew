@@ -33,6 +33,7 @@ try {
       refuseResume = false,
       forceConflict = false,
       permission = "ask",
+      defaultProfile = "standard",
       effort = "low",
       explicitAvailable = true;
     const calls = {
@@ -47,7 +48,7 @@ try {
     const settings = () => ({
       diagnostic: "configured",
       permission,
-      defaultProfile: "standard",
+      defaultProfile,
       version: String(configVersion),
       profiles: [
         {
@@ -55,7 +56,12 @@ try {
           model: "Fixture",
           service: "Configured provider",
           reasoning: { mode: "enabled", effort },
-          reasoningLevels: ["low", "high"],
+          reasoningLevels: ["legacy-only"],
+          reasoningChoices: [
+            { value: "low", mode: "enabled", effort: "low" },
+            { value: "high", mode: "enabled", effort: "high" },
+          ],
+          reasoningSource: "declared",
           credentialStatus: "not_required",
         },
         ...(explicitAvailable
@@ -65,6 +71,8 @@ try {
                 model: "Fixture",
                 service: "Alternate provider",
                 credentialStatus: "unverified",
+                reasoningChoices: [],
+                reasoningSource: "unknown",
               },
             ]
           : []),
@@ -84,7 +92,7 @@ try {
           service: "Other fixture provider",
           credentialStatus: "not_required",
         })),
-        ...Array.from({ length: 31 }, (_, i) => ({
+        ...Array.from({ length: 133 }, (_, i) => ({
           id: "tts-unverified-" + i,
           model: "TTS fixture " + i,
           credentialStatus: "unknown",
@@ -138,6 +146,12 @@ try {
       settings: async () => {
         calls.settings++;
         await new Promise((resolve) => setTimeout(resolve, 70));
+        return settings();
+      },
+      setProfile: async (_p, id, version) => {
+        assertFixtureVersion(version);
+        defaultProfile = id;
+        configVersion++;
         return settings();
       },
       setPermission: async (_p, mode, version) => {
@@ -269,8 +283,8 @@ try {
   await by("composer-input").waitFor();
   assert.equal(
     (await stats()).settings,
-    0,
-    "settings should not poll or load on mount",
+    1,
+    "initial project loads exactly one snapshot for visible composer settings",
   );
   await by("composer-add").focus();
   await page.keyboard.press("Enter");
@@ -287,6 +301,12 @@ try {
   checks.push("keyboard popup, focus return, actual skills entry");
 
   await by("composer-input").fill("分析 这个");
+  assert.equal(
+    (await stats()).settings,
+    1,
+    "draft edits and opening other controls do not refresh settings",
+  );
+  assert.match(await by("composer-reasoning").innerText(), /思考 低/);
   await by("composer-input").evaluate((e) => e.setSelectionRange(3, 3));
   await by("composer-add").click();
   await by("composer-reference").click();
@@ -310,6 +330,7 @@ try {
   await page.keyboard.press("Enter");
   const search = by("composer-model-search");
   const choices = by("composer-start-profile");
+  const results = by("composer-model-results");
   await waitFocus("composer-model-search");
   await profileOption("").waitFor();
   assert(
@@ -339,7 +360,9 @@ try {
   );
   assert(
     await choices.evaluate((list) => {
-      const box = list.getBoundingClientRect();
+      const box = list
+        .closest("[data-testid=composer-model-results]")
+        .getBoundingClientRect();
       return [...list.children].slice(0, 3).every((row) => {
         const bounds = row.getBoundingClientRect();
         return bounds.top >= box.top - 1 && bounds.bottom <= box.bottom + 1;
@@ -349,12 +372,12 @@ try {
   );
   const unavailable = by("composer-unavailable-trigger");
   assert.equal(await unavailable.getAttribute("aria-expanded"), "false");
-  assert.match(await unavailable.innerText(), /32/);
+  assert.match(await unavailable.innerText(), /134/);
   await page.keyboard.press("Tab");
   await waitFocus("composer-start-profile");
   await page.keyboard.press("End");
   assert(
-    await choices.evaluate(
+    await results.evaluate(
       (e) => e.scrollTop > 0 && e.clientHeight < e.scrollHeight,
     ),
   );
@@ -362,9 +385,44 @@ try {
   await page.keyboard.press("Shift+Tab");
   await waitFocus("composer-model-search");
   // Native regression: disclosure opened and closed just before the user searches.
-  await unavailable.click();
+  // From the model listbox, the next Tab reveals the disclosure, not a nested scroller.
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await waitFocus("composer-unavailable-trigger");
+  await page.keyboard.press("Enter");
   assert.equal(await unavailable.getAttribute("aria-expanded"), "true");
-  assert.equal(await by("composer-unavailable-profile").count(), 32);
+  assert.equal(await by("composer-unavailable-profile").count(), 134);
+  const pendingCapacity = await results.evaluate((el) => {
+    const pending = el.querySelector(".compose-choice-unavailable-list");
+    const available = el.querySelector(".compose-choice-list");
+    const children = [...pending.children];
+    el.scrollTop = el.scrollHeight;
+    const r = el.getBoundingClientRect();
+    return {
+      pendingIsScroll: /scroll|auto/.test(getComputedStyle(pending).overflowY),
+      availableIsScroll: /scroll|auto/.test(
+        getComputedStyle(available).overflowY,
+      ),
+      visible: children.filter((e) => {
+        const b = e.getBoundingClientRect();
+        return b.top >= r.top - 1 && b.bottom <= r.bottom + 1;
+      }).length,
+      lastVisible:
+        children.at(-1).getBoundingClientRect().bottom <= r.bottom + 1,
+    };
+  });
+  assert.deepEqual(
+    [
+      pendingCapacity.pendingIsScroll,
+      pendingCapacity.availableIsScroll,
+      pendingCapacity.lastVisible,
+    ],
+    [false, false, true],
+  );
+  assert(
+    pendingCapacity.visible >= 5,
+    "opened group must use the overall menu height",
+  );
   await unavailable.click();
   await search.fill("环境变量");
   assert.equal(await choices.getByRole("option").count(), 0);
@@ -416,7 +474,20 @@ try {
   );
 
   await selectModel("");
-  await by("composer-model").click();
+  await by("composer-reasoning").click();
+  await page.getByRole("dialog", { name: "思考等级", exact: true }).waitFor();
+  assert.equal(
+    await by("composer-start-profile").count(),
+    0,
+    "effort has an independent popover",
+  );
+  await waitFocus("composer-effort-option");
+  assert.equal(await effortOption("low").getAttribute("aria-pressed"), "true");
+  assert.equal(
+    await effortOption("legacy-only").count(),
+    0,
+    "both selectors must read the new typed choice values, not stale legacy levels",
+  );
   await effortOption("high").click();
   await page.waitForFunction(
     () => window.composerFixture.calls.efforts.length === 1,
@@ -438,8 +509,63 @@ try {
   assert.equal(await effortOption("high").getAttribute("aria-pressed"), "true");
   assert.equal((await stats()).efforts.length, 2);
   await dismiss();
-  await waitFocus("composer-model");
+  await waitFocus("composer-reasoning");
+  assert.match(await by("composer-reasoning").innerText(), /思考 高/);
   await selectModel("chosen");
+  await by("composer-reasoning").click();
+  await page.getByText(/没有已声明的可调等级/).waitFor();
+  assert.equal(await by("composer-effort").count(), 0);
+  await dismiss();
+
+  await by("settings").click();
+  const settingsDialog = page.getByRole("dialog", {
+    name: "设置",
+    exact: true,
+  });
+  await settingsDialog.getByRole("region", { name: "共享模型配置" }).waitFor();
+  const sharedSetting = by("settings-default-model");
+  await sharedSetting.waitFor();
+  const highChoice = by("settings-reasoning").locator('[value="high"]');
+  assert.equal(await highChoice.count(), 1);
+  assert.equal(
+    await by("settings-reasoning").locator('[value="legacy-only"]').count(),
+    0,
+  );
+  assert.match(
+    await sharedSetting.locator('[value="no-secret"]').innerText(),
+    /缺凭据/,
+  );
+  await sharedSetting.selectOption("no-secret");
+  await settingsDialog.getByText(/设为默认不会补上凭据/).waitFor();
+  assert.equal(await by("settings-reasoning").count(), 0);
+  const beforeSettingsClose = (await stats()).settings;
+  await dismiss();
+  await settingsDialog.waitFor({ state: "hidden" });
+  assert.match(
+    await by("composer-model").innerText(),
+    /Fixture · chosen/,
+    "explicit launch override must survive shared default edits",
+  );
+  assert.equal((await stats()).settings, beforeSettingsClose);
+  await selectModel("");
+  assert.match(await by("composer-model").innerText(), /需要环境变量/);
+  await by("settings").click();
+  await sharedSetting.selectOption("standard");
+  await by("settings-reasoning").waitFor();
+  assert.equal(await by("settings-reasoning").inputValue(), "high");
+  const afterRestore = (await stats()).settings;
+  await dismiss();
+  await settingsDialog.waitFor({ state: "hidden" });
+  assert.match(await by("composer-reasoning").innerText(), /思考 高/);
+  assert.equal(
+    (await stats()).settings,
+    afterRestore,
+    "confirmed settings snapshot updates toolbar without a second read",
+  );
+  await selectModel("chosen");
+  checks.push(
+    "settings distinguish shared model, credential status, and per-profile declared effort",
+  );
 
   await by("composer-permission").click();
   await page.waitForFunction(
@@ -541,6 +667,7 @@ try {
     by(id).locator(":scope > span:visible").innerText();
   assert.equal(await visibleLabel("composer-model"), "模型");
   assert.equal(await visibleLabel("composer-permission"), "默认权限");
+  assert.match(await visibleLabel("composer-reasoning"), /^思考/);
   const footerFit = await page.locator(".composer-toolbar").evaluate((bar) => {
     const viewport = bar.getBoundingClientRect();
     return (
@@ -593,16 +720,13 @@ try {
           )
           ?.getAttribute("aria-disabled") !== "true",
     );
-    assert(await by("composer-effort").isVisible());
+    assert.equal(await by("composer-effort").count(), 0);
     const readGeometry = () =>
       modelPanel().evaluate((el) => {
         const panel = el.getBoundingClientRect();
-        const list = el.querySelector(".compose-choice-list");
+        const list = el.querySelector(".compose-model-results");
         const input = el.querySelector('input[type="search"]');
         const search = input.getBoundingClientRect();
-        const settings = el
-          .querySelector(".compose-popup-setting")
-          .getBoundingClientRect();
         return {
           left: panel.left,
           top: panel.top,
@@ -611,7 +735,7 @@ try {
           viewport: innerWidth,
           contentHeight: list.scrollHeight,
           listHeight: list.clientHeight,
-          footerBottom: settings.bottom,
+          listBottom: list.getBoundingClientRect().bottom,
           searchY: search.top,
           panelScroll: el.scrollTop,
           inputFocused: document.activeElement === input,
@@ -624,15 +748,15 @@ try {
         result.right <= result.viewport + 1 &&
         result.contentHeight > result.listHeight &&
         result.listHeight >= 64 &&
-        result.listHeight <= 140 &&
-        result.footerBottom <= result.bottom + 1,
-      "long model list stays locally scrollable and does not displace the footer: " +
+        result.listHeight >= 180 &&
+        result.listBottom <= result.bottom + 1,
+      "the single results pane uses the available height: " +
         JSON.stringify(result),
     );
-    await choices.hover();
+    await results.hover();
     await page.mouse.wheel(0, 210);
     await page.waitForFunction(
-      () => document.querySelector(".compose-choice-list")?.scrollTop > 0,
+      () => document.querySelector(".compose-model-results")?.scrollTop > 0,
     );
     assert.equal(
       (await readGeometry()).panelScroll,
@@ -660,9 +784,9 @@ try {
       assert.equal(state.panelScroll, 0);
       assert(state.inputFocused, "filtering moved input focus");
       assert.equal(
-        state.footerBottom,
-        result.footerBottom,
-        "shared settings moved with results",
+        state.listBottom,
+        result.listBottom,
+        "result viewport moved while filtering",
       );
     }
     searchGeometry.push({
@@ -681,7 +805,7 @@ try {
     await page.getByRole("button", { name: "切换侧栏", exact: true }).click();
   checks.push(
     "compressed fresh toolbar has clear model and default permission actions",
-    "model query keeps search coordinates and shared controls stable in four layouts",
+    "single model scrollbar and search coordinates remain stable in four layouts",
   );
 
   await selectModel("chosen");
@@ -719,6 +843,15 @@ try {
   await page.getByText(/不会立刻替换该连接/).waitFor();
   assert.equal(await by("composer-start-profile").count(), 0);
   assert.equal(await modelPanel().evaluate((el) => el.style.height), "");
+  await dismiss();
+  assert.equal(
+    await by("composer-reasoning").innerText(),
+    "思考",
+    "live connection must not impersonate the stored shared level",
+  );
+  await by("composer-reasoning").click();
+  await page.getByText(/此会话没有报告当前档位/).waitFor();
+  assert.equal(await effortOption("high").count(), 0);
   await dismiss();
   checks.push(
     "IME gate, first-send anchors, actual launch argument, connected model read scope",

@@ -1824,7 +1824,7 @@ impl ModelManagement {
             self.catalog_model(id, credentials),
         )
     }
-    fn capability_for(
+    pub(crate) fn capability_for(
         service: &ServiceSettings,
         profile: &ProfileSettings,
         actual: Option<&crate::model_catalog::CatalogModel>,

@@ -102,3 +102,79 @@ test("child catalog invalidation follows matching collaboration outputs and one 
   assert.equal(s.childCatalogRevision, 8, "completion fallback only once");
   assert.equal(s.childCatalogTouched, false);
 });
+
+test("live context phase requires the matching reliable thread/session/turn", () => {
+  const identity = { thread: "A", session: "main", turn: 0 };
+  const start = ev(2, "compaction_started", identity);
+  const opened = fromWire(initial(), ev(1, "turn_started", identity));
+  assert.equal(fromWire(initial(), start).contextCompaction, null);
+  assert.equal(
+    fromWire(opened, { ...start, seq: 0 }).contextCompaction.active,
+    false,
+  );
+  for (const wrong of [
+    { thread: "sibling" },
+    { session: "child" },
+    { turn: 1 },
+    { turn: undefined },
+  ]) {
+    const ignored = fromWire(
+      opened,
+      ev(2, "compaction_started", { ...identity, ...wrong }),
+    );
+    assert.equal(ignored.contextCompaction.active, false);
+    assert.equal(ignored.thread, identity.thread);
+  }
+  const compacting = fromWire(opened, start);
+  assert.equal(compacting.contextCompaction.active, true);
+  assert.equal(fromWire(compacting, start), compacting);
+  assert.deepEqual(compacting.messages, []);
+  for (const type of ["compaction_succeeded", "compaction_failed"]) {
+    const finished = fromWire(compacting, ev(3, type, identity));
+    assert.equal(finished.contextCompaction.active, false);
+    assert.equal(finished.status, "running");
+    assert.deepEqual(finished.messages, []);
+  }
+  assert.equal(
+    fromWire(compacting, ev(3, "compaction_retry_started", identity))
+      .contextCompaction.active,
+    true,
+  );
+});
+
+test("context phase clears on session end or new turn even without a compaction result", () => {
+  const identity = { thread: "A", session: "main", turn: 0 };
+  const compacting = fromWire(
+    fromWire(initial(), ev(1, "turn_started", identity)),
+    ev(2, "compaction_started", identity),
+  );
+  for (const type of [
+    "turn_finishing",
+    "turn_completed",
+    "turn_cancelled",
+    "turn_failed",
+    "turn_result",
+  ]) {
+    const settled = fromWire(compacting, ev(3, type, identity));
+    assert.equal(settled.contextCompaction, null);
+    assert.equal(
+      fromWire(settled, ev(4, "compaction_started", identity))
+        .contextCompaction,
+      null,
+    );
+  }
+  assert.equal(
+    fromWire(compacting, { kind: "disconnected" }).contextCompaction,
+    null,
+  );
+  const newTurn = fromWire(
+    compacting,
+    ev(3, "turn_started", { ...identity, turn: 1 }),
+  );
+  assert.equal(newTurn.contextCompaction.active, false);
+  assert.equal(
+    fromWire(newTurn, ev(4, "compaction_started", identity)).contextCompaction
+      .active,
+    false,
+  );
+});

@@ -40,6 +40,13 @@ export type Settings = {
     backend?: string;
     reasoning?: unknown;
     reasoningLevels?: string[];
+    reasoningChoices?: {
+      value: string;
+      mode: "off" | "service_default" | "enabled";
+      effort?: string;
+    }[];
+    reasoningSource?:
+      "declared" | "official_reference" | "cached_account" | "unknown";
     protocol?: string;
   }[];
   defaultProfile: string | null;

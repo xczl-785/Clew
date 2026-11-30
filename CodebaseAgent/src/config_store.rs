@@ -5,7 +5,7 @@ use crate::app_config::{AppConfig, Authentication, ConfigFile};
 use crate::credentials::CredentialStore;
 use codebase_agent::i18n::{Text, messages};
 use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,6 +180,58 @@ impl ConfigStore {
             return Err(messages::management_memory_oversized().into());
         }
         read_optional(&path).map_err(|_| messages::management_memory_read().into())
+    }
+    /// Read the existing credential-free model metadata for the Desktop
+    /// projection without constructing Accounts (which refreshes on startup).
+    pub(crate) fn desktop_model_memory(&self) -> Option<crate::model_memory::ModelMemory> {
+        let state = self.read_desktop_model_file(".model-state.json")?;
+        let mut memory = crate::model_memory::ModelMemory::decode(&state).ok()?;
+        memory
+            .restore_cache(&self.read_desktop_model_file(".model-cache.json")?)
+            .ok()?;
+        Some(memory)
+    }
+
+    fn read_desktop_model_file(&self, suffix: &str) -> Option<Vec<u8>> {
+        const BYTES: u64 = 8 * 1024 * 1024;
+        let path = self.auxiliary(suffix);
+        let original = fs::symlink_metadata(&path).ok()?;
+        if !original.is_file() || original.len() > BYTES || resolve_path(&path).ok()? != path {
+            return None;
+        }
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
+        let file = options.open(&path).ok()?;
+        let opened = file.metadata().ok()?;
+        if !opened.is_file() || opened.len() > BYTES {
+            return None;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if (original.dev(), original.ino()) != (opened.dev(), opened.ino())
+                || opened.nlink() != 1
+            {
+                return None;
+            }
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+            if opened.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return None;
+            }
+        }
+        let mut buf = Vec::new();
+        file.take(BYTES + 1).read_to_end(&mut buf).ok()?;
+        (buf.len() as u64 <= BYTES).then_some(buf)
     }
     pub fn save_model_state(
         &self,
