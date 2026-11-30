@@ -42,6 +42,9 @@ export type Live = {
   contextCompaction: (ContextOwner & { active: boolean }) | null;
   contextMeasurement: ScopedContextMeasurement | null;
   outcome: string;
+  /** Read-only terminal facts; not saved or used to dispatch a request. */
+  failureKind: string | null;
+  initialInput: string | null;
 };
 export const initial = (): Live => ({
   thread: "",
@@ -59,6 +62,8 @@ export const initial = (): Live => ({
   contextCompaction: null,
   contextMeasurement: null,
   outcome: "",
+  failureKind: null,
+  initialInput: null,
 });
 export const obj = (v: unknown): Record<string, unknown> =>
   v && typeof v === "object" ? (v as Record<string, unknown>) : {};
@@ -90,7 +95,7 @@ function readContextMeasurement(input: unknown): ContextMeasurement | null {
   };
 }
 
-function matchingContextTurn(
+function matchingLiveTurn(
   s: Live,
   event: Record<string, unknown>,
   seq: number,
@@ -117,6 +122,25 @@ export function detail(v: unknown): string {
     return "";
   }
 }
+const failureHints = new Map([
+  ["model_auth", "模型服务未接受当前认证。请检查模型接入。"],
+  ["model_rate_limited", "模型服务限制了本次请求。请稍后再试。"],
+  ["model_reasoning", "模型服务未接受当前思考等级。请检查配置。"],
+  ["model_rejected", "模型服务拒绝了本次请求。请检查模型配置或调整输入。"],
+  ["model_unavailable", "本次未能连接模型服务或等待超时。请检查连接。"],
+  [
+    "model_invalid_response",
+    "模型返回了未能处理的响应。请检查服务或尝试其他模型。",
+  ],
+  ["history", "本轮未能使用会话记录。请重新打开会话确认状态。"],
+  ["skills", "本轮未能加载技能。请检查此项目的技能配置。"],
+  ["context_limit", "本轮超过可用上下文。请缩短输入，或新建对话后继续。"],
+  ["compaction", "本轮未能整理上下文。请检查模型配置，或新建对话后继续。"],
+  ["persistence", "本次记录未能保存。请检查磁盘是否可写，再重新打开会话。"],
+]);
+export const failureHint = (kind: string | null) =>
+  failureHints.get(kind ?? "") ?? "本轮未完成，未收到具体原因。";
+
 export function fromWire(s: Live, input: unknown): Live {
   const f = obj(input);
   if (f.kind === "disconnected")
@@ -130,6 +154,8 @@ export function fromWire(s: Live, input: unknown): Live {
       preview: "",
       process: "",
       notice: txt(f.reason) || "连接已关闭",
+      failureKind: null,
+      initialInput: null,
     };
   if (f.kind === "approval") {
     const q = obj(f.request),
@@ -187,6 +213,8 @@ export function fromWire(s: Live, input: unknown): Live {
         turn,
         notice: "",
         outcome: "",
+        failureKind: null,
+        initialInput: null,
         childCatalogTouched: false,
         contextCompaction:
           seq > 0 && thread && session && e.turn === turn && turn >= 0
@@ -200,7 +228,7 @@ export function fromWire(s: Live, input: unknown): Live {
     case "turn_finishing":
       return { ...next, status: "finishing", contextCompaction: null };
     case "context_tokens_measured": {
-      const scope = matchingContextTurn(s, e, seq);
+      const scope = matchingLiveTurn(s, e, seq);
       if (!scope || scope.active) return seq > 0 ? { ...s, lastSeq: seq } : s;
       const sample = readContextMeasurement(e.context);
       return {
@@ -218,7 +246,7 @@ export function fromWire(s: Live, input: unknown): Live {
     case "compaction_started":
     case "compaction_succeeded":
     case "compaction_failed": {
-      const scope = matchingContextTurn(s, e, seq);
+      const scope = matchingLiveTurn(s, e, seq);
       if (!scope) return seq > 0 ? { ...s, lastSeq: seq } : s;
       return {
         ...next,
@@ -232,6 +260,11 @@ export function fromWire(s: Live, input: unknown): Live {
       return {
         ...append({ id: "e" + seq, kind: "user", text: txt(e.content) }),
         title: s.title || txt(e.content).split(/\r?\n/)[0].slice(0, 60),
+        initialInput:
+          s.initialInput ??
+          (matchingLiveTurn(s, e, seq) && txt(e.content)
+            ? txt(e.content)
+            : null),
       };
     case "assistant_committed":
       return {
@@ -308,6 +341,7 @@ export function fromWire(s: Live, input: unknown): Live {
         preview: "",
         process: "",
         asks: [],
+        initialInput: t === "turn_failed" ? s.initialInput : null,
         outcome:
           t === "turn_cancelled"
             ? "已停止"
@@ -329,6 +363,11 @@ export function fromWire(s: Live, input: unknown): Live {
         asks: [],
         preview: "",
         process: "",
+        initialInput: e.outcome === "failed" ? s.initialInput : null,
+        failureKind:
+          e.outcome === "failed" && failureHints.has(txt(e.failure_kind))
+            ? txt(e.failure_kind)
+            : null,
         outcome:
           txt(e.outcome) === "failed"
             ? "本轮失败"

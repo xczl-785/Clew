@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fromWire, initial, historyItem, dispatchPolicy } from "./session.ts";
+import {
+  fromWire,
+  initial,
+  historyItem,
+  dispatchPolicy,
+  failureHint,
+} from "./session.ts";
 const ev = (seq, type, props = {}) => ({
   kind: "event",
   seq,
@@ -320,4 +326,61 @@ test("context numbers validate and are not fabricated when the measured event la
     }),
   );
   assert.equal(empty.contextMeasurement.tokens, 0);
+});
+
+test("failure recovery is scoped to the first accepted input and a safe terminal kind", () => {
+  const started = fromWire(
+    initial(),
+    ev(1, "turn_started", { session: "main" }),
+  );
+  const other = fromWire(
+    started,
+    ev(2, "input_recorded", {
+      session: "wrong-session",
+      content: "not the first input",
+    }),
+  );
+  assert.equal(other.initialInput, null);
+  const input = fromWire(
+    other,
+    ev(3, "input_recorded", {
+      session: "main",
+      content: "real user input",
+    }),
+  );
+  const steer = fromWire(
+    input,
+    ev(4, "input_recorded", {
+      session: "main",
+      content: "steer",
+    }),
+  );
+  const trace = fromWire(steer, ev(5, "turn_failed", { session: "main" }));
+  const ended = fromWire(
+    trace,
+    ev(6, "turn_result", {
+      outcome: "failed",
+      failure_kind: "model_auth",
+      diagnostic: "never shown",
+    }),
+  );
+  assert.equal(ended.initialInput, "real user input");
+  assert.match(failureHint(ended.failureKind), /认证/);
+  assert.equal(ended.notice, "");
+  const reset = fromWire(
+    ended,
+    ev(7, "turn_started", { session: "main", turn: 1 }),
+  );
+  assert.equal(reset.initialInput, null);
+  assert.equal(reset.failureKind, null);
+  const unknown = fromWire(
+    initial(),
+    ev(1, "turn_result", {
+      outcome: "failed",
+      failure_kind: "untrusted response or unknown new kind",
+    }),
+  );
+  assert.equal(unknown.failureKind, null);
+  assert.match(failureHint(unknown.failureKind), /未收到具体原因/);
+  assert.equal(unknown.initialInput, null);
 });

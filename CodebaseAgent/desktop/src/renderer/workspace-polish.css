@@ -222,6 +222,11 @@
 }
 .turn-status[data-state="failed"] {
   color: var(--intent-danger);
+  flex-wrap: wrap;
+  column-gap: var(--desk-8);
+}
+.turn-status[data-state="failed"] > p {
+  margin: 0;
 }
 .conversation .composer-wrap,
 .conversation.fresh .composer-wrap {

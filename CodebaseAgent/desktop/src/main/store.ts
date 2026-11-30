@@ -10,6 +10,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { projectPathIdentity } from "./identity.ts";
+import { checkedLastView } from "../continuity.ts";
 import type { Project, ShellUI } from "../shared.ts";
 
 type Disk = { projects: Project[]; removedProjects: string[]; ui: ShellUI };
@@ -43,6 +44,8 @@ export function checkedUI(v: unknown): ShellUI {
   const entries = Object.entries(drafts);
   if (entries.length > 256) throw Error("too_many_drafts");
   const out: ShellUI = { drafts: Object.create(null) };
+  const lastView = checkedLastView(o.lastView);
+  if (lastView) out.lastView = lastView;
   for (const [k, s] of entries) {
     if (
       !k ||
