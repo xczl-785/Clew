@@ -98,9 +98,10 @@ impl PermissionApprovalPanel {
     /// True means the modal consumed the key; none of its text enters the composer.
     pub(super) fn handle_key(&mut self, key: KeyEvent) -> bool {
         self.sync();
-        let Some(_) = self.request() else {
+        let Some(request) = self.request() else {
             return false;
         };
+        let forced_ask = request.forced_ask;
         if key.kind != KeyEventKind::Press {
             return true;
         }
@@ -139,9 +140,21 @@ impl PermissionApprovalPanel {
                 self.details = false;
                 self.scroll = 0;
             }
-            KeyCode::Up if !self.details => self.selected = self.selected.saturating_sub(1),
-            KeyCode::Down if !self.details => self.selected = (self.selected + 1).min(3),
-            KeyCode::Enter => self.respond(selection_decision(self.selected)),
+            KeyCode::Up if !self.details => {
+                self.selected = self.selected.saturating_sub(1);
+                if forced_ask && self.selected == 1 {
+                    self.selected = 0;
+                }
+            }
+            KeyCode::Down if !self.details => {
+                self.selected = (self.selected + 1).min(3);
+                if forced_ask && self.selected == 1 {
+                    self.selected = 2;
+                }
+            }
+            KeyCode::Enter if !forced_ask || self.selected != 1 => {
+                self.respond(selection_decision(self.selected));
+            }
             _ => {}
         }
         true
@@ -173,8 +186,10 @@ impl PermissionApprovalPanel {
                 if let Some((_, index)) = self.rows.iter().find(|(rect, _)| {
                     rect.contains(ratatui::layout::Position::new(event.column, event.row))
                 }) {
-                    self.selected = *index;
-                    self.respond(selection_decision(self.selected));
+                    if *index != 1 || self.request().is_some_and(|request| !request.forced_ask) {
+                        self.selected = *index;
+                        self.respond(selection_decision(self.selected));
+                    }
                 }
             }
             _ => {}
@@ -297,6 +312,9 @@ impl PermissionApprovalPanel {
         let more = wrap_conversation(&locale.format(&messages::approval_summary_more()), width);
         let choices = (0..4)
             .map(|index| {
+                if index == 1 && request.forced_ask {
+                    return Vec::new();
+                }
                 wrap_conversation(
                     &format!(
                         "{} {}",
@@ -419,6 +437,9 @@ impl PermissionApprovalPanel {
                 self.selected..self.selected + 1
             };
             for index in indices {
+                if index == 1 && request.forced_ask {
+                    continue;
+                }
                 let height = choices[index]
                     .len()
                     .min(usize::from((options_y + option_height).saturating_sub(y)))
@@ -1678,6 +1699,54 @@ mod tests {
         assert!(!panel.handle_key(key(KeyCode::Enter)));
         assert!(!panel.is_open());
         assert_eq!(pending.await.unwrap(), Err(ApprovalError::Stale));
+    }
+
+    #[tokio::test]
+    async fn forced_ask_hides_and_skips_the_session_grant_choice() {
+        use codebase_agent::approvals::{Action, AdmissionDecision, Identity};
+        let broker = ApprovalBroker::new(ApprovalMode::Auto, 8);
+        let session = broker.session("thread", "session");
+        let cancellation = TurnCancellation::new();
+        let mut waiting = Box::pin(session.authorize(
+            Identity {
+                thread_id: "thread".into(),
+                session_id: "session".into(),
+                turn: 1,
+                step: 1,
+                call_id: 1,
+            },
+            Action::new(
+                "mcp__fixture__lookup",
+                serde_json::json!({"q":"fixture"}),
+                None,
+                false,
+            ),
+            AdmissionDecision::ForceAsk,
+            &cancellation,
+        ));
+        assert!(futures::FutureExt::now_or_never(waiting.as_mut()).is_none());
+        let mut panel = PermissionApprovalPanel::new(broker.into());
+        panel.sync();
+        let locale = LocaleSnapshot::new("en").unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(100, 32)).unwrap();
+        terminal.draw(|frame| panel.draw(frame, &locale)).unwrap();
+        let text = screen(&terminal);
+        assert!(!text.contains(&locale.format(&messages::approval_allow_session())));
+        assert!(!panel.rows.iter().any(|(_, index)| *index == 1));
+        panel.handle_key(key(KeyCode::Up));
+        assert_eq!(panel.selected, 0, "keyboard skips the hidden choice");
+        // A compact approval renders only the selected option. Verify the
+        // once label while selected rather than expecting it under Deny.
+        terminal.draw(|frame| panel.draw(frame, &locale)).unwrap();
+        let text = screen(&terminal);
+        assert!(text.contains(&locale.format(&messages::approval_allow_once())));
+        assert!(!text.contains(&locale.format(&messages::approval_allow_session())));
+        panel.handle_key(key(KeyCode::Down));
+        assert_eq!(panel.selected, 2);
+        panel.handle_key(key(KeyCode::Up));
+        panel.handle_key(key(KeyCode::Enter));
+        let authorization = waiting.await.unwrap();
+        assert_eq!(authorization.decision(), &Decision::Approved);
     }
 
     #[tokio::test]

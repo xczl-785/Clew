@@ -185,6 +185,20 @@ pub struct ToolCallContext<'a> {
 }
 
 pub trait ToolExecutor {
+    /// Optional cancellable host setup before the first model request of a
+    /// regular turn. It does not add a model-visible call or history record.
+    fn prepare_tool_catalog(
+        &self,
+        _cancellation: TurnCancellation,
+    ) -> Option<futures::future::BoxFuture<'static, ()>> {
+        None
+    }
+
+    /// Capture the optional session-owned cleanup before disposing its owner.
+    fn shutdown_tool_catalog(&self) -> Option<futures::future::BoxFuture<'static, ()>> {
+        None
+    }
+
     fn approval_session(&self) -> Option<&crate::approvals::ApprovalSession> {
         None
     }
@@ -346,6 +360,10 @@ pub trait ToolExecutor {
     }
 }
 
+fn is_mcp_alias(name: &str) -> bool {
+    name.starts_with("mcp__")
+}
+
 #[derive(Clone)]
 pub struct ToolRegistry {
     approvals: Option<crate::approvals::ApprovalSession>,
@@ -356,6 +374,7 @@ pub struct ToolRegistry {
     skills: Option<crate::skills::SkillsSession>,
     editing: Option<editing::EditingTools>,
     web: Option<web::WebTools>,
+    mcp: Option<crate::mcp::McpSession>,
     #[cfg(any(windows, target_os = "macos"))]
     command_execution: Option<run_command::CommandExecution>,
 }
@@ -371,6 +390,7 @@ impl ToolRegistry {
             skills: None,
             editing: None,
             web: None,
+            mcp: None,
             #[cfg(any(windows, target_os = "macos"))]
             command_execution: None,
         }
@@ -389,6 +409,30 @@ impl ToolRegistry {
     ) -> Self {
         self.web = Some(web::WebTools::new(scope.into(), service));
         self
+    }
+
+    /// Attach host-approved configuration without making a connection.
+    pub fn with_mcp_session(mut self, session: crate::mcp::McpSession) -> Self {
+        self.mcp = Some(session);
+        self
+    }
+
+    fn mcp_access(
+        &self,
+    ) -> Option<(
+        &crate::mcp::McpSession,
+        crate::approvals::ApprovalBroker,
+        u64,
+    )> {
+        // Never use current_permissions(): Full Access and action-local grants
+        // must not turn a denied baseline network into an MCP connection.
+        if self.repository.permissions().network() != crate::permissions::NetworkPermission::Allow {
+            return None;
+        }
+        let session = self.mcp.as_ref()?;
+        let broker = self.approvals.as_ref()?.broker();
+        let (mode, version) = broker.mode_snapshot();
+        (mode != crate::approvals::ApprovalMode::FullAccess).then_some((session, broker, version))
     }
 
     /// Install the session snapshot independently of command availability.
@@ -724,6 +768,47 @@ impl ToolRegistry {
 }
 
 impl ToolExecutor for ToolRegistry {
+    fn prepare_tool_catalog(
+        &self,
+        cancellation: TurnCancellation,
+    ) -> Option<futures::future::BoxFuture<'static, ()>> {
+        let Some((mcp, broker, version)) = self.mcp_access() else {
+            if let Some(mcp) = &self.mcp {
+                mcp.revoke();
+            }
+            return None;
+        };
+        let mcp = mcp.clone();
+        Some(Box::pin(async move {
+            let preparation = TurnCancellation::new();
+            let discover = mcp.discover(&preparation);
+            tokio::pin!(discover);
+            let outcome = tokio::select! {
+                biased;
+                _ = cancellation.cancelled() => {
+                    preparation.cancel();
+                    let _ = discover.await;
+                    return;
+                }
+                _ = broker.policy_changed_since(version) => {
+                    preparation.cancel();
+                    mcp.revoke();
+                    let _ = discover.await;
+                    return;
+                }
+                result = &mut discover => result,
+            };
+            if let Err(error) = outcome {
+                tracing::warn!(event = "mcp_discovery_unavailable", code = error.code());
+            }
+        }))
+    }
+
+    fn shutdown_tool_catalog(&self) -> Option<futures::future::BoxFuture<'static, ()>> {
+        let owner = self.mcp.clone()?;
+        Some(Box::pin(async move { owner.shutdown().await }))
+    }
+
     fn effective_permissions_snapshot(&self) -> Option<crate::permissions::EffectivePermissions> {
         Some(self.current_permissions())
     }
@@ -738,6 +823,9 @@ impl ToolExecutor for ToolRegistry {
         context: &ToolCallContext<'_>,
         cancellation: TurnCancellation,
     ) -> Option<ToolAuthorizationFuture> {
+        if is_mcp_alias(name) {
+            return Some(self.authorize_mcp(name, args, context, cancellation));
+        }
         self.authorize_call(name, args, context, cancellation)
     }
 
@@ -764,6 +852,9 @@ impl ToolExecutor for ToolRegistry {
         context: ToolCallContext<'_>,
         authorization: &crate::approvals::Authorization,
     ) -> ToolJob {
+        if is_mcp_alias(name) {
+            return self.prepare_authorized_mcp(name, args, &context, authorization);
+        }
         let _ = args;
         match self.authorized_view(authorization) {
             Ok((mut view, args)) => view.prepare_in_context(name, &args, context),
@@ -871,6 +962,12 @@ impl ToolExecutor for ToolRegistry {
             for spec in &mut specs {
                 approval::decorate_spec(spec);
             }
+        }
+        if let Some((mcp, _, _)) = self.mcp_access() {
+            specs.extend(mcp.specifications().into_iter().map(|spec| {
+                spec.with_concurrency(ToolConcurrency::Exclusive)
+                    .with_execution_kind(ToolExecutionKind::Worker)
+            }));
         }
         specs
     }

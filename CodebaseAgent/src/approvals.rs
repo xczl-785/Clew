@@ -62,7 +62,12 @@ pub enum ApprovalError {
 pub enum AdmissionDecision {
     Allow,
     NeedsApproval,
-    Forbidden { reason: String },
+    /// Host-owned policy requiring human approval for this exact invocation.
+    /// Unlike an ordinary review, this never uses an automated or cached grant.
+    ForceAsk,
+    Forbidden {
+        reason: String,
+    },
 }
 
 impl From<bool> for AdmissionDecision {
@@ -189,6 +194,8 @@ pub struct ApprovalRequest {
     pub action: Action,
     pub mode: ApprovalMode,
     pub version: u64,
+    /// Host-owned; the UI must not offer a persistent grant for this request.
+    pub forced_ask: bool,
 }
 
 pub trait ApprovalReviewer: Send + Sync {
@@ -259,6 +266,7 @@ pub struct Authorization {
     decision: Decision,
     cancellation: TurnCancellation,
     consumed: bool,
+    forced_ask: bool,
     cache_key: [u8; 32],
     receipt: Receipt,
 }
@@ -420,6 +428,18 @@ impl ApprovalBroker {
         self.shared.changed.notified().await;
     }
 
+    pub(crate) async fn policy_changed_since(&self, version: u64) {
+        loop {
+            let changed = self.shared.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if self.mode_snapshot().1 != version {
+                return;
+            }
+            changed.await;
+        }
+    }
+
     pub fn respond(&self, request_id: u64, decision: Decision) -> Result<(), ApprovalError> {
         let mut state = self.shared.state.lock().unwrap();
         let pending = state
@@ -546,6 +566,7 @@ impl ApprovalSession {
     ) -> Result<Authorization, ApprovalError> {
         let admission = admission.into();
         let needs_approval = !matches!(admission, AdmissionDecision::Allow);
+        let forced_ask = matches!(admission, AdmissionDecision::ForceAsk);
         if identity.thread_id != self.inner.thread_id
             || identity.session_id != self.inner.session_id
         {
@@ -575,17 +596,30 @@ impl ApprovalSession {
                 .get(&self.inner.key)
                 .ok_or(ApprovalError::SessionClosed)?;
             let turn_reviewer = session.turn_reviewer.clone();
-            let mode = state.mode;
             let version = state.version;
+            let actual_mode = state.mode;
+            let mode = if forced_ask {
+                ApprovalMode::Ask
+            } else {
+                actual_mode
+            };
             if action
                 .prepared_policy_version
                 .is_some_and(|prepared| prepared != version)
             {
                 return Err(ApprovalError::Stale);
             }
-            if let AdmissionDecision::Forbidden { reason } = &admission {
-                let mut receipt = Receipt::from_error(mode, version, ApprovalError::Forbidden)
-                    .with_rationale(reason.as_str());
+            let forbidden = match &admission {
+                AdmissionDecision::Forbidden { reason } => Some(reason.as_str()),
+                _ if forced_ask && actual_mode == ApprovalMode::FullAccess => {
+                    Some("This action requires explicit human approval; Full Access is not allowed")
+                }
+                _ => None,
+            };
+            if let Some(reason) = forbidden {
+                let mut receipt =
+                    Receipt::from_error(actual_mode, version, ApprovalError::Forbidden)
+                        .with_rationale(reason);
                 receipt.source = ApprovalSource::PolicyDeny;
                 drop(state);
                 self.record_failure(&identity, receipt);
@@ -593,7 +627,7 @@ impl ApprovalSession {
             }
             let immediate = if mode == ApprovalMode::FullAccess || !needs_approval {
                 Some(Decision::Approved)
-            } else if session.cache.contains(&cache_key) {
+            } else if !forced_ask && session.cache.contains(&cache_key) {
                 Some(Decision::ApprovedForSession)
             } else {
                 None
@@ -604,6 +638,7 @@ impl ApprovalSession {
                 action: action.clone(),
                 mode,
                 version,
+                forced_ask,
             };
             if immediate.is_some() {
                 (request, None, None, immediate)
@@ -700,6 +735,13 @@ impl ApprovalSession {
                 }
             }
         };
+        // The interactive UI may offer its normal session-grant decision.
+        // For forced Ask it approves only this invocation and is never cached.
+        let decision = if forced_ask && decision == Decision::ApprovedForSession {
+            Decision::Approved
+        } else {
+            decision
+        };
         let error = match decision {
             Decision::Approved | Decision::ApprovedForSession => None,
             Decision::Denied => Some(ApprovalError::Denied),
@@ -737,6 +779,7 @@ impl ApprovalSession {
             decision,
             cancellation: cancellation.clone(),
             consumed: false,
+            forced_ask,
             cache_key,
             receipt,
         })
@@ -763,6 +806,9 @@ impl Authorization {
     }
     pub fn decision(&self) -> &Decision {
         &self.decision
+    }
+    pub(crate) fn is_forced_ask(&self) -> bool {
+        self.forced_ask
     }
     pub fn commit_start(&mut self) -> Result<(), ApprovalError> {
         let mut state = self.session.inner.broker.shared.state.lock().unwrap();

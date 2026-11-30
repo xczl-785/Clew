@@ -320,6 +320,17 @@ fn wait(
     })
 }
 impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
+    fn prepare_tool_catalog(
+        &self,
+        cancellation: TurnCancellation,
+    ) -> Option<futures::future::BoxFuture<'static, ()>> {
+        self.repository_tools.prepare_tool_catalog(cancellation)
+    }
+
+    fn shutdown_tool_catalog(&self) -> Option<futures::future::BoxFuture<'static, ()>> {
+        self.repository_tools.shutdown_tool_catalog()
+    }
+
     fn approval_session(&self) -> Option<&codebase_agent::approvals::ApprovalSession> {
         self.repository_tools.approval_session()
     }

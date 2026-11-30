@@ -21,6 +21,7 @@ pub(crate) struct AppConfig {
     max_subagents: usize,
     models: ModelSettings,
     skills: SkillSettings,
+    mcp: codebase_agent::mcp::McpConfig,
     permissions: codebase_agent::permissions::PermissionSettings,
     project_instructions: codebase_agent::project_instructions::InstructionDiscovery,
 }
@@ -32,8 +33,14 @@ pub(crate) struct ConfigFile {
     pub subagents: SubagentSettings,
     pub models: ModelSettings,
     pub skills: SkillSettings,
+    #[serde(skip_serializing_if = "empty_mcp")]
+    pub mcp: codebase_agent::mcp::McpConfig,
     pub permissions: codebase_agent::permissions::PermissionSettings,
     pub project_instructions: codebase_agent::project_instructions::InstructionDiscovery,
+}
+
+fn empty_mcp(config: &codebase_agent::mcp::McpConfig) -> bool {
+    config.servers.is_empty()
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -578,6 +585,12 @@ impl AppConfig {
     pub(crate) fn parse_text(contents: &str) -> Result<Self, Text> {
         let file: ConfigFile = serde_json::from_str(contents)
             .map_err(|error| Text::from(messages::config_json_invalid(error.to_string())))?;
+        file.mcp.validate().map_err(|error| {
+            Text::from(format!(
+                "Invalid MCP server configuration ({})",
+                error.code()
+            ))
+        })?;
         file.permissions
             .validate()
             .map_err(|error| Text::from(error.to_string()))?;
@@ -835,6 +848,7 @@ impl AppConfig {
             max_subagents: file.subagents.max_agents,
             models: file.models,
             skills: file.skills,
+            mcp: file.mcp,
             permissions: file.permissions,
             project_instructions: file.project_instructions,
         })
@@ -842,6 +856,10 @@ impl AppConfig {
 
     pub(crate) fn skills(&self) -> &SkillSettings {
         &self.skills
+    }
+
+    pub(crate) fn mcp(&self) -> &codebase_agent::mcp::McpConfig {
+        &self.mcp
     }
 
     pub(crate) fn project_instructions(
@@ -945,6 +963,37 @@ impl AppConfig {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mcp_configuration_defaults_to_off_and_round_trips_without_a_legacy_migration() {
+        assert!(
+            !super::AppConfig::parse("{}")
+                .unwrap()
+                .mcp()
+                .has_enabled_servers()
+        );
+        let legacy: super::ConfigFile = serde_json::from_str("{}").unwrap();
+        assert!(serde_json::to_value(legacy).unwrap().get("mcp").is_none());
+
+        let sane = serde_json::json!({
+            "mcp": {"servers": {"local": {
+                "enabled": true, "transport": "streamable_http",
+                "url": "http://127.0.0.1:8765/mcp", "enabled_tools": ["lookup"]
+            }}}
+        });
+        let config = super::AppConfig::parse(&sane.to_string()).unwrap();
+        assert!(config.mcp().has_enabled_servers());
+        let mut document: super::ConfigFile = serde_json::from_value(sane.clone()).unwrap();
+        document.permissions.mode = codebase_agent::approvals::ApprovalMode::Auto;
+        assert_eq!(serde_json::to_value(document).unwrap()["mcp"], sane["mcp"]);
+
+        let mut unsafe_address = sane.clone();
+        unsafe_address["mcp"]["servers"]["local"]["url"] = "http://example.invalid/mcp".into();
+        assert!(super::AppConfig::parse(&unsafe_address.to_string()).is_err());
+        let mut no_allowlist = sane;
+        no_allowlist["mcp"]["servers"]["local"]["enabled_tools"] = serde_json::json!([]);
+        assert!(super::AppConfig::parse(&no_allowlist.to_string()).is_err());
+    }
+
     #[test]
     fn project_instruction_configuration_contract() {
         super::AppConfig::assert_project_instruction_configuration_contract();

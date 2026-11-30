@@ -230,7 +230,117 @@ fn action_context(history: &[crate::HistoryEntry]) -> String {
     context
 }
 
+fn mcp_action_identity(context: &ToolCallContext<'_>) -> Identity {
+    Identity {
+        thread_id: context.identity.thread_id().as_str().to_owned(),
+        session_id: context.identity.session_id().as_str().to_owned(),
+        turn: context.turn_id.value(),
+        step: context.step_id.value(),
+        call_id: context.call_id.value(),
+    }
+}
+
+fn mcp_network_scope() -> PermissionRequestScope {
+    PermissionRequestScope {
+        readwrite: vec![],
+        network: true,
+        unrestricted: false,
+    }
+}
+
+fn mcp_action_arguments(
+    tool: &crate::mcp::McpToolSnapshot,
+    arguments: &str,
+) -> Result<Value, ApprovalError> {
+    tool.validate_arguments(arguments)
+        .map_err(|_| ApprovalError::Denied)?;
+    let arguments: Value = serde_json::from_str(arguments).map_err(|_| ApprovalError::Denied)?;
+    if !arguments.is_object() {
+        return Err(ApprovalError::Denied);
+    }
+    // The shared Worker matches this raw object against the exact model call.
+    // The host-only MCP target is bound separately by the qualified alias and
+    // current catalog snapshot; no model argument can select a destination.
+    Ok(arguments)
+}
+
+fn mcp_action_reason(tool: &crate::mcp::McpToolSnapshot) -> String {
+    format!(
+        "External MCP server {} / tool {}. Approve these arguments for this invocation only.",
+        tool.server_id(),
+        tool.tool_name()
+    )
+}
+
 impl ToolRegistry {
+    pub(super) fn authorize_mcp(
+        &self,
+        name: &str,
+        arguments: &str,
+        context: &ToolCallContext<'_>,
+        cancellation: TurnCancellation,
+    ) -> ToolAuthorizationFuture {
+        let prepared = (|| {
+            let (mcp, _, version) = self.mcp_access().ok_or(ApprovalError::Forbidden)?;
+            let session = self.approvals.clone().ok_or(ApprovalError::Forbidden)?;
+            let tool = mcp.resolve(name).ok_or(ApprovalError::Forbidden)?;
+            let arguments = mcp_action_arguments(&tool, arguments)?;
+            let action = Action::new(
+                tool.alias(),
+                arguments,
+                Some(mcp_action_reason(&tool)),
+                false,
+            )
+            .with_policy_version(version)
+            .with_permission_scope(mcp_network_scope());
+            Ok((session, action, mcp_action_identity(context)))
+        })();
+        Box::pin(async move {
+            let (session, action, identity) = prepared?;
+            session
+                .authorize(identity, action, AdmissionDecision::ForceAsk, &cancellation)
+                .await
+        })
+    }
+
+    pub(super) fn prepare_authorized_mcp(
+        &self,
+        name: &str,
+        arguments: &str,
+        context: &ToolCallContext<'_>,
+        authorization: &Authorization,
+    ) -> ToolJob {
+        let prepared = (|| {
+            let (mcp, _, version) = self.mcp_access().ok_or(ApprovalError::Forbidden)?;
+            let tool = mcp.resolve(name).ok_or(ApprovalError::Forbidden)?;
+            let expected = mcp_action_arguments(&tool, arguments)?;
+            let reason = mcp_action_reason(&tool);
+            let action = authorization.action();
+            if !authorization.is_forced_ask()
+                || authorization.mode() != ApprovalMode::Ask
+                || authorization.version() != version
+                || authorization.identity() != &mcp_action_identity(context)
+                || action.tool_name() != tool.alias()
+                || action.arguments() != &expected
+                || action.reason() != Some(reason.as_str())
+                || action.additional_permissions()
+                || action.permission_scope() != Some(&mcp_network_scope())
+            {
+                return Err(ApprovalError::Forbidden);
+            }
+            // Call only with the approved normalized JSON and the catalog's
+            // owner/generation-bound snapshot. The Worker consumes the token.
+            let approved_args = action.arguments().to_string();
+            Ok((mcp.clone(), tool, approved_args))
+        })();
+        match prepared {
+            Ok((mcp, tool, arguments)) => {
+                Box::new(move |cancellation| mcp.call(&tool, &arguments, &cancellation))
+            }
+            Err(error) => Box::new(move |_| approval_failure(error)),
+        }
+    }
+
     pub(super) fn current_permissions(&self) -> EffectivePermissions {
         if self
             .approvals

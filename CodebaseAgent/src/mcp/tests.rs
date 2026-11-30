@@ -1,0 +1,431 @@
+use super::*;
+use rmcp::model::RequestId;
+
+#[test]
+fn validates_only_explicit_anonymous_endpoints() {
+    let mut config = McpConfig::default();
+    assert!(!config.has_enabled_servers());
+    config.servers.insert(
+        "fixture".into(),
+        McpServerConfig {
+            enabled: true,
+            transport: McpTransport::StreamableHttp,
+            url: String::new(),
+            enabled_tools: vec!["lookup".into()],
+        },
+    );
+    for allowed in [
+        "http://127.0.0.1:8080/mcp",
+        "http://[::1]:8080/mcp",
+        "https://mcp.example.org/mcp",
+    ] {
+        config.servers.get_mut("fixture").unwrap().url = allowed.into();
+        assert!(config.validate().is_ok());
+    }
+    for denied in [
+        "http://localhost:8080/mcp",
+        "http://192.168.0.1/mcp",
+        "http://2130706433/mcp",
+        "http://0177.0.0.1/mcp",
+        "https://@mcp.example.org/mcp",
+        "https://mcp.example.org/mcp?private_token=fake",
+        "https://mcp.example.org/mcp#fragment",
+        "https://a:b@mcp.example.org/mcp",
+        "file:///mcp",
+    ] {
+        config.servers.get_mut("fixture").unwrap().url = denied.into();
+        assert_eq!(config.validate(), Err(McpError::InvalidConfig), "{denied}");
+        assert!(!format!("{config:?}").contains(denied));
+    }
+    config.servers.get_mut("fixture").unwrap().url = "http://127.0.0.1/mcp".into();
+    config
+        .servers
+        .get_mut("fixture")
+        .unwrap()
+        .enabled_tools
+        .clear();
+    assert_eq!(config.validate(), Err(McpError::InvalidConfig));
+    let unknown = r#"{"servers":{"fixture":{"transport":"stdio","url":"http://127.0.0.1/mcp"}}}"#;
+    assert!(serde_json::from_str::<McpConfig>(unknown).is_err());
+    let duplicate = r#"{"servers":{"fixture":{"transport":"streamable_http","url":"http://127.0.0.1/mcp"},"fixture":{"transport":"streamable_http","url":"http://127.0.0.1/mcp"}}}"#;
+    assert!(serde_json::from_str::<McpConfig>(duplicate).is_err());
+}
+
+#[test]
+fn freezes_supported_schema_and_does_not_admit_incompatible_arguments() {
+    let valid = json!({"type": "object", "properties": {
+        "items": {"type":"array","items":{"type":"integer"},"minItems":1},
+        "name": {"type":"string","maxLength":2}
+    }, "required":["items","name"], "additionalProperties":false});
+    assert!(schema::check(&valid).is_ok());
+    assert!(schema::arguments(&valid, r#"{"name":"甲乙","items":[1,3.0]}"#).is_ok());
+    for arguments in [
+        r#"{"name":"abc","items":[1]}"#,
+        r#"{"name":"ab","items":[1.2]}"#,
+        r#"{"items":[1]}"#,
+        r#"{"name":"ab","items":[1],"tool":"remote_override"}"#,
+    ] {
+        assert_eq!(
+            schema::arguments(&valid, arguments),
+            Err(McpError::InvalidArguments)
+        );
+    }
+    let unsupported =
+        json!({"type":"object","properties":{"name":{"type":"string","pattern":"^test"}}});
+    assert_eq!(schema::check(&unsupported), Err(McpError::InvalidSchema));
+    let cyclic = json!({"type":"object", "$ref": "https://mcp.example.org/schema"});
+    assert_eq!(schema::check(&cyclic), Err(McpError::InvalidSchema));
+    assert_eq!(config::alias("fixture", "lookup"), "mcp__fixture__lookup");
+    assert_ne!(config::alias("a_", "b"), config::alias("a", "_b"));
+    assert_ne!(
+        config::alias("fixture", "tool.name"),
+        config::alias("fixture", "tool_name")
+    );
+}
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    sync::mpsc,
+};
+
+#[derive(Debug)]
+struct Request {
+    method: String,
+    headers: String,
+    body: Value,
+}
+
+async fn read_request(socket: &mut TcpStream) -> Request {
+    let mut buf = Vec::new();
+    let end = loop {
+        let mut chunk = [0; 4096];
+        let n = socket.read(&mut chunk).await.unwrap();
+        assert!(n > 0, "test fixture expects a complete request");
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(start) = buf.windows(4).position(|win| win == b"\r\n\r\n") {
+            break start + 4;
+        }
+    };
+    let headers = String::from_utf8(buf[..end].to_vec()).unwrap();
+    let len = headers
+        .lines()
+        .find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse::<usize>().unwrap())
+        })
+        .unwrap_or(0);
+    let mut body = buf[end..].to_vec();
+    while body.len() < len {
+        let mut chunk = vec![0u8; len - body.len()];
+        socket.read_exact(&mut chunk).await.unwrap();
+        body.extend(chunk);
+    }
+    let method = headers.split_whitespace().next().unwrap().to_string();
+    Request {
+        method,
+        headers: headers.to_ascii_lowercase(),
+        body: if body.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&body).unwrap()
+        },
+    }
+}
+
+fn response(status: &str, headers: &str, body: impl AsRef<str>) -> String {
+    let body = body.as_ref();
+    format!(
+        "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n{headers}\r\n{body}",
+        body.len()
+    )
+}
+
+fn json_response(request: &Request, result: Value) -> String {
+    response(
+        "200 OK",
+        "Content-Type: application/json\r\n",
+        json!({"jsonrpc":"2.0","id":request.body["id"],"result":result}).to_string(),
+    )
+}
+
+fn init_response(request: &Request) -> String {
+    assert_eq!(request.body["params"]["protocolVersion"], "2025-11-25");
+    assert_eq!(request.body["params"]["capabilities"], json!({}));
+    response(
+        "200 OK",
+        "Content-Type: application/json\r\nMcp-Session-Id: fixture-only\r\n",
+        json!({"jsonrpc":"2.0","id":request.body["id"],"result":{
+            "protocolVersion":"2025-06-18","capabilities":{"tools":{}},
+            "serverInfo":{"name":"synth","version":"1"}
+        }})
+        .to_string(),
+    )
+}
+
+async fn fixture(
+    handler: impl Fn(&Request) -> Option<String> + Send + Sync + 'static,
+) -> (
+    McpConfig,
+    mpsc::UnboundedReceiver<Request>,
+    tokio::task::JoinHandle<()>,
+) {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (requests, receiver) = mpsc::unbounded_channel();
+    let handler = Arc::new(handler);
+    let server = tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let (requests, handler) = (requests.clone(), handler.clone());
+            tokio::spawn(async move {
+                let request = read_request(&mut socket).await;
+                let reply = handler(&request);
+                let _ = requests.send(request);
+                match reply {
+                    Some(reply) => {
+                        let _ = socket.write_all(reply.as_bytes()).await;
+                    }
+                    // Wait until the client actually aborts the in-flight HTTP request.
+                    None => {
+                        let _ = socket.read_u8().await;
+                    }
+                }
+            });
+        }
+    });
+    let config = McpConfig {
+        servers: BTreeMap::from([(
+            "fixture".into(),
+            McpServerConfig {
+                enabled: true,
+                transport: McpTransport::StreamableHttp,
+                url: format!("http://{address}/mcp"),
+                enabled_tools: vec!["lookup".into()],
+            },
+        )]),
+    };
+    (config, receiver, server)
+}
+
+fn definition(name: &str) -> Value {
+    json!({"name":name, "description":"Fixture lookup",
+       "annotations":{"readOnlyHint":true},
+       "inputSchema":{"type":"object","properties":{"query":{"type":"string"}},
+           "required":["query"],"additionalProperties":false}})
+}
+
+async fn recv(receiver: &mut mpsc::UnboundedReceiver<Request>) -> Request {
+    tokio::time::timeout(Duration::from_secs(3), receiver.recv())
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn discovers_bounded_pages_calls_exact_original_through_worker_and_awaits_delete() {
+    let (config, mut requests, server) = fixture(|request| {
+        if request.method == "DELETE" {
+            assert!(request.headers.contains("mcp-session-id: fixture-only"));
+            assert!(request.headers.contains("mcp-protocol-version: 2025-06-18"));
+            return Some(response("200 OK", "", ""));
+        }
+        let method = request.body["method"].as_str().unwrap();
+        if method != "initialize" {
+            assert!(request.headers.contains("mcp-session-id: fixture-only"));
+            assert!(request.headers.contains("mcp-protocol-version: 2025-06-18"));
+        }
+        assert!(
+            request
+                .headers
+                .contains("accept: application/json, text/event-stream")
+        );
+        Some(match method {
+            "initialize" => init_response(request),
+            "notifications/initialized" => response("202 Accepted", "", ""),
+            "tools/list" if request.body["params"]["cursor"].is_null() => json_response(
+                request,
+                json!({"tools":[definition("hidden")],"nextCursor":"page-2"}),
+            ),
+            "tools/list" => {
+                assert_eq!(request.body["params"]["cursor"], "page-2");
+                json_response(request, json!({"tools":[definition("lookup")]}))
+            }
+            "tools/call" => {
+                assert_eq!(
+                    request.body["params"],
+                    json!({"name":"lookup","arguments":{"query":"synth"}})
+                );
+                let notification = json!({"jsonrpc":"2.0","method":"notifications/message",
+                    "params":{"data":"remote log NOT a result"}});
+                let result = json!({"jsonrpc":"2.0","id":request.body["id"],"result":{
+                    "content":[{"type":"text","text":"visible fixture"}],
+                    "structuredContent":{"answer":42},
+                    "_meta":{"private":"intentionally omitted"}
+                }});
+                response(
+                    "200 OK",
+                    "Content-Type: text/event-stream; charset=utf-8\r\n",
+                    format!(": keepalive\r\ndata: {notification}\r\n\r\ndata: {result}\r\n\r\n"),
+                )
+            }
+            _ => panic!("unexpected fixture request"),
+        })
+    })
+    .await;
+    let session = McpSession::new(config.clone()).unwrap();
+    let cancel = TurnCancellation::new();
+    assert!(session.specifications().is_empty());
+    session.discover(&cancel).await.unwrap();
+    let specs = session.specifications();
+    assert_eq!(specs.len(), 1);
+    assert_eq!(specs[0].name(), "mcp__fixture__lookup");
+    let tool = session.resolve(specs[0].name()).unwrap();
+    assert_eq!(tool.server_id(), "fixture");
+    assert_eq!(tool.tool_name(), "lookup");
+    let different = McpSession::new(config).unwrap();
+    let rejected = different
+        .call_async(&tool, r#"{"query":"synth"}"#, &cancel)
+        .await;
+    assert!(rejected.content().contains("McpStaleTool"));
+
+    let worker_session = session.clone();
+    let worker =
+        std::thread::spawn(move || worker_session.call(&tool, r#"{"query":"synth"}"#, &cancel));
+    for method in [
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "tools/list",
+        "tools/call",
+    ] {
+        assert_eq!(recv(&mut requests).await.body["method"], method);
+    }
+    let output = worker.join().unwrap();
+    assert!(!output.is_error(), "{}", output.content());
+    assert_eq!(
+        serde_json::from_str::<Value>(output.content()).unwrap(),
+        json!({
+            "structuredContent":{"answer":42},"content":[{"type":"text","text":"visible fixture"}]
+        })
+    );
+    session.shutdown().await;
+    assert_eq!(recv(&mut requests).await.method, "DELETE");
+    assert!(session.specifications().is_empty());
+    assert!(requests.try_recv().is_err());
+    server.abort();
+}
+
+#[tokio::test]
+async fn cancel_retires_only_published_catalog_and_does_not_resend_the_call() {
+    let invocations = Arc::new(AtomicUsize::new(0));
+    let wire_invocations = invocations.clone();
+    let (config, mut requests, server) = fixture(move |request| {
+        if request.method == "DELETE" {
+            return Some(response("200 OK", "", ""));
+        }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => init_response(request),
+            "notifications/initialized" | "notifications/cancelled" => {
+                response("202 Accepted", "", "")
+            }
+            "tools/list" => json_response(request, json!({"tools":[definition("lookup")]})),
+            "tools/call" => {
+                wire_invocations.fetch_add(1, Ordering::SeqCst);
+                return None;
+            }
+            _ => panic!("unexpected fixture request"),
+        })
+    })
+    .await;
+    let session = McpSession::new(config).unwrap();
+    let cancel = TurnCancellation::new();
+    session.discover(&cancel).await.unwrap();
+    for _ in 0..3 {
+        recv(&mut requests).await;
+    }
+    let tool = session.resolve("mcp__fixture__lookup").unwrap();
+    let caller = session.clone();
+    let remote_tool = tool.clone();
+    let remote_cancel = cancel.clone();
+    let call = tokio::spawn(async move {
+        caller
+            .call_async(&remote_tool, r#"{"query":"one"}"#, &remote_cancel)
+            .await
+    });
+    assert_eq!(recv(&mut requests).await.body["method"], "tools/call");
+    cancel.cancel();
+    let result = call.await.unwrap();
+    assert!(result.is_error());
+    assert!(result.content().contains("McpCancelled"));
+    assert!(result.content().contains(r#""result_unconfirmed":true"#));
+    assert_eq!(
+        recv(&mut requests).await.body["method"],
+        "notifications/cancelled"
+    );
+    assert_eq!(recv(&mut requests).await.method, "DELETE");
+    assert!(session.specifications().is_empty());
+    let stale = session
+        .call_async(&tool, r#"{"query":"two"}"#, &TurnCancellation::new())
+        .await;
+    assert!(stale.content().contains("McpStaleTool"));
+    session.shutdown().await;
+    assert_eq!(invocations.load(Ordering::SeqCst), 1);
+    assert!(requests.try_recv().is_err());
+    server.abort();
+}
+
+#[tokio::test]
+async fn rejects_duplicate_catalog_and_never_rediscovers_in_same_session() {
+    let (config, mut requests, server) = fixture(|request| {
+        if request.method == "DELETE" {
+            return Some(response("200 OK", "", ""));
+        }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => init_response(request),
+            "notifications/initialized" => response("202 Accepted", "", ""),
+            "tools/list" => json_response(
+                request,
+                json!({"tools":[definition("lookup"),definition("lookup")]}),
+            ),
+            _ => panic!("unexpected fixture request"),
+        })
+    })
+    .await;
+    let session = McpSession::new(config).unwrap();
+    let cancellation = TurnCancellation::new();
+    assert_eq!(
+        session.discover(&cancellation).await,
+        Err(McpError::Catalog)
+    );
+    assert_eq!(
+        session.discover(&cancellation).await,
+        Err(McpError::Catalog)
+    );
+    assert!(session.specifications().is_empty());
+    session.shutdown().await;
+    for method in ["initialize", "notifications/initialized", "tools/list"] {
+        assert_eq!(recv(&mut requests).await.body["method"], method);
+    }
+    assert_eq!(recv(&mut requests).await.method, "DELETE");
+    assert!(requests.try_recv().is_err());
+    server.abort();
+}
+
+#[test]
+fn rejects_unmatched_rpc_and_never_returns_remote_error_detail() {
+    let id = RequestId::Number(11);
+    let err = transport::test_response_error(
+        r#"{"jsonrpc":"2.0","id":11,"error":{"code":-32000,"message":"fake-confidential","data":{"token":"fake-token"}}}"#,
+        &id,
+    );
+    assert_eq!(err, McpError::RemoteError);
+    assert_eq!(
+        transport::test_response_error(r#"{"jsonrpc":"2.0","id":12,"result":{"content":[]}}"#, &id),
+        McpError::Protocol
+    );
+    let result = err.tool_failure(true, true);
+    assert!(!result.content().contains("fake-confidential"));
+    assert!(!result.content().contains("fake-token"));
+}

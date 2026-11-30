@@ -1,0 +1,473 @@
+//! W1 uses rmcp's wire types, without its automatic recovery or unsolicited
+//! message logging. This transport only performs the bounded, client-initiated
+//! Streamable HTTP exchange (JSON or a POST response SSE stream).
+
+use super::McpError;
+use crate::TurnCancellation;
+use futures::{StreamExt, TryStreamExt};
+use reqwest::{
+    Client, Response, StatusCode,
+    header::{ACCEPT, CONTENT_TYPE, HeaderValue},
+};
+use rmcp::model::{
+    CallToolRequest, CallToolRequestParams, CallToolResult, CancelledNotification,
+    CancelledNotificationParam, ClientCapabilities, ClientJsonRpcMessage, ClientNotification,
+    ClientRequest, ContentBlock, Implementation, InitializeRequest, InitializeRequestParams,
+    InitializeResult, InitializedNotification, JsonRpcMessage, ListToolsRequest, ListToolsResult,
+    NumberOrString, PaginatedRequestParams, ProtocolVersion, RequestId,
+};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Map, Value, json};
+use std::{
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicI64, Ordering},
+    },
+    time::Duration,
+};
+use tokio::{runtime::Handle, sync::watch};
+use tracing::instrument::WithSubscriber;
+use url::Url;
+
+pub(super) const MAX_WIRE_BYTES: usize = 512 * 1024;
+pub(super) const MAX_OUTPUT_BYTES: usize = 32 * 1024;
+const SESSION: &str = "mcp-session-id";
+const PROTOCOL: &str = "mcp-protocol-version";
+const MEDIA: &str = "application/json, text/event-stream";
+pub(super) const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+
+#[derive(Default)]
+struct WireState {
+    session: Option<HeaderValue>,
+    version: Option<HeaderValue>,
+    closed: bool,
+    current_call: Option<RequestId>,
+}
+
+pub(super) struct Connection {
+    client: Client,
+    url: Url,
+    handle: Handle,
+    wire: Mutex<WireState>,
+    request_id: AtomicI64,
+    closed: watch::Sender<bool>,
+    revoked: TurnCancellation,
+}
+
+#[derive(Deserialize)]
+struct ServerMethod {
+    method: String,
+}
+
+type ServerMessage = JsonRpcMessage<ServerMethod, Value, ServerMethod>;
+
+fn quiet() -> tracing::Dispatch {
+    // Do not attach library-level spans/events containing URLs or remote data,
+    // even when CBA trace logging is in diagnostic mode.
+    tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default())
+}
+
+pub(super) fn build_client() -> Result<Client, McpError> {
+    Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .connect_timeout(Duration::from_secs(4))
+        .build()
+        .map_err(|_| McpError::Unavailable)
+}
+
+impl Connection {
+    pub(super) fn new(client: Client, url: Url, handle: Handle) -> Self {
+        Self {
+            client,
+            url,
+            handle,
+            wire: Mutex::default(),
+            request_id: AtomicI64::new(1),
+            closed: watch::channel(false).0,
+            revoked: TurnCancellation::new(),
+        }
+    }
+
+    fn next_id(&self) -> RequestId {
+        NumberOrString::Number(self.request_id.fetch_add(1, Ordering::Relaxed))
+    }
+
+    pub(super) fn call_id(&self) -> RequestId {
+        self.next_id()
+    }
+
+    pub(super) fn begin_call(&self, id: RequestId) -> bool {
+        let mut state = self.wire.lock().unwrap();
+        if state.closed || state.current_call.is_some() {
+            return false;
+        }
+        state.current_call = Some(id);
+        true
+    }
+
+    pub(super) fn finish_call(&self) {
+        self.wire.lock().unwrap().current_call = None;
+    }
+
+    pub(super) async fn wait_closed(&self) {
+        let mut closed = self.closed.subscribe();
+        let _ = closed.wait_for(|closed| *closed).await;
+    }
+
+    pub(super) async fn initialize(&self) -> Result<usize, McpError> {
+        let id = self.next_id();
+        let params = InitializeRequestParams::new(
+            ClientCapabilities::default(),
+            Implementation::new("codebase-agent", env!("CARGO_PKG_VERSION")),
+        )
+        .with_protocol_version(ProtocolVersion::LATEST_WITH_INITIALIZE);
+        let (response, bytes) = self
+            .exchange::<InitializeResult>(
+                ClientRequest::InitializeRequest(InitializeRequest::new(params)),
+                id,
+                true,
+                MAX_WIRE_BYTES,
+            )
+            .await?;
+        let version = match response.protocol_version.as_str() {
+            "2025-03-26" => "2025-03-26",
+            "2025-06-18" => "2025-06-18",
+            "2025-11-25" => "2025-11-25",
+            _ => return Err(McpError::Protocol),
+        };
+        {
+            let mut state = self.wire.lock().unwrap();
+            if state.closed {
+                return Err(McpError::Stopped);
+            }
+            state.version = Some(HeaderValue::from_static(version));
+        }
+        if response.capabilities.tools.is_none() {
+            return Err(McpError::Catalog);
+        }
+        let initialized = ClientJsonRpcMessage::notification(
+            ClientNotification::InitializedNotification(InitializedNotification::default()),
+        );
+        let response = self.post(&initialized).await?;
+        if response.status() != StatusCode::ACCEPTED && response.status() != StatusCode::NO_CONTENT
+        {
+            return Err(response_error(response.status()));
+        }
+        Ok(bytes)
+    }
+
+    pub(super) async fn list(
+        &self,
+        cursor: Option<String>,
+        limit: usize,
+    ) -> Result<(ListToolsResult, usize), McpError> {
+        self.exchange(
+            ClientRequest::ListToolsRequest(ListToolsRequest::with_param(
+                PaginatedRequestParams::default().with_cursor(cursor),
+            )),
+            self.next_id(),
+            false,
+            limit,
+        )
+        .await
+    }
+
+    pub(super) async fn call(
+        &self,
+        id: RequestId,
+        name: String,
+        arguments: Map<String, Value>,
+    ) -> Result<CallToolResult, McpError> {
+        let (result, _) = self
+            .exchange(
+                ClientRequest::CallToolRequest(CallToolRequest::new(
+                    CallToolRequestParams::new(name).with_arguments(arguments),
+                )),
+                id,
+                false,
+                MAX_WIRE_BYTES,
+            )
+            .await?;
+        Ok(result)
+    }
+
+    async fn post(&self, message: &ClientJsonRpcMessage) -> Result<Response, McpError> {
+        let request = {
+            let state = self.wire.lock().unwrap();
+            if state.closed {
+                return Err(McpError::Stopped);
+            }
+            with_session(self.client.post(self.url.clone()), &state)
+        };
+        request
+            .header(ACCEPT, MEDIA)
+            .json(message)
+            .send()
+            .with_subscriber(quiet())
+            .await
+            .map_err(|_| McpError::Unavailable)
+    }
+
+    async fn exchange<T: DeserializeOwned>(
+        &self,
+        request: ClientRequest,
+        id: RequestId,
+        initial: bool,
+        limit: usize,
+    ) -> Result<(T, usize), McpError> {
+        let response = self
+            .post(&ClientJsonRpcMessage::request(request, id.clone()))
+            .await?;
+        if response.status() != StatusCode::OK {
+            return Err(response_error(response.status()));
+        }
+        {
+            let mut state = self.wire.lock().unwrap();
+            if state.closed {
+                return Err(McpError::Stopped);
+            }
+            let mut headers = response.headers().get_all(SESSION).iter();
+            if let Some(session) = headers.next() {
+                if headers.next().is_some()
+                    || session.as_bytes().is_empty()
+                    || session.len() > 256
+                    || !session.as_bytes().iter().all(|b| (0x21..=0x7E).contains(b))
+                {
+                    return Err(McpError::Protocol);
+                }
+                if initial {
+                    let mut session = session.clone();
+                    session.set_sensitive(true);
+                    state.session = Some(session);
+                } else if state.session.as_ref() != Some(session) {
+                    return Err(McpError::Protocol);
+                }
+            }
+        }
+        read_response(response, id, limit)
+            .with_subscriber(quiet())
+            .await
+    }
+
+    /// Synchronously retire admission, then post bounded best-effort cleanup from
+    /// the already-owned runtime. No remote result or error enters host logs.
+    pub(super) fn close(&self, notify_current: bool, allow_network: bool) {
+        if !allow_network {
+            self.revoked.cancel();
+        }
+        let state = {
+            let mut state = self.wire.lock().unwrap();
+            if state.closed {
+                return;
+            }
+            let old = std::mem::take(&mut *state);
+            state.closed = true;
+            old
+        };
+        let cancel = notify_current.then(|| state.current_call.clone()).flatten();
+        if !allow_network || (state.session.is_none() && cancel.is_none()) {
+            self.closed.send_replace(true);
+            return;
+        }
+        let client = self.client.clone();
+        let url = self.url.clone();
+        let revoked = self.revoked.clone();
+        let completed = Closed(self.closed.clone());
+        self.handle.spawn(
+            async move {
+                let _completed = completed;
+                let cleanup = async {
+                    if let Some(id) = cancel {
+                        let message = ClientJsonRpcMessage::notification(
+                            ClientNotification::CancelledNotification(CancelledNotification::new(
+                                CancelledNotificationParam::new(Some(id), None),
+                            )),
+                        );
+                        // Give the cancellation notice a small part of the common close budget,
+                        // leaving a chance to end the session when the peer ignores that notice.
+                        let _ = tokio::time::timeout(
+                            CLOSE_TIMEOUT / 2,
+                            with_session(client.post(url.clone()), &state)
+                                .header(ACCEPT, MEDIA)
+                                .json(&message)
+                                .send(),
+                        )
+                        .await;
+                    }
+                    if state.session.is_some() {
+                        let _ = with_session(client.delete(url), &state).send().await;
+                    }
+                };
+                tokio::select! {
+                    biased;
+                    _ = revoked.cancelled() => {},
+                    _ = tokio::time::timeout(CLOSE_TIMEOUT, cleanup) => {},
+                }
+            }
+            .with_subscriber(quiet()),
+        );
+    }
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        self.close(true, true);
+    }
+}
+
+struct Closed(watch::Sender<bool>);
+
+impl Drop for Closed {
+    fn drop(&mut self) {
+        self.0.send_replace(true);
+    }
+}
+
+fn with_session(
+    mut request: reqwest::RequestBuilder,
+    state: &WireState,
+) -> reqwest::RequestBuilder {
+    if let Some(id) = &state.session {
+        request = request.header(SESSION, id.clone());
+    }
+    if let Some(version) = &state.version {
+        request = request.header(PROTOCOL, version.clone());
+    }
+    request
+}
+
+fn response_error(status: StatusCode) -> McpError {
+    match status {
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => McpError::AccessDenied,
+        StatusCode::GONE | StatusCode::NOT_FOUND => McpError::Unavailable,
+        _ if status.is_redirection() => McpError::Protocol,
+        _ => McpError::Unavailable,
+    }
+}
+
+fn message_result<T: DeserializeOwned>(
+    bytes: &[u8],
+    expected: &RequestId,
+) -> Result<Option<T>, McpError> {
+    let message: ServerMessage = serde_json::from_slice(bytes).map_err(|_| McpError::Protocol)?;
+    match message {
+        JsonRpcMessage::Response(response) if &response.id == expected => {
+            serde_json::from_value(response.result)
+                .map(Some)
+                .map_err(|_| McpError::Protocol)
+        }
+        JsonRpcMessage::Error(error) if error.id.as_ref() == Some(expected) => {
+            Err(McpError::RemoteError)
+        }
+        JsonRpcMessage::Notification(notification) => {
+            match notification.notification.method.as_str() {
+                "notifications/tools/list_changed" => Err(McpError::CatalogChanged),
+                // Progress/logging never mutates the catalog or leaks into diagnostics.
+                _ => Ok(None),
+            }
+        }
+        // W1 advertises no server callbacks. Do not approve, execute, or relay one.
+        _ => Err(McpError::Protocol),
+    }
+}
+
+async fn read_response<T: DeserializeOwned>(
+    response: Response,
+    id: RequestId,
+    limit: usize,
+) -> Result<(T, usize), McpError> {
+    let limit = limit.min(MAX_WIRE_BYTES);
+    if response
+        .content_length()
+        .is_some_and(|len| len > limit as u64)
+    {
+        return Err(McpError::ResponseTooLarge);
+    }
+    let media = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|header| header.to_str().ok())
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let mut seen = 0usize;
+    let oversized = AtomicBool::new(false);
+    let stream = response.bytes_stream().map(|chunk| {
+        let chunk = chunk.map_err(|_| McpError::Unavailable)?;
+        if chunk.len() > limit.saturating_sub(seen) {
+            oversized.store(true, Ordering::Relaxed);
+            return Err(McpError::ResponseTooLarge);
+        }
+        seen += chunk.len();
+        Ok(chunk)
+    });
+    let result = match media.as_str() {
+        "application/json" => {
+            let mut stream = Box::pin(stream);
+            let mut bytes = Vec::new();
+            while let Some(chunk) = stream.try_next().await? {
+                bytes.extend_from_slice(&chunk);
+            }
+            message_result(&bytes, &id)?.ok_or(McpError::Protocol)
+        }
+        "text/event-stream" => {
+            let mut sse = Box::pin(sse_stream::SseStream::from_bytes_stream(stream));
+            loop {
+                match sse.next().await {
+                    Some(Ok(event)) => {
+                        if let Some(data) = event.data
+                            && let Some(result) = message_result(data.as_bytes(), &id)?
+                        {
+                            break Ok(result);
+                        }
+                    }
+                    Some(Err(_)) if oversized.load(Ordering::Relaxed) => {
+                        break Err(McpError::ResponseTooLarge);
+                    }
+                    Some(Err(_)) | None => break Err(McpError::Protocol),
+                }
+            }
+        }
+        _ => Err(McpError::Protocol),
+    }?;
+    Ok((result, seen))
+}
+
+pub(super) fn project(result: CallToolResult) -> Result<String, McpError> {
+    if result.is_error == Some(true) {
+        return Err(McpError::RemoteError);
+    }
+    let mut projection = Map::new();
+    if let Some(structured) = result.structured_content {
+        projection.insert("structuredContent".into(), structured);
+    }
+    let text: Vec<_> = result
+        .content
+        .into_iter()
+        .filter_map(|item| match item {
+            ContentBlock::Text(text) => Some(json!({"type": "text", "text": text.text})),
+            _ => None,
+        })
+        .collect();
+    if !text.is_empty() {
+        projection.insert("content".into(), Value::Array(text));
+    }
+    if projection.is_empty() {
+        return Err(McpError::UnsupportedOutput);
+    }
+    let output = serde_json::to_string(&projection).map_err(|_| McpError::UnsupportedOutput)?;
+    if output.len() > MAX_OUTPUT_BYTES {
+        return Err(McpError::OutputTooLarge);
+    }
+    Ok(output)
+}
+
+#[cfg(test)]
+pub(super) fn test_response_error(json: &str, id: &RequestId) -> McpError {
+    message_result::<Value>(json.as_bytes(), id).unwrap_err()
+}

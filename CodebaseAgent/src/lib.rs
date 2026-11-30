@@ -15,6 +15,7 @@ pub mod local_data_root;
 pub mod logging;
 #[cfg(target_os = "macos")]
 mod macos_shell;
+pub mod mcp;
 mod model;
 pub mod permissions;
 pub mod project_instructions;

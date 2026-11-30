@@ -289,8 +289,29 @@ fn input(id: String, text: String) -> Result<TurnInput, &'static str> {
 }
 
 pub async fn serve<M, T, C, F, Prepare>(
-    mut transport: Transport,
+    transport: Transport,
     mut port: Option<SessionPort<M, T, C>>,
+    prepare: F,
+) -> io::Result<()>
+where
+    M: Model + Send,
+    T: ToolExecutor,
+    C: Compactor,
+    F: FnMut() -> Prepare,
+    Prepare: std::future::Future<Output = Result<SessionPort<M, T, C>, &'static str>>,
+{
+    let result = serve_loop(transport, &mut port, prepare).await;
+    if let Some(shutdown) = port.as_ref().and_then(SessionPort::shutdown_tool_catalog) {
+        // Keep the original Close ACK fence; await bounded owned cleanup
+        // before the session/process actually goes away (also on EOF/errors).
+        shutdown.await;
+    }
+    result
+}
+
+async fn serve_loop<M, T, C, F, Prepare>(
+    mut transport: Transport,
+    port: &mut Option<SessionPort<M, T, C>>,
     mut prepare: F,
 ) -> io::Result<()>
 where
@@ -366,7 +387,7 @@ where
                 transport.files.quiesce().await;
                 if port.is_none() {
                     match prepare().await {
-                        Ok(prepared) => port = Some(prepared),
+                        Ok(prepared) => *port = Some(prepared),
                         Err(code) => {
                             transport.response(request.id, Err(code))?;
                             continue;

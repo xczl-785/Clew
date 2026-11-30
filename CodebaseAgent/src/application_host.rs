@@ -271,6 +271,10 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
         self.agent.effective_permissions_snapshot()
     }
 
+    pub(crate) fn shutdown_tool_catalog(&self) -> Option<futures::future::BoxFuture<'static, ()>> {
+        self.agent.shutdown_tool_catalog()
+    }
+
     pub(crate) fn cancel_route(&self) -> EscapePort {
         EscapePort::new(self.active_cancel.clone(), self.approvals())
     }

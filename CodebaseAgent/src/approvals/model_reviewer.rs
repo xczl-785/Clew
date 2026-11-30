@@ -444,6 +444,7 @@ mod tests {
             ),
             mode: ApprovalMode::Auto,
             version: 5,
+            forced_ask: false,
         }
     }
 

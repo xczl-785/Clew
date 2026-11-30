@@ -2619,16 +2619,17 @@ impl SessionFactory {
         history_path: &Path,
     ) -> Result<codebase_agent::permissions::EffectivePermissions, SessionPreparationError> {
         self.session_policy(history_path)
-            .map(|(permissions, _)| permissions)
+            .map(|(permissions, _, _)| permissions)
     }
 
-    pub(crate) fn session_policy(
+    fn session_policy(
         &self,
         history_path: &Path,
     ) -> Result<
         (
             codebase_agent::permissions::EffectivePermissions,
             codebase_agent::approvals::ApprovalMode,
+            codebase_agent::mcp::McpConfig,
         ),
         SessionPreparationError,
     > {
@@ -2638,7 +2639,7 @@ impl SessionFactory {
                 .as_ref()
                 .map(|broker| broker.mode_snapshot().0)
                 .unwrap_or(self.startup_settings.permissions().mode);
-            return Ok((permissions.clone(), mode));
+            return Ok((permissions.clone(), mode, Default::default()));
         }
         let mut protected = Vec::new();
         let settings = if let Some(environment) = &self.skill_environment {
@@ -2680,7 +2681,7 @@ impl SessionFactory {
         permission_settings.mode = codebase_agent::approvals::ApprovalMode::Ask;
         permission_settings
             .resolve(self.repository.root(), &protected)
-            .map(|permissions| (permissions, mode))
+            .map(|permissions| (permissions, mode, settings.mcp().clone()))
             .map_err(|error| error.to_string().into())
     }
 
@@ -2933,7 +2934,7 @@ impl SessionFactory {
         } else {
             ToolRegistry::new(self.repository.clone())
         };
-        let (permissions, initial_mode) = self.session_policy(store.path())?;
+        let (permissions, initial_mode, mcp) = self.session_policy(store.path())?;
         let mode_store = match permission_source {
             ThreadPermissionSource::Create => ThreadPermissionStore::create(&store, initial_mode),
             ThreadPermissionSource::Saved => ThreadPermissionStore::open(&store),
@@ -2982,6 +2983,20 @@ impl SessionFactory {
             &permissions,
             mode_store,
         );
+        let tools = if store.subagent_origin().is_none()
+            && permissions.network() == codebase_agent::permissions::NetworkPermission::Allow
+            && mcp.has_enabled_servers()
+        {
+            let owner = codebase_agent::mcp::McpSession::new(mcp).map_err(|error| {
+                SessionPreparationError::from(format!(
+                    "MCP configuration unavailable ({})",
+                    error.code()
+                ))
+            })?;
+            tools.with_mcp_session(owner)
+        } else {
+            tools
+        };
         let cache_root_thread_id = self
             .cache_root_thread_id
             .clone()

@@ -464,6 +464,7 @@ async fn run_managed_tui(
                     .is_none()
                     .then(|| session.take_initial_view())
                     .flatten();
+                let close_tool_catalog = session.shutdown_tool_catalog();
                 let outcome = terminal
                     .run_agent(
                         session,
@@ -489,7 +490,11 @@ async fn run_managed_tui(
                         Some(context),
                         &mut preferences,
                     )
-                    .await?;
+                    .await;
+                if let Some(shutdown) = close_tool_catalog {
+                    shutdown.await;
+                }
+                let outcome = outcome?;
                 app.runtime
                     .adopt_turn_model(turn_model.snapshot.lock().unwrap().clone());
                 outcome

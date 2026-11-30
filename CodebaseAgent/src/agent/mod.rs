@@ -1287,6 +1287,15 @@ where
         active: &turn_input::ActiveTurnInput,
         steerable: bool,
     ) -> Result<tasks::TaskOutput, TurnError> {
+        if !cancellation.is_cancelled()
+            && let Some(discovery) = self
+                .tool_executor
+                .prepare_tool_catalog(cancellation.clone())
+        {
+            // Host lifecycle only. Discovery has its own cancellation/cleanup
+            // and is not represented as a model tool call or a history event.
+            discovery.await;
+        }
         let mut use_compacted_request_once = false;
 
         loop {
@@ -1461,6 +1470,10 @@ where
 
     pub fn tool_execution_runtime(&self) -> ToolExecutionRuntime {
         self.tool_runner.clone()
+    }
+
+    pub fn shutdown_tool_catalog(&self) -> Option<futures::future::BoxFuture<'static, ()>> {
+        self.tool_executor.shutdown_tool_catalog()
     }
 
     fn model_instructions(&self) -> String {

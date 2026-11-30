@@ -22,6 +22,68 @@ fn action(command: &str) -> Action {
 }
 
 #[tokio::test]
+async fn forced_ask_is_human_even_in_auto_non_cacheable_and_refuses_full_access() {
+    for mode in [ApprovalMode::Auto, ApprovalMode::Ask] {
+        let broker = ApprovalBroker::new(mode, 1);
+        let session = broker.session("thread", "session");
+        let cancellation = TurnCancellation::new();
+        let mut first = Box::pin(session.authorize(
+            identity(1),
+            action("external operation"),
+            AdmissionDecision::ForceAsk,
+            &cancellation,
+        ));
+        assert!(first.as_mut().now_or_never().is_none());
+        let pending = broker.pending().pop().expect("real user request");
+        assert_eq!(pending.mode, ApprovalMode::Ask);
+        assert!(pending.forced_ask);
+        broker
+            .respond(pending.request_id, Decision::ApprovedForSession)
+            .unwrap();
+        let mut authorization = first.await.unwrap();
+        assert!(authorization.is_forced_ask());
+        assert_eq!(authorization.decision(), &Decision::Approved);
+        authorization.commit_start().unwrap();
+
+        let mut repeated = Box::pin(session.authorize(
+            identity(2),
+            action("external operation"),
+            AdmissionDecision::ForceAsk,
+            &cancellation,
+        ));
+        assert!(
+            repeated.as_mut().now_or_never().is_none(),
+            "forced Ask cannot use a cached grant"
+        );
+        broker
+            .respond(broker.pending()[0].request_id, Decision::Denied)
+            .unwrap();
+        assert!(matches!(repeated.await, Err(ApprovalError::Denied)));
+        assert_eq!(
+            broker.mode_snapshot().0,
+            mode,
+            "the global setting was not changed"
+        );
+    }
+
+    let broker = ApprovalBroker::new(ApprovalMode::FullAccess, 1);
+    let session = broker.session("thread", "session");
+    let cancellation = TurnCancellation::new();
+    assert!(matches!(
+        session
+            .authorize(
+                identity(1),
+                action("external operation"),
+                AdmissionDecision::ForceAsk,
+                &cancellation
+            )
+            .await,
+        Err(ApprovalError::Forbidden),
+    ));
+    assert!(broker.pending().is_empty());
+}
+
+#[tokio::test]
 async fn admission_forbidden_precedes_all_modes_without_pending_or_token() {
     for mode in [
         ApprovalMode::Ask,

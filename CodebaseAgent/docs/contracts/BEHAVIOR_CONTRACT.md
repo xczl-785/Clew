@@ -11,6 +11,7 @@
 | 宿主状态的分区同步、接纳与模型身份 | [World State契约](WORLD_STATE_CONTRACT.md) |
 | 仓库工具与只读安全边界 | [仓库访问契约](REPOSITORY_CONTRACT.md) |
 | 公开搜索、网页正文、会话内存续读与来源 | [网页检索契约](WEB_RETRIEVAL_CONTRACT.md) |
+| 通用外部 MCP 的配置、工具准入与生命周期 | [MCP 客户端契约](MCP_CONTRACT.md) |
 | 项目根规则的读取、作用域与Session快照 | [项目规则契约](PROJECT_INSTRUCTIONS_CONTRACT.md) |
 | 有效权限、受限命令及沙箱边界 | [权限执行契约](PERMISSION_EXECUTION_CONTRACT.md) |
 | 显式文件编辑、部分结果与Turn累计差异 | [编辑契约](EDITING_CONTRACT.md) |
