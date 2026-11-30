@@ -194,7 +194,11 @@ export interface DesktopAPI {
       | "restricted";
     items: { path: string; isDirectory: boolean }[];
   }>;
-  openSession(projectId: string, threadId?: string): Promise<Session>;
+  openSession(
+    projectId: string,
+    threadId?: string,
+    profile?: string,
+  ): Promise<Session>;
   send(id: string, text: string): Promise<void>;
   steer(id: string, turn: number, text: string): Promise<void>;
   interrupt(id: string, turn: number): Promise<void>;

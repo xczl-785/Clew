@@ -383,56 +383,6 @@ export function formatReference(path: string): string {
     throw new Error("不是项目内的可引用路径");
   return /[\s"\\]/u.test(path) ? JSON.stringify(path) : path;
 }
-export function FileReference({
-  projectId,
-  onInsert,
-}: {
-  projectId: string;
-  onInsert: (text: string) => void;
-}) {
-  const [busy, setBusy] = useState(false),
-    [err, setErr] = useState(false);
-  const [owner] = useState(() => ({ active: true }));
-  useEffect(() => {
-    owner.active = true;
-    return () => {
-      owner.active = false;
-    };
-  }, [owner]);
-  const choose = async () => {
-    setBusy(true);
-    setErr(false);
-    try {
-      const p = await window.cba.chooseReference(projectId);
-      if (p && owner.active) onInsert(formatReference(p));
-    } catch {
-      if (owner.active) setErr(true);
-    } finally {
-      if (owner.active) setBusy(false);
-    }
-  };
-  return (
-    <span className="ext-file">
-      <button
-        type="button"
-        className="ib"
-        aria-label="引用项目文件路径"
-        title="插入项目文件的相对路径，不附加正文"
-        disabled={busy}
-        aria-busy={busy}
-        data-testid="file-reference"
-        onClick={() => void choose()}
-      >
-        <Icon n="file" size={16} />
-      </button>
-      {err && (
-        <span className="ext-file-error" role="alert">
-          不能引用该文件。请选择项目内的文件。
-        </span>
-      )}
-    </span>
-  );
-}
 type FileHit = { path: string; isDirectory: boolean };
 type QueryResult = { status: string; items: FileHit[] };
 type InputRef = { current: HTMLTextAreaElement | null };
