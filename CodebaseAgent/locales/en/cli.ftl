@@ -26,7 +26,7 @@ cli-summary-read = Could not read compaction summary: { $error }
 cli-thread-compact = Thread compaction failed: { $error }
 cli-thread-action = Thread command must be create, show, compact, list, archive, or restore
 cli-command-retired = { $command } command retired; use codebase-agent for interactive sessions
-cli-command-unknown = Unknown command; use codebase-agent [tui], thread, config, or logs
+cli-command-unknown = Unknown command; use codebase-agent [tui], thread, config, mcp, or logs
 cli-config-value = --config requires a file path
 cli-profile-value = --profile requires a value
 cli-repo-value = --repo requires a repository root
@@ -42,3 +42,62 @@ cli-config-usage = Usage: codebase-agent config <path|restore> [--config <file>]
 cli-config-restored = Application configuration restored: { $path }
 cli-logging-inside-workspace = Diagnostic logs are inside the selected workspace; logging is disabled.
 cli-workspace-contains-data = The selected workspace contains CodebaseAgent's data directory. Change to a project folder before running codebase-agent, or use codebase-agent --repo "<project-directory>".
+
+# MCP CLI; protocol IDs and machine-readable results are not translated.
+cli-mcp-usage = Usage: codebase-agent mcp [--config PATH] [--repo DIR] <command>
+    list [--json]
+    add ID --url URL
+    add ID [--cwd RELATIVE_DIR] [--env-var NAME]... -- ABSOLUTE_PROGRAM [ARG]...
+    check ID [--json]
+    set-tools ID TOOL... | set-tools ID --clear
+    enable ID | disable ID | remove ID
+    Saving does not start a service. Check discovers tools without calling them.
+cli-mcp-workspace-unavailable = Could not open the MCP workspace. Use --repo to choose a valid project folder.
+cli-mcp-config-path-unavailable = Could not resolve the MCP configuration path.
+cli-mcp-settings-error =
+    { $code ->
+        [mcp_tools_required] Select one or more tools with set-tools before enabling the server.
+        [version_conflict] Another client changed the configuration. Read it again and retry.
+        [mcp_server_exists] A server with that ID is already configured.
+        [mcp_server_not_found] No saved server has that ID.
+        [invalid_mcp_edit] Check the server fields and allowed tool names.
+        [invalid_configuration] The current configuration is invalid and was not changed.
+        [busy] Another client is saving the configuration. Wait for it to finish and retry.
+        [protected_path] Use a trusted configuration file outside the selected workspace.
+        [mcp_policy_unavailable] Could not resolve a restricted workspace policy.
+       *[other] Could not complete the MCP settings operation.
+    } ({ $code })
+cli-mcp-format-error = Could not format the MCP result as JSON.
+cli-mcp-empty = No MCP servers are configured.
+cli-mcp-local-program = Local program
+cli-mcp-list-entry =
+    { $id } ({ $transport }) · { $destination } · { $state ->
+        [enabled] enabled
+       *[disabled] disabled
+    } · not checked · selected tools: { $count }
+cli-mcp-cancel-handler-unavailable = Could not set up cancellation. The MCP check did not start.
+cli-mcp-check-summary =
+    Check: { $status ->
+        [available] available
+        [unsupported-platform] unsupported on this platform
+        [policy-denied] blocked by permission policy
+        [cancelled] cancelled
+       *[unavailable] unavailable
+    }; cleanup: { $cleanup ->
+        [reclaimed] process group reclaimed
+        [closed] transport closed
+        [not-started] not started
+       *[unconfirmed] not confirmed
+    }.
+cli-mcp-check-reason = Reason: { $code }
+cli-mcp-check-tools = Discovered tools: { $count }. No tool was called and the configuration did not change.
+cli-mcp-check-unsupported-schema = { $name } (unsupported schema)
+cli-mcp-check-no-availability = The check did not confirm that the server is available.
+cli-mcp-settings-saved =
+    { $action ->
+        [add] Configuration saved. The server is disabled and has not been checked.
+        [set-tools] Tool selection saved. The server was not checked or started.
+        [enable] Enabled in the configuration. The server was not checked or started.
+        [disable] Disabled in the configuration; the definition and tool selection are retained.
+       *[remove] Server definition removed from the configuration.
+    }

@@ -29,6 +29,8 @@ mod desktop_extensions;
 mod file_completion_ui;
 #[cfg(test)]
 mod live_reasoning_tests;
+mod mcp_cli;
+mod mcp_management;
 mod model_budget;
 mod model_capabilities;
 mod model_catalog;
@@ -202,7 +204,7 @@ async fn application_main() -> ExitCode {
     let startup = if !local_stdio
         && raw_arguments
             .first()
-            .is_some_and(|value| matches!(value.as_str(), "thread" | "config"))
+            .is_some_and(|value| matches!(value.as_str(), "thread" | "config" | "mcp"))
     {
         None
     } else {
@@ -239,6 +241,7 @@ async fn application_main() -> ExitCode {
         match raw_arguments.first().map(String::as_str) {
             Some("thread") => "thread",
             Some("config") => "config",
+            Some("mcp") => "mcp",
             Some("logs") => "logs",
             _ => "tui_or_invalid",
         }
@@ -306,6 +309,9 @@ fn logging_repositories(arguments: &[String]) -> Result<Vec<PathBuf>, &'static s
     if arguments.first().is_some_and(|value| value == "logs") {
         return Ok(Vec::new());
     }
+    if arguments.first().is_some_and(|value| value == "mcp") {
+        return mcp_cli::logging_repositories(&arguments[1..]);
+    }
     if arguments
         .first()
         .is_some_and(|value| value == "thread" || value == "config")
@@ -343,6 +349,9 @@ async fn run(
     }
     if !local_stdio && raw_arguments.first().map(String::as_str) == Some("config") {
         return run_config_command(&raw_arguments[1..], data_root, &locale);
+    }
+    if !local_stdio && raw_arguments.first().map(String::as_str) == Some("mcp") {
+        return mcp_cli::run(&raw_arguments[1..], data_root, &locale).await;
     }
     let target = startup.expect("interactive startup was resolved")?;
     let arguments = &target.arguments;

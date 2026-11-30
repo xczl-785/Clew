@@ -1,0 +1,255 @@
+//! One MCP connection contract; transport-specific Send/close behavior stays private.
+
+use super::{
+    McpError, McpProbeCleanup,
+    config::Target,
+    transport::{self, MAX_WIRE_BYTES},
+};
+use crate::{
+    TurnCancellation,
+    permissions::{EffectivePermissions, NetworkPermission},
+};
+use rmcp::model::{
+    CallToolRequest, CallToolRequestParams, CallToolResult, ClientCapabilities,
+    ClientJsonRpcMessage, ClientNotification, ClientRequest, Implementation, InitializeRequest,
+    InitializeRequestParams, InitializeResult, InitializedNotification, ListToolsRequest,
+    ListToolsResult, NumberOrString, PaginatedRequestParams, ProtocolVersion, RequestId,
+};
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value};
+#[cfg(target_os = "macos")]
+use std::sync::atomic::{AtomicI64, Ordering};
+use tokio::runtime::Handle;
+
+pub(super) enum Connection {
+    Http(transport::Connection),
+    #[cfg(target_os = "macos")]
+    Stdio {
+        transport: super::stdio::StdioConnection,
+        request_id: AtomicI64,
+    },
+}
+
+impl Connection {
+    pub(super) fn open(
+        target: &Target,
+        permissions: Option<&EffectivePermissions>,
+        http: Option<&reqwest::Client>,
+        handle: &Handle,
+        cancellation: &TurnCancellation,
+    ) -> Result<Self, McpError> {
+        if cancellation.is_cancelled() {
+            return Err(McpError::Cancelled);
+        }
+        if permissions.is_some_and(EffectivePermissions::is_unrestricted) {
+            return Err(McpError::LaunchDenied);
+        }
+        match target {
+            Target::Http(url) => {
+                if permissions.is_some_and(|p| p.network() != NetworkPermission::Allow) {
+                    return Err(McpError::AccessDenied);
+                }
+                Ok(Self::Http(transport::Connection::new(
+                    http.ok_or(McpError::Unavailable)?.clone(),
+                    url.clone(),
+                    handle.clone(),
+                )))
+            }
+            Target::Stdio(config) => {
+                let permissions = permissions.ok_or(McpError::LaunchDenied)?;
+                #[cfg(target_os = "macos")]
+                return Ok(Self::Stdio {
+                    transport: super::stdio::StdioConnection::start(
+                        config,
+                        permissions,
+                        cancellation,
+                    )?,
+                    request_id: AtomicI64::new(1),
+                });
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let _ = (config, permissions);
+                    Err(McpError::UnsupportedPlatform)
+                }
+            }
+        }
+    }
+
+    pub(super) fn uses_network(&self) -> bool {
+        matches!(self, Self::Http(_))
+    }
+
+    pub(super) fn is_open(&self) -> bool {
+        match self {
+            Self::Http(http) => http.is_open(),
+            #[cfg(target_os = "macos")]
+            Self::Stdio { transport, .. } => transport.is_open(),
+        }
+    }
+
+    fn next_id(&self) -> RequestId {
+        match self {
+            Self::Http(http) => http.call_id(),
+            #[cfg(target_os = "macos")]
+            Self::Stdio { request_id, .. } => {
+                NumberOrString::Number(request_id.fetch_add(1, Ordering::Relaxed))
+            }
+        }
+    }
+
+    pub(super) fn call_id(&self) -> RequestId {
+        self.next_id()
+    }
+
+    pub(super) fn begin_call(&self, id: RequestId) -> bool {
+        match self {
+            Self::Http(http) => http.begin_call(id),
+            #[cfg(target_os = "macos")]
+            Self::Stdio { transport, .. } => transport.is_open(),
+        }
+    }
+
+    pub(super) fn finish_call(&self) {
+        match self {
+            Self::Http(http) => http.finish_call(),
+            #[cfg(target_os = "macos")]
+            Self::Stdio { .. } => {}
+        }
+    }
+
+    pub(super) async fn initialize(&self) -> Result<usize, McpError> {
+        match self {
+            Self::Http(http) => http.initialize().await,
+            #[cfg(target_os = "macos")]
+            Self::Stdio { transport, .. } => {
+                let id = self.next_id();
+                let (init, bytes): (InitializeResult, usize) =
+                    stdio_exchange(transport, initialize_request(), id, MAX_WIRE_BYTES).await?;
+                initialized(&init)?;
+                transport
+                    .request(initialized_notification(), None, MAX_WIRE_BYTES)
+                    .await?;
+                Ok(bytes)
+            }
+        }
+    }
+
+    pub(super) async fn list(
+        &self,
+        cursor: Option<String>,
+        limit: usize,
+    ) -> Result<(ListToolsResult, usize), McpError> {
+        match self {
+            Self::Http(http) => http.list(cursor, limit).await,
+            #[cfg(target_os = "macos")]
+            Self::Stdio { transport, .. } => {
+                stdio_exchange(transport, list_request(cursor), self.next_id(), limit).await
+            }
+        }
+    }
+
+    pub(super) async fn call(
+        &self,
+        id: RequestId,
+        name: String,
+        arguments: Map<String, Value>,
+    ) -> Result<CallToolResult, McpError> {
+        match self {
+            Self::Http(http) => http.call(id, name, arguments).await,
+            #[cfg(target_os = "macos")]
+            Self::Stdio { transport, .. } => {
+                Ok(
+                    stdio_exchange(transport, call_request(name, arguments), id, MAX_WIRE_BYTES)
+                        .await?
+                        .0,
+                )
+            }
+        }
+    }
+
+    pub(super) fn close(&self, notify_current: bool, allow_network: bool) {
+        match self {
+            Self::Http(http) => http.close(notify_current, allow_network),
+            #[cfg(target_os = "macos")]
+            Self::Stdio { transport, .. } => transport.close(),
+        }
+    }
+
+    pub(super) async fn wait_closed(&self) -> McpProbeCleanup {
+        match self {
+            Self::Http(http) => {
+                http.wait_closed().await;
+                // Local HTTP transport stopped. Remote retirement is best effort.
+                McpProbeCleanup::TransportClosed
+            }
+            #[cfg(target_os = "macos")]
+            Self::Stdio { transport, .. } => {
+                if transport.wait_closed().await {
+                    McpProbeCleanup::ProcessGroupReclaimed
+                } else {
+                    McpProbeCleanup::Unconfirmed
+                }
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+async fn stdio_exchange<T: DeserializeOwned>(
+    transport: &super::stdio::StdioConnection,
+    request: ClientRequest,
+    id: RequestId,
+    limit: usize,
+) -> Result<(T, usize), McpError> {
+    let (result, bytes) = transport
+        .request(
+            ClientJsonRpcMessage::request(request, id.clone()),
+            Some(id),
+            limit,
+        )
+        .await?;
+    Ok((
+        serde_json::from_value(result).map_err(|_| McpError::Protocol)?,
+        bytes,
+    ))
+}
+
+pub(super) fn initialize_request() -> ClientRequest {
+    let params = InitializeRequestParams::new(
+        ClientCapabilities::default(),
+        Implementation::new("codebase-agent", env!("CARGO_PKG_VERSION")),
+    )
+    .with_protocol_version(ProtocolVersion::LATEST_WITH_INITIALIZE);
+    ClientRequest::InitializeRequest(InitializeRequest::new(params))
+}
+
+pub(super) fn initialized(init: &InitializeResult) -> Result<&'static str, McpError> {
+    let version = match init.protocol_version.as_str() {
+        "2025-03-26" => "2025-03-26",
+        "2025-06-18" => "2025-06-18",
+        "2025-11-25" => "2025-11-25",
+        _ => return Err(McpError::Protocol),
+    };
+    if init.capabilities.tools.is_none() {
+        return Err(McpError::Catalog);
+    }
+    Ok(version)
+}
+
+pub(super) fn initialized_notification() -> ClientJsonRpcMessage {
+    ClientJsonRpcMessage::notification(ClientNotification::InitializedNotification(
+        InitializedNotification::default(),
+    ))
+}
+
+pub(super) fn list_request(cursor: Option<String>) -> ClientRequest {
+    ClientRequest::ListToolsRequest(ListToolsRequest::with_param(
+        PaginatedRequestParams::default().with_cursor(cursor),
+    ))
+}
+
+pub(super) fn call_request(name: String, arguments: Map<String, Value>) -> ClientRequest {
+    ClientRequest::CallToolRequest(CallToolRequest::new(
+        CallToolRequestParams::new(name).with_arguments(arguments),
+    ))
+}

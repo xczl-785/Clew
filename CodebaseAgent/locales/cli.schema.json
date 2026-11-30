@@ -212,5 +212,99 @@
     "args": {},
     "context": "Startup rejected because the selected workspace contains app data; explain how to choose a project directory",
     "max_columns": null
+  },
+  "cli-mcp-usage": {
+    "args": {},
+    "context": "MCP CLI usage; commands and option tokens keep their spelling",
+    "max_columns": null
+  },
+  "cli-mcp-workspace-unavailable": {
+    "args": {},
+    "context": "MCP CLI could not resolve the selected project folder",
+    "max_columns": null
+  },
+  "cli-mcp-config-path-unavailable": {
+    "args": {},
+    "context": "MCP CLI could not resolve the requested application configuration path",
+    "max_columns": null
+  },
+  "cli-mcp-settings-error": {
+    "args": {
+      "code": "text"
+    },
+    "context": "MCP CLI configuration error using a stable reason code without user data",
+    "max_columns": null
+  },
+  "cli-mcp-format-error": {
+    "args": {},
+    "context": "MCP CLI could not produce its machine-readable reply",
+    "max_columns": null
+  },
+  "cli-mcp-empty": {
+    "args": {},
+    "context": "MCP CLI inventory has no saved server definitions",
+    "max_columns": null
+  },
+  "cli-mcp-local-program": {
+    "args": {},
+    "context": "MCP CLI transport description with no executable or argument exposure",
+    "max_columns": null
+  },
+  "cli-mcp-list-entry": {
+    "args": {
+      "id": "text",
+      "transport": "text",
+      "destination": "text",
+      "state": "text",
+      "count": "number"
+    },
+    "context": "MCP CLI one configuration row; no runtime readiness claim",
+    "max_columns": null
+  },
+  "cli-mcp-cancel-handler-unavailable": {
+    "args": {},
+    "context": "MCP CLI refused to begin a check without cooperative cancellation",
+    "max_columns": null
+  },
+  "cli-mcp-check-summary": {
+    "args": {
+      "status": "text",
+      "cleanup": "text"
+    },
+    "context": "MCP CLI verified diagnostics and cleanup summary; never claims a tool call",
+    "max_columns": null
+  },
+  "cli-mcp-check-reason": {
+    "args": {
+      "code": "text"
+    },
+    "context": "MCP CLI diagnostics stable safe reason code",
+    "max_columns": null
+  },
+  "cli-mcp-check-tools": {
+    "args": {
+      "count": "number"
+    },
+    "context": "MCP CLI number of discovered tools; check never executes a tool",
+    "max_columns": null
+  },
+  "cli-mcp-check-unsupported-schema": {
+    "args": {
+      "name": "text"
+    },
+    "context": "MCP CLI discovered tool cannot be used with its current schema",
+    "max_columns": null
+  },
+  "cli-mcp-check-no-availability": {
+    "args": {},
+    "context": "MCP CLI check status is not Available, printed with unsuccessful exit",
+    "max_columns": null
+  },
+  "cli-mcp-settings-saved": {
+    "args": {
+      "action": "text"
+    },
+    "context": "MCP CLI local configuration mutation receipt; never claims service started",
+    "max_columns": null
   }
 }

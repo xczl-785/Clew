@@ -26,7 +26,7 @@ cli-summary-read = 无法读取压缩摘要：{ $error }
 cli-thread-compact = 会话压缩失败：{ $error }
 cli-thread-action = 会话命令必须为 create、show、compact、list、archive 或 restore
 cli-command-retired = { $command } 命令已移除；请使用 codebase-agent 进入交互会话
-cli-command-unknown = 未知命令；请使用 codebase-agent [tui]、thread、config 或 logs
+cli-command-unknown = 未知命令；请使用 codebase-agent [tui]、thread、config、mcp 或 logs
 cli-config-value = --config 需要文件路径
 cli-profile-value = --profile 需要模型配置名称
 cli-repo-value = --repo 需要仓库根目录
@@ -42,3 +42,62 @@ cli-config-usage = 用法：codebase-agent config <path|restore> [--config <file
 cli-config-restored = 应用配置已恢复：{ $path }
 cli-logging-inside-workspace = 日志目录位于所选工作区内，已停用诊断日志。
 cli-workspace-contains-data = 所选工作区包含 CodebaseAgent 的数据目录。请先进入具体项目目录再运行 codebase-agent，或使用 codebase-agent --repo "<项目目录>"。
+
+# MCP 命令；保留命令名称、参数和机器可读字段。
+cli-mcp-usage = 用法：codebase-agent mcp [--config PATH] [--repo DIR] <命令>
+    list [--json]
+    add ID --url URL
+    add ID [--cwd RELATIVE_DIR] [--env-var NAME]... -- ABSOLUTE_PROGRAM [ARG]...
+    check ID [--json]
+    set-tools ID TOOL... | set-tools ID --clear
+    enable ID | disable ID | remove ID
+    保存不会启动服务。检查只发现工具，不会调用工具。
+cli-mcp-workspace-unavailable = 无法打开 MCP 工作区。请用 --repo 选择可用的项目文件夹。
+cli-mcp-config-path-unavailable = 无法确定 MCP 配置文件的位置。
+cli-mcp-settings-error =
+    { $code ->
+        [mcp_tools_required] 请先用 set-tools 选择至少一个工具，再启用服务。
+        [version_conflict] 其他客户端已修改配置。请重新读取后再试。
+        [mcp_server_exists] 已有同一 ID 的服务配置。
+        [mcp_server_not_found] 找不到该 ID 对应的已保存服务。
+        [invalid_mcp_edit] 请检查服务字段和允许的工具名称。
+        [invalid_configuration] 当前配置无效，未修改原文件。
+        [busy] 其他客户端正在保存配置。请等待保存结束后重试。
+        [protected_path] 请使用所选工作区之外的可信配置文件。
+        [mcp_policy_unavailable] 无法确定受限的工作区权限。
+       *[other] 未能完成 MCP 设置操作。
+    }（{ $code }）
+cli-mcp-format-error = 无法将 MCP 结果转换为 JSON。
+cli-mcp-empty = 尚未配置 MCP 服务。
+cli-mcp-local-program = 本地程序
+cli-mcp-list-entry =
+    { $id }（{ $transport }）· { $destination } · { $state ->
+        [enabled] 已启用
+       *[disabled] 未启用
+    } · 未检查 · 已选工具：{ $count }
+cli-mcp-cancel-handler-unavailable = 无法准备取消操作，未开始 MCP 检查。
+cli-mcp-check-summary =
+    检查：{ $status ->
+        [available] 可用
+        [unsupported-platform] 当前平台不支持
+        [policy-denied] 未获权限允许
+        [cancelled] 已取消
+       *[unavailable] 不可用
+    }；清理：{ $cleanup ->
+        [reclaimed] 已回收进程组
+        [closed] 已关闭连接
+        [not-started] 未启动
+       *[unconfirmed] 未能确认
+    }。
+cli-mcp-check-reason = 原因：{ $code }
+cli-mcp-check-tools = 发现工具：{ $count }。未调用工具，也未更改配置。
+cli-mcp-check-unsupported-schema = { $name }（不支持此参数结构）
+cli-mcp-check-no-availability = 本次检查未能确认服务可用。
+cli-mcp-settings-saved =
+    { $action ->
+        [add] 配置已保存，服务未启用、未检查。
+        [set-tools] 工具选择已保存，未检查或启动服务。
+        [enable] 已在配置中启用，未检查或启动服务。
+        [disable] 已在配置中停用，保留服务定义和工具选择。
+       *[remove] 已从配置中移除服务定义。
+    }

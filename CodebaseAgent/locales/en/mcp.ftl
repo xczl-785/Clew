@@ -1,0 +1,15 @@
+mcp-command = View saved MCP servers and current session tools
+mcp-panel-title = MCP · Read only
+mcp-panel-current = Current session: tools eligible for model use
+mcp-panel-no-session = No active session.
+mcp-panel-no-tools = No MCP tools exposed. This does not test connectivity.
+mcp-panel-approval = Each invocation still requires individual human approval.
+mcp-panel-saved = Saved configuration
+mcp-panel-config-unavailable = Saved configuration is unavailable.
+mcp-panel-config-empty = No MCP servers configured.
+mcp-panel-enabled = Enabled in settings
+mcp-panel-disabled = Disabled in settings
+mcp-panel-allowlist = Allowed tool names
+mcp-panel-next-session = Saved changes apply to new or reopened sessions, not this active session.
+mcp-panel-no-probe = This view does not start servers or test connections.
+mcp-panel-help = ↑↓ / PgUp PgDn to scroll · Esc to close

@@ -2,13 +2,22 @@
 //! App adapters must authorize discovery and each exact invocation before using this API.
 
 mod config;
+mod connection;
+mod probe;
 mod schema;
+#[cfg(target_os = "macos")]
+mod stdio;
 mod transport;
 
-pub use config::{McpConfig, McpServerConfig, McpTransport};
+pub use config::{McpConfig, McpServerConfig, McpStdioConfig, McpTransport};
+pub use probe::{McpProbeCleanup, McpProbeReport, McpProbeStatus, McpProbeTool};
 
-use crate::{ToolResult, ToolSpec, TurnCancellation};
-use config::{Endpoint, alias, valid_tool_name};
+use crate::{
+    ToolResult, ToolSpec, TurnCancellation,
+    permissions::{EffectivePermissions, NetworkPermission},
+};
+use config::{Endpoint, Target, alias, valid_tool_name};
+use connection::Connection;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -17,7 +26,7 @@ use std::{
     time::Duration,
 };
 use tokio::{runtime::Handle, time::Instant};
-use transport::{Connection, MAX_WIRE_BYTES};
+use transport::MAX_WIRE_BYTES;
 
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(12);
 const CALL_TIMEOUT: Duration = Duration::from_secs(8);
@@ -49,6 +58,10 @@ pub enum McpError {
     ResponseTooLarge,
     OutputTooLarge,
     UnsupportedOutput,
+    LaunchDenied,
+    UnsupportedPlatform,
+    EnvironmentUnavailable,
+    CleanupUnconfirmed,
 }
 
 impl McpError {
@@ -71,6 +84,10 @@ impl McpError {
             Self::ResponseTooLarge => "McpResponseTooLarge",
             Self::OutputTooLarge => "McpOutputTooLarge",
             Self::UnsupportedOutput => "McpUnsupportedOutput",
+            Self::LaunchDenied => "McpLaunchDenied",
+            Self::UnsupportedPlatform => "McpUnsupportedPlatform",
+            Self::EnvironmentUnavailable => "McpEnvironmentUnavailable",
+            Self::CleanupUnconfirmed => "McpCleanupUnconfirmed",
         }
     }
 
@@ -104,6 +121,7 @@ impl std::error::Error for McpError {}
 struct ToolDefinition {
     server_id: String,
     tool_name: String,
+    uses_network: bool,
     spec: ToolSpec,
 }
 
@@ -123,6 +141,20 @@ impl McpToolSnapshot {
 
     pub fn tool_name(&self) -> &str {
         &self.0.tool_name
+    }
+
+    /// Whether the CBA client opens an HTTP connection. A local service
+    /// inherits its own actual sandbox network permission; this is not a grant.
+    pub fn uses_network(&self) -> bool {
+        self.0.uses_network
+    }
+
+    pub fn transport_name(&self) -> &'static str {
+        if self.uses_network() {
+            "streamable_http"
+        } else {
+            "stdio"
+        }
     }
 
     pub fn specification(&self) -> &ToolSpec {
@@ -145,6 +177,7 @@ struct State {
 
 struct Inner {
     endpoints: Vec<Endpoint>,
+    permissions: Option<EffectivePermissions>,
     state: Mutex<State>,
     stopped: TurnCancellation,
     operation: tokio::sync::Mutex<()>,
@@ -155,13 +188,42 @@ struct Inner {
 pub struct McpSession(Arc<Inner>);
 
 impl McpSession {
+    /// For existing HTTP-only embedders. This entry cannot authorize local launches.
     pub fn new(config: McpConfig) -> Result<Self, McpError> {
-        Ok(Self(Arc::new(Inner {
-            endpoints: config.endpoints()?,
+        let endpoints = config.endpoints()?;
+        if endpoints
+            .iter()
+            .any(|endpoint| matches!(endpoint.target, Target::Stdio(_)))
+        {
+            return Err(McpError::LaunchDenied);
+        }
+        Ok(Self::with_endpoints(endpoints, None))
+    }
+
+    /// Application-only configuration with the bound, restricted permission
+    /// snapshot; an explicit user enable authorizes only this saved launcher.
+    pub fn new_with_permissions(
+        config: McpConfig,
+        permissions: EffectivePermissions,
+    ) -> Result<Self, McpError> {
+        if permissions.is_unrestricted() {
+            return Err(McpError::LaunchDenied);
+        }
+        let mut endpoints = config.endpoints()?;
+        if permissions.network() != NetworkPermission::Allow {
+            endpoints.retain(|endpoint| matches!(endpoint.target, Target::Stdio(_)));
+        }
+        Ok(Self::with_endpoints(endpoints, Some(permissions)))
+    }
+
+    fn with_endpoints(endpoints: Vec<Endpoint>, permissions: Option<EffectivePermissions>) -> Self {
+        Self(Arc::new(Inner {
+            endpoints,
+            permissions,
             state: Mutex::new(State::default()),
             stopped: TurnCancellation::new(),
             operation: tokio::sync::Mutex::new(()),
-        })))
+        }))
     }
 
     /// Called by the authorized host before its first model sample. There is one
@@ -191,7 +253,7 @@ impl McpSession {
                 inner: &self.0,
                 published: false,
             };
-            let result = self.collect(handle).await;
+            let result = self.collect(handle, cancellation).await;
             let mut state = self.0.state.lock().unwrap();
             if self.0.stopped.is_cancelled() {
                 return Err(McpError::Stopped);
@@ -218,26 +280,48 @@ impl McpSession {
         }
     }
 
-    async fn collect(&self, handle: Handle) -> Result<BTreeMap<String, McpToolSnapshot>, McpError> {
-        let client = transport::build_client()?;
+    async fn collect(
+        &self,
+        handle: Handle,
+        cancellation: &TurnCancellation,
+    ) -> Result<BTreeMap<String, McpToolSnapshot>, McpError> {
+        let client = self
+            .0
+            .endpoints
+            .iter()
+            .any(|endpoint| matches!(endpoint.target, Target::Http(_)))
+            .then(transport::build_client)
+            .and_then(Result::ok);
         let mut tools = BTreeMap::<String, McpToolSnapshot>::new();
         let mut last_error = None;
         let mut available = false;
         let mut exposed_bytes: usize = 0;
         for endpoint in &self.0.endpoints {
-            let connection = Arc::new(Connection::new(
-                client.clone(),
-                endpoint.url.clone(),
-                handle.clone(),
-            ));
+            if self.0.stopped.is_cancelled() {
+                return Err(McpError::Stopped);
+            }
+            let connection = match Connection::open(
+                &endpoint.target,
+                self.0.permissions.as_ref(),
+                client.as_ref(),
+                &handle,
+                cancellation,
+            ) {
+                Ok(connection) => Arc::new(connection),
+                Err(error) => {
+                    last_error = Some(error);
+                    continue;
+                }
+            };
             {
                 let mut state = self.0.state.lock().unwrap();
-                if self.0.stopped.is_cancelled() {
-                    return Err(McpError::Stopped);
-                }
                 state
                     .connections
                     .insert(endpoint.id.clone(), connection.clone());
+                if self.0.stopped.is_cancelled() {
+                    connection.close(false, false);
+                    return Err(McpError::Stopped);
+                }
             }
             let catalog = match collect_catalog(&connection, endpoint).await {
                 Ok(catalog) => catalog,
@@ -269,18 +353,28 @@ impl McpSession {
     }
 
     pub fn specifications(&self) -> Vec<ToolSpec> {
-        self.0
-            .state
-            .lock()
-            .unwrap()
+        let state = self.0.state.lock().unwrap();
+        state
             .tools
             .values()
+            .filter(|tool| {
+                state
+                    .connections
+                    .get(tool.server_id())
+                    .is_some_and(|c| c.is_open())
+            })
             .map(|tool| tool.specification().clone())
             .collect()
     }
 
     pub fn resolve(&self, alias: &str) -> Option<McpToolSnapshot> {
-        self.0.state.lock().unwrap().tools.get(alias).cloned()
+        let state = self.0.state.lock().unwrap();
+        let tool = state.tools.get(alias)?;
+        state
+            .connections
+            .get(tool.server_id())?
+            .is_open()
+            .then(|| tool.clone())
     }
 
     /// Call only from an existing managed synchronous worker, never from a
@@ -383,7 +477,11 @@ impl McpSession {
         if !Arc::ptr_eq(&current.0, &tool.0) {
             return None;
         }
-        state.connections.get(tool.server_id()).cloned()
+        state
+            .connections
+            .get(tool.server_id())
+            .filter(|conn| conn.is_open())
+            .cloned()
     }
 
     /// Terminal, best-effort synchronous stop. Prefer awaited shutdown for normal close.
@@ -397,21 +495,45 @@ impl McpSession {
     }
 
     pub async fn shutdown(&self) {
-        let connections = self.terminate(true);
-        let cleanup = futures::future::join_all(
-            connections
-                .iter()
-                .map(|connection| connection.wait_closed()),
-        );
-        // Join the original discovery/call as well as the protocol retirement. The
-        // outer bound remains independent of a misbehaving local caller or peer.
+        self.terminate(true);
         let settled = async {
-            let _ = tokio::join!(self.0.operation.lock(), cleanup);
+            // Wait for a discovery already in its native launch to publish
+            // the connection before collecting the owners to await.
+            let _operation = self.0.operation.lock().await;
+            let connections: Vec<_> = self
+                .0
+                .state
+                .lock()
+                .unwrap()
+                .connections
+                .values()
+                .cloned()
+                .collect();
+            let cleanup = futures::future::join_all(
+                connections
+                    .iter()
+                    .map(|connection| connection.wait_closed()),
+            )
+            .await;
+            if cleanup.contains(&McpProbeCleanup::Unconfirmed) {
+                tracing::warn!(
+                    event = "mcp_cleanup_unconfirmed",
+                    code = McpError::CleanupUnconfirmed.code()
+                );
+            }
         };
-        let _ = tokio::time::timeout(transport::CLOSE_TIMEOUT, settled).await;
+        if tokio::time::timeout(transport::CLOSE_TIMEOUT, settled)
+            .await
+            .is_err()
+        {
+            tracing::warn!(
+                event = "mcp_cleanup_unconfirmed",
+                code = McpError::CleanupUnconfirmed.code()
+            );
+        }
     }
 
-    fn terminate(&self, allow_network: bool) -> Vec<Arc<Connection>> {
+    fn terminate(&self, allow_network: bool) {
         let mut state = self.0.state.lock().unwrap();
         state.tools.clear();
         // Close (or revoke) before waking active call/discovery cancellation guards.
@@ -421,7 +543,6 @@ impl McpSession {
             connection.close(true, allow_network);
         }
         self.0.stopped.cancel();
-        connections
     }
 }
 
@@ -473,29 +594,12 @@ async fn collect_catalog(
     connection: &Connection,
     endpoint: &Endpoint,
 ) -> Result<Vec<McpToolSnapshot>, McpError> {
-    let mut bytes = connection.initialize().await?;
-    let mut cursor = None;
-    let mut cursors = BTreeSet::new();
-    let mut names = BTreeSet::new();
-    let mut eligible = Vec::new();
-    for _ in 0..MAX_CATALOG_PAGES {
-        let remaining = MAX_CATALOG_BYTES.saturating_sub(bytes).min(MAX_WIRE_BYTES);
-        if remaining == 0 {
-            return Err(McpError::Catalog);
-        }
-        let (page, read) = connection.list(cursor.take(), remaining).await?;
-        bytes += read;
-        for tool in page.tools {
-            if names.len() >= MAX_CATALOG_ENTRIES
-                || !valid_tool_name(&tool.name)
-                || !names.insert(tool.name.to_string())
-            {
-                return Err(McpError::Catalog);
-            }
-            if !endpoint.allowed.contains(tool.name.as_ref()) {
-                continue;
-            }
-            // Remote annotations are never permission or part of the model tool declaration.
+    let tools = collect_listing(connection).await?;
+    tools
+        .into_iter()
+        .filter(|tool| endpoint.allowed.contains(tool.name.as_ref()))
+        .map(|tool| {
+            // Remote annotations are never permission or part of the model declaration.
             let schema = Value::Object((*tool.input_schema).clone());
             schema::check(&schema)?;
             let mut description =
@@ -510,14 +614,40 @@ async fn collect_catalog(
                 description.push_str(remote);
             }
             let spec = ToolSpec::new(alias(&endpoint.id, &tool.name), description, schema);
-            eligible.push(McpToolSnapshot(Arc::new(ToolDefinition {
+            Ok(McpToolSnapshot(Arc::new(ToolDefinition {
                 server_id: endpoint.id.clone(),
                 tool_name: tool.name.to_string(),
+                uses_network: connection.uses_network(),
                 spec,
-            })));
+            })))
+        })
+        .collect()
+}
+
+async fn collect_listing(connection: &Connection) -> Result<Vec<rmcp::model::Tool>, McpError> {
+    let mut bytes = connection.initialize().await?;
+    let mut cursor = None;
+    let mut cursors = BTreeSet::new();
+    let mut names = BTreeSet::new();
+    let mut listed = Vec::new();
+    for _ in 0..MAX_CATALOG_PAGES {
+        let remaining = MAX_CATALOG_BYTES.saturating_sub(bytes).min(MAX_WIRE_BYTES);
+        if remaining == 0 {
+            return Err(McpError::Catalog);
+        }
+        let (page, read) = connection.list(cursor.take(), remaining).await?;
+        bytes += read;
+        for tool in page.tools {
+            if names.len() >= MAX_CATALOG_ENTRIES
+                || !valid_tool_name(&tool.name)
+                || !names.insert(tool.name.to_string())
+            {
+                return Err(McpError::Catalog);
+            }
+            listed.push(tool);
         }
         match page.next_cursor {
-            None => return Ok(eligible),
+            None => return Ok(listed),
             Some(next)
                 if !next.is_empty()
                     && next.len() <= MAX_CURSOR_BYTES

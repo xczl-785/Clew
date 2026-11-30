@@ -1472,6 +1472,10 @@ where
         self.tool_runner.clone()
     }
 
+    pub fn mcp_published_tools(&self) -> Vec<String> {
+        self.tool_executor.mcp_published_tools()
+    }
+
     pub fn shutdown_tool_catalog(&self) -> Option<futures::future::BoxFuture<'static, ()>> {
         self.tool_executor.shutdown_tool_catalog()
     }

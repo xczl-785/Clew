@@ -196,14 +196,7 @@ impl Execution {
         request: &ExecutionRequest,
         output_limit: usize,
     ) -> Result<Self, StartError> {
-        if helper != Path::new("/usr/bin/sandbox-exec") || !helper.is_file() {
-            return Err(StartError::HelperUnavailable);
-        }
-        let encoded = serde_json::to_vec(request).map_err(|_| StartError::InvalidRequest)?;
-        if encoded.len() > MAX_REQUEST_BYTES {
-            return Err(StartError::InvalidRequest);
-        }
-        let prepared = policy::prepare(request).map_err(|_| StartError::InvalidRequest)?;
+        let prepared = prepare_restricted(helper, request)?;
         Self::start_prepared(prepared, output_limit)
     }
 
@@ -344,6 +337,71 @@ impl Drop for Execution {
         // Unlike a blocking read, these readers can relinquish their own FDs if
         // an out-of-scope detached descendant kept a writer alive.
         self.abandon_readers.store(true, Ordering::Release);
+    }
+}
+
+fn prepare_restricted(
+    helper: &Path,
+    request: &ExecutionRequest,
+) -> Result<policy::PreparedCommand, StartError> {
+    if helper != Path::new(policy::SANDBOX_EXECUTABLE) || !helper.is_file() {
+        return Err(StartError::HelperUnavailable);
+    }
+    let encoded = serde_json::to_vec(request).map_err(|_| StartError::InvalidRequest)?;
+    if encoded.len() > MAX_REQUEST_BYTES {
+        return Err(StartError::InvalidRequest);
+    }
+    policy::prepare(request).map_err(|_| StartError::InvalidRequest)
+}
+
+/// Direct pipes for a host-owned protocol. No PTY, shell, unrestricted
+/// fallback, capture buffer, or separately spawned process owner.
+pub struct StdioExecution(process::Process);
+
+pub struct ProtocolPipes {
+    pub stdin: std::fs::File,
+    pub stdout: std::fs::File,
+    pub stderr: std::fs::File,
+}
+
+impl StdioExecution {
+    pub fn start_restricted(
+        request: &ExecutionRequest,
+    ) -> Result<(Self, ProtocolPipes), StartError> {
+        let prepared = prepare_restricted(Path::new(policy::SANDBOX_EXECUTABLE), request)?;
+        let (process, stdin, stdout, stderr) = process::Process::spawn_with_stdin(
+            &prepared.argv,
+            &prepared.cwd,
+            &prepared.environment,
+        )
+        .map_err(|_| StartError::NotStarted)?;
+        Ok((
+            Self(process),
+            ProtocolPipes {
+                stdin,
+                stdout,
+                stderr,
+            },
+        ))
+    }
+
+    pub fn signal_stop(&mut self, force: bool) -> io::Result<()> {
+        self.0
+            .signal(if force { libc::SIGKILL } else { libc::SIGTERM })
+    }
+
+    /// False means the original group is still within this owner's scope. An
+    /// exited leader is pinned until the group is proven empty and waitpid
+    /// reaps it. No detached descendants or host hard death guarantee.
+    pub fn try_reclaim(&mut self) -> io::Result<bool> {
+        if self.0.try_wait()?.is_none() {
+            return Ok(false);
+        }
+        if self.0.reap_if_group_complete()? {
+            return Ok(true);
+        }
+        self.signal_stop(true)?;
+        Ok(false)
     }
 }
 

@@ -429,3 +429,113 @@ fn rejects_unmatched_rpc_and_never_returns_remote_error_detail() {
     assert!(!result.content().contains("fake-confidential"));
     assert!(!result.content().contains("fake-token"));
 }
+
+#[test]
+fn flat_stdio_config_is_explicit_without_rewriting_w1_http() {
+    let config: McpConfig = serde_yaml_ng::from_str(
+        "servers:\n  local:\n    transport: stdio\n    command: /opt/cba-fixture/bin/service\n    args: [literal argument]\n    cwd: subdirectory\n    env_vars: [CBA_FIXTURE_SYNTHETIC]\n  remote:\n    transport: streamable_http\n    url: http://127.0.0.1:9876/mcp\n",
+    ).unwrap();
+    assert!(config.validate().is_ok());
+    assert!(!config.has_enabled_servers());
+    let flat = serde_json::to_value(&config).unwrap();
+    assert_eq!(flat["servers"]["local"]["transport"], "stdio");
+    assert_eq!(
+        flat["servers"]["local"]["args"],
+        json!(["literal argument"])
+    );
+    assert!(flat["servers"]["local"].get("url").is_none());
+    assert_eq!(flat["servers"]["remote"]["transport"], "streamable_http");
+    assert_eq!(
+        flat["servers"]["remote"]["url"],
+        "http://127.0.0.1:9876/mcp"
+    );
+    assert_eq!(config, serde_json::from_value(flat).unwrap());
+    assert!(!format!("{config:?}").contains("literal argument"));
+    for text in [
+        r#"{"transport":"stdio","command":"node"}"#,
+        r#"{"transport":"stdio","command":"/bin/sh","args":["-c","anything"]}"#,
+        r#"{"transport":"stdio","command":"/bin/fixture","cwd":"../outside"}"#,
+        r#"{"transport":"stdio","command":"/bin/fixture","env_vars":["DYLD_INSERT_LIBRARIES"]}"#,
+        r#"{"transport":"stdio","command":"/bin/fixture","env_vars":["SAME","SAME"]}"#,
+    ] {
+        let server: McpServerConfig = serde_json::from_str(text).unwrap();
+        assert!(matches!(
+            server.endpoint("local"),
+            Err(McpError::InvalidConfig)
+        ));
+    }
+    let mixed =
+        r#"{"transport":"stdio","command":"/usr/bin/fixture","url":"https://fixture.example/mcp"}"#;
+    assert!(serde_json::from_str::<McpServerConfig>(mixed).is_err());
+}
+
+#[tokio::test]
+async fn explicit_disabled_probe_reads_actual_catalog_without_calling_or_enabling() {
+    use crate::permissions::{NetworkPermission, PermissionSettings};
+    let (config, mut requests, server) = fixture(|request| {
+        if request.method == "DELETE" {
+            return Some(response("200 OK", "", ""));
+        }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => init_response(request),
+            "notifications/initialized" => response("202 Accepted", "", ""),
+            "tools/list" => json_response(
+                request,
+                json!({"tools": [
+                    definition("lookup"),
+                    {"name":"not_supported","inputSchema":{"type":"object","format":"unknown"}}
+                ]}),
+            ),
+            _ => panic!("probe must not invoke a tool"),
+        })
+    })
+    .await;
+    let mut target = config.servers["fixture"].clone();
+    target.enabled = false;
+    target.enabled_tools.clear();
+    let test_workspace = std::env::current_dir().unwrap();
+    let allowed = PermissionSettings {
+        network: NetworkPermission::Allow,
+        include_temp: false,
+        ..PermissionSettings::default()
+    }
+    .resolve(&test_workspace, &[])
+    .unwrap();
+    let blocked = PermissionSettings {
+        network: NetworkPermission::Deny,
+        include_temp: false,
+        ..PermissionSettings::default()
+    }
+    .resolve(&test_workspace, &[])
+    .unwrap();
+    let deny =
+        McpSession::probe_saved("fixture", &target, &blocked, &TurnCancellation::new()).await;
+    assert_eq!(deny.status, McpProbeStatus::PolicyDenied);
+    assert_eq!(deny.cleanup, McpProbeCleanup::NotStarted);
+    assert!(requests.try_recv().is_err());
+    let result =
+        McpSession::probe_saved("fixture", &target, &allowed, &TurnCancellation::new()).await;
+    assert_eq!(result.status, McpProbeStatus::Available);
+    assert_eq!(result.cleanup, McpProbeCleanup::TransportClosed);
+    assert_eq!(
+        result.tools,
+        [
+            McpProbeTool {
+                name: "lookup".into(),
+                schema_supported: true
+            },
+            McpProbeTool {
+                name: "not_supported".into(),
+                schema_supported: false
+            },
+        ]
+    );
+    for method in ["initialize", "notifications/initialized", "tools/list"] {
+        assert_eq!(recv(&mut requests).await.body["method"], method);
+    }
+    assert_eq!(recv(&mut requests).await.method, "DELETE");
+    assert!(requests.try_recv().is_err());
+    assert!(!target.enabled);
+    assert!(target.enabled_tools.is_empty());
+    server.abort();
+}

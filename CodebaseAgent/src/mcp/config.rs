@@ -1,8 +1,9 @@
 use super::McpError;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
+    path::{Component, Path},
 };
 use url::{Host, Url};
 
@@ -17,36 +18,158 @@ pub struct McpConfig {
     pub servers: BTreeMap<String, McpServerConfig>,
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct McpServerConfig {
-    #[serde(default)]
     pub enabled: bool,
     pub transport: McpTransport,
+    /// W1 endpoint field. Empty for the STDIO variant; never sent in its YAML.
     pub url: String,
-    #[serde(default)]
     pub enabled_tools: Vec<String>,
 }
 
 impl fmt::Debug for McpServerConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Endpoint paths can contain opaque identifiers; not part of diagnostics.
+        // Endpoint paths, argv, and other launch data are not diagnostics.
         f.debug_struct("McpServerConfig")
             .field("enabled", &self.enabled)
-            .field("transport", &self.transport)
+            .field("transport", &self.transport.name())
             .finish_non_exhaustive()
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, PartialEq, Eq)]
 pub enum McpTransport {
     StreamableHttp,
+    Stdio(McpStdioConfig),
+}
+
+impl McpTransport {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::StreamableHttp => "streamable_http",
+            Self::Stdio(_) => "stdio",
+        }
+    }
+}
+
+impl fmt::Debug for McpTransport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl Serialize for McpTransport {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct McpStdioConfig {
+    pub command: String,
+    pub args: Vec<String>,
+    pub cwd: Option<String>,
+    pub env_vars: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "transport", rename_all = "snake_case", deny_unknown_fields)]
+enum ServerInput {
+    StreamableHttp {
+        #[serde(default)]
+        enabled: bool,
+        url: String,
+        #[serde(default)]
+        enabled_tools: Vec<String>,
+    },
+    Stdio {
+        #[serde(default)]
+        enabled: bool,
+        command: String,
+        #[serde(default)]
+        args: Vec<String>,
+        cwd: Option<String>,
+        #[serde(default)]
+        env_vars: Vec<String>,
+        #[serde(default)]
+        enabled_tools: Vec<String>,
+    },
+}
+
+impl<'de> Deserialize<'de> for McpServerConfig {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match ServerInput::deserialize(deserializer)? {
+            ServerInput::StreamableHttp {
+                enabled,
+                url,
+                enabled_tools,
+            } => Self {
+                enabled,
+                transport: McpTransport::StreamableHttp,
+                url,
+                enabled_tools,
+            },
+            ServerInput::Stdio {
+                enabled,
+                command,
+                args,
+                cwd,
+                env_vars,
+                enabled_tools,
+            } => Self {
+                enabled,
+                transport: McpTransport::Stdio(McpStdioConfig {
+                    command,
+                    args,
+                    cwd,
+                    env_vars,
+                }),
+                url: String::new(),
+                enabled_tools,
+            },
+        })
+    }
+}
+
+impl Serialize for McpServerConfig {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry("enabled", &self.enabled)?;
+        map.serialize_entry("transport", &self.transport)?;
+        match &self.transport {
+            McpTransport::StreamableHttp => map.serialize_entry("url", &self.url)?,
+            McpTransport::Stdio(config) => {
+                if !self.url.is_empty() {
+                    return Err(serde::ser::Error::custom(
+                        "invalid mixed MCP transport configuration",
+                    ));
+                }
+                map.serialize_entry("command", &config.command)?;
+                if !config.args.is_empty() {
+                    map.serialize_entry("args", &config.args)?;
+                }
+                if let Some(cwd) = &config.cwd {
+                    map.serialize_entry("cwd", cwd)?;
+                }
+                if !config.env_vars.is_empty() {
+                    map.serialize_entry("env_vars", &config.env_vars)?;
+                }
+            }
+        }
+        map.serialize_entry("enabled_tools", &self.enabled_tools)?;
+        map.end()
+    }
+}
+
+pub(super) enum Target {
+    Http(Url),
+    Stdio(McpStdioConfig),
 }
 
 pub(super) struct Endpoint {
     pub id: String,
-    pub url: Url,
+    pub target: Target,
     pub allowed: BTreeSet<String>,
 }
 
@@ -129,6 +252,127 @@ fn endpoint(raw: &str) -> Result<Url, McpError> {
     }
 }
 
+fn literal_path(raw: &str, absolute: bool) -> bool {
+    let path = Path::new(raw);
+    !raw.is_empty()
+        && raw.len() <= 4096
+        && !raw.chars().any(|ch| ch.is_control() || "*?".contains(ch))
+        && path.is_absolute() == absolute
+        && !path
+            .components()
+            .any(|p| matches!(p, Component::ParentDir | Component::CurDir))
+        && if absolute {
+            path.file_name().is_some()
+        } else {
+            path.components().all(|p| matches!(p, Component::Normal(_)))
+        }
+}
+
+pub(super) fn is_shell_launcher(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|file| file.to_str())
+        .is_some_and(|name| {
+            matches!(
+                name,
+                "env"
+                    | "sh"
+                    | "bash"
+                    | "zsh"
+                    | "fish"
+                    | "dash"
+                    | "csh"
+                    | "tcsh"
+                    | "ksh"
+                    | "cmd"
+                    | "cmd.exe"
+                    | "powershell"
+                    | "pwsh"
+                    | "osascript"
+                    | "sudo"
+                    | "su"
+            )
+        })
+}
+
+fn valid_env_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && (name.as_bytes()[0].is_ascii_alphabetic() || name.as_bytes()[0] == b'_')
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && !name.starts_with("DYLD_")
+        && !name.starts_with("LD_")
+        && !matches!(
+            name,
+            "PATH"
+                | "HOME"
+                | "TMPDIR"
+                | "ENV"
+                | "BASH_ENV"
+                | "ZDOTDIR"
+                | "NODE_OPTIONS"
+                | "PYTHONPATH"
+                | "PYTHONHOME"
+                | "RUBYOPT"
+                | "PERL5OPT"
+        )
+}
+
+impl McpStdioConfig {
+    fn validate(&self) -> Result<(), McpError> {
+        let env_names: BTreeSet<_> = self.env_vars.iter().collect();
+        if !literal_path(&self.command, true)
+            || is_shell_launcher(Path::new(&self.command))
+            || self.args.len() > 64
+            || self.args.iter().map(String::len).sum::<usize>() > 16 * 1024
+            || self
+                .args
+                .iter()
+                .any(|arg| arg.contains('\0') || arg.len() > 4096)
+            || self
+                .cwd
+                .as_deref()
+                .is_some_and(|cwd| !literal_path(cwd, false))
+            || self.env_vars.len() > 32
+            || env_names.len() != self.env_vars.len()
+            || self.env_vars.iter().any(|name| !valid_env_name(name))
+        {
+            return Err(McpError::InvalidConfig);
+        }
+        Ok(())
+    }
+}
+
+impl McpServerConfig {
+    pub(super) fn endpoint(&self, id: &str) -> Result<Endpoint, McpError> {
+        if !valid_name(id, 32)
+            || self.enabled_tools.len() > MAX_ALLOWLIST
+            || (self.enabled && self.enabled_tools.is_empty())
+            || self.enabled_tools.iter().any(|name| !valid_tool_name(name))
+        {
+            return Err(McpError::InvalidConfig);
+        }
+        let allowed = self.enabled_tools.iter().cloned().collect::<BTreeSet<_>>();
+        if allowed.len() != self.enabled_tools.len() {
+            return Err(McpError::InvalidConfig);
+        }
+        let target = match &self.transport {
+            McpTransport::StreamableHttp => Target::Http(endpoint(&self.url)?),
+            McpTransport::Stdio(config) => {
+                if !self.url.is_empty() {
+                    return Err(McpError::InvalidConfig);
+                }
+                config.validate()?;
+                Target::Stdio(config.clone())
+            }
+        };
+        Ok(Endpoint {
+            id: id.into(),
+            target,
+            allowed,
+        })
+    }
+}
+
 impl McpConfig {
     pub fn validate(&self) -> Result<(), McpError> {
         self.endpoints().map(|_| ())
@@ -144,31 +388,9 @@ impl McpConfig {
         }
         let mut endpoints = Vec::new();
         for (id, server) in &self.servers {
-            let url = endpoint(&server.url)?;
-            if !valid_name(id, 32)
-                || server.enabled_tools.len() > MAX_ALLOWLIST
-                || (server.enabled && server.enabled_tools.is_empty())
-                || server
-                    .enabled_tools
-                    .iter()
-                    .any(|name| !valid_tool_name(name))
-            {
-                return Err(McpError::InvalidConfig);
-            }
-            let allowed = server
-                .enabled_tools
-                .iter()
-                .cloned()
-                .collect::<BTreeSet<_>>();
-            if allowed.len() != server.enabled_tools.len() {
-                return Err(McpError::InvalidConfig);
-            }
+            let endpoint = server.endpoint(id)?;
             if server.enabled {
-                endpoints.push(Endpoint {
-                    id: id.clone(),
-                    url,
-                    allowed,
-                });
+                endpoints.push(endpoint);
             }
         }
         Ok(endpoints)

@@ -1,0 +1,176 @@
+//! Read-only projection of the user's saved configuration and this session.
+//! Opening and scrolling the panel never discovers or probes endpoints.
+use super::{modal, theme, wrap_conversation};
+use crate::mcp_management::Snapshot;
+use codebase_agent::i18n::{LocaleSnapshot, messages};
+use crossterm::event::{KeyCode, MouseEventKind};
+use ratatui::{Frame, layout::Rect, style::Style, widgets::Paragraph};
+
+pub(super) struct Panel {
+    saved: Option<Snapshot>,
+    published: Option<Vec<String>>,
+    scroll: usize,
+    visible_rows: usize,
+    scroll_max: usize,
+}
+
+impl Panel {
+    pub(super) fn new(saved: Option<Snapshot>, published: Option<Vec<String>>) -> Self {
+        Self {
+            saved,
+            published,
+            scroll: 0,
+            visible_rows: 1,
+            scroll_max: 0,
+        }
+    }
+
+    fn scroll(&mut self, direction: isize) {
+        self.scroll = self
+            .scroll
+            .saturating_add_signed(direction)
+            .min(self.scroll_max);
+    }
+
+    /// Returns true only on the panel's explicit close key.
+    pub(super) fn handle_key(&mut self, code: KeyCode) -> bool {
+        match code {
+            KeyCode::Esc => return true,
+            KeyCode::Up => self.scroll(-1),
+            KeyCode::Down => self.scroll(1),
+            KeyCode::PageUp => self.scroll(-(self.visible_rows as isize)),
+            KeyCode::PageDown => self.scroll(self.visible_rows as isize),
+            KeyCode::Home => self.scroll = 0,
+            KeyCode::End => self.scroll = self.scroll_max,
+            _ => {}
+        }
+        false
+    }
+
+    pub(super) fn handle_mouse(&mut self, event: MouseEventKind) {
+        match event {
+            MouseEventKind::ScrollUp => self.scroll(-3),
+            MouseEventKind::ScrollDown => self.scroll(3),
+            _ => {}
+        }
+    }
+
+    fn content(&self, locale: &LocaleSnapshot) -> String {
+        let mut lines = vec![locale.format(&messages::mcp_panel_current())];
+        match &self.published {
+            None => lines.push(locale.format(&messages::mcp_panel_no_session())),
+            Some(tools) if tools.is_empty() => {
+                lines.push(locale.format(&messages::mcp_panel_no_tools()));
+            }
+            Some(tools) => {
+                lines.extend(tools.iter().map(|alias| format!("  {alias}")));
+                lines.push(locale.format(&messages::mcp_panel_approval()));
+            }
+        }
+        lines.push(String::new());
+        lines.push(locale.format(&messages::mcp_panel_saved()));
+        match &self.saved {
+            None => lines.push(locale.format(&messages::mcp_panel_config_unavailable())),
+            Some(saved) if saved.servers.is_empty() => {
+                lines.push(locale.format(&messages::mcp_panel_config_empty()));
+            }
+            Some(saved) => {
+                for entry in &saved.servers {
+                    let enabled = if entry.enabled {
+                        messages::mcp_panel_enabled()
+                    } else {
+                        messages::mcp_panel_disabled()
+                    };
+                    lines.push(format!(
+                        "  {} · {} · {}",
+                        entry.id,
+                        entry.transport,
+                        locale.format(&enabled)
+                    ));
+                    if !entry.enabled_tools.is_empty() {
+                        lines.push(format!(
+                            "    {}: {}",
+                            locale.format(&messages::mcp_panel_allowlist()),
+                            entry.enabled_tools.join(", ")
+                        ));
+                    }
+                }
+            }
+        }
+        lines.push(String::new());
+        lines.push(locale.format(&messages::mcp_panel_next_session()));
+        lines.push(locale.format(&messages::mcp_panel_no_probe()));
+        lines.join("\n")
+    }
+
+    pub(super) fn draw(&mut self, frame: &mut Frame<'_>, locale: &LocaleSnapshot) {
+        let area = modal::area(frame.area(), 85, 24);
+        modal::dim(frame);
+        let inner = modal::panel(frame, area, &locale.format(&messages::mcp_panel_title()));
+        if inner.width == 0 || inner.height == 0 {
+            return;
+        }
+        let help_height = u16::from(inner.height >= 4);
+        let viewport = Rect::new(inner.x, inner.y, inner.width, inner.height - help_height);
+        let text = self.content(locale);
+        let lines = wrap_conversation(&text, inner.width);
+        self.visible_rows = usize::from(viewport.height);
+        self.scroll_max = lines.len().saturating_sub(self.visible_rows);
+        self.scroll = self.scroll.min(self.scroll_max);
+        let visible = lines
+            .into_iter()
+            .skip(self.scroll)
+            .take(self.visible_rows)
+            .collect::<Vec<_>>();
+        frame.render_widget(
+            Paragraph::new(visible.join("\n")).style(Style::default().fg(theme::TEXT)),
+            viewport,
+        );
+        if help_height > 0 {
+            frame.render_widget(
+                Paragraph::new(locale.format(&messages::mcp_panel_help()))
+                    .style(Style::default().fg(theme::MUTED)),
+                Rect::new(inner.x, viewport.bottom(), inner.width, help_height),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mcp_management::ServerSummary;
+
+    #[test]
+    fn saved_enabled_is_not_an_active_tool_or_connection_claim() {
+        let saved = Snapshot {
+            version: "fixture-version".into(),
+            servers: vec![ServerSummary {
+                id: "fixture".into(),
+                transport: "streamable_http",
+                enabled: true,
+                enabled_tools: vec!["lookup".into()],
+                http_origin: Some("https://private-origin.invalid".into()),
+            }],
+        };
+        for language in ["en", "zh-Hans", "zh-Hant"] {
+            let locale = LocaleSnapshot::new(language).unwrap();
+            let panel = Panel::new(None, None);
+            let text = panel.content(&locale);
+            assert!(text.contains(&locale.format(&messages::mcp_panel_no_session())));
+            assert!(text.contains(&locale.format(&messages::mcp_panel_config_unavailable())));
+        }
+        let locale = LocaleSnapshot::new("en").unwrap();
+        let mut panel = Panel::new(Some(saved), Some(vec![]));
+        let text = panel.content(&locale);
+        assert!(text.contains("fixture · streamable_http"));
+        assert!(text.contains(&locale.format(&messages::mcp_panel_no_tools())));
+        assert!(!text.contains("mcp__fixture__lookup"));
+        assert!(!text.contains("private-origin") && !text.contains("fixture-version"));
+        panel.published = Some(vec!["mcp__fixture__lookup".into()]);
+        let text = panel.content(&locale);
+        assert!(text.contains("mcp__fixture__lookup"));
+        assert!(text.contains(&locale.format(&messages::mcp_panel_approval())));
+        assert!(!text.contains(&locale.format(&messages::mcp_panel_no_tools())));
+    }
+}

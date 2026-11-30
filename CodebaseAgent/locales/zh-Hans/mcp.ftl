@@ -1,0 +1,15 @@
+mcp-command = 查看已保存的 MCP 服务和当前会话工具
+mcp-panel-title = MCP · 只读
+mcp-panel-current = 当前会话：可提供给模型的工具
+mcp-panel-no-session = 尚无活动会话。
+mcp-panel-no-tools = 没有公开 MCP 工具。不代表已检查连接。
+mcp-panel-approval = 每次调用仍须单独人工批准。
+mcp-panel-saved = 已保存的配置
+mcp-panel-config-unavailable = 无法读取已保存的配置。
+mcp-panel-config-empty = 没有配置 MCP 服务。
+mcp-panel-enabled = 配置中启用
+mcp-panel-disabled = 配置中停用
+mcp-panel-allowlist = 允许的工具名称
+mcp-panel-next-session = 保存的改动在新建或重新打开会话时生效，不改变当前活动会话。
+mcp-panel-no-probe = 本页面不启动服务，也不检查连接。
+mcp-panel-help = ↑↓ / PgUp PgDn 滚动 · Esc 关闭

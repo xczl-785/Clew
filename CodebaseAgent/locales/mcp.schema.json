@@ -1,0 +1,77 @@
+{
+  "mcp-command": {
+    "args": {},
+    "context": "Read-only TUI MCP projection; no network or config edits",
+    "max_columns": null
+  },
+  "mcp-panel-title": {
+    "args": {},
+    "context": "Read-only TUI MCP projection; no network or config edits",
+    "max_columns": null
+  },
+  "mcp-panel-current": {
+    "args": {},
+    "context": "Read-only TUI MCP projection; no network or config edits",
+    "max_columns": null
+  },
+  "mcp-panel-no-session": {
+    "args": {},
+    "context": "Read-only TUI MCP projection; no network or config edits",
+    "max_columns": null
+  },
+  "mcp-panel-no-tools": {
+    "args": {},
+    "context": "Read-only TUI MCP projection; no network or config edits",
+    "max_columns": null
+  },
+  "mcp-panel-approval": {
+    "args": {},
+    "context": "Read-only TUI MCP projection; no network or config edits",
+    "max_columns": null
+  },
+  "mcp-panel-saved": {
+    "args": {},
+    "context": "Read-only TUI MCP projection; no network or config edits",
+    "max_columns": null
+  },
+  "mcp-panel-config-unavailable": {
+    "args": {},
+    "context": "Read-only TUI MCP projection; no network or config edits",
+    "max_columns": null
+  },
+  "mcp-panel-config-empty": {
+    "args": {},
+    "context": "Read-only TUI MCP projection; no network or config edits",
+    "max_columns": null
+  },
+  "mcp-panel-enabled": {
+    "args": {},
+    "context": "Read-only TUI MCP projection; no network or config edits",
+    "max_columns": null
+  },
+  "mcp-panel-disabled": {
+    "args": {},
+    "context": "Read-only TUI MCP projection; no network or config edits",
+    "max_columns": null
+  },
+  "mcp-panel-allowlist": {
+    "args": {},
+    "context": "Read-only TUI MCP projection; no network or config edits",
+    "max_columns": null
+  },
+  "mcp-panel-next-session": {
+    "args": {},
+    "context": "Read-only TUI MCP projection; no network or config edits",
+    "max_columns": null
+  },
+  "mcp-panel-no-probe": {
+    "args": {},
+    "context": "Read-only TUI MCP projection; no network or config edits",
+    "max_columns": null
+  },
+  "mcp-panel-help": {
+    "args": {},
+    "context": "Read-only TUI MCP projection; no network or config edits",
+    "max_columns": null
+  }
+}

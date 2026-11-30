@@ -2,7 +2,8 @@
 //! 013972416711fafcc05fee618d42d22d1a4e3c7c:
 //! codex-rs/utils/pty/src/{posix_child.rs,process_group.rs,process.rs}.
 //! Changes: macOS only; synchronous explicit absolute launcher, null stdin and
-//! two pipes; fixed new session and CLOEXEC descriptor policy. No PATH search,
+//! two pipes for ordinary commands; MCP explicitly requests a third stdin pipe.
+//! Both use a fixed new session and CLOEXEC descriptor policy. No PATH search,
 //! compatibility spawn fallback, PTY, inherited FDs, Linux helper or Tokio types.
 //! Explicit Full Access can also launch a host-selected absolute program through
 //! the same process-group owner; restricted execution still prepares sandbox-exec.
@@ -43,6 +44,30 @@ impl Process {
         cwd: &str,
         environment: &[String],
     ) -> io::Result<(Self, File, File)> {
+        let (process, _, stdout, stderr) = Self::spawn_inner(argv, cwd, environment, false)?;
+        Ok((process, stdout, stderr))
+    }
+
+    pub(super) fn spawn_with_stdin(
+        argv: &[String],
+        cwd: &str,
+        environment: &[String],
+    ) -> io::Result<(Self, File, File, File)> {
+        let (process, stdin, stdout, stderr) = Self::spawn_inner(argv, cwd, environment, true)?;
+        Ok((
+            process,
+            stdin.expect("piped stdin requested"),
+            stdout,
+            stderr,
+        ))
+    }
+
+    fn spawn_inner(
+        argv: &[String],
+        cwd: &str,
+        environment: &[String],
+        piped_stdin: bool,
+    ) -> io::Result<(Self, Option<File>, File, File)> {
         if argv
             .first()
             .is_none_or(|program| !std::path::Path::new(program).is_absolute())
@@ -71,7 +96,18 @@ impl Process {
             .chain(std::iter::once(ptr::null_mut()))
             .collect::<Vec<_>>();
         let cwd = c_string(cwd)?;
-        let stdin_read = File::open("/dev/null")?;
+        let (stdin_read, stdin_write) = if piped_stdin {
+            let (read, write) = io::pipe()?;
+            let write = File::from(OwnedFd::from(write));
+            nonblocking(&write)?;
+            // Darwin fcntl.h: reject writes to a closed child pipe with EPIPE
+            // without depending on the caller process's SIGPIPE disposition.
+            const F_SETNOSIGPIPE: libc::c_int = 73;
+            cvt_errno(unsafe { libc::fcntl(write.as_raw_fd(), F_SETNOSIGPIPE, 1) })?;
+            (File::from(OwnedFd::from(read)), Some(write))
+        } else {
+            (File::open("/dev/null")?, None)
+        };
         let (stdout_read, stdout_write) = io::pipe()?;
         let (stderr_read, stderr_write) = io::pipe()?;
         let child_fds = [
@@ -132,6 +168,7 @@ impl Process {
                 group_retired: false,
                 reaped: false,
             },
+            stdin_write,
             stdout_read,
             stderr_read,
         ))

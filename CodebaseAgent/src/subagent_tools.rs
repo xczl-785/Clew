@@ -327,6 +327,10 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         self.repository_tools.prepare_tool_catalog(cancellation)
     }
 
+    fn mcp_published_tools(&self) -> Vec<String> {
+        self.repository_tools.mcp_published_tools()
+    }
+
     fn shutdown_tool_catalog(&self) -> Option<futures::future::BoxFuture<'static, ()>> {
         self.repository_tools.shutdown_tool_catalog()
     }

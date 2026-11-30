@@ -194,6 +194,12 @@ pub trait ToolExecutor {
         None
     }
 
+    /// The same current declarations available to a root model request.
+    /// Reading this snapshot never starts a server or loads configuration.
+    fn mcp_published_tools(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Capture the optional session-owned cleanup before disposing its owner.
     fn shutdown_tool_catalog(&self) -> Option<futures::future::BoxFuture<'static, ()>> {
         None
@@ -411,10 +417,17 @@ impl ToolRegistry {
         self
     }
 
-    /// Attach host-approved configuration without making a connection.
-    pub fn with_mcp_session(mut self, session: crate::mcp::McpSession) -> Self {
-        self.mcp = Some(session);
-        self
+    /// Attach user configuration and the authoritative baseline together.
+    /// No discovery here. A caller cannot attach an unscoped HTTP/local owner.
+    pub fn with_mcp_config(
+        mut self,
+        config: crate::mcp::McpConfig,
+    ) -> Result<Self, crate::mcp::McpError> {
+        self.mcp = Some(crate::mcp::McpSession::new_with_permissions(
+            config,
+            self.repository.permissions().clone(),
+        )?);
+        Ok(self)
     }
 
     fn mcp_access(
@@ -425,14 +438,31 @@ impl ToolRegistry {
         u64,
     )> {
         // Never use current_permissions(): Full Access and action-local grants
-        // must not turn a denied baseline network into an MCP connection.
-        if self.repository.permissions().network() != crate::permissions::NetworkPermission::Allow {
+        // cannot widen the owner snapshot. A restricted, offline native server
+        // does not require the HTTP transport's network privilege.
+        if self.repository.permissions().is_unrestricted() {
             return None;
         }
         let session = self.mcp.as_ref()?;
         let broker = self.approvals.as_ref()?.broker();
         let (mode, version) = broker.mode_snapshot();
         (mode != crate::approvals::ApprovalMode::FullAccess).then_some((session, broker, version))
+    }
+
+    fn mcp_specs(&self) -> Vec<ToolSpec> {
+        self.mcp_access().map_or_else(Vec::new, |(mcp, _, _)| {
+            mcp.specifications()
+                .into_iter()
+                .filter_map(|spec| {
+                    let tool = mcp.resolve(spec.name())?;
+                    self.mcp_permission_scope(&tool).ok()?;
+                    Some(
+                        spec.with_concurrency(ToolConcurrency::Exclusive)
+                            .with_execution_kind(ToolExecutionKind::Worker),
+                    )
+                })
+                .collect()
+        })
     }
 
     /// Install the session snapshot independently of command availability.
@@ -448,10 +478,16 @@ impl ToolRegistry {
         {
             return Err(RepositoryError::AccessDenied);
         }
+        let baseline_changed = self.repository.permissions() != &permissions;
         self.repository = crate::repository::RepositoryAccess::new(
             self.repository.binding().clone(),
             permissions,
         )?;
+        if baseline_changed && let Some(owner) = self.mcp.take() {
+            // An already configured owner can hold a connection or a process
+            // with the previous baseline. A new baseline never inherits it.
+            owner.revoke();
+        }
         if self.project_instructions.is_some() {
             self = self
                 .with_project_instructions()
@@ -804,9 +840,27 @@ impl ToolExecutor for ToolRegistry {
         }))
     }
 
+    fn mcp_published_tools(&self) -> Vec<String> {
+        self.mcp_specs()
+            .into_iter()
+            .map(|spec| spec.name().to_owned())
+            .collect()
+    }
+
     fn shutdown_tool_catalog(&self) -> Option<futures::future::BoxFuture<'static, ()>> {
         let owner = self.mcp.clone()?;
-        Some(Box::pin(async move { owner.shutdown().await }))
+        let broker = self.approvals.as_ref().map(|session| session.broker());
+        let unrestricted = self.repository.permissions().is_unrestricted();
+        Some(Box::pin(async move {
+            if unrestricted
+                || broker.is_none_or(|broker| {
+                    broker.mode_snapshot().0 == crate::approvals::ApprovalMode::FullAccess
+                })
+            {
+                owner.revoke();
+            }
+            owner.shutdown().await;
+        }))
     }
 
     fn effective_permissions_snapshot(&self) -> Option<crate::permissions::EffectivePermissions> {
@@ -963,12 +1017,7 @@ impl ToolExecutor for ToolRegistry {
                 approval::decorate_spec(spec);
             }
         }
-        if let Some((mcp, _, _)) = self.mcp_access() {
-            specs.extend(mcp.specifications().into_iter().map(|spec| {
-                spec.with_concurrency(ToolConcurrency::Exclusive)
-                    .with_execution_kind(ToolExecutionKind::Worker)
-            }));
-        }
+        specs.extend(self.mcp_specs());
         specs
     }
 
@@ -1377,6 +1426,43 @@ impl ToolExecutor for NoTools {
 #[cfg(test)]
 mod runner_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn mcp_registry_does_not_inherit_an_owner_from_a_different_baseline() {
+        let repository = RepositoryBinding::new(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let denied = crate::permissions::EffectivePermissions::repository_read_only(
+            repository.root().to_owned(),
+        );
+        let allowed = denied.with_action_grants(&[], true).unwrap();
+        let mcp = serde_json::from_value(json!({
+            "servers": {"fixture": {
+                "enabled": true, "transport": "streamable_http",
+                "url": "http://127.0.0.1:9/mcp", "enabled_tools": ["lookup"]
+            }}
+        }))
+        .unwrap();
+        let registry = ToolRegistry::new(repository)
+            .with_permissions(allowed.clone())
+            .unwrap()
+            .with_mcp_config(mcp)
+            .unwrap();
+        let old_owner = registry.mcp.as_ref().unwrap().clone();
+        let cancellation = TurnCancellation::new();
+        cancellation.cancel(); // Never enter transport, including on regression.
+
+        let unchanged = registry.with_permissions(allowed).unwrap();
+        assert!(unchanged.mcp.is_some());
+        assert_eq!(
+            old_owner.discover(&cancellation).await.unwrap_err().code(),
+            "McpCancelled"
+        );
+        let changed = unchanged.with_permissions(denied).unwrap();
+        assert!(changed.mcp.is_none());
+        assert_eq!(
+            old_owner.discover(&cancellation).await.unwrap_err().code(),
+            "McpStopped"
+        );
+    }
 
     struct PanickingTool;
 

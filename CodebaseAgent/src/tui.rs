@@ -76,6 +76,7 @@ mod permission_approval;
 mod text_animation;
 use activity::{ActivityGroup, ActivityNode, GroupOutcome, RunActivity, RunPhase, ToolStatus};
 mod markdown;
+mod mcp_panel;
 mod modal;
 mod model_management;
 mod model_selector;
@@ -378,6 +379,7 @@ impl SlashCommand {
             "/settings" => messages::ui_command_settings(),
             "/language" => messages::ui_command_language(),
             "/skills" => messages::skills_command(),
+            "/mcp" => messages::mcp_command(),
             "/usage" => messages::ui_command_usage(),
             "/compact" => messages::ui_command_compact(),
             "/agents" => messages::agents_command(),
@@ -433,6 +435,10 @@ const SLASH_COMMANDS: &[SlashCommand] = &[
     },
     SlashCommand {
         name: "/skills",
+        aliases: &[],
+    },
+    SlashCommand {
+        name: "/mcp",
         aliases: &[],
     },
     SlashCommand {
@@ -625,7 +631,7 @@ where
             draw_terminal(terminal, &mut state)?;
             redraw = false;
         }
-        let queued_start = if state.permissions_modal_open() {
+        let queued_start = if state.permissions_modal_open() || state.mcp_panel.is_some() {
             None
         } else {
             state.next_queued_request()
@@ -639,6 +645,7 @@ where
             }
         } else if !state.skill_initialization_pending()
             && !state.permissions_modal_open()
+            && state.mcp_panel.is_none()
             && let Some(question) = initial_question.take()
         {
             UiAction::Submit(question)
@@ -668,6 +675,9 @@ where
                 state.skills_command(&command, managed);
                 state.service_skill_refresh();
                 redraw = true;
+            }
+            UiAction::OpenMcpCatalog => {
+                state.open_mcp_catalog(managed, Some(session.mcp_published_tools()))
             }
             UiAction::Exit => return Ok(TuiOutcome::Exit),
             UiAction::NewConversation => {
@@ -1190,6 +1200,7 @@ async fn run_blank_loop(
                 state.skills_command(&command, Some(managed));
                 state.service_skill_refresh();
             }
+            UiAction::OpenMcpCatalog => state.open_mcp_catalog(Some(managed), None),
             UiAction::NewConversation => {
                 state.cancel_skill_refresh();
                 state.quiesce_file_search().await;
@@ -1602,6 +1613,7 @@ impl ScrollViewport {
 enum UiAction {
     Continue,
     Skills(String),
+    OpenMcpCatalog,
     ChangeLanguage(String),
     ReloadLanguage,
     ChangeGlobalPermission(codebase_agent::approvals::ApprovalMode),
@@ -1869,6 +1881,7 @@ struct TuiState {
     language_preference: String,
     language_source: LanguageSource,
     app_settings: Option<settings_panel::SettingsPanel>,
+    mcp_panel: Option<mcp_panel::Panel>,
     approval_broker: Option<ApprovalPort>,
     permission_approval: Option<permission_approval::PermissionApprovalPanel>,
     permission_modes: Option<permission_approval::PermissionModePanel>,
@@ -2107,6 +2120,7 @@ impl TuiState {
         self.sync_file_popup();
         self.sync_permissions();
         !self.permissions_modal_open()
+            && self.mcp_panel.is_none()
             && self.app_settings.is_none()
             && !self.paste_burst.is_active()
             && self.management.is_none()
@@ -2138,6 +2152,7 @@ impl TuiState {
             || self.models.is_some()
             || self.sessions.is_some()
             || self.app_settings.is_some()
+            || self.mcp_panel.is_some()
             || self.skill_management_open
             || content.width == 0
             || content.height == 0
@@ -2290,6 +2305,7 @@ impl TuiState {
             language_preference: "zh-Hans".into(),
             language_source: LanguageSource::Selection,
             app_settings: None,
+            mcp_panel: None,
             approval_broker: None,
             permission_approval: None,
             permission_modes: None,
@@ -2430,6 +2446,7 @@ impl TuiState {
                     | "/permissions"
                     | "/compact"
                     | "/agents"
+                    | "/mcp"
             )
             || self.managed_commands && slash_command_token(&question).is_some();
         if !local {
@@ -2504,6 +2521,7 @@ impl TuiState {
                 "/compact" => UiAction::Compact,
                 "/configure" => UiAction::OpenConfiguration,
                 "/sessions" => UiAction::OpenSessions,
+                "/mcp" => UiAction::OpenMcpCatalog,
                 "/usage" => {
                     let notice = self.usage_notice();
                     self.notify_local(LocalNotice::Notice(notice));
@@ -2517,6 +2535,25 @@ impl TuiState {
         self.clear_submitted_draft();
         self.reset_slash_completion();
         Some(action)
+    }
+
+    fn open_mcp_catalog(
+        &mut self,
+        managed: Option<&ManagedTuiContext>,
+        published: Option<Vec<String>>,
+    ) {
+        let saved = managed.and_then(|context| {
+            let config = context.model_management.as_ref()?.lock().ok()?.view().path;
+            let store = crate::config_store::ConfigStore::new(
+                config,
+                Some(context.catalog.repository().root()),
+            )
+            .ok()?;
+            store.ensure_writable().ok()?;
+            crate::mcp_management::read(&store).ok()
+        });
+        self.reset_selection_for_view();
+        self.mcp_panel = Some(mcp_panel::Panel::new(saved, published));
     }
 
     fn apply_composer_paste(&mut self, text: &str) {
@@ -2631,6 +2668,14 @@ impl TuiState {
             return UiAction::Continue;
         }
         if !is_exit_key(key) && self.handle_permission_key(key) {
+            return UiAction::Continue;
+        }
+        if !is_exit_key(key)
+            && let Some(panel) = &mut self.mcp_panel
+        {
+            if panel.handle_key(key.code) {
+                self.mcp_panel = None;
+            }
             return UiAction::Continue;
         }
         if key.code == KeyCode::Char('g') && key.modifiers == KeyModifiers::CONTROL {
@@ -2880,6 +2925,16 @@ impl TuiState {
                     if let Some(panel) = &mut self.permission_approval {
                         panel.handle_mouse(mouse);
                     }
+                    UiAction::Continue
+                }
+                _ => UiAction::Continue,
+            };
+        }
+        if let Some(panel) = &mut self.mcp_panel {
+            return match event {
+                Event::Key(key) => self.handle_key(key),
+                Event::Mouse(mouse) => {
+                    panel.handle_mouse(mouse.kind);
                     UiAction::Continue
                 }
                 _ => UiAction::Continue,
@@ -4296,6 +4351,44 @@ mod tests {
         draw_body, format_session_activity, messages, refresh_sessions, rename_session,
         usage_ratio, wrap_conversation,
     };
+
+    #[test]
+    fn mcp_command_is_idle_read_only_and_modal_without_steering_or_paste() {
+        let mut state = state();
+        state.managed_commands = true;
+        state.input = "/mcp".to_owned().into();
+        assert!(matches!(
+            state.handle_local_command(),
+            Some(UiAction::OpenMcpCatalog)
+        ));
+        state.open_mcp_catalog(None, None);
+        assert!(!state.escape_cancels_turn());
+        state.input = "preserved draft".to_owned().into();
+        assert!(matches!(
+            state.handle_event(Event::Paste("private unsent test".into())),
+            UiAction::Continue
+        ));
+        assert!(matches!(
+            state.handle_event(Event::Key(KeyEvent::new(
+                KeyCode::Char('g'),
+                KeyModifiers::CONTROL
+            ))),
+            UiAction::Continue
+        ));
+        assert!(!state.collaboration.is_open());
+        assert_eq!(state.input.expanded_text(), "preserved draft");
+        state.handle_event(Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+        assert!(state.mcp_panel.is_none());
+        assert_eq!(state.input.expanded_text(), "preserved draft");
+
+        state.running = true;
+        state.input = "/mcp".to_owned().into();
+        assert!(matches!(
+            state.handle_local_command(),
+            Some(UiAction::Continue)
+        ));
+        assert!(state.mcp_panel.is_none());
+    }
 
     fn rendered_conversation(state: &TuiState) -> String {
         state

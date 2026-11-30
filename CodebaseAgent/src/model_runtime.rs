@@ -2983,17 +2983,13 @@ impl SessionFactory {
             &permissions,
             mode_store,
         );
-        let tools = if store.subagent_origin().is_none()
-            && permissions.network() == codebase_agent::permissions::NetworkPermission::Allow
-            && mcp.has_enabled_servers()
-        {
-            let owner = codebase_agent::mcp::McpSession::new(mcp).map_err(|error| {
+        let tools = if store.subagent_origin().is_none() && mcp.has_enabled_servers() {
+            tools.with_mcp_config(mcp).map_err(|error| {
                 SessionPreparationError::from(format!(
                     "MCP configuration unavailable ({})",
                     error.code()
                 ))
-            })?;
-            tools.with_mcp_session(owner)
+            })?
         } else {
             tools
         };

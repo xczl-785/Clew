@@ -7,8 +7,8 @@
 | 字段 | 当前值 |
 | --- | --- |
 | State | 桌面基础整理与本机后台通知已合主；通用 MCP 在 `feature/cba-mcp` 独立推进。原有桌面能力不从本次范围重开。 |
-| Active | [通用 MCP 接入](practice/cba-mcp-integration-plan.md)：W1 合成 Streamable HTTP 的真实 app-server 闭环已验；[结果与边界](capabilities/evidence/mcp-http.md)。继续 W2 受管 STDIO 和同源管理；尚无设置 UI、OAuth、资源或图片接入。 |
-| Recommended action | 在独立开发副本推进 W2，每批以隔离服务复验后推同名分支并仅快进 Mac 验收目录；不接真实服务、不合主或重启用户应用。 |
+| Active | [通用 MCP 接入](practice/cba-mcp-integration-plan.md)：匿名 HTTP 和 macOS 受管 STDIO、同源 CLI/TUI 已真机核验，[W1 HTTP](capabilities/evidence/mcp-http.md) · [W2 STDIO 与入口](capabilities/evidence/mcp-stdio.md)。接着推进桌面真实接入；尚无 OAuth、资源或图片。 |
+| Recommended action | 在独立开发副本推进桌面设置，每批以隔离服务复验后推同名分支并仅快进 Mac 验收目录；不接真实服务、不合主或重启用户应用。 |
 | Delivery constraint | 独立安装、同源 Rust、同用户配置/历史；不同会话并行、同会话仅一位执行者；不做守护进程、远程服务托管、云任务或运行中接管，不借 GUI 扩权。 |
 | Open verification | 安装入口与日常交互按平台记证据；只有模拟模型、测试或单平台证据的，不外推为真模型或双端验收。 |
 

@@ -221,6 +221,7 @@ impl TuiState {
         self.management.is_some()
             || self.sessions.is_some()
             || self.app_settings.is_some()
+            || self.mcp_panel.is_some()
             || self.skill_management_open
     }
     pub(super) fn release_reading_selection(&mut self) {

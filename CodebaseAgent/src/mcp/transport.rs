@@ -2,7 +2,12 @@
 //! message logging. This transport only performs the bounded, client-initiated
 //! Streamable HTTP exchange (JSON or a POST response SSE stream).
 
-use super::McpError;
+use super::{
+    McpError,
+    connection::{
+        call_request, initialize_request, initialized, initialized_notification, list_request,
+    },
+};
 use crate::TurnCancellation;
 use futures::{StreamExt, TryStreamExt};
 use reqwest::{
@@ -10,11 +15,9 @@ use reqwest::{
     header::{ACCEPT, CONTENT_TYPE, HeaderValue},
 };
 use rmcp::model::{
-    CallToolRequest, CallToolRequestParams, CallToolResult, CancelledNotification,
-    CancelledNotificationParam, ClientCapabilities, ClientJsonRpcMessage, ClientNotification,
-    ClientRequest, ContentBlock, Implementation, InitializeRequest, InitializeRequestParams,
-    InitializeResult, InitializedNotification, JsonRpcMessage, ListToolsRequest, ListToolsResult,
-    NumberOrString, PaginatedRequestParams, ProtocolVersion, RequestId,
+    CallToolResult, CancelledNotification, CancelledNotificationParam, ClientJsonRpcMessage,
+    ClientNotification, ClientRequest, ContentBlock, InitializeResult, JsonRpcMessage,
+    ListToolsResult, NumberOrString, RequestId,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
@@ -98,6 +101,10 @@ impl Connection {
         self.next_id()
     }
 
+    pub(super) fn is_open(&self) -> bool {
+        !self.wire.lock().unwrap().closed
+    }
+
     pub(super) fn begin_call(&self, id: RequestId) -> bool {
         let mut state = self.wire.lock().unwrap();
         if state.closed || state.current_call.is_some() {
@@ -118,25 +125,10 @@ impl Connection {
 
     pub(super) async fn initialize(&self) -> Result<usize, McpError> {
         let id = self.next_id();
-        let params = InitializeRequestParams::new(
-            ClientCapabilities::default(),
-            Implementation::new("codebase-agent", env!("CARGO_PKG_VERSION")),
-        )
-        .with_protocol_version(ProtocolVersion::LATEST_WITH_INITIALIZE);
         let (response, bytes) = self
-            .exchange::<InitializeResult>(
-                ClientRequest::InitializeRequest(InitializeRequest::new(params)),
-                id,
-                true,
-                MAX_WIRE_BYTES,
-            )
+            .exchange::<InitializeResult>(initialize_request(), id, true, MAX_WIRE_BYTES)
             .await?;
-        let version = match response.protocol_version.as_str() {
-            "2025-03-26" => "2025-03-26",
-            "2025-06-18" => "2025-06-18",
-            "2025-11-25" => "2025-11-25",
-            _ => return Err(McpError::Protocol),
-        };
+        let version = initialized(&response)?;
         {
             let mut state = self.wire.lock().unwrap();
             if state.closed {
@@ -144,12 +136,7 @@ impl Connection {
             }
             state.version = Some(HeaderValue::from_static(version));
         }
-        if response.capabilities.tools.is_none() {
-            return Err(McpError::Catalog);
-        }
-        let initialized = ClientJsonRpcMessage::notification(
-            ClientNotification::InitializedNotification(InitializedNotification::default()),
-        );
+        let initialized = initialized_notification();
         let response = self.post(&initialized).await?;
         if response.status() != StatusCode::ACCEPTED && response.status() != StatusCode::NO_CONTENT
         {
@@ -163,15 +150,8 @@ impl Connection {
         cursor: Option<String>,
         limit: usize,
     ) -> Result<(ListToolsResult, usize), McpError> {
-        self.exchange(
-            ClientRequest::ListToolsRequest(ListToolsRequest::with_param(
-                PaginatedRequestParams::default().with_cursor(cursor),
-            )),
-            self.next_id(),
-            false,
-            limit,
-        )
-        .await
+        self.exchange(list_request(cursor), self.next_id(), false, limit)
+            .await
     }
 
     pub(super) async fn call(
@@ -181,14 +161,7 @@ impl Connection {
         arguments: Map<String, Value>,
     ) -> Result<CallToolResult, McpError> {
         let (result, _) = self
-            .exchange(
-                ClientRequest::CallToolRequest(CallToolRequest::new(
-                    CallToolRequestParams::new(name).with_arguments(arguments),
-                )),
-                id,
-                false,
-                MAX_WIRE_BYTES,
-            )
+            .exchange(call_request(name, arguments), id, false, MAX_WIRE_BYTES)
             .await?;
         Ok(result)
     }
@@ -347,7 +320,21 @@ fn response_error(status: StatusCode) -> McpError {
     }
 }
 
-fn message_result<T: DeserializeOwned>(
+#[cfg(target_os = "macos")]
+pub(super) fn inspect_idle(bytes: &[u8]) -> Result<(), McpError> {
+    let message: ServerMessage = serde_json::from_slice(bytes).map_err(|_| McpError::Protocol)?;
+    match message {
+        JsonRpcMessage::Notification(notification)
+            if notification.notification.method == "notifications/tools/list_changed" =>
+        {
+            Err(McpError::CatalogChanged)
+        }
+        JsonRpcMessage::Notification(_) => Ok(()),
+        _ => Err(McpError::Protocol),
+    }
+}
+
+pub(super) fn message_result<T: DeserializeOwned>(
     bytes: &[u8],
     expected: &RequestId,
 ) -> Result<Option<T>, McpError> {

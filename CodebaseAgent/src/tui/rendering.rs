@@ -141,6 +141,9 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         } else if state.skill_management_open {
             draw_skill_management(frame, state);
         }
+        if let Some(panel) = &mut state.mcp_panel {
+            panel.draw(frame, &state.locale);
+        }
         return;
     }
     frame.render_widget(
@@ -256,6 +259,9 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         settings_panel::draw(frame, state);
     }
     state.paint_readonly_selection(frame);
+    if let Some(panel) = &mut state.mcp_panel {
+        panel.draw(frame, &state.locale);
+    }
     if state.collaboration.is_open() {
         state.draw_collaboration(frame);
     }
@@ -1656,6 +1662,7 @@ fn draw_input(
         );
     }
     if (!state.running || state.delivery.steering_enabled)
+        && state.mcp_panel.is_none()
         && state.management.is_none()
         && state.sessions.is_none()
         && state.models.is_none()
