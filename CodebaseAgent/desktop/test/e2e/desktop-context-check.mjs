@@ -34,6 +34,8 @@ const f = await newFixture();
 const promptOne = "QA Context first message";
 const promptTwo = "SYNTHETIC_CONTEXT_SECOND";
 const promptSteer = "SYNTHETIC_CONTEXT_STEER";
+const promptResume = "QA true same-ID resume after restart";
+const answerResume = "QA resumed on one original conversation";
 const summary = "SYNTHETIC_COMPACTED_SUMMARY";
 const answerOne = "QA Context first answer";
 const answerTwo = "QA Context second answer before compaction";
@@ -108,11 +110,17 @@ const server = createServer(async (req, res) => {
       );
       await fourth.waiting;
     }
+    if (n === 5)
+      assert(
+        strings.includes(promptResume) && raw.includes(summary),
+        "real restored history goes into the resumed model envelope",
+      );
     const mapped = [
       [answerOne, firstUsage],
       [answerTwo, secondUsage],
       [summary, summaryUsage],
       [answerThree, finalUsage],
+      [answerResume, 125],
     ][n - 1];
     assert(mapped, "unexpected provider request");
     const [txt, input] = mapped;
@@ -426,6 +434,62 @@ try {
     "Separate /usage reports 86,073 accumulated provider input and 73 last; it does not make a model request or overwrite the preflight estimate",
   );
 
+  const nav = page.getByRole("navigation", { name: "项目与会话" });
+  const settings = page.getByRole("dialog", { name: "设置", exact: true });
+  await nav.getByRole("button", { name: "设置", exact: true }).click();
+  await settings.getByRole("button", { name: "深色", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await settings.waitFor({ state: "hidden" });
+  const resize = async (w, h) => {
+    await app.evaluate(
+      ({ BrowserWindow }, [width, height]) =>
+        BrowserWindow.getAllWindows()[0].setContentSize(width, height),
+      [w, h],
+    );
+    await page.waitForFunction(
+      ([width, height]) => innerWidth === width && innerHeight === height,
+      [w, h],
+    );
+  };
+  await resize(680, 530);
+  const backdrop = page.getByRole("button", { name: "关闭侧栏", exact: true });
+  await backdrop.click();
+  await backdrop.waitFor({ state: "hidden" });
+  for (const id of [
+    "composer-model",
+    "composer-reasoning",
+    "composer-context",
+    "send",
+  ]) {
+    const control = by(id);
+    await control.waitFor();
+    const bounds = await control.boundingBox();
+    assert(
+      bounds && bounds.x >= 0 && bounds.x + bounds.width <= 680,
+      id + " stays inside 680px",
+    );
+  }
+  await trigger().focus();
+  await page.keyboard.press("Enter");
+  await context().waitFor();
+  assert.equal((await measure()).used, after.used);
+  const popupBox = await context().boundingBox();
+  assert(
+    popupBox &&
+      popupBox.y >= 0 &&
+      popupBox.x >= 0 &&
+      popupBox.height + popupBox.y <= 530 &&
+      popupBox.width + popupBox.x <= 680,
+  );
+  await shot("06-narrow-dark-real-sample-with-model-and-thinking");
+  await close();
+  await resize(1330, 838);
+  if (!(await nav.isVisible()))
+    await page.getByRole("button", { name: "切换侧栏", exact: true }).click();
+  mark(
+    "Actual Context, Model and Thinking fit together at 680×530 dark; keyboard opens and closes actual contents without sending",
+  );
+
   const root = path.join(f.home, ".cba", "threads");
   const tid = await wait(async () => {
     for (const shard of await readdir(root, { withFileTypes: true })) {
@@ -462,6 +526,30 @@ try {
     .getByText(/86,073|86073/)
     .waitFor();
   assert.equal(wire.length, 4);
+  await page.keyboard.press("Escape");
+  await usage().waitFor({ state: "hidden" });
+  assert.equal(await trigger().count(), 0);
+  await press(promptResume);
+  await page.getByText(answerResume, { exact: true }).waitFor();
+  await trigger().waitFor();
+  assert.equal(wire.length, 5);
+  const matching = [];
+  for (const shard of await readdir(root, { withFileTypes: true })) {
+    if (!shard.isDirectory()) continue;
+    for (const file of await readdir(path.join(root, shard.name))) {
+      if (!file.endsWith(".jsonl")) continue;
+      const raw = await readFile(path.join(root, shard.name, file), "utf8");
+      if (raw.includes(promptResume))
+        matching.push({
+          old: raw.includes(promptOne),
+          id: JSON.parse(raw.split("\n")[0]).thread_id,
+        });
+    }
+  }
+  assert.deepEqual(matching, [{ old: true, id: tid }]);
+  mark(
+    "Cold app restored the same ID through an actual fresh fifth wire request and only then showed a fresh context reading",
+  );
   assert.deepEqual(errors, []);
   assert.deepEqual(serverErrors, []);
   mark(
