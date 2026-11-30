@@ -2942,59 +2942,119 @@ function App() {
           }
         />
       )}
-      {dlg === "search" && (
-        <Dialog
-          label="查找会话"
-          size="regular"
-          description="按标题查找已载入的活动会话。可从项目菜单查看归档会话。"
-          close={() => dialog("")}
-        >
-          <label className="search-box">
-            <Icon n="search" />
-            <input
-              autoFocus
-              aria-label="筛选已载入的会话"
-              placeholder="按名称查找已载入的会话"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-            />
-          </label>
-          <div className="search-results">
-            {projects.flatMap((pr) =>
-              sideRows(pr)
-                .filter((r) =>
-                  r.title.toLowerCase().includes(filter.toLowerCase()),
-                )
-                .map((r) => (
-                  <button key={r.key} onClick={() => goRow(pr, r)}>
-                    <span>{r.title}</span>
-                    <small>{ui.projectLabels?.[pr.id] || pr.name}</small>
-                  </button>
-                )),
-            )}
-            {!projects.some((pr) =>
-              sideRows(pr).some((r) =>
-                r.title.toLowerCase().includes(filter.toLowerCase()),
-              ),
-            ) && <p className="minor">没有匹配的已载入会话。</p>}
-            {projects.some((pr) => pages[pr.id]?.nextOffset != null) && (
-              <button
-                type="button"
-                className="link"
-                disabled={projects.some((pr) => pendingPages[pr.id])}
-                onClick={async () => {
-                  for (const pr of projects) {
-                    const cursor = pages[pr.id]?.nextOffset;
-                    if (cursor != null) await page(pr.id, cursor);
-                  }
-                }}
-              >
-                查找更早的会话
-              </button>
-            )}
-          </div>
-        </Dialog>
-      )}
+      {dlg === "search" &&
+        (() => {
+          const needle = filter.toLowerCase();
+          const matches = projects.flatMap((project) =>
+            sideRows(project)
+              .filter((row) => row.title.toLowerCase().includes(needle))
+              .map((row) => ({ project, row })),
+          );
+          const loading = projects.some(({ id }) => pendingPages[id]);
+          const hasUnloaded = projects.some(({ id }) => !pages[id]);
+          const hasOlder = projects.some(
+            ({ id }) => pages[id]?.nextOffset != null,
+          );
+          // Page errors do not replace a retained page or produce a scoped
+          // error value here. Report coverage, not a guessed failure reason.
+          const status = loading
+            ? matches.length
+              ? "正在载入更多会话。这里只显示已载入的匹配。"
+              : "正在载入会话…"
+            : hasUnloaded
+              ? matches.length
+                ? "有工作区的会话尚未载入。这里只显示已载入的匹配。"
+                : "有工作区的会话尚未载入。已载入的标题中暂未找到匹配。"
+              : matches.length
+                ? ""
+                : !projects.length
+                  ? "目前没有可查找的工作区。"
+                  : hasOlder
+                    ? "没有匹配的已载入会话。还可加载更早的会话。"
+                    : "没有匹配的已载入会话。";
+          return (
+            <Dialog
+              label="查找会话"
+              size="regular"
+              description="按标题查找已载入的活动会话。可从项目菜单查看归档会话。"
+              close={() => dialog("")}
+            >
+              <div className="session-search">
+                <label className="search-box">
+                  <Icon n="search" size={16} />
+                  <input
+                    autoFocus
+                    aria-label="筛选已载入的会话"
+                    placeholder="按名称查找已载入的会话"
+                    value={filter}
+                    onChange={(e) => setFilter(e.target.value)}
+                  />
+                </label>
+                {matches.length > 0 && (
+                  <ul
+                    className="session-search-results"
+                    aria-label="已载入的匹配会话"
+                    data-testid="session-search-results"
+                  >
+                    {matches.map(({ project, row }) => {
+                      const label =
+                        ui.projectLabels?.[project.id] || project.name;
+                      return (
+                        <li key={project.id + ":" + row.key}>
+                          <button
+                            type="button"
+                            onClick={() => goRow(project, row)}
+                          >
+                            <span
+                              className="session-search-title"
+                              title={row.title}
+                            >
+                              {row.title}
+                            </span>
+                            <small
+                              className="session-search-project"
+                              title={label}
+                            >
+                              {label}
+                            </small>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                {status && (
+                  <p
+                    className="session-search-status"
+                    data-testid="session-search-status"
+                    data-empty={matches.length === 0}
+                    role="status"
+                  >
+                    {status}
+                  </p>
+                )}
+                {hasOlder && (
+                  <div className="session-search-footer">
+                    <button
+                      type="button"
+                      className="link"
+                      data-testid="session-search-load-more"
+                      disabled={loading}
+                      onClick={async () => {
+                        for (const project of projects) {
+                          const cursor = pages[project.id]?.nextOffset;
+                          if (cursor != null) await page(project.id, cursor);
+                        }
+                      }}
+                    >
+                      加载更早的会话
+                    </button>
+                  </div>
+                )}
+              </div>
+            </Dialog>
+          );
+        })()}
     </div>
   );
   const registeredProjects = settingsRoute

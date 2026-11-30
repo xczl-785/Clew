@@ -739,3 +739,87 @@
     --dialog-gutter: 16px;
   }
 }
+
+/* Loaded title search only, not the transcript or Skills search controls. */
+.desktop-dialog .session-search {
+  display: grid;
+  min-width: 0;
+  gap: 9px;
+  padding: 12px var(--dialog-gutter) 16px;
+}
+.desktop-dialog .session-search > .search-box {
+  min-width: 0;
+  min-height: 35px;
+  margin: 0;
+}
+.desktop-dialog .session-search > .search-box > svg {
+  color: var(--text-muted);
+}
+.desktop-dialog .session-search > .search-box:focus-within {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 1px;
+}
+.desktop-dialog .session-search > .search-box input:focus-visible {
+  outline: none;
+}
+.session-search-results {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  list-style: none;
+}
+.session-search-results li {
+  min-width: 0;
+}
+.session-search-results button {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  gap: 2px;
+  border-radius: 7px;
+  padding: 6px 9px;
+  color: var(--text-primary);
+  text-align: start;
+}
+.session-search-results button:focus-visible {
+  outline-offset: -2px;
+}
+.session-search-title,
+.session-search-project {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.session-search-title {
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 19px;
+}
+.session-search-project {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+.session-search-status {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.session-search-status[data-empty="true"] {
+  padding: 16px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  text-align: center;
+}
+.session-search-footer {
+  display: flex;
+  justify-content: flex-end;
+  border-block-start: 1px solid var(--border-subtle);
+  padding-block-start: 4px;
+}
+.session-search-footer button {
+  min-height: 30px;
+  padding-inline: 8px;
+}
