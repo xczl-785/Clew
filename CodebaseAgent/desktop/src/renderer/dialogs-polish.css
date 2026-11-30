@@ -611,24 +611,116 @@
   line-height: 1.3;
 }
 
-/* Short edits use the same native dialog content grid. */
-.desktop-dialog .nav-rename {
-  padding-inline: var(--dialog-gutter);
+/* Existing rename/remove actions share a compact form, not a new project flow. */
+.desktop-dialog:has(.nav-meta-form) .dialog-title {
+  border-block-end: 0;
+  padding-block: 14px 7px;
 }
-.desktop-dialog .nav-rename {
-  padding-block: 12px 16px;
-  gap: 8px;
+.desktop-dialog:has(.nav-meta-form) .desktop-dialog-heading h2 {
+  font-size: 17px;
+  line-height: 24px;
 }
-.desktop-dialog .nav-rename input {
+.desktop-dialog .nav-meta-form {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+  padding: 2px var(--dialog-gutter) 16px;
+}
+.nav-meta-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 530;
+}
+.nav-meta-input {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  border: 1px solid var(--border-control);
+  border-radius: 8px;
+  background: var(--canvas-raised);
+}
+.nav-meta-input:focus-within {
+  border-color: var(--accent-ring);
+  box-shadow: inset 0 0 0 1px var(--accent-ring);
+}
+.nav-meta-input-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  flex: none;
+  border-inline-end: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+}
+.desktop-dialog .nav-meta-input input {
+  flex: 1;
   min-height: 36px;
+  min-width: 0;
+  padding: 6px 9px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-weight: 400;
+}
+.nav-meta-subject {
+  display: grid;
+  grid-template-columns: 17px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.nav-meta-subject svg,
+.nav-meta-subject code {
+  color: var(--text-muted);
+}
+.nav-meta-subject strong,
+.nav-meta-subject code {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.nav-meta-subject strong {
+  font-size: 13px;
+  font-weight: 560;
+}
+.nav-meta-subject code {
+  margin-block-start: 2px;
+  font-size: var(--desktop-code-font, 12px);
+  line-height: 1.45;
+}
+.nav-meta-form .nav-meta-help {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.nav-meta-form .nav-meta-error {
+  margin: 0;
   padding: 6px 8px;
+  border-radius: 6px;
 }
-.desktop-dialog .nav-dialog-actions {
-  margin-top: 8px;
+.nav-meta-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block-start: 3px;
 }
-.desktop-dialog .nav-dialog-actions button {
+.nav-meta-actions button {
   min-height: 32px;
   padding: 4px 12px;
+  border-radius: 7px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.nav-meta-actions button:not(.primary) {
+  color: var(--text-muted);
 }
 .desktop-dialog .search-box {
   border-color: var(--edge);

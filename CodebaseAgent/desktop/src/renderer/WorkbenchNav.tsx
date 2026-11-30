@@ -545,7 +545,6 @@ export function WorkbenchNav({
 type RenameProps = {
   kind: "project" | "thread";
   name: string;
-  targetName?: string;
   onName: (s: string) => void;
   busy?: boolean;
   error?: string;
@@ -561,8 +560,10 @@ export function RenameDialog({
   save,
   close,
 }: RenameProps) {
-  const input = useRef<HTMLInputElement>(null),
-    project = kind === "project";
+  const input = useRef<HTMLInputElement>(null);
+  const helpId = useId();
+  const errorId = useId();
+  const project = kind === "project";
   useEffect(() => {
     input.current?.focus();
     input.current?.select();
@@ -574,43 +575,106 @@ export function RenameDialog({
       close={busy ? () => {} : close}
     >
       <form
-        className="nav-rename"
+        className="nav-meta-form"
         aria-busy={busy || undefined}
         onSubmit={(e) => {
           e.preventDefault();
           if (!busy) save();
         }}
       >
-        <label>
-          {project ? "显示名称" : "会话标题"}
-          <input
-            ref={input}
-            data-dialog-focus
-            value={name}
-            disabled={busy}
-            maxLength={project ? 400 : 112}
-            onChange={(e) => onName(e.target.value)}
-          />
+        <label className="nav-meta-field">
+          <span>{project ? "显示名称" : "会话标题"}</span>
+          <span className="nav-meta-input">
+            <span className="nav-meta-input-icon" aria-hidden="true">
+              <Icon n={project ? "folder" : "compose"} size={16} />
+            </span>
+            <input
+              ref={input}
+              data-dialog-focus
+              aria-describedby={error ? `${helpId} ${errorId}` : helpId}
+              value={name}
+              disabled={busy}
+              maxLength={project ? 400 : 112}
+              onChange={(e) => onName(e.target.value)}
+            />
+          </span>
         </label>
-        <p className="minor">
+        <p className="nav-meta-help" id={helpId}>
           {project
-            ? "仅用于这台设备的桌面导航；留空恢复文件夹名。"
-            : "名称与 CLI/TUI 共用；留空恢复默认标题。"}
+            ? "名称只在本机桌面显示，不会重命名文件夹。留空恢复文件夹名。"
+            : "会话名称与 CLI/TUI 共用。留空恢复默认标题。"}
         </p>
         {error && (
-          <p className="inline-error" role="alert">
+          <p className="inline-error nav-meta-error" id={errorId} role="alert">
             {error}
           </p>
         )}
-        <div className="nav-dialog-actions">
+        <footer className="nav-meta-actions">
           <button type="button" disabled={busy} onClick={close}>
             取消
           </button>
-          <button className="primary" disabled={busy}>
+          <button type="submit" className="primary" disabled={busy}>
             {busy ? "正在保存…" : "保存名称"}
           </button>
-        </div>
+        </footer>
       </form>
+    </Dialog>
+  );
+}
+
+export function ProjectRemoveDialog({
+  label,
+  path,
+  busy,
+  error,
+  confirm,
+  close,
+}: {
+  label: string;
+  path?: string;
+  busy: boolean;
+  error: string;
+  confirm: () => void;
+  close: () => void;
+}) {
+  return (
+    <Dialog
+      label="从桌面移除项目"
+      size="compact"
+      description="仅从此桌面的项目列表移除。"
+      close={busy ? () => {} : close}
+    >
+      <div className="nav-meta-form" aria-busy={busy || undefined}>
+        <div className="nav-meta-subject">
+          <Icon n="folder" size={17} />
+          <div>
+            <strong>{label}</strong>
+            {path && <code>{path}</code>}
+          </div>
+        </div>
+        <p className="nav-meta-help">
+          不删除目录、会话历史或草稿。重新打开原目录即可恢复。
+        </p>
+        {error && (
+          <p className="inline-error nav-meta-error" role="alert">
+            {error}
+          </p>
+        )}
+        <footer className="nav-meta-actions">
+          <button type="button" disabled={busy} onClick={close}>
+            取消
+          </button>
+          <button
+            type="button"
+            className="primary"
+            data-testid="project-remove-confirm"
+            disabled={busy}
+            onClick={confirm}
+          >
+            {busy ? "正在移除…" : "从桌面移除"}
+          </button>
+        </footer>
+      </div>
     </Dialog>
   );
 }

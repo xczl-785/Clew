@@ -20,6 +20,7 @@ import { Ask, Dialog, IB, Icon, Mark, Message, Rich } from "./parts";
 import { Divider } from "./resize";
 import { useDrawerFocus } from "./drawer-focus";
 import {
+  ProjectRemoveDialog,
   RenameDialog,
   ThreadMenu,
   WorkbenchNav,
@@ -2904,52 +2905,17 @@ function App() {
         </div>
       )}
       {dlg === "remove-project" && removal && (
-        <Dialog
-          label="从桌面移除项目"
-          size="compact"
-          description={removal.label}
+        <ProjectRemoveDialog
+          label={removal.label}
+          path={projects.find((project) => project.id === removal.id)?.path}
+          busy={removeBusy}
+          error={removeError}
+          confirm={() => void confirmRemove()}
           close={() => {
-            if (!removeBusy) {
-              setRemoval(null);
-              dialog("");
-            }
+            setRemoval(null);
+            dialog("");
           }}
-        >
-          <div
-            className="project-remove-card"
-            aria-busy={removeBusy || undefined}
-          >
-            <p>
-              仅从此桌面的项目列表移除。不删除目录、会话历史或草稿。重新打开原目录即可恢复。
-            </p>
-            {removeError && (
-              <p className="inline-error" role="alert">
-                {removeError}
-              </p>
-            )}
-            <div className="project-remove-actions">
-              <button
-                type="button"
-                disabled={removeBusy}
-                onClick={() => {
-                  setRemoval(null);
-                  dialog("");
-                }}
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                className="primary"
-                data-testid="project-remove-confirm"
-                disabled={removeBusy}
-                onClick={() => void confirmRemove()}
-              >
-                {removeBusy ? "正在移除…" : "从桌面移除"}
-              </button>
-            </div>
-          </div>
-        </Dialog>
+        />
       )}
       {p && dlg === "usage" && (
         <UsagePanel
@@ -3162,7 +3128,6 @@ function App() {
         <RenameDialog
           kind={mg.kind}
           name={menuName}
-          targetName={mg.name}
           onName={setMenuName}
           busy={metaBusy}
           error={metaProblem}

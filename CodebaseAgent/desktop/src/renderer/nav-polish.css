@@ -263,54 +263,9 @@
 .nav-thread-menu button:focus {
   background: var(--surface-active);
 }
-.nav-rename {
-  display: grid;
-  gap: 9px;
-  padding: 15px 17px 16px;
-}
-.nav-rename label {
-  display: grid;
-  gap: 6px;
-}
-.nav-rename input {
-  padding: 7px 9px;
-  border: 1px solid var(--edge);
-  border-radius: 6px;
-  width: 100%;
-  background: var(--bg);
-}
-.nav-rename p {
-  margin: 0;
-}
-.nav-dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 8px;
-  margin-top: 4px;
-}
-.nav-dialog-actions button {
-  padding: 5px 9px;
-  border: 1px solid var(--edge);
-}
-
 .nav-archived-caption {
   padding-block: 3px;
   font-size: 12px;
-}
-.project-remove-card {
-  padding: 0 16px 15px;
-}
-.project-remove-card p {
-  margin: 0 0 12px;
-}
-.project-remove-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-}
-.project-remove-actions button {
-  padding: 6px 10px;
 }
 .archived-badge {
   border-inline-start: 2px solid var(--edge);
