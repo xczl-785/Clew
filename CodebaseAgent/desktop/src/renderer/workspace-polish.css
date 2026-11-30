@@ -270,17 +270,6 @@
   width: 32px;
   height: 32px;
 }
-.compose-key-hint {
-  color: var(--text-muted);
-  font-size: 12px;
-  line-height: 18px;
-  padding-inline: var(--desk-4);
-  white-space: nowrap;
-}
-.composer-wrap:is([data-phase="approval"], [data-phase="busy"])
-  .compose-key-hint {
-  display: none;
-}
 .compose-phase {
   display: inline-flex;
   align-items: center;
@@ -386,9 +375,6 @@
   }
   .app.review-on .conversation .welcome {
     padding-block: var(--desk-8);
-  }
-  .conversation .compose-key-hint {
-    display: none;
   }
 }
 @media (max-height: 580px) {

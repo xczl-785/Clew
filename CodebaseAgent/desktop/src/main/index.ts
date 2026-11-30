@@ -15,6 +15,7 @@ import { checkedWebLink } from "./web-link.ts";
 import { sameProject } from "./identity.ts";
 import { Peer, query } from "./transport.ts";
 import { DesktopStore } from "./store.ts";
+import { sessionArgs, sessionProfile } from "./session-profile.ts";
 import { readCatalogRevision } from "./catalog-revision.ts";
 import { ProjectSessionGate } from "./project-session-gate.ts";
 import {
@@ -95,7 +96,10 @@ function ownsThread(repo: string, id: string) {
 async function openSession(
   projectKey: unknown,
   thread?: unknown,
+  requestedProfile?: unknown,
+  ...extra: unknown[]
 ): Promise<Session> {
+  if (extra.length) throw Error("invalid_session_request");
   const p = project(projectKey);
   const tid = thread === undefined ? undefined : threadId(thread);
   const finishSession = projectSessions.beginSession(p.id);
@@ -105,13 +109,15 @@ async function openSession(
     // Reserve synchronously before this probe, so remove cannot win while an
     // in-flight open is between the catalog and actual child creation.
     if (tid && (await owns(tid)).exists !== true) throw Error("missing_thread");
+    const profile =
+      requestedProfile === undefined
+        ? undefined
+        : await sessionProfile(requestedProfile, () =>
+            query(bin, { op: "settings", repo: p.path }),
+          );
     if (closing || sessions.size >= 16) throw Error("session_limit");
     const id = randomUUID(),
-      args = [
-        "app-server",
-        "--stdio",
-        ...(tid ? ["--resume", tid] : ["--repo", p.path]),
-      ];
+      args = sessionArgs(p.path, tid, profile);
     const child = new Peer(bin, args, p.path, (f) => sendFrame(id, f));
     sessions.set(id, child);
     void child.done.then(() => {

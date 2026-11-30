@@ -26,7 +26,8 @@ import {
   WorkbenchNav,
   type ThreadAction,
 } from "./WorkbenchNav";
-import { Extensions, FileReference, InlineReferences } from "./Extensions";
+import { Extensions, InlineReferences } from "./Extensions";
+import { ComposerToolbar } from "./ComposerToolbar";
 import { ReviewPane, errText } from "./review";
 import { ConversationFindBar, useConversationFind } from "./conversation-find";
 import { UsagePanel } from "./UsagePanel";
@@ -63,6 +64,8 @@ type View = {
   base?: History;
   archiveState?: "active" | "archived" | "unavailable";
   writerConflict?: boolean;
+  /** Desktop-only choice for the next sidecar open of this view, not shared configuration. */
+  launchProfile?: string;
   busy?: boolean;
   error?: string;
 };
@@ -82,6 +85,10 @@ const apiError = (e: unknown) => {
   if (/project_has_open_sessions?/.test(s))
     return "该项目有已打开或正在连接的会话。请先切回相关会话，从顶栏释放会话后再移除。";
   if (/project_removal_in_progress/.test(s)) return "正在移除项目，请稍候。";
+  if (/\b(?:invalid_model_profile|model_profile_unavailable)\b/.test(s))
+    return "选择的模型配置已无法打开。草稿仍在，请在「模型配置」里重新选择或使用共享默认。";
+  if (/\bmodel_credentials_unavailable\b/.test(s))
+    return "桌面尚不能确认所选模型的凭据。草稿仍在，请核对凭据或选择其他配置。";
   if (isWriterConflict(s))
     return "本次未能执行：另一个客户端当时在使用。若在此桌面，请从顶栏释放；若在 TUI 或另一客户端，请在那边结束或释放后重试。";
   return s;
@@ -112,6 +119,11 @@ function Conversation({
   findBlocked,
   prepareFind,
   openProject,
+  openComposerProject,
+  chooseComposerProject,
+  composerProjects,
+  openSkills,
+  setLaunchProfile,
   projectOpening,
   composeFocus,
   consumeComposeFocus,
@@ -144,6 +156,11 @@ function Conversation({
   composeFocus: number;
   consumeComposeFocus: () => void;
   openProject: () => void;
+  openComposerProject: () => void;
+  chooseComposerProject: (id: string) => void;
+  composerProjects: Project[];
+  openSkills: () => void;
+  setLaunchProfile: (id?: string) => void;
   prev: () => void;
   historyBusy: boolean;
   queue: string[];
@@ -317,6 +334,30 @@ function Conversation({
     } finally {
       setApproving((a) => a.filter((x) => x !== id));
     }
+  };
+  const beginReference = () => {
+    const editor = input.current;
+    const original = editor?.value ?? draft;
+    const a = editor?.selectionStart ?? original.length,
+      b = editor?.selectionEnd ?? a;
+    return (path: string) => {
+      // A native chooser can return after switching views or editing this draft.
+      // Do not overwrite either a different editor or later input.
+      if (!editor?.isConnected || editor.disabled || editor.value !== original)
+        return;
+      const left = original.slice(0, a),
+        right = original.slice(b),
+        addition =
+          (left && !/\s$/.test(left) ? " " : "") +
+          path +
+          (right && !/^\s/.test(right) ? " " : "");
+      change(left + addition + right);
+      requestAnimationFrame(() => {
+        if (!editor.isConnected || editor.disabled) return;
+        editor.focus({ preventScroll: true });
+        editor.setSelectionRange(a + addition.length, a + addition.length);
+      });
+    };
   };
   const title = v?.label || s.title || "新对话";
   return (
@@ -636,6 +677,7 @@ function Conversation({
                   ref={input}
                   rows={1}
                   aria-describedby="compose-hint"
+                  title="Shift + Enter 换行"
                   disabled={!project || lockedHistory}
                   placeholder={
                     project
@@ -669,104 +711,118 @@ function Conversation({
                     onChange={change}
                   />
                 )}
-                <div className="compose-bar">
-                  {project && !lockedHistory && (
-                    <FileReference
-                      key={v?.key || project.id}
-                      projectId={project.id}
-                      onInsert={(path) => {
-                        const el = input.current;
-                        const a = el?.selectionStart ?? draft.length,
-                          b = el?.selectionEnd ?? a,
-                          left = draft.slice(0, a),
-                          right = draft.slice(b),
-                          str =
-                            (left && !/\s$/.test(left) ? " " : "") +
-                            path +
-                            (right && !/^\s/.test(right) ? " " : "");
-                        change(left + str + right);
-                        requestAnimationFrame(() => {
-                          el?.focus();
-                          el?.setSelectionRange(a + str.length, a + str.length);
-                        });
-                      }}
-                    />
-                  )}
-                  {waiting && !running && (
-                    <span className="compose-phase" role="status">
-                      正在准备会话
-                    </span>
-                  )}
-                  {running && (
-                    <span
-                      className="compose-phase"
-                      role="status"
-                      data-state={state}
-                    >
-                      <span aria-hidden="true" />
-                      {s.asks.length
-                        ? "等待审批"
-                        : s.status === "finishing"
-                          ? "正在收尾"
-                          : "执行中"}
-                    </span>
-                  )}
-                  <span
-                    className="compose-key-hint"
-                    id="compose-hint"
-                    hidden={lockedHistory}
-                  >
-                    Shift + Enter 换行
-                  </span>
-                  <span className="grow" />
-                  {running && (
-                    <button
-                      type="button"
-                      className="queue-add"
-                      data-testid="queue-add"
-                      disabled={!canSubmit || usageCommand}
-                      onClick={() => {
-                        if (!usageCommand) queueItem(draft);
-                      }}
-                    >
-                      排到下一轮
-                    </button>
-                  )}
-                  {running && v?.sid && (
-                    <button
-                      data-testid="stop"
-                      className="round stop"
-                      title="停止"
-                      aria-label="停止"
-                      type="button"
-                      disabled={s.turn === null}
-                      onClick={() => {
-                        if (s.turn !== null && v.sid) {
-                          pauseQueue(v.sid);
-                          void api
-                            .interrupt(v.sid, s.turn)
-                            .catch((e) => showErr(apiError(e)));
+                <ComposerToolbar
+                  project={project}
+                  projects={composerProjects}
+                  fresh={!v?.tid && !s.thread && !hasOwner && empty}
+                  locked={lockedHistory}
+                  connected={hasOwner}
+                  waiting={waiting || historyBusy}
+                  opening={projectOpening}
+                  profile={v?.launchProfile}
+                  setProfile={setLaunchProfile}
+                  onProject={chooseComposerProject}
+                  onOpenProject={openComposerProject}
+                  onSkills={openSkills}
+                  beginReference={beginReference}
+                  onReferenceError={showErr}
+                  phase={
+                    <>
+                      {waiting && !running && (
+                        <span className="compose-phase" role="status">
+                          正在准备会话
+                        </span>
+                      )}
+                      {running && (
+                        <span
+                          className="compose-phase"
+                          role="status"
+                          data-state={state}
+                        >
+                          <span aria-hidden="true" />
+                          {s.asks.length
+                            ? "等待审批"
+                            : s.status === "finishing"
+                              ? "正在收尾"
+                              : "执行中"}
+                        </span>
+                      )}
+                    </>
+                  }
+                  actions={
+                    <>
+                      {running && (
+                        <button
+                          type="button"
+                          className="queue-add"
+                          data-testid="queue-add"
+                          aria-label="排到下一轮"
+                          title="排到下一轮"
+                          disabled={!canSubmit || usageCommand}
+                          onClick={() => {
+                            if (!usageCommand) queueItem(draft);
+                          }}
+                        >
+                          <svg
+                            width="15"
+                            height="15"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.6"
+                            strokeLinecap="round"
+                            aria-hidden="true"
+                          >
+                            <path d="M4 6h14M4 11h10M4 16h6m6-2v6m-3-3h6" />
+                          </svg>
+                          <span>排到下一轮</span>
+                        </button>
+                      )}
+                      {running && v?.sid && (
+                        <button
+                          data-testid="stop"
+                          className="round stop"
+                          title="停止"
+                          aria-label="停止"
+                          type="button"
+                          disabled={s.turn === null}
+                          onClick={() => {
+                            if (s.turn !== null && v.sid) {
+                              pauseQueue(v.sid);
+                              void api
+                                .interrupt(v.sid, s.turn)
+                                .catch((e) => showErr(apiError(e)));
+                            }
+                          }}
+                        >
+                          <Icon n="stop" size={14} />
+                        </button>
+                      )}
+                      <button
+                        className="round send"
+                        type="submit"
+                        data-testid="send"
+                        aria-label={
+                          usageCommand
+                            ? "打开用量"
+                            : running
+                              ? "插入指示"
+                              : "发送"
                         }
-                      }}
-                    >
-                      <Icon n="stop" size={14} />
-                    </button>
-                  )}
-                  <button
-                    className="round send"
-                    type="submit"
-                    data-testid="send"
-                    aria-label={
-                      usageCommand ? "打开用量" : running ? "插入指示" : "发送"
-                    }
-                    title={
-                      usageCommand ? "打开用量" : running ? "插入指示" : "发送"
-                    }
-                    disabled={!canSubmit && !usageCommand}
-                  >
-                    <Icon n="send" size={16} />
-                  </button>
-                </div>
+                        title={
+                          usageCommand
+                            ? "打开用量"
+                            : running
+                              ? "插入指示"
+                              : "发送"
+                        }
+                        disabled={!canSubmit && !usageCommand}
+                      >
+                        <Icon n="send" size={16} />
+                      </button>
+                    </>
+                  }
+                />
               </form>
             </div>
           </div>
@@ -1420,8 +1476,9 @@ function App() {
       if (seq === settingReq.current) setSettingsBusy(false);
     }
   };
-  const add = async () => {
+  const add = async (fromComposer = false) => {
     if (isAdd || removing.current) return;
+    const origin = liveSelection.current;
     adding(true);
     registryEpoch.current++;
     try {
@@ -1429,9 +1486,24 @@ function App() {
       if (q) {
         removedProjects.current.delete(q.id);
         setProjects((ps) => (ps.some((p) => p.id === q.id) ? ps : [...ps, q]));
-        navigateProject(q);
-        refreshProject(q.id, archiveView(q.id), true);
-        setReviews(false);
+        const inOriginalView =
+          liveSelection.current.sel === origin.sel &&
+          liveSelection.current.pid === origin.pid;
+        if (!fromComposer || inOriginalView) {
+          const key = navigateProject(q, fromComposer);
+          if (fromComposer) {
+            setFocusConversation((old) => ({
+              key,
+              revision: (old?.revision || 0) + 1,
+            }));
+          }
+          setReviews(false);
+        }
+        refreshProject(
+          q.id,
+          fromComposer && inOriginalView ? false : archiveView(q.id),
+          true,
+        );
       }
     } catch (e) {
       fail(apiError(e));
@@ -1525,6 +1597,28 @@ function App() {
       if (valid()) busyHist((o) => ({ ...o, [key]: false }));
     }
   };
+  const selectComposerProject = (id: string) => {
+    if (!canReadProject(id) || !v || v.busy || locks.current.has(v.key)) return;
+    const pr = projects.find((row) => row.id === id);
+    if (!pr) return;
+    const key = navigateProject(pr, true);
+    refreshProject(id, false, true);
+    setFocusConversation((old) => ({
+      key,
+      revision: (old?.revision || 0) + 1,
+    }));
+    setReviews(false);
+  };
+  const changeLaunchProfile = (id?: string) => {
+    if (!v || locks.current.has(v.key) || !canReadProject(v.pid)) return;
+    patchView(v.key, (current) =>
+      current.busy ||
+      (current.sid && live(current.sid).status !== "closed") ||
+      (current.archiveState && current.archiveState !== "active")
+        ? current
+        : { ...current, launchProfile: id },
+    );
+  };
   const execute = async (text?: string) => {
     if (
       !v ||
@@ -1552,6 +1646,7 @@ function App() {
         const opened: Session = await api.openSession(
           origin.pid,
           origin.tid || (sid && live(sid).thread) || undefined,
+          origin.launchProfile,
         );
         sid = opened.id;
         patchView(k, (o) => ({ ...o, sid, tid: opened.threadId || o.tid }));
@@ -2218,6 +2313,16 @@ function App() {
         release={() => void release()}
         review={() => setReviews((x) => !x)}
         openProject={() => void add()}
+        openComposerProject={() => void add(true)}
+        chooseComposerProject={selectComposerProject}
+        composerProjects={projects
+          .filter((project) => canReadProject(project.id))
+          .map((project) => ({
+            ...project,
+            name: ui.projectLabels?.[project.id] || project.name,
+          }))}
+        openSkills={() => dialog("skills")}
+        setLaunchProfile={changeLaunchProfile}
         prev={() => void previous()}
         historyBusy={!!historyBusy[sel]}
         queue={ui.queuedDrafts?.[dk] || []}

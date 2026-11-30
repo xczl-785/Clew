@@ -20,6 +20,7 @@ import { checkedWebLink } from "../src/main/web-link.ts";
 import { sameProject } from "../src/main/identity.ts";
 import { DesktopStore, checkedUI } from "../src/main/store.ts";
 import { ProjectSessionGate } from "../src/main/project-session-gate.ts";
+import { sessionProfile, sessionArgs } from "../src/main/session-profile.ts";
 import { readCatalogRevision } from "../src/main/catalog-revision.ts";
 import {
   archiveFailureAfterResume,
@@ -64,6 +65,108 @@ test("raw bytes split at every boundary, no loss or replacement in Unicode", () 
   d.eof();
   assert.deepEqual(v, [{ a: "测🙂" }, { b: 1 }]);
 });
+test("explicit startup selection uses one visible and credential-eligible profile; default does not query", async () => {
+  const options = [
+    { id: "local model; one argv", credentialStatus: "not_required" },
+    { id: "with-env", credentialStatus: "unverified" },
+    { id: "empty-env", credentialStatus: "env_missing" },
+    { id: "existing-keychain", credentialStatus: "unknown" },
+    { id: "absent-projection" },
+  ];
+  let reads = 0;
+  const settings = async () => {
+    reads++;
+    return { profiles: options };
+  };
+  assert.equal(await sessionProfile(undefined, settings), undefined);
+  for (const raw of [
+    null,
+    "",
+    " ",
+    {},
+    true,
+    "--resume",
+    "profile\n",
+    "a".repeat(513),
+  ])
+    await assert.rejects(
+      sessionProfile(raw, settings),
+      /invalid_model_profile/,
+    );
+  assert.equal(reads, 0);
+  assert.equal(await sessionProfile(options[0].id, settings), options[0].id);
+  assert.equal(await sessionProfile("with-env", settings), "with-env");
+  await assert.rejects(
+    sessionProfile("not-visible", settings),
+    /model_profile_unavailable/,
+  );
+  await assert.rejects(
+    sessionProfile("with-env", async () => ({
+      profiles: [options[1], options[1]],
+    })),
+    /model_profile_unavailable/,
+  );
+  await assert.rejects(
+    sessionProfile("with-env", async () => null),
+    /model_profile_unavailable/,
+  );
+  for (const id of ["empty-env", "existing-keychain", "absent-projection"])
+    await assert.rejects(
+      sessionProfile(id, settings),
+      /model_credentials_unavailable/,
+    );
+  await assert.rejects(
+    sessionProfile("with-env", async () => {
+      throw Error("settings_unavailable");
+    }),
+    /settings_unavailable/,
+  );
+});
+
+test("startup args preserve the normal default and the exact managed resume prefix", () => {
+  const repo = process.cwd(),
+    id = "saved-thread",
+    profile = "one profile; $HOME";
+  assert.deepEqual(sessionArgs(repo), [
+    "app-server",
+    "--stdio",
+    "--repo",
+    repo,
+  ]);
+  assert.deepEqual(sessionArgs(repo, id), [
+    "app-server",
+    "--stdio",
+    "--resume",
+    id,
+  ]);
+  assert.deepEqual(sessionArgs(repo, undefined, profile), [
+    "app-server",
+    "--stdio",
+    "--repo",
+    repo,
+    "--profile",
+    profile,
+  ]);
+  const resume = sessionArgs(repo, id, profile);
+  assert.deepEqual(resume, [
+    "app-server",
+    "--stdio",
+    "--resume",
+    id,
+    "--profile",
+    profile,
+  ]);
+  assert.equal(
+    failureHint(
+      "Conversation recovery failed: ThreadAlreadyActive; original path retained: " +
+        path.join(repo, id + ".jsonl") +
+        "\n",
+      resume[3],
+    ),
+    "thread_already_active",
+  );
+});
+
 test("catalog revision is a read-only opaque hint for an optionally registered project", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "cba-revision-host-"));
   try {

@@ -649,7 +649,14 @@ try {
     path.join(f.repo, "review.txt"),
   );
   await by("composer-input").fill("");
-  await by("file-reference").click();
+  // Preserve the frozen visual-integrated-1 reference workflow, but verify
+  // the real Plus → reference path on builds with the current Composer.
+  if (await by("composer-add").isVisible()) {
+    await by("composer-add").click();
+    await by("composer-reference").click();
+  } else {
+    await by("file-reference").click();
+  }
   await page.waitForFunction(
     () =>
       document.querySelector('[data-testid="composer-input"]')?.value.trim() ===

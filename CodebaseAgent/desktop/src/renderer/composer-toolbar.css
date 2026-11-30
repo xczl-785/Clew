@@ -1,0 +1,235 @@
+/* Scope to the bottom controls. The main workbench owns the steady editor geometry. */
+.compose-sr {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.conversation .composer-toolbar,
+.composer-toolbar .compose-tools,
+.composer-toolbar .compose-config,
+.composer-toolbar .compose-submit {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--desk-4);
+}
+.composer-toolbar .compose-tools {
+  flex: 0 1 auto;
+}
+.composer-toolbar .compose-config,
+.composer-toolbar .compose-submit {
+  flex-shrink: 0;
+}
+.conversation .composer-toolbar .compose-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--desk-4);
+  height: 32px;
+  min-width: 32px;
+  padding-inline: var(--desk-8);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  border-radius: var(--desk-radius);
+}
+.conversation .composer-toolbar .compose-control:hover,
+.conversation .composer-toolbar .compose-control[aria-expanded="true"] {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+}
+.conversation .composer-toolbar .compose-control:disabled {
+  cursor: default;
+}
+.composer-toolbar .compose-control svg {
+  flex-shrink: 0;
+}
+.composer-toolbar .compose-control span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.composer-toolbar .compose-project-control {
+  max-width: 158px;
+}
+.composer-toolbar .compose-model-control {
+  max-width: 168px;
+}
+.composer-toolbar .compose-model-compact {
+  display: none;
+}
+.composer-toolbar .compose-permission-control {
+  flex-shrink: 0;
+}
+.composer-toolbar .compose-phase {
+  white-space: nowrap;
+}
+.conversation .composer-toolbar .queue-add svg {
+  display: none;
+}
+.compose-popup {
+  position: fixed;
+  z-index: 23;
+  display: grid;
+  align-content: start;
+  padding: 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 11px;
+  background: var(--canvas-raised);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-float);
+  overscroll-behavior: contain;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.compose-popup header {
+  padding: 6px 8px 4px;
+  font-size: 13px;
+  line-height: 19px;
+}
+.compose-popup-note,
+.compose-popup-save,
+.compose-popup-problem {
+  padding: 4px 8px;
+  font-size: 12px;
+  line-height: 18px;
+}
+.compose-popup-note,
+.compose-popup-save {
+  margin: 0;
+  color: var(--text-muted);
+}
+.compose-popup-problem {
+  margin: 4px 4px 0;
+  border-radius: var(--desk-radius);
+  background: var(--intent-danger-tint);
+  color: var(--intent-danger);
+  overflow-wrap: anywhere;
+}
+.compose-popup-problem button {
+  margin-inline-start: 4px;
+  min-height: 28px;
+  text-decoration: underline;
+}
+.compose-popup-rows {
+  display: grid;
+}
+.compose-popup-rows button {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  min-height: 38px;
+  padding: 6px 8px;
+  gap: 8px;
+  border-radius: var(--desk-radius);
+  text-align: start;
+}
+.compose-popup-rows button[aria-current="true"] {
+  background: var(--surface-active);
+}
+.compose-popup-rows button b,
+.compose-popup-rows button small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compose-popup-rows button b {
+  font-weight: 500;
+  font-size: 13px;
+  line-height: 18px;
+}
+.compose-popup-rows button small {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+.compose-popup-rows button > svg {
+  color: var(--text-muted);
+}
+.compose-popup :focus-visible {
+  outline-offset: -2px;
+}
+.compose-popup-form {
+  display: grid;
+  gap: 9px;
+  padding: 4px 8px 8px;
+}
+.compose-popup-form p,
+.compose-popup-scope {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-muted);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.compose-popup-scope {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.compose-popup-form label {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+  line-height: 18px;
+}
+.compose-popup-form select {
+  min-height: 32px;
+  min-width: 0;
+  width: 100%;
+  padding: 4px 6px;
+  color: var(--text-primary);
+  background: var(--canvas);
+  border: 1px solid var(--border-control);
+  border-radius: var(--desk-radius);
+  font: inherit;
+}
+.compose-popup-setting {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 9px;
+}
+.conversation .composer {
+  container: compose-width / inline-size;
+}
+@container compose-width (max-width: 390px) {
+  .conversation .composer-toolbar .compose-project-control {
+    width: 32px;
+    padding-inline: 0;
+  }
+  .composer-toolbar .compose-project-control :is(span, svg:last-child),
+  .composer-toolbar .compose-model-control :is(svg, .compose-model-full),
+  .composer-toolbar .compose-permission-control svg {
+    display: none;
+  }
+  .composer-toolbar .compose-model-compact {
+    display: inline;
+  }
+  .conversation .composer-toolbar .queue-add {
+    width: 32px;
+    height: 32px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding-inline: 0;
+  }
+  .conversation .composer-toolbar .queue-add span {
+    display: none;
+  }
+  .conversation .composer-toolbar .queue-add svg {
+    display: block;
+  }
+}
+@container compose-width (max-width: 260px) {
+  .composer-toolbar .compose-phase {
+    max-width: 50px;
+  }
+}
