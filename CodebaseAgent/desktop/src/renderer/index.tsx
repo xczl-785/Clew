@@ -791,6 +791,9 @@ function App() {
     [views, setViews] = useState<Record<string, View>>({}),
     [pages, setPages] = useState<Record<string, Page>>({}),
     [pendingPages, setPendingPages] = useState<Record<string, boolean>>({}),
+    [expandedProjects, setExpandedProjects] = useState<Set<string>>(
+      () => new Set(),
+    ),
     [archiveTabs, setArchiveTabs] = useState<Record<string, boolean>>({}),
     [removal, setRemoval] = useState<{ id: string; label: string } | null>(
       null,
@@ -847,7 +850,17 @@ function App() {
   const viewRefs = useRef(views);
   viewRefs.current = views;
   const recentView = useRef(new Map<string, string>());
+  // This is sidebar disclosure state, not the active project or saved UI.
+  const setProjectExpanded = (id: string, open: boolean) =>
+    setExpandedProjects((old) => {
+      if (old.has(id) === open) return old;
+      const next = new Set(old);
+      if (open) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   const selectView = (projectId: string, key: string) => {
+    setProjectExpanded(projectId, true);
     recentView.current.set(projectId, key);
     select(key);
   };
@@ -977,6 +990,14 @@ function App() {
         setPendingPages((ps) => ({ ...ps, [key]: false }));
       }
     }
+  };
+  const toggleProject = (id: string) => {
+    if (!canReadProject(id)) return;
+    const open = !expandedProjects.has(id);
+    setProjectExpanded(id, open);
+    // First open and reopening are explicit title-page requests; do not
+    // navigate, reload the conversation, or stop a running session.
+    if (open) void page(id, 0, archiveView(id));
   };
   const readArchiveState = async (id: string, key: string) => {
     const view = viewRefs.current[key];
@@ -1865,6 +1886,7 @@ function App() {
         ),
       );
       recentView.current.delete(id);
+      setProjectExpanded(id, false);
       setArchiveFailure((old) => (old?.projectId === id ? null : old));
       setArchiveTabs((old) => {
         const copy = { ...old };
@@ -2048,8 +2070,12 @@ function App() {
                 label: ui.projectLabels?.[pr.id] || pr.name,
                 loading: !!pendingPages[key],
                 hasMore: pages[key]?.nextOffset != null,
+                expanded: expandedProjects.has(pr.id),
                 archivedView,
-                rows: sideRows(pr, archivedView).map((r) => {
+                rows: (expandedProjects.has(pr.id)
+                  ? sideRows(pr, archivedView)
+                  : []
+                ).map((r) => {
                   const state = r.live ? live(r.live) : null;
                   return {
                     ...r,
@@ -2073,9 +2099,12 @@ function App() {
             onProject={(id) => {
               const pr = projects.find((x) => x.id === id);
               if (!pr) return;
-              if (id === pid) refreshProject(id, archiveView(id), true);
-              else navigateProject(pr);
+              if (id === pid) {
+                setProjectExpanded(id, true);
+                refreshProject(id, archiveView(id), true);
+              } else navigateProject(pr);
             }}
+            onToggleProject={toggleProject}
             onThread={(id, key) => {
               const pr = projects.find((x) => x.id === id);
               if (pr) {
@@ -2102,11 +2131,11 @@ function App() {
                 const pr = projects.find((x) => x.id === id);
                 if (!pr) return;
                 if (action === "archives") {
-                  const archived = id !== pid || !archiveView(id);
-                  if (id !== pid) navigateProject(pr);
+                  const archived = !archiveView(id);
+                  setProjectExpanded(id, true);
                   setArchiveTabs((old) => ({ ...old, [id]: archived }));
                   openNav(true);
-                  refreshProject(id, archived, true);
+                  void page(id, 0, archived);
                 } else askRemove(id, ui.projectLabels?.[id] || pr.name);
               }
             }}
