@@ -6,6 +6,7 @@
 
 | 材料 | 生命周期与用途 |
 | --- | --- |
+| [2026-11-30 CBA 本机 stdio 传输](2026-11-30-cba-stdio-transport-delivery.md) | 客户端背压、应答与事实、审批失败关闭的实际进程证据 |
 | [2026-11-30 CBA 应用宿主和 TUI 重构](2026-11-30-cba-ui-separation-delivery.md) | 进程内端口、第二消费者、实际入口与平台验证限制 |
 | [模型存储与应用根历史计划](model-access-storage-plan.md) | 已实施并验收的S0–S4边界和OpenCode固定版本调研，现行操作归本地数据指南 |
 | [2026-11-12 模型存储与应用根调整](2026-11-12-model-access-storage-delivery.md) | state/cache拆分、~/.cba根、维护脚本与Windows验证安装、保留数据搬迁及用户验收 |
