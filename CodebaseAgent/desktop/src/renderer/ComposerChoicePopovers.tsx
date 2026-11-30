@@ -98,7 +98,7 @@ export function LaunchModelChoices({
       available.unshift({
         id: "",
         label: "使用共享默认",
-        detail: (defaultProfile && labels.get(defaultProfile)) || undefined,
+        detail: defaultProfile ? labels.get(defaultProfile) : "未设置",
       });
     return { available, unavailable };
   }, [profiles, labels, needle, selected, defaultProfile, loaded]);
@@ -172,6 +172,7 @@ export function LaunchModelChoices({
           ref={search}
           data-compose-autofocus
           aria-label="搜索模型"
+          aria-describedby={id + "-scope"}
           data-testid="composer-model-search"
           placeholder="搜索模型或服务…"
           value={query}
@@ -187,13 +188,15 @@ export function LaunchModelChoices({
           onKeyDown={(e) => keys(e, true)}
         />
       </label>
+      <p className="compose-model-scope" id={id + "-scope"}>
+        本对话{label}生效 · 不改共享默认
+      </p>
       <div
         ref={results}
         className="compose-model-results"
         data-testid="composer-model-results"
       >
         {feedback}
-        <div className="compose-choice-section-title">{label}</div>
         {loaded && stale && (
           <p className="compose-choice-stale" role="status">
             原选项 {selectedProfile ? labels.get(selectedProfile.id) : selected}{" "}
@@ -278,7 +281,7 @@ export function LaunchModelChoices({
                   >
                     <span className="compose-choice-copy">
                       <b title={c.label}>{c.label}</b>
-                      <small>{c.detail}</small>
+                      <small title={c.detail}>{c.detail}</small>
                     </span>
                   </div>
                 ))}

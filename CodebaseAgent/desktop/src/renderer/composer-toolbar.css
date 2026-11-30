@@ -119,6 +119,30 @@
   font-size: 13px;
   line-height: 19px;
 }
+.compose-popup[data-popup-kind="reasoning"] {
+  padding: 6px;
+}
+.compose-popup[data-popup-kind="reasoning"] > header {
+  padding: 3px 7px 1px;
+}
+.compose-popup .compose-reasoning-panel {
+  gap: 4px;
+  padding: 2px 4px 4px;
+}
+.compose-reasoning-panel .compose-popup-scope {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-inline: 3px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+.compose-reasoning-panel .compose-effort-scope {
+  border-top: 1px solid var(--border-subtle);
+  padding: 3px 3px 0;
+  font-size: 11px;
+}
 .compose-popup-note,
 .compose-popup-save,
 .compose-popup-problem {

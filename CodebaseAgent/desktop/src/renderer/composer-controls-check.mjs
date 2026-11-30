@@ -25,6 +25,8 @@ try {
       path: "/fixture/linked-tree",
       name: "已有工作树",
     };
+    const pendingOnly =
+      new URLSearchParams(location.search).get("density") === "pending";
     let receiver,
       seq = 0,
       sidSeq = 0,
@@ -33,7 +35,7 @@ try {
       refuseResume = false,
       forceConflict = false,
       permission = "ask",
-      defaultProfile = "standard",
+      defaultProfile = pendingOnly ? null : "standard",
       effort = "low",
       explicitAvailable = true;
     const calls = {
@@ -97,7 +99,11 @@ try {
           model: "TTS fixture " + i,
           credentialStatus: "unknown",
         })),
-      ],
+      ].filter(
+        (model) =>
+          !pendingOnly ||
+          ["env_missing", "unknown"].includes(model.credentialStatus),
+      ),
     });
     const emit = (id, event) =>
       receiver?.({ id, frame: { kind: "event", seq: ++seq, event } });
@@ -942,7 +948,87 @@ try {
     await dismiss();
   }
   checks.push("narrow and stacked review popup bounds");
-  console.log(JSON.stringify({ passed: true, checks, searchGeometry }));
+  const firstPageDensity = [];
+  for (const [width, height, theme] of [
+    [420, 420, "light"],
+    [680, 510, "dark"],
+    [820, 650, "dark"],
+    [1330, 870, "light"],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.goto(
+      new URL("../../dist/renderer/index.html?density=pending", import.meta.url)
+        .href,
+    );
+    await by("composer-input").waitFor();
+    await page.evaluate(
+      (theme) => (document.documentElement.dataset.theme = theme),
+      theme,
+    );
+    const closeNav = page.getByRole("button", {
+      name: "关闭侧栏",
+      exact: true,
+    });
+    if (await closeNav.isVisible()) await closeNav.click();
+    await by("composer-model").click();
+    await waitFocus("composer-model-search");
+    const beforeSearch = await search.boundingBox();
+    await by("composer-unavailable-trigger").click();
+    await by("composer-unavailable-profile").first().waitFor();
+    assert.equal(
+      await profileOption("").locator("small").innerText(),
+      "未设置",
+    );
+    assert.equal(await choices.getByRole("option").count(), 1);
+    const density = await modelPanel().evaluate((el) => {
+      const viewport = el
+        .querySelector(".compose-model-results")
+        .getBoundingClientRect();
+      const rows = Array.from(
+        el.querySelectorAll('[data-testid="composer-unavailable-profile"]'),
+      );
+      return {
+        complete: rows.filter((row) => {
+          const r = row.getBoundingClientRect();
+          return r.top >= viewport.top - 1 && r.bottom <= viewport.bottom + 1;
+        }).length,
+        height: rows[0].getBoundingClientRect().height,
+        clips: el.scrollTop,
+        scopeCopies: el.innerText.match(/首次发送时/g)?.length || 0,
+        reasons: rows
+          .slice(0, 2)
+          .map((row) => row.querySelector("small").innerText),
+      };
+    });
+    assert(
+      density.complete >= 4,
+      width + "×" + height + ": " + JSON.stringify(density),
+    );
+    assert.equal(density.scopeCopies, 1);
+    assert.equal(density.clips, 0);
+    assert.deepEqual(density.reasons, [
+      "缺少所需的环境凭据",
+      "桌面未能确认凭据",
+    ]);
+    assert.equal((await search.boundingBox()).y, beforeSearch.y);
+    await search.fill("TTS fixture 131");
+    assert.equal((await search.boundingBox()).y, beforeSearch.y);
+    assert.equal(await by("composer-unavailable-profile").count(), 1);
+    firstPageDensity.push({
+      width,
+      height,
+      theme,
+      complete: density.complete,
+      rowHeight: density.height,
+    });
+    await dismiss();
+  }
+  checks.push(
+    "no shared default is explicit; each credential reason and at least four complete rows stay readable without moving the search header",
+  );
+  console.log(
+    JSON.stringify({ passed: true, checks, searchGeometry, firstPageDensity }),
+  );
 } finally {
   await browser.close();
 }
