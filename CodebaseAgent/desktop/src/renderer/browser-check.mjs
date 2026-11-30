@@ -66,7 +66,17 @@ await page.addInitScript(() => {
     seq = 0;
   const sent = [],
     opens = [],
-    listings = [];
+    listings = [],
+    childReads = [];
+  let oldChildResponse;
+  let delayFirstA = true;
+  let toolChildren = [];
+  const readChild = (id, name) => ({
+    id,
+    name,
+    state: "restorable",
+    model: "fixture",
+  });
   let directoryRevision = "initial";
   let finishStartup;
   const startupGate = new Promise((done) => {
@@ -99,6 +109,31 @@ await page.addInitScript(() => {
     sent,
     opens,
     listings,
+    childReads,
+    releaseOldChild: () =>
+      oldChildResponse({
+        items: [readChild("obsolete", "不应显示的迟到子记录")],
+        truncated: false,
+      }),
+    spawnChild: () => {
+      toolChildren = [readChild("child-b", "CLI 审计")];
+      emit("live-thread-b", {
+        thread: "thread-b",
+        type: "tool_invocation",
+        step: 1,
+        call: 1,
+        tool: "spawn_agent",
+      });
+      emit("live-thread-b", {
+        thread: "thread-b",
+        type: "tool_output",
+        step: 1,
+        call: 1,
+        content: "saved",
+        is_error: false,
+      });
+    },
+    failChildren: false,
     finishStartup,
     discover: () => {
       projects.push({ id: "fresh", name: "Fresh", path: "/fixtures/fresh" });
@@ -169,8 +204,9 @@ await page.addInitScript(() => {
     },
     send: async (id, text) => {
       sent.push({ id, text });
-      emit(id, { type: "turn_started" });
-      emit(id, { type: "input_recorded", content: text });
+      const thread = id === "live-thread-b" ? "thread-b" : "thread-a";
+      emit(id, { thread, type: "turn_started" });
+      emit(id, { thread, type: "input_recorded", content: text });
     },
     steer: async (id, turn, text) => sent.push({ id, text, steer: true }),
     interrupt: async (id) =>
@@ -194,7 +230,32 @@ await page.addInitScript(() => {
     }),
     openReviewFile: async () => {},
     skills: async () => ({ items: [], complete: true, diagnosticCount: 0 }),
-    childAgents: async () => ({ items: [], truncated: false }),
+    childAgents: async (pid, id) => {
+      childReads.push([pid, id]);
+      if (id === "thread-a" && delayFirstA) {
+        delayFirstA = false;
+        return new Promise((done) => {
+          oldChildResponse = done;
+        });
+      }
+      if (window.fixture.failChildren) throw Error("history_unavailable");
+      if (pid === "orchard" && id === "thread-a")
+        return { items: [readChild("child-a", "入口复核")], truncated: false };
+      return {
+        items: pid === "tools" && id === "thread-b" ? toolChildren : [],
+        truncated: false,
+      };
+    },
+    childHistory: async (pid, parent, child) => ({
+      entries: [
+        {
+          id: "child-entry",
+          kind: "assistant",
+          text: [pid, parent, child].join("/"),
+        },
+      ],
+      before: null,
+    }),
     chooseReference: async () => "docs/notes.md",
   };
 });
@@ -217,6 +278,22 @@ try {
   await page.evaluate(() => window.fixture.finishStartup());
   await page.getByText("从哪里开始？").waitFor();
   assert.equal(await by("send").isEnabled(), false);
+  assert.equal(
+    await by("skills").count(),
+    0,
+    "Skills must not occupy the global sidebar",
+  );
+  assert.equal(
+    await by("child-agents").count(),
+    0,
+    "agents must not occupy the global sidebar",
+  );
+  assert.equal(await by("thread-agents").count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.fixture.childReads), []);
+  await by("composer-add").click();
+  await by("composer-skills").click();
+  await page.getByRole("dialog", { name: "技能" }).waitFor();
+  await page.keyboard.press("Escape");
   const splitter = page.getByRole("separator", { name: "项目侧栏宽度" });
   await splitter.focus();
   const oldWidth = await page
@@ -278,9 +355,74 @@ try {
   assert.equal(await by("composer-input").inputValue(), "需要保留的草稿");
   await by("project-tools").click();
   await by("thread-thread-b").click();
+  await page.getByRole("heading", { name: "Build CLI" }).waitFor();
+  await page.waitForFunction(() =>
+    window.fixture.childReads.some(([, id]) => id === "thread-b"),
+  );
+  await page.evaluate(async () => {
+    window.fixture.releaseOldChild();
+    await new Promise((done) =>
+      requestAnimationFrame(() => requestAnimationFrame(done)),
+    );
+  });
+  assert.equal(
+    await by("thread-agents").count(),
+    0,
+    "an empty parent must not receive a late sibling result",
+  );
+  assert.equal(await page.getByText("此会话没有保存子代理记录。").count(), 0);
   await by("project-orchard").click();
   await page.getByRole("heading", { name: "审阅应用入口" }).waitFor();
   assert.equal(await by("composer-input").inputValue(), "需要保留的草稿");
+  await by("thread-agents").click();
+  const agentsDialog = page.getByRole("dialog", { name: "子代理" });
+  await agentsDialog.getByRole("button", { name: /入口复核/ }).click();
+  await agentsDialog
+    .getByText("orchard/thread-a/child-a", { exact: true })
+    .waitFor();
+  await page.keyboard.press("Escape");
+  await agentsDialog.getByRole("button", { name: /入口复核/ }).waitFor();
+  await page.evaluate(() => {
+    window.fixture.failChildren = true;
+  });
+  await agentsDialog.getByRole("button", { name: "刷新" }).click();
+  await agentsDialog.getByText("无法读取子代理记录。").waitFor();
+  assert.equal(
+    await agentsDialog.getByText("此会话没有保存子代理记录。").count(),
+    0,
+  );
+  await page.evaluate(() => {
+    window.fixture.failChildren = false;
+  });
+  await agentsDialog.getByRole("button", { name: "重试" }).click();
+  await agentsDialog
+    .getByText("无法读取子代理记录。")
+    .waitFor({ state: "hidden" });
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(
+    () => document.activeElement?.dataset.testid === "thread-agents",
+  );
+  await page.setViewportSize({ width: 820, height: 650 });
+  await by("review-toggle").click();
+  assert.equal(
+    await by("thread-agents").getByText("子代理", { exact: true }).isVisible(),
+    false,
+    "compact three-pane header must not grow by the text width",
+  );
+  assert.deepEqual(
+    await by("thread-agents").evaluate((button) => {
+      const action = button.getBoundingClientRect();
+      const header = button.closest(".thread-head").getBoundingClientRect();
+      const title = button
+        .closest(".thread-head")
+        .querySelector("h1")
+        .getBoundingClientRect();
+      return { inside: action.right <= header.right, title: title.width > 32 };
+    }),
+    { inside: true, title: true },
+  );
+  await by("review-toggle").click();
+  await page.setViewportSize({ width: 1180, height: 800 });
   const menu = page.getByRole("button", { name: "整理当前会话" });
   await menu.click();
   await page.getByRole("menuitem", { name: "重命名" }).click();
@@ -426,6 +568,69 @@ try {
   await snap("03-review-dark");
   await by("release-session").click();
   await by("release-session").waitFor({ state: "detached" });
+  // An initial error must be retriable without a pretend empty or a read-only
+  // entry for unconfirmed children. The selected saved parent owns its result.
+  await page.evaluate(() => {
+    window.fixture.failChildren = true;
+  });
+  await by("project-tools").click();
+  await by("thread-thread-b").click();
+  await page.getByText("无法读取子代理记录。").waitFor();
+  assert.equal(await by("thread-agents").count(), 0);
+  assert.equal(await page.getByText("此会话没有保存子代理记录。").count(), 0);
+  await page.evaluate(() => {
+    window.fixture.failChildren = false;
+  });
+  await page.getByRole("button", { name: "重试", exact: true }).click();
+  await page.getByText("无法读取子代理记录。").waitFor({ state: "hidden" });
+  await by("composer-input").fill("让子代理复核");
+  await by("send").click();
+  await by("stop").waitFor();
+
+  const listReads = () =>
+    page.evaluate(
+      () =>
+        window.fixture.childReads.filter(
+          ([p, id]) => p === "tools" && id === "thread-b",
+        ).length,
+    );
+  const beforeLongStream = await listReads();
+  await page.evaluate(() => {
+    for (let i = 0; i < 45; i++)
+      window.fixture.emit("live-thread-b", {
+        thread: "thread-b",
+        type: "preview",
+        text: "持续输出 " + i,
+      });
+  });
+  await page.getByText("持续输出 44", { exact: true }).waitFor();
+  assert.equal(
+    await listReads(),
+    beforeLongStream,
+    "preview deltas do not rescan the catalog",
+  );
+  await page.evaluate(() => window.fixture.spawnChild());
+  await by("thread-agents").waitFor();
+  assert.equal(await listReads(), beforeLongStream + 1);
+  await by("stop").waitFor();
+  await by("thread-agents").click();
+  await agentsDialog.getByRole("button", { name: /CLI 审计/ }).click();
+  await agentsDialog
+    .getByText("tools/thread-b/child-b", { exact: true })
+    .waitFor();
+  assert.equal(
+    await agentsDialog
+      .getByText("orchard/thread-a/child-a", { exact: true })
+      .count(),
+    0,
+  );
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await by("stop").click();
+  await by("stop").waitFor({ state: "detached" });
+  await by("release-session").click();
+  await by("project-orchard").click();
+  await by("thread-thread-a").click();
   await by("new-thread").click();
   await page.getByText("从哪里开始？").waitFor();
   assert.equal(
@@ -554,6 +759,9 @@ try {
         "external discovery preserves multiple groups; reopening refreshes another group",
         "narrow viewport disclosure does not dismiss navigation",
         "rename labels original target and never switches content",
+        "Skills only from the composer; child discovery matches a saved parent and discards stale replies",
+        "unknown child records are retriable; actual tool output reveals current-session records without polling during a long stream",
+        "child detail reads correct parent/id; Escape returns in order to focused entry",
         "deferred streaming preserves an older read position",
         "compact review preserves dock, inline Escape, long-line layout",
         "no-project CTA and bounded auto-growing composer",

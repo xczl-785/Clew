@@ -999,20 +999,6 @@ dialog::backdrop {
   width: 24px;
 }
 
-.nav-tools {
-  display: flex;
-  gap: 4px;
-  padding: 0 0 3px;
-}
-.nav-tools > button {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 12px;
-  color: var(--muted);
-  padding: 4px 8px;
-}
-
 .queued {
   border: 1px solid var(--line);
   background: var(--panel);

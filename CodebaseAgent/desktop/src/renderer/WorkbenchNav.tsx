@@ -49,8 +49,6 @@ type NavProps = {
   onOpen: () => void;
   onRefreshProjects: () => void;
   onSearch: () => void;
-  onSkills: () => void;
-  onAgents: () => void;
   onSettings: () => void;
 };
 type RowTriggers = {
@@ -291,8 +289,6 @@ export function WorkbenchNav({
   onOpen,
   onRefreshProjects,
   onSearch,
-  onSkills,
-  onAgents,
   onSettings,
 }: NavProps) {
   const mac = /mac/i.test(navigator.platform);
@@ -485,18 +481,6 @@ export function WorkbenchNav({
         })}
       </div>
       <footer className="nav-footer">
-        {!!activeId && (
-          <div className="nav-tools">
-            <button data-testid="skills" onClick={onSkills}>
-              <Icon n="layers" size={15} />
-              技能
-            </button>
-            <button data-testid="child-agents" onClick={onAgents}>
-              <Icon n="branch" size={15} />
-              子代理
-            </button>
-          </div>
-        )}
         <button
           data-testid="settings"
           onClick={onSettings}

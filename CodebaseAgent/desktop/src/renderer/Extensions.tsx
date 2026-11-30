@@ -238,24 +238,95 @@ function ChildLog({
     </div>
   );
 }
-function Children({
+type ChildCatalog = {
+  value?: Agents;
+  loading: boolean;
+  error: boolean;
+};
+const unread: ChildCatalog = { loading: true, error: false };
+
+/** Scoped saved records, not a live scheduler. Never probe a blank draft.
+ * A real collaboration fact can invalidate an in-flight read once; do not
+ * accumulate a query per stream frame or let an old parent update this one. */
+export function useChildCatalog(
+  pid: string | undefined,
+  parent: string | undefined,
+  revision: number,
+): ChildCatalog & { refresh: () => void } {
+  const [view, save] = useState<{
+    pid: string;
+    parent: string;
+    catalog: ChildCatalog;
+  }>();
+  const query = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    if (!pid || !parent) return;
+    let open = true,
+      reading = false,
+      again = false;
+    const publish = (update: (old?: Agents) => ChildCatalog) => {
+      if (open)
+        save((last) => ({
+          pid,
+          parent,
+          catalog: update(
+            last?.pid === pid && last.parent === parent
+              ? last.catalog.value
+              : undefined,
+          ),
+        }));
+    };
+    const read = async () => {
+      if (!open) return;
+      if (reading) {
+        again = true;
+        return;
+      }
+      reading = true;
+      publish((value) => ({ value, loading: true, error: false }));
+      try {
+        const value = await window.cba.childAgents(pid, parent);
+        publish(() => ({ value, loading: false, error: false }));
+      } catch {
+        publish((value) => ({ value, loading: false, error: true }));
+      } finally {
+        reading = false;
+        if (again) {
+          again = false;
+          void read();
+        }
+      }
+    };
+    query.current = () => void read();
+    return () => {
+      open = false;
+      query.current = () => {};
+    };
+  }, [pid, parent]);
+  useEffect(() => {
+    query.current();
+  }, [pid, parent, revision]);
+
+  const current =
+    view?.pid === pid && view?.parent === parent ? view?.catalog : undefined;
+  return { ...(current ?? unread), refresh: () => query.current() };
+}
+
+export function ChildRecords({
   pid,
   parent,
+  catalog,
   close,
 }: {
   pid: string;
   parent: string;
+  catalog: ReturnType<typeof useChildCatalog>;
   close: () => void;
 }) {
-  const [epoch, refresh] = useState(0),
-    [child, select] = useState<Child | null>(null),
-    retry = () => refresh((n) => n + 1);
+  const [child, select] = useState<Child | null>(null);
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
   const returnFocus = useRef("");
-  const res = useLoad<Agents>(
-    () => window.cba.childAgents(pid, parent),
-    [pid, parent, epoch],
-  );
   const back = () => {
     if (child) returnFocus.current = child.id;
     select(null);
@@ -286,18 +357,23 @@ function Children({
         <div className="ext-body ext-surface">
           <div className="ext-toolbar">
             <span>已保存的记录</span>
-            <Refresh busy={"loading" in res} action={retry} />
+            <Refresh busy={catalog.loading} action={catalog.refresh} />
           </div>
-          {!("value" in res) ? (
-            <Pending error={"error" in res} retry={retry} topic="子代理记录" />
-          ) : (
+          {(catalog.error || !catalog.value) && (
+            <Pending
+              error={catalog.error}
+              retry={catalog.refresh}
+              topic="子代理记录"
+            />
+          )}
+          {catalog.value && (
             <>
-              {res.value.truncated && (
+              {catalog.value.truncated && (
                 <p className="ext-notice ext-warning">仅显示前 256 条记录。</p>
               )}
-              {res.value.items.length ? (
+              {catalog.value.items.length ? (
                 <ul className="ext-list ext-agents">
-                  {res.value.items.map((c) => (
+                  {catalog.value.items.map((c) => (
                     <li key={c.id}>
                       <button
                         type="button"
@@ -321,11 +397,11 @@ function Children({
                     </li>
                   ))}
                 </ul>
-              ) : (
+              ) : !catalog.loading && !catalog.error ? (
                 <p className="ext-notice ext-state">
                   此会话没有保存子代理记录。
                 </p>
-              )}
+              ) : null}
             </>
           )}
         </div>
@@ -333,42 +409,21 @@ function Children({
     </Dialog>
   );
 }
-export function Extensions({
+export function SkillsCatalog({
   projectId,
-  threadId,
-  mode,
-  onClose,
+  close,
 }: {
   projectId: string;
-  threadId?: string;
-  mode: "skills" | "agents";
-  onClose: () => void;
+  close: () => void;
 }) {
-  if (mode === "skills")
-    return (
-      <Dialog
-        label="技能"
-        size="wide"
-        close={onClose}
-        description="查看当前项目发现的技能及其启用状态。"
-      >
-        <Skills key={projectId} pid={projectId} />
-      </Dialog>
-    );
-  if (threadId)
-    return (
-      <Children
-        key={projectId + "|" + threadId}
-        pid={projectId}
-        parent={threadId}
-        close={onClose}
-      />
-    );
   return (
-    <Dialog label="子代理" size="compact" close={onClose}>
-      <div className="ext-body ext-surface">
-        <p className="ext-notice ext-state">先选择一条已保存的会话。</p>
-      </div>
+    <Dialog
+      label="技能"
+      size="wide"
+      close={close}
+      description="查看当前项目发现的技能及其启用状态。"
+    >
+      <Skills key={projectId} pid={projectId} />
     </Dialog>
   );
 }
