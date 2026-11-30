@@ -8,9 +8,8 @@ use codebase_agent::i18n::{LocaleSnapshot, Text, messages};
 use codebase_agent::usage::{UsageSample, UsageSnapshot, billed_input_tokens};
 use codebase_agent::{
     Agent, CompactionOutcome, Compactor, ContextTokenSource, ConversationCatalog, Model,
-    ObservationDeliveryError, RestoredConversationEntry, RestoredSessionView, RunObservation,
-    RunObserver, TaskKind, ThreadRecoveryEvent, ToolExecutor, TraceEvent, TurnCancellation,
-    TurnError,
+    RestoredConversationEntry, RestoredSessionView, RunObservation, RunObserver, TaskKind,
+    ThreadRecoveryEvent, ToolExecutor, TraceEvent, TurnCancellation, TurnError,
 };
 use crossterm::cursor::SetCursorStyle;
 use crossterm::event::{
@@ -22,7 +21,7 @@ use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
-use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use futures::{FutureExt, Stream, StreamExt};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -102,12 +101,13 @@ mod steering_tests;
 mod timeline_segment_tests;
 use conversation::{ContentFormat, Conversation, DeliveryState, DisplayMessage};
 
-mod content_channel;
 #[cfg(test)]
 mod content_tests;
 #[cfg(test)]
 mod performance_tests;
-pub use content_channel::{ObservationReceiver, observation_channel};
+#[cfg(test)]
+use crate::application_host::content_channel::{self, observation_channel};
+use crate::application_host::{SessionPort, TurnCompletion, TurnRequest};
 
 struct EventReader {
     events: UnboundedReceiver<io::Result<Event>>,
@@ -483,8 +483,7 @@ impl TerminalHost {
     }
     pub async fn run_agent<M, T, C>(
         &mut self,
-        mut agent: Agent<M, T, C>,
-        mut observations: ObservationReceiver,
+        mut session: SessionPort<M, T, C>,
         metadata: TuiMetadata,
         managed: Option<ManagedTuiContext>,
         preferences: &mut TuiPreferences,
@@ -494,15 +493,7 @@ impl TerminalHost {
         T: ToolExecutor,
         C: Compactor,
     {
-        run_loop(
-            self,
-            &mut agent,
-            &mut observations,
-            metadata,
-            managed.as_ref(),
-            preferences,
-        )
-        .await
+        run_loop(self, &mut session, metadata, managed.as_ref(), preferences).await
     }
     fn locale(&self) -> LocaleSnapshot {
         self.language
@@ -543,8 +534,7 @@ impl Drop for TerminalHost {
 
 async fn run_loop<M, T, C>(
     host: &mut TerminalHost,
-    agent: &mut Agent<M, T, C>,
-    observations: &mut ObservationReceiver,
+    session: &mut SessionPort<M, T, C>,
     mut metadata: TuiMetadata,
     managed: Option<&ManagedTuiContext>,
     preferences: &mut TuiPreferences,
@@ -554,7 +544,7 @@ where
     T: ToolExecutor,
     C: Compactor,
 {
-    let _approval_scope = ApprovalSessionGuard(agent.approval_session());
+    let _approval_scope = session.approval_scope();
     let TerminalHost {
         terminal,
         search_cursor,
@@ -573,11 +563,11 @@ where
         managed.and_then(|context| context.collaboration.clone()),
     );
     state.turn_model = titles.turn_model.clone();
-    state.bind_permissions(agent.approval_broker());
-    state.skills = agent.skills_session();
-    state.bind_skill_refresh(agent.tool_execution_runtime());
+    state.bind_permissions(session.approval_broker());
+    state.skills = session.skills_session();
+    state.bind_skill_refresh(session.tool_execution_runtime());
     initialize_language(&mut state, language.as_ref());
-    if let Some(permissions) = agent.effective_permissions_snapshot() {
+    if let Some(permissions) = session.effective_permissions_snapshot() {
         state.notify_local(LocalNotice::Notice(
             messages::session_command_permissions(
                 permissions.denied().len() as u64,
@@ -594,8 +584,7 @@ where
     state.delivery.steering_enabled = true;
     state.managed_commands = managed.is_some();
     state.management_available = managed.is_some_and(|context| context.model_management.is_some());
-    let active_cancellation = Arc::new(Mutex::new(None));
-    let mut input = EventReader::new(active_cancellation.clone(), state.approval_broker.clone());
+    let mut input = EventReader::new(session.cancel_route(), state.approval_broker.clone());
     let mut activity_tick = tokio::time::interval(Duration::from_millis(50));
     activity_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut configuration_tick = tokio::time::interval(Duration::from_millis(750));
@@ -827,22 +816,15 @@ where
                     state.clear_submitted_draft();
                     state.begin_turn(question.clone());
                 }
-                let cancellation = TurnCancellation::new();
-                *active_cancellation.lock().unwrap() = Some(cancellation.clone());
-                let input_handle = agent.turn_input_handle();
-                let mut turn = Box::pin(async {
-                    if compact {
-                        TurnCompletion::Compact(agent.run_compaction(&cancellation).await)
-                    } else {
-                        TurnCompletion::Regular(if let Some(input) = steering_input {
-                            agent.run_turn_with_steering(input, &cancellation).await
-                        } else {
-                            agent
-                                .run_turn_with_cancellation(question, &cancellation)
-                                .await
-                        })
-                    }
-                });
+                let request = if compact {
+                    TurnRequest::Compact
+                } else if let Some(input) = steering_input {
+                    TurnRequest::Steered(input)
+                } else {
+                    TurnRequest::Question(question)
+                };
+                let (turn, observations, input_handle, cancellation) = session.start(request);
+                let mut turn = std::pin::pin!(turn);
                 redraw = true;
                 loop {
                     redraw |= state.sync_permissions();
@@ -899,7 +881,6 @@ where
                             }
                         }
                         result = &mut turn => {
-                            *active_cancellation.lock().unwrap() = None;
                             while let Some(Some(observation)) = observations.next().now_or_never() {
                                 state.observe(observation);
                             }
@@ -942,16 +923,6 @@ where
                     }
                 }
             }
-        }
-    }
-}
-
-struct ApprovalSessionGuard(Option<codebase_agent::approvals::ApprovalSession>);
-
-impl Drop for ApprovalSessionGuard {
-    fn drop(&mut self) {
-        if let Some(session) = &self.0 {
-            session.close();
         }
     }
 }
@@ -1623,11 +1594,6 @@ impl ScrollViewport {
     fn follows_tail(self) -> bool {
         self.follow_tail
     }
-}
-
-enum TurnCompletion {
-    Regular(Result<codebase_agent::FinalAnswer, TurnError>),
-    Compact(Result<CompactionOutcome, TurnError>),
 }
 
 enum UiAction {

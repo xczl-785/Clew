@@ -199,3 +199,108 @@ fn skill_environment(
         config_path: config_path.to_owned(),
     })
 }
+
+pub(crate) mod content_channel;
+
+use codebase_agent::{
+    Agent, CompactionOutcome, Compactor, FinalAnswer, Model, ToolExecutor, TurnCancellation,
+    TurnError, TurnInput, TurnInputHandle,
+};
+
+pub(crate) enum TurnCompletion {
+    Regular(Result<FinalAnswer, TurnError>),
+    Compact(Result<CompactionOutcome, TurnError>),
+}
+pub(crate) enum TurnRequest {
+    Question(String),
+    Steered(TurnInput),
+    Compact,
+}
+
+/// A single in-process session. The only borrower that can drive a turn is
+/// the port's returned future; dropping it does not synthesize cancellation.
+pub(crate) struct SessionPort<M, T, C> {
+    agent: Agent<M, T, C>,
+    pub(crate) observations: content_channel::ObservationReceiver,
+    active_cancel: Arc<Mutex<Option<TurnCancellation>>>,
+}
+
+impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
+    pub(crate) fn new(agent: Agent<M, T, C>) -> Self {
+        let (observer, observations) = content_channel::observation_channel();
+        Self {
+            agent: agent.with_run_observer(observer),
+            observations,
+            active_cancel: Arc::default(),
+        }
+    }
+
+    pub(crate) fn restored_session_view(&self) -> codebase_agent::RestoredSessionView {
+        self.agent.restored_session_view()
+    }
+
+    pub(crate) fn approval_broker(&self) -> Option<codebase_agent::approvals::ApprovalBroker> {
+        self.agent.approval_broker()
+    }
+
+    pub(crate) fn approval_scope(&self) -> ApprovalSessionGuard {
+        ApprovalSessionGuard(self.agent.approval_session())
+    }
+
+    pub(crate) fn skills_session(&self) -> Option<codebase_agent::skills::SkillsSession> {
+        self.agent.skills_session()
+    }
+
+    pub(crate) fn tool_execution_runtime(&self) -> ToolExecutionRuntime {
+        self.agent.tool_execution_runtime()
+    }
+
+    pub(crate) fn effective_permissions_snapshot(
+        &self,
+    ) -> Option<codebase_agent::permissions::EffectivePermissions> {
+        self.agent.effective_permissions_snapshot()
+    }
+
+    pub(crate) fn cancel_route(&self) -> Arc<Mutex<Option<TurnCancellation>>> {
+        self.active_cancel.clone()
+    }
+
+    pub(crate) fn start(
+        &mut self,
+        request: TurnRequest,
+    ) -> (
+        impl std::future::Future<Output = TurnCompletion> + use<'_, M, T, C>,
+        &mut content_channel::ObservationReceiver,
+        TurnInputHandle,
+        TurnCancellation,
+    ) {
+        let cancellation = TurnCancellation::new();
+        *self.active_cancel.lock().unwrap() = Some(cancellation.clone());
+        let input = self.agent.turn_input_handle();
+        let agent = &mut self.agent;
+        let route = self.active_cancel.clone();
+        let token = cancellation.clone();
+        let future = async move {
+            let result = match request {
+                TurnRequest::Question(question) => TurnCompletion::Regular(
+                    agent.run_turn_with_cancellation(question, &token).await,
+                ),
+                TurnRequest::Steered(input) => {
+                    TurnCompletion::Regular(agent.run_turn_with_steering(input, &token).await)
+                }
+                TurnRequest::Compact => TurnCompletion::Compact(agent.run_compaction(&token).await),
+            };
+            *route.lock().unwrap() = None;
+            result
+        };
+        (future, &mut self.observations, input, cancellation)
+    }
+}
+pub(crate) struct ApprovalSessionGuard(Option<codebase_agent::approvals::ApprovalSession>);
+impl Drop for ApprovalSessionGuard {
+    fn drop(&mut self) {
+        if let Some(session) = &self.0 {
+            session.close();
+        }
+    }
+}
