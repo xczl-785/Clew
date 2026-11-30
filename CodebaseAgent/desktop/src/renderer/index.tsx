@@ -560,7 +560,7 @@ function App() {
   const sourceDraftKey = (view: View | undefined) => {
     if (!view) return "";
     const tid = view.tid || (view.sid && live(view.sid).thread);
-    return tid ? byThread(view.pid, tid) : "new:" + view.pid;
+    return tid ? byThread(view.pid, tid) : view.key;
   };
   const dk = sourceDraftKey(v);
   const draft = (dk && ui.drafts[dk]) || "";
@@ -614,7 +614,10 @@ function App() {
     if (old) return old;
     const key = "new:" + id;
     return {
-      key: !viewRefs.current[key] ? key : key + ":" + crypto.randomUUID(),
+      key:
+        Object.keys(uiCurrent.current.drafts).find(
+          (k) => (k === key || k.startsWith(key + ":")) && !viewRefs.current[k],
+        ) || (!viewRefs.current[key] ? key : key + ":" + crypto.randomUUID()),
       pid: id,
     };
   };
@@ -640,7 +643,7 @@ function App() {
         if (!old.thread && next.thread) {
           const v = Object.values(viewRefs.current).find((v) => v.sid === id);
           if (v && !v.tid) {
-            const from = "new:" + v.pid,
+            const from = v.key,
               to = byThread(v.pid, next.thread);
             if (uiCurrent.current.drafts[from])
               setLocal((o) => {
