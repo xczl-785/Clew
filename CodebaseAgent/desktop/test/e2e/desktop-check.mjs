@@ -1,4 +1,5 @@
 // Run from the desktop package after build + sidecar. --packaged is the actual app executable.
+import { settingsSection, settingsSurface } from "./settings-navigation.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -285,7 +286,7 @@ try {
       );
     }
     await page.getByRole("button", { name: "设置", exact: true }).click();
-    const settings = page.getByRole("dialog", { name: "设置" });
+    const settings = settingsSurface(page);
     await settings
       .getByRole("combobox", {
         name: verifyPolish ? /^(共享)?默认模型/ : /^默认模型配置/,
@@ -750,7 +751,7 @@ try {
   await page.keyboard.press(
     process.platform === "darwin" ? "Meta+," : "Control+,",
   );
-  await page.getByRole("dialog", { name: "设置" }).waitFor();
+  await settingsSurface(page).waitFor();
   await visualShot("11-settings-narrow-dark");
   const model = page.getByRole("combobox", {
       name: verifyPolish ? /^(共享)?默认模型/ : /^默认模型配置/,
@@ -788,6 +789,7 @@ try {
       return { response: options.cancelId, checkboxChecked: false };
     };
   });
+  await settingsSection(page, "权限与执行");
   await permission.selectOption("auto");
   await page.waitForFunction(() =>
     Array.from(document.querySelectorAll("select")).some(
@@ -808,6 +810,7 @@ try {
   mark(
     "shared default model persisted, cancellation does not weaken permission",
   );
+  await settingsSection(page, "桌面外观");
   await page.getByRole("button", { name: "浅色" }).click();
   await page.keyboard.press("Escape");
   await by("composer-input").click();

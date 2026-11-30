@@ -258,13 +258,45 @@ try {
   const stats = () => page.evaluate(() => window.setupFixture.calls);
   const change = (method) =>
     page.evaluate((method) => window.setupFixture[method](), method);
+  const route = by("settings-page");
   const management = by("model-management");
   const form = by("model-setup-form");
+  const divider = () =>
+    management.getByRole("group", { name: "模型与服务分类", exact: true });
+  const section = (name) =>
+    divider().getByRole("button", { name, exact: true });
+  const showSegment = async (name) => {
+    await section(name).click();
+    assert.equal(await section(name).getAttribute("aria-pressed"), "true");
+    assert.equal(
+      await section(name === "服务" ? "模型" : "服务").getAttribute(
+        "aria-pressed",
+      ),
+      "false",
+    );
+  };
   const dismiss = () => page.keyboard.press("Escape");
+  const openSettings = async () => {
+    await page.keyboard.press("Control+,");
+    await route.waitFor();
+    await management.waitFor();
+  };
   const configure = async ({ backend = "custom", id, address, auth }) => {
-    await by("model-management-add").click();
+    await showSegment("服务");
+    if (backend === "custom") {
+      await by("model-management-add").click();
+      await page
+        .getByRole("dialog", { name: "添加自定义服务", exact: true })
+        .waitFor();
+    } else {
+      await management
+        .locator(
+          '[data-testid="model-provider-row"][data-backend="' + backend + '"]',
+        )
+        .getByRole("button", { name: "连接", exact: true })
+        .click();
+    }
     await form.waitFor();
-    await by("model-setup-backend").selectOption(backend);
     if (address) await by("model-setup-endpoint").fill(address);
     if (auth) await by("model-setup-auth").selectOption(auth);
     await by("model-setup-model-id").fill(id);
@@ -273,13 +305,33 @@ try {
     new URL("../../dist/renderer/index.html", import.meta.url).href,
   );
   await by("global-model-setup").click();
+  await route.waitFor();
   await management.waitFor();
-  await by("model-management-add").waitFor();
+  assert.equal(
+    await page.getByRole("dialog", { name: "设置", exact: true }).count(),
+    0,
+  );
   assert.equal(
     (await stats()).get[0],
     undefined,
     "No fabricated repository for global setting",
   );
+  await section("模型").waitFor();
+  assert.equal(await section("模型").getAttribute("aria-pressed"), "true");
+  await showSegment("服务");
+  await by("model-management-add").click();
+  await page
+    .getByRole("dialog", { name: "添加自定义服务", exact: true })
+    .waitFor();
+  await dismiss();
+  await form.waitFor({ state: "hidden" });
+  assert.equal(
+    await route.isVisible(),
+    true,
+    "Escape dismisses only the local form",
+  );
+  assert.deepEqual((await stats()).open, []);
+  assert.deepEqual((await stats()).save, []);
   await dismiss();
   await management.waitFor({ state: "hidden" });
   await page
@@ -300,21 +352,37 @@ try {
   );
   assert.equal(await management.locator('input[type="password"]').count(), 0);
   assert.equal(await by("model-setup-make-default").isChecked(), true);
-  const alignedDialog = async (first) => {
-    const h = await page.locator(".dialog-title h2").boundingBox();
-    const panel = await management.boundingBox();
-    const child = await first.boundingBox();
-    assert(h && panel && child);
-    assert(Math.abs(h.x - child.x) <= 1, "Body aligns with dialog title");
-    assert(child.y >= panel.y + 12, "No upper-edge contact");
-    assert(child.x + child.width <= panel.x + panel.width - 12);
+  const dialog = page.getByRole("dialog", {
+    name: "添加自定义服务",
+    exact: true,
+  });
+  const assertDialogLayout = async () => {
+    const bounds = await dialog.boundingBox();
+    const child = await by("model-setup-service-name").boundingBox();
+    const title = await dialog
+      .getByRole("heading", { name: "添加自定义服务" })
+      .boundingBox();
+    assert(bounds && child && title);
+    assert(
+      Math.abs(title.x - child.x) <= 2,
+      "Actual first field aligns with the heading",
+    );
+    assert(
+      child.x >= bounds.x + 8 &&
+        child.x + child.width <= bounds.x + bounds.width - 8,
+    );
+    assert(
+      child.y >= bounds.y + 8,
+      "Form keeps breathing room in its own dialog",
+    );
+    assert(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
   };
-  await alignedDialog(form);
+  await assertDialogLayout();
   await by("model-setup-endpoint").fill(
     "https://user:synthetic@example.fixture/v1?x=synthetic",
   );
   await by("model-setup-save").click();
-  await management.getByText(/不要在地址里写账号/).waitFor();
+  await form.getByText(/不要在地址里写账号/).waitFor();
   assert.equal((await stats()).save.length, 0);
   await by("model-setup-endpoint").fill("http://127.0.0.1:29119/v1");
   await by("model-setup-protocol").selectOption("responses");
@@ -326,6 +394,8 @@ try {
     "low",
     "high",
   ]);
+  await form.waitFor({ state: "hidden" });
+  await showSegment("模型");
   await by("model-setup-row").waitFor();
   let seen = await stats();
   assert.equal(seen.save[0].pid, "fixture");
@@ -344,8 +414,7 @@ try {
   await by("send").click();
   await page.getByText("成功发送夹具回复", { exact: true }).waitFor();
   assert.deepEqual((await stats()).sent, ["这个草稿在配置完成前不发送"]);
-  await by("settings").click();
-  await by("settings-manage-models").click();
+  await openSettings();
   await by("model-setup-row").waitFor();
   await by("model-setup-row")
     .getByRole("button", { name: "编辑", exact: true })
@@ -383,7 +452,8 @@ try {
   assert.equal((await stats()).probe.length, 1);
   await change("setProtect");
   await dismiss();
-  await by("settings-manage-models").click();
+  await route.waitFor({ state: "hidden" });
+  await openSettings();
   await configure({
     backend: "openai_sdk",
     id: "sdk-fixture",
@@ -403,6 +473,13 @@ try {
     undefined,
     "SDK uses trusted default, not an empty value",
   );
+  await showSegment("模型");
+  assert.equal(await by("model-setup-row").count(), 2);
+  const search = management.getByRole("searchbox", { name: "搜索模型" });
+  await search.fill("sdk-fixture");
+  assert.equal(await by("model-setup-row").count(), 1);
+  await by("model-setup-row").getByText("sdk-fixture").waitFor();
+  await search.fill("");
   assert.equal(await by("model-setup-row").count(), 2);
   await page.setViewportSize({ width: 680, height: 510 });
   await page.evaluate(() => {
@@ -411,18 +488,18 @@ try {
   assert(
     await management.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
   );
-  await alignedDialog(management.locator(".model-management-bar"));
-  await management.getByRole("button", { name: "接入", exact: true }).click();
+  await showSegment("服务");
   assert.equal(await by("model-service-row").count(), 2);
   await change("breakConfiguration");
   await dismiss();
-  await by("settings-manage-models").click();
+  await route.waitFor({ state: "hidden" });
+  await openSettings();
   await by("model-setup-restore").click();
   await management.getByText(/已恢复最近一份有效配置/).waitFor();
   assert.equal((await stats()).restore.length, 1);
   assert.deepEqual(errors, []);
   console.log(
-    "model-management: global and project setup, preserved draft, first send, late version, protected marker/no renderer secret, native cancel contract, probe and restore pass",
+    "model-management: direct full-page global and project paths, segments/search, local custom dialog, inline SDK action, preserved draft, first send, late version, protected marker/no renderer secret, native cancel contract, probe and restore pass",
   );
 } catch (e) {
   if (page)

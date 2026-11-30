@@ -17,7 +17,7 @@
 
 ## 脱离 TUI 的独立使用
 
-未打开项目或没有配置时，可从应用进入「模型与接入」，新增/编辑 CBA 已支持的服务、配置与默认模型、显式验证连接；设置错误会保留工作草稿，重开读取原历史但不抢写权。Windows 已有 Credential Manager 适配；macOS API key 接入原生用户 Keychain，配置照旧只记录引用，不新增明文文件或单独同步账户。备份仍可能引用旧的系统条目。模型与认证配置、会话与审批仍与 CLI/TUI 同语义；是否允许不同二进制读取同一 Keychain 条目由系统决定，不外推为所有构建共享。逐旅程状态、本机验收与证据见[独立客户端](evidence/desktop-standalone.md)和[状态恢复](evidence/desktop-continuity.md)。
+「设置」和模型空态直接进入同一独立页。宽窗用左侧分类，窄窗转顶部栏；从「模型」「服务」分区直接管理已有接入、默认和实测连接，不通过第二层设置弹窗。返回能保留原会话、草稿、审阅和实际运行；设置前已打开的本机权限仍走既有确认。[设置参照、三列对照及交互复验](evidence/desktop-settings-parity.md)。Windows 已有 Credential Manager 适配；macOS API key 接入原生用户 Keychain，配置照旧只记录引用，不新增明文文件或单独同步账户。备份仍可能引用旧的系统条目。模型与认证配置、会话与审批仍与 CLI/TUI 同语义；是否允许不同二进制读取同一 Keychain 条目由系统决定，不外推为所有构建共享。逐旅程状态、本机验收与证据见[独立客户端](evidence/desktop-standalone.md)和[状态恢复](evidence/desktop-continuity.md)。
 
 ## 整套桌面精修
 

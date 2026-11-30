@@ -154,6 +154,12 @@ try {
         await new Promise((resolve) => setTimeout(resolve, 70));
         return settings();
       },
+      modelSettings: async () => ({
+        ...settings(),
+        status: "configured",
+        services: [],
+        providers: [],
+      }),
       setProfile: async (_p, id, version) => {
         assertFixtureVersion(version);
         defaultProfile = id;
@@ -524,11 +530,14 @@ try {
   await dismiss();
 
   await by("settings").click();
-  const settingsDialog = page.getByRole("dialog", {
-    name: "设置",
-    exact: true,
-  });
-  await settingsDialog.getByRole("region", { name: "共享模型配置" }).waitFor();
+  const settingsPage = by("settings-page");
+  await settingsPage.waitFor();
+  assert.equal(
+    await settingsPage
+      .getByRole("tab", { name: "模型与接入", exact: true })
+      .getAttribute("aria-selected"),
+    "true",
+  );
   const sharedSetting = by("settings-default-model");
   await sharedSetting.waitFor();
   const highChoice = by("settings-reasoning").locator('[value="high"]');
@@ -542,11 +551,11 @@ try {
     /缺凭据/,
   );
   await sharedSetting.selectOption("no-secret");
-  await settingsDialog.getByText(/设为默认不会补上凭据/).waitFor();
+  await settingsPage.getByText(/设为默认不会补上凭据/).waitFor();
   assert.equal(await by("settings-reasoning").count(), 0);
   const beforeSettingsClose = (await stats()).settings;
   await dismiss();
-  await settingsDialog.waitFor({ state: "hidden" });
+  await settingsPage.waitFor({ state: "hidden" });
   assert.match(
     await by("composer-model").innerText(),
     /Fixture · chosen/,
@@ -561,7 +570,7 @@ try {
   assert.equal(await by("settings-reasoning").inputValue(), "high");
   const afterRestore = (await stats()).settings;
   await dismiss();
-  await settingsDialog.waitFor({ state: "hidden" });
+  await settingsPage.waitFor({ state: "hidden" });
   assert.match(await by("composer-reasoning").innerText(), /思考 高/);
   assert.equal(
     (await stats()).settings,

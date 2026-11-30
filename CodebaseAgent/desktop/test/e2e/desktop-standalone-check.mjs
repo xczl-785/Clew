@@ -265,10 +265,66 @@ try {
   const save = () => by("model-setup-save");
   const notice = () => by("model-setup-notice");
   const row = () => by("model-setup-row").filter({ hasText: modelName });
-  const close = async (el) => {
-    await page.keyboard.press("Escape");
-    await el.waitFor({ state: "hidden" });
+  const settings = () => by("settings-page");
+  const back = () => by("settings-back");
+  const settingsTab = (name) =>
+    settings().getByRole("tab", { name, exact: true });
+  const segments = () =>
+    models().getByRole("group", { name: "模型与服务分类", exact: true });
+  const segment = (name) =>
+    segments().getByRole("button", { name, exact: true });
+  const setupDialog = () =>
+    page.getByRole("dialog", { name: "添加自定义服务", exact: true });
+  const setupTrigger = () => by("model-management-add");
+  const settingsEntry = () =>
+    page
+      .getByRole("navigation", { name: "项目与会话" })
+      .getByRole("button", { name: "设置", exact: true });
+  const visibleSettingsTab = async (name) => {
+    assert.equal(await settingsTab(name).getAttribute("aria-selected"), "true");
+    await settings().getByRole("tabpanel", { name, exact: true }).waitFor();
+    assert.equal(await settings().getByRole("tabpanel").count(), 1);
   };
+  const returnToWorkbench = async () => {
+    await back().click();
+    await settings().waitFor({ state: "hidden" });
+  };
+  async function setContentSize(width, height) {
+    await app.evaluate(
+      ({ BrowserWindow }, [w, h]) => {
+        const win = BrowserWindow.getAllWindows().find((candidate) =>
+          candidate.webContents.getURL().includes("index.html"),
+        );
+        if (!win) throw Error("CBA application window not found");
+        win.setContentSize(w, h);
+      },
+      [width, height],
+    );
+    await page.waitForFunction(
+      ([w, h]) => innerWidth === w && innerHeight === h,
+      [width, height],
+    );
+  }
+  async function assertSettingsSurface() {
+    await settings().waitFor();
+    await visibleSettingsTab("模型与接入");
+    await models().waitFor();
+    assert.equal(
+      await page.getByRole("dialog", { name: "设置", exact: true }).count(),
+      0,
+    );
+    assert.equal(
+      await page
+        .getByRole("dialog", { name: "模型与接入", exact: true })
+        .count(),
+      0,
+    );
+    assert.equal(await by("settings-manage-models").count(), 0);
+    const background = page.locator(".app[data-settings-background]");
+    assert.equal(await background.evaluate((node) => node.inert), true);
+    assert.equal(await background.getAttribute("aria-hidden"), "true");
+    assert.equal(await input().isVisible(), false);
+  }
   const openProject = async () => {
     await by("project-open").click();
     await wait(() => input().isEnabled(), "actual chosen project");
@@ -278,6 +334,120 @@ try {
       path: path.join(out, name + ".png"),
       animations: "disabled",
     });
+  async function pairedSettingsShots(name, checkingDialog = false) {
+    for (const [width, height] of [
+      [1330, 838],
+      [680, 510],
+    ]) {
+      await setContentSize(width, height);
+      const orientation = width === 680 ? "horizontal" : "vertical";
+      // CSS geometry responds first; React's MediaQueryList subscription can
+      // publish the accessibility orientation on the following animation frame.
+      await wait(
+        async () =>
+          (await settings()
+            .getByRole("tablist")
+            .getAttribute("aria-orientation")) === orientation,
+        `the settings category orientation stabilizes at ${width}px`,
+        2000,
+      );
+      const layout = await settings().evaluate((root) => {
+        const rail = root.querySelector('[role="tablist"]');
+        const scroll = root.querySelector('[data-testid="settings-scroll"]');
+        const frame = root.getBoundingClientRect();
+        const n = rail.getBoundingClientRect(),
+          m = scroll.getBoundingClientRect();
+        return {
+          orientation: rail.getAttribute("aria-orientation"),
+          fillsWindow:
+            frame.width === innerWidth && frame.height >= innerHeight - 40,
+          axis:
+            n.right <= m.left + 1
+              ? "left"
+              : n.bottom <= m.top + 1
+                ? "top"
+                : "overlap",
+          noHorizontalOverflow:
+            document.documentElement.scrollWidth <= innerWidth + 1,
+        };
+      });
+      assert.deepEqual(layout, {
+        orientation,
+        fillsWindow: true,
+        axis: width === 680 ? "top" : "left",
+        noHorizontalOverflow: true,
+      });
+      if (checkingDialog) {
+        const bounds = await setupDialog().boundingBox();
+        const actions = await save().boundingBox();
+        assert(bounds && actions);
+        assert(
+          actions.y >= bounds.y &&
+            actions.y + actions.height <= bounds.y + bounds.height + 1,
+        );
+        assert(actions.y + actions.height <= height);
+        assert(await save().isEnabled());
+        if (width === 680) {
+          const body = setupDialog().locator(".model-editor-body");
+          const footer = setupDialog().locator(".model-editor-footer");
+          const bodyBox = await body.boundingBox();
+          const footerBox = await footer.boundingBox();
+          assert(bodyBox && footerBox);
+          assert(
+            bodyBox.y + bodyBox.height <= footerBox.y + 1,
+            "The scrolling form must end above its action footer",
+          );
+          assert(
+            footerBox.y + footerBox.height <= bounds.y + bounds.height + 1,
+            "The entire action footer must fit inside the dialog",
+          );
+          const settingsScroll = by("settings-scroll");
+          const backgroundScrollTop = await settingsScroll.evaluate(
+            (node) => node.scrollTop,
+          );
+          const initialTop = await body.evaluate((node) => {
+            node.scrollTop = 0;
+            return node.scrollTop;
+          });
+          // Wheel in the scroll body, away from a select, not against the
+          // background page or dialog/footer.
+          await page.mouse.move(bodyBox.x + 8, bodyBox.y + bodyBox.height / 2);
+          await page.mouse.wheel(0, 150);
+          await wait(
+            () =>
+              body.evaluate(
+                (node, before) => node.scrollTop > before,
+                initialTop,
+              ),
+            "only the narrow modal form body scrolls",
+          );
+          assert.equal(
+            await save().evaluate((button) => {
+              const r = button.getBoundingClientRect();
+              return button.contains(
+                document.elementFromPoint(
+                  r.x + r.width / 2,
+                  r.y + r.height / 2,
+                ),
+              );
+            }),
+            true,
+          );
+          assert.equal(
+            await settingsScroll.evaluate((node) => node.scrollTop),
+            backgroundScrollTop,
+          );
+          const newFooter = await footer.boundingBox();
+          assert(newFooter && Math.abs(newFooter.y - footerBox.y) <= 1);
+          await body.evaluate((node) => {
+            node.scrollTop = 0;
+          });
+        }
+      }
+      await shot(`${width}-${name}`);
+    }
+    await setContentSize(1330, 838);
+  }
   const type = async (t) => {
     // Restore makes the old read-only textarea editable asynchronously.
     // Playwright fill waits for the actual state, unlike pressing raw keys
@@ -324,17 +494,18 @@ try {
   await by("project-open").waitFor();
   if (recovery) {
     await openProject();
-    const settings = page.getByRole("dialog", { name: "设置", exact: true });
-    await page
-      .getByRole("navigation", { name: "项目与会话" })
-      .getByRole("button", { name: "设置", exact: true })
-      .click();
-    await settings.getByRole("button", { name: "深色", exact: true }).click();
-    const setupAction = settings.getByTestId("settings-manage-models");
-    await setupAction.waitFor();
+    await setContentSize(1330, 838);
+    await settingsEntry().click();
+    await assertSettingsSurface();
+    await settingsTab("桌面外观").click();
+    await visibleSettingsTab("桌面外观");
+    await settings().getByRole("button", { name: "浅色", exact: true }).click();
     assert.equal(await readConf(), null);
-    await shot("00-cold-settings-with-ui-setup-same-dimensions");
-    await close(settings);
+    await pairedSettingsShots("00-settings-appearance");
+    await settingsTab("模型与接入").click();
+    await assertSettingsSurface();
+    await pairedSettingsShots("01-settings-models-empty");
+    await returnToWorkbench();
     await type(fixedDraft);
     const send = by("send");
     if (await send.isEnabled()) await send.click();
@@ -358,18 +529,38 @@ try {
     await shot("01-project-cold-draft-and-setup-entry");
     if (action === "inline") await inline.click();
     if (action === "welcome") await welcome.click();
-    await models().waitFor();
+    await assertSettingsSurface();
   } else {
+    await setContentSize(1330, 838);
     await by("global-model-setup").waitFor();
     await shot("01-global-setup-before-project");
     await by("global-model-setup").click();
-    await models().waitFor();
+    await assertSettingsSurface();
   }
   assert.equal(await readConf(), null);
   assert.equal(wire.length, 0);
-  await by("model-management-add").click();
+  await segment("服务").click();
+  await pairedSettingsShots("02-settings-services-empty");
+  await setContentSize(680, 510);
+  await setupTrigger().waitFor();
+  const firstAdd = await setupTrigger().boundingBox();
+  assert(
+    firstAdd && firstAdd.y >= 0 && firstAdd.y + firstAdd.height <= 510,
+    "Custom service is visible in the narrow services page before scrolling",
+  );
+  await setupTrigger().click();
+  await setupDialog().waitFor();
+  await page.keyboard.press("Escape");
+  await setupDialog().waitFor({ state: "hidden" });
+  await page.waitForFunction(
+    () => document.activeElement?.dataset.testid === "model-management-add",
+  );
+  assert.equal(await readConf(), null);
+  assert.equal(wire.length, 0);
+  await setContentSize(1330, 838);
+  await setupTrigger().click();
+  await setupDialog().waitFor();
   await form().waitFor();
-  await by("model-setup-backend").selectOption("custom");
   await by("model-setup-service-name").fill(serviceName);
   await by("model-setup-endpoint").fill(endpoint + "?fixture-invalid=true");
   await by("model-setup-auth").selectOption("none");
@@ -381,8 +572,8 @@ try {
   await save().click();
   await wait(
     async () =>
-      (await form().getByRole("status").count())
-        ? form().getByRole("status").innerText()
+      (await form().getByRole("alert").count())
+        ? form().getByRole("alert").innerText()
         : null,
     "invalid URL is rejected without persisting it",
   );
@@ -394,7 +585,7 @@ try {
     "fixture-first-model",
   );
   await by("model-setup-endpoint").fill(endpoint);
-  await shot("02-custom-model-form-no-credential");
+  await pairedSettingsShots("03-custom-model-form-no-credential", true);
   await nativeStep(/保存模型设置/, "cancel", () => save().click(), 0);
   await wait(
     () => save().isEnabled(),
@@ -404,6 +595,10 @@ try {
   assert.equal(wire.length, 0);
   assert.equal(await by("model-setup-endpoint").inputValue(), endpoint);
   await nativeStep(/保存模型设置/, "continue", () => save().click(), 1);
+  await setupDialog().waitFor({ state: "hidden" });
+  await by("model-service-row").filter({ hasText: serviceName }).waitFor();
+  await pairedSettingsShots("04-settings-service-saved");
+  await segment("模型").click();
   await row().waitFor();
   assert(await row().getByText("默认", { exact: true }).isVisible());
   const configAtSave = await readConf();
@@ -412,11 +607,12 @@ try {
   const defaultId = cfg.models.default_profile;
   const saved = cfg.models.profiles[defaultId];
   assert.equal(saved.model, "fixture-first-model");
+  assert.equal(await by("settings-default-model").inputValue(), defaultId);
   assert.equal(cfg.models.services[saved.service].base_url, endpoint);
   assert.equal(cfg.models.services[saved.service].auth.type, "none");
   assert.deepEqual(await scanJournal(), []);
   assert.equal(wire.length, 0);
-  await shot("03-ui-created-first-default-model-no-requests");
+  await pairedSettingsShots("05-settings-model-saved-default");
   mark(
     "Clean isolated Desktop creates the first actual default Custom model; invalid/cancelled saves write nothing and a confirmed save sends nothing",
     { recoveryEntry: recovery },
@@ -472,7 +668,18 @@ try {
     "Native destination confirmation cancels with no request; failed and passed actual test requests never change config, transmit the composer draft or create a session",
   );
 
-  await close(models());
+  await segment("服务").click();
+  const service = by("model-service-row").filter({ hasText: serviceName });
+  await service.getByRole("button", { name: "编辑", exact: true }).click();
+  await service.getByTestId("model-setup-form").waitFor();
+  assert.equal(await setupDialog().count(), 0);
+  assert.equal(await by("model-setup-endpoint").inputValue(), endpoint);
+  await shot("06-inline-edit-service");
+  await service.getByRole("button", { name: "取消", exact: true }).click();
+  await form().waitFor({ state: "hidden" });
+  assert.equal(wire.length, 2);
+  assert.equal(await readConf(), configAtSave);
+  await returnToWorkbench();
   if (!recovery) await openProject();
   if (recovery) assert.equal(await input().inputValue(), fixedDraft);
   else await type(fixedDraft);
@@ -506,6 +713,60 @@ try {
     const t = await scanJournal(fixedDraft);
     return t.length === 1 ? t[0].id : null;
   }, "exact saved original thread");
+  // Settings is a navigation mode, not a new conversation or a shortcut overlay.
+  const heldDraft = "Local draft must stay while looking at settings.";
+  await type(heldDraft);
+  const priorWire = wire.length;
+  const priorJournal = await scanJournal(fixedDraft);
+  await shot("09-session-before-settings");
+  await settingsEntry().click();
+  await assertSettingsSurface();
+  await row().waitFor();
+  await pairedSettingsShots("11-settings-models-at-rest");
+  await segment("服务").click();
+  await service.waitFor();
+  await pairedSettingsShots("12-settings-services-at-rest");
+  await segment("模型").click();
+  await input().evaluate((node) => node.focus());
+  assert.equal(
+    await input().evaluate((node) => document.activeElement === node),
+    false,
+  );
+  for (const key of ["Meta+f", "Meta+k", "Meta+b", "Enter"]) {
+    await settingsTab("模型与接入").focus();
+    await page.keyboard.press(key);
+  }
+  await settings().waitFor();
+  assert.equal(await page.getByTestId("thread-find-input").isVisible(), false);
+  assert.equal(wire.length, priorWire);
+  await settingsTab("模型与接入").focus();
+  await page.keyboard.press("ArrowDown");
+  await page.waitForFunction(() => {
+    const tab = document.activeElement;
+    return (
+      tab?.getAttribute("aria-selected") === "true" &&
+      !tab.textContent.includes("模型与接入")
+    );
+  });
+  await page.keyboard.press("ArrowUp");
+  await visibleSettingsTab("模型与接入");
+  await page.keyboard.press("Escape");
+  await settings().waitFor({ state: "hidden" });
+  await page.waitForFunction(
+    () => document.activeElement?.dataset.testid === "settings",
+  );
+  assert.equal(await input().inputValue(), heldDraft);
+  assert.equal(await scanJournal(heldDraft).then((items) => items.length), 0);
+  assert.deepEqual(await scanJournal(fixedDraft), priorJournal);
+  assert.equal(wire.length, priorWire);
+  await page
+    .getByText("QA approved file was updated.", { exact: true })
+    .waitFor();
+  await diff.waitFor();
+  await shot("10-session-after-settings-same-draft-and-review");
+  mark(
+    "Full-page settings keeps the live writer, draft, transcript and review on return; shortcuts cannot operate the background.",
+  );
   const release = by("release-session");
   await release.click();
   await release.waitFor({ state: "hidden" });

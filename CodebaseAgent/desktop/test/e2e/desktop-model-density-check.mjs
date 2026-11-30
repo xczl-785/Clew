@@ -1,3 +1,4 @@
+import { settingsSection, settingsSurface } from "./settings-navigation.mjs";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -99,7 +100,7 @@ try {
   const by = (id) => page.getByTestId(id);
   const nav = page.getByRole("navigation", { name: "项目与会话" });
   const dialog = page.getByRole("dialog", { name: "模型配置", exact: true });
-  const settings = page.getByRole("dialog", { name: "设置", exact: true });
+  const settings = settingsSurface(page);
   const toggle = by("composer-unavailable-trigger");
   const search = by("composer-model-search");
   const rows = by("composer-unavailable-profile");
@@ -110,6 +111,7 @@ try {
     if (!(await nav.isVisible()))
       await page.getByRole("button", { name: "切换侧栏", exact: true }).click();
     await nav.getByRole("button", { name: "设置", exact: true }).click();
+    await settingsSection(page, "桌面外观");
     await settings
       .getByRole("button", {
         name: theme === "light" ? "浅色" : "深色",

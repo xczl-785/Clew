@@ -1,3 +1,4 @@
+import { settingsSection, settingsSurface } from "./settings-navigation.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
@@ -435,8 +436,9 @@ try {
   );
 
   const nav = page.getByRole("navigation", { name: "项目与会话" });
-  const settings = page.getByRole("dialog", { name: "设置", exact: true });
+  const settings = settingsSurface(page);
   await nav.getByRole("button", { name: "设置", exact: true }).click();
+  await settingsSection(page, "桌面外观");
   await settings.getByRole("button", { name: "深色", exact: true }).click();
   await page.keyboard.press("Escape");
   await settings.waitFor({ state: "hidden" });

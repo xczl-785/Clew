@@ -238,6 +238,13 @@ await page.addInitScript(() => {
       return { entries: history[id], before: null };
     },
     settings: async () => projectSettings,
+    modelSettings: async () => ({
+      ...projectSettings,
+      status: "configured",
+      diagnostic: "configured",
+      services: [],
+      providers: [],
+    }),
     setProfile: async () => projectSettings,
     setPermission: async (p, mode) => ({
       ...projectSettings,
@@ -660,6 +667,32 @@ try {
   await page.getByRole("region", { name: "待发消息" }).waitFor();
   await page.evaluate(() => window.fixture.approval("live-thread-a", 0));
   await by("approve-once").waitFor();
+  const approvalRoute = by("settings-page");
+  const workBeforeSettings = await page.evaluate(() => ({
+    sent: window.fixture.sent.length,
+    opens: window.fixture.opens.length,
+  }));
+  await by("settings").click();
+  await approvalRoute.waitFor();
+  assert.equal(
+    await page
+      .getByRole("group", { name: "待审批的操作", exact: true })
+      .count(),
+    0,
+    "an approval cannot be acted on behind Settings",
+  );
+  await page.keyboard.press("Escape");
+  await approvalRoute.waitFor({ state: "hidden" });
+  await by("approve-once").waitFor();
+  await page.getByRole("region", { name: "待发消息" }).waitFor();
+  assert.deepEqual(
+    await page.evaluate(() => ({
+      sent: window.fixture.sent.length,
+      opens: window.fixture.opens.length,
+    })),
+    workBeforeSettings,
+    "Settings must not alter a live approval or consume its queued draft",
+  );
   await disclose("tools").click();
   await by("stop").waitFor();
   await by("approve-once").waitFor();
@@ -768,8 +801,13 @@ try {
   );
   await page.getByRole("button", { name: "移除第 1 条待发消息" }).click();
   await by("settings").click();
-  await page.getByRole("button", { name: "深色" }).click();
+  const settingsPage = by("settings-page");
+  await settingsPage
+    .getByRole("tab", { name: "桌面外观", exact: true })
+    .click();
+  await settingsPage.getByRole("button", { name: "深色", exact: true }).click();
   await page.keyboard.press("Escape");
+  await settingsPage.waitFor({ state: "hidden" });
   await page.waitForFunction(
     () => document.documentElement.dataset.theme === "dark",
   );

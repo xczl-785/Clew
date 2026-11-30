@@ -1,3 +1,4 @@
+import { settingsSection, settingsSurface } from "./settings-navigation.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -135,8 +136,9 @@ async function poll(fn, label, ms = 9000) {
 async function setWindow(width, height, theme) {
   if (!(await nav().isVisible()))
     await page.getByRole("button", { name: "切换侧栏", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "设置", exact: true });
+  const settings = settingsSurface(page);
   await nav().getByRole("button", { name: "设置", exact: true }).click();
+  await settingsSection(page, "桌面外观");
   await settings
     .getByRole("button", {
       name: theme === "light" ? "浅色" : "深色",
