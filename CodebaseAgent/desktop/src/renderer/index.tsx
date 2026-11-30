@@ -18,6 +18,7 @@ import type {
 } from "../shared";
 import { Ask, Dialog, IB, Icon, Mark, Message, Rich } from "./parts";
 import { Divider } from "./resize";
+import { useDrawerFocus } from "./drawer-focus";
 import {
   RenameDialog,
   SettingsDialog,
@@ -106,6 +107,7 @@ function Conversation({
   release,
   review,
   reviewing,
+  drawerOpen,
   openUsage,
   findBlocked,
   prepareFind,
@@ -134,6 +136,7 @@ function Conversation({
   release: () => void;
   review: () => void;
   reviewing: boolean;
+  drawerOpen: boolean;
   openUsage: () => void;
   findBlocked: boolean;
   prepareFind: () => void;
@@ -290,6 +293,7 @@ function Conversation({
     openUsage();
   };
   const send = () => {
+    if (drawerOpen) return;
     if (usageCommand) {
       handleUsage();
       return;
@@ -323,6 +327,7 @@ function Conversation({
         (!project ? " no-project" : "")
       }
       aria-label="对话"
+      inert={drawerOpen}
       data-find-open={find.open ? "true" : undefined}
       onKeyDown={(event) => {
         if (
@@ -824,6 +829,11 @@ function App() {
     [isAdd, adding] = useState(false),
     [historyBusy, busyHist] = useState<Record<string, boolean>>({}),
     [, revision] = useState(0);
+  const {
+    open: drawerOpen,
+    shell,
+    trigger: sidebarToggle,
+  } = useDrawerFocus(hydrated && nav);
   const removedProjects = useRef(new Set<string>()),
     removing = useRef<string | null>(null),
     listFlights = useRef(new Set<string>()),
@@ -1274,7 +1284,19 @@ function App() {
   }, [hydrated]);
   useEffect(() => {
     const f = (e: KeyboardEvent) => {
-      if (e.isComposing || e.defaultPrevented) return;
+      if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
+      if (drawerOpen) {
+        if (dlg) return; // a native dialog is above the foreground drawer
+        if (e.key === "Escape") {
+          e.preventDefault();
+          openNav(false);
+          return;
+        }
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+          e.preventDefault();
+          return;
+        }
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setFilter("");
@@ -1292,7 +1314,7 @@ function App() {
     };
     window.addEventListener("keydown", f);
     return () => window.removeEventListener("keydown", f);
-  }, [dlg, reviews]);
+  }, [dlg, drawerOpen, reviews]);
   useEffect(() => {
     const seq = ++settingReq.current;
     if (dlg !== "settings" || !pid) return;
@@ -2007,8 +2029,11 @@ function App() {
       className={
         "app" + (nav ? " nav-on" : "") + (reviews && p ? " review-on" : "")
       }
+      ref={shell}
+      data-nav-drawer={drawerOpen ? "true" : undefined}
     >
       <button
+        ref={sidebarToggle}
         className="sidebar-toggle ib"
         title="切换侧栏"
         aria-label="切换侧栏"
@@ -2036,6 +2061,7 @@ function App() {
           <button
             className="nav-backdrop"
             aria-label="关闭侧栏"
+            tabIndex={-1}
             onClick={() => openNav(false)}
           />
           <WorkbenchNav
@@ -2138,8 +2164,9 @@ function App() {
         }
         consumeComposeFocus={() => setFocusConversation(null)}
         reviewing={reviews}
+        drawerOpen={drawerOpen}
         openUsage={() => dialog("usage")}
-        findBlocked={!!dlg}
+        findBlocked={drawerOpen || !!dlg}
         prepareFind={() => {
           if (window.innerWidth <= 750) openNav(false);
         }}
@@ -2190,6 +2217,7 @@ function App() {
         <ReviewPane
           key={p.id}
           project={p}
+          inert={drawerOpen}
           close={() => setReviews(false)}
           onNote={(s) => {
             if (v?.archiveState && v.archiveState !== "active") {
@@ -2206,7 +2234,7 @@ function App() {
         />
       )}
       {problem && (
-        <div className="toast" role="alert">
+        <div className="toast" role="alert" inert={drawerOpen}>
           {problem}
           <IB n="close" label="关闭提示" onClick={() => fail("")} />
         </div>
@@ -2218,6 +2246,7 @@ function App() {
             (archiveFailure && !inlineArchiveFailure ? "" : " catalog-success")
           }
           role={archiveFailure && !inlineArchiveFailure ? "alert" : "status"}
+          inert={drawerOpen}
           data-testid={
             archiveFailure && !inlineArchiveFailure
               ? "archive-lock-conflict"

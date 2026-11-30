@@ -231,6 +231,13 @@ try {
   });
   await page.getByText("new streamed scoped words", { exact: true }).waitFor();
   await page.setViewportSize({ width: 680, height: 530 });
+  const drawer = page.locator('[data-nav-drawer="true"]');
+  await drawer.waitFor();
+  await page.keyboard.press("Control+KeyF");
+  assert.equal(await input.count(), 0, "find must not open behind the drawer");
+  assert.equal(await drawer.count(), 1, "find must not dismiss the drawer");
+  await page.keyboard.press("Escape");
+  await drawer.waitFor({ state: "hidden" });
   await page.keyboard.press("Control+KeyF");
   await input.fill("first scoped");
   await counted("1 / 1 条");
