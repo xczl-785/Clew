@@ -11,6 +11,11 @@ cli-repository-binding = Repository binding failed: { $error }
 cli-catalog-failed = Conversation catalog unavailable: { $error }
 cli-no-model = No model selected
 cli-thread-usage = Usage: codebase-agent thread <create|show|compact> --state <thread.jsonl> [--repo <repository-root> | --summary-file <summary.md>]
+    codebase-agent thread list --repo <repository-root> [--archived]
+    codebase-agent thread <archive|restore> --id <conversation-id>
+cli-thread-archived = This conversation is archived. Restore it with codebase-agent thread restore --id <conversation-id> before resuming.
+cli-thread-managed-id = --id requires a complete managed conversation ID; file paths are not supported
+cli-archive-active = This conversation is open in another process. Close that session before archiving or restoring it.
 cli-thread-option = Unknown thread option: { $option }
 cli-summary-compact-only = --summary-file is only valid with thread compact
 cli-thread-create = Thread creation failed: { $error }
@@ -19,7 +24,7 @@ cli-thread-inspect = Thread inspection failed: { $error }
 cli-repo-create-only = --repo is only valid with thread create
 cli-summary-read = Could not read compaction summary: { $error }
 cli-thread-compact = Thread compaction failed: { $error }
-cli-thread-action = Thread command must be create, show, or compact
+cli-thread-action = Thread command must be create, show, compact, list, archive, or restore
 cli-command-retired = { $command } command retired; use codebase-agent for interactive sessions
 cli-command-unknown = Unknown command; use codebase-agent [tui], thread, config, or logs
 cli-config-value = --config requires a file path

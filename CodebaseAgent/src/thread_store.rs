@@ -68,6 +68,8 @@ pub enum ThreadStoreError {
     RepositoryMismatch,
     StateInsideRepository,
     ThreadAlreadyActive,
+    ThreadArchived,
+    InvalidArchiveState,
     IncompleteTurn,
     EmptyCompactionSummary,
     ResponsesCompactionUnsupported,
@@ -544,9 +546,27 @@ impl JsonlThreadStore {
 
     fn open_inner(path: impl AsRef<Path>) -> Result<Self, ThreadStoreError> {
         let path = path.as_ref().to_path_buf();
-        Self::inspect(&path)?;
-
+        let inspected = Self::inspect(&path)?;
+        let canonical =
+            fs::canonicalize(&path).map_err(|error| ThreadStoreError::Io(error.kind()))?;
+        let managed_root = inspected.subagent_origin().is_none()
+            && crate::conversation_catalog::is_managed_root_path(
+                &canonical,
+                inspected.repository(),
+                inspected.thread_id(),
+            );
+        // A managed pathname and any alias must use the exact same writer
+        // lock and marker, before opening a writable handle or repairing.
+        let path = if managed_root { canonical } else { path };
         let lock = acquire_thread_lock(&path)?;
+        if managed_root {
+            use crate::conversation_catalog::{ConversationCatalog, ConversationCatalogError};
+            ConversationCatalog::ensure_resumable(&path).map_err(|e| match e {
+                ConversationCatalogError::ThreadArchived => ThreadStoreError::ThreadArchived,
+                ConversationCatalogError::Io(kind) => ThreadStoreError::Io(kind),
+                _ => ThreadStoreError::InvalidArchiveState,
+            })?;
+        }
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -1677,6 +1697,8 @@ impl ThreadStoreError {
             Self::RepositoryMismatch => "repository_mismatch",
             Self::StateInsideRepository => "state_inside_repository",
             Self::ThreadAlreadyActive => "thread_active",
+            Self::ThreadArchived => "thread_archived",
+            Self::InvalidArchiveState => "invalid_archive_state",
             Self::IncompleteTurn => "incomplete_turn",
             Self::EmptyCompactionSummary => "empty_summary",
             Self::ResponsesCompactionUnsupported => "unsupported_compaction",

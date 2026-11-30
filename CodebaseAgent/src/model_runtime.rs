@@ -2741,8 +2741,12 @@ impl SessionFactory {
         if matches!(fault, Some(BuildFault::Open)) {
             return Err("injected thread reopen failure".to_owned().into());
         }
-        let store = JsonlThreadStore::open(path)
-            .map_err(|error| format!("thread reopen failed: {error:?}"))?;
+        let store = JsonlThreadStore::open(path).map_err(|error| match error {
+            codebase_agent::ThreadStoreError::ThreadArchived => {
+                SessionPreparationError::Other(messages::cli_thread_archived().into())
+            }
+            other => format!("thread reopen failed: {other:?}").into(),
+        })?;
         if store.subagent_origin().is_some() {
             return Err(Text::from(messages::cli_subagent_managed()).into());
         }
@@ -3343,11 +3347,14 @@ impl ModelRuntime {
                     if self.thread_path.is_none() {
                         self.thread_path = Some(path.clone());
                     }
-                    let message: Text = messages::runtime_recovery_path(
-                        format!("{error:?}"),
-                        path.display().to_string(),
-                    )
-                    .into();
+                    let cause: Text = match error {
+                        codebase_agent::ThreadStoreError::ThreadArchived => {
+                            messages::cli_thread_archived().into()
+                        }
+                        other => format!("{other:?}").into(),
+                    };
+                    let message: Text =
+                        messages::runtime_recovery_path(cause, path.display().to_string()).into();
                     self.error = Some(message.clone());
                     return Err(message);
                 }

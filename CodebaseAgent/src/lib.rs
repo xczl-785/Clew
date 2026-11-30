@@ -51,7 +51,8 @@ pub use compaction::{
 };
 pub use conversation_catalog::desktop as desktop_catalog;
 pub use conversation_catalog::{
-    ConversationCatalog, ConversationCatalogEntry, ConversationCatalogError,
+    ConversationArchiveFilter, ConversationCatalog, ConversationCatalogEntry,
+    ConversationCatalogError,
 };
 pub use history::{
     AssistantState, CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, HistoryEntry,

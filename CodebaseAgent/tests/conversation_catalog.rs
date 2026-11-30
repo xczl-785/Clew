@@ -543,3 +543,328 @@ fn injected_data_roots_isolate_catalogs_without_migrating_existing_threads() {
     );
     assert!(!rejected.path().exists());
 }
+
+#[test]
+fn archive_and_restore_never_repair_or_rewrite_the_thread() {
+    use codebase_agent::{ConversationArchiveFilter, JsonlThreadStore, ThreadStoreError};
+    use std::io::Write;
+
+    let case = Case::new();
+    let root = LocalDataRoot::new(case.root.join("data"));
+    let cat = ConversationCatalog::with_data_root(&root, case.repository("repo")).unwrap();
+    let s = cat.create("keep-history").unwrap();
+    let path = s.path().to_owned();
+    let marker = path.with_extension("archive.json");
+    assert!(!cat.archived(&path).unwrap());
+    assert_eq!(
+        cat.archive(&path).unwrap_err(),
+        ConversationCatalogError::ThreadAlreadyActive
+    );
+    assert_eq!(
+        cat.restore(&path).unwrap_err(),
+        ConversationCatalogError::ThreadAlreadyActive
+    );
+    assert!(!marker.exists());
+    drop(s);
+
+    cat.rename(&path, "keep title").unwrap();
+    // Legacy disk bytes may need writer repair. Archive/restore are read-side
+    // lifecycle transitions and must preserve them exactly rather than repair.
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(b"{\"event\":")
+        .unwrap();
+    let original = fs::read(&path).unwrap();
+    let mtime = fs::metadata(&path).unwrap().modified().unwrap();
+    cat.archive(&path).unwrap();
+    let marker_bytes = fs::read(&marker).unwrap();
+    let marker_mtime = fs::metadata(&marker).unwrap().modified().unwrap();
+    cat.archive(&path).unwrap(); // Idempotence is no write.
+    assert_eq!(fs::read(&marker).unwrap(), marker_bytes);
+    assert_eq!(
+        fs::metadata(&marker).unwrap().modified().unwrap(),
+        marker_mtime
+    );
+
+    assert!(cat.list().unwrap().is_empty());
+    let rows = cat
+        .list_with_filter(ConversationArchiveFilter::Archived)
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].archived(), Ok(true));
+    assert_eq!(rows[0].custom_title(), Some("keep title"));
+    assert_eq!(rows[0].modified(), Some(mtime));
+    assert_eq!(
+        ConversationCatalog::find_thread(&root, "keep-history").unwrap_err(),
+        ConversationCatalogError::ThreadArchived
+    );
+    assert_eq!(
+        ConversationCatalog::find_thread_any(&root, "keep-history")
+            .unwrap()
+            .path(),
+        path
+    );
+    assert_eq!(
+        JsonlThreadStore::open(&path).unwrap_err(),
+        ThreadStoreError::ThreadArchived
+    );
+    assert!(
+        JsonlThreadStore::read_display_snapshot(&path)
+            .unwrap()
+            .partial_tail
+    );
+    cat.rename(&path, "renamed while archived").unwrap();
+    assert_eq!(fs::read(&marker).unwrap(), marker_bytes);
+    assert!(cat.archived(&path).unwrap());
+    cat.restore(&path).unwrap();
+    let restored_marker_mtime = fs::metadata(&marker).unwrap().modified().unwrap();
+    cat.restore(&path).unwrap();
+    assert_eq!(
+        fs::metadata(&marker).unwrap().modified().unwrap(),
+        restored_marker_mtime
+    );
+    assert_eq!(
+        cat.list().unwrap()[0].custom_title(),
+        Some("renamed while archived")
+    );
+    assert!(
+        cat.list_with_filter(ConversationArchiveFilter::Archived)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), mtime);
+    assert_eq!(fs::read(&path).unwrap(), original); // Not even a tail repair.
+    assert!(JsonlThreadStore::open(&path).is_ok()); // Existing writer recovery after restore.
+}
+
+#[test]
+fn invalid_archive_state_never_becomes_active_or_overwritten() {
+    use codebase_agent::{ConversationArchiveFilter, JsonlThreadStore, ThreadStoreError};
+    let case = Case::new();
+    let root = LocalDataRoot::new(case.root.join("data"));
+    let cat = ConversationCatalog::with_data_root(&root, case.repository("repo")).unwrap();
+    let s = cat.create("managed").unwrap();
+    let record = s.path().to_owned();
+    drop(s);
+    let state = record.with_extension("archive.json");
+    for bytes in [
+        b"not json".as_slice(),
+        br#"{"version":2,"thread_id":"managed","archived":false}"#,
+        br#"{"version":1,"thread_id":"other","archived":false}"#,
+        br#"{"version":1,"thread_id":"managed","archived":true,"extra":"unknown"}"#,
+        &[b'a'; 4100],
+    ] {
+        fs::write(&state, bytes).unwrap();
+        assert_eq!(
+            cat.archived(&record),
+            Err(ConversationCatalogError::InvalidArchiveState)
+        );
+        assert_eq!(
+            cat.archive(&record),
+            Err(ConversationCatalogError::InvalidArchiveState)
+        );
+        assert_eq!(
+            cat.restore(&record),
+            Err(ConversationCatalogError::InvalidArchiveState)
+        );
+        assert_eq!(
+            ConversationCatalog::find_thread(&root, "managed").unwrap_err(),
+            ConversationCatalogError::InvalidArchiveState
+        );
+        assert_eq!(
+            JsonlThreadStore::open(&record).unwrap_err(),
+            ThreadStoreError::InvalidArchiveState
+        );
+        assert!(cat.list().unwrap().is_empty());
+        assert!(
+            cat.list_with_filter(ConversationArchiveFilter::Archived)
+                .unwrap()
+                .is_empty()
+        );
+        let inventory = cat
+            .list_with_filter(ConversationArchiveFilter::All)
+            .unwrap();
+        assert_eq!(inventory.len(), 1);
+        assert_eq!(
+            inventory[0].archived(),
+            Err(ConversationCatalogError::InvalidArchiveState)
+        );
+        assert_eq!(fs::read(&state).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn archive_paths_are_managed_roots_not_external_or_child_logs() {
+    use codebase_agent::JsonlThreadStore;
+    use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+    let case = Case::new();
+    let root = LocalDataRoot::new(case.root.join("data"));
+    let cat = ConversationCatalog::with_data_root(&root, case.repository("repo")).unwrap();
+    let other = ConversationCatalog::with_data_root(&root, case.repository("other")).unwrap();
+
+    let missing = cat.workspace_dir().join("missing.jsonl");
+    assert_eq!(
+        cat.archive(&missing),
+        Err(ConversationCatalogError::ThreadNotFound)
+    );
+    assert_eq!(
+        cat.restore(&missing),
+        Err(ConversationCatalogError::ThreadNotFound)
+    );
+    assert!(!missing.with_extension("jsonl.lock").exists());
+    assert!(!missing.with_extension("archive.json").exists());
+
+    let child = cat.workspace_dir().join("child.jsonl");
+    drop(
+        JsonlThreadStore::create_subagent(
+            &child,
+            "child",
+            cat.repository(),
+            SubagentOrigin::from_history("real", "worker", ForkHistory::None, &[]).unwrap(),
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        cat.archive(&child),
+        Err(ConversationCatalogError::InvalidConversationPath)
+    );
+    assert_eq!(
+        cat.restore(&child),
+        Err(ConversationCatalogError::InvalidConversationPath)
+    );
+    assert!(cat.list().unwrap().is_empty());
+    let source = other.create("other").unwrap();
+    let foreign = cat.workspace_dir().join("other.jsonl");
+    fs::copy(source.path(), &foreign).unwrap();
+    assert_eq!(
+        cat.archive(&foreign),
+        Err(ConversationCatalogError::InvalidConversationPath)
+    );
+    assert_eq!(
+        cat.archive(source.path()),
+        Err(ConversationCatalogError::InvalidConversationPath)
+    );
+    assert!(!foreign.with_extension("archive.json").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn archived_roots_check_canonical_lock_and_archive_marker_never_follows_links() {
+    use codebase_agent::{JsonlThreadStore, ThreadStoreError};
+    use std::os::unix::fs::symlink;
+    let case = Case::new();
+    let root = LocalDataRoot::new(case.root.join("data"));
+    let cat = ConversationCatalog::with_data_root(&root, case.repository("repo")).unwrap();
+    let s = cat.create("managed").unwrap();
+    let record = s.path().to_owned();
+    let alias = case.root.join("alias.jsonl");
+    symlink(&record, &alias).unwrap();
+    assert_eq!(
+        JsonlThreadStore::open(&alias).unwrap_err(),
+        ThreadStoreError::ThreadAlreadyActive
+    );
+    drop(s);
+    let alias_writer = JsonlThreadStore::open(&alias).unwrap();
+    assert_eq!(alias_writer.path(), record);
+    assert_eq!(
+        cat.archive(&record),
+        Err(ConversationCatalogError::ThreadAlreadyActive)
+    );
+    drop(alias_writer);
+    cat.archive(&record).unwrap();
+    assert_eq!(
+        JsonlThreadStore::open(&alias).unwrap_err(),
+        ThreadStoreError::ThreadArchived
+    );
+    assert_eq!(
+        cat.archive(&alias),
+        Err(ConversationCatalogError::InvalidConversationPath)
+    );
+    let state = record.with_extension("archive.json");
+    let bytes = fs::read(&state).unwrap();
+    let external = case.root.join("external.json");
+    fs::rename(&state, &external).unwrap();
+    symlink(&external, &state).unwrap();
+    assert_eq!(
+        cat.restore(&record),
+        Err(ConversationCatalogError::InvalidArchiveState)
+    );
+    assert_eq!(
+        JsonlThreadStore::open(&record).unwrap_err(),
+        ThreadStoreError::InvalidArchiveState
+    );
+    assert_eq!(fs::read(&external).unwrap(), bytes);
+}
+
+#[test]
+fn opening_catalog_for_inspection_creates_no_application_or_project_directories() {
+    let case = Case::new();
+    let repo = case.repository("repo");
+    let root = LocalDataRoot::new(case.root.join("data"));
+    assert!(
+        ConversationCatalog::open_existing(&root, repo.clone())
+            .unwrap()
+            .is_none()
+    );
+    assert!(!root.path().exists());
+    let inside = LocalDataRoot::new(repo.root().join("data"));
+    assert_eq!(
+        ConversationCatalog::open_existing(&inside, repo.clone()).unwrap_err(),
+        ConversationCatalogError::StateInsideRepository
+    );
+    assert!(!inside.path().exists());
+    fs::create_dir(root.path()).unwrap();
+    assert!(
+        ConversationCatalog::open_existing(&root, repo.clone())
+            .unwrap()
+            .is_none()
+    );
+    assert!(!root.threads_dir().exists());
+    fs::write(root.threads_dir(), b"not a directory").unwrap();
+    assert_eq!(
+        ConversationCatalog::open_existing(&root, repo.clone()).unwrap_err(),
+        ConversationCatalogError::InvalidConversationPath
+    );
+    fs::remove_file(root.threads_dir()).unwrap();
+    fs::create_dir(root.threads_dir()).unwrap();
+    assert!(
+        ConversationCatalog::open_existing(&root, repo.clone())
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(fs::read_dir(root.threads_dir()).unwrap().count(), 0);
+    let created = ConversationCatalog::with_data_root(&root, repo.clone()).unwrap();
+    assert_eq!(
+        ConversationCatalog::open_existing(&root, repo)
+            .unwrap()
+            .unwrap()
+            .workspace_dir(),
+        created.workspace_dir()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn opening_existing_catalog_does_not_follow_linked_managed_directories() {
+    use std::os::unix::fs::symlink;
+    let case = Case::new();
+    let repo = case.repository("repo");
+    let root = LocalDataRoot::new(case.root.join("data"));
+    let created = ConversationCatalog::with_data_root(&root, repo.clone()).unwrap();
+    let external = case.root.join("external");
+    fs::rename(created.workspace_dir(), &external).unwrap();
+    symlink(&external, created.workspace_dir()).unwrap();
+    assert_eq!(
+        ConversationCatalog::open_existing(&root, repo.clone()).unwrap_err(),
+        ConversationCatalogError::InvalidConversationPath
+    );
+    let link_root = LocalDataRoot::new(case.root.join("link-root"));
+    symlink(root.path(), link_root.path()).unwrap();
+    assert_eq!(
+        ConversationCatalog::open_existing(&link_root, repo).unwrap_err(),
+        ConversationCatalogError::InvalidConversationPath
+    );
+    assert!(fs::read_dir(external).unwrap().next().is_none());
+}

@@ -3,8 +3,8 @@
 ## Capability
 
 - **id**: `cli-views`
-- **summary**: 开发构建安装、普通受管界面、按ID恢复与 Thread/配置/日志维护入口。
-- **entry_points**: `scripts/dev-install.ps1` / `.sh`、`codebase-agent [tui] [--repo <root> | --resume <thread-id>]`、`thread create/show/compact`、`config path/restore`、`logs`
+- **summary**: 开发构建安装、普通受管界面、按 ID 续接、会话归档与恢复及其他本机维护入口。
+- **entry_points**: `scripts/dev-install.ps1` / `.sh`、`codebase-agent [tui] [--repo <root> | --resume <thread-id>]`、`thread list/archive/restore/create/show/compact`、`config path/restore`、`logs`
 
 早期 `ask` 与 `trace` 已退役；不再提供单次无界面执行或 CLI JSONL Trace 投影。Agent、TraceRecord、RunObserver 和持久化能力继续由界面与测试消费，未来无界面入口按实际需求重新设计。
 
@@ -30,6 +30,14 @@
 
 **Evidence**: `src/main.rs::StartupTarget`、`CliArguments::resolve`、`run_managed_tui`；`src/conversation_catalog.rs::ConversationCatalog::find_thread`；`tests/conversation_catalog.rs`的`thread_lookup_*`；`tests/cli_views.rs::resume_complete_id_from_another_directory_uses_the_managed_thread`、`resume_requires_an_exact_id_and_does_not_search_subdirectories_or_cwd`、`resume_rejects_an_id_present_in_multiple_workspaces`；`src/model_runtime.rs::resume_without_model_retains_target_until_selection_restores_the_same_thread`、`resume_rejects_missing_permission_metadata_and_child_threads_with_or_without_model`；`src/tui.rs::recovery_events_are_visible_before_new_turn_events`。本轮具体验证结果与安装状态归[STATUS](../STATUS.md)。
 
+### CV-013: Managed-root conversations can be listed, archived and restored
+
+- `codebase-agent thread list --repo <root>` 返回该已存在工作区中的活动会话清单；加 `--archived` 则只返回已归档。清单输出固定 JSON（工作区根、筛选状态，以及有效 ID / 标题 / 可检查状态），不输出模型历史、配置或凭据。 尚未有受管会话的工作区返回空表、不新建存储分区。TUI `/sessions` 仍走活动目录，没有另造归档界面。
+- `codebase-agent thread archive --id <id>` 和 `thread restore --id <id>` 只接受受管根会话的完整 ID，自动使用该会话原有的工作区绑定；不支持交给维护入口任意路径。动作不会新建会话、移动聊天日志、改变权限或中止其他进程；有写者则拒绝，无写者时重复同一操作幂等。
+- 直接 `--resume <id>` 与 `app-server --stdio --resume <id>` 均拒绝已归档会话，并提示显式恢复。TUI 也不能用过期列表绕过：取得日志写锁后、打开可写句柄或修复前再次检查归档状态。恢复后原 ID、历史和权限继续使用。只读 `thread show --state <file>` 仍可检查，不将归档当作恢复。
+
+**归档证据**：`tests/app_server_stdio.rs::archived_managed_id_is_hidden_and_never_resumes_until_explicit_restore`，真实子进程、并发写锁、隔离本机假模型及原历史字节核对；[独立原生 TUI/stdio 验收](../practice/session-lifecycle-plan.md#共享阶段验收记录)不需要真实凭据。
+
 ### CV-008: Explicit checkpoint commands accept operator-provided summaries
 
 `thread compact --state <file> --summary-file <summary.md>` 使用操作者提供的非空摘要，取得 store 写权，输出覆盖序号和摘要字节数；随后 `thread show` 报告投影后的 History 数，不展示摘要正文。
@@ -38,4 +46,4 @@
 
 ## Impact Surface
 
-参数与装配变化检查 CV-004/007，Thread 与 checkpoint 检查 CV-007/008，构建安装与跨目录启动检查 CV-012。诊断事件、隐私和生命周期仍由 [Agent runtime](agent-runtime.md) 与 [TUI](tui-conversation.md) 承载。原 CV-001/002/003/005/006 的 CLI 输出投影随命令退役，不以测试专用死代码维持旧入口。
+参数与装配变化检查 CV-004/007，会话归档与 checkpoint 检查 CV-007/008/013，构建安装与跨目录启动检查 CV-012。诊断事件、隐私和生命周期仍由 [Agent runtime](agent-runtime.md) 与 [TUI](tui-conversation.md) 承载。原 CV-001/002/003/005/006 的 CLI 输出投影随命令退役，不以测试专用死代码维持旧入口。

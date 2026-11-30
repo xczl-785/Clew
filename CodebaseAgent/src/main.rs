@@ -7,7 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use codebase_agent::i18n::{LocaleSnapshot, messages};
 use codebase_agent::{
-    AgentLimits, ConversationCatalog, JsonlThreadStore, RepositoryBinding, TokenContextPolicy,
+    AgentLimits, ConversationArchiveFilter, ConversationCatalog, ConversationCatalogError,
+    JsonlThreadStore, RepositoryBinding, TokenContextPolicy,
 };
 use codebase_agent::{local_data_root::LocalDataRoot, logging};
 #[cfg(test)]
@@ -338,7 +339,7 @@ async fn run(
 ) -> Result<(), String> {
     let locale = language.lock().unwrap().selection.locale.clone();
     if !local_stdio && raw_arguments.first().map(String::as_str) == Some("thread") {
-        return run_thread_command(&raw_arguments[1..], &locale);
+        return run_thread_command(&raw_arguments[1..], data_root, &locale);
     }
     if !local_stdio && raw_arguments.first().map(String::as_str) == Some("config") {
         return run_config_command(&raw_arguments[1..], data_root, &locale);
@@ -642,11 +643,18 @@ fn managed_model_items(management: &model_management::ModelManagement) -> Vec<tu
         .collect()
 }
 
-fn run_thread_command(arguments: &[String], locale: &LocaleSnapshot) -> Result<(), String> {
+fn run_thread_command(
+    arguments: &[String],
+    data_root: Option<&LocalDataRoot>,
+    locale: &LocaleSnapshot,
+) -> Result<(), String> {
     let usage = locale.format(&messages::cli_thread_usage());
     let Some(action) = arguments.first().map(String::as_str) else {
         return Err(usage.to_owned());
     };
+    if matches!(action, "archive" | "restore" | "list") {
+        return run_managed_thread_command(action, &arguments[1..], data_root, locale, &usage);
+    }
     let mut state = None;
     let mut repository_root = None;
     let mut summary_file = None;
@@ -720,8 +728,11 @@ fn run_thread_command(arguments: &[String], locale: &LocaleSnapshot) -> Result<(
             let summary_file = summary_file.ok_or_else(|| usage.to_owned())?;
             let summary = fs::read_to_string(&summary_file)
                 .map_err(|error| locale.format(&messages::cli_summary_read(error.to_string())))?;
-            let mut store = JsonlThreadStore::open(&state).map_err(|error| {
-                locale.format(&messages::cli_thread_recovery(format!("{error:?}")))
+            let mut store = JsonlThreadStore::open(&state).map_err(|error| match error {
+                codebase_agent::ThreadStoreError::ThreadArchived => {
+                    locale.format(&messages::cli_thread_archived())
+                }
+                other => locale.format(&messages::cli_thread_recovery(format!("{other:?}"))),
             })?;
             let receipt = store.compact(summary).map_err(|error| {
                 locale.format(&messages::cli_thread_compact(format!("{error:?}")))
@@ -740,6 +751,123 @@ fn run_thread_command(arguments: &[String], locale: &LocaleSnapshot) -> Result<(
         _ => return Err(locale.format(&messages::cli_thread_action())),
     }
     Ok(())
+}
+
+fn run_managed_thread_command(
+    action: &str,
+    arguments: &[String],
+    data_root: Option<&LocalDataRoot>,
+    locale: &LocaleSnapshot,
+    usage: &str,
+) -> Result<(), String> {
+    // A managed lifecycle transition takes an exact ID, never a path. Keep
+    // it separate from the existing low-level --state maintenance commands.
+    let root = data_root.ok_or_else(|| locale.format(&messages::cli_data_unavailable()))?;
+    let valid_value = |value: &str| !value.trim().is_empty() && !value.starts_with("--");
+    let catalog_error = |error: ConversationCatalogError| {
+        locale.format(&messages::cli_catalog_failed(format!("{error:?}")))
+    };
+
+    match (action, arguments) {
+        ("list", arguments) => {
+            let (repo, archived) = match arguments {
+                [flag, repo] if flag == "--repo" && valid_value(repo) => (repo, false),
+                [flag, repo, option]
+                    if flag == "--repo" && option == "--archived" && valid_value(repo) =>
+                {
+                    (repo, true)
+                }
+                [option, flag, repo]
+                    if flag == "--repo" && option == "--archived" && valid_value(repo) =>
+                {
+                    (repo, true)
+                }
+                _ => return Err(usage.to_owned()),
+            };
+            let repository = RepositoryBinding::new(repo).map_err(|error| {
+                locale.format(&messages::cli_repository_binding(format!("{error:?}")))
+            })?;
+            let catalog = ConversationCatalog::open_existing(root, repository.clone())
+                .map_err(catalog_error)?;
+            let filter = if archived {
+                ConversationArchiveFilter::Archived
+            } else {
+                ConversationArchiveFilter::Active
+            };
+            let rows = match catalog {
+                Some(catalog) => catalog.list_with_filter(filter).map_err(catalog_error)?,
+                None => Vec::new(),
+            };
+            let threads: Vec<_> = rows
+                .iter()
+                .map(|entry| {
+                    json!({
+                        "thread_id": entry.thread_id(),
+                        "title": entry.custom_title(),
+                        "inspectable": entry.inspect_error().is_none(),
+                    })
+                })
+                .collect();
+            println!(
+                "{}",
+                json!({
+                    "repository_root": repository.root(),
+                    "archived": archived,
+                    "threads": threads,
+                })
+            );
+        }
+        ("archive" | "restore", [flag, id]) if flag == "--id" && valid_value(id) => {
+            let found = ConversationCatalog::find_thread_any(root, id).map_err(|error| {
+                if error == ConversationCatalogError::InvalidConversationId {
+                    locale.format(&messages::cli_thread_managed_id())
+                } else {
+                    resume_error(locale, id, error)
+                }
+            })?;
+            let catalog = ConversationCatalog::open_existing(root, found.repository().clone())
+                .map_err(catalog_error)?
+                .ok_or_else(|| locale.format(&messages::cli_resume_not_found(id)))?;
+            let archived = action == "archive";
+            if archived {
+                catalog.archive(found.path())
+            } else {
+                catalog.restore(found.path())
+            }
+            .map_err(|error| match error {
+                ConversationCatalogError::ThreadAlreadyActive => {
+                    locale.format(&messages::cli_archive_active())
+                }
+                other => catalog_error(other),
+            })?;
+            println!(
+                "{}",
+                json!({
+                    "thread_id": found.thread_id(),
+                    "repository_root": found.repository().root(),
+                    "archived": archived,
+                })
+            );
+        }
+        _ => return Err(usage.to_owned()),
+    }
+    Ok(())
+}
+
+fn resume_error(locale: &LocaleSnapshot, id: &str, error: ConversationCatalogError) -> String {
+    match error {
+        ConversationCatalogError::InvalidConversationId => {
+            locale.format(&messages::cli_resume_invalid())
+        }
+        ConversationCatalogError::ThreadNotFound => {
+            locale.format(&messages::cli_resume_not_found(id))
+        }
+        ConversationCatalogError::AmbiguousThreadId => {
+            locale.format(&messages::cli_resume_ambiguous(id))
+        }
+        ConversationCatalogError::ThreadArchived => locale.format(&messages::cli_thread_archived()),
+        error => locale.format(&messages::cli_thread_recovery(format!("{error:?}"))),
+    }
 }
 
 fn new_runtime_id(prefix: &str) -> String {
@@ -792,19 +920,8 @@ impl CliArguments {
     ) -> Result<StartupTarget, String> {
         let (repository, resume_path) = if let Some(id) = &self.resume_id {
             let root = data_root.ok_or_else(|| locale.format(&messages::cli_data_unavailable()))?;
-            let inspection =
-                ConversationCatalog::find_thread(root, id).map_err(|error| match error {
-                    codebase_agent::ConversationCatalogError::InvalidConversationId => {
-                        locale.format(&messages::cli_resume_invalid())
-                    }
-                    codebase_agent::ConversationCatalogError::ThreadNotFound => {
-                        locale.format(&messages::cli_resume_not_found(id))
-                    }
-                    codebase_agent::ConversationCatalogError::AmbiguousThreadId => {
-                        locale.format(&messages::cli_resume_ambiguous(id))
-                    }
-                    error => locale.format(&messages::cli_thread_recovery(format!("{error:?}"))),
-                })?;
+            let inspection = ConversationCatalog::find_thread(root, id)
+                .map_err(|error| resume_error(locale, id, error))?;
             let path = fs::canonicalize(inspection.path()).map_err(|error| {
                 locale.format(&messages::cli_thread_recovery(format!("{error:?}")))
             })?;
@@ -1015,7 +1132,7 @@ mod tests {
                 .err()
                 .unwrap();
             assert_eq!(error, expected);
-            let usage = super::run_thread_command(&[], &locale).unwrap_err();
+            let usage = super::run_thread_command(&[], None, &locale).unwrap_err();
             assert!(usage.contains("thread <create|show|compact>"));
             assert!(usage.starts_with(if id == "en" { "Usage:" } else { "用法：" }));
             let usage = super::run_config_command(&[], None, &locale).unwrap_err();

@@ -63,7 +63,7 @@ impl Fixture {
     }
 
     fn process_for(&self, thread: Option<&str>) -> Process {
-        let mut cmd = Process::new(env!("CARGO_BIN_EXE_codebase-agent"));
+        let mut cmd = self.command();
         cmd.args(["app-server", "--stdio"]);
         if let Some(id) = thread {
             cmd.args(["--resume", id]).current_dir(self.0.join("home"));
@@ -74,6 +74,13 @@ impl Fixture {
         }
         cmd.arg("--config")
             .arg(self.0.join("config.json"))
+            .stderr(Stdio::null());
+        cmd
+    }
+    fn command(&self) -> Process {
+        let mut cmd = Process::new(env!("CARGO_BIN_EXE_codebase-agent"));
+        cmd.current_dir(self.0.join("home"))
+            .env("CODEBASE_AGENT_LANG", "en")
             .env_remove("HTTP_PROXY")
             .env_remove("HTTPS_PROXY")
             .env_remove("ALL_PROXY")
@@ -86,7 +93,7 @@ impl Fixture {
             .env("USERPROFILE", self.0.join("home"))
             .env("LOCALAPPDATA", self.0.join("home"))
             .env("XDG_DATA_HOME", self.0.join("home"))
-            .stderr(Stdio::null());
+            .kill_on_drop(true);
         cmd
     }
 }
@@ -335,6 +342,262 @@ async fn slow_presentation_over_real_subprocess_preserves_replies_and_committed_
     );
     bounded(metadata.request(Command::Close)).await.unwrap();
     bounded(metadata.close()).await.unwrap();
+}
+
+#[tokio::test]
+async fn archived_managed_id_is_hidden_and_never_resumes_until_explicit_restore() {
+    use codebase_agent::{ConversationCatalog, JsonlThreadStore, local_data_root::LocalDataRoot};
+
+    let f = Fixture::new();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    fs::write(
+        f.0.join("config.json"),
+        json!({
+            "models": {"default_profile":"fixture","services":{"fixture":{
+                "base_url":format!("http://{address}/v1"),
+                "auth":{"type":"none"}
+            }},"profiles":{"fixture":{"service":"fixture","model":"fixture-model",
+                "protocol":"chat_completions","context_window_tokens":65536,
+                "max_output_tokens":1024,"output_reserve_tokens":1024,
+                "compact_threshold_tokens":40960,"connect_timeout_seconds":2,
+                "wait_notice_seconds":1,"read_timeout_seconds":8,"request_deadline_seconds":12}}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let model = tokio::spawn(async move {
+        for (question, answer) in [
+            ("first question", "first answer"),
+            ("after restore", "second answer"),
+        ] {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (read, mut write) = stream.into_split();
+            let mut read = BufReader::new(read);
+            let mut line = String::new();
+            read.read_line(&mut line).await.unwrap();
+            assert!(line.contains("/v1/chat/completions"), "{line:?}");
+            let mut len = None;
+            loop {
+                line.clear();
+                assert_ne!(read.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((key, value)) = line.split_once(':') {
+                    assert!(!key.eq_ignore_ascii_case("authorization"));
+                    if key.eq_ignore_ascii_case("content-length") {
+                        len = Some(value.trim().parse().unwrap());
+                    }
+                }
+            }
+            let mut body = vec![0; len.unwrap()];
+            read.read_exact(&mut body).await.unwrap();
+            let req: Value = serde_json::from_slice(&body).unwrap();
+            let messages = req["messages"].as_array().unwrap();
+            assert!(messages.iter().any(|v| v["content"] == question));
+            if question == "after restore" {
+                assert!(messages.iter().any(|v| v["content"] == "first question"));
+                assert!(messages.iter().any(|v| v["content"] == "first answer"));
+            }
+            let delta = json!({"id":"fixture","object":"chat.completion.chunk","created":1,"model":"fixture-model",
+                "choices":[{"index":0,"delta":{"role":"assistant","content":answer},"finish_reason":"stop"}]});
+            let body = format!("data: {delta}\n\ndata: [DONE]\n\n");
+            write.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+        }
+    });
+
+    async fn maintenance(f: &Fixture, args: &[&str]) -> std::process::Output {
+        bounded(f.command().args(args).output()).await.unwrap()
+    }
+    fn success_json(o: std::process::Output) -> Value {
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        serde_json::from_slice(&o.stdout).unwrap()
+    }
+    async fn find_answer(client: &mut Client, text: &str) -> String {
+        bounded(async {
+            let mut thread = None;
+            while let Some(frame) = client.next_event().await {
+                if let Frame::Event { event, .. } = frame {
+                    if event["type"] == "assistant_committed" && event["content"] == text {
+                        thread = event["thread"].as_str().map(str::to_owned);
+                    }
+                    if event["type"] == "turn_result" {
+                        break;
+                    }
+                }
+            }
+            thread.expect("actual committed answer with durable ID")
+        })
+        .await
+    }
+
+    let root = LocalDataRoot::new(f.0.join("home/.cba"));
+    let repo = f.0.join("repo");
+    let repo = repo.to_str().unwrap();
+    for archived in [false, true] {
+        let mut args = vec!["thread", "list", "--repo", repo];
+        if archived {
+            args.push("--archived");
+        }
+        let empty = success_json(maintenance(&f, &args).await);
+        assert_eq!(empty["threads"], json!([]));
+        assert_eq!(empty["archived"], archived);
+        assert!(
+            !root.threads_dir().exists(),
+            "a catalog query must not seed threads"
+        );
+        assert_eq!(
+            fs::read_dir(repo).unwrap().count(),
+            0,
+            "a catalog query must not write a project"
+        );
+    }
+
+    let mut client = Client::spawn(f.process(), 4).unwrap();
+    bounded(client.request(Command::Hello { version: VERSION }))
+        .await
+        .unwrap();
+    bounded(client.request(Command::Start {
+        input_id: "first".into(),
+        text: "first question".into(),
+    }))
+    .await
+    .unwrap();
+    let id = find_answer(&mut client, "first answer").await;
+    let found = ConversationCatalog::find_thread(&root, &id).unwrap();
+    let path = found.path().to_owned();
+    let saved_perms = path.with_extension("permissions.json");
+    let log_before = fs::read(&path).unwrap();
+    let perms_before = fs::read(&saved_perms).unwrap();
+
+    // This is a held writer in another actual stdio process. Do not stop it.
+    for action in ["archive", "restore"] {
+        let locked = maintenance(&f, &["thread", action, "--id", &id]).await;
+        assert_eq!(locked.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&locked.stderr).contains("open in another process"));
+    }
+    let invalid = maintenance(&f, &["thread", "archive", "--id", path.to_str().unwrap()]).await;
+    assert_eq!(invalid.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&invalid.stderr)
+            .contains("--id requires a complete managed conversation ID")
+    );
+    assert_eq!(
+        bounded(client.request(Command::Ping)).await.unwrap()["busy"],
+        false
+    );
+    bounded(client.request(Command::Close)).await.unwrap();
+    bounded(client.close()).await.unwrap();
+
+    let other = f.0.join("other-repo");
+    fs::create_dir(&other).unwrap();
+    let partitions = fs::read_dir(root.threads_dir()).unwrap().count();
+    let empty_other =
+        success_json(maintenance(&f, &["thread", "list", "--repo", other.to_str().unwrap()]).await);
+    assert_eq!(empty_other["threads"], json!([]));
+    assert_eq!(
+        fs::read_dir(root.threads_dir()).unwrap().count(),
+        partitions
+    );
+    let absent = f.0.join("absent-repo");
+    let unavailable =
+        maintenance(&f, &["thread", "list", "--repo", absent.to_str().unwrap()]).await;
+    assert_eq!(unavailable.status.code(), Some(1));
+    assert!(!absent.exists());
+    assert_eq!(
+        fs::read_dir(root.threads_dir()).unwrap().count(),
+        partitions
+    );
+
+    let list = success_json(maintenance(&f, &["thread", "list", "--repo", repo]).await);
+    assert_eq!(list["threads"][0]["thread_id"], id);
+    assert_eq!(list["archived"], false);
+    let archived = success_json(maintenance(&f, &["thread", "archive", "--id", &id]).await);
+    assert_eq!(archived["thread_id"], id);
+    assert_eq!(archived["archived"], true);
+    let repeat = success_json(maintenance(&f, &["thread", "archive", "--id", &id]).await);
+    assert_eq!(repeat, archived);
+    let list = success_json(maintenance(&f, &["thread", "list", "--repo", repo]).await);
+    assert_eq!(list["threads"], json!([]));
+    let archives =
+        success_json(maintenance(&f, &["thread", "list", "--archived", "--repo", repo]).await);
+    assert_eq!(archives["threads"][0]["thread_id"], id);
+    assert_eq!(archives["archived"], true);
+    assert!(
+        JsonlThreadStore::inspect(&path).is_ok(),
+        "archive remains readable"
+    );
+
+    for stdio in [false, true] {
+        let mut cmd = if stdio {
+            f.process_for(Some(&id))
+        } else {
+            let mut cmd = f.command();
+            cmd.args(["--resume", &id]);
+            cmd
+        };
+        let rejected = bounded(cmd.stderr(Stdio::piped()).output()).await.unwrap();
+        assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+        assert!(
+            rejected.stdout.is_empty(),
+            "no fake hello or fresh conversation"
+        );
+        assert!(
+            String::from_utf8_lossy(&rejected.stderr).contains("thread restore --id"),
+            "{rejected:?}"
+        );
+    }
+    let summary = f.0.join("home/summary.md");
+    fs::write(&summary, "synthetic compact summary").unwrap();
+    let compact = maintenance(
+        &f,
+        &[
+            "thread",
+            "compact",
+            "--state",
+            path.to_str().unwrap(),
+            "--summary-file",
+            summary.to_str().unwrap(),
+        ],
+    )
+    .await;
+    assert_eq!(compact.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&compact.stderr).contains("thread restore --id"));
+    assert_eq!(fs::read(&path).unwrap(), log_before);
+    assert_eq!(fs::read(&saved_perms).unwrap(), perms_before);
+    let restored = success_json(maintenance(&f, &["thread", "restore", "--id", &id]).await);
+    assert_eq!(restored["thread_id"], id);
+    assert_eq!(restored["archived"], false);
+    let archives =
+        success_json(maintenance(&f, &["thread", "list", "--repo", repo, "--archived"]).await);
+    assert_eq!(archives["threads"], json!([]));
+    assert_eq!(fs::read(&path).unwrap(), log_before);
+    assert_eq!(fs::read(&saved_perms).unwrap(), perms_before);
+
+    let mut resumed = Client::spawn(f.process_for(Some(&id)), 4).unwrap();
+    let hello = bounded(resumed.request(Command::Hello { version: VERSION }))
+        .await
+        .unwrap();
+    let history = hello["restored"]["conversation"].as_array().unwrap();
+    assert!(history.iter().any(|entry| entry["text"] == "first answer"));
+    bounded(resumed.request(Command::Start {
+        input_id: "second".into(),
+        text: "after restore".into(),
+    }))
+    .await
+    .unwrap();
+    assert_eq!(find_answer(&mut resumed, "second answer").await, id);
+    bounded(resumed.request(Command::Close)).await.unwrap();
+    bounded(resumed.close()).await.unwrap();
+    bounded(model).await.unwrap();
+    let reopened = ConversationCatalog::find_thread(&root, &id).unwrap();
+    assert_eq!(reopened.path(), path);
+    assert_eq!(
+        reopened.user_messages(),
+        &["first question", "after restore"]
+    );
+    assert_eq!(fs::read(&saved_perms).unwrap(), perms_before);
 }
 
 #[tokio::test]
