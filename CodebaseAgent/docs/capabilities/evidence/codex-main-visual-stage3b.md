@@ -4,7 +4,7 @@
 
 - Codex 官方区分[打开旧会话的查找](https://learn.chatgpt.com/docs/projects#organize-projects-and-chats)和[单对话内查找](https://learn.chatgpt.com/docs/reference/commands#search-past-chats-and-find-in-a-chat)，部分版本会匹配正文和分支。未找到可靠同态的已匹配／无结果浮层图。这里只借主标题和项目身份、清楚的空状态与作用域。CBA 仍只查已载入的活动会话标题，旧会话仍须按原游标显式加载，不扫正文、分支或归档。
 
-路径候选另行实机验证，不放进本次已验代码；不以已拍出候选界面代替 Enter 插入闭环。
+路径候选另有[同态独立验证](codex-main-visual-stage3b-path.md)，不以静态候选截图代替 Enter 插入闭环。
 
 ## Mac 同状态对照
 
@@ -16,4 +16,4 @@
 | 标题中无匹配，不因正文出现同词而扩大范围 | [新](codex-main-visual-stage3b/after-02-wide-light-body-only-not-a-match.png) |
 | 早期命中只有原游标显式加载后才可见 | [旧，加载前](codex-main-visual-stage3b/before-03-narrow-dark-older-before-explicit-load.png) · [新，加载前](codex-main-visual-stage3b/after-03-narrow-dark-older-before-explicit-load.png) · [新，加载后](codex-main-visual-stage3b/after-04-narrow-dark-older-after-explicit-load.png) |
 
-同名结果用已存的项目和会话身份打开，正文中的测试词没有误命中；Rust 第 45 条游标加载 4 条后，仍保留查询并选到原第 49 项 ID。最后一页过后再无“加载更早”按钮、Tab 仍封在弹窗、Esc 回到唤起位置且未发送。项目长副名不吃掉标题，也不横向溢出。加载文本只依据当前请求和是否有已载入页，不推断磁盘错误；不能从没有匹配推出所有项目均已查全。实际磁盘失败、Windows 与真实账号不属本试听取范围。
+同名结果用已存的项目和会话身份打开，正文中的测试词没有误命中；Rust 第 45 条游标加载 4 条后，仍保留查询并选到原第 49 项 ID。最后一页过后再无“加载更早”按钮、Tab 仍封在弹窗、Esc 回到唤起位置且未发送。项目长副名不吃掉标题，也不横向溢出。加载文本只依据当前请求和是否有已载入页，不推断磁盘错误；隔离 renderer 桥的延迟和拒绝已定向测试，真 IPC 同态不将其传为磁盘失败；不能从没有匹配推出所有项目均已查全。实际磁盘失败、Windows 与真实账号不属本轮验证范围。

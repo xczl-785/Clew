@@ -1,6 +1,6 @@
 # CBA 桌面：Codex 主界面视觉对齐计划
 
-状态：**设置页内与主界面批 1–2 已验证，[常用表单](../capabilities/evidence/codex-main-visual-stage3a.md)已验证；接着推进可证据化的查找与路径呈现**。基线：macOS，`feature/cba-desktop-gui` @ `5b3bc91`；用户已认可的 [Codex 设置视觉](../capabilities/evidence/codex-settings-visual.md)、[Ariadne 模型接入](../capabilities/evidence/model-connection-astra6-delivery.md)不重做。范围从独立启动到打开项目、继续对话、处理异常、看代码更改和收尾。原[桌面能力范围](cba-desktop-gui.md)与行为契约优先；这份计划只指导后续界面整理，不代表现有能力改变或已通过验收。
+状态：**设置页内与主界面批 1–2 已验证，[常用表单](../capabilities/evidence/codex-main-visual-stage3a.md)已验证；查找与路径呈现已验证；接着只调整审阅读区**。基线：macOS，`feature/cba-desktop-gui` @ `5b3bc91`；用户已认可的 [Codex 设置视觉](../capabilities/evidence/codex-settings-visual.md)、[Ariadne 模型接入](../capabilities/evidence/model-connection-astra6-delivery.md)不重做。范围从独立启动到打开项目、继续对话、处理异常、看代码更改和收尾。原[桌面能力范围](cba-desktop-gui.md)与行为契约优先；这份计划只指导后续界面整理，不代表现有能力改变或已通过验收。
 
 ## 一、设置优先
 

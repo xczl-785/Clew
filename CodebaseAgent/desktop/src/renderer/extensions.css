@@ -120,8 +120,24 @@
   border-radius: 4px;
   font-size: 0.8rem;
 }
-.ext-completion li span {
+.ext-candidate-option > svg {
+  flex: none;
+}
+.ext-candidate-copy {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 1px;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.ext-candidate-copy > strong {
+  font-weight: 550;
+}
+.ext-candidate-copy > small {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
 }
 .ext-completion li:hover,
 .ext-completion li[aria-selected="true"] {

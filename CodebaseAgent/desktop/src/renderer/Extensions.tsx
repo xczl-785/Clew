@@ -763,19 +763,28 @@ export function InlineReferences({
       )}
       {hasOptions && (
         <ul role="listbox" id={listId} ref={list} aria-label="项目路径候选">
-          {res.items.map((r, i) => (
-            <li
-              key={r.path}
-              role="option"
-              id={listId + "-" + i}
-              aria-selected={i === idx}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => pick(r)}
-            >
-              <Icon n={r.isDirectory ? "folder" : "file"} size={14} />
-              <span>{r.path}</span>
-            </li>
-          ))}
+          {res.items.map((r, i) => {
+            // Rust supplies slash-separated paths relative to this project.
+            const split = r.path.lastIndexOf("/");
+            return (
+              <li
+                key={r.path}
+                role="option"
+                className="ext-candidate-option"
+                id={listId + "-" + i}
+                aria-label={r.path}
+                aria-selected={i === idx}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => pick(r)}
+              >
+                <Icon n={r.isDirectory ? "folder" : "file"} size={14} />
+                <span className="ext-candidate-copy">
+                  <strong>{r.path.slice(split + 1)}</strong>
+                  {split >= 0 && <small>{r.path.slice(0, split)}</small>}
+                </span>
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>
