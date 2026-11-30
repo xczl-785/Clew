@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    />
+    <title>CBA Windows Chrome Lab</title>
+    <style>
+      body {
+        margin: 0;
+        color-scheme: light dark;
+        font: 14px system-ui;
+      }
+      .safe {
+        position: absolute;
+        left: env(titlebar-area-x, 0px);
+        top: env(titlebar-area-y, 0px);
+        width: env(titlebar-area-width, 0px);
+        height: env(titlebar-area-height, 0px);
+        display: flex;
+        align-items: center;
+        overflow: clip;
+      }
+      .safe[hidden] {
+        display: none;
+      }
+      .safe button {
+        app-region: no-drag;
+      }
+      .drag-space {
+        app-region: drag;
+        user-select: none;
+        flex: 1;
+        align-self: stretch;
+      }
+      main {
+        padding: calc(
+            env(titlebar-area-y, 0px) + env(titlebar-area-height, 0px) + 16px
+          )
+          16px 16px;
+      }
+      pre {
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <header id="overlay-probe" class="safe" aria-label="实验安全区" hidden>
+      <button id="click-test" type="button">按钮点击 0</button>
+      <div class="drag-space" aria-hidden="true"></div>
+    </header>
+    <main>
+      <label>办公占位测试文本 <input value="只用于原生窗口验收" /></label>
+      <p>左侧按钮点击应改变计数；其余标题空白可拖动。几何以 CSS 像素记录。</p>
+      <pre id="geometry">正在读取系统窗口几何…</pre>
+    </main>
+    <script>
+      const wco = navigator.windowControlsOverlay;
+      const mode = new URLSearchParams(location.search).get("mode");
+      const overlay = document.getElementById("overlay-probe");
+      const geometry = document.getElementById("geometry");
+      const control = document.getElementById("click-test");
+      const forcedColors = matchMedia("(forced-colors: active)");
+      let clicks = 0;
+      function report(reason) {
+        const rect = wco?.getTitlebarAreaRect();
+        const data = {
+          reason,
+          mode,
+          overlayVisible: wco?.visible ?? false,
+          rect: rect ? [rect.x, rect.y, rect.width, rect.height] : null,
+          viewport: [innerWidth, innerHeight],
+          dpr: devicePixelRatio,
+          forcedColors: forcedColors.matches,
+          clicks,
+        };
+        overlay.hidden = !data.overlayVisible || !rect?.width || !rect.height;
+        const raw = JSON.stringify(data);
+        geometry.textContent = raw;
+        console.info("CBA_CHROME_LAB " + raw);
+      }
+      control.addEventListener("click", () => {
+        control.textContent = "按钮点击 " + ++clicks;
+        report("click");
+      });
+      wco?.addEventListener("geometrychange", () => report("overlay"));
+      window.addEventListener("resize", () => report("resize"));
+      forcedColors.addEventListener("change", () => report("contrast"));
+      report("loaded");
+    </script>
+  </body>
+</html>

@@ -419,6 +419,8 @@ function createWindow() {
     minHeight: 510,
     show: false,
     title: "CBA Desktop",
+    // Keep the native caption and menu roles; reveal the menu row with Alt.
+    ...(process.platform === "win32" ? { autoHideMenuBar: true } : {}),
     backgroundColor: "#191a1c",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
