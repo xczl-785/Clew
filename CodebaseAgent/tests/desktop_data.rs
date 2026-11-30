@@ -436,3 +436,115 @@ fn credential_diagnostics_report_only_local_presence_not_account_or_service_read
         doc.to_string()
     );
 }
+
+#[test]
+fn usage_projects_existing_main_thread_facts_without_mutating_or_joining_sessions() {
+    let c = Case::new();
+    let cat = c.cat();
+    let s = cat.create("usage-root").unwrap();
+    let path = s.path();
+    let selected = json!({"op":"usage","repo":c.repo,"id":"usage-root"});
+    let empty = c.call(selected.clone(), true);
+    assert_eq!(empty["requests"], "0");
+    assert_eq!(empty["last"], Value::Null);
+
+    let mut f = fs::OpenOptions::new().append(true).open(path).unwrap();
+    let mut seq = 1;
+    for (session, cache) in [("first", Some(40)), ("after-resume", None)] {
+        let sample = json!({
+            "model": {"model": session, "service":"fixture"},
+            "input_tokens":100,
+            "cached_input_tokens":cache,
+            "cache_write_input_tokens":10,
+            "output_tokens": 5,
+        });
+        for (mut row, step) in [
+            (json!({"event":"turn_started"}), None),
+            (
+                json!({"event":"model_usage_recorded","sample":sample}),
+                Some(1),
+            ),
+            (json!({"event":"turn_completed"}), None),
+        ] {
+            seq += 1;
+            for (key, value) in [
+                ("schema_version", json!(1)),
+                ("sequence", json!(seq)),
+                ("thread_id", json!("usage-root")),
+                ("session_id", json!(session)),
+                ("turn_id", json!(1)),
+            ] {
+                row[key] = value;
+            }
+            if let Some(step) = step {
+                row["step_id"] = json!(step);
+            }
+            writeln!(f, "{row}").unwrap();
+        }
+    }
+    // A write in progress is not committed usage and must never be repaired.
+    write!(f, "{{\"event\":\"model_usage_recorded\"").unwrap();
+    drop(f);
+    let original = fs::read(path).unwrap();
+    let stats = c.call(selected, true);
+    assert_eq!(
+        stats,
+        json!({
+            "requests":"2","input":"200","cached":null,"cacheWrite":"20","output":"10",
+            "last":{"model":"after-resume","input":"100","cached":null,"cacheWrite":"10","output":"5"},
+            "historyIncomplete":false,"partialTail":true
+        })
+    );
+    assert_eq!(fs::read(path).unwrap(), original);
+    assert_eq!(
+        c.call(
+            json!({"op":"usage","repo":c.other,"id":"usage-root"}),
+            false
+        )["error"]["code"],
+        "thread_not_found"
+    );
+    drop(cat.create("usage-sibling").unwrap());
+    assert_eq!(
+        c.call(
+            json!({"op":"usage","repo":c.repo,"id":"usage-sibling"}),
+            true
+        )["requests"],
+        "0"
+    );
+    let child = cat.workspace_dir().join("subagents/usage-child.jsonl");
+    fs::create_dir(child.parent().unwrap()).unwrap();
+    drop(
+        codebase_agent::JsonlThreadStore::create_subagent(
+            &child,
+            "usage-child",
+            cat.repository(),
+            codebase_agent::subagent_context::SubagentOrigin::from_history(
+                "usage-root",
+                "fixture-reader",
+                codebase_agent::subagent_context::ForkHistory::None,
+                &[],
+            )
+            .unwrap(),
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        c.call(
+            json!({"op":"usage","repo":c.repo,"id":"usage-child"}),
+            false
+        )["error"]["code"],
+        "thread_not_found"
+    );
+    let s = cat.create("usage-legacy").unwrap();
+    let legacy = s.path().to_owned();
+    drop(s);
+    let mut header: Value = serde_json::from_slice(&fs::read(&legacy).unwrap()).unwrap();
+    header.as_object_mut().unwrap().remove("usage_tracking");
+    fs::write(&legacy, format!("{header}\n")).unwrap();
+    let report = c.call(
+        json!({"op":"usage","repo":c.repo,"id":"usage-legacy"}),
+        true,
+    );
+    assert_eq!(report["historyIncomplete"], true);
+    assert_eq!(report["last"], Value::Null);
+}

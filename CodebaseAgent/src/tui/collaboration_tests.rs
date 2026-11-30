@@ -63,6 +63,7 @@ fn snapshot(id: &str) -> ChildViewSnapshot {
             repository: RepositoryBinding::new(std::env::current_dir().unwrap()).unwrap(),
             subagent_origin: None,
             sequence: 10,
+            usage: Default::default(),
             active_turn: true,
             partial_tail: false,
             initial_task: Some(

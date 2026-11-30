@@ -8,6 +8,7 @@ const api: DesktopAPI = {
   chooseProject: () => call("chooseProject"),
   threads: (...a) => call("threads", ...a),
   history: (...a) => call("history", ...a),
+  usage: (...a) => call("usage", ...a),
   skills: (...a) => call("skills", ...a),
   childAgents: (...a) => call("childAgents", ...a),
   childHistory: (...a) => call("childHistory", ...a),

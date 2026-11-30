@@ -1,7 +1,11 @@
 import React, { memo, useId, useLayoutEffect, useRef } from "react";
 import type { Item, Approval } from "./session";
 import { Rich, CopyText } from "./rich";
-import { approvalContext } from "./approval";
+import {
+  approvalContext,
+  approvalHostScope,
+  scopePathDisplay,
+} from "./approval";
 export { Rich };
 import { detail } from "./session";
 import "./dialogs-polish.css";
@@ -317,6 +321,37 @@ export const Message = memo(function Message({ item }: { item: Item }) {
     </article>
   );
 });
+function HostScope({ value }: { value: unknown }) {
+  const { readwrite, network, unrestricted } = approvalHostScope(value);
+  return (
+    <section className="approval-scope" data-testid="approval-host-scope">
+      <h4>宿主权限范围</h4>
+      {network || unrestricted || readwrite.length > 0 ? (
+        <>
+          <p>以下是本次申请的权限。此申请尚未批准。</p>
+          {(network || unrestricted) && (
+            <ul>
+              {unrestricted && <li>请求不受限执行</li>}
+              {network && <li>请求网络访问</li>}
+            </ul>
+          )}
+          {readwrite.length > 0 && (
+            <>
+              <div className="approval-scope-label">
+                可读写路径（{readwrite.length}）
+              </div>
+              <pre aria-label="可读写路径">
+                {readwrite.map(scopePathDisplay).join("\n")}
+              </pre>
+            </>
+          )}
+        </>
+      ) : (
+        <p>宿主未列出本次申请的额外资源范围，不代表操作已获授权。</p>
+      )}
+    </section>
+  );
+}
 export function Ask({
   a,
   answer,
@@ -368,10 +403,15 @@ export function Ask({
           tabIndex={0}
           aria-label="操作详情正文"
         >
+          <HostScope value={a.scope} />
+          {a.arguments != null && a.arguments !== false && (
+            <section>
+              <h4>操作参数</h4>
+              <pre>{detail(a.arguments)}</pre>
+            </section>
+          )}
           {(
             [
-              ["操作参数", a.arguments],
-              ["宿主权限范围", a.scope],
               ["额外权限", a.extra],
               ["命令策略", a.policy],
             ] as const

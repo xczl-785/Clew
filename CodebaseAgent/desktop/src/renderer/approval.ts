@@ -1,4 +1,41 @@
 import type { Approval } from "./session";
+
+// The host-computed scope belongs to this pending request. Never substitute
+// the model's raw additional_permissions argument for this projection.
+export function approvalHostScope(value: unknown) {
+  const source =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
+  const readwrite: string[] = Array.isArray(source.readwrite)
+    ? source.readwrite.filter(
+        (path): path is string => typeof path === "string" && path.length > 0,
+      )
+    : [];
+  return {
+    readwrite,
+    network: source.network === true,
+    unrestricted: source.unrestricted === true,
+  };
+}
+
+const invisiblePath =
+  /[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/u;
+
+// Preserve the exact value in ordinary paths, including Windows separators.
+// Mark a rare line with controls as escaped, and escape its literal
+// backslashes as well so the transformation of that line is unambiguous.
+export function scopePathDisplay(path: string) {
+  if (!invisiblePath.test(path)) return path;
+  return (
+    "〔控制字符已转义〕 " +
+    path
+      .replace(/\\/g, "\\\\")
+      .replace(new RegExp(invisiblePath.source, "gu"), (char) => {
+        return "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0");
+      })
+  );
+}
 export function approvalContext(a: Approval): {
   target: string;
   rights: string[];
@@ -9,10 +46,7 @@ export function approvalContext(a: Approval): {
     !Array.isArray(a.arguments)
       ? (a.arguments as Record<string, unknown>)
       : {};
-  const scope =
-    a.scope && typeof a.scope === "object"
-      ? (a.scope as Record<string, unknown>)
-      : {};
+  const scope = approvalHostScope(a.scope);
   // Strip invisible controls from the summary only; raw, escaped JSON stays available for inspection.
   const visible = (s: string) =>
     s.replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, "�");
@@ -21,7 +55,7 @@ export function approvalContext(a: Approval): {
   const rights: string[] = [];
   if (scope.unrestricted === true) rights.push("请求不受限执行");
   if (scope.network === true) rights.push("请求网络访问");
-  if (Array.isArray(scope.readwrite) && scope.readwrite.length)
+  if (scope.readwrite.length)
     rights.push("本次请求可读写 " + scope.readwrite.length + " 个路径");
   if (a.tool === "apply_patch" && typeof arg.patch === "string") {
     const patch = arg.patch.slice(0, 256 * 1024);

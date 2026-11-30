@@ -168,6 +168,12 @@ function routes() {
         before: opt(before),
         limit: opt(limit, 1, 100),
       }),
+    usage: (k, id) =>
+      query(bin, {
+        op: "usage",
+        repo: project(k).path,
+        id: threadId(id),
+      }),
     skills: (k) => query(bin, { op: "skills", repo: project(k).path }),
     childAgents: (k, id) =>
       query(bin, {

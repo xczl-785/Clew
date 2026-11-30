@@ -7,8 +7,8 @@ use crate::{
 };
 use codebase_agent::{
     ConversationCatalog, ConversationCatalogError, JsonlThreadStore, RepositoryBinding,
-    ThreadDisplayEntry as Entry, approvals::ApprovalMode, desktop_catalog as catalog,
-    local_data_root::LocalDataRoot,
+    ThreadDisplayEntry as Entry, ThreadDisplaySnapshot, approvals::ApprovalMode,
+    desktop_catalog as catalog, local_data_root::LocalDataRoot,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -38,6 +38,10 @@ enum Query {
         id: String,
         before: Option<usize>,
         limit: Option<usize>,
+    },
+    Usage {
+        repo: PathBuf,
+        id: String,
     },
     Owns {
         repo: PathBuf,
@@ -165,20 +169,7 @@ fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             before,
             limit: n,
         } => {
-            let repo = binding(&repo)?;
-            let path = catalog::selected_path(root, &repo, &id).map_err(error)?;
-            if fs::metadata(&path)
-                .map_err(|_| "history_unavailable")?
-                .len()
-                > MAX_SNAPSHOT_BYTES
-            {
-                return Err("snapshot_too_large");
-            }
-            let s = JsonlThreadStore::read_display_snapshot(&path)
-                .map_err(|_| "history_unavailable")?;
-            if s.thread_id != id || s.repository != repo || s.subagent_origin.is_some() {
-                return Err("protected_path");
-            }
+            let s = root_snapshot(root, &repo, &id)?;
             let end = before.unwrap_or(s.entries.len());
             if end > s.entries.len() {
                 return Err("invalid_cursor");
@@ -193,6 +184,30 @@ fn execute(root: &LocalDataRoot, req: Query) -> Reply {
                 json!({"entries":entries, "before":(from>0).then_some(from), "partialTail":s.partial_tail,
                 "authority":"read_only_snapshot","sequence":s.sequence}),
             )
+        }
+        Query::Usage { repo, id } => {
+            let snapshot = root_snapshot(root, &repo, &id)?;
+            let usage = &snapshot.usage;
+            let last = usage.last.as_ref().map(|sample| {
+                json!({
+                    "model": sample.model.as_ref().map(|model|clip(&model.model,256)),
+                    "input": sample.billed_input_tokens().to_string(),
+                    "cached": sample.cached_input_tokens.map(|v|v.to_string()),
+                    "cacheWrite": sample.cache_write_input_tokens.map(|v|v.to_string()),
+                    "output": sample.output_tokens.to_string(),
+                })
+            });
+            // Use decimal strings so even native u64 totals arrive losslessly.
+            Ok(json!({
+                "requests": usage.requests.to_string(),
+                "input": usage.billed_input_tokens.to_string(),
+                "cached": usage.cached_total().map(|v|v.to_string()),
+                "cacheWrite": usage.cache_write_input_tokens.to_string(),
+                "output": usage.output_tokens.to_string(),
+                "last": last,
+                "historyIncomplete": usage.history_incomplete,
+                "partialTail": snapshot.partial_tail,
+            }))
         }
         Query::Skills { repo } => crate::desktop_extensions::skills(root, &binding(&repo)?),
         Query::ChildAgents { repo, id } => {
@@ -252,6 +267,27 @@ fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             version,
         } => settings(root, &repo, Some((Setting::Profile(profile), version))),
     }
+}
+
+fn root_snapshot(
+    root: &LocalDataRoot,
+    repo: &Path,
+    id: &str,
+) -> Result<ThreadDisplaySnapshot, &'static str> {
+    let repo = binding(repo)?;
+    let path = catalog::selected_path(root, &repo, id).map_err(error)?;
+    if fs::metadata(&path)
+        .map_err(|_| "history_unavailable")?
+        .len()
+        > MAX_SNAPSHOT_BYTES
+    {
+        return Err("snapshot_too_large");
+    }
+    let s = JsonlThreadStore::read_display_snapshot(&path).map_err(|_| "history_unavailable")?;
+    if s.thread_id != id || s.repository != repo || s.subagent_origin.is_some() {
+        return Err("protected_path");
+    }
+    Ok(s)
 }
 
 /// Return only the presentational projection, not internal model replay state,

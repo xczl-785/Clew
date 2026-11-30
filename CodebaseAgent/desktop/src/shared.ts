@@ -9,6 +9,19 @@ export type Entry = {
   text: string;
 };
 export type History = { entries: Entry[]; before: number | null };
+/** Existing recorded main-thread tokens, never price or quota. */
+export type UsageTokens = {
+  input: string;
+  cached: string | null;
+  cacheWrite: string | null;
+  output: string;
+};
+export type Usage = UsageTokens & {
+  requests: string;
+  last: (UsageTokens & { model: string | null }) | null;
+  historyIncomplete: boolean;
+  partialTail: boolean;
+};
 export type Settings = {
   diagnostic?: "no_visible_profile" | "configured";
   profiles: {
@@ -103,6 +116,7 @@ export interface DesktopAPI {
     before?: number,
     limit?: number,
   ): Promise<History>;
+  usage(projectId: string, threadId: string): Promise<Usage>;
   skills(projectId: string): Promise<{
     items: {
       name: string;

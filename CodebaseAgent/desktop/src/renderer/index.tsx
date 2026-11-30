@@ -27,6 +27,8 @@ import {
 } from "./WorkbenchNav";
 import { Extensions, FileReference, InlineReferences } from "./Extensions";
 import { ReviewPane, errText } from "./review";
+import { ConversationFindBar, useConversationFind } from "./conversation-find";
+import { UsagePanel } from "./UsagePanel";
 import {
   frame,
   live,
@@ -84,6 +86,9 @@ function Conversation({
   release,
   review,
   reviewing,
+  openUsage,
+  findBlocked,
+  prepareFind,
   openProject,
   projectOpening,
   composeFocus,
@@ -109,6 +114,9 @@ function Conversation({
   release: () => void;
   review: () => void;
   reviewing: boolean;
+  openUsage: () => void;
+  findBlocked: boolean;
+  prepareFind: () => void;
   projectOpening: boolean;
   composeFocus: number;
   consumeComposeFocus: () => void;
@@ -134,7 +142,12 @@ function Conversation({
     input = useRef<HTMLTextAreaElement>(null),
     content = useRef<HTMLDivElement>(null),
     pinnedFirst = useRef<number | null>(null),
-    beforeLoad = useRef<{ top: number; height: number } | null>(null);
+    beforeLoad = useRef<{
+      top: number;
+      height: number;
+      element?: HTMLElement;
+      elementTop?: number;
+    } | null>(null);
   const history = React.useMemo(
       () =>
         (v?.base?.entries || [])
@@ -166,10 +179,58 @@ function Conversation({
     !historyBusy &&
     s.status !== "finishing";
   const error = v?.error || s.notice || localErr;
+  const usageCommand = !!project && draft.trim() === "/usage";
+  const find = useConversationFind(
+    sc,
+    !empty,
+    findBlocked,
+    () => {
+      near.current = false;
+      pinnedFirst.current = baseFirst;
+    },
+    prepareFind,
+  );
   const jumpLatest = () => {
+    find.pinned.current = false;
     near.current = true;
     pinnedFirst.current = null;
     if (sc.current) sc.current.scrollTop = sc.current.scrollHeight;
+  };
+  const older = baseFirst > 0 || v?.base?.before != null;
+  const loadOlder = () => {
+    if (historyBusy || !older) return;
+    if (sc.current) {
+      const element =
+        sc.current.querySelector<HTMLElement>(
+          '[data-conversation-find-active="true"]',
+        ) ?? undefined;
+      beforeLoad.current = {
+        top: sc.current.scrollTop,
+        height: sc.current.scrollHeight,
+        element,
+        elementTop: element?.getBoundingClientRect().top,
+      };
+    }
+    near.current = false;
+    pinnedFirst.current = null;
+    setVisible(Math.max(visible + 64, count - baseFirst + 64));
+    if (baseFirst === 0) prev();
+  };
+  const renderItem = (m: Item, key: string) => {
+    if (m.kind !== "tool" && m.kind !== "user" && m.kind !== "assistant")
+      return <Message key={key} item={m} />;
+    return (
+      <div
+        key={key}
+        data-conversation-find-row={key}
+        data-find-surface={m.kind === "tool" ? "summary" : "message"}
+        data-conversation-find-active={
+          find.current === key ? "true" : undefined
+        }
+      >
+        <Message item={m} />
+      </div>
+    );
   };
   useLayoutEffect(() => {
     if (composeFocus && input.current) {
@@ -180,8 +241,11 @@ function Conversation({
   useLayoutEffect(() => {
     if (!sc.current) return;
     if (beforeLoad.current !== null && !historyBusy) {
-      const { top, height } = beforeLoad.current;
-      sc.current.scrollTop = top + (sc.current.scrollHeight - height);
+      const { top, height, element, elementTop } = beforeLoad.current;
+      if (element?.isConnected && elementTop !== undefined)
+        sc.current.scrollTop +=
+          element.getBoundingClientRect().top - elementTop;
+      else sc.current.scrollTop = top + (sc.current.scrollHeight - height);
       beforeLoad.current = null;
     } else if (near.current) sc.current.scrollTop = sc.current.scrollHeight;
   }, [count, s.preview, s.process, visible, historyBusy, v?.key]);
@@ -198,7 +262,15 @@ function Conversation({
     resize.observe(timeline);
     return () => resize.disconnect();
   }, [empty]);
+  const handleUsage = () => {
+    change("");
+    openUsage();
+  };
   const send = () => {
+    if (usageCommand) {
+      handleUsage();
+      return;
+    }
     if (!canSubmit) return;
     showErr("");
     jumpLatest();
@@ -228,6 +300,21 @@ function Conversation({
         (!project ? " no-project" : "")
       }
       aria-label="对话"
+      data-find-open={find.open ? "true" : undefined}
+      onKeyDown={(event) => {
+        if (
+          find.open &&
+          !findBlocked &&
+          event.key === "Escape" &&
+          !event.defaultPrevented &&
+          !event.nativeEvent.isComposing &&
+          event.nativeEvent.keyCode !== 229
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          find.close();
+        }
+      }}
     >
       <div className="thread-head">
         <div className="title-block">
@@ -245,6 +332,36 @@ function Conversation({
           <h1 title={title}>{project ? title : "工作台"}</h1>
         </div>
         <div className="thread-actions">
+          {!empty && (
+            <button
+              type="button"
+              className="ib thread-find-toggle"
+              data-testid="thread-find-toggle"
+              ref={find.toggle}
+              aria-expanded={find.open}
+              aria-controls={find.open ? "thread-find-bar" : undefined}
+              aria-label="在当前对话查找"
+              aria-keyshortcuts={
+                /mac/i.test(navigator.platform) ? "Meta+F" : "Control+F"
+              }
+              title={
+                "在当前对话查找 (" +
+                (/mac/i.test(navigator.platform) ? "⌘ F" : "Ctrl F") +
+                ")"
+              }
+              onClick={find.open ? find.close : find.show}
+            >
+              <Icon n="search" size={16} />
+            </button>
+          )}
+          {(v?.tid || s.thread) && (
+            <IB
+              n="layers"
+              test="usage-open"
+              label="查看本对话用量"
+              onClick={openUsage}
+            />
+          )}
           {(v?.tid || s.thread) && (
             <ThreadMenu
               title={title}
@@ -279,6 +396,15 @@ function Conversation({
         </div>
       </div>
       <div className="conversation-content">
+        {find.open && (
+          <ConversationFindBar
+            find={find}
+            older={older}
+            historyBusy={historyBusy}
+            load={loadOlder}
+            latest={jumpLatest}
+          />
+        )}
         {empty ? (
           <section className="welcome">
             <Mark large />
@@ -307,7 +433,9 @@ function Conversation({
             aria-label="会话记录"
             onScroll={(e) => {
               const a = e.currentTarget;
-              const atTail = a.scrollHeight - a.scrollTop - a.clientHeight < 80;
+              const atTail =
+                !find.pinned.current &&
+                a.scrollHeight - a.scrollTop - a.clientHeight < 80;
               near.current = atTail;
               pinnedFirst.current = atTail
                 ? null
@@ -315,35 +443,22 @@ function Conversation({
             }}
           >
             <div className="transcript" ref={content}>
-              {(baseFirst > 0 || v?.base?.before != null) && (
+              {older && (
                 <button
                   className="link older"
                   disabled={historyBusy}
                   data-testid="thread-history-more"
-                  onClick={() => {
-                    if (sc.current)
-                      beforeLoad.current = {
-                        top: sc.current.scrollTop,
-                        height: sc.current.scrollHeight,
-                      };
-                    near.current = false;
-                    pinnedFirst.current = null;
-                    // Ensure the preceding chunk actually mounts even after a long turn.
-                    setVisible(Math.max(visible + 64, count - baseFirst + 64));
-                    if (baseFirst === 0) prev();
-                  }}
+                  onClick={loadOlder}
                 >
                   {historyBusy ? "正在读取…" : "查看更早的记录"}
                 </button>
               )}
-              {history.slice(baseFirst, history.length).map((m) => (
-                <Message key={"h" + m.id} item={m} />
-              ))}
+              {history
+                .slice(baseFirst)
+                .map((m) => renderItem(m, "history:" + m.id))}
               {s.messages
                 .slice(Math.max(0, baseFirst - history.length))
-                .map((m) => (
-                  <Message key={m.id} item={m} />
-                ))}
+                .map((m) => renderItem(m, "live:" + m.id))}
               {s.process && (
                 <details className="activity">
                   <summary>
@@ -354,9 +469,17 @@ function Conversation({
                 </details>
               )}
               {s.preview && (
-                <article className="message assistant preview">
-                  <Rich text={s.preview} />
-                </article>
+                <div
+                  data-conversation-find-row="preview"
+                  data-find-surface="message"
+                  data-conversation-find-active={
+                    find.current === "preview" ? "true" : undefined
+                  }
+                >
+                  <article className="message assistant preview">
+                    <Rich text={s.preview} />
+                  </article>
+                </div>
               )}
               {state === "failed" && !error && (
                 <p
@@ -548,8 +671,10 @@ function Conversation({
                       type="button"
                       className="queue-add"
                       data-testid="queue-add"
-                      disabled={!canSubmit}
-                      onClick={() => queueItem(draft)}
+                      disabled={!canSubmit || usageCommand}
+                      onClick={() => {
+                        if (!usageCommand) queueItem(draft);
+                      }}
                     >
                       排到下一轮
                     </button>
@@ -578,9 +703,13 @@ function Conversation({
                     className="round send"
                     type="submit"
                     data-testid="send"
-                    aria-label={running ? "插入指示" : "发送"}
-                    title={running ? "插入指示" : "发送"}
-                    disabled={!canSubmit}
+                    aria-label={
+                      usageCommand ? "打开用量" : running ? "插入指示" : "发送"
+                    }
+                    title={
+                      usageCommand ? "打开用量" : running ? "插入指示" : "发送"
+                    }
+                    disabled={!canSubmit && !usageCommand}
                   >
                     <Icon n="send" size={16} />
                   </button>
@@ -625,7 +754,7 @@ function App() {
     [reviews, setReviews] = useState(false),
     [nav, openNav] = useState(() => window.innerWidth > 750),
     [dlg, dialog] = useState<
-      "" | "search" | "settings" | "skills" | "agents" | "manage"
+      "" | "search" | "settings" | "skills" | "agents" | "manage" | "usage"
     >(""),
     [filter, setFilter] = useState(""),
     [settings, setSettings] = useState<Settings | null>(null),
@@ -1414,6 +1543,11 @@ function App() {
         }
         consumeComposeFocus={() => setFocusConversation(null)}
         reviewing={reviews}
+        openUsage={() => dialog("usage")}
+        findBlocked={!!dlg}
+        prepareFind={() => {
+          if (window.innerWidth <= 750) openNav(false);
+        }}
         favorite={!!ui.favoriteThreads?.includes(dk)}
         hidden={!!ui.archivedThreads?.includes(dk)}
         projectOpening={isAdd}
@@ -1471,6 +1605,14 @@ function App() {
           {problem}
           <IB n="close" label="关闭提示" onClick={() => fail("")} />
         </div>
+      )}
+      {p && dlg === "usage" && (
+        <UsagePanel
+          key={pid + ":" + sel}
+          projectId={p.id}
+          threadId={v?.tid || (v?.sid && live(v.sid).thread) || undefined}
+          close={() => dialog("")}
+        />
       )}
       {p && (dlg === "skills" || dlg === "agents") && (
         <Extensions

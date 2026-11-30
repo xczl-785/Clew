@@ -84,3 +84,114 @@ test("approval summary names only patch headers and reports explicit privileges"
   assert.equal(p.target, "改动 a.txt，另 1 个目标");
   assert.equal(p.rights.length, 3);
 });
+
+import { Ask } from "../src/renderer/parts";
+import type { Approval } from "../src/renderer/session";
+
+function renderApproval(a: Approval) {
+  const card = renderToStaticMarkup(
+    <Ask
+      a={a}
+      answer={() => assert.fail("inspection must not answer")}
+      disabled={false}
+    />,
+  );
+  const group = card.match(
+    /<section[^>]*data-testid="approval-host-scope"[^>]*>([\s\S]*?)<\/section>/,
+  )?.[1];
+  assert.ok(group, "host scope is a distinct section");
+  return { card, group, summary: card.slice(0, card.indexOf("<details")) };
+}
+
+test("approval details project host paths, not patch targets or raw model permission arguments", () => {
+  const { card, group, summary } = renderApproval({
+    request_id: 0,
+    tool: "apply_patch",
+    reason: "",
+    arguments: {
+      patch:
+        "*** Begin Patch\n*** Update File: within.txt\n@@\n+synthetic-body-marker\n*** Update File: restricted.txt\n@@\n+x\n*** End Patch",
+      additional_permissions: { readwrite: ["/fixture/not-a-host-path.txt"] },
+    },
+    scope: {
+      readwrite: ["/fixture/restricted.txt"],
+      network: true,
+      unrestricted: false,
+      unknown: "synthetic-scope-extra-marker",
+    },
+    extra: true,
+    policy: null,
+  });
+  assert.match(summary, /改动 within\.txt，另 1 个目标/);
+  assert.match(summary, /本次请求可读写 1 个路径/);
+  assert.doesNotMatch(summary, /\/fixture\/|synthetic-body-marker/);
+  assert.match(group, /可读写路径（1）/);
+  assert.match(group, /\/fixture\/restricted\.txt/);
+  assert.match(group, /请求网络访问/);
+  assert.match(group, /此申请尚未批准/);
+  assert.doesNotMatch(
+    group,
+    /within\.txt|not-a-host-path|synthetic|请求不受限执行|&quot;network&quot;|false/,
+  );
+  assert.doesNotMatch(card, /synthetic-scope-extra-marker/);
+  assert.ok(card.indexOf("宿主权限范围") < card.indexOf("操作参数"));
+  assert.match(card, /操作参数[\s\S]*synthetic-body-marker/);
+  assert.match(card, /操作参数[\s\S]*not-a-host-path\.txt/);
+  assert.match(card, /data-testid="approve-once"/);
+  assert.match(card, /data-testid="approve-deny"/);
+});
+
+test("approval with no reported extra permissions does not claim a denial or successful authorization", () => {
+  const sample: Approval = {
+    request_id: 0,
+    tool: "run_command",
+    reason: "",
+    arguments: {
+      command: "git status",
+      additional_permissions: { network: true },
+    },
+    scope: null,
+    extra: null,
+    policy: null,
+  };
+  for (const scope of [
+    null,
+    { readwrite: [], network: false, unrestricted: false },
+    {
+      readwrite: [{ path: "not-a-path" }, ""],
+      network: "true",
+      unrestricted: 1,
+    },
+  ]) {
+    const { group, summary } = renderApproval({ ...sample, scope });
+    assert.match(group, /宿主未列出本次申请的额外资源范围，不代表操作已获授权/);
+    assert.doesNotMatch(group, /请求网络访问|不受限执行|已禁止|not-a-path/);
+    assert.match(summary, /命令：git status/);
+  }
+});
+
+test("host scope distinguishes unrestricted and network requests and keeps path lines unambiguous", () => {
+  const normalPath = "C:\\fixture\\physical target.txt";
+  const unusualPath = "/fixture/item\nspoof\u202e";
+  const { group } = renderApproval({
+    request_id: 0,
+    tool: "run_command",
+    reason: "",
+    arguments: { command: "git status" },
+    scope: {
+      readwrite: [normalPath, unusualPath],
+      network: false,
+      unrestricted: true,
+    },
+    extra: null,
+    policy: "synthetic",
+  });
+  assert.match(group, /请求不受限执行/);
+  assert.doesNotMatch(group, /请求网络访问/);
+  assert.ok(
+    group.includes(
+      normalPath + "\n〔控制字符已转义〕 /fixture/item\\u000aspoof\\u202e",
+    ),
+  );
+  assert.ok(!group.includes(unusualPath));
+});

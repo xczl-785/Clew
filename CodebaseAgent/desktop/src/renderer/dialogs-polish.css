@@ -252,6 +252,22 @@
   border: 1px solid var(--line);
   background: var(--bg);
 }
+.approval .approval-scope p {
+  margin: 3px 0;
+  color: var(--muted);
+}
+.approval-scope ul {
+  margin: 4px 0;
+  padding-inline-start: 1.3em;
+}
+.approval-scope-label {
+  font-weight: 600;
+  margin: 7px 0 3px;
+}
+.approval .approval-scope pre {
+  unicode-bidi: plaintext;
+  font-variant-ligatures: none;
+}
 .approval-card .approval-actions {
   padding-top: 8px;
   margin-top: 5px;

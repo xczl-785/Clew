@@ -1,0 +1,344 @@
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { Icon } from "./parts";
+import {
+  FIND_ROW,
+  cycleFind,
+  normalizeFind,
+  retainFind,
+  sameKeys,
+  scanConversation,
+  type VisibleHit,
+} from "./conversation-find-model";
+import "./conversation-find.css";
+
+const HIGHLIGHT = "cba-thread-find";
+type ScrollArea = { current: HTMLDivElement | null };
+
+export function scrollToFindHit(timeline: HTMLDivElement, hit: VisibleHit) {
+  const block = hit.range.startContainer.parentElement?.closest(
+    "pre,.markdown-table",
+  );
+  if (block instanceof HTMLElement && block.scrollWidth > block.clientWidth) {
+    const rect = hit.range.getBoundingClientRect(),
+      parent = block.getBoundingClientRect();
+    if (rect.left < parent.left || rect.right > parent.right)
+      block.scrollLeft += rect.left - parent.left - 24;
+  }
+  const rect = hit.range.getBoundingClientRect();
+  const area = timeline.getBoundingClientRect();
+  // Do not scroll the application window or move keyboard focus out of find.
+  timeline.scrollTop += rect.top - area.top - Math.min(area.height * 0.34, 140);
+}
+
+export function useConversationFind(
+  timeline: ScrollArea,
+  enabled: boolean,
+  blocked: boolean,
+  pin: () => void,
+  prepare: () => void,
+) {
+  const [open, setOpen] = useState(false),
+    [query, setQuery] = useState(""),
+    [keys, setKeys] = useState<string[]>([]),
+    [current, setCurrent] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null),
+    toggle = useRef<HTMLButtonElement>(null);
+  const pinned = useRef(false);
+  const anchor = useRef<string | null>(null),
+    cache = useRef<VisibleHit[]>([]);
+  const previousText = useRef("");
+  const origin = useRef<HTMLElement | null>(null);
+  const frameRequest = useRef(0);
+  const actions = useRef({ pin, prepare });
+  actions.current = { pin, prepare };
+  useEffect(() => () => cancelAnimationFrame(frameRequest.current), []);
+
+  const paint = useCallback((hit: VisibleHit | undefined) => {
+    if (!CSS.highlights) return;
+    if (hit) CSS.highlights.set(HIGHLIGHT, new Highlight(hit.range));
+    else CSS.highlights.delete(HIGHLIGHT);
+  }, []);
+
+  const navigate = useCallback(
+    (hit: VisibleHit) => {
+      if (!timeline.current) return;
+      pinned.current = true;
+      actions.current.pin();
+      scrollToFindHit(timeline.current, hit);
+    },
+    [timeline],
+  );
+
+  const close = useCallback(() => {
+    setOpen(false);
+    paint(undefined);
+    pinned.current = false;
+    setQuery("");
+    const prior = origin.current;
+    origin.current = null;
+    cancelAnimationFrame(frameRequest.current);
+    frameRequest.current = requestAnimationFrame(() => {
+      if (
+        prior?.isConnected &&
+        !prior.closest("[hidden]") &&
+        prior.getClientRects().length
+      )
+        prior.focus({ preventScroll: true });
+      else toggle.current?.focus({ preventScroll: true });
+    });
+  }, [paint]);
+
+  const show = useCallback(() => {
+    if (!input.current && document.activeElement instanceof HTMLElement)
+      origin.current = document.activeElement;
+    actions.current.prepare();
+    setOpen(true);
+    cancelAnimationFrame(frameRequest.current);
+    frameRequest.current = requestAnimationFrame(() => {
+      input.current?.focus({ preventScroll: true });
+      input.current?.select();
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!enabled || blocked) return;
+    const shortcuts = (event: KeyboardEvent) => {
+      if (
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.defaultPrevented ||
+        event.shiftKey ||
+        event.altKey ||
+        !(event.metaKey || event.ctrlKey) ||
+        event.key.toLowerCase() !== "f" ||
+        document.querySelector("dialog[open]")
+      )
+        return;
+      event.preventDefault();
+      show();
+    };
+    window.addEventListener("keydown", shortcuts);
+    return () => window.removeEventListener("keydown", shortcuts);
+  }, [show, enabled, blocked]);
+
+  // Selected rows and matching text are based on a scan of actual visible presentation.
+  // Re-scan on memoized Markdown/stream changes, without following a growing preview.
+  useLayoutEffect(() => {
+    const surface = timeline.current;
+    const text = normalizeFind(query);
+    if (!enabled || !open || !surface || !text) {
+      previousText.current = "";
+      anchor.current = null;
+      cache.current = [];
+      setKeys((old) => (old.length ? [] : old));
+      setCurrent(null);
+      paint(undefined);
+      return;
+    }
+    let raf = 0;
+    const rows = new WeakMap<HTMLElement, Range | null>();
+    const update = () => {
+      raf = 0;
+      const matches = scanConversation(surface, text, rows);
+      cache.current = matches;
+      const nextKeys = matches.map(({ id }) => id);
+      const chosenBefore = anchor.current;
+      const changed = previousText.current !== text;
+      const id = retainFind(nextKeys, changed ? null : anchor.current);
+      previousText.current = text;
+      const hit = matches.find((m) => m.id === id);
+      anchor.current = id;
+      setKeys((old) => (sameKeys(old, nextKeys) ? old : nextKeys));
+      setCurrent(id);
+      paint(hit);
+      if (hit && (changed || id !== chosenBefore)) navigate(hit);
+    };
+    update();
+    const observer = new MutationObserver((records) => {
+      for (const { target } of records) {
+        const el = target instanceof Element ? target : target.parentElement;
+        const row = el?.closest<HTMLElement>(FIND_ROW);
+        if (row) rows.delete(row);
+      }
+      if (!raf) raf = window.requestAnimationFrame(update);
+    });
+    observer.observe(surface, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    });
+    return () => {
+      observer.disconnect();
+      window.cancelAnimationFrame(raf);
+      paint(undefined);
+    };
+  }, [open, query, timeline, navigate, paint, enabled]);
+
+  const step = (delta: 1 | -1) => {
+    const id = cycleFind(
+      cache.current.map((h) => h.id),
+      anchor.current,
+      delta,
+    );
+    const hit = cache.current.find((h) => h.id === id && h.row.isConnected);
+    if (!hit) return;
+    anchor.current = hit.id;
+    setCurrent(hit.id);
+    paint(hit);
+    navigate(hit);
+    input.current?.focus({ preventScroll: true });
+  };
+
+  return {
+    open: enabled && open,
+    query,
+    setQuery,
+    input,
+    toggle,
+    show,
+    close,
+    step,
+    current,
+    keys,
+    pinned,
+  };
+}
+
+type Find = ReturnType<typeof useConversationFind>;
+export function ConversationFindBar({
+  find,
+  older,
+  historyBusy,
+  load,
+  latest,
+}: {
+  find: Find;
+  older: boolean;
+  historyBusy: boolean;
+  load: () => void;
+  latest: () => void;
+}) {
+  const activeIndex = find.current ? find.keys.indexOf(find.current) + 1 : 0;
+  const hasQuery = !!normalizeFind(find.query);
+  return (
+    <section
+      className="thread-find"
+      id="thread-find-bar"
+      aria-label="在当前对话查找"
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
+          return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          find.close();
+        }
+      }}
+    >
+      <div className="thread-find-top">
+        <label>
+          <Icon n="search" size={15} />
+          <input
+            ref={find.input}
+            data-testid="thread-find-input"
+            aria-label="查找当前对话"
+            placeholder="查找当前对话"
+            maxLength={512}
+            enterKeyHint="search"
+            value={find.query}
+            onChange={(e) => find.setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)
+                return;
+              if (["Enter", "ArrowUp", "ArrowDown"].includes(e.key)) {
+                e.preventDefault();
+                find.step(
+                  e.key === "ArrowUp" || (e.shiftKey && e.key === "Enter")
+                    ? -1
+                    : 1,
+                );
+              }
+            }}
+          />
+        </label>
+        <output
+          data-testid="thread-find-count"
+          aria-live="polite"
+          aria-atomic="true"
+          className="thread-find-count"
+        >
+          {!hasQuery
+            ? ""
+            : find.keys.length
+              ? activeIndex + " / " + find.keys.length + " 条"
+              : "无匹配"}
+        </output>
+        <button
+          type="button"
+          className="ib thread-find-up"
+          aria-label="上一条匹配"
+          title="上一条匹配（Shift + Enter）"
+          data-testid="thread-find-prev"
+          disabled={!find.keys.length}
+          onClick={() => find.step(-1)}
+        >
+          <Icon n="down" size={15} />
+        </button>
+        <button
+          type="button"
+          className="ib"
+          aria-label="下一条匹配"
+          title="下一条匹配（Enter）"
+          data-testid="thread-find-next"
+          disabled={!find.keys.length}
+          onClick={() => find.step(1)}
+        >
+          <Icon n="down" size={15} />
+        </button>
+        <button
+          type="button"
+          className="ib"
+          data-testid="thread-find-close"
+          aria-label="关闭当前对话查找"
+          title="关闭（Esc）"
+          onClick={find.close}
+        >
+          <Icon n="close" size={15} />
+        </button>
+      </div>
+      <div className="thread-find-foot">
+        <span data-testid="thread-find-scope">
+          仅搜当前已显示内容；工具只搜标题。
+        </span>
+        {older && (
+          <button
+            type="button"
+            className="link"
+            data-testid="thread-find-load-more"
+            disabled={historyBusy}
+            onClick={() => {
+              load();
+              find.input.current?.focus({ preventScroll: true });
+            }}
+          >
+            {historyBusy ? "正在读取…" : "查更早记录"}
+          </button>
+        )}
+        <button
+          type="button"
+          className="link"
+          data-testid="thread-jump-latest"
+          onClick={latest}
+        >
+          回到最新
+        </button>
+      </div>
+    </section>
+  );
+}

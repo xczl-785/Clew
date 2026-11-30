@@ -19,6 +19,8 @@ pub struct ThreadDisplaySnapshot {
     pub repository: RepositoryBinding,
     pub subagent_origin: Option<SubagentOrigin>,
     pub entries: Vec<ThreadDisplayEntry>,
+    /// Validated accepted-request facts for this record, never joined with other logs.
+    pub usage: UsageSnapshot,
     /// Last complete record included in this snapshot, including the header.
     pub sequence: u64,
     /// An unfinished scope in the log, not proof that an executor is running.
@@ -142,7 +144,7 @@ fn display_snapshot(path: &Path, bytes: &[u8]) -> Result<ThreadDisplaySnapshot, 
         extend_with_repair_records(&mut validation, &thread_id, &repair);
     }
     restore_history(&validation[1..], subagent_origin.as_ref())?;
-    restore_usage(&validation)?;
+    let (usage, _) = restore_usage(&validation)?;
     let initial_task = records.iter().find_map(|record| match &record.event {
         ThreadEvent::UserMessage { content }
         | ThreadEvent::UserMessageSubmitted { content, .. }
@@ -155,6 +157,7 @@ fn display_snapshot(path: &Path, bytes: &[u8]) -> Result<ThreadDisplaySnapshot, 
         subagent_origin,
         sequence: records.last().map_or(0, |record| record.sequence),
         entries: project_display_history(&records[1..]),
+        usage,
         active_turn,
         partial_tail: length < bytes.len(),
         initial_task,
