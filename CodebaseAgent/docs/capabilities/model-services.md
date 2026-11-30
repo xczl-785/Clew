@@ -42,9 +42,9 @@ DeepSeek固定接入已支持精确Flash/Pro的Responses：新建官方目录pro
 
 ### MS-004: 单一配置提交与独立凭据基础
 
-默认用户级来源不随cwd/--repo变化，`--config`选择单文件。可编辑文档区分显示名与稳定标识，缺凭据仍是结构有效配置。配置owner提供版本检查、跨实例锁、保留无关设置、有效备份与坏文件恢复；绑定仓库写入在创建辅助文件前拒绝。新密钥先取得新引用，配置失败只清理新引用；Windows使用系统Credential Manager，其他平台无明文兜底。
+默认用户级来源不随cwd/--repo变化，`--config`选择单文件。可编辑文档区分显示名与稳定标识，缺凭据仍是结构有效配置。配置owner提供版本检查、跨实例锁、保留无关设置、有效备份与坏文件恢复；绑定仓库写入在创建辅助文件前拒绝。新密钥先取得新引用，配置失败只清理新引用；Windows 使用系统 Credential Manager；macOS 的 API key 使用系统用户 Keychain，同用 CredentialStore 引用契约，不自动放开二进制访问。Linux 仍仅能用已有环境认证或不认证，没有明文兜底。
 
-[证据：配置事务与凭据](evidence/model-services.md#配置事务与凭据)。
+[证据：配置事务与凭据](evidence/model-services.md#配置事务与凭据)；[独立桌面接入与 macOS 范围](evidence/desktop-standalone.md)。
 
 ### MS-005: 托管模型管理与修复
 

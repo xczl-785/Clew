@@ -8,7 +8,7 @@
 | --- | --- |
 | State | CBA Desktop 本地工作流已落在独立 feature；见[能力与限制](capabilities/desktop-local.md)及[桌面范围与验收矩阵](practice/cba-desktop-gui.md)。 |
 | Active | `feature/cba-desktop-gui`，接入已合入 `master` 的[共享会话生命周期](practice/session-lifecycle-plan.md)；不扩 Agent 核心。 |
-| Recommended action | 沿[桌面入口](../desktop/README.md)验归档与恢复、项目从列表移除、TUI 历史的实时重新发现；不以终端测试替代桌面交互验收。 |
+| Recommended action | 沿[桌面入口](../desktop/README.md)从空配置完成接入、验证、开始项目、处理密码/连接问题及恢复原会话；[独立全链路验收](capabilities/evidence/desktop-standalone.md)不以终端测试替代桌面交互。 |
 | Delivery constraint | 独立安装、同源 Rust、同用户配置/历史；不同会话并行、同会话仅一位执行者；不做守护进程、远程服务、云任务或运行中接管，不借 GUI 扩权。 |
 | Open verification | 安装入口与日常交互按平台记证据；只有模拟模型、测试或单平台证据的，不外推为真模型或双端验收。 |
 

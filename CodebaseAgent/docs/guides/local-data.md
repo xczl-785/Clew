@@ -12,12 +12,12 @@
 | 模型工作状态 | `<配置文件>.model-state.json`，保存随机盐、最后有效选择与成功思考偏好；清目录缓存应保留它 |
 | 模型目录缓存 | `<配置文件>.model-cache.json`，保存目录和作用域证据；缺失/损坏可重新发现，不丢工作状态 |
 | 配置恢复副本 | `<配置文件>.bak`与`.rejected`分别保留有效配置和修复前坏内容；不是脱敏导出，也不是完整账号/会话备份 |
-| API key | Windows Credential Manager或显式环境变量，配置保存引用；复制配置不等于复制密钥 |
+| API key | Windows Credential Manager、macOS 用户 Keychain，或显式环境变量；配置只保存引用，复制配置不等于复制密钥 |
 | ChatGPT账号 | `<配置文件>.siwc/`内DPAPI保护记录，不属于可丢弃目录缓存 |
 | 全局设置、会话、日志 | 应用根下`settings.json`、`threads/`、`logs/`；会话搬移须保留sidecar，不改写JSONL |
 | 技能、全局规则 | 应用根下`skills/`、`AGENTS.md`及`AGENTS.override.md` |
 
-旧`model-memory.json`不读取或转换。Windows凭据保护保持；macOS/Linux本地受保护保存尚未实现，环境API认证仍可使用，后续范围见[Deferred](../DEFERRED.md#非windows受保护凭据后端)。
+旧 `model-memory.json` 不读取或转换。macOS Keychain 须由系统为当前进程提供无交互访问；锁定、无权限或无法读取会保持失败，不自动退回明文、放宽权限或解锁。Linux 可使用环境认证，暂无持久化 API key 系统后端；原 Windows 专属账号凭据不在本轮迁移，见[Deferred](../DEFERRED.md#非windows受保护凭据后端)。保留配置备份时，其旧系统引用不会因换 key 被自动删除。
 
 ## Windows一次性维护
 

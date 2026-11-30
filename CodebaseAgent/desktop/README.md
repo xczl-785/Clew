@@ -15,12 +15,12 @@ npm run dev
 
 ## 第一次打开
 
-1. 选择本机的项目文件夹，或打开 CLI 已有会话所在的项目。选择 Git 工作树根时可同时审阅改动；普通文件夹也可以对话。
-2. 打开一个历史会话只查看记录，不会从 CLI 手中抢占它。首次发送才需要执行权。同一会话只能有一个执行者；在持有方释放后另一端可以继续，不会在正在执行时夺权。
-3. 模型接入沿用 CBA 当前用户已配置的服务。没有凭据时不要把 key 写进项目文件或聊天，通过原 CBA 流程配置接入。桌面主题、草稿等属于桌面本地状态，与公共配置及历史分开。
-4. 审阅面板显示整个当前 Git 工作树相对 HEAD 的变化，包括手动和其他进程的修改，不声称它们全是当前轮次生成。普通文件夹显示非 Git 状态，不妨碍对话。
+1. 没有模型时，在工作台或设置中点「配置模型」→「添加接入」，添加服务与首个模型。也可以先打开项目、写草稿，去完成设置后再主动发送，不会自动重发。已配置的模型沿用 CBA 的用户级配置，设置里的共享默认不改变已连接会话。
+2. 需认证的接入可引用已有环境变量，或在系统支持时用独立凭据窗口保存 API key。不要把密钥填到聊天或项目文件。配置只保存系统引用；另一个系统用户、另一台设备或未获系统许可的二进制不能仅靠复制配置取得密钥。保存不等于连通：「测试」需确认目标，只向当前已保存的模型发送一次小请求，不创建会话。远程地址用 HTTPS；本机 HTTP 接入使用数字回环地址。
+3. 选择本机项目文件夹，或打开 CLI 已有会话所在的项目。普通文件夹可以对话；选择 Git 工作树根还可审阅相对 HEAD 的全部改动，不只当前轮。
+4. 上次的有效项目、历史或未发送草稿可安全重开；查看不抢 CLI 写权，发送才尝试获取原会话写权。活动写者离开后可继续；没有隐式发送。运行失败后按提示检视接入或主动取回该轮输入，不覆盖更新的草稿。
 
-[能力与范围](../docs/capabilities/desktop-local.md) · [范围与取舍](../docs/practice/cba-desktop-gui.md) · [验收与平台限制](../docs/capabilities/evidence/desktop-acceptance.md)
+[独立使用旅程与限制](../docs/capabilities/evidence/desktop-standalone.md) · [能力与范围](../docs/capabilities/desktop-local.md) · [范围与取舍](../docs/practice/cba-desktop-gui.md) · [验收与平台限制](../docs/capabilities/evidence/desktop-acceptance.md)
 
 ## 工程自检
 
@@ -29,7 +29,7 @@ npm run dev
 ```sh
 npm run typecheck
 npm run test:shell
-node --test test/workspace-review.test.mjs src/renderer/session.test.mjs src/renderer/conversation-find.test.mjs
+node --test test/model-settings.test.mjs test/workspace-review.test.mjs src/renderer/session.test.mjs src/renderer/conversation-find.test.mjs
 node scripts/test-rich.mjs
 npm run format:check
 ```

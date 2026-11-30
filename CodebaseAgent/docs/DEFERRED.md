@@ -321,9 +321,9 @@ write/flush/sync中途失败证据已于2026-10-22补齐，见[交付记录](arc
 
 ## 非Windows受保护凭据后端
 
-Windows继续使用Credential Manager保存API key、DPAPI保护账号记录；macOS/Linux可使用显式环境API认证，本地受保护凭据保存尚未实现。`.cba`默认根和state/cache拆分已验收，见[交付记录](archive/2026-11-12-model-access-storage-delivery.md#用户验收与收口)，目录适配不代表凭据后端已适配。
+Windows 保留 Credential Manager 和仅 Windows 的账号保护。macOS 独立桌面切片已接入既有 CredentialStore 的 API key 系统 Keychain；[验证与二进制访问限制](capabilities/evidence/desktop-standalone.md)。Linux 仍可用显式环境认证，未做系统凭据保存；非 Windows 账号登记、OAuth 保护未扩展。历史 `.cba` 数据分类与根目录搬迁见[原交付](archive/2026-11-12-model-access-storage-delivery.md#用户验收与收口)，不等同凭据搬迁。
 
-延期理由：本轮只处理数据分类与默认根，保留既有秘密保护，不随OpenCode布局改为普通文件/SQLite。重新启动条件：用户实际需要在macOS/Linux保存API key或登录账号并选定平台；先核对系统凭据设施、OAuth刷新、无桌面环境可用性、锁与备份范围，再确定实现。明确认证源不可用时报告失败，不自动降级明文，不扫描删除可能共享的系统引用。
+其余延期只在确定目标平台及需求后启动，仍先核实系统后端、无桌面使用、锁与备份范围。不自动降级明文，不扫描删除可能共享的系统引用。
 
 ## 接入验证与按需扩展候选
 
