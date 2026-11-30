@@ -33,7 +33,7 @@ async function repo(root:string) {
   const top=await invoke(real,["rev-parse","--show-toplevel"],32768);
   if(top.code!==0){if(/not a git repository|must be run in a work tree/.test(top.error))return null;throw new Error(top.error||"Unable to identify Git repository.");}
   if(path.relative(real,await fs.realpath(top.bytes.toString("utf8").replace(/\r?\n$/,"")))!=="")return null;
-  // Ignore arbitrary external filter drivers when reading working files or materializing a worktree.
+  // Ignore arbitrary external filter drivers when reading the working tree.
   const filters=await invoke(real,["config","--null","--name-only","--get-regexp","^filter\\..*\\.(process|clean|smudge|required)$"],32768);
   if(filters.code!==0&&filters.code!==1)checked(filters);
   const override:string[]=[];
@@ -82,9 +82,12 @@ export async function reviewPatch(root:string,file:string):Promise<{path:string,
     }finally{await handle.close();}
   }
   const head=await invoke(r.root,["rev-parse","--verify","--quiet","HEAD"],2048);
-  // On an unborn branch, compare to the empty tree via staged diff rather than failing.
-  const diff=checked(await invoke(r.root,[...r.override,"diff","--no-color","--no-ext-diff","--no-textconv","--no-renames","--ignore-submodules=all",...(head.code===0?["HEAD"]:["--cached"]),"--",file],DIFF_LIMIT,true));
-  const patch=diff.bytes.toString("utf8");return {path:file,patch,truncated:diff.truncated,binary:/^Binary files .* differ$/m.test(patch)};
+  // Git knows its empty tree even before the first commit. Hash without -w: never write objects.
+  // Unlike diff --cached, this comparison includes unstaged edits made after the first git add.
+  const base=head.code===0?"HEAD":checked(await invoke(r.root,["hash-object","-t","tree","--stdin"],256)).bytes.toString("ascii").trim();
+  if(base!=="HEAD"&&!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(base))throw new Error("Could not identify the repository's empty tree.");
+  const diff=checked(await invoke(r.root,[...r.override,"diff","--no-color","--no-ext-diff","--no-textconv","--no-renames","--ignore-submodules=all",base,"--",file],DIFF_LIMIT,true));
+  const patch=diff.bytes.toString("utf8");return {path:file,patch:patch||"(no net working-tree content change)",truncated:diff.truncated,binary:/^Binary files .* differ$/m.test(patch)};
 }
 /** Explicit editor, not an OS "open" on an untrusted document. No arbitrary executable or args from renderer. */
 export async function openReviewFile(root:string,file:string):Promise<void>{

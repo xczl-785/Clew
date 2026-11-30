@@ -10,6 +10,7 @@ CodebaseAgent 是一个面向任意本地代码库的编码 Agent，使用 Rust 
 
 ## 从哪里开始
 
+- 使用桌面应用（独立于 CLI）：参见 [CBA Desktop 构建与使用](desktop/README.md)，覆盖可用能力和未接入项见 [桌面能力](docs/capabilities/desktop-local.md)。
 - 第一次了解项目：继续阅读 [Mission](docs/MISSION.md)，再查看 [Current Status](docs/STATUS.md)。
 - Agent 或自动化工具准备工作：先遵守 [AGENTS.md](AGENTS.md)，由它按任务路由所需文档。
 - 日常开发、安装更新与启动：使用下方[构建并安装](#构建并安装日常开发主入口)。
@@ -38,6 +39,7 @@ CodebaseAgent/
 ├─ AGENTS.md
 ├─ README.md
 ├─ Cargo.toml
+├─ desktop/                # 可选的本地 Electron/React 应用及匹配 sidecar 的装配
 ├─ scripts/                # 开发构建、安装更新与脚本回归
 ├─ docs/
 │  ├─ README.md

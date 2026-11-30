@@ -40,3 +40,10 @@ test("reads do not execute repository's external diff or clean filter",async t=>
  await writeFile(join(repo,"base.txt"),"working\n");await reviewFiles(repo);assert.match((await reviewPatch(repo,"base.txt")).patch,/\+working/);
  await assert.rejects(lstat(join(repo,"ran.txt")));
 });
+
+test("before the first commit review compares the working file, not just staged bytes",async t=>{
+ const {scratch}=await fixture(t);const root=join(scratch,"unborn");await mkdir(root);git(root,["init","-q"]);
+ await writeFile(join(root,"file.txt"),"index\n");git(root,["add","file.txt"]);await writeFile(join(root,"file.txt"),"current\n");
+ let entry=await reviewPatch(root,"file.txt"); assert.match(entry.patch,/^\+current$/m);assert.doesNotMatch(entry.patch,/^\+index$/m);
+ await rm(join(root,"file.txt"));entry=await reviewPatch(root,"file.txt");assert.match(entry.patch,/no net/);
+});
