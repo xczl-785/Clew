@@ -261,13 +261,31 @@ export function ReviewPane({
         />
       </header>
       <div className="review-body review-flow">
-        <div
-          className="review-scope"
-          title="涵盖整个本地工作树的未提交修改，包括你和 CBA 的改动，不只这一轮。"
-        >
-          <Icon n="branch" size={14} />
-          <strong>整个本地工作树</strong>
-          <span>未提交的更改</span>
+        <div className="review-scope">
+          <span
+            className="review-scope-label"
+            title="整个本地工作树的未提交更改，包括你和 CBA 的改动，不只这一轮。"
+          >
+            <Icon n="branch" size={16} />
+            <span>整个本地工作树</span>
+            <span className="review-scope-kind">未提交</span>
+          </span>
+          {!!review?.files.length && (
+            <button
+              type="button"
+              className="review-files-toggle"
+              aria-expanded={showFiles}
+              aria-controls="review-file-list"
+              onClick={() => show((v) => !v)}
+            >
+              文件
+              <span>
+                {review.files.length}
+                {review.truncated ? "+" : ""}
+              </span>
+              <Icon n={showFiles ? "down" : "right"} size={13} />
+            </button>
+          )}
         </div>
         {listProblem && (
           <p className="review-alert" role="alert">
@@ -295,20 +313,6 @@ export function ReviewPane({
         )}
         {!!review?.files.length && (
           <div className="review-files">
-            <button
-              type="button"
-              className="review-files-toggle"
-              aria-expanded={showFiles}
-              aria-controls="review-file-list"
-              onClick={() => show((v) => !v)}
-            >
-              <Icon n={showFiles ? "down" : "right"} size={13} />
-              <strong>文件</strong>
-              <span>
-                {review.files.length}
-                {review.truncated ? "+" : ""}
-              </span>
-            </button>
             <div
               className="review-file-list"
               id="review-file-list"

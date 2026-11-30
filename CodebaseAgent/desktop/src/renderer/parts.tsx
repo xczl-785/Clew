@@ -369,62 +369,67 @@ export function Ask({
       aria-label="待审批的操作"
       aria-busy={disabled}
     >
-      <h3>
-        <span className="approval-mark">
-          <Icon n="lock" size={16} />
-        </span>
-        允许这次操作？
-      </h3>
-      <p className="approval-target">
-        <code>{a.tool}</code> <span>{context.target}</span>
-      </p>
-      {context.rights.length > 0 && (
-        <ul className="approval-rights" aria-label="请求的权限">
-          {context.rights.map((right) => (
-            <li key={right}>{right}</li>
-          ))}
-        </ul>
-      )}
-      {a.reason && (
-        <p
-          className="approval-reason"
-          tabIndex={a.reason.length > 220 ? 0 : undefined}
-        >
-          {a.reason}
-        </p>
-      )}
-      <details className="approval-card-details">
-        <summary>
-          <Icon n="right" size={12} />
-          操作详情
-        </summary>
-        <div
-          className="approval-card-detail-body"
-          tabIndex={0}
-          aria-label="操作详情正文"
-        >
-          <HostScope value={a.scope} />
-          {a.arguments != null && a.arguments !== false && (
-            <section>
-              <h4>操作参数</h4>
-              <pre>{detail(a.arguments)}</pre>
-            </section>
-          )}
-          {(
-            [
-              ["额外权限", a.extra],
-              ["命令策略", a.policy],
-            ] as const
-          ).map(([label, value]) =>
-            value != null && value !== false ? (
-              <section key={label}>
-                <h4>{label}</h4>
-                <pre>{detail(value)}</pre>
-              </section>
-            ) : null,
-          )}
+      <div className="approval-content">
+        <div className="approval-heading">
+          <h3>
+            <span className="approval-mark">
+              <Icon n="lock" size={16} />
+            </span>
+            <bdi dir="auto">{context.target || "允许这次操作？"}</bdi>
+          </h3>
+          <span className="approval-waiting">待审批</span>
         </div>
-      </details>
+        <p className="approval-tool">
+          工具 <code dir="ltr">{a.tool}</code>
+        </p>
+        {context.rights.length > 0 && (
+          <ul className="approval-rights" aria-label="请求的权限">
+            {context.rights.map((right) => (
+              <li key={right}>{right}</li>
+            ))}
+          </ul>
+        )}
+        {a.reason && (
+          <p
+            className="approval-reason"
+            tabIndex={a.reason.length > 220 ? 0 : undefined}
+          >
+            {a.reason}
+          </p>
+        )}
+        <details className="approval-card-details">
+          <summary>
+            <Icon n="right" size={12} />
+            操作详情
+          </summary>
+          <div
+            className="approval-card-detail-body"
+            tabIndex={0}
+            aria-label="操作详情正文"
+          >
+            <HostScope value={a.scope} />
+            {a.arguments != null && a.arguments !== false && (
+              <section>
+                <h4>操作参数</h4>
+                <pre>{detail(a.arguments)}</pre>
+              </section>
+            )}
+            {(
+              [
+                ["额外权限", a.extra],
+                ["命令策略", a.policy],
+              ] as const
+            ).map(([label, value]) =>
+              value != null && value !== false ? (
+                <section key={label}>
+                  <h4>{label}</h4>
+                  <pre>{detail(value)}</pre>
+                </section>
+              ) : null,
+            )}
+          </div>
+        </details>
+      </div>
       <div className="approval-actions">
         <button
           type="button"

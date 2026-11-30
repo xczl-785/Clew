@@ -343,18 +343,13 @@ function Conversation({
     >
       <div className="thread-head">
         <div className="title-block">
+          <h1 title={title}>{project ? title : "工作台"}</h1>
           {project && (
             <span className="active-project" title={project.name}>
-              <Icon n="folder" size={13} />
+              <Icon n="folder" size={14} />
               <span>{project.name}</span>
             </span>
           )}
-          {project && (
-            <span className="header-slash" aria-hidden="true">
-              /
-            </span>
-          )}
-          <h1 title={title}>{project ? title : "工作台"}</h1>
         </div>
         <div className="thread-actions">
           {!empty && (
@@ -433,23 +428,23 @@ function Conversation({
         )}
         {empty ? (
           <section className="welcome">
-            <Mark large />
-            <h2>{project ? "从哪里开始？" : "打开一个项目"}</h2>
-            <p>
-              {project
-                ? "告诉 CBA 你想了解或修改什么。"
-                : "选择本地项目文件夹，让 CBA 在工作区内开始协作。"}
-            </p>
-            {!project && (
-              <button
-                type="button"
-                className="welcome-pick primary"
-                onClick={openProject}
-                disabled={projectOpening}
-              >
-                <Icon n="folder" size={16} />
-                {projectOpening ? "正在选择…" : "打开文件夹"}
-              </button>
+            {project ? (
+              <h2>从哪里开始？</h2>
+            ) : (
+              <>
+                <Mark large />
+                <h2>打开一个项目</h2>
+                <p>选择本地工作目录，再开始一段对话。</p>
+                <button
+                  type="button"
+                  className="welcome-pick primary"
+                  onClick={openProject}
+                  disabled={projectOpening}
+                >
+                  <Icon n="folder" size={16} />
+                  {projectOpening ? "正在选择…" : "打开文件夹"}
+                </button>
+              </>
             )}
           </section>
         ) : (
@@ -714,6 +709,13 @@ function Conversation({
                           : "执行中"}
                     </span>
                   )}
+                  <span
+                    className="compose-key-hint"
+                    id="compose-hint"
+                    hidden={lockedHistory}
+                  >
+                    Shift + Enter 换行
+                  </span>
                   <span className="grow" />
                   {running && (
                     <button
@@ -764,13 +766,6 @@ function Conversation({
                   </button>
                 </div>
               </form>
-              <div
-                className="compose-foot"
-                id="compose-hint"
-                hidden={lockedHistory}
-              >
-                <span>Shift + Enter 换行</span>
-              </div>
             </div>
           </div>
         )}

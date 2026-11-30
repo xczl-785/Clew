@@ -1,0 +1,89 @@
+/* Desktop palettes are semantic. Keep legacy aliases until each surface moves. */
+:root {
+  color-scheme: light dark;
+  font:
+    14px/20px -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    "PingFang SC",
+    "Microsoft YaHei",
+    sans-serif;
+
+  --canvas: light-dark(#fcfcfd, #1b1d21);
+  --canvas-raised: light-dark(#ffffff, #24272d);
+  --rail: light-dark(#f3f4f6, #202329);
+  --surface: light-dark(#f7f8fa, #22252a);
+  --text-primary: light-dark(#1d2026, #e6eaf0);
+  --text-muted: light-dark(#5c6470, #a9b0bc);
+  --border-subtle: light-dark(#dce0e6, #363c47);
+  --border-control: light-dark(#c1c8d3, #5a6371);
+  --surface-hover: light-dark(#ebedf1, #2b3039);
+  --surface-active: light-dark(#e6eaf0, #2e3541);
+  --surface-message: light-dark(#eef0f4, #2a2e36);
+  --action-fill: light-dark(#242831, #e6eaf0);
+  --action-text: light-dark(#ffffff, #202329);
+  --accent-text: light-dark(#24558f, #a2ccff);
+  --accent-ring: light-dark(#2259c9, #8cb7ff);
+  --intent-positive: light-dark(#246842, #a0dcb3);
+  --intent-warn: light-dark(#714809, #f5c576);
+  --intent-warn-tint: light-dark(#fff4da, #332918);
+  --intent-warn-edge: light-dark(#dfc48e, #665334);
+  --intent-danger: light-dark(#a52435, #ffa3ae);
+  --intent-danger-tint: light-dark(#fcebed, #351f25);
+  --intent-add-tint: light-dark(#eaf5ed, #23352b);
+  --intent-del-tint: light-dark(#f9edf0, #3a292e);
+  --shadow-float: 0 6px 24px light-dark(#18223516, #00000048);
+  --shadow-dialog: 0 16px 54px light-dark(#18223522, #00000050);
+  --desktop-scrim: light-dark(#17223430, #06080c64);
+  --desktop-scroll-thumb: light-dark(#929ba756, #bac7d25c);
+  --desktop-selection: light-dark(#d6e8fc, #3a536d);
+
+  --desk-4: 4px;
+  --desk-8: 8px;
+  --desk-12: 12px;
+  --desk-16: 16px;
+  --desk-20: 20px;
+  --desk-24: 24px;
+  --desk-32: 32px;
+  --desk-titlebar: 48px;
+  --desk-control: 32px;
+  --desk-nav: 232px;
+  --desk-reading: 760px;
+  --desk-radius: 7px;
+  --desk-radius-composer: 15px;
+  --desk-secondary-font: 12px/18px;
+  --desk-copy-font: 14px/22px;
+
+  --bg: var(--canvas);
+  --side: var(--rail);
+  --panel: var(--surface);
+  --fg: var(--text-primary);
+  --muted: var(--text-muted);
+  --line: var(--border-subtle);
+  --edge: var(--border-control);
+  --hover: var(--surface-hover);
+  --sel: var(--surface-active);
+  --chip: var(--surface-message);
+  --ink: var(--action-fill);
+  --inv: var(--action-text);
+  --blue: var(--accent-text);
+  --ring: var(--accent-ring);
+  --green: var(--intent-positive);
+  --amber: var(--intent-warn);
+  --warn: var(--intent-warn-tint);
+  --warnedge: var(--intent-warn-edge);
+  --red: var(--intent-danger);
+  --add: var(--intent-add-tint);
+  --del: var(--intent-del-tint);
+  --shadow: var(--shadow-float);
+  --dialog-scrim: var(--desktop-scrim);
+  --scroll-thumb: var(--desktop-scroll-thumb);
+  --selection: var(--desktop-selection);
+  scrollbar-color: var(--scroll-thumb) transparent;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}

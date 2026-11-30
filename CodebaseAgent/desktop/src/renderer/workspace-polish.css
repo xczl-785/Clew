@@ -1,76 +1,78 @@
 /*
- * Main workbench rhythm. The project rail, message UI and diff reader own
- * their contents; this stylesheet owns the thread chrome and input dock.
+ * Shared reading and input axis. Empty, typing and running use the same dock;
+ * only the body above it changes. All dimensions are CSS layout pixels.
  */
 .conversation {
-  --reading: 760px;
-  --workbench-gutter: clamp(18px, 3.2vw, 55px);
-  --header-height: 55px;
+  --reading: var(--desk-reading);
+  --workbench-gutter: var(--desk-24);
+  --dock-bottom: var(--desk-20);
+  --head-control: var(--desk-control);
 }
 .conversation .thread-head {
-  height: var(--header-height);
-  gap: 12px;
-  padding-inline: 17px;
-  background: var(--bg);
+  height: var(--desk-titlebar);
+  gap: var(--desk-12);
+  padding-inline: var(--desk-16);
+  background: var(--canvas);
 }
 .conversation .title-block {
   flex: 1;
   display: flex;
-  align-items: center;
+  align-items: baseline;
   min-width: 0;
-  gap: 9px;
+  gap: var(--desk-12);
 }
 .conversation .title-block h1 {
-  flex: 0 1 auto;
   min-width: 0;
-  color: var(--fg);
+  color: var(--text-primary);
   font-size: 14px;
-  font-weight: 640;
-  white-space: nowrap;
+  font-weight: 600;
+  line-height: 20px;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .conversation .title-block .active-project {
   display: inline-flex;
   align-items: center;
   min-width: 0;
-  max-width: 37%;
-  gap: 5px;
-  color: var(--muted);
+  max-width: 35%;
+  gap: var(--desk-4);
+  color: var(--text-muted);
   font-size: 12px;
+  line-height: 18px;
 }
 .active-project > span {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.conversation .title-block .header-slash {
-  color: var(--edge);
-  font-weight: 500;
-  white-space: nowrap;
-}
 .thread-actions {
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  gap: 3px;
+  gap: 2px;
 }
-.review-entry {
+.thread-actions .ib,
+.thread-actions .nav-thread-more.ib,
+.thread-actions .review-entry {
+  width: var(--head-control);
+  height: var(--head-control);
+  border: 1px solid transparent;
+  border-radius: var(--desk-radius);
+}
+.thread-actions .review-entry {
+  width: auto;
+  min-width: var(--head-control);
+  padding: 0 var(--desk-8);
+  color: var(--text-muted);
+  font-size: 12px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 32px;
-  height: 29px;
-  padding: 0 8px;
-  gap: 5px;
-  margin-left: 3px;
-  color: var(--muted);
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  font-size: 12px;
+  gap: var(--desk-4);
 }
-.review-entry[aria-pressed="true"] {
-  color: var(--fg);
-  background: var(--sel);
+.thread-actions .review-entry[aria-pressed="true"] {
+  color: var(--text-primary);
+  background: var(--surface-active);
 }
 .conversation-content {
   position: relative;
@@ -80,41 +82,54 @@
   min-height: 0;
 }
 .conversation.fresh .conversation-content {
-  justify-content: center;
-  overflow-y: auto;
-  padding-block: 18px max(36px, 10dvh);
+  justify-content: flex-start;
+  overflow: hidden;
 }
 .conversation .welcome {
-  flex: 0 0 auto;
-  justify-content: center;
-  padding: 8px 16px clamp(20px, 3.2dvh, 33px);
-  gap: 8px;
-}
-.conversation .welcome > .mark-large {
-  color: var(--fg);
-  border-radius: 13px;
-  height: 45px;
-  width: 45px;
-  margin-bottom: 5px;
-  border-color: var(--line);
-  background: var(--panel);
-  box-shadow: none;
+  flex: 1;
+  min-height: 0;
+  justify-content: flex-end;
+  align-items: flex-start;
+  width: min(100%, calc(var(--reading) + var(--workbench-gutter) * 2));
+  margin-inline: auto;
+  padding: var(--desk-24) var(--workbench-gutter) var(--desk-16);
+  gap: var(--desk-8);
+  text-align: start;
+  scrollbar-gutter: stable both-edges;
 }
 .conversation .welcome h2 {
-  font-size: clamp(22px, 2.9vw, 30px);
-  font-weight: 620;
-  line-height: 1.25;
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 32px;
+  letter-spacing: -0.022em;
+}
+.conversation.no-project .welcome {
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  padding-block-end: clamp(28px, 10vh, 88px);
+}
+.conversation .welcome > .mark-large {
+  width: 38px;
+  height: 38px;
+  margin-block-end: var(--desk-4);
+  border-radius: 10px;
+  color: var(--text-primary);
+  background: var(--surface);
+  border-color: var(--border-subtle);
+  box-shadow: none;
 }
 .conversation .welcome p {
-  line-height: 1.45;
-  font-size: 13px;
-  text-wrap: balance;
-  max-width: 34em;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--text-muted);
+  max-width: 34ch;
 }
 .conversation .welcome-pick {
-  min-height: 34px;
-  padding-inline: 13px;
-  margin-top: 7px;
+  min-height: 36px;
+  padding-inline: var(--desk-12);
+  margin-top: var(--desk-8);
 }
 .conversation .timeline {
   min-height: 0;
@@ -122,13 +137,50 @@
 }
 .conversation .transcript {
   width: min(100%, calc(var(--reading) + var(--workbench-gutter) * 2));
-  padding: 22px var(--workbench-gutter) 17px;
+  padding: var(--desk-24) var(--workbench-gutter) var(--desk-16);
   margin: 0 auto;
 }
 .conversation .older {
-  color: var(--muted);
-  padding: 5px 8px;
-  margin-bottom: 15px;
+  color: var(--text-muted);
+  min-height: 28px;
+  padding: var(--desk-4) var(--desk-8);
+  margin-block-end: var(--desk-16);
+}
+.conversation .transcript .message {
+  margin-block: var(--desk-16);
+}
+.conversation .transcript .rich {
+  font-size: 14px;
+  line-height: 22px;
+}
+.conversation .transcript .rich :is(h1, h2, h3, h4) {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.conversation .transcript .message.user {
+  position: relative;
+  max-width: 78%;
+  background: var(--surface-message);
+  margin-inline-start: auto;
+  padding: 9px 12px;
+  border-radius: 13px;
+}
+.conversation .transcript .message.user .rich p {
+  overflow-wrap: anywhere;
+}
+.conversation .transcript .message.user .message-actions {
+  position: absolute;
+  inset-inline-end: calc(100% + var(--desk-4));
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  height: 28px;
+  gap: 0;
+}
+.conversation .transcript .message.user .message-actions .copy-text {
+  min-width: 28px;
+  min-height: 28px;
+  justify-content: center;
 }
 .conversation .message.preview {
   padding-inline-start: 0;
@@ -137,24 +189,22 @@
 .turn-status {
   display: flex;
   align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  padding: 8px 0 4px;
+  gap: var(--desk-4);
+  color: var(--text-muted);
+  padding: var(--desk-8) 0 var(--desk-4);
 }
 .turn-status[data-state="failed"] {
-  color: var(--red);
+  color: var(--intent-danger);
 }
-.conversation .composer-wrap {
-  flex-shrink: 0;
-  padding: 8px var(--workbench-gutter) 12px;
-  max-height: 66%;
+.conversation .composer-wrap,
+.conversation.fresh .composer-wrap {
   display: flex;
   overflow: hidden;
-  scrollbar-gutter: stable both-edges;
-}
-.conversation.fresh .composer-wrap {
-  margin: 0;
+  flex-shrink: 0;
+  padding: var(--desk-8) var(--workbench-gutter) var(--dock-bottom);
   max-height: 65%;
+  margin: 0;
+  scrollbar-gutter: stable both-edges;
 }
 .conversation .composer-inner {
   width: min(100%, var(--reading));
@@ -162,6 +212,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+  min-width: 0;
 }
 .composer-context {
   min-height: 0;
@@ -173,88 +224,99 @@
 .composer-context:empty {
   display: none;
 }
-.conversation .composer-inner > form,
-.conversation .compose-foot {
+.conversation .composer-inner > form {
   flex-shrink: 0;
 }
 .conversation .composer {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 9px 11px 7px;
-  border-radius: 15px;
-  border-color: var(--edge);
-  background: var(--bg);
-  box-shadow: 0 2px 10px #0000000b;
+  gap: var(--desk-4);
+  padding: var(--desk-8) 10px 6px;
+  border-radius: var(--desk-radius-composer);
+  border-color: var(--border-control);
+  background: var(--canvas-raised);
+  box-shadow: none;
 }
 .conversation .composer:focus-within {
-  border-color: var(--muted);
+  border-color: var(--text-muted);
 }
 .conversation .composer:has(textarea:focus-visible) {
   outline: none;
-  border-color: var(--ring);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ring) 47%, transparent);
+  border-color: var(--accent-ring);
+  box-shadow: inset 0 0 0 1px var(--accent-ring);
 }
 .conversation .composer textarea {
   display: block;
   field-sizing: content;
   resize: none;
-  min-height: 33px;
+  min-height: 31px;
   max-height: min(140px, 22dvh);
   width: 100%;
-  padding: 3px 4px 5px;
+  padding: 3px var(--desk-4) 5px;
   overflow: auto;
-  color: var(--fg);
-  line-height: 1.55;
+  color: var(--text-primary);
+  line-height: 22px;
 }
 .conversation .composer textarea::placeholder {
-  color: var(--muted);
+  color: var(--text-muted);
   opacity: 1;
 }
 .conversation .compose-bar {
-  min-height: 29px;
-  gap: 5px;
+  min-height: 32px;
+  gap: var(--desk-4);
 }
-.conversation .compose-foot {
-  justify-content: flex-end;
-  padding: 5px 3px 0;
-  min-height: 19px;
-  color: var(--muted);
+.conversation .compose-bar .round,
+.conversation .compose-bar .ib {
+  width: 32px;
+  height: 32px;
+}
+.compose-key-hint {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 18px;
+  padding-inline: var(--desk-4);
+  white-space: nowrap;
+}
+.composer-wrap:is([data-phase="approval"], [data-phase="busy"])
+  .compose-key-hint {
+  display: none;
 }
 .compose-phase {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--desk-4);
   flex: 0 1 auto;
   min-width: 0;
-  color: var(--muted);
+  color: var(--text-muted);
   font-size: 12px;
+  line-height: 18px;
 }
 .compose-phase > span {
   border-radius: 50%;
   width: 6px;
   height: 6px;
-  background: var(--blue);
+  background: var(--accent-text);
 }
 .compose-phase[data-state="approval"] > span {
-  background: var(--amber);
+  background: var(--intent-warn);
 }
 .conversation .queue-add {
   white-space: nowrap;
-  min-height: 26px;
-  padding-inline: 6px;
-  color: var(--muted);
+  min-height: 28px;
+  padding-inline: var(--desk-8);
+  color: var(--text-muted);
 }
 .conversation .queue-add:not(:disabled):hover {
-  color: var(--fg);
+  color: var(--text-primary);
 }
 .conversation .read-badge {
   min-height: 30px;
-  margin-bottom: 7px;
+  margin-bottom: var(--desk-8);
   font-size: 12px;
-  padding: 4px 8px;
-  background: var(--panel);
-  border: 1px solid var(--line);
+  line-height: 18px;
+  padding: var(--desk-4) var(--desk-8);
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
 }
 .conversation .read-badge > span {
   flex: 1;
@@ -263,29 +325,29 @@
   white-space: nowrap;
 }
 .conversation .queued {
-  margin-bottom: 8px;
-  padding: 5px 8px 3px;
-  border-radius: 8px;
-  border-color: var(--line);
-  background: var(--panel);
+  margin-bottom: var(--desk-8);
+  padding: var(--desk-4) var(--desk-8);
+  border-radius: var(--desk-radius);
+  border-color: var(--border-subtle);
+  background: var(--surface);
 }
-.conversation .queued header {
-  min-height: 23px;
-}
+.conversation .queued header,
 .conversation .queued li {
-  min-height: 23px;
+  min-height: 24px;
 }
 .conversation .queued li > button {
-  min-width: 23px;
+  min-width: 24px;
+  min-height: 24px;
   line-height: 1;
 }
 .workbench-error {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 8px;
-  border: 1px solid color-mix(in srgb, var(--red) 32%, var(--line));
-  background: color-mix(in srgb, var(--red) 7%, var(--bg));
+  gap: var(--desk-4) var(--desk-8);
+  border: 1px solid
+    color-mix(in srgb, var(--intent-danger) 28%, var(--border-subtle));
+  background: var(--intent-danger-tint);
 }
 .workbench-error b {
   flex: 0 0 auto;
@@ -297,67 +359,63 @@
 }
 @media (max-width: 1050px) {
   .conversation {
-    --workbench-gutter: clamp(15px, 2.4vw, 26px);
+    --workbench-gutter: var(--desk-16);
   }
-  .app.review-on .conversation {
-    --workbench-gutter: 15px;
-  }
+  .app.review-on .conversation .title-block .active-project,
   .app.review-on .conversation .review-entry span {
     display: none;
   }
+  .app.review-on .conversation .review-entry {
+    padding: 0;
+  }
 }
 @media (max-width: 750px) {
+  .conversation {
+    --dock-bottom: var(--desk-16);
+    --head-control: 28px;
+  }
   .conversation .thread-head {
     padding-left: 54px;
   }
+  .conversation .title-block .active-project {
+    display: none;
+  }
   .app.review-on .conversation .thread-head {
     padding-left: 12px;
+    height: 36px;
   }
-  .conversation.fresh .conversation-content {
-    padding-block: 12px 5vmin;
+  .app.review-on .conversation .welcome {
+    padding-block: var(--desk-8);
   }
-  .conversation .composer-wrap {
-    max-height: 69%;
-  }
-  .conversation .compose-foot {
+  .conversation .compose-key-hint {
     display: none;
   }
 }
 @media (max-height: 580px) {
   .conversation .welcome {
-    padding-bottom: 14px;
+    padding-block-end: var(--desk-8);
   }
-  .conversation .welcome > .mark-large {
-    width: 36px;
-    height: 36px;
-  }
-  .conversation.fresh .conversation-content {
-    padding-block: 9px 22px;
+  .conversation:not(.no-project) .welcome h2 {
+    font-size: 20px;
+    line-height: 28px;
   }
 }
-@media (max-width: 750px) {
-  .app.review-on .conversation.fresh .conversation-content {
-    padding-block: 4px;
+@media (max-width: 750px) and (max-height: 550px) {
+  .app.review-on .conversation {
+    --dock-bottom: 10px;
   }
-  .app.review-on .conversation .welcome {
-    gap: 2px;
-    padding: 4px 12px;
+  .app.review-on .conversation .composer-wrap {
+    padding-block-start: var(--desk-4);
   }
-  .app.review-on .conversation .welcome > .mark-large {
-    display: none;
+  .app.review-on .conversation .transcript {
+    padding-block: var(--desk-8);
   }
-  .app.review-on .conversation .welcome h2 {
-    font-size: 18px;
+  .app.review-on .conversation .transcript .message {
+    margin-block: var(--desk-8);
   }
 }
 @media (forced-colors: active) {
   .compose-phase > span {
     background: CanvasText;
   }
-}
-
-.thread-actions .nav-thread-more.ib {
-  opacity: 1;
-  width: 30px;
-  height: 30px;
 }

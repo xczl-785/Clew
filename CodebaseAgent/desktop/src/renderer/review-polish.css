@@ -1,27 +1,26 @@
-/* Keep review a quiet, independent work surface rather than a stack of cards. */
+/* A work surface, not a stack of cards. Scope and file navigation share a row. */
 .review-polish {
   background: var(--bg);
   container-type: inline-size;
 }
 .review-polish .review-bar {
+  height: 48px;
   min-height: 36px;
-  padding-right: 10px;
+  gap: 4px;
+  padding-inline: 12px;
+}
+.review-polish .review-bar .ib {
+  width: 32px;
+  height: 32px;
 }
 .review-polish .review-tab {
-  align-self: stretch;
-  position: relative;
-  padding: 0 5px;
-  gap: 6px;
-  font-size: 13px;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
 }
-.review-polish .review-tab::after {
-  content: "";
-  position: absolute;
-  height: 2px;
-  inset: auto 2px -1px;
-  background: var(--fg);
-  opacity: 0.7;
-  border-radius: 1px;
+.review-polish .review-tab > svg {
+  color: var(--muted);
 }
 .review-polish .review-flow.review-body {
   min-height: 0;
@@ -34,54 +33,57 @@
 .review-scope {
   display: flex;
   align-items: center;
-  gap: 7px;
+  justify-content: space-between;
+  gap: 8px;
   flex: none;
   min-height: 32px;
-  padding: 4px 12px;
-  font-size: 12px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--line);
-}
-.review-scope svg,
-.review-scope span,
-.review-files-toggle span,
-.review-file-path small,
-.review-helper,
-.review-diff-subhead,
-.review-pager small {
+  padding: 2px 8px 2px 12px;
   color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
 }
-.review-scope strong {
-  font-weight: 600;
+.review-scope-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
-.review-scope span {
-  margin-inline-start: auto;
+.review-scope-label > svg {
+  flex: none;
+}
+.review-scope-kind {
   white-space: nowrap;
+}
+.review-scope-kind::before {
+  content: "·";
+  margin-inline-end: 4px;
+}
+@container (max-width: 270px) {
+  .review-scope-kind {
+    display: none;
+  }
 }
 .review-files {
   flex: none;
-  border-bottom: 1px solid var(--line);
 }
 .review-files-toggle {
   display: flex;
   align-items: center;
-  gap: 6px;
-  width: calc(100% - 12px);
-  min-height: 29px;
-  margin: 2px 6px;
-  padding: 4px 6px;
-  text-align: left;
+  gap: 4px;
+  flex: none;
+  min-height: 28px;
+  padding: 2px 8px;
   font-size: 12px;
-}
-.review-files-toggle span {
-  margin-inline-start: auto;
+  white-space: nowrap;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
 }
 .review-file-list {
-  max-height: min(25vh, 185px);
+  max-height: min(24vh, 168px);
   overflow: auto;
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
-  padding: 0 6px 6px;
+  padding: 0 8px 4px;
 }
 .review-file-list[hidden] {
   display: none;
@@ -89,8 +91,11 @@
 .review-file-option {
   width: 100%;
   min-height: 28px;
-  gap: 7px;
-  padding: 3px 6px;
+  gap: 8px;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  line-height: 18px;
   display: flex;
   align-items: center;
   text-align: left;
@@ -105,9 +110,9 @@
   flex: 1;
   min-width: 0;
   display: flex;
-  gap: 7px;
+  gap: 8px;
   align-items: baseline;
-  font-size: 12px;
+  font-size: 13px;
 }
 .review-file-path bdi,
 .review-file-path small,
@@ -123,12 +128,14 @@
 .review-file-path small {
   min-width: 0;
   flex: 1 1 18px;
-  font-size: 11px;
+  font-size: 12px;
+  color: var(--muted);
 }
 .review-file-status {
   flex: none;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 12px;
+  line-height: 18px;
 }
 .review-file-status[data-status="新增"],
 .review-file-status[data-status="未跟踪"] {
@@ -159,13 +166,14 @@
   flex-direction: column;
   min-height: 145px;
   flex: 1;
+  border-top: 1px solid var(--line);
 }
 .review-diff-header {
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 32px;
-  padding: 3px 12px;
+  padding: 0 12px;
   background: var(--panel);
 }
 .review-file-heading {
@@ -176,17 +184,18 @@
   align-items: baseline;
 }
 .review-file-heading h3 {
-  font-weight: 650;
-  font-size: 12px;
+  font-weight: 600;
+  font-size: 13px;
+  line-height: 18px;
   flex: 0 1 auto;
 }
 .review-file-heading > span {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   flex: 1 1 24px;
 }
 .review-summary {
-  font-size: 11px;
+  font-size: 12px;
   display: inline-flex;
   gap: 5px;
   white-space: nowrap;
@@ -200,14 +209,17 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 2px 12px;
-  font-size: 11px;
+  padding: 0 8px 0 12px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--muted);
   background: var(--panel);
   border-bottom: 1px solid var(--line);
 }
 .review-wrap {
   margin-inline-start: auto;
-  padding: 2px 6px;
+  padding: 2px 8px;
+  min-height: 28px;
   white-space: nowrap;
 }
 .review-wrap[aria-pressed="true"] {
@@ -216,6 +228,10 @@
 }
 .review-limit {
   color: var(--amber);
+}
+.review-helper,
+.review-pager small {
+  color: var(--muted);
 }
 .review-helper,
 .review-alert {
@@ -258,7 +274,7 @@
   color: var(--muted);
   text-align: right;
   padding-inline-end: 4px;
-  font-size: 10px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   user-select: none;
 }
@@ -320,6 +336,12 @@
   min-height: 30px;
   border-top: 1px solid var(--line);
   background: var(--panel);
+}
+@media (max-width: 750px) {
+  .app.review-on .review-polish .review-bar {
+    height: 36px;
+    padding-inline-start: 52px;
+  }
 }
 @media (max-width: 720px) {
   .review-polish .review-file-list {
