@@ -16,11 +16,11 @@ npm run dev
 ## 第一次打开
 
 1. 从工作台打开「设置」或「配置模型」，两者都直达「模型与接入」页面。切到「服务」，可连接已支持的接入或「添加自定义服务」并填写首个模型。也可以先打开项目、写草稿，完成后返回原对话再主动发送，不会自动重发。已配置的模型沿用 CBA 的用户级配置；可在「模型」切共享默认，不改变已连接会话。
-2. 需认证的接入可引用已有环境变量，或在系统支持时用独立凭据窗口保存 API key。不要把密钥填到聊天或项目文件。配置只保存系统引用；另一个系统用户、另一台设备或未获系统许可的二进制不能仅靠复制配置取得密钥。保存不等于连通：「测试」需确认目标，只向当前已保存的模型发送一次小请求，不创建会话。远程地址用 HTTPS；本机 HTTP 接入使用数字回环地址。
+2. 连接受支持的固定服务时，先在受保护的掩码字段填 API Key，保存后再刷新或管理模型。不在普通 GUI 新建/修改环境变量引用；已有配置继续兼容。不要把密钥填到聊天或项目文件。保存不等于连通；模型「测试连接」需确认目标，不创建会话。远程地址用 HTTPS；本机 HTTP 使用数字回环地址。凭据与配置的边界见[桌面能力](../docs/capabilities/desktop-local.md#设置与模型)。
 3. 选择本机项目文件夹，或打开 CLI 已有会话所在的项目。普通文件夹可以对话；选择 Git 工作树根还可审阅相对 HEAD 的全部改动，不只当前轮。
 4. 上次的有效项目、历史或未发送草稿可安全重开；查看不抢 CLI 写权，发送才尝试获取原会话写权。活动写者离开后可继续；没有隐式发送。运行失败后按提示检视接入或主动取回该轮输入，不覆盖更新的草稿。
 
-[独立使用旅程与限制](../docs/capabilities/evidence/desktop-standalone.md) · [设置及模型接入](../docs/capabilities/evidence/desktop-settings-parity.md) · [能力与范围](../docs/capabilities/desktop-local.md) · [范围与取舍](../docs/practice/cba-desktop-gui.md) · [验收与平台限制](../docs/capabilities/evidence/desktop-acceptance.md)
+[独立使用旅程与限制](../docs/capabilities/evidence/desktop-standalone.md) · [设置及模型接入](../docs/capabilities/desktop-local.md#设置与模型) · [能力与范围](../docs/capabilities/desktop-local.md) · [范围与取舍](../docs/practice/cba-desktop-gui.md) · [验收与平台限制](../docs/capabilities/evidence/desktop-acceptance.md)
 
 ## 工程自检
 

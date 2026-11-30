@@ -6,8 +6,8 @@
 - **name**: 可配置模型服务
 - **summary**: 从单一应用配置管理SDK专项及自定义模型与独立凭据，Provider配置与模型选择独立，支持Custom草稿测试和同会话切换。
 - **scope**: 自定义Chat/Responses、OpenAI API SDK、ChatGPT账号(SIWC)、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK、OpenCode Go、Kimi标准API、GLM标准API、MiniMax标准API、独立认证、版本提交恢复、托管TUI管理修复、运行快照与失败恢复、独立验证。
-- **entry_points**: `/models`、`/configure`、`--config`、`config path/restore`、`--profile`、`AppConfig::resolve_model`
-- **shared_with**: `agent-runtime`、`tui-conversation`、`model-protocols`
+- **entry_points**: `/models`、`/configure`、`--config`、`config path/restore`、`--profile`、`AppConfig::resolve_model`；[桌面「设置 → 模型与接入」](desktop-local.md#设置与模型)
+- **shared_with**: `agent-runtime`、`tui-conversation`、`model-protocols`、`desktop-local`
 - **verification**: state/cache拆分已跑Windows库、主程序及配置/日志CLI回归；具名证据见MS-009链接。历史真实服务范围见文末，不扩大为其他平台认证保存已支持。
 
 接入管理、配置事务与身份由本页维护；完整响应、流式协议及状态续接见 [model-protocols](model-protocols.md)。MS编号跨两页保持唯一；本页用量观测为MS-019，协议页MS-017为Chat可空工具增量。产品提示随[界面语言](internationalization.md)切换，下文中文提示含义不限定当前语言。
@@ -44,7 +44,9 @@ DeepSeek固定接入已支持精确Flash/Pro的Responses：新建官方目录pro
 
 默认用户级来源不随cwd/--repo变化，`--config`选择单文件。可编辑文档区分显示名与稳定标识，缺凭据仍是结构有效配置。配置owner提供版本检查、跨实例锁、保留无关设置、有效备份与坏文件恢复；绑定仓库写入在创建辅助文件前拒绝。新密钥先取得新引用，配置失败只清理新引用；Windows 使用系统 Credential Manager；macOS 的 API key 使用系统用户 Keychain，同用 CredentialStore 引用契约，不自动放开二进制访问。Linux 仍仅能用已有环境认证或不认证，没有明文兜底。
 
-[证据：配置事务与凭据](evidence/model-services.md#配置事务与凭据)；[独立桌面接入与 macOS 范围](evidence/desktop-standalone.md)。
+**Evidence**:
+- 实现：`src/credentials.rs` — `CredentialStore`；`src/desktop_data/model_setup.rs`。
+- [配置事务与凭据](evidence/model-services.md#配置事务与凭据)；[桌面密钥隔离实测与未验证范围](evidence/model-connection-astra6-delivery.md#已验证--未验证)。
 
 ### MS-005: 托管模型管理与修复
 
@@ -186,6 +188,14 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 
 自动化回归覆盖三类 wire 解析、缓存写缺失/零/畸形、Agent 接受/失败/重试与压缩语义、主线程与子 Agent 隔离，以及 TUI 三语用量渲染。
 
+### MS-021: 接入生命周期与按轮采用
+
+`/configure`已配置接入F4断开SDK或确认删除Custom，F8隐藏/显示。SDK断开清认证绑定并保留模型资料；Custom Ctrl+K可清空认证，删除关联全部profiles与命中默认；隐藏只影响日常列表。当前轮不取消，各主/子方新轮前自动读取；不需要手动应用或重启。SIWC登录状态保持原语义。
+
+**Evidence**:
+- 实现及具名测试：`src/model_management.rs` — `lifecycle_disconnect_keeps_sdk_profiles_and_shared_credential`、`lifecycle_delete_custom_removes_hidden_profiles_default_and_only_related_memory`。
+- [生命周期与按轮读取](evidence/model-services.md#生命周期与按轮读取)。
+
 ## Impact Surface
 
 | 修改 | 回归 |
@@ -209,9 +219,3 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 - 用户已报告MiMo自定义测试通过，并确认共存及首项调整验收通过；此前MiMo Token Plan SDK工具与同Thread回切真实通过，严格391问答样本未通过。MiMo API SDK和DeepSeek SDK不宣称真实生成验收；本轮思考云端样本以人工测试记录为准，满窗口质量未完成。
 
 运行步骤见[人工测试流程](../guides/model-service-testing.md)，结束的真实样本见[验收归档](../archive/2026-10-10-model-access-closure.md#真实服务样本原文)，进度只看STATUS。
-
-### MS-021: 接入生命周期与按轮采用
-
-`/configure`已配置接入F4断开SDK或确认删除Custom，F8隐藏/显示。SDK断开清认证绑定并保留模型资料；Custom Ctrl+K可清空认证，删除关联全部profiles与命中默认；隐藏只影响日常列表。当前轮不取消，各主/子方新轮前自动读取；不需要手动应用或重启。SIWC登录状态保持原语义。
-
-[证据：生命周期与按轮读取](evidence/model-services.md#生命周期与按轮读取)。

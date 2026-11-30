@@ -20,3 +20,13 @@
 | 两个真实待审批请求 | [宽窗第一项](codex-gui-closeout/05-1200-light-real-approval-first-scope.png)、[窄窗深色第二项](codex-gui-closeout/06-680-dark-real-approval-second-scope.png)。分别显示各自文件和宿主返回的唯一真实范围；详情焦点上的 Enter 不批准。拒绝第二项后第一项仍待定，分别拒绝后两组文件、Git 和配置均未改变。 |
 
 四个 renderer 文件的 SHA-256 与最终开发源码逐一核对。另过桌面 TypeScript、四文件格式和 Git diff 检查。仅模拟本地模型响应及目录框返回；不使用真实凭据、真实账号或用户项目，不把此次行为验收当成 Codex 像素级对齐或原生系统窗口验收。没有新增底层能力，未核实部分按规划原样保留。
+
+## 此前已保留的基线与集成实测
+
+以下只对应当时的构建和测试，不作为当前安装指令或新版本验收。较早的桌面功能基线为 `4065e9e`，随后在独立 GUI 分支推进；[整界面精修](desktop-polish.md)、[早期视觉对照](desktop-visual-stage1.md)及[可见差异计划](../../practice/cba-desktop-codex-visual-plan.md)保留各批设计与截图。
+
+- 视觉一期集成候选 `4b8c229`：Mac 实包 asar SHA-256 `5f50d548a39045a8893730b2e2e00d058d51ebca3818edea8a122ac78d61b871`；生命周期 14/14、基础工作流 11/11、查找/用量/审批 5/5。早期窄窗侧栏误发另见[防误发证据](desktop-drawer.md)；此候选不构成发布或 Windows 实测。
+
+2026-11-30，macOS arm64，本地 `cargo test --offline --workspace -- --test-threads=1`：83 个 harness 结果合计 **1,713 通过、0 失败、21 ignored**。这是 Rust workspace，不含 Electron 实操；ignored 未计入通过。Rust 格式检查、桌面 TypeScript、桌面格式检查和生成 release 目录包均完成。宿主 8 项、工作树 5 项、对话投影 4 项、Markdown/审批摘要 5 项均通过。应用没有使用账号或付费模型；合成服务用于验证整个 GUI 到真实 Rust、真实 git 仓库与独立 CLI 的路径，而不是回答质量。最终打包哈希、实测平台和可视证据详见[独立验收](desktop-acceptance.md)。
+
+2026-11-30 入栏选择器、项目技能/会话子代理与 Windows 窗口代码的同一整合候选 `7fc1aa0`：严格检查本地 Mac 目录包签名后，独立真窗 45/45（技能与子记录身份 3、基础精修工作流 11、选择器 7、查找/用量/审批 5、生命周期 14、窄窗抽屉 5），各套零退出。使用合成工作区、loopback 模型及独立 CLI；自动化不能代替视觉复核，界面对照见[选择器](desktop-composer-choice-popovers.md)与[会话扩展](desktop-session-extensions.md)。该 Mac 包未走 Windows 叠加分支，系统级 IME 同样未实测。

@@ -39,7 +39,7 @@ Rust 新增 service-only 保存及已有能力适配：`saveModelService`、`mod
 
 ## 本地编译与已有 Mac 包证据
 
-用户最后指定直接本地编译，不再继续打包。本轮最终源码使用：
+用户最后指定直接本地编译，不再继续打包。下列命令及分支名为当时的操作记录；该分支后续已合主、旧工作区已撤销。现行启动见[桌面入口](../../../desktop/README.md#从源码运行)。本轮历史入口为：
 
 ```sh
 cd '/Volumes/新加盘/dot/AgentLab-cba-models-astra6/CodebaseAgent/desktop'
