@@ -711,3 +711,103 @@ fn archive_operations_do_not_initialize_a_missing_project() {
     );
     assert!(!c.root.path().exists());
 }
+
+#[test]
+fn catalog_revisions_detect_first_thread_and_metadata_without_reading_journals() {
+    let c = Case::new();
+    let mut request = json!({"op":"catalogRevision","repo":c.repo});
+    let absent = c.call(request.clone(), true);
+    assert!(absent["catalog"].as_str().is_some_and(|s| {
+        s.len() == 64
+            && s.bytes()
+                .all(|c| c.is_ascii_digit() || matches!(c, b'a'..=b'f'))
+    }));
+    assert_eq!(absent["project"], Value::Null);
+    assert!(!c.root.path().exists());
+    let global = c.call(json!({"op":"catalogRevision"}), true);
+    assert_eq!(global["catalog"], absent["catalog"]);
+    assert_eq!(global["project"], Value::Null);
+
+    // A real TUI may create the application and project directories before
+    // it writes the first thread. Unicode repository paths use the same binding.
+    let unicode = c.dir.join("项目 for tools");
+    fs::create_dir(&unicode).unwrap();
+    request["repo"] = json!(unicode);
+    let cat =
+        ConversationCatalog::with_data_root(&c.root, RepositoryBinding::new(&unicode).unwrap())
+            .unwrap();
+    let empty = c.call(request.clone(), true);
+    assert!(empty["project"].is_string());
+    assert_eq!(empty, c.call(request.clone(), true));
+    let threads_time = fs::metadata(c.root.threads_dir())
+        .unwrap()
+        .modified()
+        .unwrap();
+
+    let store = cat.create("first").unwrap();
+    let thread = store.path().to_owned();
+    drop(store);
+    let first = c.call(request.clone(), true);
+    assert_ne!(empty["catalog"], first["catalog"]);
+    assert_ne!(empty["project"], first["project"]);
+    assert_eq!(
+        threads_time,
+        fs::metadata(c.root.threads_dir())
+            .unwrap()
+            .modified()
+            .unwrap()
+    );
+    cat.rename(&thread, "First title").unwrap();
+    let titled = c.call(request.clone(), true);
+    assert_ne!(first["project"], titled["project"]);
+    cat.rename(&thread, "Same length").unwrap();
+    let retitled = c.call(request.clone(), true);
+    assert_ne!(titled["project"], retitled["project"]);
+    cat.archive(&thread).unwrap();
+    let archived = c.call(request.clone(), true);
+    assert_ne!(retitled["project"], archived["project"]);
+    cat.restore(&thread).unwrap();
+    let restored = c.call(request.clone(), true);
+    assert_ne!(archived["project"], restored["project"]);
+
+    // A revision is deliberately about discoverable directory state; it is
+    // not a stream/tail follower and cannot inspect this invalid JSON body.
+    writeln!(
+        fs::OpenOptions::new().append(true).open(&thread).unwrap(),
+        "not JSON"
+    )
+    .unwrap();
+    assert_eq!(restored, c.call(request, true));
+}
+
+#[test]
+fn revision_scan_bounds_backpressure_instead_of_returning_a_partial_token() {
+    let c = Case::new();
+    fs::create_dir_all(c.root.threads_dir()).unwrap();
+    for i in 0..=1024 {
+        fs::create_dir(c.root.threads_dir().join(format!("{i:016x}"))).unwrap();
+    }
+    assert_eq!(
+        c.call(json!({"op":"catalogRevision"}), false)["error"]["code"],
+        "revision_limit"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn revision_ignores_untrusted_partition_links_and_rejects_linked_state_roots() {
+    use std::os::unix::fs::symlink;
+    let c = Case::new();
+    fs::create_dir_all(c.root.threads_dir()).unwrap();
+    let baseline = c.call(json!({"op":"catalogRevision"}), true);
+    symlink(&c.other, c.root.threads_dir().join("0123456789abcdef")).unwrap();
+    // A foreign linked partition is excluded entirely.
+    assert_eq!(baseline, c.call(json!({"op":"catalogRevision"}), true));
+    let real = c.dir.join("unused-threads");
+    fs::rename(c.root.threads_dir(), &real).unwrap();
+    symlink(&real, c.root.threads_dir()).unwrap();
+    assert_eq!(
+        c.call(json!({"op":"catalogRevision"}), false)["error"]["code"],
+        "protected_path"
+    );
+}
