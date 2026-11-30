@@ -27,6 +27,8 @@ export type Live = {
   asks: Approval[];
   notice: string;
   lastSeq: number;
+  childCatalogRevision: number;
+  childCatalogTouched: boolean;
   outcome: string;
 };
 export const initial = (): Live => ({
@@ -40,11 +42,15 @@ export const initial = (): Live => ({
   asks: [],
   notice: "",
   lastSeq: 0,
+  childCatalogRevision: 0,
+  childCatalogTouched: false,
   outcome: "",
 });
 export const obj = (v: unknown): Record<string, unknown> =>
   v && typeof v === "object" ? (v as Record<string, unknown>) : {};
 const txt = (v: unknown) => (typeof v === "string" ? v : "");
+const changesChildCatalog = (tool: unknown) =>
+  tool === "spawn_agent" || tool === "close_agent";
 const num = (v: unknown) =>
   typeof v === "number" && Number.isSafeInteger(v) ? v : 0;
 export function detail(v: unknown): string {
@@ -122,6 +128,7 @@ export function fromWire(s: Live, input: unknown): Live {
         turn,
         notice: "",
         outcome: "",
+        childCatalogTouched: false,
         preview: "",
         process: "",
       };
@@ -155,11 +162,15 @@ export function fromWire(s: Live, input: unknown): Live {
     case "preview_withdrawn":
       return { ...next, preview: "", process: "" };
     case "tool_invocation":
-      return append({
-        id: "tool:" + turn + ":" + e.step + ":" + e.call,
-        kind: "tool",
-        text: txt(e.tool) || "工具调用",
-      });
+      return {
+        ...append({
+          id: "tool:" + turn + ":" + e.step + ":" + e.call,
+          kind: "tool",
+          text: txt(e.tool) || "工具调用",
+        }),
+        childCatalogTouched:
+          next.childCatalogTouched || changesChildCatalog(e.tool),
+      };
     case "tool_output": {
       const key = "tool:" + turn + ":" + e.step + ":" + e.call,
         ix = next.messages.map((i) => i.id).lastIndexOf(key);
@@ -177,7 +188,15 @@ export function fromWire(s: Live, input: unknown): Live {
         detail: txt(e.content),
         error: !!e.is_error,
       };
-      return { ...next, messages };
+      return {
+        ...next,
+        messages,
+        // A matching observed tool output tells us to reread the shared
+        // catalog, never to infer that a child exists or is still executing.
+        childCatalogRevision: changesChildCatalog(messages[ix].text)
+          ? seq
+          : next.childCatalogRevision,
+      };
     }
     case "turn_completed":
     case "turn_cancelled":
@@ -186,6 +205,11 @@ export function fromWire(s: Live, input: unknown): Live {
         ...next,
         status: "idle",
         turn: null,
+        childCatalogRevision:
+          s.turn !== null && s.childCatalogTouched
+            ? seq
+            : next.childCatalogRevision,
+        childCatalogTouched: false,
         preview: "",
         process: "",
         asks: [],
@@ -201,6 +225,11 @@ export function fromWire(s: Live, input: unknown): Live {
         ...next,
         status: "idle",
         turn: null,
+        childCatalogRevision:
+          s.turn !== null && s.childCatalogTouched
+            ? seq
+            : next.childCatalogRevision,
+        childCatalogTouched: false,
         asks: [],
         preview: "",
         process: "",

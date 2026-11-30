@@ -70,6 +70,33 @@
   justify-content: center;
   gap: var(--desk-4);
 }
+.thread-actions .thread-agents-toggle {
+  width: auto;
+  min-width: var(--head-control);
+  gap: var(--desk-4);
+  padding: 0 var(--desk-8);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.thread-agents-unavailable {
+  display: flex;
+  align-items: center;
+  gap: var(--desk-8);
+  padding: var(--desk-4) var(--desk-12);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.thread-agents-unavailable .link {
+  min-height: 28px;
+}
+@media (max-width: 950px) {
+  .thread-actions .thread-agents-toggle {
+    padding: 0;
+  }
+  .thread-agents-toggle > span {
+    display: none;
+  }
+}
 .thread-actions .review-entry[aria-pressed="true"] {
   color: var(--text-primary);
   background: var(--surface-active);

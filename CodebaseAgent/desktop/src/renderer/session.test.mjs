@@ -73,3 +73,32 @@ test("history drops routine transport markers, not genuine user text or failure;
   assert.doesNotMatch(t.text, /file/);
   assert.match(t.detail, /file/);
 });
+
+test("child catalog invalidation follows matching collaboration outputs and one relevant terminal", () => {
+  let s = fromWire(initial(), ev(1, "turn_started"));
+  s = fromWire(
+    s,
+    ev(2, "tool_invocation", { step: 1, call: 1, tool: "read_file" }),
+  );
+  s = fromWire(s, ev(3, "tool_output", { step: 1, call: 1 }));
+  s = fromWire(s, ev(4, "turn_result", { outcome: "completed" }));
+  assert.equal(s.childCatalogRevision, 0);
+
+  s = fromWire(s, ev(5, "turn_started"));
+  s = fromWire(
+    s,
+    ev(6, "tool_invocation", { step: 1, call: 1, tool: "spawn_agent" }),
+  );
+  assert.equal(s.childCatalogRevision, 0, "calls are not proof of children");
+  s = fromWire(s, ev(7, "tool_output", { step: 1, call: 1, is_error: true }));
+  assert.equal(
+    s.childCatalogRevision,
+    7,
+    "even failed calls may leave a real persisted record",
+  );
+  s = fromWire(s, ev(8, "turn_completed"));
+  assert.equal(s.childCatalogRevision, 8);
+  s = fromWire(s, ev(9, "turn_result", { outcome: "completed" }));
+  assert.equal(s.childCatalogRevision, 8, "completion fallback only once");
+  assert.equal(s.childCatalogTouched, false);
+});

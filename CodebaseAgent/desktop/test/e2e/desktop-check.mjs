@@ -550,14 +550,23 @@ try {
     .waitFor();
   await page.getByText(receipt, { exact: true }).first().waitFor();
   assert(f.seen.some((e) => e.user === "QA: queued after the stream."));
-  await by("skills").click();
+  const legacyExtensionNav = await by("skills").isVisible();
+  if (legacyExtensionNav) await by("skills").click();
+  else {
+    assert.equal(await by("child-agents").count(), 0);
+    assert.equal(await by("thread-agents").count(), 0);
+    await by("composer-add").click();
+    await by("composer-skills").click();
+  }
   await page
     .getByRole("dialog", { name: "技能" })
     .getByText("qa-workflow", { exact: true })
     .waitFor();
   await page.keyboard.press("Escape");
-  await by("child-agents").click();
-  await page.getByText("此会话没有保存子代理记录。").waitFor();
+  if (legacyExtensionNav) {
+    await by("child-agents").click();
+    await page.getByText("此会话没有保存子代理记录。").waitFor();
+  }
   // Seed a historical child (not a live worker). The sole patch intentionally
   // never appends to, overwrites or acquires the already-owned parent thread.
   const root = path.join(f.home, ".cba", "threads"),
@@ -617,7 +626,23 @@ try {
   const seeded =
     [childHeader, ...body].map((x) => JSON.stringify(x)).join("\n") + "\n";
   await writeFile(childFile, seeded, { flag: "wx" });
-  await page.getByRole("dialog").getByRole("button", { name: "刷新" }).click();
+  if (legacyExtensionNav)
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "刷新" })
+      .click();
+  else {
+    // Explicitly selecting another durable parent may not reveal this child.
+    // The original parent is reread on selection, not by a global poll.
+    await by("thread-" + deniedId)
+      .first()
+      .click();
+    assert.equal(await by("thread-agents").count(), 0);
+    await by("thread-" + liveId)
+      .first()
+      .click();
+    await by("thread-agents").click();
+  }
   await page.getByRole("button", { name: /qa-reader/ }).click();
   await page.getByRole("dialog").getByText(childMsg, { exact: true }).waitFor();
   assert(

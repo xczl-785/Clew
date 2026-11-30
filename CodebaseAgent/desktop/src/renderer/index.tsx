@@ -26,7 +26,12 @@ import {
   WorkbenchNav,
   type ThreadAction,
 } from "./WorkbenchNav";
-import { Extensions, InlineReferences } from "./Extensions";
+import {
+  ChildRecords,
+  InlineReferences,
+  SkillsCatalog,
+  useChildCatalog,
+} from "./Extensions";
 import { ComposerToolbar } from "./ComposerToolbar";
 import { ReviewPane, errText } from "./review";
 import { ConversationFindBar, useConversationFind } from "./conversation-find";
@@ -116,6 +121,9 @@ function Conversation({
   reviewing,
   drawerOpen,
   openUsage,
+  agentsOpen,
+  openAgents,
+  closeAgents,
   findBlocked,
   prepareFind,
   openProject,
@@ -150,6 +158,9 @@ function Conversation({
   reviewing: boolean;
   drawerOpen: boolean;
   openUsage: () => void;
+  agentsOpen: boolean;
+  openAgents: () => void;
+  closeAgents: () => void;
   findBlocked: boolean;
   prepareFind: () => void;
   projectOpening: boolean;
@@ -159,7 +170,7 @@ function Conversation({
   openComposerProject: () => void;
   chooseComposerProject: (id: string) => void;
   composerProjects: Project[];
-  openSkills: () => void;
+  openSkills: (insert?: (text: string) => boolean) => void;
   setLaunchProfile: (id?: string) => void;
   prev: () => void;
   historyBusy: boolean;
@@ -340,16 +351,16 @@ function Conversation({
     const original = editor?.value ?? draft;
     const a = editor?.selectionStart ?? original.length,
       b = editor?.selectionEnd ?? a;
-    return (path: string) => {
-      // A native chooser can return after switching views or editing this draft.
+    return (text: string) => {
+      // A chooser can return after switching views or editing the draft.
       // Do not overwrite either a different editor or later input.
       if (!editor?.isConnected || editor.disabled || editor.value !== original)
-        return;
+        return false;
       const left = original.slice(0, a),
         right = original.slice(b),
         addition =
           (left && !/\s$/.test(left) ? " " : "") +
-          path +
+          text +
           (right && !/^\s/.test(right) ? " " : "");
       change(left + addition + right);
       requestAnimationFrame(() => {
@@ -357,9 +368,19 @@ function Conversation({
         editor.focus({ preventScroll: true });
         editor.setSelectionRange(a + addition.length, a + addition.length);
       });
+      return true;
     };
   };
   const title = v?.label || s.title || "新对话";
+  const parentThread =
+    project && v?.pid === project.id
+      ? v.tid || s.thread || undefined
+      : undefined;
+  const childCatalog = useChildCatalog(
+    project?.id,
+    parentThread,
+    s.childCatalogRevision,
+  );
   return (
     <main
       className={
@@ -418,6 +439,20 @@ function Conversation({
               <Icon n="search" size={16} />
             </button>
           )}
+          {!!childCatalog.value?.items.length && (
+            <button
+              type="button"
+              className="ib thread-agents-toggle"
+              data-testid="thread-agents"
+              aria-label="查看当前会话的子代理"
+              title="查看当前会话的子代理"
+              aria-haspopup="dialog"
+              onClick={openAgents}
+            >
+              <Icon n="branch" size={16} />
+              <span aria-hidden="true">子代理</span>
+            </button>
+          )}
           {(v?.tid || s.thread) && (
             <IB
               n="layers"
@@ -460,6 +495,18 @@ function Conversation({
         </div>
       </div>
       <div className="conversation-content">
+        {childCatalog.error && !childCatalog.value?.items.length && (
+          <div className="thread-agents-unavailable" role="status">
+            <span>无法读取子代理记录。</span>
+            <button
+              type="button"
+              className="link"
+              onClick={childCatalog.refresh}
+            >
+              重试
+            </button>
+          </div>
+        )}
         {find.open && (
           <ConversationFindBar
             find={find}
@@ -723,7 +770,13 @@ function Conversation({
                   setProfile={setLaunchProfile}
                   onProject={chooseComposerProject}
                   onOpenProject={openComposerProject}
-                  onSkills={openSkills}
+                  onSkills={() =>
+                    openSkills(
+                      !running && !waiting && !historyBusy && !lockedHistory
+                        ? beginReference()
+                        : undefined,
+                    )
+                  }
                   beginReference={beginReference}
                   onReferenceError={showErr}
                   phase={
@@ -828,6 +881,15 @@ function Conversation({
           </div>
         )}
       </div>
+      {agentsOpen && project && parentThread && (
+        <ChildRecords
+          key={JSON.stringify([project.id, parentThread])}
+          pid={project.id}
+          parent={parentThread}
+          catalog={childCatalog}
+          close={closeAgents}
+        />
+      )}
     </main>
   );
 }
@@ -879,6 +941,12 @@ function App() {
       | "usage"
       | "remove-project"
     >(""),
+    [agentsFor, setAgentsFor] = useState(""),
+    [skillsInsertion, setSkillsInsertion] = useState<{
+      key: string;
+      projectId: string;
+      insert: (text: string) => boolean;
+    }>(),
     [filter, setFilter] = useState(""),
     [settings, setSettings] = useState<Settings | null>(null),
     [settingsBusy, setSettingsBusy] = useState(false),
@@ -941,6 +1009,31 @@ function App() {
   const v = views[sel],
     p = projects.find((p) => p.id === pid),
     visibleView = v || undefined;
+  const agentsOpen = dlg === "agents" && agentsFor === visibleView?.key;
+  useEffect(() => {
+    if (dlg === "agents" && !agentsOpen) dialog("");
+  }, [dlg, agentsOpen]);
+  useEffect(() => {
+    if (
+      skillsInsertion &&
+      (dlg !== "skills" ||
+        skillsInsertion.projectId !== p?.id ||
+        skillsInsertion.key !== visibleView?.key)
+    )
+      setSkillsInsertion(undefined);
+  }, [dlg, p?.id, visibleView?.key, skillsInsertion]);
+  const skillDraftIdle = () => {
+    const status = live(visibleView?.sid || "").status;
+    return status !== "running" && status !== "finishing";
+  };
+  const canInsertSkill =
+    skillsInsertion &&
+    skillsInsertion.key === visibleView?.key &&
+    skillsInsertion.projectId === p?.id &&
+    !visibleView?.busy &&
+    !historyBusy[sel] &&
+    (!visibleView?.archiveState || visibleView.archiveState === "active") &&
+    skillDraftIdle();
   const selectedThreadId = v?.tid || (v?.sid && live(v.sid).thread) || "";
   const inlineArchiveFailure =
     archiveFailure?.projectId === pid &&
@@ -2272,8 +2365,6 @@ function App() {
             }}
             onNew={newThread}
             onSearch={openSearch}
-            onSkills={() => dialog("skills")}
-            onAgents={() => dialog("agents")}
             onSettings={() => dialog("settings")}
           />
         </>
@@ -2290,6 +2381,13 @@ function App() {
         reviewing={reviews}
         drawerOpen={drawerOpen}
         openUsage={() => dialog("usage")}
+        agentsOpen={agentsOpen}
+        openAgents={() => {
+          if (!visibleView) return;
+          setAgentsFor(visibleView.key);
+          dialog("agents");
+        }}
+        closeAgents={() => dialog("")}
         findBlocked={drawerOpen || !!dlg}
         prepareFind={() => {
           if (window.innerWidth <= 750) openNav(false);
@@ -2321,7 +2419,14 @@ function App() {
             ...project,
             name: ui.projectLabels?.[project.id] || project.name,
           }))}
-        openSkills={() => dialog("skills")}
+        openSkills={(insert) => {
+          setSkillsInsertion(
+            insert && visibleView && p
+              ? { key: visibleView.key, projectId: p.id, insert }
+              : undefined,
+          );
+          dialog("skills");
+        }}
         setLaunchProfile={changeLaunchProfile}
         prev={() => void previous()}
         historyBusy={!!historyBusy[sel]}
@@ -2464,13 +2569,21 @@ function App() {
           close={() => dialog("")}
         />
       )}
-      {p && (dlg === "skills" || dlg === "agents") && (
-        <Extensions
-          key={pid + sel + dlg}
+      {p && dlg === "skills" && (
+        <SkillsCatalog
+          key={p.id + ":" + sel}
           projectId={p.id}
-          threadId={v?.tid || (v?.sid && live(v.sid).thread) || undefined}
-          mode={dlg}
-          onClose={() => dialog("")}
+          close={() => dialog("")}
+          insert={
+            canInsertSkill
+              ? (text) => {
+                  if (!skillDraftIdle() || !skillsInsertion.insert(text))
+                    return false;
+                  dialog("");
+                  return true;
+                }
+              : undefined
+          }
         />
       )}
       {dlg === "search" && (
