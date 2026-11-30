@@ -38,3 +38,5 @@
 - 权限按钮确实抵达原生宿主确认并从测试夹具取消，原共享 Ask 不变；不是截取 OS 系统确认框。查找无匹配时 Enter 不会发消息。活 TUI 真实持有时零请求，保留草稿；退出后同 ID 对显式 Beta 只发一次且共享默认未变。系统级 IME 和 Windows 实机未测。
 
 复跑入口是 `node test/e2e/desktop-composer-picker-check.mjs` 传 `--fixtures "$PWD/test/e2e" --packaged <Mac-app-executable> --artifacts <isolated-path>`；新包再设 `--candidate --stable-search --cli <independent-cli>`，压力额外 `--pressure`。两条均用独立 `CBA_QA_TMPDIR`；`desktop-composer-check.mjs` 兼容旧 select 与新清单，保留共享配置真实写盘、草稿、两端真锁与审阅布局的原断言。
+
+视觉复核的取舍：减少到单条结果时会留下空位，优先保证搜索行不跳；主动展开待确认组时，正常与待确认列表仍可能各有细滚动指示，均在结果区内。并不宣称所有状态只有一根滚动条。
