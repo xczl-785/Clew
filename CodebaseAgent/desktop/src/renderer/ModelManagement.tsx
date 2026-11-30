@@ -1,14 +1,19 @@
 import {
   useEffect,
   useLayoutEffect,
+  useId,
   useRef,
   useState,
   type FormEvent,
   type ReactNode,
 } from "react";
 import type { ModelSetup, ModelSetupDraft } from "../shared";
-import { Dialog, Icon } from "./parts";
-import { reasoningLabel } from "./composer-reasoning";
+import { Dialog } from "./parts";
+import {
+  reasoningLabel,
+  reasoningOptions,
+  reasoningValue,
+} from "./composer-reasoning";
 import "./model-management.css";
 
 type Snapshot = ModelSetup;
@@ -16,7 +21,14 @@ type Profile = Snapshot["profiles"][number];
 type Protocol = ModelSetupDraft["protocol"];
 type Auth = ModelSetupDraft["auth"]["kind"];
 type Mode = "create" | "service" | "model";
-type Target = { mode: Mode; serviceId?: string; profileId?: string };
+type Target = {
+  mode: Mode;
+  serviceId?: string;
+  profileId?: string;
+  backend?: string;
+};
+type Provider = Snapshot["providers"][number];
+type Service = Snapshot["services"][number];
 type Notice = { kind: "error" | "info"; text: string };
 type Fields = {
   backend: string;
@@ -109,7 +121,9 @@ function initialFields(s: Snapshot, target: Target): Fields {
   const service = s.services.find((row) => row.id === target.serviceId);
   const profile = s.profiles.find((row) => row.id === target.profileId);
   const provider =
-    s.providers.find((row) => row.backend === service?.backend) ??
+    s.providers.find(
+      (row) => row.backend === (service?.backend ?? target.backend),
+    ) ??
     s.providers.find((row) => row.backend === "custom") ??
     s.providers[0];
   return {
@@ -127,7 +141,9 @@ function initialFields(s: Snapshot, target: Target): Fields {
       ? "keep"
       : provider?.backend === "custom"
         ? "none"
-        : "environment",
+        : s.protectedStorage
+          ? "protected"
+          : "environment",
     variable: "",
     reasoningDialect: service?.reasoningDialect ?? "",
     reasoningLevels:
@@ -151,6 +167,7 @@ function ModelEditor({
   save,
   cancel,
   reload,
+  feedback,
 }: {
   target: Target;
   snapshot: Snapshot;
@@ -161,6 +178,7 @@ function ModelEditor({
   ) => Promise<{ ok: boolean; conflict: boolean }>;
   cancel: () => void;
   reload: () => Promise<Snapshot | undefined>;
+  feedback?: Notice;
 }) {
   const [fields, set] = useState(() => initialFields(snapshot, target));
   const [version, setVersion] = useState(snapshot.version);
@@ -169,6 +187,30 @@ function ModelEditor({
   const [formError, setFormError] = useState("");
   const touched = useRef(new Set<keyof Fields>());
   const first = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (
+      touched.current.size ||
+      conflict ||
+      retired ||
+      snapshot.version === version
+    )
+      return;
+    // A clean, still-open editor may adopt a local refresh. Never silently
+    // renew the CAS token for a draft with any user edits.
+    if (
+      snapshot.status === "invalid" ||
+      (target.serviceId &&
+        !snapshot.services.some((s) => s.id === target.serviceId)) ||
+      (target.profileId &&
+        !snapshot.profiles.some((p) => p.id === target.profileId))
+    ) {
+      setRetired(true);
+      setFormError("原接入或模型已不可编辑。请返回列表，从最新配置重新开始。");
+    } else {
+      set(initialFields(snapshot, target));
+      setVersion(snapshot.version);
+    }
+  }, [snapshot, target, version, conflict, retired]);
   const loadedProvider = snapshot.providers.find(
     (p) => p.backend === fields.backend,
   );
@@ -192,24 +234,15 @@ function ModelEditor({
       touched.current.has("reasoningDialect"));
   useLayoutEffect(() => {
     first.current
-      ?.querySelector<HTMLElement>("input:not(:disabled),select:not(:disabled)")
+      ?.querySelector<HTMLElement>(
+        "input:not(:disabled):not([readonly]),select:not(:disabled)",
+      )
       ?.focus({ preventScroll: true });
   }, []);
   function update<K extends keyof Fields>(key: K, value: Fields[K]) {
     setFormError("");
     touched.current.add(key);
     set((previous) => ({ ...previous, [key]: value }));
-  }
-  function backend(value: string) {
-    const choice = snapshot.providers.find((p) => p.backend === value);
-    if (!choice) return;
-    update("backend", value);
-    update("protocol", choice.protocols[0] as Protocol);
-    update("auth", value === "custom" ? "none" : "environment");
-    update("variable", "");
-    update("baseUrl", "");
-    update("reasoningDialect", "");
-    update("reasoningLevels", []);
   }
   function protocol(value: Protocol) {
     if (value === fields.protocol) return;
@@ -304,7 +337,10 @@ function ModelEditor({
           ? fields.serviceName.trim() || undefined
           : undefined,
       model: fields.model.trim(),
-      displayName: fields.displayName.trim() || undefined,
+      displayName:
+        touched.current.has("displayName") || !existingModel
+          ? fields.displayName.trim() || undefined
+          : undefined,
       protocol: fields.protocol,
       auth:
         editsService && fields.auth === "environment"
@@ -333,98 +369,177 @@ function ModelEditor({
     const outcome = await save(version, draft);
     if (!outcome.ok && outcome.conflict) setConflict(true);
   }
+  const title =
+    target.mode === "create"
+      ? "连接服务"
+      : target.mode === "service"
+        ? "配置连接与凭据"
+        : existingModel
+          ? "编辑模型"
+          : "添加模型";
+  const includeModel = target.mode !== "service" || !existingModel;
+  const fixedProvider = fields.backend !== "custom";
+  const layoutAdvanced = (
+    <>
+      {(customResponses || customChat) && (
+        <details
+          className="model-service-editor"
+          data-testid="model-setup-reasoning"
+        >
+          <summary>声明服务支持的思考等级（可选）</summary>
+          {customChat && (
+            <label className="model-field">
+              方言
+              <select
+                value={fields.reasoningDialect}
+                onChange={(event) => {
+                  update("reasoningDialect", event.target.value);
+                  update("reasoningLevels", []);
+                }}
+              >
+                <option value="">通用 Chat Completions</option>
+                {Object.entries(chatReasoning).map(([key, choice]) => (
+                  <option key={key} value={key}>
+                    {choice.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {offeredLevels.length ? (
+            <fieldset className="custom-reasoning-levels">
+              <legend>支持的等级</legend>
+              {offeredLevels.map((level) => (
+                <label className="model-check" key={level}>
+                  <input
+                    type="checkbox"
+                    checked={fields.reasoningLevels.includes(level)}
+                    data-testid={`model-setup-effort-${level}`}
+                    onChange={(event) =>
+                      update(
+                        "reasoningLevels",
+                        event.target.checked
+                          ? [...fields.reasoningLevels, level]
+                          : fields.reasoningLevels.filter(
+                              (item) => item !== level,
+                            ),
+                      )
+                    }
+                  />
+                  {reasoningLabel(level)}
+                </label>
+              ))}
+            </fieldset>
+          ) : customChat && fields.reasoningDialect === "mimo" ? (
+            <p className="model-help">此格式只有开关，不支持数值档位。</p>
+          ) : null}
+          {customChat && (
+            <p className="model-help">
+              方言属于服务，修改会影响使用同一服务的模型。
+            </p>
+          )}
+        </details>
+      )}
+      {includeModel && (
+        <details className="model-service-editor">
+          <summary>容量设置（可选）</summary>
+          <div className="model-form-grid">
+            <label className="model-field">
+              上下文窗口（tokens）
+              <input
+                type="number"
+                min={2}
+                step={1}
+                inputMode="numeric"
+                value={fields.contextWindowTokens}
+                onChange={(e) => update("contextWindowTokens", e.target.value)}
+              />
+            </label>
+            <label className="model-field">
+              最大输出（tokens）
+              <input
+                type="number"
+                min={1}
+                step={1}
+                inputMode="numeric"
+                value={fields.maxOutputTokens}
+                onChange={(e) => update("maxOutputTokens", e.target.value)}
+              />
+            </label>
+          </div>
+          <p className="model-help">
+            留空使用 CBA 自身的配置，不代表服务商容量。未改动的值保持原样。
+          </p>
+        </details>
+      )}
+    </>
+  );
   return (
     <form
       className="model-editor"
       ref={first}
       onSubmit={(e) => void submit(e)}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!busy) cancel();
+        }
+      }}
       data-testid="model-setup-form"
     >
-      <header>
-        <h3>
-          {target.mode === "create"
-            ? "添加接入与首个模型"
-            : target.mode === "service"
-              ? "编辑接入"
-              : existingModel
-                ? "编辑模型"
-                : "添加模型"}
-        </h3>
-        <p>
-          {target.mode === "create"
-            ? "先确定接入和认证，再填写一个可实际请求的模型。"
-            : target.mode === "service"
-              ? "同一接入的模型共享 API 地址与凭据。"
-              : "保存后，其他会话选择与正在执行的轮次不受影响。"}
-        </p>
-      </header>
-      <fieldset disabled={busy || retired}>
-        {editsService && (
-          <>
-            {target.mode === "create" && (
+      <div className="model-editor-body">
+        <fieldset className="model-configuration" disabled={busy || retired}>
+          {editsService && (
+            <section className="model-editor-section">
+              <h4>{title}</h4>
+              {target.mode === "create" && (
+                <label className="model-field">
+                  名称（可选）
+                  <input
+                    data-testid="model-setup-service-name"
+                    value={fields.serviceName}
+                    onChange={(e) => update("serviceName", e.target.value)}
+                    maxLength={160}
+                    placeholder={loadedProvider?.label || "例如：本地模型"}
+                  />
+                </label>
+              )}
               <label className="model-field">
-                接入类型
+                API 端点
+                <input
+                  data-testid="model-setup-endpoint"
+                  required={!fixedProvider && target.mode === "create"}
+                  readOnly={fixedProvider}
+                  type="url"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={
+                    fixedProvider
+                      ? fields.baseUrl || loadedProvider?.baseUrl || ""
+                      : fields.baseUrl
+                  }
+                  placeholder="https://…/v1"
+                  onChange={(e) => update("baseUrl", e.target.value)}
+                  maxLength={1024}
+                />
+              </label>
+              <label className="model-field">
+                凭据
                 <select
-                  data-testid="model-setup-backend"
-                  value={fields.backend}
-                  onChange={(e) => backend(e.target.value)}
+                  data-testid="model-setup-auth"
+                  value={fields.auth}
+                  onChange={(e) => update("auth", e.target.value as Auth)}
                 >
-                  {snapshot.providers.map((p) => (
-                    <option key={p.backend} value={p.backend}>
-                      {p.label}
-                    </option>
-                  ))}
+                  {service && <option value="keep">保留已有凭据</option>}
+                  {snapshot.protectedStorage && (
+                    <option value="protected">设置 API Key</option>
+                  )}
+                  <option value="environment">绑定环境变量</option>
+                  {!fixedProvider && <option value="none">无需凭据</option>}
                 </select>
               </label>
-            )}
-            <label className="model-field">
-              接入名称 <small>可选</small>
-              <input
-                data-testid="model-setup-service-name"
-                value={fields.serviceName}
-                onChange={(e) => update("serviceName", e.target.value)}
-                maxLength={160}
-                placeholder={loadedProvider?.label || "例如：本地模型"}
-              />
-            </label>
-            <label className="model-field">
-              API 地址{" "}
-              {target.mode === "create" && fields.backend !== "custom" && (
-                <small>留空用官方默认</small>
-              )}
-              <input
-                data-testid="model-setup-endpoint"
-                required={
-                  fields.backend === "custom" && target.mode === "create"
-                }
-                type="url"
-                autoComplete="off"
-                spellCheck={false}
-                value={fields.baseUrl}
-                placeholder={loadedProvider?.baseUrl || "https://…/v1"}
-                onChange={(e) => update("baseUrl", e.target.value)}
-                maxLength={1024}
-              />
-            </label>
-            <label className="model-field">
-              凭据来源
-              <select
-                data-testid="model-setup-auth"
-                value={fields.auth}
-                onChange={(e) => update("auth", e.target.value as Auth)}
-              >
-                {service && <option value="keep">保留现有凭据设置</option>}
-                <option value="environment">绑定进程环境变量</option>
-                {snapshot.protectedStorage && (
-                  <option value="protected">保存到系统凭据存储</option>
-                )}
-                {fields.backend === "custom" && (
-                  <option value="none">无需凭据</option>
-                )}
-              </select>
-            </label>
-            {fields.auth === "environment" && (
-              <>
+              {fields.auth === "environment" && (
                 <label className="model-field">
                   环境变量名称
                   <input
@@ -438,218 +553,288 @@ function ModelEditor({
                     placeholder="例如：OPENAI_API_KEY"
                     onChange={(e) => update("variable", e.target.value)}
                   />
+                  <small>只填变量名，不填密钥。变量须在应用启动时可见。</small>
                 </label>
+              )}
+              {fields.auth === "protected" && (
                 <p className="model-help">
-                  只填变量名，不填密钥。变量应在桌面和终端启动时所在的环境中可见。
+                  保存时在系统凭据窗口输入 API Key，不在此页面输入。
                 </p>
-              </>
-            )}
-            {fields.auth === "protected" && snapshot.protectedStorage && (
-              <p className="model-help">
-                点击保存后，在独立窗口填写 API
-                密钥；主界面不会接收它。存储不可用时，CBA 不会解锁或改用明文。
-              </p>
-            )}
-          </>
-        )}
-        {target.mode === "service" && existingModel && (
-          <p className="model-help">
-            会保留此接入的模型配置。其他受影响的模型可在确认窗口核对。
-          </p>
-        )}
-        {(target.mode !== "service" || !existingModel) && (
-          <>
-            <div className="model-fields-pair">
+              )}
+              {target.mode === "service" && existingModel && (
+                <>
+                  <label className="model-field">
+                    名称（可选）
+                    <input
+                      data-testid="model-setup-service-name"
+                      value={fields.serviceName}
+                      onChange={(e) => update("serviceName", e.target.value)}
+                      maxLength={160}
+                      placeholder={loadedProvider?.label || "例如：本地模型"}
+                    />
+                  </label>
+                  <p className="model-help">
+                    模型配置保持不变。地址和凭据由同服务的模型共用。
+                  </p>
+                </>
+              )}
+            </section>
+          )}
+          {includeModel && (
+            <section className="model-editor-section">
+              <h4>{editsService ? "第一个模型" : title}</h4>
               <label className="model-field">
-                模型 ID
-                <input
-                  data-testid="model-setup-model-id"
-                  required
-                  autoComplete="off"
-                  spellCheck={false}
-                  maxLength={256}
-                  value={fields.model}
-                  onChange={(e) => update("model", e.target.value)}
-                  placeholder="填服务端的模型或部署 ID"
-                />
-              </label>
-              <label className="model-field">
-                显示名称 <small>可选</small>
-                <input
-                  data-testid="model-setup-display-name"
-                  value={fields.displayName}
-                  maxLength={160}
-                  onChange={(e) => update("displayName", e.target.value)}
-                  placeholder="用于模型选择列表"
-                />
-              </label>
-            </div>
-            <label className="model-field">
-              请求协议
-              <select
-                data-testid="model-setup-protocol"
-                value={fields.protocol}
-                onChange={(e) => protocol(e.target.value as Protocol)}
-              >
-                {(loadedProvider?.protocols ?? []).map((p) => (
-                  <option key={p} value={p}>
-                    {protocolLabel[p as Protocol]}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <details className="model-setup-advanced">
-              <summary>容量设置</summary>
-              <p className="model-help">
-                新模型留空采用 CBA
-                的设置，不表示服务商容量。编辑时，没改动的值保持原样。
-              </p>
-              <div className="model-fields-pair">
-                <label className="model-field">
-                  上下文窗口 <small>token</small>
-                  <input
-                    type="number"
-                    min={2}
-                    step={1}
-                    inputMode="numeric"
-                    value={fields.contextWindowTokens}
-                    onChange={(e) =>
-                      update("contextWindowTokens", e.target.value)
-                    }
-                  />
-                </label>
-                <label className="model-field">
-                  最大输出 <small>token</small>
-                  <input
-                    type="number"
-                    min={1}
-                    step={1}
-                    inputMode="numeric"
-                    value={fields.maxOutputTokens}
-                    onChange={(e) => update("maxOutputTokens", e.target.value)}
-                  />
-                </label>
-              </div>
-            </details>
-            <label className="model-default-check">
-              <input
-                data-testid="model-setup-make-default"
-                type="checkbox"
-                checked={fields.makeDefault}
-                onChange={(e) => update("makeDefault", e.target.checked)}
-                disabled={!snapshot.profiles.length}
-              />
-              {!snapshot.profiles.length
-                ? "首个模型将设为共享默认"
-                : "设为共享默认模型"}
-            </label>
-          </>
-        )}
-        {(customResponses || customChat) && (
-          <details
-            className="model-setup-advanced"
-            data-testid="model-setup-reasoning"
-          >
-            <summary>声明已支持的思考等级</summary>
-            <p className="model-help">
-              只声明服务实际支持的选项；不会发请求验证，也不会更改正在执行的轮。
-              {customChat && "Chat 推理格式属于接入，会影响同接入的模型。"}
-            </p>
-            {customChat && (
-              <label className="model-field">
-                Chat 推理格式
+                协议
                 <select
-                  value={fields.reasoningDialect}
-                  onChange={(event) => {
-                    update("reasoningDialect", event.target.value);
-                    update("reasoningLevels", []);
-                  }}
+                  data-testid="model-setup-protocol"
+                  value={fields.protocol}
+                  onChange={(e) => protocol(e.target.value as Protocol)}
                 >
-                  <option value="">不声明</option>
-                  {Object.entries(chatReasoning).map(([key, choice]) => (
-                    <option key={key} value={key}>
-                      {choice.label}
+                  {(loadedProvider?.protocols ?? []).map((p) => (
+                    <option key={p} value={p}>
+                      {protocolLabel[p]}
                     </option>
                   ))}
                 </select>
               </label>
-            )}
-            {offeredLevels.length ? (
-              <div className="model-fields-pair" aria-label="支持的等级">
-                {offeredLevels.map((level) => (
-                  <label className="model-default-check" key={level}>
-                    <input
-                      type="checkbox"
-                      checked={fields.reasoningLevels.includes(level)}
-                      data-testid={`model-setup-effort-${level}`}
-                      onChange={(event) =>
-                        update(
-                          "reasoningLevels",
-                          event.target.checked
-                            ? [...fields.reasoningLevels, level]
-                            : fields.reasoningLevels.filter(
-                                (item) => item !== level,
-                              ),
-                        )
-                      }
-                    />
-                    {reasoningLabel(level)}
-                  </label>
-                ))}
+              <div className="model-form-grid">
+                <label className="model-field">
+                  模型 ID
+                  <input
+                    data-testid="model-setup-model-id"
+                    required
+                    autoComplete="off"
+                    spellCheck={false}
+                    maxLength={256}
+                    value={fields.model}
+                    onChange={(e) => update("model", e.target.value)}
+                    placeholder="服务提供的模型或部署 ID"
+                  />
+                </label>
+                <label className="model-field">
+                  显示名称（可选）
+                  <input
+                    data-testid="model-setup-display-name"
+                    value={fields.displayName}
+                    maxLength={160}
+                    onChange={(e) => update("displayName", e.target.value)}
+                    placeholder="在模型选择列表中显示"
+                  />
+                </label>
               </div>
-            ) : customChat && fields.reasoningDialect === "mimo" ? (
-              <p className="model-help">此格式只有开关，不支持数值档位。</p>
-            ) : null}
-          </details>
+              <label className="model-check">
+                <input
+                  data-testid="model-setup-make-default"
+                  type="checkbox"
+                  checked={fields.makeDefault}
+                  onChange={(e) => update("makeDefault", e.target.checked)}
+                  disabled={!snapshot.profiles.length}
+                />
+                {!snapshot.profiles.length
+                  ? "首个模型设为共享默认"
+                  : "设为共享默认模型"}
+              </label>
+            </section>
+          )}
+          {layoutAdvanced}
+        </fieldset>
+      </div>
+      <footer className="model-editor-footer">
+        {formError && (
+          <p className="model-error" role="alert">
+            {formError}
+          </p>
         )}
-      </fieldset>
-      {formError && (
-        <p className="model-help" role="status">
-          {formError}
-        </p>
-      )}
-      {conflict && !retired && (
-        <button
-          type="button"
-          className="model-secondary"
-          disabled={busy}
-          onClick={() => void rebase()}
-        >
-          读取最新配置并保留修改
-        </button>
-      )}
-      <footer className="model-actions">
-        <button
-          type="button"
-          className="model-secondary"
-          disabled={busy}
-          onClick={cancel}
-        >
-          取消
-        </button>
-        <button
-          type="submit"
-          className="primary"
-          data-testid="model-setup-save"
-          disabled={busy || conflict || retired}
-        >
-          {busy ? "正在处理…" : "保存配置"}
-        </button>
+        {conflict && !retired && (
+          <div className="model-shared-warning">
+            <p>配置已在其他客户端更新，草稿仍保留。</p>
+            <button
+              type="button"
+              className="secondary"
+              disabled={busy}
+              onClick={() => void rebase()}
+            >
+              读取最新配置并保留修改
+            </button>
+          </div>
+        )}
+        <Feedback notice={feedback} />
+        <div className="model-actions model-editor-actions">
+          <button
+            type="button"
+            className="plain"
+            disabled={busy}
+            onClick={cancel}
+          >
+            取消
+          </button>
+          <button
+            type="submit"
+            className="secondary"
+            data-testid="model-setup-save"
+            disabled={busy || conflict || retired}
+          >
+            {busy
+              ? "正在处理…"
+              : target.mode === "create"
+                ? "保存服务与模型"
+                : target.mode === "service"
+                  ? "保存连接设置"
+                  : "保存模型"}
+          </button>
+        </div>
       </footer>
     </form>
   );
 }
 
+function ServiceRow({
+  title,
+  status,
+  actions,
+  children,
+  service,
+  provider,
+}: {
+  title: string;
+  status: ReactNode;
+  actions: ReactNode;
+  children?: ReactNode;
+  service?: Service;
+  provider?: Provider;
+}) {
+  return (
+    <article
+      className="model-service-row"
+      data-testid={service ? "model-service-row" : "model-provider-row"}
+      data-service={service?.id}
+      data-backend={service?.backend ?? provider?.backend}
+    >
+      <div className="model-service-line">
+        <div className="model-service-identity">
+          <h4>{title}</h4>
+          <div className="model-badges">{status}</div>
+        </div>
+        <div className="model-service-actions">{actions}</div>
+      </div>
+      {children}
+    </article>
+  );
+}
+
+function ModelVisibilityGroup({
+  serviceName,
+  profiles,
+  searchKey,
+  children,
+}: {
+  serviceName: string;
+  profiles: Profile[];
+  searchKey: string;
+  children: (profile: Profile) => ReactNode;
+}) {
+  const id = useId();
+  const [collapsedAt, setCollapsedAt] = useState<string>();
+  const expanded = collapsedAt !== searchKey;
+  return (
+    <section
+      className="model-visibility-group"
+      aria-labelledby={`${id}-heading`}
+    >
+      <div className="model-visibility-heading">
+        <button
+          type="button"
+          id={`${id}-heading`}
+          className="model-visibility-disclosure"
+          aria-expanded={expanded}
+          aria-controls={`${id}-models`}
+          onClick={() => setCollapsedAt(expanded ? searchKey : undefined)}
+        >
+          <span aria-hidden="true">{expanded ? "▾" : "▸"}</span> {serviceName}
+        </button>
+      </div>
+      <div id={`${id}-models`} hidden={!expanded}>
+        <ul>{profiles.map(children)}</ul>
+      </div>
+    </section>
+  );
+}
+
+function Feedback({ notice }: { notice?: Notice }) {
+  return notice ? (
+    <p
+      data-testid="model-setup-notice"
+      className={
+        notice.kind === "error"
+          ? "model-error model-feedback"
+          : "model-notice model-feedback"
+      }
+      role={notice.kind === "error" ? "alert" : "status"}
+    >
+      {notice.text}
+    </p>
+  ) : null;
+}
+
+function CustomServiceDialog({
+  busy,
+  close,
+  children,
+}: {
+  busy: boolean;
+  close: () => void;
+  children: ReactNode;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = useId();
+  useLayoutEffect(() => {
+    const node = dialog.current;
+    if (node && !node.open) node.showModal();
+    return () => {
+      if (node?.open) node.close();
+    };
+  }, []);
+  return (
+    <dialog
+      className="model-custom-dialog"
+      ref={dialog}
+      aria-labelledby={title}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) close();
+      }}
+    >
+      <header>
+        <h3 id={title}>添加自定义服务</h3>
+      </header>
+      {children}
+    </dialog>
+  );
+}
+
+const authLabel: Record<Service["authKind"], string> = {
+  none: "免密钥",
+  environment: "环境变量",
+  protected: "API Key",
+  account: "账号授权",
+};
+
 export function ModelManagement({
   projectId,
-  fromSettings,
+  fromSettings = false,
+  embedded = false,
   close,
   accepted,
+  onExitBlockedChange,
+  refreshVersion,
 }: {
   projectId?: string;
-  fromSettings: boolean;
+  fromSettings?: boolean;
+  embedded?: boolean;
   close: () => void;
   accepted: (state: Snapshot) => void;
+  onExitBlockedChange?: (blocked: boolean) => void;
+  refreshVersion?: string;
 }) {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [category, setCategory] = useState<"models" | "services">("models");
@@ -659,8 +844,10 @@ export function ModelManagement({
   const [busy, setBusy] = useState(true);
   const alive = useRef(true);
   const active = useRef(false);
+  const refreshSeen = useRef(refreshVersion);
   const origin = useRef<HTMLElement>(null);
-  const formOpen = !!target;
+  const root = useRef<HTMLDivElement>(null);
+  const customDialog = target?.mode === "create" && target.backend === "custom";
   const display = (state: Snapshot) => {
     setSnapshot(state);
     accepted(state);
@@ -668,9 +855,11 @@ export function ModelManagement({
   const update = async <T,>(
     action: () => Promise<T>,
     apply: (result: T) => void,
+    explicit = true,
   ) => {
     if (active.current) return;
     active.current = true;
+    if (explicit) onExitBlockedChange?.(true);
     setBusy(true);
     setNotice(undefined);
     try {
@@ -682,6 +871,7 @@ export function ModelManagement({
       return { error } as const;
     } finally {
       active.current = false;
+      if (explicit) onExitBlockedChange?.(false);
       if (alive.current) setBusy(false);
     }
   };
@@ -689,6 +879,7 @@ export function ModelManagement({
     const result = await update(
       () => window.cba.modelSettings(projectId),
       display,
+      false,
     );
     return result?.result;
   };
@@ -698,9 +889,32 @@ export function ModelManagement({
     return () => {
       alive.current = false;
     };
-    // Scoped to the mounted settings surface; no watcher or background calls.
+    // Same read-only, versioned source as the existing Model Management page.
   }, [projectId]);
+  useEffect(() => {
+    if (
+      !refreshVersion ||
+      refreshSeen.current === refreshVersion ||
+      busy ||
+      active.current
+    )
+      return;
+    refreshSeen.current = refreshVersion;
+    if (snapshot?.version !== refreshVersion) void reload();
+    // Triggered only by an explicit sibling settings write, deferred until
+    // any in-flight local read or operation has released the single owner.
+  }, [refreshVersion, busy]);
+  const isTarget = (value: Target) =>
+    target?.mode === value.mode &&
+    target?.serviceId === value.serviceId &&
+    target?.profileId === value.profileId &&
+    target?.backend === value.backend;
   const start = (value: Target, element: HTMLElement) => {
+    if (busy) return;
+    if (isTarget(value)) {
+      stopEditing();
+      return;
+    }
     origin.current = element;
     setNotice(undefined);
     setTarget(value);
@@ -710,16 +924,19 @@ export function ModelManagement({
     if (!afterSave) setNotice(undefined);
     requestAnimationFrame(() => {
       const el = origin.current;
-      if (el?.isConnected) el.focus({ preventScroll: true });
+      if (el?.isConnected && !el.closest("[hidden]"))
+        el.focus({ preventScroll: true });
       else
-        document
-          .querySelector<HTMLElement>("[data-testid=model-management-add]")
+        root.current
+          ?.querySelector<HTMLElement>(
+            '.model-section-switcher [aria-pressed="true"]',
+          )
           ?.focus({ preventScroll: true });
     });
   };
   const leave = () => {
     if (active.current) return;
-    if (formOpen) stopEditing();
+    if (target) stopEditing();
     else close();
   };
   const save = async (version: string, draft: ModelSetupDraft) => {
@@ -727,12 +944,7 @@ export function ModelManagement({
       () => window.cba.saveModelSetup(projectId, version, draft),
       (state) => {
         display(state);
-        setNotice({
-          kind: "info",
-          text: "已保存模型设置。回到对话后可自行发送草稿。",
-        });
-        setCategory("models");
-        setFilter("");
+        setNotice({ kind: "info", text: "已保存模型与服务设置。" });
         stopEditing(true);
       },
     );
@@ -745,17 +957,17 @@ export function ModelManagement({
   const profiles = snapshot?.profiles ?? [];
   const serviceFor = (p: Profile) =>
     snapshot?.services.find((s) => s.id === p.service);
-  const shown = profiles.filter((p) => {
-    const query = filter.trim().toLocaleLowerCase();
-    return (
-      !query ||
-      [p.displayName, p.model, serviceFor(p)?.displayName, p.id].some((value) =>
-        value?.toLocaleLowerCase().includes(query),
-      )
-    );
-  });
+  const serviceLabel = (service: Service) =>
+    service.displayName ||
+    snapshot?.providers
+      .find((provider) => provider.backend === service.backend)
+      ?.label.replace(/ SDK$/, "") ||
+    (service.authKind === "account" ? "ChatGPT" : service.id);
+  const mainProfile = profiles.find((p) => p.id === snapshot?.defaultProfile);
+  const mainEffort = reasoningValue(mainProfile?.reasoning);
+  const mainEfforts = reasoningOptions(mainProfile);
   const updateProfile = (id: string) => {
-    if (!canManage) return;
+    if (!canManage || !id) return;
     void update(
       async () => {
         await window.cba.setProfile(projectId, id, snapshot.version);
@@ -765,7 +977,28 @@ export function ModelManagement({
         display(state);
         setNotice({
           kind: "info",
-          text: "已更新共享默认模型。不会替换已连接会话。",
+          text: "已更新共享默认模型。不会替换已经连接的会话。",
+        });
+      },
+    );
+  };
+  const updateReasoning = (value: string) => {
+    if (!canManage || !mainProfile || !mainEfforts.includes(value)) return;
+    void update(
+      async () => {
+        await window.cba.setReasoning(
+          projectId,
+          mainProfile.id,
+          value,
+          snapshot.version,
+        );
+        return window.cba.modelSettings(projectId);
+      },
+      (state) => {
+        display(state);
+        setNotice({
+          kind: "info",
+          text: "已更新此配置的思考等级，进行中的一轮不受影响。",
         });
       },
     );
@@ -798,32 +1031,154 @@ export function ModelManagement({
       },
     );
   };
-  const add = (element: HTMLElement) => start({ mode: "create" }, element);
+  const words = filter.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  const groups = (snapshot?.services ?? [])
+    .filter((service) => service.visible)
+    .flatMap((service) => {
+      const serviceName = serviceLabel(service);
+      const members = profiles.filter(
+        (profile) =>
+          profile.service === service.id &&
+          words.every((word) =>
+            `${serviceName} ${profile.displayName || ""} ${profile.model}`
+              .toLocaleLowerCase()
+              .includes(word),
+          ),
+      );
+      return members.length ? [{ service, serviceName, members }] : [];
+    });
+  const editor = (value: Target, inDialog = false) =>
+    snapshot ? (
+      <ModelEditor
+        key={JSON.stringify(value)}
+        target={value}
+        snapshot={snapshot}
+        busy={busy}
+        save={save}
+        reload={reload}
+        cancel={() => stopEditing()}
+        feedback={inDialog ? notice : undefined}
+      />
+    ) : null;
+  const serviceConfigured = (service: Service) =>
+    service.credentialStatus === "protected_configured" ||
+    service.credentialStatus === "not_required" ||
+    service.credentialStatus === "unverified";
+  const dropdownLabel = (profile: Profile) => {
+    const name = profile.displayName || profile.model;
+    const duplicates = profiles.filter(
+      (row) => (row.displayName || row.model) === name,
+    );
+    const service = serviceFor(profile);
+    const disambiguator =
+      duplicates.length < 2
+        ? ""
+        : ` · ${service ? serviceLabel(service) : profile.id}${duplicates.filter((row) => row.service === profile.service).length > 1 ? ` · ${profile.id}` : ""}`;
+    return `${name}${disambiguator}${profile.credentialStatus === "env_missing" ? "（缺凭据）" : ""}`;
+  };
+
+  const renderService = (service: Service) => {
+    const members = profiles.filter((p) => p.service === service.id);
+    const provider = snapshot?.providers.find(
+      (row) => row.backend === service.backend,
+    );
+    const editable =
+      service.visible && service.authKind !== "account" && !!provider;
+    const change: Target = {
+      mode: "service",
+      serviceId: service.id,
+      profileId: members[0]?.id,
+    };
+    const add: Target = { mode: "model", serviceId: service.id };
+    return (
+      <ServiceRow
+        key={service.id}
+        title={serviceLabel(service)}
+        service={service}
+        status={
+          <>
+            <span className="model-badge">{authLabel[service.authKind]}</span>
+            {!service.visible && <span className="model-badge">已隐藏</span>}
+          </>
+        }
+        actions={
+          editable ? (
+            <>
+              <button
+                type="button"
+                className={serviceConfigured(service) ? "plain" : "secondary"}
+                aria-expanded={isTarget(change)}
+                disabled={busy}
+                onClick={(e) => start(change, e.currentTarget)}
+              >
+                {serviceConfigured(service) ? "编辑" : "配置连接"}
+              </button>
+              {members.length > 0 && (
+                <button
+                  type="button"
+                  className="plain"
+                  aria-expanded={isTarget(add)}
+                  disabled={busy}
+                  onClick={(e) => start(add, e.currentTarget)}
+                >
+                  添加模型
+                </button>
+              )}
+            </>
+          ) : (
+            <span className="model-badge">只读</span>
+          )
+        }
+      >
+        <p className="model-service-note">
+          {credentialLabel[service.credentialStatus ?? "unknown"]}
+          {service.baseUrl && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{service.baseUrl}</span>
+            </>
+          )}
+          {editable && !service.baseUrl && " · 旧地址需重新填写"}
+        </p>
+        {isTarget(change) && (
+          <div className="model-service-detail">{editor(change)}</div>
+        )}
+        {isTarget(add) && (
+          <div className="model-service-detail">{editor(add)}</div>
+        )}
+      </ServiceRow>
+    );
+  };
+
+  const sections = [
+    { id: "models", label: "模型" },
+    { id: "services", label: "服务" },
+  ] as const;
   let contents: ReactNode;
   if (!snapshot) {
     contents = (
-      <div className="model-empty" role="status">
-        {busy ? "正在读取本机配置…" : "暂时无法读取本机配置。"}
+      <section className="model-card">
+        <p role="status">
+          {busy ? "正在读取模型与接入…" : "暂时无法读取模型配置。"}
+        </p>
         {!busy && (
-          <button
-            type="button"
-            className="model-secondary"
-            onClick={() => void reload()}
-          >
+          <button type="button" className="plain" onClick={() => void reload()}>
             重新读取
           </button>
         )}
-      </div>
+      </section>
     );
-  } else if (snapshot.status === "invalid" && !formOpen) {
+  } else if (snapshot.status === "invalid" && !target) {
     contents = (
-      <section className="model-empty">
+      <section className="model-card">
         <h3>当前配置无法读取</h3>
-        <p>无法安全使用当前配置，不会用空白文件覆盖它。</p>
+        <p className="model-error" role="alert">
+          无法安全使用当前配置，不会用空白文件覆盖它。
+        </p>
         <div className="model-actions">
           <button
             type="button"
-            className="model-secondary"
+            className="plain"
             disabled={busy}
             onClick={() => void reload()}
           >
@@ -832,9 +1187,9 @@ export function ModelManagement({
           {snapshot.canRestore && (
             <button
               type="button"
-              className="primary"
-              disabled={busy}
+              className="secondary"
               data-testid="model-setup-restore"
+              disabled={busy}
               onClick={restore}
             >
               恢复最近有效配置
@@ -843,277 +1198,286 @@ export function ModelManagement({
         </div>
       </section>
     );
-  } else if (target) {
-    contents = (
-      <ModelEditor
-        target={target}
-        snapshot={snapshot}
-        busy={busy}
-        save={save}
-        reload={reload}
-        cancel={() => stopEditing()}
-      />
-    );
-  } else if (!profiles.length && !snapshot.services.length) {
-    contents = (
-      <section className="model-empty">
-        <h3>配置首个模型</h3>
-        <p>
-          添加服务和模型后，就能在 CBA
-          的桌面和终端中使用。这一步不会发送对话或测试请求。
-        </p>
-        <button
-          type="button"
-          className="primary"
-          data-testid="model-management-add"
-          disabled={busy}
-          onClick={(e) => add(e.currentTarget)}
-        >
-          <Icon n="plus" size={15} /> 添加接入
-        </button>
-      </section>
-    );
   } else {
+    const configured = snapshot.services.filter(serviceConfigured);
+    const incomplete = snapshot.services.filter(
+      (service) => !serviceConfigured(service),
+    );
+    const known = snapshot.providers.filter(
+      (provider) =>
+        provider.backend !== "custom" &&
+        !snapshot.services.some(
+          (record) => record.backend === provider.backend && record.visible,
+        ),
+    );
+    const custom: Target = { mode: "create", backend: "custom" };
     contents = (
       <>
-        <div className="model-management-bar">
-          <div className="model-switch" role="group" aria-label="模型设置分类">
-            <button
-              type="button"
-              aria-pressed={category === "models"}
-              onClick={() => setCategory("models")}
-            >
-              模型
-            </button>
-            <button
-              type="button"
-              aria-pressed={category === "services"}
-              onClick={() => setCategory("services")}
-            >
-              接入
-            </button>
-          </div>
-          <button
-            type="button"
-            className="model-secondary"
-            data-testid="model-management-add"
-            disabled={busy}
-            onClick={(e) => add(e.currentTarget)}
+        <div className="model-controls">
+          <div
+            className="model-section-switcher"
+            role="group"
+            aria-label="模型与服务分类"
           >
-            <Icon n="plus" size={15} /> 添加接入
-          </button>
+            {sections.map((item) => (
+              <button
+                type="button"
+                key={item.id}
+                aria-pressed={category === item.id}
+                onClick={() => setCategory(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          {!customDialog && <Feedback notice={notice} />}
         </div>
-        {category === "models" ? (
-          <section className="model-list" aria-label="已配置模型">
-            <input
-              className="model-search"
-              type="search"
-              aria-label="搜索已配置模型"
-              placeholder="搜索名称、模型 ID 或接入…"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-            />
-            {!shown.length && (
+        <section
+          className="model-visibility"
+          aria-label="模型"
+          hidden={category !== "models"}
+        >
+          {profiles.length > 0 && (
+            <section className="model-card model-default-card">
+              <div className="model-default-controls">
+                <label className="model-field">
+                  默认模型
+                  <select
+                    data-testid="settings-default-model"
+                    disabled={busy || !canManage}
+                    value={mainProfile?.id ?? ""}
+                    onChange={(e) => updateProfile(e.target.value)}
+                  >
+                    {!mainProfile && (
+                      <option value="" disabled>
+                        选择默认模型
+                      </option>
+                    )}
+                    {profiles.map((profile) => (
+                      <option key={profile.id} value={profile.id}>
+                        {dropdownLabel(profile)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {mainProfile && mainEfforts.length > 0 && (
+                  <label className="model-field">
+                    思考等级
+                    <select
+                      data-testid="settings-reasoning"
+                      disabled={busy || !canManage}
+                      value={mainEfforts.includes(mainEffort) ? mainEffort : ""}
+                      onChange={(e) => updateReasoning(e.target.value)}
+                    >
+                      {!mainEfforts.includes(mainEffort) && (
+                        <option value="" disabled>
+                          {mainEffort ? reasoningLabel(mainEffort) : "不确定"}
+                        </option>
+                      )}
+                      {mainEfforts.map((value) => (
+                        <option key={value} value={value}>
+                          {reasoningLabel(value)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
               <p className="model-help">
-                {filter
-                  ? "没有匹配的模型。"
-                  : "还没有模型。请在接入页添加一个模型。"}
+                {mainProfile?.credentialStatus === "env_missing"
+                  ? "此配置缺少环境凭据。设为默认不会补上凭据，可在「服务」里修复。"
+                  : "共享默认用于新对话，不替换已经连接的会话。"}
               </p>
-            )}
-            <ul>
-              {shown.map((profile) => {
-                const service = serviceFor(profile);
-                const named = profile.displayName || profile.model;
-                const isDefault = profile.id === snapshot.defaultProfile;
+            </section>
+          )}
+          <input
+            type="search"
+            className="model-visibility-search"
+            aria-label="搜索模型"
+            placeholder="搜索模型…"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          {groups.map(({ service, serviceName, members }) => (
+            <ModelVisibilityGroup
+              key={service.id}
+              serviceName={serviceName}
+              profiles={members}
+              searchKey={words.join(" ")}
+            >
+              {(profile) => {
+                const change: Target = {
+                  mode: "model",
+                  serviceId: service.id,
+                  profileId: profile.id,
+                };
                 const editable =
-                  service &&
                   service.authKind !== "account" &&
                   snapshot.providers.some(
                     (row) => row.backend === service.backend,
                   );
-                const canProbe =
-                  editable &&
-                  service.probeAvailable &&
-                  (service.credentialStatus === "not_required" ||
-                    service.credentialStatus === "unverified" ||
-                    service.credentialStatus === "protected_configured");
+                const name = profile.displayName || profile.model;
                 return (
                   <li
-                    className="model-management-row"
                     key={profile.id}
                     data-testid="model-setup-row"
                     data-profile={profile.id}
                   >
-                    <div className="model-management-label">
-                      <strong title={named}>{named}</strong>
-                      {isDefault && <span className="model-tag">默认</span>}
-                      <p>
-                        {service?.displayName || service?.id || "接入未知"} ·{" "}
-                        {profile.model}
-                      </p>
-                    </div>
-                    <div className="model-row-actions">
-                      {!isDefault && service?.visible !== false && (
-                        <button
-                          type="button"
-                          className="model-secondary"
-                          disabled={busy}
-                          onClick={() => updateProfile(profile.id)}
-                        >
-                          设为默认
-                        </button>
-                      )}
-                      {editable && (
-                        <button
-                          type="button"
-                          className="model-secondary"
-                          disabled={busy}
-                          onClick={(e) =>
-                            start(
-                              {
-                                mode: "model",
-                                serviceId: profile.service,
-                                profileId: profile.id,
-                              },
-                              e.currentTarget,
-                            )
-                          }
-                        >
-                          编辑
-                        </button>
-                      )}
-                      {canProbe && (
-                        <button
-                          type="button"
-                          className="model-secondary"
-                          disabled={busy}
-                          onClick={() => probe(profile.id)}
-                        >
-                          测试
-                        </button>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-            <p className="model-help">
-              测试需确认目的地址，会向服务发送一次小请求；不会创建对话。
-            </p>
-          </section>
-        ) : (
-          <section className="model-list" aria-label="已配置接入">
-            <ul>
-              {snapshot.services.map((service) => {
-                const members = profiles.filter(
-                  (p) => p.service === service.id,
-                );
-                const provider = snapshot.providers.find(
-                  (row) => row.backend === service.backend,
-                );
-                const editable = service.authKind !== "account" && !!provider;
-                return (
-                  <li
-                    className="model-management-row"
-                    key={service.id}
-                    data-testid="model-service-row"
-                    data-service={service.id}
-                  >
-                    <div className="model-management-label">
-                      <strong>
-                        {service.displayName || provider?.label || service.id}
-                      </strong>
-                      <p>
-                        {credentialLabel[
-                          service.credentialStatus ?? "unknown"
-                        ] || "凭据待确认"}{" "}
-                        · {members.length} 个模型
-                        {!service.visible ? " · 已隐藏" : ""}
-                        {editable && !service.baseUrl
-                          ? " · 旧地址需重新填写"
-                          : ""}
-                      </p>
-                    </div>
-                    {editable ? (
-                      <div className="model-row-actions">
-                        <button
-                          type="button"
-                          className="model-secondary"
-                          disabled={busy}
-                          onClick={(e) =>
-                            start(
-                              {
-                                mode: "service",
-                                serviceId: service.id,
-                                profileId: members[0]?.id,
-                              },
-                              e.currentTarget,
-                            )
-                          }
-                        >
-                          {members.length ? "编辑接入" : "配置接入与模型"}
-                        </button>
-                        {members.length > 0 && (
-                          <button
-                            type="button"
-                            className="model-secondary"
-                            disabled={busy}
-                            onClick={(e) =>
-                              start(
-                                { mode: "model", serviceId: service.id },
-                                e.currentTarget,
-                              )
-                            }
-                          >
-                            添加模型
-                          </button>
+                    <div className="model-profile-line">
+                      <div className="model-profile-label">
+                        <span title={profile.model}>{name}</span>
+                        {profile.id === snapshot.defaultProfile && (
+                          <span className="model-badge">默认</span>
                         )}
                       </div>
-                    ) : (
-                      <span className="model-help">此接入在桌面只读</span>
+                      {editable && (
+                        <div className="model-service-actions">
+                          <button
+                            type="button"
+                            className="plain"
+                            aria-expanded={isTarget(change)}
+                            disabled={busy}
+                            onClick={(e) => start(change, e.currentTarget)}
+                          >
+                            编辑
+                          </button>
+                          {service.probeAvailable &&
+                            serviceConfigured(service) && (
+                              <button
+                                type="button"
+                                className="plain"
+                                disabled={busy}
+                                onClick={() => probe(profile.id)}
+                              >
+                                测试
+                              </button>
+                            )}
+                        </div>
+                      )}
+                    </div>
+                    {isTarget(change) && (
+                      <div className="model-service-detail">
+                        {editor(change)}
+                      </div>
                     )}
                   </li>
                 );
-              })}
-            </ul>
-          </section>
-        )}
+              }}
+            </ModelVisibilityGroup>
+          ))}
+          {!groups.length && (
+            <p className="model-visibility-empty" role="status">
+              {words.length
+                ? "没有匹配的模型。"
+                : "连接服务后，可用模型会显示在这里。"}
+            </p>
+          )}
+          {profiles.length === 0 && (
+            <div className="model-actions">
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => setCategory("services")}
+                data-testid="model-open-services"
+              >
+                前往服务
+              </button>
+            </div>
+          )}
+        </section>
+        <section
+          className="model-services"
+          aria-label="服务"
+          hidden={category !== "services"}
+        >
+          <div className="model-service-list">
+            <h3>已配置</h3>
+            {configured.map(renderService)}
+            {configured.length === 0 && (
+              <p className="model-service-empty">还没有已配置的服务。</p>
+            )}
+            <div className="model-service-group-heading">
+              <h3>可连接</h3>
+              <button
+                type="button"
+                className="secondary"
+                aria-haspopup="dialog"
+                data-testid="model-management-add"
+                disabled={busy || !canManage}
+                onClick={(e) => start(custom, e.currentTarget)}
+              >
+                添加自定义服务
+              </button>
+            </div>
+            {incomplete.map(renderService)}
+            {known.map((provider) => {
+              const add: Target = { mode: "create", backend: provider.backend };
+              return (
+                <ServiceRow
+                  key={provider.backend}
+                  title={provider.label.replace(/ SDK$/, "")}
+                  provider={provider}
+                  status={<span className="model-badge">API Key</span>}
+                  actions={
+                    <button
+                      type="button"
+                      className="secondary"
+                      aria-expanded={isTarget(add)}
+                      disabled={busy || !canManage}
+                      onClick={(e) => start(add, e.currentTarget)}
+                    >
+                      连接
+                    </button>
+                  }
+                >
+                  {isTarget(add) && (
+                    <div className="model-service-detail">{editor(add)}</div>
+                  )}
+                </ServiceRow>
+              );
+            })}
+          </div>
+          {customDialog && (
+            <CustomServiceDialog busy={busy} close={() => stopEditing()}>
+              {editor(custom, true)}
+            </CustomServiceDialog>
+          )}
+        </section>
       </>
     );
   }
+  const body = (
+    <div
+      ref={root}
+      className="model-management model-settings-stack"
+      data-testid="model-management"
+      aria-busy={busy || undefined}
+    >
+      {!embedded && fromSettings && !target && (
+        <button
+          type="button"
+          className="plain model-back"
+          disabled={busy}
+          onClick={close}
+        >
+          ‹ 返回设置
+        </button>
+      )}
+      {(!snapshot || (snapshot.status === "invalid" && !target)) && (
+        <Feedback notice={notice} />
+      )}
+      {contents}
+    </div>
+  );
+  if (embedded) return body;
   return (
     <Dialog
       label="模型与接入"
       size="wide"
-      description="模型、默认值和凭据来源与此电脑的 CBA 终端共用。"
+      description="模型和凭据来源与此电脑的 CBA 终端共用。"
       close={leave}
     >
-      <div
-        className="model-management"
-        data-testid="model-management"
-        aria-busy={busy || undefined}
-      >
-        {fromSettings && !formOpen && (
-          <button
-            type="button"
-            className="model-back model-secondary"
-            disabled={busy}
-            onClick={close}
-          >
-            ‹ 返回设置
-          </button>
-        )}
-        {notice && (
-          <p
-            data-testid="model-setup-notice"
-            className={"model-notice " + notice.kind}
-            role={notice.kind === "error" ? "alert" : "status"}
-          >
-            {notice.text}
-          </p>
-        )}
-        {contents}
-      </div>
+      {body}
     </Dialog>
   );
 }

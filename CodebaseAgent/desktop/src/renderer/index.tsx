@@ -21,7 +21,6 @@ import { Divider } from "./resize";
 import { useDrawerFocus } from "./drawer-focus";
 import {
   RenameDialog,
-  SettingsDialog,
   ThreadMenu,
   WorkbenchNav,
   type ThreadAction,
@@ -34,6 +33,11 @@ import {
 } from "./Extensions";
 import { ComposerToolbar } from "./ComposerToolbar";
 import { ModelManagement } from "./ModelManagement";
+import {
+  SettingsPane,
+  type SettingsPermissionMode,
+  type SettingsSection,
+} from "./SettingsPane";
 import { ReviewPane, errText } from "./review";
 import { ConversationFindBar, useConversationFind } from "./conversation-find";
 import { UsagePanel } from "./UsagePanel";
@@ -1083,19 +1087,22 @@ function App() {
     [dlg, dialog] = useState<
       | ""
       | "search"
-      | "settings"
-      | "models"
       | "skills"
       | "agents"
       | "manage"
       | "usage"
       | "remove-project"
     >(""),
-    [modelRoute, setModelRoute] = useState<{
+    [settingsRoute, setSettingsRoute] = useState<{
       projectId?: string;
       viewKey?: string;
-      fromSettings: boolean;
+      section: SettingsSection;
+      drawerWasOpen: boolean;
+      origin: HTMLElement | null;
     }>(),
+    [modelExitBlocked, setModelExitBlocked] = useState(false),
+    [permissionSaving, setPermissionSaving] = useState(false),
+    [permissionSharedVersion, setPermissionSharedVersion] = useState<string>(),
     [agentsFor, setAgentsFor] = useState(""),
     [skillsInsertion, setSkillsInsertion] = useState<{
       key: string;
@@ -1119,7 +1126,7 @@ function App() {
     open: drawerOpen,
     shell,
     trigger: sidebarToggle,
-  } = useDrawerFocus(hydrated && nav);
+  } = useDrawerFocus(hydrated && nav && !settingsRoute);
   const removedProjects = useRef(new Set<string>()),
     removing = useRef<string | null>(null),
     listFlights = useRef(new Set<string>()),
@@ -1662,9 +1669,76 @@ function App() {
       document.removeEventListener("visibilitychange", visibility);
     };
   }, [hydrated]);
+  const settingsProject =
+    settingsRoute && p && p.id === settingsRoute.projectId ? p : undefined;
+  const permissionScope =
+    settingsRoute?.section === "permissions" ? settingsProject?.id : undefined;
+  const closeSettingsBlocked = modelExitBlocked || permissionSaving;
+  const openSettings = (origin?: HTMLElement) => {
+    if (!hydrated || settingsRoute || dlg) return;
+    setSettingsRoute({
+      projectId: p?.id,
+      viewKey: visibleView?.key,
+      section: "models",
+      drawerWasOpen: drawerOpen,
+      origin:
+        origin ??
+        (document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null),
+    });
+  };
+  const closeSettings = () => {
+    if (!settingsRoute || closeSettingsBlocked || dlg) return;
+    const { origin, viewKey, drawerWasOpen } = settingsRoute;
+    // A wide sidebar isn't a foreground drawer. Resizing while in settings
+    // must not open a new drawer and take focus from the original composer.
+    if (window.innerWidth <= 750 && !drawerWasOpen) openNav(false);
+    setSettingsRoute(undefined);
+    requestAnimationFrame(() => {
+      const workbench = shell.current;
+      if (!workbench || workbench.inert) return;
+      const active = document.activeElement;
+      if (active && active !== document.body && workbench.contains(active)) {
+        // A newly opened narrow drawer has already reclaimed focus after the
+        // route change. Restore the old button if it is within that drawer.
+        if (!workbench.hasAttribute("data-nav-drawer")) return;
+      }
+      const usable = (el: HTMLElement | null) =>
+        !!el?.isConnected &&
+        el !== document.body &&
+        !el.matches(":disabled") &&
+        !el.closest("[inert], [hidden]") &&
+        el.getClientRects().length > 0 &&
+        getComputedStyle(el).visibility === "visible";
+      const composer =
+        liveSelection.current.sel === viewKey
+          ? workbench.querySelector<HTMLTextAreaElement>(
+              '[data-testid="composer-input"]',
+            )
+          : null;
+      const first = [origin, composer, sidebarToggle.current].find(usable);
+      first?.focus({ preventScroll: true });
+    });
+  };
+
   useEffect(() => {
     const f = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
+      if (settingsRoute) {
+        // Modal editors and the rename dialog own Escape before this route.
+        if (document.querySelector("dialog[open]")) return;
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeSettings();
+        } else if (
+          (e.metaKey || e.ctrlKey) &&
+          ["b", "f", "k", ","].includes(e.key.toLowerCase())
+        ) {
+          e.preventDefault();
+        }
+        return;
+      }
       if (drawerOpen) {
         if (dlg) return; // a native dialog is above the foreground drawer
         if (e.key === "Escape") {
@@ -1683,7 +1757,7 @@ function App() {
         dialog("search");
       } else if ((e.metaKey || e.ctrlKey) && e.key === ",") {
         e.preventDefault();
-        dialog("settings");
+        openSettings();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
         e.preventDefault();
         openNav((x) => !x);
@@ -1694,21 +1768,30 @@ function App() {
     };
     window.addEventListener("keydown", f);
     return () => window.removeEventListener("keydown", f);
-  }, [dlg, drawerOpen, reviews]);
+  }, [
+    dlg,
+    drawerOpen,
+    reviews,
+    hydrated,
+    settingsRoute,
+    closeSettingsBlocked,
+    p?.id,
+    visibleView?.key,
+  ]);
   const acceptSettings = (projectId: string, value: Settings) => {
     setSettings(value);
     setComposerSettings({ projectId, value });
   };
   useEffect(() => {
     const seq = ++settingReq.current;
-    if (dlg !== "settings" || !pid) return;
+    if (!permissionScope) return;
     setSettingsBusy(true);
     setSettings(null);
     setSettingsProblem("");
     void api
-      .settings(pid)
+      .settings(permissionScope)
       .then((r) => {
-        if (settingReq.current === seq) acceptSettings(pid, r);
+        if (settingReq.current === seq) acceptSettings(permissionScope, r);
       })
       .catch((e) => {
         if (settingReq.current === seq) setSettingsProblem(apiError(e));
@@ -1716,78 +1799,32 @@ function App() {
       .finally(() => {
         if (settingReq.current === seq) setSettingsBusy(false);
       });
-  }, [dlg, pid, settingsRetry]);
-  const openModels = (fromSettings = false) => {
-    setModelRoute({
-      projectId: p?.id,
-      viewKey: visibleView?.key,
-      fromSettings,
-    });
-    dialog("models");
-  };
-  const saveProfile = async (id: string) => {
-    if (!settings || !p) return;
+  }, [permissionScope, settingsRetry]);
+  const changePermission = async (mode: SettingsPermissionMode) => {
+    if (!settingsProject || !settings || settingsBusy) return;
+    const projectId = settingsProject.id;
     const seq = ++settingReq.current;
     setSettingsBusy(true);
+    setPermissionSaving(true);
     setSettingsProblem("");
     try {
-      const r = await api.setProfile(p.id, id, settings.version);
-      if (seq === settingReq.current) acceptSettings(p.id, r);
-    } catch (e) {
+      const r = await api.setPermission(projectId, mode, settings.version);
+      // Both tabs edit the same versioned configuration; don't require a
+      // manual model reload after this app successfully changes permission.
+      setPermissionSharedVersion(r.version);
       if (seq === settingReq.current) {
-        setSettingsProblem(apiError(e));
-        try {
-          const r = await api.settings(p.id);
-          if (seq === settingReq.current) acceptSettings(p.id, r);
-        } catch {}
-      }
-    } finally {
-      if (settingReq.current === seq) setSettingsBusy(false);
-    }
-  };
-  const changeReasoning = async (profile: string, level: string) => {
-    if (!p || !settings) return;
-    const seq = ++settingReq.current;
-    setSettingsBusy(true);
-    setSettingsProblem("");
-    try {
-      const r = await api.setReasoning(p.id, profile, level, settings.version);
-      if (seq === settingReq.current) acceptSettings(p.id, r);
-    } catch (e) {
-      if (seq === settingReq.current) {
-        setSettingsProblem(apiError(e));
-        try {
-          const r = await api.settings(p.id);
-          if (seq === settingReq.current) acceptSettings(p.id, r);
-        } catch {}
-      }
-    } finally {
-      if (seq === settingReq.current) setSettingsBusy(false);
-    }
-  };
-  const changePermission = async (mode: string) => {
-    if (!p || !settings || !mode) return;
-    const seq = ++settingReq.current;
-    setSettingsBusy(true);
-    setSettingsProblem("");
-    try {
-      const r = await api.setPermission(
-        p.id,
-        mode as "ask" | "auto" | "full_access",
-        settings.version,
-      );
-      if (seq === settingReq.current) {
-        acceptSettings(p.id, r);
+        acceptSettings(projectId, r);
       }
     } catch (e) {
       if (seq === settingReq.current) {
         setSettingsProblem(apiError(e));
         try {
-          const updated = await api.settings(p.id);
-          if (seq === settingReq.current) acceptSettings(p.id, updated);
+          const updated = await api.settings(projectId);
+          if (seq === settingReq.current) acceptSettings(projectId, updated);
         } catch {}
       }
     } finally {
+      setPermissionSaving(false);
       if (seq === settingReq.current) setSettingsBusy(false);
     }
   };
@@ -2476,12 +2513,15 @@ function App() {
         正在打开本地工作区…
       </main>
     );
-  return (
+  const workbench = (
     <div
       className={
         "app" + (nav ? " nav-on" : "") + (reviews && p ? " review-on" : "")
       }
       ref={shell}
+      inert={!!settingsRoute}
+      aria-hidden={settingsRoute ? true : undefined}
+      data-settings-background={settingsRoute ? "true" : undefined}
       data-nav-drawer={drawerOpen ? "true" : undefined}
     >
       <button
@@ -2607,7 +2647,13 @@ function App() {
             }}
             onNew={newThread}
             onSearch={openSearch}
-            onSettings={() => dialog("settings")}
+            onSettings={() => {
+              openSettings(
+                shell.current?.querySelector<HTMLButtonElement>(
+                  '[data-testid="settings"]',
+                ) ?? undefined,
+              );
+            }}
           />
         </>
       )}
@@ -2630,7 +2676,7 @@ function App() {
           dialog("agents");
         }}
         closeAgents={() => dialog("")}
-        findBlocked={drawerOpen || !!dlg}
+        findBlocked={drawerOpen || !!dlg || !!settingsRoute}
         prepareFind={() => {
           if (window.innerWidth <= 750) openNav(false);
         }}
@@ -2672,7 +2718,7 @@ function App() {
         release={() => void release()}
         review={() => setReviews((x) => !x)}
         openProject={() => void add()}
-        openModelManagement={() => openModels()}
+        openModelManagement={() => openSettings()}
         openComposerProject={() => void add(true)}
         chooseComposerProject={selectComposerProject}
         composerProjects={projects
@@ -2901,6 +2947,88 @@ function App() {
           </div>
         </Dialog>
       )}
+    </div>
+  );
+  return (
+    <>
+      {workbench}
+      {settingsRoute && (
+        <SettingsPane
+          section={settingsRoute.section}
+          onSection={(section) =>
+            setSettingsRoute((route) =>
+              route && route.section !== section
+                ? { ...route, section }
+                : route,
+            )
+          }
+          close={closeSettings}
+          closeDisabled={closeSettingsBlocked}
+          switchDisabled={permissionSaving}
+          theme={ui.theme || "system"}
+          onTheme={(theme) => setLocal((old) => ({ ...old, theme }))}
+          project={
+            settingsProject
+              ? {
+                  label:
+                    ui.projectLabels?.[settingsProject.id] ||
+                    settingsProject.name,
+                  path: settingsProject.path,
+                }
+              : undefined
+          }
+          onRenameProject={() => {
+            if (settingsProject)
+              editMeta(
+                "project",
+                settingsProject.id,
+                ui.projectLabels?.[settingsProject.id] || settingsProject.name,
+              );
+          }}
+          permission={settings?.permission}
+          permissionBusy={settingsBusy}
+          permissionError={settingsProblem}
+          onPermission={(mode) => void changePermission(mode)}
+          retryPermission={() => setSettingsRetry((n) => n + 1)}
+          modelContent={
+            <ModelManagement
+              key={settingsRoute.projectId || "global"}
+              projectId={settingsRoute.projectId}
+              embedded
+              close={closeSettings}
+              onExitBlockedChange={setModelExitBlocked}
+              refreshVersion={permissionSharedVersion}
+              accepted={(snapshot) => {
+                if (
+                  snapshot.status !== "invalid" &&
+                  settingsRoute.projectId &&
+                  settingsRoute.projectId === p?.id
+                ) {
+                  const {
+                    version,
+                    diagnostic,
+                    permission,
+                    defaultProfile,
+                    profiles,
+                  } = snapshot;
+                  // The permission panel loads independently on entry; a
+                  // model snapshot must not replace its in-flight CAS base.
+                  setComposerSettings({
+                    projectId: settingsRoute.projectId,
+                    value: {
+                      version,
+                      diagnostic,
+                      permission,
+                      defaultProfile,
+                      profiles,
+                    },
+                  });
+                }
+              }}
+            />
+          }
+        />
+      )}
       {dlg === "manage" && mg && (
         <RenameDialog
           kind={mg.kind}
@@ -2913,73 +3041,7 @@ function App() {
           close={() => dialog("")}
         />
       )}
-      {dlg === "models" && modelRoute && (
-        <ModelManagement
-          key={modelRoute.projectId || "global"}
-          projectId={modelRoute.projectId}
-          fromSettings={modelRoute.fromSettings}
-          close={() => {
-            dialog(modelRoute.fromSettings ? "settings" : "");
-            if (
-              !modelRoute.fromSettings &&
-              modelRoute.viewKey === visibleView?.key &&
-              visibleView
-            ) {
-              setFocusConversation((old) => ({
-                key: visibleView.key,
-                revision: (old?.revision || 0) + 1,
-              }));
-            }
-          }}
-          accepted={(snapshot) => {
-            if (
-              snapshot.status !== "invalid" &&
-              modelRoute.projectId &&
-              modelRoute.projectId === p?.id
-            ) {
-              const {
-                version,
-                diagnostic,
-                permission,
-                defaultProfile,
-                profiles,
-              } = snapshot;
-              acceptSettings(modelRoute.projectId, {
-                version,
-                diagnostic,
-                permission,
-                defaultProfile,
-                profiles,
-              });
-            }
-          }}
-        />
-      )}
-      {dlg === "settings" && (
-        <SettingsDialog
-          theme={ui.theme || "system"}
-          setTheme={(theme) => setLocal((old) => ({ ...old, theme }))}
-          project={
-            p
-              ? { label: ui.projectLabels?.[p.id] || p.name, path: p.path }
-              : undefined
-          }
-          settings={settings}
-          busy={settingsBusy}
-          error={settingsProblem}
-          retry={() => setSettingsRetry((n) => n + 1)}
-          close={() => dialog("")}
-          onManageModels={() => openModels(true)}
-          onProfile={(id) => void saveProfile(id)}
-          onPermission={(mode) => void changePermission(mode)}
-          onReasoning={(id, effort) => void changeReasoning(id, effort)}
-          onRenameProject={() => {
-            if (p)
-              editMeta("project", p.id, ui.projectLabels?.[p.id] || p.name);
-          }}
-        />
-      )}
-    </div>
+    </>
   );
 }
 createRoot(document.getElementById("root")!).render(<App />);

@@ -1,0 +1,265 @@
+/* Full-page layout adapted from the project owner's Ariadne settings pane
+ * (921008a, web/components/SettingsPane.tsx and web/styles.css). */
+#root:has(> .cba-settings-page) {
+  position: relative;
+}
+
+.app[data-settings-background="true"] {
+  /* Leave layout/scroll measurements available to the live workbench.
+   * React also makes this subtree inert while the settings route is open. */
+  visibility: hidden;
+}
+
+/* The composer picker is the workbench's one body-level portal. The
+ * settings heading normally dismisses it via focusin; suppress its transient
+ * frame as well so it cannot sit above or receive input outside the inert root. */
+body:has(#root > .cba-settings-page) > .compose-popup {
+  display: none;
+}
+
+.cba-settings-page {
+  --settings-surface: var(--canvas-raised);
+  --settings-line: var(--border-subtle);
+  --settings-ink: var(--text-primary);
+  --settings-muted: var(--text-muted);
+  --settings-accent: var(--accent-text);
+  --settings-accent-soft: var(--surface-active);
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  min-height: 0;
+  color: var(--text-primary);
+  background: var(--canvas);
+}
+
+.cba-settings-page .cba-settings-navigation {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 22px 14px;
+  background: var(--rail);
+  border-right: 1px solid var(--border-subtle);
+  overflow: auto;
+}
+.cba-settings-page .cba-settings-return {
+  display: inline-flex;
+  align-items: center;
+  justify-content: start;
+  gap: 5px;
+  align-self: start;
+  padding: 5px 10px;
+  margin-bottom: 24px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.cba-settings-page .cba-settings-return:not(:disabled):hover {
+  color: var(--accent-text);
+}
+.cba-settings-page .cba-settings-navigation h1 {
+  margin: 0 12px 22px;
+  font-size: 21px;
+  line-height: 1.35;
+}
+.cba-settings-page .cba-settings-navigation h1:focus {
+  outline: 0;
+}
+.cba-settings-page .cba-settings-tablist {
+  display: grid;
+  gap: 5px;
+}
+.cba-settings-page .cba-settings-tablist > button {
+  border: 0;
+  border-radius: 7px;
+  padding: 11px 12px;
+  color: var(--text-muted);
+  font-size: 13px;
+  text-align: left;
+}
+.cba-settings-page .cba-settings-tablist > button:hover {
+  background: var(--surface-hover);
+}
+.cba-settings-page .cba-settings-tablist > button[aria-selected="true"] {
+  background: var(--surface-active);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.cba-settings-page .cba-settings-main {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.cba-settings-page .cba-settings-content {
+  width: min(100%, 900px);
+  padding: 40px clamp(24px, 5vw, 64px) 48px;
+}
+.cba-settings-page .cba-settings-section-panel {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.cba-settings-page .cba-settings-section-panel[hidden] {
+  display: none;
+}
+.cba-settings-page .cba-settings-section-head {
+  margin-bottom: 10px;
+}
+.cba-settings-page .cba-settings-section-head h2 {
+  font-size: 23px;
+  line-height: 1.35;
+}
+.cba-settings-page .cba-settings-card {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  background: var(--canvas-raised);
+}
+.cba-settings-page .cba-settings-card h3 {
+  font-size: 15px;
+  font-weight: 600;
+}
+.cba-settings-page .cba-settings-card p {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.cba-settings-page .cba-settings-card .cba-settings-project {
+  color: var(--text-primary);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.cba-settings-page .cba-settings-themes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-self: start;
+  padding: 4px;
+  margin-top: 4px;
+  border-radius: 8px;
+  background: var(--surface);
+}
+.cba-settings-page .cba-settings-themes button,
+.cba-settings-page .cba-settings-secondary,
+.cba-settings-page .cba-settings-control select {
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-control);
+  border-radius: 6px;
+}
+.cba-settings-page .cba-settings-themes button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-color: transparent;
+  color: var(--text-muted);
+}
+.cba-settings-page .cba-settings-themes button[aria-pressed="true"] {
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+  background: var(--canvas-raised);
+  font-weight: 600;
+}
+.cba-settings-page .cba-settings-control {
+  display: grid;
+  grid-template-columns: minmax(100px, 1fr) minmax(0, 2fr);
+  gap: 12px;
+  align-items: center;
+  max-width: 520px;
+  margin-top: 4px;
+  font-size: 13px;
+}
+.cba-settings-page .cba-settings-control select {
+  min-width: 0;
+  width: 100%;
+  background: var(--canvas);
+}
+.cba-settings-page .cba-settings-secondary {
+  justify-self: start;
+  background: var(--canvas);
+  font-size: 13px;
+}
+.cba-settings-page .cba-settings-card summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.cba-settings-page .cba-settings-path {
+  display: block;
+  margin-top: 6px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.cba-settings-page .cba-settings-error {
+  display: grid;
+  gap: 5px;
+}
+.cba-settings-page .cba-settings-error > p {
+  color: var(--intent-danger);
+}
+
+/* Leave the existing Windows-native caption geometry intact on this route.
+ * Only the empty top gutter is a drag target, never buttons or inputs. */
+:root[data-cba-window-chrome="inset"] .cba-settings-page {
+  inset-block-start: max(48px, var(--cba-caption-bottom));
+}
+:root[data-cba-window-chrome="inline"]:not(:has(dialog[open]))
+  .cba-settings-page::before {
+  position: absolute;
+  inset: 0 calc(var(--cba-caption-right) + 4px) auto 0;
+  height: 12px;
+  content: "";
+  app-region: drag;
+}
+:root[data-cba-window-chrome="inline"]
+  .cba-settings-page
+  .cba-settings-content {
+  padding-top: max(40px, var(--cba-caption-bottom));
+}
+
+@media (max-width: 680px) {
+  .cba-settings-page {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .cba-settings-page .cba-settings-navigation {
+    border-right: 0;
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 13px 16px 0;
+  }
+  .cba-settings-page .cba-settings-return {
+    margin-bottom: 12px;
+    padding-left: 0;
+  }
+  .cba-settings-page .cba-settings-navigation h1 {
+    margin: 0 0 13px;
+    font-size: 20px;
+  }
+  .cba-settings-page .cba-settings-tablist {
+    display: flex;
+    overflow: auto;
+    gap: 6px;
+    padding: 3px 2px 10px;
+    margin: -3px -2px 0;
+  }
+  .cba-settings-page .cba-settings-tablist > button {
+    white-space: nowrap;
+    padding: 8px 11px;
+  }
+  .cba-settings-page .cba-settings-content,
+  :root[data-cba-window-chrome="inline"]
+    .cba-settings-page
+    .cba-settings-content {
+    padding: 23px 18px 32px;
+  }
+  .cba-settings-page .cba-settings-section-head h2 {
+    font-size: 20px;
+  }
+}
