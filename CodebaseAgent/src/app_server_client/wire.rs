@@ -1,0 +1,172 @@
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use std::io::{self, BufRead, Write};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
+
+pub const VERSION: u64 = 1;
+pub const MAX_FRAME: usize = 4 * 1024 * 1024;
+pub const REQUEST_WINDOW: usize = 24;
+pub const EVENT_WINDOW: usize = 12;
+pub const APPROVAL_WINDOW: usize = 4;
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    pub id: u64,
+    pub command: Command,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "method", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Command {
+    Hello {
+        version: u64,
+    },
+    Ping,
+    Start {
+        input_id: String,
+        text: String,
+    },
+    Steer {
+        turn: u64,
+        input_id: String,
+        text: String,
+    },
+    Interrupt {
+        turn: u64,
+    },
+    Approval {
+        request_id: u64,
+        decision: HumanDecision,
+    },
+    Close,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HumanDecision {
+    Once,
+    Deny,
+    Abort,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Frame {
+    Response {
+        id: u64,
+        result: Result<Value, String>,
+    },
+    Event {
+        seq: u64,
+        event: Value,
+    },
+    Approval {
+        request: Value,
+    },
+    ApprovalFailed {
+        request_id: u64,
+        reason: String,
+    },
+}
+
+pub fn invalid(error: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error)
+}
+
+struct Line(Vec<u8>);
+impl Line {
+    fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    fn push(&mut self, buffer: &[u8]) -> io::Result<(usize, bool)> {
+        let newline = buffer.iter().position(|byte| *byte == b'\n');
+        let count = newline.unwrap_or(buffer.len());
+        if self.0.len().saturating_add(count) > MAX_FRAME {
+            return Err(invalid("frame_too_large"));
+        }
+        self.0.extend_from_slice(&buffer[..count]);
+        Ok((count + usize::from(newline.is_some()), newline.is_some()))
+    }
+
+    fn eof<T>(&self) -> io::Result<Option<T>> {
+        if self.0.is_empty() {
+            Ok(None)
+        } else {
+            Err(invalid("truncated_frame"))
+        }
+    }
+
+    fn parse<T: DeserializeOwned>(&self) -> io::Result<Option<T>> {
+        serde_json::from_slice(&self.0)
+            .map(Some)
+            .map_err(|_| invalid("invalid_frame"))
+    }
+}
+
+// Encode with an actual byte bound, before writing any partial frame.
+fn encode(frame: &impl Serialize) -> io::Result<Vec<u8>> {
+    struct Bounded(Vec<u8>);
+    impl Write for Bounded {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            if self.0.len().saturating_add(bytes.len()) > MAX_FRAME {
+                return Err(invalid("frame_too_large"));
+            }
+            self.0.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut result = Bounded(Vec::new());
+    serde_json::to_writer(&mut result, frame).map_err(|_| invalid("frame_encode_failed"))?;
+    result.0.push(b'\n');
+    Ok(result.0)
+}
+
+pub fn read_blocking<T: DeserializeOwned>(input: &mut impl BufRead) -> io::Result<Option<T>> {
+    let mut line = Line::new();
+    loop {
+        let buffer = input.fill_buf()?;
+        if buffer.is_empty() {
+            return line.eof();
+        }
+        let (used, complete) = line.push(buffer)?;
+        input.consume(used);
+        if complete {
+            return line.parse();
+        }
+    }
+}
+
+pub fn write_blocking(output: &mut impl Write, frame: &impl Serialize) -> io::Result<()> {
+    output.write_all(&encode(frame)?)?;
+    output.flush()
+}
+
+pub async fn read_frame<T: DeserializeOwned>(
+    input: &mut (impl AsyncBufRead + Unpin),
+) -> io::Result<Option<T>> {
+    let mut line = Line::new();
+    loop {
+        let buffer = input.fill_buf().await?;
+        if buffer.is_empty() {
+            return line.eof();
+        }
+        let (used, complete) = line.push(buffer)?;
+        input.consume(used);
+        if complete {
+            return line.parse();
+        }
+    }
+}
+
+pub async fn write_frame(
+    output: &mut (impl AsyncWrite + Unpin),
+    frame: &impl Serialize,
+) -> io::Result<()> {
+    output.write_all(&encode(frame)?).await?;
+    output.flush().await
+}

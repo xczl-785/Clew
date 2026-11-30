@@ -1,6 +1,7 @@
 //! Deterministic harness for learning and validating code-understanding agent behavior.
 
 mod agent;
+pub mod app_server_client;
 pub mod application_settings;
 pub mod approvals;
 pub mod collaboration_input;
