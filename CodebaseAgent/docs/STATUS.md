@@ -8,9 +8,9 @@
 | --- | --- |
 | State | `CBA UI separation local implementation and verification recorded` |
 | Active | `feature/cba-ui-separation` 已按授权推进[渐进重构计划](practice/cba-ui-separation-plan.md)的本地应用宿主、TUI 迁移和第二消费者验证；见[交付证据](archive/2026-11-30-cba-ui-separation-delivery.md) |
-| Recommended action | 审阅本地交付及有序事实队列的剩余边界，确认后再考虑集成；不启动其他 Deferred |
+| Recommended action | 本轮不以 TUI 事实队列硬上限为门禁；后续对齐放在[App Server 客户端与传输](DEFERRED.md#app-server-客户端与传输)，首个跨进程 GUI 之前，另行授权；不启动其他 Deferred |
 | Delivery constraint | 本分支仅非功能重构；既有行为不变，GUI、IPC、后台服务另行选定；旧验收与地区/平台验证边界保留 |
-| Open verification | 不声称有界事实队列、活跃重订阅或全平台验收；权限的独立平台/模型专项与理解复核见[Deferred](DEFERRED.md#权限审批专项验证与理解复核)；其他前序主题保持原验收边界 |
+| Open verification | 保留全量结果及实际平台边界；不声称已实现新传输或活跃重订阅；权限的独立平台/模型专项与理解复核见[Deferred](DEFERRED.md#权限审批专项验证与理解复核)；其他前序主题保持原验收边界 |
 
 ## Active
 
