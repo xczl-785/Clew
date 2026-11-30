@@ -300,6 +300,16 @@ try {
   );
   assert.equal(await management.locator('input[type="password"]').count(), 0);
   assert.equal(await by("model-setup-make-default").isChecked(), true);
+  const alignedDialog = async (first) => {
+    const h = await page.locator(".dialog-title h2").boundingBox();
+    const panel = await management.boundingBox();
+    const child = await first.boundingBox();
+    assert(h && panel && child);
+    assert(Math.abs(h.x - child.x) <= 1, "Body aligns with dialog title");
+    assert(child.y >= panel.y + 12, "No upper-edge contact");
+    assert(child.x + child.width <= panel.x + panel.width - 12);
+  };
+  await alignedDialog(form);
   await by("model-setup-endpoint").fill(
     "https://user:synthetic@example.fixture/v1?x=synthetic",
   );
@@ -401,6 +411,7 @@ try {
   assert(
     await management.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
   );
+  await alignedDialog(management.locator(".model-management-bar"));
   await management.getByRole("button", { name: "接入", exact: true }).click();
   assert.equal(await by("model-service-row").count(), 2);
   await change("breakConfiguration");

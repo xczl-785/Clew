@@ -3,7 +3,9 @@
   gap: 12px;
   min-width: 0;
   container: models-panel / inline-size;
-  padding-bottom: 3px;
+}
+.desktop-dialog .model-management {
+  padding: 16px var(--dialog-gutter) 20px;
 }
 .model-management h3,
 .model-management p {

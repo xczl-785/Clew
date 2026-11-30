@@ -86,7 +86,19 @@ await page.addInitScript(
           archiveState: flags.archived ? "archived" : "active",
         };
       },
-      settings: async () => ({ version: "fake", profiles: [] }),
+      // Continuity starts with a usable model; cold empty-model setup has its own test.
+      settings: async () => ({
+        version: "fake",
+        defaultProfile: "fixture",
+        profiles: [
+          {
+            id: "fixture",
+            model: "Local test model",
+            service: "Synthetic",
+            credentialStatus: "not_required",
+          },
+        ],
+      }),
       fileCandidates: async () => ({ status: "empty", items: [] }),
       childAgents: async () => ({ items: [] }),
       onFrame: (notify) => {
