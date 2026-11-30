@@ -12,6 +12,9 @@ mod go_tests;
 #[path = "production_kimi_tests.rs"]
 mod kimi_tests;
 #[cfg(test)]
+#[path = "production_mcp_image_tests.rs"]
+mod mcp_image_tests;
+#[cfg(test)]
 #[path = "production_mimo_tests.rs"]
 mod mimo_tests;
 #[cfg(test)]
@@ -1426,6 +1429,10 @@ impl ProductionModel {
     }
 }
 impl Model for ProductionModel {
+    fn supports_tool_images(&self) -> bool {
+        matches!(self, Self::Sdk(model) if model.image_client.is_some())
+    }
+
     async fn sample_observed(
         &mut self,
         request: ModelRequest,
@@ -1460,9 +1467,7 @@ impl Model for ProductionModel {
             Self::Siwc(model) => model.estimate_request_tokens(request),
             Self::Custom(model) => model.estimate_request_tokens(request),
             Self::Sdk(model) => {
-                super::sdk_stream::request_body(request, &model.config, model.provider)
-                    .ok()
-                    .map(|body| super::chat::estimate_wire_tokens(&body))
+                super::sdk_stream::estimate_request_tokens(request, &model.config, model.provider)
             }
         }
     }
@@ -1470,28 +1475,51 @@ impl Model for ProductionModel {
 pub struct SdkModel {
     provider: SdkProvider,
     client: reqwest::Client,
+    image_client: Option<reqwest::Client>,
     endpoint: String,
     config: ConfiguredModelConfig,
 }
 impl SdkModel {
     fn new_with_redirects(config: SdkModelConfig, follow_redirects: bool) -> Self {
+        let url = reqwest::Url::parse(&config.transport.base_url).expect("validated SDK URL");
+        Self::with_transport_url(config, follow_redirects, url)
+    }
+
+    fn with_transport_url(
+        config: SdkModelConfig,
+        follow_redirects: bool,
+        url: reqwest::Url,
+    ) -> Self {
         let SdkModelConfig {
             provider,
             transport: config,
         } = config;
-        let url = reqwest::Url::parse(&config.base_url).expect("validated SDK URL");
-        let mut http = crate::http_client_builder()
-            .connect_timeout(config.connect_timeout)
-            .read_timeout(config.read_timeout);
+        let http_builder = || {
+            let http = crate::http_client_builder()
+                .connect_timeout(config.connect_timeout)
+                .read_timeout(config.read_timeout);
+            if matches!(
+                url.host_str(),
+                Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
+            ) {
+                http.no_proxy()
+            } else {
+                http
+            }
+        };
+        let mut http = http_builder();
         if !follow_redirects {
             http = http.redirect(reqwest::redirect::Policy::none());
         }
-        if matches!(
-            url.host_str(),
-            Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
-        ) {
-            http = http.no_proxy();
-        }
+        // Redirects must never move an image-bearing body, even if reqwest would
+        // drop authorization. Ordinary text requests keep the existing client.
+        let image_client = super::sdk_stream::supports_mcp_images(&config, provider).then(|| {
+            http_builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never())
+                .build()
+                .expect("fixed-provider image HTTP client")
+        });
         let endpoint = url
             .join(provider.generation_path(config.protocol))
             .expect("validated endpoint")
@@ -1499,6 +1527,7 @@ impl SdkModel {
         Self {
             provider,
             client: http.build().expect("fixed-provider HTTP client"),
+            image_client,
             endpoint,
             config,
         }
@@ -1549,14 +1578,19 @@ impl SdkModel {
                     );
                 }
             })?;
-        let response = super::sdk_stream::send(
-            &self.client,
-            &self.endpoint,
-            &self.config.auth,
-            &body,
-            go_session,
-        )
-        .await?;
+        let client = if super::sdk_stream::has_mcp_images(&body) {
+            self.image_client.as_ref().ok_or_else(|| {
+                ModelError::new(
+                    super::ModelErrorKind::RequestRejected,
+                    "unverified MCP image route",
+                )
+            })?
+        } else {
+            &self.client
+        };
+        let response =
+            super::sdk_stream::send(client, &self.endpoint, &self.config.auth, &body, go_session)
+                .await?;
         match self.config.protocol {
             ModelProtocol::Responses => {
                 super::responses::read_stream_with_scope(

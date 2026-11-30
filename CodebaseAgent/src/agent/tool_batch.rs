@@ -37,6 +37,7 @@ where
         step_id: StepId,
         calls: &[FunctionCall],
         cancellation: &TurnCancellation,
+        mcp_images: &mut McpTurnImages,
     ) -> Result<(), TurnError> {
         let limit = self.limits.max_parallel_tool_calls();
         let capabilities: Vec<_> = calls
@@ -180,7 +181,14 @@ where
                             self.observe_batch_output(turn_id, step_id, call.id(), &result);
                             states[next] = CallState::Finished(result);
                             if limit == 1 {
-                                self.commit_batch_slot(turn_id, step_id, call, &mut states[next])?;
+                                self.commit_batch_slot(
+                                    turn_id,
+                                    step_id,
+                                    call,
+                                    &mut states[next],
+                                    cancellation,
+                                    mcp_images,
+                                )?;
                             }
                             next += 1;
                             continue;
@@ -268,7 +276,14 @@ where
                         self.observe_batch_output(turn_id, step_id, call.id(), &result);
                         states[next] = CallState::Finished(result);
                         if limit == 1 {
-                            self.commit_batch_slot(turn_id, step_id, call, &mut states[next])?;
+                            self.commit_batch_slot(
+                                turn_id,
+                                step_id,
+                                call,
+                                &mut states[next],
+                                cancellation,
+                                mcp_images,
+                            )?;
                         }
                     }
                 }
@@ -291,7 +306,7 @@ where
                     states[index] = CallState::Finished(result);
                     // Preserve the existing serial durable-prefix boundary.
                     if limit == 1 {
-                        self.commit_batch_slot(turn_id, step_id, &calls[index], &mut states[index])?;
+                        self.commit_batch_slot(turn_id, step_id, &calls[index], &mut states[index], cancellation, mcp_images)?;
                     }
                 }
             }
@@ -301,7 +316,7 @@ where
         // isolates late results; actual workers retain supervised permits until join.
         drop(running);
         for (call, state) in calls.iter().zip(&mut states) {
-            self.commit_batch_slot(turn_id, step_id, call, state)?;
+            self.commit_batch_slot(turn_id, step_id, call, state, cancellation, mcp_images)?;
         }
         if cancellation.is_cancelled() {
             return Err(TurnError::Cancelled);
@@ -354,6 +369,8 @@ where
         step_id: StepId,
         call: &FunctionCall,
         state: &mut CallState,
+        cancellation: &TurnCancellation,
+        mcp_images: &mut McpTurnImages,
     ) -> Result<(), TurnError> {
         let result = match std::mem::replace(state, CallState::Recorded) {
             CallState::Finished(result) => result,
@@ -375,6 +392,10 @@ where
             Some(receipt) => output.with_approval(receipt.clone()),
             None => output,
         };
-        self.commit_tool_output(turn_id, step_id, output)
+        self.commit_tool_output(turn_id, step_id, output)?;
+        if !cancellation.is_cancelled() && !result.is_error() {
+            mcp_images.admit_committed(call.id(), result.mcp_images());
+        }
+        Ok(())
     }
 }

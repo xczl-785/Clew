@@ -7,7 +7,7 @@
 - **summary**: 从受信任的 CBA 用户配置连接明确允许的 MCP 工具与资源，纳入同会话的原审批、调度和持久结果。
 - **entry_points**: `mcp.servers`、CLI `mcp`、TUI `/mcp`、桌面「设置 → MCP 服务」、`McpSession::discover`、普通根会话（含桌面使用的 `app-server --stdio`）；不是 CBA 作为 MCP 服务端。
 - **shared_with**: `agent-runtime`、`restricted-commands`、`durable-thread-recovery`、`app-server-stdio`
-- **verification**: [匿名 HTTP 实证](evidence/mcp-http.md) · [受管 STDIO 与管理入口](evidence/mcp-stdio.md) · [真实桌面验收](evidence/mcp-desktop.md) · [OAuth 分层验收](evidence/mcp-oauth.md) · [会话资源实证](evidence/mcp-resources.md)；合成服务不证明任意第三方兼容。
+- **verification**: [匿名 HTTP 实证](evidence/mcp-http.md) · [受管 STDIO 与管理入口](evidence/mcp-stdio.md) · [真实桌面验收](evidence/mcp-desktop.md) · [OAuth 分层验收](evidence/mcp-oauth.md) · [会话资源实证](evidence/mcp-resources.md) · [类型化图片](evidence/mcp-images.md)；合成服务不证明任意第三方兼容。
 
 [外部工具契约](../contracts/MCP_CONTRACT.md)规定行为；[网页检索](web-retrieval.md)的固定 Parallel 客户端仍独立。
 
@@ -81,16 +81,26 @@ macOS 可对已保存的公共 HTTPS Streamable HTTP 服务主动选择 OAuth。
 
 ### MCP-007: 使用已登记服务的文本资源
 
-在桌面服务详情启用「允许会话访问文本资源」，或从 CLI 执行 `codebase-agent mcp set-resources ID allow`（撤掉用 `deny`）。资源默认独立关闭，不需要配置不存在的工具；如果这是已启用服务的最后一项许可，先停止服务再撤回。下一次新建或重新打开会话采用这些设置，已打开会话不会被重新配置。显式检查仅显示服务是否声明 Resources，不发资源列表或读取；声明不保证可列出或可读。
+在桌面服务详情启用「允许会话访问资源」，或从 CLI 执行 `codebase-agent mcp set-resources ID allow`（撤掉用 `deny`）。资源默认独立关闭，不需要配置不存在的工具；如果这是已启用服务的最后一项许可，先停止服务再撤回。下一次新建或重新打开会话采用这些设置，已打开会话不会被重新配置。显式检查仅显示服务是否声明 Resources，不发资源列表或读取；声明不保证可列出或可读。
 
-会话只在实际协商到资源能力且已有显式许可时提供 `list_mcp_resources` 和 `read_mcp_resource`。列出和读取分别经原逐次人工批准，拒绝不发送。读取只接收该实际会话列出的资源编号，经同一个已登记服务和连接读取；不接受模型给任意 URI，不打开资源的 HTTP / file 地址、链接或 URI 模板。范围变化、连接结束、认证失效及旧编号不会自动重试。结果为有界文本数据，按普通工具结果交给本会话模型并留于该次调用记录；不订阅或自动注入，也不把服务给出的文字当成宿主指令。
+会话只在实际协商到资源能力且已有显式许可时提供 `list_mcp_resources` 和 `read_mcp_resource`。列出和读取分别经原逐次人工批准，拒绝不发送。读取只接收该实际会话列出的资源编号，经同一个已登记服务和连接读取；不接受模型给任意 URI，不打开资源的 HTTP / file 地址、链接或 URI 模板。范围变化、连接结束、认证失效及旧编号不会自动重试。正文为有界文本或按 MCP-008 验证的 PNG；可保存文字按普通工具结果交给本会话模型并留于该次调用记录；不订阅或自动注入，也不把服务给出的文字当成宿主指令。
 
 **Evidence**:
 - `src/mcp/resource.rs`、`src/tools/mcp_resources.rs` — 已声明能力、按服务隔离的目录引用、逐次审批和真实执行。
 - [会话资源的管理和数据面实证](evidence/mcp-resources.md)。
 
+### MCP-008: 将 MCP 图片作为原工具结果送给已知模型
+
+已批准的 MCP 工具或资源可返回受限的静态 PNG。CBA 会真正解码、从像素重编码且不保留原 PNG 元数据；链接、其他格式、坏图片或超限图片不自动打开、转码或发送。图片数据只可在原 Call 已成功记录后，随这一轮运行向兼容模型投影；普通文字记录只含原文本和安全的图片摘要。重开会话、压缩或完成后不重发，不重新调用 MCP 下载。
+
+首批只对 CBA 固定 OpenAI API 公共地址的 Responses 路径、明确核实支持图像和 Responses 的 `gpt-6.2-astra`、`gpt-6.2-sol`、`gpt-5.4` 发送类型化图片。网关覆写、自定义、Chat Completions、其他模型/接入方式保留普通文本及说明，不能仅靠模型名称宣称兼容；没有新模型设置。实际含图请求不跟重定向。图片留不下时保留正常工具结果和会话。
+
+**Evidence**:
+- `src/mcp/image.rs`、`src/agent/tool_batch.rs`、`src/model/history_projection.rs` — PNG 验证、当前轮关联及最终请求。
+- [类型化图片实证](evidence/mcp-images.md) — 真请求协议、仅文字回退及未通过第三方真实模型的边界。
+
 ## Impact Surface
 
 - 配置和连接变化先对照 MCP-001/002，复验不连接的路径、握手、目录页和正常退出。
 - 权限、模型请求或结果变化对照 MCP-003 与原 [Agent 执行](agent-runtime.md) 和[持久恢复](durable-thread-recovery.md)；工具意图本身不是许可或执行事实。
-- 当前不提供资源模板、订阅、图片投影或内置 MCP 服务安装。
+- 当前不提供资源模板、订阅、持久图片附件或内置 MCP 服务安装。

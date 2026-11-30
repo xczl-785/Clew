@@ -55,7 +55,9 @@ pub(super) fn to_genai_request_with_reasoning(
             Entry::Summary(text) => compaction_summary = Some(text),
             Entry::Host(text) => messages.push(ChatMessage::system(text)),
             Entry::User(text) => messages.push(ChatMessage::user(text)),
-            Entry::Output { id, name, content } => messages.push(ChatMessage::from(
+            Entry::Output {
+                id, name, content, ..
+            } => messages.push(ChatMessage::from(
                 ToolResponse::new(id, content).with_fn_name(name),
             )),
             Entry::Native(_) => unreachable!("Chat never requests native Responses state"),

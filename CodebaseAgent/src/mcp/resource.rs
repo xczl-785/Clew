@@ -3,8 +3,10 @@
 //! the original URI; it never goes through a host URL/file reader.
 
 use super::{
-    CALL_TIMEOUT, InFlight, McpError, McpSession, State, connection::Connection,
-    transport::MAX_OUTPUT_BYTES,
+    CALL_TIMEOUT, InFlight, McpError, McpSession, State,
+    connection::Connection,
+    image::VerifiedMcpImage,
+    transport::{MAX_OUTPUT_BYTES, image_summary},
 };
 use crate::{ToolResult, TurnCancellation};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -34,6 +36,7 @@ pub(super) struct ListPage {
 struct ResourceDeclaration {
     uri: String,
     name: String,
+    #[serde(default, deserialize_with = "present_string")]
     mime_type: Option<String>,
 }
 
@@ -48,15 +51,33 @@ pub(super) struct ReadPage {
 #[serde(rename_all = "camelCase")]
 struct ReadContent {
     uri: String,
+    #[serde(default, deserialize_with = "present_string")]
     text: Option<String>,
-    // Any blob member, including null, is unsupported in this text slice.
-    #[serde(default, deserialize_with = "blob_present")]
-    blob: bool,
+    #[serde(default, deserialize_with = "blob_field")]
+    blob: Blob,
+    #[serde(default, deserialize_with = "present_string")]
     mime_type: Option<String>,
 }
 
-fn blob_present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
-    serde::de::IgnoredAny::deserialize(d).map(|_| true)
+fn present_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    // Only an omitted member is absent. Explicit null is a malformed wire value.
+    String::deserialize(d).map(Some)
+}
+
+#[derive(Default)]
+enum Blob {
+    #[default]
+    Absent,
+    Encoded(String),
+    Malformed,
+}
+
+fn blob_field<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Blob, D::Error> {
+    // Null is present. In particular it must not turn a mixed text/blob item into text.
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::String(blob) => Blob::Encoded(blob),
+        _ => Blob::Malformed,
+    })
 }
 
 #[derive(Debug)]
@@ -68,23 +89,15 @@ struct ResourceServerIdentity {
 
 /// Safe directory metadata for actually negotiated, opted-in servers only.
 #[derive(Clone, Debug)]
-pub struct McpResourceServer(Arc<ResourceServerIdentity>);
+pub(crate) struct McpResourceServer(Arc<ResourceServerIdentity>);
 
 impl McpResourceServer {
-    pub fn server_id(&self) -> &str {
+    pub(crate) fn server_id(&self) -> &str {
         &self.0.id
     }
 
-    pub fn uses_network(&self) -> bool {
+    pub(crate) fn uses_network(&self) -> bool {
         self.0.uses_network
-    }
-
-    pub fn transport_name(&self) -> &'static str {
-        if self.uses_network() {
-            "streamable_http"
-        } else {
-            "stdio"
-        }
     }
 }
 
@@ -109,8 +122,34 @@ impl ResourceDirectory {
 struct Lease {
     id: String,
     uri: String,
-    text_candidate: bool,
+    format: LeaseFormat,
     approval_tag: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LeaseFormat {
+    Text,
+    Png,
+    Unspecified,
+    Unsupported,
+}
+
+impl LeaseFormat {
+    fn from_declared(raw: Option<&str>, safe: Option<&str>) -> Self {
+        match (raw, safe) {
+            (None, _) => Self::Unspecified,
+            (Some("image/png"), _) => Self::Png,
+            (_, Some(mime)) if is_textual(mime) => Self::Text,
+            _ => Self::Unsupported,
+        }
+    }
+
+    fn accepts_png(self, wire: Option<&str>) -> bool {
+        matches!(
+            (self, wire),
+            (Self::Png, None | Some("image/png")) | (Self::Unspecified, Some("image/png"))
+        )
+    }
 }
 
 #[derive(Clone)]
@@ -122,33 +161,37 @@ enum Operation {
 /// No public construction, URI access, serialization or Debug. The host
 /// approves one exact operation and carries this ticket into its worker.
 #[derive(Clone)]
-pub struct McpResourceRequest {
+pub(crate) struct McpResourceRequest {
     server: McpResourceServer,
     operation: Operation,
     approval_tag: String,
 }
 
 impl McpResourceRequest {
-    pub fn server_id(&self) -> &str {
+    pub(crate) fn server_id(&self) -> &str {
         self.server.server_id()
     }
 
-    pub fn uses_network(&self) -> bool {
+    pub(crate) fn uses_network(&self) -> bool {
         self.server.uses_network()
     }
 
-    pub fn transport_name(&self) -> &'static str {
-        self.server.transport_name()
+    pub(crate) fn transport_name(&self) -> &'static str {
+        if self.uses_network() {
+            "streamable_http"
+        } else {
+            "stdio"
+        }
     }
 
-    pub fn approval_tag(&self) -> &str {
+    pub(crate) fn approval_tag(&self) -> &str {
         &self.approval_tag
     }
 }
 
 impl McpSession {
     /// Passive projection. This never discovers, opens or uses a connection.
-    pub fn resource_servers(&self) -> Vec<McpResourceServer> {
+    pub(crate) fn resource_servers(&self) -> Vec<McpResourceServer> {
         let state = self.0.state.lock().unwrap();
         state
             .resources
@@ -163,7 +206,7 @@ impl McpSession {
             .collect()
     }
 
-    pub fn resolve_resource_list(&self, server: &str) -> Option<McpResourceRequest> {
+    pub(crate) fn resolve_resource_list(&self, server: &str) -> Option<McpResourceRequest> {
         let state = self.0.state.lock().unwrap();
         let directory = state.resources.get(server)?;
         if self.0.stopped.is_cancelled() || !state.connections.get(server)?.is_open() {
@@ -176,7 +219,7 @@ impl McpSession {
         })
     }
 
-    pub fn resolve_resource_read(
+    pub(crate) fn resolve_resource_read(
         &self,
         server: &str,
         resource_id: &str,
@@ -190,7 +233,7 @@ impl McpSession {
             return None;
         }
         let lease = directory.leases.get(resource_id)?;
-        lease.text_candidate.then_some(())?;
+        (lease.format != LeaseFormat::Unsupported).then_some(())?;
         Some(McpResourceRequest {
             server: directory.server.clone(),
             operation: Operation::Read(lease.clone()),
@@ -200,7 +243,7 @@ impl McpSession {
 
     /// Application host only: execute after approval of the exact opaque ticket.
     /// Same owner, epoch, operation and current resource lease are checked again.
-    pub async fn execute_resource(
+    pub(crate) async fn execute_resource(
         &self,
         request: &McpResourceRequest,
         cancellation: &TurnCancellation,
@@ -264,7 +307,7 @@ impl McpSession {
             }
             Prepared::Read(output) => {
                 flight.complete();
-                ToolResult::success(output)
+                output
             }
         }
     }
@@ -322,7 +365,7 @@ enum Prepared {
         output: String,
         leases: BTreeMap<String, Arc<Lease>>,
     },
-    Read(String),
+    Read(ToolResult),
 }
 
 impl ResourceWire<'_> {
@@ -410,17 +453,17 @@ impl ResourceWire<'_> {
                 }
                 let id = nonce("r_")?;
                 let mime = item.mime_type.as_deref().and_then(safe_mime);
-                let text_candidate = item.mime_type.is_none() || mime.is_some_and(is_textual);
+                let format = LeaseFormat::from_declared(item.mime_type.as_deref(), mime);
                 resources.push(ResourceRow {
                     id: id.clone(),
                     name: safe_name(&item.name, &item.uri).map(str::to_owned),
                     mime_type: mime.map(str::to_owned),
-                    readable: text_candidate,
+                    readable: format != LeaseFormat::Unsupported,
                 });
                 let lease = Arc::new(Lease {
                     id: id.clone(),
                     uri: item.uri,
-                    text_candidate,
+                    format,
                     approval_tag: nonce("a_")?,
                 });
                 if leases.insert(id, lease).is_some() {
@@ -477,24 +520,50 @@ impl ResourceWire<'_> {
         if content.uri != lease.uri {
             return Err(McpError::Protocol.into());
         }
-        let mime_type = match content.mime_type.as_deref() {
-            None => None,
-            Some(mime) => Some(
-                safe_mime(mime)
-                    .filter(|mime| is_textual(mime))
-                    .ok_or(McpError::UnsupportedOutput)?,
-            ),
-        };
-        let text = content
-            .text
-            .filter(|_| !content.blob)
-            .ok_or(McpError::UnsupportedOutput)?;
-        let output = project(&ResourceRead {
-            id: &lease.id,
-            text: &text,
-            mime_type,
-        })?;
-        Ok(Prepared::Read(output))
+        let wire_mime = content.mime_type.as_deref();
+        match (content.text, content.blob) {
+            (Some(text), Blob::Absent)
+                if matches!(lease.format, LeaseFormat::Text | LeaseFormat::Unspecified) =>
+            {
+                let mime_type = match wire_mime {
+                    None => None,
+                    Some(mime) => Some(
+                        safe_mime(mime)
+                            .filter(|mime| is_textual(mime))
+                            .ok_or(McpError::UnsupportedOutput)?,
+                    ),
+                };
+                let output = project(&ResourceRead {
+                    id: &lease.id,
+                    text: &text,
+                    mime_type,
+                })?;
+                Ok(Prepared::Read(ToolResult::success(output)))
+            }
+            (None, blob @ (Blob::Encoded(_) | Blob::Malformed))
+                if lease.format.accepts_png(wire_mime) =>
+            {
+                // This is the one already-approved RPC result for this exact URI.
+                // No subsequent retrieval or provider/host-side resource dereference.
+                let images = match blob {
+                    Blob::Encoded(blob) => VerifiedMcpImage::from_mcp("image/png", &blob)
+                        .ok()
+                        .into_iter()
+                        .collect::<Vec<_>>(),
+                    _ => vec![],
+                };
+                let output = project(&serde_json::json!({
+                    "id": lease.id,
+                    "mime_type": "image/png",
+                    "image_summary": image_summary(images.len(), usize::from(images.is_empty())),
+                }))?;
+                Ok(Prepared::Read(
+                    ToolResult::success(output).with_mcp_images(images),
+                ))
+            }
+            // Mixed text/blob, unapproved MIME switches, and unsupported kinds fail closed.
+            _ => Err(McpError::UnsupportedOutput.into()),
+        }
     }
 }
 
@@ -594,4 +663,29 @@ fn is_textual(mime: &str) -> bool {
                 || subtype.eq_ignore_ascii_case("xml")
                 || subtype.to_ascii_lowercase().ends_with("+json")
                 || subtype.to_ascii_lowercase().ends_with("+xml")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn png_blob_wire_treats_only_absent_content_mime_as_omitted() {
+        let absent: ReadContent =
+            serde_json::from_str(r#"{"uri":"test://same","blob":"synthetic"}"#).unwrap();
+        assert!(LeaseFormat::Png.accepts_png(absent.mime_type.as_deref()));
+        assert!(!LeaseFormat::Unspecified.accepts_png(absent.mime_type.as_deref()));
+        assert!(
+            serde_json::from_str::<ReadContent>(
+                r#"{"uri":"test://same","blob":"synthetic","mimeType":null}"#,
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<ReadContent>(
+                r#"{"uri":"test://same","blob":"synthetic","text":null}"#,
+            )
+            .is_err()
+        );
+    }
 }

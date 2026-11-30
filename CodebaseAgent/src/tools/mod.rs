@@ -106,6 +106,7 @@ pub struct ToolResult {
     is_error: bool,
     skill_use: Option<crate::skills::SkillUse>,
     approval: Option<crate::approvals::Receipt>,
+    mcp_images: Vec<crate::mcp::image::VerifiedMcpImage>,
 }
 
 impl ToolResult {
@@ -115,6 +116,7 @@ impl ToolResult {
             is_error: false,
             skill_use: None,
             approval: None,
+            mcp_images: Vec::new(),
         }
     }
 
@@ -124,7 +126,23 @@ impl ToolResult {
             is_error: true,
             skill_use: None,
             approval: None,
+            mcp_images: Vec::new(),
         }
+    }
+
+    /// Private MCP media; the ordinary tool output and receipts stay text-only.
+    pub(crate) fn with_mcp_images(
+        mut self,
+        images: Vec<crate::mcp::image::VerifiedMcpImage>,
+    ) -> Self {
+        if !self.is_error {
+            self.mcp_images = images;
+        }
+        self
+    }
+
+    pub(crate) fn mcp_images(&self) -> &[crate::mcp::image::VerifiedMcpImage] {
+        &self.mcp_images
     }
 
     pub fn content(&self) -> &str {

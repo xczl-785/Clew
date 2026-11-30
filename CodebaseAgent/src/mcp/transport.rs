@@ -8,10 +8,11 @@ use super::{
         Negotiated, call_request, initialize_request, initialized, initialized_notification,
         list_request, list_resources_request, read_resource_request,
     },
+    image::VerifiedMcpImage,
     oauth::{self, OAuthAccess, OAuthAuthContext, OAuthBinding, OAuthError},
     resource::{ListPage, ReadPage},
 };
-use crate::TurnCancellation;
+use crate::{ToolResult, TurnCancellation};
 use futures::{StreamExt, TryStreamExt};
 use reqwest::{
     Client, Response, StatusCode,
@@ -25,6 +26,7 @@ use rmcp::model::{
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use std::{
+    collections::HashSet,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicI64, Ordering},
@@ -628,24 +630,62 @@ async fn read_response<T: DeserializeOwned>(
     Ok((result, seen))
 }
 
-pub(super) fn project(result: CallToolResult) -> Result<String, McpError> {
+const MAX_IMAGE_ATTEMPTS: usize = 2;
+const PORTABLE_IMAGE_DATA_OMITTED: &str = "MCP image data omitted from portable output.";
+
+pub(super) fn project(result: CallToolResult) -> Result<ToolResult, McpError> {
     if result.is_error == Some(true) {
         return Err(McpError::RemoteError);
     }
-    let mut projection = Map::new();
-    if let Some(structured) = result.structured_content {
-        projection.insert("structuredContent".into(), structured);
-    }
-    let text: Vec<_> = result
+    let raw: HashSet<&str> = result
         .content
-        .into_iter()
-        .filter_map(|item| match item {
-            ContentBlock::Text(text) => Some(json!({"type": "text", "text": text.text})),
+        .iter()
+        .filter_map(|part| match part {
+            ContentBlock::Image(image) if !image.data.is_empty() => Some(image.data.as_str()),
             _ => None,
         })
         .collect();
+    let mut projection = Map::new();
+    if let Some(mut structured) = result.structured_content {
+        if !raw.is_empty() {
+            redact_image_duplicates(&mut structured, &raw);
+        }
+        projection.insert("structuredContent".into(), structured);
+    }
+    let mut text = Vec::new();
+    let mut images = Vec::new();
+    let mut attempted = 0;
+    let mut omitted = 0;
+    for block in &result.content {
+        match block {
+            ContentBlock::Text(part) => {
+                let text_part = if exact_image_data(&part.text, &raw) {
+                    PORTABLE_IMAGE_DATA_OMITTED
+                } else {
+                    part.text.as_str()
+                };
+                text.push(json!({"type": "text", "text": text_part}));
+            }
+            ContentBlock::Image(part) => {
+                if part.mime_type == "image/png" && attempted < MAX_IMAGE_ATTEMPTS {
+                    // Count rejected files too: wire byte limits do not bound decode work alone.
+                    attempted += 1;
+                    if let Ok(image) = VerifiedMcpImage::from_mcp(&part.mime_type, &part.data) {
+                        images.push(image);
+                        continue;
+                    }
+                }
+                omitted += 1;
+            }
+            // No audio, links, inline resources, arbitrary data-URL inspection or fetching.
+            _ => {}
+        }
+    }
     if !text.is_empty() {
         projection.insert("content".into(), Value::Array(text));
+    }
+    if !images.is_empty() || omitted > 0 {
+        projection.insert("image_summary".into(), image_summary(images.len(), omitted));
     }
     if projection.is_empty() {
         return Err(McpError::UnsupportedOutput);
@@ -654,7 +694,55 @@ pub(super) fn project(result: CallToolResult) -> Result<String, McpError> {
     if output.len() > MAX_OUTPUT_BYTES {
         return Err(McpError::OutputTooLarge);
     }
-    Ok(output)
+    Ok(ToolResult::success(output).with_mcp_images(images))
+}
+
+pub(super) fn image_summary(verified: usize, omitted: usize) -> Value {
+    let note = match (verified > 0, omitted > 0) {
+        (true, true) => {
+            "Verified MCP PNG data is omitted from this text record; compatible live requests may carry it separately. Additional invalid, unsupported, or excess images were omitted."
+        }
+        (true, false) => {
+            "Verified MCP PNG data is omitted from this text record; compatible live requests may carry it separately."
+        }
+        _ => "Unsupported, invalid, or excess MCP image data was omitted.",
+    };
+    json!({"verified_pngs": verified, "omitted_images": omitted, "note": note})
+}
+
+fn exact_image_data(text: &str, raw: &HashSet<&str>) -> bool {
+    if raw.is_empty() {
+        return false;
+    }
+    let text = text.trim();
+    raw.contains(text)
+        || text
+            .strip_prefix("data:")
+            .and_then(|url| url.split_once(";base64,"))
+            .is_some_and(|(_, data)| raw.contains(data))
+}
+
+fn redact_image_duplicates(value: &mut Value, raw: &HashSet<&str>) {
+    match value {
+        Value::String(text) if exact_image_data(text, raw) => {
+            *text = PORTABLE_IMAGE_DATA_OMITTED.into();
+        }
+        Value::Array(items) => {
+            for item in items {
+                redact_image_duplicates(item, raw);
+            }
+        }
+        Value::Object(fields) => {
+            fields.retain(|key, item| {
+                if exact_image_data(key, raw) {
+                    return false;
+                }
+                redact_image_duplicates(item, raw);
+                true
+            });
+        }
+        _ => {}
+    }
 }
 
 #[cfg(test)]

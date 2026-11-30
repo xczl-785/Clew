@@ -62,7 +62,7 @@ pub(super) fn configured_request_body(
     config: &super::ConfiguredModelConfig,
     model: &str,
 ) -> Result<Value, ModelError> {
-    configured_request_body_for_service(request, config, model, None)
+    configured_request_body_for_service(request, config, model, None, false)
 }
 
 pub(super) fn fixed_request_body(
@@ -70,8 +70,9 @@ pub(super) fn fixed_request_body(
     config: &super::ConfiguredModelConfig,
     model: &str,
     provider: super::SdkProvider,
+    include_mcp_images: bool,
 ) -> Result<Value, ModelError> {
-    configured_request_body_for_service(request, config, model, Some(provider))
+    configured_request_body_for_service(request, config, model, Some(provider), include_mcp_images)
 }
 
 fn configured_request_body_for_service(
@@ -79,6 +80,7 @@ fn configured_request_body_for_service(
     config: &super::ConfiguredModelConfig,
     model: &str,
     provider: Option<super::SdkProvider>,
+    include_mcp_images: bool,
 ) -> Result<Value, ModelError> {
     let deepseek = provider == Some(super::SdkProvider::DeepSeek);
     let mimo = matches!(
@@ -87,8 +89,23 @@ fn configured_request_body_for_service(
     );
     let go = provider == Some(super::SdkProvider::OpenCodeGo);
     let kimi = provider == Some(super::SdkProvider::Kimi);
-    if !config.reasoning.policy.may_reason() {
-        let mut body = request_body(request, model, config.max_output_tokens, &config.extra_body)?;
+    let scope =
+        config.reasoning.policy.may_reason().then(|| {
+            provider.map_or_else(|| config.responses_scope(), |p| p.responses_scope(config))
+        });
+    let input = super::history_projection::responses_request_input_with_mcp_images(
+        request,
+        scope.as_ref(),
+        include_mcp_images,
+    )?;
+    let mut body = request_body_from_input(
+        request,
+        model,
+        config.max_output_tokens,
+        &config.extra_body,
+        input,
+    )?;
+    if scope.is_none() {
         if deepseek {
             deepseek_request_fields(&mut body);
         }
@@ -97,15 +114,6 @@ fn configured_request_body_for_service(
         }
         return Ok(body);
     }
-    let scope = provider.map_or_else(|| config.responses_scope(), |p| p.responses_scope(config));
-    let input = super::history_projection::responses_request_input(request, Some(&scope))?;
-    let mut body = request_body_from_input(
-        request,
-        model,
-        config.max_output_tokens,
-        &config.extra_body,
-        input,
-    )?;
     body.as_object_mut()
         .expect("request object")
         .remove("reasoning");

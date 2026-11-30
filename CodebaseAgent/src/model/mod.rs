@@ -1,9 +1,10 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 
 use serde_json::{Value, json};
 
-use crate::history::{HistoryEntry, ProviderCallId};
+use crate::history::{CallId, HistoryEntry, ProviderCallId};
+use crate::mcp::image::VerifiedMcpImage;
 use crate::tools::ToolSpec;
 
 mod chat;
@@ -220,6 +221,8 @@ pub struct ModelRequest {
     tools: Vec<ToolSpec>,
     cache_root_thread_id: Option<String>,
     conversation_thread_id: Option<String>,
+    // Memory-only companion to durable text History, populated by the active Turn.
+    mcp_images: HashMap<CallId, Vec<VerifiedMcpImage>>,
 }
 
 impl ModelRequest {
@@ -231,6 +234,7 @@ impl ModelRequest {
             tools,
             cache_root_thread_id: None,
             conversation_thread_id: None,
+            mcp_images: HashMap::new(),
         }
     }
 
@@ -278,7 +282,46 @@ impl ModelRequest {
         &self.tools
     }
 
+    pub(crate) fn with_mcp_images(
+        mut self,
+        images: HashMap<CallId, Vec<VerifiedMcpImage>>,
+    ) -> Self {
+        self.mcp_images = images;
+        self
+    }
+
+    pub(crate) fn has_mcp_images(&self) -> bool {
+        self.projected_mcp_images().next().is_some()
+    }
+
+    pub(crate) fn mcp_images(&self) -> &HashMap<CallId, Vec<VerifiedMcpImage>> {
+        &self.mcp_images
+    }
+
+    fn projected_mcp_images(&self) -> impl Iterator<Item = &VerifiedMcpImage> {
+        self.history
+            .iter()
+            .filter_map(|entry| match entry {
+                HistoryEntry::FunctionCallOutput(output) if !output.is_error() => {
+                    self.mcp_images.get(&output.call_id())
+                }
+                _ => None,
+            })
+            .flatten()
+    }
+
     pub fn encoded_size_bytes(&self) -> usize {
+        let text_bytes = self.encoded_text_size_bytes();
+        self.projected_mcp_images()
+            .fold(text_bytes, |bytes, image| {
+                // Base64 plus data-URL prefix and typed output envelope; ASCII needs no escaping.
+                bytes
+                    .saturating_add(image.png_len().div_ceil(3).saturating_mul(4))
+                    .saturating_add(128)
+            })
+    }
+
+    fn encoded_text_size_bytes(&self) -> usize {
         let history = self
             .history
             .iter()
@@ -575,6 +618,11 @@ impl ModelContentObserver for IgnoreModelContent {
 }
 
 pub trait Model {
+    /// Only opt in when the selected model and transport support typed tool outputs.
+    fn supports_tool_images(&self) -> bool {
+        false
+    }
+
     /// This model can summarize a complete replay and explicitly start a fresh context.
     fn supports_new_context_compaction(&self) -> bool {
         false

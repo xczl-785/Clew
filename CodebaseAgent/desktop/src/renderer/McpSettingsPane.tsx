@@ -779,7 +779,7 @@ function ServerDetails({
         )}
         <div className="cba-mcp-detail-row cba-mcp-resource-permission">
           <div>
-            <h3>允许会话访问文本资源</h3>
+            <h3>允许会话访问资源</h3>
             {resources && pending !== "check" && (
               <p
                 className="cba-mcp-note"
@@ -801,7 +801,7 @@ function ServerDetails({
             className="cba-settings-switch"
             type="checkbox"
             role="switch"
-            aria-label="允许会话访问文本资源"
+            aria-label="允许会话访问资源"
             aria-describedby={resourceHelp}
             data-testid="mcp-allow-resources"
             checked={server.allowResources}

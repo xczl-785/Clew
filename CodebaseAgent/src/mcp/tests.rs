@@ -657,7 +657,7 @@ async fn resources_live_lease_is_opaque_exact_same_owner_and_invalid_after_relis
                 json!({"resources":[
                     {"uri": FIRST, "name": "Safe synthetic note", "mimeType": "text/plain",
                      "description": SECOND, "icons":[{"src":SECOND}], "_meta":{"debug":SECOND}},
-                    {"uri": IMAGE, "name": "Binary", "mimeType": "image/png"}
+                    {"uri": IMAGE, "name": "Binary", "mimeType": "image/jpeg"}
                 ],"nextCursor":"private-page-marker"}),
             ),
             "resources/list" => {
@@ -683,7 +683,10 @@ async fn resources_live_lease_is_opaque_exact_same_owner_and_invalid_after_relis
     assert!(session.specifications().is_empty());
     assert_eq!(session.resource_servers()[0].server_id(), "fixture");
     assert_eq!(
-        session.resource_servers()[0].transport_name(),
+        session
+            .resolve_resource_list("fixture")
+            .unwrap()
+            .transport_name(),
         "streamable_http"
     );
     for method in ["initialize", "notifications/initialized"] {
@@ -888,4 +891,202 @@ async fn resources_reject_mismatched_binary_and_oversized_results_and_retire_lea
         assert!(requests.try_recv().is_err());
         server.abort();
     }
+}
+
+// Independent synthetic 1×1 RGBA PNG (no user assets or image network access).
+const MCP_PNG_FIXTURE: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z1D/HwAF/gJ+XplHqgAAAABJRU5ErkJggg==";
+
+#[test]
+fn typed_png_tool_projection_caps_attempts_and_excludes_raw_portable_data() {
+    use rmcp::model::CallToolResult;
+    let raw_image_url = format!("data:image/png;base64,{MCP_PNG_FIXTURE}");
+    let image = json!({"type":"image", "mimeType":"image/png", "data":MCP_PNG_FIXTURE});
+    let invalid = "mcp-synthetic-invalid-png";
+    let wire: CallToolResult = serde_json::from_value(json!({
+        "content": [
+            {"type":"text","text":"normal tool text"},
+            {"type":"text","text":MCP_PNG_FIXTURE},
+            {"type":"text","text":format!("  {raw_image_url}\n")},
+            {"type":"image","mimeType":"image/jpeg","data":"mcp-synthetic-not-jpeg"},
+            {"type":"image","mimeType":"image/png","data":invalid},
+            image,
+            image
+        ],
+        "structuredContent": {
+            "safe": 42, "duplicates": [MCP_PNG_FIXTURE, {"other":raw_image_url}],
+            (MCP_PNG_FIXTURE): "should-not-survive-duplicate-image-key",
+        }
+    }))
+    .unwrap();
+    let output = transport::project(wire).unwrap();
+    assert_eq!(
+        output.mcp_images().len(),
+        1,
+        "invalid PNG counts as an attempt"
+    );
+    assert_eq!(
+        (
+            output.mcp_images()[0].width(),
+            output.mcp_images()[0].height()
+        ),
+        (1, 1)
+    );
+    let value: Value = serde_json::from_str(output.content()).unwrap();
+    assert_eq!(value["content"][0]["text"], "normal tool text");
+    assert_eq!(value["structuredContent"]["safe"], 42);
+    assert_eq!(value["image_summary"]["verified_pngs"], 1);
+    assert_eq!(value["image_summary"]["omitted_images"], 3);
+    assert!(
+        value["image_summary"]["note"]
+            .as_str()
+            .unwrap()
+            .contains("omitted from this text record")
+    );
+    for raw in [
+        MCP_PNG_FIXTURE,
+        "data:image/png",
+        "mcp-synthetic-not-jpeg",
+        invalid,
+        "should-not-survive-duplicate-image-key",
+    ] {
+        assert!(!output.content().contains(raw));
+        assert!(!format!("{output:?}").contains(raw));
+    }
+}
+
+#[test]
+fn typed_png_tool_projection_limits_attachments_and_keeps_a_portable_image_only_result() {
+    use rmcp::model::{CallToolResult, ContentBlock};
+    let image = ContentBlock::image(MCP_PNG_FIXTURE, "image/png");
+    let accepted = transport::project(CallToolResult::success(vec![
+        image.clone(),
+        image.clone(),
+        image,
+    ]))
+    .unwrap();
+    assert!(!accepted.is_error());
+    assert_eq!(accepted.mcp_images().len(), 2);
+    let metadata: Value = serde_json::from_str(accepted.content()).unwrap();
+    assert_eq!(metadata["image_summary"]["verified_pngs"], 2);
+    assert_eq!(metadata["image_summary"]["omitted_images"], 1);
+    assert!(metadata.get("content").is_none());
+    assert!(!accepted.content().contains(MCP_PNG_FIXTURE));
+
+    let invalid = "fake-png-result";
+    let rejected = transport::project(CallToolResult::success(vec![ContentBlock::image(
+        invalid,
+        "image/png",
+    )]))
+    .unwrap();
+    assert!(!rejected.is_error());
+    assert!(rejected.mcp_images().is_empty());
+    let metadata: Value = serde_json::from_str(rejected.content()).unwrap();
+    assert_eq!(metadata["image_summary"]["verified_pngs"], 0);
+    assert_eq!(metadata["image_summary"]["omitted_images"], 1);
+    assert!(!rejected.content().contains(invalid));
+}
+
+#[tokio::test]
+async fn resources_typed_png_uses_exact_opaque_approved_lease_and_response_mime() {
+    const LISTED: &str = "file:///never-opened-cba-resource-png";
+    const WIRE: &str = "test://mime-on-read";
+    const JPEG: &str = "test://known-unreadable-jpeg";
+    const INVALID: &str = "test://invalid-png";
+    const CONFLICT: &str = "test://conflicting-mime";
+    let (mut config, mut requests, server) = fixture(|request| {
+        if request.method == "DELETE" {
+            return Some(response("200 OK", "", ""));
+        }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => init_resources(request, json!({"resources":{}})),
+            "notifications/initialized" => response("202 Accepted", "", ""),
+            "resources/list" => json_response(
+                request,
+                json!({"resources":[
+                    {"uri":LISTED, "name":"Known PNG", "mimeType":"image/png"},
+                    {"uri":WIRE, "name":"Inferred Kind"},
+                    {"uri":JPEG, "name":"Known JPEG", "mimeType":"image/jpeg"},
+                    {"uri":INVALID, "name":"Unverifiable PNG", "mimeType":"image/png"},
+                    {"uri":CONFLICT, "name":"Conflicting MIME", "mimeType":"image/png"}
+                ]}),
+            ),
+            "resources/read" => {
+                let raw_uri = request.body["params"]["uri"].as_str().unwrap();
+                assert_eq!(request.body["params"], json!({"uri":raw_uri}));
+                let content = match raw_uri {
+                    LISTED => json!({"uri":LISTED, "blob":MCP_PNG_FIXTURE}),
+                    WIRE => json!({"uri":WIRE, "mimeType":"image/png", "blob":MCP_PNG_FIXTURE}),
+                    INVALID => json!({"uri":INVALID, "blob":"fixture-not-really-png"}),
+                    CONFLICT => {
+                        json!({"uri":CONFLICT, "mimeType":"image/jpeg", "blob":MCP_PNG_FIXTURE})
+                    }
+                    _ => panic!("unapproved or known unsupported resource unexpectedly read"),
+                };
+                json_response(request, json!({"contents":[content]}))
+            }
+            _ => panic!("must not fetch or use other resource methods"),
+        })
+    })
+    .await;
+    resources_only(&mut config);
+    let session = McpSession::new(config).unwrap();
+    let cancellation = TurnCancellation::new();
+    session.discover(&cancellation).await.unwrap();
+    for method in ["initialize", "notifications/initialized"] {
+        assert_eq!(recv(&mut requests).await.body["method"], method);
+    }
+    assert!(requests.try_recv().is_err());
+    let list = session.resolve_resource_list("fixture").unwrap();
+    let catalog = session.execute_resource(&list, &cancellation).await;
+    let data: Value = serde_json::from_str(catalog.content()).unwrap();
+    let rows = data["resources"].as_array().unwrap();
+    assert_eq!(recv(&mut requests).await.body["method"], "resources/list");
+    assert_eq!(rows[0]["readable"], true);
+    assert_eq!(rows[1]["readable"], true);
+    assert_eq!(rows[2]["readable"], false);
+    assert!(catalog.mcp_images().is_empty());
+    assert!(session.resolve_resource_read("fixture", LISTED).is_none());
+    assert!(
+        session
+            .resolve_resource_read("fixture", rows[2]["id"].as_str().unwrap())
+            .is_none()
+    );
+    assert!(requests.try_recv().is_err());
+
+    for (index, uri, verified) in [(0, LISTED, 1), (1, WIRE, 1), (3, INVALID, 0)] {
+        let id = rows[index]["id"].as_str().unwrap();
+        let request = session.resolve_resource_read("fixture", id).unwrap();
+        let output = session.execute_resource(&request, &cancellation).await;
+        assert!(!output.is_error());
+        assert_eq!(output.mcp_images().len(), verified);
+        let observed = recv(&mut requests).await;
+        assert_eq!(observed.body["method"], "resources/read");
+        assert_eq!(observed.body["params"]["uri"], uri);
+        assert_eq!(
+            observed
+                .headers
+                .matches("mcp-session-id: fixture-only")
+                .count(),
+            1
+        );
+        let portable: Value = serde_json::from_str(output.content()).unwrap();
+        assert_eq!(portable["id"], id);
+        assert_eq!(portable["image_summary"]["verified_pngs"], verified);
+        assert_eq!(portable["image_summary"]["omitted_images"], 1 - verified);
+        for raw in [MCP_PNG_FIXTURE, uri, "fixture-not-really-png", "data:image"] {
+            assert!(!output.content().contains(raw));
+        }
+    }
+    let conflict = session
+        .resolve_resource_read("fixture", rows[4]["id"].as_str().unwrap())
+        .unwrap();
+    let output = session.execute_resource(&conflict, &cancellation).await;
+    assert_mcp_failure(&output, "McpUnsupportedOutput", true, false);
+    assert!(output.mcp_images().is_empty());
+    assert_eq!(recv(&mut requests).await.body["params"]["uri"], CONFLICT);
+    assert!(session.resource_servers().is_empty());
+    session.shutdown().await;
+    assert_eq!(recv(&mut requests).await.method, "DELETE");
+    assert!(requests.try_recv().is_err());
+    server.abort();
 }

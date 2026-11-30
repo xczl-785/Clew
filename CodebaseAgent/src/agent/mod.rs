@@ -17,6 +17,7 @@ use tokio::sync::watch;
 mod context_compaction;
 mod context_limit;
 mod diagnostics;
+mod mcp_images;
 mod model_sampling;
 mod turn_context;
 use tracing::Instrument;
@@ -28,6 +29,7 @@ pub use tasks::{CompactionOutcome, TaskKind};
 #[cfg(test)]
 mod turn_preparation_tests;
 use context_limit::ContextLimit;
+use mcp_images::McpTurnImages;
 pub use turn_input::{SteerError, TurnInput, TurnInputError, TurnInputHandle};
 
 const CODING_INSTRUCTIONS: &str = include_str!("../prompts/coding.md");
@@ -1286,6 +1288,7 @@ where
         cancellation: &TurnCancellation,
         active: &turn_input::ActiveTurnInput,
         steerable: bool,
+        mcp_images: &mut McpTurnImages,
     ) -> Result<tasks::TaskOutput, TurnError> {
         if !cancellation.is_cancelled()
             && let Some(discovery) = self
@@ -1323,20 +1326,31 @@ where
                 self.refresh_authorized_skills(cancellation).await?;
             }
             self.record_collaboration_input(turn_id)?;
-            let prepared = self.prepare_model_request(turn_id)?;
-            let request_bytes = prepared.encoded_bytes;
-            let request_tokens = prepared.estimated_tokens;
+            let (plain, plain_estimate) = self.build_model_request()?;
             if self.should_auto_compact(
                 *step_sequence,
                 use_compacted_request_once,
-                request_bytes,
-                request_tokens,
+                plain.encoded_bytes,
+                plain.estimated_tokens,
             ) {
-                self.compact_context(turn_id, &prepared, cancellation)
-                    .await?;
+                self.record_prepared_context(turn_id, &plain);
+                // Compaction only sees portable text and replaces the active
+                // history that owned these image companions.
+                mcp_images.discard_attachments();
+                self.compact_context(turn_id, &plain, cancellation).await?;
                 use_compacted_request_once = true;
                 continue;
             }
+            let prepared = self
+                .mcp_image_request(
+                    &plain,
+                    plain_estimate,
+                    *step_sequence,
+                    use_compacted_request_once,
+                    mcp_images,
+                )
+                .unwrap_or(plain);
+            self.record_prepared_context(turn_id, &prepared);
             use_compacted_request_once = false;
             self.check_request_capacity(turn_id, &prepared)?;
             if cancellation.is_cancelled() {
@@ -1435,7 +1449,7 @@ where
 
                     self.commit_call_batch(turn_id, step_id, &calls, assistant_state)?;
 
-                    self.run_tool_batch(turn_id, step_id, &calls, cancellation)
+                    self.run_tool_batch(turn_id, step_id, &calls, cancellation, mcp_images)
                         .await?;
                 }
             }
@@ -1578,22 +1592,38 @@ where
         &mut self,
         turn_id: TurnId,
     ) -> Result<PreparedModelRequest, TurnError> {
+        let (prepared, _) = self.build_model_request()?;
+        self.record_prepared_context(turn_id, &prepared);
+        Ok(prepared)
+    }
+
+    fn build_model_request(&mut self) -> Result<(PreparedModelRequest, Option<u64>), TurnError> {
         let history = self.history.entries().to_vec();
         self.validate_skill_request().map_err(TurnError::from)?;
         let request = self.model_request(history).map_err(TurnError::from)?;
         let encoded_bytes = request.encoded_size_bytes();
-        let estimated_tokens = self
-            .model
-            .estimate_request_tokens(&request)
-            .map(|estimate| {
-                self.token_anchor
-                    .map_or(estimate, |(observed, baseline_estimate)| {
-                        observed
-                            .input_tokens()
-                            .saturating_add(estimate.saturating_sub(baseline_estimate))
-                    })
-            });
-        if let (Some(policy), Some(tokens)) = (self.limits.token_context, estimated_tokens) {
+        let estimate = self.model.estimate_request_tokens(&request);
+        let estimated_tokens = estimate.map(|estimate| {
+            self.token_anchor
+                .map_or(estimate, |(observed, baseline_estimate)| {
+                    observed
+                        .input_tokens()
+                        .saturating_add(estimate.saturating_sub(baseline_estimate))
+                })
+        });
+        Ok((
+            PreparedModelRequest {
+                request,
+                encoded_bytes,
+                estimated_tokens,
+            },
+            estimate,
+        ))
+    }
+
+    fn record_prepared_context(&mut self, turn_id: TurnId, request: &PreparedModelRequest) {
+        if let (Some(policy), Some(tokens)) = (self.limits.token_context, request.estimated_tokens)
+        {
             let source = if self.token_anchor.is_some() {
                 ContextTokenSource::Hybrid
             } else {
@@ -1610,11 +1640,6 @@ where
                 },
             );
         }
-        Ok(PreparedModelRequest {
-            request,
-            encoded_bytes,
-            estimated_tokens,
-        })
     }
 
     fn prepare_single_answer(

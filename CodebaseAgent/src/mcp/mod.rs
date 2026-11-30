@@ -3,6 +3,7 @@
 
 mod config;
 mod connection;
+pub(crate) mod image;
 pub mod oauth;
 mod probe;
 mod resource;
@@ -15,7 +16,7 @@ pub use config::{McpConfig, McpServerConfig, McpStdioConfig, McpTransport};
 pub use probe::{
     McpProbeCleanup, McpProbeReport, McpProbeStatus, McpProbeTool, McpResourceCapability,
 };
-pub use resource::{McpResourceRequest, McpResourceServer};
+pub(crate) use resource::McpResourceRequest;
 
 use crate::{
     ToolResult, ToolSpec, TurnCancellation,
@@ -579,7 +580,7 @@ impl McpSession {
             Ok(result) => {
                 flight.complete();
                 match transport::project(result) {
-                    Ok(output) => ToolResult::success(output),
+                    Ok(output) => output,
                     Err(error) => error.tool_failure(true, false),
                 }
             }

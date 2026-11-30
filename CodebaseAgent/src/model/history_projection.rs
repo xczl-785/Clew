@@ -25,6 +25,7 @@ pub(super) enum Entry {
         id: String,
         name: String,
         content: String,
+        successful_call_id: Option<CallId>,
     },
 }
 
@@ -231,6 +232,7 @@ pub(super) fn project(
                     id,
                     name,
                     content: output.content().to_owned(),
+                    successful_call_id: (!output.is_error()).then(|| output.call_id()),
                 });
             }
         }
@@ -273,7 +275,19 @@ pub(super) fn responses_request_input(
     request: &super::ModelRequest,
     scope: Option<&ResponsesReplayScope>,
 ) -> Result<Vec<Value>, ModelError> {
-    let mut input = responses_input(request.history(), scope)?;
+    responses_request_input_with_mcp_images(request, scope, false)
+}
+
+pub(super) fn responses_request_input_with_mcp_images(
+    request: &super::ModelRequest,
+    scope: Option<&ResponsesReplayScope>,
+    include_mcp_images: bool,
+) -> Result<Vec<Value>, ModelError> {
+    let mut input = responses_input_projected(
+        request.history(),
+        scope,
+        include_mcp_images.then(|| request.mcp_images()),
+    )?;
     if let Some(context) = request.instruction_context() {
         input.insert(0, json!({"role":"user","content":context.render()}));
     }
@@ -284,6 +298,14 @@ pub(super) fn responses_input(
     history: &[HistoryEntry],
     scope: Option<&ResponsesReplayScope>,
 ) -> Result<Vec<Value>, ModelError> {
+    responses_input_projected(history, scope, None)
+}
+
+fn responses_input_projected(
+    history: &[HistoryEntry],
+    scope: Option<&ResponsesReplayScope>,
+    mcp_images: Option<&HashMap<CallId, Vec<crate::mcp::image::VerifiedMcpImage>>>,
+) -> Result<Vec<Value>, ModelError> {
     let mut input = Vec::new();
     for entry in project(history, scope)? {
         match entry {
@@ -291,8 +313,31 @@ pub(super) fn responses_input(
             Entry::Host(text) => input.push(json!({"role":"developer","content":text})),
             Entry::User(text) => input.push(json!({"role":"user","content":text})),
             Entry::Native(items) => input.extend(items),
-            Entry::Output { id, content, .. } => {
-                input.push(json!({"type":"function_call_output","call_id":id,"output":content}))
+            Entry::Output {
+                id,
+                content,
+                successful_call_id,
+                ..
+            } => {
+                let images = mcp_images
+                    .zip(successful_call_id)
+                    .and_then(|(images, call_id)| images.get(&call_id))
+                    .filter(|images| !images.is_empty());
+                let output = match images {
+                    Some(images) => {
+                        let mut items = vec![json!({"type":"input_text","text":content})];
+                        items.extend(images.iter().map(|image| {
+                            json!({
+                                "type": "input_image",
+                                "image_url": image.data_url(),
+                                "detail": "high"
+                            })
+                        }));
+                        Value::Array(items)
+                    }
+                    None => Value::String(content),
+                };
+                input.push(json!({"type":"function_call_output","call_id":id,"output":output}));
             }
             Entry::Assistant(parts) => {
                 for part in parts {

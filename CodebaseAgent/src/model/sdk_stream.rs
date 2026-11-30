@@ -11,6 +11,52 @@ pub(super) fn request_body(
     config: &ConfiguredModelConfig,
     provider: SdkProvider,
 ) -> Result<Value, ModelError> {
+    request_body_with_mcp_images(
+        request,
+        config,
+        provider,
+        supports_mcp_images(config, provider),
+    )
+}
+
+/// A fixed provider, exact normalized route and known model are all required.
+/// Neither a compatible endpoint nor an arbitrary model family prefix is proof.
+pub(super) fn supports_mcp_images(config: &ConfiguredModelConfig, provider: SdkProvider) -> bool {
+    provider == SdkProvider::OpenAI
+        && config.protocol == ModelProtocol::Responses
+        && config.base_url == "https://api.openai.com/v1/"
+        && matches!(
+            config.model_name.as_str(),
+            "gpt-6.2-astra" | "gpt-6.2-sol" | "gpt-5.4"
+        )
+}
+
+pub(super) fn estimate_request_tokens(
+    request: &ModelRequest,
+    config: &ConfiguredModelConfig,
+    provider: SdkProvider,
+) -> Option<u64> {
+    // The provider sees decoded pixels, not base64 text. Keep the existing text
+    // estimate and reserve a conservative budget per ≤1 MP image. This is not usage.
+    const MCP_IMAGE_TOKEN_RESERVE: u64 = 8_192;
+    let text_only = request_body_with_mcp_images(request, config, provider, false).ok()?;
+    let images = if supports_mcp_images(config, provider) {
+        request.projected_mcp_images().count() as u64
+    } else {
+        0
+    };
+    Some(
+        super::chat::estimate_wire_tokens(&text_only)
+            .saturating_add(images.saturating_mul(MCP_IMAGE_TOKEN_RESERVE)),
+    )
+}
+
+fn request_body_with_mcp_images(
+    request: &ModelRequest,
+    config: &ConfiguredModelConfig,
+    provider: SdkProvider,
+    include_mcp_images: bool,
+) -> Result<Value, ModelError> {
     let name = genai::ModelName::from(config.model_name.as_str());
     let (_, name) = name.namespace_and_name();
     let (suffix_effort, parsed_name) = genai::chat::ReasoningEffort::from_model_name(name);
@@ -29,9 +75,13 @@ pub(super) fn request_body(
             &json!({}),
             &config.reasoning,
         )?,
-        ModelProtocol::Responses => {
-            super::responses::fixed_request_body(request, config, wire_name, provider)?
-        }
+        ModelProtocol::Responses => super::responses::fixed_request_body(
+            request,
+            config,
+            wire_name,
+            provider,
+            include_mcp_images,
+        )?,
     };
     match config.protocol {
         ModelProtocol::ChatCompletions => {
@@ -87,6 +137,17 @@ pub(super) fn request_body(
     Ok(body)
 }
 
+pub(super) fn has_mcp_images(body: &Value) -> bool {
+    body["input"].as_array().into_iter().flatten().any(|entry| {
+        entry["type"] == "function_call_output"
+            && entry["output"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|item| item["type"] == "input_image")
+    })
+}
+
 pub(super) async fn send(
     client: &reqwest::Client,
     endpoint: &str,
@@ -116,6 +177,13 @@ pub(super) async fn send(
         .map_err(super::chat_wire::transport_error)?;
     if !response.status().is_success() {
         let status = response.status().as_u16();
+        if response.status().is_redirection() && has_mcp_images(body) {
+            return Err(ModelError::new(
+                ModelErrorKind::RequestRejected,
+                "fixed provider redirected a request containing MCP images",
+            )
+            .with_facts(super::ModelFailureFacts::HttpStatus(status)));
+        }
         if status == 400 {
             let mut bytes = Vec::new();
             while let Ok(Some(chunk)) = response.chunk().await {
