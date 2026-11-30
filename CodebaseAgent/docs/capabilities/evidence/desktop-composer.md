@@ -26,3 +26,9 @@
 这些截图基于改文案前冻结的包；随后独立视觉反馈改短「首次发送时 / 下次续写时」以及窄窗维持「模型 / 默认权限」的可见文字。Native 测试预置的只有文件选择和原生确认返回，图片展示真实 Electron 渲染，无用户数据。IME 验的是原生包收到模拟 composition/229 事件不会误发，**未实测系统级中文输入法**。Windows 原生标题栏和 Windows 安装仍未运行。
 
 复跑：在 desktop 工作目录，指定 `CBA_QA_TMPDIR` 和 `node test/e2e/desktop-composer-check.mjs --packaged … --cli … --fixtures "$PWD/test/e2e" --artifacts … --layout-evidence`。CLI 使用随包对应的独立安装路径；模型全走合成夹具，不需要 API Key。
+
+## 最终整合包
+
+真实 Mac 包代码 `20119ba883d975de76b9a0621d6b42e60e023909`，严格验证本地签名；asar SHA-256 `44dad43a8dbe186c9f7507c35d457d9e4ea3a3298845343e5b10b964aaa643d5`，随包 Rust 与上一份一致。整合实窗 **45/45**：输入栏 7、窄窗防误发 5、项目多展开 3、共享会话生命周期 14、工作台回归 11、查找/用量/审批 5。宿主 19/19；三套隔离浏览器分别为 19、9、8，另有类型、格式、构建检查。这些分母互不冒充 Windows 或系统级输入法实测。
+
+[820px 常态历史三栏](desktop-composer-images/03-820-three-panes-with-composer.png) · [820px 新对话三栏、两项新标签](desktop-composer-images/05-820-three-panes-fresh-model-permission-labels.png) · [680px 上方分屏审阅不挡键入和工具栏](desktop-composer-images/04-680-stacked-review-with-composer.png)。窄窗实测路径不能因为审阅先出现便视作遮盖；验证的是边界不重叠且可真实键入、打开「＋」。引用测试以真实按键恢复/编辑并先确认夹具草稿已持久化，再量得文件只插在光标位置，不读内容或发消息。

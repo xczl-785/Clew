@@ -289,8 +289,39 @@ try {
     "composer picker opens the selected physical folder/worktree; two project drafts stay separate, without any send",
   );
 
-  await input().fill("Inspect  please.");
+  const caretText = "Inspect  please.";
+  await input().click();
+  await page.keyboard.press("Meta+a");
+  await page.keyboard.type(caretText);
+  await wait(async () => {
+    const local = JSON.parse(
+      await readFile(path.join(f.userData, "desktop-state-v1.json"), "utf8"),
+    );
+    return Object.values(local.ui.drafts).includes(caretText);
+  }, "actual keyboard text committed to the isolated draft");
+  assert.equal(await input().inputValue(), caretText);
+  await page
+    .getByRole("heading", { name: "从哪里开始？", exact: true })
+    .click();
+  assert.equal(
+    await input().evaluate((el) => el === document.activeElement),
+    false,
+  );
+  await input().click();
+  assert.equal(await input().inputValue(), caretText);
   await input().evaluate((el) => el.setSelectionRange(8, 8));
+  const beforeRef = await input().evaluate((el) => ({
+    value: el.value,
+    start: el.selectionStart,
+    end: el.selectionEnd,
+    focused: el === document.activeElement,
+  }));
+  assert.deepEqual(beforeRef, {
+    value: caretText,
+    start: 8,
+    end: 8,
+    focused: true,
+  });
   await by("composer-add").click();
   await by("composer-reference").click();
   await wait(
@@ -314,6 +345,11 @@ try {
   await skills.waitFor({ state: "hidden" });
   output(
     "plus menu inserts one relative path at the caret without upload, and opens genuine project skills",
+    {
+      priorProjectDraft: aDraft,
+      beforeReference: beforeRef,
+      afterReference: await input().inputValue(),
+    },
   );
 
   await by("composer-permission").click();
@@ -519,6 +555,23 @@ try {
     );
     await snapshot();
     await screenshot("03-820-three-panes-with-composer");
+    await nav().getByTestId("new-thread").click();
+    if (!(await review.isVisible())) await by("review-toggle").click();
+    if (!(await review.getByLabel("文件差异").isVisible())) await file.click();
+    await review.getByLabel("文件差异").waitFor();
+    await by("composer-permission")
+      .getByText("默认权限", { exact: true })
+      .waitFor();
+    await by("composer-model")
+      .getByText("模型", { exact: true })
+      .filter({ visible: true })
+      .waitFor();
+    await snapshot();
+    await screenshot("05-820-three-panes-fresh-model-permission-labels");
+    await thread(first.id).click();
+    await timeline().getByText(firstText, { exact: true }).waitFor();
+    if (!(await review.isVisible())) await by("review-toggle").click();
+    if (!(await review.getByLabel("文件差异").isVisible())) await file.click();
 
     await resize(680, 680);
     if ((await sidebar.getAttribute("aria-expanded")) === "true")
@@ -526,15 +579,21 @@ try {
     const dock = await review.boundingBox(),
       chat = await page.locator(".conversation").boundingBox();
     assert(
-      dock && chat && dock.y >= chat.y + chat.height - 2,
-      "680px Review is stacked below rather than modal over conversation",
+      dock && chat && dock.y + dock.height <= chat.y + 2,
+      "680px Review should be stacked above rather than covering conversation",
     );
     await snapshot();
-    // A real hover exposes full bubble names if the tight toolbar only shows icons.
-    await by("composer-add").hover();
+    await input().click();
+    await page.keyboard.type("QA native 680px draft");
+    assert.equal(await input().inputValue(), "QA native 680px draft");
+    await by("composer-add").click();
+    await by("composer-reference").waitFor();
+    await page.keyboard.press("Escape");
+    await by("composer-reference").waitFor({ state: "hidden" });
+    await input().fill("");
     await screenshot("04-680-stacked-review-with-composer");
     output(
-      "820px remains three side-by-side panes and 680px keeps the toolbar readable above the stacked review",
+      "820px keeps three columns, model and permission labels on a new draft; 680px stacks Review and keeps the real toolbar and typing usable",
     );
   }
   assert.deepEqual(errors, []);
