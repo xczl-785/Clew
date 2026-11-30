@@ -68,7 +68,7 @@ export function UsagePanel({ projectId, threadId, close }: Props) {
   return (
     <Dialog
       label="用量"
-      description="只显示当前对话主线程已记录的 token，不代表费用、余额或订阅额度。桌面暂不显示当前上下文占用或剩余容量。"
+      description="只显示当前对话主线程已记录的 token，不代表费用、余额或订阅额度。当前连接有上下文测量时，可在输入框旁查看最近估算；不计入此处的累计用量。"
       size="regular"
       close={close}
     >

@@ -178,3 +178,146 @@ test("context phase clears on session end or new turn even without a compaction 
     false,
   );
 });
+
+const contextIdentity = { thread: "A", session: "ctx-main", turn: 0 };
+const modelInput = {
+  tokens: 48_000,
+  input_capacity_tokens: 100_000,
+  auto_compact_limit_tokens: 80_000,
+  source: "hybrid",
+};
+const measured = (seq, props = {}) =>
+  ev(seq, "context_tokens_measured", {
+    ...contextIdentity,
+    context: modelInput,
+    ...props,
+  });
+
+test("only reliable current thread, session and turn may publish an input measurement", () => {
+  assert.equal(initial().contextMeasurement, null);
+  assert.equal(fromWire(initial(), measured(1)).contextMeasurement, null);
+  const started = fromWire(initial(), ev(1, "turn_started", contextIdentity));
+  assert.equal(started.contextMeasurement, null);
+  assert.equal(fromWire(started, measured(0)).contextMeasurement, null);
+  for (const bad of [
+    { thread: "other" },
+    { session: "other" },
+    { turn: 1 },
+    { turn: "0" },
+  ]) {
+    const ignored = fromWire(started, measured(3, bad));
+    assert.equal(ignored.contextMeasurement, null);
+    assert.equal(ignored.thread, "A");
+  }
+  const valid = fromWire(started, measured(3));
+  assert.deepEqual(valid.contextMeasurement, {
+    ...contextIdentity,
+    tokens: 48_000,
+    capacity: 100_000,
+    compactionLimit: 80_000,
+    source: "hybrid",
+  });
+  assert.equal(valid.messages.length, 0);
+  assert.equal(dispatchPolicy(measured(3), 1), "none");
+  assert.equal(fromWire(valid, measured(2, { context: null })), valid);
+  assert.equal(fromWire(valid, measured(3, { context: null })), valid);
+  assert.equal(
+    fromWire(valid, measured(4, { session: "other" })).contextMeasurement,
+    valid.contextMeasurement,
+  );
+  const idle = fromWire(
+    valid,
+    ev(4, "turn_result", { ...contextIdentity, outcome: "completed" }),
+  );
+  assert.equal(idle.contextMeasurement, valid.contextMeasurement);
+  assert.equal(
+    fromWire(idle, measured(5, { context: null })).contextMeasurement,
+    valid.contextMeasurement,
+  );
+  assert.equal(
+    fromWire(idle, { kind: "disconnected" }).contextMeasurement,
+    null,
+  );
+});
+
+test("new turns, compaction attempts, and disconnect invalidate the old context sample", () => {
+  const settled = fromWire(
+    fromWire(initial(), ev(1, "turn_started", contextIdentity)),
+    measured(2),
+  );
+  for (const eventType of ["compaction_succeeded", "compaction_failed"]) {
+    const compacting = fromWire(
+      settled,
+      ev(3, "compaction_started", contextIdentity),
+    );
+    assert.equal(compacting.contextMeasurement, null);
+    assert.equal(fromWire(compacting, measured(4)).contextMeasurement, null);
+    const compacted = fromWire(compacting, ev(5, eventType, contextIdentity));
+    assert.equal(compacted.contextMeasurement, null);
+    assert.equal(fromWire(compacted, measured(4)).contextMeasurement, null);
+    assert.equal(
+      fromWire(
+        compacted,
+        measured(6, {
+          context: { ...modelInput, tokens: 18_000, source: "estimated" },
+        }),
+      ).contextMeasurement.tokens,
+      18_000,
+    );
+  }
+  const nextTurn = fromWire(
+    settled,
+    ev(3, "turn_started", { ...contextIdentity, turn: 1 }),
+  );
+  assert.equal(nextTurn.contextMeasurement, null);
+  assert.equal(fromWire(nextTurn, measured(4)).contextMeasurement, null);
+  const reconnected = fromWire(
+    fromWire(settled, { kind: "disconnected" }),
+    ev(3, "turn_started", { ...contextIdentity, session: "new-session" }),
+  );
+  assert.equal(fromWire(reconnected, measured(4)).contextMeasurement, null);
+});
+
+test("context numbers validate and are not fabricated when the measured event lacks a valid projection", () => {
+  const valid = fromWire(
+    fromWire(initial(), ev(1, "turn_started", contextIdentity)),
+    measured(2),
+  );
+  for (const context of [
+    undefined,
+    {},
+    { ...modelInput, tokens: -1 },
+    { ...modelInput, tokens: 2 ** 53 },
+    { ...modelInput, tokens: "48000" },
+    { ...modelInput, input_capacity_tokens: 0 },
+    { ...modelInput, source: "total_usage" },
+  ]) {
+    assert.equal(
+      fromWire(valid, measured(3, { context })).contextMeasurement,
+      null,
+    );
+  }
+  const over = fromWire(
+    valid,
+    measured(3, {
+      context: {
+        ...modelInput,
+        tokens: 120_000,
+        auto_compact_limit_tokens: 100_001,
+      },
+    }),
+  );
+  assert.equal(over.contextMeasurement.tokens, 120_000);
+  assert.equal(over.contextMeasurement.compactionLimit, undefined);
+  const empty = fromWire(
+    valid,
+    measured(3, {
+      context: {
+        ...modelInput,
+        tokens: 0,
+        auto_compact_limit_tokens: undefined,
+      },
+    }),
+  );
+  assert.equal(empty.contextMeasurement.tokens, 0);
+});

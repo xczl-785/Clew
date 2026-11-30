@@ -2,7 +2,8 @@ use super::wire::{self, Command, Frame, HumanDecision, Request};
 use crate::application_host::{ApprovalPort, EscapePort, SessionPort, TurnCompletion, TurnRequest};
 use codebase_agent::approvals::{ApprovalMode, ApprovalRequest, Decision};
 use codebase_agent::{
-    Compactor, Model, RunObservation, ToolExecutor, TraceEvent, TurnError, TurnInput,
+    Compactor, ContextTokenSource, Model, RunObservation, ToolExecutor, TraceEvent, TurnError,
+    TurnInput,
 };
 use futures::{FutureExt, StreamExt};
 use serde_json::{Value, json};
@@ -657,6 +658,33 @@ fn project(transport: &Transport, event: RunObservation) -> Option<(Value, bool)
     }
 }
 
+// A narrow presentation-only projection. Never serialize the full TraceEvent,
+// request, history, configuration, or provider-usage record here.
+fn context_projection(
+    tokens: u64,
+    input_capacity_tokens: u64,
+    threshold_tokens: u64,
+    source: ContextTokenSource,
+) -> Option<Value> {
+    const MAX_EXACT_JS_INTEGER: u64 = (1 << 53) - 1;
+    if tokens > MAX_EXACT_JS_INTEGER
+        || input_capacity_tokens > MAX_EXACT_JS_INTEGER
+        || threshold_tokens == 0
+        || threshold_tokens > input_capacity_tokens
+    {
+        return None;
+    }
+    Some(json!({
+        "tokens": tokens,
+        "input_capacity_tokens": input_capacity_tokens,
+        "auto_compact_limit_tokens": threshold_tokens,
+        "source": match source {
+            ContextTokenSource::Estimated => "estimated",
+            ContextTokenSource::Hybrid => "hybrid",
+        },
+    }))
+}
+
 fn event_data(event: RunObservation) -> Projection {
     use Projection::{Preview, Required};
     match event {
@@ -757,9 +785,19 @@ fn event_data(event: RunObservation) -> Projection {
                 | TraceEvent::ToolRejected { call_id } => Some(call_id.value()),
                 _ => None,
             };
-            Required(
-                json!({"type":name,"thread":record.thread_id().as_str(),"session":record.session_id().as_str(),"turn":record.turn_id().value(),"step":record.step_id().map(|step|step.value()),"call":call}),
-            )
+            let mut body = json!({"type":name,"thread":record.thread_id().as_str(),"session":record.session_id().as_str(),"turn":record.turn_id().value(),"step":record.step_id().map(|step|step.value()),"call":call});
+            if let TraceEvent::ContextTokensMeasured {
+                tokens,
+                input_capacity_tokens,
+                threshold_tokens,
+                source,
+            } = record.event()
+                && let Some(context) =
+                    context_projection(*tokens, *input_capacity_tokens, *threshold_tokens, *source)
+            {
+                body["context"] = context;
+            }
+            Required(body)
         }
         RunObservation::ToolInvocation {
             turn_id,
@@ -997,5 +1035,30 @@ mod tests {
             answer(Some(&approval), &mut sent, id, HumanDecision::Once),
             Err("unknown_approval")
         );
+    }
+}
+
+#[cfg(test)]
+mod context_projection_tests {
+    use super::*;
+
+    #[test]
+    fn token_observation_keeps_real_over_capacity_values_and_omits_inexact_integers() {
+        use ContextTokenSource::{Estimated, Hybrid};
+
+        assert_eq!(
+            context_projection(0, 100, 80, Estimated),
+            Some(
+                json!({"tokens":0,"input_capacity_tokens":100,"auto_compact_limit_tokens":80,"source":"estimated"})
+            )
+        );
+        assert_eq!(
+            context_projection(102, 100, 80, Hybrid).unwrap()["tokens"],
+            102
+        );
+        assert!(context_projection(1 << 53, 100, 80, Hybrid).is_none());
+        assert!(context_projection(1, 1 << 53, 80, Estimated).is_none());
+        assert!(context_projection(1, 79, 80, Estimated).is_none());
+        assert!(context_projection(0, 0, 0, Estimated).is_none());
     }
 }

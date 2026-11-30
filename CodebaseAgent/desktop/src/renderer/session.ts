@@ -16,6 +16,15 @@ export type Approval = {
   extra: unknown;
   policy: unknown;
 };
+type ContextOwner = { thread: string; session: string; turn: number };
+export type ContextMeasurement = {
+  tokens: number;
+  capacity: number;
+  compactionLimit?: number;
+  source: "estimated" | "hybrid";
+};
+type ScopedContextMeasurement = ContextOwner & ContextMeasurement;
+
 export type Live = {
   thread: string;
   turn: number | null;
@@ -29,13 +38,9 @@ export type Live = {
   lastSeq: number;
   childCatalogRevision: number;
   childCatalogTouched: boolean;
-  // Informational phase only; never infer context size or keep this in history.
-  contextCompaction: {
-    thread: string;
-    session: string;
-    turn: number;
-    active: boolean;
-  } | null;
+  // Runtime facts are private to this connection, never inferred or restored.
+  contextCompaction: (ContextOwner & { active: boolean }) | null;
+  contextMeasurement: ScopedContextMeasurement | null;
   outcome: string;
 };
 export const initial = (): Live => ({
@@ -52,6 +57,7 @@ export const initial = (): Live => ({
   childCatalogRevision: 0,
   childCatalogTouched: false,
   contextCompaction: null,
+  contextMeasurement: null,
   outcome: "",
 });
 export const obj = (v: unknown): Record<string, unknown> =>
@@ -61,6 +67,47 @@ const changesChildCatalog = (tool: unknown) =>
   tool === "spawn_agent" || tool === "close_agent";
 const num = (v: unknown) =>
   typeof v === "number" && Number.isSafeInteger(v) ? v : 0;
+function readContextMeasurement(input: unknown): ContextMeasurement | null {
+  const raw = obj(input);
+  const tokens = num(raw.tokens);
+  const capacity = num(raw.input_capacity_tokens);
+  const compactionLimit = num(raw.auto_compact_limit_tokens);
+  const source = raw.source;
+  if (
+    tokens !== raw.tokens ||
+    tokens < 0 ||
+    capacity <= 0 ||
+    (source !== "estimated" && source !== "hybrid")
+  )
+    return null;
+  return {
+    tokens,
+    capacity,
+    source,
+    ...(compactionLimit > 0 && compactionLimit <= capacity
+      ? { compactionLimit }
+      : {}),
+  };
+}
+
+function matchingContextTurn(
+  s: Live,
+  event: Record<string, unknown>,
+  seq: number,
+) {
+  const scope = s.contextCompaction;
+  return seq > 0 &&
+    s.status === "running" &&
+    scope &&
+    s.thread === scope.thread &&
+    s.turn === scope.turn &&
+    event.thread === scope.thread &&
+    event.session === scope.session &&
+    event.turn === scope.turn
+    ? scope
+    : null;
+}
+
 export function detail(v: unknown): string {
   if (v == null) return "";
   if (typeof v === "string") return v;
@@ -78,6 +125,7 @@ export function fromWire(s: Live, input: unknown): Live {
       status: "closed",
       turn: null,
       contextCompaction: null,
+      contextMeasurement: null,
       asks: [],
       preview: "",
       process: "",
@@ -144,32 +192,40 @@ export function fromWire(s: Live, input: unknown): Live {
           seq > 0 && thread && session && e.turn === turn && turn >= 0
             ? { thread, session, turn, active: false }
             : null,
+        contextMeasurement: null,
         preview: "",
         process: "",
       };
     }
     case "turn_finishing":
       return { ...next, status: "finishing", contextCompaction: null };
+    case "context_tokens_measured": {
+      const scope = matchingContextTurn(s, e, seq);
+      if (!scope || scope.active) return seq > 0 ? { ...s, lastSeq: seq } : s;
+      const sample = readContextMeasurement(e.context);
+      return {
+        ...next,
+        contextMeasurement: sample
+          ? {
+              thread: scope.thread,
+              session: scope.session,
+              turn: scope.turn,
+              ...sample,
+            }
+          : null,
+      };
+    }
     case "compaction_started":
     case "compaction_succeeded":
     case "compaction_failed": {
-      const scope = s.contextCompaction;
-      if (
-        seq <= 0 ||
-        s.status !== "running" ||
-        !scope ||
-        e.thread !== scope.thread ||
-        e.session !== scope.session ||
-        e.turn !== scope.turn ||
-        s.turn !== scope.turn
-      )
-        return seq > 0 ? { ...s, lastSeq: seq } : s;
+      const scope = matchingContextTurn(s, e, seq);
+      if (!scope) return seq > 0 ? { ...s, lastSeq: seq } : s;
       return {
         ...next,
-        contextCompaction: {
-          ...scope,
-          active: t === "compaction_started",
-        },
+        contextCompaction: { ...scope, active: t === "compaction_started" },
+        // The pre-compaction measurement describes an earlier assembled input.
+        // Success and failure are phase signals, not replacement measurements.
+        contextMeasurement: null,
       };
     }
     case "input_recorded":

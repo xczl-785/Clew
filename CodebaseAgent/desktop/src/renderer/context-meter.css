@@ -1,0 +1,48 @@
+.context-meter-track,
+.context-meter-arc {
+  fill: none;
+  stroke-width: 2;
+}
+.context-meter-track {
+  stroke: var(--border-control);
+}
+.context-meter-arc {
+  stroke: currentColor;
+  stroke-linecap: round;
+}
+.compose-context-control[data-overflow] {
+  color: var(--intent-warn);
+}
+.context-meter-value,
+.context-meter-details dd {
+  font-variant-numeric: tabular-nums;
+}
+.context-meter-details dl {
+  margin: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+.context-meter-details dl > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.context-meter-details dt {
+  color: var(--text-muted);
+}
+.context-meter-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-align: end;
+}
+.context-meter-details .context-meter-overflow dt,
+.context-meter-details .context-meter-overflow dd {
+  color: var(--intent-warn);
+}
+@container compose-width (max-width: 400px) {
+  .compose-context-control .context-meter-value {
+    display: none;
+  }
+}

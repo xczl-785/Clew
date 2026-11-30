@@ -859,3 +859,232 @@ async fn desktop_reasoning_cas_is_loaded_only_at_the_next_turn_on_the_same_conne
     bounded(client.close()).await.unwrap();
     bounded(model).await.unwrap();
 }
+
+#[tokio::test]
+async fn context_projection_follows_real_preflight_compaction_and_usage_stays_separate() {
+    async fn model_request(listener: &TcpListener) -> (Value, tokio::net::tcp::OwnedWriteHalf) {
+        let (socket, _) = listener.accept().await.unwrap();
+        let (read, write) = socket.into_split();
+        let mut read = BufReader::new(read);
+        let mut line = String::new();
+        read.read_line(&mut line).await.unwrap();
+        assert!(line.starts_with("POST /v1/chat/completions "));
+        let mut length = None;
+        loop {
+            line.clear();
+            assert_ne!(read.read_line(&mut line).await.unwrap(), 0);
+            if line == "\r\n" {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':') {
+                assert!(!name.eq_ignore_ascii_case("authorization"));
+                if name.eq_ignore_ascii_case("content-length") {
+                    length = Some(value.trim().parse().unwrap());
+                }
+            }
+        }
+        let mut body = vec![0; length.unwrap()];
+        read.read_exact(&mut body).await.unwrap();
+        (serde_json::from_slice(&body).unwrap(), write)
+    }
+    async fn answer(
+        request: Value,
+        mut write: tokio::net::tcp::OwnedWriteHalf,
+        text: &str,
+        input: u64,
+    ) {
+        let usage = json!({"prompt_tokens":input,"completion_tokens":7,"total_tokens":input+7});
+        let (mime, body) = if request["stream"] == true {
+            let delta = json!({"id":"context-fixture","object":"chat.completion.chunk","created":1,"model":"fixture",
+                "choices":[{"index":0,"delta":{"role":"assistant","content":text},"finish_reason":"stop"}]});
+            let counts = json!({"id":"context-fixture","object":"chat.completion.chunk","created":1,"model":"fixture",
+                "choices":[],"usage":usage});
+            (
+                "text/event-stream",
+                format!("data: {delta}\n\ndata: {counts}\n\ndata: [DONE]\n\n"),
+            )
+        } else {
+            ("application/json", json!({"id":"context-fixture","object":"chat.completion","created":1,"model":"fixture",
+                "choices":[{"index":0,"message":{"role":"assistant","content":text},"finish_reason":"stop","logprobs":null}],
+                "usage":usage}).to_string())
+        };
+        write.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+    }
+    async fn through(client: &mut Client, kind: &str, facts: &mut Vec<Value>) {
+        bounded(async {
+            while let Some(frame) = client.next_event().await {
+                if let Frame::Event { seq, event } = frame {
+                    if seq > 0 {
+                        assert_eq!(seq, facts.len() as u64 + 1);
+                        let found = event["type"] == kind;
+                        facts.push(event);
+                        if found {
+                            return;
+                        }
+                    } else {
+                        assert!(event.get("context").is_none());
+                    }
+                }
+            }
+            panic!("stdio stream ended before {kind}");
+        })
+        .await;
+    }
+
+    let fixture = Fixture::new();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    fs::write(
+        fixture.0.join("config.json"),
+        json!({"models":{"default_profile":"fixture",
+        "services":{"fixture":{"base_url":format!("http://{address}/v1"),"auth":{"type":"none"}}},
+        "profiles":{"fixture":{"service":"fixture","model":"fixture","protocol":"chat_completions",
+            "context_window_tokens":65536,"max_output_tokens":1024,"output_reserve_tokens":1024,
+            "compact_threshold_tokens":40000,"connect_timeout_seconds":2,"wait_notice_seconds":1,
+            "read_timeout_seconds":6,"request_deadline_seconds":10}}}})
+        .to_string(),
+    )
+    .unwrap();
+    let (waiting, second_request) = oneshot::channel();
+    let (release, steered) = oneshot::channel();
+    let model = tokio::spawn(async move {
+        let (request, write) = model_request(&listener).await;
+        answer(request, write, "First answer", 42_000).await;
+        let (request, write) = model_request(&listener).await;
+        assert!(request.to_string().contains("SYNTHETIC_CONTEXT_SECOND"));
+        waiting.send(()).unwrap();
+        steered.await.unwrap();
+        answer(request, write, "Second answer, before compaction", 44_000).await;
+        let (request, write) = model_request(&listener).await;
+        assert!(request.to_string().contains("SYNTHETIC_CONTEXT_STEER"));
+        assert!(
+            request
+                .get("tools")
+                .is_none_or(|x| x.as_array().is_some_and(Vec::is_empty))
+        );
+        answer(request, write, "SYNTHETIC_COMPACTED_SUMMARY", 55_000).await;
+        let (request, write) = model_request(&listener).await;
+        assert!(request.to_string().contains("SYNTHETIC_COMPACTED_SUMMARY"));
+        assert!(!request.to_string().contains("SYNTHETIC_CONTEXT_SECOND"));
+        answer(request, write, "Third answer, using compressed context", 73).await;
+    });
+
+    let mut client = Client::spawn(fixture.process(), 8).unwrap();
+    let hello = bounded(client.request(Command::HelloIdentity { version: VERSION }))
+        .await
+        .unwrap();
+    assert!(hello["restored"].is_null() && hello.get("context").is_none());
+    let mut facts = Vec::new();
+    bounded(client.request(Command::Start {
+        input_id: "first".into(),
+        text: "First question".into(),
+    }))
+    .await
+    .unwrap();
+    through(&mut client, "turn_result", &mut facts).await;
+    assert_eq!(facts.last().unwrap()["outcome"], "completed");
+    let first_turn_end = facts.len();
+
+    bounded(client.request(Command::Start {
+        input_id: "second".into(),
+        text: "SYNTHETIC_CONTEXT_SECOND".into(),
+    }))
+    .await
+    .unwrap();
+    through(&mut client, "turn_started", &mut facts).await;
+    let second = facts.last().unwrap().clone();
+    bounded(second_request).await.unwrap();
+    bounded(client.request(Command::Steer {
+        turn: second["turn"].as_u64().unwrap(),
+        input_id: "steer".into(),
+        text: "SYNTHETIC_CONTEXT_STEER".into(),
+    }))
+    .await
+    .unwrap();
+    release.send(()).unwrap();
+    through(&mut client, "turn_result", &mut facts).await;
+    assert_eq!(facts.last().unwrap()["outcome"], "completed");
+    bounded(model).await.unwrap();
+
+    let has_context_type = |v: &Value| v["type"] == "context_tokens_measured";
+    for event in &facts {
+        assert_eq!(
+            event.get("context").is_some(),
+            has_context_type(event),
+            "{event}"
+        );
+        if has_context_type(event) {
+            assert_eq!(event.as_object().unwrap().len(), 7); // existing six keys and context
+            assert_eq!(event["context"].as_object().unwrap().len(), 4);
+            assert_eq!(event["context"]["input_capacity_tokens"], 64_512);
+            assert_eq!(event["context"]["auto_compact_limit_tokens"], 40_000);
+            assert!(!event.to_string().contains("SYNTHETIC"));
+        }
+    }
+    let first = facts[..first_turn_end]
+        .iter()
+        .find(|v| has_context_type(v))
+        .unwrap();
+    assert_eq!(first["context"]["source"], "estimated");
+    let second_facts = &facts[first_turn_end..];
+    let start = second_facts
+        .iter()
+        .position(|e| e["type"] == "compaction_started")
+        .unwrap();
+    let commit = second_facts
+        .iter()
+        .position(|e| e["type"] == "compaction_succeeded")
+        .unwrap();
+    assert!(start < commit);
+    assert!(!second_facts[start..=commit].iter().any(has_context_type));
+    let prior = second_facts[..start]
+        .iter()
+        .rfind(|v| has_context_type(v))
+        .unwrap();
+    let after = second_facts[commit + 1..]
+        .iter()
+        .find(|v| has_context_type(v))
+        .unwrap();
+    assert_eq!(prior["context"]["source"], "hybrid");
+    assert_eq!(after["context"]["source"], "estimated");
+    let before_tokens = prior["context"]["tokens"].as_u64().unwrap();
+    let after_tokens = after["context"]["tokens"].as_u64().unwrap();
+    assert!(before_tokens >= 40_000 && after_tokens < before_tokens);
+    for event in [prior, after] {
+        for id in ["thread", "session", "turn"] {
+            assert_eq!(event[id], second[id]);
+        }
+        assert!(
+            event["step"].is_null(),
+            "preflight predates the assigned step"
+        );
+    }
+
+    bounded(client.request(Command::Close)).await.unwrap();
+    bounded(client.close()).await.unwrap();
+    let mut data = fixture
+        .command()
+        .arg("desktop-data")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let query = json!({"op":"usage","repo":fixture.0.join("repo"),"id":second["thread"]});
+    data.stdin
+        .take()
+        .unwrap()
+        .write_all(query.to_string().as_bytes())
+        .await
+        .unwrap();
+    let result = bounded(data.wait_with_output()).await.unwrap();
+    assert!(result.status.success());
+    let usage: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(usage["requests"], "3");
+    assert_eq!(usage["input"], "86073");
+    assert_eq!(usage["last"]["input"], "73");
+    assert!(usage.get("context").is_none() && usage["last"].get("context").is_none());
+    assert_ne!(
+        after_tokens, 73,
+        "the preflight estimate is not the last provider report"
+    );
+}

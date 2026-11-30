@@ -144,7 +144,7 @@ async function recordedUsage() {
     await waitText(metrics, "31");
   }
   await waitText(usage(), /不代表.*费用.*余额.*额度/);
-  await waitText(usage(), /暂不显示当前上下文占用或剩余容量/);
+  await waitText(usage(), /可在输入框旁查看最近估算.*不计入此处的累计用量/);
   assert(!(await p.innerText()).includes("TOOLARGONLYCANARY"));
 }
 const timeline = () => page.getByLabel("会话记录", { exact: true });

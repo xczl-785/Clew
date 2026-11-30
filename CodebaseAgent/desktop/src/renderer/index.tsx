@@ -824,6 +824,14 @@ function Conversation({
                   project={project}
                   projects={composerProjects}
                   sharedSettings={composerSettings}
+                  contextMeasurement={
+                    hasOwner &&
+                    s.contextMeasurement &&
+                    s.contextMeasurement.thread === s.thread &&
+                    (!v?.tid || v.tid === s.contextMeasurement.thread)
+                      ? s.contextMeasurement
+                      : undefined
+                  }
                   fresh={!v?.tid && !s.thread && !hasOwner && empty}
                   locked={lockedHistory}
                   connected={hasOwner}
