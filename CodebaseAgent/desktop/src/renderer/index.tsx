@@ -15,6 +15,7 @@ import type {
   Settings,
   ShellUI,
   Decision,
+  NotificationTarget,
 } from "../shared";
 import { Ask, Dialog, IB, Icon, Mark, Message, Rich } from "./parts";
 import { Divider } from "./resize";
@@ -127,6 +128,18 @@ function useLive(sid?: string) {
   return useSyncExternalStore(sub, () => live(sid || ""));
 }
 const byThread = (p: string, t: string) => p + ":" + t;
+// Some interaction surfaces are local to a child or portal. A native click
+// must not unmount one, especially a review draft or native reference picker.
+const notificationNavigationBlockers = [
+  "dialog[open]",
+  '[role="dialog"]',
+  '[role="menu"]',
+  '[data-find-open="true"]',
+  ".ext-candidate-card",
+  ".review-note",
+  ".approval-card-details[open]",
+  '[data-testid="composer-add"][aria-busy="true"]',
+].join(",");
 const cssTheme = (theme: ShellUI["theme"]) => {
   if (theme && theme !== "system")
     document.documentElement.dataset.theme = theme;
@@ -1141,6 +1154,13 @@ function App() {
     [removeError, setRemoveError] = useState(""),
     [catalogNotice, setCatalogNotice] = useState(""),
     [archiveFailure, setArchiveFailure] = useState<ArchiveFailure | null>(null);
+  const [notificationOpen, setNotificationOpen] =
+    useState<NotificationTarget | null>(null);
+  const lastNotificationOpen = useRef<NotificationTarget | null>(null),
+    activeComposition = useRef<EventTarget | null>(null),
+    notificationWriteInFlight = useRef(false);
+  const [notificationSaving, setNotificationSaving] = useState(false),
+    [notificationProblem, setNotificationProblem] = useState("");
   const [ui, setUi] = useState<ShellUI>({ drafts: {}, theme: "system" }),
     uiLoaded = useRef(false),
     uiCurrent = useRef(ui),
@@ -1593,6 +1613,20 @@ function App() {
   };
   useEffect(() => {
     let mounted = true;
+    const offNotificationOpen = api.onNotificationOpen?.((target) => {
+      lastNotificationOpen.current = target;
+      setNotificationOpen(target);
+    });
+    const startComposition = (event: Event) => {
+      activeComposition.current = event.target;
+    };
+    const stopComposition = (event: Event) => {
+      if (activeComposition.current === event.target)
+        activeComposition.current = null;
+    };
+    document.addEventListener("compositionstart", startComposition, true);
+    document.addEventListener("compositionend", stopComposition, true);
+    document.addEventListener("focusout", stopComposition, true);
     const off = api.onFrame(({ id, frame: f }) => {
         const old = live(id),
           prev = old.lastSeq;
@@ -1677,6 +1711,10 @@ function App() {
     window.addEventListener("pagehide", flush);
     return () => {
       mounted = false;
+      offNotificationOpen?.();
+      document.removeEventListener("compositionstart", startComposition, true);
+      document.removeEventListener("compositionend", stopComposition, true);
+      document.removeEventListener("focusout", stopComposition, true);
       off();
       bad();
       beforeClose();
@@ -1910,6 +1948,27 @@ function App() {
     } finally {
       setPermissionSaving(false);
       if (seq === settingReq.current) setSettingsBusy(false);
+    }
+  };
+  const changeBackgroundNotifications = async (enabled: boolean) => {
+    if (!uiLoaded.current || notificationWriteInFlight.current) return;
+    notificationWriteInFlight.current = true;
+    setNotificationSaving(true);
+    setNotificationProblem("");
+    try {
+      await api.setBackgroundNotifications(enabled);
+      // Successful host persistence is authoritative; do not enqueue a
+      // second generic renderer save or overwrite drafts edited meanwhile.
+      const next = { ...uiCurrent.current, backgroundNotifications: enabled };
+      uiCurrent.current = next;
+      setUi(next);
+    } catch {
+      setNotificationProblem(
+        "无法保存通知设置，仍使用上一次保存的选项。请重试。",
+      );
+    } finally {
+      notificationWriteInFlight.current = false;
+      setNotificationSaving(false);
     }
   };
   const add = async (
@@ -2580,6 +2639,98 @@ function App() {
       if (window.innerWidth <= 750) openNav(false);
     } else void openHistorical(proj, row.id, row.title, row.archived);
   };
+  useEffect(() => {
+    if (
+      !hydrated ||
+      !notificationOpen ||
+      settingsRoute ||
+      dlg ||
+      drawerOpen ||
+      isAdd ||
+      removeBusy
+    )
+      return;
+    const { projectId, threadId } = notificationOpen;
+    let frame = 0;
+    const attempt = () => {
+      frame = 0;
+      if (
+        lastNotificationOpen.current !== notificationOpen ||
+        (activeComposition.current instanceof Node &&
+          activeComposition.current.isConnected) ||
+        document.querySelector(notificationNavigationBlockers)
+      )
+        return;
+      lastNotificationOpen.current = null;
+      setNotificationOpen((current) =>
+        current === notificationOpen ? null : current,
+      );
+      const project = projects.find((entry) => entry.id === projectId);
+      if (!project || !canReadProject(projectId)) {
+        fail("通知对应的工作区已不可用，未切换会话。");
+        return;
+      }
+      const matching = Object.values(viewRefs.current).filter(
+        (view) =>
+          view.pid === projectId &&
+          (view.tid === threadId ||
+            (view.sid && live(view.sid).thread === threadId)),
+      );
+      const connected = matching.find(
+        (view) => view.sid && live(view.sid).status !== "closed",
+      );
+      if (connected) {
+        if (connected.key !== liveSelection.current.sel) {
+          setPid(projectId);
+          selectView(projectId, connected.key);
+        }
+        return;
+      }
+      const known = matching[0];
+      if (known?.key === liveSelection.current.sel) return;
+      const activeRow = pageRefs.current[
+        catalogKey(projectId, false)
+      ]?.threads.find((row) => row.id === threadId);
+      const archivedRow = pageRefs.current[
+        catalogKey(projectId, true)
+      ]?.threads.find((row) => row.id === threadId);
+      // Normal local history navigation: no resume, approval, or execution.
+      void openHistorical(
+        project,
+        threadId,
+        known?.label || activeRow?.title || archivedRow?.title || "",
+        known?.archiveState === "archived" || (!activeRow && !!archivedRow),
+      );
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(attempt);
+    };
+    const observer = new MutationObserver(schedule);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["open", "data-find-open", "aria-busy"],
+    });
+    document.addEventListener("compositionend", schedule);
+    document.addEventListener("focusout", schedule);
+    schedule();
+    return () => {
+      observer.disconnect();
+      if (frame) cancelAnimationFrame(frame);
+      document.removeEventListener("compositionend", schedule);
+      document.removeEventListener("focusout", schedule);
+    };
+  }, [
+    hydrated,
+    notificationOpen,
+    settingsRoute,
+    dlg,
+    drawerOpen,
+    isAdd,
+    removeBusy,
+    projects,
+  ]);
   const openSearch = () => {
     setFilter("");
     dialog("search");
@@ -3096,6 +3247,17 @@ function App() {
           onTheme={(theme) => setLocal((old) => ({ ...old, theme }))}
           preferences={ui}
           onPreferences={(patch) => setLocal((old) => ({ ...old, ...patch }))}
+          backgroundNotifications={{
+            enabled: ui.backgroundNotifications === true,
+            available:
+              uiLoaded.current &&
+              typeof api.setBackgroundNotifications === "function",
+            saving: notificationSaving,
+            problem:
+              notificationProblem ||
+              (uiLoaded.current ? "" : "无法读取本机通知设置。"),
+            change: (enabled) => void changeBackgroundNotifications(enabled),
+          }}
           configMissing={settings?.version === "missing"}
           hasSession={
             !!(

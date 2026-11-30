@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { DesktopAPI, Notice } from "./shared.ts";
+import { checkedLastView } from "./continuity.ts";
 const call = (name: string, ...args: unknown[]) =>
   ipcRenderer.invoke("cba:" + name, ...args);
 const api: DesktopAPI = {
@@ -66,6 +67,17 @@ const api: DesktopAPI = {
   desktopSources: () => call("desktopSources"),
   readUI: () => call("readUI"),
   saveUI: (s) => call("saveUI", s),
+  setBackgroundNotifications: (enabled) =>
+    call("setBackgroundNotifications", enabled),
+  onNotificationOpen: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      const target = checkedLastView(value);
+      if (target?.threadId)
+        listener({ projectId: target.projectId, threadId: target.threadId });
+    };
+    ipcRenderer.on("cba:notification-open", handler);
+    return () => ipcRenderer.off("cba:notification-open", handler);
+  },
   onBeforeClose: (fn) => {
     const handler = (_: Electron.IpcRendererEvent, token: string) => {
       let v = null;

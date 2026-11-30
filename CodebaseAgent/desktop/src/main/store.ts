@@ -35,7 +35,7 @@ function removedProjectIds(v: unknown): string[] {
 }
 const numeric = (v: unknown, min: number, max: number): v is number =>
   typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
-export function checkedUI(v: unknown): ShellUI {
+export function checkedUI(v: unknown, includeNotifications = true): ShellUI {
   if (!v || typeof v !== "object" || Array.isArray(v))
     throw Error("invalid_ui_state");
   const o = v as Record<string, unknown>,
@@ -152,6 +152,8 @@ export function checkedUI(v: unknown): ShellUI {
       throw Error("invalid_context_preference");
     out.showContext = o.showContext;
   }
+  if (includeNotifications && typeof o.backgroundNotifications === "boolean")
+    out.backgroundNotifications = o.backgroundNotifications;
   if (Buffer.byteLength(JSON.stringify(out)) > 2 * 1024 * 1024)
     throw Error("draft_storage_limit");
   return out;
@@ -271,8 +273,23 @@ export class DesktopStore {
     return this.data.ui;
   }
   saveUI(value: ShellUI) {
-    const ui = checkedUI(value);
-    return this.change((existing) => ({ ...existing, ui }));
+    const ui = checkedUI(value, false);
+    // The opt-in is a separate main-owned transaction, not part of a
+    // potentially stale draft debounce or the renderer's final close flush.
+    return this.change((existing) => ({
+      ...existing,
+      ui: {
+        ...ui,
+        backgroundNotifications: existing.ui.backgroundNotifications,
+      },
+    }));
+  }
+  setBackgroundNotifications(enabled: boolean) {
+    if (typeof enabled !== "boolean") throw Error("invalid_boolean");
+    return this.change((existing) => ({
+      ...existing,
+      ui: { ...existing.ui, backgroundNotifications: enabled },
+    }));
   }
   private change(fn: (prev: Disk) => Disk, afterCommit?: () => void) {
     const apply = async () => {

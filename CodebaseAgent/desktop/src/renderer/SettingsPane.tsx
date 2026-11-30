@@ -329,6 +329,7 @@ export function SettingsPane({
   retryPermission,
   preferences,
   onPreferences,
+  backgroundNotifications,
   archiveContent,
   configMissing,
   hasSession,
@@ -354,10 +355,19 @@ export function SettingsPane({
   retryPermission: () => void;
   preferences: Preferences;
   onPreferences: (patch: Preferences) => void;
+  backgroundNotifications: {
+    enabled: boolean;
+    available: boolean;
+    saving: boolean;
+    problem: string;
+    change: (enabled: boolean) => void;
+  };
   archiveContent: ReactNode;
   configMissing: boolean;
   hasSession: boolean;
 }) {
+  const notificationUnavailable =
+    backgroundNotifications.saving || !backgroundNotifications.available;
   const mac = /mac/i.test(navigator.platform);
   const modifier = primaryKey(mac);
   const [shortcutQuery, setShortcutQuery] = useState("");
@@ -485,60 +495,109 @@ export function SettingsPane({
           {panel("models", modelContent)}
           {panel(
             "general",
-            <section
-              className="cba-settings-area"
-              aria-labelledby="settings-input-title"
-            >
-              <div className="cba-settings-group-head">
-                <h3 id="settings-input-title">消息输入</h3>
-              </div>
-              <div className="cba-settings-card cba-settings-group">
-                <SettingRow
-                  title="发送快捷键"
-                  input="settings-send-key"
-                  description="选择 Enter 发送，或用组合键发送多行或所有消息。设置只影响本机下一次提交。"
-                >
-                  <select
-                    className="cba-settings-select"
-                    id="settings-send-key"
-                    data-testid="settings-send-key"
-                    value={preferences.sendKey ?? "enter"}
-                    onChange={(event) => {
-                      const choice = sendKeys.find(
-                        (value) => value === event.target.value,
-                      );
-                      if (choice) onPreferences({ sendKey: choice });
-                    }}
+            <>
+              <section
+                className="cba-settings-area"
+                aria-labelledby="settings-input-title"
+              >
+                <div className="cba-settings-group-head">
+                  <h3 id="settings-input-title">消息输入</h3>
+                </div>
+                <div className="cba-settings-card cba-settings-group">
+                  <SettingRow
+                    title="发送快捷键"
+                    input="settings-send-key"
+                    description="选择 Enter 发送，或用组合键发送多行或所有消息。设置只影响本机下一次提交。"
                   >
-                    {sendKeys.map((choice) => (
-                      <option key={choice} value={choice}>
-                        {sendKeyLabel(choice, mac)}
-                      </option>
-                    ))}
-                  </select>
-                </SettingRow>
-                <SettingRow
-                  title="运行中消息"
-                  input="settings-follow-up"
-                  description="决定执行期间发送的消息是插入本轮，还是排到下一轮。也可从输入栏临时选择另一种方式。"
-                >
-                  <select
-                    className="cba-settings-select"
-                    id="settings-follow-up"
-                    data-testid="settings-follow-up"
-                    value={preferences.followUp ?? "steer"}
-                    onChange={(event) => {
-                      const value = event.target.value;
-                      if (value === "queue" || value === "steer")
-                        onPreferences({ followUp: value });
-                    }}
+                    <select
+                      className="cba-settings-select"
+                      id="settings-send-key"
+                      data-testid="settings-send-key"
+                      value={preferences.sendKey ?? "enter"}
+                      onChange={(event) => {
+                        const choice = sendKeys.find(
+                          (value) => value === event.target.value,
+                        );
+                        if (choice) onPreferences({ sendKey: choice });
+                      }}
+                    >
+                      {sendKeys.map((choice) => (
+                        <option key={choice} value={choice}>
+                          {sendKeyLabel(choice, mac)}
+                        </option>
+                      ))}
+                    </select>
+                  </SettingRow>
+                  <SettingRow
+                    title="运行中消息"
+                    input="settings-follow-up"
+                    description="决定执行期间发送的消息是插入本轮，还是排到下一轮。也可从输入栏临时选择另一种方式。"
                   >
-                    <option value="steer">插入本轮指示</option>
-                    <option value="queue">排到下一轮</option>
-                  </select>
-                </SettingRow>
-              </div>
-            </section>,
+                    <select
+                      className="cba-settings-select"
+                      id="settings-follow-up"
+                      data-testid="settings-follow-up"
+                      value={preferences.followUp ?? "steer"}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        if (value === "queue" || value === "steer")
+                          onPreferences({ followUp: value });
+                      }}
+                    >
+                      <option value="steer">插入本轮指示</option>
+                      <option value="queue">排到下一轮</option>
+                    </select>
+                  </SettingRow>
+                </div>
+              </section>
+              <section
+                className="cba-settings-area"
+                aria-labelledby="settings-notification-title"
+              >
+                <div className="cba-settings-group-head">
+                  <h3 id="settings-notification-title">通知</h3>
+                </div>
+                <div className="cba-settings-card cba-settings-group">
+                  <SettingRow
+                    title="后台通知"
+                    input="settings-background-notifications"
+                    description={
+                      <span id="settings-notification-description">
+                        窗口未获焦时提醒回合完成或待审批。通知只显示提醒类型，可能被系统屏蔽；关闭应用后不在后台继续运行。
+                      </span>
+                    }
+                  >
+                    <input
+                      id="settings-background-notifications"
+                      className="cba-settings-switch"
+                      data-testid="settings-background-notifications"
+                      type="checkbox"
+                      aria-describedby="settings-notification-description"
+                      checked={backgroundNotifications.enabled}
+                      aria-busy={backgroundNotifications.saving || undefined}
+                      aria-disabled={notificationUnavailable || undefined}
+                      onClick={(event) => {
+                        if (notificationUnavailable) event.preventDefault();
+                      }}
+                      onChange={(event) => {
+                        if (!notificationUnavailable)
+                          backgroundNotifications.change(event.target.checked);
+                      }}
+                    />
+                  </SettingRow>
+                </div>
+                {backgroundNotifications.saving && (
+                  <p className="cba-settings-footnote" role="status">
+                    正在保存通知设置…
+                  </p>
+                )}
+                {backgroundNotifications.problem && (
+                  <p className="cba-settings-error" role="alert">
+                    {backgroundNotifications.problem}
+                  </p>
+                )}
+              </section>
+            </>,
           )}
           {panel(
             "display",

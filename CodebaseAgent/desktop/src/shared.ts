@@ -152,6 +152,8 @@ export type LastView = {
   threadId?: string;
   draftKey?: string;
 };
+/** Navigation only: native notification clicks cannot request execution. */
+export type NotificationTarget = { projectId: string; threadId: string };
 export type ShellUI = {
   /** Navigation only: never a running session, permission, or execution request. */
   lastView?: LastView;
@@ -169,6 +171,7 @@ export type ShellUI = {
   uiFontSize?: number;
   codeFontSize?: number;
   showContext?: boolean;
+  backgroundNotifications?: boolean;
 };
 export type Body = {
   type: string;
@@ -383,6 +386,10 @@ export interface DesktopAPI {
   openReviewFile(projectId: string, path: string): Promise<void>;
   readUI(): Promise<ShellUI>;
   saveUI(state: ShellUI): Promise<void>;
+  setBackgroundNotifications(enabled: boolean): Promise<void>;
+  onNotificationOpen(
+    listener: (target: NotificationTarget) => void,
+  ): () => void;
 }
 declare global {
   interface Window {

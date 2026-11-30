@@ -5,6 +5,7 @@ import {
   ipcMain,
   Menu,
   nativeTheme,
+  Notification,
   session,
   shell,
   systemPreferences,
@@ -20,6 +21,7 @@ import { checkedWebLink } from "./web-link.ts";
 import { sameProject } from "./identity.ts";
 import { Peer, query } from "./transport.ts";
 import { DesktopStore } from "./store.ts";
+import { BackgroundNotifications } from "./background-notifications.ts";
 import { sessionArgs, sessionProfile } from "./session-profile.ts";
 import { readCatalogRevision } from "./catalog-revision.ts";
 import { ProjectSessionGate } from "./project-session-gate.ts";
@@ -49,6 +51,52 @@ let win: BrowserWindow | null = null,
   canExit = false;
 let flushRequest: { token: string; done: () => void } | null = null;
 let protectedKeyInput: ProtectedKeyInput | undefined;
+let notificationPreference = 0;
+
+function notificationWindow(owner: BrowserWindow) {
+  return (
+    !closing &&
+    win === owner &&
+    !owner.isDestroyed() &&
+    !owner.webContents.isDestroyed() &&
+    !owner.webContents.isCrashed() &&
+    !owner.webContents.isLoadingMainFrame() &&
+    owner.webContents.getURL() === viewURL
+  );
+}
+
+const notifications = new BackgroundNotifications<Peer, BrowserWindow>({
+  background: (owner) => {
+    if (!notificationWindow(owner)) return false;
+    const focused = BrowserWindow.getFocusedWindow();
+    // A protected input or any other app-owned focused window is foreground.
+    if (focused && focused.isVisible() && !focused.isMinimized()) return false;
+    return !owner.isVisible() || owner.isMinimized() || !owner.isFocused();
+  },
+  create: (copy, events) => {
+    if (!Notification.isSupported()) return;
+    const notice = new Notification(copy);
+    notice.once("click", events.click);
+    notice.once("close", events.close);
+    notice.once("failed", events.failed);
+    return notice;
+  },
+  open: async (owner, route, valid) => {
+    if (!valid() || !notificationWindow(owner)) return;
+    const p = project(route.projectId);
+    if ((await ownsThread(p.path, route.threadId)).exists !== true) return;
+    if (
+      !valid() ||
+      !notificationWindow(owner) ||
+      project(route.projectId).path !== p.path
+    )
+      return;
+    if (owner.isMinimized()) owner.restore();
+    owner.show();
+    owner.focus();
+    owner.webContents.send("cba:notification-open", route);
+  },
+});
 // The page must never obtain a raw filesystem, shell, ipcRenderer or child-process handle.
 function text(x: unknown, max = 1024) {
   if (typeof x !== "string" || !x.trim() || x.length > max || x.includes("\0"))
@@ -83,6 +131,7 @@ function threadId(id: unknown) {
 }
 async function release(id: string) {
   const p = peer(id);
+  notifications.unbind(p);
   try {
     await p.close();
   } catch (e) {
@@ -107,6 +156,7 @@ async function openSession(
 ): Promise<Session> {
   if (extra.length) throw Error("invalid_session_request");
   const p = project(projectKey);
+  const owner = win;
   const tid = thread === undefined ? undefined : threadId(thread);
   const finishSession = projectSessions.beginSession(p.id);
   let childOwnsReservation = false;
@@ -124,9 +174,16 @@ async function openSession(
     if (closing || sessions.size >= 16) throw Error("session_limit");
     const id = randomUUID(),
       args = sessionArgs(p.path, tid, profile);
-    const child = new Peer(bin, args, p.path, (f) => sendFrame(id, f));
+    const child = new Peer(bin, args, p.path, (f) => {
+      sendFrame(id, f);
+      // The side effect is best-effort and never controls protocol handling.
+      try {
+        notifications.observe(child, f);
+      } catch {}
+    });
     sessions.set(id, child);
     void child.done.then(() => {
+      notifications.unbind(child);
       if (sessions.get(id) === child) sessions.delete(id);
       finishSession();
     });
@@ -138,6 +195,18 @@ async function openSession(
         (tid ?? null) !== h.thread
       )
         throw Error("session_binding_mismatch");
+      if (owner && notificationWindow(owner)) {
+        notifications.bind(
+          child,
+          p.id,
+          owner,
+          tid,
+          () =>
+            sessions.get(id) === child &&
+            notificationWindow(owner) &&
+            project(p.id).path === p.path,
+        );
+      }
       return { id, projectId: p.id, threadId: tid, restored: null };
     } catch (e) {
       await child.dispose();
@@ -246,7 +315,9 @@ function routes() {
       const p = project(k);
       const finishRemoval = projectSessions.beginRemoval(p.id);
       try {
-        return await store.remove(p.id);
+        const remaining = await store.remove(p.id);
+        notifications.removeProject(p.id);
+        return remaining;
       } finally {
         finishRemoval();
       }
@@ -397,11 +468,15 @@ function routes() {
       }),
     openSession,
     send: async (id, s) => {
-      await peer(id).ask({
-        method: "start",
-        input_id: randomUUID(),
-        text: text(s, 260000),
-      });
+      const p = peer(id);
+      const input = text(s, 260000);
+      const rejected = notifications.expectStart(p);
+      try {
+        await p.ask({ method: "start", input_id: randomUUID(), text: input });
+      } catch (error) {
+        rejected();
+        throw error;
+      }
     },
     steer: async (id, t, s) => {
       await peer(id).ask({
@@ -417,11 +492,10 @@ function routes() {
     approve: async (id, r, d: Decision) => {
       if (!["once", "deny", "abort"].includes(d))
         throw Error("invalid_decision");
-      await peer(id).ask({
-        method: "approval",
-        request_id: integer(r),
-        decision: d,
-      });
+      const p = peer(id);
+      const request = integer(r);
+      notifications.approvalDeciding(p, request);
+      await p.ask({ method: "approval", request_id: request, decision: d });
     },
     closeUI: async (token, ui) => {
       const pending = flushRequest;
@@ -452,6 +526,18 @@ function routes() {
       };
     },
     readUI: () => store.ui(),
+    setBackgroundNotifications: async (enabled, ...extra) => {
+      if (typeof enabled !== "boolean" || extra.length)
+        throw Error("invalid_notification_preference");
+      const revision = ++notificationPreference;
+      if (!enabled) notifications.setEnabled(false);
+      try {
+        await store.setBackgroundNotifications(enabled);
+      } finally {
+        if (revision === notificationPreference && !closing)
+          notifications.setEnabled(store.ui().backgroundNotifications === true);
+      }
+    },
     saveUI: async (ui: ShellUI) => {
       await store.saveUI(ui);
       syncWindowCaption?.();
@@ -586,6 +672,7 @@ function createWindow() {
 async function shutdown() {
   if (closing) return;
   closing = true;
+  notifications.setEnabled(false);
   const w = win;
   // Persist the authoritative renderer draft once, before it or its bridge disappears.
   // Do not let a crashed or failed-to-load renderer hold shutdown forever.
@@ -644,6 +731,9 @@ if (!app.requestSingleInstanceLock()) {
       session.defaultSession.setPermissionCheckHandler(() => false);
       session.defaultSession.on("will-download", (ev) => ev.preventDefault());
       await store.load();
+      // Loading opt-in is state only; it never requests OS permission or
+      // reopens a notification. Actual presentation requires a new live fact.
+      notifications.setEnabled(store.ui().backgroundNotifications === true);
       routes();
       Menu.setApplicationMenu(
         Menu.buildFromTemplate([
