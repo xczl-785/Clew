@@ -7,8 +7,8 @@
 | 字段 | 当前值 |
 | --- | --- |
 | State | 用户已验收模型接入 `823132f`；连同输入栏与本机设置 `ed5e88c` 已合入 `master`。[模型接入证据](capabilities/evidence/model-connection-astra6-delivery.md)独立保留。 |
-| Active | 后续 CBA GUI 改动统一在 `feature/cba-desktop-gui`；包含 `master 22f81da` 与[设置视觉改版](capabilities/evidence/codex-settings-visual.md) `2a9f53d`，不为 GUI 小改另开分支。 |
-| Recommended action | 在正式 AgentLab 工作区的 `CodebaseAgent/desktop` 执行 `npm run dev` 验收 GUI。按用户明确指示合主，不打包、不自动合主。 |
+| Active | GUI 统一在 `feature/cba-desktop-gui`；保留[已验收设置视觉](capabilities/evidence/codex-settings-visual.md)和模型接入。[设置 S1](capabilities/evidence/codex-settings-s1.md)技术验证完成，待用户体验。后续[设置计划](practice/cba-desktop-codex-settings-plan.md)只在现有真源和权限边界内推进；其他[主界面切片](practice/cba-desktop-codex-visual-plan.md)尚未开始。 |
+| Recommended action | 在 `AgentLab-gui-dev` 做 GUI 开发和隔离验证，在独立 `AgentLab` 验收副本的 `CodebaseAgent/desktop` 执行 `npm run dev`。两处跟踪同名分支，验收只快进，不替用户构建、重启或改配置；不打包、不自动合主。 |
 | Delivery constraint | 独立安装、同源 Rust、同用户配置/历史；不同会话并行、同会话仅一位执行者；不做守护进程、远程服务、云任务或运行中接管，不借 GUI 扩权。 |
 | Open verification | 安装入口与日常交互按平台记证据；只有模拟模型、测试或单平台证据的，不外推为真模型或双端验收。 |
 

@@ -1156,6 +1156,7 @@ function App() {
     [settingsBusy, setSettingsBusy] = useState(false),
     [settingsProblem, setSettingsProblem] = useState(""),
     [settingsRetry, setSettingsRetry] = useState(0),
+    [workspaceOpenProblem, setWorkspaceOpenProblem] = useState(""),
     [problem, fail] = useState(""),
     [isAdd, adding] = useState(false),
     [historyBusy, busyHist] = useState<Record<string, boolean>>({}),
@@ -1730,9 +1731,10 @@ function App() {
     settingsRoute && p && p.id === settingsRoute.projectId ? p : undefined;
   const permissionScope =
     settingsRoute?.section === "permissions" ? settingsProject?.id : undefined;
-  const closeSettingsBlocked = modelExitBlocked || permissionSaving;
+  const closeSettingsBlocked = modelExitBlocked || permissionSaving || isAdd;
   const openSettings = (origin?: HTMLElement) => {
     if (!hydrated || settingsRoute || dlg) return;
+    setWorkspaceOpenProblem("");
     setSettingsRoute({
       projectId: p?.id,
       viewKey: visibleView?.key,
@@ -1885,7 +1887,10 @@ function App() {
       if (seq === settingReq.current) setSettingsBusy(false);
     }
   };
-  const add = async (fromComposer = false) => {
+  const add = async (
+    fromComposer = false,
+    settingsPick?: { chosen: () => void; failed: () => void },
+  ) => {
     if (isAdd || removing.current) return;
     const origin = liveSelection.current;
     adding(true);
@@ -1893,6 +1898,7 @@ function App() {
     try {
       const q = await api.chooseProject();
       if (q) {
+        settingsPick?.chosen();
         removedProjects.current.delete(q.id);
         setProjects((ps) => (ps.some((p) => p.id === q.id) ? ps : [...ps, q]));
         const inOriginalView =
@@ -1900,7 +1906,7 @@ function App() {
           liveSelection.current.pid === origin.pid;
         if (!fromComposer || inOriginalView) {
           const key = navigateProject(q, fromComposer);
-          if (fromComposer) {
+          if (fromComposer || settingsPick) {
             setFocusConversation((old) => ({
               key,
               revision: (old?.revision || 0) + 1,
@@ -1915,7 +1921,8 @@ function App() {
         );
       }
     } catch (e) {
-      fail(apiError(e));
+      if (settingsPick) settingsPick.failed();
+      else fail(apiError(e));
     } finally {
       adding(false);
     }
@@ -3011,6 +3018,14 @@ function App() {
       )}
     </div>
   );
+  const registeredProjects = settingsRoute
+    ? projects
+        .filter((project) => canReadProject(project.id))
+        .map((project) => ({
+          ...project,
+          name: ui.projectLabels?.[project.id] || project.name,
+        }))
+    : [];
   return (
     <>
       {workbench}
@@ -3026,7 +3041,7 @@ function App() {
           }
           close={closeSettings}
           closeDisabled={closeSettingsBlocked}
-          switchDisabled={permissionSaving}
+          switchDisabled={permissionSaving || isAdd}
           theme={ui.theme || "system"}
           onTheme={(theme) => setLocal((old) => ({ ...old, theme }))}
           preferences={ui}
@@ -3041,12 +3056,7 @@ function App() {
           }
           archiveContent={
             <SettingsArchives
-              projects={projects
-                .filter((project) => canReadProject(project.id))
-                .map((project) => ({
-                  ...project,
-                  name: ui.projectLabels?.[project.id] || project.name,
-                }))}
+              projects={registeredProjects}
               open={(project, row) => {
                 if (closeSettingsBlocked || dlg) return;
                 closeSettings();
@@ -3057,16 +3067,23 @@ function App() {
               }
             />
           }
-          project={
-            settingsProject
-              ? {
-                  label:
-                    ui.projectLabels?.[settingsProject.id] ||
-                    settingsProject.name,
-                  path: settingsProject.path,
-                }
-              : undefined
-          }
+          project={registeredProjects.find(
+            (project) => project.id === settingsProject?.id,
+          )}
+          projects={registeredProjects}
+          openingWorkspace={isAdd}
+          workspaceOpenProblem={workspaceOpenProblem}
+          onOpenWorkspace={() => {
+            if (closeSettingsBlocked || dlg) return;
+            setWorkspaceOpenProblem("");
+            void add(false, {
+              chosen: closeSettings,
+              failed: () =>
+                setWorkspaceOpenProblem(
+                  "未能打开文件夹，请确认它仍在本机并可读取，然后重试。",
+                ),
+            });
+          }}
           onRenameProject={() => {
             if (settingsProject)
               editMeta(

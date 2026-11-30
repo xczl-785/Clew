@@ -7,7 +7,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { DesktopSources, ShellUI } from "../shared";
+import type { Project, ShellUI } from "../shared";
 import {
   codeFont,
   primaryKey,
@@ -16,6 +16,9 @@ import {
   uiFont,
 } from "../desktop-preferences";
 import { Icon } from "./parts";
+import { SettingsFilter } from "./SettingsFilter";
+import { filterSettingsShortcuts, settingsShortcuts } from "./settings-search";
+import { SettingsWorkspaces } from "./SettingsWorkspaces";
 import "./settings-pane.css";
 
 const sections = [
@@ -254,27 +257,6 @@ function PermissionFacts({
   configMissing: boolean;
   hasSession: boolean;
 }) {
-  const [sources, setSources] = useState<DesktopSources>();
-  useEffect(() => {
-    let current = true;
-    void window.cba.desktopSources?.().then(
-      (result) => {
-        if (current) setSources(result);
-      },
-      () => {},
-    );
-    return () => {
-      current = false;
-    };
-  }, []);
-  const platform =
-    sources?.platform === "darwin"
-      ? "macOS"
-      : sources?.platform === "win32"
-        ? "Windows"
-        : sources?.platform === "linux"
-          ? "Linux"
-          : "未报告";
   return (
     <section
       className="cba-settings-area"
@@ -282,7 +264,7 @@ function PermissionFacts({
       data-testid="settings-permission-facts"
     >
       <div className="cba-settings-group-head">
-        <h3 id="cba-settings-facts">权限与配置来源</h3>
+        <h3 id="cba-settings-facts">权限事实</h3>
         <p>只读。当前会话权限与新会话的共享默认值分开。</p>
       </div>
       <dl className="cba-settings-card cba-settings-group cba-settings-facts">
@@ -314,33 +296,9 @@ function PermissionFacts({
             )}
           </dd>
         </div>
-        <div>
-          <dt>宿主平台</dt>
-          <dd>{platform}</dd>
-        </div>
-        <div>
-          <dt>共享配置</dt>
-          <dd>
-            {sources?.sharedConfig ? (
-              <code className="cba-settings-path">{sources.sharedConfig}</code>
-            ) : (
-              "路径未报告"
-            )}
-          </dd>
-        </div>
-        <div>
-          <dt>桌面本机偏好</dt>
-          <dd>
-            {sources?.desktopState ? (
-              <code className="cba-settings-path">{sources.desktopState}</code>
-            ) : (
-              "路径未报告"
-            )}
-          </dd>
-        </div>
       </dl>
       <p className="cba-settings-footnote">
-        此处不展开 CLI 自选配置文件、项目规则内容或实际沙箱授权。
+        配置位置见「工作区与目录」。此处不展开项目规则或实际沙箱授权。
       </p>
     </section>
   );
@@ -356,6 +314,10 @@ export function SettingsPane({
   theme,
   onTheme,
   project,
+  projects,
+  openingWorkspace,
+  workspaceOpenProblem,
+  onOpenWorkspace,
   onRenameProject,
   permission,
   permissionBusy,
@@ -376,7 +338,11 @@ export function SettingsPane({
   modelContent: ReactNode;
   theme: Theme;
   onTheme: (theme: Theme) => void;
-  project?: { label: string; path: string };
+  project?: Project;
+  projects: readonly Project[];
+  openingWorkspace: boolean;
+  workspaceOpenProblem: string;
+  onOpenWorkspace: () => void;
   onRenameProject: () => void;
   permission?: string;
   permissionBusy: boolean;
@@ -391,6 +357,11 @@ export function SettingsPane({
 }) {
   const mac = /mac/i.test(navigator.platform);
   const modifier = primaryKey(mac);
+  const [shortcutQuery, setShortcutQuery] = useState("");
+  const shortcuts = filterSettingsShortcuts(
+    settingsShortcuts(mac, preferences.sendKey ?? "enter"),
+    shortcutQuery,
+  );
   const compact = useSyncExternalStore(subscribeCompact, isCompact);
   const heading = useRef<HTMLHeadingElement>(null);
   const main = useRef<HTMLDivElement>(null);
@@ -657,8 +628,16 @@ export function SettingsPane({
           {panel(
             "shortcuts",
             <section className="cba-settings-area" aria-label="本机快捷键">
-              <p className="cba-settings-footnote">
-                查看本机快捷键。此页不更改按键绑定。
+              <SettingsFilter
+                id="settings-shortcut-search"
+                label="查找快捷键"
+                placeholder={`输入命令名称或键序，如 ${modifier}+F`}
+                value={shortcutQuery}
+                onChange={setShortcutQuery}
+                describedBy="settings-shortcut-scope"
+              />
+              <p className="cba-settings-footnote" id="settings-shortcut-scope">
+                按命令或当前键序查找，不改变按键绑定。
               </p>
               <table className="cba-settings-shortcuts">
                 <thead>
@@ -668,37 +647,7 @@ export function SettingsPane({
                   </tr>
                 </thead>
                 <tbody>
-                  {(
-                    [
-                      [
-                        "查找已加载会话",
-                        "搜索本机已加载的会话列表",
-                        [[modifier, "K"]],
-                      ],
-                      ["在当前会话查找", "搜索当前对话内容", [[modifier, "F"]]],
-                      [
-                        "显示或隐藏侧栏",
-                        "切换项目与会话列表",
-                        [[modifier, "B"]],
-                      ],
-                      ["打开设置", "查看本机与工作区设置", [[modifier, ","]]],
-                      ["关闭当前面板", "作用于当前焦点所在的面板", [["Esc"]]],
-                      [
-                        "提交消息",
-                        sendKeyLabel(preferences.sendKey ?? "enter", mac),
-                        preferences.sendKey === "modifier"
-                          ? [[modifier, "Enter"]]
-                          : preferences.sendKey === "multiline_modifier"
-                            ? [["Enter"], [modifier, "Enter"]]
-                            : [["Enter"]],
-                      ],
-                      [
-                        "输入框换行",
-                        "在草稿中插入新的一行",
-                        [["Shift", "Enter"]],
-                      ],
-                    ] as const
-                  ).map(([command, explanation, bindings]) => (
+                  {shortcuts.map(({ command, explanation, bindings }) => (
                     <tr className="cba-settings-shortcut-row" key={command}>
                       <th scope="row">
                         {command}
@@ -721,43 +670,27 @@ export function SettingsPane({
                   ))}
                 </tbody>
               </table>
+              {!shortcuts.length && (
+                <p className="cba-settings-footnote" role="status">
+                  没有匹配的快捷键。
+                </p>
+              )}
             </section>,
           )}
           {panel("archives", section === "archives" ? archiveContent : null)}
           {panel(
             "workspaces",
-            <section
-              className="cba-settings-card"
-              aria-labelledby="cba-settings-folder"
-            >
-              <h3 id="cba-settings-folder">当前文件夹</h3>
-              {project ? (
-                <>
-                  <p>
-                    <strong className="cba-settings-project">
-                      {project.label}
-                    </strong>
-                  </p>
-                  <p>修改显示名称只影响本桌面，不会改动实际目录。</p>
-                  <button
-                    type="button"
-                    className="cba-settings-secondary"
-                    data-testid="project-rename"
-                    onClick={onRenameProject}
-                  >
-                    修改桌面显示名称
-                  </button>
-                  <details>
-                    <summary>显示本机路径</summary>
-                    <code className="cba-settings-path">{project.path}</code>
-                  </details>
-                </>
-              ) : (
-                <p>
-                  尚未打开文件夹。返回工作台打开一个文件夹后，可在这里查看路径和修改显示名称。
-                </p>
-              )}
-            </section>,
+            section === "workspaces" ? (
+              <SettingsWorkspaces
+                projects={projects}
+                currentId={project?.id}
+                opening={openingWorkspace}
+                disabled={closeDisabled}
+                openProblem={workspaceOpenProblem}
+                open={onOpenWorkspace}
+                rename={onRenameProject}
+              />
+            ) : null,
           )}
           {panel(
             "permissions",
@@ -838,7 +771,9 @@ export function SettingsPane({
               </section>
               {section === "permissions" && (
                 <PermissionFacts
-                  project={project}
+                  project={
+                    project && { label: project.name, path: project.path }
+                  }
                   permission={permission}
                   configMissing={configMissing}
                   hasSession={hasSession}

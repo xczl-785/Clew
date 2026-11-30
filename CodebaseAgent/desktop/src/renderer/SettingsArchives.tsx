@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Page, Project } from "../shared";
+import { SettingsFilter } from "./SettingsFilter";
+import { filterArchiveTitles, settingsQuery } from "./settings-search";
 import { appendThreadPages, THREAD_PAGE_SIZE } from "./thread-catalog";
 
 export function SettingsArchives({
@@ -14,25 +16,61 @@ export function SettingsArchives({
   const [selected, setSelected] = useState("");
   const project = projects.find((item) => item.id === selected);
   const [page, setPage] = useState<Page | null>(null);
+  const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [restoring, setRestoring] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const epoch = useRef(0);
-  async function load(projectId: string, revision: number, offset = 0) {
+  const loadedPages = useRef(0);
+  const readPlan = useRef({ offset: 0, maxPages: 1, omit: "" });
+  const input = useRef<HTMLInputElement>(null);
+  const filtering = !!settingsQuery(query);
+  const rows = filterArchiveTitles(page?.threads ?? [], query);
+  async function load(
+    projectId: string,
+    revision: number,
+    plan = { offset: 0, maxPages: 1, omit: "" },
+  ) {
+    if (epoch.current !== revision) return;
+    readPlan.current = plan;
     setBusy(true);
     setError("");
     try {
-      const result = await window.cba.threads(
-        projectId,
-        offset,
-        THREAD_PAGE_SIZE,
-        true,
-      );
-      if (epoch.current === revision)
-        setPage((old) =>
-          offset ? appendThreadPages(old ?? undefined, result) : result,
+      let cursor = plan.offset;
+      let pages = 0;
+      let result: Page | undefined;
+      // Normal reads are one page. A restore may re-read, but never expand,
+      // the number of pages the user had already loaded.
+      while (pages < plan.maxPages && epoch.current === revision) {
+        const next = await window.cba.threads(
+          projectId,
+          cursor,
+          THREAD_PAGE_SIZE,
+          true,
         );
+        if (epoch.current !== revision) return;
+        const nextOffset =
+          next.nextOffset != null && next.nextOffset > cursor
+            ? next.nextOffset
+            : null;
+        result = appendThreadPages(result, {
+          threads: plan.omit
+            ? next.threads.filter((row) => row.id !== plan.omit)
+            : next.threads,
+          nextOffset,
+        });
+        pages++;
+        if (nextOffset == null) break;
+        cursor = nextOffset;
+      }
+      if (result && epoch.current === revision) {
+        const next = result;
+        loadedPages.current = (plan.offset ? loadedPages.current : 0) + pages;
+        setPage((old) =>
+          plan.offset ? appendThreadPages(old ?? undefined, next) : next,
+        );
+      }
     } catch {
       if (epoch.current === revision)
         setError("未能读取所选工作区的归档，请重试。");
@@ -42,7 +80,10 @@ export function SettingsArchives({
   }
   useEffect(() => {
     const revision = ++epoch.current;
+    loadedPages.current = 0;
+    readPlan.current = { offset: 0, maxPages: 1, omit: "" };
     setPage(null);
+    setQuery("");
     setRestoring(null);
     setNotice("");
     setError("");
@@ -60,15 +101,34 @@ export function SettingsArchives({
     try {
       if (await restore(projectId, threadId)) {
         if (epoch.current !== revision) return;
-        // Archive mutations invalidate the original offset. Restart from the
-        // first real page rather than accidentally skipping the next row.
-        await load(projectId, revision);
-        if (epoch.current === revision) setNotice("会话已恢复到项目列表。");
+        // The restored ID is no longer in this list, even if reloading fails.
+        // Clear the invalidated cursor and restart from the first real page.
+        setPage((old) =>
+          old
+            ? {
+                threads: old.threads.filter((row) => row.id !== threadId),
+                nextOffset: null,
+              }
+            : old,
+        );
+        setNotice("会话已恢复到项目列表。");
+        await load(projectId, revision, {
+          offset: 0,
+          maxPages: Math.max(1, loadedPages.current),
+          omit: threadId,
+        });
       } else if (epoch.current === revision) {
         setError("未能恢复这条会话。如果其他客户端仍在使用，请释放后重试。");
       }
+    } catch {
+      if (epoch.current === revision) setError("未能恢复这条会话，请重试。");
     } finally {
-      if (epoch.current === revision) setRestoring(null);
+      if (epoch.current === revision) {
+        setRestoring(null);
+        // The original button can disappear after restore or be disabled
+        // during the refresh. Do not steal focus if the user moved it.
+        if (document.activeElement === document.body) input.current?.focus();
+      }
     }
   }
   return (
@@ -96,6 +156,7 @@ export function SettingsArchives({
               // Invalidate immediately, including completions before the next effect.
               epoch.current++;
               setPage(null);
+              setQuery("");
               setSelected(event.target.value);
             }}
           >
@@ -107,6 +168,22 @@ export function SettingsArchives({
             ))}
           </select>
         </div>
+      )}
+      {project && (
+        <>
+          <SettingsFilter
+            id="settings-archive-search"
+            label="筛选归档标题"
+            placeholder="按已加载的标题筛选"
+            value={query}
+            onChange={setQuery}
+            describedBy="settings-archive-scope"
+            inputRef={input}
+          />
+          <p className="cba-settings-footnote" id="settings-archive-scope">
+            只筛选此工作区已加载的标题，不自动读取更多归档。
+          </p>
+        </>
       )}
       {!projects.length ? (
         <p className="cba-settings-footnote">未登记本机工作区。</p>
@@ -120,7 +197,9 @@ export function SettingsArchives({
               type="button"
               className="cba-settings-secondary"
               disabled={busy || !!restoring}
-              onClick={() => void load(project.id, epoch.current)}
+              onClick={() =>
+                void load(project.id, epoch.current, readPlan.current)
+              }
             >
               重新读取
             </button>
@@ -130,52 +209,79 @@ export function SettingsArchives({
       {notice && <p role="status">{notice}</p>}
       {project &&
         page &&
-        (!page.threads.length && !busy ? (
+        !page.threads.length &&
+        !busy &&
+        !error &&
+        page.nextOffset == null && (
           <p className="cba-settings-footnote">此工作区没有已归档会话。</p>
-        ) : (
-          <ul
-            className="cba-settings-archive-list"
-            data-testid="settings-archive-list"
+        )}
+      {project &&
+        page &&
+        filtering &&
+        !busy &&
+        !error &&
+        (page.threads.length > 0 || page.nextOffset != null) && (
+          <p
+            className="cba-settings-footnote"
+            role="status"
+            data-testid="settings-archive-match"
           >
-            {page.threads.map((row) => (
-              <li key={row.id}>
-                <div>
-                  <strong>{row.title || row.id}</strong>
-                  {Number.isFinite(row.updatedAt) && row.updatedAt > 0 && (
-                    <small>{new Date(row.updatedAt).toLocaleString()}</small>
-                  )}
-                </div>
-                <div className="cba-settings-archive-actions">
-                  <button
-                    type="button"
-                    data-testid="settings-archive-open"
-                    className="cba-settings-secondary"
-                    disabled={!!restoring}
-                    onClick={() => open(project, row)}
-                  >
-                    打开
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="settings-archive-restore"
-                    className="cba-settings-secondary"
-                    disabled={busy || !!restoring}
-                    onClick={() => void restoreRow(project.id, row.id)}
-                  >
-                    {restoring === row.id ? "正在恢复…" : "恢复"}
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        ))}
+            {rows.length
+              ? `已加载标题中有 ${rows.length} 条匹配。`
+              : "已加载的归档中没有匹配标题。"}
+          </p>
+        )}
+      {project && rows.length > 0 && (
+        <ul
+          className="cba-settings-archive-list"
+          data-testid="settings-archive-list"
+        >
+          {rows.map((row) => (
+            <li key={row.id}>
+              <div>
+                <strong>{row.title || row.id}</strong>
+                {Number.isFinite(row.updatedAt) && row.updatedAt > 0 && (
+                  <small>{new Date(row.updatedAt).toLocaleString()}</small>
+                )}
+              </div>
+              <div className="cba-settings-archive-actions">
+                <button
+                  type="button"
+                  data-testid="settings-archive-open"
+                  className="cba-settings-secondary"
+                  disabled={!!restoring}
+                  onClick={() => open(project, row)}
+                >
+                  打开
+                </button>
+                <button
+                  type="button"
+                  data-testid="settings-archive-restore"
+                  className="cba-settings-secondary"
+                  disabled={busy || !!restoring}
+                  onClick={() => void restoreRow(project.id, row.id)}
+                >
+                  {restoring === row.id ? "正在恢复…" : "恢复"}
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
       {project && page?.nextOffset != null && (
         <button
           type="button"
           data-testid="settings-archive-next"
           className="cba-settings-secondary"
           disabled={busy || !!restoring}
-          onClick={() => void load(project.id, epoch.current, page.nextOffset!)}
+          onClick={() => {
+            if (page.nextOffset != null)
+              void load(project.id, epoch.current, {
+                offset: page.nextOffset,
+                maxPages: 1,
+                omit: "",
+              });
+          }}
         >
           加载更多
         </button>
