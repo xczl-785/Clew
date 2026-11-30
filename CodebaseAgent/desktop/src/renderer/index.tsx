@@ -170,7 +170,7 @@ function Conversation({
   openComposerProject: () => void;
   chooseComposerProject: (id: string) => void;
   composerProjects: Project[];
-  openSkills: () => void;
+  openSkills: (insert?: (text: string) => boolean) => void;
   setLaunchProfile: (id?: string) => void;
   prev: () => void;
   historyBusy: boolean;
@@ -351,16 +351,16 @@ function Conversation({
     const original = editor?.value ?? draft;
     const a = editor?.selectionStart ?? original.length,
       b = editor?.selectionEnd ?? a;
-    return (path: string) => {
-      // A native chooser can return after switching views or editing this draft.
+    return (text: string) => {
+      // A chooser can return after switching views or editing the draft.
       // Do not overwrite either a different editor or later input.
       if (!editor?.isConnected || editor.disabled || editor.value !== original)
-        return;
+        return false;
       const left = original.slice(0, a),
         right = original.slice(b),
         addition =
           (left && !/\s$/.test(left) ? " " : "") +
-          path +
+          text +
           (right && !/^\s/.test(right) ? " " : "");
       change(left + addition + right);
       requestAnimationFrame(() => {
@@ -368,6 +368,7 @@ function Conversation({
         editor.focus({ preventScroll: true });
         editor.setSelectionRange(a + addition.length, a + addition.length);
       });
+      return true;
     };
   };
   const title = v?.label || s.title || "新对话";
@@ -769,7 +770,13 @@ function Conversation({
                   setProfile={setLaunchProfile}
                   onProject={chooseComposerProject}
                   onOpenProject={openComposerProject}
-                  onSkills={openSkills}
+                  onSkills={() =>
+                    openSkills(
+                      !running && !waiting && !historyBusy && !lockedHistory
+                        ? beginReference()
+                        : undefined,
+                    )
+                  }
                   beginReference={beginReference}
                   onReferenceError={showErr}
                   phase={
@@ -935,6 +942,11 @@ function App() {
       | "remove-project"
     >(""),
     [agentsFor, setAgentsFor] = useState(""),
+    [skillsInsertion, setSkillsInsertion] = useState<{
+      key: string;
+      projectId: string;
+      insert: (text: string) => boolean;
+    }>(),
     [filter, setFilter] = useState(""),
     [settings, setSettings] = useState<Settings | null>(null),
     [settingsBusy, setSettingsBusy] = useState(false),
@@ -1001,6 +1013,27 @@ function App() {
   useEffect(() => {
     if (dlg === "agents" && !agentsOpen) dialog("");
   }, [dlg, agentsOpen]);
+  useEffect(() => {
+    if (
+      skillsInsertion &&
+      (dlg !== "skills" ||
+        skillsInsertion.projectId !== p?.id ||
+        skillsInsertion.key !== visibleView?.key)
+    )
+      setSkillsInsertion(undefined);
+  }, [dlg, p?.id, visibleView?.key, skillsInsertion]);
+  const skillDraftIdle = () => {
+    const status = live(visibleView?.sid || "").status;
+    return status !== "running" && status !== "finishing";
+  };
+  const canInsertSkill =
+    skillsInsertion &&
+    skillsInsertion.key === visibleView?.key &&
+    skillsInsertion.projectId === p?.id &&
+    !visibleView?.busy &&
+    !historyBusy[sel] &&
+    (!visibleView?.archiveState || visibleView.archiveState === "active") &&
+    skillDraftIdle();
   const selectedThreadId = v?.tid || (v?.sid && live(v.sid).thread) || "";
   const inlineArchiveFailure =
     archiveFailure?.projectId === pid &&
@@ -2386,7 +2419,14 @@ function App() {
             ...project,
             name: ui.projectLabels?.[project.id] || project.name,
           }))}
-        openSkills={() => dialog("skills")}
+        openSkills={(insert) => {
+          setSkillsInsertion(
+            insert && visibleView && p
+              ? { key: visibleView.key, projectId: p.id, insert }
+              : undefined,
+          );
+          dialog("skills");
+        }}
         setLaunchProfile={changeLaunchProfile}
         prev={() => void previous()}
         historyBusy={!!historyBusy[sel]}
@@ -2530,7 +2570,21 @@ function App() {
         />
       )}
       {p && dlg === "skills" && (
-        <SkillsCatalog key={p.id} projectId={p.id} close={() => dialog("")} />
+        <SkillsCatalog
+          key={p.id + ":" + sel}
+          projectId={p.id}
+          close={() => dialog("")}
+          insert={
+            canInsertSkill
+              ? (text) => {
+                  if (!skillDraftIdle() || !skillsInsertion.insert(text))
+                    return false;
+                  dialog("");
+                  return true;
+                }
+              : undefined
+          }
+        />
       )}
       {dlg === "search" && (
         <Dialog

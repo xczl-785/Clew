@@ -67,7 +67,10 @@ await page.addInitScript(() => {
   const sent = [],
     opens = [],
     listings = [],
-    childReads = [];
+    childReads = [],
+    childHistoryReads = [];
+  const firstSibling = "fixture-child-0000000a",
+    secondSibling = "fixture-child-0000000b";
   let oldChildResponse;
   let delayFirstA = true;
   let toolChildren = [];
@@ -77,6 +80,25 @@ await page.addInitScript(() => {
     state: "restorable",
     model: "fixture",
   });
+  const sampleSkill = (name, description, enabled = true) => ({
+    name,
+    description,
+    enabled,
+    implicit: false,
+    source: "project",
+  });
+  const skillRows = [
+    sampleSkill("qa-workflow", "A uniquely named allowed skill"),
+    sampleSkill("review-copy", "duplicate first result"),
+    sampleSkill(
+      "review-copy",
+      "duplicate second result that can be filtered off",
+    ),
+    sampleSkill("qa-disabled", "Disabled", false),
+    sampleSkill("1invalid", "Not an ASCII mention"),
+    sampleSkill("x".repeat(180), "May have been truncated"),
+  ];
+  let completeSkills;
   let directoryRevision = "initial";
   let finishStartup;
   const startupGate = new Promise((done) => {
@@ -110,6 +132,11 @@ await page.addInitScript(() => {
     opens,
     listings,
     childReads,
+    childHistoryReads,
+    incompleteSkills: false,
+    deferSkills: false,
+    skillReadInFlight: () => !!completeSkills,
+    releaseSkills: () => completeSkills(),
     releaseOldChild: () =>
       oldChildResponse({
         items: [readChild("obsolete", "不应显示的迟到子记录")],
@@ -229,7 +256,17 @@ await page.addInitScript(() => {
         Array.from({ length: 320 }, (_, i) => " unchanged " + i).join("\n"),
     }),
     openReviewFile: async () => {},
-    skills: async () => ({ items: [], complete: true, diagnosticCount: 0 }),
+    skills: async () => {
+      if (window.fixture.deferSkills)
+        await new Promise((done) => {
+          completeSkills = done;
+        });
+      return {
+        items: skillRows,
+        complete: !window.fixture.incompleteSkills,
+        diagnosticCount: 0,
+      };
+    },
     childAgents: async (pid, id) => {
       childReads.push([pid, id]);
       if (id === "thread-a" && delayFirstA) {
@@ -240,22 +277,36 @@ await page.addInitScript(() => {
       }
       if (window.fixture.failChildren) throw Error("history_unavailable");
       if (pid === "orchard" && id === "thread-a")
-        return { items: [readChild("child-a", "入口复核")], truncated: false };
+        return {
+          items: [firstSibling, secondSibling].map((child) =>
+            readChild(child, "入口复核"),
+          ),
+          truncated: false,
+        };
       return {
         items: pid === "tools" && id === "thread-b" ? toolChildren : [],
         truncated: false,
       };
     },
-    childHistory: async (pid, parent, child) => ({
-      entries: [
-        {
-          id: "child-entry",
-          kind: "assistant",
-          text: [pid, parent, child].join("/"),
-        },
-      ],
-      before: null,
-    }),
+    childHistory: async (pid, parent, child, before, limit) => {
+      childHistoryReads.push([pid, parent, child, before ?? null, limit]);
+      const entryText = {
+        [firstSibling]: "第一位同名子代理：审查路由。",
+        [secondSibling]: "第二位同名子代理：审查测试。",
+        "child-b": "CLI 审计只属于 Tools 父会话。",
+      }[child];
+      if (
+        !entryText ||
+        (child === "child-b"
+          ? pid !== "tools" || parent !== "thread-b"
+          : pid !== "orchard" || parent !== "thread-a")
+      )
+        throw Error("thread_not_found");
+      return {
+        entries: [{ id: "child-entry", kind: "assistant", text: entryText }],
+        before: null,
+      };
+    },
     chooseReference: async () => "docs/notes.md",
   };
 });
@@ -290,10 +341,68 @@ try {
   );
   assert.equal(await by("thread-agents").count(), 0);
   assert.deepEqual(await page.evaluate(() => window.fixture.childReads), []);
-  await by("composer-add").click();
-  await by("composer-skills").click();
-  await page.getByRole("dialog", { name: "技能" }).waitFor();
+  const skillsDialog = page.getByRole("dialog", { name: "技能" });
+  const showSkills = async () => {
+    await by("composer-add").click();
+    await by("composer-skills").click();
+    await skillsDialog.waitFor();
+  };
+  const input = by("composer-input");
+  await input.fill("甲乙");
+  await input.evaluate((t) => t.setSelectionRange(1, 1));
+  await showSkills();
+  const insertSkill = skillsDialog.getByRole("button", {
+    name: "插入 $qa-workflow",
+    exact: true,
+  });
+  await insertSkill.waitFor();
+  const insertChoices = () =>
+    skillsDialog.getByRole("button", { name: /^插入 \$/ });
+  assert.equal(
+    await insertChoices().count(),
+    1,
+    "duplicate, disabled, invalid and possibly truncated names cannot insert",
+  );
+  await skillsDialog
+    .getByRole("textbox", { name: "查找技能" })
+    .fill("duplicate first");
+  await skillsDialog
+    .getByText("duplicate first result", { exact: true })
+    .waitFor();
+  assert.equal(
+    await skillsDialog
+      .getByText("duplicate second result that can be filtered off", {
+        exact: true,
+      })
+      .count(),
+    0,
+  );
+  assert.equal(
+    await insertChoices().count(),
+    0,
+    "filtering cannot turn a duplicate into a unique name",
+  );
+  await skillsDialog.getByRole("textbox", { name: "查找技能" }).fill("");
+  await insertSkill.click();
+  await skillsDialog.waitFor({ state: "hidden" });
+  assert.equal(await input.inputValue(), "甲 $qa-workflow 乙");
+  assert.deepEqual(
+    await page.evaluate(() => [window.fixture.opens, window.fixture.sent]),
+    [[], []],
+    "inserting is equivalent to literal typing, not starting or steering",
+  );
+  await input.fill("");
+
+  await page.evaluate(() => {
+    window.fixture.incompleteSkills = true;
+  });
+  await showSkills();
+  await skillsDialog.getByText("部分技能无法读取", { exact: false }).waitFor();
+  assert.equal(await insertChoices().count(), 0);
   await page.keyboard.press("Escape");
+  await page.evaluate(() => {
+    window.fixture.incompleteSkills = false;
+  });
   const splitter = page.getByRole("separator", { name: "项目侧栏宽度" });
   await splitter.focus();
   const oldWidth = await page
@@ -353,9 +462,30 @@ try {
   await by("thread-thread-a").waitFor({ state: "hidden" });
   await orchardHeading.waitFor();
   assert.equal(await by("composer-input").inputValue(), "需要保留的草稿");
-  await by("project-tools").click();
-  await by("thread-thread-b").click();
+  await page.evaluate(() => {
+    window.fixture.deferSkills = true;
+  });
+  await showSkills();
+  await page.waitForFunction(() => window.fixture.skillReadInFlight());
+  await page.keyboard.press("Control+k");
+  const search = page.getByRole("dialog", { name: "查找会话" });
+  await search.getByRole("button", { name: /Build CLI/ }).click();
   await page.getByRole("heading", { name: "Build CLI" }).waitFor();
+  await input.fill("另一个会话的草稿");
+  await page.evaluate(async () => {
+    window.fixture.deferSkills = false;
+    window.fixture.releaseSkills();
+    await new Promise((done) =>
+      requestAnimationFrame(() => requestAnimationFrame(done)),
+    );
+  });
+  assert.equal(await input.inputValue(), "另一个会话的草稿");
+  assert.equal(
+    await skillsDialog.isVisible(),
+    false,
+    "late skill directory does not resurrect its old editor",
+  );
+  await input.fill("");
   await page.waitForFunction(() =>
     window.fixture.childReads.some(([, id]) => id === "thread-b"),
   );
@@ -376,12 +506,45 @@ try {
   assert.equal(await by("composer-input").inputValue(), "需要保留的草稿");
   await by("thread-agents").click();
   const agentsDialog = page.getByRole("dialog", { name: "子代理" });
-  await agentsDialog.getByRole("button", { name: /入口复核/ }).click();
+  const firstSibling = agentsDialog.getByRole("button", {
+    name: /入口复核.*0000000a/,
+  });
+  const secondSibling = agentsDialog.getByRole("button", {
+    name: /入口复核.*0000000b/,
+  });
+  assert.equal(
+    await agentsDialog.getByRole("button", { name: /入口复核/ }).count(),
+    2,
+  );
+  await firstSibling.click();
   await agentsDialog
-    .getByText("orchard/thread-a/child-a", { exact: true })
+    .getByText("第一位同名子代理：审查路由。", { exact: true })
     .waitFor();
+  assert.equal(
+    await agentsDialog
+      .getByText("第二位同名子代理：审查测试。", { exact: true })
+      .count(),
+    0,
+  );
   await page.keyboard.press("Escape");
-  await agentsDialog.getByRole("button", { name: /入口复核/ }).waitFor();
+  await firstSibling.waitFor();
+  assert.ok(
+    await firstSibling.evaluate((row) => row === document.activeElement),
+  );
+  await secondSibling.click();
+  await agentsDialog
+    .getByText("第二位同名子代理：审查测试。", { exact: true })
+    .waitFor();
+  assert.deepEqual(
+    await page.evaluate(() => window.fixture.childHistoryReads),
+    [
+      ["orchard", "thread-a", "fixture-child-0000000a", null, 16],
+      ["orchard", "thread-a", "fixture-child-0000000b", null, 16],
+    ],
+    "duplicate labels cannot substitute for the exact child ID",
+  );
+  await page.keyboard.press("Escape");
+  await secondSibling.waitFor();
   await page.evaluate(() => {
     window.fixture.failChildren = true;
   });
@@ -391,6 +554,24 @@ try {
     await agentsDialog.getByText("此会话没有保存子代理记录。").count(),
     0,
   );
+  await agentsDialog
+    .getByText("列出的是上次成功读取的记录。", { exact: true })
+    .waitFor();
+  await page.keyboard.press("Escape");
+  await by("thread-agents").click();
+  await firstSibling.click();
+  await agentsDialog
+    .getByText("第一位同名子代理：审查路由。", { exact: true })
+    .waitFor();
+  assert.deepEqual(
+    await page.evaluate(() => window.fixture.childHistoryReads.at(-1)),
+    ["orchard", "thread-a", "fixture-child-0000000a", null, 16],
+    "stale catalog still opens the specific child via the usual read-only history route",
+  );
+  await page.keyboard.press("Escape");
+  await agentsDialog
+    .getByText("列出的是上次成功读取的记录。", { exact: true })
+    .waitFor();
   await page.evaluate(() => {
     window.fixture.failChildren = false;
   });
@@ -583,9 +764,26 @@ try {
   });
   await page.getByRole("button", { name: "重试", exact: true }).click();
   await page.getByText("无法读取子代理记录。").waitFor({ state: "hidden" });
+  assert.equal(
+    await by("thread-agents").count(),
+    0,
+    "confirmed empty has no entry or read error",
+  );
+  assert.equal(
+    await page.getByRole("button", { name: "重试", exact: true }).count(),
+    0,
+  );
   await by("composer-input").fill("让子代理复核");
   await by("send").click();
   await by("stop").waitFor();
+  await showSkills();
+  await skillsDialog.getByText("qa-workflow", { exact: true }).waitFor();
+  assert.equal(
+    await insertChoices().count(),
+    0,
+    "active turn can browse without offering a draft shortcut",
+  );
+  await page.keyboard.press("Escape");
 
   const listReads = () =>
     page.evaluate(
@@ -616,11 +814,11 @@ try {
   await by("thread-agents").click();
   await agentsDialog.getByRole("button", { name: /CLI 审计/ }).click();
   await agentsDialog
-    .getByText("tools/thread-b/child-b", { exact: true })
+    .getByText("CLI 审计只属于 Tools 父会话。", { exact: true })
     .waitFor();
   assert.equal(
     await agentsDialog
-      .getByText("orchard/thread-a/child-a", { exact: true })
+      .getByText("第一位同名子代理：审查路由。", { exact: true })
       .count(),
     0,
   );
@@ -759,9 +957,11 @@ try {
         "external discovery preserves multiple groups; reopening refreshes another group",
         "narrow viewport disclosure does not dismiss navigation",
         "rename labels original target and never switches content",
-        "Skills only from the composer; child discovery matches a saved parent and discards stale replies",
+        "Skills only from the composer; safe ASCII tokens insert text without sending, and stale results never edit a different draft",
+        "child discovery matches a saved parent and discards stale replies",
         "unknown child records are retriable; actual tool output reveals current-session records without polling during a long stream",
-        "child detail reads correct parent/id; Escape returns in order to focused entry",
+        "same-name child details each read their exact parent and child ID; failed list refresh preserves an identified browsable snapshot",
+        "child dialog Escape returns in order to focused entry",
         "deferred streaming preserves an older read position",
         "compact review preserves dock, inline Escape, long-line layout",
         "no-project CTA and bounded auto-growing composer",
