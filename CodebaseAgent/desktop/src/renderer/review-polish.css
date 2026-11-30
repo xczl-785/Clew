@@ -58,8 +58,12 @@
   content: "·";
   margin-inline-end: 4px;
 }
-@container (max-width: 270px) {
-  .review-scope-kind {
+@container (max-width: 285px) {
+  .review-scope,
+  .review-scope-label {
+    gap: 4px;
+  }
+  .review-scope-label > svg {
     display: none;
   }
 }
@@ -169,12 +173,17 @@
   border-top: 1px solid var(--line);
 }
 .review-diff-header {
+  flex: none;
+  padding: 0 8px 0 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.review-diff-identity {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 32px;
-  padding: 0 12px;
-  background: var(--panel);
+  min-width: 0;
+  min-height: 31px;
 }
 .review-file-heading {
   display: flex;
@@ -204,17 +213,28 @@
 .review-count-label {
   color: var(--muted);
 }
-.review-diff-subhead {
+.review-diff-meta {
   min-height: 28px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 8px 0 12px;
+  flex-wrap: wrap;
+  gap: 0 8px;
   font-size: 12px;
   line-height: 18px;
   color: var(--muted);
-  background: var(--panel);
-  border-bottom: 1px solid var(--line);
+}
+@container (min-width: 460px) {
+  .review-diff-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .review-diff-identity {
+    flex: 1;
+  }
+  .review-diff-meta {
+    flex: none;
+  }
 }
 .review-wrap {
   margin-inline-start: auto;
@@ -342,6 +362,18 @@
     height: 36px;
     padding-inline-start: 52px;
   }
+  .review-scope {
+    min-height: 28px;
+    padding-block: 0;
+  }
+  /* Leave the selected file's diff more room without closing the list. */
+  .review-files[data-selected="true"] .review-file-list {
+    max-height: min(52px, 10vh);
+  }
+  .review-files[data-selected="true"] .review-file-option {
+    min-height: 24px;
+    padding-block: 2px;
+  }
 }
 @media (max-width: 720px) {
   .review-polish .review-file-list {
@@ -357,8 +389,7 @@
     display: none;
   }
   .review-scope,
-  .review-diff-header,
-  .review-diff-subhead {
+  .review-diff-header {
     padding-inline: 8px;
   }
 }

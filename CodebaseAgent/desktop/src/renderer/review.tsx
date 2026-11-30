@@ -318,7 +318,7 @@ export function ReviewPane({
           />
         )}
         {!!review?.files.length && (
-          <div className="review-files">
+          <div className="review-files" data-selected={Boolean(selected)}>
             <div
               className="review-file-list"
               id="review-file-list"
@@ -365,63 +365,70 @@ export function ReviewPane({
         ) : null}
         {selected && path && (
           <section className="review-diff" aria-label="当前文件">
-            <div className="review-diff-header">
-              <div className="review-file-heading">
-                <h3 title={selected.path}>
-                  <bdi>{path.name}</bdi>
-                </h3>
-                {path.parent && <span dir="auto">{path.parent}</span>}
+            <header className="review-diff-header">
+              <div className="review-diff-identity">
+                <div className="review-file-heading">
+                  <h3 title={selected.path}>
+                    <bdi>{path.name}</bdi>
+                  </h3>
+                  {path.parent && <span dir="auto">{path.parent}</span>}
+                </div>
+                {!!(added || removed) && (
+                  <span
+                    className="review-summary"
+                    title={
+                      displayedPatch?.truncated
+                        ? "仅统计已加载的差异"
+                        : "当前文件的新增和删除行数"
+                    }
+                  >
+                    {displayedPatch?.truncated && (
+                      <span className="review-count-label">预览</span>
+                    )}
+                    {added > 0 && <span className="addition">+{added}</span>}
+                    {removed > 0 && (
+                      <span className="deletion">−{removed}</span>
+                    )}
+                  </span>
+                )}
+                {editable && (
+                  <IB
+                    n="arrow"
+                    label="在编辑器打开"
+                    test="review-open-editor"
+                    disabled={editorPending}
+                    onClick={() => void openEditor()}
+                  />
+                )}
               </div>
-              {!!(added || removed) && (
-                <span
-                  className="review-summary"
-                  title={
-                    displayedPatch?.truncated
-                      ? "仅统计已加载的差异"
-                      : "当前文件的新增和删除行数"
-                  }
-                >
-                  {displayedPatch?.truncated && (
-                    <span className="review-count-label">预览</span>
-                  )}
-                  {added > 0 && <span className="addition">+{added}</span>}
-                  {removed > 0 && <span className="deletion">−{removed}</span>}
+              <div className="review-diff-meta">
+                <span>
+                  {selected.status === "??"
+                    ? "未跟踪"
+                    : [
+                        selected.staged && "已暂存",
+                        selected.unstaged && "未暂存",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                 </span>
-              )}
-              {editable && (
-                <IB
-                  n="arrow"
-                  label="在编辑器打开"
-                  test="review-open-editor"
-                  disabled={editorPending}
-                  onClick={() => void openEditor()}
-                />
-              )}
-            </div>
-            <div className="review-diff-subhead">
-              <span>
-                {selected.status === "??"
-                  ? "未跟踪"
-                  : [selected.staged && "已暂存", selected.unstaged && "未暂存"]
-                      .filter(Boolean)
-                      .join(" · ")}
-              </span>
-              {displayedPatch?.truncated && (
-                <span className="review-limit" title="部分内容未加载。">
-                  预览已截断
-                </span>
-              )}
-              {lines.length > 0 && !displayedPatch?.binary && (
-                <button
-                  type="button"
-                  aria-pressed={wrap}
-                  className="review-wrap"
-                  onClick={() => setWrap((v) => !v)}
-                >
-                  长行换行
-                </button>
-              )}
-            </div>
+                {displayedPatch?.truncated && (
+                  <span className="review-limit" title="部分内容未加载。">
+                    预览已截断
+                  </span>
+                )}
+                {lines.length > 0 && !displayedPatch?.binary && (
+                  <button
+                    type="button"
+                    aria-pressed={wrap}
+                    className="review-wrap"
+                    onClick={() => setWrap((v) => !v)}
+                  >
+                    长行换行
+                  </button>
+                )}
+              </div>
+            </header>
             {patchProblem && (
               <p className="review-alert" role="alert">
                 {patchProblem}
