@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 assert.equal(
   process.platform,
   "darwin",
-  "This evidence verifies the Mac package",
+  "This evidence verifies macOS Desktop",
 );
 assert(
   path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""),
@@ -23,11 +23,12 @@ const arg = (name) => {
   return path.resolve(process.argv[i + 1]);
 };
 const fixtures = arg("--fixtures"),
-  exe = arg("--packaged"),
-  output = arg("--artifacts");
-const { _electron } = createRequire(
-  path.resolve(fixtures, "../../package.json"),
-)("playwright-core");
+  output = arg("--artifacts"),
+  desktop = path.resolve(fixtures, "../.."),
+  dev = process.argv.includes("--dev");
+const require = createRequire(path.join(desktop, "package.json"));
+const { _electron } = require("playwright-core");
+const exe = dev ? require("electron") : arg("--packaged");
 const { newFixture } = await import(
   pathToFileURL(path.join(fixtures, "fixture.mjs"))
 );
@@ -49,6 +50,7 @@ const results = [],
   wire = [],
   serverErrors = [];
 let app, page;
+const errors = [];
 function gate() {
   let release;
   const waiting = new Promise((ok) => (release = ok));
@@ -230,7 +232,7 @@ try {
   const launch = () =>
     _electron.launch({
       executablePath: exe,
-      args: ["--user-data-dir=" + f.userData],
+      args: [...(dev ? [desktop] : []), "--user-data-dir=" + f.userData],
       cwd: f.repo,
       env: { ...f.env, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
       timeout: 22000,
@@ -238,7 +240,6 @@ try {
   app = await launch();
   page = await app.firstWindow({ timeout: 16000 });
   page.setDefaultTimeout(9000);
-  const errors = [];
   page.on("pageerror", (err) => errors.push(err.message));
   const chooser = () =>
     app.evaluate(({ dialog }, repo) => {
@@ -272,8 +273,8 @@ try {
   const facts = () => page.evaluate(() => window.qaContextFacts.slice());
   const by = (id) => page.getByTestId(id);
   const trigger = () => by("composer-context");
-  const context = () =>
-    page.getByRole("dialog", { name: "上下文容量", exact: true });
+  const context = () => by("composer-context-tooltip");
+  const detail = () => by("composer-context-measurement");
   const input = () => by("composer-input");
   const usage = () => page.getByRole("dialog", { name: "用量", exact: true });
   const shot = (label) =>
@@ -281,6 +282,105 @@ try {
       path: path.join(output, label + ".png"),
       animations: "disabled",
     });
+  const resize = async (width, height, zoom = 1) => {
+    await app.evaluate(
+      ({ BrowserWindow }, values) => {
+        const win = BrowserWindow.getAllWindows()[0];
+        const [width, height, zoom] = values;
+        win.setContentSize(width, height);
+        win.webContents.setZoomFactor(zoom);
+      },
+      [width, height, zoom],
+    );
+    await page.waitForFunction(
+      ([width, height, zoom]) =>
+        Math.abs(innerWidth * zoom - width) <= 2 &&
+        Math.abs(innerHeight * zoom - height) <= 2,
+      [width, height, zoom],
+    );
+  };
+  const permission = () => by("composer-permission");
+  async function permissionGeometry() {
+    const rect = await permission().evaluate((button) => {
+      const footer = button.closest(".composer-toolbar");
+      const card = footer.closest("form.composer");
+      const nodes = [
+        button,
+        footer.querySelector('[data-testid="composer-add"]'),
+        footer.querySelector('[data-testid="composer-project"]'),
+        footer.querySelector('[data-testid="composer-model"]'),
+        footer.querySelector('[data-testid="send"]'),
+        card,
+      ];
+      return nodes.map((el) => {
+        const r = el.getBoundingClientRect();
+        return {
+          x: r.x,
+          y: r.y,
+          right: r.right,
+          bottom: r.bottom,
+          height: r.height,
+        };
+      });
+    });
+    const [permissionBox, add, project, model, send, card] = rect;
+    assert(add.right <= project.x && project.right <= permissionBox.x);
+    assert(permissionBox.right <= model.x && model.right <= send.x);
+    assert(
+      Math.abs(
+        permissionBox.y + permissionBox.height / 2 - send.y - send.height / 2,
+      ) <= 1,
+    );
+    assert(
+      permissionBox.x >= card.x &&
+        permissionBox.bottom <= card.bottom &&
+        send.right <= card.right,
+    );
+    return rect;
+  }
+  async function verifyPermission(label, nativeCapture = false) {
+    const geometry = await permissionGeometry();
+    const capture = async (name) => {
+      if (!nativeCapture) return shot(name);
+      // Playwright clips to CSS viewport under browser zoom; capture this test
+      // window's actual viewport, not the host desktop or another app.
+      const image = await app.evaluate(async ({ BrowserWindow }) =>
+        (await BrowserWindow.getAllWindows()[0].webContents.capturePage())
+          .toPNG()
+          .toString("base64"),
+      );
+      await writeFile(
+        path.join(output, `${name}.png`),
+        Buffer.from(image, "base64"),
+      );
+    };
+    await capture(label + "-closed");
+    await permission().focus();
+    await page.keyboard.press("Enter");
+    const popup = page.getByRole("dialog", {
+      name: "新会话默认权限",
+      exact: true,
+    });
+    await popup.waitFor();
+    assert.equal(await by("composer-permission-option").count(), 3);
+    assert(await popup.getByText(/只影响之后新建的会话/).isVisible());
+    assert(
+      await popup.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return (
+          r.x >= 0 &&
+          r.y >= 0 &&
+          r.right <= innerWidth &&
+          r.bottom <= innerHeight
+        );
+      }),
+    );
+    await capture(label);
+    await page.keyboard.press("Escape");
+    await popup.waitFor({ state: "hidden" });
+    assert(await permission().evaluate((el) => el === document.activeElement));
+    return geometry;
+  }
   const press = async (text) => {
     await input().focus();
     await page.keyboard.press("Meta+a");
@@ -288,54 +388,110 @@ try {
     assert.equal(await input().inputValue(), text);
     await page.keyboard.press("Enter");
   };
-  const parse = (s) => Number(s.replace(/\D/g, ""));
+  const format = new Intl.NumberFormat("zh-CN").format;
   async function measure() {
-    const used = parse(await by("context-used").innerText());
-    const capacity = parse(await by("context-capacity").innerText());
-    const remain = parse(await by("context-remaining").innerText());
-    const limit = parse(
-      await context()
-        .getByText("自动压缩阈值", { exact: true })
-        .locator("..")
-        .locator("dd")
-        .innerText(),
+    const { context: wireContext } = (await facts()).findLast(
+      (e) => e.type === "context_tokens_measured",
     );
-    const source = await by("context-source").innerText();
+    const {
+      tokens: used,
+      input_capacity_tokens: capacity,
+      auto_compact_limit_tokens: limit,
+    } = wireContext;
+    const source =
+      wireContext.source === "hybrid" ? "混合估算" : "输入 token 估算";
     assert.equal(capacity, 64512);
-    assert.equal(remain, Math.max(0, capacity - used));
     assert.equal(limit, 40000);
-    assert.match(await context().innerText(), /不是会话累计用量/);
-    return { used, capacity, remain, limit, source };
+    assert.equal(
+      await context().innerText(),
+      `最近输入容量估计 ${Math.min(100, Math.round((used / capacity) * 100))}% · ${(used / 1000).toFixed(1)}k / ${(capacity / 1000).toFixed(1)}k`,
+    );
+    const description = await detail().textContent();
+    assert.match(description, /不是会话累计用量/);
+    for (const item of [
+      `估算输入 ${format(used)} token`,
+      `有效输入容量 ${format(capacity)} token`,
+      `自动压缩阈值 ${format(limit)} token`,
+      source,
+    ])
+      assert(description.includes(item), item);
+    const box = await trigger().boundingBox();
+    assert.deepEqual([box.width, box.height], [16, 16]);
+    assert.equal(
+      await trigger().locator("circle").last().getAttribute("stroke-dasharray"),
+      `${Math.min(100, Math.round((used / capacity) * 100))} 100`,
+    );
+    return { used, capacity, limit, source };
   }
   const open = async () => {
-    await trigger().click();
+    await trigger().hover();
     await context().waitFor();
   };
   const close = async () => {
-    await page.keyboard.press("Escape");
+    await input().hover();
+    await input().focus();
     await context().waitFor({ state: "hidden" });
-    await wait(
-      () => trigger().evaluate((el) => document.activeElement === el),
-      "Esc returns focus to original context control",
-    );
   };
   await by("project-open").click();
   await input().waitFor();
   assert.equal(await trigger().count(), 0);
   await shot("01-fresh-no-fake-zero");
+  const widePermission = await verifyPermission(
+    "01b-wide-new-thread-permission-left",
+  );
+  await resize(680, 530, 1.25);
+  const narrowDrawer = page.getByRole("button", {
+    name: "关闭侧栏",
+    exact: true,
+  });
+  if (await narrowDrawer.isVisible()) await narrowDrawer.click();
+  const narrowPermission = await verifyPermission(
+    "01c-narrow-large-scale-permission-left",
+    true,
+  );
+  await resize(1330, 838);
+  const initialNav = page.getByRole("navigation", { name: "项目与会话" });
+  if (!(await initialNav.isVisible()))
+    await page.getByRole("button", { name: "切换侧栏", exact: true }).click();
+  mark(
+    "New-thread permission sits inside the left footer at wide and narrow/125% zoom; all original choices and Escape focus survive",
+    { wide: widePermission, narrow: narrowPermission },
+  );
   await press(promptOne);
+  await permission().waitFor({ state: "hidden" });
   await page.getByText(answerOne, { exact: true }).waitFor();
   await trigger().waitFor();
-  assert.match(await trigger().getAttribute("aria-label"), /最近估算/);
+  assert.match(await trigger().getAttribute("aria-label"), /最近输入容量估计/);
   await open();
   const first = await measure();
   assert(first.used > 0 && first.used !== firstUsage);
   assert.match(first.source, /输入 token 估算/);
   await shot("02-first-real-estimated-context");
   await close();
+  await trigger().click();
+  assert.equal(
+    await page.getByRole("dialog", { name: "上下文容量", exact: true }).count(),
+    0,
+  );
+  await close();
+  await by("composer-model").focus();
+  await page.keyboard.press("Shift+Tab");
+  assert(await trigger().evaluate((el) => el === document.activeElement));
+  await context().waitFor();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Space");
+  assert.equal(
+    await page.getByRole("dialog", { name: "上下文容量", exact: true }).count(),
+    0,
+  );
   assert.equal(wire.length, 1);
+  await page.keyboard.press("Tab");
+  assert(
+    await by("composer-model").evaluate((el) => el === document.activeElement),
+  );
+  await context().waitFor({ state: "hidden" });
   mark(
-    "Real first request produces an estimated context sample, four values and source; opening it sends nothing and Escape returns focus",
+    "Real first request displays a source-shaped 16px hover/focus gauge; keyboard and pointer cause no popup, model request, or draft send",
     first,
   );
 
@@ -439,24 +595,26 @@ try {
   const settings = settingsSurface(page);
   await nav.getByRole("button", { name: "设置", exact: true }).click();
   await settingsSection(page, "桌面外观");
+  const toggle = by("settings-context-usage");
+  assert(await toggle.isChecked());
+  await toggle.uncheck();
+  await page.keyboard.press("Escape");
+  await settings.waitFor({ state: "hidden" });
+  assert.equal(await trigger().count(), 0);
+  assert.equal(wire.length, 4);
+  await nav.getByRole("button", { name: "设置", exact: true }).click();
+  await settingsSection(page, "桌面外观");
+  assert(!(await toggle.isChecked()));
+  await toggle.check();
   await settings.getByRole("button", { name: "深色", exact: true }).click();
   await page.keyboard.press("Escape");
   await settings.waitFor({ state: "hidden" });
-  const resize = async (w, h) => {
-    await app.evaluate(
-      ({ BrowserWindow }, [width, height]) =>
-        BrowserWindow.getAllWindows()[0].setContentSize(width, height),
-      [w, h],
-    );
-    await page.waitForFunction(
-      ([width, height]) => innerWidth === width && innerHeight === height,
-      [w, h],
-    );
-  };
   await resize(680, 530);
   const backdrop = page.getByRole("button", { name: "关闭侧栏", exact: true });
-  await backdrop.click();
-  await backdrop.waitFor({ state: "hidden" });
+  if (await backdrop.isVisible()) {
+    await backdrop.click();
+    await backdrop.waitFor({ state: "hidden" });
+  }
   for (const id of [
     "composer-model",
     "composer-reasoning",
@@ -471,8 +629,10 @@ try {
       id + " stays inside 680px",
     );
   }
-  await trigger().focus();
-  await page.keyboard.press("Enter");
+  await input().hover();
+  await by("composer-model").focus();
+  await page.keyboard.press("Shift+Tab");
+  assert(await trigger().evaluate((el) => el === document.activeElement));
   await context().waitFor();
   assert.equal((await measure()).used, after.used);
   const popupBox = await context().boundingBox();
@@ -489,7 +649,7 @@ try {
   if (!(await nav.isVisible()))
     await page.getByRole("button", { name: "切换侧栏", exact: true }).click();
   mark(
-    "Actual Context, Model and Thinking fit together at 680×530 dark; keyboard opens and closes actual contents without sending",
+    "Actual context gauge, model and thinking fit at 680×530 dark; keyboard focus reveals the hover-equivalent description",
   );
 
   const root = path.join(f.home, ".cba", "threads");
@@ -557,9 +717,15 @@ try {
   mark(
     "Other/empty roots have no fake zero; same live root still displays, cold restart and read-only history do not invent a snapshot, durable /usage survives",
   );
-  console.log(JSON.stringify({ mode: "packaged-native", results }));
+  console.log(
+    JSON.stringify({
+      mode: dev ? "isolated-dev-electron" : "packaged-native",
+      results,
+    }),
+  );
 } catch (error) {
   if (page) {
+    console.error("Renderer errors", errors);
     console.error(
       "UI",
       await page

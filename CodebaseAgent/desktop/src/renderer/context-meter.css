@@ -1,48 +1,41 @@
-.context-meter-track,
-.context-meter-arc {
-  fill: none;
-  stroke-width: 2;
+/* Ariadne web/conversation.css composer gauge, with desktop surface tokens. */
+.conversation-context-gauge {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  cursor: help;
 }
-.context-meter-track {
-  stroke: var(--border-control);
+.composer-toolbar .conversation-context-gauge {
+  /* Ariadne keeps a 12 px gap from the gauge to the next trailing tool. */
+  margin-inline-end: calc(12px - var(--desk-4));
 }
-.context-meter-arc {
-  stroke: currentColor;
-  stroke-linecap: round;
+.conversation-context-gauge:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 3px;
+  border-radius: 50%;
 }
-.compose-context-control[data-overflow] {
-  color: var(--intent-warn);
-}
-.context-meter-value,
-.context-meter-details dd {
-  font-variant-numeric: tabular-nums;
-}
-.context-meter-details dl {
-  margin: 0;
-  display: grid;
-  gap: 4px;
+.conversation-context-tooltip {
+  display: none;
+  position: absolute;
+  bottom: calc(100% + 12px);
+  right: -35px;
+  width: max-content;
+  max-width: 250px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--canvas-raised);
+  color: var(--text-primary);
   font-size: 12px;
+  line-height: 1.6;
+  box-shadow: 0 4px 20px #20233a15;
+  z-index: 30;
+  pointer-events: none;
 }
-.context-meter-details dl > div {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-.context-meter-details dt {
-  color: var(--text-muted);
-}
-.context-meter-details dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-  text-align: end;
-}
-.context-meter-details .context-meter-overflow dt,
-.context-meter-details .context-meter-overflow dd {
-  color: var(--intent-warn);
-}
-@container compose-width (max-width: 400px) {
-  .compose-context-control .context-meter-value {
-    display: none;
-  }
+.conversation-context-gauge:hover .conversation-context-tooltip,
+.conversation-context-gauge:focus .conversation-context-tooltip {
+  display: block;
 }

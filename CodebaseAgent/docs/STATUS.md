@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | 已认可桌面基线为 `master b1d17ec`；本次独立重做模型接入，直接对齐 Ariadne 真实组件与流程，未合入主线。 |
-| Active | `feature/cba-ariadne-models-astra6`；仅模型接入、受保护行内输入与现有能力适配，不扩 Agent 核心或其他设置。 |
-| Recommended action | 按[本次能力与复跑入口](capabilities/evidence/model-connection-astra6-delivery.md)亲验 Mac 包；[独立源图对照](capabilities/evidence/model-connection-astra6-audit.md)区分实包隔离验证、真实系统凭据和平台限制。 |
+| State | 用户已验收模型接入 `823132f`；[模型接入证据](capabilities/evidence/model-connection-astra6-delivery.md)独立保留；未合主线。 |
+| Active | [桌面输入栏与本机设置](capabilities/evidence/desktop-composer-settings.md)从 `823132f` 完成；不扩 Agent 核心或授权模型。 |
+| Recommended action | 本地 `npm run dev` 体验左侧默认权限、右侧上下文圆环与通用/外观/快捷键/归档；按已确认流程合主收口，未继续打包。 |
 | Delivery constraint | 独立安装、同源 Rust、同用户配置/历史；不同会话并行、同会话仅一位执行者；不做守护进程、远程服务、云任务或运行中接管，不借 GUI 扩权。 |
 | Open verification | 安装入口与日常交互按平台记证据；只有模拟模型、测试或单平台证据的，不外推为真模型或双端验收。 |
 

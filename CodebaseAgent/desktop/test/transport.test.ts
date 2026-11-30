@@ -27,6 +27,7 @@ import {
   archiveFailureAfterResume,
   observeArchiveState,
 } from "../src/main/thread-archive-failure.ts";
+import { submitsComposer } from "../src/desktop-preferences.ts";
 import type { PublicFrame } from "../src/shared.ts";
 test("repository identity supports canonical Windows drive/UNC forms, rejects foreign repo and devices", () => {
   const p = String.raw;
@@ -709,3 +710,113 @@ test(
     }
   },
 );
+
+test("desktop keyboard preferences preserve composition, newline, and native modifiers", () => {
+  const key = (patch: Partial<KeyboardEvent> = {}) => ({
+    key: "Enter",
+    shiftKey: false,
+    altKey: false,
+    metaKey: false,
+    ctrlKey: false,
+    isComposing: false,
+    keyCode: 13,
+    repeat: false,
+    ...patch,
+  });
+  for (const mac of [false, true]) {
+    const primary = mac ? { metaKey: true } : { ctrlKey: true };
+    const foreign = mac ? { ctrlKey: true } : { metaKey: true };
+    assert(submitsComposer(key(), "enter", mac, "first\nsecond"));
+    assert(submitsComposer(key(), "multiline_modifier", mac, "single"));
+    assert(!submitsComposer(key(), "multiline_modifier", mac, "first\nsecond"));
+    assert(!submitsComposer(key(), "modifier", mac, "single"));
+    for (const mode of ["enter", "multiline_modifier", "modifier"] as const) {
+      assert(submitsComposer(key(primary), mode, mac, "first\nsecond"));
+      assert(!submitsComposer(key(foreign), mode, mac, "single"));
+      assert(
+        !submitsComposer(
+          key({ ...primary, shiftKey: true }),
+          mode,
+          mac,
+          "single",
+        ),
+      );
+      assert(
+        !submitsComposer(
+          key({ ...primary, altKey: true }),
+          mode,
+          mac,
+          "single",
+        ),
+      );
+      assert(
+        !submitsComposer(
+          key({ ...primary, isComposing: true }),
+          mode,
+          mac,
+          "中文",
+        ),
+      );
+      assert(
+        !submitsComposer(key({ ...primary, keyCode: 229 }), mode, mac, "中文"),
+      );
+      assert(
+        !submitsComposer(
+          key({ ...primary, repeat: true }),
+          mode,
+          mac,
+          "single",
+        ),
+      );
+    }
+  }
+});
+
+test("desktop preferences accept only local typed fields and bounded integer font sizes", () => {
+  const draftState = {
+    drafts: {},
+    queuedDrafts: { a: ["queued before preference change"] },
+  };
+  const local = {
+    ...draftState,
+    sendKey: "multiline_modifier",
+    followUp: "queue",
+    uiFontSize: 22,
+    codeFontSize: 10,
+    showContext: false,
+  };
+  const accepted = checkedUI({
+    ...local,
+    permission: "full_access",
+    config: "external",
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(accepted)), local);
+  const legacy = checkedUI(draftState);
+  assert.equal(legacy.sendKey, undefined);
+  assert.equal(legacy.followUp, undefined);
+  assert.equal(legacy.showContext, undefined);
+  assert.throws(
+    () => checkedUI({ ...local, sendKey: "untrusted" }),
+    /invalid_send_key/,
+  );
+  assert.throws(
+    () => checkedUI({ ...local, followUp: "run" }),
+    /invalid_follow_up/,
+  );
+  assert.throws(
+    () => checkedUI({ ...local, uiFontSize: 23 }),
+    /invalid_font_size/,
+  );
+  assert.throws(
+    () => checkedUI({ ...local, codeFontSize: 12.5 }),
+    /invalid_font_size/,
+  );
+  assert.throws(
+    () => checkedUI({ ...local, codeFontSize: "12" }),
+    /invalid_font_size/,
+  );
+  assert.throws(
+    () => checkedUI({ ...local, showContext: "false" }),
+    /invalid_context_preference/,
+  );
+});

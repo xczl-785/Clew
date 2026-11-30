@@ -434,6 +434,23 @@ function routes() {
       }
     },
     release: (id) => release(text(id, 128)),
+    desktopSources: (...args) => {
+      if (args.length) throw Error("invalid_sources_request");
+      // Matches LocalDataRoot::resolve and the environment inherited by the sidecar.
+      // This projects fixed locations only; it opens no config, rules, or credentials.
+      const home =
+        process.platform === "win32"
+          ? process.env.USERPROFILE
+          : process.env.HOME;
+      return {
+        platform: process.platform,
+        sharedConfig:
+          home && path.isAbsolute(home)
+            ? path.join(home, ".cba", "config.json")
+            : null,
+        desktopState: store.file,
+      };
+    },
     readUI: () => store.ui(),
     saveUI: async (ui: ShellUI) => {
       await store.saveUI(ui);

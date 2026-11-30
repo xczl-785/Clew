@@ -1,3 +1,4 @@
+import { codeFont, sendKeys, uiFont } from "../desktop-preferences.ts";
 import { createHash, randomUUID } from "node:crypto";
 import {
   readFile,
@@ -121,6 +122,35 @@ export function checkedUI(v: unknown): ShellUI {
     if (!["system", "light", "dark"].includes(String(o.theme)))
       throw Error("invalid_theme");
     out.theme = o.theme as ShellUI["theme"];
+  }
+  if (o.sendKey !== undefined) {
+    if (!sendKeys.some((value) => value === o.sendKey))
+      throw Error("invalid_send_key");
+    out.sendKey = o.sendKey as ShellUI["sendKey"];
+  }
+  if (o.followUp !== undefined) {
+    if (o.followUp !== "steer" && o.followUp !== "queue")
+      throw Error("invalid_follow_up");
+    out.followUp = o.followUp;
+  }
+  for (const [key, limits] of [
+    ["uiFontSize", uiFont],
+    ["codeFontSize", codeFont],
+  ] as const) {
+    const value = o[key];
+    if (value === undefined) continue;
+    if (
+      typeof value !== "number" ||
+      !Number.isSafeInteger(value) ||
+      !numeric(value, limits.min, limits.max)
+    )
+      throw Error("invalid_font_size");
+    out[key] = value;
+  }
+  if (o.showContext !== undefined) {
+    if (typeof o.showContext !== "boolean")
+      throw Error("invalid_context_preference");
+    out.showContext = o.showContext;
   }
   if (Buffer.byteLength(JSON.stringify(out)) > 2 * 1024 * 1024)
     throw Error("draft_storage_limit");

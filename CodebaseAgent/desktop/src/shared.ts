@@ -1,3 +1,5 @@
+import type { FollowUp, SendKey } from "./desktop-preferences";
+
 export type Project = { id: string; path: string; name: string };
 export type CatalogRevision = { catalog: string; project: string | null };
 export type Page = {
@@ -162,6 +164,11 @@ export type ShellUI = {
   sidebarWidth?: number;
   reviewWidth?: number;
   theme?: "light" | "dark" | "system";
+  sendKey?: SendKey;
+  followUp?: FollowUp;
+  uiFontSize?: number;
+  codeFontSize?: number;
+  showContext?: boolean;
 };
 export type Body = {
   type: string;
@@ -206,7 +213,13 @@ export type Session = {
   restored?: { history_entries: number; conversation: Body[] } | null;
 };
 export type Decision = "once" | "deny" | "abort";
+export type DesktopSources = {
+  platform: string;
+  sharedConfig: string | null;
+  desktopState: string;
+};
 export interface DesktopAPI {
+  desktopSources(): Promise<DesktopSources>;
   openWebLink(url: string): Promise<void>;
   projects(): Promise<Project[]>;
   catalogRevision(projectId?: string): Promise<CatalogRevision>;

@@ -75,8 +75,11 @@ try {
         archiveState: "active",
       }),
       settings: async () => ({
-        profiles: [],
-        defaultProfile: null,
+        diagnostic: "configured",
+        profiles: [
+          { id: "fixture", model: "fixture", credentialStatus: "not_required" },
+        ],
+        defaultProfile: "fixture",
         version: "1",
         permission: "ask",
       }),
@@ -103,7 +106,8 @@ try {
   const by = (id) => page.getByTestId(id);
   const input = by("composer-input");
   const trigger = by("composer-context");
-  const detail = by("composer-context-details");
+  const tooltip = by("composer-context-tooltip");
+  const detail = by("composer-context-measurement");
   const emit = (type, data = {}) =>
     page.evaluate(
       ([type, data]) => window.contextFixture.emit(type, data),
@@ -145,20 +149,21 @@ try {
   await sample(45_500);
   await trigger.waitFor();
   assert.match(await trigger.getAttribute("aria-label"), /46%/);
-  await trigger.focus();
-  await page.keyboard.press("Enter");
-  await detail.waitFor();
-  assert.match(await text(detail), /不是会话累计用量/);
-  assert.match(await text(detail), /自动压缩阈值\s*80,000 token/);
-  assert.equal(await text(by("context-used")), "45,500 token");
-  assert.equal(await text(by("context-capacity")), "100,000 token");
-  assert.equal(await text(by("context-remaining")), "54,500 token");
-  assert.match(await text(by("context-source")), /混合估算/);
-  await page.keyboard.press("Escape");
-  await detail.waitFor({ state: "hidden" });
+  await by("composer-model").focus();
+  await page.keyboard.press("Shift+Tab");
   await waitFocus("composer-context");
+  await tooltip.waitFor();
+  assert.equal(await text(tooltip), "最近输入容量估计 46% · 45.5k / 100.0k");
+  assert.match(await detail.textContent(), /不是会话累计用量/);
+  assert.match(await detail.textContent(), /自动压缩阈值\s*80,000 token/);
+  assert.match(await detail.textContent(), /估算输入 45,500 token/);
+  assert.match(await detail.textContent(), /有效输入容量 100,000 token/);
+  assert.match(await detail.textContent(), /混合估算/);
   await page.keyboard.press("Enter");
-  await detail.waitFor();
+  assert.equal(
+    await page.getByRole("dialog", { name: "上下文容量", exact: true }).count(),
+    0,
+  );
   await emit("compaction_started", { session: "unrelated-connection" });
   assert.equal(
     await trigger.count(),
@@ -167,7 +172,7 @@ try {
   );
   await emit("compaction_started");
   await trigger.waitFor({ state: "hidden" });
-  await detail.waitFor({ state: "hidden" });
+  await tooltip.waitFor({ state: "hidden" });
   await waitFocus("composer-input");
   await sample(90_000);
   await emit("compaction_succeeded");
@@ -181,16 +186,17 @@ try {
     auto_compact_limit_tokens: null,
   });
   await trigger.waitFor();
-  assert.equal(
-    await detail.count(),
-    0,
-    "missing sample closes details without opening the next one",
+  assert(
+    !(await tooltip.isVisible()),
+    "replacement sample does not move hover or keyboard focus",
   );
   assert.match(await trigger.getAttribute("aria-label"), /12%/);
-  await trigger.click();
-  assert.match(await text(by("context-source")), /来源：输入 token 估算/);
-  assert.doesNotMatch(await text(detail), /自动压缩阈值/);
-  await page.keyboard.press("Escape");
+  await trigger.hover();
+  await tooltip.waitFor();
+  assert.match(await detail.textContent(), /输入 token 估算/);
+  assert.doesNotMatch(await detail.textContent(), /自动压缩阈值/);
+  await input.hover();
+  await input.focus();
   for (const [width, height, theme] of [
     [820, 650, "light"],
     [680, 510, "dark"],
@@ -205,14 +211,16 @@ try {
     });
     if (await backdrop.isVisible()) await backdrop.click();
     await sample(120_000);
-    await trigger.click();
-    await detail.waitFor();
-    assert.match(await trigger.getAttribute("aria-label"), /已超出容量/);
-    assert.equal(await text(by("context-remaining")), "0 token");
-    assert.match(await text(detail), /估算超出\s*20,000 token/);
+    await trigger.hover();
+    await tooltip.waitFor();
+    assert.match(
+      await trigger.getAttribute("aria-label"),
+      /100% · 120.0k \/ 100.0k/,
+    );
+    assert.match(await detail.textContent(), /估算超出\s*20,000 token/);
     assert(
-      await detail.evaluate((el) => {
-        const r = el.closest('[role="dialog"]').getBoundingClientRect();
+      await tooltip.evaluate((el) => {
+        const r = el.getBoundingClientRect();
         return (
           r.top >= 0 &&
           r.left >= 0 &&
@@ -221,9 +229,10 @@ try {
           document.documentElement.scrollWidth === innerWidth
         );
       }),
-      "detail popup is in the viewport and does not extend the window on narrow/dark",
+      "tooltip stays in viewport on narrow/dark",
     );
-    await page.keyboard.press("Escape");
+    await input.hover();
+    await input.focus();
   }
   await page.setViewportSize({ width: 1330, height: 870 });
   if (!(await by("thread-older").isVisible()))

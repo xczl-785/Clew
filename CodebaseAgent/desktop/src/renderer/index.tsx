@@ -33,6 +33,15 @@ import {
 } from "./Extensions";
 import { ComposerToolbar } from "./ComposerToolbar";
 import { ModelManagement } from "./ModelManagement";
+import { SettingsArchives } from "./SettingsArchives";
+import {
+  codeFont,
+  sendKeyLabel,
+  submitsComposer,
+  uiFont,
+  type FollowUp,
+  type SendKey,
+} from "../desktop-preferences";
 import {
   SettingsPane,
   type SettingsPermissionMode,
@@ -65,6 +74,7 @@ import {
 import { checkedLastView } from "../continuity";
 import "./style.css";
 import "./workspace-polish.css";
+import "./desktop-preferences.css";
 import "./windows-chrome";
 
 const api = window.cba;
@@ -187,6 +197,9 @@ function Conversation({
   chooseComposerProject,
   composerProjects,
   composerSettings,
+  sendKey,
+  followUp,
+  showContext,
   openSkills,
   setLaunchProfile,
   projectOpening,
@@ -230,6 +243,9 @@ function Conversation({
   chooseComposerProject: (id: string) => void;
   composerProjects: Project[];
   composerSettings?: Settings;
+  sendKey: SendKey;
+  followUp: FollowUp;
+  showContext: boolean;
   openSkills: (insert?: (text: string) => boolean) => void;
   setLaunchProfile: (id?: string) => void;
   prev: () => void;
@@ -253,6 +269,7 @@ function Conversation({
   const near = useRef(true),
     sc = useRef<HTMLDivElement>(null),
     input = useRef<HTMLTextAreaElement>(null),
+    composing = useRef(false),
     content = useRef<HTMLDivElement>(null),
     pinnedFirst = useRef<number | null>(null),
     beforeLoad = useRef<TranscriptAnchor | null>(null);
@@ -397,7 +414,16 @@ function Conversation({
     change("");
     openUsage();
   };
-  const send = () => {
+  const mac = /mac/i.test(navigator.platform);
+  const sendHint = sendKeyLabel(sendKey, mac);
+  const primaryFollowUp = followUp === "queue" ? "排到下一轮" : "插入指示";
+  const alternateFollowUp = followUp === "queue" ? "插入指示" : "排到下一轮";
+  const sendLabel = usageCommand
+    ? "打开用量"
+    : running
+      ? primaryFollowUp
+      : "发送";
+  const send = (mode = followUp) => {
     if (drawerOpen) return;
     if (usageCommand) {
       handleUsage();
@@ -409,6 +435,10 @@ function Conversation({
       return;
     }
     showErr("");
+    if (running && mode === "queue") {
+      queueItem(draft);
+      return;
+    }
     jumpLatest();
     void act(draft);
   };
@@ -854,31 +884,49 @@ function Conversation({
                   send();
                 }}
               >
+                <span className="desktop-sr-only" id="compose-hint">
+                  {sendHint}
+                </span>
                 <textarea
                   aria-label="消息"
                   data-testid="composer-input"
                   ref={input}
                   rows={1}
                   aria-describedby="compose-hint"
-                  title="Shift + Enter 换行"
+                  title={sendHint}
                   disabled={!project || lockedHistory}
                   placeholder={
                     project
                       ? lockedHistory
                         ? "当前会话仅可阅读"
                         : running
-                          ? "添加本轮指示…"
+                          ? followUp === "queue"
+                            ? "添加待发消息…"
+                            : "添加本轮指示…"
                           : "向 CBA 描述任务…"
                       : "先打开一个本地项目…"
                   }
                   value={draft}
                   onChange={(e) => change(e.target.value)}
+                  onCompositionStart={() => {
+                    composing.current = true;
+                  }}
+                  onCompositionEnd={() => {
+                    composing.current = false;
+                  }}
+                  onBlur={() => {
+                    composing.current = false;
+                  }}
                   onKeyDown={(e) => {
                     if (
-                      e.key === "Enter" &&
-                      !e.shiftKey &&
-                      !e.nativeEvent.isComposing &&
-                      e.nativeEvent.keyCode !== 229
+                      !e.defaultPrevented &&
+                      !composing.current &&
+                      submitsComposer(
+                        e.nativeEvent,
+                        sendKey,
+                        mac,
+                        e.currentTarget.value,
+                      )
                     ) {
                       e.preventDefault();
                       send();
@@ -899,6 +947,7 @@ function Conversation({
                   project={project}
                   projects={composerProjects}
                   sharedSettings={composerSettings}
+                  showContext={showContext}
                   onManageModels={openModelManagement}
                   onModelSetupState={setSetupNeeded}
                   contextMeasurement={
@@ -962,11 +1011,12 @@ function Conversation({
                           type="button"
                           className="queue-add"
                           data-testid="queue-add"
-                          aria-label="排到下一轮"
-                          title="排到下一轮"
+                          aria-label={alternateFollowUp}
+                          title={alternateFollowUp}
                           disabled={!canSubmit || usageCommand}
                           onClick={() => {
-                            if (!usageCommand) queueItem(draft);
+                            if (!usageCommand)
+                              send(followUp === "queue" ? "steer" : "queue");
                           }}
                         >
                           <svg
@@ -981,7 +1031,7 @@ function Conversation({
                           >
                             <path d="M4 6h14M4 11h10M4 16h6m6-2v6m-3-3h6" />
                           </svg>
-                          <span>排到下一轮</span>
+                          <span>{alternateFollowUp}</span>
                         </button>
                       )}
                       {running && v?.sid && (
@@ -1008,20 +1058,8 @@ function Conversation({
                         className="round send"
                         type="submit"
                         data-testid="send"
-                        aria-label={
-                          usageCommand
-                            ? "打开用量"
-                            : running
-                              ? "插入指示"
-                              : "发送"
-                        }
-                        title={
-                          usageCommand
-                            ? "打开用量"
-                            : running
-                              ? "插入指示"
-                              : "发送"
-                        }
+                        aria-label={sendLabel}
+                        title={sendLabel}
                         disabled={!canSubmit && !usageCommand}
                       >
                         <Icon n="send" size={18} />
@@ -1623,6 +1661,25 @@ function App() {
   useEffect(() => {
     cssTheme(ui.theme);
   }, [ui.theme]);
+  useLayoutEffect(() => {
+    const styles = document.documentElement.style;
+    styles.setProperty(
+      "--desktop-ui-font",
+      `${ui.uiFontSize ?? uiFont.default}px`,
+    );
+    styles.setProperty(
+      "--desktop-code-font",
+      `${ui.codeFontSize ?? codeFont.default}px`,
+    );
+    document.documentElement.toggleAttribute(
+      "data-desktop-ui-scaled",
+      (ui.uiFontSize ?? uiFont.default) !== uiFont.default,
+    );
+    document.documentElement.toggleAttribute(
+      "data-desktop-code-scaled",
+      (ui.codeFontSize ?? codeFont.default) !== codeFont.default,
+    );
+  }, [ui.uiFontSize, ui.codeFontSize]);
   useEffect(() => {
     if (pid) refreshProject(pid, archiveView(pid), true);
   }, [pid]);
@@ -2249,7 +2306,7 @@ function App() {
   };
   const archiveAction = async (id: string, tid: string, archive: boolean) => {
     const key = byThread(id, tid);
-    if (!canReadProject(id) || archiveJobs.current.has(key)) return;
+    if (!canReadProject(id) || archiveJobs.current.has(key)) return false;
     const local = Object.values(viewRefs.current).find(
       (v) =>
         v.pid === id &&
@@ -2265,7 +2322,7 @@ function App() {
         writer: true,
         text: "此桌面仍持有该会话。请打开对应会话，从顶栏释放后再归档。",
       });
-      return;
+      return false;
     }
     archiveJobs.current.add(key);
     const valid = knownLifetime(id);
@@ -2274,7 +2331,7 @@ function App() {
     try {
       if (archive) await api.archiveThread(id, tid);
       else await api.restoreThread(id, tid);
-      if (!valid()) return;
+      if (!valid()) return false;
       stateEpoch.current.invalidate(key);
       const nextState = archive ? "archived" : "active";
       setViews((old) =>
@@ -2319,6 +2376,7 @@ function App() {
             )
             ?.focus({ preventScroll: true });
       });
+      return true;
     } catch (e) {
       if (valid()) {
         const writer = isWriterConflict(errText(e));
@@ -2332,6 +2390,7 @@ function App() {
             : apiError(e),
         });
       }
+      return false;
     } finally {
       archiveJobs.current.delete(key);
     }
@@ -2691,6 +2750,9 @@ function App() {
           p ? { ...p, name: ui.projectLabels?.[p.id] || p.name } : undefined
         }
         draft={draft}
+        sendKey={ui.sendKey ?? "enter"}
+        followUp={ui.followUp ?? "steer"}
+        showContext={ui.showContext !== false}
         change={(text) => editDraft(dk, text, v?.key)}
         recallFailedInput={(text) => {
           if (!v?.sid || !dk || v.busy || uiCurrent.current.drafts[dk])
@@ -2967,6 +3029,34 @@ function App() {
           switchDisabled={permissionSaving}
           theme={ui.theme || "system"}
           onTheme={(theme) => setLocal((old) => ({ ...old, theme }))}
+          preferences={ui}
+          onPreferences={(patch) => setLocal((old) => ({ ...old, ...patch }))}
+          configMissing={settings?.version === "missing"}
+          hasSession={
+            !!(
+              settingsProject &&
+              visibleView?.sid &&
+              live(visibleView.sid).status !== "closed"
+            )
+          }
+          archiveContent={
+            <SettingsArchives
+              projects={projects
+                .filter((project) => canReadProject(project.id))
+                .map((project) => ({
+                  ...project,
+                  name: ui.projectLabels?.[project.id] || project.name,
+                }))}
+              open={(project, row) => {
+                if (closeSettingsBlocked || dlg) return;
+                closeSettings();
+                void openHistorical(project, row.id, row.title, true);
+              }}
+              restore={(projectId, threadId) =>
+                archiveAction(projectId, threadId, false)
+              }
+            />
+          }
           project={
             settingsProject
               ? {

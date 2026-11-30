@@ -1,0 +1,37 @@
+.desktop-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+:root[data-desktop-ui-scaled] .conversation .transcript .rich,
+:root[data-desktop-ui-scaled] .conversation .composer textarea,
+:root[data-desktop-ui-scaled] .cba-settings-card p,
+:root[data-desktop-ui-scaled] .cba-settings-card label,
+:root[data-desktop-ui-scaled] .cba-settings-facts {
+  font-size: var(--desktop-ui-font);
+  line-height: 1.55;
+}
+:root[data-desktop-ui-scaled]
+  .conversation
+  .transcript
+  .rich
+  :is(h1, h2, h3, h4) {
+  font-size: calc(var(--desktop-ui-font) + 2px);
+  line-height: 1.45;
+}
+:root[data-desktop-ui-scaled]:not([data-desktop-code-scaled])
+  .rich
+  code:not(pre code) {
+  font-size: 12px;
+}
+:root[data-desktop-code-scaled] .conversation .transcript .rich :is(code, pre),
+:root[data-desktop-code-scaled] .conversation .approval pre,
+:root[data-desktop-code-scaled] .review-diff .review-code,
+:root[data-desktop-code-scaled] .patch .patch-code {
+  font-size: var(--desktop-code-font);
+}

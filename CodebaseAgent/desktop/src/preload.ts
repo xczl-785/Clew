@@ -63,6 +63,7 @@ const api: DesktopAPI = {
   reviewFiles: (...a) => call("reviewFiles", ...a),
   reviewPatch: (...a) => call("reviewPatch", ...a),
   openReviewFile: (...a) => call("openReviewFile", ...a),
+  desktopSources: () => call("desktopSources"),
   readUI: () => call("readUI"),
   saveUI: (s) => call("saveUI", s),
   onBeforeClose: (fn) => {

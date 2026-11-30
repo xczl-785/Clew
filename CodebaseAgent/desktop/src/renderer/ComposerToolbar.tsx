@@ -26,15 +26,10 @@ import {
   reasoningValue,
 } from "./composer-reasoning";
 import type { ContextMeasurement } from "./session";
-import {
-  ContextMeterDetails,
-  ContextMeterGlyph,
-  contextMeterLabel,
-} from "./ContextMeter";
+import { ConversationContextGauge } from "./ContextMeter";
 import "./composer-toolbar.css";
 
-type Popup =
-  "add" | "project" | "model" | "reasoning" | "permission" | "context";
+type Popup = "add" | "project" | "model" | "reasoning" | "permission";
 type Profile = Settings["profiles"][number];
 type Props = {
   project: Project;
@@ -43,6 +38,7 @@ type Props = {
   onManageModels: () => void;
   onModelSetupState: (state: "first" | "credential" | null) => void;
   contextMeasurement?: ContextMeasurement;
+  showContext?: boolean;
   fresh: boolean;
   locked: boolean;
   connected: boolean;
@@ -262,6 +258,7 @@ export function ComposerToolbar({
   onManageModels,
   onModelSetupState,
   contextMeasurement,
+  showContext = true,
   fresh,
   locked,
   connected,
@@ -391,21 +388,11 @@ export function ComposerToolbar({
     );
   }, [locked, connected, settings, sharedProfile, onModelSetupState]);
   const launchLabel = fresh ? "首次发送时" : "下次续写时";
-  useLayoutEffect(() => {
-    if (opened?.type !== "context" || (contextMeasurement && !locked)) return;
-    show(undefined);
-    // A transient measurement may disappear while its popup owns focus.
-    // Do not steal focus from another control if the user already moved on.
-    if (document.activeElement === document.body) resumeTyping();
-  }, [contextMeasurement, locked, opened, resumeTyping]);
   const menu =
-    locked || (opened?.type === "context" && !contextMeasurement)
+    locked ||
+    ((opened?.type === "project" || opened?.type === "permission") && !fresh)
       ? undefined
-      : opened?.type === "project" && !fresh
-        ? undefined
-        : opened?.type === "permission" && !fresh
-          ? undefined
-          : opened;
+      : opened;
   const trigger = (name: Popup, label: string) => ({
     type: "button" as const,
     "data-testid": "composer-" + name,
@@ -512,12 +499,25 @@ export function ComposerToolbar({
               <Icon n="down" size={12} />
             </button>
           )}
+          {fresh && (
+            <button
+              {...trigger("permission", "新会话默认权限")}
+              className="compose-control compose-permission-control"
+            >
+              <span>默认权限</span>
+              <Icon n="down" size={12} />
+            </button>
+          )}
           {phase}
         </div>
       )}
       <span className="grow" />
       {!locked && (
         <div className="compose-config">
+          <ConversationContextGauge
+            sample={showContext ? contextMeasurement : undefined}
+            onFocusLost={resumeTyping}
+          />
           <button
             {...trigger("model", "模型配置")}
             className="compose-control compose-model-control"
@@ -550,27 +550,6 @@ export function ComposerToolbar({
             </span>
             <Icon n="down" size={12} />
           </button>
-          {contextMeasurement && (
-            <button
-              {...trigger("context", contextMeterLabel(contextMeasurement))}
-              className="compose-control compose-context-control"
-              data-overflow={
-                contextMeasurement.tokens > contextMeasurement.capacity ||
-                undefined
-              }
-            >
-              <ContextMeterGlyph sample={contextMeasurement} />
-            </button>
-          )}
-          {fresh && (
-            <button
-              {...trigger("permission", "新会话默认权限")}
-              className="compose-control compose-permission-control"
-            >
-              <span>默认权限</span>
-              <Icon n="down" size={12} />
-            </button>
-          )}
         </div>
       )}
       <div className="compose-submit">{actions}</div>
@@ -579,18 +558,13 @@ export function ComposerToolbar({
           key={menu.type}
           area={area}
           anchor={menu.anchor}
-          align={
-            ["model", "reasoning", "permission", "context"].includes(menu.type)
-              ? "end"
-              : "start"
-          }
+          align={["model", "reasoning"].includes(menu.type) ? "end" : "start"}
           title={
             {
               add: "添加到消息",
               project: "本地项目",
               model: "模型配置",
               reasoning: "思考等级",
-              context: "上下文容量",
               permission: "新会话默认权限",
             }[menu.type]
           }
@@ -760,9 +734,6 @@ export function ComposerToolbar({
                 )
               )}
             </div>
-          )}
-          {menu.type === "context" && contextMeasurement && (
-            <ContextMeterDetails sample={contextMeasurement} />
           )}
           {menu.type === "permission" && (
             <div className="compose-popup-form">

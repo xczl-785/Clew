@@ -1,97 +1,92 @@
+import { useId, useLayoutEffect, useRef } from "react";
 import type { ContextMeasurement } from "./session";
 import "./context-meter.css";
 
 const format = new Intl.NumberFormat("zh-CN").format;
-const fraction = (sample: ContextMeasurement) =>
-  Math.min(1, sample.tokens / sample.capacity);
-const percent = (sample: ContextMeasurement) =>
-  Math.round(fraction(sample) * 100);
 
-export function ContextMeterGlyph({ sample }: { sample: ContextMeasurement }) {
-  const overflow = sample.tokens > sample.capacity;
+/** Ariadne web/components/ConversationComposer.tsx#ConversationContextGauge.
+ * Adapts CBA's scoped measurement to the source ring, not provider usage. */
+export function ConversationContextGauge({
+  sample,
+  onFocusLost,
+}: {
+  sample?: ContextMeasurement;
+  onFocusLost: () => void;
+}) {
+  const detail = useId();
+  const focused = useRef(false);
+  useLayoutEffect(() => {
+    if (!sample && focused.current) {
+      focused.current = false;
+      if (document.activeElement === document.body) onFocusLost();
+    }
+  }, [sample, onFocusLost]);
+  if (!sample) return null;
+  const percent = Math.min(
+    100,
+    Math.round((sample.tokens / sample.capacity) * 100),
+  );
+  const description = `最近输入容量估计 ${percent}% · ${(sample.tokens / 1000).toFixed(1)}k / ${(sample.capacity / 1000).toFixed(1)}k`;
   return (
-    <>
+    <span
+      className="conversation-context-gauge"
+      role="img"
+      tabIndex={0}
+      data-testid="composer-context"
+      aria-label={description}
+      aria-describedby={detail}
+      onFocus={() => {
+        focused.current = true;
+      }}
+      onBlur={() => {
+        focused.current = false;
+      }}
+    >
       <svg
-        viewBox="0 0 20 20"
         width="16"
         height="16"
+        viewBox="0 0 20 20"
+        fill="none"
         aria-hidden="true"
-        focusable="false"
       >
-        <circle cx="10" cy="10" r="7" className="context-meter-track" />
-        {sample.tokens > 0 && (
-          <circle
-            cx="10"
-            cy="10"
-            r="7"
-            className="context-meter-arc"
-            pathLength="100"
-            strokeDasharray={`${fraction(sample) * 100} 100`}
-            transform="rotate(-90 10 10)"
-          />
-        )}
+        <circle cx="10" cy="10" r="7" stroke="#e4e4e7" strokeWidth="2" />
+        <circle
+          cx="10"
+          cy="10"
+          r="7"
+          stroke="#85858d"
+          strokeWidth="2"
+          pathLength="100"
+          strokeDasharray={`${percent} 100`}
+          strokeLinecap="round"
+          transform="rotate(-90 10 10)"
+        />
       </svg>
-      <span className="context-meter-value" aria-hidden="true">
-        {overflow ? "已超" : percent(sample) + "%"}
+      <span
+        className="conversation-context-tooltip"
+        data-testid="composer-context-tooltip"
+        aria-hidden="true"
+      >
+        {description}
       </span>
-    </>
-  );
-}
-
-export function contextMeterLabel(sample: ContextMeasurement) {
-  return (
-    "上下文容量 · 最近估算 " +
-    (sample.tokens > sample.capacity ? "已超出容量" : percent(sample) + "%")
-  );
-}
-
-export function ContextMeterDetails({
-  sample,
-}: {
-  sample: ContextMeasurement;
-}) {
-  const left = Math.max(0, sample.capacity - sample.tokens);
-  const overflow = Math.max(0, sample.tokens - sample.capacity);
-  return (
-    <div
-      className="compose-popup-form context-meter-details"
-      data-testid="composer-context-details"
-    >
-      <p>最近一次模型输入估算，不是会话累计用量。</p>
-      <dl>
-        <div>
-          <dt>估算输入</dt>
-          <dd data-testid="context-used">{format(sample.tokens)} token</dd>
-        </div>
-        <div>
-          <dt>有效输入容量</dt>
-          <dd data-testid="context-capacity">
-            {format(sample.capacity)} token
-          </dd>
-        </div>
-        <div>
-          <dt>估算剩余</dt>
-          <dd data-testid="context-remaining">{format(left)} token</dd>
-        </div>
-        {overflow > 0 && (
-          <div className="context-meter-overflow">
-            <dt>估算超出</dt>
-            <dd>{format(overflow)} token</dd>
-          </div>
-        )}
-        {sample.compactionLimit !== undefined && (
-          <div>
-            <dt>自动压缩阈值</dt>
-            <dd>{format(sample.compactionLimit)} token</dd>
-          </div>
-        )}
-      </dl>
-      <p data-testid="context-source">
-        来源：
+      <span
+        id={detail}
+        className="compose-sr"
+        data-testid="composer-context-measurement"
+      >
+        最近一次模型输入估算，不是会话累计用量。 估算输入{" "}
+        {format(sample.tokens)} token。有效输入容量 {format(sample.capacity)}{" "}
+        token。
+        {sample.tokens > sample.capacity
+          ? `估算超出 ${format(sample.tokens - sample.capacity)} token。`
+          : ""}
+        {sample.compactionLimit !== undefined
+          ? `自动压缩阈值 ${format(sample.compactionLimit)} token。`
+          : ""}
         {sample.source === "hybrid"
-          ? "混合估算（结合已记录的输入用量）"
-          : "输入 token 估算"}
-      </p>
-    </div>
+          ? "混合估算（结合已记录的输入用量）。"
+          : "输入 token 估算。"}
+      </span>
+    </span>
   );
 }
