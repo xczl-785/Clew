@@ -1,7 +1,8 @@
 //! Approval presentation owns selection, never the authority to execute an action.
 use super::{modal, theme, wrap_conversation};
+use crate::application_host::ApprovalPort;
 use codebase_agent::{
-    approvals::{ApprovalBroker, ApprovalMode, ApprovalRequest, Decision},
+    approvals::{ApprovalMode, ApprovalRequest, Decision},
     i18n::{LocaleSnapshot, Message, messages},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
@@ -14,7 +15,7 @@ use ratatui::{
 };
 
 pub(super) struct PermissionApprovalPanel {
-    broker: ApprovalBroker,
+    broker: ApprovalPort,
     requests: Vec<ApprovalRequest>,
     current: Option<u64>,
     selected: usize,
@@ -28,7 +29,7 @@ pub(super) struct PermissionApprovalPanel {
 }
 
 impl PermissionApprovalPanel {
-    pub(super) fn new(broker: ApprovalBroker) -> Self {
+    pub(super) fn new(broker: ApprovalPort) -> Self {
         Self {
             broker,
             requests: Vec::new(),
@@ -85,8 +86,10 @@ impl PermissionApprovalPanel {
     }
 
     fn respond(&mut self, decision: Decision) {
-        let Some(id) = self.current else { return };
-        if self.broker.respond(id, decision).is_err() {
+        let Some(request) = self.request() else {
+            return;
+        };
+        if self.broker.respond(request, decision).is_err() {
             self.error = Some(messages::approval_response_stale());
         }
         self.sync();
@@ -820,6 +823,7 @@ impl PermissionModePanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use codebase_agent::approvals::ApprovalBroker;
 
     fn panel_bounds(terminal: &Terminal<TestBackend>) -> Rect {
         let buffer = terminal.backend().buffer();
@@ -858,7 +862,7 @@ mod tests {
     async fn compact_approval_details_return_does_not_submit_a_decision() {
         let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
         let pending = request(&broker, "detail-origin").await;
-        let mut panel = PermissionApprovalPanel::new(broker.clone());
+        let mut panel = PermissionApprovalPanel::new(broker.clone().into());
         panel.sync();
         panel.handle_key(key(KeyCode::Char('d')));
         panel.handle_key(key(KeyCode::Enter));
@@ -1017,7 +1021,7 @@ mod tests {
         assert!(state.app_settings.as_ref().unwrap().error.is_none());
 
         let broker = ApprovalBroker::new(ApprovalMode::FullAccess, 8);
-        state.bind_permissions(Some(broker));
+        state.bind_permissions(Some(broker.into()));
         super::super::settings_action(
             super::super::UiAction::ChangeGlobalPermission(ApprovalMode::Auto),
             &mut state,
@@ -1068,7 +1072,7 @@ mod tests {
         let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
         broker.bind_mode_store(saved);
         let mut restored = fixture.state_with_preferences(&mut preferences);
-        restored.bind_permissions(Some(broker));
+        restored.bind_permissions(Some(broker.into()));
         assert_eq!(restored.selected_permission_mode(), Some(ApprovalMode::Ask));
         assert_eq!(
             preferences.initial_permission_mode(),
@@ -1177,7 +1181,7 @@ mod tests {
         let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
         broker.bind_mode_store(saved.clone());
         let mut state = fixture.state();
-        state.bind_permissions(Some(broker.clone()));
+        state.bind_permissions(Some(broker.clone().into()));
         state.input = "/permissions".to_owned().into();
         state.handle_key(key(KeyCode::Enter));
         for code in [KeyCode::Down, KeyCode::Down, KeyCode::Enter, KeyCode::Enter] {
@@ -1216,7 +1220,7 @@ mod tests {
         broker.bind_mode_store(saved.clone());
         let mut state = fixture.state();
         *state.runtime_permission_mode.lock().unwrap() = Some(ApprovalMode::Auto);
-        state.bind_permissions(Some(broker.clone()));
+        state.bind_permissions(Some(broker.clone().into()));
         let before = broker.mode_snapshot();
         std::fs::remove_file(saved.path()).unwrap();
         std::fs::create_dir(saved.path()).unwrap();
@@ -1350,7 +1354,7 @@ mod tests {
             modes.handle_key(key(KeyCode::Enter));
             terminal.draw(|frame| modes.draw(frame, &locale)).unwrap();
             save(&format!("full-confirmation-{suffix}"), &terminal);
-            let mut approval = PermissionApprovalPanel::new(broker.clone());
+            let mut approval = PermissionApprovalPanel::new(broker.clone().into());
             approval.sync();
             terminal
                 .draw(|frame| approval.draw(frame, &locale))
@@ -1369,7 +1373,7 @@ mod tests {
         let pending = request_action_for_identity(&broker, Identity {thread_id:"long-fixture-thread-0a09a0000b0000cccc0000dddd0000eeee".into(),session_id:"long-fixture-session-0a09a0000b0000cccc0000dddd0000eeee".into(),turn:3,step:2,call_id:7}, Action::new("run_command",serde_json::json!({"command":format!("$report = @'\n{}\n'@; Set-Content D:\\Exports\\report.txt $report","public report fixture\n".repeat(40)),"cwd":".","additional_permissions":{"readwrite":["D:\\Exports\\permission-report"]},"justification":"将本轮验证报告保存到工作区之外的导出位置"}),None,true).with_permission_scope(codebase_agent::approvals::PermissionRequestScope{readwrite:vec!["D:\\Exports\\permission-report".into()],network:false,unrestricted:false})).await;
         for (width, height, suffix) in [(100, 32, "wide"), (40, 24, "narrow")] {
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-            let mut approval = PermissionApprovalPanel::new(broker.clone());
+            let mut approval = PermissionApprovalPanel::new(broker.clone().into());
             approval.sync();
             terminal
                 .draw(|frame| approval.draw(frame, &locale))
@@ -1410,7 +1414,7 @@ mod tests {
             action,
         )
         .await;
-        let mut panel = PermissionApprovalPanel::new(broker.clone());
+        let mut panel = PermissionApprovalPanel::new(broker.clone().into());
         panel.sync();
         let locale = LocaleSnapshot::new("zh-Hans").unwrap();
         let mut terminal = Terminal::new(TestBackend::new(100, 32)).unwrap();
@@ -1468,7 +1472,7 @@ mod tests {
                 action,
             )
             .await;
-            let mut panel = PermissionApprovalPanel::new(broker.clone());
+            let mut panel = PermissionApprovalPanel::new(broker.clone().into());
             panel.sync();
             let mut terminal = Terminal::new(TestBackend::new(100, 32)).unwrap();
             terminal.draw(|frame| panel.draw(frame, &locale)).unwrap();
@@ -1508,7 +1512,7 @@ mod tests {
             action,
         )
         .await;
-        let mut panel = PermissionApprovalPanel::new(broker.clone());
+        let mut panel = PermissionApprovalPanel::new(broker.clone().into());
         panel.sync();
         let locale = LocaleSnapshot::new("zh-Hans").unwrap();
         let mut terminal = Terminal::new(TestBackend::new(100, 32)).unwrap();
@@ -1541,7 +1545,7 @@ mod tests {
         });
         let first = request_with_arguments(&broker, "first-origin", args).await;
         let second = request(&broker, "second-origin").await;
-        let mut panel = PermissionApprovalPanel::new(broker.clone());
+        let mut panel = PermissionApprovalPanel::new(broker.clone().into());
         let locale = LocaleSnapshot::new("zh-Hans").unwrap();
         let mut terminal = Terminal::new(TestBackend::new(100, 32)).unwrap();
         panel.sync();
@@ -1609,7 +1613,7 @@ mod tests {
                 if width <= 22 {
                     assert!(max_scroll > 0);
                 }
-                let mut approval = PermissionApprovalPanel::new(broker.clone());
+                let mut approval = PermissionApprovalPanel::new(broker.clone().into());
                 approval.sync();
                 terminal
                     .draw(|frame| approval.draw(frame, &locale))
@@ -1651,7 +1655,7 @@ mod tests {
         let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
         let first = request(&broker, "child-one").await;
         let second = request(&broker, "child-two").await;
-        let mut panel = PermissionApprovalPanel::new(broker.clone());
+        let mut panel = PermissionApprovalPanel::new(broker.clone().into());
         panel.sync();
         panel.handle_key(key(KeyCode::Tab));
         assert_eq!(panel.request().unwrap().identity.thread_id, "child-two");
@@ -1668,7 +1672,7 @@ mod tests {
     async fn policy_change_removes_popup_without_reusing_old_response() {
         let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
         let pending = request(&broker, "old-thread").await;
-        let mut panel = PermissionApprovalPanel::new(broker.clone());
+        let mut panel = PermissionApprovalPanel::new(broker.clone().into());
         panel.sync();
         broker.set_mode(ApprovalMode::FullAccess).unwrap();
         assert!(!panel.handle_key(key(KeyCode::Enter)));
@@ -1682,7 +1686,7 @@ mod tests {
         let pending = request(&broker, "child-origin").await;
         for language in ["en", "zh-Hans", "zh-Hant"] {
             let locale = LocaleSnapshot::new(language).unwrap();
-            let mut panel = PermissionApprovalPanel::new(broker.clone());
+            let mut panel = PermissionApprovalPanel::new(broker.clone().into());
             panel.sync();
             let mut terminal = Terminal::new(TestBackend::new(100, 32)).unwrap();
             terminal.draw(|frame| panel.draw(frame, &locale)).unwrap();
@@ -1722,7 +1726,7 @@ mod tests {
         broker.set_reviewer(Some(std::sync::Arc::new(WaitingReviewer)));
         let first = request(&broker, "review-child-one").await;
         let second = request(&broker, "review-child-two").await;
-        let mut panel = PermissionApprovalPanel::new(broker.clone());
+        let mut panel = PermissionApprovalPanel::new(broker.clone().into());
         panel.sync();
         assert!(!panel.is_open());
         assert!(!panel.handle_key(key(KeyCode::Tab)));
@@ -1745,7 +1749,7 @@ mod tests {
         metadata.thread_id = "review-root".into();
         metadata.session_id = "session-review-root".into();
         let mut state = super::super::TuiState::new(metadata);
-        state.bind_permissions(Some(broker.clone()));
+        state.bind_permissions(Some(broker.clone().into()));
         state.begin_turn("question".into());
         let id = state.active_group.unwrap();
         let group = state.conversation.group_mut(id).unwrap();
@@ -1879,7 +1883,7 @@ mod tests {
         let broker = ApprovalBroker::new(ApprovalMode::Auto, 8);
         broker.set_reviewer(Some(std::sync::Arc::new(ManualFallbackReviewer)));
         let pending = request(&broker, "fallback-child").await;
-        let mut panel = PermissionApprovalPanel::new(broker.clone());
+        let mut panel = PermissionApprovalPanel::new(broker.clone().into());
         panel.sync();
         assert!(panel.is_open());
         assert_eq!(panel.request().unwrap().mode, ApprovalMode::Ask);
@@ -1966,7 +1970,7 @@ mod tests {
         use super::super::{TuiState, UiAction};
         let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
         let mut state = TuiState::new(super::super::tests::metadata());
-        state.bind_permissions(Some(broker.clone()));
+        state.bind_permissions(Some(broker.clone().into()));
         state.input = "UNSENT DRAFT".to_owned().into();
         state.app_settings = Some(super::super::settings_panel::SettingsPanel::new(
             false, "en",
@@ -2006,7 +2010,7 @@ mod tests {
         use super::super::{TuiState, UiAction};
         let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
         let mut state = TuiState::new(super::super::tests::metadata());
-        state.bind_permissions(Some(broker.clone()));
+        state.bind_permissions(Some(broker.clone().into()));
         state.running = true;
         state.input = "/permissions".to_owned().into();
         assert!(matches!(
@@ -2036,7 +2040,7 @@ mod tests {
         for running in [false, true] {
             let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
             let mut state = TuiState::new(super::super::tests::metadata());
-            state.bind_permissions(Some(broker.clone()));
+            state.bind_permissions(Some(broker.clone().into()));
             state.running = running;
             let expected = if running {
                 Activity::Working
@@ -2130,7 +2134,7 @@ mod tests {
             for width in [12, 22, 40, 120] {
                 let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
                 let mut state = super::super::TuiState::new(super::super::tests::metadata());
-                state.bind_permissions(Some(broker.clone()));
+                state.bind_permissions(Some(broker.clone().into()));
                 state.running = true;
                 state.locale = LocaleSnapshot::new(language).unwrap();
                 let mut terminal = Terminal::new(TestBackend::new(width, 1)).unwrap();

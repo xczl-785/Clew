@@ -111,8 +111,8 @@ async fn same_turn_receipts_keep_equal_text_distinct_and_protect_two_committed_a
     }
     drain_with_duplicate_receipts(&mut ui, &mut events);
     let turn = ui.delivery.active_turn_id.unwrap();
-    ui.submit_steer(&handle, "same supplement".into());
-    ui.submit_steer(&handle, "same supplement".into());
+    ui.submit_steer(&handle.clone().into(), "same supplement".into());
+    ui.submit_steer(&handle.clone().into(), "same supplement".into());
     let ids = ui
         .delivery
         .pending_inputs
@@ -138,7 +138,7 @@ async fn same_turn_receipts_keep_equal_text_distinct_and_protect_two_committed_a
         2
     );
     assert_eq!(ui.delivery.active_turn_id, Some(turn));
-    ui.submit_steer(&handle, "continue again".into());
+    ui.submit_steer(&handle.clone().into(), "continue again".into());
     release.add_permits(1);
     tokio::select! {
         result = &mut run => panic!("third request must remain active: {result:?}"),
@@ -261,7 +261,7 @@ async fn closed_turn_steer_schedules_same_input_only_after_old_future_is_finishe
         .await;
     drain_with_duplicate_receipts(&mut ui, &mut events);
     assert!(handle.active_turn_id().is_none());
-    ui.submit_steer(&handle, "arrived during closing".into());
+    ui.submit_steer(&handle.clone().into(), "arrived during closing".into());
     let pending = ui.delivery.pending_inputs.pending()[0].input.clone();
     assert_eq!(
         ui.delivery
@@ -310,7 +310,7 @@ async fn stale_turn_retries_actual_turn_once_and_legacy_rejection_retains_input(
         let actual = handle.active_turn_id().unwrap();
         assert_ne!(actual, old);
         ui.delivery.active_turn_id = Some(old);
-        ui.submit_steer(&handle, "retry supplement".into());
+        ui.submit_steer(&handle.clone().into(), "retry supplement".into());
         let pending = &ui.delivery.pending_inputs.pending()[0];
         assert_eq!(pending.target_turn, actual.value());
         assert_eq!(
@@ -342,7 +342,7 @@ async fn stale_turn_retries_actual_turn_once_and_legacy_rejection_retains_input(
         result = &mut run => panic!("legacy request must wait: {result:?}"),
         sequence = entered.recv() => assert_eq!(sequence, Some(3)),
     }
-    legacy_ui.submit_steer(&handle, "retained".into());
+    legacy_ui.submit_steer(&handle.clone().into(), "retained".into());
     let pending = &legacy_ui.delivery.pending_inputs.pending()[0];
     assert_eq!(pending.input.content(), "retained");
     assert!(matches!(
@@ -379,7 +379,7 @@ async fn cancelled_turn_resubmits_unrecorded_steer_with_original_identity_in_nex
         }
         drain_with_duplicate_receipts(&mut ui, &mut events);
         let old_turn = ui.delivery.active_turn_id.unwrap();
-        ui.submit_steer(&handle, "unrecorded supplement".into());
+        ui.submit_steer(&handle.clone().into(), "unrecorded supplement".into());
         let pending = ui.delivery.pending_inputs.pending()[0].input.clone();
         cancellation.cancel();
         ui.observe_cancellation(&cancellation);
@@ -453,8 +453,8 @@ async fn cancelled_turn_merges_unrecorded_steers_into_one_replacement_turn() {
         }
         drain_with_duplicate_receipts(&mut ui, &mut events);
         let old_turn = ui.delivery.active_turn_id.unwrap();
-        ui.submit_steer(&handle, "unrecorded supplement".into());
-        ui.submit_steer(&handle, "second supplement".into());
+        ui.submit_steer(&handle.clone().into(), "unrecorded supplement".into());
+        ui.submit_steer(&handle.clone().into(), "second supplement".into());
         let pending = ui.delivery.pending_inputs.pending()[0].input.clone();
         cancellation.cancel();
         ui.observe_cancellation(&cancellation);
@@ -533,7 +533,10 @@ async fn receipt_arriving_after_escape_removes_pending_before_cancellation_resub
             sequence = entered.recv() => assert_eq!(sequence, Some(1)),
         }
         drain_with_duplicate_receipts(&mut ui, &mut events);
-        ui.submit_steer(&handle, "recorded before cancellation".into());
+        ui.submit_steer(
+            &handle.clone().into(),
+            "recorded before cancellation".into(),
+        );
         release.add_permits(1);
         tokio::select! {
             result = &mut run => panic!("second request should wait: {result:?}"),

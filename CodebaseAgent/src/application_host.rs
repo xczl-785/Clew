@@ -220,6 +220,7 @@ pub(crate) enum TurnRequest {
 /// A single in-process session. The only borrower that can drive a turn is
 /// the port's returned future; dropping it does not synthesize cancellation.
 pub(crate) struct SessionPort<M, T, C> {
+    _approval_scope: ApprovalSessionGuard,
     agent: Agent<M, T, C>,
     pub(crate) observations: content_channel::ObservationReceiver,
     active_cancel: Arc<Mutex<Option<TurnCancellation>>>,
@@ -229,6 +230,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
     pub(crate) fn new(agent: Agent<M, T, C>) -> Self {
         let (observer, observations) = content_channel::observation_channel();
         Self {
+            _approval_scope: ApprovalSessionGuard(agent.approval_session()),
             agent: agent.with_run_observer(observer),
             observations,
             active_cancel: Arc::default(),
@@ -239,12 +241,8 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
         self.agent.restored_session_view()
     }
 
-    pub(crate) fn approval_broker(&self) -> Option<codebase_agent::approvals::ApprovalBroker> {
-        self.agent.approval_broker()
-    }
-
-    pub(crate) fn approval_scope(&self) -> ApprovalSessionGuard {
-        ApprovalSessionGuard(self.agent.approval_session())
+    pub(crate) fn approvals(&self) -> Option<ApprovalPort> {
+        self.agent.approval_broker().map(ApprovalPort)
     }
 
     pub(crate) fn skills_session(&self) -> Option<codebase_agent::skills::SkillsSession> {
@@ -261,8 +259,8 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
         self.agent.effective_permissions_snapshot()
     }
 
-    pub(crate) fn cancel_route(&self) -> Arc<Mutex<Option<TurnCancellation>>> {
-        self.active_cancel.clone()
+    pub(crate) fn cancel_route(&self) -> EscapePort {
+        EscapePort::new(self.active_cancel.clone(), self.approvals())
     }
 
     pub(crate) fn start(
@@ -271,17 +269,19 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
     ) -> (
         impl std::future::Future<Output = TurnCompletion> + use<'_, M, T, C>,
         &mut content_channel::ObservationReceiver,
-        TurnInputHandle,
-        TurnCancellation,
+        SteerPort,
+        RunningStatus,
     ) {
         let cancellation = TurnCancellation::new();
         *self.active_cancel.lock().unwrap() = Some(cancellation.clone());
-        let input = self.agent.turn_input_handle();
+        let input = SteerPort(self.agent.turn_input_handle());
         let agent = &mut self.agent;
         let route = self.active_cancel.clone();
         let token = cancellation.clone();
+        let clear_route = ActiveRouteGuard(route);
         let future = async move {
-            let result = match request {
+            let _clear_route = clear_route;
+            match request {
                 TurnRequest::Question(question) => TurnCompletion::Regular(
                     agent.run_turn_with_cancellation(question, &token).await,
                 ),
@@ -289,11 +289,14 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
                     TurnCompletion::Regular(agent.run_turn_with_steering(input, &token).await)
                 }
                 TurnRequest::Compact => TurnCompletion::Compact(agent.run_compaction(&token).await),
-            };
-            *route.lock().unwrap() = None;
-            result
+            }
         };
-        (future, &mut self.observations, input, cancellation)
+        (
+            future,
+            &mut self.observations,
+            input,
+            RunningStatus(cancellation),
+        )
     }
 }
 pub(crate) struct ApprovalSessionGuard(Option<codebase_agent::approvals::ApprovalSession>);
@@ -301,6 +304,104 @@ impl Drop for ApprovalSessionGuard {
     fn drop(&mut self) {
         if let Some(session) = &self.0 {
             session.close();
+        }
+    }
+}
+
+struct ActiveRouteGuard(Arc<Mutex<Option<TurnCancellation>>>);
+
+impl Drop for ActiveRouteGuard {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap() = None;
+    }
+}
+
+pub(crate) struct RunningStatus(TurnCancellation);
+impl RunningStatus {
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.0.is_cancelled()
+    }
+}
+
+pub(crate) struct SteerPort(TurnInputHandle);
+impl SteerPort {
+    pub(crate) fn active_turn_id(&self) -> Option<codebase_agent::TurnId> {
+        self.0.active_turn_id()
+    }
+    pub(crate) fn steer(
+        &self,
+        target: codebase_agent::TurnId,
+        input: TurnInput,
+    ) -> Result<codebase_agent::TurnId, codebase_agent::SteerError> {
+        self.0.steer(target, input)
+    }
+}
+#[cfg(test)]
+impl From<TurnInputHandle> for SteerPort {
+    fn from(handle: TurnInputHandle) -> Self {
+        Self(handle)
+    }
+}
+
+use codebase_agent::approvals::{
+    ApprovalBroker, ApprovalError, ApprovalMode, ApprovalRequest, Decision,
+};
+
+#[derive(Clone)]
+pub(crate) struct ApprovalPort(ApprovalBroker);
+impl ApprovalPort {
+    pub(crate) fn pending(&self) -> Vec<ApprovalRequest> {
+        self.0.pending()
+    }
+    pub(crate) fn mode_snapshot(&self) -> (ApprovalMode, u64) {
+        self.0.mode_snapshot()
+    }
+    pub(crate) fn set_mode(&self, mode: ApprovalMode) -> Result<(), String> {
+        self.0.set_mode(mode)
+    }
+    pub(crate) fn has_reviewer(&self) -> bool {
+        self.0.has_reviewer()
+    }
+    pub(crate) fn respond(
+        &self,
+        request: &ApprovalRequest,
+        decision: Decision,
+    ) -> Result<(), ApprovalError> {
+        // One broker per current application scope; request IDs are never reused
+        // within it. The broker rechecks cancellation and mode under its own lock.
+        if !self.0.pending().iter().any(|current| current == request) {
+            return Err(ApprovalError::UnknownRequest);
+        }
+        self.0.respond(request.request_id, decision)
+    }
+}
+#[cfg(test)]
+impl From<ApprovalBroker> for ApprovalPort {
+    fn from(broker: ApprovalBroker) -> Self {
+        Self(broker)
+    }
+}
+
+pub(crate) struct EscapePort {
+    active: Arc<Mutex<Option<TurnCancellation>>>,
+    approvals: Option<ApprovalPort>,
+}
+impl EscapePort {
+    pub(crate) fn new(
+        active: Arc<Mutex<Option<TurnCancellation>>>,
+        approvals: Option<ApprovalPort>,
+    ) -> Self {
+        Self { active, approvals }
+    }
+    pub(crate) fn interrupt_if_no_ask(&self) {
+        if !self.approvals.as_ref().is_some_and(|approvals| {
+            approvals
+                .pending()
+                .iter()
+                .any(|request| request.mode == ApprovalMode::Ask)
+        }) && let Some(cancellation) = self.active.lock().unwrap().as_ref()
+        {
+            cancellation.cancel();
         }
     }
 }

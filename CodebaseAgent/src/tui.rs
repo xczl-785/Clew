@@ -107,7 +107,7 @@ mod content_tests;
 mod performance_tests;
 #[cfg(test)]
 use crate::application_host::content_channel::{self, observation_channel};
-use crate::application_host::{SessionPort, TurnCompletion, TurnRequest};
+use crate::application_host::{ApprovalPort, EscapePort, SessionPort, TurnCompletion, TurnRequest};
 
 struct EventReader {
     events: UnboundedReceiver<io::Result<Event>>,
@@ -117,11 +117,8 @@ struct EventReader {
 }
 
 impl EventReader {
-    fn new(
-        active_cancellation: Arc<Mutex<Option<TurnCancellation>>>,
-        approvals: Option<codebase_agent::approvals::ApprovalBroker>,
-    ) -> Self {
-        Self::from_stream_with_approvals(EventStream::new(), active_cancellation, approvals)
+    fn new(control: EscapePort) -> Self {
+        Self::from_source(EventStream::new(), control)
     }
 
     #[cfg(test)]
@@ -129,14 +126,25 @@ impl EventReader {
     where
         S: Stream<Item = io::Result<Event>> + Unpin + Send + 'static,
     {
-        Self::from_stream_with_approvals(source, active_cancellation, None)
+        Self::from_source(source, EscapePort::new(active_cancellation, None))
     }
 
+    #[cfg(test)]
     fn from_stream_with_approvals<S>(
-        mut source: S,
+        source: S,
         active_cancellation: Arc<Mutex<Option<TurnCancellation>>>,
         approvals: Option<codebase_agent::approvals::ApprovalBroker>,
     ) -> Self
+    where
+        S: Stream<Item = io::Result<Event>> + Unpin + Send + 'static,
+    {
+        Self::from_source(
+            source,
+            EscapePort::new(active_cancellation, approvals.map(Into::into)),
+        )
+    }
+
+    fn from_source<S>(mut source: S, control: EscapePort) -> Self
     where
         S: Stream<Item = io::Result<Event>> + Unpin + Send + 'static,
     {
@@ -150,14 +158,8 @@ impl EventReader {
                 if let Ok(Event::Key(key)) = &event
                     && is_cancel_key(*key)
                     && cancel_route.load(std::sync::atomic::Ordering::Acquire)
-                    && !approvals.as_ref().is_some_and(|broker| {
-                        broker.pending().iter().any(|request| {
-                            request.mode == codebase_agent::approvals::ApprovalMode::Ask
-                        })
-                    })
-                    && let Some(cancellation) = active_cancellation.lock().unwrap().as_ref()
                 {
-                    cancellation.cancel();
+                    control.interrupt_if_no_ask();
                 }
                 if sender.unbounded_send(event).is_err() {
                     break;
@@ -544,7 +546,6 @@ where
     T: ToolExecutor,
     C: Compactor,
 {
-    let _approval_scope = session.approval_scope();
     let TerminalHost {
         terminal,
         search_cursor,
@@ -563,7 +564,7 @@ where
         managed.and_then(|context| context.collaboration.clone()),
     );
     state.turn_model = titles.turn_model.clone();
-    state.bind_permissions(session.approval_broker());
+    state.bind_permissions(session.approvals());
     state.skills = session.skills_session();
     state.bind_skill_refresh(session.tool_execution_runtime());
     initialize_language(&mut state, language.as_ref());
@@ -584,7 +585,7 @@ where
     state.delivery.steering_enabled = true;
     state.managed_commands = managed.is_some();
     state.management_available = managed.is_some_and(|context| context.model_management.is_some());
-    let mut input = EventReader::new(session.cancel_route(), state.approval_broker.clone());
+    let mut input = EventReader::new(session.cancel_route());
     let mut activity_tick = tokio::time::interval(Duration::from_millis(50));
     activity_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut configuration_tick = tokio::time::interval(Duration::from_millis(750));
@@ -837,7 +838,7 @@ where
                     redraw |= state.service_file_search();
                     redraw |= state.service_skill_refresh();
                     redraw |= state.service_collaboration();
-                    state.observe_cancellation(&cancellation);
+                    state.observe_cancellation_state(cancellation.is_cancelled());
                     window_title.update(
                         &state.repository_root,
                         state.conversation_name.as_deref(),
@@ -869,7 +870,7 @@ where
                                 return Ok(TuiOutcome::Exit);
                             }
                             if matches!(&event, Event::Key(key) if is_cancel_key(*key)) && state.escape_cancels_turn() {
-                                state.observe_cancellation(&cancellation);
+                                state.observe_cancellation_state(cancellation.is_cancelled());
                             }
                             let action = state.handle_event(event);
                             let action = settings_action(action,&mut state,language.as_ref(),managed);
@@ -1866,7 +1867,7 @@ struct TuiState {
     language_preference: String,
     language_source: LanguageSource,
     app_settings: Option<settings_panel::SettingsPanel>,
-    approval_broker: Option<codebase_agent::approvals::ApprovalBroker>,
+    approval_broker: Option<ApprovalPort>,
     permission_approval: Option<permission_approval::PermissionApprovalPanel>,
     permission_modes: Option<permission_approval::PermissionModePanel>,
     permission_defaults: Option<PermissionDefaults>,
@@ -1948,7 +1949,7 @@ impl TuiState {
         }
     }
 
-    fn bind_permissions(&mut self, broker: Option<codebase_agent::approvals::ApprovalBroker>) {
+    fn bind_permissions(&mut self, broker: Option<ApprovalPort>) {
         self.permission_defaults = None;
         self.permission_initial_override = None;
         self.permission_approval = broker
@@ -3436,8 +3437,13 @@ impl TuiState {
         }
     }
 
+    #[cfg(test)]
     fn observe_cancellation(&mut self, cancellation: &TurnCancellation) {
-        if self.running && !self.activity.terminal() && cancellation.is_cancelled() {
+        self.observe_cancellation_state(cancellation.is_cancelled());
+    }
+
+    fn observe_cancellation_state(&mut self, cancelled: bool) {
+        if self.running && !self.activity.terminal() && cancelled {
             self.activity.cancellation_requested = true;
             if let Some(id) = self.active_group {
                 self.conversation.group_mut(id);

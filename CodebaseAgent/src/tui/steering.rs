@@ -1,6 +1,7 @@
 //! UI delivery policy; the Agent remains the sole owner of conversation facts.
 use super::*;
-use codebase_agent::{SteerError, StepId, TurnId, TurnInput, TurnInputHandle};
+use crate::application_host::SteerPort;
+use codebase_agent::{SteerError, StepId, TurnId, TurnInput};
 use pending_inputs::{PendingStatus, RetryInput};
 
 /// Client delivery bookkeeping. These identities are receipts and pending copies,
@@ -240,7 +241,7 @@ impl TuiState {
         self.flush_local_notices();
     }
 
-    pub(super) fn submit_steer(&mut self, handle: &TurnInputHandle, content: String) {
+    pub(super) fn submit_steer(&mut self, handle: &SteerPort, content: String) {
         let selections = match self.preflight_skills(&content, &[]) {
             Ok(selections) => selections,
             Err(error) => {
@@ -272,7 +273,7 @@ impl TuiState {
 
     pub(super) fn resolve_steer_rejection(
         &mut self,
-        handle: &TurnInputHandle,
+        handle: &SteerPort,
         input: &TurnInput,
         error: SteerError,
     ) {

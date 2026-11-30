@@ -34,7 +34,7 @@ fn closed_turn_retry_cannot_overtake_an_earlier_queued_compact() {
     ui.begin_turn("first".into());
     ui.delivery.pending_inputs.enqueue_compact();
     let handle = codebase_agent::TurnInputHandle::default();
-    ui.submit_steer(&handle, "closing input".into());
+    ui.submit_steer(&handle.clone().into(), "closing input".into());
     let pending = ui.delivery.pending_inputs.pending()[0].input.clone();
     assert!(ui.next_queued_request().is_none());
     ui.running = false;
@@ -126,7 +126,7 @@ fn compact_rejection_preserves_identity_editor_and_does_not_repeat_late_rejectio
     let handle = codebase_agent::TurnInputHandle::default();
     for _ in 0..2 {
         ui.resolve_steer_rejection(
-            &handle,
+            &handle.clone().into(),
             &input,
             codebase_agent::SteerError::ActiveTurnNotSteerable {
                 task_kind: TaskKind::Compact,
