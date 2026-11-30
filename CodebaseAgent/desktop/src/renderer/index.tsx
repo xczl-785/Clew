@@ -65,6 +65,12 @@ type View = {
   busy?: boolean;
   error?: string;
 };
+type ArchiveFailure = {
+  projectId: string;
+  threadId: string;
+  writer: boolean;
+  text: string;
+};
 const isWriterConflict = (code: string) =>
   /\bthread_(?:already_)?active\b/.test(code);
 const apiError = (e: unknown) => {
@@ -95,7 +101,8 @@ function Conversation({
   draft,
   change,
   act,
-  resume,
+  archiveFailure,
+  dismissArchiveFailure,
   release,
   review,
   reviewing,
@@ -123,7 +130,8 @@ function Conversation({
   draft: string;
   change: (s: string) => void;
   act: (text: string) => Promise<unknown>;
-  resume: () => void;
+  archiveFailure?: ArchiveFailure;
+  dismissArchiveFailure: () => void;
   release: () => void;
   review: () => void;
   reviewing: boolean;
@@ -529,6 +537,20 @@ function Conversation({
           <div className="composer-wrap" data-phase={state}>
             <div className="composer-inner">
               <div className="composer-context">
+                {archiveFailure && (
+                  <div
+                    className="inline-error scoped-archive-feedback"
+                    role="alert"
+                    data-testid="archive-lock-conflict"
+                  >
+                    <span>{archiveFailure.text}</span>
+                    <IB
+                      n="close"
+                      label="关闭归档提示"
+                      onClick={dismissArchiveFailure}
+                    />
+                  </div>
+                )}
                 {lockedHistory && (
                   <div
                     className="read-badge archived-badge"
@@ -673,18 +695,6 @@ function Conversation({
                       }}
                     />
                   )}
-                  {readOnly && !lockedHistory && (
-                    <button
-                      type="button"
-                      className="link continue-thread"
-                      data-testid="resume-session"
-                      disabled={waiting || historyBusy}
-                      onClick={resume}
-                    >
-                      <Icon n="reply" size={13} />
-                      继续会话
-                    </button>
-                  )}
                   {waiting && !running && (
                     <span className="compose-phase" role="status">
                       正在准备会话
@@ -796,7 +806,8 @@ function App() {
     ),
     [removeBusy, setRemoveBusy] = useState(false),
     [removeError, setRemoveError] = useState(""),
-    [catalogNotice, setCatalogNotice] = useState("");
+    [catalogNotice, setCatalogNotice] = useState(""),
+    [archiveFailure, setArchiveFailure] = useState<ArchiveFailure | null>(null);
   const [ui, setUi] = useState<ShellUI>({ drafts: {}, theme: "system" }),
     uiLoaded = useRef(false),
     uiCurrent = useRef(ui),
@@ -854,6 +865,24 @@ function App() {
   const v = views[sel],
     p = projects.find((p) => p.id === pid),
     visibleView = v || undefined;
+  const selectedThreadId = v?.tid || (v?.sid && live(v.sid).thread) || "";
+  const inlineArchiveFailure =
+    archiveFailure?.projectId === pid &&
+    archiveFailure.threadId === selectedThreadId
+      ? archiveFailure
+      : undefined;
+  const clearArchiveFailure = (
+    projectId: string,
+    threadId: string,
+    writerOnly = false,
+  ) =>
+    setArchiveFailure((old) =>
+      old?.projectId === projectId &&
+      old.threadId === threadId &&
+      (!writerOnly || old.writer)
+        ? null
+        : old,
+    );
   const patchView = (key: string, fn: (x: View) => View) =>
     setViews((vs) => (vs[key] ? { ...vs, [key]: fn(vs[key]) } : vs));
   const setLocal = (change: (old: ShellUI) => ShellUI) => {
@@ -985,6 +1014,8 @@ function App() {
       patchView(selected.sel, (old) =>
         old.writerConflict ? { ...old, writerConflict: false } : old,
       );
+      const tid = viewRefs.current[selected.sel]?.tid;
+      if (tid) clearArchiveFailure(id, tid, true);
       void readArchiveState(id, selected.sel);
     }
   };
@@ -1278,6 +1309,7 @@ function App() {
     archived = false,
   ) => {
     if (!canReadProject(proj.id)) return;
+    clearArchiveFailure(proj.id, id, true);
     setPid(proj.id);
     dialog("");
     if (window.innerWidth <= 750) openNav(false);
@@ -1369,6 +1401,7 @@ function App() {
     const origin = v,
       k = origin.key,
       storedKey = sourceDraftKey(origin);
+    if (origin.tid) clearArchiveFailure(origin.pid, origin.tid, true);
     locks.current.add(k);
     patchView(k, (o) => ({
       ...o,
@@ -1622,13 +1655,18 @@ function App() {
       (local?.sid && live(local.sid).status !== "closed") ||
       (local && locks.current.has(local.key))
     ) {
-      fail("此桌面仍持有该会话。请打开对应会话，从顶栏释放后再归档。");
+      setArchiveFailure({
+        projectId: id,
+        threadId: tid,
+        writer: true,
+        text: "此桌面仍持有该会话。请打开对应会话，从顶栏释放后再归档。",
+      });
       return;
     }
     archiveJobs.current.add(key);
     const valid = knownLifetime(id);
     stateEpoch.current.invalidate(key);
-    fail("");
+    clearArchiveFailure(id, tid);
     try {
       if (archive) await api.archiveThread(id, tid);
       else await api.restoreThread(id, tid);
@@ -1676,7 +1714,18 @@ function App() {
             ?.focus({ preventScroll: true });
       });
     } catch (e) {
-      if (valid()) fail(apiError(e));
+      if (valid()) {
+        const writer = isWriterConflict(errText(e));
+        setArchiveFailure({
+          projectId: id,
+          threadId: tid,
+          writer,
+          text: writer
+            ? (archive ? "本次归档未执行" : "本次恢复未执行") +
+              "：另一个客户端当时在使用。释放后重试。"
+            : apiError(e),
+        });
+      }
     } finally {
       archiveJobs.current.delete(key);
     }
@@ -1720,6 +1769,7 @@ function App() {
         ),
       );
       recentView.current.delete(id);
+      setArchiveFailure((old) => (old?.projectId === id ? null : old));
       setArchiveTabs((old) => {
         const copy = { ...old };
         delete copy[id];
@@ -2013,7 +2063,14 @@ function App() {
         draft={draft}
         change={(text) => editDraft(dk, text, v?.key)}
         act={execute}
-        resume={() => void execute()}
+        archiveFailure={inlineArchiveFailure}
+        dismissArchiveFailure={() => {
+          if (inlineArchiveFailure)
+            clearArchiveFailure(
+              inlineArchiveFailure.projectId,
+              inlineArchiveFailure.threadId,
+            );
+        }}
         release={() => void release()}
         review={() => setReviews((x) => !x)}
         openProject={() => void add()}
@@ -2060,18 +2117,42 @@ function App() {
           }}
         />
       )}
-      {(problem || catalogNotice) && (
+      {problem && (
+        <div className="toast" role="alert">
+          {problem}
+          <IB n="close" label="关闭提示" onClick={() => fail("")} />
+        </div>
+      )}
+      {((archiveFailure && !inlineArchiveFailure) || catalogNotice) && (
         <div
-          className={"toast" + (problem ? "" : " catalog-success")}
-          role={problem ? "alert" : "status"}
+          className={
+            "toast catalog-feedback" +
+            (archiveFailure && !inlineArchiveFailure ? "" : " catalog-success")
+          }
+          role={archiveFailure && !inlineArchiveFailure ? "alert" : "status"}
+          data-testid={
+            archiveFailure && !inlineArchiveFailure
+              ? "archive-lock-conflict"
+              : "catalog-notice"
+          }
         >
-          {problem || catalogNotice}
+          {archiveFailure && !inlineArchiveFailure
+            ? archiveFailure.text
+            : catalogNotice}
           <IB
             n="close"
-            label="关闭提示"
+            label={
+              archiveFailure && !inlineArchiveFailure
+                ? "关闭归档提示"
+                : "关闭操作提示"
+            }
             onClick={() => {
-              fail("");
-              setCatalogNotice("");
+              if (archiveFailure && !inlineArchiveFailure)
+                clearArchiveFailure(
+                  archiveFailure.projectId,
+                  archiveFailure.threadId,
+                );
+              else setCatalogNotice("");
             }}
           />
         </div>

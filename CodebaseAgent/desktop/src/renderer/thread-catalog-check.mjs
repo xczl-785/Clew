@@ -119,8 +119,9 @@ try {
       onFrame: () => () => {},
       fileCandidates: async () => ({ status: "empty", items: [] }),
       onBeforeClose: () => () => {},
-      openSession: async () => {
+      openSession: async (_p, tid) => {
         fixture.opened++;
+        fixture.lastOpened = tid;
         if (fixture.archived) throw Error("thread_archived");
         if (fixture.externalWriter) throw Error("thread_already_active");
         fixture.desktopWriter = true;
@@ -204,7 +205,11 @@ try {
   await menu("恢复会话").click();
   await by("project-thread-active").click();
   await by("thread-A").waitFor();
-  await by("resume-session").waitFor();
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-testid="composer-input"]')?.disabled ===
+      false,
+  );
   assert.equal(
     await page.evaluate(() => window.fixture.opened),
     0,
@@ -215,25 +220,58 @@ try {
   });
   await page.getByRole("button", { name: "整理当前会话", exact: true }).click();
   await menu("归档会话").click();
-  await page
-    .getByRole("alert")
-    .filter({ hasText: /客户端当时在使用/ })
-    .waitFor();
-  await page.getByRole("button", { name: "关闭提示" }).click();
-  await by("resume-session").click();
+  await by("archive-lock-conflict").waitFor();
+  const send = by("send");
+  const unobstructed = () =>
+    send.evaluate((el) => {
+      const r = el.getBoundingClientRect(),
+        at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return at === el || el.contains(at);
+    });
+  assert.ok(
+    await unobstructed(),
+    "archive write refusal cannot obstruct the composer pointer",
+  );
+  await send.click();
   await by("writer-conflict").waitFor();
   assert.equal(
-    await by("composer-input").isEnabled(),
-    true,
-    "lock refusal leaves draft available",
+    await by("composer-input").inputValue(),
+    "saved independently",
+    "denied send retains the identical draft",
   );
+  assert.equal(
+    await page.evaluate(() => window.fixture.sends),
+    0,
+    "denied resume never sends or makes a replacement",
+  );
+  await page.getByRole("button", { name: "整理当前会话", exact: true }).click();
+  await menu("归档会话").click();
+  await by("archive-lock-conflict").waitFor();
   await by("project-refresh").click();
   await by("writer-conflict").waitFor({ state: "detached" });
+  await by("archive-lock-conflict").waitFor({ state: "detached" });
   await page.evaluate(() => {
     window.fixture.externalWriter = false;
   });
-  await by("resume-session").click();
+  assert.ok(
+    await unobstructed(),
+    "ordinary pointer resumes after real release/refresh",
+  );
+  await send.click();
   await by("release-session").waitFor();
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-testid="composer-input"]')?.value === "",
+  );
+  assert.deepEqual(
+    await page.evaluate(() => [
+      window.fixture.lastOpened,
+      window.fixture.sends,
+    ]),
+    ["A", 1],
+    "first ordinary send resumes only original A, and exactly once",
+  );
+  await by("composer-input").fill("saved independently");
   await page.getByRole("button", { name: "整理当前会话", exact: true }).click();
   await menu("归档会话").click();
   await page
@@ -253,7 +291,7 @@ try {
   );
   await page.getByRole("button", { name: "取消", exact: true }).click();
   await by("release-session").click();
-  await by("resume-session").waitFor();
+  await by("release-session").waitFor({ state: "detached" });
   await page.evaluate(() => (window.fixture.holdDiscovery = true));
   await by("projects-refresh").click();
   await page.waitForFunction(() => window.fixture.stalled);
@@ -277,7 +315,7 @@ try {
     "saved independently",
     "removal retains draft for reopening",
   );
-  assert.equal(await page.evaluate(() => window.fixture.sends), 0);
+  assert.equal(await page.evaluate(() => window.fixture.sends), 1);
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({
@@ -288,7 +326,7 @@ try {
         "external archive state-only refresh",
         "archived history is readable/no send",
         "restore does not open",
-        "desktop and TUI writer guards",
+        "natural single send on original thread and nonblocking archive refusal",
         "remove rejects owner without release",
         "late discovery discarded",
         "reopen preserves draft and local hidden preference",

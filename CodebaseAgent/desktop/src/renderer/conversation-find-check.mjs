@@ -217,7 +217,10 @@ try {
   assert.equal(await page.evaluate(() => window.synthetic.writes.length), 0);
   await page.keyboard.press("Escape");
   assert.equal(await by("composer-input").inputValue(), "");
-  await by("resume-session").click();
+  await by("composer-input").fill(
+    "Continue this thread with one ordinary send",
+  );
+  await by("send").click();
   await by("release-session").waitFor();
   await page.evaluate(() => {
     window.synthetic.emit({ type: "turn_started" });

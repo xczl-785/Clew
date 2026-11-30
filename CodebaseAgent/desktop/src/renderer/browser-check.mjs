@@ -223,8 +223,7 @@ try {
     0,
     "browsing must not open a writer",
   );
-  await by("resume-session").click();
-  await by("release-session").waitFor();
+  assert.equal(await by("resume-session").count(), 0);
   await by("composer-input").fill("检查工作区");
   await by("send").click();
   await by("stop").waitFor();
@@ -344,16 +343,16 @@ try {
   );
   await snap("03-review-dark");
   await by("release-session").click();
-  await by("resume-session").waitFor();
+  await by("release-session").waitFor({ state: "detached" });
   await by("new-thread").click();
   await page.getByText("从哪里开始？").waitFor();
   assert.equal(
-    await by("resume-session").count(),
+    await page.getByText("入口检查", { exact: true }).count(),
     0,
     "new must not resume released history",
   );
   await by("thread-thread-a").click();
-  await by("resume-session").waitFor();
+  await page.getByText("入口检查", { exact: true }).waitFor();
   await page.getByRole("button", { name: "切换侧栏" }).click();
   await page.setViewportSize({ width: 640, height: 570 });
   await snap("04-compact-dark");
@@ -445,7 +444,7 @@ try {
         "light and dark",
         "compact document bounds",
         "private drafts across projects",
-        "read-only history and resume",
+        "read-only history and natural send to existing thread",
         "durable input",
         "approval under paged diff",
         "per-session next turn, held on explicit deny and stop",

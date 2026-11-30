@@ -419,7 +419,7 @@ try {
         .first()
         .waitFor();
       await by("composer-input").fill("retain me on conflict");
-      await by("resume-session").click();
+      await by("send").click();
       await page
         .getByRole("alert")
         .filter({ hasText: /另一个客户端|thread_already_active/ })

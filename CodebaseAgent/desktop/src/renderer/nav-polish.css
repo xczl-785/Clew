@@ -330,13 +330,25 @@
   justify-content: center;
 }
 
-.compose-bar .continue-thread {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-  color: var(--muted);
+/* A lifecycle notice must never sit over the input or eat the action pointer. */
+.toast.catalog-feedback {
+  top: 62px;
+  bottom: auto;
+  pointer-events: none;
 }
-.compose-bar .continue-thread:hover {
-  color: var(--fg);
+.toast.catalog-feedback > button {
+  pointer-events: auto;
+}
+.scoped-archive-feedback {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.scoped-archive-feedback > span {
+  flex: 1;
+  min-width: 0;
+}
+.scoped-archive-feedback .ib {
+  width: 24px;
+  height: 24px;
 }
