@@ -20,4 +20,4 @@
 
 ## 复验
 
-隔离 Chromium：`cd desktop && npm run typecheck && npm run build` 后用 `CHROME_BIN` 指定 Chrome 运行 `node src/renderer/composer-controls-check.mjs`。该夹具包含同名模型、长列表、凭据待确认项和真实设置契约的替身；校验默认折叠、检索、方向键、焦点、IME、取消和配置冲突，不使用用户真实配置。桌面真包、真实原生确认和 TUI 竞争另由独立复核记录，不能用浏览器替身代替。[输入栏原有端到端能力与基线](desktop-composer.md)。
+隔离 Chromium：`cd desktop && npm run typecheck && npm run build` 后用 `CHROME_BIN` 指定 Chrome 运行 `node src/renderer/composer-controls-check.mjs`。该夹具包含同名模型、长列表、凭据待确认项和真实设置契约的替身；校验默认折叠、手动打开再折回后立即检索可重新展开、检索、方向键、焦点、IME、取消和配置冲突，不使用用户真实配置。桌面真包、真实原生确认和 TUI 竞争另由独立复核记录，不能用浏览器替身代替。[输入栏原有端到端能力与基线](desktop-composer.md)。

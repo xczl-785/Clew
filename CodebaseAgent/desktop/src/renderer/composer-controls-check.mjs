@@ -346,9 +346,9 @@ try {
     }),
     "ordinary desktop height shows the default and two choices completely",
   );
-  const unavailable = by("composer-unavailable-profiles");
-  assert.equal(await unavailable.evaluate((e) => e.open), false);
-  assert.match(await unavailable.locator("summary").innerText(), /32/);
+  const unavailable = by("composer-unavailable-trigger");
+  assert.equal(await unavailable.getAttribute("aria-expanded"), "false");
+  assert.match(await unavailable.innerText(), /32/);
   await page.keyboard.press("Tab");
   await waitFocus("composer-start-profile");
   await page.keyboard.press("End");
@@ -360,8 +360,15 @@ try {
   await page.keyboard.press("Home");
   await page.keyboard.press("Shift+Tab");
   await waitFocus("composer-model-search");
+  // Native regression: disclosure opened and closed just before the user searches.
+  await unavailable.click();
+  assert.equal(await unavailable.getAttribute("aria-expanded"), "true");
+  assert.equal(await by("composer-unavailable-profile").count(), 32);
+  await unavailable.click();
   await search.fill("环境变量");
   assert.equal(await choices.getByRole("option").count(), 0);
+  assert.equal(await unavailable.getAttribute("aria-expanded"), "true");
+  assert.equal(await by("composer-unavailable-profile").count(), 1);
   const missing = by("composer-unavailable-profile").and(
     page.locator('[data-value="no-secret"]'),
   );

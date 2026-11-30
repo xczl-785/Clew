@@ -232,23 +232,31 @@ export function LaunchModelChoices({
         </p>
       )}
       {!!match.unavailable.length && (
-        <details
+        <div
           className="compose-choice-unavailable"
           data-testid="composer-unavailable-profiles"
-          open={expanded}
-          onToggle={(e) => setExpanded(e.currentTarget.open)}
+          data-expanded={expanded}
         >
-          <summary>
+          <button
+            type="button"
+            className="compose-choice-unavailable-trigger"
+            data-testid="composer-unavailable-trigger"
+            aria-expanded={expanded}
+            aria-controls={id + "-pending"}
+            onClick={() => setExpanded((previous) => !previous)}
+          >
             <Icon n="right" size={13} />
             凭据待确认（{match.unavailable.length}）
-          </summary>
-          {expanded && (
-            <div
-              role="list"
-              aria-label="凭据待确认的模型"
-              className="compose-choice-unavailable-list"
-            >
-              {match.unavailable.map((c) => (
+          </button>
+          <div
+            id={id + "-pending"}
+            role="list"
+            aria-label="凭据待确认的模型"
+            hidden={!expanded}
+            className="compose-choice-unavailable-list"
+          >
+            {expanded &&
+              match.unavailable.map((c) => (
                 <div
                   className="compose-choice-row"
                   role="listitem"
@@ -262,9 +270,8 @@ export function LaunchModelChoices({
                   </span>
                 </div>
               ))}
-            </div>
-          )}
-        </details>
+          </div>
+        </div>
       )}
     </section>
   );
