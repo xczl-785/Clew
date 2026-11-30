@@ -1,0 +1,273 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  checkedMcpEdit,
+  createMcpSettingsHandlers,
+} from "../src/main/mcp-settings.ts";
+
+const version = "a".repeat(64);
+const newer = "b".repeat(64);
+const local = {
+  id: "local",
+  enabled: false,
+  transport: "stdio",
+  enabledTools: ["lookup"],
+};
+const online = {
+  id: "online",
+  enabled: false,
+  transport: "streamable_http",
+  enabledTools: ["lookup"],
+  httpOrigin: "http://127.0.0.1:8888",
+};
+const result = {
+  status: "available",
+  cleanup: "processGroupReclaimed",
+  code: null,
+  tools: [{ name: "lookup", schemaSupported: true }],
+};
+
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+
+function fixture() {
+  const calls = [];
+  let epoch = 0;
+  let settings = { version, servers: [local, online] };
+  let consent = async () => true;
+  let repo = "/synthetic/registered";
+  let launch;
+  const handler = createMcpSettingsHandlers({
+    owner: () => {
+      const before = epoch;
+      return {
+        valid: () => epoch === before,
+        confirm: async (intent, id) => {
+          calls.push(["confirm", intent, id]);
+          return consent();
+        },
+      };
+    },
+    settingsRepo: (id) => {
+      if (id === undefined) return undefined;
+      if (id === "registered" || id === "history-only")
+        return "/synthetic/registered";
+      throw Error("unknown_project");
+    },
+    checkRepo: async (id) => {
+      if (id !== "registered" || !repo) throw Error("mcp_project_required");
+      return repo;
+    },
+    query: async (body) => {
+      calls.push([body.op, body]);
+      if (body.op === "mcpWrite" && body.version !== settings.version)
+        throw Error("version_conflict");
+      return settings;
+    },
+    startProbe: (body) => {
+      calls.push(["probe", body]);
+      const r = deferred(),
+        c = deferred();
+      launch = { r, c };
+      return {
+        result: r.promise,
+        closed: c.promise,
+        cancel: () => {
+          calls.push(["EOF"]);
+        },
+      };
+    },
+  });
+  return {
+    ...handler,
+    calls,
+    launch: () => launch,
+    refresh: () => epoch++,
+    settings: (s) => {
+      settings = s;
+    },
+    consent: (fn) => {
+      consent = fn;
+    },
+    repo: (path) => {
+      repo = path;
+    },
+  };
+}
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+test("renderer MCP edit accepts only bounded saved-settings DTOs, not launch authority", () => {
+  const add = {
+    action: "add",
+    id: "local",
+    destination: {
+      transport: "stdio",
+      command: "/synthetic/exe",
+      args: ["literal;argument", ""],
+      envVars: ["CBA_SYNTHETIC_NAME"],
+    },
+  };
+  assert.deepEqual(JSON.parse(JSON.stringify(checkedMcpEdit(add))), add);
+  for (const attempt of [
+    { ...add, approved: true },
+    { ...add, repo: "/synthetic/other" },
+    {
+      ...add,
+      destination: { ...add.destination, env: { VALUE: "synthetic" } },
+    },
+    { ...add, destination: { ...add.destination, args: ["zero\0byte"] } },
+    {
+      ...add,
+      destination: {
+        ...add.destination,
+        args: Array(5).fill("x".repeat(4096)),
+      },
+    },
+    { action: "setEnabled", id: "../local", enabled: true },
+    { action: "setEnabled", id: "local", enabled: "yes" },
+    { action: "update", id: "local" },
+    { action: "remove", id: "local", timeoutMs: 1 },
+  ])
+    assert.throws(() => checkedMcpEdit(attempt), /invalid_mcp_edit/);
+});
+
+test("global and historical-scope inventory/saves are passive and project paths are never caller-controlled", async () => {
+  const f = fixture();
+  f.settings({
+    version,
+    servers: [
+      { ...local, argv: "private" },
+      { ...online, url: "private" },
+    ],
+  });
+  const list = await f.routes.mcpSettings();
+  assert.deepEqual(list, { version, servers: [local, online] });
+  await f.routes.mcpWrite("history-only", version, {
+    action: "remove",
+    id: "local",
+  });
+  await assert.rejects(
+    f.routes.mcpCheck("history-only", version, "local"),
+    /mcp_project_required/,
+  );
+  await assert.rejects(
+    f.routes.mcpCheck(undefined, version, "online"),
+    /mcp_project_required/,
+  );
+  await assert.rejects(
+    f.routes.mcpCheck("/synthetic/other", version, "online"),
+    /mcp_project_required/,
+  );
+  assert.deepEqual(
+    f.calls.map(([k]) => k),
+    ["mcpSettings", "mcpWrite"],
+  );
+});
+
+test("STDIO check/enable host confirmation is cancel-safe and revalidates exact saved revision", async () => {
+  const f = fixture();
+  f.consent(async () => false);
+  const enable = { action: "setEnabled", id: "local", enabled: true };
+  await assert.rejects(
+    f.routes.mcpWrite(undefined, version, enable),
+    /confirmation_cancelled/,
+  );
+  await assert.rejects(
+    f.routes.mcpCheck("registered", version, "local"),
+    /confirmation_cancelled/,
+  );
+  assert.deepEqual(
+    f.calls.map(([k]) => k),
+    ["mcpSettings", "confirm", "mcpSettings", "confirm"],
+  );
+  f.consent(async () => {
+    f.settings({ version: newer, servers: [local] });
+    return true;
+  });
+  await assert.rejects(
+    f.routes.mcpWrite(undefined, version, enable),
+    /version_conflict/,
+  );
+  const before = f.calls.length;
+  await assert.rejects(
+    f.routes.mcpCheck("registered", version, "local"),
+    /version_conflict/,
+  );
+  assert.deepEqual(
+    f.calls.slice(before).map(([k]) => k),
+    ["mcpSettings"],
+  );
+});
+
+test("old document or replaced registered root cannot start probe after native consent", async () => {
+  const f = fixture();
+  f.consent(async () => {
+    f.refresh();
+    return true;
+  });
+  await assert.rejects(
+    f.routes.mcpCheck("registered", version, "local"),
+    /confirmation_cancelled/,
+  );
+  f.consent(async () => {
+    f.repo("/synthetic/different");
+    return true;
+  });
+  const pending = f.routes.mcpCheck("registered", version, "local");
+  await assert.rejects(pending, /mcp_project_required/);
+  assert.ok(!f.calls.some(([k]) => k === "probe"));
+});
+
+test("HTTP uses saved policy without STDIO dialog; one in-flight result stays fenced to its real close", async () => {
+  const f = fixture();
+  const checking = f.routes.mcpCheck("registered", version, "online");
+  await tick();
+  assert.deepEqual(
+    f.calls.map(([k]) => k),
+    ["mcpSettings", "probe"],
+  );
+  assert.equal(f.calls[1][1].repo, "/synthetic/registered");
+  assert.equal(f.calls[1][1].version, version);
+  await assert.rejects(
+    f.routes.mcpCheck("registered", version, "online"),
+    /mcp_check_in_progress/,
+  );
+  const actual = { ...result, cleanup: "transportClosed" };
+  f.launch().r.resolve({ ...actual, wireFrame: "private" });
+  assert.deepEqual(await checking, actual);
+  await assert.rejects(
+    f.routes.mcpCheck("registered", version, "online"),
+    /mcp_check_in_progress/,
+  );
+  f.launch().c.resolve();
+  await tick();
+});
+
+test("navigation/closure cancels only its owned probe, awaits close, and never adopts stale status", async () => {
+  const f = fixture();
+  const checking = f.routes.mcpCheck("registered", version, "local");
+  const failed = assert.rejects(checking, /confirmation_cancelled/);
+  await tick();
+  await f.cancel("another-project");
+  assert.equal(f.calls.filter(([k]) => k === "EOF").length, 0);
+  const close = f.cancel();
+  let closed = false;
+  void close.then(() => {
+    closed = true;
+  });
+  await tick();
+  assert.equal(closed, false);
+  assert.equal(f.calls.filter(([k]) => k === "EOF").length, 1);
+  f.launch().r.resolve(result);
+  await failed;
+  f.launch().c.resolve();
+  await close;
+  assert.equal(closed, true);
+});

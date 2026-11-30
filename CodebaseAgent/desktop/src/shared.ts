@@ -221,6 +221,50 @@ export type DesktopSources = {
   sharedConfig: string | null;
   desktopState: string;
 };
+export type McpTransport = "streamable_http" | "stdio";
+export type McpDestination =
+  | { transport: "streamable_http"; url: string }
+  | {
+      transport: "stdio";
+      command: string;
+      args?: string[];
+      cwd?: string;
+      envVars?: string[];
+    };
+export type McpEdit =
+  | { action: "add"; id: string; destination: McpDestination }
+  | {
+      action: "update";
+      id: string;
+      destination?: McpDestination;
+      enabledTools?: string[];
+    }
+  | { action: "setEnabled"; id: string; enabled: boolean }
+  | { action: "remove"; id: string };
+export type McpSettings = {
+  version: string;
+  servers: {
+    id: string;
+    transport: McpTransport;
+    enabled: boolean;
+    enabledTools: string[];
+    /** An HTTP origin only. Saved full path and local launch data are write-only. */
+    httpOrigin?: string;
+  }[];
+};
+export type McpProbeReport = {
+  status:
+    | "available"
+    | "unavailable"
+    | "unsupportedPlatform"
+    | "policyDenied"
+    | "cancelled";
+  tools: { name: string; schemaSupported: boolean }[];
+  code: string | null;
+  cleanup:
+    "notStarted" | "processGroupReclaimed" | "transportClosed" | "unconfirmed";
+};
+
 export interface DesktopAPI {
   desktopSources(): Promise<DesktopSources>;
   openWebLink(url: string): Promise<void>;
@@ -270,6 +314,17 @@ export interface DesktopAPI {
     limit?: number,
   ): Promise<History>;
   chooseReference(projectId: string): Promise<string | null>;
+  mcpSettings(projectId?: string): Promise<McpSettings>;
+  mcpWrite(
+    projectId: string | undefined,
+    version: string,
+    edit: McpEdit,
+  ): Promise<McpSettings>;
+  mcpCheck(
+    projectId: string,
+    version: string,
+    id: string,
+  ): Promise<McpProbeReport>;
   modelSettings(projectId?: string): Promise<ModelSetup>;
   saveModelService(
     projectId: string | undefined,

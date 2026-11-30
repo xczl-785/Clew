@@ -1642,3 +1642,175 @@ fn service_actions_do_not_route_to_accounts_or_unsafe_legacy_destinations() {
     assert!(!c.root.path().join("config.json.siwc").exists());
     assert!(!state.to_string().contains("synthetic-account-never-open"));
 }
+
+// The ordinary data pipe must remain passive. A managed MCP probe belongs to
+// the separate lifetime-bound pipe, never a generic query with a hard timer.
+#[test]
+fn mcp_desktop_inventory_and_compare_write_are_passive_and_redacted() {
+    use std::net::TcpListener;
+    let c = Case::new();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let revision = c.call(json!({"op":"mcpSettings"}), true);
+    assert_eq!(revision, json!({"version":"missing","servers":[]}));
+    assert!(!c.root.path().exists());
+
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let url = format!("{origin}/synthetic-private-endpoint");
+    let added = c.call(
+        json!({"op":"mcpWrite","version":"missing","edit":{
+            "action":"add","id":"fixture","destination":{"transport":"streamable_http","url":url}
+        }}),
+        true,
+    );
+    assert_eq!(
+        added["servers"],
+        json!([{
+            "id":"fixture","transport":"streamable_http","httpOrigin":origin,"enabled":false,"enabledTools":[]
+        }])
+    );
+    assert!(!added.to_string().contains("synthetic-private-endpoint"));
+    assert_eq!(
+        c.call(json!({"op":"mcpSettings","repo":c.repo}), true),
+        added
+    );
+
+    let config = fs::read(c.root.config_path()).unwrap();
+    assert_eq!(
+        c.call(
+            json!({"op":"mcpWrite","version":"missing","edit":{"action":"remove","id":"fixture"}}),
+            false,
+        )["error"]["code"],
+        "version_conflict",
+    );
+    assert_eq!(
+        c.call(
+            json!({"op":"mcpCheck","repo":c.repo,"version":added["version"],"id":"fixture"}),
+            false,
+        )["error"]["code"],
+        "invalid_request",
+    );
+    assert_eq!(fs::read(c.root.config_path()).unwrap(), config);
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[path = "fixtures/mcp/http.rs"]
+#[allow(dead_code)]
+mod mcp_probe_fixture;
+
+/// Real subprocess, real HTTP initialize/session/list, then EOF during a held
+/// discovery response. No outer signal is used, and actual DELETE is observed.
+#[tokio::test]
+async fn private_desktop_mcp_probe_eof_is_cooperative_cancellation() {
+    use mcp_probe_fixture::{Reply, Server};
+    use std::time::Duration;
+    use tokio::{io::AsyncWriteExt, process::Command as AsyncCommand, time::timeout};
+    const SESSION: &str = "synthetic-private-desktop-session";
+    let peer = Server::listen(|request| {
+        assert_eq!(request.path, "/mcp");
+        if request.method == "DELETE" {
+            assert_eq!(request.headers["mcp-session-id"], SESSION);
+            return Reply::status("204 No Content", "");
+        }
+        assert_eq!(request.method, "POST");
+        match request.body["method"].as_str().unwrap() {
+            "initialize" => Reply::json(json!({"jsonrpc":"2.0","id":request.body["id"],"result":{
+                "protocolVersion":"2025-11-25","capabilities":{"tools":{}},
+                "serverInfo":{"name":"synthetic-desktop-probe","version":"1"}
+            }}))
+            .with_header("Mcp-Session-Id", SESSION),
+            "notifications/initialized" => Reply::status("202 Accepted", ""),
+            "tools/list" => {
+                assert_eq!(request.headers["mcp-session-id"], SESSION);
+                Reply::Hold
+            }
+            _ => panic!("desktop discovery unexpectedly invoked something else"),
+        }
+    })
+    .await;
+    let c = Case::new();
+    fs::create_dir_all(c.root.path()).unwrap();
+    fs::write(
+        c.root.config_path(),
+        r#"{"permissions":{"network":"allow"}}"#,
+    )
+    .unwrap();
+    let v = c.call(json!({"op":"mcpSettings"}), true)["version"].clone();
+    let added = c.call(json!({"op":"mcpWrite","version":v,"edit":{
+        "action":"add","id":"fixture","destination":{"transport":"streamable_http","url":peer.url("/mcp")}
+    }}), true);
+    assert_eq!(peer.accepted(), 0);
+    let config = fs::read(c.root.config_path()).unwrap();
+    let mut process = AsyncCommand::new(env!("CARGO_BIN_EXE_codebase-agent"))
+        .args(["desktop-data", "--mcp-probe"])
+        .env_clear()
+        .env("HOME", c.dir.join("home"))
+        .env("USERPROFILE", c.dir.join("home"))
+        .env("NO_PROXY", "127.0.0.1")
+        .env("no_proxy", "127.0.0.1")
+        .current_dir(&c.repo)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut pipe = process.stdin.take().unwrap();
+    let request = json!({"op":"mcpCheck","repo":c.repo,"version":added["version"],"id":"fixture"});
+    pipe.write_all(format!("{request}\n").as_bytes())
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(8), async {
+        while !peer
+            .requests()
+            .iter()
+            .any(|r| r.body["method"] == "tools/list")
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("private pipe had to really open the saved MCP probe while stdin stayed open");
+    assert!(process.try_wait().unwrap().is_none());
+    drop(pipe); // Electron shutdown sends this exact control signal: EOF.
+    let output = timeout(Duration::from_secs(4), process.wait_with_output())
+        .await
+        .expect("cooperative real Rust probe cleanup")
+        .unwrap();
+    assert!(output.status.success());
+    let reply = serde_json::from_slice::<Value>(&output.stdout).unwrap();
+    assert_eq!(reply["status"], "cancelled");
+    assert_eq!(reply["cleanup"], "transportClosed");
+    assert_eq!(reply["tools"], json!([]));
+    assert!(!reply.to_string().contains(SESSION));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains(SESSION));
+    assert_eq!(fs::read(c.root.config_path()).unwrap(), config);
+    assert_eq!(
+        peer.requests()
+            .iter()
+            .map(|request| {
+                if request.method == "DELETE" {
+                    "DELETE"
+                } else {
+                    request.body["method"].as_str().unwrap()
+                }
+            })
+            .collect::<Vec<_>>(),
+        [
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "DELETE"
+        ],
+    );
+    timeout(Duration::from_secs(2), async {
+        while peer.dropped_held() != 1 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("real fixture sees the cancelled held socket close");
+}

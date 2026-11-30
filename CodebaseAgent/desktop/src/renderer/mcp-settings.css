@@ -1,0 +1,339 @@
+/* MCP retains the settings shell: a centered column, grouped rows, and
+ * in-pane editors. Local settings instead of the reference's plugin features. */
+.cba-settings-page .cba-mcp-pane {
+  display: grid;
+  gap: 36px;
+  width: min(100%, 672px);
+  min-width: 0;
+  margin-inline: auto;
+}
+
+.cba-settings-page .cba-mcp-heading {
+  margin: 0;
+}
+
+.cba-mcp-heading p {
+  margin: 6px 0 0;
+  color: var(--settings-row-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.cba-settings-main:has(#cba-settings-panel-mcp:not([hidden]) .cba-mcp-back) {
+  position: relative;
+}
+
+.cba-settings-page .cba-mcp-back {
+  position: absolute;
+  inset-inline-start: var(--settings-body-gutter);
+  top: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--settings-row-muted);
+  font-size: 13px;
+}
+
+.cba-mcp-list-head,
+.cba-mcp-server,
+.cba-mcp-detail-row,
+.cba-mcp-tool,
+.cba-mcp-footer,
+.cba-mcp-value-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.cba-settings-page .cba-mcp-list-head {
+  gap: 12px;
+}
+
+.cba-settings-page .cba-mcp-add {
+  display: inline-flex;
+  align-items: center;
+  justify-self: end;
+  gap: 5px;
+  border-color: transparent;
+  border-radius: 9px;
+  white-space: nowrap;
+}
+
+.cba-mcp-server {
+  min-height: 53px;
+  padding: 7px 12px;
+  line-height: 1.35;
+}
+
+.cba-mcp-server + .cba-mcp-server,
+.cba-mcp-tool + .cba-mcp-tool {
+  border-top: 1px solid var(--settings-row-line);
+}
+
+.cba-mcp-server-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cba-mcp-server-copy b,
+.cba-mcp-detail-row b,
+.cba-mcp-detail-row h3,
+.cba-mcp-tool b {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cba-mcp-server-copy span,
+.cba-mcp-note,
+.cba-mcp-empty,
+.cba-mcp-field small,
+.cba-mcp-tool small {
+  margin: 0;
+  color: var(--settings-row-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.cba-mcp-empty {
+  padding: 13px 12px;
+  font-size: 13px;
+}
+
+.cba-mcp-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.cba-settings-page .cba-mcp-icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  flex: none;
+  border-radius: 7px;
+  color: var(--settings-row-muted);
+}
+
+.cba-settings-page
+  :is(.cba-mcp-icon-button, .cba-mcp-back):not(:disabled):hover {
+  color: var(--settings-row-ink);
+  background: var(--settings-hover-fill);
+}
+
+.cba-mcp-editor,
+.cba-mcp-fields,
+.cba-mcp-detail-work {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cba-mcp-fields,
+.cba-mcp-transport,
+.cba-settings-page .cba-mcp-tools {
+  margin: 0;
+  padding: 0;
+}
+
+.cba-mcp-fields,
+.cba-mcp-transport {
+  border: 0;
+}
+
+.cba-mcp-field-card {
+  padding: 10px 12px;
+  border: 1px solid var(--settings-row-line);
+  border-radius: 10px;
+  background: light-dark(#f7f7f7, #262626);
+}
+
+.cba-mcp-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--settings-row-ink);
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.cba-mcp-field small {
+  font-weight: 400;
+}
+
+.cba-mcp-stdio-body > .cba-mcp-field + .cba-mcp-field {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid var(--settings-row-line);
+}
+
+.cba-settings-page
+  .cba-mcp-editor
+  input:not([type="radio"], [type="checkbox"]) {
+  width: 100%;
+  min-width: 0;
+  min-height: 33px;
+  padding: 5px 9px;
+  border: 1px solid var(--settings-row-line);
+  border-radius: 7px;
+  color: var(--settings-row-ink);
+  background: var(--settings-page-fill);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  user-select: text;
+}
+
+.cba-mcp-transport > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--settings-row-line);
+  border-radius: 9px;
+  background: var(--settings-control-fill);
+}
+
+.cba-mcp-transport label {
+  position: relative;
+  min-width: 0;
+}
+
+.cba-mcp-transport input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.cba-mcp-transport label span {
+  display: grid;
+  min-height: 27px;
+  place-items: center;
+  border-radius: 6px;
+  padding: 3px 5px;
+  color: var(--settings-row-muted);
+  text-align: center;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.cba-mcp-transport input:checked + span {
+  color: var(--settings-row-ink);
+  background: light-dark(#ffffff, #535353);
+  box-shadow: 0 1px 3px #0002;
+  font-weight: 600;
+}
+
+.cba-mcp-transport input:focus-visible + span {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: -2px;
+}
+
+.cba-mcp-optional-values {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
+.cba-mcp-optional-values .cba-settings-secondary {
+  justify-self: stretch;
+}
+
+.cba-mcp-detail-row > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cba-mcp-detail-row .cba-settings-secondary {
+  flex: none;
+}
+
+.cba-mcp-detail-row .cba-mcp-note {
+  margin-top: 3px;
+}
+
+.cba-settings-page .cba-mcp-tools {
+  display: grid;
+  gap: 0;
+}
+
+.cba-mcp-tool {
+  padding: 7px 10px;
+  overflow-wrap: anywhere;
+}
+
+.cba-mcp-tool span {
+  min-width: 0;
+}
+
+.cba-mcp-tool small {
+  display: block;
+}
+
+.cba-mcp-tool input {
+  flex: none;
+  accent-color: var(--accent-ring);
+}
+
+.cba-mcp-footer {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+.cba-mcp-footer .cba-mcp-remove:first-child {
+  margin-inline-end: auto;
+}
+
+.cba-settings-page .cba-mcp-primary {
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  color: var(--settings-page-fill);
+  background: var(--settings-row-ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.cba-settings-page .cba-mcp-primary:not(:disabled):hover {
+  opacity: 0.86;
+}
+
+.cba-settings-page .cba-mcp-pane button:disabled {
+  opacity: 0.5;
+}
+
+.cba-settings-page .cba-mcp-remove,
+.cba-mcp-error {
+  color: light-dark(#9b2323, #f89494);
+}
+
+.cba-mcp-error {
+  margin: 0;
+  font-size: 13px;
+}
+
+@media (max-width: 680px) {
+  .cba-settings-page .cba-mcp-pane {
+    gap: 23px;
+  }
+
+  .cba-settings-page .cba-mcp-pane:has(.cba-mcp-back) {
+    padding-top: 25px;
+  }
+}

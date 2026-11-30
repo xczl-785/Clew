@@ -17,9 +17,10 @@ import { pathToFileURL } from "node:url";
 import { askProtectedSecret } from "./credential-prompt.ts";
 import { ProtectedKeyInput } from "./credential-input.ts";
 import { createModelSetupHandlers } from "./model-settings.ts";
+import { createMcpSettingsHandlers } from "./mcp-settings.ts";
 import { checkedWebLink } from "./web-link.ts";
 import { sameProject } from "./identity.ts";
-import { Peer, query } from "./transport.ts";
+import { Peer, query, startMcpProbe } from "./transport.ts";
 import { DesktopStore } from "./store.ts";
 import { BackgroundNotifications } from "./background-notifications.ts";
 import { sessionArgs, sessionProfile } from "./session-profile.ts";
@@ -52,6 +53,8 @@ let win: BrowserWindow | null = null,
 let flushRequest: { token: string; done: () => void } | null = null;
 let protectedKeyInput: ProtectedKeyInput | undefined;
 let notificationPreference = 0;
+let mcpDocument = 0;
+let mcpHandlers: ReturnType<typeof createMcpSettingsHandlers> | undefined;
 
 function notificationWindow(owner: BrowserWindow) {
   return (
@@ -244,7 +247,60 @@ function modelSettingsWindow() {
     throw Error("confirmation_cancelled");
   return win;
 }
+async function mcpRegisteredRepo(id: string): Promise<string> {
+  if (!/^[a-f0-9]{32}$/.test(id)) throw Error("mcp_project_required");
+  const project = store.registered(id);
+  try {
+    const repo = await realpath(project.path);
+    if (
+      !(await stat(repo)).isDirectory() ||
+      !sameProject(repo, project.path) ||
+      !sameProject(repo, store.registered(id).path)
+    )
+      throw Error("mcp_project_required");
+    return repo;
+  } catch {
+    throw Error("mcp_project_required");
+  }
+}
+
 function routes() {
+  const mcp = createMcpSettingsHandlers({
+    owner: () => {
+      const owner = modelSettingsWindow();
+      const epoch = mcpDocument;
+      const valid = () => epoch === mcpDocument && notificationWindow(owner);
+      return {
+        valid,
+        confirm: async (intent, id) => {
+          if (!valid()) return false;
+          const check = intent === "check";
+          const selection = await dialog.showMessageBox(owner, {
+            type: "warning",
+            buttons: ["取消", check ? "启动并检查" : "启用"],
+            defaultId: 0,
+            cancelId: 0,
+            noLink: true,
+            message: check
+              ? "启动本地 MCP 服务进行检查？"
+              : "启用本地 MCP 服务？",
+            detail: check
+              ? `服务「${id}」将从已保存的配置，在当前已登记工作区受限启动。只检查工具列表，不调用工具。`
+              : `服务「${id}」可能在之后的新会话中受限启动。现在不会启动，调用工具仍须逐次批准。`,
+          });
+          return selection.response === 1 && valid();
+        },
+      };
+    },
+    settingsRepo: modelSettingsRepo,
+    checkRepo: mcpRegisteredRepo,
+    query: (request) => {
+      modelSettingsWindow();
+      return query(bin, request);
+    },
+    startProbe: (request) => startMcpProbe(bin, request),
+  });
+  mcpHandlers = mcp;
   const models = createModelSetupHandlers({
     resolveRepo: modelSettingsRepo,
     query: (request, options) => {
@@ -273,6 +329,7 @@ function routes() {
   });
   const handlers: Record<string, (...args: any[]) => unknown> = {
     ...models,
+    ...mcp.routes,
     openWebLink: async (raw) => {
       const u = checkedWebLink(raw);
       if (!win) return;
@@ -317,6 +374,7 @@ function routes() {
       try {
         const remaining = await store.remove(p.id);
         notifications.removeProject(p.id);
+        void mcp.cancel(p.id);
         return remaining;
       } finally {
         finishRemoval();
@@ -647,6 +705,12 @@ function createWindow() {
   }
   w.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   w.webContents.on("will-navigate", (event) => event.preventDefault());
+  w.webContents.on("did-start-navigation", (event) => {
+    if (event.isMainFrame && !event.isSameDocument) {
+      mcpDocument++;
+      void mcpHandlers?.cancel();
+    }
+  });
   w.webContents.on("will-attach-webview", (event) => event.preventDefault());
   w.webContents.on("render-process-gone", () => {
     void shutdown();
@@ -669,9 +733,27 @@ function createWindow() {
     void shutdown();
   });
 }
+async function waitMcpShutdown(closed: Promise<void> | undefined) {
+  if (!closed) return;
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    // EOF is already sent. Give Rust its actual group/HTTP cleanup window;
+    // never signal or hard-kill an incompletely reaped diagnostic owner.
+    await Promise.race([
+      closed,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, 4_000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function shutdown() {
   if (closing) return;
   closing = true;
+  const mcpClosed = waitMcpShutdown(mcpHandlers?.cancel());
   notifications.setEnabled(false);
   const w = win;
   // Persist the authoritative renderer draft once, before it or its bridge disappears.
@@ -699,7 +781,7 @@ async function shutdown() {
       }
     });
   }
-  await Promise.allSettled([...sessions.keys()].map(release));
+  await Promise.allSettled([mcpClosed, ...[...sessions.keys()].map(release)]);
   canExit = true;
   app.quit();
 }

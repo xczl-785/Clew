@@ -276,6 +276,21 @@ export async function query(
     releaseDataSlot();
   }
 }
+function dataReply(parts: Buffer[], status: number | null): Obj {
+  let obj: unknown;
+  try {
+    obj = JSON.parse(Buffer.concat(parts).toString("utf8"));
+  } catch {
+    throw Error("invalid_data_reply");
+  }
+  if (!object(obj)) throw Error("invalid_data_reply");
+  if (status !== 0 || obj.error)
+    throw Error(
+      code(object(obj.error) ? obj.error.code : null, "data_query_failed"),
+    );
+  return obj;
+}
+
 function runQuery(
   file: string,
   request: Obj,
@@ -320,21 +335,9 @@ function runQuery(
     child.on("close", (status) =>
       settle(() => {
         try {
-          const obj: unknown = JSON.parse(
-            Buffer.concat(parts).toString("utf8"),
-          );
-          if (!object(obj)) throw Error("invalid_data_reply");
-          if (status !== 0 || obj.error) {
-            throw Error(
-              code(
-                object(obj.error) ? obj.error.code : null,
-                "data_query_failed",
-              ),
-            );
-          }
-          resolve(obj);
+          resolve(dataReply(parts, status));
         } catch (e) {
-          reject(e instanceof SyntaxError ? Error("invalid_data_reply") : e);
+          reject(e);
         }
       }),
     );
@@ -343,4 +346,87 @@ function runQuery(
     // their internal memory. Clear the buffer we do own after use.
     child.stdin.end(stdin, () => stdin.fill(0));
   });
+}
+
+// Unlike ordinary desktop-data, a probe may own a restricted process group.
+// The private pipe is also its control fence: EOF requests cooperative cleanup.
+// An app-side deadline bounds the visible wait, never signals or kills the
+// probe owner. Keep its separate close fence until the actual sidecar exits.
+export type McpProbeFlight = {
+  result: Promise<unknown>;
+  closed: Promise<void>;
+  cancel: () => void;
+};
+
+export function startMcpProbe(
+  file: string,
+  request: { repo: string; version: string; id: string },
+): McpProbeFlight {
+  const { repo, version, id } = request;
+  const input = Buffer.from(
+    JSON.stringify({ op: "mcpCheck", repo, version, id }) + "\n",
+  );
+  if (input.length > 65_536) throw Error("invalid_data_query");
+  const child = spawn(file, ["desktop-data", "--mcp-probe"], {
+    stdio: "pipe",
+    windowsHide: true,
+    shell: false,
+  });
+  let stopping = false;
+  const cancel = () => {
+    if (stopping) return;
+    stopping = true;
+    child.stdin.end();
+  };
+  const closed = new Promise<void>((resolve) =>
+    child.once("close", () => resolve()),
+  );
+  const result = new Promise<unknown>((resolve, reject) => {
+    const parts: Buffer[] = [];
+    let bytes = 0,
+      settled = false;
+    const settle = (complete: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      complete();
+    };
+    // Rust owns 12s discovery + 2s real reclamation. Allow those budgets
+    // before declaring our transport unavailable and requesting EOF cleanup.
+    const timer = setTimeout(() => {
+      cancel();
+      settle(() => reject(Error("mcp_probe_timeout")));
+    }, 18_000);
+    timer.unref();
+    child.stdout.on("data", (b: Buffer) => {
+      if (settled) return;
+      bytes += b.length;
+      if (bytes > 128 * 1024) {
+        cancel();
+        settle(() => reject(Error("data_page_too_large")));
+      } else parts.push(b);
+    });
+    child.stderr.resume();
+    child.once("error", () => {
+      cancel();
+      settle(() => reject(Error("sidecar_unavailable")));
+    });
+    child.stdin.on("error", () => {
+      // A successful sidecar can close its input before Node receives exit.
+      // Let the actual close/result fence classify the failure, if any.
+    });
+    child.once("exit", () => child.stdin.destroy());
+    child.once("close", (status) =>
+      settle(() => {
+        try {
+          resolve(dataReply(parts, status));
+        } catch (error) {
+          reject(error);
+        }
+      }),
+    );
+    // Do not end stdin here; ordinary close, reload and controlled timeout use EOF.
+    child.stdin.write(input, () => input.fill(0));
+  });
+  return { result, closed, cancel };
 }

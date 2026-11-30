@@ -36,6 +36,7 @@ import {
 import { ComposerToolbar } from "./ComposerToolbar";
 import { ModelManagement } from "./ModelManagement";
 import { SettingsArchives } from "./SettingsArchives";
+import { McpSettingsPane } from "./McpSettingsPane";
 import {
   codeFont,
   sendKeyLabel,
@@ -1184,6 +1185,7 @@ function App() {
       origin: HTMLElement | null;
     }>(),
     [modelExitBlocked, setModelExitBlocked] = useState(false),
+    [mcpBusy, setMcpBusy] = useState(false),
     [permissionSaving, setPermissionSaving] = useState(false),
     [permissionSharedVersion, setPermissionSharedVersion] = useState<string>(),
     [agentsFor, setAgentsFor] = useState(""),
@@ -1794,7 +1796,8 @@ function App() {
     settingsRoute && p && p.id === settingsRoute.projectId ? p : undefined;
   const permissionScope =
     settingsRoute?.section === "permissions" ? settingsProject?.id : undefined;
-  const closeSettingsBlocked = modelExitBlocked || permissionSaving || isAdd;
+  const closeSettingsBlocked =
+    modelExitBlocked || permissionSaving || isAdd || mcpBusy;
   const openSettings = (origin?: HTMLElement) => {
     if (!hydrated || settingsRoute || dlg) return;
     setWorkspaceOpenProblem("");
@@ -3242,7 +3245,7 @@ function App() {
           }
           close={closeSettings}
           closeDisabled={closeSettingsBlocked}
-          switchDisabled={permissionSaving || isAdd}
+          switchDisabled={permissionSaving || isAdd || mcpBusy}
           theme={ui.theme || "system"}
           onTheme={(theme) => setLocal((old) => ({ ...old, theme }))}
           preferences={ui}
@@ -3309,6 +3312,13 @@ function App() {
           permissionError={settingsProblem}
           onPermission={(mode) => void changePermission(mode)}
           retryPermission={() => setSettingsRetry((n) => n + 1)}
+          mcpContent={
+            <McpSettingsPane
+              key={settingsProject?.id || "global-mcp"}
+              projectId={settingsProject?.id}
+              onWriting={setMcpBusy}
+            />
+          }
           modelContent={
             <ModelManagement
               key={settingsRoute.projectId || "global"}

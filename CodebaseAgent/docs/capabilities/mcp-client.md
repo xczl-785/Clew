@@ -5,9 +5,9 @@
 - **id**: `mcp-client`
 - **name**: 通用 MCP 客户端
 - **summary**: 从受信任的 CBA 用户配置连接明确允许的 MCP 工具，纳入同会话的原审批、调度和持久结果。
-- **entry_points**: `mcp.servers`、CLI `mcp`、TUI `/mcp`、`McpSession::discover`、普通根会话（含桌面使用的 `app-server --stdio`）；不是 CBA 作为 MCP 服务端。
+- **entry_points**: `mcp.servers`、CLI `mcp`、TUI `/mcp`、桌面「设置 → MCP 服务」、`McpSession::discover`、普通根会话（含桌面使用的 `app-server --stdio`）；不是 CBA 作为 MCP 服务端。
 - **shared_with**: `agent-runtime`、`restricted-commands`、`durable-thread-recovery`、`app-server-stdio`
-- **verification**: [匿名 HTTP 实证](evidence/mcp-http.md) · [受管 STDIO 与管理入口](evidence/mcp-stdio.md)；合成服务不证明任意第三方兼容。
+- **verification**: [匿名 HTTP 实证](evidence/mcp-http.md) · [受管 STDIO 与管理入口](evidence/mcp-stdio.md) · [真实桌面验收](evidence/mcp-desktop.md)；合成服务不证明任意第三方兼容。
 
 [外部工具契约](../contracts/MCP_CONTRACT.md)规定行为；[网页检索](web-retrieval.md)的固定 Parallel 客户端仍独立。
 
@@ -57,8 +57,18 @@ TUI 的 `/mcp` 分别列出保存状态和当前会话实际发布的模型工�
 - `src/mcp_management.rs`、`src/mcp_cli.rs`、`src/tui/mcp_panel.rs` — 同源读取、事务和显示边界。
 - `src/mcp/probe.rs`、`src/mcp/stdio.rs` — 独立诊断、实际协议管道和本地组收尾；[实际入口核验](evidence/mcp-stdio.md)。
 
+### MCP-005: 桌面设置是同一配置入口
+
+从「设置 → MCP 服务」添加 STDIO 或 Streamable HTTP 服务。保存后仍停用；选中已主动登记的工作区，打开服务详情，显式检查并保存经发现的工具，最后在列表开启。配置允许和会话内实际审批不是同一件事。诊断只说明上一次在该版本的结果，不显示成当前已连接。硬权限、传输适用范围或工作区不满足时不自动提权。
+
+更换入口地址或启动配置需要明确替换，不回填敏感路径、命令参数及环境值；替换后重新选择工具并启用。CLI 同时保存时会重读而不重放旧操作。STDIO 的检查与首次启用各有本机确认；检查取消或主窗口退出请求 Rust 收尾，不把杀掉宿主当作已清理。现有设置、权限和模型接入规则不变，当前会话不会因保存而重启。
+
+**Evidence**:
+- `desktop/src/renderer/McpSettingsPane.tsx`、`desktop/src/main/mcp-settings.ts`、`src/desktop_data.rs` — 设置与当前共享配置的映射。
+- [桌面实际入口、同态状态与边界](evidence/mcp-desktop.md)。
+
 ## Impact Surface
 
 - 配置和连接变化先对照 MCP-001/002，复验不连接的路径、握手、目录页和正常退出。
 - 权限、模型请求或结果变化对照 MCP-003 与原 [Agent 执行](agent-runtime.md) 和[持久恢复](durable-thread-recovery.md)；工具意图本身不是许可或执行事实。
-- 当前不提供桌面 MCP 管理页、OAuth、资源访问、图片投影或内置 MCP 服务安装。
+- 当前不提供 OAuth、资源访问、图片投影或内置 MCP 服务安装。

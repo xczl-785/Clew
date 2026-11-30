@@ -215,6 +215,11 @@ export class DesktopStore {
     if (!p) throw Error("unknown_project");
     return p;
   }
+  registered(id: string) {
+    const project = this.data.projects.find((p) => p.id === id);
+    if (!project) throw Error("mcp_project_required");
+    return project;
+  }
   projects() {
     return Array.from(this.known.values());
   }

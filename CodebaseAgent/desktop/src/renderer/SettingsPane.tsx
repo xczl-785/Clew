@@ -26,6 +26,7 @@ const sections = [
   { id: "display", title: "桌面外观", icon: "sun" },
   { id: "shortcuts", title: "快捷键", icon: "keyboard" },
   { id: "models", title: "模型与接入", icon: "layers" },
+  { id: "mcp", title: "MCP 服务", icon: "plug" },
   { id: "workspaces", title: "工作区与目录", icon: "folder" },
   { id: "permissions", title: "权限与执行", icon: "lock" },
   { id: "archives", title: "已归档会话", icon: "archive" },
@@ -62,7 +63,7 @@ function SettingsNavIcon({
 }: {
   icon: (typeof sections)[number]["icon"];
 }) {
-  if (icon !== "keyboard" && icon !== "archive")
+  if (icon !== "keyboard" && icon !== "archive" && icon !== "plug")
     return <Icon n={icon} size={16} />;
   return (
     <svg
@@ -76,7 +77,9 @@ function SettingsNavIcon({
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      {icon === "keyboard" ? (
+      {icon === "plug" ? (
+        <path d="M9 7V3m6 4V3M6 7h12m-2 0v4a4 4 0 0 1-8 0V7m4 8v6" />
+      ) : icon === "keyboard" ? (
         <>
           <rect x="3" y="6" width="18" height="12" rx="2" />
           <path d="M7 10h.01m3.3 0h.01m3.3 0h.01m3.3 0h.01M7 14h.01m3 0h4m3 0h.01" />
@@ -314,6 +317,7 @@ export function SettingsPane({
   closeDisabled,
   switchDisabled,
   modelContent,
+  mcpContent,
   theme,
   onTheme,
   project,
@@ -340,6 +344,7 @@ export function SettingsPane({
   closeDisabled: boolean;
   switchDisabled: boolean;
   modelContent: ReactNode;
+  mcpContent: ReactNode;
   theme: Theme;
   onTheme: (theme: Theme) => void;
   project?: Project;
@@ -410,7 +415,11 @@ export function SettingsPane({
     tabs[next]?.focus();
   }
 
-  function panel(id: SettingsSection, contents: ReactNode) {
+  function panel(
+    id: SettingsSection,
+    contents: ReactNode,
+    customHeader = false,
+  ) {
     const selected = section === id;
     return (
       <section
@@ -422,11 +431,13 @@ export function SettingsPane({
         inert={!selected}
         tabIndex={selected ? 0 : -1}
       >
-        <header className="cba-settings-section-head">
-          <h2 tabIndex={-1}>
-            {sections.find((item) => item.id === id)?.title}
-          </h2>
-        </header>
+        {!customHeader && (
+          <header className="cba-settings-section-head">
+            <h2 tabIndex={-1}>
+              {sections.find((item) => item.id === id)?.title}
+            </h2>
+          </header>
+        )}
         {contents}
       </section>
     );
@@ -493,6 +504,7 @@ export function SettingsPane({
       >
         <div className="cba-settings-content">
           {panel("models", modelContent)}
+          {panel("mcp", section === "mcp" ? mcpContent : null, true)}
           {panel(
             "general",
             <>

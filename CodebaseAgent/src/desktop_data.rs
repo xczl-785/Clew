@@ -7,6 +7,7 @@ use crate::{
     app_config::{Authentication, ConfigFile, ProfileSettings, ServiceBackend, ServiceSettings},
     config_store::{ConfigSnapshot, ConfigStore, ConfigStoreErrorKind},
     credentials::SystemCredentials,
+    mcp_management,
     model_catalog::{CatalogModel, CatalogScope},
     model_management::ModelManagement,
     model_memory::ModelMemory,
@@ -14,14 +15,14 @@ use crate::{
 use codebase_agent::{
     ConversationCatalog, ConversationCatalogError, JsonlThreadStore, ModelAuth, ModelProtocol,
     ReasoningOptions, ReasoningPolicy, RepositoryBinding, ThreadDisplayEntry as Entry,
-    ThreadDisplaySnapshot, approvals::ApprovalMode, desktop_catalog as catalog,
+    ThreadDisplaySnapshot, TurnCancellation, approvals::ApprovalMode, desktop_catalog as catalog,
     local_data_root::LocalDataRoot,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::{self, Read},
+    io::{self, BufRead, Read},
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -106,6 +107,14 @@ enum Query {
         profile: String,
         version: String,
     },
+    McpSettings {
+        repo: Option<PathBuf>,
+    },
+    McpWrite {
+        repo: Option<PathBuf>,
+        version: String,
+        edit: mcp_management::Edit,
+    },
     ModelSettings {
         repo: Option<PathBuf>,
     },
@@ -151,6 +160,83 @@ enum Query {
     },
 }
 
+// A separate, single-purpose private pipe keeps EOF as cancellation for the
+// whole operation. Ordinary desktop-data queries still read one JSON request to
+// EOF and cannot run a probe with their generic process timeout.
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
+enum ProbeQuery {
+    McpCheck {
+        repo: PathBuf,
+        version: String,
+        id: String,
+    },
+}
+
+pub(crate) async fn run_mcp_probe(root: Option<&LocalDataRoot>) -> ExitCode {
+    let cancellation = TurnCancellation::new();
+    let disconnect = cancellation.clone();
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let pipe = std::thread::Builder::new()
+        .name("cba-mcp-probe-input".into())
+        .spawn(move || {
+            let mut input = io::stdin().lock();
+            let mut frame = Vec::new();
+            let decoded = match (&mut input)
+                .take(MAX_REQUEST + 1)
+                .read_until(b'\n', &mut frame)
+            {
+                Ok(_) if frame.len() as u64 > MAX_REQUEST => Err("input_too_large"),
+                Ok(_) if frame.ends_with(b"\n") => {
+                    serde_json::from_slice::<ProbeQuery>(&frame).map_err(|_| "invalid_request")
+                }
+                _ => Err("invalid_input"),
+            };
+            frame.fill(0);
+            if sender.send(decoded).is_ok() {
+                // The main process never sends a second request. Drop of the
+                // control pipe, an I/O error, or unexpected extra data ends this probe.
+                let _ = input.read(&mut [0u8; 1]);
+                disconnect.cancel();
+            }
+        });
+    if pipe.is_err() {
+        return write_reply(Err("settings_unavailable"));
+    }
+    // This one pipe reader need not stop at success; the process owns it and
+    // exits when this single request finishes. No async-runtime worker is blocked.
+    let result = async {
+        let ProbeQuery::McpCheck { repo, version, id } =
+            receiver.await.map_err(|_| "invalid_input")??;
+        let root = root.ok_or("data_root_unavailable")?;
+        let repository = binding(&repo)?;
+        #[cfg(windows)]
+        let (supplied, bound) = (
+            dunce::simplified(&repo),
+            dunce::simplified(repository.root()),
+        );
+        #[cfg(not(windows))]
+        let (supplied, bound) = (repo.as_path(), repository.root());
+        if supplied != bound {
+            return Err("invalid_project");
+        }
+        let store = config_store(root, Some(repository.root()))?;
+        let report = mcp_management::check(
+            &store,
+            &version,
+            &id,
+            &repository,
+            Some(root),
+            &cancellation,
+        )
+        .await
+        .map_err(mcp_management::EditError::code)?;
+        Ok(json!(report))
+    }
+    .await;
+    write_reply(result)
+}
+
 pub(crate) async fn run(root: Option<&LocalDataRoot>) -> ExitCode {
     let result = async {
         let mut data = Vec::new();
@@ -172,6 +258,10 @@ pub(crate) async fn run(root: Option<&LocalDataRoot>) -> ExitCode {
         .await
     }
     .await;
+    write_reply(result)
+}
+
+fn write_reply(result: Reply) -> ExitCode {
     match result {
         Ok(response) => {
             println!("{response}");
@@ -215,6 +305,11 @@ pub(crate) async fn run(root: Option<&LocalDataRoot>) -> ExitCode {
                     "The credentials needed to test this configuration are unavailable."
                 }
                 "probe_failed" => "The model did not complete the bounded text test.",
+                "invalid_mcp_edit" => "Check the MCP service fields and selected tool names.",
+                "mcp_server_exists" => "An MCP service with that identity already exists.",
+                "mcp_server_not_found" => "The saved MCP service was not found.",
+                "mcp_tools_required" => "Select at least one MCP tool before enabling the service.",
+                "mcp_policy_unavailable" => "The restricted MCP workspace policy is unavailable.",
                 _ => "The requested local data is unavailable or the request is invalid.",
             };
             println!("{}", json!({"error":{"code":code,"message":msg}}));
@@ -393,6 +488,21 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             repo.as_deref(),
             Some((Setting::Profile(profile), version)),
         ),
+        Query::McpSettings { repo } => {
+            let store = config_store(root, repo.as_deref())?;
+            let settings = mcp_management::read(&store).map_err(mcp_management::EditError::code)?;
+            Ok(json!(settings))
+        }
+        Query::McpWrite {
+            repo,
+            version,
+            edit,
+        } => {
+            let store = config_store(root, repo.as_deref())?;
+            let settings = mcp_management::apply(&store, &version, edit)
+                .map_err(mcp_management::EditError::code)?;
+            Ok(json!(settings))
+        }
         Query::ModelSettings { repo } => model_setup::inspect(root, repo.as_deref()),
         Query::SaveModelSetup {
             repo,
