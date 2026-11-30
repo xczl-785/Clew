@@ -1174,6 +1174,89 @@ mod tests {
         std::fs::remove_dir(directory).unwrap();
     }
 
+    #[tokio::test]
+    async fn managed_cli_target_preserves_two_turns_through_full_id_recovery() {
+        use codebase_agent::{AgentLimits, HistoryEntry, JsonlThreadStore};
+
+        let directory = std::env::temp_dir().join(super::new_runtime_id("cli-lifecycle"));
+        std::fs::create_dir(&directory).unwrap();
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(directory.clone());
+        let workspace = directory.join("workspace");
+        std::fs::create_dir(&workspace).unwrap();
+        let data = codebase_agent::local_data_root::LocalDataRoot::new(directory.join("data"));
+        let locale = codebase_agent::i18n::LocaleSnapshot::new("en").unwrap();
+        let startup = CliArguments::parse(vec!["--repo".into(), workspace.display().to_string()])
+            .unwrap()
+            .resolve(Some(&data), &locale)
+            .unwrap();
+        assert!(startup.resume_path.is_none());
+        assert!(!data.path().exists());
+
+        let catalog =
+            codebase_agent::ConversationCatalog::with_data_root(&data, startup.repository.clone())
+                .unwrap();
+        let id = "thread-Lifecycle_01";
+        let store = catalog.create(id).unwrap();
+        let original_path = std::fs::canonicalize(store.path()).unwrap();
+        let mut agent = Agent::new(
+            DeterministicModel::from_responses([
+                ModelResponse::final_text("first answer"),
+                ModelResponse::final_text("second answer"),
+            ]),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new(id, "original").unwrap(),
+        )
+        .with_thread_store(store)
+        .unwrap();
+        agent.run_turn("first question").await.unwrap();
+        agent.run_turn("second question").await.unwrap();
+        drop(agent);
+
+        let bytes = std::fs::read(&original_path).unwrap();
+        for mut args in [vec![], vec!["tui".to_owned()]] {
+            args.extend(["--resume".to_owned(), id.to_owned()]);
+            let resumed = CliArguments::parse(args)
+                .unwrap()
+                .resolve(Some(&data), &locale)
+                .unwrap();
+            assert_eq!(
+                resumed.repository.root(),
+                std::fs::canonicalize(&workspace).unwrap()
+            );
+            assert_eq!(
+                resumed.resume_path.as_deref(),
+                Some(original_path.as_path())
+            );
+            let store = JsonlThreadStore::open(resumed.resume_path.unwrap()).unwrap();
+            let history = store.restored_history();
+            let messages = history
+                .entries()
+                .iter()
+                .filter_map(|entry| match entry {
+                    HistoryEntry::UserMessage(content)
+                    | HistoryEntry::AssistantMessage(content) => Some(content.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                messages,
+                [
+                    "first question",
+                    "first answer",
+                    "second question",
+                    "second answer"
+                ]
+            );
+            assert_eq!(std::fs::read(&original_path).unwrap(), bytes);
+        }
+    }
+
     #[test]
     fn retired_commands_are_rejected_and_tui_is_a_managed_alias() {
         for command in ["ask", "trace"] {
