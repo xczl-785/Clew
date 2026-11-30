@@ -5,7 +5,7 @@ use crate::mcp_auth::McpAuthVault;
 use crate::mcp_management::{self, Destination, Edit, EditError, OAuthDestination};
 use codebase_agent::i18n::{LocaleSnapshot, messages};
 use codebase_agent::local_data_root::LocalDataRoot;
-use codebase_agent::mcp::{McpProbeCleanup, McpProbeStatus};
+use codebase_agent::mcp::{McpProbeCleanup, McpProbeStatus, McpResourceCapability};
 use codebase_agent::{RepositoryBinding, TurnCancellation};
 use std::path::PathBuf;
 
@@ -31,6 +31,10 @@ enum Action {
     SetTools {
         id: String,
         tools: Vec<String>,
+    },
+    SetResources {
+        id: String,
+        allow: bool,
     },
     Enable {
         id: String,
@@ -151,6 +155,14 @@ impl Arguments {
                 Action::SetTools {
                     id: (*id).into(),
                     tools: tools.iter().map(|tool| (*tool).to_owned()).collect(),
+                }
+            }
+            ["set-resources", id, choice @ ("allow" | "deny")]
+                if no_transport && !json && !clear =>
+            {
+                Action::SetResources {
+                    id: (*id).into(),
+                    allow: *choice == "allow",
                 }
             }
             [choice @ ("enable" | "disable"), id] if no_transport && !json && !clear => {
@@ -292,6 +304,11 @@ pub(crate) async fn run(
                         entry.enabled_tools.len() as u64,
                         destination,
                         entry.id,
+                        if entry.allow_resources {
+                            "allowed"
+                        } else {
+                            "denied"
+                        },
                         state,
                         entry.transport,
                     ))
@@ -337,6 +354,16 @@ pub(crate) async fn run(
                         "{}",
                         locale.format(&messages::cli_mcp_check_tools(report.tools.len() as u64))
                     );
+                    if let Some(capability) = report.resources {
+                        let declaration = match capability {
+                            McpResourceCapability::Advertised => "advertised",
+                            McpResourceCapability::NotAdvertised => "not-advertised",
+                        };
+                        println!(
+                            "{}",
+                            locale.format(&messages::cli_mcp_check_resources(declaration))
+                        );
+                    }
                     for tool in &report.tools {
                         if tool.schema_supported {
                             println!("{}", tool.name);
@@ -403,8 +430,18 @@ pub(crate) async fn run(
                 id,
                 destination: None,
                 enabled_tools: Some(tools),
+                allow_resources: None,
             },
             "set-tools",
+        ),
+        Action::SetResources { id, allow } => (
+            Edit::Update {
+                id,
+                destination: None,
+                enabled_tools: None,
+                allow_resources: Some(allow),
+            },
+            "set-resources",
         ),
         Action::Enable { id, enabled } => (
             Edit::SetEnabled { id, enabled },
@@ -476,6 +513,30 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn mcp_resources_cli_controls_explicit_scope_only() {
+        for (mode, expected) in [("allow", true), ("deny", false)] {
+            assert!(
+                matches!(parse(&["set-resources", "fixture", mode]).unwrap().action,
+                Action::SetResources { id, allow } if id == "fixture" && allow == expected)
+            );
+        }
+        for args in [
+            vec!["set-resources", "fixture"],
+            vec!["set-resources", "fixture", "true"],
+            vec![
+                "set-resources",
+                "fixture",
+                "allow",
+                "--url",
+                "https://invalid.test",
+            ],
+            vec!["set-resources", "fixture", "allow", "--json"],
+        ] {
+            assert!(parse(&args).is_err());
+        }
     }
 
     #[test]

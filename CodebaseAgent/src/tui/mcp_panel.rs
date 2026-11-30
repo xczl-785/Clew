@@ -87,6 +87,12 @@ impl Panel {
                         entry.transport,
                         locale.format(&enabled)
                     ));
+                    if entry.allow_resources {
+                        lines.push(format!(
+                            "    {}",
+                            locale.format(&messages::mcp_panel_resources_allowed())
+                        ));
+                    }
                     if !entry.enabled_tools.is_empty() {
                         lines.push(format!(
                             "    {}: {}",
@@ -152,6 +158,7 @@ mod tests {
                 enabled_tools: vec!["lookup".into()],
                 http_origin: Some("https://private-origin.invalid".into()),
                 authorization: None,
+                allow_resources: true,
             }],
         };
         for language in ["en", "zh-Hans", "zh-Hant"] {
@@ -165,12 +172,26 @@ mod tests {
         let mut panel = Panel::new(Some(saved), Some(vec![]));
         let text = panel.content(&locale);
         assert!(text.contains("fixture · streamable_http"));
+        for language in ["en", "zh-Hans", "zh-Hant"] {
+            let language = LocaleSnapshot::new(language).unwrap();
+            assert!(
+                panel
+                    .content(&language)
+                    .contains(&language.format(&messages::mcp_panel_resources_allowed()))
+            );
+        }
+        assert!(!text.contains("list_mcp_resources") && !text.contains("read_mcp_resource"));
         assert!(text.contains(&locale.format(&messages::mcp_panel_no_tools())));
         assert!(!text.contains("mcp__fixture__lookup"));
         assert!(!text.contains("private-origin") && !text.contains("fixture-version"));
-        panel.published = Some(vec!["mcp__fixture__lookup".into()]);
+        panel.published = Some(vec![
+            "mcp__fixture__lookup".into(),
+            "list_mcp_resources".into(),
+            "read_mcp_resource".into(),
+        ]);
         let text = panel.content(&locale);
         assert!(text.contains("mcp__fixture__lookup"));
+        assert!(text.contains("list_mcp_resources") && text.contains("read_mcp_resource"));
         assert!(text.contains(&locale.format(&messages::mcp_panel_approval())));
         assert!(!text.contains(&locale.format(&messages::mcp_panel_no_tools())));
     }

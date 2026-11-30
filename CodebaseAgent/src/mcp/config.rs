@@ -28,6 +28,8 @@ pub struct McpServerConfig {
     /// W1 endpoint field. Empty for the STDIO variant; never sent in its YAML.
     pub url: String,
     pub enabled_tools: Vec<String>,
+    /// Independent opt-in. A server declaration alone never grants resource access.
+    pub allow_resources: bool,
 }
 
 impl fmt::Debug for McpServerConfig {
@@ -86,6 +88,8 @@ enum ServerInput {
         oauth: Option<OAuthConfig>,
         #[serde(default)]
         enabled_tools: Vec<String>,
+        #[serde(default)]
+        allow_resources: bool,
     },
     Stdio {
         #[serde(default)]
@@ -98,6 +102,8 @@ enum ServerInput {
         env_vars: Vec<String>,
         #[serde(default)]
         enabled_tools: Vec<String>,
+        #[serde(default)]
+        allow_resources: bool,
     },
 }
 
@@ -109,6 +115,7 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                 url,
                 oauth,
                 enabled_tools,
+                allow_resources,
             } => Self {
                 enabled,
                 transport: oauth
@@ -116,6 +123,7 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                     .unwrap_or(McpTransport::StreamableHttp),
                 url,
                 enabled_tools,
+                allow_resources,
             },
             ServerInput::Stdio {
                 enabled,
@@ -124,6 +132,7 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                 cwd,
                 env_vars,
                 enabled_tools,
+                allow_resources,
             } => Self {
                 enabled,
                 transport: McpTransport::Stdio(McpStdioConfig {
@@ -134,6 +143,7 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                 }),
                 url: String::new(),
                 enabled_tools,
+                allow_resources,
             },
         })
     }
@@ -170,6 +180,9 @@ impl Serialize for McpServerConfig {
             }
         }
         map.serialize_entry("enabled_tools", &self.enabled_tools)?;
+        if self.allow_resources {
+            map.serialize_entry("allow_resources", &self.allow_resources)?;
+        }
         map.end()
     }
 }
@@ -190,6 +203,7 @@ pub(super) struct Endpoint {
     pub id: String,
     pub target: Target,
     pub allowed: BTreeSet<String>,
+    pub allow_resources: bool,
 }
 
 fn unique_servers<'de, D: Deserializer<'de>>(
@@ -365,7 +379,7 @@ impl McpServerConfig {
     pub(super) fn endpoint(&self, id: &str) -> Result<Endpoint, McpError> {
         if !valid_name(id, 32)
             || self.enabled_tools.len() > MAX_ALLOWLIST
-            || (self.enabled && self.enabled_tools.is_empty())
+            || (self.enabled && self.enabled_tools.is_empty() && !self.allow_resources)
             || self.enabled_tools.iter().any(|name| !valid_tool_name(name))
         {
             return Err(McpError::InvalidConfig);
@@ -394,6 +408,7 @@ impl McpServerConfig {
             id: id.into(),
             target,
             allowed,
+            allow_resources: self.allow_resources,
         })
     }
 }

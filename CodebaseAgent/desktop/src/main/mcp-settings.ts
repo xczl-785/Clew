@@ -138,8 +138,18 @@ export function checkedMcpEdit(raw: unknown): McpEdit {
       record(v, ["action", "id", "destination"]);
       return { action: v.action, id, destination: destination(v.destination) };
     case "update":
-      record(v, ["action", "id", "destination", "enabledTools"]);
-      if (v.destination === undefined && v.enabledTools === undefined)
+      record(v, [
+        "action",
+        "id",
+        "destination",
+        "enabledTools",
+        "allowResources",
+      ]);
+      if (
+        v.destination === undefined &&
+        v.enabledTools === undefined &&
+        v.allowResources === undefined
+      )
         throw invalid();
       return {
         action: v.action,
@@ -148,6 +158,10 @@ export function checkedMcpEdit(raw: unknown): McpEdit {
           v.destination === undefined ? undefined : destination(v.destination),
         enabledTools:
           v.enabledTools === undefined ? undefined : tools(v.enabledTools),
+        allowResources:
+          v.allowResources === undefined
+            ? undefined
+            : boolean(v.allowResources),
       };
     case "setEnabled":
       record(v, ["action", "id", "enabled"]);
@@ -174,6 +188,7 @@ function visibleSnapshot(raw: unknown): McpSettings {
           transport: row.transport,
           enabled: boolean(row.enabled),
           enabledTools: tools(row.enabledTools),
+          allowResources: boolean(row.allowResources),
         };
         if (row.transport === "streamable_http") {
           const origin = literal(row.httpOrigin, 2048);
@@ -238,7 +253,21 @@ function visibleReport(raw: unknown): McpProbeReport {
         : visibleTools.length !== 0 || code === null
     )
       throw invalid();
-    return { status, code, cleanup, tools: visibleTools };
+    const visible: McpProbeReport = {
+      status,
+      code,
+      cleanup,
+      tools: visibleTools,
+    };
+    if (v.resources !== undefined) {
+      if (
+        status !== "available" ||
+        (v.resources !== "advertised" && v.resources !== "notAdvertised")
+      )
+        throw invalid();
+      visible.resources = v.resources;
+    }
+    return visible;
   } catch {
     throw Error("invalid_data_reply");
   }
@@ -339,7 +368,8 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
         const state = await saved(repo, version, edit.id);
         assertOwner(owner);
         if (!state.enabled && state.transport === "stdio") {
-          if (!state.enabledTools.length) throw Error("mcp_tools_required");
+          if (!state.enabledTools.length && !state.allowResources)
+            throw Error("mcp_tools_required");
           await ask(owner, "enable", state.id);
         }
       }

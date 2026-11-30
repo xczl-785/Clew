@@ -256,6 +256,7 @@
       "transport": "text",
       "destination": "text",
       "state": "text",
+      "resources": "text",
       "count": "number"
     },
     "context": "MCP CLI one configuration row; no runtime readiness claim",
@@ -286,6 +287,11 @@
       "count": "number"
     },
     "context": "MCP CLI number of discovered tools; check never executes a tool",
+    "max_columns": null
+  },
+  "cli-mcp-check-resources": {
+    "args": { "declaration": "text" },
+    "context": "MCP CLI verified server capability declaration, not runtime readiness",
     "max_columns": null
   },
   "cli-mcp-check-unsupported-schema": {

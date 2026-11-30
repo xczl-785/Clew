@@ -5,9 +5,11 @@
 use super::{
     McpError,
     connection::{
-        call_request, initialize_request, initialized, initialized_notification, list_request,
+        Negotiated, call_request, initialize_request, initialized, initialized_notification,
+        list_request, list_resources_request, read_resource_request,
     },
     oauth::{self, OAuthAccess, OAuthAuthContext, OAuthBinding, OAuthError},
+    resource::{ListPage, ReadPage},
 };
 use crate::TurnCancellation;
 use futures::{StreamExt, TryStreamExt};
@@ -59,6 +61,7 @@ struct AuthTransport {
 pub(super) struct Connection {
     auth: Option<AuthTransport>,
     observe_probe_challenge: bool,
+    observe_resource_changes: bool,
     client: Client,
     url: Url,
     handle: Handle,
@@ -92,10 +95,16 @@ pub(super) fn build_client() -> Result<Client, McpError> {
 }
 
 impl Connection {
-    pub(super) fn new(client: Client, url: Url, handle: Handle) -> Self {
+    pub(super) fn new(
+        client: Client,
+        url: Url,
+        handle: Handle,
+        observe_resource_changes: bool,
+    ) -> Self {
         Self {
             auth: None,
             observe_probe_challenge: false,
+            observe_resource_changes,
             client,
             url,
             handle,
@@ -112,8 +121,9 @@ impl Connection {
         handle: Handle,
         binding: OAuthBinding,
         context: Arc<dyn OAuthAuthContext>,
+        observe_resource_changes: bool,
     ) -> Self {
-        let mut transport = Self::new(client, url, handle);
+        let mut transport = Self::new(client, url, handle, observe_resource_changes);
         transport.auth = Some(AuthTransport { binding, context });
         transport
     }
@@ -232,18 +242,18 @@ impl Connection {
         let _ = closed.wait_for(|closed| *closed).await;
     }
 
-    pub(super) async fn initialize(&self) -> Result<usize, McpError> {
+    pub(super) async fn initialize(&self) -> Result<Negotiated, McpError> {
         let id = self.next_id();
         let (response, bytes) = self
             .exchange::<InitializeResult>(initialize_request(), id, true, MAX_WIRE_BYTES)
             .await?;
-        let version = initialized(&response)?;
+        let negotiated = initialized(&response, bytes)?;
         {
             let mut state = self.wire.lock().unwrap();
             if state.closed {
                 return Err(McpError::Stopped);
             }
-            state.version = Some(HeaderValue::from_static(version));
+            state.version = Some(HeaderValue::from_static(negotiated.version));
         }
         let initialized = initialized_notification();
         let response = self.post(&initialized).await?;
@@ -251,7 +261,7 @@ impl Connection {
         {
             return Err(self.response_error(&response));
         }
-        Ok(bytes)
+        Ok(negotiated)
     }
 
     pub(super) async fn list(
@@ -260,6 +270,26 @@ impl Connection {
         limit: usize,
     ) -> Result<(ListToolsResult, usize), McpError> {
         self.exchange(list_request(cursor), self.next_id(), false, limit)
+            .await
+    }
+
+    pub(super) async fn list_resources(
+        &self,
+        id: RequestId,
+        cursor: Option<String>,
+        limit: usize,
+    ) -> Result<(ListPage, usize), McpError> {
+        self.exchange(list_resources_request(cursor), id, false, limit)
+            .await
+    }
+
+    pub(super) async fn read_resource(
+        &self,
+        id: RequestId,
+        uri: String,
+        limit: usize,
+    ) -> Result<(ReadPage, usize), McpError> {
+        self.exchange(read_resource_request(uri), id, false, limit)
             .await
     }
 
@@ -344,7 +374,7 @@ impl Connection {
                 }
             }
         }
-        read_response(response, id, limit)
+        read_response(response, id, limit, self.observe_resource_changes)
             .with_subscriber(quiet())
             .await
     }
@@ -485,11 +515,11 @@ fn response_error(status: StatusCode) -> McpError {
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn inspect_idle(bytes: &[u8]) -> Result<(), McpError> {
+pub(super) fn inspect_idle(bytes: &[u8], observe_resource_changes: bool) -> Result<(), McpError> {
     let message: ServerMessage = serde_json::from_slice(bytes).map_err(|_| McpError::Protocol)?;
     match message {
         JsonRpcMessage::Notification(notification)
-            if notification.notification.method == "notifications/tools/list_changed" =>
+            if catalog_changed(&notification.notification.method, observe_resource_changes) =>
         {
             Err(McpError::CatalogChanged)
         }
@@ -498,9 +528,15 @@ pub(super) fn inspect_idle(bytes: &[u8]) -> Result<(), McpError> {
     }
 }
 
+fn catalog_changed(method: &str, observe_resource_changes: bool) -> bool {
+    method == "notifications/tools/list_changed"
+        || (observe_resource_changes && method == "notifications/resources/list_changed")
+}
+
 pub(super) fn message_result<T: DeserializeOwned>(
     bytes: &[u8],
     expected: &RequestId,
+    observe_resource_changes: bool,
 ) -> Result<Option<T>, McpError> {
     let message: ServerMessage = serde_json::from_slice(bytes).map_err(|_| McpError::Protocol)?;
     match message {
@@ -513,10 +549,11 @@ pub(super) fn message_result<T: DeserializeOwned>(
             Err(McpError::RemoteError)
         }
         JsonRpcMessage::Notification(notification) => {
-            match notification.notification.method.as_str() {
-                "notifications/tools/list_changed" => Err(McpError::CatalogChanged),
+            if catalog_changed(&notification.notification.method, observe_resource_changes) {
+                Err(McpError::CatalogChanged)
+            } else {
                 // Progress/logging never mutates the catalog or leaks into diagnostics.
-                _ => Ok(None),
+                Ok(None)
             }
         }
         // W1 advertises no server callbacks. Do not approve, execute, or relay one.
@@ -528,6 +565,7 @@ async fn read_response<T: DeserializeOwned>(
     response: Response,
     id: RequestId,
     limit: usize,
+    observe_resource_changes: bool,
 ) -> Result<(T, usize), McpError> {
     let limit = limit.min(MAX_WIRE_BYTES);
     if response
@@ -564,7 +602,7 @@ async fn read_response<T: DeserializeOwned>(
             while let Some(chunk) = stream.try_next().await? {
                 bytes.extend_from_slice(&chunk);
             }
-            message_result(&bytes, &id)?.ok_or(McpError::Protocol)
+            message_result(&bytes, &id, observe_resource_changes)?.ok_or(McpError::Protocol)
         }
         "text/event-stream" => {
             let mut sse = Box::pin(sse_stream::SseStream::from_bytes_stream(stream));
@@ -572,7 +610,8 @@ async fn read_response<T: DeserializeOwned>(
                 match sse.next().await {
                     Some(Ok(event)) => {
                         if let Some(data) = event.data
-                            && let Some(result) = message_result(data.as_bytes(), &id)?
+                            && let Some(result) =
+                                message_result(data.as_bytes(), &id, observe_resource_changes)?
                         {
                             break Ok(result);
                         }
@@ -620,5 +659,5 @@ pub(super) fn project(result: CallToolResult) -> Result<String, McpError> {
 
 #[cfg(test)]
 pub(super) fn test_response_error(json: &str, id: &RequestId) -> McpError {
-    message_result::<Value>(json.as_bytes(), id).unwrap_err()
+    message_result::<Value>(json.as_bytes(), id, false).unwrap_err()
 }

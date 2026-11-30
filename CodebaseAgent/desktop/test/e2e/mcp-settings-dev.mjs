@@ -256,6 +256,11 @@ try {
   assert.deepEqual(savedServers()[0].enabledTools, []);
   await by("mcp-check").click();
   await by("mcp-tool-numbered_receipt").waitFor();
+  if (process.env.CBA_QA_RESOURCE_SETTINGS === "1") {
+    const noCapability = by("mcp-resource-capability");
+    await noCapability.waitFor();
+    assert.match(await noCapability.innerText(), /未声明.*资源/);
+  }
   assert.equal(f.counts.hello, 2);
   assert.equal(f.counts.call, 0);
   assert.equal(f.counts.delete, 1);
@@ -482,6 +487,81 @@ try {
     assert.equal(f.counts.hello, helloBefore);
     mark(
       "native OAuth settings saved stopped; local signed-out/needs-authorization, no login, browser or native vault invoked",
+    );
+  }
+  if (process.env.CBA_QA_RESOURCE_SETTINGS === "1") {
+    const id = "resource-only-qa";
+    const saved = () => savedServers().find((entry) => entry.id === id);
+    await by("mcp-back").click();
+    await by("mcp-add").click();
+    await by("mcp-server-name").fill(id);
+    await by("mcp-type-http").click();
+    await by("mcp-http-url").fill(f.origin + "/mcp-resources");
+    await by("mcp-save").click();
+    const entry = by("mcp-server-" + id);
+    const toggle = by("mcp-enabled-" + id);
+    await entry.waitFor();
+    assert.equal(saved().allowResources, false);
+    assert.equal(saved().enabled, false);
+    assert(!(await toggle.isEnabled()), "not granted yet");
+    await entry.getByTestId("mcp-details").click();
+    const grant = by("mcp-allow-resources");
+    const capability = by("mcp-resource-capability");
+    await grant.click();
+    await eventually(
+      () => saved()?.allowResources,
+      "resource opt-in was not saved",
+    );
+    assert.equal(saved().enabled, false);
+    assert.deepEqual(f.resources, { hello: 0, ready: 0, delete: 0 });
+    assert(!(await capability.count()), "unprobed MCP cannot claim capability");
+
+    f.failNextResourceCheck();
+    await by("mcp-check").click();
+    await by("mcp-check-result").getByText("上次检查未通过。").waitFor();
+    assert(!(await capability.count()), "failed MCP check is unknown");
+    assert(
+      !(await by("mcp-editor").innerText()).includes(
+        "resource-check-private-detail",
+      ),
+    );
+    await by("mcp-check").click();
+    await capability.waitFor();
+    assert.match(await capability.innerText(), /声明.*资源/);
+    assert.deepEqual(saved().enabledTools, []);
+    assert.deepEqual(f.resources, { hello: 2, ready: 1, delete: 1 });
+    await size(680, 600);
+    await shot("10-resource-capability-narrow-dark");
+    assert(
+      await settings().evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+    );
+    await size(1080, 760);
+
+    await by("mcp-back").click();
+    await toggle.click();
+    await eventually(
+      () => saved()?.enabled,
+      "resource-only service did not enable",
+    );
+    assert.deepEqual(f.resources, { hello: 2, ready: 1, delete: 1 });
+    await entry.getByTestId("mcp-details").click();
+    assert(!(await grant.isEnabled()), "last active grant must require stop");
+    await by("mcp-back").click();
+    await toggle.click();
+    await eventually(
+      () => saved()?.enabled === false,
+      "resource-only service did not stop",
+    );
+    await entry.getByTestId("mcp-details").click();
+    await grant.click();
+    await eventually(
+      () => saved()?.allowResources === false,
+      "grant did not turn off while stopped",
+    );
+    assert.deepEqual(f.resources, { hello: 2, ready: 1, delete: 1 });
+    mark(
+      "native resource-only setup: default deny, passive grant, real capability, failure unknown, enable demand, stop before removing last grant",
+      f.resources,
     );
   }
   assert.deepEqual(f.faults, []);

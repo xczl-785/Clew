@@ -10,6 +10,7 @@ mcp-panel-config-empty = No MCP servers configured.
 mcp-panel-enabled = Enabled in settings
 mcp-panel-disabled = Disabled in settings
 mcp-panel-allowlist = Allowed tool names
+mcp-panel-resources-allowed = Resource access allowed in settings
 mcp-panel-next-session = Saved changes apply to new or reopened sessions, not this active session.
 mcp-panel-no-probe = This view does not start servers or test connections.
 mcp-panel-help = ↑↓ / PgUp PgDn to scroll · Esc to close

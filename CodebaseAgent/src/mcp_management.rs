@@ -28,6 +28,7 @@ pub(crate) struct ServerSummary {
     pub transport: &'static str,
     pub enabled: bool,
     pub enabled_tools: Vec<String>,
+    pub allow_resources: bool,
     /// Endpoint paths may be opaque or credential-bearing. An editor can keep
     /// the current destination or replace it explicitly; it does not echo it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -113,6 +114,7 @@ pub(crate) enum Edit {
         id: String,
         destination: Option<Destination>,
         enabled_tools: Option<Vec<String>>,
+        allow_resources: Option<bool>,
     },
     SetEnabled {
         id: String,
@@ -135,6 +137,7 @@ pub(crate) enum EditError {
     AlreadyExists,
     NotFound,
     ToolsRequired,
+    StopBeforeRevoking,
     PolicyUnavailable,
     Authorization(OAuthError),
     AuthorizationUnsupported,
@@ -154,6 +157,7 @@ impl EditError {
             Self::AlreadyExists => "mcp_server_exists",
             Self::NotFound => "mcp_server_not_found",
             Self::ToolsRequired => "mcp_tools_required",
+            Self::StopBeforeRevoking => "mcp_stop_before_revoking",
             Self::PolicyUnavailable => "mcp_policy_unavailable",
             Self::AuthorizationUnsupported => "oauth_unsupported",
             Self::AlreadyAuthorized => "oauth_already_authorized",
@@ -201,6 +205,7 @@ fn view(base: &ConfigSnapshot, vault: Option<&McpAuthVault>) -> Result<Snapshot,
                 transport: entry.transport.name(),
                 enabled: entry.enabled,
                 enabled_tools: entry.enabled_tools.clone(),
+                allow_resources: entry.allow_resources,
                 http_origin,
                 authorization: OAuthBinding::for_server(id, entry)
                     .map_err(EditError::Authorization)?
@@ -279,6 +284,7 @@ pub(crate) fn apply_with_auth(
                     transport,
                     url,
                     enabled_tools: Vec::new(),
+                    allow_resources: false,
                 },
             );
         }
@@ -286,24 +292,37 @@ pub(crate) fn apply_with_auth(
             id,
             destination,
             enabled_tools,
+            allow_resources,
         } => {
             let server = servers.get_mut(&id).ok_or(EditError::NotFound)?;
             if let Some(destination) = destination {
                 let (transport, url) = destination.into_parts();
                 if server.transport != transport || server.url != url {
+                    // A new endpoint must start without the old grant. Do
+                    // not carry a resource opt-in through a replacement edit.
+                    if allow_resources == Some(true) {
+                        return Err(EditError::InvalidEdit);
+                    }
                     server.transport = transport;
                     server.url = url;
                     server.enabled = false;
                     server.enabled_tools.clear();
+                    server.allow_resources = false;
                 }
             }
             if let Some(enabled_tools) = enabled_tools {
                 server.enabled_tools = enabled_tools;
             }
+            if let Some(allow) = allow_resources {
+                server.allow_resources = allow;
+            }
+            if server.enabled && server.enabled_tools.is_empty() && !server.allow_resources {
+                return Err(EditError::StopBeforeRevoking);
+            }
         }
         Edit::SetEnabled { id, enabled } => {
             let server = servers.get_mut(&id).ok_or(EditError::NotFound)?;
-            if enabled && server.enabled_tools.is_empty() {
+            if enabled && server.enabled_tools.is_empty() && !server.allow_resources {
                 return Err(EditError::ToolsRequired);
             }
             server.enabled = enabled;
@@ -562,7 +581,7 @@ mod tests {
             json["servers"],
             serde_json::json!([{
                 "id": "sample", "enabled": false, "transport": "streamable_http",
-                "enabledTools": [], "httpOrigin": "https://example.test:8443"
+                "enabledTools": [], "allowResources":false, "httpOrigin": "https://example.test:8443"
             }]),
         );
         assert!(!json.to_string().contains(SECRET_PATH));
@@ -573,6 +592,7 @@ mod tests {
                 id: "sample".into(),
                 destination: None,
                 enabled_tools: Some(vec!["read-summary".into()]),
+                allow_resources: None,
             },
         )
         .unwrap();
@@ -601,6 +621,7 @@ mod tests {
                         oauth: None,
                     }),
                     enabled_tools: None,
+                    allow_resources: None,
                 },
             ),
             Err(EditError::InvalidEdit),
@@ -613,6 +634,7 @@ mod tests {
                 id: "sample".into(),
                 destination: None,
                 enabled_tools: Some(vec!["read-report".into()]),
+                allow_resources: None,
             },
         )
         .unwrap();
@@ -680,6 +702,7 @@ mod tests {
                 id: "sample".into(),
                 destination: None,
                 enabled_tools: Some(vec!["read-report".into()]),
+                allow_resources: None,
             },
         )
         .unwrap();
@@ -702,6 +725,7 @@ mod tests {
                     oauth: None,
                 }),
                 enabled_tools: None,
+                allow_resources: None,
             },
         )
         .unwrap();
@@ -738,7 +762,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&added).unwrap()["servers"],
             serde_json::json!([{
-                "id": "native", "transport": "stdio", "enabled": false, "enabledTools": []
+                "id": "native", "transport": "stdio", "enabled": false, "enabledTools": [], "allowResources":false
             }])
         );
         let doc = store.load_unobserved().unwrap().document.unwrap();

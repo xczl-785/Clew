@@ -51,13 +51,15 @@ cli-mcp-usage = Usage: codebase-agent mcp [--config PATH] [--repo DIR] <command>
     check ID [--json]
     login ID | logout ID
     set-tools ID TOOL... | set-tools ID --clear
+    set-resources ID allow|deny
     enable ID | disable ID | remove ID
     Saving does not start a service. Check discovers tools without calling them.
 cli-mcp-workspace-unavailable = Could not open the MCP workspace. Use --repo to choose a valid project folder.
 cli-mcp-config-path-unavailable = Could not resolve the MCP configuration path.
 cli-mcp-settings-error =
     { $code ->
-        [mcp_tools_required] Select one or more tools with set-tools before enabling the server.
+        [mcp_tools_required] Select a tool with set-tools or allow resources with set-resources before enabling the server.
+        [mcp_stop_before_revoking] Disable the server before removing its last configured grant.
         [version_conflict] Another client changed the configuration. Read it again and retry.
         [mcp_server_exists] A server with that ID is already configured.
         [mcp_server_not_found] No saved server has that ID.
@@ -75,7 +77,10 @@ cli-mcp-list-entry =
     { $id } ({ $transport }) · { $destination } · { $state ->
         [enabled] enabled
        *[disabled] disabled
-    } · not checked · selected tools: { $count }
+    } · not checked · selected tools: { $count } · resource access: { $resources ->
+        [allowed] allowed in configuration
+       *[denied] denied in configuration
+    }
 cli-mcp-cancel-handler-unavailable = Could not set up cancellation. The MCP check did not start.
 cli-mcp-check-summary =
     Check: { $status ->
@@ -92,12 +97,18 @@ cli-mcp-check-summary =
     }.
 cli-mcp-check-reason = Reason: { $code }
 cli-mcp-check-tools = Discovered tools: { $count }. No tool was called and the configuration did not change.
+cli-mcp-check-resources =
+    Resource capability: { $declaration ->
+        [advertised] advertised by the server
+       *[not-advertised] not advertised by the server
+    }. The check did not list or read resources.
 cli-mcp-check-unsupported-schema = { $name } (unsupported schema)
 cli-mcp-check-no-availability = The check did not confirm that the server is available.
 cli-mcp-settings-saved =
     { $action ->
         [add] Configuration saved. The server is disabled and has not been checked.
         [set-tools] Tool selection saved. The server was not checked or started.
+        [set-resources] Resource access preference saved. The server was not checked or started.
         [enable] Enabled in the configuration. The server was not checked or started.
         [disable] Disabled in the configuration; the definition and tool selection are retained.
        *[remove] Server definition removed from the configuration.

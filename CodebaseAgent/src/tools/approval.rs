@@ -5,6 +5,7 @@ use crate::approvals::{
     Action, AdmissionDecision, ApprovalError, ApprovalMode, Authorization, Identity,
     PermissionRequestScope,
 };
+use crate::mcp::{McpResourceRequest, McpSession, McpToolSnapshot};
 use crate::permissions::{EffectivePermissions, NetworkPermission};
 use coding_patch::Hunk;
 use std::path::Component;
@@ -256,29 +257,84 @@ fn mcp_action_arguments(
     Ok(arguments)
 }
 
-fn mcp_action_reason(tool: &crate::mcp::McpToolSnapshot) -> String {
-    format!(
+enum McpTarget {
+    Tool(McpToolSnapshot),
+    Resource(McpResourceRequest),
+}
+
+impl McpTarget {
+    fn uses_network(&self) -> bool {
+        match self {
+            Self::Tool(tool) => tool.uses_network(),
+            Self::Resource(resource) => resource.uses_network(),
+        }
+    }
+
+    async fn invoke(
+        &self,
+        mcp: &McpSession,
+        arguments: &str,
+        cancellation: &TurnCancellation,
+    ) -> ToolResult {
+        match self {
+            Self::Tool(tool) => mcp.call_async(tool, arguments, cancellation).await,
+            Self::Resource(resource) => mcp.execute_resource(resource, cancellation).await,
+        }
+    }
+}
+
+struct McpInvocation {
+    target: McpTarget,
+    arguments: Value,
+    reason: String,
+    approval_tag: Option<String>,
+}
+
+fn mcp_invocation(
+    owner: &McpSession,
+    name: &str,
+    raw: &str,
+) -> Result<McpInvocation, ApprovalError> {
+    if mcp_resources::is_operation(name) {
+        let (arguments, resource) =
+            mcp_resources::resolve(owner, name, raw).ok_or(ApprovalError::Denied)?;
+        return Ok(McpInvocation {
+            reason: mcp_resources::reason(name, &resource),
+            approval_tag: Some(resource.approval_tag().to_owned()),
+            target: McpTarget::Resource(resource),
+            arguments,
+        });
+    }
+    let tool = owner.resolve(name).ok_or(ApprovalError::Forbidden)?;
+    let arguments = mcp_action_arguments(&tool, raw)?;
+    let reason = format!(
         "External MCP server {} / tool {} ({}). Approve these arguments for this invocation only.",
         tool.server_id(),
         tool.tool_name(),
         tool.transport_name()
-    )
+    );
+    Ok(McpInvocation {
+        target: McpTarget::Tool(tool),
+        arguments,
+        reason,
+        approval_tag: None,
+    })
 }
 
 impl ToolRegistry {
     pub(super) fn mcp_permission_scope(
         &self,
-        tool: &crate::mcp::McpToolSnapshot,
+        uses_network: bool,
     ) -> Result<PermissionRequestScope, ApprovalError> {
         let base = self.repository.permissions();
         let network = base.network() == NetworkPermission::Allow;
-        if base.is_unrestricted() || (tool.uses_network() && !network) {
+        if base.is_unrestricted() || (uses_network && !network) {
             return Err(ApprovalError::Forbidden);
         }
         Ok(PermissionRequestScope {
             // HTTP receives only arguments. A native process inherits the
             // existing bounded writable roots, not a new action grant.
-            readwrite: if tool.uses_network() {
+            readwrite: if uses_network {
                 vec![]
             } else {
                 base.readwrite().to_vec()
@@ -298,17 +354,17 @@ impl ToolRegistry {
         let prepared = (|| {
             let (mcp, _, version) = self.mcp_access().ok_or(ApprovalError::Forbidden)?;
             let session = self.approvals.clone().ok_or(ApprovalError::Forbidden)?;
-            let tool = mcp.resolve(name).ok_or(ApprovalError::Forbidden)?;
-            let arguments = mcp_action_arguments(&tool, arguments)?;
-            let scope = self.mcp_permission_scope(&tool)?;
-            let action = Action::new(
-                tool.alias(),
-                arguments,
-                Some(mcp_action_reason(&tool)),
-                false,
-            )
-            .with_policy_version(version)
-            .with_permission_scope(scope);
+            let invocation = mcp_invocation(mcp, name, arguments)?;
+            let scope = self.mcp_permission_scope(invocation.target.uses_network())?;
+            let mut action =
+                Action::new(name, invocation.arguments, Some(invocation.reason), false)
+                    .with_policy_version(version)
+                    .with_permission_scope(scope);
+            if let Some(tag) = invocation.approval_tag {
+                // A non-secret, host-owned identity for this operation and its
+                // live connection. ForceAsk never sends it to the Auto reviewer.
+                action = action.with_context(tag);
+            }
             Ok((session, action, mcp_action_identity(context)))
         })();
         Box::pin(async move {
@@ -328,38 +384,47 @@ impl ToolRegistry {
     ) -> ToolJob {
         let prepared = (|| {
             let (mcp, broker, version) = self.mcp_access().ok_or(ApprovalError::Forbidden)?;
-            let tool = mcp.resolve(name).ok_or(ApprovalError::Forbidden)?;
-            let scope = self.mcp_permission_scope(&tool)?;
-            let expected = mcp_action_arguments(&tool, arguments)?;
-            let reason = mcp_action_reason(&tool);
+            let invocation = mcp_invocation(mcp, name, arguments)?;
+            let scope = self.mcp_permission_scope(invocation.target.uses_network())?;
             let action = authorization.action();
             if !authorization.is_forced_ask()
                 || authorization.mode() != ApprovalMode::Ask
                 || authorization.version() != version
                 || authorization.identity() != &mcp_action_identity(context)
-                || action.tool_name() != tool.alias()
-                || action.arguments() != &expected
-                || action.reason() != Some(reason.as_str())
+                || action.tool_name() != name
+                || action.arguments() != &invocation.arguments
+                || action.reason() != Some(invocation.reason.as_str())
                 || action.additional_permissions()
                 || action.permission_scope() != Some(&scope)
+                || invocation
+                    .approval_tag
+                    .as_deref()
+                    .is_some_and(|tag| action.context() != tag)
             {
                 return Err(ApprovalError::Forbidden);
             }
-            // Call only with the approved normalized JSON and the catalog's
-            // owner/generation-bound snapshot. The Worker consumes the token.
+            // The Worker consumes the real token; a resource snapshot already
+            // owns the exact approved target, not a model-supplied URI.
             let approved_args = action.arguments().to_string();
             let runtime =
                 tokio::runtime::Handle::try_current().map_err(|_| ApprovalError::Forbidden)?;
-            Ok((mcp.clone(), tool, approved_args, broker, version, runtime))
+            Ok((
+                mcp.clone(),
+                invocation.target,
+                approved_args,
+                broker,
+                version,
+                runtime,
+            ))
         })();
         match prepared {
-            Ok((mcp, tool, arguments, broker, version, runtime)) => {
+            Ok((mcp, target, arguments, broker, version, runtime)) => {
                 Box::new(move |cancellation| {
                     // This closure runs in the existing supervised blocking Worker.
                     // Do not accept a result under an obsolete session policy. Once
                     // sent, a remote effect is unconfirmed; never replay it.
                     runtime.block_on(async move {
-                        let operation = mcp.call_async(&tool, &arguments, &cancellation);
+                        let operation = target.invoke(&mcp, &arguments, &cancellation);
                         tokio::pin!(operation);
                         tokio::select! {
                             biased;

@@ -5,13 +5,17 @@ mod config;
 mod connection;
 pub mod oauth;
 mod probe;
+mod resource;
 mod schema;
 #[cfg(target_os = "macos")]
 mod stdio;
 mod transport;
 
 pub use config::{McpConfig, McpServerConfig, McpStdioConfig, McpTransport};
-pub use probe::{McpProbeCleanup, McpProbeReport, McpProbeStatus, McpProbeTool};
+pub use probe::{
+    McpProbeCleanup, McpProbeReport, McpProbeStatus, McpProbeTool, McpResourceCapability,
+};
+pub use resource::{McpResourceRequest, McpResourceServer};
 
 use crate::{
     ToolResult, ToolSpec, TurnCancellation,
@@ -51,6 +55,7 @@ pub enum McpError {
     CatalogChanged,
     Unavailable,
     StaleTool,
+    StaleResource,
     AccessDenied,
     Stopped,
     Cancelled,
@@ -80,6 +85,7 @@ impl McpError {
             Self::CatalogChanged => "McpCatalogChanged",
             Self::Unavailable => "McpUnavailable",
             Self::StaleTool => "McpStaleTool",
+            Self::StaleResource => "McpStaleResource",
             Self::AccessDenied => "McpAccessDenied",
             Self::Stopped => "McpStopped",
             Self::Cancelled => "McpCancelled",
@@ -181,6 +187,13 @@ struct State {
     handle: Option<Handle>,
     connections: BTreeMap<String, Arc<Connection>>,
     tools: BTreeMap<String, McpToolSnapshot>,
+    resources: BTreeMap<String, resource::ResourceDirectory>,
+}
+
+#[derive(Default)]
+struct Catalogs {
+    tools: BTreeMap<String, McpToolSnapshot>,
+    resources: BTreeMap<String, resource::ResourceDirectory>,
 }
 
 struct Inner {
@@ -320,8 +333,9 @@ impl McpSession {
                 return Err(McpError::Stopped);
             }
             match result {
-                Ok(tools) => {
-                    state.tools = tools;
+                Ok(catalogs) => {
+                    state.tools = catalogs.tools;
+                    state.resources = catalogs.resources;
                     state.result = Some(Ok(()));
                     discovery.published = true;
                     Ok(())
@@ -345,7 +359,7 @@ impl McpSession {
         &self,
         handle: Handle,
         cancellation: &TurnCancellation,
-    ) -> Result<BTreeMap<String, McpToolSnapshot>, McpError> {
+    ) -> Result<Catalogs, McpError> {
         let client = self
             .0
             .endpoints
@@ -362,7 +376,7 @@ impl McpSession {
             .and_then(Result::ok);
         #[cfg(test)]
         let oauth_client = self.0.fixture_http.clone().or(oauth_client);
-        let mut tools = BTreeMap::<String, McpToolSnapshot>::new();
+        let mut catalogs = Catalogs::default();
         let mut last_error = None;
         let mut available = false;
         let mut exposed_bytes: usize = 0;
@@ -381,6 +395,7 @@ impl McpSession {
                 self.0.auth.as_ref(),
                 &handle,
                 cancellation,
+                endpoint.allow_resources,
             ) {
                 Ok(connection) => Arc::new(connection),
                 Err(error) => {
@@ -398,7 +413,20 @@ impl McpSession {
                     return Err(McpError::Stopped);
                 }
             }
-            let catalog = match collect_catalog(&connection, endpoint).await {
+            let catalog = async {
+                let negotiated = connection.initialize().await?;
+                let resources = endpoint.allow_resources && negotiated.resources;
+                let tools = if !endpoint.allowed.is_empty() && negotiated.tools {
+                    collect_catalog(&connection, endpoint, negotiated.bytes).await?
+                } else if resources {
+                    Vec::new()
+                } else {
+                    return Err(McpError::Catalog);
+                };
+                Ok((tools, resources))
+            }
+            .await;
+            let (catalog, resources) = match catalog {
                 Ok(catalog) => catalog,
                 Err(error) => {
                     last_error = Some(error);
@@ -407,15 +435,24 @@ impl McpSession {
                 }
             };
             available = true;
+            if resources {
+                catalogs.resources.insert(
+                    endpoint.id.clone(),
+                    resource::ResourceDirectory::new(
+                        endpoint.id.clone(),
+                        connection.uses_network(),
+                    )?,
+                );
+            }
             for item in catalog {
                 exposed_bytes += item.specification().description().len()
                     + item.alias().len()
                     + serde_json::to_vec(item.specification().parameters())
                         .map_err(|_| McpError::Catalog)?
                         .len();
-                if tools.len() >= MAX_EXPOSED_TOOLS
+                if catalogs.tools.len() >= MAX_EXPOSED_TOOLS
                     || exposed_bytes > MAX_EXPOSED_BYTES
-                    || tools.insert(item.alias().into(), item).is_some()
+                    || catalogs.tools.insert(item.alias().into(), item).is_some()
                 {
                     return Err(McpError::Catalog);
                 }
@@ -424,7 +461,7 @@ impl McpSession {
         if !available {
             return Err(last_error.unwrap_or(McpError::Catalog));
         }
-        Ok(tools)
+        Ok(catalogs)
     }
 
     async fn retire_stale_auth_connections(&self) {
@@ -629,6 +666,7 @@ impl McpSession {
     fn terminate(&self, allow_network: bool) {
         let mut state = self.0.state.lock().unwrap();
         state.tools.clear();
+        state.resources.clear();
         // Close (or revoke) before waking active call/discovery cancellation guards.
         // They must not send cleanup after a network revocation.
         let connections: Vec<_> = state.connections.values().cloned().collect();
@@ -678,6 +716,7 @@ impl Drop for InFlight<'_> {
             state
                 .tools
                 .retain(|_, tool| tool.server_id() != self.server);
+            state.resources.remove(self.server);
             self.connection.close(true, true);
         }
     }
@@ -686,8 +725,9 @@ impl Drop for InFlight<'_> {
 async fn collect_catalog(
     connection: &Connection,
     endpoint: &Endpoint,
+    initial_bytes: usize,
 ) -> Result<Vec<McpToolSnapshot>, McpError> {
-    let tools = collect_listing(connection).await?;
+    let tools = collect_listing(connection, initial_bytes).await?;
     tools
         .into_iter()
         .filter(|tool| endpoint.allowed.contains(tool.name.as_ref()))
@@ -717,8 +757,10 @@ async fn collect_catalog(
         .collect()
 }
 
-async fn collect_listing(connection: &Connection) -> Result<Vec<rmcp::model::Tool>, McpError> {
-    let mut bytes = connection.initialize().await?;
+async fn collect_listing(
+    connection: &Connection,
+    mut bytes: usize,
+) -> Result<Vec<rmcp::model::Tool>, McpError> {
     let mut cursor = None;
     let mut cursors = BTreeSet::new();
     let mut names = BTreeSet::new();

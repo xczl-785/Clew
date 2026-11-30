@@ -1666,7 +1666,7 @@ fn mcp_desktop_inventory_and_compare_write_are_passive_and_redacted() {
     assert_eq!(
         added["servers"],
         json!([{
-            "id":"fixture","transport":"streamable_http","httpOrigin":origin,"enabled":false,"enabledTools":[]
+            "id":"fixture","transport":"streamable_http","httpOrigin":origin,"enabled":false,"enabledTools":[],"allowResources":false
         }])
     );
     assert!(!added.to_string().contains("synthetic-private-endpoint"));
@@ -1813,4 +1813,187 @@ async fn private_desktop_mcp_probe_eof_is_cooperative_cancellation() {
     })
     .await
     .expect("real fixture sees the cancelled held socket close");
+}
+
+/// Actual shared management and diagnostic entry points, separate from model
+/// resource execution tests. Opening Check must never request the resource list.
+#[tokio::test]
+async fn mcp_resources_config_cli_and_probe_only_report_confirmed_declarations() {
+    use mcp_probe_fixture::{Reply, Server};
+    use std::time::Duration;
+    use tokio::{process::Command as AsyncCommand, time::timeout};
+
+    async fn cli(c: &Case, args: &[&str], success: bool) -> Vec<u8> {
+        let out = timeout(
+            Duration::from_secs(16),
+            AsyncCommand::new(env!("CARGO_BIN_EXE_codebase-agent"))
+                .arg("mcp")
+                .args(args)
+                .arg("--repo")
+                .arg(&c.repo)
+                .env_clear()
+                .env("HOME", c.dir.join("home"))
+                .env("USERPROFILE", c.dir.join("home"))
+                .env("NO_PROXY", "127.0.0.1")
+                .env("no_proxy", "127.0.0.1")
+                .env("CODEBASE_AGENT_LANG", "en")
+                .current_dir(&c.repo)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            out.status.success(),
+            success,
+            "CLI {}: {}",
+            args[0],
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    }
+
+    for resource in [Some(true), Some(false), None] {
+        const SESSION: &str = "synthetic-management-session";
+        let peer = Server::listen(move |request| {
+            assert_eq!(request.path, "/mcp");
+            if request.method == "DELETE" {
+                assert_eq!(request.headers["mcp-session-id"], SESSION);
+                return Reply::status("204 No Content", "");
+            }
+            assert_eq!(request.method, "POST");
+            match request.body["method"].as_str().unwrap() {
+                "initialize" => Reply::json(json!({
+                    "jsonrpc":"2.0","id":request.body["id"],"result":{
+                        "protocolVersion":"2025-11-25",
+                        "capabilities":if resource == Some(true) { json!({"resources":{}}) } else { json!({"tools":{}}) },
+                        "serverInfo":{"name":"synthetic-resource-management","version":"1"}
+                    }
+                })).with_header("Mcp-Session-Id", SESSION),
+                "notifications/initialized" => Reply::status("202 Accepted", ""),
+                "tools/list" if resource == Some(false) => Reply::json(json!({
+                    "jsonrpc":"2.0","id":request.body["id"],"result":{"tools":[]}
+                })),
+                _ => panic!("unexpected data-plane call in explicit management Check"),
+            }
+        }).await;
+        let c = Case::new();
+        if resource.is_some() {
+            fs::create_dir_all(c.root.path()).unwrap();
+            fs::write(
+                c.root.config_path(),
+                r#"{"permissions":{"network":"allow"}}"#,
+            )
+            .unwrap();
+        }
+        let before = c.call(json!({"op":"mcpSettings"}), true);
+        let registered = c.call(json!({"op":"mcpWrite","version":before["version"],"edit":{
+            "action":"add","id":"fixture","destination":{"transport":"streamable_http","url":peer.url("/mcp")}
+        }}), true);
+        assert_eq!(registered["servers"][0]["allowResources"], false);
+        assert_eq!(peer.accepted(), 0);
+        let original = fs::read(c.root.config_path()).unwrap();
+        assert!(
+            !String::from_utf8_lossy(&original).contains("allow_resources"),
+            "legacy-compatible disabled resource policy can be omitted from shared config"
+        );
+        let report = serde_json::from_slice::<Value>(
+            &cli(&c, &["check", "fixture", "--json"], resource.is_some()).await,
+        )
+        .unwrap();
+        match resource {
+            Some(bool) => {
+                assert_eq!(report["status"], "available");
+                assert_eq!(
+                    report["resources"],
+                    if bool { "advertised" } else { "notAdvertised" }
+                );
+                assert_eq!(report["cleanup"], "transportClosed");
+                assert_eq!(report["tools"], json!([]));
+                let methods = peer
+                    .requests()
+                    .into_iter()
+                    .map(|r| {
+                        if r.method == "DELETE" {
+                            r.method
+                        } else {
+                            r.body["method"].as_str().unwrap().to_owned()
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                if bool {
+                    assert_eq!(
+                        methods,
+                        ["initialize", "notifications/initialized", "DELETE"]
+                    );
+                } else {
+                    assert_eq!(
+                        methods,
+                        [
+                            "initialize",
+                            "notifications/initialized",
+                            "tools/list",
+                            "DELETE"
+                        ]
+                    );
+                }
+            }
+            None => {
+                assert_eq!(report["status"], "policyDenied");
+                assert!(
+                    report.get("resources").is_none(),
+                    "policy denial cannot claim not advertised"
+                );
+                assert_eq!(peer.accepted(), 0);
+            }
+        }
+        assert_eq!(fs::read(c.root.config_path()).unwrap(), original);
+
+        if resource == Some(true) {
+            let n = peer.accepted();
+            cli(&c, &["set-resources", "fixture", "allow"], true).await;
+            let readback = c.call(json!({"op":"mcpSettings","repo":c.repo}), true);
+            assert_eq!(readback["servers"][0]["allowResources"], true);
+            assert_eq!(readback["servers"][0]["enabled"], false);
+            cli(&c, &["enable", "fixture"], true).await;
+            let enabled =
+                serde_json::from_slice::<Value>(&cli(&c, &["list", "--json"], true).await).unwrap();
+            assert_eq!(enabled["servers"][0]["enabled"], true);
+            assert_eq!(enabled["servers"][0]["enabledTools"], json!([]));
+            let saved = fs::read(c.root.config_path()).unwrap();
+            cli(&c, &["set-resources", "fixture", "deny"], false).await;
+            assert_eq!(fs::read(c.root.config_path()).unwrap(), saved);
+            assert_eq!(
+                c.call(
+                    json!({"op":"mcpWrite","version":enabled["version"],"edit":{
+                        "action":"update","id":"fixture","allowResources": false
+                    }}),
+                    false
+                )["error"]["code"],
+                "mcp_stop_before_revoking"
+            );
+            assert_eq!(fs::read(c.root.config_path()).unwrap(), saved);
+            assert_eq!(
+                c.call(
+                    json!({"op":"mcpWrite","version":enabled["version"],"edit":{
+                        "action":"update","id":"fixture","allowResources":true,
+                        "destination":{"transport":"streamable_http","url":peer.url("/replacement")}
+                    }}),
+                    false
+                )["error"]["code"],
+                "invalid_mcp_edit"
+            );
+            assert_eq!(fs::read(c.root.config_path()).unwrap(), saved);
+            let reset = c.call(json!({"op":"mcpWrite","version":enabled["version"],"edit":{
+                "action":"update","id":"fixture","destination":{"transport":"streamable_http","url":peer.url("/replacement")}
+            }}), true);
+            assert_eq!(reset["servers"][0]["enabled"], false);
+            assert_eq!(reset["servers"][0]["allowResources"], false);
+            assert_eq!(peer.accepted(), n, "saved mutations/list never reach MCP");
+        }
+    }
 }

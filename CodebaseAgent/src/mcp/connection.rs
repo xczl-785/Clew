@@ -4,6 +4,7 @@ use super::{
     McpError, McpProbeCleanup,
     config::Target,
     oauth::OAuthAuthContext,
+    resource::{ListPage, ReadPage},
     transport::{self, MAX_WIRE_BYTES},
 };
 use crate::{
@@ -13,8 +14,9 @@ use crate::{
 use rmcp::model::{
     CallToolRequest, CallToolRequestParams, CallToolResult, ClientCapabilities,
     ClientJsonRpcMessage, ClientNotification, ClientRequest, Implementation, InitializeRequest,
-    InitializeRequestParams, InitializeResult, InitializedNotification, ListToolsRequest,
-    ListToolsResult, NumberOrString, PaginatedRequestParams, ProtocolVersion, RequestId,
+    InitializeRequestParams, InitializeResult, InitializedNotification, ListResourcesRequest,
+    ListToolsRequest, ListToolsResult, NumberOrString, PaginatedRequestParams, ProtocolVersion,
+    ReadResourceRequest, ReadResourceRequestParams, RequestId,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -22,6 +24,13 @@ use std::sync::Arc;
 #[cfg(target_os = "macos")]
 use std::sync::atomic::{AtomicI64, Ordering};
 use tokio::runtime::Handle;
+
+pub(super) struct Negotiated {
+    pub version: &'static str,
+    pub tools: bool,
+    pub resources: bool,
+    pub bytes: usize,
+}
 
 pub(super) enum Connection {
     Http(transport::Connection),
@@ -40,6 +49,7 @@ impl Connection {
         auth: Option<&Arc<dyn OAuthAuthContext>>,
         handle: &Handle,
         cancellation: &TurnCancellation,
+        observe_resource_changes: bool,
     ) -> Result<Self, McpError> {
         if cancellation.is_cancelled() {
             return Err(McpError::Cancelled);
@@ -56,6 +66,7 @@ impl Connection {
                     http.ok_or(McpError::Unavailable)?.clone(),
                     url.clone(),
                     handle.clone(),
+                    observe_resource_changes,
                 )))
             }
             Target::OAuthHttp { url, binding } => {
@@ -69,6 +80,7 @@ impl Connection {
                     handle.clone(),
                     binding.clone(),
                     auth.clone(),
+                    observe_resource_changes,
                 )))
             }
             Target::Stdio(config) => {
@@ -79,6 +91,7 @@ impl Connection {
                         config,
                         permissions,
                         cancellation,
+                        observe_resource_changes,
                     )?,
                     request_id: AtomicI64::new(1),
                 });
@@ -157,7 +170,7 @@ impl Connection {
         }
     }
 
-    pub(super) async fn initialize(&self) -> Result<usize, McpError> {
+    pub(super) async fn initialize(&self) -> Result<Negotiated, McpError> {
         match self {
             Self::Http(http) => http.initialize().await,
             #[cfg(target_os = "macos")]
@@ -165,11 +178,11 @@ impl Connection {
                 let id = self.next_id();
                 let (init, bytes): (InitializeResult, usize) =
                     stdio_exchange(transport, initialize_request(), id, MAX_WIRE_BYTES).await?;
-                initialized(&init)?;
+                let negotiated = initialized(&init, bytes)?;
                 transport
                     .request(initialized_notification(), None, MAX_WIRE_BYTES)
                     .await?;
-                Ok(bytes)
+                Ok(negotiated)
             }
         }
     }
@@ -184,6 +197,36 @@ impl Connection {
             #[cfg(target_os = "macos")]
             Self::Stdio { transport, .. } => {
                 stdio_exchange(transport, list_request(cursor), self.next_id(), limit).await
+            }
+        }
+    }
+
+    pub(super) async fn list_resources(
+        &self,
+        id: RequestId,
+        cursor: Option<String>,
+        limit: usize,
+    ) -> Result<(ListPage, usize), McpError> {
+        match self {
+            Self::Http(http) => http.list_resources(id, cursor, limit).await,
+            #[cfg(target_os = "macos")]
+            Self::Stdio { transport, .. } => {
+                stdio_exchange(transport, list_resources_request(cursor), id, limit).await
+            }
+        }
+    }
+
+    pub(super) async fn read_resource(
+        &self,
+        id: RequestId,
+        uri: String,
+        limit: usize,
+    ) -> Result<(ReadPage, usize), McpError> {
+        match self {
+            Self::Http(http) => http.read_resource(id, uri, limit).await,
+            #[cfg(target_os = "macos")]
+            Self::Stdio { transport, .. } => {
+                stdio_exchange(transport, read_resource_request(uri), id, limit).await
             }
         }
     }
@@ -263,17 +306,19 @@ pub(super) fn initialize_request() -> ClientRequest {
     ClientRequest::InitializeRequest(InitializeRequest::new(params))
 }
 
-pub(super) fn initialized(init: &InitializeResult) -> Result<&'static str, McpError> {
+pub(super) fn initialized(init: &InitializeResult, bytes: usize) -> Result<Negotiated, McpError> {
     let version = match init.protocol_version.as_str() {
         "2025-03-26" => "2025-03-26",
         "2025-06-18" => "2025-06-18",
         "2025-11-25" => "2025-11-25",
         _ => return Err(McpError::Protocol),
     };
-    if init.capabilities.tools.is_none() {
-        return Err(McpError::Catalog);
-    }
-    Ok(version)
+    Ok(Negotiated {
+        version,
+        tools: init.capabilities.tools.is_some(),
+        resources: init.capabilities.resources.is_some(),
+        bytes,
+    })
 }
 
 pub(super) fn initialized_notification() -> ClientJsonRpcMessage {
@@ -292,4 +337,16 @@ pub(super) fn call_request(name: String, arguments: Map<String, Value>) -> Clien
     ClientRequest::CallToolRequest(CallToolRequest::new(
         CallToolRequestParams::new(name).with_arguments(arguments),
     ))
+}
+
+pub(super) fn list_resources_request(cursor: Option<String>) -> ClientRequest {
+    ClientRequest::ListResourcesRequest(ListResourcesRequest::with_param(
+        PaginatedRequestParams::default().with_cursor(cursor),
+    ))
+}
+
+pub(super) fn read_resource_request(uri: String) -> ClientRequest {
+    ClientRequest::ReadResourceRequest(ReadResourceRequest::new(ReadResourceRequestParams::new(
+        uri,
+    )))
 }

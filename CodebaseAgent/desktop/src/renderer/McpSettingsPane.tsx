@@ -46,7 +46,10 @@ function operationError(error: unknown, operation: Pending) {
   if (errorHas(error, "mcp_server_exists")) return "该服务名称已登记。";
   if (errorHas(error, "invalid_mcp_edit"))
     return "配置格式无效。请核对名称、传输参数或工具选择后再试。";
-  if (errorHas(error, "mcp_tools_required")) return "请先检查连接并选择工具。";
+  if (errorHas(error, "mcp_stop_before_revoking"))
+    return "请先停用服务，再移除最后一项许可。";
+  if (errorHas(error, "mcp_tools_required"))
+    return "至少需要一项许可：选择工具，或允许服务声明的资源。";
   if (errorHas(error, "invalid_configuration"))
     return "本机共享配置无效，无法在这里覆盖。请核对配置文件。";
   if (errorHas(error, "protected_path"))
@@ -104,6 +107,14 @@ function checkLabel(report: McpProbeReport) {
   }
 }
 
+function resourceCapability(report?: McpProbeReport) {
+  return report?.status === "available" &&
+    (report.cleanup === "transportClosed" ||
+      report.cleanup === "processGroupReclaimed")
+    ? report.resources
+    : undefined;
+}
+
 function checkDescription(report: McpProbeReport) {
   if (report.cleanup === "unconfirmed")
     return "本次没有确认连接或进程已关闭，不会将服务标为可用。";
@@ -118,7 +129,7 @@ function checkDescription(report: McpProbeReport) {
   if (report.status === "insufficientScope")
     return "服务拒绝了当前授权范围，未获得工具目录。";
   if (report.status === "cancelled") return "检查已取消，没有更改配置。";
-  return "已完成握手、读取目录并关闭连接；没有调用工具。";
+  return "已完成握手和检查，连接已关闭；没有调用工具或访问资源。";
 }
 
 function savedAuthorization(server: Server) {
@@ -548,6 +559,7 @@ function ServerDetails({
   projectId,
   replace,
   check,
+  allowResources,
   write,
 }: {
   server: Server;
@@ -560,9 +572,14 @@ function ServerDetails({
   projectId?: string;
   replace: () => void;
   check: () => void;
+  allowResources: (allowed: boolean) => void;
   write: (edit: McpEdit) => void;
 }) {
   const [view, setView] = useState<"details" | "remove">("details");
+  const resourceHelp = useId();
+  const resources = resourceCapability(report);
+  const lastResourceGrant =
+    server.enabled && server.allowResources && !server.enabledTools.length;
   const authorization = savedAuthorization(server);
   const loginAttempt =
     authorizationActions.attempt?.id === server.id
@@ -596,6 +613,10 @@ function ServerDetails({
   const changed =
     selection.size !== server.enabledTools.length ||
     server.enabledTools.some((name) => !selection.has(name));
+  const clearingLastGrant =
+    server.enabled &&
+    !selection.size &&
+    !(server.allowResources && resources === "advertised");
 
   return (
     <div className="cba-mcp-editor">
@@ -679,7 +700,7 @@ function ServerDetails({
                   ? "正在检查连接…"
                   : report
                     ? checkDescription(report)
-                    : "检查只读取目录，不调用工具，也不启用服务。"}
+                    : "检查只核对服务声明和工具目录，不调用工具、不访问资源。"}
             </p>
           </div>
           <button
@@ -750,12 +771,44 @@ function ServerDetails({
               })}
             </fieldset>
             <p className="cba-mcp-note">
-              {server.enabled && !selection.size
-                ? "请先停用服务，再清空工具选择。"
+              {clearingLastGrant
+                ? "请先停用服务，再清空最后的工具许可。"
                 : `已选 ${selection.size} / ${toolLimit}。保存后仍沿用会话审批。`}
             </p>
           </>
         )}
+        <div className="cba-mcp-detail-row cba-mcp-resource-permission">
+          <div>
+            <h3>允许会话访问文本资源</h3>
+            {resources && pending !== "check" && (
+              <p
+                className="cba-mcp-note"
+                role="status"
+                data-testid="mcp-resource-capability"
+              >
+                {resources === "advertised"
+                  ? "服务声明了资源能力。"
+                  : "服务未声明资源能力。"}
+              </p>
+            )}
+            <p className="cba-mcp-note" id={resourceHelp}>
+              {lastResourceGrant
+                ? "请先停用服务，再关闭最后的资源许可。"
+                : "在新建或重新打开会话时生效。列出和读取资源仍需分别批准。"}
+            </p>
+          </div>
+          <input
+            className="cba-settings-switch"
+            type="checkbox"
+            role="switch"
+            aria-label="允许会话访问文本资源"
+            aria-describedby={resourceHelp}
+            data-testid="mcp-allow-resources"
+            checked={server.allowResources}
+            disabled={working || view === "remove" || lastResourceGrant}
+            onChange={(event) => allowResources(event.target.checked)}
+          />
+        </div>
       </section>
       {notice && (
         <p className="cba-mcp-note" role="status">
@@ -809,9 +862,7 @@ function ServerDetails({
                 type="button"
                 className="cba-mcp-primary"
                 data-testid="mcp-save-tools"
-                disabled={
-                  working || !changed || (server.enabled && !selection.size)
-                }
+                disabled={working || !changed || clearingLastGrant}
                 onClick={() =>
                   write({
                     action: "update",
@@ -1202,6 +1253,9 @@ export function McpSettingsPane({
             )}
             {snapshot?.servers.map((server) => {
               const report = reportFor(server.id);
+              const resources = resourceCapability(report);
+              const allowResourceOnly =
+                server.allowResources && resources === "advertised";
               const authorization = savedAuthorization(server);
               const attempt =
                 loginAttempt?.id === server.id ? loginAttempt : undefined;
@@ -1221,6 +1275,19 @@ export function McpSettingsPane({
                       {server.enabledTools.length
                         ? `${server.enabledTools.length} 项工具`
                         : "未选择工具"}
+                      {server.allowResources && (
+                        <>
+                          {" "}
+                          ·{" "}
+                          {!server.enabled &&
+                          !server.enabledTools.length &&
+                          !allowResourceOnly
+                            ? resources === "notAdvertised"
+                              ? "已允许资源，但服务未声明"
+                              : "已允许资源，启用前请检查"
+                            : "已允许资源"}
+                        </>
+                      )}
                       {authorization && (
                         <>
                           {" "}
@@ -1266,7 +1333,9 @@ export function McpSettingsPane({
                       checked={server.enabled}
                       disabled={
                         working ||
-                        (!server.enabled && !server.enabledTools.length)
+                        (!server.enabled &&
+                          !server.enabledTools.length &&
+                          !allowResourceOnly)
                       }
                       onChange={(event) =>
                         write({
@@ -1353,6 +1422,13 @@ export function McpSettingsPane({
             projectId={projectId}
             replace={() => open({ kind: "replace", id: detailed.id })}
             check={() => check(detailed.id)}
+            allowResources={(allowed) =>
+              write({
+                action: "update",
+                id: detailed.id,
+                allowResources: allowed,
+              })
+            }
             write={(edit) => write(edit, () => setEditor(undefined))}
           />
         </div>

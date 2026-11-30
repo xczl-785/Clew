@@ -244,6 +244,7 @@ export type McpEdit =
       id: string;
       destination?: McpDestination;
       enabledTools?: string[];
+      allowResources?: boolean;
     }
   | { action: "setEnabled"; id: string; enabled: boolean }
   | { action: "remove"; id: string };
@@ -254,6 +255,7 @@ export type McpSettings = {
     transport: McpTransport;
     enabled: boolean;
     enabledTools: string[];
+    allowResources: boolean;
     /** An HTTP origin only. Saved full path and local launch data are write-only. */
     httpOrigin?: string;
     authorization?: McpAuthorization;
@@ -269,6 +271,8 @@ export type McpProbeReport = {
     | "needsAuthorization"
     | "insufficientScope";
   tools: { name: string; schemaSupported: boolean }[];
+  /** A verified initialize declaration, not current runtime availability. */
+  resources?: "advertised" | "notAdvertised";
   code: string | null;
   cleanup:
     "notStarted" | "processGroupReclaimed" | "transportClosed" | "unconfirmed";

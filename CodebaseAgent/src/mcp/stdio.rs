@@ -58,6 +58,7 @@ impl StdioConnection {
         config: &McpStdioConfig,
         permissions: &EffectivePermissions,
         cancellation: &TurnCancellation,
+        observe_resource_changes: bool,
     ) -> Result<Self, McpError> {
         if cancellation.is_cancelled() {
             return Err(McpError::Cancelled);
@@ -97,6 +98,7 @@ impl StdioConnection {
                 stop: stop.clone(),
                 state: state_tx,
                 requests: receiver,
+                observe_resource_changes,
             }
             .run(),
         );
@@ -237,6 +239,7 @@ struct Actor {
     stop: TurnCancellation,
     state: watch::Sender<State>,
     requests: mpsc::Receiver<Request>,
+    observe_resource_changes: bool,
 }
 
 impl Actor {
@@ -249,6 +252,7 @@ impl Actor {
             stop,
             state,
             mut requests,
+            observe_resource_changes,
         } = self;
         let drain_stderr = async {
             let mut discard = [0; READ_CHUNK];
@@ -269,7 +273,7 @@ impl Actor {
                     biased;
                     request = requests.recv() => {
                         let Some(request) = request else { break };
-                        let result = exchange(&stdin, &mut stdout, request.message, request.response_id, request.limit).await;
+                        let result = exchange(&stdin, &mut stdout, request.message, request.response_id, request.limit, observe_resource_changes).await;
                         let fatal = result.as_ref().err().is_some_and(|error| *error != McpError::RemoteError);
                         if fatal {
                             state.send_replace(State::Retiring);
@@ -280,7 +284,7 @@ impl Actor {
                         }
                     }
                     idle = stdout.frame(MAX_WIRE_BYTES) => {
-                        if idle.as_deref().map_or(true, |frame| inspect_idle(frame).is_err()) {
+                        if idle.as_deref().map_or(true, |frame| inspect_idle(frame, observe_resource_changes).is_err()) {
                             break;
                         }
                         tokio::task::yield_now().await;
@@ -349,6 +353,7 @@ async fn exchange(
     message: ClientJsonRpcMessage,
     id: Option<RequestId>,
     limit: usize,
+    observe_resource_changes: bool,
 ) -> Result<(Value, usize), McpError> {
     let mut message = serde_json::to_vec(&message).map_err(|_| McpError::Protocol)?;
     if message.len() >= MAX_WRITE {
@@ -371,7 +376,7 @@ async fn exchange(
     loop {
         let frame = stdout.frame(limit.saturating_sub(seen)).await?;
         seen += frame.len() + 1;
-        if let Some(value) = message_result(&frame, &id)? {
+        if let Some(value) = message_result(&frame, &id, observe_resource_changes)? {
             return Ok((value, seen));
         }
         tokio::task::yield_now().await;

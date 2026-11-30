@@ -372,3 +372,19 @@
     flex-direction: column;
   }
 }
+
+.cba-mcp-resource-permission {
+  align-items: flex-start;
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--settings-row-line);
+}
+
+.cba-settings-page .cba-mcp-resource-permission .cba-settings-switch {
+  margin-top: 2px;
+}
+
+.cba-settings-page .cba-mcp-resource-permission .cba-settings-switch:disabled {
+  cursor: default;
+  opacity: 0.6;
+}

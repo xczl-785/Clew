@@ -12,12 +12,14 @@ const local = {
   enabled: false,
   transport: "stdio",
   enabledTools: ["lookup"],
+  allowResources: false,
 };
 const online = {
   id: "online",
   enabled: false,
   transport: "streamable_http",
   enabledTools: ["lookup"],
+  allowResources: false,
   httpOrigin: "http://127.0.0.1:8888",
 };
 const result = {
@@ -315,4 +317,60 @@ test("a late native yes cannot open the browser after its login owner fails", as
   modal.resolve(true);
   await neverOpened;
   assert.equal(f.calls.filter(([name]) => name === "open-browser").length, 0);
+});
+
+test("resource grant is a strict setting and resource-only STDIO still needs native consent", async () => {
+  assert.equal(
+    checkedMcpEdit({ action: "update", id: "local", allowResources: true })
+      .allowResources,
+    true,
+  );
+  assert.throws(
+    () =>
+      checkedMcpEdit({ action: "update", id: "local", allowResources: "true" }),
+    /invalid_mcp_edit/,
+  );
+  const f = fixture();
+  f.settings({
+    version,
+    servers: [{ ...local, enabledTools: [], allowResources: true }],
+  });
+  const enabled = await f.routes.mcpWrite(undefined, version, {
+    action: "setEnabled",
+    id: "local",
+    enabled: true,
+  });
+  assert.equal(enabled.servers[0].allowResources, true);
+  assert.deepEqual(
+    f.calls.map(([kind]) => kind),
+    ["mcpSettings", "confirm", "mcpWrite"],
+  );
+});
+
+test("probe resource result is a confirmed declaration; unknown or unconfirmed must never project it", async () => {
+  const f = fixture();
+  const available = f.routes.mcpCheck("registered", version, "online");
+  await tick();
+  f.launch().r.resolve({
+    status: "available",
+    cleanup: "transportClosed",
+    code: null,
+    tools: [],
+    resources: "advertised",
+  });
+  assert.equal((await available).resources, "advertised");
+  f.launch().c.resolve();
+  await tick();
+  const bad = f.routes.mcpCheck("registered", version, "online");
+  const failed = assert.rejects(bad, /invalid_data_reply/);
+  await tick();
+  f.launch().r.resolve({
+    status: "unavailable",
+    cleanup: "unconfirmed",
+    code: "McpCleanupUnconfirmed",
+    tools: [],
+    resources: "notAdvertised",
+  });
+  f.launch().c.resolve();
+  await failed;
 });

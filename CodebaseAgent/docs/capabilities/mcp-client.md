@@ -4,10 +4,10 @@
 
 - **id**: `mcp-client`
 - **name**: 通用 MCP 客户端
-- **summary**: 从受信任的 CBA 用户配置连接明确允许的 MCP 工具，纳入同会话的原审批、调度和持久结果。
+- **summary**: 从受信任的 CBA 用户配置连接明确允许的 MCP 工具与资源，纳入同会话的原审批、调度和持久结果。
 - **entry_points**: `mcp.servers`、CLI `mcp`、TUI `/mcp`、桌面「设置 → MCP 服务」、`McpSession::discover`、普通根会话（含桌面使用的 `app-server --stdio`）；不是 CBA 作为 MCP 服务端。
 - **shared_with**: `agent-runtime`、`restricted-commands`、`durable-thread-recovery`、`app-server-stdio`
-- **verification**: [匿名 HTTP 实证](evidence/mcp-http.md) · [受管 STDIO 与管理入口](evidence/mcp-stdio.md) · [真实桌面验收](evidence/mcp-desktop.md) · [OAuth 分层验收](evidence/mcp-oauth.md)；合成服务不证明任意第三方兼容。
+- **verification**: [匿名 HTTP 实证](evidence/mcp-http.md) · [受管 STDIO 与管理入口](evidence/mcp-stdio.md) · [真实桌面验收](evidence/mcp-desktop.md) · [OAuth 分层验收](evidence/mcp-oauth.md) · [会话资源实证](evidence/mcp-resources.md)；合成服务不证明任意第三方兼容。
 
 [外部工具契约](../contracts/MCP_CONTRACT.md)规定行为；[网页检索](web-retrieval.md)的固定 Parallel 客户端仍独立。
 
@@ -15,7 +15,7 @@
 
 ### MCP-001: 可信用户配置与报告范围
 
-现可通过用户级 `config.json` 或 CLI 原 `--config` 指定已有配置。缺 `mcp` 当作无服务；服务默认停用，启用要显式列出允许的原工具名。匿名 `streamable_http` 只接受 HTTPS 或明确的数字回环 HTTP，不接受 URL 凭据、查询、片段或重定向；OAuth HTTP 另按 MCP-006。macOS 可用受管 `stdio`；其他平台可以保存配置，受管本地传输报不支持。配置读取和旧历史展示不会联网，不把同一文件在项目中的副本自动采纳。当前生效点是新建或重开运行 Session，未实现配置热加载或旧会话重播。
+现可通过用户级 `config.json` 或 CLI 原 `--config` 指定已有配置。缺 `mcp` 当作无服务；服务默认停用，启用要显式允许原工具名或资源。匿名 `streamable_http` 只接受 HTTPS 或明确的数字回环 HTTP，不接受 URL 凭据、查询、片段或重定向；OAuth HTTP 另按 MCP-006。macOS 可用受管 `stdio`；其他平台可以保存配置，受管本地传输报不支持。配置读取和旧历史展示不会联网，不把同一文件在项目中的副本自动采纳。当前生效点是新建或重开运行 Session，未实现配置热加载或旧会话重播。
 
 **Evidence**:
 - `src/app_config.rs` — `mcp_configuration_defaults_to_off_and_round_trips_without_a_legacy_migration`；`src/mcp/config.rs` — `McpConfig`。
@@ -38,7 +38,7 @@
 
 ### MCP-004: 本地进程与显式管理
 
-CLI `mcp list` 只读已保存配置；`mcp add` 总是先停用，`set-tools` 管理原工具名，另行 `enable` 才允许新会话采用。更换目标会停用、清掉旧工具选择；`disable`、`remove` 也是同一个本地配置事务。不要把认证信息贴到 URL、命令或参数；STDIO 只可明确继承允许的环境变量名，值不进配置。配置有并发变更时重新读取，不覆盖别的配置改动。
+CLI `mcp list` 只读已保存配置；`mcp add` 总是先停用，`set-tools` 管理原工具名，另行 `enable` 才允许新会话采用。更换目标会停用、清掉旧工具和资源许可；`disable`、`remove` 也是同一个本地配置事务。不要把认证信息贴到 URL、命令或参数；STDIO 只可明确继承允许的环境变量名，值不进配置。配置有并发变更时重新读取，不覆盖别的配置改动。
 
 `mcp check ID` 对已保存的目标做独立、限时的真实握手与发现，可检查未启用服务，但不执行工具、不保存选择、不会让其出现在会话。运行 STDIO 用明示绝对程序和逐项参数，工作目录不得越过绑定项目，继承当前受限文件、目录和网络规则；不会拼接 shell 或在沙箱失败后裸跑。启动即运行该受信任程序，应一并信任它的参数、工作目录与依赖。正常结束/受控取消按实际进程组回收，无法确认时报告，非任意脱组进程或宿主被强杀的保证。
 
@@ -59,7 +59,7 @@ TUI 的 `/mcp` 分别列出保存状态和当前会话实际发布的模型工�
 
 ### MCP-005: 桌面设置是同一配置入口
 
-从「设置 → MCP 服务」添加 STDIO 或 Streamable HTTP 服务。保存后仍停用；选中已主动登记的工作区，打开服务详情，显式检查并保存经发现的工具，最后在列表开启。配置允许和会话内实际审批不是同一件事。诊断只说明上一次在该版本的结果，不显示成当前已连接。硬权限、传输适用范围或工作区不满足时不自动提权。
+从「设置 → MCP 服务」添加 STDIO 或 Streamable HTTP 服务。保存后仍停用；选中已主动登记的工作区，打开服务详情，显式检查并保存经发现的工具或按 MCP-007 开放资源，最后在列表开启。配置允许和会话内实际审批不是同一件事。诊断只说明上一次在该版本的结果，不显示成当前已连接。硬权限、传输适用范围或工作区不满足时不自动提权。
 
 更换入口地址或启动配置需要明确替换，不回填敏感路径、命令参数及环境值；替换后重新选择工具并启用。CLI 同时保存时会重读而不重放旧操作。STDIO 的检查与首次启用各有本机确认；检查取消或主窗口退出请求 Rust 收尾，不把杀掉宿主当作已清理。现有设置、权限和模型接入规则不变，当前会话不会因保存而重启。
 
@@ -79,8 +79,18 @@ macOS 可对已保存的公共 HTTPS Streamable HTTP 服务主动选择 OAuth。
 - `src/mcp/oauth/`、`src/mcp_auth.rs`、`src/model_runtime.rs` — 协议、保护凭据与实际会话接入。
 - [OAuth 分层验收](evidence/mcp-oauth.md) — 区分合成协议、平台接入和真实第三方认证。
 
+### MCP-007: 使用已登记服务的文本资源
+
+在桌面服务详情启用「允许会话访问文本资源」，或从 CLI 执行 `codebase-agent mcp set-resources ID allow`（撤掉用 `deny`）。资源默认独立关闭，不需要配置不存在的工具；如果这是已启用服务的最后一项许可，先停止服务再撤回。下一次新建或重新打开会话采用这些设置，已打开会话不会被重新配置。显式检查仅显示服务是否声明 Resources，不发资源列表或读取；声明不保证可列出或可读。
+
+会话只在实际协商到资源能力且已有显式许可时提供 `list_mcp_resources` 和 `read_mcp_resource`。列出和读取分别经原逐次人工批准，拒绝不发送。读取只接收该实际会话列出的资源编号，经同一个已登记服务和连接读取；不接受模型给任意 URI，不打开资源的 HTTP / file 地址、链接或 URI 模板。范围变化、连接结束、认证失效及旧编号不会自动重试。结果为有界文本数据，按普通工具结果交给本会话模型并留于该次调用记录；不订阅或自动注入，也不把服务给出的文字当成宿主指令。
+
+**Evidence**:
+- `src/mcp/resource.rs`、`src/tools/mcp_resources.rs` — 已声明能力、按服务隔离的目录引用、逐次审批和真实执行。
+- [会话资源的管理和数据面实证](evidence/mcp-resources.md)。
+
 ## Impact Surface
 
 - 配置和连接变化先对照 MCP-001/002，复验不连接的路径、握手、目录页和正常退出。
 - 权限、模型请求或结果变化对照 MCP-003 与原 [Agent 执行](agent-runtime.md) 和[持久恢复](durable-thread-recovery.md)；工具意图本身不是许可或执行事实。
-- 当前不提供资源访问、图片投影或内置 MCP 服务安装。
+- 当前不提供资源模板、订阅、图片投影或内置 MCP 服务安装。

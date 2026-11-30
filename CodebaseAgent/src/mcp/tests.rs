@@ -12,6 +12,7 @@ fn validates_only_explicit_anonymous_endpoints() {
             transport: McpTransport::StreamableHttp,
             url: String::new(),
             enabled_tools: vec!["lookup".into()],
+            allow_resources: false,
         },
     );
     for allowed in [
@@ -203,6 +204,7 @@ async fn fixture(
                 transport: McpTransport::StreamableHttp,
                 url: format!("http://{address}/mcp"),
                 enabled_tools: vec!["lookup".into()],
+                allow_resources: false,
             },
         )]),
     };
@@ -538,4 +540,352 @@ async fn explicit_disabled_probe_reads_actual_catalog_without_calling_or_enablin
     assert!(!target.enabled);
     assert!(target.enabled_tools.is_empty());
     server.abort();
+}
+
+fn init_resources(request: &Request, capabilities: Value) -> String {
+    response(
+        "200 OK",
+        "Content-Type: application/json\r\nMcp-Session-Id: fixture-only\r\n",
+        json!({"jsonrpc":"2.0","id":request.body["id"],"result":{
+            "protocolVersion":"2025-11-25","capabilities":capabilities,
+            "serverInfo":{"name":"synth-resource","version":"1"}
+        }})
+        .to_string(),
+    )
+}
+
+fn resources_only(config: &mut McpConfig) {
+    let target = config.servers.get_mut("fixture").unwrap();
+    target.enabled_tools.clear();
+    target.allow_resources = true;
+}
+
+#[test]
+fn resources_opt_in_defaults_off_and_enabled_requires_a_capability() {
+    let old = r#"{"servers":{"fixture":{"transport":"streamable_http","url":"http://127.0.0.1/mcp","enabled_tools":["lookup"],"enabled":true}}}"#;
+    let mut config: McpConfig = serde_json::from_str(old).unwrap();
+    assert!(config.validate().is_ok());
+    assert!(!config.servers["fixture"].allow_resources);
+    assert!(
+        serde_json::to_value(&config).unwrap()["servers"]["fixture"]["allow_resources"].is_null()
+    );
+    resources_only(&mut config);
+    assert!(config.validate().is_ok());
+    assert_eq!(
+        serde_json::to_value(&config).unwrap()["servers"]["fixture"]["allow_resources"],
+        true
+    );
+    config.servers.get_mut("fixture").unwrap().allow_resources = false;
+    assert_eq!(config.validate(), Err(McpError::InvalidConfig));
+    config.servers.get_mut("fixture").unwrap().enabled = false;
+    assert!(config.validate().is_ok());
+}
+
+#[tokio::test]
+async fn resources_probe_is_passive_and_report_requires_successful_negotiation_and_cleanup() {
+    use crate::permissions::{NetworkPermission, PermissionSettings};
+    let (config, mut requests, server) = fixture(|request| {
+        if request.method == "DELETE" {
+            return Some(response("200 OK", "", ""));
+        }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => init_resources(request, json!({"resources":{"listChanged":true}})),
+            "notifications/initialized" => response("202 Accepted", "", ""),
+            _ => panic!("resource-only probe never uses a catalog or calls a resource"),
+        })
+    })
+    .await;
+    let allowed = PermissionSettings {
+        network: NetworkPermission::Allow,
+        include_temp: false,
+        ..PermissionSettings::default()
+    }
+    .resolve(&std::env::current_dir().unwrap(), &[])
+    .unwrap();
+    let mut target = config.servers["fixture"].clone();
+    target.enabled = false;
+    target.enabled_tools.clear();
+    assert!(!target.allow_resources);
+    let cancelled = TurnCancellation::new();
+    cancelled.cancel();
+    let failed = McpSession::probe_saved("fixture", &target, &allowed, &cancelled).await;
+    assert_eq!(failed.status, McpProbeStatus::Cancelled);
+    assert!(
+        serde_json::to_value(&failed)
+            .unwrap()
+            .get("resources")
+            .is_none()
+    );
+    assert!(requests.try_recv().is_err());
+    let report =
+        McpSession::probe_saved("fixture", &target, &allowed, &TurnCancellation::new()).await;
+    assert_eq!(report.status, McpProbeStatus::Available);
+    assert_eq!(report.cleanup, McpProbeCleanup::TransportClosed);
+    assert_eq!(report.resources, Some(McpResourceCapability::Advertised));
+    assert_eq!(
+        serde_json::to_value(&report).unwrap()["resources"],
+        "advertised"
+    );
+    assert!(report.tools.is_empty());
+    for method in ["initialize", "notifications/initialized"] {
+        assert_eq!(recv(&mut requests).await.body["method"], method);
+    }
+    assert_eq!(recv(&mut requests).await.method, "DELETE");
+    assert!(requests.try_recv().is_err());
+    server.abort();
+}
+
+#[tokio::test]
+async fn resources_live_lease_is_opaque_exact_same_owner_and_invalid_after_relist() {
+    const FIRST: &str = "file:///cba-synthetic-never-opened.txt";
+    const SECOND: &str = "https://resource.invalid/private?fixture=fake";
+    const IMAGE: &str = "test://binary";
+    let (mut config, mut requests, server) = fixture(|request| {
+        if request.method == "DELETE" {
+            return Some(response("200 OK", "", ""));
+        }
+        let method = request.body["method"].as_str().unwrap();
+        if method != "initialize" {
+            assert!(request.headers.contains("mcp-session-id: fixture-only"));
+            assert!(request.headers.contains("mcp-protocol-version: 2025-11-25"));
+        }
+        Some(match method {
+            "initialize" => init_resources(request, json!({"resources": {}, "tools":{}})),
+            "notifications/initialized" => response("202 Accepted", "", ""),
+            "resources/list" if request.body["params"]["cursor"].is_null() => json_response(
+                request,
+                json!({"resources":[
+                    {"uri": FIRST, "name": "Safe synthetic note", "mimeType": "text/plain",
+                     "description": SECOND, "icons":[{"src":SECOND}], "_meta":{"debug":SECOND}},
+                    {"uri": IMAGE, "name": "Binary", "mimeType": "image/png"}
+                ],"nextCursor":"private-page-marker"}),
+            ),
+            "resources/list" => {
+                assert_eq!(request.body["params"], json!({"cursor":"private-page-marker"}));
+                json_response(request, json!({"resources":[{"uri":SECOND,"name":SECOND}]}))
+            }
+            "resources/read" => {
+                assert_eq!(request.body["params"], json!({"uri":FIRST}));
+                json_response(
+                    request,
+                    json!({"contents":[{"uri":FIRST,"text":"Synthetic body","mimeType":"text/plain"}]}),
+                )
+            }
+            _ => panic!("unexpected resource-only request {method}"),
+        })
+    })
+    .await;
+    resources_only(&mut config);
+    let session = McpSession::new(config.clone()).unwrap();
+    let cancellation = TurnCancellation::new();
+    assert!(session.resource_servers().is_empty());
+    session.discover(&cancellation).await.unwrap();
+    assert!(session.specifications().is_empty());
+    assert_eq!(session.resource_servers()[0].server_id(), "fixture");
+    assert_eq!(
+        session.resource_servers()[0].transport_name(),
+        "streamable_http"
+    );
+    for method in ["initialize", "notifications/initialized"] {
+        assert_eq!(recv(&mut requests).await.body["method"], method);
+    }
+    assert!(
+        requests.try_recv().is_err(),
+        "no implicit list or read on discovery"
+    );
+    let guessed = format!("r_{}", "0".repeat(32));
+    assert!(session.resolve_resource_read("fixture", &guessed).is_none());
+    assert!(session.resolve_resource_read("fixture", FIRST).is_none());
+    assert!(session.resolve_resource_list("other").is_none());
+    let list = session.resolve_resource_list("fixture").unwrap();
+    assert_eq!(
+        list.approval_tag(),
+        session
+            .resolve_resource_list("fixture")
+            .unwrap()
+            .approval_tag()
+    );
+    let other = McpSession::new(config).unwrap();
+    other.discover(&cancellation).await.unwrap();
+    for method in ["initialize", "notifications/initialized"] {
+        assert_eq!(recv(&mut requests).await.body["method"], method);
+    }
+    assert_ne!(
+        list.approval_tag(),
+        other
+            .resolve_resource_list("fixture")
+            .unwrap()
+            .approval_tag()
+    );
+    let stale = other.execute_resource(&list, &cancellation).await;
+    assert_mcp_failure(&stale, "McpStaleResource", false, false);
+    assert!(requests.try_recv().is_err());
+
+    let output = session.execute_resource(&list, &cancellation).await;
+    assert!(!output.is_error(), "{}", output.content());
+    for hidden in [FIRST, SECOND, IMAGE, "private-page-marker"] {
+        assert!(!output.content().contains(hidden));
+    }
+    let rows: Value = serde_json::from_str(output.content()).unwrap();
+    assert_eq!(rows["resources"][0]["name"], "Safe synthetic note");
+    assert_eq!(rows["resources"][0]["readable"], true);
+    assert_eq!(rows["resources"][1]["readable"], false);
+    assert!(rows["resources"][2].get("name").is_none());
+    assert!(rows.get("truncated").is_none());
+    let id = rows["resources"][0]["id"].as_str().unwrap();
+    let image = rows["resources"][1]["id"].as_str().unwrap();
+    assert!(session.resolve_resource_read("fixture", image).is_none());
+    assert!(other.resolve_resource_read("fixture", id).is_none());
+    let read = session.resolve_resource_read("fixture", id).unwrap();
+    assert_eq!(
+        read.approval_tag(),
+        session
+            .resolve_resource_read("fixture", id)
+            .unwrap()
+            .approval_tag()
+    );
+    let text = session.execute_resource(&read, &cancellation).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(text.content()).unwrap(),
+        json!({"id":id,"text":"Synthetic body","mime_type":"text/plain"})
+    );
+    for method in ["resources/list", "resources/list", "resources/read"] {
+        assert_eq!(recv(&mut requests).await.body["method"], method);
+    }
+    assert!(
+        !session
+            .execute_resource(&list, &cancellation)
+            .await
+            .is_error()
+    );
+    for method in ["resources/list", "resources/list"] {
+        assert_eq!(recv(&mut requests).await.body["method"], method);
+    }
+    assert!(session.resolve_resource_read("fixture", id).is_none());
+    assert_mcp_failure(
+        &session.execute_resource(&read, &cancellation).await,
+        "McpStaleResource",
+        false,
+        false,
+    );
+    assert!(requests.try_recv().is_err(), "retired handle never sent");
+    session.shutdown().await;
+    other.shutdown().await;
+    assert_eq!(recv(&mut requests).await.method, "DELETE");
+    assert_eq!(recv(&mut requests).await.method, "DELETE");
+    assert!(session.resource_servers().is_empty());
+    server.abort();
+}
+
+fn assert_mcp_failure(result: &ToolResult, code: &str, started: bool, unconfirmed: bool) {
+    assert!(result.is_error(), "{:?}", result);
+    let error: Value = serde_json::from_str(result.content()).unwrap();
+    assert_eq!(error["error"]["code"], code);
+    assert_eq!(error["started"], started);
+    assert_eq!(error["result_unconfirmed"], unconfirmed);
+}
+
+#[tokio::test]
+async fn resources_bounded_pages_never_expose_raw_cursors_or_query_more_than_budget() {
+    let pages = Arc::new(AtomicUsize::new(0));
+    let count = pages.clone();
+    let (mut config, _, server) = fixture(move |request| {
+        if request.method == "DELETE" {
+            return Some(response("200 OK", "", ""));
+        }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => init_resources(request, json!({"resources": {}})),
+            "notifications/initialized" => response("202 Accepted", "", ""),
+            "resources/list" => {
+                let page = count.fetch_add(1, Ordering::SeqCst) + 1;
+                json_response(request, json!({
+                    "resources": [{"uri":format!("test://only/{page}"),"name":format!("Record {page}")}],
+                    "nextCursor":format!("private-cursor-{page}")
+                }))
+            }
+            _ => panic!("unexpected resource method"),
+        })
+    })
+    .await;
+    resources_only(&mut config);
+    let session = McpSession::new(config).unwrap();
+    let cancellation = TurnCancellation::new();
+    session.discover(&cancellation).await.unwrap();
+    let list = session.resolve_resource_list("fixture").unwrap();
+    let output = session.execute_resource(&list, &cancellation).await;
+    let result: Value = serde_json::from_str(output.content()).unwrap();
+    assert_eq!(result["truncated"], true);
+    assert_eq!(result["resources"].as_array().unwrap().len(), 8);
+    assert_eq!(pages.load(Ordering::SeqCst), 8);
+    assert!(!output.content().contains("private-cursor"));
+    session.shutdown().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn resources_reject_mismatched_binary_and_oversized_results_and_retire_leases() {
+    for (contents, code) in [
+        (
+            json!([{"uri":"test://different","text":"mismatched"}]),
+            "McpProtocolError",
+        ),
+        (
+            json!([{"uri":"test://bound","text":"smuggled","blob":null}]),
+            "McpUnsupportedOutput",
+        ),
+        (
+            json!([{"uri":"test://bound","mimeType":"image/svg+xml","text":"not supported"}]),
+            "McpUnsupportedOutput",
+        ),
+        (
+            json!([{"uri":"test://bound","text":"z".repeat(32 * 1024)}]),
+            "McpOutputTooLarge",
+        ),
+    ] {
+        let (mut config, mut requests, server) = fixture(move |request| {
+            if request.method == "DELETE" {
+                return Some(response("200 OK", "", ""));
+            }
+            Some(match request.body["method"].as_str().unwrap() {
+                "initialize" => init_resources(request, json!({"resources": {}})),
+                "notifications/initialized" => response("202 Accepted", "", ""),
+                "resources/list" => json_response(
+                    request,
+                    json!({"resources":[{"uri":"test://bound","name":"Fixture"}]}),
+                ),
+                "resources/read" => json_response(request, json!({"contents":contents})),
+                _ => panic!("unexpected resource method"),
+            })
+        })
+        .await;
+        resources_only(&mut config);
+        let session = McpSession::new(config).unwrap();
+        let cancellation = TurnCancellation::new();
+        session.discover(&cancellation).await.unwrap();
+        let list = session.resolve_resource_list("fixture").unwrap();
+        let output = session.execute_resource(&list, &cancellation).await;
+        let result: Value = serde_json::from_str(output.content()).unwrap();
+        let id = result["resources"][0]["id"].as_str().unwrap();
+        let read = session.resolve_resource_read("fixture", id).unwrap();
+        let result = session.execute_resource(&read, &cancellation).await;
+        assert_mcp_failure(&result, code, true, false);
+        for raw in ["test://", "mismatched", "smuggled"] {
+            assert!(!result.content().contains(raw));
+        }
+        assert!(session.resource_servers().is_empty());
+        assert!(session.resolve_resource_list("fixture").is_none());
+        assert!(session.resolve_resource_read("fixture", id).is_none());
+        session.shutdown().await;
+        for method in [
+            "initialize",
+            "notifications/initialized",
+            "resources/list",
+            "resources/read",
+        ] {
+            assert_eq!(recv(&mut requests).await.body["method"], method);
+        }
+        assert_eq!(recv(&mut requests).await.method, "DELETE");
+        assert!(requests.try_recv().is_err());
+        server.abort();
+    }
 }

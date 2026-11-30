@@ -10,6 +10,7 @@ mcp-panel-config-empty = 沒有設定 MCP 服務。
 mcp-panel-enabled = 設定中啟用
 mcp-panel-disabled = 設定中停用
 mcp-panel-allowlist = 允許的工具名稱
+mcp-panel-resources-allowed = 設定已允許資源存取
 mcp-panel-next-session = 儲存的變更在新建或重新開啟工作階段時生效，不會變更目前工作階段。
 mcp-panel-no-probe = 本頁面不啟動服務，也不檢查連線。
 mcp-panel-help = ↑↓ / PgUp PgDn 捲動 · Esc 關閉

@@ -51,13 +51,15 @@ cli-mcp-usage = 用法：codebase-agent mcp [--config PATH] [--repo DIR] <命令
     check ID [--json]
     login ID | logout ID
     set-tools ID TOOL... | set-tools ID --clear
+    set-resources ID allow|deny
     enable ID | disable ID | remove ID
     保存不会启动服务。检查只发现工具，不会调用工具。
 cli-mcp-workspace-unavailable = 无法打开 MCP 工作区。请用 --repo 选择可用的项目文件夹。
 cli-mcp-config-path-unavailable = 无法确定 MCP 配置文件的位置。
 cli-mcp-settings-error =
     { $code ->
-        [mcp_tools_required] 请先用 set-tools 选择至少一个工具，再启用服务。
+        [mcp_tools_required] 启用前请用 set-tools 选择工具，或用 set-resources 允许读取资源。
+        [mcp_stop_before_revoking] 请先停用服务，再移除最后一项授权。
         [version_conflict] 其他客户端已修改配置。请重新读取后再试。
         [mcp_server_exists] 已有同一 ID 的服务配置。
         [mcp_server_not_found] 找不到该 ID 对应的已保存服务。
@@ -75,7 +77,10 @@ cli-mcp-list-entry =
     { $id }（{ $transport }）· { $destination } · { $state ->
         [enabled] 已启用
        *[disabled] 未启用
-    } · 未检查 · 已选工具：{ $count }
+    } · 未检查 · 已选工具：{ $count } · 资源访问: { $resources ->
+        [allowed] 配置允许
+       *[denied] 配置拒绝
+    }
 cli-mcp-cancel-handler-unavailable = 无法准备取消操作，未开始 MCP 检查。
 cli-mcp-check-summary =
     检查：{ $status ->
@@ -92,12 +97,18 @@ cli-mcp-check-summary =
     }。
 cli-mcp-check-reason = 原因：{ $code }
 cli-mcp-check-tools = 发现工具：{ $count }。未调用工具，也未更改配置。
+cli-mcp-check-resources =
+    资源能力: { $declaration ->
+        [advertised] 服务已声明
+       *[not-advertised] 服务未声明
+    }. 本次检查未列出或读取资源。
 cli-mcp-check-unsupported-schema = { $name }（不支持此参数结构）
 cli-mcp-check-no-availability = 本次检查未能确认服务可用。
 cli-mcp-settings-saved =
     { $action ->
         [add] 配置已保存，服务未启用、未检查。
         [set-tools] 工具选择已保存，未检查或启动服务。
+        [set-resources] 资源访问设置已保存。未检查或启动服务。
         [enable] 已在配置中启用，未检查或启动服务。
         [disable] 已在配置中停用，保留服务定义和工具选择。
        *[remove] 已从配置中移除服务定义。

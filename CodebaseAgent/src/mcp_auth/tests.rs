@@ -297,6 +297,7 @@ async fn mcp_oauth_failed_config_cas_keeps_old_grant_but_confirmed_binding_aba_c
                 }),
             }),
             enabled_tools: None,
+            allow_resources: None,
         },
         Some(&f.vault),
     )
@@ -331,4 +332,37 @@ fn mcp_oauth_browser_input_is_https_and_cannot_carry_a_local_or_credential_url()
     ] {
         assert_eq!(checked_browser_url(rejected), Err(OAuthError::PolicyDenied));
     }
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn mcp_resource_grant_edit_keeps_existing_oauth_binding_and_epoch() {
+    let f = Fixture::new();
+    let cancel = TurnCancellation::new();
+    f.install(None);
+    let epoch = f
+        .vault
+        .access(&f.binding, &cancel)
+        .await
+        .unwrap()
+        .unwrap()
+        .grant_epoch();
+    let edit = |allow| Edit::Update {
+        id: "fixture".into(),
+        destination: None,
+        enabled_tools: None,
+        allow_resources: Some(allow),
+    };
+    let on =
+        mcp_management::apply_with_auth(&f.store, &f.version, edit(true), Some(&f.vault)).unwrap();
+    let row = on.servers.iter().find(|row| row.id == "fixture").unwrap();
+    assert!(row.allow_resources && row.enabled);
+    assert_eq!(row.authorization, Some(AuthorizationStatus::Authorized));
+    assert!(f.vault.current(&f.binding, epoch).await.unwrap());
+    let off = mcp_management::apply_with_auth(&f.store, &on.version, edit(false), Some(&f.vault))
+        .unwrap();
+    let row = off.servers.iter().find(|row| row.id == "fixture").unwrap();
+    assert!(!row.allow_resources && row.enabled);
+    assert!(f.vault.current(&f.binding, epoch).await.unwrap());
+    assert_eq!(f.memory.clears.load(Ordering::Relaxed), 0);
 }

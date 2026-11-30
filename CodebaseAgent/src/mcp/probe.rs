@@ -46,11 +46,21 @@ pub enum McpProbeCleanup {
     Unconfirmed,
 }
 
+/// The actual negotiated declaration, not opt-in, directory contents or auth status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum McpResourceCapability {
+    Advertised,
+    NotAdvertised,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpProbeReport {
     pub status: McpProbeStatus,
     pub tools: Vec<McpProbeTool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resources: Option<McpResourceCapability>,
     pub code: Option<&'static str>,
     pub cleanup: McpProbeCleanup,
 }
@@ -71,6 +81,7 @@ impl McpProbeReport {
                 _ => McpProbeStatus::Unavailable,
             },
             tools: vec![],
+            resources: None,
             code: Some(error.code()),
             cleanup,
         }
@@ -147,6 +158,7 @@ impl McpSession {
             auth.as_ref(),
             &Handle::current(),
             cancellation,
+            false,
         ) {
             Ok(connection) => connection,
             Err(McpError::CleanupUnconfirmed) => {
@@ -158,11 +170,20 @@ impl McpSession {
             Err(error) => return McpProbeReport::failed(error, McpProbeCleanup::NotStarted),
         };
         connection.observe_probe_challenge();
+        let inspect = async {
+            let negotiated = connection.initialize().await?;
+            let tools = if negotiated.tools {
+                collect_listing(&connection, negotiated.bytes).await?
+            } else {
+                Vec::new()
+            };
+            Ok((tools, negotiated.resources))
+        };
         let result = tokio::select! {
             biased;
             _ = cancellation.cancelled() => Err(McpError::Cancelled),
             _ = tokio::time::sleep_until(deadline) => Err(McpError::Timeout),
-            result = collect_listing(&connection) => result,
+            result = inspect => result,
         };
         connection.close(false, true);
         let cleanup = tokio::time::timeout(CLOSE_TIMEOUT, connection.wait_closed())
@@ -173,7 +194,7 @@ impl McpSession {
         }
         match result {
             Err(error) => McpProbeReport::failed(error, cleanup),
-            Ok(listed) => {
+            Ok((listed, resources)) => {
                 let tools = listed
                     .into_iter()
                     .map(|tool| McpProbeTool {
@@ -187,6 +208,11 @@ impl McpSession {
                 McpProbeReport {
                     status: McpProbeStatus::Available,
                     tools,
+                    resources: Some(if resources {
+                        McpResourceCapability::Advertised
+                    } else {
+                        McpResourceCapability::NotAdvertised
+                    }),
                     code: None,
                     cleanup,
                 }

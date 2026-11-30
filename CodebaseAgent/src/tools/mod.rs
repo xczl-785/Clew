@@ -17,6 +17,7 @@ mod command_policy;
 mod editing;
 mod execution;
 mod find_files;
+mod mcp_resources;
 #[cfg(any(windows, target_os = "macos"))]
 mod run_command;
 mod web;
@@ -366,8 +367,8 @@ pub trait ToolExecutor {
     }
 }
 
-fn is_mcp_alias(name: &str) -> bool {
-    name.starts_with("mcp__")
+fn is_mcp_operation(name: &str) -> bool {
+    name.starts_with("mcp__") || mcp_resources::is_operation(name)
 }
 
 #[derive(Clone)]
@@ -480,17 +481,28 @@ impl ToolRegistry {
 
     fn mcp_specs(&self) -> Vec<ToolSpec> {
         self.mcp_access().map_or_else(Vec::new, |(mcp, _, _)| {
-            mcp.specifications()
+            let mut specs: Vec<_> = mcp
+                .specifications()
                 .into_iter()
                 .filter_map(|spec| {
                     let tool = mcp.resolve(spec.name())?;
-                    self.mcp_permission_scope(&tool).ok()?;
+                    self.mcp_permission_scope(tool.uses_network()).ok()?;
                     Some(
                         spec.with_concurrency(ToolConcurrency::Exclusive)
                             .with_execution_kind(ToolExecutionKind::Worker),
                     )
                 })
-                .collect()
+                .collect();
+            let servers = mcp
+                .resource_servers()
+                .into_iter()
+                .filter_map(|server| {
+                    self.mcp_permission_scope(server.uses_network()).ok()?;
+                    Some(server.server_id().to_owned())
+                })
+                .collect();
+            specs.extend(mcp_resources::specifications(servers));
+            specs
         })
     }
 
@@ -906,7 +918,7 @@ impl ToolExecutor for ToolRegistry {
         context: &ToolCallContext<'_>,
         cancellation: TurnCancellation,
     ) -> Option<ToolAuthorizationFuture> {
-        if is_mcp_alias(name) {
+        if is_mcp_operation(name) {
             return Some(self.authorize_mcp(name, args, context, cancellation));
         }
         self.authorize_call(name, args, context, cancellation)
@@ -935,7 +947,7 @@ impl ToolExecutor for ToolRegistry {
         context: ToolCallContext<'_>,
         authorization: &crate::approvals::Authorization,
     ) -> ToolJob {
-        if is_mcp_alias(name) {
+        if is_mcp_operation(name) {
             return self.prepare_authorized_mcp(name, args, &context, authorization);
         }
         let _ = args;

@@ -46,6 +46,8 @@ function sendChat(res, delta, finishReason) {
 export async function newMcpDesktopFixture() {
   const app = await newFixture();
   const counts = { hello: 0, ready: 0, list: 0, call: 0, delete: 0 };
+  const resources = { hello: 0, ready: 0, delete: 0 };
+  let failResourcesOnce = false;
   const snapshots = [];
   const faults = [];
   let failInitOnce = false;
@@ -61,6 +63,45 @@ export async function newMcpDesktopFixture() {
     try {
       assert.equal(req.socket.remoteAddress, "127.0.0.1");
       assert.equal(req.headers.authorization, undefined);
+      if (req.url === "/mcp-resources") {
+        const resourceSession = "qa-resources-only-session";
+        if (req.method === "DELETE") {
+          assert.equal(req.headers["mcp-session-id"], resourceSession);
+          resources.delete++;
+          return res.writeHead(204).end();
+        }
+        assert.equal(req.method, "POST");
+        const body = await decode(req);
+        assert.equal(body.jsonrpc, "2.0");
+        if (body.method === "initialize") {
+          resources.hello++;
+          if (failResourcesOnce) {
+            failResourcesOnce = false;
+            return res.writeHead(503).end("resource-check-private-detail");
+          }
+          return json(
+            res,
+            {
+              jsonrpc: "2.0",
+              id: body.id,
+              result: {
+                protocolVersion: "2025-11-25",
+                serverInfo: { name: "qa-resources-only", version: "1" },
+                capabilities: { resources: {} },
+              },
+            },
+            { "MCP-Session-Id": resourceSession },
+          );
+        }
+        assert.equal(req.headers["mcp-session-id"], resourceSession);
+        assert.equal(
+          body.method,
+          "notifications/initialized",
+          "Settings must not list tools/resources or read resources",
+        );
+        resources.ready++;
+        return res.writeHead(202).end();
+      }
       if (req.url === "/mcp") {
         if (req.method === "DELETE") {
           assert.equal(req.headers["mcp-session-id"], sessionId);
@@ -214,6 +255,10 @@ export async function newMcpDesktopFixture() {
       origin,
       counts,
       snapshots,
+      resources,
+      failNextResourceCheck: () => {
+        failResourcesOnce = true;
+      },
       faults,
       failNextCheck: () => {
         failInitOnce = true;

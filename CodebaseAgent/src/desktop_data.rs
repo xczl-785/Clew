@@ -364,7 +364,12 @@ fn write_reply(result: Reply) -> ExitCode {
                 "invalid_mcp_edit" => "Check the MCP service fields and selected tool names.",
                 "mcp_server_exists" => "An MCP service with that identity already exists.",
                 "mcp_server_not_found" => "The saved MCP service was not found.",
-                "mcp_tools_required" => "Select at least one MCP tool before enabling the service.",
+                "mcp_tools_required" => {
+                    "Select an MCP tool or allow resources before enabling the service."
+                }
+                "mcp_stop_before_revoking" => {
+                    "Stop this MCP service before removing its last configured grant."
+                }
                 "mcp_policy_unavailable" => "The restricted MCP workspace policy is unavailable.",
                 _ => "The requested local data is unavailable or the request is invalid.",
             };
