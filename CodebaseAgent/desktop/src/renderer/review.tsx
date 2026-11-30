@@ -114,9 +114,11 @@ export function ReviewPane({
   project,
   close,
   onNote,
+  inert,
 }: {
   project: Project;
   close: () => void;
+  inert?: boolean;
   onNote: (s: string) => void;
 }) {
   const [refresh, tick] = useState(0);
@@ -244,7 +246,11 @@ export function ReviewPane({
   }
 
   return (
-    <aside className="review-panel review-polish" aria-label="改动审阅">
+    <aside
+      className="review-panel review-polish"
+      aria-label="改动审阅"
+      inert={inert}
+    >
       <header className="pane-head review-bar">
         <h2 className="review-tab">
           <Icon n="diff" size={16} />
