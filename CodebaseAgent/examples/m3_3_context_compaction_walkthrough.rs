@@ -154,7 +154,7 @@ fn event_names(path: &PathBuf) -> Result<Vec<String>, String> {
 
 fn trace_event_json(record: &codebase_agent::TraceRecord) -> Value {
     match record.event() {
-        TraceEvent::TurnStarted => json!({ "event": "turn_started" }),
+        TraceEvent::TurnStarted { .. } => json!({ "event": "turn_started" }),
         TraceEvent::ContextLimitReached {
             limit_bytes,
             actual_bytes,
@@ -172,6 +172,7 @@ fn trace_event_json(record: &codebase_agent::TraceRecord) -> Value {
 
 fn history_entry_json(entry: &HistoryEntry) -> Value {
     match entry {
+        HistoryEntry::WorldState(_) => json!({ "kind": "world_state" }),
         HistoryEntry::SkillContext(context) => {
             json!({"kind":"skill_context","content":context.model_content()})
         }
