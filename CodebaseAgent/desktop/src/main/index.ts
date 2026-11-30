@@ -4,8 +4,10 @@ import {
   dialog,
   ipcMain,
   Menu,
+  nativeTheme,
   session,
   shell,
+  systemPreferences,
 } from "electron";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -29,8 +31,8 @@ import {
 } from "./workspace-review.ts";
 import type { Decision, PublicFrame, Session, ShellUI } from "../shared.ts";
 
-const html = path.join(__dirname, "renderer", "index.html"),
-  viewURL = pathToFileURL(html).href;
+const html = path.join(__dirname, "renderer", "index.html");
+let viewURL = pathToFileURL(html).href;
 const exe =
   process.platform === "win32" ? "codebase-agent.exe" : "codebase-agent";
 const bin = app.isPackaged
@@ -392,7 +394,10 @@ function routes() {
     },
     release: (id) => release(text(id, 128)),
     readUI: () => store.ui(),
-    saveUI: (ui: ShellUI) => store.saveUI(ui),
+    saveUI: async (ui: ShellUI) => {
+      await store.saveUI(ui);
+      syncWindowCaption?.();
+    },
     reviewFiles: (k) => reviewFiles(project(k).path),
     reviewPatch: (k, file) => reviewPatch(project(k).path, text(file, 4096)),
     openReviewFile: (k, file) =>
@@ -411,16 +416,32 @@ function routes() {
       return handler(...args);
     });
 }
+let syncWindowCaption: (() => void) | undefined;
+
+function captionPalette() {
+  if (nativeTheme.shouldUseHighContrastColors) {
+    return {
+      color: systemPreferences.getColor("window"),
+      symbolColor: systemPreferences.getColor("window-text"),
+    };
+  }
+  const theme = store.ui().theme;
+  const dark =
+    theme === "dark" || (theme !== "light" && nativeTheme.shouldUseDarkColors);
+  return { color: "#00000000", symbolColor: dark ? "#e6eaf0" : "#1d2026" };
+}
+
 function createWindow() {
-  win = new BrowserWindow({
+  const windows = process.platform === "win32";
+  const options: Electron.BrowserWindowConstructorOptions = {
     width: 1330,
     height: 870,
     minWidth: 680,
     minHeight: 510,
     show: false,
     title: "CBA Desktop",
-    // Keep the native caption and menu roles; reveal the menu row with Alt.
-    ...(process.platform === "win32" ? { autoHideMenuBar: true } : {}),
+    // Keep application menu roles/Alt distinct from the native caption buttons.
+    ...(windows ? { autoHideMenuBar: true } : {}),
     backgroundColor: "#191a1c",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
@@ -431,8 +452,55 @@ function createWindow() {
       webSecurity: true,
       devTools: !app.isPackaged,
     },
-  });
-  const w = win;
+  };
+  // Accessibility, explicit recovery, or a rejected native overlay start
+  // all use the same standard caption. No fallback is attempted after load.
+  let candidate: BrowserWindow | undefined;
+  let palette: ReturnType<typeof captionPalette> | undefined;
+  if (windows && !app.commandLine.hasSwitch("cba-native-titlebar")) {
+    try {
+      if (!nativeTheme.shouldUseHighContrastColors) {
+        const colors = captionPalette();
+        candidate = new BrowserWindow({
+          ...options,
+          titleBarStyle: "hidden",
+          titleBarOverlay: colors,
+        });
+        palette = colors;
+      }
+    } catch {
+      // BrowserWindow has not been shown; retry only its normal constructor.
+    }
+  }
+  const w = (win = candidate ?? new BrowserWindow(options));
+  const overlay = !!candidate;
+  const url = pathToFileURL(html);
+  if (overlay) url.searchParams.set("cba-window", "overlay");
+  viewURL = url.href;
+  if (palette) {
+    let current = palette;
+    const update = () => {
+      if (w.isDestroyed()) return;
+      try {
+        const next = captionPalette();
+        if (
+          current.color === next.color &&
+          current.symbolColor === next.symbolColor
+        )
+          return;
+        w.setTitleBarOverlay(next);
+        current = next;
+      } catch {
+        // A cosmetic update must not break draft or theme persistence.
+      }
+    };
+    syncWindowCaption = update;
+    nativeTheme.on("updated", update);
+    w.once("closed", () => {
+      nativeTheme.removeListener("updated", update);
+      syncWindowCaption = undefined;
+    });
+  }
   w.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   w.webContents.on("will-navigate", (event) => event.preventDefault());
   w.webContents.on("will-attach-webview", (event) => event.preventDefault());
@@ -450,7 +518,9 @@ function createWindow() {
     win = null;
     void shutdown();
   });
-  void w.loadFile(html).catch(() => {
+  // The IPC check still binds to this exact, main-created local URL. The
+  // query carries only a presentation mode; it never widens sender trust.
+  void (overlay ? w.loadURL(viewURL) : w.loadFile(html)).catch(() => {
     void shutdown();
   });
 }

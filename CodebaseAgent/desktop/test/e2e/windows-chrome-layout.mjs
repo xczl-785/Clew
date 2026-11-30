@@ -1,0 +1,157 @@
+// Layout/DOM regression only; not a Windows native window simulation.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import { chromium } from "playwright-core";
+
+const bin = process.env.CBA_CHROME_BIN;
+if (!bin) throw Error("Set CBA_CHROME_BIN to an installed Chromium or Chrome.");
+const css = await readFile(
+  new URL("../../dist/renderer/index.css", import.meta.url),
+  "utf8",
+);
+const bundle = await build({
+  absWorkingDir: fileURLToPath(new URL("../..", import.meta.url)),
+  entryPoints: ["src/renderer/windows-chrome.ts"],
+  bundle: true,
+  outfile: "out.js",
+  write: false,
+});
+const js = bundle.outputFiles.find((f) => f.path.endsWith(".js")).text;
+const browser = await chromium.launch({
+  executablePath: bin,
+  headless: true,
+  args: ["--disable-background-networking", "--disable-component-update"],
+});
+try {
+  const page = await browser.newPage({
+    viewport: { width: 1330, height: 810 },
+  });
+  await page.route("**/*", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<div id="root"><div class="app nav-on" style="--userreview:250px">
+      <button class="sidebar-toggle ib">侧栏</button>
+      <nav class="sidebar nav-workbench"><header class="brand">CBA</header></nav>
+      <main class="conversation"><div class="thread-head">
+        <div class="title-block"><h1>当前会话</h1></div>
+        <div class="thread-actions"><button class="ib">⋯</button><button class="review-entry">更改</button></div>
+      </div></main>
+      <aside class="review-panel review-polish"><header class="pane-head review-bar">
+        <h2 class="review-tab">更改</h2><span class="grow"></span>
+        <button class="ib">刷新</button><button class="ib">关闭</button>
+      </header></aside>
+      <dialog><input aria-label="测试对话框"></dialog>
+    </div></div>`,
+    }),
+  );
+  await page.addInitScript(() => {
+    const winOverlay = new EventTarget();
+    Object.assign(winOverlay, {
+      visible: false,
+      blockedRight: 138,
+      offsetX: 0,
+      height: 32,
+      getTitlebarAreaRect() {
+        return {
+          x: this.offsetX,
+          y: 0,
+          width: innerWidth - this.blockedRight - this.offsetX,
+          height: this.height,
+        };
+      },
+    });
+    Object.defineProperty(navigator, "windowControlsOverlay", {
+      value: winOverlay,
+    });
+  });
+  const mode = () =>
+    page.locator("html").getAttribute("data-cba-window-chrome");
+  const drag = (selector) =>
+    page.locator(selector).evaluate((el) => {
+      const style = getComputedStyle(el);
+      return (
+        style.getPropertyValue("app-region") ||
+        style.getPropertyValue("-webkit-app-region")
+      );
+    });
+  const setOverlay = (patch) =>
+    page.evaluate((p) => {
+      Object.assign(navigator.windowControlsOverlay, p);
+      navigator.windowControlsOverlay.dispatchEvent(
+        new Event("geometrychange"),
+      );
+    }, patch);
+  const box = (selector) => page.locator(selector).boundingBox();
+  const title = ".thread-head .title-block";
+  const close = ".review-bar button:last-child";
+  const constrain = async (selector, width, reserve) => {
+    const r = await box(selector);
+    assert.ok(
+      r.x + r.width <= width - reserve,
+      JSON.stringify({ selector, r, reserve }),
+    );
+  };
+
+  await page.goto("https://cba-fixture.test/");
+  await page.addStyleTag({ content: css });
+  await page.addScriptTag({ content: js });
+  await setOverlay({ visible: true });
+  assert.equal(await mode(), null);
+  assert.equal((await box(".app")).y, 0);
+  assert.notEqual(await drag(title), "drag");
+
+  await page.goto("https://cba-fixture.test/?cba-window=overlay");
+  await page.addStyleTag({ content: css });
+  await page.addStyleTag({
+    content:
+      ":root[data-cba-window-chrome]{--cba-caption-bottom:32px;--cba-caption-right:138px}",
+  });
+  await page.addScriptTag({ content: js });
+  assert.equal(await mode(), "inset");
+  assert.equal((await box(".app")).y, 48);
+  await setOverlay({ visible: true });
+  assert.equal(await mode(), "inline");
+  assert.equal((await box(".app")).y, 0);
+  assert.equal(await drag(title), "drag");
+  assert.notEqual(await drag(".thread-actions"), "drag");
+  await constrain(".review-entry", 1330, 138);
+
+  await page.locator(".app").evaluate((app) => app.classList.add("review-on"));
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    await constrain(close, 1330, 138);
+    assert.equal((await box(".review-bar")).y, 0);
+  }
+  await page.locator("dialog").evaluate((d) => d.showModal());
+  assert.notEqual(await drag(title), "drag");
+  await page.locator("dialog").evaluate((d) => d.close());
+
+  await page.setViewportSize({ width: 680, height: 510 });
+  await setOverlay({ visible: true });
+  await constrain(close, 680, 138);
+  assert.equal((await box(".review-bar")).y, 0);
+  assert.ok((await box(".thread-head")).y > 0);
+  assert.notEqual(await drag(title), "drag");
+  assert.equal(await drag(".review-bar .grow"), "drag");
+  await page
+    .locator(".app")
+    .evaluate((app) => app.setAttribute("data-nav-drawer", "true"));
+  assert.notEqual(await drag(".review-bar .grow"), "drag");
+  await page.emulateMedia({ forcedColors: "active" });
+  await constrain(close, 680, 138);
+
+  await setOverlay({ offsetX: 68 });
+  assert.equal(await mode(), "inset");
+  assert.equal((await box(".app")).y, 48);
+  await setOverlay({ offsetX: 0, blockedRight: 177 });
+  assert.equal(await mode(), "inset");
+  await setOverlay({ blockedRight: 138 });
+  assert.equal(await mode(), "inline");
+  console.log(
+    "PASS: Windows chrome DOM geometry, compact review, drawer/dialog and native-mode fallback",
+  );
+} finally {
+  await browser.close();
+}

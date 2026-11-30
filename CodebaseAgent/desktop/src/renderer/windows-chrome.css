@@ -1,0 +1,104 @@
+/*
+ * An ordinary caption has no data attribute. Electron's native buttons
+ * remain outside HTML; only the Windows Overlay presentation consumes the
+ * reported safe area. CSS env follows per-monitor DPI and maximize changes.
+ */
+:root[data-cba-window-chrome] {
+  --cba-caption-bottom: calc(
+    env(titlebar-area-y, 0px) + env(titlebar-area-height, 0px)
+  );
+  --cba-caption-right: max(
+    0px,
+    calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 0px))
+  );
+}
+
+/* Safe until usable geometry arrives; does not persist in the normal layout. */
+:root[data-cba-window-chrome="inset"] #root {
+  padding-top: max(48px, var(--cba-caption-bottom));
+}
+
+:root[data-cba-window-chrome="inline"] {
+  --desk-titlebar: max(48px, var(--cba-caption-bottom));
+}
+
+/* The rightmost part of the existing top row yields to the system buttons. */
+:root[data-cba-window-chrome="inline"]
+  .app:not(.review-on)
+  .conversation
+  .thread-head {
+  padding-right: calc(16px + var(--cba-caption-right));
+}
+:root[data-cba-window-chrome="inline"]
+  .app.review-on
+  .review-polish
+  .review-bar {
+  height: var(--desk-titlebar);
+  padding-right: calc(12px + var(--cba-caption-right));
+}
+
+/* Drag only inert presentation surfaces, not controls, splitters, input,
+ * or the app underneath a native HTML dialog or open narrow drawer. */
+:root[data-cba-window-chrome="inline"]
+  .app:where(:not([data-nav-drawer="true"]):not(:has(dialog:modal)))
+  .thread-head
+  .title-block,
+:root[data-cba-window-chrome="inline"]
+  .app:where(:not([data-nav-drawer="true"]):not(:has(dialog:modal)))
+  .review-bar
+  .grow {
+  align-self: stretch;
+  align-items: center;
+  app-region: drag;
+  user-select: none;
+}
+:root[data-cba-window-chrome="inline"]
+  :is(.sidebar-toggle, .thread-actions, .review-bar button) {
+  app-region: no-drag;
+}
+
+@media (min-width: 751px) {
+  /* The review split can shrink to 250px. Keep both actions available at
+   * that size even at the largest inline caption reservation. */
+  @container (max-width: 320px) {
+    :root[data-cba-window-chrome="inline"]
+      .app.review-on
+      .review-polish
+      .review-bar {
+      padding-left: 8px;
+      padding-right: calc(8px + var(--cba-caption-right));
+    }
+    :root[data-cba-window-chrome="inline"]
+      .app.review-on
+      .review-bar
+      .review-tab {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    :root[data-cba-window-chrome="inline"] .app.review-on .review-bar .ib {
+      width: 26px;
+    }
+  }
+}
+
+@media (max-width: 750px) {
+  :root[data-cba-window-chrome="inline"]
+    .app.review-on
+    .review-polish
+    .review-bar {
+    height: max(36px, var(--cba-caption-bottom));
+  }
+  /* The lower conversation header in the stacked review is not a caption. */
+  :root[data-cba-window-chrome="inline"]
+    .app.review-on
+    .thread-head
+    .title-block {
+    app-region: no-drag;
+    user-select: auto;
+    align-self: auto;
+    align-items: baseline;
+  }
+}
