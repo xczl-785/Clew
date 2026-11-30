@@ -634,7 +634,7 @@ function Conversation({
           />
         )}
         {empty ? (
-          <section className="welcome">
+          <section className={project ? "welcome welcome-project" : "welcome"}>
             {project ? (
               <>
                 <h2>从哪里开始？</h2>
@@ -718,12 +718,15 @@ function Conversation({
                 .slice(Math.max(0, baseFirst - history.length))
                 .map((m) => renderItem(m, "live:" + m.id))}
               {s.process && (
-                <details className="activity">
+                <details className="activity message-activity">
                   <summary>
                     <Icon n="layers" size={15} />
-                    工作过程
+                    <span className="message-activity-title">工作过程</span>
+                    <Icon n="right" size={12} />
                   </summary>
-                  <Rich text={s.process} />
+                  <div className="message-activity-body">
+                    <Rich text={s.process} />
+                  </div>
                 </details>
               )}
               {s.preview && (
@@ -823,33 +826,37 @@ function Conversation({
                 )}
                 {!lockedHistory && !!queue.length && (
                   <section aria-label="待发消息" className="queued">
-                    <header>
-                      <b>待发 · {queue.length}</b>
-                      {!running && (
-                        <button
-                          type="button"
-                          className="link"
-                          data-testid="queue-next"
-                          disabled={
-                            queueBusy || waiting || (!s.thread && !v?.tid)
-                          }
-                          onClick={startQueue}
-                        >
-                          发送下一条
-                        </button>
-                      )}
-                    </header>
                     <ol>
                       {queue.slice(0, 3).map((q, i) => (
                         <li key={i}>
-                          <span title={q}>{q}</span>
-                          <button
-                            disabled={queueBusy}
-                            aria-label={"移除第 " + (i + 1) + " 条待发消息"}
-                            onClick={() => unqueue(i)}
-                          >
-                            ×
-                          </button>
+                          <span className="queued-label">待发</span>
+                          <span className="queued-text" title={q}>
+                            {q}
+                          </span>
+                          <div className="queued-actions">
+                            {i === 0 && !running && (
+                              <button
+                                type="button"
+                                className="link queued-next"
+                                data-testid="queue-next"
+                                disabled={
+                                  queueBusy || waiting || (!s.thread && !v?.tid)
+                                }
+                                onClick={startQueue}
+                              >
+                                发送下一条
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={queueBusy}
+                              aria-label={"移除第 " + (i + 1) + " 条待发消息"}
+                              title={"移除第 " + (i + 1) + " 条待发消息"}
+                              onClick={() => unqueue(i)}
+                            >
+                              <Icon n="close" size={14} />
+                            </button>
+                          </div>
                         </li>
                       ))}
                     </ol>

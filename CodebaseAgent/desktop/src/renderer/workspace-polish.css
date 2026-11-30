@@ -7,6 +7,11 @@
   --workbench-gutter: var(--desk-24);
   --dock-bottom: var(--desk-20);
   --head-control: var(--desk-control);
+  --turn-bubble: light-dark(#f0f0f0, #303032);
+  --dock-paper: light-dark(#fff, #242425);
+  --dock-edge: light-dark(#dbdbdd, #4e4e50);
+  --queue-paper: light-dark(#f4f4f4, #29292b);
+  --queue-edge: light-dark(#e2e2e4, #424244);
 }
 .conversation .thread-head {
   height: var(--desk-titlebar);
@@ -127,12 +132,23 @@
   text-align: start;
   scrollbar-gutter: stable both-edges;
 }
+.conversation .welcome-project {
+  justify-content: center;
+  align-items: center;
+  padding-block-end: clamp(28px, 12dvh, 112px);
+  text-align: center;
+}
 .conversation .welcome h2 {
   margin: 0;
   font-size: 24px;
   font-weight: 600;
   line-height: 32px;
   letter-spacing: -0.022em;
+}
+.conversation .welcome-project h2 {
+  font-size: 22px;
+  font-weight: 540;
+  line-height: 30px;
 }
 .conversation.no-project .welcome {
   justify-content: center;
@@ -167,7 +183,7 @@
 }
 .conversation .transcript {
   width: min(100%, calc(var(--reading) + var(--workbench-gutter) * 2));
-  padding: var(--desk-24) var(--workbench-gutter) var(--desk-16);
+  padding: var(--desk-24) var(--workbench-gutter) var(--desk-20);
   margin: 0 auto;
 }
 .conversation .older {
@@ -177,7 +193,7 @@
   margin-block-end: var(--desk-16);
 }
 .conversation .transcript .message {
-  margin-block: var(--desk-16);
+  margin-block: 14px;
 }
 .conversation .transcript .rich {
   font-size: 14px;
@@ -191,26 +207,60 @@
 .conversation .transcript .message.user {
   position: relative;
   max-width: 78%;
-  background: var(--surface-message);
+  background: var(--turn-bubble);
   margin-inline-start: auto;
-  padding: 9px 12px;
-  border-radius: 13px;
+  margin-block-end: 24px;
+  padding: 8px 13px;
+  border-radius: 16px;
 }
 .conversation .transcript .message.user .rich p {
   overflow-wrap: anywhere;
 }
 .conversation .transcript .message.user .message-actions {
   position: absolute;
-  inset-inline-end: calc(100% + var(--desk-4));
-  inset-block-start: 50%;
-  transform: translateY(-50%);
-  height: 28px;
+  inset-inline-end: 0;
+  inset-block-start: 100%;
+  height: 24px;
   gap: 0;
 }
 .conversation .transcript .message.user .message-actions .copy-text {
-  min-width: 28px;
-  min-height: 28px;
+  min-width: 24px;
+  min-height: 24px;
   justify-content: center;
+}
+.conversation .transcript .message.assistant > .message-actions {
+  margin-block-start: 4px;
+}
+.conversation .transcript .message-activity {
+  margin-block: 4px;
+  color: var(--text-muted);
+}
+.conversation .transcript .message-activity > summary {
+  max-width: 100%;
+  min-height: 26px;
+  margin-inline-start: -5px;
+  padding: 3px 5px;
+  gap: 6px;
+  border-radius: 6px;
+  line-height: 18px;
+}
+.conversation .transcript .message-activity > summary:hover {
+  background: var(--surface-hover);
+}
+.conversation .transcript .message-activity-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.conversation .transcript .message-activity > summary > small {
+  flex: none;
+  color: var(--intent-danger);
+  font-size: 12px;
+}
+.conversation .transcript .message-activity-body {
+  margin-inline-start: 7px;
+  padding-block: 4px 8px;
+  padding-inline: 12px 0;
+  border-inline-start: 1px solid var(--border-subtle);
 }
 .conversation .message.preview {
   padding-inline-start: 0;
@@ -262,20 +312,20 @@
 .conversation .composer-inner > form {
   flex-shrink: 0;
 }
-.conversation .composer {
+.conversation .composer.composer-surface {
   display: flex;
   flex-direction: column;
-  gap: var(--desk-4);
-  padding: var(--desk-8) 10px 6px;
-  border-radius: var(--desk-radius-composer);
-  border-color: var(--border-control);
-  background: var(--canvas-raised);
-  box-shadow: none;
+  gap: 5px;
+  padding: 9px 10px 6px;
+  border-radius: 20px;
+  border-color: var(--dock-edge);
+  background: var(--dock-paper);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--text-primary) 6%, transparent);
 }
-.conversation .composer:focus-within {
+.conversation .composer.composer-surface:focus-within {
   border-color: var(--text-muted);
 }
-.conversation .composer:has(textarea:focus-visible) {
+.conversation .composer.composer-surface:has(textarea:focus-visible) {
   outline: none;
   border-color: var(--accent-ring);
   box-shadow: inset 0 0 0 1px var(--accent-ring);
@@ -284,10 +334,10 @@
   display: block;
   field-sizing: content;
   resize: none;
-  min-height: 31px;
+  min-height: 30px;
   max-height: min(140px, 22dvh);
   width: 100%;
-  padding: 3px var(--desk-4) 5px;
+  padding: 4px 3px;
   overflow: auto;
   color: var(--text-primary);
   line-height: 22px;
@@ -349,20 +399,67 @@
   white-space: nowrap;
 }
 .conversation .queued {
-  margin-bottom: var(--desk-8);
-  padding: var(--desk-4) var(--desk-8);
-  border-radius: var(--desk-radius);
-  border-color: var(--border-subtle);
-  background: var(--surface);
+  margin-block-end: var(--desk-8);
+  padding: 3px 8px;
+  border: 1px solid var(--queue-edge);
+  border-radius: 10px;
+  background: var(--queue-paper);
 }
-.conversation .queued header,
+/* A standalone queue reads as the staging strip above this composer. Other
+ * context (errors/approvals) remains separate and keeps its own scroll budget. */
+.conversation .composer-context > .queued:only-child {
+  margin-inline: 10px;
+  margin-block-end: 0;
+  border-block-end: 0;
+  border-radius: 13px 13px 0 0;
+}
+.conversation .queued ol {
+  margin: 0;
+}
 .conversation .queued li {
-  min-height: 24px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 7px;
+  min-height: 29px;
 }
-.conversation .queued li > button {
-  min-width: 24px;
-  min-height: 24px;
-  line-height: 1;
+.conversation .queued li + li {
+  border-block-start: 1px solid var(--queue-edge);
+}
+.conversation .queued .queued-label {
+  padding-inline: 4px;
+  border-radius: 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 17px;
+}
+.conversation .queued .queued-text {
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.conversation .queued-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.conversation .queued-actions > button {
+  min-width: 26px;
+  min-height: 26px;
+  color: var(--text-muted);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.conversation
+  .queued-actions
+  > button:not(:disabled):is(:hover, :focus-visible) {
+  color: var(--text-primary);
+}
+.conversation .queued-actions > .queued-next {
+  color: var(--accent-text);
+  font-size: 12px;
+}
+.conversation .queued > small {
+  display: block;
+  padding: 3px 4px;
 }
 .workbench-error {
   display: flex;
@@ -430,6 +527,9 @@
   }
   .app.review-on .conversation .transcript .message {
     margin-block: var(--desk-8);
+  }
+  .app.review-on .conversation .transcript .message.user {
+    margin-block-end: 22px;
   }
 }
 @media (forced-colors: active) {
