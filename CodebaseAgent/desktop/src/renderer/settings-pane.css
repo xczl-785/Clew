@@ -27,6 +27,7 @@ body:has(#root > .cba-settings-page) > .compose-popup {
   --settings-row-ink: light-dark(#1a1a1a, #f0f0f0);
   --settings-row-muted: light-dark(#646464, #aaaaaa);
   --settings-control-fill: light-dark(#f5f5f5, #272727);
+  --settings-divider: light-dark(#efefef, #303030);
   /* Source max-w-3xl resolves to 768 CSS px at its normal 16 px root. */
   --settings-body-width: 768px;
   --settings-body-gutter: 20px;
@@ -140,6 +141,12 @@ body:has(#root > .cba-settings-page) > .compose-popup {
   font-weight: 650;
   line-height: 1.35;
 }
+.cba-settings-page
+  .cba-settings-section-panel:not([aria-labelledby="cba-settings-tab-models"])
+  > .cba-settings-section-head
+  h2 {
+  font-weight: 565;
+}
 .cba-settings-page .cba-settings-section-head h2:focus {
   outline: none;
 }
@@ -157,8 +164,14 @@ body:has(#root > .cba-settings-page) > .compose-popup {
 }
 .cba-settings-page .cba-settings-area {
   display: grid;
-  gap: 10px;
+  gap: 9px;
   min-width: 0;
+}
+.cba-settings-page
+  .cba-settings-section-panel
+  > .cba-settings-area
+  + .cba-settings-area {
+  margin-top: 8px;
 }
 .cba-settings-page .cba-settings-card {
   display: grid;
@@ -177,7 +190,7 @@ body:has(#root > .cba-settings-page) > .compose-popup {
 .cba-settings-page .cba-settings-group-head h3 {
   margin: 0;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 550;
 }
 .cba-settings-page .cba-settings-group-head p,
 .cba-settings-page .cba-settings-card p,
@@ -196,12 +209,11 @@ body:has(#root > .cba-settings-page) > .compose-popup {
   align-items: center;
   gap: 14px;
   min-width: 0;
-  min-height: 54px;
+  min-height: 48px;
   padding: 8px 16px;
 }
-.cba-settings-page .cba-settings-row + .cba-settings-row,
-.cba-settings-page .cba-settings-font-preview + .cba-settings-row {
-  border-top: 1px solid var(--settings-row-line);
+.cba-settings-page .cba-settings-row + .cba-settings-row {
+  border-top: 1px solid var(--settings-divider);
 }
 .cba-settings-page .cba-settings-row-copy {
   min-width: 0;
@@ -213,7 +225,9 @@ body:has(#root > .cba-settings-page) > .compose-popup {
   font-size: 14px;
   font-weight: 535;
 }
-.cba-settings-page .cba-settings-card .cba-settings-row-description {
+.cba-settings-page .cba-settings-card .cba-settings-row-description,
+.cba-settings-page .cba-settings-facts dt small {
+  display: block;
   margin-top: 2px;
   color: var(--settings-row-muted);
   font-size: 12px;
@@ -321,6 +335,8 @@ body:has(#root > .cba-settings-page) > .compose-popup {
   border-top: 1px solid var(--settings-row-line);
   background: var(--settings-control-fill);
   font-size: var(--desktop-ui-font, 14px);
+  border-radius: 0 0 10px 10px;
+  overflow: hidden;
 }
 .cba-settings-page .cba-settings-preview-caption {
   padding: 4px 16px;
@@ -395,11 +411,6 @@ body:has(#root > .cba-settings-page) > .compose-popup {
     border-top: 1px solid var(--settings-row-line);
   }
 }
-.cba-settings-page .cba-settings-group-actions {
-  min-height: 0;
-  justify-content: end;
-  grid-template-columns: max-content;
-}
 .cba-settings-page .cba-settings-switch {
   appearance: none;
   display: inline-grid;
@@ -434,15 +445,22 @@ body:has(#root > .cba-settings-page) > .compose-popup {
 }
 .cba-settings-page .cba-settings-facts > div {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
-  align-items: start;
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 39%);
+  align-items: center;
+  gap: 14px;
   min-width: 0;
+  min-height: 48px;
   padding: 8px 16px;
   font-size: 13px;
 }
 .cba-settings-page .cba-settings-facts > div + div {
-  border-top: 1px solid var(--settings-row-line);
+  border-top: 1px solid var(--settings-divider);
+}
+.cba-settings-page .cba-settings-facts dt {
+  font-weight: 535;
+}
+.cba-settings-page .cba-settings-facts dt small {
+  font-weight: 400;
 }
 .cba-settings-page .cba-settings-facts dd {
   min-width: 0;
@@ -454,11 +472,17 @@ body:has(#root > .cba-settings-page) > .compose-popup {
 .cba-settings-page .cba-settings-facts .cba-settings-path {
   margin-top: 0;
 }
+.cba-settings-page .cba-settings-keyboard {
+  gap: 8px;
+}
+.cba-settings-page .cba-settings-shortcut-results {
+  min-width: 0;
+  border: 1px solid var(--settings-row-line);
+  border-radius: 11px;
+}
 .cba-settings-page .cba-settings-shortcuts {
   width: 100%;
   table-layout: fixed;
-  border: 1px solid var(--settings-row-line);
-  border-radius: 11px;
   border-collapse: separate;
   border-spacing: 0;
   font-size: 13px;
@@ -474,14 +498,15 @@ body:has(#root > .cba-settings-page) > .compose-popup {
   font-weight: 500;
 }
 .cba-settings-page .cba-settings-shortcuts thead th:first-child {
-  width: 46%;
+  width: 50%;
   border-radius: 10px 0 0;
 }
 .cba-settings-page .cba-settings-shortcuts thead th:last-child {
   border-radius: 0 10px 0 0;
 }
-.cba-settings-page .cba-settings-shortcut-row :is(th, td) {
-  border-top: 1px solid var(--settings-row-line);
+.cba-settings-page .cba-settings-shortcut-row :is(th, td),
+.cba-settings-page .cba-settings-shortcuts-empty {
+  border-top: 1px solid var(--settings-divider);
 }
 .cba-settings-page .cba-settings-shortcut-row th {
   font-weight: 500;
@@ -495,9 +520,9 @@ body:has(#root > .cba-settings-page) > .compose-popup {
 .cba-settings-page .cba-settings-keybindings {
   display: flex;
   flex-wrap: wrap;
+  flex-direction: column;
   gap: 5px;
-  align-items: center;
-  justify-content: flex-start;
+  align-items: flex-start;
 }
 .cba-settings-page .cba-settings-shortcut-row kbd {
   /* The main navigation's global keycaps use margin-left:auto. */
@@ -536,18 +561,44 @@ body:has(#root > .cba-settings-page) > .compose-popup {
 .cba-settings-page .cba-settings-error > p {
   margin: 0;
 }
-.cba-settings-page .cba-settings-archive-filter {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  flex-wrap: wrap;
-  min-width: 0;
+.cba-settings-page .cba-settings-empty {
+  margin: 0;
+  padding: 18px 16px;
   color: var(--settings-row-muted);
   font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+  overflow-wrap: anywhere;
 }
-.cba-settings-page .cba-settings-archive-filter select {
-  max-width: min(280px, 100%);
+.cba-settings-page .cba-settings-archives {
+  container: cba-settings-archives / inline-size;
+}
+.cba-settings-page .cba-settings-archive-panel {
+  gap: 0;
+  padding: 0;
+}
+.cba-settings-page .cba-settings-archive-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(114px, 34%);
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 11px 12px;
+  border-bottom: 1px solid var(--settings-divider);
+}
+.cba-settings-page .cba-settings-archive-toolbar select {
+  width: 100%;
+  min-height: 34px;
+}
+.cba-settings-page .cba-settings-archive-body {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px 12px;
+}
+.cba-settings-page .cba-settings-archive-body > p:not(.cba-settings-empty) {
+  color: var(--settings-row-muted);
+  font-size: 13px;
 }
 .cba-settings-page .cba-settings-archive-list {
   display: grid;
@@ -562,7 +613,7 @@ body:has(#root > .cba-settings-page) > .compose-popup {
   align-items: center;
   gap: 10px;
   min-width: 0;
-  padding: 10px 13px;
+  padding: 8px 16px;
   border: 1px solid var(--settings-row-line);
   border-radius: 12px;
 }
@@ -587,6 +638,19 @@ body:has(#root > .cba-settings-page) > .compose-popup {
   border-color: transparent;
   border-radius: 8px;
   white-space: nowrap;
+}
+.cba-settings-page .cba-settings-archive-actions .cba-settings-archive-open {
+  background: transparent;
+}
+.cba-settings-page
+  .cba-settings-archive-actions
+  .cba-settings-archive-open:not(:disabled):hover {
+  background: var(--settings-control-fill);
+}
+@container cba-settings-archives (max-width: 405px) {
+  .cba-settings-page .cba-settings-archive-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 :root[data-desktop-ui-scaled]
   .cba-settings-page
@@ -693,7 +757,7 @@ body:has(#root > .cba-settings-page) > .compose-popup {
   grid-template-columns: auto minmax(0, 1fr) 24px;
   align-items: center;
   gap: 6px;
-  width: min(100%, 380px);
+  width: 100%;
   min-height: 34px;
   min-width: 0;
   padding: 2px 6px 2px 10px;
@@ -701,6 +765,9 @@ body:has(#root > .cba-settings-page) > .compose-popup {
   border-radius: 7px;
   color: var(--settings-row-muted);
   background: var(--settings-control-fill);
+}
+.cba-settings-page .cba-settings-filter[data-disabled="true"] {
+  background: transparent;
 }
 .cba-settings-page .cba-settings-filter:focus-within {
   border-color: var(--settings-accent);
@@ -731,7 +798,7 @@ body:has(#root > .cba-settings-page) > .compose-popup {
 .cba-settings-page .cba-settings-filter button:hover {
   background: var(--settings-selected-fill);
 }
-.cba-settings-page .cba-settings-workspace-head {
+.cba-settings-page .cba-settings-heading-with-action {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -742,49 +809,70 @@ body:has(#root > .cba-settings-page) > .compose-popup {
   list-style: none;
   margin: 0;
 }
-.cba-settings-page .cba-settings-workspace-name {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 9px;
+.cba-settings-page .cba-settings-locations {
+  container: cba-settings-locations / inline-size;
+}
+.cba-settings-page .cba-settings-path-row {
+  grid-template-columns: minmax(0, 37%) minmax(0, 1fr);
+  column-gap: 16px;
 }
 .cba-settings-page .cba-settings-current {
-  padding: 1px 6px;
-  border-radius: 5px;
   color: var(--settings-row-muted);
-  background: var(--settings-selected-fill);
-  font-size: 11px;
+  font-size: 12px;
+}
+.cba-settings-page .cba-settings-path-value {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  text-align: right;
+}
+.cba-settings-page .cba-settings-path-value .cba-settings-path {
+  margin: 0;
+  color: var(--settings-row-muted);
+  line-height: 1.45;
+  text-align: left;
+  user-select: text;
 }
 .cba-settings-page .cba-settings-workspace-actions {
-  flex-wrap: wrap;
+  display: flex;
+  min-width: 118px;
+  align-items: center;
+  justify-content: flex-end;
   gap: 6px;
 }
-.cba-settings-page
-  :is(.cba-settings-workspace-list, .cba-settings-source-list)
-  .cba-settings-path {
-  margin-top: 3px;
-  user-select: text;
+.cba-settings-page .cba-settings-path-value button {
+  min-height: 28px;
+  padding: 3px 8px;
+  white-space: nowrap;
+}
+.cba-settings-page .cba-settings-copy-path {
+  min-width: 68px;
 }
 .cba-settings-page .cba-settings-source-list :is(dl, dd) {
   min-width: 0;
   margin: 0;
 }
-@media (max-width: 470px) {
-  .cba-settings-page
-    :is(
-      .cba-settings-workspace-row,
-      .cba-settings-source-list .cba-settings-row
-    ) {
+@container cba-settings-locations (max-width: 660px) {
+  .cba-settings-page .cba-settings-path-row {
     grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
+    row-gap: 5px;
   }
-  .cba-settings-page
-    :is(
-      .cba-settings-workspace-row,
-      .cba-settings-source-list .cba-settings-row
-    )
-    .cba-settings-row-control {
+  .cba-settings-page .cba-settings-path-value {
+    text-align: left;
+  }
+  .cba-settings-page .cba-settings-path-row .cba-settings-row-control {
     justify-self: start;
     justify-content: flex-start;
+  }
+}
+@container cba-settings-locations (max-width: 280px) {
+  .cba-settings-page .cba-settings-path-value {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cba-settings-page .cba-settings-workspace-actions {
+    justify-content: flex-start;
+    flex-wrap: wrap;
   }
 }

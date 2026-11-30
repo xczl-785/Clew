@@ -277,12 +277,15 @@ function PermissionFacts({
           </dd>
         </div>
         <div>
-          <dt>当前会话有效权限</dt>
-          <dd>
-            {hasSession
-              ? "桌面未收到此会话的有效权限与路径规则，不能从默认值推断。"
-              : "未选中由本桌面持有的会话。"}
-          </dd>
+          <dt>
+            当前会话有效权限
+            <small>
+              {hasSession
+                ? "桌面未收到此会话的有效权限与路径规则，不能从默认值推断。"
+                : "未选中由本桌面持有的会话。"}
+            </small>
+          </dt>
+          <dd>{hasSession ? "未报告" : "未附着"}</dd>
         </div>
         <div>
           <dt>已选工作区</dt>
@@ -483,53 +486,58 @@ export function SettingsPane({
           {panel(
             "general",
             <section
-              className="cba-settings-card cba-settings-group"
-              aria-label="消息输入"
+              className="cba-settings-area"
+              aria-labelledby="settings-input-title"
             >
-              <SettingRow
-                title="发送快捷键"
-                input="settings-send-key"
-                description="选择 Enter 发送，或用组合键发送多行或所有消息。设置只影响本机下一次提交。"
-              >
-                <select
-                  className="cba-settings-select"
-                  id="settings-send-key"
-                  data-testid="settings-send-key"
-                  value={preferences.sendKey ?? "enter"}
-                  onChange={(event) => {
-                    const choice = sendKeys.find(
-                      (value) => value === event.target.value,
-                    );
-                    if (choice) onPreferences({ sendKey: choice });
-                  }}
+              <div className="cba-settings-group-head">
+                <h3 id="settings-input-title">消息输入</h3>
+              </div>
+              <div className="cba-settings-card cba-settings-group">
+                <SettingRow
+                  title="发送快捷键"
+                  input="settings-send-key"
+                  description="选择 Enter 发送，或用组合键发送多行或所有消息。设置只影响本机下一次提交。"
                 >
-                  {sendKeys.map((choice) => (
-                    <option key={choice} value={choice}>
-                      {sendKeyLabel(choice, mac)}
-                    </option>
-                  ))}
-                </select>
-              </SettingRow>
-              <SettingRow
-                title="运行中消息"
-                input="settings-follow-up"
-                description="决定执行期间发送的消息是插入本轮，还是排到下一轮。也可从输入栏临时选择另一种方式。"
-              >
-                <select
-                  className="cba-settings-select"
-                  id="settings-follow-up"
-                  data-testid="settings-follow-up"
-                  value={preferences.followUp ?? "steer"}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    if (value === "queue" || value === "steer")
-                      onPreferences({ followUp: value });
-                  }}
+                  <select
+                    className="cba-settings-select"
+                    id="settings-send-key"
+                    data-testid="settings-send-key"
+                    value={preferences.sendKey ?? "enter"}
+                    onChange={(event) => {
+                      const choice = sendKeys.find(
+                        (value) => value === event.target.value,
+                      );
+                      if (choice) onPreferences({ sendKey: choice });
+                    }}
+                  >
+                    {sendKeys.map((choice) => (
+                      <option key={choice} value={choice}>
+                        {sendKeyLabel(choice, mac)}
+                      </option>
+                    ))}
+                  </select>
+                </SettingRow>
+                <SettingRow
+                  title="运行中消息"
+                  input="settings-follow-up"
+                  description="决定执行期间发送的消息是插入本轮，还是排到下一轮。也可从输入栏临时选择另一种方式。"
                 >
-                  <option value="steer">插入本轮指示</option>
-                  <option value="queue">排到下一轮</option>
-                </select>
-              </SettingRow>
+                  <select
+                    className="cba-settings-select"
+                    id="settings-follow-up"
+                    data-testid="settings-follow-up"
+                    value={preferences.followUp ?? "steer"}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      if (value === "queue" || value === "steer")
+                        onPreferences({ followUp: value });
+                    }}
+                  >
+                    <option value="steer">插入本轮指示</option>
+                    <option value="queue">排到下一轮</option>
+                  </select>
+                </SettingRow>
+              </div>
             </section>,
           )}
           {panel(
@@ -537,7 +545,7 @@ export function SettingsPane({
             <>
               <section
                 className="cba-settings-card cba-settings-group"
-                aria-label="主题和字号"
+                aria-label="主题预览"
               >
                 <SettingRow
                   title="主题"
@@ -562,31 +570,13 @@ export function SettingsPane({
                   </div>
                 </SettingRow>
                 <AppearancePreview />
-                <SettingRow
-                  title="界面与正文字号"
-                  input="settings-ui-font"
-                  description="调整对话正文、输入框和设置文字的字号。"
-                >
-                  <FontSizeControl
-                    id="settings-ui-font"
-                    range={uiFont}
-                    value={preferences.uiFontSize ?? uiFont.default}
-                    change={(value) => onPreferences({ uiFontSize: value })}
-                  />
-                </SettingRow>
-                <SettingRow
-                  title="代码字号"
-                  input="settings-code-font"
-                  description="独立调整代码和差异视图的字号。"
-                >
-                  <FontSizeControl
-                    id="settings-code-font"
-                    range={codeFont}
-                    value={preferences.codeFontSize ?? codeFont.default}
-                    change={(value) => onPreferences({ codeFontSize: value })}
-                  />
-                </SettingRow>
-                <div className="cba-settings-row cba-settings-group-actions">
+              </section>
+              <section
+                className="cba-settings-area"
+                aria-labelledby="settings-font-title"
+              >
+                <div className="cba-settings-group-head cba-settings-heading-with-action">
+                  <h3 id="settings-font-title">字号</h3>
                   <button
                     type="button"
                     className="cba-settings-secondary"
@@ -601,33 +591,67 @@ export function SettingsPane({
                     恢复默认字号
                   </button>
                 </div>
+                <div className="cba-settings-card cba-settings-group">
+                  <SettingRow
+                    title="界面与正文字号"
+                    input="settings-ui-font"
+                    description="调整对话正文、输入框和设置文字的字号。"
+                  >
+                    <FontSizeControl
+                      id="settings-ui-font"
+                      range={uiFont}
+                      value={preferences.uiFontSize ?? uiFont.default}
+                      change={(value) => onPreferences({ uiFontSize: value })}
+                    />
+                  </SettingRow>
+                  <SettingRow
+                    title="代码字号"
+                    input="settings-code-font"
+                    description="独立调整代码和差异视图的字号。"
+                  >
+                    <FontSizeControl
+                      id="settings-code-font"
+                      range={codeFont}
+                      value={preferences.codeFontSize ?? codeFont.default}
+                      change={(value) => onPreferences({ codeFontSize: value })}
+                    />
+                  </SettingRow>
+                </div>
               </section>
               <section
-                className="cba-settings-card cba-settings-group"
-                aria-label="对话显示"
+                className="cba-settings-area"
+                aria-labelledby="settings-conversation-display"
               >
-                <SettingRow
-                  title="在输入框显示上下文用量"
-                  input="settings-context-usage"
-                  description="只隐藏显示，不改变上下文容量、压缩或用量统计。"
-                >
-                  <input
-                    id="settings-context-usage"
-                    className="cba-settings-switch"
-                    data-testid="settings-context-usage"
-                    type="checkbox"
-                    checked={preferences.showContext !== false}
-                    onChange={(event) =>
-                      onPreferences({ showContext: event.target.checked })
-                    }
-                  />
-                </SettingRow>
+                <div className="cba-settings-group-head">
+                  <h3 id="settings-conversation-display">对话显示</h3>
+                </div>
+                <div className="cba-settings-card cba-settings-group">
+                  <SettingRow
+                    title="在输入框显示上下文用量"
+                    input="settings-context-usage"
+                    description="只隐藏显示，不改变上下文容量、压缩或用量统计。"
+                  >
+                    <input
+                      id="settings-context-usage"
+                      className="cba-settings-switch"
+                      data-testid="settings-context-usage"
+                      type="checkbox"
+                      checked={preferences.showContext !== false}
+                      onChange={(event) =>
+                        onPreferences({ showContext: event.target.checked })
+                      }
+                    />
+                  </SettingRow>
+                </div>
               </section>
             </>,
           )}
           {panel(
             "shortcuts",
-            <section className="cba-settings-area" aria-label="本机快捷键">
+            <section
+              className="cba-settings-area cba-settings-keyboard"
+              aria-label="本机快捷键"
+            >
               <SettingsFilter
                 id="settings-shortcut-search"
                 label="查找快捷键"
@@ -636,45 +660,53 @@ export function SettingsPane({
                 onChange={setShortcutQuery}
                 describedBy="settings-shortcut-scope"
               />
+              <div className="cba-settings-shortcut-results">
+                <table className="cba-settings-shortcuts">
+                  <thead>
+                    <tr>
+                      <th scope="col">命令</th>
+                      <th scope="col">快捷键</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shortcuts.map(({ command, explanation, bindings }) => (
+                      <tr className="cba-settings-shortcut-row" key={command}>
+                        <th scope="row">
+                          {command}
+                          <small>{explanation}</small>
+                        </th>
+                        <td>
+                          <div className="cba-settings-keybindings">
+                            {bindings.map((keys) => (
+                              <kbd
+                                key={keys.join("+")}
+                                title={keys.join(" + ")}
+                              >
+                                {keys
+                                  .map((key) =>
+                                    mac && key === "Shift" ? "⇧" : key,
+                                  )
+                                  .join(mac ? "" : " + ")}
+                              </kbd>
+                            ))}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {!shortcuts.length && (
+                  <p
+                    className="cba-settings-empty cba-settings-shortcuts-empty"
+                    role="status"
+                  >
+                    没有匹配的快捷键。
+                  </p>
+                )}
+              </div>
               <p className="cba-settings-footnote" id="settings-shortcut-scope">
                 按命令或当前键序查找，不改变按键绑定。
               </p>
-              <table className="cba-settings-shortcuts">
-                <thead>
-                  <tr>
-                    <th scope="col">命令</th>
-                    <th scope="col">快捷键</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {shortcuts.map(({ command, explanation, bindings }) => (
-                    <tr className="cba-settings-shortcut-row" key={command}>
-                      <th scope="row">
-                        {command}
-                        <small>{explanation}</small>
-                      </th>
-                      <td>
-                        <div className="cba-settings-keybindings">
-                          {bindings.map((keys) => (
-                            <kbd key={keys.join("+")} title={keys.join(" + ")}>
-                              {keys
-                                .map((key) =>
-                                  mac && key === "Shift" ? "⇧" : key,
-                                )
-                                .join(mac ? "" : " + ")}
-                            </kbd>
-                          ))}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {!shortcuts.length && (
-                <p className="cba-settings-footnote" role="status">
-                  没有匹配的快捷键。
-                </p>
-              )}
             </section>,
           )}
           {panel("archives", section === "archives" ? archiveContent : null)}

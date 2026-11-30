@@ -30,7 +30,7 @@ function CopyPath({
     <>
       <button
         type="button"
-        className="cba-settings-secondary"
+        className="cba-settings-secondary cba-settings-copy-path"
         data-testid={id}
         aria-label={label}
         title={status || label}
@@ -89,50 +89,50 @@ function ConfigurationSources() {
   ];
   return (
     <section
-      className="cba-settings-area"
+      className="cba-settings-area cba-settings-locations"
       aria-labelledby="settings-config-sources-title"
       data-testid="settings-config-sources"
     >
       <div className="cba-settings-group-head">
         <h3 id="settings-config-sources-title">配置来源</h3>
-        <p>显示此桌面报告的位置，不读取文件内容，也不检查文件是否存在。</p>
+        <p>只显示桌面报告的位置，不读取文件内容或检查文件是否存在。</p>
       </div>
       <div className="cba-settings-card cba-settings-group cba-settings-source-list">
         {paths.map(({ id, title, description, path }) => (
-          <div className="cba-settings-row" key={id}>
-            <dl className="cba-settings-row-copy">
-              <dt className="cba-settings-row-title">{title}</dt>
-              <dd className="cba-settings-source-detail">
-                <p className="cba-settings-row-description">{description}</p>
-                {path ? (
+          <dl className="cba-settings-row cba-settings-path-row" key={id}>
+            <dt className="cba-settings-row-copy">
+              <span className="cba-settings-row-title">{title}</span>
+              <span className="cba-settings-row-description">
+                {description}
+              </span>
+            </dt>
+            <dd className="cba-settings-path-value">
+              {path ? (
+                <>
                   <code
                     className="cba-settings-path"
                     data-testid={`settings-path-${id}`}
                   >
                     {path}
                   </code>
-                ) : (
-                  <span
-                    className="cba-settings-row-value"
-                    data-testid={`settings-path-${id}`}
-                  >
-                    {result === undefined ? "正在读取位置…" : "路径未报告"}
-                  </span>
-                )}
-              </dd>
-            </dl>
-            {path && (
-              <div className="cba-settings-row-control">
-                <CopyPath
-                  path={path}
-                  label={`复制${title}路径`}
-                  id={`settings-copy-${id}`}
-                />
-              </div>
-            )}
-          </div>
+                  <CopyPath
+                    path={path}
+                    label={`复制${title}路径`}
+                    id={`settings-copy-${id}`}
+                  />
+                </>
+              ) : (
+                <span
+                  className="cba-settings-row-value"
+                  data-testid={`settings-path-${id}`}
+                >
+                  {result === undefined ? "正在读取位置…" : "路径未报告"}
+                </span>
+              )}
+            </dd>
+          </dl>
         ))}
-        <dl className="cba-settings-row">
+        <dl className="cba-settings-row cba-settings-path-row">
           <dt className="cba-settings-row-title">宿主平台</dt>
           <dd className="cba-settings-row-control cba-settings-row-value">
             {platform ?? (result === undefined ? "正在读取…" : "未报告")}
@@ -190,13 +190,13 @@ export function SettingsWorkspaces({
   return (
     <>
       <section
-        className="cba-settings-area"
+        className="cba-settings-area cba-settings-locations"
         aria-labelledby="cba-settings-folder"
       >
-        <div className="cba-settings-group-head cba-settings-workspace-head">
+        <div className="cba-settings-group-head cba-settings-heading-with-action">
           <div>
             <h3 id="cba-settings-folder">已登记的文件夹</h3>
-            <p>显示此桌面的工作区。修改显示名称不会重命名实际目录。</p>
+            <p>改名只影响本机显示，不会重命名实际目录。</p>
           </div>
           <button
             type="button"
@@ -224,59 +224,59 @@ export function SettingsWorkspaces({
                 const current = currentId === project.id;
                 return (
                   <li
-                    className="cba-settings-row cba-settings-workspace-row"
+                    className="cba-settings-row cba-settings-path-row cba-settings-workspace-row"
                     key={project.id}
                     data-testid="settings-workspace-row"
                     data-project-id={project.id}
                     data-current={current}
                   >
                     <div className="cba-settings-row-copy">
-                      <div className="cba-settings-workspace-name">
-                        <strong className="cba-settings-row-title">
-                          {project.name}
-                        </strong>
-                        {current && (
-                          <span className="cba-settings-current">
-                            当前工作区
-                          </span>
-                        )}
-                      </div>
+                      <strong className="cba-settings-row-title">
+                        {project.name}
+                      </strong>
+                      {current && (
+                        <span className="cba-settings-current">当前工作区</span>
+                      )}
+                    </div>
+                    <div className="cba-settings-path-value">
                       <code
                         className="cba-settings-path"
                         data-testid="settings-workspace-path"
                       >
                         {project.path}
                       </code>
-                    </div>
-                    <div className="cba-settings-row-control cba-settings-workspace-actions">
-                      <CopyPath
-                        path={project.path}
-                        label={`复制 ${project.name} 的路径`}
-                        id="settings-copy-workspace-path"
-                      />
-                      {current && (
-                        <button
-                          type="button"
-                          className="cba-settings-secondary"
-                          data-testid="project-rename"
-                          disabled={disabled}
-                          onClick={rename}
-                        >
-                          修改桌面显示名称
-                        </button>
-                      )}
+                      <div className="cba-settings-workspace-actions">
+                        <CopyPath
+                          path={project.path}
+                          label={`复制 ${project.name} 的路径`}
+                          id="settings-copy-workspace-path"
+                        />
+                        {current && (
+                          <button
+                            type="button"
+                            className="cba-settings-secondary"
+                            data-testid="project-rename"
+                            disabled={disabled}
+                            aria-label="修改桌面显示名称"
+                            title="修改桌面显示名称"
+                            onClick={rename}
+                          >
+                            改名
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </li>
                 );
               })}
             </ul>
             <p className="cba-settings-footnote">
-              设置不会扫描文件夹，也无法辨认目录种类。回到工作台，打开「更改」可检查所选工作区是否为
-              Git 根目录。
+              设置只显示登记的目录，不检查 Git
+              状态。可在工作台的「更改」查看当前工作区。
             </p>
           </>
         ) : (
-          <div className="cba-settings-card">
+          <div className="cba-settings-empty">
             <p>尚未登记本机工作区。打开一个现有文件夹即可开始。</p>
           </div>
         )}

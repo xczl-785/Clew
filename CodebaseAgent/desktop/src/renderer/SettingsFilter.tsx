@@ -7,6 +7,7 @@ export function SettingsFilter({
   label,
   placeholder,
   value,
+  disabled = false,
   onChange,
   describedBy,
   inputRef,
@@ -15,6 +16,7 @@ export function SettingsFilter({
   label: string;
   placeholder: string;
   value: string;
+  disabled?: boolean;
   onChange: (value: string) => void;
   describedBy?: string;
   inputRef?: RefObject<HTMLInputElement | null>;
@@ -23,7 +25,7 @@ export function SettingsFilter({
   const input = inputRef ?? localInput;
   const composing = useRef(false);
   return (
-    <div className="cba-settings-filter">
+    <div className="cba-settings-filter" data-disabled={disabled || undefined}>
       <label htmlFor={id} className="cba-settings-sr">
         {label}
       </label>
@@ -38,6 +40,7 @@ export function SettingsFilter({
         aria-describedby={describedBy}
         placeholder={placeholder}
         value={value}
+        disabled={disabled}
         autoComplete="off"
         spellCheck={false}
         onChange={(event) => onChange(event.currentTarget.value)}
@@ -66,7 +69,7 @@ export function SettingsFilter({
           }
         }}
       />
-      {value && (
+      {value && !disabled && (
         <button
           type="button"
           data-testid={id.replace(/-search$/, "-clear")}

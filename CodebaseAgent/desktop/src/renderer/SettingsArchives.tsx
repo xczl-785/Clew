@@ -133,158 +133,173 @@ export function SettingsArchives({
   }
   return (
     <section
-      className="cba-settings-area"
+      className="cba-settings-area cba-settings-archives"
       aria-labelledby="cba-settings-archive"
       aria-busy={busy || !!restoring || undefined}
     >
       <h3 id="cba-settings-archive" className="cba-settings-sr">
         归档管理
       </h3>
-      <p className="cba-settings-footnote">
-        可以只读打开会话，或恢复到原项目继续。不会删除会话。
-      </p>
-      {!!projects.length && (
-        <div className="cba-settings-archive-filter">
-          <label htmlFor="settings-archive-project">工作区</label>
-          <select
-            id="settings-archive-project"
-            className="cba-settings-select"
-            data-testid="settings-archive-project"
-            value={project?.id ?? ""}
-            disabled={!!restoring}
-            onChange={(event) => {
-              // Invalidate immediately, including completions before the next effect.
-              epoch.current++;
-              setPage(null);
-              setQuery("");
-              setSelected(event.target.value);
-            }}
-          >
-            <option value="">选择工作区…</option>
-            {projects.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-      {project && (
-        <>
-          <SettingsFilter
-            id="settings-archive-search"
-            label="筛选归档标题"
-            placeholder="按已加载的标题筛选"
-            value={query}
-            onChange={setQuery}
-            describedBy="settings-archive-scope"
-            inputRef={input}
-          />
-          <p className="cba-settings-footnote" id="settings-archive-scope">
-            只筛选此工作区已加载的标题，不自动读取更多归档。
-          </p>
-        </>
-      )}
-      {!projects.length ? (
-        <p className="cba-settings-footnote">未登记本机工作区。</p>
-      ) : null}
-      {busy && <p role="status">正在读取归档…</p>}
-      {error && (
-        <div className="cba-settings-error" role="alert">
-          <p>{error}</p>
-          {project && (
+      <div className="cba-settings-card cba-settings-archive-panel">
+        {projects.length > 0 && (
+          <div className="cba-settings-archive-toolbar">
+            <SettingsFilter
+              id="settings-archive-search"
+              label="筛选归档标题"
+              placeholder={project ? "搜索归档标题" : "选择工作区后可搜索"}
+              value={query}
+              onChange={setQuery}
+              describedBy={project ? "settings-archive-scope" : undefined}
+              disabled={!project}
+              inputRef={input}
+            />
+            <label
+              className="cba-settings-sr"
+              htmlFor="settings-archive-project"
+            >
+              工作区
+            </label>
+            <select
+              id="settings-archive-project"
+              className="cba-settings-select"
+              data-testid="settings-archive-project"
+              value={project?.id ?? ""}
+              disabled={!!restoring}
+              onChange={(event) => {
+                // Invalidate immediately, including completions before the next effect.
+                epoch.current++;
+                setPage(null);
+                setQuery("");
+                setSelected(event.target.value);
+              }}
+            >
+              <option value="">选择工作区…</option>
+              {projects.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        <div className="cba-settings-archive-body">
+          {!project && (
+            <p className="cba-settings-empty">
+              {projects.length
+                ? "选择工作区后查看归档。"
+                : "未登记本机工作区。"}
+            </p>
+          )}
+          {busy && <p role="status">正在读取归档…</p>}
+          {error && (
+            <div className="cba-settings-error" role="alert">
+              <p>{error}</p>
+              {project && (
+                <button
+                  type="button"
+                  className="cba-settings-secondary"
+                  disabled={busy || !!restoring}
+                  onClick={() =>
+                    void load(project.id, epoch.current, readPlan.current)
+                  }
+                >
+                  重新读取
+                </button>
+              )}
+            </div>
+          )}
+          {notice && <p role="status">{notice}</p>}
+          {project &&
+            page &&
+            !page.threads.length &&
+            !busy &&
+            !error &&
+            page.nextOffset == null && (
+              <p className="cba-settings-empty" role="status">
+                此工作区没有已归档会话。
+              </p>
+            )}
+          {project &&
+            page &&
+            filtering &&
+            !busy &&
+            !error &&
+            (page.threads.length > 0 || page.nextOffset != null) && (
+              <p
+                className={
+                  rows.length
+                    ? "cba-settings-footnote cba-settings-result-count"
+                    : "cba-settings-empty"
+                }
+                role="status"
+                data-testid="settings-archive-match"
+              >
+                {rows.length
+                  ? `已加载标题中有 ${rows.length} 条匹配。`
+                  : "已加载的归档中没有匹配标题。"}
+              </p>
+            )}
+          {project && rows.length > 0 && (
+            <ul
+              className="cba-settings-archive-list"
+              data-testid="settings-archive-list"
+            >
+              {rows.map((row) => (
+                <li key={row.id}>
+                  <div>
+                    <strong>{row.title || row.id}</strong>
+                    {Number.isFinite(row.updatedAt) && row.updatedAt > 0 && (
+                      <small>{new Date(row.updatedAt).toLocaleString()}</small>
+                    )}
+                  </div>
+                  <div className="cba-settings-archive-actions">
+                    <button
+                      type="button"
+                      data-testid="settings-archive-open"
+                      className="cba-settings-secondary cba-settings-archive-open"
+                      disabled={!!restoring}
+                      onClick={() => open(project, row)}
+                    >
+                      打开
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="settings-archive-restore"
+                      className="cba-settings-secondary"
+                      disabled={busy || !!restoring}
+                      onClick={() => void restoreRow(project.id, row.id)}
+                    >
+                      {restoring === row.id ? "正在恢复…" : "恢复"}
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          {project && page?.nextOffset != null && (
             <button
               type="button"
+              data-testid="settings-archive-next"
               className="cba-settings-secondary"
               disabled={busy || !!restoring}
-              onClick={() =>
-                void load(project.id, epoch.current, readPlan.current)
-              }
+              onClick={() => {
+                if (page.nextOffset != null)
+                  void load(project.id, epoch.current, {
+                    offset: page.nextOffset,
+                    maxPages: 1,
+                    omit: "",
+                  });
+              }}
             >
-              重新读取
+              加载更多
             </button>
           )}
         </div>
-      )}
-      {notice && <p role="status">{notice}</p>}
-      {project &&
-        page &&
-        !page.threads.length &&
-        !busy &&
-        !error &&
-        page.nextOffset == null && (
-          <p className="cba-settings-footnote">此工作区没有已归档会话。</p>
-        )}
-      {project &&
-        page &&
-        filtering &&
-        !busy &&
-        !error &&
-        (page.threads.length > 0 || page.nextOffset != null) && (
-          <p
-            className="cba-settings-footnote"
-            role="status"
-            data-testid="settings-archive-match"
-          >
-            {rows.length
-              ? `已加载标题中有 ${rows.length} 条匹配。`
-              : "已加载的归档中没有匹配标题。"}
-          </p>
-        )}
-      {project && rows.length > 0 && (
-        <ul
-          className="cba-settings-archive-list"
-          data-testid="settings-archive-list"
-        >
-          {rows.map((row) => (
-            <li key={row.id}>
-              <div>
-                <strong>{row.title || row.id}</strong>
-                {Number.isFinite(row.updatedAt) && row.updatedAt > 0 && (
-                  <small>{new Date(row.updatedAt).toLocaleString()}</small>
-                )}
-              </div>
-              <div className="cba-settings-archive-actions">
-                <button
-                  type="button"
-                  data-testid="settings-archive-open"
-                  className="cba-settings-secondary"
-                  disabled={!!restoring}
-                  onClick={() => open(project, row)}
-                >
-                  打开
-                </button>
-                <button
-                  type="button"
-                  data-testid="settings-archive-restore"
-                  className="cba-settings-secondary"
-                  disabled={busy || !!restoring}
-                  onClick={() => void restoreRow(project.id, row.id)}
-                >
-                  {restoring === row.id ? "正在恢复…" : "恢复"}
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-      {project && page?.nextOffset != null && (
-        <button
-          type="button"
-          data-testid="settings-archive-next"
-          className="cba-settings-secondary"
-          disabled={busy || !!restoring}
-          onClick={() => {
-            if (page.nextOffset != null)
-              void load(project.id, epoch.current, {
-                offset: page.nextOffset,
-                maxPages: 1,
-                omit: "",
-              });
-          }}
-        >
-          加载更多
-        </button>
+      </div>
+      {project && (
+        <p className="cba-settings-footnote" id="settings-archive-scope">
+          只筛选此工作区已加载的标题，不自动读取更多归档。可只读打开或恢复，不删除会话。
+        </p>
       )}
     </section>
   );
