@@ -53,6 +53,7 @@ import {
 } from "./session";
 import "./style.css";
 import "./workspace-polish.css";
+import "./windows-chrome";
 
 const api = window.cba;
 type View = {

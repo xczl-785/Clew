@@ -48,4 +48,4 @@
 
 2026-11-30，macOS arm64，本地 `cargo test --offline --workspace -- --test-threads=1`：83 个 harness 结果合计 **1,713 通过、0 失败、21 ignored**。这是 Rust workspace，不含 Electron 实操；ignored 未计入通过。Rust 格式检查、桌面 TypeScript、桌面格式检查和生成 release 目录包均完成。宿主 8 项、工作树 5 项、对话投影 4 项、Markdown/审批摘要 5 项均通过。应用没有使用账号或付费模型；合成服务用于验证整个 GUI 到真实 Rust、真实 git 仓库与独立 CLI 的路径，而不是回答质量。最终打包哈希、实测平台和可视证据详见[独立验收](evidence/desktop-acceptance.md)。
 
-Windows 应用菜单默认收起的独立候选见[菜单与原生窗口验收清单](evidence/desktop-windows-chrome.md)；没有扩大到标题整合或整平台通过。Windows 与 macOS 的本地目录包验收分别统计。[Windows 本机复跑](evidence/desktop-acceptance.md#windows-本机目录包待验)需真实 Windows 图形会话；已修正验收入口和项目路径表示，尚无 Windows 启动或 CLI 接力通过证据。
+Windows 普通主题把标题与现有顶行合并并保留原生窗口按钮；应用菜单默认收起、按 Alt 调出。启动参数可回退标准标题栏，见[窗口候选与原生验收清单](evidence/desktop-windows-chrome.md)。这不是整平台通过。Windows 与 macOS 的本地目录包验收分别统计。[Windows 本机复跑](evidence/desktop-acceptance.md#windows-本机目录包待验)需真实 Windows 图形会话；已修正验收入口和项目路径表示，尚无 Windows 启动或 CLI 接力通过证据。
