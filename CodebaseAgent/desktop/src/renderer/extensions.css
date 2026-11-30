@@ -1,0 +1,129 @@
+.ext-body {
+  min-width: 0;
+  display: grid;
+  gap: 10px;
+  max-height: min(65vh, 660px);
+  overflow: auto;
+}
+.ext-toolbar,
+.ext-pagination,
+.ext-item,
+.ext-child {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+.ext-toolbar {
+  justify-content: space-between;
+}
+.ext-toolbar label {
+  flex: 1;
+  min-width: 0;
+}
+.ext-toolbar strong,
+.ext-item strong,
+.ext-child strong {
+  overflow-wrap: anywhere;
+}
+.ext-notice {
+  font-size: 0.9rem;
+  opacity: 0.78;
+  margin: 12px 0;
+}
+.ext-notice button {
+  margin-left: 0.55em;
+}
+.ext-list,
+.ext-log {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ext-list > li,
+.ext-log > li {
+  padding: 0.6rem 0.15rem;
+  border-top: 1px solid color-mix(in srgb, currentColor 13%, transparent);
+}
+.ext-list p,
+.ext-child small,
+.ext-item span,
+.ext-toolbar > span,
+.ext-log small {
+  font-size: 0.82rem;
+  opacity: 0.76;
+}
+.ext-list p {
+  margin: 0.3rem 0;
+  overflow-wrap: anywhere;
+}
+.ext-item {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.ext-child {
+  width: 100%;
+  justify-content: space-between;
+  min-width: 0;
+  text-align: left;
+}
+.ext-child small {
+  display: block;
+}
+.ext-log pre {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  line-height: 1.55;
+  font: inherit;
+  font-size: 0.86rem;
+}
+.ext-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.ext-file [role="alert"] {
+  font-size: 0.7rem;
+}
+.ext-pagination {
+  justify-content: space-between;
+}
+.ext-completion {
+  padding: 0.55rem 0.75rem;
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  border-radius: 8px;
+  max-height: 205px;
+  overflow: auto;
+  margin: 0.2rem 0;
+}
+.ext-completion .ext-toolbar small,
+.ext-completion .ext-notice {
+  margin: 0.15rem 0;
+  opacity: 0.74;
+  font-size: 0.8rem;
+}
+.ext-completion .ext-toolbar button {
+  padding: 0.1rem 0.35rem;
+  min-height: 22px;
+  font-size: 0.7rem;
+}
+.ext-completion ul {
+  padding: 0;
+  margin: 0.3rem 0 0;
+  list-style: none;
+}
+.ext-completion li {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  font-size: 0.8rem;
+}
+.ext-completion li span {
+  overflow-wrap: anywhere;
+}
+.ext-completion li:hover,
+.ext-completion li[aria-selected="true"] {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}

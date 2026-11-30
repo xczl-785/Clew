@@ -1,0 +1,470 @@
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  session,
+  shell,
+} from "electron";
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+import { realpath, stat } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
+import { checkedWebLink } from "./web-link.ts";
+import { sameProject } from "./identity.ts";
+import { Peer, query } from "./transport.ts";
+import { DesktopStore } from "./store.ts";
+import {
+  reviewFiles,
+  reviewPatch,
+  openReviewFile,
+} from "./workspace-review.ts";
+import type { Decision, PublicFrame, Session, ShellUI } from "../shared.ts";
+
+const html = path.join(__dirname, "renderer", "index.html"),
+  viewURL = pathToFileURL(html).href;
+const exe =
+  process.platform === "win32" ? "codebase-agent.exe" : "codebase-agent";
+const bin = app.isPackaged
+  ? path.join(process.resourcesPath, "bin", exe)
+  : path.join(__dirname, "..", "resources", "bin", exe);
+const store = new DesktopStore(app.getPath("userData"));
+const sessions = new Map<string, Peer>();
+let win: BrowserWindow | null = null,
+  closing = false,
+  canExit = false;
+let flushRequest: { token: string; done: () => void } | null = null;
+// The page must never obtain a raw filesystem, shell, ipcRenderer or child-process handle.
+function text(x: unknown, max = 1024) {
+  if (typeof x !== "string" || !x.trim() || x.length > max || x.includes("\0"))
+    throw Error("invalid_text");
+  return x;
+}
+function integer(x: unknown, low = 0, high = Number.MAX_SAFE_INTEGER) {
+  if (typeof x !== "number" || !Number.isSafeInteger(x) || x < low || x > high)
+    throw Error("invalid_number");
+  return x;
+}
+function opt(x: unknown, low = 0, high = Number.MAX_SAFE_INTEGER) {
+  return x === undefined ? undefined : integer(x, low, high);
+}
+function peer(id: unknown) {
+  const p = sessions.get(text(id, 128));
+  if (!p) throw Error("session_not_active");
+  return p;
+}
+function project(id: unknown) {
+  return store.get(text(id, 64));
+}
+function threadId(id: unknown) {
+  const s = text(id, 256);
+  if (!/^[\w.:-]+$/.test(s) || s.startsWith("-"))
+    throw Error("invalid_thread_id");
+  return s;
+}
+async function release(id: string) {
+  const p = peer(id);
+  try {
+    await p.close();
+  } catch (e) {
+    await p.dispose();
+    throw e;
+  } finally {
+    if (sessions.get(id) === p) sessions.delete(id);
+  }
+}
+function sendFrame(id: string, frame: PublicFrame) {
+  if (win && !win.isDestroyed() && !win.webContents.isDestroyed())
+    win.webContents.send("cba:frame", { id, frame });
+}
+async function openSession(
+  projectKey: unknown,
+  thread?: unknown,
+): Promise<Session> {
+  const p = project(projectKey),
+    tid = thread === undefined ? undefined : threadId(thread);
+  if (
+    tid &&
+    (
+      (await query(bin, { op: "owns", repo: p.path, id: tid })) as {
+        exists: boolean;
+      }
+    ).exists !== true
+  )
+    throw Error("missing_thread"); // bind selector to the chosen project
+  if (closing || sessions.size >= 16) throw Error("session_limit");
+  const id = randomUUID(),
+    args = [
+      "app-server",
+      "--stdio",
+      ...(tid ? ["--resume", tid] : ["--repo", p.path]),
+    ];
+  const child = new Peer(bin, args, p.path, (f) => {
+    sendFrame(id, f);
+    if (f.kind === "disconnected") sessions.delete(id);
+  });
+  sessions.set(id, child);
+  try {
+    const h = await child.hello();
+    if (
+      !sameProject(await realpath(p.path), h.repo) ||
+      (tid ?? null) !== h.thread
+    )
+      throw Error("session_binding_mismatch");
+    return { id, projectId: p.id, threadId: tid, restored: null };
+  } catch (e) {
+    sessions.delete(id);
+    await child.dispose();
+    throw e;
+  }
+}
+function routes() {
+  const handlers: Record<string, (...args: any[]) => unknown> = {
+    openWebLink: async (raw) => {
+      const u = checkedWebLink(raw);
+      if (!win) return;
+      const r = await dialog.showMessageBox(win, {
+        type: "question",
+        buttons: ["取消", "在浏览器打开"],
+        defaultId: 0,
+        cancelId: 0,
+        message: "在默认浏览器打开外部网站？",
+        detail: u.origin + "\n" + u.pathname + u.search + u.hash,
+      });
+      if (r.response === 1) await shell.openExternal(u.href);
+    },
+    projects: async () => {
+      const rows = (await query(bin, { op: "projects" })) as {
+        projects: { repo: string }[];
+      };
+      for (const r of rows.projects) {
+        if (typeof r.repo === "string") store.discover(r.repo);
+      }
+      return store.projects();
+    },
+    chooseProject: async () => {
+      if (!win) return null;
+      const r = await dialog.showOpenDialog(win, {
+        title: "Open project",
+        properties: ["openDirectory"],
+      });
+      return r.canceled || !r.filePaths.length
+        ? null
+        : store.register(r.filePaths[0]);
+    },
+    threads: (k, offset, limit) =>
+      query(bin, {
+        op: "list",
+        repo: project(k).path,
+        offset: opt(offset),
+        limit: opt(limit, 1, 100),
+      }),
+    history: (k, id, before, limit) =>
+      query(bin, {
+        op: "read",
+        repo: project(k).path,
+        id: threadId(id),
+        before: opt(before),
+        limit: opt(limit, 1, 100),
+      }),
+    skills: (k) => query(bin, { op: "skills", repo: project(k).path }),
+    childAgents: (k, id) =>
+      query(bin, {
+        op: "childAgents",
+        repo: project(k).path,
+        id: threadId(id),
+      }),
+    childHistory: (k, id, child, before, limit) =>
+      query(bin, {
+        op: "childHistory",
+        repo: project(k).path,
+        id: threadId(id),
+        child: threadId(child),
+        before: opt(before),
+        limit: opt(limit, 1, 100),
+      }),
+    chooseReference: async (k) => {
+      if (!win) return null;
+      const root = await realpath(project(k).path);
+      const res = await dialog.showOpenDialog(win, {
+        defaultPath: root,
+        properties: ["openFile"],
+      });
+      if (res.canceled || !res.filePaths.length) return null;
+      const selected = res.filePaths[0],
+        abs = await realpath(selected);
+      const relative = (q: string) => path.relative(root, q);
+      const bad = (p: string) =>
+        !p ||
+        path.isAbsolute(p) ||
+        p
+          .split(path.sep)
+          .some(
+            (x) =>
+              x === ".." ||
+              x.toLowerCase() === ".git" ||
+              /[\x00-\x1f\x7f]/.test(x),
+          );
+      if (
+        bad(relative(selected)) ||
+        bad(relative(abs)) ||
+        !(await stat(abs)).isFile()
+      )
+        throw Error("reference_outside_project");
+      return relative(abs).split(path.sep).join("/");
+    },
+    fileCandidates: (id, q, include) => {
+      if (
+        typeof q !== "string" ||
+        [...q].length > 256 ||
+        q.includes("\0") ||
+        (include !== undefined && typeof include !== "boolean")
+      )
+        throw Error("invalid_search");
+      return peer(id).ask({
+        method: "file_candidates",
+        query: q,
+        include_ignored: include === true,
+      });
+    },
+    renameThread: (k, id, title) => {
+      if (
+        typeof title !== "string" ||
+        [...title].length > 112 ||
+        title.includes("\0")
+      )
+        throw Error("invalid_title");
+      return query(bin, {
+        op: "rename",
+        repo: project(k).path,
+        id: threadId(id),
+        title,
+      });
+    },
+    setReasoning: (k, profile, effort, version) =>
+      query(bin, {
+        op: "setReasoning",
+        repo: project(k).path,
+        profile: text(profile, 512),
+        effort: text(effort, 128),
+        version: text(version, 256),
+      }),
+    setPermission: async (k, mode, version) => {
+      if (!["ask", "auto", "full_access"].includes(mode))
+        throw Error("invalid_permission");
+      const repo = project(k).path,
+        v = text(version, 256),
+        current = (await query(bin, { op: "settings", repo })) as {
+          permission: string;
+          version: string;
+        };
+      if (current.version !== v) throw Error("stale_version");
+      const ranks = ["ask", "auto", "full_access"];
+      if (ranks.indexOf(mode) > ranks.indexOf(current.permission)) {
+        if (!win) throw Error("confirmation_cancelled");
+        const r = await dialog.showMessageBox(win, {
+          type: "warning",
+          buttons: ["取消", "更改默认权限"],
+          defaultId: 0,
+          cancelId: 0,
+          message: "放宽新会话的默认权限？",
+          detail:
+            mode === "full_access"
+              ? "完全访问允许后续会话在无额外确认时操作。不会更改已打开的会话。"
+              : "后续会话将使用自动审批策略。不会更改已打开的会话。",
+        });
+        if (r.response !== 1) throw Error("confirmation_cancelled");
+      }
+      return query(bin, { op: "setPermission", repo, mode, version: v });
+    },
+    settings: (k) => query(bin, { op: "settings", repo: project(k).path }),
+    setProfile: (k, profile, version) =>
+      query(bin, {
+        op: "setProfile",
+        repo: project(k).path,
+        profile: text(profile, 512),
+        version: text(version, 256),
+      }),
+    openSession,
+    send: async (id, s) => {
+      await peer(id).ask({
+        method: "start",
+        input_id: randomUUID(),
+        text: text(s, 260000),
+      });
+    },
+    steer: async (id, t, s) => {
+      await peer(id).ask({
+        method: "steer",
+        turn: integer(t),
+        input_id: randomUUID(),
+        text: text(s, 260000),
+      });
+    },
+    interrupt: async (id, t) => {
+      await peer(id).ask({ method: "interrupt", turn: integer(t) });
+    },
+    approve: async (id, r, d: Decision) => {
+      if (!["once", "deny", "abort"].includes(d))
+        throw Error("invalid_decision");
+      await peer(id).ask({
+        method: "approval",
+        request_id: integer(r),
+        decision: d,
+      });
+    },
+    closeUI: async (token, ui) => {
+      const pending = flushRequest;
+      if (!closing || !pending || pending.token !== token)
+        throw Error("unexpected_close");
+      try {
+        if (ui !== null) await store.saveUI(ui);
+      } finally {
+        pending.done();
+      }
+    },
+    release: (id) => release(text(id, 128)),
+    readUI: () => store.ui(),
+    saveUI: (ui: ShellUI) => store.saveUI(ui),
+    reviewFiles: (k) => reviewFiles(project(k).path),
+    reviewPatch: (k, file) => reviewPatch(project(k).path, text(file, 4096)),
+    openReviewFile: (k, file) =>
+      openReviewFile(project(k).path, text(file, 4096)),
+  };
+  for (const [key, handler] of Object.entries(handlers))
+    ipcMain.handle("cba:" + key, (e, ...args) => {
+      if (
+        (closing && key !== "closeUI") ||
+        !win ||
+        e.sender !== win.webContents ||
+        e.senderFrame !== e.sender.mainFrame ||
+        e.senderFrame.url !== viewURL
+      )
+        throw Error("untrusted_caller");
+      return handler(...args);
+    });
+}
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1330,
+    height: 870,
+    minWidth: 680,
+    minHeight: 510,
+    show: false,
+    title: "CBA Desktop",
+    backgroundColor: "#191a1c",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      webviewTag: false,
+      webSecurity: true,
+      devTools: !app.isPackaged,
+    },
+  });
+  const w = win;
+  w.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  w.webContents.on("will-navigate", (event) => event.preventDefault());
+  w.webContents.on("will-attach-webview", (event) => event.preventDefault());
+  w.webContents.on("render-process-gone", () => {
+    void shutdown();
+  });
+  w.once("ready-to-show", () => w.show());
+  w.on("close", (e) => {
+    if (!canExit) {
+      e.preventDefault();
+      void shutdown();
+    }
+  });
+  w.on("closed", () => {
+    win = null;
+    void shutdown();
+  });
+  void w.loadFile(html).catch(() => {
+    void shutdown();
+  });
+}
+async function shutdown() {
+  if (closing) return;
+  closing = true;
+  const w = win;
+  // Persist the authoritative renderer draft once, before it or its bridge disappears.
+  // Do not let a crashed or failed-to-load renderer hold shutdown forever.
+  if (
+    w &&
+    !w.isDestroyed() &&
+    !w.webContents.isDestroyed() &&
+    !w.webContents.isCrashed() &&
+    !w.webContents.isLoadingMainFrame()
+  ) {
+    await new Promise<void>((resolve) => {
+      const token = randomUUID();
+      const end = () => {
+        if (flushRequest?.token === token) flushRequest = null;
+        clearTimeout(t);
+        resolve();
+      };
+      const t = setTimeout(end, 1200);
+      flushRequest = { token, done: end };
+      try {
+        w.webContents.send("cba:before-close", token);
+      } catch {
+        end();
+      }
+    });
+  }
+  await Promise.allSettled([...sessions.keys()].map(release));
+  canExit = true;
+  app.quit();
+}
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (win) {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    }
+  });
+  app.on("before-quit", (e) => {
+    if (!canExit) {
+      e.preventDefault();
+      void shutdown();
+    }
+  });
+  app.on("window-all-closed", () => {
+    void shutdown();
+  });
+  app
+    .whenReady()
+    .then(async () => {
+      session.defaultSession.setPermissionRequestHandler((_c, _p, cb) =>
+        cb(false),
+      );
+      session.defaultSession.setPermissionCheckHandler(() => false);
+      session.defaultSession.on("will-download", (ev) => ev.preventDefault());
+      await store.load();
+      routes();
+      Menu.setApplicationMenu(
+        Menu.buildFromTemplate([
+          ...(process.platform === "darwin"
+            ? [{ role: "appMenu" as const }]
+            : []),
+          { role: "editMenu" },
+          { role: "windowMenu" },
+        ]),
+      );
+      createWindow();
+    })
+    .catch((e) => {
+      dialog.showErrorBox(
+        "CBA Desktop",
+        "Unable to start the local workspace: " +
+          String(e.message).slice(0, 180),
+      );
+      app.quit();
+    });
+}

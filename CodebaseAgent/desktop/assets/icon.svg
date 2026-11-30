@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 32 32" fill="none">
+  <title>CBA Desktop</title>
+  <rect x="2" y="2" width="28" height="28" rx="7" fill="#242422"/>
+  <path transform="translate(3.4 3.4) scale(.9)" d="m11.5 7-7 7 7 7m5-14 7 7-7 7m-.4-13-4.3 12" stroke="#F4F4F1" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

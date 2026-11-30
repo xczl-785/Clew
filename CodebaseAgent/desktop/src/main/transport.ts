@@ -1,0 +1,311 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { Buffer } from "node:buffer";
+import type { PublicFrame } from "../shared.ts";
+
+export const FRAME_LIMIT = 4 * 1024 * 1024;
+type Obj = Record<string, unknown>;
+const object = (v: unknown): v is Obj =>
+  !!v && typeof v === "object" && !Array.isArray(v);
+export function code(s: unknown, fallback: string): string {
+  return typeof s === "string" && /^[a-z][a-z_0-9]{0,90}$/.test(s)
+    ? s
+    : fallback;
+}
+function failureHint(s: string) {
+  if (
+    /thread_active|threadalreadyactive|open in another window|正在其他窗口使用|already.?active|already.*(lock|use)|正在使用|已被.*占用|正在.*(占用|运行)|被另一个|已由|使用中|active in another|another active|已被.*使用/i.test(
+      s,
+    )
+  )
+    return "thread_already_active";
+  if (/credential|password|api.?key|凭据|密钥/i.test(s))
+    return "model_credentials_unavailable";
+  return "sidecar_disconnected";
+}
+// Byte framing uses slices, not a string decoder per pipe chunk. A split UTF-8 scalar is one frame.
+export class Decoder {
+  private parts: Buffer[] = [];
+  private n = 0;
+  write(chunk: Buffer, emit: (frame: unknown) => void) {
+    let start = 0;
+    while (start < chunk.length) {
+      const end = chunk.indexOf(10, start),
+        stop = end < 0 ? chunk.length : end;
+      const part = chunk.subarray(start, stop);
+      this.n += part.length;
+      if (this.n > FRAME_LIMIT) throw Error("frame_too_large");
+      if (part.length) this.parts.push(part);
+      if (end < 0) return;
+      const bytes =
+        this.parts.length === 1
+          ? this.parts[0]
+          : Buffer.concat(this.parts, this.n);
+      this.parts = [];
+      this.n = 0;
+      emit(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
+      start = end + 1;
+    }
+  }
+  eof() {
+    if (this.n) throw Error("truncated_frame");
+  }
+}
+type Pending = {
+  resolve: (v: unknown) => void;
+  reject: (e: Error) => void;
+  timer: NodeJS.Timeout;
+};
+export class Peer {
+  readonly child: ChildProcessWithoutNullStreams;
+  private next = 0;
+  private seq = 0;
+  private pending = new Map<number, Pending>();
+  private ended = false;
+  private deliberate = false;
+  readonly done: Promise<void>;
+  private finished!: () => void;
+  private stderr = "";
+  private errorHint = "";
+  constructor(
+    file: string,
+    args: string[],
+    cwd: string,
+    private notice: (frame: PublicFrame) => void,
+  ) {
+    this.done = new Promise<void>((r) => {
+      this.finished = r;
+    });
+    this.child = spawn(file, args, {
+      cwd,
+      stdio: "pipe",
+      windowsHide: true,
+      shell: false,
+    });
+    const decoder = new Decoder();
+    this.child.stdout.on("data", (b: Buffer) => {
+      try {
+        decoder.write(b, (f) => this.frame(f));
+      } catch {
+        this.fail("invalid_sidecar_frame");
+      }
+    });
+    this.child.stdout.on("end", () => {
+      try {
+        decoder.eof();
+      } catch {
+        this.fail("truncated_frame");
+      }
+    });
+    this.child.stderr.on("data", (b: Buffer) => {
+      this.stderr = (this.stderr + b.toString("utf8")).slice(-4096);
+      this.errorHint = failureHint(this.stderr);
+    });
+    this.child.on("error", () => this.fail("sidecar_unavailable"));
+    this.child.stdin.on("error", () => this.fail("sidecar_input_closed"));
+    this.child.on("close", () => {
+      this.terminate(this.errorHint || "sidecar_disconnected");
+      this.finished();
+    });
+  }
+  private frame(f: unknown) {
+    if (!object(f)) throw Error();
+    if (f.kind === "response") {
+      if (!Number.isSafeInteger(f.id) || !object(f.result)) throw Error();
+      const p = this.pending.get(f.id as number);
+      if (!p) throw Error();
+      this.pending.delete(f.id as number);
+      clearTimeout(p.timer);
+      if (Object.hasOwn(f.result, "Ok")) p.resolve(f.result.Ok);
+      else if (Object.hasOwn(f.result, "Err"))
+        p.reject(Error(code(f.result.Err, "sidecar_request_failed")));
+      else {
+        p.reject(Error("invalid_response"));
+        throw Error();
+      }
+      return;
+    }
+    if (f.kind === "event") {
+      if (
+        !Number.isSafeInteger(f.seq) ||
+        !object(f.event) ||
+        typeof f.event.type !== "string"
+      )
+        throw Error();
+      if (f.seq !== 0 && f.seq !== ++this.seq) throw Error("out_of_sequence");
+    } else if (f.kind === "approval") {
+      if (!object(f.request) || !Number.isSafeInteger(f.request.request_id))
+        throw Error();
+    } else if (f.kind === "approval_failed") {
+      if (!Number.isSafeInteger(f.request_id)) throw Error();
+    } else throw Error();
+    this.notice(f as PublicFrame);
+  }
+  private terminate(why: string) {
+    if (this.ended) return;
+    this.ended = true;
+    for (const p of this.pending.values()) {
+      clearTimeout(p.timer);
+      p.reject(Error(why));
+    }
+    this.pending.clear();
+    if (!this.deliberate) this.notice({ kind: "disconnected", reason: why });
+  }
+  private fail(why: string) {
+    this.terminate(why);
+    this.child.kill();
+  }
+  async ask(command: Obj, deadline = 20000): Promise<unknown> {
+    if (this.ended) throw Error("session_released");
+    if (this.pending.size >= 20) throw Error("requests_in_flight");
+    const id = ++this.next,
+      line = JSON.stringify({ id, command });
+    if (Buffer.byteLength(line) > FRAME_LIMIT) throw Error("input_too_large");
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => this.fail("sidecar_timeout"), deadline);
+      timer.unref();
+      this.pending.set(id, { resolve, reject, timer });
+      this.child.stdin.write(line + "\n", (err) => {
+        if (err) this.fail("sidecar_input_closed");
+      });
+    });
+  }
+  async hello(): Promise<{
+    repo: string;
+    thread: string | null;
+    restored: null;
+  }> {
+    const h = await this.ask({ method: "hello_identity", version: 1 });
+    if (
+      !object(h) ||
+      h.version !== 1 ||
+      typeof h.repo !== "string" ||
+      (h.thread !== null && typeof h.thread !== "string") ||
+      h.restored !== null
+    ) {
+      this.fail("incompatible_sidecar");
+      throw Error("incompatible_sidecar");
+    }
+    return {
+      repo: h.repo as string,
+      thread: h.thread as string | null,
+      restored: null,
+    };
+  }
+  async close() {
+    this.deliberate = true;
+    if (!this.ended) {
+      try {
+        await this.ask({ method: "close" }, 5000);
+      } finally {
+        this.child.stdin.end();
+      }
+    }
+    if (this.child.exitCode === null && !this.child.signalCode) {
+      const term = setTimeout(() => this.child.kill(), 1500);
+      const hard = setTimeout(() => this.child.kill("SIGKILL"), 3500);
+      try {
+        await this.done;
+      } finally {
+        clearTimeout(term);
+        clearTimeout(hard);
+      }
+    } else await this.done;
+  }
+  // Called on handshake/protocol failure; never keep an orphaned exclusive writer.
+  async dispose() {
+    this.deliberate = true;
+    this.child.stdin.destroy();
+    this.child.kill();
+    const t = setTimeout(() => this.child.kill("SIGKILL"), 1200);
+    try {
+      await this.done;
+    } finally {
+      clearTimeout(t);
+    }
+  }
+}
+
+// Bound short-lived catalog children. Opening many project drawers must not fan out
+// an unrestricted number of OS processes; live session commands do not share this queue.
+const dataWaiters: (() => void)[] = [];
+let dataRunning = 0;
+async function dataSlot() {
+  if (dataRunning < 6) {
+    dataRunning++;
+    return;
+  }
+  if (dataWaiters.length >= 64) throw Error("data_queue_full");
+  await new Promise<void>((r) => dataWaiters.push(r));
+}
+function releaseDataSlot() {
+  const next = dataWaiters.shift();
+  if (next) next();
+  else dataRunning--;
+}
+export async function query(file: string, request: Obj): Promise<unknown> {
+  await dataSlot();
+  try {
+    return await runQuery(file, request);
+  } finally {
+    releaseDataSlot();
+  }
+}
+function runQuery(file: string, request: Obj): Promise<unknown> {
+  const args = JSON.stringify(request);
+  if (Buffer.byteLength(args) > 65536)
+    return Promise.reject(Error("invalid_data_query"));
+  return new Promise((resolve, reject) => {
+    const child = spawn(file, ["desktop-data"], {
+        stdio: "pipe",
+        windowsHide: true,
+        shell: false,
+      }),
+      parts: Buffer[] = [];
+    let bytes = 0,
+      settled = false;
+    const settle = (f: () => void) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        f();
+      }
+    };
+    const timer = setTimeout(() => {
+      child.kill();
+      settle(() => reject(Error("data_query_timeout")));
+    }, 30000);
+    timer.unref();
+    child.stdout.on("data", (b: Buffer) => {
+      bytes += b.length;
+      if (bytes > FRAME_LIMIT) {
+        child.kill();
+        settle(() => reject(Error("data_page_too_large")));
+      } else parts.push(b);
+    });
+    child.stderr.resume();
+    child.on("error", () => settle(() => reject(Error("sidecar_unavailable"))));
+    child.stdin.on("error", () => {});
+    child.on("close", (status) =>
+      settle(() => {
+        try {
+          const obj: unknown = JSON.parse(
+            Buffer.concat(parts).toString("utf8"),
+          );
+          if (!object(obj)) throw Error("invalid_data_reply");
+          if (status !== 0 || obj.error) {
+            throw Error(
+              code(
+                object(obj.error) ? obj.error.code : null,
+                "data_query_failed",
+              ),
+            );
+          }
+          resolve(obj);
+        } catch (e) {
+          reject(e instanceof SyntaxError ? Error("invalid_data_reply") : e);
+        }
+      }),
+    );
+    child.stdin.end(args + "\n");
+  });
+}

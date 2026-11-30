@@ -1,0 +1,333 @@
+import React, { memo, useEffect, useRef, useState } from "react";
+import type { Item, Approval } from "./session";
+import { Rich, CopyText } from "./rich";
+import { approvalContext } from "./approval";
+export { Rich };
+import { detail } from "./session";
+
+export type IconName =
+  | "side"
+  | "compose"
+  | "folder"
+  | "search"
+  | "settings"
+  | "plus"
+  | "down"
+  | "right"
+  | "diff"
+  | "send"
+  | "stop"
+  | "refresh"
+  | "back"
+  | "branch"
+  | "file"
+  | "close"
+  | "terminal"
+  | "check"
+  | "lock"
+  | "more"
+  | "arrow"
+  | "layers"
+  | "sun"
+  | "moon"
+  | "screen"
+  | "release"
+  | "reply";
+const icons: Record<IconName, React.ReactNode> = {
+  side: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="3" />
+      <path d="M9 4v16" />
+    </>
+  ),
+  compose: (
+    <>
+      <path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6" />
+      <path d="m10 14 1-4 8-8 3 3-8 8z" />
+    </>
+  ),
+  folder: (
+    <path d="M3 7V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+  ),
+  search: (
+    <>
+      <circle cx="10.5" cy="10.5" r="6.5" />
+      <path d="m16 16 5 5" />
+    </>
+  ),
+  settings: (
+    <>
+      <path d="m9 4 1-2h4l1 2 2 1 2-.2 2 3-1 2v3l1 2-2 3-2-.2-2 1-1 2h-4l-1-2-2-1-2 .2-2-3 1-2v-3l-1-2 2-3 2 .2z" />
+      <circle cx="12" cy="11.5" r="3" />
+    </>
+  ),
+  plus: <path d="M12 5v14M5 12h14" />,
+  down: <path d="m7 10 5 5 5-5" />,
+  right: <path d="m10 6 6 6-6 6" />,
+  diff: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="3" />
+      <path d="M14 4v16M6 10h5M8.5 7.5v5M16 11h3" />
+    </>
+  ),
+  send: <path d="M12 19V5m-6 6 6-6 6 6" />,
+  stop: <rect x="6" y="6" width="12" height="12" rx="2" />,
+  refresh: (
+    <>
+      <path d="M20 9a8 8 0 1 0 .2 6M20 4v5h-5" />
+    </>
+  ),
+  back: <path d="m13 5-7 7 7 7M7 12h13" />,
+  branch: (
+    <>
+      <circle cx="6" cy="5" r="2" />
+      <circle cx="17" cy="7" r="2" />
+      <circle cx="6" cy="19" r="2" />
+      <path d="M6 7v10m0-3c7 0 11-1 11-5" />
+    </>
+  ),
+  file: (
+    <>
+      <path d="M5 3h9l5 5v13H5zM14 3v6h5" />
+    </>
+  ),
+  close: <path d="m6 6 12 12M18 6 6 18" />,
+  terminal: (
+    <>
+      <path d="m5 6 6 6-6 6m8 0h6" />
+    </>
+  ),
+  check: <path d="m4 12 5 5 11-11" />,
+  lock: (
+    <>
+      <rect x="5" y="10" width="14" height="11" rx="2" />
+      <path d="M8 10V7a4 4 0 0 1 8 0v3" />
+    </>
+  ),
+  more: (
+    <>
+      <circle cx="5" cy="12" r="1" />
+      <circle cx="12" cy="12" r="1" />
+      <circle cx="19" cy="12" r="1" />
+    </>
+  ),
+  arrow: <path d="m7 17 10-10M7 7h10v10" />,
+  layers: (
+    <>
+      <path d="m3 8 9-5 9 5-9 5Zm0 5 9 5 9-5" />
+    </>
+  ),
+  sun: (
+    <>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2" />
+    </>
+  ),
+  moon: <path d="M20 14A8 8 0 0 1 10 4a8.5 8.5 0 1 0 10 10Z" />,
+  screen: (
+    <>
+      <rect x="3" y="4" width="18" height="13" rx="2" />
+      <path d="M12 17v3m-5 1h10" />
+    </>
+  ),
+  release: (
+    <>
+      <path d="M10 4H5v16h5m6-13 5 5-5 5M9 12h12" />
+    </>
+  ),
+  reply: <path d="m8 5-5 6 5 5m-5-5h10c5 0 7 3 7 7" />,
+};
+export function Icon({ n, size = 17 }: { n: IconName; size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.65"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {icons[n]}
+    </svg>
+  );
+}
+export function Mark({ large = false }: { large?: boolean }) {
+  return (
+    <span aria-hidden="true" className={"mark" + (large ? " mark-large" : "")}>
+      <svg viewBox="0 0 28 28" fill="none">
+        <path
+          d="m11.5 7-7 7 7 7m5-14 7 7-7 7m-.4-13-4.3 12"
+          stroke="currentColor"
+          strokeWidth="2.1"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </span>
+  );
+}
+export function IB({
+  n,
+  label,
+  onClick,
+  active = false,
+  test,
+  disabled = false,
+}: {
+  n: IconName;
+  label: string;
+  onClick: () => void;
+  active?: boolean;
+  test?: string;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      className={"ib" + (active ? " active" : "")}
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      data-testid={test}
+      disabled={disabled}
+    >
+      <Icon n={n} />
+    </button>
+  );
+}
+export function Dialog({
+  label,
+  close,
+  children,
+}: {
+  label: string;
+  close: () => void;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    if (d && !d.open) d.showModal();
+    return () => {
+      if (d?.open) d.close();
+    };
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      aria-label={label}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+      onClick={(e) => {
+        if (e.target === ref.current) {
+          const r = ref.current!.getBoundingClientRect();
+          if (
+            e.clientX < r.left ||
+            e.clientX > r.right ||
+            e.clientY < r.top ||
+            e.clientY > r.bottom
+          )
+            close();
+        }
+      }}
+    >
+      <header className="dialog-title">
+        <h2>{label}</h2>
+        <IB n="close" label="关闭" onClick={close} />
+      </header>
+      {children}
+    </dialog>
+  );
+}
+export const Message = memo(function Message({ item }: { item: Item }) {
+  return item.kind === "tool" || item.kind === "process" ? (
+    <details className={"activity" + (item.error ? " error" : "")}>
+      <summary>
+        <Icon n={item.kind === "tool" ? "terminal" : "layers"} size={15} />
+        {item.kind === "tool" ? item.text : "工作过程"}
+        <Icon n="right" size={12} />
+      </summary>
+      <div>
+        <Rich
+          text={
+            item.detail ?? (item.kind === "process" ? item.text : "尚无输出")
+          }
+        />
+      </div>
+    </details>
+  ) : item.kind === "status" ? (
+    <p className="fact">{item.text}</p>
+  ) : (
+    <article
+      aria-label={item.kind === "user" ? "你" : "CBA"}
+      className={"message " + item.kind}
+    >
+      <Rich text={item.text} />
+      <div className="message-actions">
+        <CopyText text={item.text} label="复制消息" compact />
+      </div>
+    </article>
+  );
+});
+export function Ask({
+  a,
+  answer,
+  disabled,
+}: {
+  a: Approval;
+  answer: (d: "once" | "deny" | "abort") => void;
+  disabled: boolean;
+}) {
+  const context = approvalContext(a);
+  return (
+    <section className="approval" role="group" aria-label="待审批的操作">
+      <h3>
+        <Icon n="lock" />
+        允许这次操作？
+      </h3>
+      <p>
+        <code>{a.tool}</code> {context.target}
+      </p>
+      {a.reason && <p>{a.reason}</p>}
+      {context.rights.length > 0 && <p>{context.rights.join(" · ")}</p>}
+      <details>
+        <summary>操作详情</summary>
+        <pre>{detail(a.arguments)}</pre>
+        {[a.scope, a.extra, a.policy]
+          .filter((v) => v != null && v !== false)
+          .map((v, i) => (
+            <pre key={i}>{detail(v)}</pre>
+          ))}
+      </details>
+      <div className="approval-actions">
+        <button
+          disabled={disabled}
+          data-testid="approve-once"
+          onClick={() => answer("once")}
+          className="primary"
+        >
+          允许一次
+        </button>
+        <button
+          disabled={disabled}
+          data-testid="approve-deny"
+          onClick={() => answer("deny")}
+        >
+          拒绝
+        </button>
+        <button
+          disabled={disabled}
+          onClick={() => answer("abort")}
+          className="plain"
+        >
+          结束本轮
+        </button>
+      </div>
+    </section>
+  );
+}

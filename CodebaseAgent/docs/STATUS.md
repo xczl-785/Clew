@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | CBA Desktop 本地工作流已授权；按[桌面范围与验收矩阵](practice/cba-desktop-gui.md)推进，未验证项不算交付。 |
+| State | CBA Desktop 本地工作流已落在独立 feature；见[能力与限制](capabilities/desktop-local.md)及[桌面范围与验收矩阵](practice/cba-desktop-gui.md)。 |
 | Active | `feature/cba-desktop-gui`，从 `4065e9e` 的本机 stdio 技术交付起步。 |
-| Recommended action | 完成项目 → 对话与审批 → 变更审阅 → CLI 接力的纵向切片，再按真实反馈验证独立会话和工作区。 |
+| Recommended action | 从[桌面入口](../desktop/README.md)运行应用；按[独立验收](capabilities/evidence/desktop-acceptance.md)复验有边界的实际场景，不沿终端入口替它判通过。 |
 | Delivery constraint | 独立安装、同源 Rust、同用户配置/历史；不同会话并行、同会话仅一位执行者；不做守护进程、远程服务、云任务或运行中接管，不借 GUI 扩权。 |
 | Open verification | 安装入口与日常交互按平台记证据；只有模拟模型、测试或单平台证据的，不外推为真模型或双端验收。 |
 

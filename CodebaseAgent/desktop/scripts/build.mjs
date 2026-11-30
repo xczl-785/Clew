@@ -1,0 +1,82 @@
+import { build } from "esbuild";
+import { mkdir, readFile, writeFile, readdir } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+process.chdir(fileURLToPath(new URL("..", import.meta.url)));
+await mkdir("dist/renderer", { recursive: true });
+const nodeBase = {
+  bundle: true,
+  platform: "node",
+  format: "cjs",
+  external: ["electron"],
+  target: "node22",
+  logLevel: "info",
+};
+const [, , web] = await Promise.all([
+  build({
+    ...nodeBase,
+    entryPoints: ["src/main/index.ts"],
+    outfile: "dist/main.cjs",
+  }),
+  build({
+    ...nodeBase,
+    entryPoints: ["src/preload.ts"],
+    outfile: "dist/preload.cjs",
+  }),
+  build({
+    entryPoints: ["src/renderer/index.tsx"],
+    outfile: "dist/renderer/index.js",
+    bundle: true,
+    metafile: true,
+    minify: true,
+    platform: "browser",
+    jsx: "automatic",
+    target: "chrome134",
+    define: { "process.env.NODE_ENV": '"production"' },
+    logLevel: "info",
+  }),
+]);
+const html = await readFile("src/renderer/index.html", "utf8");
+if (!/<head[\s>]/i.test(html))
+  throw new Error("renderer requires an HTML head");
+const csp =
+  "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'\">";
+// Collect attribution for the packages actually embedded in the browser output.
+// NPM "devDependencies" are build inputs here; their shipped code is still licensed.
+const roots = new Set();
+for (const file of Object.keys(web.metafile.inputs)) {
+  const rel = file.split(path.sep).join("/"),
+    i = rel.lastIndexOf("node_modules/");
+  if (i < 0) continue;
+  const suffix = rel.slice(i + 13).split("/"),
+    s = suffix[0]?.startsWith("@") ? suffix.slice(0, 2) : suffix.slice(0, 1);
+  if (s.length && s[0])
+    roots.add(rel.slice(0, i) + "node_modules/" + s.join("/"));
+}
+const notices = [];
+for (const root of [...roots].sort()) {
+  const pkg = JSON.parse(
+    await readFile(path.join(root, "package.json"), "utf8"),
+  );
+  const names = (await readdir(root))
+    .filter((n) => /^(licen[sc]e|copying|notice)([._-].*)?$/i.test(n))
+    .sort();
+  if (!names.length)
+    throw Error("No license file for shipped dependency: " + pkg.name);
+  for (const n of names)
+    notices.push(
+      "=== " +
+        pkg.name +
+        " " +
+        pkg.version +
+        " (" +
+        n +
+        ") ===\n" +
+        (await readFile(path.join(root, n), "utf8")),
+    );
+}
+await writeFile("dist/THIRD-PARTY-NOTICES.txt", notices.join("\n\n"));
+await writeFile(
+  "dist/renderer/index.html",
+  html.replace(/<head>/i, "<head>" + csp),
+);

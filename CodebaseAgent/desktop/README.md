@@ -4,7 +4,7 @@
 
 ## 从源码运行
 
-从 AgentLab 根目录进入 `CodebaseAgent/desktop`。机器需有支持本工程的 Rust/Cargo、本机编译工具、Node.js 22.18+ 和 npm；可选 Git 用于查看工作区改动，Visual Studio Code 用于“在编辑器打开”。首次安装依赖或编译可能需要网络。若已开发安装 CLI，无需卸载、重新配置或拷贝它。
+从 AgentLab 根目录进入 `CodebaseAgent/desktop`。机器需有支持本工程的 Rust/Cargo、本机编译工具、Node.js 22.18+ 和 npm；可选 Git 用于查看工作区改动，“在编辑器打开”优先使用 Visual Studio Code，未安装时 macOS 用 TextEdit、Windows 用记事本（不会按文件类型执行）。首次安装依赖或编译可能需要网络。若已开发安装 CLI，无需卸载、重新配置或拷贝它。
 
 ```sh
 npm ci
@@ -21,3 +21,17 @@ npm run dev
 4. 审阅面板显示整个当前 Git 工作树相对 HEAD 的变化，包括手动和其他进程的修改，不声称它们全是当前轮次生成。普通文件夹显示非 Git 状态，不妨碍对话。
 
 [能力与范围](../docs/capabilities/desktop-local.md) · [范围与取舍](../docs/practice/cba-desktop-gui.md) · [验收与平台限制](../docs/capabilities/evidence/desktop-acceptance.md)
+
+## 工程自检
+
+在本目录运行以下命令。前四个不启动真实账户，也不把示例写入系统剪贴板。真实桌面 E2E 是另一个入口，使用隔离 HOME 和本机合成模型；见[独立验收的复跑命令](../docs/capabilities/evidence/desktop-acceptance.md)。
+
+```sh
+npm run typecheck
+npm run test:shell
+node --test test/workspace-review.test.mjs src/renderer/session.test.mjs
+node scripts/test-rich.mjs
+npm run format:check
+```
+
+Rust 部分从上一级 `CodebaseAgent` 执行 `cargo test --offline --workspace -- --test-threads=1`；首次运行前须已取得 Cargo 依赖。

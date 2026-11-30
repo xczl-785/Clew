@@ -1,0 +1,53 @@
+import { contextBridge, ipcRenderer } from "electron";
+import type { DesktopAPI, Notice } from "./shared.ts";
+const call = (name: string, ...args: unknown[]) =>
+  ipcRenderer.invoke("cba:" + name, ...args);
+const api: DesktopAPI = {
+  openWebLink: (...a) => call("openWebLink", ...a),
+  projects: () => call("projects"),
+  chooseProject: () => call("chooseProject"),
+  threads: (...a) => call("threads", ...a),
+  history: (...a) => call("history", ...a),
+  skills: (...a) => call("skills", ...a),
+  childAgents: (...a) => call("childAgents", ...a),
+  childHistory: (...a) => call("childHistory", ...a),
+  chooseReference: (...a) => call("chooseReference", ...a),
+  fileCandidates: (...a) => call("fileCandidates", ...a),
+  renameThread: (...a) => call("renameThread", ...a),
+  setPermission: (...a) => call("setPermission", ...a),
+  setReasoning: (...a) => call("setReasoning", ...a),
+  settings: (...a) => call("settings", ...a),
+  setProfile: (...a) => call("setProfile", ...a),
+  openSession: (...a) => call("openSession", ...a),
+  send: (...a) => call("send", ...a),
+  steer: (...a) => call("steer", ...a),
+  interrupt: (...a) => call("interrupt", ...a),
+  approve: (...a) => call("approve", ...a),
+  release: (...a) => call("release", ...a),
+  reviewFiles: (...a) => call("reviewFiles", ...a),
+  reviewPatch: (...a) => call("reviewPatch", ...a),
+  openReviewFile: (...a) => call("openReviewFile", ...a),
+  readUI: () => call("readUI"),
+  saveUI: (s) => call("saveUI", s),
+  onBeforeClose: (fn) => {
+    const handler = (_: Electron.IpcRendererEvent, token: string) => {
+      let v = null;
+      try {
+        v = fn();
+      } catch {}
+      void call("closeUI", token, v).catch(() => {});
+    };
+    ipcRenderer.on("cba:before-close", handler);
+    return () => {
+      ipcRenderer.off("cba:before-close", handler);
+    };
+  },
+  onFrame: (fn) => {
+    const listen = (_: Electron.IpcRendererEvent, notice: Notice) => fn(notice);
+    ipcRenderer.on("cba:frame", listen);
+    return () => {
+      ipcRenderer.off("cba:frame", listen);
+    };
+  },
+};
+contextBridge.exposeInMainWorld("cba", Object.freeze(api));

@@ -1,0 +1,187 @@
+export type Project = { id: string; path: string; name: string };
+export type Page = {
+  threads: { id: string; title: string; updatedAt: number }[];
+  nextOffset: number | null;
+};
+export type Entry = {
+  id: string;
+  kind: "user" | "assistant" | "tool" | "status";
+  text: string;
+};
+export type History = { entries: Entry[]; before: number | null };
+export type Settings = {
+  diagnostic?: "no_visible_profile" | "configured";
+  profiles: {
+    id: string;
+    model: string;
+    credentialStatus?:
+      "env_missing" | "unverified" | "not_required" | "unknown";
+    displayName?: string | null;
+    service?: string;
+    backend?: string;
+    reasoning?: unknown;
+    reasoningLevels?: string[];
+    protocol?: string;
+  }[];
+  defaultProfile: string | null;
+  version: string;
+  permission: string;
+};
+export type Review = {
+  kind: "git" | "not-repo";
+  files: { path: string; status: string; staged: boolean; unstaged: boolean }[];
+  truncated: boolean;
+};
+export type Patch = {
+  path: string;
+  patch: string;
+  truncated: boolean;
+  binary: boolean;
+};
+export type ShellUI = {
+  drafts: Record<string, string>;
+  queuedDrafts?: Record<string, string[]>;
+  threadLabels?: Record<string, string>;
+  projectLabels?: Record<string, string>;
+  archivedThreads?: string[];
+  favoriteThreads?: string[];
+  sidebarWidth?: number;
+  reviewWidth?: number;
+  theme?: "light" | "dark" | "system";
+};
+export type Body = {
+  type: string;
+  turn?: number;
+  thread?: string;
+  session?: string;
+  step?: number;
+  call?: number;
+  input_id?: string;
+  tool?: string;
+  content?: string;
+  text?: string;
+  outcome?: string;
+  is_error?: boolean;
+  items?: { index: number; content: string }[];
+  [key: string]: unknown;
+};
+export type Ask = {
+  request_id: number;
+  thread_id: string;
+  session_id: string;
+  turn: number;
+  step: number;
+  call: number;
+  tool: string;
+  arguments: unknown;
+  reason?: string | null;
+  command_policy_reason?: string | null;
+  scope?: unknown;
+  additional_permissions?: unknown;
+};
+export type PublicFrame =
+  | { kind: "event"; seq: number; event: Body }
+  | { kind: "approval"; request: Ask }
+  | { kind: "approval_failed"; request_id: number; reason: string }
+  | { kind: "disconnected"; reason: string };
+export type Notice = { id: string; frame: PublicFrame };
+export type Session = {
+  id: string;
+  projectId: string;
+  threadId?: string;
+  restored?: { history_entries: number; conversation: Body[] } | null;
+};
+export type Decision = "once" | "deny" | "abort";
+export interface DesktopAPI {
+  openWebLink(url: string): Promise<void>;
+  projects(): Promise<Project[]>;
+  chooseProject(): Promise<Project | null>;
+  threads(projectId: string, offset?: number, limit?: number): Promise<Page>;
+  history(
+    projectId: string,
+    threadId: string,
+    before?: number,
+    limit?: number,
+  ): Promise<History>;
+  skills(projectId: string): Promise<{
+    items: {
+      name: string;
+      description: string;
+      source: string;
+      enabled: boolean;
+      implicit: boolean;
+    }[];
+    complete: boolean;
+    diagnosticCount: number;
+  }>;
+  childAgents(
+    projectId: string,
+    threadId: string,
+  ): Promise<{
+    items: { id: string; name: string; state: string; model: string | null }[];
+    truncated: boolean;
+  }>;
+  childHistory(
+    projectId: string,
+    threadId: string,
+    childId: string,
+    before?: number,
+    limit?: number,
+  ): Promise<History>;
+  chooseReference(projectId: string): Promise<string | null>;
+  settings(projectId: string): Promise<Settings>;
+  setProfile(
+    projectId: string,
+    profile: string,
+    version: string,
+  ): Promise<Settings>;
+  setPermission(
+    projectId: string,
+    mode: "ask" | "auto" | "full_access",
+    version: string,
+  ): Promise<Settings>;
+  setReasoning(
+    projectId: string,
+    profile: string,
+    effort: string,
+    version: string,
+  ): Promise<Settings>;
+  renameThread(
+    projectId: string,
+    id: string,
+    title: string,
+  ): Promise<{ id: string; title: string }>;
+  fileCandidates(
+    id: string,
+    query: string,
+    includeIgnored?: boolean,
+  ): Promise<{
+    status:
+      | "empty"
+      | "searching"
+      | "ready"
+      | "limited"
+      | "deferred"
+      | "failed"
+      | "restricted";
+    items: { path: string; isDirectory: boolean }[];
+  }>;
+  openSession(projectId: string, threadId?: string): Promise<Session>;
+  send(id: string, text: string): Promise<void>;
+  steer(id: string, turn: number, text: string): Promise<void>;
+  interrupt(id: string, turn: number): Promise<void>;
+  approve(id: string, requestId: number, decision: Decision): Promise<void>;
+  release(id: string): Promise<void>;
+  onBeforeClose(fn: () => ShellUI | null): () => void;
+  onFrame(fn: (notice: Notice) => void): () => void;
+  reviewFiles(projectId: string): Promise<Review>;
+  reviewPatch(projectId: string, path: string): Promise<Patch>;
+  openReviewFile(projectId: string, path: string): Promise<void>;
+  readUI(): Promise<ShellUI>;
+  saveUI(state: ShellUI): Promise<void>;
+}
+declare global {
+  interface Window {
+    cba: DesktopAPI;
+  }
+}

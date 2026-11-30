@@ -1,0 +1,120 @@
+.clip-proxy {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+}
+.copy-text,
+.markdown-link {
+  font: inherit;
+  color: var(--muted);
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 4px;
+}
+.copy-text:hover,
+.copy-text:focus-visible {
+  background: var(--hover);
+  color: var(--fg);
+}
+.copy-text {
+  font-size: 12px;
+}
+.message-actions {
+  display: flex;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.message:hover .message-actions,
+.message:focus-within .message-actions,
+.message-actions:focus-within {
+  opacity: 1;
+}
+.message.user .message-actions {
+  justify-content: flex-end;
+}
+.source-link {
+  display: inline;
+}
+.markdown-link {
+  display: inline;
+  color: var(--blue);
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.source-link .copy-text {
+  opacity: 0;
+  vertical-align: middle;
+}
+.source-link:hover .copy-text,
+.source-link:focus-within .copy-text {
+  opacity: 1;
+}
+.code-block {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin: 0.55em 0;
+  background: var(--panel);
+  overflow: hidden;
+}
+.code-block > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px;
+  color: var(--muted);
+  font:
+    12px/1.5 ui-monospace,
+    monospace;
+  border-bottom: 1px solid var(--line);
+}
+.rich .code-block pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: auto;
+}
+.markdown-table {
+  overflow: auto;
+  max-width: 100%;
+}
+.markdown-table table {
+  border-collapse: collapse;
+}
+.markdown-table td,
+.markdown-table th {
+  border: 1px solid var(--line);
+  padding: 3px 8px;
+}
+.rich blockquote {
+  margin: 0.5em 0;
+  padding-inline-start: 10px;
+  border-inline-start: 3px solid var(--edge);
+  color: var(--muted);
+}
+.rich h1,
+.rich h2,
+.rich h3,
+.rich h4 {
+  margin: 0.7em 0 0.25em;
+  font-size: 1.08em;
+}
+.markdown-alt {
+  color: var(--muted);
+}
+@media (hover: none) {
+  .message-actions,
+  .source-link .copy-text {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .message-actions {
+    transition: none;
+  }
+}

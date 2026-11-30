@@ -1,0 +1,333 @@
+// The renderer is an observer, not an execution/persistence authority.
+// A successful command response is not a new transcript entry.
+export type Item = {
+  id: string;
+  kind: "user" | "assistant" | "tool" | "status" | "process";
+  text: string;
+  detail?: string;
+  error?: boolean;
+};
+export type Approval = {
+  request_id: number;
+  tool: string;
+  reason: string;
+  arguments: unknown;
+  scope: unknown;
+  extra: unknown;
+  policy: unknown;
+};
+export type Live = {
+  thread: string;
+  turn: number | null;
+  status: "idle" | "running" | "finishing" | "closed";
+  messages: Item[];
+  preview: string;
+  process: string;
+  title: string;
+  asks: Approval[];
+  notice: string;
+  lastSeq: number;
+  outcome: string;
+};
+export const initial = (): Live => ({
+  thread: "",
+  turn: null,
+  status: "idle",
+  messages: [],
+  preview: "",
+  process: "",
+  title: "",
+  asks: [],
+  notice: "",
+  lastSeq: 0,
+  outcome: "",
+});
+export const obj = (v: unknown): Record<string, unknown> =>
+  v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+const txt = (v: unknown) => (typeof v === "string" ? v : "");
+const num = (v: unknown) =>
+  typeof v === "number" && Number.isSafeInteger(v) ? v : 0;
+export function detail(v: unknown): string {
+  if (v == null) return "";
+  if (typeof v === "string") return v;
+  try {
+    return JSON.stringify(v, null, 2);
+  } catch {
+    return "";
+  }
+}
+export function fromWire(s: Live, input: unknown): Live {
+  const f = obj(input);
+  if (f.kind === "disconnected")
+    return {
+      ...s,
+      status: "closed",
+      turn: null,
+      asks: [],
+      preview: "",
+      process: "",
+      notice: txt(f.reason) || "连接已关闭",
+    };
+  if (f.kind === "approval") {
+    const q = obj(f.request),
+      n = num(q.request_id);
+    if (
+      typeof q.request_id !== "number" ||
+      !Number.isSafeInteger(q.request_id) ||
+      q.request_id < 0 ||
+      s.asks.some((a) => a.request_id === n)
+    )
+      return s;
+    return {
+      ...s,
+      asks: [
+        ...s.asks,
+        {
+          request_id: n,
+          tool: txt(q.tool),
+          reason: txt(q.reason),
+          arguments: q.arguments,
+          scope: q.scope,
+          extra: q.additional_permissions,
+          policy: q.command_policy_reason,
+        },
+      ],
+    };
+  }
+  if (f.kind === "approval_failed")
+    return {
+      ...s,
+      asks: s.asks.filter((a) => a.request_id !== f.request_id),
+      notice: txt(f.reason) || "该请求已失效",
+    };
+  if (f.kind !== "event") return s;
+  const e = obj(f.event),
+    seq = num(f.seq),
+    t = txt(e.type),
+    turn = num(e.turn);
+  if (seq > 0 && seq <= s.lastSeq) return s;
+  // Only transient snapshots use zero. Old previews cannot resurrect a finished turn.
+  if (!seq && (s.turn !== turn || s.status !== "running")) return s;
+  let next = s;
+  if (seq > 0) next = { ...s, lastSeq: seq, thread: txt(e.thread) || s.thread };
+  const append = (it: Item): Live => ({
+    ...next,
+    messages: [...next.messages, it],
+  });
+  switch (t) {
+    case "turn_started":
+      return {
+        ...next,
+        status: "running",
+        turn,
+        notice: "",
+        outcome: "",
+        preview: "",
+        process: "",
+      };
+    case "turn_finishing":
+      return { ...next, status: "finishing" };
+    case "input_recorded":
+      return {
+        ...append({ id: "e" + seq, kind: "user", text: txt(e.content) }),
+        title: s.title || txt(e.content).split(/\r?\n/)[0].slice(0, 60),
+      };
+    case "assistant_committed":
+      return {
+        ...append({ id: "e" + seq, kind: "assistant", text: txt(e.content) }),
+        preview: "",
+      };
+    case "assistant_process_committed":
+      return {
+        ...append({ id: "e" + seq, kind: "process", text: txt(e.content) }),
+        process: "",
+      };
+    case "preview":
+      return { ...next, preview: txt(e.text) };
+    case "process_preview":
+      return {
+        ...next,
+        process: Array.isArray(e.items)
+          ? e.items.map((v) => txt(obj(v).content)).join("\n")
+          : "",
+      };
+    case "preview_started":
+    case "preview_withdrawn":
+      return { ...next, preview: "", process: "" };
+    case "tool_invocation":
+      return append({
+        id: "tool:" + turn + ":" + e.step + ":" + e.call,
+        kind: "tool",
+        text: txt(e.tool) || "工具调用",
+      });
+    case "tool_output": {
+      const key = "tool:" + turn + ":" + e.step + ":" + e.call,
+        ix = next.messages.map((i) => i.id).lastIndexOf(key);
+      if (ix < 0)
+        return append({
+          id: "e" + seq,
+          kind: "tool",
+          text: "工具输出",
+          detail: txt(e.content),
+          error: !!e.is_error,
+        });
+      const messages = next.messages.slice();
+      messages[ix] = {
+        ...messages[ix],
+        detail: txt(e.content),
+        error: !!e.is_error,
+      };
+      return { ...next, messages };
+    }
+    case "turn_completed":
+    case "turn_cancelled":
+    case "turn_failed":
+      return {
+        ...next,
+        status: "idle",
+        turn: null,
+        preview: "",
+        process: "",
+        asks: [],
+        outcome:
+          t === "turn_cancelled"
+            ? "已停止"
+            : t === "turn_failed"
+              ? "本轮失败"
+              : "已完成",
+      };
+    case "turn_result":
+      return {
+        ...next,
+        status: "idle",
+        turn: null,
+        asks: [],
+        preview: "",
+        process: "",
+        outcome:
+          txt(e.outcome) === "failed"
+            ? "本轮失败"
+            : txt(e.outcome) === "cancelled"
+              ? "已停止"
+              : "已完成",
+      };
+    default:
+      return next;
+  }
+}
+const lives = new Map<string, Live>(),
+  watchers = new Map<string, Set<() => void>>(),
+  badgeWatchers = new Set<() => void>();
+const blank = initial(),
+  pending = new Set<string>();
+let raf = 0,
+  badgeDirty = false;
+export function live(id: string): Live {
+  return lives.get(id) || blank;
+}
+export function subscribe(id: string, cb: () => void) {
+  let s = watchers.get(id);
+  if (!s) watchers.set(id, (s = new Set()));
+  s.add(cb);
+  return () => {
+    s!.delete(cb);
+    if (!s!.size) watchers.delete(id);
+  };
+}
+export function onBadge(fn: () => void) {
+  badgeWatchers.add(fn);
+  return () => {
+    badgeWatchers.delete(fn);
+  };
+}
+const flush = () => {
+  raf = 0;
+  for (const id of pending) watchers.get(id)?.forEach((f) => f());
+  pending.clear();
+  if (badgeDirty) badgeWatchers.forEach((f) => f());
+  badgeDirty = false;
+};
+export function put(id: string, next: Live) {
+  const old = live(id);
+  if (old === next) return;
+  lives.set(id, next);
+  if (
+    old.title !== next.title ||
+    old.thread !== next.thread ||
+    old.status !== next.status ||
+    old.asks.length !== next.asks.length ||
+    old.outcome !== next.outcome
+  )
+    badgeDirty = true;
+  pending.add(id);
+  if (!raf) raf = requestAnimationFrame(flush);
+}
+export function forget(id: string) {
+  lives.delete(id);
+  pending.add(id);
+  badgeDirty = true;
+  if (!raf) raf = requestAnimationFrame(flush);
+}
+export function frame(id: string, value: unknown) {
+  put(id, fromWire(live(id), value));
+}
+export function statusLabel(s: Live) {
+  return s.asks.length
+    ? "待审批"
+    : s.status === "running"
+      ? "运行中"
+      : s.status === "finishing"
+        ? "收尾中"
+        : s.status === "closed"
+          ? "已断开"
+          : s.outcome || "就绪";
+}
+
+// Return presentation facts rather than repeating internal session boundaries for every restored turn.
+export function historyItem(item: Item): Item | null {
+  if (item.kind === "tool") {
+    const [title, ...lines] = item.text.split("\n"),
+      plain = title
+        .replace(/ · Completed$/, " · 已完成")
+        .replace(/ · Requested$/, " · 已请求")
+        .replace(/ · Error$/, " · 失败")
+        .replace(/ · Outcome unknown$/, " · 结果未知");
+    return {
+      ...item,
+      text: plain.slice(0, 160),
+      detail: lines.join("\n") || item.detail,
+      error: / · Error$/.test(title),
+    };
+  }
+  if (item.kind !== "status") return item;
+  if (["Session opened", "Turn started", "Turn completed"].includes(item.text))
+    return null;
+  const named: Record<string, string> = {
+    "Turn cancelled": "本轮已停止",
+    Interrupted: "连接中断",
+    "Tool outcome unknown": "工具结果未知",
+    "Context compacted": "上下文已压缩",
+  };
+  if (named[item.text]) return { ...item, text: named[item.text] };
+  if (item.text.startsWith("Turn failed: "))
+    return { ...item, text: "本轮失败：" + item.text.slice(13) };
+  if (item.text.startsWith("Unconfirmed assistant message: "))
+    return { ...item, text: "未确认的回复：" + item.text.slice(31) };
+  if (item.text.startsWith("Agent message: "))
+    return { ...item, text: "子代理消息：" + item.text.slice(15) };
+  return { ...item, kind: "process" };
+}
+export function dispatchPolicy(
+  frame: unknown,
+  prevSeq: number,
+): "next" | "pause" | "none" {
+  const f = obj(frame);
+  if (f.kind === "disconnected") return "pause";
+  if (
+    f.kind !== "event" ||
+    num(f.seq) <= prevSeq ||
+    obj(f.event).type !== "turn_result"
+  )
+    return "none";
+  return obj(f.event).outcome === "completed" ? "next" : "pause";
+}

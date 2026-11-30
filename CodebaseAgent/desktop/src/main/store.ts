@@ -1,0 +1,199 @@
+import { createHash, randomUUID } from "node:crypto";
+import {
+  readFile,
+  writeFile,
+  rename,
+  mkdir,
+  realpath,
+  stat,
+  unlink,
+} from "node:fs/promises";
+import path from "node:path";
+import type { Project, ShellUI } from "../shared.ts";
+
+type Disk = { projects: Project[]; ui: ShellUI };
+const empty = (): Disk => ({ projects: [], ui: { drafts: {} } });
+const numeric = (v: unknown, min: number, max: number): v is number =>
+  typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
+export function checkedUI(v: unknown): ShellUI {
+  if (!v || typeof v !== "object" || Array.isArray(v))
+    throw Error("invalid_ui_state");
+  const o = v as Record<string, unknown>,
+    drafts = o.drafts;
+  if (!drafts || typeof drafts !== "object" || Array.isArray(drafts))
+    throw Error("invalid_drafts");
+  const entries = Object.entries(drafts);
+  if (entries.length > 256) throw Error("too_many_drafts");
+  const out: ShellUI = { drafts: Object.create(null) };
+  for (const [k, s] of entries) {
+    if (
+      !k ||
+      k.length > 360 ||
+      typeof s !== "string" ||
+      s.length > 260000 ||
+      ["__proto__", "constructor", "prototype"].includes(k)
+    )
+      throw Error("invalid_draft");
+    out.drafts[k] = s;
+  }
+  const safeKey = (k: unknown): k is string =>
+    typeof k === "string" &&
+    !!k &&
+    k.length <= 360 &&
+    !["__proto__", "constructor", "prototype"].includes(k);
+  if (o.queuedDrafts !== undefined) {
+    const v = o.queuedDrafts;
+    if (
+      !v ||
+      typeof v !== "object" ||
+      Array.isArray(v) ||
+      Object.keys(v).length > 256
+    )
+      throw Error("invalid_queue");
+    const q: Record<string, string[]> = Object.create(null);
+    for (const [k, lines] of Object.entries(v)) {
+      if (
+        !safeKey(k) ||
+        !Array.isArray(lines) ||
+        lines.length > 32 ||
+        !lines.every((s) => typeof s === "string" && s.length <= 260000)
+      )
+        throw Error("invalid_queue");
+      q[k] = lines.slice();
+    }
+    out.queuedDrafts = q;
+  }
+  for (const field of ["threadLabels", "projectLabels"] as const) {
+    if (o[field] === undefined) continue;
+    const v = o[field];
+    if (
+      !v ||
+      typeof v !== "object" ||
+      Array.isArray(v) ||
+      Object.keys(v).length > 4096
+    )
+      throw Error("invalid_labels");
+    const labels: Record<string, string> = Object.create(null);
+    for (const [k, s] of Object.entries(v)) {
+      if (!safeKey(k) || typeof s !== "string" || s.length > 512)
+        throw Error("invalid_label");
+      labels[k] = s;
+    }
+    out[field] = labels;
+  }
+  for (const field of ["archivedThreads", "favoriteThreads"] as const) {
+    if (o[field] === undefined) continue;
+    const v = o[field];
+    if (!Array.isArray(v) || v.length > 4096 || !v.every(safeKey))
+      throw Error("invalid_thread_list");
+    out[field] = [...new Set(v)];
+  }
+  if (o.sidebarWidth !== undefined) {
+    if (!numeric(o.sidebarWidth, 120, 2000)) throw Error("invalid_width");
+    out.sidebarWidth = o.sidebarWidth;
+  }
+  if (o.reviewWidth !== undefined) {
+    if (!numeric(o.reviewWidth, 120, 4000)) throw Error("invalid_width");
+    out.reviewWidth = o.reviewWidth;
+  }
+  if (o.theme !== undefined) {
+    if (!["system", "light", "dark"].includes(String(o.theme)))
+      throw Error("invalid_theme");
+    out.theme = o.theme as ShellUI["theme"];
+  }
+  if (Buffer.byteLength(JSON.stringify(out)) > 2 * 1024 * 1024)
+    throw Error("draft_storage_limit");
+  return out;
+}
+export class DesktopStore {
+  private data: Disk = empty();
+  private chain: Promise<unknown> = Promise.resolve();
+  private known = new Map<string, Project>();
+  readonly file: string;
+  constructor(readonly dir: string) {
+    this.file = path.join(dir, "desktop-state-v1.json");
+  }
+  async load() {
+    let raw: string;
+    try {
+      const info = await stat(this.file);
+      if (info.size > 3 * 1024 * 1024) throw Error("ui_state_too_large");
+      raw = await readFile(this.file, "utf8");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw e;
+    }
+    const v = JSON.parse(raw);
+    this.data = { projects: [], ui: checkedUI(v.ui) };
+    for (const p of (Array.isArray(v.projects) ? v.projects : []).slice(
+      0,
+      1024,
+    )) {
+      if (typeof p?.path === "string" && path.isAbsolute(p.path)) {
+        const item = this.item(p.path);
+        this.known.set(item.id, item);
+        this.data.projects.push(item);
+      }
+    }
+  }
+  private item(p: string): Project {
+    const canon = path.normalize(p);
+    return {
+      id: createHash("sha256")
+        .update(process.platform === "win32" ? canon.toLowerCase() : canon)
+        .digest("hex")
+        .slice(0, 32),
+      path: canon,
+      name: path.basename(canon) || canon,
+    };
+  }
+  get(id: string) {
+    const p = this.known.get(id);
+    if (!p) throw Error("unknown_project");
+    return p;
+  }
+  projects() {
+    return Array.from(this.known.values());
+  }
+  discover(p: string) {
+    if (!path.isAbsolute(p) || p.includes("\0")) return;
+    const it = this.item(p);
+    this.known.set(it.id, it);
+  }
+  async register(p: string) {
+    const resolved = await realpath(p);
+    if (!(await stat(resolved)).isDirectory()) throw Error("not_a_directory");
+    const item = this.item(resolved);
+    await this.change((existing) => {
+      const projects = existing.projects.filter((i) => i.id !== item.id);
+      if (projects.length >= 1024) throw Error("project_limit");
+      return { ...existing, projects: [item, ...projects] };
+    });
+    this.known.set(item.id, item);
+    return item;
+  }
+  ui() {
+    return this.data.ui;
+  }
+  saveUI(value: ShellUI) {
+    const ui = checkedUI(value);
+    return this.change((existing) => ({ ...existing, ui }));
+  }
+  private change(fn: (prev: Disk) => Disk) {
+    const apply = async () => {
+      const next = fn(this.data),
+        tmp = this.file + "." + randomUUID() + ".tmp";
+      await mkdir(this.dir, { recursive: true, mode: 0o700 });
+      try {
+        await writeFile(tmp, JSON.stringify(next), { flag: "wx", mode: 0o600 });
+        await rename(tmp, this.file);
+        this.data = next;
+      } finally {
+        await unlink(tmp).catch(() => {});
+      }
+    };
+    const job = this.chain.then(apply, apply);
+    this.chain = job.catch(() => {});
+    return job;
+  }
+}

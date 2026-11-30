@@ -6,7 +6,7 @@ React renderer (view, draft, focus)
        ▼
 Electron main (known project IDs, active child per session, release)
        ├ local Rust stdio app-server → application host → existing agent + append-only thread
-       ├ short-lived Rust desktop-data → bounded read-only views / versioned profile writes
+       ├ short-lived Rust desktop-data → bounded read-only views / existing rename and version-checked settings
        └ fixed local Git operations → selected workspace review / existing independent worktrees
 ```
 

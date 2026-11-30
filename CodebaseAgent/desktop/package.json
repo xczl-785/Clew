@@ -1,0 +1,72 @@
+{
+  "name": "cba-desktop",
+  "productName": "CBA Desktop",
+  "description": "Local CBA agent desktop client",
+  "author": "AgentLab contributors",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "format": "prettier --write src scripts test package.json tsconfig.json",
+    "format:check": "prettier --check src scripts test package.json tsconfig.json",
+    "sidecar": "node scripts/sidecar.mjs",
+    "start": "electron .",
+    "dev": "npm run sidecar && npm run build && electron .",
+    "typecheck": "tsc --noEmit",
+    "test:shell": "node scripts/test-shell.mjs",
+    "package:dir": "npm run sidecar -- --release && npm run build && electron-builder --dir --publish never"
+  },
+  "devDependencies": {
+    "@types/node": "24.13.2",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.27.7",
+    "playwright-core": "1.61.1",
+    "prettier": "3.9.6",
+    "react": "19.2.7",
+    "react-dom": "19.2.7",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1",
+    "typescript": "5.9.3"
+  },
+  "build": {
+    "appId": "org.agentlab.cba.desktop",
+    "productName": "CBA Desktop",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/main.cjs",
+      "dist/preload.cjs",
+      "dist/renderer/index.html",
+      "dist/renderer/index.js",
+      "dist/renderer/index.css",
+      "dist/THIRD-PARTY-NOTICES.txt",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/bin",
+        "to": "bin"
+      }
+    ],
+    "electronDist": "node_modules/electron/dist",
+    "asar": true,
+    "npmRebuild": false,
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "icon": "assets/icon.png",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "notarize": false,
+      "gatekeeperAssess": false
+    },
+    "win": {
+      "icon": "assets/icon.png",
+      "target": "dir"
+    }
+  }
+}
