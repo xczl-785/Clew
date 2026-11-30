@@ -1,12 +1,29 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { mkdtemp, rm, readFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  rm,
+  readFile,
+  mkdir,
+  writeFile,
+  realpath,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Decoder, FRAME_LIMIT, Peer } from "../src/main/transport.ts";
+import {
+  Decoder,
+  FRAME_LIMIT,
+  Peer,
+  failureHint,
+} from "../src/main/transport.ts";
 import { checkedWebLink } from "../src/main/web-link.ts";
 import { sameProject } from "../src/main/identity.ts";
 import { DesktopStore, checkedUI } from "../src/main/store.ts";
+import { ProjectSessionGate } from "../src/main/project-session-gate.ts";
+import {
+  archiveFailureAfterResume,
+  observeArchiveState,
+} from "../src/main/thread-archive-failure.ts";
 import type { PublicFrame } from "../src/shared.ts";
 test("repository identity supports canonical Windows drive/UNC forms, rejects foreign repo and devices", () => {
   const p = String.raw;
@@ -45,6 +62,72 @@ test("raw bytes split at every boundary, no loss or replacement in Unicode", () 
     d.write(Buffer.from([b]), (x) => v.push(x));
   d.eof();
   assert.deepEqual(v, [{ a: "测🙂" }, { b: 1 }]);
+});
+test("lightweight archive projection does not mistake unknown state for active", async () => {
+  assert.equal(
+    await observeArchiveState(async () => ({ exists: true })),
+    "active",
+  );
+  assert.equal(
+    await observeArchiveState(async () => {
+      throw Error("thread_archived");
+    }),
+    "archived",
+  );
+  assert.equal(
+    await observeArchiveState(async () => {
+      throw Error("invalid_archive_state");
+    }),
+    "unavailable",
+  );
+  await assert.rejects(
+    observeArchiveState(async () => ({ exists: false })),
+    /missing_thread/,
+  );
+  await assert.rejects(
+    observeArchiveState(async () => {
+      throw Error("opaque_failure");
+    }),
+    /opaque_failure/,
+  );
+});
+test("ambiguous resume failure may be classified as a late archive, and nothing else", async () => {
+  const original = Error("sidecar_input_closed");
+  for (const code of ["thread_archived", "invalid_archive_state"]) {
+    const catalog = Error(code);
+    assert.equal(
+      await archiveFailureAfterResume(original, async () => {
+        throw catalog;
+      }),
+      catalog,
+    );
+  }
+  for (const code of [
+    "thread_active",
+    "missing_thread",
+    "opaque transport error",
+  ]) {
+    assert.equal(
+      await archiveFailureAfterResume(original, async () => {
+        throw Error(code);
+      }),
+      original,
+    );
+  }
+  assert.equal(
+    await archiveFailureAfterResume(original, async () => ({ exists: false })),
+    original,
+  );
+  assert.equal(await archiveFailureAfterResume(original), original);
+  const mismatch = Error("session_binding_mismatch");
+  let checked = false;
+  assert.equal(
+    await archiveFailureAfterResume(mismatch, async () => {
+      checked = true;
+    }),
+    mismatch,
+  );
+  assert.equal(checked, false);
 });
 test("incomplete, malformed UTF8, excessive line rejected", () => {
   const d = new Decoder();
@@ -90,6 +173,42 @@ test("correlated concurrent replies; interleaved preview, Ask and required facts
   } finally {
     await p.dispose();
   }
+});
+test("only the exact Rust resume lock diagnostic can report another writer", () => {
+  const id = "fixture-session",
+    managed = path.join(process.cwd(), id + ".jsonl"),
+    english =
+      "Conversation recovery failed: ThreadAlreadyActive; original path retained: " +
+      managed +
+      "\n";
+  for (const diagnostic of [
+    english,
+    "Conversation recovery failed: thread reopen failed: ThreadAlreadyActive; original path retained: " +
+      managed +
+      "\n",
+    "对话恢复失败：thread reopen failed: ThreadAlreadyActive；原路径保留：" +
+      managed +
+      "\n",
+    "對話復原失敗：ThreadAlreadyActive；原路徑保留：" + managed + "\r\n",
+  ])
+    assert.equal(failureHint(diagnostic, id), "thread_already_active");
+  for (const diagnostic of [
+    "configuration is already in use\n",
+    "当前配置正在使用 / 被另一个窗口打开 / 已由管理员设置\n",
+    "thread_active\n",
+    "Conversation recovery failed: ThreadAlreadyActiveHint; original path retained: " +
+      managed +
+      "\n",
+    "Conversation recovery failed: RepositoryMismatch; original path retained: " +
+      managed +
+      "/ThreadAlreadyActive\n",
+    "Conversation recovery failed: ThreadAlreadyActive; original path retained: " +
+      path.join(process.cwd(), "other.jsonl") +
+      "\n",
+    "Could not open a path containing a newline:\n" + english,
+  ])
+    assert.equal(failureHint(diagnostic, id), "sidecar_disconnected");
+  assert.equal(failureHint(english), "sidecar_disconnected");
 });
 test("missing reliable sequence terminates rather than fabricating recovery", async () => {
   const frames: PublicFrame[] = [];
@@ -165,5 +284,130 @@ test("UI drafts and selected roots persist independently of agent data, rejected
     assert.throws(() => next.get("unknown"), /unknown_project/);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("removing a registered project survives end-of-turn UI saves and stale discovery", async () => {
+  const tmp = await mkdtemp(path.join(tmpdir(), "cba-remove-project-"));
+  try {
+    const dir = path.join(tmp, "desk"),
+      repo = path.join(tmp, "repo"),
+      another = path.join(tmp, "another");
+    await mkdir(repo);
+    await mkdir(another);
+    const marker = path.join(repo, "original.txt");
+    await writeFile(marker, "user working tree");
+    const store = new DesktopStore(dir);
+    const removed = await store.register(repo);
+    const kept = await store.register(another);
+    const key = removed.id + ":thread-stays";
+    const ui = {
+      drafts: { [key]: "unsent" },
+      favoriteThreads: [key],
+      queuedDrafts: { [key]: ["next"] },
+    };
+    await store.saveUI(ui);
+    const response = store.remove(removed.id);
+    // A later renderer snapshot cannot write top-level registration metadata.
+    const flush = store.saveUI({
+      ...ui,
+      removedProjects: [],
+      projects: [removed],
+    } as unknown as typeof ui);
+    assert.deepEqual(await response, [kept]);
+    await flush;
+    store.discover(removed.path);
+    assert.throws(() => store.get(removed.id), /unknown_project/);
+    assert.deepEqual(store.projects(), [kept]);
+
+    const raw = JSON.parse(await readFile(store.file, "utf8"));
+    assert.deepEqual(raw.removedProjects, [removed.id]);
+    assert.deepEqual(
+      raw.projects.map((p: { id: string }) => p.id),
+      [kept.id],
+    );
+    assert.equal(raw.ui.removedProjects, undefined);
+    assert.equal(raw.ui.drafts[key], "unsent");
+    assert.deepEqual(raw.ui.favoriteThreads, [key]);
+    assert.deepEqual(raw.ui.queuedDrafts[key], ["next"]);
+    assert.equal(await readFile(marker, "utf8"), "user working tree");
+
+    const cold = new DesktopStore(dir);
+    await cold.load();
+    cold.discover(removed.path);
+    assert.deepEqual(cold.projects(), [kept]);
+    const reopened = await cold.register(repo);
+    assert.equal(reopened.id, removed.id);
+    assert.equal(cold.ui().drafts[key], "unsent");
+    assert.deepEqual(
+      JSON.parse(await readFile(cold.file, "utf8")).removedProjects,
+      [],
+    );
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("catalog-only projects may be durably removed; failed persistence leaves registration unchanged", async () => {
+  const tmp = await mkdtemp(path.join(tmpdir(), "cba-remove-observed-"));
+  try {
+    const dir = path.join(tmp, "desk");
+    const repo = await realpath(tmp);
+    const first = new DesktopStore(dir);
+    first.discover(repo);
+    const [seen] = first.projects();
+    assert.ok(seen);
+    // Occupy the app data directory path to simulate a storage failure.
+    await writeFile(dir, "not a directory");
+    await assert.rejects(first.remove(seen.id));
+    assert.deepEqual(first.projects(), [seen]);
+    await rm(dir);
+    assert.deepEqual(await first.remove(seen.id), []);
+    const cold = new DesktopStore(dir);
+    await cold.load();
+    cold.discover(repo);
+    assert.deepEqual(cold.projects(), []);
+    assert.equal((await cold.register(repo)).id, seen.id);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("project removal and a pending session start are mutually exclusive; projects stay independent", () => {
+  const scope = new ProjectSessionGate();
+  const preflight = scope.beginSession("a"),
+    anotherOpen = scope.beginSession("a");
+  assert.throws(() => scope.beginRemoval("a"), /project_has_open_sessions/);
+  // An unrelated project can be removed while a catalog probe is pending.
+  const otherRemoval = scope.beginRemoval("b");
+  assert.throws(() => scope.beginSession("b"), /project_removal_in_progress/);
+  assert.throws(() => scope.beginRemoval("b"), /project_removal_in_progress/);
+  preflight();
+  preflight(); // failure/close paths may both try; do not release another peer
+  assert.throws(() => scope.beginRemoval("a"), /project_has_open_sessions/);
+  anotherOpen();
+  scope.beginRemoval("a")();
+  otherRemoval();
+  scope.beginSession("b")();
+});
+
+test("a real local peer reserves its project until child exit, not until the disconnect request", async () => {
+  const scope = new ProjectSessionGate();
+  const release = scope.beginSession("a");
+  const peer = new Peer(
+    process.execPath,
+    ["-e", script],
+    process.cwd(),
+    () => {},
+  );
+  void peer.done.then(release);
+  try {
+    await peer.hello();
+    const closing = peer.close();
+    assert.throws(() => scope.beginRemoval("a"), /project_has_open_sessions/);
+    await closing;
+    scope.beginRemoval("a")();
+  } finally {
+    await peer.dispose();
   }
 });

@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { Buffer } from "node:buffer";
+import path from "node:path";
 import type { PublicFrame } from "../shared.ts";
 
 export const FRAME_LIMIT = 4 * 1024 * 1024;
@@ -11,13 +12,23 @@ export function code(s: unknown, fallback: string): string {
     ? s
     : fallback;
 }
-function failureHint(s: string) {
-  if (
-    /thread_active|threadalreadyactive|open in another window|正在其他窗口使用|already.?active|already.*(lock|use)|正在使用|已被.*占用|正在.*(占用|运行)|被另一个|已由|使用中|active in another|another active|已被.*使用/i.test(
-      s,
+export function failureHint(s: string, resumeId?: string) {
+  // A failed resume exits before the wire starts. This exact recovery cause
+  // is Rust's ThreadAlreadyActive variant (OS try_lock returned WouldBlock).
+  // Ordinary preview, a .lock file, and generic stderr text say nothing about a writer.
+  if (resumeId) {
+    const line = s.trimEnd();
+    const match =
+      /^(?:Conversation recovery failed: (?:thread reopen failed: )?ThreadAlreadyActive; original path retained: |对话恢复失败：(?:thread reopen failed: )?ThreadAlreadyActive；原路径保留：|對話復原失敗：(?:thread reopen failed: )?ThreadAlreadyActive；原路徑保留：)([^\r\n]+)$/.exec(
+        line,
+      );
+    if (
+      match &&
+      path.isAbsolute(match[1]) &&
+      path.basename(match[1]) === resumeId + ".jsonl"
     )
-  )
-    return "thread_already_active";
+      return "thread_already_active";
+  }
   if (/credential|password|api.?key|凭据|密钥/i.test(s))
     return "model_credentials_unavailable";
   return "sidecar_disconnected";
@@ -64,8 +75,7 @@ export class Peer {
   private deliberate = false;
   readonly done: Promise<void>;
   private finished!: () => void;
-  private stderr = "";
-  private errorHint = "";
+  private stderr: Buffer = Buffer.alloc(0);
   constructor(
     file: string,
     args: string[],
@@ -82,7 +92,15 @@ export class Peer {
       shell: false,
     });
     const decoder = new Decoder();
+    let hasStdout = false;
+    const resumeId =
+      args[0] === "app-server" &&
+      args[1] === "--stdio" &&
+      args[2] === "--resume"
+        ? args[3]
+        : undefined;
     this.child.stdout.on("data", (b: Buffer) => {
+      hasStdout = true;
       try {
         decoder.write(b, (f) => this.frame(f));
       } catch {
@@ -97,13 +115,17 @@ export class Peer {
       }
     });
     this.child.stderr.on("data", (b: Buffer) => {
-      this.stderr = (this.stderr + b.toString("utf8")).slice(-4096);
-      this.errorHint = failureHint(this.stderr);
+      this.stderr = Buffer.concat([this.stderr, b]).subarray(-4096);
     });
     this.child.on("error", () => this.fail("sidecar_unavailable"));
     this.child.stdin.on("error", () => this.fail("sidecar_input_closed"));
-    this.child.on("close", () => {
-      this.terminate(this.errorHint || "sidecar_disconnected");
+    this.child.on("close", (exitCode) => {
+      this.terminate(
+        failureHint(
+          this.stderr.toString("utf8"),
+          exitCode === 1 && !hasStdout ? resumeId : undefined,
+        ),
+      );
       this.finished();
     });
   }

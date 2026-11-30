@@ -12,8 +12,25 @@ import path from "node:path";
 import { projectPathIdentity } from "./identity.ts";
 import type { Project, ShellUI } from "../shared.ts";
 
-type Disk = { projects: Project[]; ui: ShellUI };
-const empty = (): Disk => ({ projects: [], ui: { drafts: {} } });
+type Disk = { projects: Project[]; removedProjects: string[]; ui: ShellUI };
+const MAX_STATE_BYTES = 3 * 1024 * 1024;
+const MAX_REMOVED_PROJECTS = 4096;
+const empty = (): Disk => ({
+  projects: [],
+  removedProjects: [],
+  ui: { drafts: {} },
+});
+
+function removedProjectIds(v: unknown): string[] {
+  if (v === undefined) return []; // existing v1 stores did not carry tombstones
+  if (
+    !Array.isArray(v) ||
+    v.length > MAX_REMOVED_PROJECTS ||
+    !v.every((id) => typeof id === "string" && /^[a-f0-9]{32}$/.test(id))
+  )
+    throw Error("invalid_removed_projects");
+  return [...new Set(v)];
+}
 const numeric = (v: unknown, min: number, max: number): v is number =>
   typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
 export function checkedUI(v: unknown): ShellUI {
@@ -118,21 +135,31 @@ export class DesktopStore {
     let raw: string;
     try {
       const info = await stat(this.file);
-      if (info.size > 3 * 1024 * 1024) throw Error("ui_state_too_large");
+      if (info.size > MAX_STATE_BYTES) throw Error("ui_state_too_large");
       raw = await readFile(this.file, "utf8");
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
       throw e;
     }
     const v = JSON.parse(raw);
-    this.data = { projects: [], ui: checkedUI(v.ui) };
+    this.data = {
+      projects: [],
+      removedProjects: removedProjectIds(v.removedProjects),
+      ui: checkedUI(v.ui),
+    };
+    this.known.clear();
     for (const p of (Array.isArray(v.projects) ? v.projects : []).slice(
       0,
       1024,
     )) {
       if (typeof p?.path === "string" && path.isAbsolute(p.path)) {
         const item = this.item(p.path);
-        if (!item || this.known.has(item.id)) continue;
+        if (
+          !item ||
+          this.data.removedProjects.includes(item.id) ||
+          this.known.has(item.id)
+        )
+          continue;
         this.known.set(item.id, item);
         this.data.projects.push(item);
       }
@@ -159,20 +186,53 @@ export class DesktopStore {
   discover(p: string) {
     if (!path.isAbsolute(p) || p.includes("\0")) return;
     const it = this.item(p);
-    if (it && !this.known.has(it.id)) this.known.set(it.id, it);
+    // A stale catalog reply is merely an observation, not an explicit
+    // selection. Even a discovered-only entry can be deliberately removed.
+    if (
+      it &&
+      !this.data.removedProjects.includes(it.id) &&
+      !this.known.has(it.id)
+    )
+      this.known.set(it.id, it);
   }
   async register(p: string) {
     const resolved = await realpath(p);
     if (!(await stat(resolved)).isDirectory()) throw Error("not_a_directory");
     const item = this.item(resolved);
     if (!item) throw Error("invalid_project_path");
-    await this.change((existing) => {
-      const projects = existing.projects.filter((i) => i.id !== item.id);
-      if (projects.length >= 1024) throw Error("project_limit");
-      return { ...existing, projects: [item, ...projects] };
-    });
-    this.known.set(item.id, item);
+    await this.change(
+      (existing) => {
+        const projects = existing.projects.filter((i) => i.id !== item.id);
+        if (projects.length >= 1024) throw Error("project_limit");
+        return {
+          ...existing,
+          projects: [item, ...projects],
+          removedProjects: existing.removedProjects.filter(
+            (id) => id !== item.id,
+          ),
+        };
+      },
+      () => this.known.set(item.id, item),
+    );
     return item;
+  }
+  async remove(id: string): Promise<Project[]> {
+    // Serialize durable tombstone and node deletion with pending UI snapshots.
+    // Never mutate the working directory or clear state keyed by this project.
+    await this.change(
+      (existing) => {
+        if (!this.known.has(id)) throw Error("unknown_project");
+        if (existing.removedProjects.length >= MAX_REMOVED_PROJECTS)
+          throw Error("removed_project_limit");
+        return {
+          ...existing,
+          projects: existing.projects.filter((project) => project.id !== id),
+          removedProjects: [...existing.removedProjects, id],
+        };
+      },
+      () => this.known.delete(id),
+    );
+    return this.projects();
   }
   ui() {
     return this.data.ui;
@@ -181,15 +241,19 @@ export class DesktopStore {
     const ui = checkedUI(value);
     return this.change((existing) => ({ ...existing, ui }));
   }
-  private change(fn: (prev: Disk) => Disk) {
+  private change(fn: (prev: Disk) => Disk, afterCommit?: () => void) {
     const apply = async () => {
       const next = fn(this.data),
         tmp = this.file + "." + randomUUID() + ".tmp";
+      const bytes = JSON.stringify(next);
+      if (Buffer.byteLength(bytes) > MAX_STATE_BYTES)
+        throw Error("ui_state_too_large");
       await mkdir(this.dir, { recursive: true, mode: 0o700 });
       try {
-        await writeFile(tmp, JSON.stringify(next), { flag: "wx", mode: 0o600 });
+        await writeFile(tmp, bytes, { flag: "wx", mode: 0o600 });
         await rename(tmp, this.file);
         this.data = next;
+        afterCommit?.();
       } finally {
         await unlink(tmp).catch(() => {});
       }

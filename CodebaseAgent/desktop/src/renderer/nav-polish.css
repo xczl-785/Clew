@@ -253,3 +253,90 @@
 .nav-settings [data-testid="project-rename"] {
   justify-self: start;
 }
+
+.nav-project-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 25px;
+  align-items: center;
+  border-radius: 6px;
+}
+.nav-project-wrap .nav-project-row[aria-current] {
+  background: transparent;
+}
+.nav-project-wrap:has(.nav-project-row[aria-current]) {
+  background: var(--chip);
+}
+.nav-project-wrap .project-row {
+  min-width: 0;
+}
+.nav-project-wrap .nav-thread-more {
+  color: var(--muted);
+}
+.nav-thread-filters {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin: 3px 3px 3px 17px;
+  color: var(--muted);
+}
+.nav-thread-filters > button {
+  font-size: 11px;
+  padding: 4px 6px;
+  white-space: nowrap;
+}
+.nav-thread-filters button[aria-pressed="true"] {
+  background: var(--sel);
+  color: var(--fg);
+}
+.nav-thread-filters .nav-list-refresh {
+  width: 24px;
+  height: 23px;
+  margin-inline-start: auto;
+}
+.nav-thread-filters .nav-list-refresh[aria-disabled="true"] {
+  opacity: 0.55;
+}
+.project-remove-card {
+  padding: 0 16px 15px;
+}
+.project-remove-card p {
+  margin: 0 0 12px;
+}
+.project-remove-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.project-remove-actions button {
+  padding: 6px 10px;
+}
+.archived-badge {
+  border-inline-start: 2px solid var(--edge);
+}
+.archived-badge span {
+  line-height: 1.4;
+}
+
+.toast.catalog-success {
+  color: var(--fg);
+  border-color: var(--line);
+}
+
+.nav-project-heading .nav-project-refresh {
+  margin-inline-start: auto;
+  width: 21px;
+  height: 22px;
+  padding: 0;
+  justify-content: center;
+}
+
+.compose-bar .continue-thread {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.compose-bar .continue-thread:hover {
+  color: var(--fg);
+}

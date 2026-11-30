@@ -8,7 +8,12 @@ export type Entry = {
   kind: "user" | "assistant" | "tool" | "status";
   text: string;
 };
-export type History = { entries: Entry[]; before: number | null };
+export type ArchiveState = "active" | "archived" | "unavailable";
+export type History = {
+  entries: Entry[];
+  before: number | null;
+  archiveState?: ArchiveState;
+};
 /** Existing recorded main-thread tokens, never price or quota. */
 export type UsageTokens = {
   input: string;
@@ -109,7 +114,16 @@ export interface DesktopAPI {
   openWebLink(url: string): Promise<void>;
   projects(): Promise<Project[]>;
   chooseProject(): Promise<Project | null>;
-  threads(projectId: string, offset?: number, limit?: number): Promise<Page>;
+  removeProject(projectId: string): Promise<Project[]>;
+  threads(
+    projectId: string,
+    offset?: number,
+    limit?: number,
+    archived?: boolean,
+  ): Promise<Page>;
+  archiveState(projectId: string, threadId: string): Promise<ArchiveState>;
+  archiveThread(projectId: string, threadId: string): Promise<void>;
+  restoreThread(projectId: string, threadId: string): Promise<void>;
   history(
     projectId: string,
     threadId: string,

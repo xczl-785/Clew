@@ -1,6 +1,7 @@
-//! One local request over inherited pipes. No socket, logging, model startup,
-//! writer lease, or provider authentication. Paths never come from a thread-list result:
-//! recheck the selected project and full managed identity on every read.
+//! One local request over inherited pipes. No socket, model startup, or provider
+//! authentication. Read observers never take a writer lease; lifecycle writes
+//! delegate to the native catalog. Recheck selected project and full identity
+//! rather than accepting a path from a thread-list result.
 use crate::{
     app_config::{Authentication, ConfigFile, ServiceSettings},
     config_store::{ConfigSnapshot, ConfigStore, ConfigStoreErrorKind},
@@ -30,6 +31,7 @@ enum Query {
     Projects,
     List {
         repo: PathBuf,
+        archived: Option<bool>,
         offset: Option<usize>,
         limit: Option<usize>,
     },
@@ -44,6 +46,14 @@ enum Query {
         id: String,
     },
     Owns {
+        repo: PathBuf,
+        id: String,
+    },
+    Archive {
+        repo: PathBuf,
+        id: String,
+    },
+    Restore {
         repo: PathBuf,
         id: String,
     },
@@ -110,6 +120,11 @@ pub(crate) fn run(root: Option<&LocalDataRoot>) -> ExitCode {
             let msg = match code {
                 "version_conflict" => "Settings changed. Reload before trying again.",
                 "thread_not_found" => "This thread is no longer available in the selected project.",
+                "thread_active" => {
+                    "A client owns this thread. Release it before changing its archive status."
+                }
+                "thread_archived" => "This thread is archived. Restore it before continuing it.",
+                "invalid_archive_state" => "This thread's archive state could not be validated.",
                 "undeclared_effort" => "This profile has no matching configured reasoning level.",
                 "invalid_profile" => "Select a visible, configured model profile.",
                 "invalid_cursor" => "History changed. Reload this thread.",
@@ -130,6 +145,9 @@ pub(crate) fn run(root: Option<&LocalDataRoot>) -> ExitCode {
 fn error(e: ConversationCatalogError) -> &'static str {
     match e {
         ConversationCatalogError::ThreadNotFound => "thread_not_found",
+        ConversationCatalogError::ThreadAlreadyActive => "thread_active",
+        ConversationCatalogError::ThreadArchived => "thread_archived",
+        ConversationCatalogError::InvalidArchiveState => "invalid_archive_state",
         ConversationCatalogError::InvalidConversationId
         | ConversationCatalogError::InvalidConversationPath
         | ConversationCatalogError::StateInsideRepository => "protected_path",
@@ -155,12 +173,18 @@ fn execute(root: &LocalDataRoot, req: Query) -> Reply {
         ),
         Query::List {
             repo,
+            archived,
             offset,
             limit: n,
         } => {
-            let (threads, next) =
-                catalog::list(root, &binding(&repo)?, offset.unwrap_or(0), limit(n)?)
-                    .map_err(error)?;
+            let (threads, next) = catalog::list(
+                root,
+                &binding(&repo)?,
+                archived.unwrap_or(false),
+                offset.unwrap_or(0),
+                limit(n)?,
+            )
+            .map_err(error)?;
             Ok(json!({"threads":threads,"nextOffset":next}))
         }
         Query::Read {
@@ -169,7 +193,7 @@ fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             before,
             limit: n,
         } => {
-            let s = root_snapshot(root, &repo, &id)?;
+            let (s, path) = root_snapshot(root, &repo, &id)?;
             let end = before.unwrap_or(s.entries.len());
             if end > s.entries.len() {
                 return Err("invalid_cursor");
@@ -182,11 +206,12 @@ fn execute(root: &LocalDataRoot, req: Query) -> Reply {
                 .collect::<Vec<_>>();
             Ok(
                 json!({"entries":entries, "before":(from>0).then_some(from), "partialTail":s.partial_tail,
-                "authority":"read_only_snapshot","sequence":s.sequence}),
+                "authority":"read_only_snapshot","sequence":s.sequence,
+                "archiveState":catalog::observed_archive_state(&path)}),
             )
         }
         Query::Usage { repo, id } => {
-            let snapshot = root_snapshot(root, &repo, &id)?;
+            let (snapshot, _) = root_snapshot(root, &repo, &id)?;
             let usage = &snapshot.usage;
             let last = usage.last.as_ref().map(|sample| {
                 json!({
@@ -228,10 +253,15 @@ fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             limit(n)?,
         ),
         Query::Owns { repo, id } => match catalog::selected_path(root, &binding(&repo)?, &id) {
-            Ok(_) => Ok(json!({"exists":true})),
+            Ok(path) => {
+                ConversationCatalog::ensure_resumable(&path).map_err(error)?;
+                Ok(json!({"exists":true}))
+            }
             Err(ConversationCatalogError::ThreadNotFound) => Ok(json!({"exists":false})),
             Err(e) => Err(error(e)),
         },
+        Query::Archive { repo, id } => set_archive(root, &repo, &id, true),
+        Query::Restore { repo, id } => set_archive(root, &repo, &id, false),
         Query::Rename { repo, id, title } => {
             if title.chars().count() > 112 {
                 return Err("invalid_title");
@@ -269,11 +299,26 @@ fn execute(root: &LocalDataRoot, req: Query) -> Reply {
     }
 }
 
+fn set_archive(root: &LocalDataRoot, repo: &Path, id: &str, archived: bool) -> Reply {
+    let repo = binding(repo)?;
+    let path = catalog::selected_path(root, &repo, id).map_err(error)?;
+    let catalog = ConversationCatalog::open_existing(root, repo)
+        .map_err(error)?
+        .ok_or("thread_not_found")?;
+    if archived {
+        catalog.archive(&path)
+    } else {
+        catalog.restore(&path)
+    }
+    .map_err(error)?;
+    Ok(json!({"id":id, "archived":archived}))
+}
+
 fn root_snapshot(
     root: &LocalDataRoot,
     repo: &Path,
     id: &str,
-) -> Result<ThreadDisplaySnapshot, &'static str> {
+) -> Result<(ThreadDisplaySnapshot, PathBuf), &'static str> {
     let repo = binding(repo)?;
     let path = catalog::selected_path(root, &repo, id).map_err(error)?;
     if fs::metadata(&path)
@@ -287,7 +332,7 @@ fn root_snapshot(
     if s.thread_id != id || s.repository != repo || s.subagent_origin.is_some() {
         return Err("protected_path");
     }
-    Ok(s)
+    Ok((s, path))
 }
 
 /// Return only the presentational projection, not internal model replay state,

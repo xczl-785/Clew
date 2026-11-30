@@ -10,7 +10,9 @@ import type { Settings } from "../shared";
 import { Dialog, Icon, Mark } from "./parts";
 import "./nav-polish.css";
 
-export type ThreadAction = "rename" | "favorite" | "hidden";
+export type ThreadAction =
+  "rename" | "favorite" | "hidden" | "archive" | "restore";
+type ProjectAction = "refresh" | "remove";
 export type NavThread = {
   key: string;
   id?: string;
@@ -18,6 +20,7 @@ export type NavThread = {
   title: string;
   favorite: boolean;
   hidden: boolean;
+  archived?: boolean;
   selected: boolean;
   activity?: "busy" | "approval";
 };
@@ -26,6 +29,7 @@ export type NavProject = {
   label: string;
   loading: boolean;
   hasMore: boolean;
+  archivedView?: boolean;
   rows: NavThread[];
 };
 type NavProps = {
@@ -40,34 +44,41 @@ type NavProps = {
     action: ThreadAction,
   ) => void;
   onMore: (id: string) => void;
+  onArchiveView: (id: string, archived: boolean) => void;
+  onProjectAction: (id: string, action: ProjectAction) => void;
   onNew: () => void;
   onOpen: () => void;
+  onRefreshProjects: () => void;
   onSearch: () => void;
   onSkills: () => void;
   onAgents: () => void;
   onSettings: () => void;
 };
-type ThreadMenuProps = {
-  title: string;
-  ariaLabel?: string;
-  favorite: boolean;
-  hidden: boolean;
-  onAction: (action: ThreadAction) => void;
-  content?: (triggers: {
-    onContextMenu: (e: ReactMouseEvent) => void;
-    onKeyDown: (e: ReactKeyEvent) => void;
-  }) => React.ReactNode;
+type RowTriggers = {
+  onContextMenu: (e: ReactMouseEvent) => void;
+  onKeyDown: (e: ReactKeyEvent) => void;
 };
-
-/** Row context: actions use the existing shared/local stores; never open a session. */
-export function ThreadMenu({
-  title,
-  ariaLabel,
-  favorite,
-  hidden,
+type MenuItem<Action extends string> = {
+  action: Action;
+  label: string;
+  mark: string;
+};
+type PopupProps<Action extends string> = {
+  label: string;
+  menuLabel: string;
+  test?: string;
+  items: MenuItem<Action>[];
+  onAction: (action: Action) => void;
+  content?: (triggers: RowTriggers) => React.ReactNode;
+};
+function RowMenu<Action extends string>({
+  label,
+  menuLabel,
+  test,
+  items,
   onAction,
   content,
-}: ThreadMenuProps) {
+}: PopupProps<Action>) {
   const menuId = useId();
   const ref = useRef<HTMLButtonElement>(null),
     popup = useRef<HTMLDivElement>(null);
@@ -78,7 +89,7 @@ export function ThreadMenu({
     origin.current = target || ref.current;
     const r = ref.current.getBoundingClientRect();
     const width = 184,
-      height = 142;
+      height = items.length * 35 + 12;
     move({
       top:
         r.bottom + height > window.innerHeight
@@ -130,19 +141,6 @@ export function ThreadMenu({
     e.stopPropagation();
     open(e.currentTarget as HTMLElement);
   };
-  const items: { action: ThreadAction; label: string; mark: string }[] = [
-    { action: "rename", label: "重命名", mark: "✎" },
-    {
-      action: "favorite",
-      label: favorite ? "取消收藏" : "收藏会话",
-      mark: favorite ? "★" : "☆",
-    },
-    {
-      action: "hidden",
-      label: hidden ? "在侧栏恢复显示" : "从桌面侧栏隐藏",
-      mark: hidden ? "↶" : "↘",
-    },
-  ];
   return (
     <>
       {content?.({
@@ -156,7 +154,8 @@ export function ThreadMenu({
         type="button"
         ref={ref}
         className="nav-thread-more ib"
-        aria-label={ariaLabel || "整理会话 " + title}
+        aria-label={label}
+        data-testid={test}
         aria-haspopup="menu"
         aria-expanded={!!position}
         aria-controls={position ? menuId : undefined}
@@ -171,7 +170,7 @@ export function ThreadMenu({
           ref={popup}
           className="nav-thread-menu"
           role="menu"
-          aria-label="会话操作"
+          aria-label={menuLabel}
           style={position}
           onKeyDown={(e) => {
             if (["Escape", "Tab"].includes(e.key)) {
@@ -207,7 +206,11 @@ export function ThreadMenu({
               onClick={() => {
                 close(true);
                 onAction(action);
-                if (action === "hidden")
+                if (
+                  action === "hidden" ||
+                  action === "archive" ||
+                  action === "restore"
+                )
                   requestAnimationFrame(() => {
                     if (
                       !origin.current?.isConnected &&
@@ -231,6 +234,56 @@ export function ThreadMenu({
   );
 }
 
+type ThreadMenuProps = {
+  title: string;
+  ariaLabel?: string;
+  favorite: boolean;
+  hidden: boolean;
+  archived?: boolean;
+  onAction: (action: ThreadAction) => void;
+  content?: (triggers: RowTriggers) => React.ReactNode;
+};
+
+/** Genuine archive is shared. Hide/unhide remains an independent desktop choice. */
+export function ThreadMenu({
+  title,
+  ariaLabel,
+  favorite,
+  hidden,
+  archived,
+  onAction,
+  content,
+}: ThreadMenuProps) {
+  const items: MenuItem<ThreadAction>[] = archived
+    ? [{ action: "restore", label: "恢复会话", mark: "↶" }]
+    : [
+        { action: "rename", label: "重命名", mark: "✎" },
+        {
+          action: "favorite",
+          label: favorite ? "取消收藏" : "收藏会话",
+          mark: favorite ? "★" : "☆",
+        },
+        { action: "archive", label: "归档会话", mark: "⇩" },
+        {
+          action: "hidden",
+          label: hidden ? "在侧栏恢复显示" : "从桌面侧栏隐藏",
+          mark: hidden ? "↶" : "↘",
+        },
+      ];
+  return (
+    <RowMenu
+      label={ariaLabel || "整理会话 " + title}
+      menuLabel="会话操作"
+      items={items}
+      onAction={onAction}
+      content={content}
+    />
+  );
+}
+const projectItems: MenuItem<ProjectAction>[] = [
+  { action: "refresh", label: "刷新会话", mark: "↻" },
+  { action: "remove", label: "从桌面移除", mark: "−" },
+];
 export function WorkbenchNav({
   activeId,
   projects,
@@ -239,8 +292,11 @@ export function WorkbenchNav({
   onThread,
   onThreadAction,
   onMore,
+  onArchiveView,
+  onProjectAction,
   onNew,
   onOpen,
+  onRefreshProjects,
   onSearch,
   onSkills,
   onAgents,
@@ -271,6 +327,16 @@ export function WorkbenchNav({
         <h2>项目</h2>
         <button
           type="button"
+          className="ib nav-project-refresh"
+          data-testid="projects-refresh"
+          aria-label="刷新项目"
+          title="刷新项目"
+          onClick={onRefreshProjects}
+        >
+          <Icon n="refresh" size={13} />
+        </button>
+        <button
+          type="button"
           data-testid="project-open"
           disabled={opening}
           onClick={onOpen}
@@ -287,95 +353,153 @@ export function WorkbenchNav({
           const current = p.id === activeId;
           return (
             <section className="project-group" key={p.id}>
-              <button
-                type="button"
-                className="project-row nav-project-row"
-                data-testid={"project-" + p.id}
-                aria-current={current ? "true" : undefined}
-                aria-expanded={current}
-                title={p.label}
-                onClick={() => onProject(p.id)}
-              >
-                <Icon n={current ? "down" : "right"} size={12} />
-                <Icon n="folder" size={16} />
-                <span>{p.label}</span>
-              </button>
-              {current && (
-                <div
-                  className="thread-list"
-                  aria-label={p.label + " 的会话"}
-                  aria-busy={p.loading || undefined}
-                >
-                  {p.rows.map((t) => {
-                    const row = (
-                      triggers?: Parameters<
-                        NonNullable<ThreadMenuProps["content"]>
-                      >[0],
-                    ) => (
-                      <button
-                        type="button"
-                        className={
-                          "thread-row" + (t.selected ? " selected" : "")
-                        }
-                        aria-current={t.selected ? "page" : undefined}
-                        title={t.title}
-                        data-testid={t.id ? "thread-" + t.id : "live-" + t.live}
-                        onClick={() => onThread(p.id, t.key)}
-                        {...triggers}
-                      >
-                        <span className="nav-thread-title">
-                          {t.favorite && (
-                            <i aria-label="已收藏" title="已收藏">
-                              ★
-                            </i>
-                          )}
-                          {t.title}
-                        </span>
-                        {t.activity && (
-                          <small className={"nav-thread-status " + t.activity}>
-                            {t.activity === "approval" ? "待批" : "运行中"}
-                          </small>
-                        )}
-                      </button>
-                    );
-                    return (
-                      <div
-                        className={
-                          "nav-thread-wrap" + (t.selected ? " active" : "")
-                        }
-                        key={t.key}
-                      >
-                        {t.id ? (
-                          <ThreadMenu
-                            title={t.title}
-                            favorite={t.favorite}
-                            hidden={t.hidden}
-                            content={row}
-                            onAction={(action) =>
-                              onThreadAction(p.id, t.key, action)
-                            }
-                          />
-                        ) : (
-                          row()
-                        )}
-                      </div>
-                    );
-                  })}
-                  {!p.rows.length && (
-                    <p className="sidebar-empty">
-                      {p.loading ? "正在读取会话…" : "还没有可见会话"}
-                    </p>
-                  )}
-                  {p.hasMore && (
+              <div className="nav-project-wrap">
+                <RowMenu
+                  label={"管理项目 " + p.label}
+                  menuLabel="项目操作"
+                  test={"project-menu-" + p.id}
+                  items={projectItems}
+                  onAction={(action) => onProjectAction(p.id, action)}
+                  content={(triggers) => (
                     <button
-                      className="link"
-                      disabled={p.loading}
-                      onClick={() => onMore(p.id)}
+                      type="button"
+                      className="project-row nav-project-row"
+                      data-testid={"project-" + p.id}
+                      aria-current={current ? "true" : undefined}
+                      aria-expanded={current}
+                      title={p.label}
+                      onClick={() => onProject(p.id)}
+                      {...triggers}
                     >
-                      {p.loading ? "正在加载…" : "载入更早的会话"}
+                      <Icon n={current ? "down" : "right"} size={12} />
+                      <Icon n="folder" size={16} />
+                      <span>{p.label}</span>
                     </button>
                   )}
-                </div>
+                />
+              </div>
+              {current && (
+                <>
+                  <div
+                    className="nav-thread-filters"
+                    role="group"
+                    aria-label="会话视图"
+                  >
+                    <button
+                      type="button"
+                      data-testid="project-thread-active"
+                      aria-pressed={!p.archivedView}
+                      onClick={() => onArchiveView(p.id, false)}
+                    >
+                      会话
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="project-thread-archived"
+                      aria-pressed={!!p.archivedView}
+                      onClick={() => onArchiveView(p.id, true)}
+                    >
+                      已归档
+                    </button>
+                    <button
+                      type="button"
+                      className="ib nav-list-refresh"
+                      data-testid="project-refresh"
+                      aria-label="刷新会话"
+                      title="刷新会话"
+                      aria-disabled={p.loading || undefined}
+                      onClick={() => {
+                        if (!p.loading) onProjectAction(p.id, "refresh");
+                      }}
+                    >
+                      <Icon n="refresh" size={14} />
+                    </button>
+                  </div>
+                  <div
+                    className="thread-list"
+                    aria-label={p.label + " 的会话"}
+                    aria-busy={p.loading || undefined}
+                  >
+                    {p.rows.map((t) => {
+                      const row = (
+                        triggers?: Parameters<
+                          NonNullable<ThreadMenuProps["content"]>
+                        >[0],
+                      ) => (
+                        <button
+                          type="button"
+                          className={
+                            "thread-row" + (t.selected ? " selected" : "")
+                          }
+                          aria-current={t.selected ? "page" : undefined}
+                          title={t.title}
+                          data-testid={
+                            t.id ? "thread-" + t.id : "live-" + t.live
+                          }
+                          onClick={() => onThread(p.id, t.key)}
+                          {...triggers}
+                        >
+                          <span className="nav-thread-title">
+                            {t.favorite && (
+                              <i aria-label="已收藏" title="已收藏">
+                                ★
+                              </i>
+                            )}
+                            {t.title}
+                          </span>
+                          {t.activity && (
+                            <small
+                              className={"nav-thread-status " + t.activity}
+                            >
+                              {t.activity === "approval" ? "待批" : "运行中"}
+                            </small>
+                          )}
+                        </button>
+                      );
+                      return (
+                        <div
+                          className={
+                            "nav-thread-wrap" + (t.selected ? " active" : "")
+                          }
+                          key={t.key}
+                        >
+                          {t.id ? (
+                            <ThreadMenu
+                              title={t.title}
+                              favorite={t.favorite}
+                              hidden={t.hidden}
+                              archived={t.archived}
+                              content={row}
+                              onAction={(action) =>
+                                onThreadAction(p.id, t.key, action)
+                              }
+                            />
+                          ) : (
+                            row()
+                          )}
+                        </div>
+                      );
+                    })}
+                    {!p.rows.length && (
+                      <p className="sidebar-empty">
+                        {p.loading
+                          ? "正在读取会话…"
+                          : p.archivedView
+                            ? "没有归档会话"
+                            : "还没有可见会话"}
+                      </p>
+                    )}
+                    {p.hasMore && (
+                      <button
+                        className="link"
+                        disabled={p.loading}
+                        onClick={() => onMore(p.id)}
+                      >
+                        {p.loading ? "正在加载…" : "载入更早的会话"}
+                      </button>
+                    )}
+                  </div>
+                </>
               )}
             </section>
           );

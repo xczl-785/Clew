@@ -30,6 +30,13 @@ import { ReviewPane, errText } from "./review";
 import { ConversationFindBar, useConversationFind } from "./conversation-find";
 import { UsagePanel } from "./UsagePanel";
 import {
+  appendThreadPages,
+  catalogKey,
+  Epochs,
+  refreshThreadPages,
+  THREAD_PAGE_SIZE,
+} from "./thread-catalog";
+import {
   frame,
   live,
   onBadge,
@@ -53,17 +60,23 @@ type View = {
   sid?: string;
   label?: string;
   base?: History;
+  archiveState?: "active" | "archived" | "unavailable";
+  writerConflict?: boolean;
   busy?: boolean;
   error?: string;
 };
+const isWriterConflict = (code: string) =>
+  /\bthread_(?:already_)?active\b/.test(code);
 const apiError = (e: unknown) => {
   const s = errText(e);
-  if (
-    /thread.?already.?active|already (?:active|locked)|writer.*lock|thread store is locked/i.test(
-      s,
-    )
-  )
-    return "此会话由另一个客户端持有。你可以查看历史并保留草稿；对方释放后再接手。";
+  if (/thread_archived/.test(s)) return "此会话已归档。恢复后才能继续。";
+  if (/invalid_archive_state/.test(s))
+    return "无法验证归档状态，已保留会话为只读。";
+  if (/project_has_open_sessions?/.test(s))
+    return "该项目有已打开或正在连接的会话。请先切回相关会话，从顶栏释放会话后再移除。";
+  if (/project_removal_in_progress/.test(s)) return "正在移除项目，请稍候。";
+  if (isWriterConflict(s))
+    return "本次未能执行：另一个客户端当时在使用。若在此桌面，请从顶栏释放；若在 TUI 或另一客户端，请在那边结束或释放后重试。";
   return s;
 };
 function useLive(sid?: string) {
@@ -156,6 +169,9 @@ function Conversation({
       [v?.base],
     ),
     hasOwner = !!v?.sid && s.status !== "closed",
+    archived = v?.archiveState === "archived",
+    archiveUnavailable = v?.archiveState === "unavailable",
+    lockedHistory = archived || archiveUnavailable,
     readOnly = !!v?.tid && !hasOwner,
     waiting = !!v?.busy,
     running = s.status === "running" || s.status === "finishing",
@@ -174,12 +190,13 @@ function Conversation({
           : "normal";
   const canSubmit =
     !!project &&
+    !lockedHistory &&
     !!draft.trim() &&
     !waiting &&
     !historyBusy &&
     s.status !== "finishing";
   const error = v?.error || s.notice || localErr;
-  const usageCommand = !!project && draft.trim() === "/usage";
+  const usageCommand = !!project && !lockedHistory && draft.trim() === "/usage";
   const find = useConversationFind(
     sc,
     !empty,
@@ -362,12 +379,13 @@ function Conversation({
               onClick={openUsage}
             />
           )}
-          {(v?.tid || s.thread) && (
+          {!archiveUnavailable && (v?.tid || s.thread) && (
             <ThreadMenu
               title={title}
               ariaLabel="整理当前会话"
               favorite={favorite}
               hidden={hidden}
+              archived={archived}
               onAction={manage}
             />
           )}
@@ -511,21 +529,30 @@ function Conversation({
           <div className="composer-wrap" data-phase={state}>
             <div className="composer-inner">
               <div className="composer-context">
-                {readOnly && (
-                  <div className="read-badge">
+                {lockedHistory && (
+                  <div
+                    className="read-badge archived-badge"
+                    data-testid="archived-readonly"
+                    role="status"
+                  >
                     <Icon n="lock" size={14} />
-                    <span>只读浏览 · 草稿仅保存在桌面端</span>
-                    <button
-                      className="link"
-                      data-testid="resume-session"
-                      disabled={waiting || historyBusy}
-                      onClick={resume}
-                    >
-                      接手会话
-                    </button>
+                    <span>
+                      {archived
+                        ? "已归档 · 只读。草稿仍保留，恢复会话后才能继续。"
+                        : "归档状态不可用 · 只读。草稿仍保留，请刷新或检查会话状态。"}
+                    </span>
                   </div>
                 )}
-                {!!queue.length && (
+                {readOnly && !lockedHistory && v?.writerConflict && (
+                  <p
+                    className="inline-error writer-conflict"
+                    role="alert"
+                    data-testid="writer-conflict"
+                  >
+                    本次未能继续，另一个客户端当时在使用。释放后重试。
+                  </p>
+                )}
+                {!lockedHistory && !!queue.length && (
                   <section aria-label="待发消息" className="queued">
                     <header>
                       <b>待发 · {queue.length}</b>
@@ -590,11 +617,11 @@ function Conversation({
                   ref={input}
                   rows={1}
                   aria-describedby="compose-hint"
-                  disabled={!project}
+                  disabled={!project || lockedHistory}
                   placeholder={
                     project
-                      ? readOnly
-                        ? "写下草稿，或接手后继续…"
+                      ? lockedHistory
+                        ? "当前会话仅可阅读"
                         : running
                           ? "添加本轮指示…"
                           : "向 CBA 描述任务…"
@@ -614,7 +641,7 @@ function Conversation({
                     }
                   }}
                 />
-                {project && (
+                {project && !lockedHistory && (
                   <InlineReferences
                     key={v?.key || project.id}
                     sessionId={v?.sid}
@@ -624,7 +651,7 @@ function Conversation({
                   />
                 )}
                 <div className="compose-bar">
-                  {project && (
+                  {project && !lockedHistory && (
                     <FileReference
                       key={v?.key || project.id}
                       projectId={project.id}
@@ -645,6 +672,18 @@ function Conversation({
                         });
                       }}
                     />
+                  )}
+                  {readOnly && !lockedHistory && (
+                    <button
+                      type="button"
+                      className="link continue-thread"
+                      data-testid="resume-session"
+                      disabled={waiting || historyBusy}
+                      onClick={resume}
+                    >
+                      <Icon n="reply" size={13} />
+                      继续会话
+                    </button>
                   )}
                   {waiting && !running && (
                     <span className="compose-phase" role="status">
@@ -715,7 +754,11 @@ function Conversation({
                   </button>
                 </div>
               </form>
-              <div className="compose-foot" id="compose-hint">
+              <div
+                className="compose-foot"
+                id="compose-hint"
+                hidden={lockedHistory}
+              >
                 <span>Shift + Enter 换行</span>
               </div>
             </div>
@@ -746,7 +789,14 @@ function App() {
     [sel, select] = useState(""),
     [views, setViews] = useState<Record<string, View>>({}),
     [pages, setPages] = useState<Record<string, Page>>({}),
-    [pendingPages, setPendingPages] = useState<Record<string, boolean>>({});
+    [pendingPages, setPendingPages] = useState<Record<string, boolean>>({}),
+    [archiveTabs, setArchiveTabs] = useState<Record<string, boolean>>({}),
+    [removal, setRemoval] = useState<{ id: string; label: string } | null>(
+      null,
+    ),
+    [removeBusy, setRemoveBusy] = useState(false),
+    [removeError, setRemoveError] = useState(""),
+    [catalogNotice, setCatalogNotice] = useState("");
   const [ui, setUi] = useState<ShellUI>({ drafts: {}, theme: "system" }),
     uiLoaded = useRef(false),
     uiCurrent = useRef(ui),
@@ -754,7 +804,14 @@ function App() {
     [reviews, setReviews] = useState(false),
     [nav, openNav] = useState(() => window.innerWidth > 750),
     [dlg, dialog] = useState<
-      "" | "search" | "settings" | "skills" | "agents" | "manage" | "usage"
+      | ""
+      | "search"
+      | "settings"
+      | "skills"
+      | "agents"
+      | "manage"
+      | "usage"
+      | "remove-project"
     >(""),
     [filter, setFilter] = useState(""),
     [settings, setSettings] = useState<Settings | null>(null),
@@ -765,6 +822,20 @@ function App() {
     [isAdd, adding] = useState(false),
     [historyBusy, busyHist] = useState<Record<string, boolean>>({}),
     [, revision] = useState(0);
+  const removedProjects = useRef(new Set<string>()),
+    removing = useRef<string | null>(null),
+    listFlights = useRef(new Set<string>()),
+    catalogEpoch = useRef(new Epochs()),
+    stateEpoch = useRef(new Epochs()),
+    projectLifecycle = useRef(new Map<string, number>()),
+    registryEpoch = useRef(0),
+    discovery = useRef<{ at: number; busy: boolean }>({ at: 0, busy: false }),
+    refreshingAt = useRef(new Map<string, number>()),
+    archiveJobs = useRef(new Set<string>()),
+    pageRefs = useRef<Record<string, Page>>({}),
+    liveSelection = useRef({ pid, sel });
+  liveSelection.current = { pid, sel };
+  const archiveView = (id: string) => !!archiveTabs[id];
   const viewRefs = useRef(views);
   viewRefs.current = views;
   const recentView = useRef(new Map<string, string>());
@@ -773,7 +844,6 @@ function App() {
     select(key);
   };
   const locks = useRef(new Set<string>()),
-    pageSeq = useRef(new Map<string, number>()),
     settingReq = useRef(0),
     deb = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const armed = useRef(new Map<string, string>()),
@@ -815,32 +885,135 @@ function App() {
       return { ...old, drafts: d };
     });
   };
-  const page = async (id: string, offset = 0) => {
-    const seq = (pageSeq.current.get(id) || 0) + 1;
-    pageSeq.current.set(id, seq);
-    setPendingPages((ps) => ({ ...ps, [id]: true }));
+  const updatePages = (
+    fn: (old: Record<string, Page>) => Record<string, Page>,
+  ) => {
+    const next = fn(pageRefs.current);
+    pageRefs.current = next;
+    setPages(next);
+  };
+  const invalidateLists = (id: string) => {
+    const keys = [catalogKey(id, false), catalogKey(id, true)];
+    keys.forEach((k) => {
+      catalogEpoch.current.invalidate(k);
+      listFlights.current.delete(k);
+      refreshingAt.current.delete(k);
+    });
+    setPendingPages((old) => {
+      const next = { ...old };
+      for (const k of keys) delete next[k];
+      return next;
+    });
+  };
+  const canReadProject = (id: string) =>
+    !removedProjects.current.has(id) && removing.current !== id;
+  const knownLifetime = (id: string) => {
+    const value = projectLifecycle.current.get(id) || 0;
+    return () =>
+      canReadProject(id) && (projectLifecycle.current.get(id) || 0) === value;
+  };
+  const page = async (id: string, offset = 0, archived = false) => {
+    if (!canReadProject(id)) return;
+    const key = catalogKey(id, archived);
+    if (listFlights.current.has(key)) return;
+    const current = catalogEpoch.current.begin(key);
+    const valid = () => current() && canReadProject(id);
+    listFlights.current.add(key);
+    refreshingAt.current.set(key, Date.now());
+    setPendingPages((ps) => ({ ...ps, [key]: true }));
     try {
-      const next = await api.threads(id, offset, 45);
-      if (pageSeq.current.get(id) === seq)
-        setPages((ps) => ({
-          ...ps,
-          [id]: offset
-            ? {
-                threads: [
-                  ...(ps[id]?.threads || []),
-                  ...next.threads.filter(
-                    (t) => !ps[id]?.threads.some((o) => o.id === t.id),
-                  ),
-                ],
-                nextOffset: next.nextOffset,
-              }
-            : next,
+      const read = (cursor: number) =>
+        api.threads(id, cursor, THREAD_PAGE_SIZE, archived);
+      const next = offset
+        ? await read(offset)
+        : await refreshThreadPages(
+            pageRefs.current[key]?.threads.length || 0,
+            read,
+            valid,
+          );
+      if (valid() && next)
+        updatePages((old) => ({
+          ...old,
+          [key]: offset ? appendThreadPages(old[key], next) : next,
         }));
     } catch (e) {
-      if (pageSeq.current.get(id) === seq) fail(apiError(e));
+      if (valid()) fail(apiError(e));
     } finally {
-      if (pageSeq.current.get(id) === seq)
-        setPendingPages((ps) => ({ ...ps, [id]: false }));
+      if (current()) {
+        listFlights.current.delete(key);
+        setPendingPages((ps) => ({ ...ps, [key]: false }));
+      }
+    }
+  };
+  const readArchiveState = async (id: string, key: string) => {
+    const view = viewRefs.current[key];
+    if (
+      !view?.tid ||
+      view.busy ||
+      view.pid !== id ||
+      (view.sid && live(view.sid).status !== "closed") ||
+      !canReadProject(id) ||
+      archiveJobs.current.has(byThread(id, view.tid))
+    )
+      return;
+    const tid = view.tid;
+    const valid = knownLifetime(id);
+    const current = stateEpoch.current.begin(byThread(id, tid));
+    try {
+      const archiveState = await api.archiveState(id, tid);
+      if (current() && valid())
+        patchView(key, (old) =>
+          old.tid === tid && old.archiveState !== archiveState
+            ? { ...old, archiveState }
+            : old,
+        );
+    } catch {
+      // Keep previously loaded text and its last known state. The write bridge
+      // still enforces authoritative archive/lock checks before opening.
+    }
+  };
+  const refreshProject = (
+    id: string,
+    archived = archiveView(id),
+    force = false,
+  ) => {
+    const last = refreshingAt.current.get(catalogKey(id, archived)) || 0;
+    if (!force && Date.now() - last < 1250) return;
+    void page(id, 0, archived);
+    const selected = liveSelection.current;
+    if (selected.pid === id && !historyBusy[selected.sel]) {
+      patchView(selected.sel, (old) =>
+        old.writerConflict ? { ...old, writerConflict: false } : old,
+      );
+      void readArchiveState(id, selected.sel);
+    }
+  };
+  const discoverProjects = async (force = false) => {
+    const gate = discovery.current;
+    if (
+      gate.busy ||
+      removing.current ||
+      isAdd ||
+      (!force && Date.now() - gate.at < 2500)
+    )
+      return;
+    const epoch = registryEpoch.current;
+    gate.at = Date.now();
+    gate.busy = true;
+    try {
+      const next = await api.projects();
+      if (epoch !== registryEpoch.current || removing.current) return;
+      setProjects((old) => {
+        const registered = new Set(old.map((pr) => pr.id));
+        const extra = next.filter(
+          (pr) => !registered.has(pr.id) && !removedProjects.current.has(pr.id),
+        );
+        return extra.length ? [...old, ...extra] : old;
+      });
+    } catch (e) {
+      if (force && epoch === registryEpoch.current) fail(apiError(e));
+    } finally {
+      gate.busy = false;
     }
   };
   const blankFor = (id: string) => {
@@ -865,6 +1038,7 @@ function App() {
   };
   const navigateProject = (pr: Project, forceNew = false) => {
     setPid(pr.id);
+    if (forceNew) setArchiveTabs((old) => ({ ...old, [pr.id]: false }));
     const last = recentView.current.get(pr.id);
     const v =
       !forceNew && last && viewRefs.current[last]
@@ -878,6 +1052,7 @@ function App() {
   const newThread = () => {
     if (!p) return;
     const key = navigateProject(p, true);
+    if (archiveView(p.id)) refreshProject(p.id, false, true);
     setFocusConversation((old) => ({
       key,
       revision: (old?.revision || 0) + 1,
@@ -961,8 +1136,17 @@ function App() {
     cssTheme(ui.theme);
   }, [ui.theme]);
   useEffect(() => {
-    if (pid) void page(pid);
+    if (pid) refreshProject(pid, archiveView(pid), true);
   }, [pid]);
+  useEffect(() => {
+    const focus = () => {
+      if (!hydrated) return;
+      void discoverProjects();
+      if (pid) refreshProject(pid);
+    };
+    window.addEventListener("focus", focus);
+    return () => window.removeEventListener("focus", focus);
+  }, [pid, archiveTabs, historyBusy, isAdd, hydrated]);
   useEffect(() => {
     const f = (e: KeyboardEvent) => {
       if (e.isComposing || e.defaultPrevented) return;
@@ -1069,13 +1253,16 @@ function App() {
     }
   };
   const add = async () => {
-    if (isAdd) return;
+    if (isAdd || removing.current) return;
     adding(true);
+    registryEpoch.current++;
     try {
       const q = await api.chooseProject();
       if (q) {
+        removedProjects.current.delete(q.id);
         setProjects((ps) => (ps.some((p) => p.id === q.id) ? ps : [...ps, q]));
         navigateProject(q);
+        refreshProject(q.id, archiveView(q.id), true);
         setReviews(false);
       }
     } catch (e) {
@@ -1084,7 +1271,13 @@ function App() {
       adding(false);
     }
   };
-  const openHistorical = async (proj: Project, id: string, label: string) => {
+  const openHistorical = async (
+    proj: Project,
+    id: string,
+    label: string,
+    archived = false,
+  ) => {
+    if (!canReadProject(proj.id)) return;
     setPid(proj.id);
     dialog("");
     if (window.innerWidth <= 750) openNav(false);
@@ -1096,46 +1289,93 @@ function App() {
     const key = known?.key || byThread(proj.id, id);
     selectView(proj.id, key);
     if (known?.sid && live(known.sid).status !== "closed") return;
+    const valid = knownLifetime(proj.id);
+    const current = stateEpoch.current.begin(byThread(proj.id, id));
     setViews((old) => ({
       ...old,
-      [key]: { ...old[key], key, pid: proj.id, tid: id, sid: undefined, label },
+      [key]: {
+        ...old[key],
+        key,
+        pid: proj.id,
+        tid: id,
+        sid: undefined,
+        label,
+        archiveState: archived ? "archived" : old[key]?.archiveState,
+        writerConflict: false,
+      },
     }));
     busyHist((b) => ({ ...b, [key]: true }));
     try {
       const h = await api.history(proj.id, id, undefined, 60);
-      patchView(key, (x) => ({ ...x, base: h, error: "" }));
+      if (valid())
+        patchView(key, (x) => ({
+          ...x,
+          base: h,
+          error: "",
+          archiveState: current()
+            ? h.archiveState || (archived ? "archived" : "active")
+            : x.archiveState,
+        }));
     } catch (e) {
-      patchView(key, (x) => ({ ...x, error: apiError(e) }));
+      if (valid() && current())
+        patchView(key, (x) => ({ ...x, error: apiError(e) }));
     } finally {
-      busyHist((b) => ({ ...b, [key]: false }));
+      if (valid()) busyHist((b) => ({ ...b, [key]: false }));
     }
   };
   const previous = async () => {
-    if (!v || !v.tid || v.base?.before == null || historyBusy[sel]) return;
+    if (
+      !v ||
+      !v.tid ||
+      v.base?.before == null ||
+      historyBusy[sel] ||
+      !canReadProject(v.pid)
+    )
+      return;
     const key = v.key;
+    const valid = knownLifetime(v.pid);
+    const current = stateEpoch.current.begin(byThread(v.pid, v.tid));
     busyHist((o) => ({ ...o, [key]: true }));
     try {
       const h = await api.history(v.pid, v.tid, v.base.before, 60);
-      patchView(key, (old) => ({
-        ...old,
-        base: {
-          before: h.before,
-          entries: [...h.entries, ...(old.base?.entries || [])],
-        },
-      }));
+      if (valid())
+        patchView(key, (old) => ({
+          ...old,
+          archiveState: current()
+            ? h.archiveState || old.archiveState
+            : old.archiveState,
+          base: {
+            archiveState: h.archiveState || old.base?.archiveState,
+            before: h.before,
+            entries: [...h.entries, ...(old.base?.entries || [])],
+          },
+        }));
     } catch (e) {
-      patchView(key, (old) => ({ ...old, error: apiError(e) }));
+      if (valid()) patchView(key, (old) => ({ ...old, error: apiError(e) }));
     } finally {
-      busyHist((o) => ({ ...o, [key]: false }));
+      if (valid()) busyHist((o) => ({ ...o, [key]: false }));
     }
   };
   const execute = async (text?: string) => {
-    if (!v || !p || locks.current.has(v.key)) return;
+    if (
+      !v ||
+      !p ||
+      locks.current.has(v.key) ||
+      !canReadProject(v.pid) ||
+      (v.archiveState && v.archiveState !== "active") ||
+      (v.tid && archiveJobs.current.has(byThread(v.pid, v.tid)))
+    )
+      return;
     const origin = v,
       k = origin.key,
       storedKey = sourceDraftKey(origin);
     locks.current.add(k);
-    patchView(k, (o) => ({ ...o, busy: true, error: "" }));
+    patchView(k, (o) => ({
+      ...o,
+      busy: true,
+      error: "",
+      writerConflict: false,
+    }));
     try {
       let sid = origin.sid;
       if (!sid || live(sid).status === "closed") {
@@ -1175,7 +1415,23 @@ function App() {
       }
       return sid;
     } catch (e) {
-      patchView(k, (o) => ({ ...o, error: apiError(e) }));
+      const raw = errText(e);
+      if (isWriterConflict(raw) && origin.tid) {
+        patchView(k, (o) => ({ ...o, error: "", writerConflict: true }));
+      } else if (
+        /thread_archived|invalid_archive_state/.test(raw) &&
+        origin.tid
+      ) {
+        stateEpoch.current.invalidate(byThread(origin.pid, origin.tid));
+        patchView(k, (o) => ({
+          ...o,
+          archiveState: /thread_archived/.test(raw)
+            ? "archived"
+            : "unavailable",
+          error: "",
+        }));
+        void page(origin.pid, 0, archiveView(origin.pid));
+      } else patchView(k, (o) => ({ ...o, error: apiError(e) }));
     } finally {
       locks.current.delete(k);
       patchView(k, (o) => ({ ...o, busy: false }));
@@ -1201,10 +1457,14 @@ function App() {
           base: undefined,
         }));
         const base = await api.history(v.pid, t, undefined, 60);
-        patchView(key, (o) => ({ ...o, base }));
+        patchView(key, (o) => ({
+          ...o,
+          base,
+          archiveState: base.archiveState || o.archiveState,
+        }));
       } else patchView(key, (o) => ({ ...o, sid: undefined }));
       forget(sid);
-      void page(v.pid);
+      void page(v.pid, 0, false);
     } catch (e) {
       patchView(key, (o) => ({ ...o, error: apiError(e) }));
     } finally {
@@ -1274,7 +1534,13 @@ function App() {
     setQueue(dk, (q) => q.filter((_, n) => n !== i));
   };
   const manualQueue = async () => {
-    if (!v || !dk || !queueFor(dk).length) return;
+    if (
+      !v ||
+      !dk ||
+      !queueFor(dk).length ||
+      (v.archiveState && v.archiveState !== "active")
+    )
+      return;
     let sid = v.sid;
     if (!sid || live(sid).status === "closed") {
       sid = await execute();
@@ -1324,7 +1590,7 @@ function App() {
           ]),
         ),
       );
-      setPages((ps) =>
+      updatePages((ps) =>
         ps[projectId]
           ? {
               ...ps,
@@ -1344,6 +1610,159 @@ function App() {
       workingMeta(false);
     }
   };
+  const archiveAction = async (id: string, tid: string, archive: boolean) => {
+    const key = byThread(id, tid);
+    if (!canReadProject(id) || archiveJobs.current.has(key)) return;
+    const local = Object.values(viewRefs.current).find(
+      (v) =>
+        v.pid === id &&
+        (v.tid === tid || (v.sid && live(v.sid).thread === tid)),
+    );
+    if (
+      (local?.sid && live(local.sid).status !== "closed") ||
+      (local && locks.current.has(local.key))
+    ) {
+      fail("此桌面仍持有该会话。请打开对应会话，从顶栏释放后再归档。");
+      return;
+    }
+    archiveJobs.current.add(key);
+    const valid = knownLifetime(id);
+    stateEpoch.current.invalidate(key);
+    fail("");
+    try {
+      if (archive) await api.archiveThread(id, tid);
+      else await api.restoreThread(id, tid);
+      if (!valid()) return;
+      stateEpoch.current.invalidate(key);
+      const nextState = archive ? "archived" : "active";
+      setViews((old) =>
+        Object.fromEntries(
+          Object.entries(old).map(([key, v]) => [
+            key,
+            v.pid === id && v.tid === tid
+              ? { ...v, archiveState: nextState, error: "" }
+              : v,
+          ]),
+        ),
+      );
+      invalidateLists(id);
+      // Retain visible pagination while the genuine mutation moves this row
+      // between lists, removing the old entry immediately.
+      updatePages((old) => {
+        const from = catalogKey(id, !archive),
+          data = old[from];
+        return data
+          ? {
+              ...old,
+              [from]: {
+                ...data,
+                threads: data.threads.filter((t) => t.id !== tid),
+              },
+            }
+          : old;
+      });
+      void page(id, 0, false);
+      if (archiveView(id) || pageRefs.current[catalogKey(id, true)])
+        void page(id, 0, true);
+      setCatalogNotice(
+        archive
+          ? "会话已归档，可在项目的「已归档」里恢复。"
+          : "会话已恢复，可在项目的「会话」列表继续。",
+      );
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body)
+          document
+            .querySelector<HTMLButtonElement>('[data-testid="project-refresh"]')
+            ?.focus({ preventScroll: true });
+      });
+    } catch (e) {
+      if (valid()) fail(apiError(e));
+    } finally {
+      archiveJobs.current.delete(key);
+    }
+  };
+  const askRemove = (id: string, label: string) => {
+    if (removing.current || isAdd || !canReadProject(id)) return;
+    fail("");
+    setRemoveError("");
+    setRemoval({ id, label });
+    dialog("remove-project");
+  };
+  const confirmRemove = async () => {
+    if (!removal || removing.current || isAdd) return;
+    const { id } = removal;
+    removing.current = id;
+    registryEpoch.current++;
+    setRemoveBusy(true);
+    setRemoveError("");
+    // Ignore old results as soon as the removal is attempted. If it fails,
+    // refetch the lists; never make optimistic filesystem or session changes.
+    invalidateLists(id);
+    try {
+      const next = await api.removeProject(id);
+      removedProjects.current.add(id);
+      projectLifecycle.current.set(
+        id,
+        (projectLifecycle.current.get(id) || 0) + 1,
+      );
+      invalidateLists(id);
+      const deletedKeys = new Set(
+        Object.values(viewRefs.current)
+          .filter((v) => v.pid === id)
+          .map((v) => v.key),
+      );
+      setViews((old) =>
+        Object.fromEntries(Object.entries(old).filter(([, v]) => v.pid !== id)),
+      );
+      busyHist((old) =>
+        Object.fromEntries(
+          Object.entries(old).filter(([key]) => !deletedKeys.has(key)),
+        ),
+      );
+      recentView.current.delete(id);
+      setArchiveTabs((old) => {
+        const copy = { ...old };
+        delete copy[id];
+        return copy;
+      });
+      updatePages((old) => {
+        const copy = { ...old };
+        delete copy[catalogKey(id, false)];
+        delete copy[catalogKey(id, true)];
+        return copy;
+      });
+      setProjects(next);
+      if (liveSelection.current.pid === id) {
+        setReviews(false);
+        setFocusConversation(null);
+        if (next[0]) navigateProject(next[0]);
+        else {
+          setPid("");
+          select("");
+        }
+      }
+      dialog("");
+      setRemoval(null);
+      setCatalogNotice(
+        "已从桌面移除项目。历史和草稿保留，可重新打开原目录恢复。",
+      );
+      requestAnimationFrame(() => {
+        const nav = document.querySelector<HTMLElement>(
+          '[data-testid="project-open"]',
+        );
+        (nav || document.querySelector<HTMLElement>(".welcome-pick"))?.focus({
+          preventScroll: true,
+        });
+      });
+    } catch (e) {
+      setRemoveError(apiError(e));
+    } finally {
+      removing.current = null;
+      setRemoveBusy(false);
+      if (!removedProjects.current.has(id))
+        refreshProject(id, archiveView(id), true);
+    }
+  };
   const threadAction = (
     pid: string,
     id: string,
@@ -1351,6 +1770,10 @@ function App() {
     action: ThreadAction,
   ) => {
     if (!id) return;
+    if (action === "archive" || action === "restore") {
+      void archiveAction(pid, id, action === "archive");
+      return;
+    }
     if (action === "rename") {
       editMeta("thread", id, name, pid);
       return;
@@ -1367,10 +1790,13 @@ function App() {
       };
     });
   };
-  const sideRows = (proj: Project, includeHidden = false) => {
-    const owned = Object.values(views).filter(
-        (v) => v.pid === proj.id && v.sid,
-      ),
+  const sideRows = (proj: Project, includeHidden = false, archived = false) => {
+    const owned = archived
+        ? []
+        : Object.values(views).filter(
+            (v) =>
+              v.pid === proj.id && v.sid && live(v.sid).status !== "closed",
+          ),
       seen = new Set(owned.map((v) => v.tid || live(v.sid!).thread));
     return [
       ...owned.map((v) => ({
@@ -1379,7 +1805,7 @@ function App() {
         title: v.label || live(v.sid!).title || "新对话",
         live: v.sid,
       })),
-      ...(pages[proj.id]?.threads || [])
+      ...(pages[catalogKey(proj.id, archived)]?.threads || [])
         .filter((t) => !seen.has(t.id))
         .map((t) => ({
           key: byThread(proj.id, t.id),
@@ -1392,7 +1818,7 @@ function App() {
         const k = byThread(proj.id, row.id);
         return {
           ...row,
-          meta: k,
+          archived,
           title: row.title,
           favorite: ui.favoriteThreads?.includes(k) || false,
           hidden: ui.archivedThreads?.includes(k) || false,
@@ -1400,6 +1826,7 @@ function App() {
       })
       .filter(
         (r) =>
+          archived ||
           includeHidden ||
           !r.hidden ||
           (!!r.live && live(r.live).asks.length > 0),
@@ -1412,7 +1839,7 @@ function App() {
       selectView(proj.id, row.key);
       dialog("");
       if (window.innerWidth <= 750) openNav(false);
-    } else void openHistorical(proj, row.id, row.title);
+    } else void openHistorical(proj, row.id, row.title, row.archived);
   };
   const openSearch = () => {
     setFilter("");
@@ -1477,54 +1904,83 @@ function App() {
           />
           <WorkbenchNav
             activeId={pid}
-            projects={projects.map((pr) => ({
-              id: pr.id,
-              label: ui.projectLabels?.[pr.id] || pr.name,
-              loading: !!pendingPages[pr.id],
-              hasMore: pages[pr.id]?.nextOffset != null,
-              rows: sideRows(pr).map((r) => {
-                const state = r.live ? live(r.live) : null;
-                return {
-                  ...r,
-                  selected:
-                    v?.key === r.key ||
-                    (!!r.id &&
-                      v?.pid === pr.id &&
-                      (v?.tid === r.id ||
-                        (!!v?.sid && live(v.sid).thread === r.id))),
-                  activity: state?.asks.length
-                    ? "approval"
-                    : state?.status === "running" ||
-                        state?.status === "finishing"
-                      ? "busy"
-                      : undefined,
-                };
-              }),
-            }))}
-            opening={isAdd}
+            projects={projects.map((pr) => {
+              const archivedView = archiveView(pr.id),
+                key = catalogKey(pr.id, archivedView);
+              return {
+                id: pr.id,
+                label: ui.projectLabels?.[pr.id] || pr.name,
+                loading: !!pendingPages[key],
+                hasMore: pages[key]?.nextOffset != null,
+                archivedView,
+                rows: sideRows(pr, false, archivedView).map((r) => {
+                  const state = r.live ? live(r.live) : null;
+                  return {
+                    ...r,
+                    selected:
+                      v?.key === r.key ||
+                      (!!r.id &&
+                        v?.pid === pr.id &&
+                        (v?.tid === r.id ||
+                          (!!v?.sid && live(v.sid).thread === r.id))),
+                    activity: state?.asks.length
+                      ? "approval"
+                      : state?.status === "running" ||
+                          state?.status === "finishing"
+                        ? "busy"
+                        : undefined,
+                  };
+                }),
+              };
+            })}
+            opening={isAdd || removeBusy}
             onProject={(id) => {
               const pr = projects.find((x) => x.id === id);
-              if (pr) navigateProject(pr);
+              if (!pr) return;
+              if (id === pid) refreshProject(id, archiveView(id), true);
+              else navigateProject(pr);
             }}
             onThread={(id, key) => {
               const pr = projects.find((x) => x.id === id);
               if (pr) {
-                const row = sideRows(pr, true).find((x) => x.key === key);
+                const row = sideRows(pr, true, archiveView(id)).find(
+                  (x) => x.key === key,
+                );
                 if (row) goRow(pr, row);
               }
             }}
             onThreadAction={(id, key, action) => {
               const pr = projects.find((x) => x.id === id);
               if (pr) {
-                const row = sideRows(pr, true).find((x) => x.key === key);
+                const row = sideRows(pr, true, archiveView(id)).find(
+                  (x) => x.key === key,
+                );
                 if (row) threadAction(id, row.id, row.title, action);
               }
             }}
+            onArchiveView={(id, archived) => {
+              setArchiveTabs((old) => ({ ...old, [id]: archived }));
+              refreshProject(id, archived, true);
+            }}
+            onProjectAction={(id, action) => {
+              if (action === "refresh") {
+                void discoverProjects(true);
+                refreshProject(id, archiveView(id), true);
+              } else {
+                const pr = projects.find((x) => x.id === id);
+                if (pr) askRemove(id, ui.projectLabels?.[id] || pr.name);
+              }
+            }}
             onMore={(id) => {
-              const offset = pages[id]?.nextOffset;
-              if (offset != null) void page(id, offset);
+              const archived = archiveView(id),
+                offset = pages[catalogKey(id, archived)]?.nextOffset;
+              if (offset != null) void page(id, offset, archived);
             }}
             onOpen={() => void add()}
+            onRefreshProjects={() => {
+              void discoverProjects(true);
+              if (pid) refreshProject(pid, archiveView(pid), true);
+            }}
             onNew={newThread}
             onSearch={openSearch}
             onSkills={() => dialog("skills")}
@@ -1591,6 +2047,10 @@ function App() {
           project={p}
           close={() => setReviews(false)}
           onNote={(s) => {
+            if (v?.archiveState && v.archiveState !== "active") {
+              fail("当前会话只读。恢复后才能加入对话草稿。");
+              return;
+            }
             editDraft(dk, (draft ? draft + "\n\n" : "") + s, v?.key);
             document
               .querySelector<HTMLTextAreaElement>(
@@ -1600,11 +2060,69 @@ function App() {
           }}
         />
       )}
-      {problem && (
-        <div className="toast" role="alert">
-          {problem}
-          <IB n="close" label="关闭提示" onClick={() => fail("")} />
+      {(problem || catalogNotice) && (
+        <div
+          className={"toast" + (problem ? "" : " catalog-success")}
+          role={problem ? "alert" : "status"}
+        >
+          {problem || catalogNotice}
+          <IB
+            n="close"
+            label="关闭提示"
+            onClick={() => {
+              fail("");
+              setCatalogNotice("");
+            }}
+          />
         </div>
+      )}
+      {dlg === "remove-project" && removal && (
+        <Dialog
+          label="从桌面移除项目"
+          size="compact"
+          description={removal.label}
+          close={() => {
+            if (!removeBusy) {
+              setRemoval(null);
+              dialog("");
+            }
+          }}
+        >
+          <div
+            className="project-remove-card"
+            aria-busy={removeBusy || undefined}
+          >
+            <p>
+              仅从此桌面的项目列表移除。不删除目录、会话历史或草稿。重新打开原目录即可恢复。
+            </p>
+            {removeError && (
+              <p className="inline-error" role="alert">
+                {removeError}
+              </p>
+            )}
+            <div className="project-remove-actions">
+              <button
+                type="button"
+                disabled={removeBusy}
+                onClick={() => {
+                  setRemoval(null);
+                  dialog("");
+                }}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="primary"
+                data-testid="project-remove-confirm"
+                disabled={removeBusy}
+                onClick={() => void confirmRemove()}
+              >
+                {removeBusy ? "正在移除…" : "从桌面移除"}
+              </button>
+            </div>
+          </div>
+        </Dialog>
       )}
       {p && dlg === "usage" && (
         <UsagePanel
@@ -1627,7 +2145,7 @@ function App() {
         <Dialog
           label="查找会话"
           size="regular"
-          description="按标题查找已载入的会话。"
+          description="按标题查找已载入的活动会话。归档会话可在项目的「已归档」查看。"
           close={() => dialog("")}
         >
           <label className="search-box">

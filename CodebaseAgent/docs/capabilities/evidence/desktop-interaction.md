@@ -56,3 +56,13 @@ CHROME_BIN="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" node s
 **本地证据：**`cd desktop && npm run typecheck && npm run build`，通过。`node --test src/renderer/conversation-find.test.mjs`，2/2。使用本机 Chrome 运行 `node src/renderer/conversation-find-check.mjs`（按需设 `CHROME_BIN`），9 组通过：可见范围、工具标题、隐藏链接和截断边界、历史分页和当前命中、键盘与显示焦点、回最新和流式锚定、会话/草稿隔离、680×530 窄窗、用量本地入口。既有 `src/renderer/browser-check.mjs` 的 16 组仍过。上述使用生产渲染包与合成桥；真 Rust/真实窗口结果另见 [原生端到端验收](desktop-acceptance.md)。
 
 **入口联动：**本对话用量可从标题栏打开，或以整条 `/usage`（去首尾空白）打开同一个只读面板，此指令从不创建会话、加入待发队列或发给模型。普通正文内含 `/usage` 不拦截；新会话无记录时显示空态。数据口径和聚合证据见用量专项。
+
+
+### 项目发现、可逆归档和明确继续
+
+- 项目展开后以「会话 / 已归档」切换真实清单，行菜单可归档与恢复。未主动恢复时允许阅读原对话、查找、查看本对话用量，但禁止输入发送、排队、接管和隐式恢复。桌面侧栏隐藏仍只是本机偏好，未迁移为共享归档；归档不会删除收藏、草稿或会话历史。
+- 普通已保存会话不再以锁条表现暂未连接的状态。可在普通输入框先写，或按输入区「继续会话」明确连接。只有后端类型明确的写锁拒绝才显示「本次未能继续，另一个客户端当时在使用。释放后重试。」提示是上一次请求的事实，不是永久占用诊断；切换、刷新、重试时清除，不作写锁探测或自动夺取。真实归档或不可验证的归档状态才显示只读。
+- 可由「刷新项目」发现 GUI 已开期间由 TUI 新建的根工作区；项目内「刷新会话」、重按已选项目、窗口重新聚焦可更新当前列表，不抢选中和草稿。不高频轮询。重新读取用户已展开的分页深度，选择同一历史仅刷新归档元数据，不覆盖正文或滚动。
+- 「从桌面移除」弹窗说明仅删除本桌面登记，不删目录、共享历史或草稿。存在已开/连接中会话时拒绝，并提示使用顶栏释放，不自动停任务。成功后的旧列表、旧历史、旧发现响应不能复活项目；只有显式重新打开原目录才恢复登记。
+
+**渲染验证：**`node --test src/renderer/thread-catalog.test.mjs`（3/3），实际生产渲染包的 `node src/renderer/thread-catalog-check.mjs`（可设 `CHROME_BIN`；9 组通过，含异步旧发现晚到、归档只读及恢复、TUI 与桌面持有拒绝的合成投影）。原 `browser-check.mjs` 16 组、`conversation-find-check.mjs` 9 组仍过。上述属界面逻辑及回归，真实 Electron/Rust/TUI 结果以 [原生端到端验收](desktop-acceptance.md) 单列。

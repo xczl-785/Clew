@@ -15,6 +15,11 @@ import { checkedWebLink } from "./web-link.ts";
 import { sameProject } from "./identity.ts";
 import { Peer, query } from "./transport.ts";
 import { DesktopStore } from "./store.ts";
+import { ProjectSessionGate } from "./project-session-gate.ts";
+import {
+  archiveFailureAfterResume,
+  observeArchiveState,
+} from "./thread-archive-failure.ts";
 import {
   reviewFiles,
   reviewPatch,
@@ -31,6 +36,7 @@ const bin = app.isPackaged
   : path.join(__dirname, "..", "resources", "bin", exe);
 const store = new DesktopStore(app.getPath("userData"));
 const sessions = new Map<string, Peer>();
+const projectSessions = new ProjectSessionGate();
 let win: BrowserWindow | null = null,
   closing = false,
   canExit = false;
@@ -48,6 +54,10 @@ function integer(x: unknown, low = 0, high = Number.MAX_SAFE_INTEGER) {
 }
 function opt(x: unknown, low = 0, high = Number.MAX_SAFE_INTEGER) {
   return x === undefined ? undefined : integer(x, low, high);
+}
+function optBool(x: unknown) {
+  if (x !== undefined && typeof x !== "boolean") throw Error("invalid_boolean");
+  return x;
 }
 function peer(id: unknown) {
   const p = sessions.get(text(id, 128));
@@ -78,46 +88,69 @@ function sendFrame(id: string, frame: PublicFrame) {
   if (win && !win.isDestroyed() && !win.webContents.isDestroyed())
     win.webContents.send("cba:frame", { id, frame });
 }
+function ownsThread(repo: string, id: string) {
+  return query(bin, { op: "owns", repo, id }) as Promise<{ exists: boolean }>;
+}
 async function openSession(
   projectKey: unknown,
   thread?: unknown,
 ): Promise<Session> {
-  const p = project(projectKey),
-    tid = thread === undefined ? undefined : threadId(thread);
-  if (
-    tid &&
-    (
-      (await query(bin, { op: "owns", repo: p.path, id: tid })) as {
-        exists: boolean;
-      }
-    ).exists !== true
-  )
-    throw Error("missing_thread"); // bind selector to the chosen project
-  if (closing || sessions.size >= 16) throw Error("session_limit");
-  const id = randomUUID(),
-    args = [
-      "app-server",
-      "--stdio",
-      ...(tid ? ["--resume", tid] : ["--repo", p.path]),
-    ];
-  const child = new Peer(bin, args, p.path, (f) => {
-    sendFrame(id, f);
-    if (f.kind === "disconnected") sessions.delete(id);
-  });
-  sessions.set(id, child);
+  const p = project(projectKey);
+  const tid = thread === undefined ? undefined : threadId(thread);
+  const finishSession = projectSessions.beginSession(p.id);
+  let childOwnsReservation = false;
+  const owns = (id: string) => ownsThread(p.path, id);
   try {
-    const h = await child.hello();
-    if (
-      !sameProject(await realpath(p.path), h.repo) ||
-      (tid ?? null) !== h.thread
-    )
-      throw Error("session_binding_mismatch");
-    return { id, projectId: p.id, threadId: tid, restored: null };
-  } catch (e) {
-    sessions.delete(id);
-    await child.dispose();
-    throw e;
+    // Reserve synchronously before this probe, so remove cannot win while an
+    // in-flight open is between the catalog and actual child creation.
+    if (tid && (await owns(tid)).exists !== true) throw Error("missing_thread");
+    if (closing || sessions.size >= 16) throw Error("session_limit");
+    const id = randomUUID(),
+      args = [
+        "app-server",
+        "--stdio",
+        ...(tid ? ["--resume", tid] : ["--repo", p.path]),
+      ];
+    const child = new Peer(bin, args, p.path, (f) => sendFrame(id, f));
+    sessions.set(id, child);
+    void child.done.then(() => {
+      if (sessions.get(id) === child) sessions.delete(id);
+      finishSession();
+    });
+    childOwnsReservation = true;
+    try {
+      const h = await child.hello();
+      if (
+        !sameProject(await realpath(p.path), h.repo) ||
+        (tid ?? null) !== h.thread
+      )
+        throw Error("session_binding_mismatch");
+      return { id, projectId: p.id, threadId: tid, restored: null };
+    } catch (e) {
+      await child.dispose();
+      // The Rust writer lock is authoritative. If an external client archived
+      // the thread after owns but before writer acquisition, recover a typed
+      // diagnostic from the catalog, not raw process stderr or a fresh ID.
+      throw await archiveFailureAfterResume(
+        e,
+        tid ? () => owns(tid) : undefined,
+      );
+    }
+  } finally {
+    if (!childOwnsReservation) finishSession();
   }
+}
+async function changeArchived(
+  projectKey: unknown,
+  id: unknown,
+  archived: boolean,
+) {
+  const p = project(projectKey);
+  await query(bin, {
+    op: archived ? "archive" : "restore",
+    repo: p.path,
+    id: threadId(id),
+  });
 }
 function routes() {
   const handlers: Record<string, (...args: any[]) => unknown> = {
@@ -153,12 +186,26 @@ function routes() {
         ? null
         : store.register(r.filePaths[0]);
     },
-    threads: (k, offset, limit) =>
+    removeProject: async (k) => {
+      const p = project(k);
+      const finishRemoval = projectSessions.beginRemoval(p.id);
+      try {
+        return await store.remove(p.id);
+      } finally {
+        finishRemoval();
+      }
+    },
+    archiveState: (k, id) =>
+      observeArchiveState(() => ownsThread(project(k).path, threadId(id))),
+    archiveThread: (k, id) => changeArchived(k, id, true),
+    restoreThread: (k, id) => changeArchived(k, id, false),
+    threads: (k, offset, limit, archived) =>
       query(bin, {
         op: "list",
         repo: project(k).path,
         offset: opt(offset),
         limit: opt(limit, 1, 100),
+        archived: optBool(archived),
       }),
     history: (k, id, before, limit) =>
       query(bin, {

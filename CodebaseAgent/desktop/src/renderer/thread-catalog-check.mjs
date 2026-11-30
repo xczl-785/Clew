@@ -1,0 +1,300 @@
+// Synthetic desktop UI to exercise list/state ordering, no actual local files.
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+const browser = await chromium.launch({
+  headless: true,
+  ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : {}),
+  args: [
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--disable-sync",
+    "--no-first-run",
+  ],
+});
+const page = await browser.newPage({
+  viewport: { width: 920, height: 710 },
+  colorScheme: "light",
+});
+page.setDefaultTimeout(7000);
+const errors = [];
+page.on("pageerror", (e) => errors.push(String(e)));
+try {
+  await page.addInitScript(() => {
+    const project = {
+      id: "p",
+      path: "/isolated/fixture-project",
+      name: "Fixture Project",
+    };
+    const fixture = {
+      known: false,
+      removed: false,
+      holdDiscovery: false,
+      archived: false,
+      externalWriter: false,
+      desktopWriter: false,
+      stalled: null,
+      refresh: 0,
+      historyRead: 0,
+      opened: 0,
+      sends: 0,
+      releases: 0,
+      newSession: false,
+    };
+    window.fixture = fixture;
+    let saved = { drafts: {}, archivedThreads: ["p:legacy-hidden"] };
+    window.cba = {
+      projects: async () => {
+        fixture.refresh++;
+        const snapshot = fixture.known && !fixture.removed ? [project] : [];
+        if (fixture.holdDiscovery) {
+          fixture.holdDiscovery = false;
+          return new Promise((done) => {
+            fixture.stalled = () => done(snapshot);
+          });
+        }
+        return snapshot;
+      },
+      chooseProject: async () => {
+        fixture.known = true;
+        fixture.removed = false;
+        return project;
+      },
+      removeProject: async () => {
+        if (fixture.desktopWriter) throw Error("project_has_open_sessions");
+        fixture.removed = true;
+        return [];
+      },
+      threads: async (_project, _offset, _limit, archive) => {
+        const ids = archive
+          ? fixture.archived
+            ? ["A"]
+            : []
+          : [
+              ...(fixture.archived ? [] : ["A"]),
+              "legacy-hidden",
+              ...(fixture.newSession ? ["B"] : []),
+            ];
+        return {
+          threads: ids.map((id) => ({
+            id,
+            title:
+              id === "A"
+                ? "Original conversation"
+                : id === "B"
+                  ? "New TUI conversation"
+                  : "Older local hidden preference",
+            updatedAt: 0,
+          })),
+          nextOffset: null,
+        };
+      },
+      archiveState: async (_project, id) =>
+        id === "A" && fixture.archived ? "archived" : "active",
+      history: async (_project, id) => {
+        fixture.historyRead++;
+        return {
+          entries: [
+            {
+              id: "saved",
+              kind: "user",
+              text: "Read-only genuine history " + id,
+            },
+          ],
+          before: null,
+          archiveState: id === "A" && fixture.archived ? "archived" : "active",
+        };
+      },
+      archiveThread: async () => {
+        if (fixture.externalWriter || fixture.desktopWriter)
+          throw Error("thread_active");
+        fixture.archived = true;
+      },
+      restoreThread: async () => {
+        fixture.archived = false;
+      },
+      readUI: async () => saved,
+      saveUI: async (state) => {
+        saved = state;
+      },
+      onFrame: () => () => {},
+      fileCandidates: async () => ({ status: "empty", items: [] }),
+      onBeforeClose: () => () => {},
+      openSession: async () => {
+        fixture.opened++;
+        if (fixture.archived) throw Error("thread_archived");
+        if (fixture.externalWriter) throw Error("thread_already_active");
+        fixture.desktopWriter = true;
+        return { id: "writer", projectId: "p", threadId: "A" };
+      },
+      release: async () => {
+        fixture.releases++;
+        fixture.desktopWriter = false;
+      },
+      send: async () => {
+        fixture.sends++;
+      },
+      steer: async () => {},
+      reviewFiles: async () => ({ kind: "git", files: [], truncated: false }),
+    };
+  });
+  await page.goto(
+    new URL("../../dist/renderer/index.html", import.meta.url).href,
+  );
+  const by = (id) => page.getByTestId(id);
+  const menu = (label) =>
+    page.getByRole("menuitem", { name: label, exact: true });
+  const nativeRemove = async () => {
+    await by("project-menu-p").click();
+    await menu("从桌面移除").click();
+    await page.getByRole("dialog", { name: "从桌面移除项目" }).waitFor();
+    await by("project-remove-confirm").click();
+  };
+  await page.getByRole("heading", { name: "打开一个项目" }).waitFor();
+  await page.evaluate(() => {
+    window.fixture.known = true;
+    window.dispatchEvent(new Event("focus"));
+  });
+  await by("project-p").waitFor();
+  assert.equal(
+    await by("composer-input").count(),
+    0,
+    "discovery does not change the active page",
+  );
+  await by("project-p").click();
+  await by("thread-A").click();
+  await page
+    .getByText("Read-only genuine history A", { exact: true })
+    .waitFor();
+  await by("composer-input").fill("saved independently");
+  await page.evaluate(() => {
+    window.fixture.newSession = true;
+  });
+  await by("project-p").click();
+  await by("thread-B").waitFor();
+  assert.equal(await by("composer-input").inputValue(), "saved independently");
+  assert.equal(await by("thread-legacy-hidden").count(), 0);
+  const reads = await page.evaluate(() => window.fixture.historyRead);
+  await page.evaluate(() => {
+    window.fixture.archived = true;
+  });
+  await by("project-refresh").click();
+  await by("archived-readonly").waitFor();
+  assert.equal(await by("composer-input").isEnabled(), false);
+  assert.equal(
+    await page.evaluate(() => window.fixture.historyRead),
+    reads,
+    "refresh reads state, not transcript",
+  );
+  assert.ok(
+    await page
+      .getByText("Read-only genuine history A", { exact: true })
+      .isVisible(),
+  );
+  assert.equal(await by("resume-session").count(), 0);
+  await by("project-thread-archived").click();
+  await by("thread-A").click();
+  await by("archived-readonly").waitFor();
+  assert.equal(await by("composer-input").inputValue(), "saved independently");
+  await page
+    .getByRole("button", {
+      name: "整理会话 Original conversation",
+      exact: true,
+    })
+    .click();
+  await menu("恢复会话").click();
+  await by("project-thread-active").click();
+  await by("thread-A").waitFor();
+  await by("resume-session").waitFor();
+  assert.equal(
+    await page.evaluate(() => window.fixture.opened),
+    0,
+    "restore never opens a writer",
+  );
+  await page.evaluate(() => {
+    window.fixture.externalWriter = true;
+  });
+  await page.getByRole("button", { name: "整理当前会话", exact: true }).click();
+  await menu("归档会话").click();
+  await page
+    .getByRole("alert")
+    .filter({ hasText: /客户端当时在使用/ })
+    .waitFor();
+  await page.getByRole("button", { name: "关闭提示" }).click();
+  await by("resume-session").click();
+  await by("writer-conflict").waitFor();
+  assert.equal(
+    await by("composer-input").isEnabled(),
+    true,
+    "lock refusal leaves draft available",
+  );
+  await by("project-refresh").click();
+  await by("writer-conflict").waitFor({ state: "detached" });
+  await page.evaluate(() => {
+    window.fixture.externalWriter = false;
+  });
+  await by("resume-session").click();
+  await by("release-session").waitFor();
+  await page.getByRole("button", { name: "整理当前会话", exact: true }).click();
+  await menu("归档会话").click();
+  await page
+    .getByRole("alert")
+    .filter({ hasText: /此桌面仍持有/ })
+    .waitFor();
+  await nativeRemove();
+  await page
+    .getByRole("dialog", { name: "从桌面移除项目" })
+    .getByRole("alert")
+    .filter({ hasText: /从顶栏释放/ })
+    .waitFor();
+  assert.equal(
+    await page.evaluate(() => window.fixture.releases),
+    0,
+    "failed removal must not detach owner",
+  );
+  await page.getByRole("button", { name: "取消", exact: true }).click();
+  await by("release-session").click();
+  await by("resume-session").waitFor();
+  await page.evaluate(() => (window.fixture.holdDiscovery = true));
+  await by("projects-refresh").click();
+  await page.waitForFunction(() => window.fixture.stalled);
+  await nativeRemove();
+  await by("project-p").waitFor({ state: "detached" });
+  await page.evaluate(() => window.fixture.stalled());
+  await page.getByRole("heading", { name: "打开一个项目" }).waitFor();
+  assert.equal(
+    await by("project-p").count(),
+    0,
+    "late project discovery must not revive removal",
+  );
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: "打开文件夹" })
+    .click();
+  await by("project-p").waitFor();
+  await by("thread-A").click();
+  assert.equal(
+    await by("composer-input").inputValue(),
+    "saved independently",
+    "removal retains draft for reopening",
+  );
+  assert.equal(await page.evaluate(() => window.fixture.sends), 0);
+  assert.deepEqual(errors, []);
+  console.log(
+    JSON.stringify({
+      passed: true,
+      checks: [
+        "foreground discovery without selection",
+        "same-project refresh preserves draft",
+        "external archive state-only refresh",
+        "archived history is readable/no send",
+        "restore does not open",
+        "desktop and TUI writer guards",
+        "remove rejects owner without release",
+        "late discovery discarded",
+        "reopen preserves draft and local hidden preference",
+      ],
+    }),
+  );
+} finally {
+  await browser.close();
+}

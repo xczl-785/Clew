@@ -1,6 +1,6 @@
 //! Read-side discovery for the packaged desktop. Never creates partitions,
 //! resumes a thread, or requests a credential. Execution remains with the CLI.
-use super::{ConversationCatalogError as Error, valid_thread_id, workspace_key};
+use super::{ConversationCatalogError as Error, archive, valid_thread_id, workspace_key};
 use crate::{JsonlThreadStore, RepositoryBinding, local_data_root::LocalDataRoot};
 use serde::Serialize;
 use std::{
@@ -127,6 +127,16 @@ pub fn selected_path(
     Ok(path)
 }
 
+/// Read-side observation of a previously resolved managed path; opening a
+/// writer still requires the shared lock and guard.
+pub fn observed_archive_state(path: &Path) -> &'static str {
+    match archive::read(path) {
+        Ok(false) => "active",
+        Ok(true) => "archived",
+        Err(_) => "unavailable",
+    }
+}
+
 fn short_title(value: &str) -> Option<String> {
     let normalized = value.split_whitespace().collect::<Vec<_>>().join(" ");
     let short: String = normalized.chars().take(112).collect();
@@ -187,6 +197,7 @@ pub fn selected_title(path: &Path, id: &str) -> String {
 pub fn list(
     root: &LocalDataRoot,
     repo: &RepositoryBinding,
+    archived: bool,
     offset: usize,
     limit: usize,
 ) -> Result<(Vec<Summary>, Option<usize>), Error> {
@@ -203,7 +214,10 @@ pub fn list(
         let Some((id, bound)) = root_header(&path, &part) else {
             continue;
         };
-        if bound != repo.root() {
+        // Verified headers keep listing independent of replay, and the shared
+        // marker decoder is the same one as CLI/TUI. Unknown state belongs in
+        // neither view; it must not be silently presented as resumable.
+        if bound != repo.root() || archive::read(&path) != Ok(archived) {
             continue;
         }
         let mtime = item

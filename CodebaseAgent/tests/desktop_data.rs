@@ -548,3 +548,166 @@ fn usage_projects_existing_main_thread_facts_without_mutating_or_joining_session
     assert_eq!(report["historyIncomplete"], true);
     assert_eq!(report["last"], Value::Null);
 }
+
+#[test]
+fn archive_bridge_respects_writer_and_can_preview_then_restore_original_history() {
+    let c = Case::new();
+    let cat = c.cat();
+    let id = "archive-original";
+    let writer = cat.create(id).unwrap();
+    let path = writer.path().to_owned();
+    append_rows(&path, id);
+    let bytes = fs::read(&path).unwrap();
+    let time = fs::metadata(&path).unwrap().modified().unwrap();
+    let marker = path.with_extension("archive.json");
+    let archive = json!({"op":"archive","repo":c.repo,"id":id});
+    let restore = json!({"op":"restore","repo":c.repo,"id":id});
+
+    assert_eq!(
+        c.call(archive.clone(), false)["error"]["code"],
+        "thread_active"
+    );
+    assert!(!marker.exists());
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    drop(writer);
+
+    for op in ["archive", "restore"] {
+        assert_eq!(
+            c.call(json!({"op":op,"repo":c.other,"id":id}), false)["error"]["code"],
+            "thread_not_found"
+        );
+    }
+    assert!(!marker.exists());
+    assert_eq!(c.call(archive, true), json!({"id":id,"archived":true}));
+    assert_eq!(cat.archived(&path), Ok(true));
+    assert_eq!(
+        c.call(json!({"op":"owns","repo":c.repo,"id":id}), false)["error"]["code"],
+        "thread_archived"
+    );
+    let history = c.call(json!({"op":"read","repo":c.repo,"id":id}), true);
+    assert_eq!(history["authority"], "read_only_snapshot");
+    assert_eq!(history["archiveState"], "archived");
+    assert!(
+        history["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["text"] == "Original question")
+    );
+    assert_eq!(
+        c.call(json!({"op":"projects"}), true),
+        json!({"projects":[{"repo":c.repo}]})
+    );
+    assert_eq!(
+        c.call(json!({"op":"list","repo":c.repo}), true),
+        json!({"threads":[],"nextOffset":null})
+    );
+
+    // Real separate-process denial even if an older user-side client acquired
+    // the original writer lock without understanding archive metadata.
+    let legacy_writer = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path.with_extension("jsonl.lock"))
+        .unwrap();
+    legacy_writer.try_lock().unwrap();
+    assert_eq!(
+        c.call(restore.clone(), false)["error"]["code"],
+        "thread_active"
+    );
+    assert_eq!(cat.archived(&path), Ok(true));
+    drop(legacy_writer);
+    assert_eq!(c.call(restore, true), json!({"id":id,"archived":false}));
+    assert_eq!(
+        c.call(json!({"op":"owns","repo":c.repo,"id":id}), true),
+        json!({"exists":true})
+    );
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), time);
+    let read = json!({"op":"read","repo":c.repo,"id":id});
+    assert_eq!(c.call(read.clone(), true)["archiveState"], "active");
+    assert!(codebase_agent::JsonlThreadStore::open(&path).is_ok());
+    fs::write(&marker, b"bad marker").unwrap();
+    let available_read = c.call(read, true);
+    assert_eq!(available_read["archiveState"], "unavailable");
+    assert_eq!(available_read["entries"], history["entries"]);
+    assert_eq!(
+        c.call(json!({"op":"owns","repo":c.repo,"id":id}), false)["error"]["code"],
+        "invalid_archive_state"
+    );
+}
+
+#[test]
+fn archive_filter_pages_only_selected_headers_and_excludes_invalid_state() {
+    let c = Case::new();
+    let cat = c.cat();
+    for (id, archived) in [
+        ("active-1", false),
+        ("active-2", false),
+        ("archived-1", true),
+        ("archived-2", true),
+        ("bad-marker", false),
+    ] {
+        let s = cat.create(id).unwrap();
+        let path = s.path().to_owned();
+        drop(s);
+        if archived {
+            cat.archive(&path).unwrap();
+        }
+        // This deliberately unusable body must not degrade the list into a
+        // history read. One native title makes the bounded title path evident.
+        cat.rename(&path, id).unwrap();
+        writeln!(
+            fs::OpenOptions::new().append(true).open(&path).unwrap(),
+            "broken body"
+        )
+        .unwrap();
+        if id == "bad-marker" {
+            fs::write(
+                path.with_extension("archive.json"),
+                br#"{"version":2,"thread_id":"bad-marker","archived":false}"#,
+            )
+            .unwrap();
+        }
+    }
+    for selected in [false, true] {
+        let first = c.call(
+            json!({"op":"list","repo":c.repo,"archived":selected,"limit":1}),
+            true,
+        );
+        assert_eq!(first["nextOffset"], 1);
+        let second = c.call(json!({"op":"list","repo":c.repo,"archived":selected,"limit":1,"offset":first["nextOffset"]}), true);
+        assert_eq!(second["nextOffset"], Value::Null);
+        let a = first["threads"][0]["id"].as_str().unwrap();
+        let b = second["threads"][0]["id"].as_str().unwrap();
+        assert_ne!(a, b);
+        let prefix = if selected { "archived-" } else { "active-" };
+        assert!(a.starts_with(prefix) && b.starts_with(prefix));
+    }
+    for op in ["owns", "archive", "restore"] {
+        assert_eq!(
+            c.call(json!({"op":op,"repo":c.repo,"id":"bad-marker"}), false)["error"]["code"],
+            "invalid_archive_state"
+        );
+    }
+    assert_eq!(
+        c.call(json!({"op":"list","repo":c.repo,"archived":"yes"}), false)["error"]["code"],
+        "invalid_request"
+    );
+}
+
+#[test]
+fn archive_operations_do_not_initialize_a_missing_project() {
+    let c = Case::new();
+    for op in ["archive", "restore"] {
+        assert_eq!(
+            c.call(json!({"op":op,"repo":c.repo,"id":"not-found"}), false)["error"]["code"],
+            "thread_not_found"
+        );
+    }
+    assert_eq!(
+        c.call(json!({"op":"list","repo":c.repo,"archived":true}), true),
+        json!({"threads":[],"nextOffset":null})
+    );
+    assert!(!c.root.path().exists());
+}
