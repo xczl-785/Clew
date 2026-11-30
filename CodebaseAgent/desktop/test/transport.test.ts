@@ -17,6 +17,7 @@ test("repository identity supports canonical Windows drive/UNC forms, rejects fo
   assert(!sameProject(p`C:\Repo`, p`C:\Repo-x`, "win32"));
   assert(!sameProject(p`C:\Repo`, p`\\.\C:\Repo`, "win32"));
   assert(!sameProject("repo", "repo", "win32"));
+  assert(!sameProject(p`C:\Repo`, p`C:\repo`, "win32"));
   assert(!sameProject("/A", "/a", "darwin"));
 });
 test("external link only allows explicit web URLs without credentials, hidden controls or device schemes", () => {
@@ -152,6 +153,12 @@ test("UI drafts and selected roots persist independently of agent data, rejected
     assert.deepEqual(await readFile(store.file), before);
     const next = new DesktopStore(dir);
     await next.load();
+    // CBA thread headers and the desktop file picker may spell one root differently.
+    next.discover(
+      process.platform === "win32"
+        ? path.toNamespacedPath(project.path)
+        : project.path,
+    );
     assert.deepEqual(next.projects(), [project]);
     assert.equal(next.ui().drafts.b, "final");
     assert.equal(next.ui().theme, "dark");

@@ -44,6 +44,44 @@ CBA_QA_TMPDIR="$QA" node test/e2e/desktop-check.mjs \
 
 测试由 Playwright 点击渲染窗口；Rust stdio、审批、Git、真实 CLI 的终端、文件以及共享历史/配置没有被模拟。替身仅包括输出可控的本机模型、窗口原生文件选择器（预选隔离目录/文件）及系统确认对话框的**取消**回执。此路径不是 OS 文件选择器的手工验收。每轮自动销毁测试 Git/HOME/UI 状态；显式请求的屏幕图由调用者保存。更低层的单项 `node test/e2e/sidecar-check.mjs /绝对路径/codebase-agent` 不算桌面入口证据。
 
+### Windows 本机目录包（待验）
+
+在可用的 Windows 图形桌面上复用相同夹具。不需要额外安装 Playwright 浏览器，也不需要账号或 API key；需已能运行项目的原生 Rust/MSVC 构建、Windows PowerShell、Node.js 22.18+ 和 Git。以下从 `CodebaseAgent\desktop` 开始，构建的资源及 Rust sidecar 保持在项目下；不会安装系统应用、修改日常 CLI、PATH 或账户。
+
+~~~powershell
+npm.cmd ci
+if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
+npm.cmd run package:dir
+if ($LASTEXITCODE -ne 0) { throw 'native package build failed' }
+
+$apps = @(Get-ChildItem -LiteralPath .\release -Recurse -Filter 'CBA Desktop.exe' -File)
+if ($apps.Count -ne 1) { throw 'Expected one freshly built desktop executable; select the correct architecture explicitly if more than one exists' }
+$app = $apps[0]
+$sidecar = Join-Path $app.DirectoryName 'resources\bin\codebase-agent.exe'
+$helper = Join-Path $app.DirectoryName 'resources\bin\mxc\0.1.0\mxc-helper.exe'
+foreach ($file in @($sidecar, $helper)) {
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing bundled resource: $file" }
+}
+
+$qa = Join-Path ([IO.Path]::GetTempPath()) ('cba-desktop-qa-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $qa | Out-Null
+$previous = $env:CBA_QA_TMPDIR
+try {
+    $env:CBA_QA_TMPDIR = $qa
+    node test/e2e/sidecar-check.mjs $sidecar
+    if ($LASTEXITCODE -ne 0) { throw 'isolated stdio preflight failed' }
+    node test/e2e/desktop-check.mjs --packaged $app.FullName --artifacts (Join-Path $qa 'shots')
+    if ($LASTEXITCODE -ne 0) { throw 'packaged GUI acceptance failed' }
+} finally {
+    $env:CBA_QA_TMPDIR = $previous
+    Write-Host "QA evidence (keep until reviewed): $qa"
+}
+~~~
+
+- 兼容检查对齐 Windows 的 `.exe` 与 Rust/Node 两种绝对路径表示。GUI 检查包括真实审批、工作树差异和重启后项目不重复；可保留终端 `PASS` 摘要与隔离截图，用以复核。仅成功构建不算成功启动。
+- 预检能验证两个真实 stdio 进程的恢复互斥；Windows GUI 复跑的最后一行会明确显示 `verifyTerminal:false`。它不会运行 POSIX PTY 脚本，因此还需在 Windows 控制台用**同一隔离用户目录**与**独立 CLI**补做双向接力，并手测原生选择器；不写用作日常开发的历史和配置。
+- 首次验收没有可访问的原生 Windows 图形机或既有 Windows CI，尚未运行这些 Windows 命令。macOS 截图和测试不计作 Windows 通过。 本次适配的类型、格式、宿主 8 项及 Mac 开发态审批／差异／重启等 7 个场景已回归；未重跑独立 CLI，下面保留冻结 Mac 目录包的原始验收记录。
+
 ## 本次迭代发现并回归的问题
 
 1. 第一条审批的合法 ID 为 0。早期 renderer 把 0 当成不存在，工具等着用户、窗口却没有审批卡。现在从桌面实际“允许一次”和“拒绝”均在隔离文件上验证。

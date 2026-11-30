@@ -66,6 +66,7 @@
     },
     "win": {
       "icon": "assets/icon.png",
+      "signExecutable": false,
       "target": "dir"
     }
   }

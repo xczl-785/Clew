@@ -11,7 +11,7 @@ npm ci
 npm run dev
 ```
 
-要生成自包含的本机未签名目录包，运行 `npm run package:dir`；产物在 `release/`。该流程是本地构建，不是签名、公证、自动更新或向系统安装。Rust sidecar 的开发/打包脚本只写本项目暂存目录，不改用户 PATH 或已安装的 CLI。Windows 采用同一工程的 MXC helper 布局；各平台实际测到的范围以[验收记录](../docs/capabilities/evidence/desktop-acceptance.md)为准。
+要生成自包含的本机未签名目录包，运行 `npm run package:dir`；产物在 `release/`。该流程是本地构建，不是签名、公证、自动更新或向系统安装。Rust sidecar 的开发/打包脚本只写本项目暂存目录，不改用户 PATH 或已安装的 CLI。Windows 采用同一工程的 MXC helper 布局。请在本机 PowerShell 中使用 `npm.cmd ci`、`npm.cmd run package:dir`，以与原生 Rust/MSVC 工具链同架构的 Node 构建。运行生成的 `release` 子目录里的 `CBA Desktop.exe`，保留整个目录，不要单独搬走 EXE。Windows 隔离复跑步骤和各平台实际覆盖范围以[验收记录](../docs/capabilities/evidence/desktop-acceptance.md#windows-本机目录包待验)为准。
 
 ## 第一次打开
 

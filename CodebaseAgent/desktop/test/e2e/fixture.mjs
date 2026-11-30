@@ -73,6 +73,7 @@ export async function newFixture() {
         stdio: ["ignore", "pipe", "pipe"],
       });
     git("init", "-q");
+    git("config", "--local", "core.autocrlf", "false");
     await writeFile(path.join(repo, "review.txt"), beforeText);
     await writeFile(path.join(repo, "denied.txt"), beforeText);
     git("add", "review.txt", "denied.txt");

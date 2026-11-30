@@ -24,6 +24,7 @@ import {
   afterText,
   receipt,
 } from "./fixture.mjs";
+import { sameProject } from "../../src/main/identity.ts";
 import { deadline } from "./sidecar-check.mjs";
 const here = path.dirname(fileURLToPath(import.meta.url)),
   desktop = path.resolve(here, "../..");
@@ -95,16 +96,18 @@ try {
         ? "/usr/bin:/bin:/usr/sbin:/sbin"
         : f.env.PATH,
   };
-  app = await _electron.launch({
-    executablePath: executable,
-    args: [
-      ...(packageIdx < 0 ? [desktop] : []),
-      "--user-data-dir=" + f.userData,
-    ],
-    env,
-    cwd: f.repo,
-    timeout: 22000,
-  });
+  const launch = () =>
+    _electron.launch({
+      executablePath: executable,
+      args: [
+        ...(packageIdx < 0 ? [desktop] : []),
+        "--user-data-dir=" + f.userData,
+      ],
+      env,
+      cwd: f.repo,
+      timeout: 22000,
+    });
+  app = await launch();
   const win = () => app.firstWindow({ timeout: 15000 });
   page = await win();
   page.setDefaultTimeout(9000);
@@ -182,15 +185,14 @@ try {
   );
   await shot("turn-and-diff");
   const id = await threadOf(f, question);
+  const sidecarName =
+    process.platform === "win32" ? "codebase-agent.exe" : "codebase-agent";
   const bundled =
     packageIdx < 0
-      ? path.join(desktop, "resources/bin/codebase-agent")
+      ? path.join(desktop, "resources", "bin", sidecarName)
       : process.platform === "darwin"
-        ? path.resolve(executable, "../../Resources/bin/codebase-agent")
-        : path.join(
-            path.dirname(executable),
-            "resources/bin/codebase-agent.exe",
-          );
+        ? path.resolve(executable, "../../Resources/bin", sidecarName)
+        : path.join(path.dirname(executable), "resources", "bin", sidecarName);
   assert((await stat(bundled)).isFile());
   const terminal = installedCLI || bundled;
   if (installedCLI)
@@ -378,7 +380,7 @@ try {
       .trim()
       .split("\n")[0],
   );
-  assert.equal(shortParent.repository_root, f.repo);
+  assert(sameProject(shortParent.repository_root, f.repo));
   const childId = "qa-saved-child",
     childFile = path.join(kids, childId + ".jsonl"),
     childMsg = "QA saved child observation.";
@@ -387,7 +389,7 @@ try {
     sequence: 1,
     thread_id: childId,
     event: "thread_created",
-    repository_root: f.repo,
+    repository_root: shortParent.repository_root,
     subagent_origin: {
       parent_thread_id: liveId,
       name: "qa-reader",
@@ -533,6 +535,21 @@ try {
   );
   assert.deepEqual(f.errors, []);
   mark("responsive/renderer sanity (not subjective visual parity)");
+  await app.close();
+  app = await launch();
+  page = await win();
+  for (const project of [f.repo, f.worktree]) {
+    const rows = page.locator(".project-row").filter({
+      has: page.getByText(path.basename(project), { exact: true }),
+    });
+    await rows.first().waitFor();
+    assert.equal(
+      await rows.count(),
+      1,
+      "each project appears once after restart",
+    );
+  }
+  mark("cold restart deduplicates registered projects and Rust history roots");
   console.log(JSON.stringify({ mode, verifyTerminal, milestones }));
 } catch (e) {
   if (page) {

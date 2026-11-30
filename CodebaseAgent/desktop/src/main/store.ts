@@ -9,6 +9,7 @@ import {
   unlink,
 } from "node:fs/promises";
 import path from "node:path";
+import { projectPathIdentity } from "./identity.ts";
 import type { Project, ShellUI } from "../shared.ts";
 
 type Disk = { projects: Project[]; ui: ShellUI };
@@ -131,18 +132,18 @@ export class DesktopStore {
     )) {
       if (typeof p?.path === "string" && path.isAbsolute(p.path)) {
         const item = this.item(p.path);
+        if (!item || this.known.has(item.id)) continue;
         this.known.set(item.id, item);
         this.data.projects.push(item);
       }
     }
   }
-  private item(p: string): Project {
-    const canon = path.normalize(p);
+  private item(p: string): Project | null {
+    const canon = path.normalize(p),
+      key = projectPathIdentity(canon);
+    if (key === null) return null;
     return {
-      id: createHash("sha256")
-        .update(process.platform === "win32" ? canon.toLowerCase() : canon)
-        .digest("hex")
-        .slice(0, 32),
+      id: createHash("sha256").update(key).digest("hex").slice(0, 32),
       path: canon,
       name: path.basename(canon) || canon,
     };
@@ -158,12 +159,13 @@ export class DesktopStore {
   discover(p: string) {
     if (!path.isAbsolute(p) || p.includes("\0")) return;
     const it = this.item(p);
-    this.known.set(it.id, it);
+    if (it && !this.known.has(it.id)) this.known.set(it.id, it);
   }
   async register(p: string) {
     const resolved = await realpath(p);
     if (!(await stat(resolved)).isDirectory()) throw Error("not_a_directory");
     const item = this.item(resolved);
+    if (!item) throw Error("invalid_project_path");
     await this.change((existing) => {
       const projects = existing.projects.filter((i) => i.id !== item.id);
       if (projects.length >= 1024) throw Error("project_limit");
