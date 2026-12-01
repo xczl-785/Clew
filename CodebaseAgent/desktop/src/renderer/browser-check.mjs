@@ -203,7 +203,7 @@ await page.addInitScript(() => {
         ? []
         : projects.map((p) => ({ ...p }));
     },
-    readUI: async () => ui,
+    readUI: async () => ({ ...ui, followUp: ui.followUp ?? "queue" }),
     saveUI: async (o) => {
       ui = o;
     },
@@ -663,7 +663,7 @@ try {
     () => document.querySelector('[data-testid="composer-input"]').value === "",
   );
   await by("composer-input").fill("下轮执行");
-  await by("queue-add").click();
+  await by("send").click();
   await page.getByRole("region", { name: "待发消息" }).waitFor();
   await page.evaluate(() => window.fixture.approval("live-thread-a", 0));
   await by("approve-once").waitFor();
@@ -771,7 +771,7 @@ try {
   );
   // Deny pauses the existing queue even if the provider later reports a successful turn.
   await by("composer-input").fill("保留而不自动重试");
-  await by("queue-add").click();
+  await by("send").click();
   await page.evaluate(() => window.fixture.approval("live-thread-a", 1));
   await by("approve-deny").click();
   await page.evaluate(() =>
@@ -790,7 +790,7 @@ try {
   await by("queue-next").click();
   await by("stop").waitFor();
   await by("composer-input").fill("停止后待发");
-  await by("queue-add").click();
+  await by("send").click();
   await by("stop").click();
   await by("queue-next").waitFor();
   assert.equal(

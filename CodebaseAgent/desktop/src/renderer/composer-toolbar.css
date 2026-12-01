@@ -96,9 +96,6 @@
 .composer-toolbar .compose-phase {
   white-space: nowrap;
 }
-.conversation .composer-toolbar .queue-add svg {
-  display: none;
-}
 .compose-popup {
   position: fixed;
   z-index: 23;
@@ -239,20 +236,6 @@
   }
   .composer-toolbar .compose-model-compact {
     display: inline;
-  }
-  .conversation .composer-toolbar .queue-add {
-    width: 32px;
-    height: 32px;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    padding-inline: 0;
-  }
-  .conversation .composer-toolbar .queue-add span {
-    display: none;
-  }
-  .conversation .composer-toolbar .queue-add svg {
-    display: block;
   }
 }
 @container compose-width (max-width: 260px) {

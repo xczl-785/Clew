@@ -503,8 +503,14 @@ try {
     .waitFor();
   const liveId = await threadOf(f, longQuestion);
   const t = performance.now();
+  await by("settings").click();
+  const queueSettings = by("settings-page");
+  await queueSettings.getByRole("tab", { name: "通用", exact: true }).click();
+  await by("settings-follow-up").selectOption("queue");
+  await page.keyboard.press("Escape");
+  await queueSettings.waitFor({ state: "hidden" });
   await by("composer-input").fill("QA: queued after the stream.");
-  await by("queue-add").click();
+  await by("send").click();
   await page.getByLabel("待发消息", { exact: true }).waitFor();
   assert.equal(
     f.seen.some((e) => e.user === "QA: queued after the stream."),

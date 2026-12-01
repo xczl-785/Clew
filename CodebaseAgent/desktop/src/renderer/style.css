@@ -1024,12 +1024,6 @@ dialog::backdrop {
 .queued li button {
   font-size: 16px;
 }
-.queue-add {
-  font-size: 12px;
-  padding: 4px 7px;
-  color: var(--blue);
-}
-
 .thread-wrap {
   display: flex;
   align-items: center;

@@ -441,13 +441,20 @@ function Conversation({
   const mac = /mac/i.test(navigator.platform);
   const sendHint = sendKeyLabel(sendKey, mac);
   const primaryFollowUp = followUp === "queue" ? "排到下一轮" : "插入指示";
-  const alternateFollowUp = followUp === "queue" ? "插入指示" : "排到下一轮";
   const sendLabel = usageCommand
     ? "打开用量"
     : running
       ? primaryFollowUp
       : "发送";
-  const send = (mode = followUp) => {
+  const canStop = running && !!v?.sid && s.turn !== null;
+  const showStop = running && !!v?.sid;
+  const primaryStops = showStop && !canSubmit && !usageCommand;
+  const stop = () => {
+    if (drawerOpen || !canStop || !v?.sid || s.turn === null) return;
+    pauseQueue(v.sid);
+    void api.interrupt(v.sid, s.turn).catch((e) => showErr(apiError(e)));
+  };
+  const send = () => {
     if (drawerOpen) return;
     if (usageCommand) {
       handleUsage();
@@ -459,7 +466,7 @@ function Conversation({
       return;
     }
     showErr("");
-    if (running && mode === "queue") {
+    if (running && followUp === "queue") {
       queueItem(draft);
       return;
     }
@@ -1067,63 +1074,36 @@ function Conversation({
                   }
                   actions={
                     <>
-                      {running && (
-                        <button
-                          type="button"
-                          className="queue-add"
-                          data-testid="queue-add"
-                          aria-label={alternateFollowUp}
-                          title={alternateFollowUp}
-                          disabled={!canSubmit || usageCommand}
-                          onClick={() => {
-                            if (!usageCommand)
-                              send(followUp === "queue" ? "steer" : "queue");
-                          }}
-                        >
-                          <svg
-                            width="15"
-                            height="15"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="1.6"
-                            strokeLinecap="round"
-                            aria-hidden="true"
-                          >
-                            <path d="M4 6h14M4 11h10M4 16h6m6-2v6m-3-3h6" />
-                          </svg>
-                          <span>{alternateFollowUp}</span>
-                        </button>
-                      )}
-                      {running && v?.sid && (
+                      {showStop && !primaryStops && (
                         <button
                           data-testid="stop"
                           className="round stop"
                           title="停止"
                           aria-label="停止"
                           type="button"
-                          disabled={s.turn === null}
-                          onClick={() => {
-                            if (s.turn !== null && v.sid) {
-                              pauseQueue(v.sid);
-                              void api
-                                .interrupt(v.sid, s.turn)
-                                .catch((e) => showErr(apiError(e)));
-                            }
-                          }}
+                          disabled={!canStop}
+                          onClick={stop}
                         >
                           <Icon n="stop" size={14} />
                         </button>
                       )}
                       <button
-                        className="round send"
-                        type="submit"
-                        data-testid="send"
-                        aria-label={sendLabel}
-                        title={sendLabel}
-                        disabled={!canSubmit && !usageCommand}
+                        className={
+                          primaryStops ? "round send stop" : "round send"
+                        }
+                        type={primaryStops ? "button" : "submit"}
+                        data-testid={primaryStops ? "stop" : "send"}
+                        aria-label={primaryStops ? "停止" : sendLabel}
+                        title={primaryStops ? "停止" : sendLabel}
+                        disabled={
+                          primaryStops ? !canStop : !canSubmit && !usageCommand
+                        }
+                        onClick={primaryStops ? stop : undefined}
                       >
-                        <Icon n="send" size={18} />
+                        <Icon
+                          n={primaryStops ? "stop" : "send"}
+                          size={primaryStops ? 14 : 18}
+                        />
                       </button>
                     </>
                   }

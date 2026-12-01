@@ -18,7 +18,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import { _electron } from "playwright-core";
-import { longQuestion, newFixture, receipt } from "./fixture.mjs";
+import {
+  longQuestion,
+  navStreamQuestion,
+  newFixture,
+  receipt,
+} from "./fixture.mjs";
 
 const appSource = fileURLToPath(new URL("../..", import.meta.url));
 const require = createRequire(import.meta.url);
@@ -346,9 +351,15 @@ try {
   await by("stop").waitFor();
   const steering = "QA B: steer in the same running turn.";
   const queued = "QA B: queue for a new turn.";
-  assert.equal(await by("send").getAttribute("aria-label"), "插入指示");
+  await by("send").waitFor({ state: "hidden" });
+  const stopBeforesteering = await by("stop").boundingBox();
   await input().fill(steering);
-  await input().press(primary);
+  assert.equal(await by("send").getAttribute("aria-label"), "插入指示");
+  assert.equal(await by("queue-add").count(), 0);
+  assert(
+    Math.abs((await by("send").boundingBox()).x - stopBeforesteering.x) < 2,
+  );
+  await by("send").click();
   await eventually(
     () =>
       input()
@@ -364,9 +375,13 @@ try {
   await openSettings();
   await change("settings-follow-up", "queue");
   await closeSettings();
-  assert.equal(await by("send").getAttribute("aria-label"), "排到下一轮");
+  await by("send").waitFor({ state: "hidden" });
+  const stopBeforequeued = await by("stop").boundingBox();
   await input().fill(queued);
-  await input().press(primary);
+  assert.equal(await by("send").getAttribute("aria-label"), "排到下一轮");
+  assert.equal(await by("queue-add").count(), 0);
+  assert(Math.abs((await by("send").boundingBox()).x - stopBeforequeued.x) < 2);
+  await by("send").click();
   await page
     .getByLabel("待发消息", { exact: true })
     .getByText(queued, { exact: true })
@@ -399,6 +414,47 @@ try {
   mark(
     "active follow-up preference dispatches to actual Rust steer and armed queue; durable same-turn vs next-turn identity",
     { steerTurn: steered.turn_id, queuedTurn: next.turn_id },
+  );
+
+  await input().fill(navStreamQuestion);
+  await by("send").click();
+  await eventually(
+    () => requestCount(navStreamQuestion) === 1,
+    "started stop trial",
+  );
+  await by("send").waitFor({ state: "hidden" });
+  const pending = "QA stop: keep this queued message";
+  const unsent = "QA stop: keep this draft";
+  await input().fill(pending);
+  await by("send").click();
+  const pendingItems = page.getByLabel("待发消息", { exact: true });
+  await pendingItems.getByText(pending, { exact: true }).waitFor();
+  await input().fill(unsent);
+  assert(await by("send").isEnabled());
+  await by("stop").click();
+  await by("stop").waitFor({ state: "hidden" });
+  assert.equal(await input().inputValue(), unsent);
+  assert.equal(requestCount(unsent), 0);
+  assert.equal(requestCount(pending), 0);
+  await pendingItems.getByText(pending, { exact: true }).waitFor();
+  await by("queue-next").waitFor();
+  assert(
+    (await durable(navStreamQuestion)).entries.some(
+      (record) => record.event === "turn_cancelled",
+    ),
+  );
+  await by("queue-next").click();
+  await eventually(
+    () => requestCount(pending) === 1,
+    "manually resumed one queued turn",
+  );
+  await pendingItems.waitFor({ state: "hidden" });
+  assert.equal(await input().inputValue(), unsent);
+  assert.equal(requestCount(pending), 1);
+  assert.equal(requestCount(unsent), 0);
+  await input().fill("");
+  mark(
+    "Stop keeps the editable draft and queue; idle resume sends exactly one queued turn",
   );
 
   await openSettings("permissions");

@@ -543,7 +543,7 @@ export function SettingsPane({
                   <SettingRow
                     title="运行中消息"
                     input="settings-follow-up"
-                    description="决定执行期间发送的消息是插入本轮，还是排到下一轮。也可从输入栏临时选择另一种方式。"
+                    description="决定执行期间发送的消息是插入本轮，还是排到下一轮。"
                   >
                     <select
                       className="cba-settings-select"

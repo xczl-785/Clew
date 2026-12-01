@@ -436,15 +436,6 @@
 .compose-phase[data-state="approval"] > span {
   background: var(--intent-warn);
 }
-.conversation .queue-add {
-  white-space: nowrap;
-  min-height: 28px;
-  padding-inline: var(--desk-8);
-  color: var(--text-muted);
-}
-.conversation .queue-add:not(:disabled):hover {
-  color: var(--text-primary);
-}
 .conversation .read-badge {
   min-height: 30px;
   margin-bottom: var(--desk-8);
