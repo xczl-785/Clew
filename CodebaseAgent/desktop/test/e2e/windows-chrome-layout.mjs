@@ -33,10 +33,11 @@ try {
       contentType: "text/html",
       body: `<div id="root"><div class="app nav-on" style="--userreview:250px">
       <button class="sidebar-toggle ib">侧栏</button>
-      <nav class="sidebar nav-workbench"><header class="brand">CBA</header></nav>
+      <div class="splitter nav" role="separator"></div>
+      <nav class="sidebar nav-workbench"><div class="nav-chrome">CBA</div></nav>
       <main class="conversation"><div class="thread-head">
-        <div class="title-block"><h1>当前会话</h1></div>
-        <div class="thread-actions"><button class="ib">⋯</button><button class="review-entry">更改</button></div>
+        <div class="title-block"><span class="thread-title-icon">□</span><h1>当前会话</h1><span class="active-project">Project</span></div>
+        <div class="thread-actions"><button class="ib">查找</button><button class="review-entry">更改</button><div class="thread-owner-actions"><button class="nav-thread-more ib">⋯</button></div></div>
       </div></main>
       <aside class="review-panel review-polish"><header class="pane-head review-bar">
         <h2 class="review-tab">更改</h2><span class="grow"></span>
@@ -115,8 +116,31 @@ try {
   assert.equal(await mode(), "inline");
   assert.equal((await box(".app")).y, 0);
   assert.equal(await drag(title), "drag");
-  assert.notEqual(await drag(".thread-actions"), "drag");
-  await constrain(".review-entry", 1330, 138);
+  assert.equal(await drag(".nav-chrome"), "drag");
+  for (const selector of [
+    ".sidebar-toggle",
+    ".thread-actions",
+    ".splitter.nav",
+  ])
+    assert.equal(await drag(selector), "no-drag", selector);
+  for (const width of [1330, 900, 680]) {
+    await page.setViewportSize({ width, height: 810 });
+    await setOverlay({ visible: true });
+    await constrain(".thread-actions", width, 138);
+    const toggle = await box(".sidebar-toggle");
+    assert.equal(toggle.x, 8);
+    assert.equal(
+      await page.locator(".sidebar-toggle").evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return el.contains(
+          document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2),
+        );
+      }),
+      true,
+    );
+  }
+  await page.setViewportSize({ width: 1330, height: 810 });
+  await setOverlay({ visible: true });
 
   await page.locator(".app").evaluate((app) => app.classList.add("review-on"));
   for (const colorScheme of ["light", "dark"]) {
@@ -126,6 +150,7 @@ try {
   }
   await page.locator("dialog").evaluate((d) => d.showModal());
   assert.notEqual(await drag(title), "drag");
+  assert.notEqual(await drag(".nav-chrome"), "drag");
   await page.locator("dialog").evaluate((d) => d.close());
 
   await page.setViewportSize({ width: 680, height: 510 });
@@ -139,6 +164,7 @@ try {
     .locator(".app")
     .evaluate((app) => app.setAttribute("data-nav-drawer", "true"));
   assert.notEqual(await drag(".review-bar .grow"), "drag");
+  assert.notEqual(await drag(".nav-chrome"), "drag");
   await page.emulateMedia({ forcedColors: "active" });
   await constrain(close, 680, 138);
 

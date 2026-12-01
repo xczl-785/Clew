@@ -35,7 +35,7 @@ export function Divider({
       ?.closest(".app")
       ?.querySelector(side === "nav" ? ".sidebar" : ".review-panel");
     return Math.round(
-      g?.getBoundingClientRect().width || (side === "nav" ? 232 : 360),
+      g?.getBoundingClientRect().width || (side === "nav" ? 208 : 360),
     );
   };
   useEffect(() => {
@@ -55,7 +55,7 @@ export function Divider({
       aria-orientation="vertical"
       aria-valuemin={bounds()[0]}
       aria-valuemax={bounds()[1]}
-      aria-valuenow={preview ?? value ?? (side === "nav" ? 232 : 360)}
+      aria-valuenow={preview ?? value ?? (side === "nav" ? 208 : 360)}
       tabIndex={0}
       ref={el}
       onPointerDown={(e) => {

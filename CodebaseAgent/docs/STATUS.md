@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | 桌面基础整理与本机后台通知已合主；通用 MCP 在 `feature/cba-mcp` 独立推进。原有桌面能力不从本次范围重开。 |
-| Active | [通用 MCP 接入](practice/cba-mcp-integration-plan.md)：匿名 HTTP、macOS 受管 STDIO、同源 CLI/TUI 与桌面设置已真机核验，[W1 HTTP](capabilities/evidence/mcp-http.md) · [W2 STDIO 与入口](capabilities/evidence/mcp-stdio.md) · [W3 桌面](capabilities/evidence/mcp-desktop.md)。[W4a OAuth](capabilities/evidence/mcp-oauth.md) 已完成受控端到端、真实原生入口保存/检查；尚未验证真实第三方授权和系统钥匙串交互。[W4b 文本资源](capabilities/evidence/mcp-resources.md) 已通过实际 Mac 桌面配置、原生 app-server/模型协议与审批；[W4c 类型化 PNG](capabilities/evidence/mcp-images.md) 已校验本轮图片、兼容协议、真实 native 文字回退及旧路径回归。批准的 W1–W4c 技术范围齐备，保留 feature 待用户试用；未验收真实第三方 OAuth 登录或外部模型识图。 |
-| Recommended action | 在独立开发副本推进已批准的扩展，每批以隔离服务复验后推同名分支并仅快进 Mac 验收目录；不接真实服务、不合主或重启用户应用。 |
+| State | 桌面基础、后台通知、已批准 MCP 范围与 Windows 试用修复已合主。 |
+| Active | `feature/cba-gui-visual-polish`：单列项目侧栏、标题与工具组、空白态布局；[验收点](capabilities/evidence/desktop-workbench-layout.md)。不改变会话、模型、设置或 MCP 机制。 |
+| Recommended action | 从功能分支编译体验；Windows 实机重点复核原生标题控件、标题区拖动及打开「更改」后的窄窗。未批准合主，不重启用户应用。 |
 | Delivery constraint | 独立安装、同源 Rust、同用户配置/历史；不同会话并行、同会话仅一位执行者；不做守护进程、远程服务托管、云任务或运行中接管，不借 GUI 扩权。 |
 | Open verification | 安装入口与日常交互按平台记证据；只有模拟模型、测试或单平台证据的，不外推为真模型或双端验收。 |
 

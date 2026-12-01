@@ -45,6 +45,9 @@
   .title-block,
 :root[data-cba-window-chrome="inline"]
   .app:where(:not([data-nav-drawer="true"]):not(:has(dialog:modal)))
+  .nav-chrome,
+:root[data-cba-window-chrome="inline"]
+  .app:where(:not([data-nav-drawer="true"]):not(:has(dialog:modal)))
   .review-bar
   .grow {
   align-self: stretch;
@@ -53,7 +56,7 @@
   user-select: none;
 }
 :root[data-cba-window-chrome="inline"]
-  :is(.sidebar-toggle, .thread-actions, .review-bar button) {
+  :is(.sidebar-toggle, .thread-actions, .splitter, .review-bar button) {
   app-region: no-drag;
 }
 

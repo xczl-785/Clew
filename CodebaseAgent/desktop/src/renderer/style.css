@@ -116,11 +116,8 @@ pre,
 .sidebar-toggle {
   position: absolute;
   z-index: 4;
-  left: 12px;
-  top: 8px;
-}
-.nav-on .sidebar-toggle {
-  left: calc(var(--navw) - 42px);
+  inset-inline-start: var(--desk-8);
+  inset-block-start: calc((var(--desk-titlebar) - 30px) / 2);
 }
 .nav-backdrop {
   display: none;
@@ -908,12 +905,6 @@ dialog::backdrop {
     display: block;
     font-size: 10px;
   }
-  .app.review-on .transcript {
-    padding-inline: 12px;
-  }
-  .app.review-on .composer-wrap {
-    padding-inline: 9px;
-  }
 }
 @media (max-width: 750px) {
   .app,
@@ -1153,6 +1144,9 @@ dialog::backdrop {
     padding-left: 52px;
     height: 36px;
   }
+  .review-on:not(.nav-on) .sidebar-toggle {
+    inset-block-start: 3px;
+  }
   .review-on .conversation .thread-head {
     height: 40px;
     padding-left: 12px;
@@ -1221,7 +1215,7 @@ dialog::backdrop {
 }
 @media (max-width: 1050px) {
   .app {
-    --navw: var(--usernav, 200px);
+    --navw: var(--usernav, 192px);
     --revieww: var(--userreview, 300px);
   }
 }

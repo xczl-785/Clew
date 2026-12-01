@@ -342,6 +342,9 @@ export function WorkbenchNav({
   const mac = /mac/i.test(navigator.platform);
   return (
     <nav className="sidebar nav-workbench" aria-label="项目与会话">
+      <div className="nav-chrome" aria-hidden="true">
+        CBA
+      </div>
       <div className="nav-primary">
         <button
           type="button"
@@ -406,18 +409,6 @@ export function WorkbenchNav({
                     <>
                       <button
                         type="button"
-                        className="project-row nav-project-row"
-                        data-testid={"project-" + p.id}
-                        aria-current={current ? "true" : undefined}
-                        title={p.label}
-                        onClick={() => onProject(p.id)}
-                        {...triggers}
-                      >
-                        <Icon n="folder" size={16} />
-                        <span>{p.label}</span>
-                      </button>
-                      <button
-                        type="button"
                         className="ib nav-project-disclosure"
                         data-testid={"project-disclosure-" + p.id}
                         aria-label={disclosureLabel}
@@ -427,6 +418,17 @@ export function WorkbenchNav({
                         onClick={() => onToggleProject(p.id)}
                       >
                         <Icon n={p.expanded ? "down" : "right"} size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className="project-row nav-project-row"
+                        data-testid={"project-" + p.id}
+                        aria-current={current ? "true" : undefined}
+                        title={p.label}
+                        onClick={() => onProject(p.id)}
+                        {...triggers}
+                      >
+                        <span>{p.label}</span>
                       </button>
                     </>
                   )}

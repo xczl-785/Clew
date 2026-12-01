@@ -535,23 +535,16 @@ function Conversation({
     >
       <header className="thread-head">
         <div className="title-block">
+          {project && (
+            <span className="thread-title-icon" aria-hidden="true">
+              <Icon n="folder" size={16} />
+            </span>
+          )}
           <h1 title={title}>{project ? title : "工作台"}</h1>
           {project && (
             <span className="active-project" title={project.name}>
               {project.name}
             </span>
-          )}
-          {!archiveUnavailable && (v?.tid || s.thread) && (
-            <div className="thread-owner-actions">
-              <ThreadMenu
-                title={title}
-                ariaLabel="整理当前会话"
-                align="start"
-                favorite={favorite}
-                archived={archived}
-                onAction={manage}
-              />
-            </div>
           )}
         </div>
         <div
@@ -625,6 +618,17 @@ function Conversation({
             <Icon n="diff" size={16} />
             <span>更改</span>
           </button>
+          {!archiveUnavailable && (v?.tid || s.thread) && (
+            <div className="thread-owner-actions">
+              <ThreadMenu
+                title={title}
+                ariaLabel="整理当前会话"
+                favorite={favorite}
+                archived={archived}
+                onAction={manage}
+              />
+            </div>
+          )}
         </div>
       </header>
       <div className="conversation-content">

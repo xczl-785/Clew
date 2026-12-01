@@ -15,7 +15,7 @@
 }
 .conversation .thread-head {
   height: var(--desk-titlebar);
-  gap: var(--desk-12);
+  gap: var(--desk-8);
   padding-inline: var(--desk-16);
   border-color: light-dark(#e8e8e8, #353535);
   background: var(--canvas);
@@ -26,6 +26,12 @@
   align-items: center;
   min-width: 0;
   gap: var(--desk-8);
+}
+.conversation .title-block .thread-title-icon {
+  display: flex;
+  align-items: center;
+  flex: none;
+  color: var(--text-muted);
 }
 .conversation .title-block h1 {
   flex: 0 1 auto;
@@ -42,7 +48,9 @@
   display: block;
   flex: 0 3 auto;
   min-width: 0;
-  max-width: min(34%, 17ch);
+  max-width: min(33%, 20ch);
+  padding-inline-start: var(--desk-8);
+  border-inline-start: 1px solid var(--border-subtle);
   color: var(--text-muted);
   font-size: 12px;
   line-height: 18px;
@@ -50,10 +58,6 @@
 .thread-owner-actions {
   display: flex;
   flex: none;
-  margin-inline-start: -3px;
-  /* The title is draggable in the existing Windows overlay. This button and
-     its panel remain client controls when moved into the title block. */
-  app-region: no-drag;
 }
 .thread-actions {
   display: flex;
@@ -68,9 +72,7 @@
   border: 1px solid transparent;
   border-radius: var(--desk-radius);
 }
-.thread-head
-  :is(.thread-owner-actions, .thread-actions)
-  button:not(:disabled):hover {
+.thread-head .thread-actions button:not(:disabled):hover {
   background: light-dark(#efefef, #2d2d2d);
 }
 .thread-actions .review-entry,
@@ -133,10 +135,20 @@
   scrollbar-gutter: stable both-edges;
 }
 .conversation .welcome-project {
-  justify-content: center;
+  justify-content: flex-end;
   align-items: center;
-  padding-block-end: clamp(28px, 12dvh, 112px);
+  padding-block-end: clamp(56px, 23dvh, 180px);
   text-align: center;
+}
+@media (max-height: 600px) {
+  .conversation .welcome-project {
+    padding-block-end: 64px;
+  }
+}
+@media (max-width: 750px) {
+  .app.review-on .conversation .welcome-project {
+    padding-block-end: 12px;
+  }
 }
 .conversation .welcome h2 {
   margin: 0;
@@ -144,11 +156,6 @@
   font-weight: 600;
   line-height: 32px;
   letter-spacing: -0.022em;
-}
-.conversation .welcome-project h2 {
-  font-size: 22px;
-  font-weight: 540;
-  line-height: 30px;
 }
 .conversation.no-project .welcome {
   justify-content: center;
@@ -307,6 +314,7 @@
   padding: var(--desk-8) var(--workbench-gutter) var(--dock-bottom);
   max-height: 65%;
   margin: 0;
+  scrollbar-width: thin;
   scrollbar-gutter: stable both-edges;
 }
 .conversation .composer-inner {
@@ -523,6 +531,9 @@
 @media (max-width: 1050px) {
   .conversation {
     --workbench-gutter: var(--desk-16);
+  }
+  .app.review-on .conversation {
+    --workbench-gutter: var(--desk-12);
   }
   .app.review-on .conversation .title-block .active-project,
   .app.review-on .conversation .review-entry span {

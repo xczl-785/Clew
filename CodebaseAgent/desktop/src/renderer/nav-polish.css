@@ -9,10 +9,20 @@
   --nav-row-height: 30px;
   --nav-content-inset: 28px;
   --nav-action-width: 26px;
-  padding-block-start: var(--desk-titlebar);
   background: var(--nav-paper);
   border-color: var(--nav-edge);
   color: var(--nav-ink);
+}
+.nav-workbench .nav-chrome {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: var(--desk-titlebar);
+  padding-inline: 46px var(--desk-8);
+  color: var(--nav-ink);
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: 0.025em;
 }
 .nav-workbench .nav-primary,
 .nav-workbench .nav-footer {
@@ -20,14 +30,14 @@
 }
 .nav-workbench .nav-primary {
   display: grid;
-  gap: 1px;
-  padding-block: 0 var(--desk-16);
+  gap: var(--desk-4);
+  padding-block: var(--desk-4) var(--desk-16);
 }
 .nav-workbench .nav-primary > button,
 .nav-workbench .nav-footer > button {
   min-height: var(--nav-row-height);
   gap: 8px;
-  padding: 4px 7px;
+  padding: 4px 8px;
   border-radius: var(--desk-radius);
   color: var(--nav-ink);
   font-size: 13px;
@@ -84,7 +94,7 @@
   border-radius: var(--desk-radius);
 }
 .nav-workbench .nav-project-wrap {
-  grid-template-columns: minmax(0, 1fr) 22px var(--nav-action-width);
+  grid-template-columns: 24px minmax(0, 1fr) var(--nav-action-width);
 }
 .nav-workbench .nav-project-wrap:is(:hover, :focus-within),
 .nav-workbench .nav-thread-wrap:not(.active):is(:hover, :focus-within) {
@@ -93,35 +103,38 @@
 .nav-workbench .nav-project-wrap > .project-row {
   min-width: 0;
   min-height: var(--nav-row-height);
-  gap: 7px;
-  padding: 4px 2px 4px 7px;
+  padding: 4px 2px 4px 4px;
   background: transparent;
   color: var(--nav-ink);
   font-size: 13px;
   font-weight: 500;
 }
 .nav-workbench .nav-project-wrap > .project-row[aria-current] {
-  font-weight: 600;
-}
-.nav-workbench .project-row > svg {
-  width: 14px;
-  height: 14px;
-  color: var(--nav-secondary);
+  font-weight: 650;
 }
 .nav-workbench .nav-project-disclosure.ib {
-  width: 22px;
+  width: 24px;
   height: 26px;
   padding: 0;
   color: var(--nav-secondary);
 }
 .nav-workbench .thread-list {
+  position: relative;
   margin: 1px 0 0;
   padding: 0;
   border: 0;
 }
+.nav-workbench .thread-list::before {
+  position: absolute;
+  inset: 2px auto 2px 11px;
+  width: 1px;
+  background: var(--nav-edge);
+  content: "";
+  pointer-events: none;
+}
 .nav-workbench .nav-thread-wrap {
   grid-template-columns: minmax(0, 1fr) var(--nav-action-width);
-  margin: 1px 0;
+  margin: 1px 0 1px 21px;
 }
 .nav-workbench .nav-thread-wrap.active {
   background: var(--nav-selected);
@@ -129,17 +142,18 @@
 .nav-workbench .nav-thread-wrap > .thread-row {
   display: grid;
   align-items: center;
-  grid-template-columns: minmax(0, 1fr) 16px;
+  grid-template-columns: minmax(0, 1fr) auto;
   min-width: 0;
   min-height: var(--nav-row-height);
   gap: 4px;
-  padding: 4px 1px 4px var(--nav-content-inset);
+  padding: 4px 1px 4px 7px;
   background: transparent;
-  color: var(--nav-ink);
+  color: var(--nav-secondary);
   font-size: 13px;
   line-height: 20px;
 }
 .nav-workbench .nav-thread-wrap > .thread-row.selected {
+  color: var(--nav-ink);
   font-weight: 550;
 }
 .nav-workbench :is(.nav-project-wrap, .nav-thread-wrap) > button:focus-visible {
