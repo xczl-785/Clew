@@ -7,8 +7,8 @@
 | 字段 | 当前值 |
 | --- | --- |
 | State | 桌面基础、后台通知、已批准 MCP 范围与 Windows 试用修复已合主。 |
-| Active | `feature/cba-gui-visual-polish`：单列项目侧栏、标题与工具组、空白态布局；[验收点](capabilities/evidence/desktop-workbench-layout.md)。不改变会话、模型、设置或 MCP 机制。 |
-| Recommended action | 从功能分支编译体验；Windows 实机重点复核原生标题控件、标题区拖动及打开「更改」后的窄窗。未批准合主，不重启用户应用。 |
+| Active | `feature/cba-gui-visual-polish`：单列项目侧栏、跨平台三层工作面、标题与审阅工具组；[验收点](capabilities/evidence/desktop-workbench-layout.md)。不改变会话、模型、设置或 MCP 机制。 |
+| Recommended action | Windows 试用重点复核两种主题、审阅开合和窄窗、工具焦点及原生标题控件。按项目约定先合主再给 Windows 验收，保留分支与工作区，不重启用户应用。 |
 | Delivery constraint | 独立安装、同源 Rust、同用户配置/历史；不同会话并行、同会话仅一位执行者；不做守护进程、远程服务托管、云任务或运行中接管，不借 GUI 扩权。 |
 | Open verification | 安装入口与日常交互按平台记证据；只有模拟模型、测试或单平台证据的，不外推为真模型或双端验收。 |
 

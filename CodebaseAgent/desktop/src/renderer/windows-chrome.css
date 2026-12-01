@@ -16,6 +16,7 @@
 /* Safe until usable geometry arrives; does not persist in the normal layout. */
 :root[data-cba-window-chrome="inset"] #root {
   padding-top: max(48px, var(--cba-caption-bottom));
+  background: var(--workbench-shell);
 }
 
 /* The native buttons occupy a top strip. Workbench and review headers live
@@ -26,6 +27,7 @@
 :root[data-cba-window-chrome="inline"] #root {
   position: relative;
   padding-block-start: var(--cba-caption-strip);
+  background: var(--workbench-shell);
 }
 :root[data-cba-window-chrome="inline"] #root::before {
   position: absolute;

@@ -38,6 +38,20 @@
   --desktop-scroll-thumb: light-dark(#929ba756, #bac7d25c);
   --desktop-selection: light-dark(#d6e8fc, #3a536d);
 
+  /* The three workbench planes do not recolor settings or dialogs. */
+  --workbench-shell: light-dark(#f2f4f7, #23262d);
+  --workbench-conversation: light-dark(#ffffff, #1b1d22);
+  --workbench-review: light-dark(#f8f9fb, #242830);
+  --workbench-rule: light-dark(#e4e7ec, #383e48);
+  --workbench-ink: light-dark(#1d232e, #e9edf2);
+  --workbench-quiet: light-dark(#555f6f, #b0bac8);
+  --workbench-icon-ink: light-dark(#4b5463, #b6bfcc);
+  --workbench-hover: light-dark(#edf0f4, #303540);
+  --workbench-selected: light-dark(#e4e9f0, #394250);
+  --workbench-focus: light-dark(#356ecc, #92baff);
+  --workbench-toolbar-icon: 16px;
+  --workbench-compact-header: 40px;
+
   --desk-4: 4px;
   --desk-8: 8px;
   --desk-12: 12px;

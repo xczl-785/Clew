@@ -1,17 +1,31 @@
 /* A work surface, not a stack of cards. Scope and file navigation share a row. */
-.review-polish {
-  background: var(--bg);
+.review-panel.review-polish {
+  background: var(--workbench-review);
+  color: var(--workbench-ink);
+  border-color: var(--workbench-rule);
   container-type: inline-size;
 }
 .review-polish .review-bar {
-  height: 48px;
-  min-height: 36px;
-  gap: 4px;
-  padding-inline: 12px;
+  height: var(--desk-titlebar);
+  gap: var(--desk-4);
+  padding-inline: var(--desk-12);
+  justify-content: space-between;
+  border-color: var(--workbench-rule);
 }
-.review-polish .review-bar .ib {
-  width: 32px;
-  height: 32px;
+.review-actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--desk-4);
+}
+@media (max-width: 750px) {
+  .review-polish .review-bar {
+    height: var(--workbench-compact-header);
+    padding-inline-start: 54px;
+  }
+  :root[data-cba-window-chrome="inline"] .review-polish .review-bar {
+    padding-inline-start: var(--desk-12);
+  }
 }
 .review-polish .review-tab {
   gap: 8px;
@@ -105,7 +119,7 @@
   text-align: left;
 }
 .review-file-option[aria-pressed="true"] {
-  background: var(--sel);
+  background: var(--workbench-selected);
 }
 .review-file-option svg {
   color: var(--muted);
@@ -170,13 +184,13 @@
   flex-direction: column;
   min-height: 145px;
   flex: 1;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--workbench-rule);
 }
 .review-diff-header {
   flex: none;
   padding: 0 8px 0 12px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--line);
+  background: var(--workbench-review);
+  border-bottom: 1px solid var(--workbench-rule);
 }
 .review-diff-identity {
   display: flex;
@@ -358,10 +372,6 @@
   background: var(--panel);
 }
 @media (max-width: 750px) {
-  .app.review-on .review-polish .review-bar {
-    height: 36px;
-    padding-inline-start: 52px;
-  }
   .review-scope {
     min-height: 28px;
     padding-block: 0;

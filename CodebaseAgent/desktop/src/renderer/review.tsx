@@ -256,15 +256,16 @@ export function ReviewPane({
           <Icon n="diff" size={16} />
           更改
         </h2>
-        <span className="grow" />
-        <IB n="refresh" label="刷新更改" onClick={refreshNow} />
-        <IB
-          n="close"
-          label="关闭审阅"
-          onClick={() => {
-            if (!keepDraft()) close();
-          }}
-        />
+        <div className="review-actions" role="group" aria-label="审阅工具">
+          <IB n="refresh" label="刷新更改" onClick={refreshNow} />
+          <IB
+            n="close"
+            label="关闭审阅"
+            onClick={() => {
+              if (!keepDraft()) close();
+            }}
+          />
+        </div>
       </header>
       <div className="review-body review-flow">
         <div className="review-scope">

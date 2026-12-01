@@ -40,8 +40,9 @@ try {
         <div class="thread-actions"><button class="ib">查找</button><button class="review-entry">更改</button><div class="thread-owner-actions"><button class="nav-thread-more ib">⋯</button></div></div>
       </div></main>
       <aside class="review-panel review-polish"><header class="pane-head review-bar">
-        <h2 class="review-tab">更改</h2><span class="grow"></span>
-        <button class="ib">刷新</button><button class="ib">关闭</button>
+        <h2 class="review-tab">更改</h2><div class="review-actions" role="group">
+          <button class="ib">刷新</button><button class="ib">关闭</button>
+        </div>
       </header></aside>
       <dialog><input aria-label="测试对话框"></dialog>
     </div></div>`,
@@ -87,6 +88,21 @@ try {
   const box = (selector) => page.locator(selector).boundingBox();
   const title = ".thread-head .title-block";
   const close = ".review-bar button:last-child";
+  const actionGeometry = (selector) =>
+    page.locator(selector).evaluate((group) => ({
+      gap: getComputedStyle(group).gap,
+      sizes: Array.from(group.querySelectorAll("button"), (button) => {
+        const box = button.getBoundingClientRect();
+        return [box.width, box.height, box.y + box.height / 2];
+      }),
+    }));
+  const checkActionBar = async (selector) => {
+    const { gap, sizes } = await actionGeometry(selector);
+    assert.equal(gap, "4px");
+    assert(
+      sizes.every(([w, h, cy]) => w >= 32 && h === 32 && cy === sizes[0][2]),
+    );
+  };
   const constrain = async (selector, width, reserve) => {
     const r = await box(selector);
     assert.ok(
@@ -126,6 +142,7 @@ try {
     const actions = await box(".thread-actions");
     assert.ok(actions.y >= 36);
     await constrain(".thread-actions", width, 0);
+    await checkActionBar(".thread-actions");
     const toggle = await box(".sidebar-toggle");
     assert.equal(toggle.x, 8);
     assert.equal(toggle.y, 3);
@@ -148,6 +165,11 @@ try {
     await page.emulateMedia({ colorScheme });
     await constrain(close, 1330, 0);
     assert.equal((await box(".review-bar")).y, 36);
+    assert.equal(
+      (await box(".review-bar")).height,
+      (await box(".thread-head")).height,
+    );
+    await checkActionBar(".review-actions");
   }
   await page.locator("dialog").evaluate((d) => d.showModal());
   assert.notEqual(await drag("#root", "::before"), "drag");
@@ -158,7 +180,12 @@ try {
   await constrain(close, 680, 0);
   assert.equal((await box(".review-bar")).y, 36);
   assert.ok((await box(".thread-head")).y > 36);
-  assert.notEqual(await drag(".review-bar .grow"), "drag");
+  assert.equal(
+    (await box(".review-bar")).height,
+    (await box(".thread-head")).height,
+  );
+  await checkActionBar(".review-actions");
+  assert.notEqual(await drag(".review-actions"), "drag");
   await page
     .locator(".app")
     .evaluate((app) => app.setAttribute("data-nav-drawer", "true"));

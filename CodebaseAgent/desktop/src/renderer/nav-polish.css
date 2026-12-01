@@ -1,11 +1,11 @@
 /* The sidebar chrome, command list and project catalog stay distinct. */
 .sidebar.nav-workbench {
-  --nav-paper: light-dark(#f8f8f8, #202020);
-  --nav-edge: light-dark(#e6e6e7, #343434);
-  --nav-ink: light-dark(#202124, #ececec);
-  --nav-secondary: light-dark(#64656a, #a8a8ab);
-  --nav-hover: light-dark(#efefef, #292929);
-  --nav-selected: light-dark(#eaeaea, #343434);
+  --nav-paper: var(--workbench-shell);
+  --nav-edge: var(--workbench-rule);
+  --nav-ink: var(--workbench-ink);
+  --nav-secondary: var(--workbench-quiet);
+  --nav-hover: var(--workbench-hover);
+  --nav-selected: var(--workbench-selected);
   --nav-row-height: 30px;
   --nav-content-inset: 34px;
   --nav-action-width: 26px;

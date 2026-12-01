@@ -6,10 +6,12 @@
   --reading: var(--desk-reading);
   --workbench-gutter: var(--desk-24);
   --dock-bottom: var(--desk-20);
-  --head-control: var(--desk-control);
-  --turn-bubble: light-dark(#f0f0f0, #303032);
-  --dock-paper: light-dark(#fff, #242425);
-  --dock-edge: light-dark(#dbdbdd, #4e4e50);
+  container: workbench-conversation / inline-size;
+  background: var(--workbench-conversation);
+  color: var(--workbench-ink);
+  --turn-bubble: var(--workbench-hover);
+  --dock-paper: var(--workbench-conversation);
+  --dock-edge: var(--workbench-rule);
   --queue-paper: light-dark(#f4f4f4, #29292b);
   --queue-edge: light-dark(#e2e2e4, #424244);
 }
@@ -17,8 +19,14 @@
   height: var(--desk-titlebar);
   gap: var(--desk-8);
   padding-inline: var(--desk-16);
-  border-color: light-dark(#e8e8e8, #353535);
-  background: var(--canvas);
+  border-color: var(--workbench-rule);
+  background: var(--workbench-conversation);
+  border-start-start-radius: inherit;
+}
+@media (min-width: 751px) {
+  .app.nav-on .conversation {
+    border-start-start-radius: 10px;
+  }
 }
 .conversation .title-block {
   flex: 1;
@@ -36,7 +44,7 @@
 .conversation .title-block h1 {
   flex: 0 1 auto;
   min-width: 0;
-  color: var(--text-primary);
+  color: var(--workbench-ink);
   font-size: 14px;
   font-weight: 600;
   line-height: 20px;
@@ -50,8 +58,8 @@
   min-width: 0;
   max-width: min(33%, 20ch);
   padding-inline-start: var(--desk-8);
-  border-inline-start: 1px solid var(--border-subtle);
-  color: var(--text-muted);
+  border-inline-start: 1px solid var(--workbench-rule);
+  color: var(--workbench-quiet);
   font-size: 12px;
   line-height: 18px;
 }
@@ -63,30 +71,70 @@
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  gap: 2px;
+  gap: var(--desk-4);
 }
-.thread-head :is(.thread-owner-actions, .thread-actions) .ib,
-.thread-actions .review-entry {
-  width: var(--head-control);
-  height: var(--head-control);
-  border: 1px solid transparent;
-  border-radius: var(--desk-radius);
-}
-.thread-head .thread-actions button:not(:disabled):hover {
-  background: light-dark(#efefef, #2d2d2d);
-}
-.thread-actions .review-entry,
-.thread-head .thread-actions .thread-agents-toggle {
-  width: auto;
-  min-width: var(--head-control);
-  padding: 0 var(--desk-8);
-  color: var(--text-muted);
-  font-size: 12px;
+:is(.thread-actions, .review-actions, .review-diff-identity)
+  :is(.ib, .review-entry) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--desk-4);
+  flex: none;
+  width: var(--desk-control);
+  min-width: var(--desk-control);
+  height: var(--desk-control);
+  padding: 0;
+  color: var(--workbench-icon-ink);
+  border: 1px solid transparent;
+  border-radius: var(--desk-radius);
+}
+:is(.thread-actions, .review-actions, .review-diff-identity)
+  :is(.ib, .review-entry)
+  > svg {
+  display: block;
+  width: var(--workbench-toolbar-icon);
+  height: var(--workbench-toolbar-icon);
+}
+:is(.thread-actions, .review-actions, .review-diff-identity)
+  :is(.ib, .review-entry):not(
+    :disabled,
+    [aria-pressed="true"],
+    [aria-expanded="true"]
+  ):hover {
+  color: var(--workbench-ink);
+  background: var(--workbench-hover);
+}
+:is(.thread-actions, .review-actions, .review-diff-identity)
+  :is(.ib, .review-entry):is([aria-pressed="true"], [aria-expanded="true"]) {
+  color: var(--workbench-ink);
+  background: var(--workbench-selected);
+}
+:is(.thread-actions, .review-actions, .review-diff-identity)
+  :is(.ib, .review-entry):focus-visible {
+  outline-color: var(--workbench-focus);
+  outline-offset: 1px;
+}
+.thread-actions :is(.review-entry, .thread-agents-toggle) {
+  width: auto;
+  min-width: var(--desk-control);
+  padding-inline: var(--desk-8);
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 550;
   white-space: nowrap;
+}
+@container workbench-conversation (max-width: 630px) {
+  .conversation .title-block .active-project {
+    display: none;
+  }
+}
+@container workbench-conversation (max-width: 520px) {
+  .thread-actions :is(.review-entry, .thread-agents-toggle) {
+    width: var(--desk-control);
+    padding: 0;
+  }
+  .thread-actions :is(.review-entry, .thread-agents-toggle) > span {
+    display: none;
+  }
 }
 .thread-agents-unavailable {
   display: flex;
@@ -98,18 +146,6 @@
 }
 .thread-agents-unavailable .link {
   min-height: 28px;
-}
-@media (max-width: 950px) {
-  .thread-head .thread-actions .thread-agents-toggle {
-    padding: 0;
-  }
-  .thread-actions .thread-agents-toggle > span {
-    display: none;
-  }
-}
-.thread-actions .review-entry[aria-pressed="true"] {
-  color: var(--text-primary);
-  background: light-dark(#eaeaea, #343434);
 }
 .conversation-content {
   position: relative;
@@ -535,25 +571,25 @@
   .app.review-on .conversation {
     --workbench-gutter: var(--desk-12);
   }
-  .app.review-on .conversation .title-block .active-project,
-  .app.review-on .conversation .review-entry span {
-    display: none;
-  }
-  .app.review-on .conversation .review-entry {
-    padding: 0;
-  }
 }
 @media (max-width: 750px) {
   .conversation {
     --dock-bottom: var(--desk-16);
-    --head-control: 28px;
   }
   .conversation .thread-head {
     padding-left: 54px;
+    height: var(--workbench-compact-header);
+  }
+  .conversation .title-block .active-project,
+  .thread-actions :is(.review-entry, .thread-agents-toggle) > span {
+    display: none;
+  }
+  .thread-actions :is(.review-entry, .thread-agents-toggle) {
+    width: var(--desk-control);
+    padding: 0;
   }
   .app.review-on .conversation .thread-head {
-    padding-left: 12px;
-    height: 36px;
+    padding-left: var(--desk-12);
   }
   .app.review-on .conversation .welcome {
     padding-block: var(--desk-8);
@@ -586,6 +622,10 @@
   }
 }
 @media (forced-colors: active) {
+  :is(.thread-actions, .review-actions, .review-diff-identity)
+    :is(.ib, .review-entry):is([aria-pressed="true"], [aria-expanded="true"]) {
+    border-color: Highlight;
+  }
   .compose-phase > span {
     background: CanvasText;
   }

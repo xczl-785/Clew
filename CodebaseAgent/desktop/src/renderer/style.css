@@ -90,6 +90,7 @@ pre,
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   isolation: isolate;
+  background: var(--workbench-shell);
 }
 .app.nav-on {
   grid-template-columns: var(--navw) minmax(0, 1fr);
@@ -1140,16 +1141,8 @@ dialog::backdrop {
   .review-on .conversation {
     grid-row: 2;
   }
-  .review-on .pane-head {
-    padding-left: 52px;
-    height: 36px;
-  }
   .review-on:not(.nav-on) .sidebar-toggle {
     inset-block-start: 3px;
-  }
-  .review-on .conversation .thread-head {
-    height: 40px;
-    padding-left: 12px;
   }
   .review-on .review-body {
     padding: 6px 12px;
