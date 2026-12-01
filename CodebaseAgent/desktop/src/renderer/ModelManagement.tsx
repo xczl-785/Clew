@@ -961,18 +961,14 @@ function ModelVisibilityGroup({
         </button>
         {canRefresh ? (
           <div className="model-catalog-controls">
-            <small>
-              {service.catalogAt ? (
-                <>
-                  上次更新{" "}
-                  <time dateTime={service.catalogAt}>
-                    {new Date(service.catalogAt).toLocaleString()}
-                  </time>
-                </>
-              ) : (
-                "尚未更新"
-              )}
-            </small>
+            {service.catalogAt ? (
+              <small>
+                上次更新{" "}
+                <time dateTime={service.catalogAt}>
+                  {new Date(service.catalogAt).toLocaleString()}
+                </time>
+              </small>
+            ) : null}
             <button
               type="button"
               className="secondary"
@@ -1372,11 +1368,9 @@ export function ModelManagement({
         service &&
         !custom &&
         !account &&
-        !service.catalogAt &&
         !catalogError &&
         !service.catalogLoading ? (
           <div className="model-service-note">
-            <span>尚未读取模型列表</span>
             <button
               className="plain"
               type="button"

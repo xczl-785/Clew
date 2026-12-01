@@ -29,7 +29,7 @@ await mkdir(artifacts, { recursive: true });
 const fixture = `
 import React from 'react';
 import {createRoot} from 'react-dom/client';
-import {ModelManagement} from '${path.join(desktop, "src/renderer/ModelManagement.tsx")}';
+import {ModelManagement} from ${JSON.stringify(path.join(desktop, "src/renderer/ModelManagement.tsx"))};
 const initial = { version:'v1', permission:'ask', status:'empty', canRestore:false, protectedStorage:true, defaultProfile:null,
  providers:[{backend:'openai',label:'OpenAI API SDK',baseUrl:'https://api.example.test/v1',protocols:['responses']},{backend:'deepseek',label:'DeepSeek SDK',baseUrl:'https://deep.example.test/v1',protocols:['chat_completions','responses']},{backend:'custom',label:'Custom',baseUrl:null,protocols:['responses','chat_completions']}], services:[], profiles:[] };
 let state = structuredClone(initial), rev=1, conflict=false, failCatalog=true, refreshException;
@@ -47,7 +47,7 @@ window.cba={
  if(draft.auth.kind==='protected'){service.authKind='protected';service.connected=true;service.credentialStatus='protected_configured';}
  return {...bump(),savedServiceId:service.id}; },
  modelServiceAction: async(project,version,action)=>{calls.push(['serviceAction',structuredClone(action)]);check(version); const s=state.services.find(s=>s.id===action.serviceId);
- if(action.action==='refresh'){if(refreshException){const code=refreshException;refreshException=undefined;throw Error(code);}if(failCatalog){failCatalog=false;s.catalogError='Synthetic catalog unavailable';}else{delete s.catalogError;s.catalogAt='2026-11-30T10:00:00Z';if(!state.profiles.some(p=>p.service===s.id))state.profiles.push({id:'fetched-model',service:s.id,model:'fixture-model',displayName:'Fixture Model',visible:true,protocol:'responses',contextWindowTokens:32000,maxOutputTokens:4000});}}
+ if(action.action==='refresh'){if(refreshException){const code=refreshException;refreshException=undefined;throw Error(code);}for(const other of state.services){if(other!==s)delete other.catalogAt;}if(failCatalog){failCatalog=false;s.catalogError='Synthetic catalog unavailable';}else{delete s.catalogError;s.catalogAt='2026-11-30T10:00:00Z';if(!state.profiles.some(p=>p.service===s.id))state.profiles.push({id:'fetched-'+s.id,service:s.id,model:'fixture-model',displayName:'Fixture Model',visible:true,protocol:'responses',contextWindowTokens:32000,maxOutputTokens:4000});}}
  if(action.action==='disconnect'){s.connected=false;s.authKind='none';s.credentialStatus='unknown';}
  if(action.action==='visibility')s.visible=action.visible;
  if(action.action==='delete'){state.services=state.services.filter(x=>x.id!==s.id);state.profiles=state.profiles.filter(p=>p.service!==s.id);}
@@ -63,6 +63,7 @@ const root=createRoot(document.getElementById('root'));
 let epoch=0;
 const render=()=>root.render(<ModelManagement key={epoch} embedded close={()=>{}} accepted={()=>{}}/>);
 window.__fixture={calls,state:()=>result(),refreshException:code=>{refreshException=code},conflict:()=>{conflict=true},remount:()=>{epoch++;render()}, addLegacy:()=>{state.services.push({id:'legacy',backend:'custom',displayName:'Legacy Custom',baseUrl:'https://legacy.example.test/v1',authKind:'environment',credentialStatus:'unverified',connected:true,visible:true,probeAvailable:true,reasoningDialect:null,reasoningLevels:[]});bump();epoch++;render();}};
+window.__fixture.connectTwoSdks=()=>{const deep=state.services.find(s=>s.backend==='deepseek');Object.assign(deep,{authKind:'protected',connected:true,credentialStatus:'protected_configured',catalogAt:null});state.services.push({...deep,id:'service-openai',backend:'openai',baseUrl:state.providers[0].baseUrl});bump();epoch++;render();};
 render();`;
 await build({
   stdin: { contents: fixture, loader: "tsx", resolveDir: desktop },
@@ -165,7 +166,11 @@ try {
     0,
   );
   assert.equal((await calls()).filter((c) => c[0] === "saveModel").length, 0);
-  assert(await deep.getByText("尚未读取模型列表").isVisible());
+  assert(
+    await deep
+      .getByRole("button", { name: "刷新模型", exact: true })
+      .isVisible(),
+  );
   checks.push(
     "fixed service is password-only; save creates a real zero-model service and no network request",
   );
@@ -432,6 +437,22 @@ try {
   );
   checks.push(
     "narrow dialog remains within viewport, footer visible, close restores focus",
+  );
+  await page.evaluate(() => window.__fixture.connectTwoSdks());
+  await settled();
+  await services();
+  const refreshService = (backend) =>
+    page
+      .locator(`[data-backend="${backend}"]`)
+      .getByRole("button", { name: "刷新模型", exact: true });
+  for (const backend of ["deepseek", "openai"]) {
+    await refreshService(backend).click();
+    await settled();
+    assert(await refreshService("deepseek").isVisible());
+    assert(await refreshService("openai").isVisible());
+  }
+  checks.push(
+    "both SDK refresh actions stay visible after alternating refreshes",
   );
   assert.deepEqual(errors, []);
   await writeFile(
