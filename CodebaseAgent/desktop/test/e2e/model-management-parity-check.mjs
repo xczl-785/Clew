@@ -40,6 +40,7 @@ function check(version) { if(conflict){conflict=false; bump();throw Error('versi
 window.cba={
  modelSettings: async()=>{calls.push(['read']); return result();},
  openWebLink: async(url)=>{calls.push(['openWebLink',url]);},
+ setProfile: async(project,id,version)=>{calls.push(['setProfile',id]);check(version);state.defaultProfile=id;const value=bump();delete value.services;return value;},
  saveModelService: async(project,version,draft)=>{ calls.push(['saveService',structuredClone(draft)]);check(version);
  let service=state.services.find(s=>s.id===draft.serviceId);
  if(!service){service={id:'service-'+draft.backend,backend:draft.backend,displayName:null,baseUrl:state.providers.find(p=>p.backend===draft.backend).baseUrl,authKind:'protected',probeAvailable:true,visible:true,reasoningDialect:null,reasoningLevels:[],connected:true,credentialStatus:'protected_configured'};state.services.push(service);}
@@ -68,6 +69,7 @@ const root=createRoot(document.getElementById('root'));
 let epoch=0;
 const render=()=>root.render(<ModelManagement key={epoch} embedded close={()=>{}} accepted={()=>{}}/>);
 window.__fixture={calls,state:()=>result(),refreshException:code=>{refreshException=code},conflict:()=>{conflict=true},remount:()=>{epoch++;render()}, addLegacy:()=>{state.services.push({id:'legacy',backend:'custom',displayName:'Legacy Custom',baseUrl:'https://legacy.example.test/v1',authKind:'environment',credentialStatus:'unverified',connected:true,visible:true,probeAvailable:true,reasoningDialect:null,reasoningLevels:[]});bump();epoch++;render();}};
+window.__fixture.seedManualSdk=()=>{state.profiles.push({id:'historical-sdk',service:'service-deepseek',model:'legacy-fixture-model',displayName:'Previously configured SDK model',visible:true,protocol:'responses',credentialStatus:'protected_configured'});bump();epoch++;render();};
 window.__fixture.connectTwoSdks=()=>{const deep=state.services.find(s=>s.backend==='deepseek');Object.assign(deep,{authKind:'protected',connected:true,credentialStatus:'protected_configured',catalogAt:null});state.services.push({...deep,id:'service-openai',backend:'openai',baseUrl:state.providers[0].baseUrl});bump();epoch++;render();};
 window.__fixture.connectAccount=(revoked)=>{remoteRevoked=revoked;state.services=state.services.filter(s=>s.id!=='account');state.services.push({id:'account',backend:'chatgpt_siwc',displayName:'ChatGPT fixture',authKind:'account',credentialStatus:'siwc_ready',connected:true,visible:true});epoch++;render();};
 render();`;
@@ -276,38 +278,39 @@ try {
     "model visibility toggles both ways and grouped search is source-aligned",
   );
   await page.screenshot({ path: path.join(artifacts, "models-catalog.png") });
-  await page.locator(".model-manual-controls > summary").click();
-  await page.getByRole("button", { name: "添加模型", exact: true }).click();
-  const manual = page.getByRole("dialog", { name: "添加模型", exact: true });
-  await manual
-    .getByLabel("模型 ID", { exact: true })
-    .fill("manual-fixture-model");
-  await manual.getByRole("button", { name: "保存模型", exact: true }).click();
-  await manual.waitFor({ state: "hidden" });
-  assert.equal((await read()).profiles.length, 2);
-  const manualSaved = (await calls())
-    .filter((c) => c[0] === "saveModel")
-    .at(-1)[1];
-  assert.equal(manualSaved.serviceId, "service-deepseek");
-  assert.equal(manualSaved.auth.kind, "keep");
-  await page.locator(".model-manual-choice select").selectOption("manual-1");
-  await page.getByRole("button", { name: "编辑模型", exact: true }).click();
-  const edit = page.getByRole("dialog", { name: "编辑模型", exact: true });
-  await edit
-    .getByLabel("显示名称（可选）", { exact: true })
-    .fill("Manually Edited");
-  await edit.getByRole("button", { name: "保存模型", exact: true }).click();
-  await edit.waitFor({ state: "hidden" });
-  assert(
-    await page
-      .getByRole("switch", { name: "在模型选择中显示 Manually Edited" })
-      .isVisible(),
-  );
-  await page.getByRole("button", { name: "测试连接", exact: true }).click();
+  await page.evaluate(() => window.__fixture.seedManualSdk());
   await settled();
-  assert.equal((await calls()).filter((c) => c[0] === "probeSaved").length, 1);
+  const sdk = page.getByRole("region", { name: "DeepSeek", exact: true });
+  const legacySdk = sdk
+    .getByTestId("model-setup-row")
+    .filter({ hasText: "Previously configured SDK model" });
+  assert(await legacySdk.isVisible());
+  assert(await deepRefresh.isVisible());
+  assert.equal(await sdk.getByText("手动管理模型", { exact: true }).count(), 0);
+  assert.equal(
+    await sdk.getByRole("button", { name: /^(添加|编辑|测试)模型/ }).count(),
+    0,
+  );
+  await deepRefresh.click();
+  await settled();
+  assert(await legacySdk.isVisible());
+  assert.equal((await read()).profiles.length, 2);
+  const defaultModel = page.getByRole("combobox", {
+    name: "默认模型",
+    exact: true,
+  });
+  await page.evaluate(() => window.__fixture.conflict());
+  await defaultModel.selectOption("historical-sdk");
+  await settled();
+  assert.match(await pageNotice.textContent(), /配置已在其他客户端更新/);
+  assert.equal(await defaultModel.inputValue(), "");
+  await defaultModel.selectOption("historical-sdk");
+  await settled();
+  assert.equal(await defaultModel.inputValue(), "historical-sdk");
+  assert.equal((await read()).defaultProfile, "historical-sdk");
+
   checks.push(
-    "collapsed CBA manual extension preserves add/edit/saved-probe without service reconfiguration",
+    "built-in catalog, displayed legacy SDK models and visibility remain; manual controls are absent",
   );
   await services();
   await page.getByTestId("model-management-add").click();
@@ -376,6 +379,67 @@ try {
   checks.push(
     "custom dialog has source field order/dialect/reasoning; explicit draft probe is unsaved; CAS conflict keeps ordinary fields",
   );
+  await models();
+  const customModels = page.getByRole("region", {
+    name: "Synthetic Custom",
+    exact: true,
+  });
+  assert.equal(
+    await customModels.getByRole("button", { name: /^刷新模型/ }).count(),
+    0,
+  );
+  const addProfile = customModels.getByRole("button", {
+    name: "添加模型",
+    exact: true,
+  });
+  await addProfile.click();
+  const manual = page.getByRole("dialog", { name: "添加模型", exact: true });
+  await manual
+    .getByLabel("模型 ID", { exact: true })
+    .fill("manual-fixture-model");
+  await manual.getByRole("button", { name: "保存模型", exact: true }).click();
+  await manual.waitFor({ state: "hidden" });
+  assert(await addProfile.evaluate((node) => node === document.activeElement));
+  const manualSaved = (await calls())
+    .filter((c) => c[0] === "saveModel")
+    .at(-1)[1];
+  assert.equal(manualSaved.serviceId, "custom-1");
+  assert.equal(manualSaved.auth.kind, "keep");
+  const manualRow = customModels
+    .getByTestId("model-setup-row")
+    .filter({ hasText: "manual-fixture-model" });
+  await manualRow
+    .getByRole("button", { name: "编辑模型：manual-fixture-model" })
+    .click();
+  const edit = page.getByRole("dialog", { name: "编辑模型", exact: true });
+  await edit
+    .getByLabel("显示名称（可选）", { exact: true })
+    .fill("Manually Edited");
+  await edit.getByRole("button", { name: "保存模型", exact: true }).click();
+  await edit.waitFor({ state: "hidden" });
+  const editedRow = customModels
+    .getByTestId("model-setup-row")
+    .filter({ hasText: "Manually Edited" });
+  const probeEdited = editedRow.getByRole("button", {
+    name: "测试模型：Manually Edited",
+  });
+  await probeEdited.click();
+  await settled();
+  assert.deepEqual(
+    (await calls()).filter((c) => c[0] === "probeSaved"),
+    [["probeSaved", "manual-3"]],
+  );
+  await deepRefresh.click();
+  await settled();
+  assert(await probeEdited.isVisible());
+  await page.setViewportSize({ width: 430, height: 720 });
+  const probeBox = await probeEdited.boundingBox();
+  assert(probeBox.x >= 0 && probeBox.x + probeBox.width <= 430);
+  await page.setViewportSize({ width: 960, height: 800 });
+  checks.push(
+    "Custom add/edit/test targets its individual model and remains available in a narrow window",
+  );
+  await services();
   const custom = page
     .locator('[data-backend="custom"]')
     .filter({ hasText: "Synthetic Custom" });

@@ -19,6 +19,8 @@ export const navEarlierWord = "ARCHEOLOGYONLYNEEDLE";
 export const navToolArgMarker = "TOOLARGONLYCANARY";
 export const navToolOutputMarker = "TOOLOUTPUTONLYCANARY";
 export const navStreamQuestion = "QA: stream for manual scroll review.";
+export const modelProbeQuestion =
+  "这是连接测试。不调用工具，只输出17乘23的结果。";
 export const usageQuestion = "QA: return one metered sample.";
 export const navOtherThreadWord = "QA: second workspace task.";
 
@@ -216,7 +218,11 @@ export async function newFixture() {
         const msgs = body.messages;
         const user = msgs.findLast((x) => x.role === "user")?.content || "";
         const toolReply = msgs.at(-1)?.role === "tool";
-        seen.push({ user, toolReply });
+        seen.push({
+          user,
+          toolReply,
+          ...(user === modelProbeQuestion ? { model: body.model } : {}),
+        });
         res.writeHead(200, {
           "Content-Type": "text/event-stream",
           "Cache-Control": "no-cache",
@@ -270,6 +276,8 @@ export async function newFixture() {
           await navFinish;
           if (res.destroyed) return;
           emit({ content: "\n\nNAVSTREAMFINISHED." }, "stop");
+        } else if (user === modelProbeQuestion) {
+          emit({ role: "assistant", content: "391" }, "stop");
         } else if (user === usageQuestion) {
           emit(
             { role: "assistant", content: "QA metered response complete." },

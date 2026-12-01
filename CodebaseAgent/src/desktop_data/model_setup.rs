@@ -210,7 +210,7 @@ fn snapshot(store: &ConfigStore, state: &ConfigSnapshot) -> Reply {
             let credential_status = credentials[id.as_str()];
             let connected = match service.auth {
                 Authentication::SiwcAccount { .. } => credential_status == CredentialStatus::SiwcReady,
-                Authentication::None => false,
+                Authentication::None => service.backend == ServiceBackend::Custom && safe_endpoint,
                 _ => true,
             };
             json!({

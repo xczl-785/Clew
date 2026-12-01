@@ -138,6 +138,16 @@
   gap: 14px;
   min-width: 0;
 }
+.model-management .model-field.model-default-profile {
+  margin: 0;
+}
+.model-management .model-default-profile select {
+  width: min(100%, 334px);
+}
+.model-management .model-default-profile small {
+  color: var(--model-muted);
+  font-size: 12px;
+}
 .model-management .model-visibility-search {
   width: 100%;
   padding: 9px 12px;
@@ -179,7 +189,7 @@
   align-items: center;
   gap: 4px 10px;
 }
-.model-management .model-catalog-controls .secondary {
+.model-management .model-visibility-heading .secondary {
   padding: 4px 9px;
   font-size: 12px;
 }
@@ -208,6 +218,18 @@
 }
 .model-management .model-visibility-group li + li {
   border-top: 1px solid var(--model-line);
+}
+.model-management .model-row-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+}
+.model-management .model-row-actions .plain {
+  min-height: 28px;
+  padding-inline: 6px;
+  font-size: 12px;
+  white-space: nowrap;
 }
 .model-management .model-visibility-effort {
   display: block;
@@ -581,34 +603,6 @@
   color: var(--text-primary);
 }
 
-.model-management .model-manual-controls {
-  margin-top: 8px;
-  font-size: 12px;
-  color: var(--model-muted);
-}
-.model-management .model-manual-controls > summary {
-  cursor: pointer;
-  padding: 4px 0;
-}
-.model-management .model-manual-controls .model-actions {
-  margin-top: 8px;
-}
-.model-management .model-manual-choice {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.model-management .model-manual-choice select {
-  max-width: 240px;
-  min-width: 0;
-  padding: 6px 8px;
-  border: 1px solid var(--model-control);
-  border-radius: 7px;
-  color: var(--model-ink);
-  background: var(--model-paper);
-  font: inherit;
-}
 .model-management .model-key-reset {
   display: grid;
   gap: 3px;

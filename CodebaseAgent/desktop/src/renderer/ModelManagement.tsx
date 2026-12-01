@@ -26,7 +26,7 @@ type Profile = Snapshot["profiles"][number];
 type Notice = { kind: "error" | "info"; text: string; manageUsage?: boolean };
 type Result = { ok: boolean; error?: unknown };
 type Run = (
-  action: () => Promise<Snapshot | { status: "passed" }>,
+  action: () => Promise<Snapshot | { status: "passed" } | void>,
   message?: string,
   onError?: (error: unknown) => boolean,
 ) => Promise<Result>;
@@ -946,12 +946,9 @@ function ModelVisibilityGroup({
   }, [focusRefresh]);
   const [collapsedAt, setCollapsedAt] = useState<string>();
   const expanded = collapsedAt !== searchKey;
-  const [manualId, setManualId] = useState("");
-  const manualProfile = profiles.find((p) => p.id === manualId) ?? profiles[0];
+  const isCustom = service.backend === "custom";
   const canRefresh =
-    service.backend !== "custom" &&
-    service.authKind !== "account" &&
-    connected(service);
+    !isCustom && service.authKind !== "account" && connected(service);
   return (
     <section
       className="model-visibility-group"
@@ -989,6 +986,15 @@ function ModelVisibilityGroup({
               {service.catalogLoading ? "正在刷新模型…" : "刷新模型"}
             </button>
           </div>
+        ) : isCustom ? (
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={() => manage()}
+          >
+            添加模型
+          </button>
         ) : null}
       </div>
       {catalogError && !service.catalogLoading ? (
@@ -1003,6 +1009,7 @@ function ModelVisibilityGroup({
               const levels = reasoningOptions(profile)
                 .filter((value) => value !== "service_default")
                 .map(reasoningLabel);
+              const label = profile.displayName || profile.model;
               return (
                 <li
                   key={profile.id}
@@ -1010,26 +1017,50 @@ function ModelVisibilityGroup({
                   data-profile={profile.id}
                 >
                   <div>
-                    <span title={profile.model}>
-                      {profile.displayName || profile.model}
-                    </span>
+                    <span title={profile.model}>{label}</span>
                     {levels.length ? (
                       <small className="model-visibility-effort">
                         思考选项 {levels.join(" / ")}
                       </small>
                     ) : null}
                   </div>
-                  <button
-                    type="button"
-                    className="model-visibility-switch"
-                    role="switch"
-                    aria-checked={profile.visible !== false}
-                    aria-label={`在模型选择中显示 ${profile.displayName || profile.model}`}
-                    aria-disabled={busy}
-                    onClick={() => {
-                      if (!busy) toggle(profile);
-                    }}
-                  />
+                  <div className="model-row-actions">
+                    {isCustom ? (
+                      <>
+                        <button
+                          type="button"
+                          className="plain"
+                          aria-label={`编辑模型：${label}`}
+                          disabled={busy}
+                          onClick={() => manage(profile)}
+                        >
+                          编辑
+                        </button>
+                        {service.probeAvailable ? (
+                          <button
+                            type="button"
+                            className="plain"
+                            aria-label={`测试模型：${label}`}
+                            disabled={busy}
+                            onClick={() => probe(profile)}
+                          >
+                            测试模型
+                          </button>
+                        ) : null}
+                      </>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="model-visibility-switch"
+                      role="switch"
+                      aria-checked={profile.visible !== false}
+                      aria-label={`在模型选择中显示 ${label}`}
+                      aria-disabled={busy}
+                      onClick={() => {
+                        if (!busy) toggle(profile);
+                      }}
+                    />
+                  </div>
                 </li>
               );
             })}
@@ -1038,61 +1069,6 @@ function ModelVisibilityGroup({
           <p className="model-visibility-empty">暂无模型。</p>
         )}
       </div>
-      {service.authKind !== "account" ? (
-        <details className="model-manual-controls">
-          <summary>手动管理模型</summary>
-          <div className="model-actions">
-            <button
-              type="button"
-              className="secondary"
-              disabled={busy}
-              onClick={() => manage()}
-            >
-              添加模型
-            </button>
-            {profiles.length ? (
-              <>
-                <label className="model-manual-choice">
-                  已有模型
-                  <select
-                    value={manualProfile?.id ?? ""}
-                    disabled={busy}
-                    onChange={(e) => setManualId(e.target.value)}
-                  >
-                    {profiles.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.displayName || p.model}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <button
-                  type="button"
-                  className="plain"
-                  disabled={busy || !manualProfile}
-                  onClick={() => {
-                    if (manualProfile) manage(manualProfile);
-                  }}
-                >
-                  编辑模型
-                </button>
-                {service.probeAvailable ? (
-                  <button
-                    type="button"
-                    className="plain"
-                    disabled={busy || !manualProfile}
-                    onClick={() => {
-                      if (manualProfile) probe(manualProfile);
-                    }}
-                  >
-                    测试连接
-                  </button>
-                ) : null}
-              </>
-            ) : null}
-          </div>
-        </details>
-      ) : null}
     </section>
   );
 }
@@ -1518,24 +1494,34 @@ export function ModelManagement({
     );
   }
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const groups = (snapshot?.services ?? [])
-    .filter((s) => s.visible !== false && connected(s))
-    .flatMap((service) => {
-      const title = serviceName(service, snapshot!.providers);
-      const profiles = snapshot!.profiles.filter(
-        (p) =>
-          p.service === service.id &&
-          words.every((word) =>
-            `${title} ${p.displayName || ""} ${p.model}`
-              .toLowerCase()
-              .includes(word),
-          ),
-      );
-      return profiles.length ||
-        words.every((word) => title.toLowerCase().includes(word))
-        ? [{ service, title, profiles }]
-        : [];
-    });
+  const visibleServices = (snapshot?.services ?? []).filter(
+    (service) => service.visible !== false && connected(service),
+  );
+  const defaultChoices = (snapshot?.profiles ?? []).filter(
+    (profile) =>
+      profile.visible !== false &&
+      launchableCredential(profile.credentialStatus) &&
+      visibleServices.some((service) => service.id === profile.service),
+  );
+  const selectedDefault = snapshot?.defaultProfile;
+  const defaultValue =
+    defaultChoices.find((item) => item.id === selectedDefault)?.id ?? "";
+  const groups = visibleServices.flatMap((service) => {
+    const title = serviceName(service, snapshot!.providers);
+    const profiles = snapshot!.profiles.filter(
+      (p) =>
+        p.service === service.id &&
+        words.every((word) =>
+          `${title} ${p.displayName || ""} ${p.model}`
+            .toLowerCase()
+            .includes(word),
+        ),
+    );
+    return profiles.length ||
+      words.every((word) => title.toLowerCase().includes(word))
+      ? [{ service, title, profiles }]
+      : [];
+  });
   const body = (
     <div
       className="model-management model-settings-stack"
@@ -1637,6 +1623,60 @@ export function ModelManagement({
             aria-label="模型"
             hidden={section !== "models"}
           >
+            {defaultChoices.length > 0 ? (
+              <label className="model-field model-default-profile">
+                默认模型
+                <select
+                  aria-label="默认模型"
+                  value={defaultValue}
+                  disabled={busy || !canManage}
+                  onChange={async (event) => {
+                    const next = event.currentTarget.value;
+                    const result = await run(
+                      async () => {
+                        await window.cba.setProfile(
+                          projectId,
+                          next,
+                          snapshot.version,
+                        );
+                      },
+                      "共享默认模型已更新。",
+                      (error) => {
+                        if (errorCode(error) !== "version_conflict")
+                          return false;
+                        setNotice({
+                          kind: "error",
+                          text: "配置已在其他客户端更新。请核对最新的默认模型后再选择。",
+                        });
+                        return true;
+                      },
+                    );
+                    if (
+                      result.ok ||
+                      errorCode(result.error) === "version_conflict"
+                    )
+                      await reload();
+                  }}
+                >
+                  <option value="" disabled>
+                    {selectedDefault ? "当前默认不可用" : "选择默认模型"}
+                  </option>
+                  {defaultChoices.map((profile) => (
+                    <option key={profile.id} value={profile.id}>
+                      {profile.displayName || profile.model}
+                      {" · "}
+                      {serviceName(
+                        visibleServices.find(
+                          (service) => service.id === profile.service,
+                        )!,
+                        snapshot.providers,
+                      )}
+                    </option>
+                  ))}
+                </select>
+                <small>用于新连接，不修改已经连接的会话。</small>
+              </label>
+            ) : null}
             <input
               type="search"
               className="model-visibility-search"
