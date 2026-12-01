@@ -99,16 +99,11 @@ try {
   const refresh = sdk.getByRole("button", { name: "刷新模型：" + sdkName });
   await refresh.click();
   await settings.getByText("已取消，未提交更改。", { exact: true }).waitFor();
-  const defaultModel = settings.getByRole("combobox", {
-    name: "默认模型",
-    exact: true,
-  });
-  await defaultModel.selectOption("legacy-manual");
-  await settings.getByText("共享默认模型已更新。", { exact: true }).waitFor();
-  await page.waitForFunction(
-    () =>
-      document.querySelector('select[aria-label="默认模型"]')?.value ===
-      "legacy-manual",
+  assert.equal(
+    await settings
+      .getByRole("combobox", { name: "默认模型", exact: true })
+      .count(),
+    0,
   );
   assert.equal(f.seen.length, 0);
 
@@ -160,7 +155,7 @@ try {
     .click();
   assert.match(await by("composer-model").innerText(), new RegExp(edited));
   const saved = JSON.parse(await readFile(configPath, "utf8"));
-  assert.equal(saved.models.default_profile, "legacy-manual");
+  assert.equal(saved.models.default_profile, config.models.default_profile);
   for (const key of ["service", "model", "display_name", "protocol"]) {
     assert.equal(
       saved.models.profiles["legacy-manual"][key],

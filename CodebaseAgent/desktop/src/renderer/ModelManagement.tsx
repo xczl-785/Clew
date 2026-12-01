@@ -1497,15 +1497,6 @@ export function ModelManagement({
   const visibleServices = (snapshot?.services ?? []).filter(
     (service) => service.visible !== false && connected(service),
   );
-  const defaultChoices = (snapshot?.profiles ?? []).filter(
-    (profile) =>
-      profile.visible !== false &&
-      launchableCredential(profile.credentialStatus) &&
-      visibleServices.some((service) => service.id === profile.service),
-  );
-  const selectedDefault = snapshot?.defaultProfile;
-  const defaultValue =
-    defaultChoices.find((item) => item.id === selectedDefault)?.id ?? "";
   const groups = visibleServices.flatMap((service) => {
     const title = serviceName(service, snapshot!.providers);
     const profiles = snapshot!.profiles.filter(
@@ -1623,60 +1614,6 @@ export function ModelManagement({
             aria-label="模型"
             hidden={section !== "models"}
           >
-            {defaultChoices.length > 0 ? (
-              <label className="model-field model-default-profile">
-                默认模型
-                <select
-                  aria-label="默认模型"
-                  value={defaultValue}
-                  disabled={busy || !canManage}
-                  onChange={async (event) => {
-                    const next = event.currentTarget.value;
-                    const result = await run(
-                      async () => {
-                        await window.cba.setProfile(
-                          projectId,
-                          next,
-                          snapshot.version,
-                        );
-                      },
-                      "共享默认模型已更新。",
-                      (error) => {
-                        if (errorCode(error) !== "version_conflict")
-                          return false;
-                        setNotice({
-                          kind: "error",
-                          text: "配置已在其他客户端更新。请核对最新的默认模型后再选择。",
-                        });
-                        return true;
-                      },
-                    );
-                    if (
-                      result.ok ||
-                      errorCode(result.error) === "version_conflict"
-                    )
-                      await reload();
-                  }}
-                >
-                  <option value="" disabled>
-                    {selectedDefault ? "当前默认不可用" : "选择默认模型"}
-                  </option>
-                  {defaultChoices.map((profile) => (
-                    <option key={profile.id} value={profile.id}>
-                      {profile.displayName || profile.model}
-                      {" · "}
-                      {serviceName(
-                        visibleServices.find(
-                          (service) => service.id === profile.service,
-                        )!,
-                        snapshot.providers,
-                      )}
-                    </option>
-                  ))}
-                </select>
-                <small>用于新连接，不修改已经连接的会话。</small>
-              </label>
-            ) : null}
             <input
               type="search"
               className="model-visibility-search"

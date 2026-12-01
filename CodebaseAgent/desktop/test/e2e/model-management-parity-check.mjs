@@ -295,20 +295,10 @@ try {
   await settled();
   assert(await legacySdk.isVisible());
   assert.equal((await read()).profiles.length, 2);
-  const defaultModel = page.getByRole("combobox", {
-    name: "默认模型",
-    exact: true,
-  });
-  await page.evaluate(() => window.__fixture.conflict());
-  await defaultModel.selectOption("historical-sdk");
-  await settled();
-  assert.match(await pageNotice.textContent(), /配置已在其他客户端更新/);
-  assert.equal(await defaultModel.inputValue(), "");
-  await defaultModel.selectOption("historical-sdk");
-  await settled();
-  assert.equal(await defaultModel.inputValue(), "historical-sdk");
-  assert.equal((await read()).defaultProfile, "historical-sdk");
-
+  assert.equal(
+    await page.getByRole("combobox", { name: "默认模型", exact: true }).count(),
+    0,
+  );
   checks.push(
     "built-in catalog, displayed legacy SDK models and visibility remain; manual controls are absent",
   );
