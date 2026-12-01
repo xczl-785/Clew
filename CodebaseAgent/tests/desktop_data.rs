@@ -988,7 +988,16 @@ fn standalone_model_setup_bootstraps_without_project_preserves_scope_and_restore
     );
     let id = created["savedProfileId"].as_str().unwrap();
     let service = created["services"][0]["id"].as_str().unwrap();
-    assert_eq!(created["defaultProfile"], id);
+    assert!(
+        created["defaultProfile"].is_null(),
+        "first save must not set a default"
+    );
+    let unselected = c.call(json!({"op":"settings","repo":c.repo}), true);
+    assert!(
+        unselected["workingModel"].is_null(),
+        "an available model is not an implicit choice"
+    );
+    assert_eq!(unselected["profiles"][0]["id"], id);
     assert_eq!(created["services"][0]["authKind"], "none");
     assert_eq!(
         created["profiles"][0]["reasoning"],
@@ -1010,10 +1019,18 @@ fn standalone_model_setup_bootstraps_without_project_preserves_scope_and_restore
     );
     assert_eq!(old, fs::read(c.root.config_path()).unwrap());
 
+    let chosen = c.call(json!({"op":"saveModelSetup","version":created["version"],"draft":{
+        "profileId":id,"serviceId":service,"model":"fixture-generate","protocol":"responses","auth":{"kind":"keep"},"makeDefault":true
+    }}), true);
+    assert_eq!(chosen["defaultProfile"], id);
+    assert_eq!(
+        c.call(json!({"op":"settings","repo":c.repo}), true)["workingModel"]["profile"],
+        id
+    );
     let extra = json!({"serviceId":service,"model":"other-fixture","protocol":"chat_completions","auth":{"kind":"keep"},
         "contextWindowTokens":32768,"maxOutputTokens":2048,"displayName":"Other profile"});
     let extra = c.call(
-        json!({"op":"saveModelSetup","version":created["version"],"draft":extra}),
+        json!({"op":"saveModelSetup","version":chosen["version"],"draft":extra}),
         true,
     );
     let second = extra["savedProfileId"].as_str().unwrap();
@@ -1028,8 +1045,16 @@ fn standalone_model_setup_bootstraps_without_project_preserves_scope_and_restore
         )["error"]["code"],
         "shared_service_confirmation"
     );
+    let edited_extra = c.call(json!({"op":"saveModelSetup","version":extra["version"],"draft":{
+        "profileId":second,"serviceId":service,"model":"other-fixture","displayName":"Updated other profile",
+        "protocol":"chat_completions","auth":{"kind":"keep"},"makeDefault":false
+    }}), true);
+    assert_eq!(
+        edited_extra["defaultProfile"], id,
+        "editing B must preserve A"
+    );
     let reason = c.call(
-        json!({"op":"setReasoning","version":extra["version"],"profile":id,"effort":"high"}),
+        json!({"op":"setReasoning","version":edited_extra["version"],"profile":id,"effort":"high"}),
         true,
     );
     assert_eq!(
@@ -1348,7 +1373,7 @@ fn service_lifecycle_and_profile_visibility_preserve_hidden_models_until_explici
     let c = Case::new();
     let empty = c.call(json!({"op":"modelSettings"}), true);
     let initial = c.call(json!({"op":"saveModelSetup","version":empty["version"],"draft":{
-        "backend":"custom","baseUrl":"http://127.0.0.1:49123/v1","model":"fixture-first","protocol":"chat_completions","auth":{"kind":"none"}
+        "backend":"custom","baseUrl":"http://127.0.0.1:49123/v1","model":"fixture-first","protocol":"chat_completions","auth":{"kind":"none"},"makeDefault":true
     }}), true);
     let id = initial["savedProfileId"].as_str().unwrap();
     let service = initial["savedServiceId"].as_str().unwrap();

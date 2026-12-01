@@ -113,6 +113,8 @@ const missingModelSetup = (value: string) =>
   );
 const apiError = (e: unknown) => {
   const s = errText(e);
+  if (/\bmodel_unavailable\b/.test(s))
+    return "未能为这次会话准备可用模型。草稿仍在，请在输入栏选择模型，或核对接入。";
   if (missingModelSetup(s))
     return "未能为这次会话准备可用模型。草稿仍在，请核对模型和接入。";
   if (/thread_archived/.test(s)) return "此会话已归档。恢复后才能继续。";

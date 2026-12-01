@@ -358,7 +358,7 @@ function CustomServiceDialog({
     reasoningLevels: levels,
     ...(context ? { contextWindowTokens: Number(context) } : {}),
     ...(output ? { maxOutputTokens: Number(output) } : {}),
-    makeDefault: snapshot.profiles.length === 0,
+    makeDefault: false,
   });
   function failure(error: unknown) {
     if (errorCode(error) === "version_conflict") setConflict(true);
@@ -656,9 +656,7 @@ function ModelProfileDialog({
     profile?.maxOutputTokens?.toString() ?? "",
   );
   const [makeDefault, setMakeDefault] = useState(
-    profile
-      ? profile.id === snapshot.defaultProfile
-      : snapshot.profiles.length === 0,
+    !!profile && profile.id === snapshot.defaultProfile,
   );
   const [levels, setLevels] = useState(
     profile?.reasoningSource === "declared"
@@ -701,7 +699,7 @@ function ModelProfileDialog({
                 serviceId: service.id,
                 ...(profile ? { profileId: profile.id } : {}),
                 model,
-                displayName: name,
+                ...(name.trim() ? { displayName: name } : {}),
                 protocol,
                 auth: { kind: "keep" },
                 makeDefault,
@@ -813,7 +811,6 @@ function ModelProfileDialog({
               <input
                 type="checkbox"
                 checked={makeDefault}
-                disabled={!snapshot.profiles.length}
                 onChange={(e) => setMakeDefault(e.target.checked)}
               />
               设为共享默认模型

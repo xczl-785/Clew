@@ -600,10 +600,9 @@ pub(super) fn save(
         return Err("shared_service_confirmation");
     }
     let profile = configure_profile(&draft, &service, &service_id, old_profile)?;
-    let first_profile = document.models.profiles.is_empty();
     document.models.services.insert(service_id.clone(), service);
     document.models.profiles.insert(profile_id.clone(), profile);
-    if first_profile || draft.make_default {
+    if draft.make_default {
         document.models.default_profile = Some(profile_id.clone());
     }
     AppConfig::from_document_text(&document).map_err(|_| "invalid_model_setup")?;
