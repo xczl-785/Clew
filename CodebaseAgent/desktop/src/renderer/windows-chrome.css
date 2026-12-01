@@ -18,90 +18,29 @@
   padding-top: max(48px, var(--cba-caption-bottom));
 }
 
+/* The native buttons occupy a top strip. Workbench and review headers live
+ * entirely below it, even when the right pane is opened or the window stacks. */
 :root[data-cba-window-chrome="inline"] {
-  --desk-titlebar: max(48px, var(--cba-caption-bottom));
+  --cba-caption-strip: max(36px, var(--cba-caption-bottom));
 }
-
-/* The rightmost part of the existing top row yields to the system buttons. */
-:root[data-cba-window-chrome="inline"]
-  .app:not(.review-on)
-  .conversation
-  .thread-head {
-  padding-right: calc(16px + var(--cba-caption-right));
+:root[data-cba-window-chrome="inline"] #root {
+  position: relative;
+  padding-block-start: var(--cba-caption-strip);
+}
+:root[data-cba-window-chrome="inline"] #root::before {
+  position: absolute;
+  inset: 0 var(--cba-caption-right) auto 0;
+  height: var(--cba-caption-strip);
+  content: "";
 }
 :root[data-cba-window-chrome="inline"]
-  .app.review-on
-  .review-polish
-  .review-bar {
-  height: var(--desk-titlebar);
-  padding-right: calc(12px + var(--cba-caption-right));
-}
-
-/* Drag only inert presentation surfaces, not controls, splitters, input,
- * or the app underneath a native HTML dialog or open narrow drawer. */
-:root[data-cba-window-chrome="inline"]
-  .app:where(:not([data-nav-drawer="true"]):not(:has(dialog:modal)))
-  .thread-head
-  .title-block,
-:root[data-cba-window-chrome="inline"]
-  .app:where(:not([data-nav-drawer="true"]):not(:has(dialog:modal)))
-  .nav-chrome,
-:root[data-cba-window-chrome="inline"]
-  .app:where(:not([data-nav-drawer="true"]):not(:has(dialog:modal)))
-  .review-bar
-  .grow {
-  align-self: stretch;
-  align-items: center;
+  #root:not(:has([data-nav-drawer="true"], dialog:modal))::before {
   app-region: drag;
   user-select: none;
 }
-:root[data-cba-window-chrome="inline"]
-  :is(.sidebar-toggle, .thread-actions, .splitter, .review-bar button) {
+/* Keep the sidebar switch in the strip, above the app headers, and preserve
+ * the same DOM/keyboard owner in both docked and drawer layouts. */
+:root[data-cba-window-chrome="inline"] .app .sidebar-toggle {
+  inset-block-start: calc((var(--cba-caption-strip) + 30px) / -2);
   app-region: no-drag;
-}
-
-@media (min-width: 751px) {
-  /* The review split can shrink to 250px. Keep both actions available at
-   * that size even at the largest inline caption reservation. */
-  @container (max-width: 320px) {
-    :root[data-cba-window-chrome="inline"]
-      .app.review-on
-      .review-polish
-      .review-bar {
-      padding-left: 8px;
-      padding-right: calc(8px + var(--cba-caption-right));
-    }
-    :root[data-cba-window-chrome="inline"]
-      .app.review-on
-      .review-bar
-      .review-tab {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-    }
-    :root[data-cba-window-chrome="inline"] .app.review-on .review-bar .ib {
-      width: 26px;
-    }
-  }
-}
-
-@media (max-width: 750px) {
-  :root[data-cba-window-chrome="inline"]
-    .app.review-on
-    .review-polish
-    .review-bar {
-    height: max(36px, var(--cba-caption-bottom));
-  }
-  /* The lower conversation header in the stacked review is not a caption. */
-  :root[data-cba-window-chrome="inline"]
-    .app.review-on
-    .thread-head
-    .title-block {
-    app-region: no-drag;
-    user-select: auto;
-    align-self: auto;
-    align-items: baseline;
-  }
 }

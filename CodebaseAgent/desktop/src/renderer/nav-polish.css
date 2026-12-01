@@ -7,7 +7,7 @@
   --nav-hover: light-dark(#efefef, #292929);
   --nav-selected: light-dark(#eaeaea, #343434);
   --nav-row-height: 30px;
-  --nav-content-inset: 28px;
+  --nav-content-inset: 34px;
   --nav-action-width: 26px;
   background: var(--nav-paper);
   border-color: var(--nav-edge);
@@ -119,22 +119,13 @@
   color: var(--nav-secondary);
 }
 .nav-workbench .thread-list {
-  position: relative;
   margin: 1px 0 0;
   padding: 0;
   border: 0;
 }
-.nav-workbench .thread-list::before {
-  position: absolute;
-  inset: 2px auto 2px 11px;
-  width: 1px;
-  background: var(--nav-edge);
-  content: "";
-  pointer-events: none;
-}
 .nav-workbench .nav-thread-wrap {
   grid-template-columns: minmax(0, 1fr) var(--nav-action-width);
-  margin: 1px 0 1px 21px;
+  margin: 1px 0;
 }
 .nav-workbench .nav-thread-wrap.active {
   background: var(--nav-selected);
@@ -146,7 +137,7 @@
   min-width: 0;
   min-height: var(--nav-row-height);
   gap: 4px;
-  padding: 4px 1px 4px 7px;
+  padding: 4px 1px 4px var(--nav-content-inset);
   background: transparent;
   color: var(--nav-secondary);
   font-size: 13px;

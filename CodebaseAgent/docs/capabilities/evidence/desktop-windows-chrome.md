@@ -1,11 +1,11 @@
 # CBA Desktop：Windows 原生窗口菜单栏
 
-## 当前切片：合并顶栏，不替换系统按钮
+## 当前布局：系统窗控与会话工具分行
 
-Windows 普通主题默认使用 Electron 的原生 Window Controls Overlay：不再重复显示系统标题和会话标题两行，最小化、最大化/还原和关闭仍由 Electron/Windows 提供。保留 Edit / Window 菜单及快捷键；菜单行默认隐藏、独立按下再释放 Alt 可调出。macOS、Linux、窗体关闭保存、preload 及 Agent 执行/审批不变；没有手画系统按钮或引入全屏状态持久化。
+Windows 普通主题默认使用 Electron 的原生 Window Controls Overlay：系统窗控独立在顶部，会话标题与操作完整显示在下一行；最小化、最大化/还原和关闭仍由 Electron/Windows 提供。保留 Edit / Window 菜单及快捷键；菜单行默认隐藏、独立按下再释放 Alt 可调出。macOS、Linux、窗体关闭保存、preload 及 Agent 执行/审批不变；没有手画系统按钮或引入全屏状态持久化。
 
-- 不开审阅时沿用会话顶栏；并排审阅时将系统按钮安全区留在审阅右边；窄窗堆叠使用上方审阅行。首屏未报告可信几何时先将应用让到系统按钮下方，几何恢复即回到同一行。
-- 只有标题里的非交互内容与审阅标题栏留白可拖；侧栏开关、审阅动作、输入框和宽度调节仍可点；打开窄侧栏抽屉或模态时，背后窗口拖区停用。
+- 左上角沿用同一个侧栏开关，独立顶区其余空白可拖。会话和审阅均在此顶区下方，不受右侧系统按钮预留宽度挤压。首次尚未收到可信几何时先保留安全顶距。
+- 仅顶部系统区的空白处可拖；下一行标题和工具为普通内容。侧栏开关、审阅动作、输入框和宽度调节仍可点；打开窄侧栏抽屉或模态时，拖区停用。
 - 系统按钮在正常模式按当前应用主题设置前景；已运行的 Overlay 切换系统高对比时用系统背景和文字颜色。若启动时已有系统高对比、Overlay 创建报错或显式带 `--cba-native-titlebar`，则用标准 Windows 标题栏，菜单行仍由 Alt 调出。回退需完全退出重启，不修改配置或草稿。
 - 参考 [Electron 45.5.0 原生按钮例程](https://github.com/electron/electron/tree/v45.5.0/docs/fiddles/features/window-customization/custom-title-bar/native-window-controls)、[隐藏菜单参数](https://github.com/electron/electron/blob/v45.5.0/docs/api/structures/base-window-options.md)、[菜单快捷键注册](https://github.com/electron/electron/blob/v45.5.0/shell/browser/ui/views/root_view.cc#L38-L61) 与 [OpenCode 的对比主题处理](https://github.com/anomalyco/opencode/blob/dev/packages/desktop/src/main/windows/defaults.ts#L49-L81)。沿用 Electron 例程的标准 frame 选项，不照抄 OpenCode 的 frame=false。
 
@@ -60,7 +60,7 @@ try {
 
 | 验证场景 | 通过条件 |
 | --- | --- |
-| 冷启、重启和焦点归还 | 普通主题默认一行，原生三个按钮和任务栏正常，Edit / Window 不常驻。无审阅、右侧审阅、窄窗上方审阅各检查关闭按钮、侧栏开关与查找入口。带 `--cba-native-titlebar` 重启后标准标题栏恢复。 |
+| 冷启、重启和焦点归还 | 普通主题窗控独立在顶条、应用标题在下一行，原生三个按钮和任务栏正常，Edit / Window 不常驻。无审阅、右侧审阅、窄窗上方审阅各检查关闭按钮、侧栏开关与查找入口。带 `--cba-native-titlebar` 重启后标准标题栏恢复。 |
 | 单按 Alt | 实际键盘按下再释放 Alt，Edit / Window 出现并可用方向键操作。再按 Alt 或离开菜单后按系统行为收起并可回到原输入；原有菜单项目未删除。用同一份合成短文本验 Ctrl+A、Ctrl+C、Ctrl+V、Ctrl+Z（只用测试剪贴板，不截私人桌面）。 |
 | 原生系统菜单和窗口动作 | Alt+Space、标题区右键仍出现 Windows 系统菜单（不是 Edit / Window）；标题空白处拖拽和双击、最小化、最大化、还原、关窗及应用重开都正常；若可进入全屏也检查进出，不要求跨重启保存全屏。Windows 11 可比最大化悬停与 Win+Z；某些 Snap 区域受现有最小宽约束，记录 OS 设置和约束，不能把原限制归因于本改动。 |
 | 125% / 150% / 200% DPI 与高对比 | 在每个 Windows 缩放档复查 Alt、菜单可读性、系统按钮、输入与审阅；有双屏再跨不同 DPI。浅/暗、窗口未激活、运行时切换高对比以及高对比下冷启标准标题栏分别检查。最小窗标称 680×510，观察真实 OS 限制，菜单弹出后不得盖住无法操作的内容。 |

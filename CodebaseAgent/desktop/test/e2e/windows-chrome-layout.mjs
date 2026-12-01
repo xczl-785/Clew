@@ -69,14 +69,14 @@ try {
   });
   const mode = () =>
     page.locator("html").getAttribute("data-cba-window-chrome");
-  const drag = (selector) =>
-    page.locator(selector).evaluate((el) => {
-      const style = getComputedStyle(el);
+  const drag = (selector, pseudo = null) =>
+    page.locator(selector).evaluate((el, pseudo) => {
+      const style = getComputedStyle(el, pseudo);
       return (
         style.getPropertyValue("app-region") ||
         style.getPropertyValue("-webkit-app-region")
       );
-    });
+    }, pseudo);
   const setOverlay = (patch) =>
     page.evaluate((p) => {
       Object.assign(navigator.windowControlsOverlay, p);
@@ -114,23 +114,23 @@ try {
   assert.equal((await box(".app")).y, 48);
   await setOverlay({ visible: true });
   assert.equal(await mode(), "inline");
-  assert.equal((await box(".app")).y, 0);
-  assert.equal(await drag(title), "drag");
-  assert.equal(await drag(".nav-chrome"), "drag");
-  for (const selector of [
-    ".sidebar-toggle",
-    ".thread-actions",
-    ".splitter.nav",
-  ])
-    assert.equal(await drag(selector), "no-drag", selector);
+  assert.equal((await box(".app")).y, 36);
+  assert.notEqual(await drag(title), "drag");
+  assert.equal(await drag("#root", "::before"), "drag");
+  assert.equal(await drag(".sidebar-toggle"), "no-drag");
+  const toggleButton = page.locator(".sidebar-toggle");
   for (const width of [1330, 900, 680]) {
     await page.setViewportSize({ width, height: 810 });
     await setOverlay({ visible: true });
-    await constrain(".thread-actions", width, 138);
+    assert.equal((await box(".thread-head")).y, 36);
+    const actions = await box(".thread-actions");
+    assert.ok(actions.y >= 36);
+    await constrain(".thread-actions", width, 0);
     const toggle = await box(".sidebar-toggle");
     assert.equal(toggle.x, 8);
+    assert.equal(toggle.y, 3);
     assert.equal(
-      await page.locator(".sidebar-toggle").evaluate((el) => {
+      await toggleButton.evaluate((el) => {
         const r = el.getBoundingClientRect();
         return el.contains(
           document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2),
@@ -138,6 +138,7 @@ try {
       }),
       true,
     );
+    await toggleButton.click();
   }
   await page.setViewportSize({ width: 1330, height: 810 });
   await setOverlay({ visible: true });
@@ -145,28 +146,25 @@ try {
   await page.locator(".app").evaluate((app) => app.classList.add("review-on"));
   for (const colorScheme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme });
-    await constrain(close, 1330, 138);
-    assert.equal((await box(".review-bar")).y, 0);
+    await constrain(close, 1330, 0);
+    assert.equal((await box(".review-bar")).y, 36);
   }
   await page.locator("dialog").evaluate((d) => d.showModal());
-  assert.notEqual(await drag(title), "drag");
-  assert.notEqual(await drag(".nav-chrome"), "drag");
+  assert.notEqual(await drag("#root", "::before"), "drag");
   await page.locator("dialog").evaluate((d) => d.close());
 
   await page.setViewportSize({ width: 680, height: 510 });
   await setOverlay({ visible: true });
-  await constrain(close, 680, 138);
-  assert.equal((await box(".review-bar")).y, 0);
-  assert.ok((await box(".thread-head")).y > 0);
-  assert.notEqual(await drag(title), "drag");
-  assert.equal(await drag(".review-bar .grow"), "drag");
+  await constrain(close, 680, 0);
+  assert.equal((await box(".review-bar")).y, 36);
+  assert.ok((await box(".thread-head")).y > 36);
+  assert.notEqual(await drag(".review-bar .grow"), "drag");
   await page
     .locator(".app")
     .evaluate((app) => app.setAttribute("data-nav-drawer", "true"));
-  assert.notEqual(await drag(".review-bar .grow"), "drag");
-  assert.notEqual(await drag(".nav-chrome"), "drag");
+  assert.notEqual(await drag("#root", "::before"), "drag");
   await page.emulateMedia({ forcedColors: "active" });
-  await constrain(close, 680, 138);
+  await constrain(close, 680, 0);
 
   await setOverlay({ offsetX: 68 });
   assert.equal(await mode(), "inset");

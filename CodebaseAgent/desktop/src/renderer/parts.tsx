@@ -14,6 +14,7 @@ export type IconName =
   | "side"
   | "compose"
   | "folder"
+  | "folder-open"
   | "search"
   | "settings"
   | "plus"
@@ -53,6 +54,9 @@ const icons: Record<IconName, React.ReactNode> = {
   ),
   folder: (
     <path d="M3 7V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+  ),
+  "folder-open": (
+    <path d="M3 18V5a1 1 0 0 1 1-1h6l2 3h7a1 1 0 0 1 1 1v3M3 18l2.3-6.3a1 1 0 0 1 .9-.7h14.4a1 1 0 0 1 1 1.4l-2.2 6a2 2 0 0 1-1.9 1.6H5a2 2 0 0 1-2-2Z" />
   ),
   search: (
     <>

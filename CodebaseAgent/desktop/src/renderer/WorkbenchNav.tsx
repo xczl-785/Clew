@@ -417,7 +417,10 @@ export function WorkbenchNav({
                         title={disclosureLabel}
                         onClick={() => onToggleProject(p.id)}
                       >
-                        <Icon n={p.expanded ? "down" : "right"} size={12} />
+                        <Icon
+                          n={p.expanded ? "folder-open" : "folder"}
+                          size={15}
+                        />
                       </button>
                       <button
                         type="button"
