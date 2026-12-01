@@ -1,4 +1,5 @@
 //! Read-only projections of the existing skills and parent/child owners.
+//! Bundled skills are initialized by the shared catalog discovery entry.
 //! No watcher, writer, execution handle, credential or child prompt is exposed.
 use crate::{config_store::ConfigStore, desktop_data::display};
 use codebase_agent::{
@@ -52,7 +53,7 @@ fn skills_in(root: &LocalDataRoot, repo: &RepositoryBinding, home: &Path) -> Rep
         let p = &entry.package;
         json!({"name":p.name().chars().take(180).collect::<String>(),
             "description":p.short_description().chars().take(480).collect::<String>(),
-            "source":match entry.source {SkillSource::User=>"user",SkillSource::Application=>"application",SkillSource::Project=>"project",SkillSource::Extra=>"extra"},
+            "source":match entry.source {SkillSource::System=>"system",SkillSource::User=>"user",SkillSource::Application=>"application",SkillSource::Project=>"project",SkillSource::Extra=>"extra"},
             "enabled":entry.enabled,"implicit":p.allows_implicit_invocation()})
     }).collect();
     items.sort_by(|a, b| {
@@ -144,6 +145,8 @@ pub(crate) fn child_history(
 mod tests {
     use super::*;
     use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
     struct Fixture {
         base: PathBuf,
         home: PathBuf,
@@ -155,10 +158,7 @@ mod tests {
             let base = std::env::temp_dir().join(format!(
                 "cba-ext-{}-{}",
                 std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
+                NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
             ));
             fs::create_dir_all(base.join("project")).unwrap();
             let home = base.join("fixture-home");
@@ -192,8 +192,26 @@ mod tests {
         let config = json!({"skills":{"disabled":[file.canonicalize().unwrap()]}});
         fs::write(f.root.config_path(), config.to_string()).unwrap();
         let result = skills_in(&f.root, &f.repo, &f.home).unwrap();
-        assert_eq!(result["items"].as_array().unwrap().len(), 1);
-        let entry = &result["items"][0];
+        assert_eq!(result["items"].as_array().unwrap().len(), 2);
+        let entry = result["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["name"] == "cool")
+            .unwrap();
+        let system = result["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["name"] == "cba-docs")
+            .unwrap();
+        assert_eq!(system["source"], "system");
+        assert_eq!(system["enabled"], true);
+        assert!(
+            !result
+                .to_string()
+                .contains("This is the bundled documentation entry point.")
+        );
         assert_eq!(entry["source"], "project");
         assert_eq!(entry["enabled"], false);
         assert_eq!(entry["description"], "little helper");
@@ -204,6 +222,25 @@ mod tests {
                 .contains(&f.base.to_string_lossy().to_string())
         );
     }
+    #[test]
+    fn system_name_collision_is_visible_without_rebinding_desktop_selection() {
+        let f = Fixture::new();
+        let owner = f.repo.root().join(".agents/skills/cba-docs");
+        fs::create_dir_all(&owner).unwrap();
+        fs::write(
+            owner.join("SKILL.md"),
+            "---\nname: cba-docs\ndescription: Project docs\n---\nProject body",
+        )
+        .unwrap();
+        let result = skills_in(&f.root, &f.repo, &f.home).unwrap();
+        let entries = result["items"].as_array().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().all(|entry| entry["name"] == "cba-docs"));
+        assert!(entries.iter().any(|entry| entry["source"] == "system"));
+        assert!(entries.iter().any(|entry| entry["source"] == "project"));
+        // Existing GUI name-count admission therefore offers no ambiguous insertion.
+    }
+
     #[test]
     fn child_read_is_parent_scoped_and_preserves_active_child_writer() {
         let f = Fixture::new();

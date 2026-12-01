@@ -23,6 +23,7 @@ skills-policy-saved = Skill policy saved; refresh applies it at the next safe bo
 skills-failure = Skills
 skills-discovery-unavailable = The saved Skill discovery directory is unavailable or its boundary changed. Restore that directory or start a new conversation at the repository root.
 skills-loaded = Loaded { $count } Skill method bodies; task completion is separate
+skills-source-system = bundled system
 skills-source-user = user
 skills-source-application = application
 skills-source-project = repository

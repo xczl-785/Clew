@@ -23,6 +23,7 @@ skills-policy-saved = Skill 策略已儲存，將在下一個安全邊界重新�
 skills-failure = Skill 選擇或讀取失敗
 skills-discovery-unavailable = 儲存的 Skills 探索目錄無法使用或邊界已改變。請還原原目錄，或在儲存庫根目錄建立新對話。
 skills-loaded = 已讀取並接納 { $count } 個 Skill 方法正文；不代表任務完成
+skills-source-system = 系統內建
 skills-source-user = 使用者
 skills-source-application = 應用資料
 skills-source-project = 繫結儲存庫
