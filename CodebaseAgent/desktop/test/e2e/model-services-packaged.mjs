@@ -195,8 +195,25 @@ try {
   checks.push(
     "actual packaged host saved protected service through private pipe; no fake profile",
   );
+  assert.equal(
+    await service()
+      .getByRole("button", { name: "刷新模型", exact: true })
+      .count(),
+    0,
+  );
   await service()
-    .getByRole("button", { name: "刷新模型", exact: true })
+    .getByRole("button", { name: "查看模型", exact: true })
+    .click();
+  const refresh = page.getByRole("button", { name: /^刷新模型：OpenAI/ });
+  assert(await refresh.evaluate((node) => node === document.activeElement));
+  assert.equal(
+    JSON.parse(await readFile(fixtureState, "utf8")).refreshCount,
+    undefined,
+  );
+  await refresh.click();
+  await page
+    .getByRole("group", { name: "模型与服务分类" })
+    .getByRole("button", { name: "服务", exact: true })
     .click();
   await service().getByRole("button", { name: "重试", exact: true }).waitFor();
   await shot("03-catalog-failure");
@@ -219,6 +236,18 @@ try {
     .getByRole("group", { name: "模型与服务分类" })
     .getByRole("button", { name: "服务", exact: true })
     .click();
+  assert.equal(
+    await service()
+      .getByRole("button", { name: "查看模型", exact: true })
+      .count(),
+    0,
+  );
+  assert.equal(
+    await service()
+      .getByRole("button", { name: "刷新模型", exact: true })
+      .count(),
+    0,
+  );
   await page.getByTestId("model-management-add").click();
   const modal = page.getByRole("dialog", {
     name: "添加自定义服务",

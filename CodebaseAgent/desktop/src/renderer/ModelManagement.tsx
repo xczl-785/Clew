@@ -921,6 +921,7 @@ function ModelVisibilityGroup({
   searchKey,
   busy,
   catalogError,
+  focusRefresh,
   refresh,
   toggle,
   manage,
@@ -932,12 +933,17 @@ function ModelVisibilityGroup({
   searchKey: string;
   busy: boolean;
   catalogError?: string | null;
+  focusRefresh: boolean;
   refresh: () => void;
   toggle: (profile: Profile) => void;
   manage: (profile?: Profile) => void;
   probe: (profile: Profile) => void;
 }) {
   const id = useId();
+  const refreshButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (focusRefresh) refreshButton.current?.focus();
+  }, [focusRefresh]);
   const [collapsedAt, setCollapsedAt] = useState<string>();
   const expanded = collapsedAt !== searchKey;
   const [manualId, setManualId] = useState("");
@@ -976,6 +982,7 @@ function ModelVisibilityGroup({
               type="button"
               className="secondary"
               disabled={busy || service.catalogLoading}
+              ref={refreshButton}
               aria-label={`刷新模型：${title}`}
               onClick={refresh}
             >
@@ -1109,6 +1116,7 @@ export function ModelManagement({
 }) {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [section, setSection] = useState<"models" | "services">("models");
+  const [catalogJump, setCatalogJump] = useState<string>();
   const [expanded, setExpanded] = useState<{
     id: string;
     action: "key" | "edit" | "disconnect";
@@ -1420,15 +1428,21 @@ export function ModelManagement({
         service &&
         !custom &&
         !account &&
+        service.visible !== false &&
+        !count &&
         !catalogError &&
         !service.catalogLoading ? (
           <div className="model-service-note">
             <button
               className="plain"
               type="button"
-              onClick={() => void action(service, "refresh")}
+              onClick={() => {
+                setQuery("");
+                setCatalogJump(service.id);
+                setSection("models");
+              }}
             >
-              刷新模型
+              查看模型
             </button>
           </div>
         ) : null}
@@ -1609,7 +1623,10 @@ export function ModelManagement({
                 type="button"
                 key={id}
                 aria-pressed={section === id}
-                onClick={() => setSection(id)}
+                onClick={() => {
+                  setCatalogJump(undefined);
+                  setSection(id);
+                }}
               >
                 {label}
               </button>
@@ -1635,6 +1652,9 @@ export function ModelManagement({
                 searchKey={words.join(" ")}
                 busy={busy || !canManage}
                 catalogError={catalogErrorFor(group.service)}
+                focusRefresh={
+                  section === "models" && catalogJump === group.service.id
+                }
                 refresh={() => void action(group.service, "refresh")}
                 manage={(profile) => {
                   profileOrigin.current = document.activeElement as HTMLElement;

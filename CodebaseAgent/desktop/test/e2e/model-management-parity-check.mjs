@@ -172,10 +172,13 @@ try {
     0,
   );
   assert.equal((await calls()).filter((c) => c[0] === "saveModel").length, 0);
-  assert(
-    await deep
-      .getByRole("button", { name: "刷新模型", exact: true })
-      .isVisible(),
+  const deepRefresh = page.getByRole("button", {
+    name: "刷新模型：DeepSeek",
+    exact: true,
+  });
+  assert.equal(
+    await deep.getByRole("button", { name: "刷新模型", exact: true }).count(),
+    0,
   );
   checks.push(
     "fixed service is password-only; save creates a real zero-model service and no network request",
@@ -183,8 +186,17 @@ try {
   await page.screenshot({
     path: path.join(artifacts, "services-zero-model.png"),
   });
-  await deep.getByRole("button", { name: "刷新模型", exact: true }).click();
+  await deep.getByRole("button", { name: "查看模型", exact: true }).click();
+  assert(await deepRefresh.isVisible());
+  assert(await deepRefresh.evaluate((node) => node === document.activeElement));
+  assert.equal(
+    (await calls()).filter((c) => c[0] === "serviceAction").length,
+    0,
+    "navigation alone does not request the catalog",
+  );
+  await deepRefresh.click();
   await settled();
+  await services();
   assert(
     await deep
       .getByText("密钥已保存 · 模型列表读取失败", { exact: true })
@@ -223,11 +235,7 @@ try {
   await page.evaluate(() =>
     window.__fixture.refreshException("catalog_timeout"),
   );
-  const refreshModels = page.getByRole("button", {
-    name: "刷新模型：DeepSeek",
-    exact: true,
-  });
-  await refreshModels.click();
+  await deepRefresh.click();
   await settled();
   assert(
     await page
@@ -236,7 +244,12 @@ try {
       .isVisible(),
   );
   assert.equal(await pageNotice.count(), 0);
-  await refreshModels.click();
+  assert.equal(
+    (await read()).profiles.length,
+    1,
+    "failed refresh keeps existing models",
+  );
+  await deepRefresh.click();
   await settled();
   assert.equal(await page.locator(".model-catalog-message").count(), 0);
   checks.push(
@@ -245,7 +258,9 @@ try {
   const visibility = page.getByRole("switch", {
     name: "在模型选择中显示 Fixture Model",
   });
-  assert(await page.getByText("思考选项 高 / 最高", { exact: true }).isVisible());
+  assert(
+    await page.getByText("思考选项 高 / 最高", { exact: true }).isVisible(),
+  );
   await visibility.click();
   await settled();
   assert.equal(await visibility.getAttribute("aria-checked"), "false");
@@ -448,18 +463,45 @@ try {
   await page.evaluate(() => window.__fixture.connectTwoSdks());
   await settled();
   await services();
-  const refreshService = (backend) =>
-    page
-      .locator(`[data-backend="${backend}"]`)
-      .getByRole("button", { name: "刷新模型", exact: true });
-  for (const backend of ["deepseek", "openai"]) {
-    await refreshService(backend).click();
+  const refreshService = (title) =>
+    page.getByRole("button", { name: `刷新模型：${title}`, exact: true });
+  const deepService = page.locator('[data-backend="deepseek"]');
+  const openaiService = page.locator('[data-backend="openai"]');
+  const deepJump = deepService.getByRole("button", {
+    name: "查看模型",
+    exact: true,
+  });
+  const openaiJump = openaiService.getByRole("button", {
+    name: "查看模型",
+    exact: true,
+  });
+  assert.equal(
+    await deepJump.count(),
+    0,
+    "known model needs no repeated action",
+  );
+  assert(await openaiJump.isVisible());
+  await openaiJump.click();
+  assert(
+    await refreshService("OpenAI API").evaluate(
+      (node) => node === document.activeElement,
+    ),
+  );
+  for (const title of ["DeepSeek", "OpenAI API"]) {
+    await refreshService(title).click();
     await settled();
-    assert(await refreshService("deepseek").isVisible());
-    assert(await refreshService("openai").isVisible());
   }
+  assert(await refreshService("DeepSeek").isVisible());
+  assert(await refreshService("OpenAI API").isVisible());
+  await services();
+  assert.equal(await deepJump.count(), 0);
+  assert.equal(await openaiJump.count(), 0);
+  assert.equal(
+    await page.getByRole("button", { name: "刷新模型", exact: true }).count(),
+    0,
+  );
   checks.push(
-    "both SDK refresh actions stay visible after alternating refreshes",
+    "one explicit catalog location, first-time jump focuses the right group, both groups remain refreshable",
   );
   for (const revoked of [false, true]) {
     await page.evaluate(
