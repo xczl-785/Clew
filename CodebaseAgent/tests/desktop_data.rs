@@ -1619,7 +1619,7 @@ fn catalog_refresh_discards_result_after_external_configuration_change() {
 }
 
 #[test]
-fn service_actions_do_not_route_to_accounts_or_unsafe_legacy_destinations() {
+fn unsupported_account_actions_and_unsafe_legacy_destinations_are_rejected() {
     let c = Case::new();
     fs::create_dir_all(c.root.path()).unwrap();
     let mut raw: Value = serde_json::from_str(include_str!("../config.example.json")).unwrap();
@@ -1630,13 +1630,17 @@ fn service_actions_do_not_route_to_accounts_or_unsafe_legacy_destinations() {
     let state = c.call(json!({"op":"modelSettings"}), true);
     assert_ne!(state["status"], "invalid");
     let before = fs::read(c.root.config_path()).unwrap();
-    for action in ["refresh", "disconnect", "visibility", "delete"] {
+    for action in ["refresh", "visibility", "delete"] {
         let mut req = json!({"op":"modelServiceAction","version":state["version"],"serviceId":"account","action":action});
         if action == "visibility" {
             req["visible"] = json!(false);
         }
         assert_eq!(c.call(req, false)["error"]["code"], "invalid_model_setup");
     }
+    assert_eq!(
+        c.call(json!({"op":"modelServiceAction","version":state["version"],"serviceId":"account","action":"disconnect"}), false)["error"]["code"],
+        if cfg!(windows) { "invalid_model_setup" } else { "account_disconnect_failed" }
+    );
     assert_eq!(c.call(json!({"op":"modelServiceAction","version":state["version"],"serviceId":"unsafe","action":"refresh"}), false)["error"]["code"], "probe_destination");
     assert_eq!(fs::read(c.root.config_path()).unwrap(), before);
     assert!(!c.root.path().join("config.json.siwc").exists());

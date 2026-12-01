@@ -1,4 +1,5 @@
 import type { FollowUp, SendKey } from "./desktop-preferences";
+import type { ModelCredentialStatus } from "./model-credential";
 
 export type Project = { id: string; path: string; name: string };
 export type CatalogRevision = { catalog: string; project: string | null };
@@ -35,12 +36,7 @@ export type Settings = {
   profiles: {
     id: string;
     model: string;
-    credentialStatus?:
-      | "env_missing"
-      | "unverified"
-      | "not_required"
-      | "protected_configured"
-      | "unknown";
+    credentialStatus?: ModelCredentialStatus;
     displayName?: string | null;
     service?: string;
     serviceLabel?: string | null;
@@ -53,7 +49,11 @@ export type Settings = {
       effort?: string;
     }[];
     reasoningSource?:
-      "declared" | "official_reference" | "cached_account" | "unknown";
+      | "declared"
+      | "official_reference"
+      | "cached_catalog"
+      | "cached_account"
+      | "unknown";
     protocol?: string;
   }[];
   defaultProfile: string | null;
@@ -64,6 +64,7 @@ export type ModelProtocolId = "chat_completions" | "responses";
 export type ModelServiceAuth = "none" | "environment" | "protected" | "account";
 export type ModelSetup = Omit<Settings, "profiles"> & {
   status: "empty" | "configured" | "invalid";
+  accountRemoteRevoked?: boolean;
   canRestore: boolean;
   protectedStorage: boolean;
   providers: {

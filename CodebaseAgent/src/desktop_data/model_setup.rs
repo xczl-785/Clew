@@ -1,9 +1,9 @@
 //! Desktop's bounded setup projection. Configuration and credential ownership
 //! remain with the existing AppConfig, ConfigStore, and SystemCredentials.
 use super::{
-    ConfigSnapshot, ConfigStore, ConfigStoreErrorKind, LocalDataRoot, ProfileSettings,
-    ReasoningPolicy, Reply, ServiceBackend, ServiceSettings, Value, available, config_store,
-    credential_status, json, view_profiles,
+    ConfigSnapshot, ConfigStore, ConfigStoreErrorKind, CredentialStatus, LocalDataRoot,
+    ProfileSettings, ReasoningPolicy, Reply, ServiceBackend, ServiceSettings, Value, available,
+    config_store, credential_statuses, json, view_profiles,
 };
 use crate::{
     app_config::{AppConfig, Authentication, BudgetMode},
@@ -15,7 +15,10 @@ use crate::{
     model_probe::{self, ProbeKind},
     model_runtime::ModelSnapshot,
 };
-use codebase_agent::{ReasoningDeclaration, ReasoningDialect, TurnCancellation};
+use codebase_agent::{
+    ReasoningDeclaration, ReasoningDialect, TurnCancellation,
+    siwc_auth::{ConnectionStatus, SiwcConnection},
+};
 use serde::Deserialize;
 use std::path::Path;
 use url::{Host, Url};
@@ -199,10 +202,17 @@ fn providers() -> Vec<Value> {
 
 fn snapshot(store: &ConfigStore, state: &ConfigSnapshot) -> Reply {
     let configured = state.document.as_ref().ok();
+    let credentials = credential_statuses(state, store);
     let services = configured.map(|doc| {
         doc.models.services.iter().map(|(id,service)|{
             let endpoint = service.effective_url();
             let safe_endpoint = eligible_destination(endpoint);
+            let credential_status = credentials[id.as_str()];
+            let connected = match service.auth {
+                Authentication::SiwcAccount { .. } => credential_status == CredentialStatus::SiwcReady,
+                Authentication::None => false,
+                _ => true,
+            };
             json!({
                 "id":id,"backend":service.backend,"displayName":service.display_name,
                 // Older hand-written configurations can contain private URL
@@ -212,9 +222,8 @@ fn snapshot(store: &ConfigStore, state: &ConfigSnapshot) -> Reply {
                 "probeAvailable":safe_endpoint && service.backend != ServiceBackend::ChatgptSiwc,
                 "visible":service.visible,
                 "authKind":auth_kind(&service.auth),
-                "credentialStatus":credential_status(service),
-                // Configured authentication, not a provider verification result.
-                "connected":!matches!(service.auth, Authentication::None),
+                "credentialStatus":credential_status,
+                "connected":connected,
                 "catalogError":null,
                 "catalogAt":null,
                 "reasoningDialect":service.reasoning.as_ref().map(|d|d.dialect),
@@ -223,15 +232,15 @@ fn snapshot(store: &ConfigStore, state: &ConfigSnapshot) -> Reply {
         }).collect::<Vec<_>>()
     }).unwrap_or_default();
     let mut result = if let Some(doc) = configured {
-        let has_visible_siwc = doc
-            .models
-            .services
-            .values()
-            .any(|s| s.visible && s.backend == ServiceBackend::ChatgptSiwc);
-        let metadata = has_visible_siwc
-            .then(|| store.desktop_model_memory())
-            .flatten();
-        view_profiles(state, store, metadata.as_ref(), true)?
+        let metadata = super::desktop_model_memory(doc, store);
+        view_profiles(
+            state,
+            store,
+            metadata.as_ref(),
+            true,
+            &SystemCredentials,
+            &credentials,
+        )?
     } else {
         json!({"profiles":[],"defaultProfile":null,"permission":"ask","version":state.desktop_revision()})
     };
@@ -699,10 +708,34 @@ pub(super) async fn service_action(
         .services
         .get(id)
         .ok_or("invalid_model_setup")?;
-    if service.backend == ServiceBackend::ChatgptSiwc
-        || (visible.is_some() && !matches!(action, ServiceAction::Visibility))
-    {
+    if visible.is_some() && !matches!(action, ServiceAction::Visibility) {
         return Err("invalid_model_setup");
+    }
+    if service.backend == ServiceBackend::ChatgptSiwc {
+        let (ServiceAction::Disconnect, Authentication::SiwcAccount { registration }) =
+            (action, &service.auth)
+        else {
+            return Err("invalid_model_setup");
+        };
+        store
+            .ensure_writable()
+            .map_err(|error| save_error(error.kind))?;
+        let accounts_root = crate::siwc_management::accounts_root(store.path());
+        if SiwcConnection::stored_status(&accounts_root, registration)
+            .map_err(|_| "account_disconnect_failed")?
+            == ConnectionStatus::SignedOut
+        {
+            return Err("invalid_model_setup");
+        }
+        let account = SiwcConnection::new(accounts_root, registration.clone())
+            .map_err(|_| "account_disconnect_failed")?;
+        let outcome = account
+            .disconnect()
+            .await
+            .map_err(|_| "account_disconnect_failed")?;
+        let mut reply = inspect(root, repo)?;
+        reply["accountRemoteRevoked"] = json!(outcome.remote_revoked);
+        return Ok(reply);
     }
     if matches!(action, ServiceAction::Refresh) && !eligible_destination(service.effective_url()) {
         return Err("probe_destination");

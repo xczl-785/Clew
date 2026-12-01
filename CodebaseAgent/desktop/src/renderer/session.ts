@@ -123,6 +123,7 @@ export function detail(v: unknown): string {
   }
 }
 const failureHints = new Map([
+  ["siwc_usage_limit", "ChatGPT 共享用量已达上限。"],
   ["model_auth", "模型服务未接受当前认证。请检查模型接入。"],
   ["model_rate_limited", "模型服务限制了本次请求。请稍后再试。"],
   ["model_reasoning", "模型服务未接受当前思考等级。请检查配置。"],

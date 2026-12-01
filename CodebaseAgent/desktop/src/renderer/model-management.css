@@ -209,6 +209,10 @@
 .model-management .model-visibility-group li + li {
   border-top: 1px solid var(--model-line);
 }
+.model-management .model-visibility-effort {
+  display: block;
+  color: var(--model-muted);
+}
 .model-management .model-visibility-switch {
   position: relative;
   flex: none;

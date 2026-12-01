@@ -311,6 +311,9 @@ function checkedSetup(raw: unknown): ModelSetup {
       "baseUrl",
       "protocols",
     ]),
+    ...(typeof raw.accountRemoteRevoked === "boolean"
+      ? { accountRemoteRevoked: raw.accountRemoteRevoked }
+      : {}),
   } as ModelSetup;
 }
 
@@ -636,7 +639,8 @@ export function createModelSetupHandlers(input: {
       return exclusive(async () => {
         const setup = await versioned(repo, version),
           service = setup.services.find((s) => s.id === serviceId);
-        if (!service || service.authKind === "account")
+        const account = service?.authKind === "account";
+        if (!service || (account && action !== "disconnect"))
           throw Error("invalid_model_setup");
         if (action === "refresh") {
           const endpoint = checkedModelEndpoint(service.baseUrl);
@@ -646,6 +650,11 @@ export function createModelSetupHandlers(input: {
               "\n" +
               endpoint.pathname +
               "\n会使用已保存凭据请求模型目录。不发送对话或项目内容。",
+          );
+        } else if (account) {
+          await confirm(
+            "断开此 ChatGPT 账号？",
+            "会清除本地授权并尝试撤销远端授权。该账号下的模型配置和会话历史会保留。",
           );
         } else if (action === "disconnect" || action === "delete") {
           const profiles = setup.profiles.filter(

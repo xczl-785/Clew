@@ -4,7 +4,7 @@ use crate::{HistoryEntry, ReasoningOptions, ReasoningPolicy};
 use serde_json::json;
 use std::time::Duration;
 
-fn config(url: &str) -> SdkModelConfig {
+fn config(url: &str, policy: ReasoningPolicy) -> SdkModelConfig {
     SdkModelConfig::new(
         SdkProvider::OpenCodeGo,
         ConfiguredModelConfig::new(
@@ -20,7 +20,7 @@ fn config(url: &str) -> SdkModelConfig {
         .with_protocol(ModelProtocol::Responses)
         .with_reasoning(ReasoningOptions {
             dialect: None,
-            policy: ReasoningPolicy::ServiceDefault,
+            policy,
         })
         .unwrap(),
     )
@@ -35,7 +35,10 @@ fn response() -> String {
 
 #[tokio::test]
 async fn go_requires_thread_identity_before_attempting_a_generation() {
-    let mut model = ProductionModel::new(ProductionModelConfig::Sdk(config("http://127.0.0.1:9/")));
+    let mut model = ProductionModel::new(ProductionModelConfig::Sdk(config(
+        "http://127.0.0.1:9/",
+        ReasoningPolicy::ServiceDefault,
+    )));
     let error = model
         .sample(ModelRequest::new("instructions".into(), vec![], vec![]))
         .await
@@ -47,7 +50,6 @@ async fn go_requires_thread_identity_before_attempting_a_generation() {
 #[tokio::test]
 async fn go_generation_uses_gateway_path_own_ua_and_thread_session_across_model_instances() {
     let (url, worker) = mock_sse_sequence(vec![response(), response()]);
-    let frozen = config(&url);
     let request = ModelRequest::new(
         "instructions".into(),
         vec![HistoryEntry::UserMessage("hello".into())],
@@ -55,8 +57,13 @@ async fn go_generation_uses_gateway_path_own_ua_and_thread_session_across_model_
     )
     .with_conversation_thread_id(Some("thread-main".into()))
     .with_cache_root_thread_id(Some("different-cache-root".into()));
-    for _ in 0..2 {
-        let mut model = ProductionModel::new(ProductionModelConfig::Sdk(frozen.clone()));
+    for policy in [
+        ReasoningPolicy::ServiceDefault,
+        ReasoningPolicy::Enabled {
+            effort: Some("max".to_owned()),
+        },
+    ] {
+        let mut model = ProductionModel::new(ProductionModelConfig::Sdk(config(&url, policy)));
         let (reply, usage) = model
             .sample_with_usage(request.clone())
             .await
@@ -70,7 +77,9 @@ async fn go_generation_uses_gateway_path_own_ua_and_thread_session_across_model_
         );
         assert_eq!(usage.unwrap().input_tokens(), 12);
     }
-    for (headers, body) in worker.join().unwrap() {
+    for ((headers, body), expected_effort) in
+        worker.join().unwrap().into_iter().zip([None, Some("max")])
+    {
         let headers = headers.to_ascii_lowercase();
         assert!(headers.starts_with("post /custom/v1/openai/v1/responses "));
         assert!(headers.contains("x-opencode-session: thread-main\r\n"));
@@ -81,7 +90,11 @@ async fn go_generation_uses_gateway_path_own_ua_and_thread_session_across_model_
         assert!(headers.contains("authorization: bearer fixture-go-key"));
         assert!(!headers.contains("different-cache-root"));
         assert!(body.get("prompt_cache_key").is_none());
-        assert!(body.get("reasoning").is_none());
+        assert_eq!(
+            body.pointer("/reasoning/effort")
+                .and_then(serde_json::Value::as_str),
+            expected_effort
+        );
         assert_eq!(body["model"], "gateway-model");
     }
 }

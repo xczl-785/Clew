@@ -32,13 +32,14 @@ import {createRoot} from 'react-dom/client';
 import {ModelManagement} from ${JSON.stringify(path.join(desktop, "src/renderer/ModelManagement.tsx"))};
 const initial = { version:'v1', permission:'ask', status:'empty', canRestore:false, protectedStorage:true, defaultProfile:null,
  providers:[{backend:'openai',label:'OpenAI API SDK',baseUrl:'https://api.example.test/v1',protocols:['responses']},{backend:'deepseek',label:'DeepSeek SDK',baseUrl:'https://deep.example.test/v1',protocols:['chat_completions','responses']},{backend:'custom',label:'Custom',baseUrl:null,protocols:['responses','chat_completions']}], services:[], profiles:[] };
-let state = structuredClone(initial), rev=1, conflict=false, failCatalog=true, refreshException;
+let state = structuredClone(initial), rev=1, conflict=false, failCatalog=true, refreshException, remoteRevoked=false;
 const calls=[];
 function result() { return structuredClone(state); }
 function bump() { state.version='v'+(++rev); state.status='configured'; return result(); }
 function check(version) { if(conflict){conflict=false; bump();throw Error('version_conflict');} if(version!==state.version)throw Error('version_conflict'); }
 window.cba={
  modelSettings: async()=>{calls.push(['read']); return result();},
+ openWebLink: async(url)=>{calls.push(['openWebLink',url]);},
  saveModelService: async(project,version,draft)=>{ calls.push(['saveService',structuredClone(draft)]);check(version);
  let service=state.services.find(s=>s.id===draft.serviceId);
  if(!service){service={id:'service-'+draft.backend,backend:draft.backend,displayName:null,baseUrl:state.providers.find(p=>p.backend===draft.backend).baseUrl,authKind:'protected',probeAvailable:true,visible:true,reasoningDialect:null,reasoningLevels:[],connected:true,credentialStatus:'protected_configured'};state.services.push(service);}
@@ -47,8 +48,12 @@ window.cba={
  if(draft.auth.kind==='protected'){service.authKind='protected';service.connected=true;service.credentialStatus='protected_configured';}
  return {...bump(),savedServiceId:service.id}; },
  modelServiceAction: async(project,version,action)=>{calls.push(['serviceAction',structuredClone(action)]);check(version); const s=state.services.find(s=>s.id===action.serviceId);
- if(action.action==='refresh'){if(refreshException){const code=refreshException;refreshException=undefined;throw Error(code);}for(const other of state.services){if(other!==s)delete other.catalogAt;}if(failCatalog){failCatalog=false;s.catalogError='Synthetic catalog unavailable';}else{delete s.catalogError;s.catalogAt='2026-11-30T10:00:00Z';if(!state.profiles.some(p=>p.service===s.id))state.profiles.push({id:'fetched-'+s.id,service:s.id,model:'fixture-model',displayName:'Fixture Model',visible:true,protocol:'responses',contextWindowTokens:32000,maxOutputTokens:4000});}}
- if(action.action==='disconnect'){s.connected=false;s.authKind='none';s.credentialStatus='unknown';}
+ if(action.action==='refresh'){if(refreshException){const code=refreshException;refreshException=undefined;throw Error(code);}for(const other of state.services){if(other!==s)delete other.catalogAt;}if(failCatalog){failCatalog=false;s.catalogError='Synthetic catalog unavailable';}else{delete s.catalogError;s.catalogAt='2026-11-30T10:00:00Z';if(!state.profiles.some(p=>p.service===s.id))state.profiles.push({id:'fetched-'+s.id,service:s.id,model:'fixture-model',displayName:'Fixture Model',visible:true,protocol:'responses',contextWindowTokens:32000,maxOutputTokens:4000,reasoningChoices:[{value:'service_default',mode:'service_default'},{value:'high',mode:'enabled',effort:'high'},{value:'max',mode:'enabled',effort:'max'}]});}}
+ if(action.action==='disconnect'){
+   s.connected=false;
+   if(s.authKind==='account'){s.credentialStatus='siwc_signed_out';return {...result(),accountRemoteRevoked:remoteRevoked};}
+   s.authKind='none';s.credentialStatus='unknown';
+ }
  if(action.action==='visibility')s.visible=action.visible;
  if(action.action==='delete'){state.services=state.services.filter(x=>x.id!==s.id);state.profiles=state.profiles.filter(p=>p.service!==s.id);}
  return bump(); },
@@ -64,6 +69,7 @@ let epoch=0;
 const render=()=>root.render(<ModelManagement key={epoch} embedded close={()=>{}} accepted={()=>{}}/>);
 window.__fixture={calls,state:()=>result(),refreshException:code=>{refreshException=code},conflict:()=>{conflict=true},remount:()=>{epoch++;render()}, addLegacy:()=>{state.services.push({id:'legacy',backend:'custom',displayName:'Legacy Custom',baseUrl:'https://legacy.example.test/v1',authKind:'environment',credentialStatus:'unverified',connected:true,visible:true,probeAvailable:true,reasoningDialect:null,reasoningLevels:[]});bump();epoch++;render();}};
 window.__fixture.connectTwoSdks=()=>{const deep=state.services.find(s=>s.backend==='deepseek');Object.assign(deep,{authKind:'protected',connected:true,credentialStatus:'protected_configured',catalogAt:null});state.services.push({...deep,id:'service-openai',backend:'openai',baseUrl:state.providers[0].baseUrl});bump();epoch++;render();};
+window.__fixture.connectAccount=(revoked)=>{remoteRevoked=revoked;state.services=state.services.filter(s=>s.id!=='account');state.services.push({id:'account',backend:'chatgpt_siwc',displayName:'ChatGPT fixture',authKind:'account',credentialStatus:'siwc_ready',connected:true,visible:true});epoch++;render();};
 render();`;
 await build({
   stdin: { contents: fixture, loader: "tsx", resolveDir: desktop },
@@ -239,6 +245,7 @@ try {
   const visibility = page.getByRole("switch", {
     name: "在模型选择中显示 Fixture Model",
   });
+  assert(await page.getByText("思考选项 高 / 最高", { exact: true }).isVisible());
   await visibility.click();
   await settled();
   assert.equal(await visibility.getAttribute("aria-checked"), "false");
@@ -453,6 +460,43 @@ try {
   }
   checks.push(
     "both SDK refresh actions stay visible after alternating refreshes",
+  );
+  for (const revoked of [false, true]) {
+    await page.evaluate(
+      (value) => window.__fixture.connectAccount(value),
+      revoked,
+    );
+    await settled();
+    await services();
+    const account = page.locator('[data-service="account"]');
+    await account.getByRole("button", { name: "断开", exact: true }).click();
+    assert.equal(
+      (await read()).services.find((s) => s.id === "account").connected,
+      true,
+    );
+    await account
+      .getByRole("button", { name: "确认断开", exact: true })
+      .click();
+    await settled();
+    assert.equal(
+      await account.getByRole("button", { name: "断开", exact: true }).count(),
+      0,
+    );
+    const usage = page.getByRole("button", { name: "管理用量", exact: true });
+    assert.equal(await usage.count(), revoked ? 0 : 1);
+    await page
+      .getByText(revoked ? "账号已断开。" : /远端撤销尚未确认/)
+      .waitFor();
+    if (!revoked) {
+      await usage.click();
+      assert.deepEqual((await calls()).at(-1), [
+        "openWebLink",
+        "https://chatgpt.com/settings/usage",
+      ]);
+    }
+  }
+  checks.push(
+    "account disconnect distinguishes confirmed and unconfirmed remote revocation",
   );
   assert.deepEqual(errors, []);
   await writeFile(

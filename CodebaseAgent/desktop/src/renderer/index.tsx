@@ -53,6 +53,7 @@ import {
 import { ReviewPane, errText } from "./review";
 import { ConversationFindBar, useConversationFind } from "./conversation-find";
 import { UsagePanel } from "./UsagePanel";
+import { ManageSiwcUsage } from "./rich";
 import {
   appendThreadPages,
   catalogKey,
@@ -768,6 +769,7 @@ function Conversation({
                       ? "再次发送前，先核对本轮已产生的改动。"
                       : ""}
                   </p>
+                  {s.failureKind === "siwc_usage_limit" && <ManageSiwcUsage />}
                   {!draft && !lockedHistory && s.initialInput && (
                     <button
                       className="link"

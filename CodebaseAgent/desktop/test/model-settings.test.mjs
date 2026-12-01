@@ -121,6 +121,47 @@ test("connection destinations accept HTTPS and only two HTTP loopback literals",
   }
 });
 
+test("account disconnect confirms the selected service and returns only the revocation outcome", async () => {
+  const operations = [];
+  const dialogs = [];
+  const account = { ...service, backend: "chatgpt_siwc", authKind: "account" };
+  const f = fixture({
+    query: async (request) => {
+      operations.push(request);
+      return {
+        ...state,
+        services: [account],
+        ...(request.op === "modelServiceAction"
+          ? { accountRemoteRevoked: false, token: "SYNTHETIC-PRIVATE" }
+          : {}),
+      };
+    },
+    confirm: async (message) => dialogs.push(message),
+  });
+  await assert.rejects(
+    f.handlers.modelServiceAction(undefined, "v1", {
+      serviceId: "s",
+      action: "refresh",
+    }),
+    /invalid_model_setup/,
+  );
+  assert.deepEqual(dialogs, []);
+  const answer = await f.handlers.modelServiceAction(undefined, "v1", {
+    serviceId: "s",
+    action: "disconnect",
+  });
+  assert.deepEqual(dialogs, ["断开此 ChatGPT 账号？"]);
+  assert.deepEqual(operations.at(-1), {
+    op: "modelServiceAction",
+    repo: undefined,
+    version: "v1",
+    serviceId: "s",
+    action: "disconnect",
+  });
+  assert.equal(answer.accountRemoteRevoked, false);
+  assert.equal("token" in answer, false);
+});
+
 test("no-project settings use fixed scope; a probe is bound to saved profile, version and confirmation", async () => {
   const f = fixture();
   assert.equal((await f.handlers.modelSettings()).version, "v1");

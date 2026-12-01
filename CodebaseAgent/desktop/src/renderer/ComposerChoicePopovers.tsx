@@ -7,6 +7,10 @@ import React, {
   type RefObject,
 } from "react";
 import type { Settings } from "../shared";
+import {
+  accountCredentialProblem,
+  launchableCredential,
+} from "../model-credential";
 import { Icon } from "./parts";
 import { reasoningLabel } from "./composer-reasoning";
 import "./composer-choice-popovers.css";
@@ -24,14 +28,11 @@ const PERMISSIONS = [
 ] as const;
 export const knownPermission = (value: string): value is PermissionMode =>
   PERMISSIONS.some((p) => p.id === value);
-const canChoose = (p: Profile) =>
-  p.credentialStatus === "not_required" ||
-  p.credentialStatus === "unverified" ||
-  p.credentialStatus === "protected_configured";
 const reason = (p: Profile) =>
-  p.credentialStatus === "env_missing"
+  accountCredentialProblem(p.credentialStatus) ??
+  (p.credentialStatus === "env_missing"
     ? "缺少所需的环境凭据"
-    : "桌面未能确认凭据";
+    : "桌面未能确认凭据");
 const normalize = (s: string) => s.trim().toLocaleLowerCase();
 // The host focuses an empty shell while settings load; only replace that focus.
 function useFocusWhenReady<T extends HTMLElement>(ref: RefObject<T | null>) {
@@ -94,7 +95,7 @@ export function LaunchModelChoices({
       )
         continue;
       const choice = { id: p.id, label: title };
-      if (!canChoose(p)) {
+      if (!launchableCredential(p.credentialStatus)) {
         unavailable.push({ ...choice, detail: reason(p) });
         continue;
       }
@@ -137,7 +138,10 @@ export function LaunchModelChoices({
         );
   const active = items[activeIndex];
   const selectedProfile = selected && profiles.find((p) => p.id === selected);
-  const stale = selected && (!selectedProfile || !canChoose(selectedProfile));
+  const stale =
+    selected &&
+    (!selectedProfile ||
+      !launchableCredential(selectedProfile.credentialStatus));
 
   const keys = (
     event: React.KeyboardEvent<HTMLInputElement | HTMLDivElement>,

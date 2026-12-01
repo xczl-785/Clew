@@ -89,6 +89,10 @@ pub(super) fn read(root: &Path, id: &str) -> Result<Record, SiwcAuthError> {
     }
     Ok(value)
 }
+pub(super) fn read_status(root: &Path, id: &str) -> Result<ConnectionStatus, SiwcAuthError> {
+    safe_path(root)?;
+    Ok(read(root, id)?.status)
+}
 pub(super) fn save(root: &Path, id: &str, record: &Record) -> Result<(), SiwcAuthError> {
     let mut plain = serde_json::to_vec(record).map_err(|_| error(AuthErrorKind::Storage))?;
     let encrypted = protect(&plain);

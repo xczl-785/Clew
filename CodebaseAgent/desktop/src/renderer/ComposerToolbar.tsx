@@ -12,6 +12,7 @@ import React, {
 } from "react";
 import { createPortal } from "react-dom";
 import type { Project, Settings } from "../shared";
+import { accountCredentialProblem } from "../model-credential";
 import { Icon } from "./parts";
 import { formatReference } from "./Extensions";
 import {
@@ -382,7 +383,8 @@ export function ComposerToolbar({
         : settings.diagnostic === "no_visible_profile" ||
             settings.profiles.length === 0
           ? "first"
-          : sharedProfile?.credentialStatus === "env_missing"
+          : sharedProfile?.credentialStatus === "env_missing" ||
+              accountCredentialProblem(sharedProfile?.credentialStatus)
             ? "credential"
             : null,
     );

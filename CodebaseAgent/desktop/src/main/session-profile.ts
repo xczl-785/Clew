@@ -1,3 +1,5 @@
+import { launchableCredential } from "../model-credential.ts";
+
 /** A per-process choice over the existing safe settings projection, not a
  * configuration write, credential lookup, connection test, or default change. */
 export async function sessionProfile(
@@ -29,11 +31,7 @@ export async function sessionProfile(
       entry.id === requested,
   );
   if (matches.length !== 1) throw Error("model_profile_unavailable");
-  if (
-    matches[0].credentialStatus !== "unverified" &&
-    matches[0].credentialStatus !== "not_required" &&
-    matches[0].credentialStatus !== "protected_configured"
-  )
+  if (!launchableCredential(matches[0].credentialStatus))
     throw Error("model_credentials_unavailable");
   return requested;
 }

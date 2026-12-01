@@ -74,6 +74,16 @@ test("explicit startup selection uses one visible and credential-eligible profil
     { id: "empty-env", credentialStatus: "env_missing" },
     { id: "existing-keychain", credentialStatus: "unknown" },
     { id: "supported-vault", credentialStatus: "protected_configured" },
+    { id: "chatgpt-ready", credentialStatus: "siwc_ready" },
+    { id: "chatgpt-signed-out", credentialStatus: "siwc_signed_out" },
+    { id: "chatgpt-identity-only", credentialStatus: "siwc_identity_only" },
+    { id: "chatgpt-needs-login", credentialStatus: "siwc_needs_login" },
+    {
+      id: "chatgpt-refresh-uncertain",
+      credentialStatus: "siwc_refresh_uncertain",
+    },
+    { id: "chatgpt-unavailable", credentialStatus: "siwc_unavailable" },
+    { id: "chatgpt-unsupported", credentialStatus: "siwc_unsupported" },
     { id: "absent-projection" },
   ];
   let reads = 0;
@@ -103,6 +113,10 @@ test("explicit startup selection uses one visible and credential-eligible profil
     await sessionProfile("supported-vault", settings),
     "supported-vault",
   );
+  assert.equal(
+    await sessionProfile("chatgpt-ready", settings),
+    "chatgpt-ready",
+  );
   await assert.rejects(
     sessionProfile("not-visible", settings),
     /model_profile_unavailable/,
@@ -117,7 +131,17 @@ test("explicit startup selection uses one visible and credential-eligible profil
     sessionProfile("with-env", async () => null),
     /model_profile_unavailable/,
   );
-  for (const id of ["empty-env", "existing-keychain", "absent-projection"])
+  for (const id of [
+    "empty-env",
+    "existing-keychain",
+    "chatgpt-signed-out",
+    "chatgpt-identity-only",
+    "chatgpt-needs-login",
+    "chatgpt-refresh-uncertain",
+    "chatgpt-unavailable",
+    "chatgpt-unsupported",
+    "absent-projection",
+  ])
     await assert.rejects(
       sessionProfile(id, settings),
       /model_credentials_unavailable/,

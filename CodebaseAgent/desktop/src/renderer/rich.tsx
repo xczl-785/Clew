@@ -141,6 +141,10 @@ function WebLink({
     </span>
   );
 }
+
+export function ManageSiwcUsage() {
+  return <WebLink url="https://chatgpt.com/settings/usage">管理用量</WebLink>;
+}
 const renderers: Components = {
   a: ({ href, children }) => {
     const url = webURL(href);

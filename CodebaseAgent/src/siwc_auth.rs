@@ -341,6 +341,19 @@ impl SiwcConnection {
     pub fn status(&self) -> Result<ConnectionStatus, SiwcAuthError> {
         Ok(storage::read(&self.root, &self.registration_id)?.status)
     }
+    /// Read a bound registration without preparing storage or creating an HTTP client.
+    pub fn stored_status(
+        root: &Path,
+        registration: &str,
+    ) -> Result<ConnectionStatus, SiwcAuthError> {
+        if !cfg!(windows) {
+            return Err(error(AuthErrorKind::UnsupportedPlatform));
+        }
+        if !valid_id(registration) {
+            return Err(error(AuthErrorKind::Storage));
+        }
+        storage::read_status(root, registration)
+    }
     pub fn saved_connection(&self) -> Result<SavedConnection, SiwcAuthError> {
         let r = storage::read(&self.root, &self.registration_id)?;
         saved(&self.registration_id, &r).ok_or_else(|| error(AuthErrorKind::SignedOut))
@@ -647,14 +660,14 @@ impl SiwcConnection {
             storage::save(&self.root, &self.registration_id, &r)?;
             old
         };
-        let Some((client, refresh)) = old
-            .client_id
-            .as_deref()
-            .zip(old.tokens.as_ref().and_then(|t| t.refresh.as_deref()))
-        else {
+        let Some((client, tokens)) = old.client_id.as_deref().zip(old.tokens.as_ref()) else {
             return Ok(DisconnectResult {
                 remote_revoked: true,
             });
+        };
+        let (token, token_hint) = match tokens.refresh.as_deref() {
+            Some(refresh) => (refresh, "refresh_token"),
+            None => (tokens.access.as_str(), "access_token"),
         };
         let remote = async {
             let d = self.discovery().await?;
@@ -664,8 +677,8 @@ impl SiwcConnection {
                     .send(HttpRequest {
                         url: d.revocation_endpoint.clone(),
                         form: Some(form(&[
-                            ("token", refresh),
-                            ("token_type_hint", "refresh_token"),
+                            ("token", token),
+                            ("token_type_hint", token_hint),
                             ("client_id", client),
                         ])),
                     })

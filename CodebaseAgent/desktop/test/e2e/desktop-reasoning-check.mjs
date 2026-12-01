@@ -133,7 +133,7 @@ try {
   const p = (id) => safeSettings.profiles.find((x) => x.id === id);
   const values = (id) => p(id).reasoningChoices.map((x) => x.value);
   assert.equal(p("proof-saved-only").reasoningSource, "unknown");
-  assert.deepEqual(values("proof-saved-only"), []);
+  assert.deepEqual(values("proof-saved-only"), ["service_default"]);
   assert.equal(p("proof-missing").credentialStatus, "env_missing");
   assert.equal(p("proof-present").credentialStatus, "unverified");
   assert.equal(p("proof-declared").credentialStatus, "not_required");
@@ -193,11 +193,18 @@ try {
       "A valid declaration can save only future config for a missing credential; the same profile still cannot be selected to start a model and no request was made",
     );
   } else {
+    await reasoningMenu.getByText(/当前共享值：高/).waitFor();
+    assert.equal(await choices().count(), 1);
+    await choices().filter({ hasText: "默认" }).click();
     await reasoningMenu
-      .getByText(/当前共享值：高。此模型没有已声明的可调等级。/)
+      .getByText(/当前共享值：默认。此模型没有已声明的可调等级。/)
       .waitFor();
-    assert.equal(await choices().count(), 0);
-    await shot("01-unknown-saved-value-readonly");
+    assert.equal(
+      (await cfg()).models.profiles["proof-saved-only"].reasoning.mode,
+      "service_default",
+    );
+    assert.deepEqual(f.seen, []);
+    await shot("01-unknown-saved-value-reset");
     await page.keyboard.press("Escape");
     await reasoningMenu.waitFor({ state: "hidden" });
     await by("composer-model").click();
@@ -226,7 +233,7 @@ try {
     assert.equal(await readFile(cp, "utf8"), unchanged);
     assert.equal(f.seen.length, 1);
     report(
-      "A saved value without declared support stays read-only; actual connected session never mislabels stored settings as current reasoning",
+      "A saved value without declared support can only reset to the service default; a connected session never mislabels stored settings as current reasoning",
     );
   }
   assert.deepEqual(f.errors, []);

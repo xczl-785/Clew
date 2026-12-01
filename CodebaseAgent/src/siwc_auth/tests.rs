@@ -75,6 +75,29 @@ impl Drop for Directory {
     }
 }
 #[cfg(windows)]
+#[test]
+fn siwc_stored_status_reads_only_the_bound_registration() {
+    let dir = Directory::new();
+    let missing_root = dir.0.join("absent-account-storage");
+    assert_eq!(
+        SiwcConnection::stored_status(&missing_root, "offline").unwrap(),
+        ConnectionStatus::SignedOut
+    );
+    assert!(!missing_root.exists());
+    assert!(SiwcConnection::stored_status(&dir.0, "../outside").is_err());
+    let _connection =
+        SiwcConnection::test_connection(dir.0.clone(), "offline", "synthetic-access").unwrap();
+    std::fs::write(dir.0.join("unrelated.siwc"), b"not an account record").unwrap();
+    let path = dir.0.join("offline.siwc");
+    let original = std::fs::read(&path).unwrap();
+    assert_eq!(
+        SiwcConnection::stored_status(&dir.0, "offline").unwrap(),
+        ConnectionStatus::Ready
+    );
+    assert_eq!(std::fs::read(path).unwrap(), original);
+    assert!(SiwcConnection::stored_status(&dir.0, "unrelated").is_err());
+}
+#[cfg(windows)]
 #[tokio::test]
 async fn siwc_ready_record_is_protected_and_leases_same_account_token() {
     let dir = Directory::new();
@@ -368,6 +391,44 @@ async fn siwc_disconnect_preserves_registration_and_blocks_late_generations() {
     assert!(r.client_id.is_some());
     assert!(r.identity.is_some());
     assert!(r.generation > generation);
+    let requests = http.requests.lock().unwrap();
+    let form = requests[1].form.as_ref().unwrap();
+    assert!(
+        form.iter()
+            .any(|(k, v)| k == "token" && v == "fake-old-refresh")
+    );
+    assert!(
+        form.iter()
+            .any(|(k, v)| k == "token_type_hint" && v == "refresh_token")
+    );
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn siwc_disconnect_revokes_access_when_no_refresh_token_exists() {
+    let dir = Directory::new();
+    let mut connection =
+        SiwcConnection::test_connection(dir.0.clone(), "offline", "fake-access-only").unwrap();
+    let http = FakeHttp::new(vec![
+        response(200, discovery()),
+        response(400, json!({"error":"offline-revocation-rejected"})),
+    ]);
+    connection.http = http.clone();
+
+    assert!(!connection.disconnect().await.unwrap().remote_revoked);
+    assert_eq!(connection.status().unwrap(), ConnectionStatus::SignedOut);
+    assert!(storage::read(&dir.0, "offline").unwrap().tokens.is_none());
+    let requests = http.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    let form = requests[1].form.as_ref().unwrap();
+    assert!(
+        form.iter()
+            .any(|(k, v)| k == "token" && v == "fake-access-only")
+    );
+    assert!(
+        form.iter()
+            .any(|(k, v)| k == "token_type_hint" && v == "access_token")
+    );
 }
 #[test]
 fn siwc_valid_identity_without_plan_scope_is_not_inference_permission() {

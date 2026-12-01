@@ -86,6 +86,20 @@ try {
           credentialStatus: "env_missing",
         },
         {
+          id: "chatgpt-ready",
+          model: "Ready account fixture",
+          service: "service-22222",
+          serviceLabel: "ChatGPT fixture",
+          credentialStatus: "siwc_ready",
+        },
+        {
+          id: "chatgpt-needs-login",
+          model: "Reauthorize account fixture",
+          service: "service-33333",
+          serviceLabel: "ChatGPT fixture 2",
+          credentialStatus: "siwc_needs_login",
+        },
+        {
           id: "embed-verified",
           model: "Embedding fixture",
           credentialStatus: "not_required",
@@ -403,7 +417,7 @@ try {
   );
   const unavailable = by("composer-unavailable-trigger");
   assert.equal(await unavailable.getAttribute("aria-expanded"), "false");
-  assert.match(await unavailable.innerText(), /134/);
+  assert.match(await unavailable.innerText(), /135/);
   await page.keyboard.press("Tab");
   await waitFocus("composer-start-profile");
   await page.keyboard.press("End");
@@ -422,7 +436,7 @@ try {
   await waitFocus("composer-unavailable-trigger");
   await page.keyboard.press("Enter");
   assert.equal(await unavailable.getAttribute("aria-expanded"), "true");
-  assert.equal(await by("composer-unavailable-profile").count(), 134);
+  assert.equal(await by("composer-unavailable-profile").count(), 135);
   const pendingCapacity = await results.evaluate((el) => {
     const pending = el.querySelector(".compose-choice-unavailable-list");
     const available = el.querySelector(".compose-choice-list");
@@ -466,6 +480,20 @@ try {
   assert.match(await missing.innerText(), /缺少所需的环境凭据/);
   await search.press("Enter");
   assert(await modelPanel().isVisible());
+  await search.fill("ChatGPT fixture");
+  assert.equal(
+    await choices
+      .getByRole("group", { name: "ChatGPT fixture" })
+      .getByRole("option")
+      .count(),
+    1,
+  );
+  assert.equal(await profileOption("chatgpt-ready").count(), 1);
+  assert.equal(await profileOption("chatgpt-needs-login").count(), 0);
+  assert.match(
+    await by("composer-unavailable-profile").innerText(),
+    /ChatGPT 账号需要重新授权/,
+  );
   await search.fill("OpenCode Go");
   assert.equal(await choices.getByRole("group").count(), 1);
   assert.equal(await profileOption("chosen").count(), 1);

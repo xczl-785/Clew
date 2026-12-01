@@ -7,8 +7,14 @@ import {
   type ReactNode,
 } from "react";
 import type { ModelSetup, ModelSetupDraft, ModelServiceDraft } from "../shared";
+import {
+  accountCredentialProblem,
+  launchableCredential,
+} from "../model-credential";
+import { reasoningLabel, reasoningOptions } from "./composer-reasoning";
 import { Dialog } from "./parts";
 import { ProtectedKeyField } from "./ProtectedKeyField";
+import { ManageSiwcUsage } from "./rich";
 import "./model-management.css";
 
 // Source: the user's Ariadne ModelServices / ModelSettings components. Desktop
@@ -17,7 +23,7 @@ type Snapshot = ModelSetup;
 type Service = Snapshot["services"][number];
 type Provider = Snapshot["providers"][number];
 type Profile = Snapshot["profiles"][number];
-type Notice = { kind: "error" | "info"; text: string };
+type Notice = { kind: "error" | "info"; text: string; manageUsage?: boolean };
 type Result = { ok: boolean; error?: unknown };
 type Run = (
   action: () => Promise<Snapshot | { status: "passed" }>,
@@ -39,7 +45,7 @@ const authLabel: Record<Service["authKind"], string> = {
 };
 function errorCode(error: unknown) {
   return (error instanceof Error ? error.message : String(error)).match(
-    /\b(?:invalid_model_setup|shared_service_confirmation|protected_credential_unsupported|credential_scope_changed|credential_storage|backup_unavailable|probe_destination|probe_profile|probe_credential|probe_failed|version_conflict|confirmation_cancelled|model_setup_busy|protected_path|config_unavailable|catalog_failed|catalog_timeout|catalog_credential)\b/,
+    /\b(?:invalid_model_setup|shared_service_confirmation|protected_credential_unsupported|credential_scope_changed|credential_storage|backup_unavailable|probe_destination|probe_profile|probe_credential|probe_failed|version_conflict|confirmation_cancelled|model_setup_busy|protected_path|config_unavailable|catalog_failed|catalog_timeout|catalog_credential|account_disconnect_failed)\b/,
   )?.[0];
 }
 function issue(error: unknown): Notice {
@@ -69,6 +75,8 @@ function issue(error: unknown): Notice {
     catalog_failed: "模型列表读取失败。已保存的凭据未改动，可直接重试。",
     catalog_timeout: "模型列表读取超时。已保存的凭据未改动，可直接重试。",
     catalog_credential: "刷新目录所需的凭据不可用，已保存的服务未改动。",
+    account_disconnect_failed:
+      "未能断开此 ChatGPT 账号。请重新读取账号状态后重试。",
   };
   return {
     kind: code === "confirmation_cancelled" ? "info" : "error",
@@ -76,12 +84,7 @@ function issue(error: unknown): Notice {
   };
 }
 function connected(service: Service) {
-  return (
-    service.connected ??
-    ["protected_configured", "not_required", "unverified"].includes(
-      service.credentialStatus ?? "",
-    )
-  );
+  return service.connected ?? launchableCredential(service.credentialStatus);
 }
 function keyEndpointReady(value: string) {
   try {
@@ -989,28 +992,40 @@ function ModelVisibilityGroup({
       <div id={`${id}-models`} hidden={!expanded}>
         {profiles.length ? (
           <ul>
-            {profiles.map((profile) => (
-              <li
-                key={profile.id}
-                data-testid="model-setup-row"
-                data-profile={profile.id}
-              >
-                <span title={profile.model}>
-                  {profile.displayName || profile.model}
-                </span>
-                <button
-                  type="button"
-                  className="model-visibility-switch"
-                  role="switch"
-                  aria-checked={profile.visible !== false}
-                  aria-label={`在模型选择中显示 ${profile.displayName || profile.model}`}
-                  aria-disabled={busy}
-                  onClick={() => {
-                    if (!busy) toggle(profile);
-                  }}
-                />
-              </li>
-            ))}
+            {profiles.map((profile) => {
+              const levels = reasoningOptions(profile)
+                .filter((value) => value !== "service_default")
+                .map(reasoningLabel);
+              return (
+                <li
+                  key={profile.id}
+                  data-testid="model-setup-row"
+                  data-profile={profile.id}
+                >
+                  <div>
+                    <span title={profile.model}>
+                      {profile.displayName || profile.model}
+                    </span>
+                    {levels.length ? (
+                      <small className="model-visibility-effort">
+                        思考选项 {levels.join(" / ")}
+                      </small>
+                    ) : null}
+                  </div>
+                  <button
+                    type="button"
+                    className="model-visibility-switch"
+                    role="switch"
+                    aria-checked={profile.visible !== false}
+                    aria-label={`在模型选择中显示 ${profile.displayName || profile.model}`}
+                    aria-disabled={busy}
+                    onClick={() => {
+                      if (!busy) toggle(profile);
+                    }}
+                  />
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <p className="model-visibility-empty">暂无模型。</p>
@@ -1217,6 +1232,9 @@ export function ModelManagement({
     visible?: boolean,
   ) {
     if (!snapshot || !canManage || active.current) return;
+    const disconnectingAccount =
+      type === "disconnect" && service.authKind === "account";
+    let accountRemoteRevoked: boolean | undefined;
     const messages = {
       disconnect: "服务已断开。",
       visibility: "接入可见性已更新。",
@@ -1241,9 +1259,11 @@ export function ModelManagement({
         );
         if (type === "refresh")
           refreshed = value.services.find((item) => item.id === service.id);
+        if (disconnectingAccount)
+          accountRemoteRevoked = value.accountRemoteRevoked;
         return value;
       },
-      type === "refresh" ? undefined : messages[type],
+      type === "refresh" || disconnectingAccount ? undefined : messages[type],
       type === "refresh"
         ? (error) => {
             if (!errorCode(error)?.startsWith("catalog_")) return false;
@@ -1258,6 +1278,17 @@ export function ModelManagement({
     );
     if (!alive.current) return;
     if (result.ok && type !== "refresh") setExpanded(undefined);
+    if (result.ok && disconnectingAccount) {
+      setNotice(
+        accountRemoteRevoked === true
+          ? { kind: "info", text: "账号已断开。" }
+          : {
+              kind: "error",
+              text: "本地已断开，远端撤销尚未确认。",
+              manageUsage: true,
+            },
+      );
+    }
     if (type === "refresh") {
       if (result.ok && refreshed && !refreshed.catalogError)
         setNotice({ kind: "info", text: "模型列表已刷新。" });
@@ -1270,6 +1301,14 @@ export function ModelManagement({
     const custom = service?.backend === "custom",
       ready = !!service && connected(service),
       account = service?.authKind === "account";
+    const accountCanDisconnect =
+      account &&
+      [
+        "siwc_ready",
+        "siwc_identity_only",
+        "siwc_needs_login",
+        "siwc_refresh_uncertain",
+      ].includes(service.credentialStatus ?? "");
     const title = service
       ? serviceName(service, snapshot!.providers)
       : provider!.label.replace(/ SDK$/, "");
@@ -1277,6 +1316,7 @@ export function ModelManagement({
       (p) => p.service === service?.id,
     ).length;
     const catalogError = service ? catalogErrorFor(service) : undefined;
+    const accountProblem = accountCredentialProblem(service?.credentialStatus);
     return (
       <ServiceRow
         key={id}
@@ -1288,6 +1328,9 @@ export function ModelManagement({
             <span className="model-badge">
               {service ? authLabel[service.authKind] : "API Key"}
             </span>
+            {account && accountProblem ? (
+              <span className="model-badge">{accountProblem}</span>
+            ) : null}
             {service?.visible === false ? (
               <span className="model-badge">已隐藏</span>
             ) : null}
@@ -1295,7 +1338,16 @@ export function ModelManagement({
         }
         actions={
           account ? (
-            <span className="model-badge">由账号授权管理</span>
+            accountCanDisconnect ? (
+              <button
+                className="plain model-disconnect"
+                type="button"
+                aria-expanded={isOpen(id, "disconnect")}
+                onClick={() => toggle(id, "disconnect")}
+              >
+                断开
+              </button>
+            ) : null
           ) : (
             <>
               {!custom ? (
@@ -1433,9 +1485,11 @@ export function ModelManagement({
         {service && isOpen(id, "disconnect") ? (
           <div className="model-service-detail">
             <p>
-              {count
-                ? `有 ${count} 项模型配置将暂时不可用。重新连接后可继续使用。`
-                : "断开后仍可重新连接此服务。"}
+              {account
+                ? "断开会清除本地授权并尝试撤销远端授权。模型配置和会话历史会保留。"
+                : count
+                  ? `有 ${count} 项模型配置将暂时不可用。重新连接后可继续使用。`
+                  : "断开后仍可重新连接此服务。"}
             </p>
             <button
               className="secondary model-disconnect"
@@ -1485,6 +1539,7 @@ export function ModelManagement({
         </button>
       ) : null}
       <Feedback notice={notice} />
+      {notice?.manageUsage && <ManageSiwcUsage />}
       {!snapshot ? (
         <section className="model-card">
           <p role="status">

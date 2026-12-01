@@ -367,6 +367,15 @@ test("failure recovery is scoped to the first accepted input and a safe terminal
   assert.equal(ended.initialInput, "real user input");
   assert.match(failureHint(ended.failureKind), /认证/);
   assert.equal(ended.notice, "");
+  const quota = fromWire(
+    trace,
+    ev(6, "turn_result", {
+      outcome: "failed",
+      failure_kind: "siwc_usage_limit",
+    }),
+  );
+  assert.equal(quota.failureKind, "siwc_usage_limit");
+  assert.match(failureHint(quota.failureKind), /共享用量已达上限/);
   const reset = fromWire(
     ended,
     ev(7, "turn_started", { session: "main", turn: 1 }),

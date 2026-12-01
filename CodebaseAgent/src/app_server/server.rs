@@ -2,8 +2,8 @@ use super::wire::{self, Command, Frame, HumanDecision, Request};
 use crate::application_host::{ApprovalPort, EscapePort, SessionPort, TurnCompletion, TurnRequest};
 use codebase_agent::approvals::{ApprovalMode, ApprovalRequest, Decision};
 use codebase_agent::{
-    Compactor, ContextTokenSource, Model, ModelErrorKind, ModelErrorReason, RunObservation,
-    ToolExecutor, TraceEvent, TurnError, TurnInput,
+    Compactor, ContextTokenSource, Model, ModelErrorKind, ModelErrorReason, ModelFailureFacts,
+    RunObservation, ToolExecutor, TraceEvent, TurnError, TurnInput,
 };
 use futures::{FutureExt, StreamExt};
 use serde_json::{Value, json};
@@ -862,6 +862,10 @@ fn completed(completion: TurnCompletion) -> Value {
 fn public_turn_failure(error: &TurnError) -> &'static str {
     match error {
         TurnError::Model {
+            facts: Some(ModelFailureFacts::SiwcUsageLimitExceeded),
+            ..
+        } => "siwc_usage_limit",
+        TurnError::Model {
             reason: Some(ModelErrorReason::UnsupportedReasoningEffort),
             ..
         } => "model_reasoning",
@@ -1134,6 +1138,15 @@ mod turn_failure_projection_tests {
         assert_eq!(
             event,
             json!({"type":"turn_result","outcome":"failed","failure_kind":"model_auth"})
+        );
+        assert_eq!(
+            completed(TurnCompletion::Regular(Err(TurnError::Model {
+                kind: ModelErrorKind::RequestRejected,
+                reason: None,
+                diagnostic: "synthetic private provider diagnostic".into(),
+                facts: Some(ModelFailureFacts::SiwcUsageLimitExceeded),
+            }))),
+            json!({"type":"turn_result","outcome":"failed","failure_kind":"siwc_usage_limit"})
         );
         assert_eq!(
             completed(TurnCompletion::Regular(Err(
