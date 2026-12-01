@@ -431,6 +431,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
     approvals: &mut BTreeMap<u64, PendingApproval>,
 ) -> io::Result<bool> {
     let approval = port.approvals();
+    let turn_model = port.turn_model();
     let escape = port.cancel_route();
     let (turn, events, steer, _) = port.start(TurnRequest::Steered(input));
     let mut turn = Box::pin(turn);
@@ -444,7 +445,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
     loop {
         if pending.is_none() && completion.is_some() {
             match events.next().now_or_never() {
-                Some(Some(event)) => pending = project(transport, event),
+                Some(Some(event)) => pending = project(transport, event, turn_model.as_ref()),
                 _ => {
                     publish_approvals(transport, approval.as_ref(), approvals)?;
                     pending = Some((completed(completion.take().unwrap()), true));
@@ -491,7 +492,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                                 transport.enqueue_required(body).await?;
                             }
                             while let Some(Some(event)) = events.next().now_or_never() {
-                                if let Projection::Required(body) = event_data(event) {
+                                if let Projection::Required(body) = event_data(event, turn_model.as_ref()) {
                                     transport.enqueue_required(body).await?;
                                 }
                             }
@@ -519,7 +520,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
             }
             _ = check.tick() => publish_approvals(transport,approval.as_ref(),approvals)?,
             event = events.next(), if !waiting_for_space => {
-                if let Some(event) = event { pending = project(transport, event); }
+                if let Some(event) = event { pending = project(transport, event, turn_model.as_ref()); }
             }
             result = &mut turn, if !waiting_for_space && completion.is_none() => {
                 completion = Some(result);
@@ -669,8 +670,12 @@ enum Projection {
     Preview(Value),
 }
 
-fn project(transport: &Transport, event: RunObservation) -> Option<(Value, bool)> {
-    match event_data(event) {
+fn project(
+    transport: &Transport,
+    event: RunObservation,
+    turn_model: Option<&crate::turn_model::TurnModelState>,
+) -> Option<(Value, bool)> {
+    match event_data(event, turn_model) {
         Projection::Required(body) => Some((body, false)),
         Projection::Preview(body) => {
             transport.preview(body);
@@ -706,7 +711,10 @@ fn context_projection(
     }))
 }
 
-fn event_data(event: RunObservation) -> Projection {
+fn event_data(
+    event: RunObservation,
+    turn_model: Option<&crate::turn_model::TurnModelState>,
+) -> Projection {
     use Projection::{Preview, Required};
     match event {
         RunObservation::ContentSnapshot { scope, text } => {
@@ -807,6 +815,19 @@ fn event_data(event: RunObservation) -> Projection {
                 _ => None,
             };
             let mut body = json!({"type":name,"thread":record.thread_id().as_str(),"session":record.session_id().as_str(),"turn":record.turn_id().value(),"step":record.step_id().map(|step|step.value()),"call":call});
+            // TurnStarted is recorded only after the runtime has prepared this
+            // turn's model. Project visible fields from that same session, never
+            // a config file, provider catalog, credentials or production request.
+            if matches!(record.event(), TraceEvent::TurnStarted { .. })
+                && let Some(state) = turn_model
+            {
+                let snapshot = state.snapshot.lock().unwrap();
+                body["model"] = json!({
+                    "model": snapshot.model.model,
+                    "name": snapshot.model.display_name,
+                    "reasoning": snapshot.model.reasoning,
+                });
+            }
             if let TraceEvent::ContextTokensMeasured {
                 tokens,
                 input_capacity_tokens,

@@ -1006,6 +1006,13 @@ function Conversation({
                   fresh={!v?.tid && !s.thread && !hasOwner && empty}
                   locked={lockedHistory}
                   connected={hasOwner}
+                  activeModel={
+                    hasOwner &&
+                    s.observedModel?.thread === s.thread &&
+                    (!v?.tid || v.tid === s.observedModel?.thread)
+                      ? (s.observedModel?.value ?? undefined)
+                      : undefined
+                  }
                   waiting={waiting || historyBusy}
                   opening={projectOpening}
                   profile={v?.launchProfile}

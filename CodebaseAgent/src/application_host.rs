@@ -224,6 +224,7 @@ pub(crate) struct SessionPort<M, T, C> {
     agent: Agent<M, T, C>,
     observations: content_channel::ObservationReceiver,
     initial_projection_open: bool,
+    turn_model: Option<crate::turn_model::TurnModelState>,
     active_cancel: Arc<Mutex<Option<TurnCancellation>>>,
 }
 
@@ -235,8 +236,18 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
             agent: agent.with_run_observer(observer),
             observations,
             initial_projection_open: true,
+            turn_model: None,
             active_cancel: Arc::default(),
         }
+    }
+
+    pub(crate) fn with_turn_model(mut self, turn_model: crate::turn_model::TurnModelState) -> Self {
+        self.turn_model = Some(turn_model);
+        self
+    }
+
+    pub(crate) fn turn_model(&self) -> Option<crate::turn_model::TurnModelState> {
+        self.turn_model.clone()
     }
 
     /// New receiver and initial view belong to the same session generation.

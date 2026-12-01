@@ -920,7 +920,7 @@ try {
     "live connection must not impersonate the stored shared level",
   );
   await by("composer-reasoning").click();
-  await page.getByText(/此会话没有报告当前档位/).waitFor();
+  await page.getByText("此会话尚未报告思考配置。", { exact: true }).waitFor();
   assert.equal(await effortOption("high").count(), 0);
   await dismiss();
   checks.push(

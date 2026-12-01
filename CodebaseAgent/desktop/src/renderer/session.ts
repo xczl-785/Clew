@@ -24,6 +24,12 @@ export type ContextMeasurement = {
   source: "estimated" | "hybrid";
 };
 type ScopedContextMeasurement = ContextOwner & ContextMeasurement;
+export type ConnectionModel = {
+  model: string;
+  name: string;
+  reasoning?: { mode: "off" | "service_default" | "enabled"; effort?: string };
+};
+type ObservedModel = ContextOwner & { value: ConnectionModel | null };
 
 export type Live = {
   thread: string;
@@ -41,6 +47,7 @@ export type Live = {
   // Runtime facts are private to this connection, never inferred or restored.
   contextCompaction: (ContextOwner & { active: boolean }) | null;
   contextMeasurement: ScopedContextMeasurement | null;
+  observedModel: ObservedModel | null;
   outcome: string;
   /** Read-only terminal facts; not saved or used to dispatch a request. */
   failureKind: string | null;
@@ -61,6 +68,7 @@ export const initial = (): Live => ({
   childCatalogTouched: false,
   contextCompaction: null,
   contextMeasurement: null,
+  observedModel: null,
   outcome: "",
   failureKind: null,
   initialInput: null,
@@ -72,6 +80,28 @@ const changesChildCatalog = (tool: unknown) =>
   tool === "spawn_agent" || tool === "close_agent";
 const num = (v: unknown) =>
   typeof v === "number" && Number.isSafeInteger(v) ? v : 0;
+function readConnectionModel(input: unknown): ConnectionModel | null {
+  const raw = obj(input);
+  const model = txt(raw.model);
+  if (!model.trim()) return null;
+  const policy = obj(raw.reasoning);
+  const mode = policy.mode;
+  return {
+    model,
+    name: txt(raw.name).trim() || model,
+    ...(mode === "off" || mode === "service_default" || mode === "enabled"
+      ? {
+          reasoning: {
+            mode,
+            ...(mode === "enabled" && typeof policy.effort === "string"
+              ? { effort: policy.effort }
+              : {}),
+          },
+        }
+      : {}),
+  };
+}
+
 function readContextMeasurement(input: unknown): ContextMeasurement | null {
   const raw = obj(input);
   const tokens = num(raw.tokens);
@@ -151,6 +181,7 @@ export function fromWire(s: Live, input: unknown): Live {
       turn: null,
       contextCompaction: null,
       contextMeasurement: null,
+      observedModel: null,
       asks: [],
       preview: "",
       process: "",
@@ -206,8 +237,23 @@ export function fromWire(s: Live, input: unknown): Live {
   });
   switch (t) {
     case "turn_started": {
+      if (!seq) return s;
       const thread = txt(e.thread),
         session = txt(e.session);
+      const scoped = !!thread && !!session && e.turn === turn && turn >= 0;
+      const observed = s.observedModel;
+      if (
+        observed &&
+        (!scoped ||
+          thread !== observed.thread ||
+          session !== observed.session ||
+          turn <= observed.turn)
+      )
+        return { ...s, lastSeq: seq };
+      const observedModel =
+        scoped && (!s.thread || s.thread === thread)
+          ? { thread, session, turn, value: readConnectionModel(e.model) }
+          : null;
       return {
         ...next,
         status: "running",
@@ -222,6 +268,7 @@ export function fromWire(s: Live, input: unknown): Live {
             ? { thread, session, turn, active: false }
             : null,
         contextMeasurement: null,
+        observedModel,
         preview: "",
         process: "",
       };

@@ -393,3 +393,74 @@ test("failure recovery is scoped to the first accepted input and a safe terminal
   assert.match(failureHint(unknown.failureKind), /未收到具体原因/);
   assert.equal(unknown.initialInput, null);
 });
+
+test("live model projection tracks only reliable new turns of the same session", () => {
+  const first = {
+    thread: "A",
+    session: "connected",
+    turn: 4,
+    model: {
+      model: "actual-id",
+      name: "Actual Model",
+      reasoning: { mode: "enabled", effort: "high" },
+      endpoint: "ignored",
+    },
+  };
+  const started = fromWire(initial(), ev(1, "turn_started", first));
+  const expected = {
+    model: "actual-id",
+    name: "Actual Model",
+    reasoning: { mode: "enabled", effort: "high" },
+  };
+  assert.deepEqual(started.observedModel.value, expected);
+  const ended = fromWire(
+    started,
+    ev(2, "turn_result", { turn: 4, outcome: "completed" }),
+  );
+  assert.deepEqual(ended.observedModel.value, expected);
+  for (const data of [
+    { thread: "B", turn: 5 },
+    { session: "someone-else", turn: 5 },
+    { turn: 4 },
+    { turn: 3 },
+  ]) {
+    const foreign = fromWire(
+      ended,
+      ev(3, "turn_started", {
+        ...first,
+        ...data,
+        model: { model: "not-this-run" },
+      }),
+    );
+    assert.deepEqual(foreign.observedModel.value, expected);
+    assert.equal(foreign.status, "idle");
+    assert.equal(foreign.thread, "A");
+  }
+  assert.deepEqual(
+    fromWire(ended, ev(0, "turn_started", { ...first, turn: 5 })).observedModel
+      .value,
+    expected,
+  );
+  const newer = fromWire(
+    ended,
+    ev(3, "turn_started", {
+      ...first,
+      turn: 5,
+      model: {
+        model: "next",
+        reasoning: { mode: "service_default", effort: "not-a-real-level" },
+      },
+    }),
+  );
+  assert.deepEqual(newer.observedModel.value, {
+    model: "next",
+    name: "next",
+    reasoning: { mode: "service_default" },
+  });
+  const absent = fromWire(
+    newer,
+    ev(4, "turn_started", { ...first, turn: 6, model: undefined }),
+  );
+  assert.equal(absent.observedModel.value, null);
+  assert.equal(fromWire(newer, { kind: "disconnected" }).observedModel, null);
+});

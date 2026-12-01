@@ -32,7 +32,7 @@ pub(crate) async fn run(
     let result = async {
         let already_open = if let Some(prepared) = app.runtime.take_prepared() {
             let session = app.attach(prepared, &mut owners, locale).await?;
-            Some(SessionPort::new(session.agent))
+            Some(SessionPort::new(session.agent).with_turn_model(session.turn_model))
         } else {
             None
         };
@@ -77,7 +77,7 @@ pub(crate) async fn run(
                     .attach(prepared, owners, locale)
                     .await
                     .map_err(|_| "session_unavailable")?;
-                Ok(SessionPort::new(session.agent))
+                Ok(SessionPort::new(session.agent).with_turn_model(session.turn_model))
             }
         })
         .await

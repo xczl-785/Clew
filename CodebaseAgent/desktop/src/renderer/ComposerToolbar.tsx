@@ -26,7 +26,7 @@ import {
   reasoningOptions,
   reasoningValue,
 } from "./composer-reasoning";
-import type { ContextMeasurement } from "./session";
+import type { ConnectionModel, ContextMeasurement } from "./session";
 import { ConversationContextGauge } from "./ContextMeter";
 import "./composer-toolbar.css";
 
@@ -43,6 +43,7 @@ type Props = {
   fresh: boolean;
   locked: boolean;
   connected: boolean;
+  activeModel?: ConnectionModel;
   waiting: boolean;
   opening: boolean;
   profile?: string;
@@ -263,6 +264,7 @@ export function ComposerToolbar({
   fresh,
   locked,
   connected,
+  activeModel,
   waiting,
   opening,
   profile,
@@ -369,10 +371,21 @@ export function ComposerToolbar({
     ? profileEntries.find((p) => p.id === (profile || settings?.defaultProfile))
     : undefined;
   const effortOptions = reasoningOptions(sharedProfile);
-  const effort = reasoningValue(sharedProfile?.reasoning);
-  const effortLabel = reasoningLabel(effort);
+  const effort = reasoningValue(
+    connected ? activeModel?.reasoning : sharedProfile?.reasoning,
+  );
+  const effortLabel =
+    connected && effort === "service_default"
+      ? "服务默认"
+      : reasoningLabel(effort);
+  const activeEffortDetail =
+    effort === "service_default"
+      ? "服务默认（未指定档位）"
+      : effort === "enabled"
+        ? "开启（未指定档位）"
+        : effortLabel;
   const modelLabel = connected
-    ? "模型"
+    ? activeModel?.name || "模型"
     : (profile && (modelLabels.get(profile) || profile)) ||
       (settings?.defaultProfile && modelLabels.get(settings.defaultProfile)) ||
       "模型";
@@ -525,7 +538,9 @@ export function ComposerToolbar({
             className="compose-control compose-model-control"
             title={
               connected
-                ? "查看模型共享配置（不改变已连接会话）"
+                ? activeModel
+                  ? `最近采用的模型：${activeModel.name}`
+                  : "会话尚未报告采用的模型"
                 : `选择${launchLabel}使用的模型；不更改共享默认`
             }
           >
@@ -541,12 +556,14 @@ export function ComposerToolbar({
             title={
               sharedProfile && !connected
                 ? `共享思考配置：${effortLabel}，不是当前轮实际等级`
-                : "查看共享思考配置"
+                : connected
+                  ? `最近采用的思考配置：${activeEffortDetail}`
+                  : "查看共享思考配置"
             }
           >
             <span>
               思考
-              {sharedProfile && effort && !connected && (
+              {(activeModel || sharedProfile) && effort && (
                 <span className="compose-reasoning-value"> {effortLabel}</span>
               )}
             </span>
@@ -654,7 +671,19 @@ export function ComposerToolbar({
           {menu.type === "model" && (
             <div className="compose-popup-form">
               {connected && (
-                <p>此对话已连接，修改共享设置也不会立刻替换该连接。</p>
+                <>
+                  {activeModel ? (
+                    <div className="compose-popup-scope">
+                      <strong>{activeModel.name}</strong>
+                      {activeModel.model !== activeModel.name && (
+                        <p>{activeModel.model}</p>
+                      )}
+                    </div>
+                  ) : (
+                    <p>此会话尚未报告采用的模型。</p>
+                  )}
+                  <p>此对话已连接，修改共享设置也不会立刻替换该连接。</p>
+                </>
               )}
               {!connected && (
                 <LaunchModelChoices
@@ -689,9 +718,14 @@ export function ComposerToolbar({
           {menu.type === "reasoning" && (
             <div className="compose-popup-form compose-reasoning-panel">
               {connected ? (
-                <p>
-                  此会话没有报告当前档位。可在「设置」调整共享默认；这里不修改当前会话。
-                </p>
+                <>
+                  <p>
+                    {effort
+                      ? `最近采用：${activeEffortDetail}`
+                      : "此会话尚未报告思考配置。"}
+                  </p>
+                  <p>可在「设置」调整共享配置；不改变正在执行的轮。</p>
+                </>
               ) : sharedProfile ? (
                 <>
                   <div
