@@ -25,6 +25,7 @@ export type NavProject = {
   id: string;
   label: string;
   loading: boolean;
+  catalogLoaded: boolean;
   hasMore: boolean;
   expanded: boolean;
   archivedView?: boolean;
@@ -507,7 +508,7 @@ export function WorkbenchNav({
                       })}
                       {!p.rows.length && (
                         <p className="sidebar-empty">
-                          {p.loading
+                          {p.loading && !p.catalogLoaded
                             ? "正在读取会话…"
                             : p.archivedView
                               ? "没有归档会话"

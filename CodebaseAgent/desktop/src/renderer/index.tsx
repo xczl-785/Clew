@@ -2816,6 +2816,7 @@ function App() {
                 id: pr.id,
                 label: ui.projectLabels?.[pr.id] || pr.name,
                 loading: !!pendingPages[key],
+                catalogLoaded: pages[key] !== undefined,
                 hasMore: pages[key]?.nextOffset != null,
                 expanded: expandedProjects.has(pr.id),
                 archivedView,
