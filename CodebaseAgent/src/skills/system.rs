@@ -10,10 +10,28 @@ use std::{
 
 const OWNER: &str = "cba-system-skills-v1\n";
 const MARKER: &str = ".cba-system-skills.marker";
-const FILES: &[(&str, &[u8])] = &[(
-    "cba-docs/SKILL.md",
-    include_bytes!("../../assets/system-skills/cba-docs/SKILL.md"),
-)];
+const FILES: &[(&str, &[u8])] = &[
+    (
+        "cba-docs/SKILL.md",
+        include_bytes!("../../assets/system-skills/cba-docs/SKILL.md"),
+    ),
+    (
+        "cba-docs/references/overview.md",
+        include_bytes!("../../assets/system-skills/cba-docs/references/overview.md"),
+    ),
+    (
+        "cba-docs/references/conversations.md",
+        include_bytes!("../../assets/system-skills/cba-docs/references/conversations.md"),
+    ),
+    (
+        "cba-docs/references/customization.md",
+        include_bytes!("../../assets/system-skills/cba-docs/references/customization.md"),
+    ),
+    (
+        "cba-docs/references/troubleshooting.md",
+        include_bytes!("../../assets/system-skills/cba-docs/references/troubleshooting.md"),
+    ),
+];
 
 pub fn system_cache_root(application: &LocalDataRoot) -> PathBuf {
     application.skills_dir().join(".system")
@@ -202,7 +220,7 @@ mod tests {
             .unwrap();
         assert_eq!(entry.source, SkillSource::System);
         assert_eq!(catalog.entries().len(), 1);
-        let body = "This is the bundled documentation entry point.";
+        let body = "Use the bundled guides to explain CBA as a product.";
         assert!(!catalog.render_implicit_catalog().unwrap().contains(body));
         assert!(
             catalog
@@ -230,6 +248,12 @@ mod tests {
         fs::remove_file(&file).unwrap();
         install_system_skills(&f.app()).unwrap();
         assert_eq!(fs::read(&file).unwrap(), FILES[0].1);
+        let reference = root.join("cba-docs/references/conversations.md");
+        fs::remove_file(&reference).unwrap();
+        install_system_skills(&f.app()).unwrap();
+        for (path, bytes) in FILES {
+            assert_eq!(fs::read(root.join(path)).unwrap(), *bytes);
+        }
         fs::write(root.join(MARKER), format!("{OWNER}previous-version\n")).unwrap();
         fs::write(root.join("obsolete.txt"), "old managed file").unwrap();
         install_system_skills(&f.app()).unwrap();

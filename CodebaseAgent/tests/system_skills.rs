@@ -48,7 +48,8 @@ impl Drop for Fixture {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
-const BODY: &str = "This is the bundled documentation entry point.";
+const BODY: &str = "Use the bundled guides to explain CBA as a product.";
+const RESOURCE_BODY: &str = "Create a direct child and submit its initial task.";
 
 #[tokio::test]
 async fn bundled_skill_is_read_by_real_tool_call_not_eagerly_injected_and_reopens() {
@@ -59,6 +60,17 @@ async fn bundled_skill_is_read_by_real_tool_call_not_eagerly_injected_and_reopen
             ProviderCallId::new("docs"),
             "read_skill",
             serde_json::json!({"id":id}).to_string(),
+        )),
+        ModelResponse::tool_call(ToolCallIntent::new(
+            ProviderCallId::new("reference"),
+            "read_skill_resource",
+            serde_json::json!({
+                "id":id,
+                "path":"references/conversations.md",
+                "start_line":1,
+                "end_line":200
+            })
+            .to_string(),
         )),
         ModelResponse::final_text("read"),
         ModelResponse::final_text("continue"),
@@ -76,10 +88,23 @@ async fn bundled_skill_is_read_by_real_tool_call_not_eagerly_injected_and_reopen
         .unwrap();
     let (model, _, history) = agent.into_parts();
     let requests = model.received_requests();
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 4);
     assert!(!format!("{:?}", requests[0].history()).contains(BODY));
     assert!(format!("{:?}", requests[0].history()).contains("cba-docs"));
     assert!(format!("{:?}", requests[1].history()).contains(BODY));
+    assert!(!format!("{:?}", requests[0].history()).contains(RESOURCE_BODY));
+    assert!(!format!("{:?}", requests[1].history()).contains(RESOURCE_BODY));
+    assert!(format!("{:?}", requests[2].history()).contains(RESOURCE_BODY));
+    assert_eq!(
+        history
+            .entries()
+            .iter()
+            .filter(
+                |e| matches!(e,HistoryEntry::FunctionCallOutput(o) if o.content().contains(RESOURCE_BODY))
+            )
+            .count(),
+        1
+    );
     assert_eq!(
         history
             .entries()
@@ -95,19 +120,18 @@ async fn bundled_skill_is_read_by_real_tool_call_not_eagerly_injected_and_reopen
         .with_thread_store(JsonlThreadStore::open(&path).unwrap())
         .unwrap();
     reopened.run_turn("Continue after restart.").await.unwrap();
-    assert!(
-        format!(
-            "{:?}",
-            reopened.into_model().received_requests()[0].history()
-        )
-        .contains(BODY)
+    let restored_history = format!(
+        "{:?}",
+        reopened.into_model().received_requests()[0].history()
     );
+    assert!(restored_history.contains(BODY));
+    assert!(restored_history.contains(RESOURCE_BODY));
 }
 
 #[tokio::test]
 async fn desktop_style_unique_name_submission_loads_bundled_skill_explicitly() {
     let f = Fixture::new();
-    let mut agent = f.agent(ScriptedModel::respond_with("placeholder only"));
+    let mut agent = f.agent(ScriptedModel::respond_with("documentation available"));
     agent
         .run_turn("Use $cba-docs to check the available documentation.")
         .await
