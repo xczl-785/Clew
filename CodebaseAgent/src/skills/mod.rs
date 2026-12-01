@@ -5,6 +5,7 @@ mod input;
 mod package;
 mod roots;
 mod session;
+mod system;
 mod tool;
 mod watch;
 
@@ -16,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 pub use catalog::{SkillAccess, SkillCatalog, SkillDiagnostic, SkillEntry};
 pub use roots::{SkillRoot, SkillSource, discover_roots};
+pub use system::{install_system_skills, system_cache_root};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SkillId(pub(crate) PathBuf);
@@ -130,6 +132,7 @@ pub enum SkillError {
     SelectionChanged,
     InvalidLimits,
     UnsupportedPath,
+    SystemCacheConflict,
 }
 
 impl std::fmt::Display for SkillError {

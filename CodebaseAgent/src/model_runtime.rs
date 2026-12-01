@@ -1062,6 +1062,66 @@ mod tests {
     }
 
     #[test]
+    fn system_skills_share_cli_tui_desktop_factory_and_survive_reopen_and_child_creation() {
+        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        use codebase_agent::{
+            TurnCancellation,
+            skills::{SkillSource, SkillsSession},
+        };
+        fn verify(session: SkillsSession) {
+            let token = TurnCancellation::new();
+            let catalog = session.discover(&token).unwrap();
+            assert!(catalog.is_complete());
+            let entry = catalog
+                .entries()
+                .iter()
+                .find(|e| e.package.name() == "cba-docs")
+                .unwrap();
+            assert_eq!(entry.source, SkillSource::System);
+            let id = entry.package.id().path().to_owned();
+            session.install_catalog(catalog);
+            assert!(
+                session
+                    .read_main(&id, &token)
+                    .unwrap()
+                    .content
+                    .contains("documentation content is pending")
+            );
+            assert_eq!(session.resolve_mentions("Use $cba-docs").unwrap().len(), 1);
+        }
+        let f = Fixture::new();
+        let factory = f.factory.clone().with_skill_environment(SkillEnvironment {
+            application: codebase_agent::local_data_root::LocalDataRoot::new(f.root.join("app")),
+            home: f.root.join("clean-home"),
+            discovery_directory: f.factory.repository.root().to_owned(),
+            config_path: f.root.join("absent-config.json"),
+        });
+        // This factory is assembled by StartupSession for CLI/TUI and app-server.
+        verify(factory.workspace_skills().unwrap().unwrap());
+        let snapshot = ModelSnapshot::prepare(f.model.clone()).unwrap();
+        let store = f.catalog.create("system-parent").unwrap();
+        let path = store.path().to_owned();
+        let parent = factory.assemble(store, &snapshot).unwrap();
+        verify(parent.agent.skills_session().unwrap());
+        let permissions = parent.permissions.clone();
+        drop(parent);
+        let reopened = factory.open(&path, &snapshot).unwrap();
+        verify(reopened.agent.skills_session().unwrap());
+        drop(reopened);
+        let child = factory
+            .with_parent_permissions(permissions)
+            .prepare_subagent(
+                &f.catalog,
+                SessionIdentity::new("system-child", "first").unwrap(),
+                &snapshot,
+                SubagentOrigin::from_history("system-parent", "reader", ForkHistory::None, &[])
+                    .unwrap(),
+            )
+            .unwrap();
+        verify(child.agent.skills_session().unwrap());
+    }
+
+    #[test]
     fn skills_new_thread_saves_discovery_directory_and_reopen_ignores_new_cwd() {
         let mut fixture = Fixture::new();
         fs::create_dir_all(fixture.root.join("repo/module")).unwrap();

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 pub enum SkillSource {
     User,
     Application,
+    System,
     Project,
     Extra,
 }
@@ -40,6 +41,10 @@ pub fn discover_roots(
         repository.root()
     };
     let mut roots = vec![
+        SkillRoot {
+            path: super::system_cache_root(application),
+            source: SkillSource::System,
+        },
         SkillRoot {
             path: user_home.join(".agents/skills"),
             source: SkillSource::User,
@@ -93,7 +98,7 @@ mod tests {
     }
 
     #[test]
-    fn derives_three_default_sources_and_only_current_project_ancestry() {
+    fn derives_default_sources_and_only_current_project_ancestry() {
         let fixture = Fixture::new();
         let repository = RepositoryBinding::new(fixture.0.join("repo")).unwrap();
         let cwd = std::fs::canonicalize(fixture.0.join("repo/module/deep")).unwrap();
@@ -121,6 +126,8 @@ mod tests {
                 repository.root().join(".agents/skills")
             ]
         );
+        assert!(roots.iter().any(|r| r.source == SkillSource::System
+            && r.path == super::super::system_cache_root(&application)));
         assert!(!application.path().exists());
     }
 

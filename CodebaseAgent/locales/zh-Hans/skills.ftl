@@ -23,6 +23,7 @@ skills-policy-saved = Skill 策略已保存，将在下一个安全边界刷新�
 skills-failure = Skill 选择或读取失败
 skills-discovery-unavailable = 保存的 Skills 发现目录不可用或边界已改变。请恢复原目录，或在仓库根目录新建对话。
 skills-loaded = 已读取并接纳 { $count } 个 Skill 方法正文；不代表任务完成
+skills-source-system = 系统内置
 skills-source-user = 用户
 skills-source-application = 应用数据
 skills-source-project = 绑定仓库

@@ -1,0 +1,122 @@
+//! Model-independent proof of the shared runtime's bundled-skill boundary.
+use codebase_agent::{
+    Agent, AgentLimits, HistoryEntry, JsonlThreadStore, ModelResponse, ProviderCallId,
+    RepositoryBinding, SessionIdentity, ToolCallIntent, ToolRegistry,
+    local_data_root::LocalDataRoot,
+    skills::{SkillsSession, discover_roots, system_cache_root},
+};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
+static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
+mod support;
+use support::ScriptedModel;
+struct Fixture(PathBuf);
+impl Fixture {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "cba-system-runtime-{}-{}",
+            std::process::id(),
+            NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(path.join("repo")).unwrap();
+        Self(fs::canonicalize(path).unwrap())
+    }
+    fn app(&self) -> LocalDataRoot {
+        LocalDataRoot::new(self.0.join("home/.cba"))
+    }
+    fn repo(&self) -> RepositoryBinding {
+        RepositoryBinding::new(self.0.join("repo")).unwrap()
+    }
+    fn agent(&self, model: ScriptedModel) -> Agent<ScriptedModel, ToolRegistry> {
+        let repo = self.repo();
+        let roots =
+            discover_roots(&repo, repo.root(), &self.0.join("home"), &self.app(), &[]).unwrap();
+        let skills = SkillsSession::new(roots, vec![], Default::default()).unwrap();
+        Agent::with_tool_executor(
+            model,
+            ToolRegistry::new(repo).with_skills(skills),
+            AgentLimits::new(4, 1024 * 1024).unwrap(),
+            SessionIdentity::new("system-thread", "session").unwrap(),
+        )
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+const BODY: &str = "This is the bundled documentation entry point.";
+
+#[tokio::test]
+async fn bundled_skill_is_read_by_real_tool_call_not_eagerly_injected_and_reopens() {
+    let f = Fixture::new();
+    let id = system_cache_root(&f.app()).join("cba-docs/SKILL.md");
+    let model = ScriptedModel::from_responses([
+        ModelResponse::tool_call(ToolCallIntent::new(
+            ProviderCallId::new("docs"),
+            "read_skill",
+            serde_json::json!({"id":id}).to_string(),
+        )),
+        ModelResponse::final_text("read"),
+        ModelResponse::final_text("continue"),
+    ]);
+    let path = f.0.join("session.jsonl");
+    let store = JsonlThreadStore::create(&path, "system-thread", &f.repo()).unwrap();
+    let mut agent = f.agent(model).with_thread_store(store).unwrap();
+    agent
+        .run_turn("Find the CBA documentation entry.")
+        .await
+        .unwrap();
+    agent
+        .run_turn("Continue without reading it again.")
+        .await
+        .unwrap();
+    let (model, _, history) = agent.into_parts();
+    let requests = model.received_requests();
+    assert_eq!(requests.len(), 3);
+    assert!(!format!("{:?}", requests[0].history()).contains(BODY));
+    assert!(format!("{:?}", requests[0].history()).contains("cba-docs"));
+    assert!(format!("{:?}", requests[1].history()).contains(BODY));
+    assert_eq!(
+        history
+            .entries()
+            .iter()
+            .filter(
+                |e| matches!(e,HistoryEntry::FunctionCallOutput(o) if o.content().contains(BODY))
+            )
+            .count(),
+        1
+    );
+    let mut reopened = f
+        .agent(ScriptedModel::respond_with("restored"))
+        .with_thread_store(JsonlThreadStore::open(&path).unwrap())
+        .unwrap();
+    reopened.run_turn("Continue after restart.").await.unwrap();
+    assert!(
+        format!(
+            "{:?}",
+            reopened.into_model().received_requests()[0].history()
+        )
+        .contains(BODY)
+    );
+}
+
+#[tokio::test]
+async fn desktop_style_unique_name_submission_loads_bundled_skill_explicitly() {
+    let f = Fixture::new();
+    let mut agent = f.agent(ScriptedModel::respond_with("placeholder only"));
+    agent
+        .run_turn("Use $cba-docs to check the available documentation.")
+        .await
+        .unwrap();
+    let model = agent.into_model();
+    assert!(
+        model.received_requests()[0]
+            .history()
+            .iter()
+            .any(|entry| matches!(entry,HistoryEntry::SkillContext(c) if c.content.contains(BODY)))
+    );
+}

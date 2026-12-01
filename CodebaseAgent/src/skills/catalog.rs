@@ -61,6 +61,13 @@ impl SkillCatalog {
                 catalog.problem(&root.path, SkillError::UnsupportedPath, true);
                 continue;
             }
+            if root.source == SkillSource::System {
+                if let Err(error) = super::system::install_at(&root.path) {
+                    // A broken managed cache must not hide ordinary local skills.
+                    catalog.problem(&root.path, error, false);
+                    continue;
+                }
+            }
             let canonical = match fs::canonicalize(&root.path) {
                 Ok(path) => path,
                 Err(error)
@@ -284,7 +291,15 @@ impl SkillCatalog {
         entries.sort_by_key(|entry| entry.file_name());
         for entry in entries {
             check_cancel(cancellation)?;
-            if entry.file_name() == ".git" || entry.file_name() == "node_modules" {
+            if entry.file_name() == ".git"
+                || entry.file_name() == "node_modules"
+                || (source == SkillSource::Application
+                    && depth == 0
+                    && entry.file_name() == ".system")
+                || (source == SkillSource::Application
+                    && depth == 0
+                    && entry.file_name() == ".cba-system-skills-staging")
+            {
                 continue;
             }
             let kind = match entry.file_type() {

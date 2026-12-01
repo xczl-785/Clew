@@ -14,6 +14,10 @@
 
 ## Active
 
+### 系统内置Skill架子（2026-12-01）
+
+`feature/cba-system-skills`新增随二进制分发的System来源和极简`cba-docs`占位，复用现有按需读取、同名身份及各端共同装配，不扩GUI协议。此feature单独推送供讨论，不自动合主线；正文内容尚待用户确认。当前机制及已测/未测边界见[系统Skill证据](capabilities/evidence/system-skills.md)。
+
 ### 模型接入保存位置与数据分类（2026-11-12）
 
 用户已确认本轮通过，存储拆分、`.cba`根与保留数据搬迁验收关闭，见[验收记录](archive/2026-11-12-model-access-storage-delivery.md#用户验收与收口)。原计划归Archive，不再作为待确认或实施入口；当前保存位置及脚本用法见[本地数据指南](guides/local-data.md)。不据验收推断旧模型清理脚本已执行；非Windows受保护凭据后端按[Deferred](DEFERRED.md#非windows受保护凭据后端)保留，不重开既有接入生命周期或扩大其他专项验收。

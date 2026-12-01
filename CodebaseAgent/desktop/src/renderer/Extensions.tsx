@@ -15,6 +15,7 @@ type Catalog = { items: Skill[]; complete: boolean; diagnosticCount: number };
 type Agents = { items: Child[]; truncated: boolean };
 type Load<T> = { value: T } | { loading: true } | { error: true };
 const sources: Record<string, string> = {
+  system: "系统内置",
   application: "应用",
   project: "项目",
   user: "用户",

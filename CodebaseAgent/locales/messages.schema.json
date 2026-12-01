@@ -1161,6 +1161,11 @@
     "context": "Durably loaded method bodies, not task completion",
     "max_columns": null
   },
+  "skills-source-system": {
+    "args": {},
+    "context": "Bundled system skill source",
+    "max_columns": null
+  },
   "skills-source-user": {
     "args": {},
     "context": "Skills source",

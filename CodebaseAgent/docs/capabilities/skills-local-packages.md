@@ -4,13 +4,15 @@
 
 ## 来源、发现与读取
 
-`skills::discover_roots`接收RepositoryBinding、发现目录、用户目录、LocalDataRoot与额外根，推导用户/应用/绑定仓库祖先链内的来源，不创建目录。发现目录随Thread保存，恢复遇到目录缺失或边界改变明确失败，不静默切换。
+`skills::discover_roots`接收RepositoryBinding、发现目录、用户目录、LocalDataRoot与额外根，推导系统内置/用户/应用/绑定仓库祖先链内的来源，不创建目录。发现目录随Thread保存，恢复遇到目录缺失或边界改变明确失败，不静默切换。
 
-`SkillCatalog::discover`有界发现、坏包隔离、规范化SKILL.md身份去重，同名不同资源并列。扫描结果保留完整性及诊断；不完整时不能凭名称判断唯一性，精确路径选择仍经过当前观察和包策略。`read_main`及`read_resource`沿发现入口复验身份、权限、当前文件和包内路径，不冻结正文版本，包内链接不扩大访问范围。Skill读取不授予命令、安装或写入权限。
+`SkillCatalog::discover`在系统来源扫描前调用`skills::system::install_at`，从二进制内嵌文件初始化`LocalDataRoot/skills/.system`；正常不变不写盘，托管失败产生非致命诊断并继续其他来源。之后沿原有有界发现、坏包隔离、规范化SKILL.md身份去重，同名不同资源并列。扫描结果保留完整性及诊断；不完整时不能凭名称判断唯一性，精确路径选择仍经过当前观察和包策略。`read_main`及`read_resource`沿发现入口复验身份、权限、当前文件和包内路径，不冻结正文版本，包内链接不扩大访问范围。Skill读取不授予命令、安装或写入权限。
 
 `SkillLimits`默认正文与策略各64KiB，引用文件1MiB，单次正文输出32KiB/200行，候选512项，目录JSON 64KiB；发现另有深度、条目及诊断上限。正文输出和目录预算不替代完整Tool Output或ModelRequest容量门禁。YAML复用锁定的`serde_yaml_ng`，不手写子集。
 
 `agents/openai.yaml`的可选display_name/short_description用于候选与管理展示及搜索，缺失/空值回退到SKILL.md字段；类型、长度和控制字符非法进入坏包诊断。展示更新不改变精确选择身份、插入的$name或模型方法描述；程序不生成或回写作者文件。剩余字段仍归S24-D。
+
+内置文件清单位于`src/skills/system.rs`，正文源为`assets/system-skills/cba-docs/SKILL.md`，通过`include_bytes!`进入Rust产物。现有CLI安装与Desktop sidecar构建都携带该二进制，不需独立下载或复制包目录；加入新内置资源时必须显式加入清单。当前包是372字节的文档入口占位，不提供尚未商议的CBA使用指引。托管所有权、失败和并列语义见[系统内置包契约](../contracts/SKILLS_CONTRACT.md#系统内置包)。
 
 ## 刷新接纳与监控
 
@@ -34,10 +36,14 @@ Agent每Turn补扫、失效后的Step边界刷新及压缩最终核对服从同�
 
 `SkillsRefreshUi`持有单个可取消Future，空闲tick轮询而不await扫描；活动Turn交Agent处理，忙时排队。只有实际接纳后提示完成，不完整/失败同revision不反复提交；切换、重绑定及开始Turn取消旧UI任务，runtime继续监督worker。last-good、not-ready和unverified状态及刷新反馈有简繁英文案。新会话自动首条与队列启动在首次目录扫描完成后再预检，已有目录的后台刷新不阻塞自动提交；不完整扫描仍按原错误处理。
 
+Desktop `desktop-data`的`skills`查询也走相同catalog，投影`source=system`并显示“系统内置”，不返回正文。唯一`cba-docs`可按现有普通`$name`插入并提交；同名时GUI保留来源并禁止歧义快捷插入，不新增结构化身份协议。TUI精确候选及底层`read_skill`规范路径仍可选对具体包；不能把GUI裸名称选择说成已支持精确路径选择。
+
 ## 证据入口与限制
 
 以下列出实现与测试身份，不宣称本轮执行结果或测试数量：
 
+- `src/skills/system.rs`：干净home发现、按需正文、同名/按路径禁用、重复启动不写、版本/缺失恢复、并发初始化、无权限/外部占用隔离与链接拒绝测试。
+- `tests/system_skills.rs`：实际Agent工具调用前只有元数据，`read_skill`后正文成为工具事实；显式`$cba-docs`按原链路加载；JSONL恢复不伪造第二次读取。`src/model_runtime.rs::system_skills_share_cli_tui_desktop_factory_and_survive_reopen_and_child_creation`覆盖共同Factory、恢复和子代理入口；`src/desktop_extensions.rs`覆盖GUI元数据投影与同名来源。本轮外部对照和实际运行限制见[系统Skill证据](evidence/system-skills.md)。
 - `src/skills/session.rs`：`refresh_revision_rejects_stale_catalog_without_consuming_dirty_request`、`discovery_revision_is_independent_of_turn_authorization_and_session_identity`、`incomplete_scan_preserves_last_complete_model_view_and_current_disable`、`no_complete_view_is_unavailable_rather_than_empty_complete`、`catalog_budget_keeps_identity_before_description_and_marks_omission_separately`、`shared_capacity_defers_refresh_without_accepting_and_retries_after_reclamation`及取消/扫描许可测试。
 - `src/skills/watch.rs`：`native_add_edit_rename_delete_invalidate`、`missing_root_appears_is_deleted_and_recreated`、`access_is_ignored_error_and_rescan_invalidate_and_late_callback_is_inert`、`burst_is_coalesced_and_drop_discards_pending_notification`及根/链接重建测试；平台条件以源码cfg为准。
 - `tests/skills_sync.rs`：`catalog_changes_append_host_state_and_leave_prior_prefix_untouched`、`native_watcher_updates_the_next_step_without_injecting_new_body`。
