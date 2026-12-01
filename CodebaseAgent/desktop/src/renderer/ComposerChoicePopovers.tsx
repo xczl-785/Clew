@@ -50,7 +50,6 @@ export function LaunchModelChoices({
   profiles,
   labels,
   selected,
-  defaultProfile,
   waiting,
   loaded,
   feedback,
@@ -60,11 +59,10 @@ export function LaunchModelChoices({
   profiles: Profile[];
   labels: Map<string, string>;
   selected?: string;
-  defaultProfile?: string | null;
   waiting: boolean;
   loaded: boolean;
   feedback: React.ReactNode;
-  onChoose: (id?: string) => void;
+  onChoose: (id: string) => void;
 }) {
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
@@ -113,18 +111,9 @@ export function LaunchModelChoices({
       ([, group]) => group.choices[0].id === selected,
     );
     if (selectedGroup > 0) groups.unshift(groups.splice(selectedGroup, 1)[0]);
-    const defaultChoice =
-      (profiles.length || selected) && (loaded || selected) && !needle
-        ? {
-            id: "",
-            label: "使用共享默认",
-            detail: defaultProfile ? labels.get(defaultProfile) : "未设置",
-          }
-        : undefined;
     const available = groups.flatMap(([, group]) => group.choices);
-    if (defaultChoice) available.unshift(defaultChoice);
-    return { available, unavailable, groups, defaultChoice };
-  }, [profiles, labels, needle, selected, defaultProfile, loaded]);
+    return { available, unavailable, groups };
+  }, [profiles, labels, needle, selected]);
 
   const items = match.available;
   const itemIndices = new Map(items.map((choice, index) => [choice.id, index]));
@@ -160,7 +149,7 @@ export function LaunchModelChoices({
       event.preventDefault();
       event.stopPropagation();
       if (!event.repeat && !waiting && active && (!fromSearch || needle))
-        onChoose(active.id || undefined);
+        onChoose(active.id);
       return;
     }
     if (
@@ -207,7 +196,7 @@ export function LaunchModelChoices({
         data-testid="composer-profile-option"
         data-value={choice.id}
         onClick={() => {
-          if (!waiting) onChoose(choice.id || undefined);
+          if (!waiting) onChoose(choice.id);
         }}
       >
         <span className="compose-choice-copy">
@@ -247,7 +236,7 @@ export function LaunchModelChoices({
         />
       </label>
       <p className="compose-model-scope" id={id + "-scope"}>
-        本对话{label}生效 · 不改共享默认
+        选择工作模型 · 已在运行的轮不受影响
       </p>
       <div
         ref={results}
@@ -258,7 +247,7 @@ export function LaunchModelChoices({
         {loaded && stale && (
           <p className="compose-choice-stale" role="status">
             原选项 {selectedProfile ? labels.get(selectedProfile.id) : selected}{" "}
-            已无法选择；可重新选择或使用共享默认。
+            已无法选择；可改选其他模型。
           </p>
         )}
         <div
@@ -273,7 +262,6 @@ export function LaunchModelChoices({
           tabIndex={items.length ? 0 : -1}
           onKeyDown={(e) => keys(e, false)}
         >
-          {match.defaultChoice && renderOption(match.defaultChoice)}
           {match.groups.map(([key, group]) => (
             <div key={key} role="group" aria-label={group.label}>
               <div
@@ -361,7 +349,7 @@ export function EffortChoices({
     <div
       className="compose-effort-options"
       role="group"
-      aria-label="共享推理配置"
+      aria-label="思考等级"
       data-testid="composer-effort"
       data-compose-arrow-scope
     >

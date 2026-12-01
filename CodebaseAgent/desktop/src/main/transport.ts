@@ -1,12 +1,37 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { Buffer } from "node:buffer";
 import path from "node:path";
-import type { PublicFrame } from "../shared.ts";
+import type { PublicFrame, WorkingModel } from "../shared.ts";
 
 export const FRAME_LIMIT = 4 * 1024 * 1024;
 type Obj = Record<string, unknown>;
 const object = (v: unknown): v is Obj =>
   !!v && typeof v === "object" && !Array.isArray(v);
+const workingModel = (raw: unknown): WorkingModel | undefined => {
+  if (
+    !object(raw) ||
+    typeof raw.profile !== "string" ||
+    typeof raw.model !== "string" ||
+    typeof raw.name !== "string" ||
+    !object(raw.reasoning)
+  )
+    return;
+  const mode = raw.reasoning.mode,
+    effort = raw.reasoning.effort;
+  if (mode !== "off" && mode !== "enabled" && mode !== "service_default")
+    return;
+  if (
+    effort !== undefined &&
+    (mode !== "enabled" || typeof effort !== "string")
+  )
+    return;
+  return {
+    profile: raw.profile,
+    model: raw.model,
+    name: raw.name,
+    reasoning: { mode, ...(effort ? { effort } : {}) },
+  };
+};
 export function code(s: unknown, fallback: string): string {
   return typeof s === "string" && /^[a-z][a-z_0-9]{0,90}$/.test(s)
     ? s
@@ -195,6 +220,7 @@ export class Peer {
     repo: string;
     thread: string | null;
     restored: null;
+    workingModel?: WorkingModel;
   }> {
     const h = await this.ask({ method: "hello_identity", version: 1 });
     if (
@@ -207,10 +233,12 @@ export class Peer {
       this.fail("incompatible_sidecar");
       throw Error("incompatible_sidecar");
     }
+    const selected = workingModel(h.workingModel);
     return {
       repo: h.repo as string,
       thread: h.thread as string | null,
       restored: null,
+      ...(selected ? { workingModel: selected } : {}),
     };
   }
   async close() {

@@ -279,6 +279,16 @@ pub(crate) struct ModelManagement {
     pending_memory_cleanup: BTreeMap<String, Vec<String>>,
 }
 
+pub(crate) fn desktop_working_model(model: &ResolvedModel) -> serde_json::Value {
+    // A display projection only: no auth, endpoint, scope digests, or config dump.
+    serde_json::json!({
+        "profile": model.profile_name,
+        "model": model.model,
+        "name": model.display_name,
+        "reasoning": model.reasoning,
+    })
+}
+
 impl ModelManagement {
     pub fn new(store: ConfigStore, snapshot: ConfigSnapshot) -> Self {
         Self::with_desktop(store, snapshot, false)
@@ -488,24 +498,60 @@ impl ModelManagement {
         Ok(())
     }
 
+    /// Translate an opaque desktop revision into the same candidate the TUI
+    /// dispatches. A model-only pick keeps that profile's scoped working effort.
+    pub(crate) fn desktop_model_choice(
+        &mut self,
+        profile: String,
+        revision: &str,
+        reasoning: Option<codebase_agent::ReasoningPolicy>,
+    ) -> Result<ModelChoice, &'static str> {
+        self.poll();
+        if self.snapshot.desktop_revision() != revision {
+            return Err("version_conflict");
+        }
+        if !self
+            .accepted
+            .as_ref()
+            .and_then(|doc| doc.models.profiles.get(&profile).map(|p| (doc, p)))
+            .is_some_and(|(doc, p)| p.visible && doc.models.services[&p.service].visible)
+        {
+            return Err("invalid_profile");
+        }
+        let working = self
+            .resolve_working(&profile)
+            .map_err(|_| "model_unavailable")?;
+        Ok(ModelChoice {
+            profile,
+            version: self.snapshot.version(),
+            reasoning: reasoning.unwrap_or(working.reasoning),
+            new_thread: false,
+        })
+    }
+
+    pub(crate) fn model_memory_unsaved(&self) -> bool {
+        self.memory_notice.is_some()
+    }
+
     pub fn resolve_choice(&mut self, choice: &ModelChoice) -> Result<ResolvedModel, Text> {
         self.poll();
         if self.snapshot.version() != choice.version {
             return Err(messages::management_choice_stale().into());
         }
-        let mut document = self.document()?;
+        let document = self.document()?;
         let profile = document
             .models
             .profiles
-            .get_mut(&choice.profile)
+            .get(&choice.profile)
             .ok_or_else(messages::management_choice_removed)?;
         let metadata = self.metadata(&choice.profile, &SystemCredentials);
         if let Some(error) = metadata.refusal_for(&profile.protocol) {
             return Err(error.into());
         }
-        profile.reasoning = choice.reasoning.clone();
+        // A working effort is not the file baseline. If these are conflated,
+        // TurnModelSource sees a spurious file edit and discards the choice.
         AppConfig::from_document_text(&document)?
-            .resolve_model_text(Some(&choice.profile))
+            .resolve_model_with_reasoning_text(&choice.profile, &choice.reasoning)
             .map_err(Text::from)
             .and_then(|model| {
                 self.guard_account_access(&model).map_err(|error| error)?;

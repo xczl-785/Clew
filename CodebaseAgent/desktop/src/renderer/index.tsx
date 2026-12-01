@@ -16,6 +16,8 @@ import type {
   ShellUI,
   Decision,
   NotificationTarget,
+  WorkingModel,
+  WorkingReasoning,
 } from "../shared";
 import { Ask, Dialog, IB, Icon, Mark, Message, Rich } from "./parts";
 import { Divider } from "./resize";
@@ -91,8 +93,8 @@ type View = {
   base?: History;
   archiveState?: "active" | "archived" | "unavailable";
   writerConflict?: boolean;
-  /** Desktop-only choice for the next sidecar open of this view, not shared configuration. */
-  launchProfile?: string;
+  /** Accepted selection of this active writer; not persisted by the desktop. */
+  workingModel?: WorkingModel;
   busy?: boolean;
   modelSetupFailure?: boolean;
   error?: string;
@@ -217,7 +219,8 @@ function Conversation({
   followUp,
   showContext,
   openSkills,
-  setLaunchProfile,
+  chooseWorkingModel,
+  workbenchModel,
   projectOpening,
   composeFocus,
   consumeComposeFocus,
@@ -263,7 +266,12 @@ function Conversation({
   followUp: FollowUp;
   showContext: boolean;
   openSkills: (insert?: (text: string) => boolean) => void;
-  setLaunchProfile: (id?: string) => void;
+  chooseWorkingModel: (
+    id: string,
+    revision: string,
+    reasoning?: WorkingReasoning,
+  ) => Promise<string | undefined>;
+  workbenchModel?: WorkingModel;
   prev: () => void;
   historyBusy: boolean;
   queue: string[];
@@ -1003,7 +1011,7 @@ function Conversation({
                       ? s.contextMeasurement
                       : undefined
                   }
-                  fresh={!v?.tid && !s.thread && !hasOwner && empty}
+                  fresh={!v?.tid && !s.thread && empty}
                   locked={lockedHistory}
                   connected={hasOwner}
                   activeModel={
@@ -1015,8 +1023,9 @@ function Conversation({
                   }
                   waiting={waiting || historyBusy}
                   opening={projectOpening}
-                  profile={v?.launchProfile}
-                  setProfile={setLaunchProfile}
+                  workingModel={hasOwner ? v?.workingModel : workbenchModel}
+                  running={running}
+                  selectModel={chooseWorkingModel}
                   onProject={chooseComposerProject}
                   onOpenProject={openComposerProject}
                   onSkills={() =>
@@ -1137,6 +1146,9 @@ function Conversation({
   );
 }
 function App() {
+  // Like the live TUI process, later view launches can inherit the last accepted
+  // choice. On cold startup only the shared Rust model resolver supplies it.
+  const [workbenchModel, setWorkbenchModel] = useState<WorkingModel>();
   const [hydrated, setHydrated] = useState(false),
     [focusConversation, setFocusConversation] = useState<{
       key: string;
@@ -2139,15 +2151,89 @@ function App() {
     }));
     setReviews(false);
   };
-  const changeLaunchProfile = (id?: string) => {
-    if (!v || locks.current.has(v.key) || !canReadProject(v.pid)) return;
-    patchView(v.key, (current) =>
-      current.busy ||
-      (current.sid && live(current.sid).status !== "closed") ||
-      (current.archiveState && current.archiveState !== "active")
-        ? current
-        : { ...current, launchProfile: id },
-    );
+  const changeWorkingModel = async (
+    profile: string,
+    revision: string,
+    reasoning?: WorkingReasoning,
+  ): Promise<string | undefined> => {
+    if (
+      !v ||
+      locks.current.has(v.key) ||
+      !canReadProject(v.pid) ||
+      (v.archiveState && v.archiveState !== "active") ||
+      (v.sid && !["closed", "idle"].includes(live(v.sid).status))
+    )
+      throw Error("turn_busy");
+    const origin = v;
+    locks.current.add(origin.key);
+    patchView(origin.key, (view) => ({ ...view, busy: true, error: "" }));
+    let openedId: string | undefined;
+    try {
+      const active =
+        origin.sid && live(origin.sid).status !== "closed"
+          ? origin.sid
+          : undefined;
+      const sid =
+        active ||
+        (openedId = (
+          await api.openSession(
+            origin.pid,
+            origin.tid || (origin.sid && live(origin.sid).thread) || undefined,
+            profile,
+          )
+        ).id);
+      const result = await api.selectModel(sid, profile, revision, reasoning);
+      if (result.replaced) {
+        const current = live(sid);
+        // The same peer fenced a new Rust writer generation after its prior turn.
+        put(sid, {
+          ...current,
+          observedModel: null,
+          contextMeasurement: null,
+          contextCompaction: null,
+        });
+      }
+      if (result.problem || !result.workingModel) {
+        if (active && result.problem === "model_selection_restore_failed") {
+          const tid = origin.tid || live(sid).thread || undefined;
+          await api.release(sid).catch(() => {});
+          const base = tid
+            ? await api
+                .history(origin.pid, tid, undefined, 60)
+                .catch(() => undefined)
+            : undefined;
+          patchView(origin.key, (view) => ({
+            ...view,
+            sid: undefined,
+            tid,
+            workingModel: undefined,
+            base: base ?? view.base,
+          }));
+          forget(sid);
+        }
+        throw Error(result.problem || "model_selection_rejected");
+      }
+      setWorkbenchModel(result.workingModel);
+      patchView(origin.key, (view) => ({
+        ...view,
+        sid,
+        workingModel: result.workingModel ?? undefined,
+        modelSetupFailure: false,
+        writerConflict: false,
+      }));
+      openedId = undefined; // now owned by this view's normal release path
+      return result.remembered
+        ? undefined
+        : "已切换模型，但无法保存这次选择。重启时可能不保留。";
+    } catch (error) {
+      if (isWriterConflict(errText(error)) && origin.tid)
+        patchView(origin.key, (view) => ({ ...view, writerConflict: true }));
+      throw error;
+    } finally {
+      if (openedId) await api.release(openedId).catch(() => {});
+      locks.current.delete(origin.key);
+      patchView(origin.key, (view) => ({ ...view, busy: false }));
+    }
   };
   const execute = async (text?: string) => {
     if (
@@ -2177,10 +2263,15 @@ function App() {
         const opened: Session = await api.openSession(
           origin.pid,
           origin.tid || (sid && live(sid).thread) || undefined,
-          origin.launchProfile,
+          workbenchModel?.profile,
         );
         sid = opened.id;
-        patchView(k, (o) => ({ ...o, sid, tid: opened.threadId || o.tid }));
+        patchView(k, (o) => ({
+          ...o,
+          sid,
+          tid: opened.threadId || o.tid,
+          workingModel: opened.workingModel,
+        }));
         const restored = opened.threadId || origin.tid;
         if (restored) {
           try {
@@ -2997,7 +3088,8 @@ function App() {
           );
           dialog("skills");
         }}
-        setLaunchProfile={changeLaunchProfile}
+        chooseWorkingModel={changeWorkingModel}
+        workbenchModel={workbenchModel}
         prev={() => void previous()}
         historyBusy={!!historyBusy[sel]}
         queue={ui.queuedDrafts?.[dk] || []}

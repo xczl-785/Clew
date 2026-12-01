@@ -210,7 +210,13 @@ async function openSession(
             project(p.id).path === p.path,
         );
       }
-      return { id, projectId: p.id, threadId: tid, restored: null };
+      return {
+        id,
+        projectId: p.id,
+        threadId: tid,
+        restored: null,
+        workingModel: h.workingModel,
+      };
     } catch (e) {
       await child.dispose();
       // The Rust writer lock is authoritative. If an external client archived
@@ -547,6 +553,30 @@ function routes() {
         version: text(version, 256),
       }),
     openSession,
+    selectModel: (id, profile, revision, reasoning) => {
+      if (
+        reasoning !== undefined &&
+        (!reasoning ||
+          !["off", "service_default", "enabled"].includes(reasoning.mode) ||
+          (reasoning.effort !== undefined &&
+            (reasoning.mode !== "enabled" ||
+              !/^[a-z0-9_-]{1,32}$/i.test(reasoning.effort))))
+      )
+        throw Error("invalid_model_choice");
+      return peer(text(id, 64)).ask({
+        method: "select_model",
+        profile: text(profile, 256),
+        revision: text(revision, 100),
+        ...(reasoning === undefined
+          ? {}
+          : {
+              reasoning: {
+                mode: reasoning.mode,
+                ...(reasoning.effort ? { effort: reasoning.effort } : {}),
+              },
+            }),
+      });
+    },
     send: async (id, s) => {
       const p = peer(id);
       const input = text(s, 260000);

@@ -21,6 +21,9 @@ def main():
     home, workspace = Path(os.environ["HOME"]).resolve(), Path(repo).resolve()
     assert home.name == "home" and home.parent.name.startswith("cba-qa-")
     assert home.parent == workspace.parent and Path(binary).name == "codebase-agent"
+    pick = os.environ.get("QA_TUI_SELECT_PROFILE")
+    if pick:
+        assert re.fullmatch(r"[A-Za-z0-9_-]+", pick) and not resume and not text
     hold_path = os.environ.get("QA_TUI_RELEASE_FILE")
     hold = Path(hold_path).resolve() if hold_path else None
     submit_path = os.environ.get("QA_TUI_SUBMIT_FILE")
@@ -87,6 +90,27 @@ def main():
             assert status is None
             print(json.dumps({"realTui": True, "ready": True, "pid": pid}), flush=True)
             assert wait(submit.exists, 35), "GUI did not release the empty-partition probe"
+        if pick:
+            def key(value):
+                os.write(fd, value)
+                end = time.monotonic() + 0.45
+                while time.monotonic() < end:
+                    drain()
+
+            key(b"/models")
+            key(b"\r")
+            key(pick.encode())
+            key(b"\r")
+            key(b"\r")  # select the profile's current effort in its second page
+
+            def remembered():
+                files = list((home / ".cba").glob("*.model-state.json"))
+                if len(files) != 1:
+                    return False
+                state = json.loads(files[0].read_text())
+                return (state.get("last_selection") or {}).get("profile") == pick
+
+            assert wait(remembered, 8), "ordinary TUI selection did not update shared memory: " + repr(buf[-1000:])
         if text:
             # The input and Enter are deliberately separate terminal actions.
             os.write(fd, text.encode())

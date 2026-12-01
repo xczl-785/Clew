@@ -62,6 +62,7 @@ const api: DesktopAPI = {
   settings: (...a) => call("settings", ...a),
   setProfile: (...a) => call("setProfile", ...a),
   openSession: (...a) => call("openSession", ...a),
+  selectModel: (...a) => call("selectModel", ...a),
   send: (...a) => call("send", ...a),
   steer: (...a) => call("steer", ...a),
   interrupt: (...a) => call("interrupt", ...a),

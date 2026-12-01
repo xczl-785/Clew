@@ -114,7 +114,7 @@ try {
   await by("release-session").waitFor({ state: "hidden" });
   assert.doesNotMatch(await model.getAttribute("title"), /最近采用/);
   await model.click();
-  await page.getByRole("listbox", { name: "下次续写时" }).waitFor();
+  await page.getByRole("listbox", { name: "选择模型" }).waitFor();
   await page.keyboard.press("Escape");
   await send(resumeInput);
   await page.getByText(receipt, { exact: true }).waitFor();

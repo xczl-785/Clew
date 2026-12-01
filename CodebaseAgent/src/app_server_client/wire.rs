@@ -32,6 +32,12 @@ pub enum Command {
         #[serde(default)]
         include_ignored: bool,
     },
+    SelectModel {
+        profile: String,
+        revision: String,
+        #[serde(default)]
+        reasoning: Option<crate::ReasoningPolicy>,
+    },
     Ping,
     Start {
         input_id: String,

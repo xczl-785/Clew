@@ -31,6 +31,22 @@ export type Usage = UsageTokens & {
   historyIncomplete: boolean;
   partialTail: boolean;
 };
+export type WorkingReasoning = {
+  mode: "off" | "service_default" | "enabled";
+  effort?: string;
+};
+export type WorkingModel = {
+  profile: string;
+  model: string;
+  name: string;
+  reasoning: WorkingReasoning;
+};
+export type WorkingModelResult = {
+  workingModel: WorkingModel | null;
+  replaced: boolean;
+  problem: string | null;
+  remembered: boolean;
+};
 export type Settings = {
   diagnostic?: "no_visible_profile" | "configured";
   profiles: {
@@ -57,6 +73,7 @@ export type Settings = {
     protocol?: string;
   }[];
   defaultProfile: string | null;
+  workingModel?: WorkingModel | null;
   version: string;
   permission: string;
 };
@@ -216,6 +233,7 @@ export type Session = {
   projectId: string;
   threadId?: string;
   restored?: { history_entries: number; conversation: Body[] } | null;
+  workingModel?: WorkingModel;
 };
 export type Decision = "once" | "deny" | "abort";
 export type DesktopSources = {
@@ -455,6 +473,12 @@ export interface DesktopAPI {
     threadId?: string,
     profile?: string,
   ): Promise<Session>;
+  selectModel(
+    id: string,
+    profile: string,
+    revision: string,
+    reasoning?: WorkingReasoning,
+  ): Promise<WorkingModelResult>;
   send(id: string, text: string): Promise<void>;
   steer(id: string, turn: number, text: string): Promise<void>;
   interrupt(id: string, turn: number): Promise<void>;

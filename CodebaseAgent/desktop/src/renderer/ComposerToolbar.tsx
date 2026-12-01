@@ -11,7 +11,12 @@ import React, {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import type { Project, Settings } from "../shared";
+import type {
+  Project,
+  Settings,
+  WorkingModel,
+  WorkingReasoning,
+} from "../shared";
 import { accountCredentialProblem } from "../model-credential";
 import { Icon } from "./parts";
 import { formatReference } from "./Extensions";
@@ -46,8 +51,13 @@ type Props = {
   activeModel?: ConnectionModel;
   waiting: boolean;
   opening: boolean;
-  profile?: string;
-  setProfile: (id?: string) => void;
+  workingModel?: WorkingModel;
+  running: boolean;
+  selectModel: (
+    id: string,
+    revision: string,
+    reasoning?: WorkingReasoning,
+  ) => Promise<string | undefined>;
   onProject: (id: string) => void;
   onOpenProject: () => void;
   onSkills: () => void;
@@ -267,8 +277,9 @@ export function ComposerToolbar({
   activeModel,
   waiting,
   opening,
-  profile,
-  setProfile,
+  workingModel,
+  running,
+  selectModel,
   onProject,
   onOpenProject,
   onSkills,
@@ -309,25 +320,28 @@ export function ComposerToolbar({
     setReading(false);
     setProblem("");
   }, [sharedSettings]);
-  const readSettings = useCallback(async () => {
-    if (occupied.current) return;
-    const revision = ++seq.current;
-    setReading(true);
-    setProblem("");
-    try {
-      const next = await window.cba.settings(project.id);
-      if (revision === seq.current) setSettings(next);
-    } catch (e) {
-      if (revision === seq.current) {
-        setSettings(null);
-        setProblem(settingIssue(e, true));
+  const readSettings = useCallback(
+    async (clearProblem = true) => {
+      if (occupied.current) return;
+      const revision = ++seq.current;
+      setReading(true);
+      if (clearProblem) setProblem("");
+      try {
+        const next = await window.cba.settings(project.id);
+        if (revision === seq.current) setSettings(next);
+      } catch (e) {
+        if (revision === seq.current) {
+          setSettings(null);
+          setProblem(settingIssue(e, true));
+        }
+      } finally {
+        if (revision === seq.current) setReading(false);
       }
-    } finally {
-      if (revision === seq.current) setReading(false);
-    }
-  }, [project.id]);
+    },
+    [project.id],
+  );
   useEffect(() => {
-    if (!locked && !connected && !initialSettings.current) {
+    if (!locked && !initialSettings.current) {
       initialSettings.current = true;
       if (!sharedSettings) void readSettings();
     }
@@ -367,28 +381,57 @@ export function ComposerToolbar({
     () => profileLabels(profileEntries),
     [profileEntries],
   );
-  const sharedProfile = !connected
-    ? profileEntries.find((p) => p.id === (profile || settings?.defaultProfile))
-    : undefined;
+  const choice =
+    workingModel ?? (connected ? undefined : settings?.workingModel);
+  const sharedProfile = profileEntries.find((p) => p.id === choice?.profile);
   const effortOptions = reasoningOptions(sharedProfile);
-  const effort = reasoningValue(
-    connected ? activeModel?.reasoning : sharedProfile?.reasoning,
-  );
+  const shown = activeModel ?? choice;
+  const effort = reasoningValue(shown?.reasoning);
   const effortLabel =
-    connected && effort === "service_default"
-      ? "服务默认"
-      : reasoningLabel(effort);
+    effort === "service_default" ? "服务默认" : reasoningLabel(effort);
+  const activeEffort = reasoningValue(activeModel?.reasoning);
   const activeEffortDetail =
-    effort === "service_default"
+    activeEffort === "service_default"
       ? "服务默认（未指定档位）"
-      : effort === "enabled"
+      : activeEffort === "enabled"
         ? "开启（未指定档位）"
-        : effortLabel;
-  const modelLabel = connected
-    ? activeModel?.name || "模型"
-    : (profile && (modelLabels.get(profile) || profile)) ||
-      (settings?.defaultProfile && modelLabels.get(settings.defaultProfile)) ||
-      "模型";
+        : reasoningLabel(activeEffort);
+  const modelLabel = shown?.name || "模型";
+  const applyChoice = async (id: string, reasoning?: WorkingReasoning) => {
+    if (!settings || occupied.current || reading || running || waiting) return;
+    occupied.current = true;
+    setSaving(true);
+    setProblem("");
+    let reload = false;
+    try {
+      const warning = await selectModel(id, settings.version, reasoning);
+      if (warning) setProblem(warning);
+      else {
+        close();
+        resumeTyping();
+      }
+    } catch (error) {
+      const detail = String(error);
+      reload = /version_conflict/.test(detail);
+      setProblem(
+        /version_conflict/.test(detail)
+          ? "模型配置已变化，请重选。"
+          : /turn_busy/.test(detail)
+            ? "请等本轮结束再切换。"
+            : /thread_(?:already_)?active/.test(detail)
+              ? "其他客户端正在使用此会话，无法切换。"
+              : /model_selection_restored/.test(detail)
+                ? "当前对话无法使用所选模型，已保留原模型。"
+                : /model_selection_restore_failed/.test(detail)
+                  ? "未能恢复原连接。记录仍在，可尝试重新选择。"
+                  : "未能切换。草稿和对话记录仍在。",
+      );
+    } finally {
+      setSaving(false);
+      occupied.current = false;
+      if (reload) void readSettings(false);
+    }
+  };
   useEffect(() => {
     onModelSetupState(
       locked || connected || !settings
@@ -402,7 +445,7 @@ export function ComposerToolbar({
             : null,
     );
   }, [locked, connected, settings, sharedProfile, onModelSetupState]);
-  const launchLabel = fresh ? "首次发送时" : "下次续写时";
+  const launchLabel = "选择模型";
   const menu =
     locked ||
     ((opened?.type === "project" || opened?.type === "permission") && !fresh)
@@ -420,10 +463,7 @@ export function ComposerToolbar({
       if (menu?.type === name) close(true);
       else {
         show({ type: name, anchor: e.currentTarget });
-        if (
-          (!connected && (name === "model" || name === "reasoning")) ||
-          name === "permission"
-        )
+        if (name === "model" || name === "reasoning" || name === "permission")
           void readSettings();
       }
     },
@@ -456,8 +496,8 @@ export function ComposerToolbar({
       }
     }
   };
-  const panelSetup = ((!connected &&
-    (menu?.type === "model" || menu?.type === "reasoning")) ||
+  const panelSetup = (menu?.type === "model" ||
+    menu?.type === "reasoning" ||
     menu?.type === "permission") && (
     <>
       {problem && (
@@ -537,11 +577,11 @@ export function ComposerToolbar({
             {...trigger("model", "模型配置")}
             className="compose-control compose-model-control"
             title={
-              connected
-                ? activeModel
-                  ? `最近采用的模型：${activeModel.name}`
-                  : "会话尚未报告采用的模型"
-                : `选择${launchLabel}使用的模型；不更改共享默认`
+              activeModel
+                ? `最近采用的模型：${activeModel.name}`
+                : choice
+                  ? `工作模型：${choice.name}`
+                  : "选择模型"
             }
           >
             <span className="compose-model-full">{modelLabel}</span>
@@ -554,16 +594,16 @@ export function ComposerToolbar({
             {...trigger("reasoning", "思考等级")}
             className="compose-control compose-reasoning-control"
             title={
-              sharedProfile && !connected
-                ? `共享思考配置：${effortLabel}，不是当前轮实际等级`
-                : connected
-                  ? `最近采用的思考配置：${activeEffortDetail}`
-                  : "查看共享思考配置"
+              activeModel
+                ? `最近采用的思考配置：${activeEffortDetail}`
+                : choice
+                  ? `工作模型的思考等级：${effortLabel}`
+                  : "选择思考等级"
             }
           >
             <span>
               思考
-              {(activeModel || sharedProfile) && effort && (
+              {shown && effort && (
                 <span className="compose-reasoning-value"> {effortLabel}</span>
               )}
             </span>
@@ -589,7 +629,7 @@ export function ComposerToolbar({
           }
           id={id}
           kind={menu.type}
-          fixedModel={menu.type === "model" && !connected}
+          fixedModel={menu.type === "model" && !running}
           close={close}
         >
           {menu.type === "add" && (
@@ -667,39 +707,28 @@ export function ComposerToolbar({
               </div>
             </>
           )}
-          {(menu.type !== "model" || connected) && panelSetup}
+          {(menu.type !== "model" || running) && panelSetup}
           {menu.type === "model" && (
             <div className="compose-popup-form">
-              {connected && (
+              {running ? (
                 <>
-                  {activeModel ? (
+                  {activeModel && (
                     <div className="compose-popup-scope">
                       <strong>{activeModel.name}</strong>
-                      {activeModel.model !== activeModel.name && (
-                        <p>{activeModel.model}</p>
-                      )}
                     </div>
-                  ) : (
-                    <p>此会话尚未报告采用的模型。</p>
                   )}
-                  <p>此对话已连接，修改共享设置也不会立刻替换该连接。</p>
+                  <p>请等本轮结束再切换。</p>
                 </>
-              )}
-              {!connected && (
+              ) : (
                 <LaunchModelChoices
                   loaded={!!settings}
                   feedback={panelSetup}
                   label={launchLabel}
                   profiles={profileEntries}
                   labels={modelLabels}
-                  selected={profile}
-                  defaultProfile={settings?.defaultProfile}
+                  selected={choice?.profile}
                   waiting={waiting || saving || reading}
-                  onChoose={(id) => {
-                    setProfile(id);
-                    close();
-                    resumeTyping();
-                  }}
+                  onChoose={(id) => void applyChoice(id)}
                 />
               )}
               <button
@@ -717,58 +746,37 @@ export function ComposerToolbar({
           )}
           {menu.type === "reasoning" && (
             <div className="compose-popup-form compose-reasoning-panel">
-              {connected ? (
-                <>
-                  <p>
-                    {effort
-                      ? `最近采用：${activeEffortDetail}`
-                      : "此会话尚未报告思考配置。"}
-                  </p>
-                  <p>可在「设置」调整共享配置；不改变正在执行的轮。</p>
-                </>
+              {activeModel && activeEffort && (
+                <p>最近采用：{activeEffortDetail}</p>
+              )}
+              {running ? (
+                <p>请等本轮结束再切换。</p>
               ) : sharedProfile ? (
                 <>
-                  <div
-                    className="compose-popup-scope"
-                    title={modelLabels.get(sharedProfile.id)}
-                  >
-                    共享配置 · {modelLabels.get(sharedProfile.id)}
-                  </div>
+                  <div className="compose-popup-scope">{choice?.name}</div>
                   {effortOptions.length ? (
-                    <>
-                      {!effortOptions.includes(effort) && (
-                        <p>当前共享值：{effortLabel}</p>
-                      )}
-                      <EffortChoices
-                        options={effortOptions}
-                        current={effort}
-                        waiting={reading || saving}
-                        onChoose={(level) =>
-                          void save((version) =>
-                            window.cba.setReasoning(
-                              project.id,
-                              sharedProfile.id,
-                              level,
-                              version,
-                            ),
-                          )
-                        }
-                      />
-                      <p className="compose-effort-scope">
-                        与 CLI/TUI 共享，影响该模型后续轮；不改正在执行的轮。
-                      </p>
-                    </>
+                    <EffortChoices
+                      options={effortOptions}
+                      current={reasoningValue(choice?.reasoning)}
+                      waiting={waiting || reading || saving}
+                      onChoose={(level) => {
+                        const policy = sharedProfile.reasoningChoices?.find(
+                          (option) => option.value === level,
+                        );
+                        if (policy)
+                          void applyChoice(sharedProfile.id, {
+                            mode: policy.mode,
+                            effort: policy.effort,
+                          });
+                      }}
+                    />
                   ) : (
-                    <p>
-                      当前共享值：{effortLabel}。此模型没有已声明的可调等级。
-                    </p>
+                    <p>此模型没有已声明的可调等级。</p>
                   )}
                 </>
-              ) : (
-                settings && (
-                  <p>没有可用的模型配置可供调整。请先选择有效模型。</p>
-                )
-              )}
+              ) : settings ? (
+                <p>请先选择工作模型。</p>
+              ) : null}
             </div>
           )}
           {menu.type === "permission" && (

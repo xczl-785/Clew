@@ -593,27 +593,16 @@ async fn run_managed_tui(
                         }
                     }
                 }
-                tui::TuiOutcome::SelectModel(choice) => {
-                    let candidate = app.management.lock().unwrap().resolve_choice(&choice);
-                    let result = if choice.new_thread {
-                        app.runtime.choose_new_conversation(candidate)
-                    } else {
-                        app.runtime.choose(&app.factory, candidate)
-                    };
-                    match result {
-                        Ok(()) => {
-                            if let Some(snapshot) = app.runtime.snapshot() {
-                                app.management.lock().unwrap().remember_selection(snapshot);
-                            }
-                            if choice.new_thread {
-                                preferences.new_selection_conversation();
-                            }
-                        }
-                        Err(error) => {
-                            preferences.selection_failed(choice, error.clone());
+                tui::TuiOutcome::SelectModel(choice) => match app.apply_model_choice(&choice) {
+                    Ok(()) => {
+                        if choice.new_thread {
+                            preferences.new_selection_conversation();
                         }
                     }
-                }
+                    Err(error) => {
+                        preferences.selection_failed(choice, error.clone());
+                    }
+                },
                 tui::TuiOutcome::SwitchModel(profile) => {
                     let candidate = {
                         let mut management = app.management.lock().unwrap();

@@ -143,6 +143,7 @@ impl ConfigSnapshot {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct ConfigStore {
     path: PathBuf,
     repository: Option<PathBuf>,

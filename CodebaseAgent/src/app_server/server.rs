@@ -288,9 +288,29 @@ fn input(id: String, text: String) -> Result<TurnInput, &'static str> {
     TurnInput::new(id, text).map_err(|_| "invalid_input")
 }
 
-pub async fn serve<M, T, C, F, Prepare>(
+/// Owns session assembly; only the idle command loop can change its active
+/// SessionPort. A turn borrows the port exclusively and cannot switch models.
+pub(super) trait SessionLifecycle<M, T, C> {
+    async fn prepare(&mut self) -> Result<SessionPort<M, T, C>, &'static str>;
+    fn working_model(&self) -> Option<Value> {
+        None
+    }
+
+    async fn select_model(
+        &mut self,
+        _port: &mut Option<SessionPort<M, T, C>>,
+        _profile: String,
+        _revision: String,
+        _reasoning: Option<codebase_agent::ReasoningPolicy>,
+    ) -> Result<Value, &'static str> {
+        Err("model_selection_unsupported")
+    }
+}
+
+#[cfg(test)]
+pub(super) async fn serve<M, T, C, F, Prepare>(
     transport: Transport,
-    mut port: Option<SessionPort<M, T, C>>,
+    port: Option<SessionPort<M, T, C>>,
     prepare: F,
 ) -> io::Result<()>
 where
@@ -300,7 +320,31 @@ where
     F: FnMut() -> Prepare,
     Prepare: std::future::Future<Output = Result<SessionPort<M, T, C>, &'static str>>,
 {
-    let result = serve_loop(transport, &mut port, prepare).await;
+    struct Fixture<F>(F);
+    impl<M, T, C, F, Prepare> SessionLifecycle<M, T, C> for Fixture<F>
+    where
+        F: FnMut() -> Prepare,
+        Prepare: std::future::Future<Output = Result<SessionPort<M, T, C>, &'static str>>,
+    {
+        async fn prepare(&mut self) -> Result<SessionPort<M, T, C>, &'static str> {
+            (self.0)().await
+        }
+    }
+    serve_with_lifecycle(transport, port, Fixture(prepare)).await
+}
+
+pub(super) async fn serve_with_lifecycle<M, T, C, L>(
+    transport: Transport,
+    mut port: Option<SessionPort<M, T, C>>,
+    mut lifecycle: L,
+) -> io::Result<()>
+where
+    M: Model + Send,
+    T: ToolExecutor,
+    C: Compactor,
+    L: SessionLifecycle<M, T, C>,
+{
+    let result = serve_loop(transport, &mut port, &mut lifecycle).await;
     if let Some(shutdown) = port.as_ref().and_then(SessionPort::shutdown_tool_catalog) {
         // Keep the original Close ACK fence; await bounded owned cleanup
         // before the session/process actually goes away (also on EOF/errors).
@@ -309,17 +353,16 @@ where
     result
 }
 
-async fn serve_loop<M, T, C, F, Prepare>(
+async fn serve_loop<M, T, C, L>(
     mut transport: Transport,
     port: &mut Option<SessionPort<M, T, C>>,
-    mut prepare: F,
+    lifecycle: &mut L,
 ) -> io::Result<()>
 where
     M: Model + Send,
     T: ToolExecutor,
     C: Compactor,
-    F: FnMut() -> Prepare,
-    Prepare: std::future::Future<Output = Result<SessionPort<M, T, C>, &'static str>>,
+    L: SessionLifecycle<M, T, C>,
 {
     let mut approvals = BTreeMap::new();
     let mut check = tokio::time::interval(Duration::from_millis(15));
@@ -346,10 +389,14 @@ where
                     json!({"history_entries":view.history_entries,
                         "conversation":view.conversation.into_iter().map(snapshot_item).collect::<Vec<_>>()})
                 });
-                transport.response(
-                    request.id,
-                    Ok(json!({"version":wire::VERSION,"repo":transport.repo,"thread":transport.thread,"restored":restored})),
-                )?;
+                let mut response = json!({
+                    "version": wire::VERSION, "repo": transport.repo,
+                    "thread": transport.thread, "restored": restored,
+                });
+                if let Some(working) = lifecycle.working_model() {
+                    response["workingModel"] = working;
+                }
+                transport.response(request.id, Ok(response))?;
             }
             Command::Close => {
                 transport.files.quiesce().await;
@@ -376,6 +423,28 @@ where
                     answer(approval.as_ref(), &mut approvals, request_id, decision),
                 )?;
             }
+            Command::SelectModel {
+                profile,
+                revision,
+                reasoning,
+            } => {
+                if profile.is_empty()
+                    || profile.len() > 256
+                    || revision.len() > 100
+                    || reasoning
+                        .as_ref()
+                        .and_then(|p| p.effort())
+                        .is_some_and(|s| s.len() > 32)
+                {
+                    transport.response(request.id, Err("invalid_model_choice"))?;
+                    continue;
+                }
+                transport.files.quiesce().await;
+                let result = lifecycle
+                    .select_model(port, profile, revision, reasoning)
+                    .await;
+                transport.response(request.id, result)?;
+            }
             Command::Start { input_id, text } => {
                 let input = match input(input_id, text) {
                     Ok(input) => input,
@@ -386,7 +455,7 @@ where
                 };
                 transport.files.quiesce().await;
                 if port.is_none() {
-                    match prepare().await {
+                    match lifecycle.prepare().await {
                         Ok(prepared) => *port = Some(prepared),
                         Err(code) => {
                             transport.response(request.id, Err(code))?;
@@ -508,7 +577,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                         interrupt(&steer, &escape, turn),
                     Command::Approval {request_id,decision} =>
                         answer(approval.as_ref(), approvals, request_id, decision),
-                    Command::Start { .. } => Err("turn_busy"),
+                    Command::Start { .. } | Command::SelectModel { .. } => Err("turn_busy"),
                     _ => Err("invalid_active_command"),
                 };
                 transport.response(request.id,result)?;

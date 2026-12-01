@@ -1199,8 +1199,18 @@ fn view_profiles(
     } else {
         "configured"
     };
+    let working = (!include_hidden)
+        .then(|| {
+            crate::model_management::ModelManagement::new_desktop(store.clone(), snapshot.clone())
+                .selection(None)
+                .ok()
+                .flatten()
+                .map(|m| crate::model_management::desktop_working_model(&m))
+        })
+        .flatten();
     Ok(json!({
         "profiles": profiles, "defaultProfile": doc.models.default_profile,
+        "workingModel": working,
         "version": snapshot.desktop_revision(), "permission": doc.permissions.mode,
         "diagnostic": diagnostic,
     }))

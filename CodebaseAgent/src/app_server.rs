@@ -9,7 +9,154 @@ use crate::{
     subagent_tools::CollaborationOwner,
 };
 use codebase_agent::{i18n::LocaleSnapshot, local_data_root::LocalDataRoot};
-use server::Transport;
+use serde_json::{Value, json};
+use server::{SessionLifecycle, Transport};
+
+type LivePort = SessionPort<
+    codebase_agent::ProductionModel,
+    crate::subagent_tools::SubagentTools<codebase_agent::ToolRegistry>,
+    codebase_agent::ModelCompactor<codebase_agent::ProductionModel>,
+>;
+
+struct Host<'app, 'data> {
+    app: &'app mut StartupSession<'data>,
+    owners: &'app mut CollaborationOwner,
+    locale: &'app LocaleSnapshot,
+}
+impl Host<'_, '_> {
+    async fn attach_prepared(&mut self) -> Result<Option<LivePort>, &'static str> {
+        let Some(prepared) = self.app.runtime.take_prepared() else {
+            return Ok(None);
+        };
+        let session = self
+            .app
+            .attach(prepared, self.owners, self.locale)
+            .await
+            .map_err(|_| "session_unavailable")?;
+        Ok(Some(
+            SessionPort::new(session.agent).with_turn_model(session.turn_model),
+        ))
+    }
+}
+impl
+    SessionLifecycle<
+        codebase_agent::ProductionModel,
+        crate::subagent_tools::SubagentTools<codebase_agent::ToolRegistry>,
+        codebase_agent::ModelCompactor<codebase_agent::ProductionModel>,
+    > for Host<'_, '_>
+{
+    fn working_model(&self) -> Option<Value> {
+        self.app
+            .runtime
+            .current()
+            .map(crate::model_management::desktop_working_model)
+    }
+
+    async fn prepare(&mut self) -> Result<LivePort, &'static str> {
+        {
+            let mut management = self.app.management.lock().unwrap();
+            management.publish_current(
+                self.app.runtime.current(),
+                self.app.runtime.ready(),
+                self.app.runtime.error.as_ref(),
+            );
+            management.poll();
+            management.can_submit().map_err(|_| "model_unavailable")?;
+        }
+        self.app
+            .runtime
+            .start_question(&self.app.factory, &self.app.catalog)
+            .map_err(|_| "session_unavailable")?;
+        self.attach_prepared().await?.ok_or("session_unavailable")
+    }
+
+    async fn select_model(
+        &mut self,
+        port: &mut Option<LivePort>,
+        profile: String,
+        revision: String,
+        reasoning: Option<codebase_agent::ReasoningPolicy>,
+    ) -> Result<Value, &'static str> {
+        let choice = self
+            .app
+            .management
+            .lock()
+            .unwrap()
+            .desktop_model_choice(profile, &revision, reasoning)?;
+        let replaced = port.is_some();
+        if let Some(old) = port.take() {
+            // Mirror the TUI: retain the last applied turn settings and
+            // release the old Agent/writer before preparing the requested one.
+            if let Some(snapshot) = old.turn_model() {
+                self.app
+                    .runtime
+                    .adopt_turn_model(snapshot.snapshot.lock().unwrap().clone());
+            }
+            if let Some(shutdown) = old.shutdown_tool_catalog() {
+                shutdown.await;
+            }
+            drop(old);
+        }
+        let previous_model = self.app.runtime.snapshot().cloned();
+        let outcome = self.app.apply_model_choice(&choice);
+        let problem = match self.attach_prepared().await {
+            Ok(attached) => {
+                *port = attached;
+                match outcome {
+                    Ok(()) => None,
+                    Err(crate::model_runtime::ModelSelectionError::Rejected(_)) => {
+                        Some("model_selection_rejected")
+                    }
+                    Err(crate::model_runtime::ModelSelectionError::Restored(_)) => {
+                        Some("model_selection_restored")
+                    }
+                    Err(crate::model_runtime::ModelSelectionError::RestoreFailed { .. }) => {
+                        Some("model_selection_restore_failed")
+                    }
+                }
+            }
+            // Core assembly succeeded, but the writer did not attach to the
+            // owner's approval scope. No new selection has been committed.
+            Err(_) => {
+                let recovered = if let (Some(snapshot), Some(path)) =
+                    (previous_model, self.app.runtime.thread_path.clone())
+                {
+                    self.app.runtime.adopt_turn_model(snapshot);
+                    if self
+                        .app
+                        .runtime
+                        .switch_thread(&self.app.factory, path)
+                        .is_ok()
+                    {
+                        *port = self.attach_prepared().await.unwrap_or(None);
+                    }
+                    port.is_some()
+                } else {
+                    false
+                };
+                Some(if recovered {
+                    "model_selection_restored"
+                } else {
+                    "model_selection_restore_failed"
+                })
+            }
+        };
+        let current = self
+            .app
+            .runtime
+            .current()
+            .filter(|_| {
+                self.app.runtime.ready()
+                    && (self.app.runtime.thread_path.is_none() || port.is_some())
+            })
+            .map(crate::model_management::desktop_working_model);
+        let remembered =
+            problem.is_none() && !self.app.management.lock().unwrap().model_memory_unsaved();
+        Ok(
+            json!({ "workingModel": current, "replaced": replaced, "problem": problem, "remembered": remembered }),
+        )
+    }
+}
 
 pub(crate) async fn run(
     target: StartupTarget,
@@ -52,34 +199,15 @@ pub(crate) async fn run(
             .map_err(|error| error.to_string())?
             .bind_identity(app.repository_root.clone(), app.runtime.thread_id.clone())
             .bind_files(files);
-        // There is only one successful lazy open. State is moved into that
-        // session port so a transport request cannot open a second writer.
-        let mut staged = Some((&mut app, &mut owners));
-        server::serve(transport, already_open, || {
-            let captured = staged.take();
-            async move {
-                let (app, owners) = captured.ok_or("session_unavailable")?;
-                {
-                    let mut management = app.management.lock().unwrap();
-                    management.publish_current(
-                        app.runtime.current(),
-                        app.runtime.ready(),
-                        app.runtime.error.as_ref(),
-                    );
-                    management.poll();
-                    management.can_submit().map_err(|_| "model_unavailable")?;
-                }
-                app.runtime
-                    .start_question(&app.factory, &app.catalog)
-                    .map_err(|_| "session_unavailable")?;
-                let prepared = app.runtime.take_prepared().ok_or("session_unavailable")?;
-                let session = app
-                    .attach(prepared, owners, locale)
-                    .await
-                    .map_err(|_| "session_unavailable")?;
-                Ok(SessionPort::new(session.agent).with_turn_model(session.turn_model))
-            }
-        })
+        server::serve_with_lifecycle(
+            transport,
+            already_open,
+            Host {
+                app: &mut app,
+                owners: &mut owners,
+                locale,
+            },
+        )
         .await
         .map_err(|error| error.to_string())
     }

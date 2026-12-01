@@ -19,6 +19,7 @@ pub(crate) struct StartupSession<'a> {
     pub factory: model_runtime::SessionFactory,
     pub management: Arc<Mutex<model_management::ModelManagement>>,
     pub runtime: model_runtime::ModelRuntime,
+    pending_model_memory: bool,
 }
 
 impl<'a> StartupSession<'a> {
@@ -79,14 +80,42 @@ impl<'a> StartupSession<'a> {
             factory,
             management,
             runtime,
+            pending_model_memory: false,
         })
     }
+    /// Daily working selection, shared by TUI and desktop. Only a prepared
+    /// selection is remembered; it never updates the configured startup default.
+    pub(crate) fn apply_model_choice(
+        &mut self,
+        choice: &model_management::ModelChoice,
+    ) -> Result<(), model_runtime::ModelSelectionError> {
+        let candidate = self.management.lock().unwrap().resolve_choice(choice);
+        if choice.new_thread {
+            self.runtime.choose_new_conversation(candidate)?;
+        } else {
+            self.runtime.choose(&self.factory, candidate)?;
+        }
+        if self.runtime.thread_path.is_some() {
+            self.pending_model_memory = true;
+        } else {
+            self.remember_working_model();
+        }
+        Ok(())
+    }
+
+    fn remember_working_model(&self) {
+        if let Some(snapshot) = self.runtime.snapshot() {
+            self.management.lock().unwrap().remember_selection(snapshot);
+        }
+    }
+
     pub async fn attach(
-        &self,
+        &mut self,
         mut prepared: model_runtime::PreparedSession,
         collaboration: &mut subagent_tools::CollaborationOwner,
         locale: &LocaleSnapshot,
     ) -> Result<PresentedSession, String> {
+        let remember = std::mem::take(&mut self.pending_model_memory);
         collaboration
             .retain_permissions(prepared.permissions.as_ref())
             .await;
@@ -140,6 +169,9 @@ impl<'a> StartupSession<'a> {
                 )
             })
             .with_collaboration_inbox(inbox);
+        if remember {
+            self.remember_working_model();
+        }
         Ok(PresentedSession {
             agent,
             turn_model,
