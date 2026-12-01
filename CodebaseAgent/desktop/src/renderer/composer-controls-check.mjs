@@ -56,7 +56,8 @@ try {
         {
           id: "standard",
           model: "Fixture",
-          service: "Configured provider",
+          service: "service-12345",
+          backend: "OpenAI API SDK",
           reasoning: { mode: "enabled", effort },
           reasoningLevels: ["legacy-only"],
           reasoningChoices: [
@@ -71,7 +72,8 @@ try {
               {
                 id: "chosen",
                 model: "Fixture",
-                service: "Alternate provider",
+                service: "service-67890",
+                backend: "OpenCode Go",
                 credentialStatus: "unverified",
                 reasoningChoices: [],
                 reasoningSource: "unknown",
@@ -351,6 +353,21 @@ try {
       .isVisible(),
   );
   assert.equal(await profileOption("").getAttribute("aria-selected"), "true");
+  assert.equal(
+    await choices
+      .getByRole("group", { name: "OpenAI API" })
+      .getByRole("option")
+      .count(),
+    1,
+  );
+  assert.equal(
+    await choices
+      .getByRole("group", { name: "OpenCode Go" })
+      .getByRole("option")
+      .count(),
+    1,
+  );
+  assert.doesNotMatch(await choices.innerText(), /service-\d+/);
   assert.deepEqual(
     (
       await choices
@@ -375,10 +392,12 @@ try {
       const box = list
         .closest("[data-testid=composer-model-results]")
         .getBoundingClientRect();
-      return [...list.children].slice(0, 3).every((row) => {
-        const bounds = row.getBoundingClientRect();
-        return bounds.top >= box.top - 1 && bounds.bottom <= box.bottom + 1;
-      });
+      return [...list.querySelectorAll('[role="option"]')]
+        .slice(0, 3)
+        .every((row) => {
+          const bounds = row.getBoundingClientRect();
+          return bounds.top >= box.top - 1 && bounds.bottom <= box.bottom + 1;
+        });
     }),
     "ordinary desktop height shows the default and two choices completely",
   );
@@ -447,6 +466,9 @@ try {
   assert.match(await missing.innerText(), /缺少所需的环境凭据/);
   await search.press("Enter");
   assert(await modelPanel().isVisible());
+  await search.fill("OpenCode Go");
+  assert.equal(await choices.getByRole("group").count(), 1);
+  assert.equal(await profileOption("chosen").count(), 1);
   await search.fill("CHOSEN");
   await search.evaluate((e) => {
     e.dispatchEvent(
@@ -484,6 +506,11 @@ try {
   checks.push(
     "scoped model search, visibly selected, bounded list, collapsed credential group, Unicode and IME",
   );
+  if (process.argv.includes("--picker-only")) {
+    console.log(`Composer picker passed ${checks.length} checks.`);
+    await browser.close();
+    process.exit(0);
+  }
 
   await selectModel("");
   await by("composer-reasoning").click();

@@ -103,6 +103,14 @@
 .compose-choice-list:focus {
   outline-offset: -1px;
 }
+.compose-choice-service {
+  padding: 4px 6px 2px;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .compose-choice-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 16px;

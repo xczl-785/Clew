@@ -258,6 +258,7 @@ function checkedSetup(raw: unknown): ModelSetup {
       "model",
       "displayName",
       "service",
+      "serviceLabel",
       "backend",
       "credentialStatus",
       "reasoningLevels",

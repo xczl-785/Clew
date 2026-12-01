@@ -1071,6 +1071,7 @@ fn view_profiles(
             json!({
                 "id": id, "model": p.model, "displayName": p.display_name, "visible":p.visible,
                 "service": p.service, "backend": service.backend.label(),
+                "serviceLabel": service.display_name,
                 "reasoning": p.reasoning, "reasoningLevels": levels,
                 "reasoningChoices": choices, "reasoningSource": reasoning_source,
                 "protocol": p.protocol, "credentialStatus": credential_status(service),

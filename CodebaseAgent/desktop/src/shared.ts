@@ -43,6 +43,7 @@ export type Settings = {
       | "unknown";
     displayName?: string | null;
     service?: string;
+    serviceLabel?: string | null;
     backend?: string;
     reasoning?: unknown;
     reasoningLevels?: string[];

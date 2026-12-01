@@ -43,6 +43,7 @@ function useFocusWhenReady<T extends HTMLElement>(ref: RefObject<T | null>) {
 }
 
 type Choice = { id: string; label: string; detail?: string };
+type ServiceGroup = { label: string; choices: Choice[] };
 export function LaunchModelChoices({
   label,
   profiles,
@@ -75,37 +76,57 @@ export function LaunchModelChoices({
   const [expanded, setExpanded] = useState(false);
   const needle = normalize(query);
   const match = useMemo(() => {
-    const available: Choice[] = [];
+    const services = new Map<string, ServiceGroup>();
     const unavailable: Choice[] = [];
     for (const p of profiles) {
       const title = labels.get(p.id) || p.model;
+      const serviceLabel =
+        p.serviceLabel?.trim() ||
+        (p.backend === "custom"
+          ? "自定义服务"
+          : p.backend?.replace(/ SDK$/, "")) ||
+        "其他服务";
       if (
         needle &&
-        ![title, p.id, p.model, p.service, p.backend].some(
+        ![title, p.id, p.model, serviceLabel, p.service, p.backend].some(
           (text) => text && normalize(text).includes(needle),
         )
       )
         continue;
-      const ready = canChoose(p);
-      const choice = {
-        id: p.id,
-        label: title,
-        detail: ready ? p.service : reason(p),
-      };
-      if (!ready) unavailable.push(choice);
-      else if (choice.id === selected) available.unshift(choice);
-      else available.push(choice);
+      const choice = { id: p.id, label: title };
+      if (!canChoose(p)) {
+        unavailable.push({ ...choice, detail: reason(p) });
+        continue;
+      }
+      const key = p.service ?? serviceLabel;
+      let group = services.get(key);
+      if (!group) {
+        group = { label: serviceLabel, choices: [] };
+        services.set(key, group);
+      }
+      if (choice.id === selected) group.choices.unshift(choice);
+      else group.choices.push(choice);
     }
-    if ((profiles.length || selected) && (loaded || selected) && !needle)
-      available.unshift({
-        id: "",
-        label: "使用共享默认",
-        detail: defaultProfile ? labels.get(defaultProfile) : "未设置",
-      });
-    return { available, unavailable };
+    const groups = [...services.entries()];
+    const selectedGroup = groups.findIndex(
+      ([, group]) => group.choices[0].id === selected,
+    );
+    if (selectedGroup > 0) groups.unshift(groups.splice(selectedGroup, 1)[0]);
+    const defaultChoice =
+      (profiles.length || selected) && (loaded || selected) && !needle
+        ? {
+            id: "",
+            label: "使用共享默认",
+            detail: defaultProfile ? labels.get(defaultProfile) : "未设置",
+          }
+        : undefined;
+    const available = groups.flatMap(([, group]) => group.choices);
+    if (defaultChoice) available.unshift(defaultChoice);
+    return { available, unavailable, groups, defaultChoice };
   }, [profiles, labels, needle, selected, defaultProfile, loaded]);
 
   const items = match.available;
+  const itemIndices = new Map(items.map((choice, index) => [choice.id, index]));
   const choiceIndex = items.findIndex((c) => c.id === cursor);
   const activeIndex =
     choiceIndex >= 0
@@ -162,7 +183,38 @@ export function LaunchModelChoices({
               );
     setCursor(items[index].id);
     list.current?.focus({ preventScroll: true });
-    list.current?.children[index]?.scrollIntoView({ block: "nearest" });
+    document
+      .getElementById(id + "-option-" + index)
+      ?.scrollIntoView({ block: "nearest" });
+  };
+
+  const renderOption = (choice: Choice) => {
+    const index = itemIndices.get(choice.id);
+    const checked = (selected ?? "") === choice.id;
+    return (
+      <div
+        id={id + "-option-" + index}
+        key={choice.id}
+        role="option"
+        aria-selected={checked}
+        aria-disabled={waiting || undefined}
+        className="compose-choice-row"
+        data-at={activeIndex === index || undefined}
+        data-testid="composer-profile-option"
+        data-value={choice.id}
+        onClick={() => {
+          if (!waiting) onChoose(choice.id || undefined);
+        }}
+      >
+        <span className="compose-choice-copy">
+          <b title={choice.label}>{choice.label}</b>
+          {choice.detail && (
+            <small title={choice.detail}>{choice.detail}</small>
+          )}
+        </span>
+        {checked && <Icon n="check" size={15} />}
+      </div>
+    );
   };
 
   return (
@@ -217,31 +269,19 @@ export function LaunchModelChoices({
           tabIndex={items.length ? 0 : -1}
           onKeyDown={(e) => keys(e, false)}
         >
-          {items.map((c, index) => {
-            const checked = (selected ?? "") === c.id;
-            return (
+          {match.defaultChoice && renderOption(match.defaultChoice)}
+          {match.groups.map(([key, group]) => (
+            <div key={key} role="group" aria-label={group.label}>
               <div
-                id={id + "-option-" + index}
-                key={c.id}
-                role="option"
-                aria-selected={checked}
-                aria-disabled={waiting || undefined}
-                className="compose-choice-row"
-                data-at={activeIndex === index || undefined}
-                data-testid="composer-profile-option"
-                data-value={c.id}
-                onClick={() => {
-                  if (!waiting) onChoose(c.id || undefined);
-                }}
+                className="compose-choice-service"
+                title={group.label}
+                aria-hidden="true"
               >
-                <span className="compose-choice-copy">
-                  <b title={c.label}>{c.label}</b>
-                  {c.detail && <small title={c.detail}>{c.detail}</small>}
-                </span>
-                {checked && <Icon n="check" size={15} />}
+                {group.label}
               </div>
-            );
-          })}
+              {group.choices.map(renderOption)}
+            </div>
+          ))}
         </div>
         {loaded && !items.length && (
           <p className="compose-choice-empty" role="status">
