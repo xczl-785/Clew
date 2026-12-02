@@ -38,7 +38,7 @@ Codex 包装层显式禁止 DACL mutation，并直调原生 runner，明显不�
 | --- | --- | --- |
 | 禁止 ACL 回退 | `mxc-sandbox/src/policy.rs:288–290` 写入 `allow_dacl_mutation=false`；`native.rs:37–39` 直接 `BaseContainerRunner::spawn`，无通用 dispatcher | 保留两重边界；取得固定依赖后核对其实际分支，不能只凭注释认定内核效果 |
 | 能力门禁 | `lib.rs:97–101` 调用 PSEC create/close 可用性判断；`windows.rs:35–39` 在运行前拒绝不可用；`native.rs:20–35` 拒绝 permissiveLearningMode，deny paths 要求 supports_deny_paths | 能力不足必须在业务启动前结束。零阶段没有调用这些 probe，因为 create/close 不是纯查询 |
-| argv | `lib.rs:45–51` 保留 Vec<String>；`policy.rs:274–277` 调用固定依赖的 WindowsCreateProcess 参数渲染 | 不是 shell 字符串拼接。固定渲染器尚待取得；必须用 argv 回显夹具核验空参数、引号和 Unicode |
+| argv | `lib.rs:45–51` 保留 `Vec<String>`；`policy.rs:274–277` 调用固定依赖的 WindowsCreateProcess 参数渲染 | 不是 shell 字符串拼接。固定渲染器尚待取得；必须用 argv 回显夹具核验空参数、引号和 Unicode |
 | cwd / Unicode | `policy.rs:125–135,278–281` 拒绝空命令、相对 cwd、非 Unicode cwd；`windows.rs:42–52` 拒绝非 Unicode 环境 | 接口需保留这些限制，不做有损转换 |
 | 环境 | `transport.rs:13–38` 用宿主非空值覆盖 SystemDrive/LOCALAPPDATA（默认环境时还需 SystemRoot），decode 清除传输字段；default_child_env 时清空传递列表；README 说明空列表触发 SDK 用户 profile 默认环境 | “显式空环境”并不等同最终没有环境变量。独立接口应区分 ProfileDefault 与 Explicit，文档及测试不能把 inherited/profile 默认语义写成空环境保证 |
 | 网络 | `policy.rs:229–307` 支持默认 allow、默认 deny、managed loopback；managed 允许 127.0.0.0/8、::1 且 ports 为空；`lib.rs:28–40` 拒绝无代理端口、端口0及 allow_local_binding=false | managed 不是仅允许指定 proxy ports。需明示双向整个 host loopback；只允许代理端口、client-only loopback 或细域名策略不能在此层伪装已支持 |

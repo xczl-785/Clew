@@ -6,8 +6,12 @@
 
 | 材料 | 生命周期与用途 |
 | --- | --- |
+| [2026-12-02 状态快照](2026-12-02-status-snapshot.md) | 治理前的交付、安装、测试和用户确认记录 |
 | [2026-11-30 CBA 本机 stdio 传输](2026-11-30-cba-stdio-transport-delivery.md) | 客户端背压、应答与事实、审批失败关闭的实际进程证据 |
+| [本机 stdio 队列原计划](cba-stdio-queue-alignment.md) | 普通事件进入队列及物理写出的分界和原验证条件 |
 | [2026-11-30 CBA 应用宿主和 TUI 重构](2026-11-30-cba-ui-separation-delivery.md) | 进程内端口、第二消费者、实际入口与平台验证限制 |
+| [应用宿主与 TUI 分离原计划](cba-ui-separation-plan.md) | 桌面接入前的职责拆分、退出条件和回退边界 |
+| [应用宿主分离固定版本对照](2026-11-30-cba-ui-separation.md) | 拆分前 CBA 与本机 Codex 的源码观察 |
 | [模型存储与应用根历史计划](model-access-storage-plan.md) | 已实施并验收的S0–S4边界和OpenCode固定版本调研，现行操作归本地数据指南 |
 | [2026-11-12 模型存储与应用根调整](2026-11-12-model-access-storage-delivery.md) | state/cache拆分、~/.cba根、维护脚本与Windows验证安装、保留数据搬迁及用户验收 |
 | [Subagent协作界面原渐进计划](subagent-collaboration-ui-plan.md) | 已实施并验收的只读边界、职责和U1–U5切片依据，仅作追溯 |

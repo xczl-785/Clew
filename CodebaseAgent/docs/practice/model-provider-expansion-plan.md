@@ -85,7 +85,7 @@ P5集中核对跨服务切换、保存/恢复、子方/压缩/reviewer、错误/
 
 官方服务接入不等于采用某语言的官方客户端库。CBA为Rust工程；2026-11-09核对的[OpenAI SDK列表](https://developers.openai.com/api/docs/libraries)将Rust的async-openai归为社区库，[Anthropic官方列表](https://platform.claude.com/docs/en/cli-sdks-libraries/overview)未包含Rust，[Google集成指南](https://ai.google.dev/gemini-api/docs/partner-integration?hl=zh-cn)也明确将Rust列为官方SDK未覆盖语言。不能把Python/TypeScript官方库直接作为Rust依赖；增加子进程、运行时和通信层需另有收益，本计划不为此扩张部署结构。
 
-SDK对请求类型、编码、流解析和错误处理有实质复用价值。[固定版本客户端审计](../research/2026-11-09-rust-client-assessment.md)已确认async-openai BYOT<Value>可复用，但本批推荐沿用已有HTTP/SSE：厂商与历史适配仍不可省，单路径可删代码少；genai普通高层响应不能直接替代完整事实，raw sink又需要额外桥接。不增加新协议栈、不为形式统一换库，也不把清理genai DTO依赖绑进本次功能。
+SDK对请求类型、编码、流解析和错误处理有实质复用价值。[固定版本客户端审计](../research/2026-11-09-rust-client-assessment.md)已确认async-openai `BYOT<Value>`可复用，但本批推荐沿用已有HTTP/SSE：厂商与历史适配仍不可省，单路径可删代码少；genai普通高层响应不能直接替代完整事实，raw sink又需要额外桥接。不增加新协议栈、不为形式统一换库，也不把清理genai DTO依赖绑进本次功能。
 
 未来若有明确SSE维护收益，优先以async-openai BYOT作局部候选。采用前以本地夹具证明完整JSON、终态与done密文、禁重试、网络/取消/背压和错误隐私；已有HTTP与Agent契约仍由CBA掌握。本次静态评估没有执行该客户端的动态集成验证。
 

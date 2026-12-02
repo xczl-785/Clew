@@ -1,5 +1,7 @@
 # CBA 本机 stdio：普通事实入队与实际写出分开
 
+本文保留出站队列调整的原实施切片。现行接口见[本机 App Server 能力](../capabilities/app-server-stdio.md)，实施后的回归与边界见[传输交付](2026-11-30-cba-stdio-transport-delivery.md)。
+
 本轮从 `c58196e` 开始，仅实现 本地 Codex stdio 差异稿 中的正常出站推进；参考固定 Codex `89461ea` 的真实 stdio `app-server/src/transport.rs:141–178`、`app-server-transport/src/transport/stdio.rs:136–149`，不搬用 in-process 选择性丢包实现。旧默认 TUI、协议字段、持久存储与审批授权不变。
 
 1. 普通可靠事实以进入现有有界 facts writer 队列为投递分界。保持序号在单一队列中连续；终态在先前事实之后入队即可释放活跃状态。未入队时只持一个待发事实，满时停止轮询该 Turn，但仍观察输入、审批、退出和 writer 状态。

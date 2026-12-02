@@ -1,5 +1,7 @@
 # CBA 通用 MCP：渐进式接入
 
+本文保留原接入顺序和后续声明方案。已交付范围与端点边界见 [MCP 能力](../capabilities/mcp-client.md)，实际待验收项见 [STATUS](../STATUS.md#待验收与复验)。文中原分支及验收安排用于追溯当时的实施阶段。
+
 目标：用户登记受信任的 MCP 服务，CBA 在正常会话中发现、筛选、请求审批并调用其工具，结果像已有工具一样回到会话；CLI/TUI/桌面共享一个实际配置。桌面用已认可的设置壳，MCP 页的布局以真实可见 Codex 为参照。Ariadne 参考实现分层与失效测试，不复制其 TypeScript/SQLite、项目调度或设置 UI。
 
 基线 `1db0a9a`：现有 `rmcp 3.8.0` 仅支持固定匿名 Parallel 网页检索路径（`src/web/parallel.rs`），不当作通用目录，也不动它的权限、缓存或用户接口。保留 `ConfigStore`、Rust 会话装配、监督 Worker、审批 broker 及持久 Call→Output；桌面 app-server stdio 是 CBA 私有协议，不是 MCP 传输。[关联既有延期边界](../DEFERRED.md#mcp阶段联动评估)。

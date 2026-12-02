@@ -1,6 +1,6 @@
 # CBA 应用宿主和 TUI 重构：本地交付证据
 
-分支 `feature/cba-ui-separation`，起点 `b3fa107193709ef8acef09b51a032c02820866ef`。按[渐进计划](../practice/cba-ui-separation-plan.md)从同一进程、同一个生产 TUI 收口。不改持久格式，不安装、不合并或推送；不新增 GUI、服务、IPC、后台任务或 CLI 选项。
+分支 `feature/cba-ui-separation`，起点 `b3fa107193709ef8acef09b51a032c02820866ef`。按[渐进计划](cba-ui-separation-plan.md)从同一进程、同一个生产 TUI 收口。不改持久格式，不安装、不合并或推送；不新增 GUI、服务、IPC、后台任务或 CLI 选项。
 
 | 阶段 | 变更与回退点 |
 | --- | --- |
@@ -25,4 +25,4 @@
 
 ## 后续范围裁定
 
-用户随后确认当前 TUI 不设消费者事实队列硬上限；该项从本轮门禁移除，不改变上述历史测试数据或把全量回归记为通过。真正的 Codex 双段传输对齐另列为 [App Server 客户端与传输](../DEFERRED.md#app-server-客户端与传输)：UI 分离之后、首个跨进程 GUI 接入之前，另行授权；本次只更新文档。
+用户随后确认当时的 TUI 不设消费者事实队列硬上限；该项从本轮门禁移除，不改变上述历史测试数据或把全量回归记为通过。Codex 双段传输的对齐当时安排在 UI 分离之后、首个跨进程 GUI 接入之前，另行授权。 [后续传输交付及原验收](2026-11-30-cba-stdio-transport-delivery.md#原传输任务触发与验收)

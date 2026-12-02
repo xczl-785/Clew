@@ -13,6 +13,8 @@
 
 **证据：** [目录与详情](evidence/desktop-catalog.md)、[跨客户端发现](evidence/desktop-catalog-auto.md)、[会话生命周期](evidence/desktop-lifecycle.md)、[侧栏项目展开](evidence/desktop-project-disclosure.md)、[主窗口布局](evidence/desktop-workbench-layout.md)、[首启与真实占用](evidence/codex-gui-closeout.md)。
 
+Mac 阶段对照包括[项目和会话表单](evidence/codex-main-visual-stage3a.md)、[标题查找](evidence/codex-main-visual-stage3b.md)和[同名路径候选](evidence/codex-main-visual-stage3b-path.md)，各页标有测试版本和覆盖范围。
+
 ## 对话、输入与审批
 
 - 新草稿、只读打开的历史和已连接对话可用 `@` 搜索当前项目文件或目录，选中插入相对路径。`$` 可按名称选择当前项目技能，同名项并列，选中的身份随草稿与待发消息保存，发送时重新校验。候选确认只编辑输入，搜索不启动模型或获取历史写入权。
@@ -39,6 +41,8 @@
 
 **证据：** [设置路径和状态恢复](evidence/desktop-continuity.md)、[本机设置与筛选](evidence/codex-settings-s1.md)、[当前设置对照](evidence/codex-settings-content.md)、[模型接入与凭据隔离复验](evidence/model-connection-astra6-delivery.md)。
 
+从旧弹窗迁到独立设置页的 Mac 前后对照见[设置对齐阶段记录](evidence/desktop-settings-parity.md)。
+
 ## 工作树审阅
 
 - Git 根目录可审阅整个本地工作树相对 HEAD 的改动，含暂存、未暂存和新文件；尚无首个提交时也显示实际工作树内容。不是[单轮编辑净差异](coding-edits.md)。标明二进制、截断、失效或非 Git；上限为 1,200 路径、单个 diff 192 KiB、画面每页 150 行。
@@ -47,6 +51,8 @@
 **证据：** [工作树审阅](evidence/codex-main-visual-stage4.md)、[`workspace-review.test.mjs`](../../desktop/test/workspace-review.test.mjs) 中的 `reads do not execute repository's external diff or clean filter`、`before the first commit review compares the working file, not just staged bytes`。
 
 ## 平台、证据与回归
+
+独立 Electron 外壳、同版 Rust 和早期打包验证见[桌面外壳阶段记录](evidence/desktop-shell.md)。
 
 macOS 开发入口与本机目录包、真实 TUI/Rust、合成模型和原生对话框返回分别记录，不据此声称真实厂商、默认 Keychain 真写入、系统级输入法、安装签名/公证或 Windows 实机通过。Windows 普通主题的原生窗口按钮在独立顶区，会话标题和操作在下一行，应用菜单默认隐藏、Alt 调出，可用 `--cba-native-titlebar` 回退；[原生窗口与未验范围](evidence/desktop-windows-chrome.md)与 Mac 结论分开。
 

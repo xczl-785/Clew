@@ -28,7 +28,7 @@
 | --- | --- | --- | --- |
 | Chat / Responses 请求和流 | 支持两者；OpenAI API 资源，不内建全部第三方能力规则 | 支持两者及厂商适配 | 支持两者及更多厂商适配 |
 | JSON 自定义请求、vendor extra | 支持 BYOT Serialize/DeserializeOwned；可用 Value，不必改上游类型 | 支持 extra_body 合并；仍经过 adapter 生成基础请求 | 同左 |
-| 未知 JSON 字段/事件完整交应用 | BYOT<Value> 支持；普通强类型路径不保证保留未知字段，未知 event type 可反序列化失败 | 普通 Responses 流不支持：Unknown 跳过；无 raw_frame_sink | raw_frame_sink 支持事件名与 JSON/text；普通流仍跳过 Unknown |
+| 未知 JSON 字段/事件完整交应用 | `BYOT<Value>` 支持；普通强类型路径不保证保留未知字段，未知 event type 可反序列化失败 | 普通 Responses 流不支持：Unknown 跳过；无 raw_frame_sink | raw_frame_sink 支持事件名与 JSON/text；普通流仍跳过 Unknown |
 | reasoning content 与 summary 区分 | BYOT 完整保留；普通类型也有相应字段/事件，但不是 CBA 校验器 | 普通流合为 reasoning_content，无法恢复原始 item | 普通流仍合并；raw sink 可自行区分 |
 | done 密文、完整 item 与终态权威校验 | BYOT 能保留数据，权威与一致性仍由 CBA Session 判断 | 只收集密文字符串和标准化结果，不保留完整事实 | done 密文优先、completed 作 fallback，但仍只收集字符串；raw sink + CBA 可保留完整事实 |
 | EOF 未 completed 必须失败 | 库仅结束流；需继续调用 CBA Session.finish | 高层可从 EOF 生成 End，不符合 CBA 要求 | 同左，需旁路校验 |
@@ -71,7 +71,7 @@
 | 方案 | 可被替换/删除的现有责任 | 仍保留或新增的胶水 | 迁移成本与净收益 |
 | --- | --- | --- | --- |
 | 现有HTTP/SSE继续使用 | 无迁移删除；直接针对实际厂商补少量请求/事实差异 | 已有请求编码、Session、history、诊断及Agent控制面 | 最低；当前任务的基线推荐 |
-| async-openai BYOT<Value> | 选中入口的 POST/JSON发送、SSE framing、分块UTF-8；全部Chat/Responses消费者迁移后才可删共享 SseDecoder | 薄Config与固定base/path、无重试service装配、Value→Session桥、错误/timeout/observer/取消边界；保留请求厂商字段、严格Session和完整历史 | 中；SSE维护可实质减少，但HTTP发送本身仅几十行，错误分类不能一起删；增加依赖和后台无界缓冲语义 |
+| async-openai `BYOT<Value>` | 选中入口的 POST/JSON发送、SSE framing、分块UTF-8；全部Chat/Responses消费者迁移后才可删共享 SseDecoder | 薄Config与固定base/path、无重试service装配、Value→Session桥、错误/timeout/observer/取消边界；保留请求厂商字段、严格Session和完整历史 | 中；SSE维护可实质减少，但HTTP发送本身仅几十行，错误分类不能一起删；增加依赖和后台无界缓冲语义 |
 | async-openai普通强类型 | 可复用 OpenAI 请求结构/事件类型 | 每遇厂商额外字段要类型扩展/BYOT；完整事实仍需原JSON | 不宜作为本批统一默认路径；收益不及直接BYOT |
 | genai0.7.3普通Chat API | 厂商请求编码与普通流标准化 | 对严格native history仍需原始状态通道、厂商参数限制和协议校验 | 当前直接替换不符合CBA事实要求 |
 | genai0.7.3 raw sink | 其支持的入口可接管HTTP/SSE | 回调桥接、错误锁存、额外状态/取消；完整 input item 要绕过普通历史编码或进一步适配；必须制止不支持的默认字段 | 中到高；为仅HTTP/SSE复用引入的双通道复杂度偏大，跨原生协议未来再评估 |
@@ -80,6 +80,6 @@
 
 ## 采用前的最小验证
 
-这部分是建议验证，不是本轮已执行：在临时独立 harness 或现有测试入口中，用本地HTTP夹具验证 BYOT<Value> 全字段往返与现有 Session 的同一结果；覆盖 done/completed 密文不同、summary/content 并存、未知字段、非法JSON、EOF未完成、400/429/500单次请求计数、慢observer、空闲流取消、header/auth/baseURL及代理设置。保留现有失败脱敏断言。若这些通过且能真正删除共享SSE维护，才值得实施替换。
+这部分是建议验证，不是本轮已执行：在临时独立 harness 或现有测试入口中，用本地HTTP夹具验证 `BYOT<Value>` 全字段往返与现有 Session 的同一结果；覆盖 done/completed 密文不同、summary/content 并存、未知字段、非法JSON、EOF未完成、400/429/500单次请求计数、慢observer、空闲流取消、header/auth/baseURL及代理设置。保留现有失败脱敏断言。若这些通过且能真正删除共享SSE维护，才值得实施替换。
 
 本轮完成源码静态评估和报告，不宣称第三方端点可运行、最新库可以无改动编译、代理/TLS/取消实测通过，也不承诺具体工期。当前证据已足够决定不把客户端迁移强绑到第一批Responses接入；剩余不确定性用上述有限夹具验证比继续比较README更有效。

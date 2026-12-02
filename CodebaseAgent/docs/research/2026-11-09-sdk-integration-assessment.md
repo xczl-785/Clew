@@ -59,7 +59,7 @@ CBA是Rust工程。[OpenAI的SDK目录](https://developers.openai.com/api/docs/l
 | 选择 | 判断 | 原因与处置 |
 | --- | --- | --- |
 | 继续当前reqwest与协议层 | **本批推荐** | 已有载体较薄，厂商适配无论如何都要做；当前最少变更可以直接解决DeepSeek/MiMo/Go目标 |
-| async-openai BYOT<Value>局部复用 | **可行备选** | 能完整保留所需JSON，再交现有Session校验；可用公开ReqwestService关闭SDK默认重试并注入宿主HTTP。不是技术不支持，而是当前可删除代码较少 |
+| async-openai `BYOT<Value>`局部复用 | **可行备选** | 能完整保留所需JSON，再交现有Session校验；可用公开ReqwestService关闭SDK默认重试并注入宿主HTTP。不是技术不支持，而是当前可删除代码较少 |
 | async-openai默认强类型流 | 不作为统一入口 | 已有不少所需类型，但未知字段及厂商扩展不能据此保证无损；若采用，BYOT更接近当前事实边界 |
 | 升级genai并恢复普通高层调用 | 本批不推荐 | 标准化流合并summary/content、跳过未知事件、EOF可生成End；历史编码不能保存完整原生item，需要另一条事实通道 |
 | genai 0.7.3 raw_frame_sink | 可访问原JSON，当前不选 | 无返回值旁路回调需要错误与状态桥接，仍受其请求/流生命周期约束；仅替代HTTP/SSE时净复杂度高于BYOT |

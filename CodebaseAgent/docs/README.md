@@ -20,7 +20,7 @@ Skills 现行入口：[接入契约](contracts/SKILLS_CONTRACT.md)、[已实现�
 | [STATUS.md](STATUS.md) | 当前阶段、唯一推荐动作、门禁和 Active 主题 | 每次开始工作时 | 工作流状态或主题生命周期变化后 |
 | [DEFERRED.md](DEFERRED.md) | 延期主题、延期理由与重新启动条件；不记录当前活动切片 | 评估是否重开某个延期专题时 | 延期范围、启动条件或依赖变化时 |
 | [本地数据与维护](guides/local-data.md) | 当前保存位置、备份/凭据边界和Windows搬移、重置脚本用法 | 定位数据、清缓存、搬移或重置接入前 | 路径布局或维护脚本实际行为变化时 |
-| [CBA 应用宿主与 TUI 分离计划](practice/cba-ui-separation-plan.md) | 目标边界、现行行为保留和分阶段验收 | 审阅或实施 UI 解耦时 | 切片或验收边界变化时 |
+| [桌面与应用宿主](architecture/desktop.md) · [本机 App Server](capabilities/app-server-stdio.md) | 桌面与 Rust 宿主的责任、请求及观察边界 | 修改桌面接线或对照 TUI 时 | 职责或已交付接口变化时 |
 | [会话任务结构与主动压缩渐进计划](practice/session-task-compaction-plan.md) | 先调整现有任务结构、再接独立压缩的职责、阶段与验收；当前状态归STATUS | 推进普通任务结构调整或主动压缩时 | 方案、阶段依赖或验收边界变化时 |
 | [显式命令规则与持久前缀授权](research/2026-11-10-explicit-command-rules.md) | 固定Codex规则体系、CBA裁剪与设计待决边界；延期条件归Deferred | 评估命令规则、持久授权或Full拒绝体验时 | 新证据或已选范围改变对照结论时 |
 | [工作区 WORKFLOW.md](../../WORKFLOW.md) | 共用的分工、对抗性审查和迭代闭环；本目录同名文件仅为迁移入口 | 参与设计、实现或接替工作时 | 共用协作方式变化时，在工作区根目录更新 |
@@ -84,7 +84,7 @@ fixture 的文件树、问题、标准答案和事件剧本与测试数据放在
 
 工程外层另有独立管理的 UI 改造任务，其本地入口和阶段状态保持原管理边界；P10 的实际终端待验收记录仍由原任务维护，后续界面优化的独立验收不代为关闭它。fixture、运行时 prompt 和本地临时导出仍按各自职责使用，不提升为项目指令。共用工作流唯一所有者为 AgentLab 根目录 WORKFLOW，本目录同名文件仅为迁移入口。
 
-部分历史调研引用本机Codex源码、学习材料及`.scratch`实验产物，用于固定版本证据追溯，不是运行依赖，也不保证其他机器可访问。缺少这些材料时仍可使用现行契约、能力和操作指南；需要复验该历史结论时再取得记录所指的版本与实验输入。
+部分调研、实践来源和归档通过相对路径引用 AgentLab 旁的独立 Codex checkout。源码引用指向 `codex/codex-rs/`，学习材料指向 `codex/docs/learning/`。它们用于核对原调研的版本和证据。仅克隆 AgentLab 时，现行契约、能力和操作指南可独立使用；复核外部证据时需取得记录指定的 checkout 和版本。另有历史记录引用本机 `.scratch` 实验产物。 [外部参考边界](CODEX_RELATIONSHIP.md)
 
 ## 当前不创建的文档
 

@@ -109,15 +109,19 @@ MCP configuration copied into a project.
 
 Saving a service leaves it disabled. Explicit checking performs a real handshake
 and discovery but does not execute a tool or enable the service. Select allowed
-original tool names and/or resource access, then enable it. New or reopened
-Sessions adopt changes; the current Session is not hot-reconfigured by saving.
-TUI `/mcp` distinguishes saved configuration from tools published in the session.
+original tool names and/or resource access, then enable it. An open root session
+refreshes its runtime catalog before the first model request of the next
+ordinary Turn. Tool availability within that model window also depends on how
+the adapter publishes declarations. Some older windows need a new model window
+to see newly added or changed definitions. TUI `/mcp` distinguishes saved
+configuration from tools published by the runtime.
 
-External calls require the current per-call human approval path. Auto mode does
-not approve MCP calls; MCP is disabled in Full Access in this version. Child agents
-do not inherit MCP tools. Do not equate a more permissive mode with more external
-capabilities. Managed STDIO and OAuth currently have macOS-specific support;
-other transports/platforms must be checked against the actual host.
+The host evaluates tool risk and current permissions. When an ordinary tool
+needs approval, Ask prompts the user and Auto uses the reviewer. Full Access
+allows enabled ordinary tools within host constraints. Resource list and read
+operations retain separate human approval. Child agents do not inherit MCP
+tools. Managed STDIO is available on macOS and Windows. Public Streamable HTTP
+OAuth uses macOS protected credentials in this version.
 
 Resource access is separately allowed and exposes listing/reading tools only when
 negotiated. Read resources through actual session references, not by opening an

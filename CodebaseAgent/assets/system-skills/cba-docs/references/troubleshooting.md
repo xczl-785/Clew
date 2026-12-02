@@ -39,7 +39,9 @@ including any explicit `--config` override. Then identify the relevant lifecycle
 
 - A running model Turn retains its configuration snapshot; a new Turn resolves
   current model configuration.
-- MCP changes require a new or reopened Session.
+- The root MCP runtime adopts saved changes before the next ordinary Turn's
+  first model request. The selected adapter and existing model window determine
+  which tool definitions the model can see.
 - Child resident-capacity changes require a restart.
 - Rule snapshots are loaded during Session construction; reopening reloads them.
 - Skills catalog updates and method-body reads are separate operations.
@@ -69,8 +71,10 @@ source without removing user/project packages.
 
 For MCP, distinguish saved, allowed, enabled, successfully checked, and actually
 published in this Session. Check platform/transport support, current permissions,
-and authentication. After configuration changes, reopen the Session. Checking a
-service does not enable it, approve a call, or guarantee arbitrary third-party
+and authentication. After saving a change, check the next ordinary Turn in the
+same conversation. If the refreshed catalog lacks a model-visible declaration
+in the existing window, check the adapter or start a new conversation. Checking
+a service does not enable it, approve a call, or guarantee arbitrary third-party
 compatibility. An existing historical tool result is not a currently callable tool.
 
 ## Subagent did not continue

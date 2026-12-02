@@ -2,7 +2,7 @@
 
 `codebase-agent app-server --stdio` 是显式本机子进程入口，沿用 `--repo` 或 `--resume` 完整 ID 及现有模型配置；省略新入口时仍为原 TUI。stdout 仅传协议帧，错误诊断走 stderr。Rust 客户端使用 `codebase_agent::app_server_client::Client`，调用 `request()` 与 `next_event()` 的消费彼此独立，也可克隆请求 handle。启动子进程时由调用方选择可执行文件、工作区与环境，CBA 不监听端口。
 
-- 版本 1 内部 JSON Lines 协议，首握手用 `hello` 或 `hello_identity`，请求 ID 单连接递增。普通握手可带有限恢复摘要；`hello_identity` 只返回版本、已绑定项目路径和既有持久线程 ID，新会话首问前 ID 为空。其余协议入口为 `ping/start/steer/interrupt/approval/close/file_candidates`，见 [`wire::Command`](../../src/app_server_client/wire.rs)。可按 ID 等待多个请求，同一会话仍只执行一轮；不承诺兼容 Codex wire 或实现全部 TUI 命令。
+- 版本 1 内部 JSON Lines 协议，首握手用 `hello` 或 `hello_identity`，请求 ID 单连接递增。普通握手可带有限恢复摘要；`hello_identity` 只返回版本、已绑定项目路径和既有持久线程 ID，新会话首问前 ID 为空。接口包括回合控制、审批、路径候选、模型选择、权限档位和 MCP 运行态，完整命令见 [`wire::Command`](../../src/app_server_client/wire.rs)。可按 ID 等待多个请求，同一会话仍只执行一轮；协议只覆盖 CBA 本机客户端需要的入口。
 - `start/steer` 返回接纳不等于持久写入；`input_recorded/assistant_committed/turn_completed` 等有序事件是显示事实。正序序号属于当前传输，不是持久游标；暂时内容预览序号为零，可降级。恢复摘要为首个握手的有限帧，不提供活跃重订阅或大历史分页。
 - 审批是既有 Ask broker 的呈现和答复路由，不多授予权限。输送失败不放行；服务器提供单次允许、拒绝或中止，不通过这个初版入口新增或持久化授权。断开会关闭进程内执行与待审范围，不会给未完成轮伪造取消事实。
 - `permission_state` 返回当前档位、策略版本和自动审核可用性。`set_permission_mode` 按所读版本更新已连接会话的 Thread 档位，人工待审时会拒绝切档。策略变更后，过期审批通过 `approval_invalidated` 撤下。新会话可带 `--permission-mode` 初值，首发前更改只作用于未建立 Thread 的会话。已有 Thread 的只读档位通过受限桌面数据入口读取。

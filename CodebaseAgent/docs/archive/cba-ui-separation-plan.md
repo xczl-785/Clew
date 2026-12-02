@@ -1,6 +1,6 @@
 # CBA 应用宿主与 TUI 分离：非功能性渐进重构计划
 
-> **实施计划；完成状态以 STATUS 和测试证据为准。** 当前门禁看 [STATUS](../STATUS.md)；协作节奏看 [WORKFLOW](../../../WORKFLOW.md)。版本对照与源代码定位见 [CBA / Codex 静态研究](../research/2026-11-30-cba-ui-separation.md)。本文比研究稿多定义完成条件、状态归属、阶段出口和回退，不宣称任何新能力已实现。
+本文保留桌面接入前的进程内宿主分离计划。当前职责见[桌面架构](../architecture/desktop.md)，阶段结果见[宿主分离交付](2026-11-30-cba-ui-separation-delivery.md)。原协作要求见 [WORKFLOW](../../../WORKFLOW.md)，版本对照见 [CBA / Codex 静态研究](2026-11-30-cba-ui-separation.md)。
 
 ## 从交付终点倒推
 
@@ -34,9 +34,9 @@
 
 | 切片 | Codex 连线（按实际执行方向） | CBA 落脚点 |
 | --- | --- | --- |
-| R0/R1 启动与恢复 | `tui/src/lib.rs:310–340` 启动 in-process client（亦有独立 daemon/remote 模式）→ `tui/src/app_server_session.rs:862` 的 typed thread start / 本文件 thread resume 请求 → `app-server/src/message_processor.rs:1293` 的 thread 分发 → `core/src/thread_manager.rs:253` 的线程管理；客户端拿 thread 身份及快照，不构造核心线程。 | 把 [main 的 managed 装配](../../src/main.rs#L350) 沿现有 [SessionFactory](../../src/model_runtime.rs#L2312) 和 [switch_thread](../../src/model_runtime.rs#L3309) 移到宿主；完整 ID、绑定与存储复验仍用原实现。 |
-| R2 启轮与反向事件 | `tui/src/app_server_session.rs:1456` typed TurnStart → `app-server/src/message_processor.rs:1653` → `app-server/src/request_processors/turn_processor.rs:525,980` → `core/src/codex_thread.rs:399` 提交 core op；反向 `app-server/src/bespoke_event_handling.rs:190,1346–1361` 由核心完成映射为持久语义可观察的通知 → `app-server-client/src/lib.rs:105,814` 区分 notification / request / lagged / disconnected → `tui/src/app_server_session.rs:857` 接事件，由 `tui/src/app/thread_events.rs` 按 thread 分流。 | [TUI 直驱](../../src/tui.rs#L830) 换为宿主驱动已有 [Agent](../../src/agent/mod.rs#L1224)；建立 [RunObservation](../../src/agent/mod.rs#L660) 到 UI 投影及 [Thread store](../../src/thread_store.rs#L519) 恢复快照，不把请求返回或 delta 误认作持久终态。 |
-| R3 追加、取消和审批 | TUI `app_server_session.rs:1499,1528` → processor `turn_processor.rs:1045,1622–1661` → core 的 Steer / Interrupt；审批走相反方向：`bespoke_event_handling.rs:652–661,793–813` 发带身份的请求，TUI `app/thread_routing.rs:249` 接收、`app/event_dispatch.rs:360` → `app_server_session.rs:1803–1808` 按 request ID 回应，服务器 `bespoke_event_handling.rs:1972–1991,2020–2080` 解析/拒绝后提交决定，坏回复和通道失败不放行。 | 复用 [TurnInputHandle](../../src/agent/turn_input.rs#L76)、[ApprovalBroker](../../src/approvals.rs#L423) 与 [TUI 前景路由](../../src/tui/permission_approval.rs#L48)。UI 提交决定，宿主复验当前请求范围，不借界面调整权限。 |
+| R0/R1 启动与恢复 | `tui/src/lib.rs:310–340` 启动 in-process client（亦有独立 daemon/remote 模式）→ `tui/src/app_server_session.rs:862` 的 typed thread start / 本文件 thread resume 请求 → `app-server/src/message_processor.rs:1293` 的 thread 分发 → `core/src/thread_manager.rs:253` 的线程管理；客户端拿 thread 身份及快照，不构造核心线程。 | 把 [main 的 managed 装配](https://github.com/xczl-785/AgentLab/blob/b3fa107193709ef8acef09b51a032c02820866ef/CodebaseAgent/src/main.rs#L350) 沿现有 [SessionFactory](https://github.com/xczl-785/AgentLab/blob/b3fa107193709ef8acef09b51a032c02820866ef/CodebaseAgent/src/model_runtime.rs#L2312) 和 [switch_thread](https://github.com/xczl-785/AgentLab/blob/b3fa107193709ef8acef09b51a032c02820866ef/CodebaseAgent/src/model_runtime.rs#L3309) 移到宿主；完整 ID、绑定与存储复验仍用原实现。 |
+| R2 启轮与反向事件 | `tui/src/app_server_session.rs:1456` typed TurnStart → `app-server/src/message_processor.rs:1653` → `app-server/src/request_processors/turn_processor.rs:525,980` → `core/src/codex_thread.rs:399` 提交 core op；反向 `app-server/src/bespoke_event_handling.rs:190,1346–1361` 由核心完成映射为持久语义可观察的通知 → `app-server-client/src/lib.rs:105,814` 区分 notification / request / lagged / disconnected → `tui/src/app_server_session.rs:857` 接事件，由 `tui/src/app/thread_events.rs` 按 thread 分流。 | [TUI 直驱](https://github.com/xczl-785/AgentLab/blob/b3fa107193709ef8acef09b51a032c02820866ef/CodebaseAgent/src/tui.rs#L830) 换为宿主驱动已有 [Agent](https://github.com/xczl-785/AgentLab/blob/b3fa107193709ef8acef09b51a032c02820866ef/CodebaseAgent/src/agent/mod.rs#L1224)；建立 [RunObservation](https://github.com/xczl-785/AgentLab/blob/b3fa107193709ef8acef09b51a032c02820866ef/CodebaseAgent/src/agent/mod.rs#L660) 到 UI 投影及 [Thread store](https://github.com/xczl-785/AgentLab/blob/b3fa107193709ef8acef09b51a032c02820866ef/CodebaseAgent/src/thread_store.rs#L519) 恢复快照，不把请求返回或 delta 误认作持久终态。 |
+| R3 追加、取消和审批 | TUI `app_server_session.rs:1499,1528` → processor `turn_processor.rs:1045,1622–1661` → core 的 Steer / Interrupt；审批走相反方向：`bespoke_event_handling.rs:652–661,793–813` 发带身份的请求，TUI `app/thread_routing.rs:249` 接收、`app/event_dispatch.rs:360` → `app_server_session.rs:1803–1808` 按 request ID 回应，服务器 `bespoke_event_handling.rs:1972–1991,2020–2080` 解析/拒绝后提交决定，坏回复和通道失败不放行。 | 复用 [TurnInputHandle](https://github.com/xczl-785/AgentLab/blob/b3fa107193709ef8acef09b51a032c02820866ef/CodebaseAgent/src/agent/turn_input.rs#L76)、[ApprovalBroker](https://github.com/xczl-785/AgentLab/blob/b3fa107193709ef8acef09b51a032c02820866ef/CodebaseAgent/src/approvals.rs#L423) 与 [TUI 前景路由](https://github.com/xczl-785/AgentLab/blob/b3fa107193709ef8acef09b51a032c02820866ef/CodebaseAgent/src/tui/permission_approval.rs#L48)。UI 提交决定，宿主复验当前请求范围，不借界面调整权限。 |
 | R3/R4 退出且证明接口可重用 | `tui/src/app/startup.rs:1515` 退出后调用 client shutdown → `app-server-client/src/lib.rs:821` 分发 InProcess/Remote → `app-server/src/in_process.rs:344–353,675` 的有界终止。对照的是关闭拥有者、连接及 Turn 控制彼此分离，不把 Codex 其他模式的生存期移植到 CBA。 | 保留 CBA 的 Ctrl+C/Ctrl+Q 恢复契约；关闭宿主、放弃观察与显式取消独立测试。第二个消费者只在测试中对该进程内端口发命令、收事件，不开后端服务，不复制 TUI 的输入/渲染。 |
 
 ## 切片、出口与回退
@@ -55,7 +55,7 @@
 
 ### 后续阶段：App Server 客户端与传输
 
-UI 拆分之后、首个跨进程 GUI 接入之前，将 Codex 的两段传输作为独立阶段，先用测试客户端验证，不能等 GUI 窗口完成才补，也不把容量数字照搬到现有 TUI。入口、参考源和验收以 [Deferred 条目](../DEFERRED.md#app-server-客户端与传输)为准；不增加本分支运行要求，另行授权开工。
+原计划将 Codex 两段传输的对照安排在 UI 分离之后、桌面接入之前，以无界面测试客户端验证。后续实施及原验收条件见 [本机 stdio 交付](2026-11-30-cba-stdio-transport-delivery.md#原传输任务触发与验收)。
 
 ### 验收入口建议
 
