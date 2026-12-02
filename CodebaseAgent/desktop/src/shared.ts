@@ -7,6 +7,16 @@ export type Page = {
   threads: { id: string; title: string; updatedAt: number }[];
   nextOffset: number | null;
 };
+export type SearchPage = {
+  threads: (Page["threads"][number] & {
+    archived: boolean;
+    firstPrompt: string | null;
+  })[];
+  nextOffset: number | null;
+  complete: boolean;
+};
+export type { LanguageState } from "./desktop-language";
+import type { LanguageState } from "./desktop-language";
 export type Entry = {
   id: string;
   kind: "user" | "assistant" | "tool" | "status";
@@ -350,6 +360,17 @@ export interface DesktopAPI {
     limit?: number,
     archived?: boolean,
   ): Promise<Page>;
+  searchThreads(
+    projectId: string,
+    query: string,
+    offset?: number,
+  ): Promise<SearchPage>;
+  deleteArchivedThread(
+    projectId: string,
+    threadId: string,
+  ): Promise<{ deleted: boolean; cleanupWarning?: boolean }>;
+  language(): Promise<LanguageState>;
+  setLanguage(preference: string, version: string): Promise<LanguageState>;
   archiveState(projectId: string, threadId: string): Promise<ArchiveState>;
   archiveThread(projectId: string, threadId: string): Promise<void>;
   restoreThread(projectId: string, threadId: string): Promise<void>;

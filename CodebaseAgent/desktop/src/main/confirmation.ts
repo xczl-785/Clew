@@ -7,6 +7,8 @@ export type ConfirmationCopy = {
   message: string;
   detail: string;
   action: string;
+  cancel?: string;
+  locale?: string;
   warning?: boolean;
   theme?: ShellUI["theme"];
 };
@@ -35,7 +37,12 @@ export async function askConfirmation(
     fullscreenable: false,
     skipTaskbar: true,
     autoHideMenuBar: true,
-    title: "CBA Desktop · 确认操作",
+    title:
+      copy.locale === "en"
+        ? "CBA Desktop · Confirm action"
+        : copy.locale === "zh-Hant"
+          ? "CBA Desktop · 確認操作"
+          : "CBA Desktop · 确认操作",
     webPreferences: {
       preload: path.join(__dirname, "confirmation-preload.cjs"),
       partition: "cba-confirmation",

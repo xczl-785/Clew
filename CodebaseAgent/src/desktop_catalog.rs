@@ -294,7 +294,7 @@ fn short_title(value: &str) -> Option<String> {
     (!short.is_empty()).then_some(short)
 }
 
-fn title(path: &Path, part: &Path, id: &str) -> String {
+fn custom_title(path: &Path, part: &Path) -> Option<String> {
     // Never follow a title sidecar link, and bound both sidecar and fallback.
     if let Ok(Some(path)) = direct(&path.with_extension("title.json"), part, false)
         && let Ok(f) = File::open(path)
@@ -308,10 +308,17 @@ fn title(path: &Path, part: &Path, id: &str) -> String {
             && let Some(title) = v
                 .as_str()
                 .or_else(|| v.get("title")?.as_str())
-                .and_then(short_title)
+                .filter(|title| !title.trim().is_empty())
         {
-            return title;
+            return Some(title.to_owned());
         }
+    }
+    None
+}
+
+fn title(path: &Path, part: &Path, id: &str) -> String {
+    if let Some(name) = custom_title(path, part).and_then(|s| short_title(&s)) {
+        return name;
     }
     if let Ok(f) = File::open(path) {
         let mut lines = BufReader::new(f.take(PREVIEW_BYTES));
@@ -396,4 +403,130 @@ pub fn list(
             .collect(),
         next,
     ))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchRow {
+    #[serde(flatten)]
+    pub summary: Summary,
+    pub archived: bool,
+    pub first_prompt: Option<String>,
+}
+
+/// Deliberately examines only the original prompt, never later conversation
+/// content. A bounded/incomplete preamble remains visible as incomplete coverage.
+fn first_prompt(path: &Path) -> (Option<String>, bool) {
+    const SEARCH_PREFIX: u64 = 1024 * 1024;
+    let Ok(file) = File::open(path) else {
+        return (None, false);
+    };
+    let oversized = file
+        .metadata()
+        .map(|m| m.len() >= SEARCH_PREFIX)
+        .unwrap_or(true);
+    let mut lines = BufReader::new(file.take(SEARCH_PREFIX));
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match lines.read_until(b'\n', &mut buf) {
+            Ok(0) => return (None, !oversized),
+            Ok(_) if buf.ends_with(b"\n") => {}
+            _ => return (None, false),
+        }
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&buf) else {
+            return (None, false);
+        };
+        if matches!(
+            v.get("event").and_then(|v| v.as_str()),
+            Some("user_message" | "user_message_submitted" | "skill_user_message_submitted")
+        ) {
+            return match v.get("content").and_then(|v| v.as_str()) {
+                Some(content) => (Some(content.to_owned()), true),
+                None => (None, false),
+            };
+        }
+    }
+}
+
+/// Page by *examined* records so zero matches does not mean end of search.
+/// Caller supplies one already-authorized project; no global arbitrary paths.
+pub fn search(
+    root: &LocalDataRoot,
+    repo: &RepositoryBinding,
+    needle: &str,
+    offset: usize,
+    limit: usize,
+) -> Result<(Vec<SearchRow>, Option<usize>, bool), Error> {
+    let Some(part) = partition(root, repo)? else {
+        return Ok((vec![], None, true));
+    };
+    let mut candidates = Vec::new();
+    let mut complete = true;
+    for item in fs::read_dir(&part).map_err(ioe)? {
+        let item = item.map_err(ioe)?;
+        if item.path().extension().and_then(|e| e.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let Some((id, bound)) = root_header(&item.path(), &part) else {
+            complete = false;
+            continue;
+        };
+        if bound != repo.root() {
+            continue;
+        }
+        let Ok(archived) = archive::read(&item.path()) else {
+            complete = false;
+            continue;
+        };
+        let time = item
+            .metadata()
+            .map_err(ioe)?
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        candidates.push((std::cmp::Reverse(time), id, item.path(), archived));
+    }
+    candidates.sort_unstable();
+    let next =
+        (offset.saturating_add(limit) < candidates.len()).then_some(offset.saturating_add(limit));
+    let needle = needle.to_lowercase();
+    let mut rows = Vec::new();
+    for (time, id, path, archived) in candidates.into_iter().skip(offset).take(limit) {
+        let name = title(&path, &part, &id);
+        let (prompt, whole) = if needle.is_empty() {
+            (None, true)
+        } else {
+            first_prompt(&path)
+        };
+        complete &= whole;
+        if custom_title(&path, &part)
+            .unwrap_or_else(|| name.clone())
+            .to_lowercase()
+            .contains(&needle)
+            || prompt
+                .as_ref()
+                .is_some_and(|p| p.to_lowercase().contains(&needle))
+        {
+            rows.push(SearchRow {
+                summary: Summary {
+                    id,
+                    title: name,
+                    updated_at: time.0,
+                },
+                archived,
+                first_prompt: prompt.map(|p| {
+                    p.split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .chars()
+                        .take(240)
+                        .collect()
+                }),
+            });
+        }
+    }
+    Ok((rows, next, complete))
 }

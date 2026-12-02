@@ -26,6 +26,7 @@ pub enum ConversationCatalogError {
     CurrentThread,
     ThreadAlreadyActive,
     ThreadArchived,
+    ThreadNotArchived,
     InvalidArchiveState,
     Io(ErrorKind),
     ThreadStore(ThreadStoreError),
@@ -537,7 +538,7 @@ impl ConversationCatalog {
         current: Option<&Path>,
     ) -> Result<Option<ErrorKind>, ConversationCatalogError> {
         catalog_operation("delete", || {
-            let result = self.delete_inner(path, current);
+            let result = self.delete_inner(path, current, false);
             if matches!(&result, Ok(Some(_))) {
                 tracing::warn!(
                     event = "conversation_cleanup_failed",
@@ -548,12 +549,23 @@ impl ConversationCatalog {
         })
     }
 
+    /// Desktop's irreversible action is limited to archived roots. The marker
+    /// is checked under the same writer lease as deletion, so restore wins.
+    pub fn delete_archived(
+        &self,
+        path: impl AsRef<Path>,
+    ) -> Result<Option<ErrorKind>, ConversationCatalogError> {
+        catalog_operation("delete_archived", || self.delete_inner(path, None, true))
+    }
+
     fn delete_inner(
         &self,
         path: impl AsRef<Path>,
         current: Option<&Path>,
+        archived_only: bool,
     ) -> Result<Option<ErrorKind>, ConversationCatalogError> {
         let path = path.as_ref();
+        self.validate_path(path)?;
         if path.parent() != Some(self.workspace_dir.as_path())
             || path.extension().and_then(|value| value.to_str()) != Some("jsonl")
         {
@@ -568,6 +580,10 @@ impl ConversationCatalog {
             return Err(ConversationCatalogError::InvalidConversationPath);
         }
         let lock = acquire_thread_lock(&canonical_path).map_err(catalog_lock_error)?;
+        self.validate_path(&canonical_path)?;
+        if archived_only && !archive::read(&canonical_path)? {
+            return Err(ConversationCatalogError::ThreadNotArchived);
+        }
         let title_path = canonical_path.with_extension("title.json");
         let _metadata_lock =
             acquire_thread_lock(&title_path).map_err(ConversationCatalogError::ThreadStore)?;
@@ -801,6 +817,7 @@ fn catalog_operation<T>(
                 ConversationCatalogError::CurrentThread => "current_thread",
                 ConversationCatalogError::ThreadAlreadyActive => "thread_active",
                 ConversationCatalogError::ThreadArchived => "thread_archived",
+                ConversationCatalogError::ThreadNotArchived => "thread_not_archived",
                 ConversationCatalogError::InvalidArchiveState => "invalid_archive_state",
                 ConversationCatalogError::Io(_) => "io",
                 ConversationCatalogError::ThreadStore(_) => "thread_store",

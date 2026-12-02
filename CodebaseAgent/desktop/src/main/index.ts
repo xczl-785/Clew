@@ -15,6 +15,7 @@ import path from "node:path";
 import { realpath, stat } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { askProtectedSecret } from "./credential-prompt.ts";
+import type { LanguageState } from "../desktop-language.ts";
 import { askConfirmation, type ConfirmationCopy } from "./confirmation.ts";
 import { ProtectedKeyInput } from "./credential-input.ts";
 import { createModelSetupHandlers } from "./model-settings.ts";
@@ -360,6 +361,17 @@ async function mcpRegisteredRepo(id: string): Promise<string> {
 }
 
 function routes() {
+  let activeLanguage: LanguageState | undefined;
+  const language = async (preference?: string, version?: string) => {
+    const state = (await query(bin, {
+      op: "language",
+      ...(preference === undefined
+        ? {}
+        : { preference: text(preference, 32), version: text(version, 128) }),
+    })) as LanguageState;
+    activeLanguage = state;
+    return state;
+  };
   const confirmAction = async (
     owner: BrowserWindow,
     copy: Omit<ConfirmationCopy, "theme">,
@@ -519,6 +531,42 @@ function routes() {
     },
     archiveState: (k, id) =>
       observeArchiveState(() => ownsThread(project(k).path, threadId(id))),
+    searchThreads: (k, q, offset) =>
+      query(bin, {
+        op: "search",
+        repo: project(k).path,
+        query: text(q, 1024),
+        offset: opt(offset),
+        limit: 60,
+      }),
+    deleteArchivedThread: async (k, id) => {
+      const p = project(k),
+        thread = threadId(id);
+      const locale = (activeLanguage ?? (await language())).locale;
+      const copy = (zh: string, en: string, hant: string) =>
+        locale === "en" ? en : locale === "zh-Hant" ? hant : zh;
+      // Main-owned confirmation is bound to this exact identity; renderer
+      // cannot substitute a selected row after the question has opened.
+      if (
+        !(await confirmAction(modelSettingsWindow(), {
+          action: copy("永久删除", "Delete permanently", "永久刪除"),
+          cancel: copy("取消", "Cancel", "取消"),
+          locale,
+          warning: true,
+          message: copy(
+            "永久删除这条已归档会话？",
+            "Permanently delete this archived conversation?",
+            "永久刪除這則已封存對話？",
+          ),
+          detail: `${p.name} · ${thread}\n${copy("会话和本地标题、权限、归档记录将删除，无法恢复。不会删除项目文件。", "The conversation and local title, permission and archive records will be deleted permanently. Project files will not be deleted.", "對話與本機標題、權限、封存記錄將永久刪除，無法還原。不會刪除專案檔案。")}`,
+        }))
+      )
+        return { deleted: false };
+      if (project(k).path !== p.path) throw Error("invalid_project");
+      return query(bin, { op: "deleteArchived", repo: p.path, id: thread });
+    },
+    language: () => language(),
+    setLanguage: (preference, version) => language(preference, version),
     archiveThread: (k, id) => changeArchived(k, id, true),
     restoreThread: (k, id) => changeArchived(k, id, false),
     threads: (k, offset, limit, archived) =>

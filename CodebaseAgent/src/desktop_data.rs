@@ -40,6 +40,10 @@ const MAX_SNAPSHOT_BYTES: u64 = 64 * 1024 * 1024;
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 enum Query {
     Projects,
+    Language {
+        preference: Option<String>,
+        version: Option<String>,
+    },
     CatalogRevision {
         repo: Option<PathBuf>,
     },
@@ -48,6 +52,16 @@ enum Query {
         archived: Option<bool>,
         offset: Option<usize>,
         limit: Option<usize>,
+    },
+    Search {
+        repo: PathBuf,
+        query: String,
+        offset: Option<usize>,
+        limit: Option<usize>,
+    },
+    DeleteArchived {
+        repo: PathBuf,
+        id: String,
     },
     Read {
         repo: PathBuf,
@@ -341,6 +355,9 @@ fn write_reply(result: Reply) -> ExitCode {
                 "thread_active" => {
                     "A client owns this thread. Release it before changing its archive status."
                 }
+                "thread_not_archived" => {
+                    "Only an archived conversation can be permanently deleted. Its state changed; reload the list."
+                }
                 "thread_archived" => "This thread is archived. Restore it before continuing it.",
                 "invalid_archive_state" => "This thread's archive state could not be validated.",
                 "undeclared_effort" => "This profile has no matching configured reasoning level.",
@@ -395,6 +412,7 @@ fn error(e: ConversationCatalogError) -> &'static str {
         ConversationCatalogError::ThreadNotFound => "thread_not_found",
         ConversationCatalogError::ThreadAlreadyActive => "thread_active",
         ConversationCatalogError::ThreadArchived => "thread_archived",
+        ConversationCatalogError::ThreadNotArchived => "thread_not_archived",
         ConversationCatalogError::InvalidArchiveState => "invalid_archive_state",
         ConversationCatalogError::InvalidConversationId
         | ConversationCatalogError::InvalidConversationPath
@@ -416,6 +434,41 @@ fn limit(value: Option<usize>) -> Result<usize, &'static str> {
 }
 async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
     match req {
+        Query::Language {
+            preference,
+            version,
+        } => {
+            use codebase_agent::application_settings::{
+                LanguageController, SettingsStore, system_language,
+            };
+            let store = SettingsStore::new(root.path(), None);
+            let baseline = store.load().map_err(|_| "language_settings_unavailable")?;
+            if let Some(value) = preference.as_deref() {
+                if version.as_deref() != Some(baseline.version().as_str()) {
+                    return Err("version_conflict");
+                }
+                // save compares original bytes under its lock. Never overwrite
+                // a damaged/future or concurrently changed settings document.
+                store.save(&baseline, value).map_err(|e| match e {
+                    codebase_agent::application_settings::SettingsError::Conflict => {
+                        "version_conflict"
+                    }
+                    _ => "language_settings_unavailable",
+                })?;
+            }
+            let environment = std::env::var("CODEBASE_AGENT_LANG").ok();
+            let language = LanguageController::new(
+                Some(root),
+                preference.as_deref(),
+                environment.as_deref(),
+                &system_language::detect(),
+            )
+            .map_err(|_| "language_settings_unavailable")?;
+            let saved = store.load().map_err(|_| "language_settings_unavailable")?;
+            Ok(
+                json!({"preference":saved.preference().unwrap_or("auto"),"locale":language.selection.locale.id(),"source":if preference.is_some() { "Selection".to_owned() } else {format!("{:?}",language.selection.source)},"version":saved.version(),"writable":true}),
+            )
+        }
         Query::Projects => Ok(
             json!({"projects":catalog::projects(root).map_err(error)?.into_iter().map(|repo|json!({"repo":repo})).collect::<Vec<_>>()}),
         ),
@@ -442,6 +495,32 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             )
             .map_err(error)?;
             Ok(json!({"threads":threads,"nextOffset":next}))
+        }
+        Query::Search {
+            repo,
+            query,
+            offset,
+            limit: n,
+        } => {
+            if query.len() > 1024 {
+                return Err("invalid_request");
+            }
+            let (threads, next, complete) = catalog::search(
+                root,
+                &binding(&repo)?,
+                query.trim(),
+                offset.unwrap_or(0),
+                limit(n)?,
+            )
+            .map_err(error)?;
+            Ok(json!({"threads":threads,"nextOffset":next,"complete":complete}))
+        }
+        Query::DeleteArchived { repo, id } => {
+            let repo = binding(&repo)?;
+            let path = catalog::selected_path(root, &repo, &id).map_err(error)?;
+            let owner = ConversationCatalog::with_data_root(root, repo).map_err(error)?;
+            let warning = owner.delete_archived(&path).map_err(error)?;
+            Ok(json!({"deleted":true,"cleanupWarning":warning.is_some()}))
         }
         Query::Read {
             repo,

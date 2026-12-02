@@ -1,5 +1,102 @@
 // Presentation strings only. Never apply this table to message/tool payloads.
 export const catalog: Record<string, [string, string]> = {
+  恢复会话: ["Restore conversation", "還原對話"],
+  收藏会话: ["Favorite conversation", "收藏對話"],
+  归档会话: ["Archive conversation", "封存對話"],
+  "整理会话 ": ["Manage conversation ", "整理對話 "],
+  待批: ["Approval", "待批"],
+  运行中: ["Running", "執行中"],
+  返回会话列表: ["Back to conversations", "返回對話清單"],
+  查看已归档会话: ["View archives", "查看封存對話"],
+  刷新会话: ["Refresh conversations", "重新整理對話"],
+  从桌面移除: ["Remove from Desktop", "從桌面移除"],
+  "折叠 ": ["Collapse ", "收合 "],
+  "展开 ": ["Expand ", "展開 "],
+  "管理项目 ": ["Manage project ", "管理專案 "],
+  " 的已归档会话": [" archived conversations", " 的封存對話"],
+  " 的会话": [" conversations", " 的對話"],
+  "正在读取会话…": ["Loading conversations…", "正在讀取對話…"],
+  没有归档会话: ["No archived conversations", "沒有封存對話"],
+  还没有可见会话: ["No conversations yet", "尚無可見對話"],
+  "正在加载…": ["Loading…", "正在載入…"],
+  载入更早的会话: ["Load earlier conversations", "載入較早對話"],
+  项目显示名称: ["Project display name", "專案顯示名稱"],
+  重命名会话: ["Rename conversation", "重新命名對話"],
+  显示名称: ["Display name", "顯示名稱"],
+  会话标题: ["Conversation title", "對話標題"],
+  "名称只在本机桌面显示，不会重命名文件夹。留空恢复文件夹名。": [
+    "This name appears only in Desktop. It does not rename the folder. Leave blank to use its folder name.",
+    "名稱僅在本機桌面顯示，不會重新命名資料夾。留空還原資料夾名稱。",
+  ],
+  "会话名称与 CLI/TUI 共用。留空恢复默认标题。": [
+    "Shared with CLI/TUI. Leave blank to restore the default title.",
+    "對話名稱與 CLI/TUI 共用。留空還原預設標題。",
+  ],
+  "正在保存…": ["Saving…", "正在儲存…"],
+  保存名称: ["Save name", "儲存名稱"],
+  "正在移除…": ["Removing…", "正在移除…"],
+  "已加载的归档中没有匹配标题。": [
+    "No matching titles in loaded archives.",
+    "已載入封存中沒有符合的標題。",
+  ],
+  "只筛选此工作区已加载的标题，不自动读取更多归档。可只读打开、恢复；永久删除需要再次确认，且不能删除正在使用的会话。":
+    [
+      "Filters loaded titles in this workspace only; more archives are not read automatically. Open read-only or restore. Permanent deletion requires confirmation and refuses conversations in use.",
+      "僅篩選此工作區已載入的標題，不會自動讀取更多封存。可唯讀開啟或還原；永久刪除需要再次確認，且不能刪除使用中的對話。",
+    ],
+  插入指示: ["Steer turn", "插入指示"],
+  打开用量: ["Open usage", "開啟用量"],
+  已保存的会话: ["Saved conversation", "已儲存的對話"],
+  关闭更改: ["Close changes", "關閉變更"],
+  "正在选择…": ["Choosing…", "正在選擇…"],
+
+  "Enter 发送 · Shift + Enter 换行": [
+    "Send: Enter · Newline: Shift+Enter",
+    "Enter 傳送 · Shift + Enter 換行",
+  ],
+  "⌘ + Enter 发送 · Enter 换行": [
+    "Send: ⌘+Enter · Newline: Enter",
+    "⌘ + Enter 傳送 · Enter 換行",
+  ],
+  "Ctrl + Enter 发送 · Enter 换行": [
+    "Send: Ctrl+Enter · Newline: Enter",
+    "Ctrl + Enter 傳送 · Enter 換行",
+  ],
+  "单行 Enter 发送 · 多行 ⌘ + Enter 发送": [
+    "Enter for one line · ⌘ + Enter for multiple lines",
+    "單行 Enter 傳送 · 多行 ⌘ + Enter 傳送",
+  ],
+  "单行 Enter 发送 · 多行 Ctrl + Enter 发送": [
+    "Enter for one line · Ctrl + Enter for multiple lines",
+    "單行 Enter 傳送 · 多行 Ctrl + Enter 傳送",
+  ],
+  "会话已永久删除。": ["Conversation permanently deleted.", "對話已永久刪除。"],
+  "会话已删除，但部分附属记录未能清理。不会恢复已删除的会话。": [
+    "Conversation deleted; some supporting records could not be cleaned up. The deleted conversation will not be restored.",
+    "對話已刪除，但部分附屬記錄無法清理。不會還原已刪除的對話。",
+  ],
+  "未能删除。会话可能已恢复、正由另一客户端使用，或归档状态不可确认。请重新读取。":
+    [
+      "Could not delete. The conversation may have been restored, be in use by another client, or have an unknown archive state. Reload and retry.",
+      "無法刪除。對話可能已還原、正在由另一個客戶端使用，或無法確認封存狀態。請重新讀取。",
+    ],
+  "未能读取所选工作区的归档，请重试。": [
+    "Could not read archives for this workspace. Retry.",
+    "無法讀取所選工作區的封存，請重試。",
+  ],
+  "会话已恢复到项目列表。": [
+    "Conversation restored to the project list.",
+    "對話已還原至專案清單。",
+  ],
+  "未能恢复这条会话。如果其他客户端仍在使用，请释放后重试。": [
+    "Could not restore this conversation. Release it from other clients and retry.",
+    "無法還原這則對話。若其他客戶端仍在使用，請釋放後重試。",
+  ],
+  "未能恢复这条会话，请重试。": [
+    "Could not restore this conversation. Retry.",
+    "無法還原這則對話，請重試。",
+  ],
+
   重新读取: ["Reload", "重新讀取"],
   重试: ["Retry", "重試"],
   取消: ["Cancel", "取消"],

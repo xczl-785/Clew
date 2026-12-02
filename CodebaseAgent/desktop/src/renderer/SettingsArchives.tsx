@@ -1,3 +1,4 @@
+import { tr, useI18n } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import type { Page, Project } from "../shared";
 import { SettingsFilter } from "./SettingsFilter";
@@ -8,11 +9,14 @@ export function SettingsArchives({
   projects,
   open,
   restore,
+  onDeleted,
 }: {
   projects: Project[];
   open: (project: Project, row: Page["threads"][number]) => void;
   restore: (projectId: string, threadId: string) => Promise<boolean>;
+  onDeleted?: (projectId: string, threadId: string) => void;
 }) {
+  const t = useI18n();
   const [selected, setSelected] = useState("");
   const project = projects.find((item) => item.id === selected);
   const [page, setPage] = useState<Page | null>(null);
@@ -131,6 +135,47 @@ export function SettingsArchives({
       }
     }
   }
+  async function deleteRow(projectId: string, threadId: string) {
+    const revision = epoch.current;
+    setRestoring(threadId);
+    setNotice("");
+    setError("");
+    try {
+      const result = await window.cba.deleteArchivedThread(projectId, threadId);
+      if (!result.deleted) return;
+      onDeleted?.(projectId, threadId);
+      if (revision !== epoch.current) return;
+      setPage((old) =>
+        old
+          ? {
+              ...old,
+              threads: old.threads.filter((row) => row.id !== threadId),
+              nextOffset: null,
+            }
+          : old,
+      );
+      setNotice(
+        result.cleanupWarning
+          ? "会话已删除，但部分附属记录未能清理。不会恢复已删除的会话。"
+          : "会话已永久删除。",
+      );
+      await load(projectId, revision, {
+        offset: 0,
+        maxPages: Math.max(1, loadedPages.current),
+        omit: threadId,
+      });
+    } catch {
+      if (revision === epoch.current)
+        setError(
+          "未能删除。会话可能已恢复、正由另一客户端使用，或归档状态不可确认。请重新读取。",
+        );
+    } finally {
+      if (revision === epoch.current) {
+        setRestoring(null);
+        if (document.activeElement === document.body) input.current?.focus();
+      }
+    }
+  }
   return (
     <section
       className="cba-settings-area cba-settings-archives"
@@ -138,15 +183,17 @@ export function SettingsArchives({
       aria-busy={busy || !!restoring || undefined}
     >
       <h3 id="cba-settings-archive" className="cba-settings-sr">
-        归档管理
+        {tr("归档管理")}
       </h3>
       <div className="cba-settings-card cba-settings-archive-panel">
         {projects.length > 0 && (
           <div className="cba-settings-archive-toolbar">
             <SettingsFilter
               id="settings-archive-search"
-              label="筛选归档标题"
-              placeholder={project ? "搜索归档标题" : "选择工作区后可搜索"}
+              label={tr("筛选归档标题")}
+              placeholder={
+                project ? tr("搜索归档标题") : tr("选择工作区后可搜索")
+              }
               value={query}
               onChange={setQuery}
               describedBy={project ? "settings-archive-scope" : undefined}
@@ -157,7 +204,7 @@ export function SettingsArchives({
               className="cba-settings-sr"
               htmlFor="settings-archive-project"
             >
-              工作区
+              {tr("工作区")}
             </label>
             <select
               id="settings-archive-project"
@@ -173,7 +220,7 @@ export function SettingsArchives({
                 setSelected(event.target.value);
               }}
             >
-              <option value="">选择工作区…</option>
+              <option value="">{tr("选择工作区…")}</option>
               {projects.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.name}
@@ -186,14 +233,14 @@ export function SettingsArchives({
           {!project && (
             <p className="cba-settings-empty">
               {projects.length
-                ? "选择工作区后查看归档。"
-                : "未登记本机工作区。"}
+                ? tr("选择工作区后查看归档。")
+                : tr("未登记本机工作区。")}
             </p>
           )}
-          {busy && <p role="status">正在读取归档…</p>}
+          {busy && <p role="status">{tr("正在读取归档…")}</p>}
           {error && (
             <div className="cba-settings-error" role="alert">
-              <p>{error}</p>
+              <p>{tr(error)}</p>
               {project && (
                 <button
                   type="button"
@@ -203,12 +250,12 @@ export function SettingsArchives({
                     void load(project.id, epoch.current, readPlan.current)
                   }
                 >
-                  重新读取
+                  {tr("重新读取")}
                 </button>
               )}
             </div>
           )}
-          {notice && <p role="status">{notice}</p>}
+          {notice && <p role="status">{tr(notice)}</p>}
           {project &&
             page &&
             !page.threads.length &&
@@ -216,7 +263,7 @@ export function SettingsArchives({
             !error &&
             page.nextOffset == null && (
               <p className="cba-settings-empty" role="status">
-                此工作区没有已归档会话。
+                {tr("此工作区没有已归档会话。")}
               </p>
             )}
           {project &&
@@ -235,8 +282,12 @@ export function SettingsArchives({
                 data-testid="settings-archive-match"
               >
                 {rows.length
-                  ? `已加载标题中有 ${rows.length} 条匹配。`
-                  : "已加载的归档中没有匹配标题。"}
+                  ? t(
+                      `已加载标题中有 ${rows.length} 条匹配。`,
+                      `${rows.length} matching loaded titles.`,
+                      `已載入標題中有 ${rows.length} 則符合。`,
+                    )
+                  : tr("已加载的归档中没有匹配标题。")}
               </p>
             )}
           {project && rows.length > 0 && (
@@ -260,7 +311,7 @@ export function SettingsArchives({
                       disabled={!!restoring}
                       onClick={() => open(project, row)}
                     >
-                      打开
+                      {tr("打开")}
                     </button>
                     <button
                       type="button"
@@ -269,7 +320,16 @@ export function SettingsArchives({
                       disabled={busy || !!restoring}
                       onClick={() => void restoreRow(project.id, row.id)}
                     >
-                      {restoring === row.id ? "正在恢复…" : "恢复"}
+                      {restoring === row.id ? tr("正在恢复…") : tr("恢复")}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="settings-archive-delete"
+                      className="cba-settings-secondary"
+                      disabled={busy || !!restoring}
+                      onClick={() => void deleteRow(project.id, row.id)}
+                    >
+                      {tr("永久删除…")}
                     </button>
                   </div>
                 </li>
@@ -291,14 +351,16 @@ export function SettingsArchives({
                   });
               }}
             >
-              加载更多
+              {tr("加载更多")}
             </button>
           )}
         </div>
       </div>
       {project && (
         <p className="cba-settings-footnote" id="settings-archive-scope">
-          只筛选此工作区已加载的标题，不自动读取更多归档。可只读打开或恢复，不删除会话。
+          {tr(
+            "只筛选此工作区已加载的标题，不自动读取更多归档。可只读打开、恢复；永久删除需要再次确认，且不能删除正在使用的会话。",
+          )}
         </p>
       )}
     </section>
