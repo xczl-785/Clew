@@ -69,6 +69,12 @@ type Props = {
   actions: ReactNode;
 };
 
+function displayProjectPath(path: string) {
+  return path
+    .replace(/^\\\\\?\\UNC\\(?=[^\\]+\\[^\\]+)/i, "\\\\")
+    .replace(/^\\\\\?\\(?=[a-z]:\\)/i, "");
+}
+
 function profileLabels(profiles: Profile[]) {
   const counts = new Map<string, number>();
   for (const p of profiles) {
@@ -669,26 +675,29 @@ export function ComposerToolbar({
                 选择已有目录或工作树。当前草稿留在原项目。
               </p>
               <div className="compose-popup-rows">
-                {projects.map((p) => (
-                  <button
-                    data-compose-menu-item
-                    type="button"
-                    key={p.id}
-                    aria-current={p.id === project.id ? "true" : undefined}
-                    data-testid="composer-project-option"
-                    onClick={() => {
-                      close(p.id === project.id);
-                      if (p.id !== project.id) onProject(p.id);
-                    }}
-                  >
-                    <Icon n="folder" size={16} />
-                    <span>
-                      <b>{p.name}</b>
-                      <small title={p.path}>{p.path}</small>
-                    </span>
-                    {p.id === project.id && <Icon n="check" size={15} />}
-                  </button>
-                ))}
+                {projects.map((p) => {
+                  const displayPath = displayProjectPath(p.path);
+                  return (
+                    <button
+                      data-compose-menu-item
+                      type="button"
+                      key={p.id}
+                      aria-current={p.id === project.id ? "true" : undefined}
+                      data-testid="composer-project-option"
+                      onClick={() => {
+                        close(p.id === project.id);
+                        if (p.id !== project.id) onProject(p.id);
+                      }}
+                    >
+                      <Icon n="folder" size={16} />
+                      <span>
+                        <b>{p.name}</b>
+                        <small title={displayPath}>{displayPath}</small>
+                      </span>
+                      {p.id === project.id && <Icon n="check" size={15} />}
+                    </button>
+                  );
+                })}
                 <button
                   data-compose-menu-item
                   type="button"
