@@ -21,6 +21,7 @@ use std::{
 use tokio::{process::Command as Process, time::timeout};
 
 const TOOL: &str = "mcp__fixture__lookup";
+const DISPATCH: &str = "call_mcp_tool";
 const FORGED: &str = "mcp__fixture__unregistered_image";
 const WIRE: &str = "2025-11-25";
 const PRIVATE_SESSION: &str = "w4c-private-session-token";
@@ -193,8 +194,10 @@ impl Wire {
                     Some((id, prompt)) => (
                         json!({"role":"assistant","tool_calls":[{
                             "index":0, "id":id,"type":"function",
-                            "function":{"name": if prompt == "forged-image" { FORGED } else { TOOL },
-                                        "arguments":json!({"sample":prompt}).to_string()}
+                            "function":{"name":DISPATCH,"arguments":json!({
+                                "tool": if prompt == "forged-image" { FORGED } else { TOOL },
+                                "arguments":{"sample":prompt}
+                            }).to_string()}
                         }]}),
                         "tool_calls",
                     ),
@@ -307,6 +310,37 @@ async fn provider(wire: Wire) -> Server {
             wire.reply(None)
         } else {
             let tools = r.body["tools"].as_array().unwrap();
+            if matches!(wire, Wire::Chat) {
+                assert_eq!(
+                    tools.iter().filter(|tool| wire.tool_name(tool) == DISPATCH).count(),
+                    1,
+                    "Custom Chat publishes exactly one dispatcher"
+                );
+                assert!(
+                    tools.iter().all(|tool| !wire.tool_name(tool).as_str().unwrap_or_default().starts_with("mcp__")),
+                    "MCP targets in Custom Chat only appear in Host World State"
+                );
+                let mut published = std::collections::BTreeMap::new();
+                for content in input.iter()
+                    .filter(|item| item["role"] == "system")
+                    .filter_map(|item| item["content"].as_str())
+                    .filter(|text| text.starts_with("Host MCP catalog update."))
+                {
+                    let change: Value = serde_json::from_str(content.split_once('\n').unwrap().1).unwrap();
+                    for removed in change["removed"].as_array().unwrap() {
+                        published.remove(removed.as_str().unwrap());
+                    }
+                    for entry in change["added_or_changed"].as_array().unwrap() {
+                        published.insert(entry["name"].as_str().unwrap().to_owned(), entry["parameters"].clone());
+                    }
+                }
+                assert_eq!(published.len(), 1);
+                assert_eq!(published[TOOL],
+                    json!({"type":"object","properties":{"sample":{"type":"string"}},"required":["sample"],"additionalProperties":false}),
+                    "published alias keeps the original input schema"
+                );
+                return wire.reply(Some((&id, prompt)));
+            }
             assert_eq!(
                 tools
                     .iter()
@@ -497,7 +531,7 @@ async fn frame(client: &mut Client) -> Frame {
     assert_clean(&serde_json::to_vec(&f).unwrap());
     f
 }
-async fn ask(client: &mut Client, prompt: &str) -> Value {
+async fn ask(client: &mut Client, prompt: &str, wire: Wire) -> Value {
     let request = bounded("real per-invocation approval", async {
         loop {
             match frame(client).await {
@@ -511,8 +545,13 @@ async fn ask(client: &mut Client, prompt: &str) -> Value {
         }
     })
     .await;
-    assert_eq!(request["tool"], TOOL);
-    assert_eq!(request["arguments"], json!({"sample":prompt}));
+    let (tool, args) = if matches!(wire, Wire::Chat) {
+        (DISPATCH, json!({"tool":TOOL,"arguments":{"sample":prompt}}))
+    } else {
+        (TOOL, json!({"sample":prompt}))
+    };
+    assert_eq!(request["tool"], tool);
+    assert_eq!(request["arguments"], args);
     assert_eq!(request["scope"]["network"], true);
     assert_eq!(request["scope"]["unrestricted"], false);
     request
@@ -578,7 +617,12 @@ fn paired<'a>(log: &'a [Value], request: &Value, prompt: &str) -> &'a Value {
     assert_eq!(batch["thread_id"], request["thread_id"]);
     assert_eq!(batch["turn_id"], request["turn"]);
     assert_eq!(call["call_id"], request["call"]);
-    assert_eq!(call["tool_name"], TOOL);
+    assert_eq!(call["tool_name"], request["tool"]);
+    assert_eq!(
+        serde_json::from_str::<Value>(call["arguments"].as_str().unwrap()).unwrap(),
+        request["arguments"],
+        "approved target and arguments match the durable call"
+    );
     let outputs: Vec<_> = log
         .iter()
         .filter(|r| r["event"] == "function_call_output" && r["call_id"] == call["call_id"])
@@ -607,7 +651,7 @@ async fn prove(wire: Wire) {
     assert_eq!(hub.accepted(), 0);
 
     start(&client, PROMPTS[0]).await;
-    let allowed = ask(&mut client, PROMPTS[0]).await;
+    let allowed = ask(&mut client, PROMPTS[0], wire).await;
     assert_eq!(calls(&hub), 0);
     decision(&client, &allowed, HumanDecision::Once)
         .await
@@ -619,7 +663,7 @@ async fn prove(wire: Wire) {
     assert_eq!(calls(&hub), 1);
 
     start(&client, PROMPTS[1]).await;
-    let denied = ask(&mut client, PROMPTS[1]).await;
+    let denied = ask(&mut client, PROMPTS[1], wire).await;
     assert_ne!(allowed["request_id"], denied["request_id"]);
     assert_ne!(allowed["turn"], denied["turn"]);
     assert_eq!(allowed["thread_id"], denied["thread_id"]);

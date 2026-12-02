@@ -222,6 +222,23 @@ await page.addInitScript(() => {
         nextOffset: null,
       };
     },
+    searchThreads: async (pid, query) => {
+      const needle = query.trim().toLowerCase();
+      const results = (threads[pid] ?? []).flatMap((t) => {
+        const first = history[t.id]?.find((entry) => entry.kind === "user");
+        if (
+          !needle ||
+          t.title.toLowerCase().includes(needle) ||
+          first?.text.toLowerCase().includes(needle)
+        ) {
+          return [
+            { ...t, ...(needle && first ? { firstPrompt: first.text } : {}) },
+          ];
+        }
+        return [];
+      });
+      return { threads: results, nextOffset: null, complete: true };
+    },
     catalogRevision: async () => ({
       catalog: directoryRevision,
       project: "unchanged",
