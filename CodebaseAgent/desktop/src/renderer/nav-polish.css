@@ -5,9 +5,11 @@
   --nav-ink: var(--workbench-ink);
   --nav-secondary: var(--workbench-quiet);
   --nav-hover: var(--workbench-hover);
-  --nav-selected: var(--workbench-selected);
-  --nav-row-height: 30px;
-  --nav-content-inset: 34px;
+  --nav-selected: light-dark(#e9ecef, var(--workbench-selected));
+  --nav-row-height: 32px;
+  --nav-icon-column: 28px;
+  --nav-content-inset: calc(var(--nav-icon-column) + var(--desk-8));
+  --nav-row-radius: 10px;
   --nav-action-width: 26px;
   background: var(--nav-paper);
   border-color: var(--nav-edge);
@@ -35,12 +37,16 @@
 }
 .nav-workbench .nav-primary > button,
 .nav-workbench .nav-footer > button {
+  display: grid;
+  grid-template-columns: var(--nav-icon-column) minmax(0, 1fr) auto;
   min-height: var(--nav-row-height);
-  gap: 8px;
-  padding: 4px 8px;
-  border-radius: var(--desk-radius);
+  gap: 0;
+  padding: 4px var(--desk-8) 4px 0;
+  border-radius: var(--nav-row-radius);
   color: var(--nav-ink);
-  font-size: 13px;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
 }
 .nav-workbench :is(.nav-primary, .nav-footer) > button:not(:disabled):hover,
 .nav-workbench .ib:not(:disabled):hover {
@@ -52,8 +58,9 @@
   white-space: nowrap;
 }
 .nav-workbench :is(.nav-primary, .nav-footer) > button > svg {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
+  justify-self: center;
   color: var(--nav-secondary);
 }
 .nav-workbench .nav-footer {
@@ -77,7 +84,7 @@
   font-size: 12px;
   line-height: 18px;
   color: var(--nav-secondary);
-  font-weight: 500;
+  font-weight: 400;
 }
 .nav-project-heading .ib {
   width: 24px;
@@ -91,10 +98,12 @@
   display: grid;
   align-items: center;
   min-width: 0;
-  border-radius: var(--desk-radius);
+  border-radius: var(--nav-row-radius);
 }
 .nav-workbench .nav-project-wrap {
-  grid-template-columns: 24px minmax(0, 1fr) var(--nav-action-width);
+  grid-template-columns: var(--nav-icon-column) minmax(0, 1fr) var(
+      --nav-action-width
+    );
 }
 .nav-workbench .nav-project-wrap:is(:hover, :focus-within),
 .nav-workbench .nav-thread-wrap:not(.active):is(:hover, :focus-within) {
@@ -103,17 +112,18 @@
 .nav-workbench .nav-project-wrap > .project-row {
   min-width: 0;
   min-height: var(--nav-row-height);
-  padding: 4px 2px 4px 4px;
+  padding: 4px 2px 4px 0;
   background: transparent;
   color: var(--nav-ink);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
+  line-height: 20px;
 }
 .nav-workbench .nav-project-wrap:has(> .project-row[aria-current="true"]) {
   background: var(--nav-selected);
 }
 .nav-workbench .nav-project-disclosure.ib {
-  width: 24px;
+  width: var(--nav-icon-column);
   height: 26px;
   padding: 0;
   color: var(--nav-secondary);
@@ -139,12 +149,10 @@
   gap: 4px;
   padding: 4px 1px 4px var(--nav-content-inset);
   background: transparent;
-  color: var(--nav-secondary);
-  font-size: 13px;
-  line-height: 20px;
-}
-.nav-workbench .nav-thread-wrap > .thread-row.selected {
   color: var(--nav-ink);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
 }
 .nav-workbench :is(.nav-project-wrap, .nav-thread-wrap) > button:focus-visible {
   outline-offset: -2px;

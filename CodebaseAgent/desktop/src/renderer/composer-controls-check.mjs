@@ -696,6 +696,10 @@ try {
   );
   await dismiss();
   await waitFocus("composer-permission");
+  assert.equal(
+    await by("composer-permission").locator("span").innerText(),
+    "自动审核",
+  );
   await by("composer-permission").click();
   await page.waitForFunction(
     () => document.activeElement?.dataset.value === "auto",
@@ -736,7 +740,7 @@ try {
   const visibleLabel = (id) =>
     by(id).locator(":scope > span:visible").innerText();
   assert.equal(await visibleLabel("composer-model"), "模型");
-  assert.equal(await visibleLabel("composer-permission"), "默认权限");
+  assert.equal(await visibleLabel("composer-permission"), "自动审核");
   assert.match(await visibleLabel("composer-reasoning"), /^思考/);
   const footerFit = await page.locator(".composer-toolbar").evaluate((bar) => {
     const viewport = bar.getBoundingClientRect();

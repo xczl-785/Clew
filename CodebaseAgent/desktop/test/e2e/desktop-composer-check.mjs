@@ -402,7 +402,7 @@ try {
     assert.equal(await model.getAttribute("aria-label"), "首次发送时");
     assert(
       await by("composer-permission")
-        .getByText("默认权限", { exact: true })
+        .getByText("需要时询问", { exact: true })
         .isVisible(),
     );
   }
@@ -600,7 +600,7 @@ try {
     if (!(await review.getByLabel("文件差异").isVisible())) await file.click();
     await review.getByLabel("文件差异").waitFor();
     await by("composer-permission")
-      .getByText("默认权限", { exact: true })
+      .getByText("需要时询问", { exact: true })
       .waitFor();
     await by("composer-model")
       .getByText("模型", { exact: true })

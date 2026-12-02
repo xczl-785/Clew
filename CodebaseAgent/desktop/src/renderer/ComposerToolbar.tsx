@@ -25,6 +25,7 @@ import {
   knownPermission,
   LaunchModelChoices,
   PermissionChoices,
+  permissionModeLabel,
 } from "./ComposerChoicePopovers";
 import {
   reasoningLabel,
@@ -403,6 +404,7 @@ export function ComposerToolbar({
         ? "开启（未指定档位）"
         : reasoningLabel(activeEffort);
   const modelLabel = shown?.name || "模型";
+  const permissionLabel = permissionModeLabel(settings?.permission);
   const applyChoice = async (id: string, reasoning?: WorkingReasoning) => {
     if (!settings || occupied.current || reading || running || waiting) return;
     occupied.current = true;
@@ -562,10 +564,16 @@ export function ComposerToolbar({
           )}
           {fresh && (
             <button
-              {...trigger("permission", "新会话默认权限")}
+              {...trigger(
+                "permission",
+                permissionLabel
+                  ? "新会话默认权限 · " + permissionLabel
+                  : "新会话默认权限",
+              )}
               className="compose-control compose-permission-control"
+              data-permission={settings?.permission}
             >
-              <span>默认权限</span>
+              <span>{permissionLabel ?? "默认权限"}</span>
               <Icon n="down" size={12} />
             </button>
           )}

@@ -28,6 +28,8 @@ const PERMISSIONS = [
 ] as const;
 export const knownPermission = (value: string): value is PermissionMode =>
   PERMISSIONS.some((p) => p.id === value);
+export const permissionModeLabel = (value: string | undefined) =>
+  PERMISSIONS.find((p) => p.id === value)?.title;
 const reason = (p: Profile) =>
   accountCredentialProblem(p.credentialStatus) ??
   (p.credentialStatus === "env_missing"

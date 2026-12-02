@@ -1,17 +1,3 @@
-/* Keep the workbench's steady reading width and dock geometry. */
-.conversation .composer.composer-surface {
-  border-radius: 24px;
-  box-shadow: 0 1px 3px color-mix(in srgb, var(--text-primary) 7%, transparent);
-}
-.conversation .composer-surface .compose-submit .send {
-  width: 30px;
-  height: 30px;
-}
-@media (max-width: 600px) {
-  .conversation .composer.composer-surface {
-    border-radius: 20px;
-  }
-}
 .compose-sr {
   position: absolute;
   inline-size: 1px;
@@ -33,6 +19,9 @@
 .composer-toolbar .compose-tools {
   flex: 0 1 auto;
 }
+.composer-toolbar .compose-config {
+  gap: 0;
+}
 .composer-toolbar .compose-config,
 .composer-toolbar .compose-submit {
   flex-shrink: 0;
@@ -46,7 +35,8 @@
   min-width: 32px;
   padding-inline: var(--desk-8);
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 400;
   line-height: 18px;
   white-space: nowrap;
   border-radius: var(--desk-radius);
@@ -75,12 +65,18 @@
 }
 .composer-toolbar .compose-model-control .compose-model-full {
   color: var(--text-primary);
+  font-weight: 500;
+}
+.conversation
+  .composer-toolbar
+  :is(.compose-model-control, .compose-reasoning-control) {
+  padding-inline: 6px;
 }
 .composer-toolbar .compose-reasoning-control {
   max-width: min(134px, 30cqw);
 }
 .composer-toolbar .compose-reasoning-value {
-  color: var(--text-muted);
+  color: var(--text-primary);
 }
 .composer-toolbar
   .compose-control[aria-expanded="true"]
@@ -92,6 +88,11 @@
 }
 .composer-toolbar .compose-permission-control {
   flex-shrink: 0;
+}
+.composer-toolbar
+  .compose-permission-control[data-permission="full_access"]
+  > span {
+  color: var(--intent-warn);
 }
 .composer-toolbar .compose-phase {
   white-space: nowrap;
@@ -223,7 +224,7 @@
 .conversation .composer {
   container: compose-width / inline-size;
 }
-@container compose-width (max-width: 390px) {
+@container compose-width (max-width: 420px) {
   .conversation .composer-toolbar .compose-project-control {
     width: 32px;
     padding-inline: 0;
