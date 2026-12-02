@@ -1,0 +1,275 @@
+// Component runtime coverage of authored settings copy. No real accounts or providers.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdir } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+import { build } from "esbuild";
+import { chromium } from "playwright-core";
+const desktop = fileURLToPath(new URL("../..", import.meta.url));
+const baseline = process.env.CBA_LOCALE_BASELINE === "1";
+const bundle = await build({
+  stdin: {
+    contents: `
+import React,{useState} from 'react'; import{createRoot}from'react-dom/client';
+import{ModelManagement}from'./src/renderer/ModelManagement';import{McpSettingsPane}from'./src/renderer/McpSettingsPane';
+import{applyLanguage}from'./src/renderer/i18n';import{settingsCatalog}from'./src/renderer/settings-locales';window.settingsCatalog=settingsCatalog;import'./src/renderer/style.css';import'./src/renderer/settings-pane.css';
+window.setTestLanguage=locale=>applyLanguage({preference:locale,locale,source:'settings',version:'fixture',writable:true});
+window.setTestLanguage('en');
+function App(){const [surface,setSurface]=useState('model');window.setTestSurface=setSurface;return <section className='cba-settings-page' style={{gridTemplateColumns:'minmax(0,1fr)'}}><div className='cba-settings-main'><div className='cba-settings-content'><section className='cba-settings-section-panel' id={'cba-settings-panel-'+(surface==='model'?'models':'mcp')}>{surface==='model'?<ModelManagement projectId='p' embedded close={()=>{}} accepted={()=>{}}/>:<McpSettingsPane projectId='p' sessionId='s' onWriting={()=>{}}/>}</section></div></div></section>}
+createRoot(document.getElementById('root')).render(<App/>);`,
+    resolveDir: desktop,
+    sourcefile: "locale-fixture.tsx",
+    loader: "tsx",
+  },
+  bundle: true,
+  format: "iife",
+  write: false,
+  outfile: path.join(desktop, "unused-fixture.js"),
+  jsx: "automatic",
+  plugins: baseline
+    ? [
+        {
+          name: "baseline-owned-components",
+          setup(b) {
+            b.onLoad(
+              {
+                filter:
+                  /\/(ModelManagement|McpSettingsPane|ChatgptAccountPanel|SkillsPanel|ProtectedKeyField)\.tsx$/,
+              },
+              (args) => ({
+                contents: execFileSync(
+                  "git",
+                  [
+                    "show",
+                    "e4d14ab:CodebaseAgent/" +
+                      path.relative(path.dirname(desktop), args.path),
+                  ],
+                  { cwd: desktop, encoding: "utf8" },
+                ),
+                loader: "tsx",
+              }),
+            );
+          },
+        },
+      ]
+    : [],
+});
+const browser = await chromium.launch({
+  headless: true,
+  executablePath: process.env.CHROME_BIN,
+  args: [
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--disable-sync",
+  ],
+});
+try {
+  const page = await browser.newPage({
+    viewport: { width: 1264, height: 860 },
+  });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.addInitScript(() => {});
+  await page.setContent(
+    '<!doctype html><html><head></head><body><div id="root"></div></body></html>',
+  );
+  await page.evaluate(() => {
+    const state = { reads: 0, writes: [] };
+    window.localeFixture = state;
+    const setup = {
+      version: "a".repeat(64),
+      status: "configured",
+      diagnostic: "configured",
+      defaultProfile: null,
+      profiles: [
+        {
+          id: "sdk-model",
+          service: "sdk",
+          model: "raw/model",
+          displayName: "中文模型",
+          credentialStatus: "not_required",
+          contextWindowTokens: 65536,
+          maxOutputTokens: 4096,
+          contextMode: "manual",
+          compactThresholdMode: "manual",
+          protocol: "responses",
+        },
+      ],
+      permission: "ask",
+      providers: [],
+      services: [
+        {
+          id: "sdk",
+          backend: "openai_sdk",
+          displayName: "中文服务",
+          authKind: "none",
+          visible: true,
+          connected: true,
+        },
+        {
+          id: "custom",
+          backend: "custom",
+          displayName: "Local fixture",
+          baseUrl: "http://127.0.0.1:12345/v1",
+          authKind: "none",
+          connected: true,
+          visible: true,
+        },
+      ],
+    };
+    window.cba = {
+      modelSettings: async () => {
+        state.reads++;
+        return structuredClone(setup);
+      },
+      desktopSources: async () => ({ platform: "darwin", sources: [] }),
+      mcpSettings: async () => ({
+        version: "m",
+        servers: [
+          {
+            id: "fixture",
+            transport: "streamable_http",
+            enabled: false,
+            enabledTools: ["raw_tool"],
+            allowResources: false,
+            authorization: "signedOut",
+          },
+        ],
+      }),
+      mcpRuntimeStatus: async () => ({ state: "pending" }),
+      mcpPublishedTools: async () => ({ tools: ["mcp__fixture__raw_tool"] }),
+      protectedKeyMount: async () => ({ ready: true, hasValue: false }),
+      protectedKeyPosition: async () => {},
+      protectedKeyUnmount: async () => {},
+      protectedKeyStatus: async () => ({ ready: true, hasValue: false }),
+      protectedKeyTheme: async () => {},
+      onProtectedKeyTab: () => () => {},
+      probeModelDraft: async () => ({ status: "passed" }),
+    };
+  });
+  for (const o of bundle.outputFiles.filter((o) => o.path.endsWith(".css")))
+    await page.addStyleTag({ content: o.text });
+  await page.addScriptTag({
+    content: bundle.outputFiles.find((o) => o.path.endsWith(".js")).text,
+  });
+  await page.getByRole("searchbox", { name: "Search models" }).waitFor();
+  const catalog = await page.evaluate(() => window.settingsCatalog);
+  assert.ok(Object.keys(catalog).length > 250);
+  for (const [key, values] of Object.entries(catalog)) {
+    assert.ok(
+      values[0].trim() && values[1].trim(),
+      `Missing translation: ${key}`,
+    );
+    assert.ok(
+      !/[\u3400-\u9fff]/.test(values[0]),
+      `Chinese in authored English: ${key}`,
+    );
+  }
+  await page.getByText("中文模型", { exact: true }).waitFor();
+  assert.equal(await page.getByText("中文服务", { exact: true }).count(), 1);
+  await page
+    .getByRole("button", { name: /Use automatic budget.*中文模型/ })
+    .waitFor();
+  await page
+    .getByRole("group", { name: "Models and services" })
+    .getByRole("button", { name: "Services", exact: true })
+    .click();
+  await page.getByRole("heading", { name: "ChatGPT account" }).waitFor();
+  await page
+    .getByRole("button", { name: "Add custom service", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Add custom service" });
+  await dialog.waitFor();
+  await dialog.getByLabel("Name", { exact: true }).fill("用户原始名称");
+  await dialog.getByTestId("model-setup-protocol").waitFor();
+  assert.match(
+    await dialog.getByTestId("model-setup-protocol").locator("..").innerText(),
+    /Protocol/,
+  );
+  const snap = async (name) => {
+    if (process.env.CBA_RENDERER_OUTPUT) {
+      await mkdir(process.env.CBA_RENDERER_OUTPUT, { recursive: true });
+      await page.screenshot({
+        path: process.env.CBA_RENDERER_OUTPUT + "/" + name + ".png",
+      });
+    }
+  };
+  await snap("settings-en-custom");
+  await page.evaluate(() => window.setTestLanguage("zh-Hant"));
+  const traditional = page.getByRole("dialog", { name: "新增自訂服務" });
+  await traditional.waitFor();
+  assert.equal(
+    await traditional.getByLabel("名稱", { exact: true }).inputValue(),
+    "用户原始名称",
+  );
+  assert.equal(
+    await page.evaluate(() => window.localeFixture.reads),
+    1,
+    "locale changes do not reload configuration or discard draft",
+  );
+  await snap("settings-hant-custom");
+  await page.setViewportSize({ width: 680, height: 820 });
+  await traditional.getByLabel("名稱", { exact: true }).waitFor();
+  assert.equal(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth,
+    ),
+    false,
+  );
+  await snap("settings-hant-custom-narrow");
+  await page.setViewportSize({ width: 1264, height: 860 });
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => {
+    window.setTestLanguage("en");
+    window.setTestSurface("mcp");
+  });
+  await page
+    .getByRole("heading", { name: "MCP servers", exact: true })
+    .waitFor();
+  await page.getByText("mcp__fixture__raw_tool", { exact: true }).waitFor();
+  await page
+    .getByText(
+      "This conversation will try the saved configuration on its next turn.",
+      { exact: true },
+    )
+    .waitFor();
+  await page
+    .getByTestId("mcp-server-fixture")
+    .getByTestId("mcp-details")
+    .click();
+  await page.getByRole("heading", { name: "Check and tools" }).waitFor();
+  await page.getByText("raw_tool", { exact: true }).waitFor();
+  await snap("settings-en-mcp-details");
+  await page.getByTestId("mcp-back").click();
+  await page.getByTestId("mcp-add").click();
+  await page.getByTestId("mcp-server-name").fill("still-the-same");
+  await page.getByTestId("mcp-stdio-command").waitFor();
+  await snap("settings-en-mcp-add");
+  await page.evaluate(() => window.setTestLanguage("zh-Hant"));
+  await page
+    .getByRole("heading", { name: "新增 MCP 服務", exact: true })
+    .waitFor();
+  assert.equal(
+    await page.getByTestId("mcp-server-name").inputValue(),
+    "still-the-same",
+  );
+  await page.getByTestId("mcp-stdio-command").waitFor();
+  await snap("settings-hant-mcp-add");
+  await page.setViewportSize({ width: 680, height: 820 });
+  await page.getByTestId("mcp-server-name").waitFor();
+  assert.equal(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth,
+    ),
+    false,
+  );
+  await snap("settings-hant-mcp-narrow");
+  assert.deepEqual(errors, []);
+  console.log(
+    "EN/zh-Hant model/service/custom/MCP dialogs, account/protected controls, runtime state labels and unchanged raw names/draft passed.",
+  );
+} finally {
+  await browser.close();
+}

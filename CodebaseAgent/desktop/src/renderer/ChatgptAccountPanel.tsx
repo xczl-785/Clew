@@ -1,3 +1,4 @@
+import { settingsText as st } from "./settings-locales";
 import { useI18n } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import type { ModelSetup } from "../shared";
@@ -18,8 +19,8 @@ export function ChatgptAccountPanel({
   const [supported, setSupported] = useState(false);
   useEffect(() => {
     alive.current = true;
-    void window.cba
-      .desktopSources()
+    void Promise.resolve()
+      .then(() => window.cba.desktopSources())
       .then((s) => {
         if (alive.current) setSupported(s.platform === "win32");
       })
@@ -79,8 +80,8 @@ export function ChatgptAccountPanel({
     }
   }
   return (
-    <section className="model-card" aria-label="ChatGPT 账号">
-      <h3>ChatGPT 账号</h3>
+    <section className="model-card" aria-label={st("ChatGPT 账号")}>
+      <h3>{st("ChatGPT 账号")}</h3>
       <p>
         {t(
           "使用 TUI 同一账号登录、重新授权和取消流程。授权不会发送对话。",

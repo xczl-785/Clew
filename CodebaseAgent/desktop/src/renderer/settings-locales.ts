@@ -1,0 +1,755 @@
+// Authored settings UI only. Never translate provider data, names, paths or diagnostics.
+import { translate } from "./i18n";
+export const settingsCatalog: Record<string, [string, string]> = {
+  免密钥: ["No key", "免金鑰"],
+  环境变量: ["Environment variable", "環境變數"],
+  账号授权: ["Account authorization", "帳號授權"],
+  "无法保存这些设置。请核对地址、协议、模型 ID 和容量参数。": [
+    "Could not save. Check the endpoint, protocol, model ID and capacity.",
+    "無法儲存這些設定。請核對端點、協定、模型 ID 和容量參數。",
+  ],
+  "此变更会影响使用该服务的模型配置，请核对后确认。": [
+    "This changes all models using the service. Review before confirming.",
+    "此變更會影響使用該服務的模型設定，請核對後確認。",
+  ],
+  "这台电脑暂不支持保存 API Key。已有凭据未改动。": [
+    "This computer cannot store an API Key. Existing credentials are unchanged.",
+    "這台電腦暫不支援儲存 API Key。既有憑據未改動。",
+  ],
+  "API 端点已改变，请为新端点设置 API Key，不能沿用原端点的凭据。": [
+    "The API endpoint changed. Set a key for the new endpoint; the old credentials cannot be reused.",
+    "API 端點已改變，請為新端點設定 API Key，不能沿用原端點的憑據。",
+  ],
+  "未能保存 API Key。配置未提交，请重试。": [
+    "Could not save the API Key. Configuration was not committed. Retry.",
+    "未能儲存 API Key。設定未提交，請重試。",
+  ],
+  "没有可恢复的有效备份。当前文件未被覆盖。": [
+    "No valid backup is available. The current file was not overwritten.",
+    "沒有可還原的有效備份。目前檔案未被覆寫。",
+  ],
+  "API 端点不符合连接要求。远程服务请使用 HTTPS，本机 HTTP 使用 127.0.0.1 或 [::1]。":
+    [
+      "Use HTTPS for remote endpoints; local HTTP must use 127.0.0.1 or [::1].",
+      "API 端點不符合連線要求。遠端服務請使用 HTTPS，本機 HTTP 使用 127.0.0.1 或 [::1]。",
+    ],
+  "此模型已不可用，请重新读取配置。": [
+    "This model is no longer available. Reload the configuration.",
+    "此模型已不可用，請重新讀取設定。",
+  ],
+  "未能准备测试凭据，请核对连接设置。": [
+    "Could not prepare test credentials. Check the connection settings.",
+    "未能準備測試憑據，請核對連線設定。",
+  ],
+  "连接检查未通过，请核对 API 端点、协议、模型 ID 和凭据。": [
+    "Connection check failed. Check the endpoint, protocol, model ID and credentials.",
+    "連線檢查未通過，請核對 API 端點、協定、模型 ID 和憑據。",
+  ],
+  "配置已在其他客户端更新。草稿仍保留，请读取最新配置、核对后重试。": [
+    "Another client changed the configuration. Your draft is preserved. Reload, review and retry.",
+    "設定已在其他用戶端更新。草稿仍保留，請讀取最新設定、核對後重試。",
+  ],
+  "已取消，未提交更改。": [
+    "Cancelled. No changes committed.",
+    "已取消，未提交變更。",
+  ],
+  "另一项模型设置操作正在进行，请稍后重试。": [
+    "Another model settings operation is in progress. Retry later.",
+    "另一項模型設定操作正在進行，請稍後重試。",
+  ],
+  "此位置的配置受保护，不能从桌面写入。": [
+    "Configuration at this location is protected and cannot be changed from Desktop.",
+    "此位置的設定受保護，不能從桌面寫入。",
+  ],
+  "暂时无法读取配置，原文件未改动。": [
+    "Cannot read the configuration. The original file is unchanged.",
+    "暫時無法讀取設定，原檔案未改動。",
+  ],
+  "模型列表读取失败。已保存的凭据未改动，可直接重试。": [
+    "Could not load models. Saved credentials are unchanged. Retry.",
+    "模型清單讀取失敗。已儲存的憑據未改動，可直接重試。",
+  ],
+  "模型列表读取超时。已保存的凭据未改动，可直接重试。": [
+    "Loading models timed out. Saved credentials are unchanged. Retry.",
+    "模型清單讀取逾時。已儲存的憑據未改動，可直接重試。",
+  ],
+  "刷新目录所需的凭据不可用，已保存的服务未改动。": [
+    "Catalog credentials are unavailable. The saved service is unchanged.",
+    "重新整理目錄所需的憑據不可用，已儲存的服務未改動。",
+  ],
+  "未能断开此 ChatGPT 账号。请重新读取账号状态后重试。": [
+    "Could not disconnect this ChatGPT account. Reload account status and retry.",
+    "未能中斷此 ChatGPT 帳號。請重新讀取帳號狀態後重試。",
+  ],
+  "操作未完成，请重试。": [
+    "The operation did not finish. Retry.",
+    "操作未完成，請重試。",
+  ],
+  "API Key 已保存。可在「模型」页刷新模型列表。": [
+    "API Key saved. Refresh the list on the Models page.",
+    "API Key 已儲存。可在「模型」頁重新整理模型清單。",
+  ],
+  "服务配置已保存。": ["Service settings saved.", "服務設定已儲存。"],
+  "API 端点": ["API endpoint", "API 端點"],
+  凭据: ["Credentials", "憑據"],
+  保留已有凭据: ["Keep existing credentials", "保留既有憑據"],
+  "设置 API Key": ["Set API Key", "設定 API Key"],
+  "保留已有环境变量凭据。若需替换，请选择「设置 API Key」。": [
+    "Keep the existing environment-variable credentials. Choose Set API Key to replace them.",
+    "保留既有環境變數憑據。若需取代，請選擇「設定 API Key」。",
+  ],
+  "处理中…": ["Working…", "處理中…"],
+  保存新密钥: ["Save new key", "儲存新金鑰"],
+  连接服务: ["Connect service", "連接服務"],
+  保存连接设置: ["Save connection settings", "儲存連線設定"],
+  "服务配置已在其他客户端更新，草稿仍保留。": [
+    "Another client updated this service. Your draft is preserved.",
+    "服務設定已在其他用戶端更新，草稿仍保留。",
+  ],
+  "原服务已不可编辑，请返回列表重新开始。": [
+    "This service can no longer be edited. Return to the list.",
+    "原服務已不可編輯，請返回清單重新開始。",
+  ],
+  "设置已更新，其他草稿仍保留；请重新输入 API Key 后保存。": [
+    "Settings updated; other draft fields are preserved. Re-enter the API Key before saving.",
+    "設定已更新，其他草稿仍保留；請重新輸入 API Key 後儲存。",
+  ],
+  "已读取最新配置，请核对草稿后再次保存。": [
+    "Latest settings loaded. Review the draft before saving again.",
+    "已讀取最新設定，請核對草稿後再次儲存。",
+  ],
+  读取最新配置并保留草稿: [
+    "Reload settings and keep draft",
+    "讀取最新設定並保留草稿",
+  ],
+  添加自定义服务: ["Add custom service", "新增自訂服務"],
+  "自定义服务已添加。": ["Custom service added.", "自訂服務已新增。"],
+  名称: ["Name", "名稱"],
+  协议: ["Protocol", "協定"],
+  方言: ["Dialect", "方言"],
+  "通用 Chat Completions": [
+    "Generic Chat Completions",
+    "通用 Chat Completions",
+  ],
+  "模型 ID": ["Model ID", "模型 ID"],
+  "填写有效 API 端点后可输入": [
+    "Enter a valid API endpoint first",
+    "填寫有效 API 端點後可輸入",
+  ],
+  "原草稿密钥已清除。请重新输入 API Key，或明确选择不使用。": [
+    "The draft key was cleared. Re-enter it or explicitly choose not to use one.",
+    "原草稿金鑰已清除。請重新輸入 API Key，或明確選擇不使用。",
+  ],
+  "不使用 API Key": ["No API Key", "不使用 API Key"],
+  "声明服务支持的思考等级（可选）": [
+    "Supported reasoning levels (optional)",
+    "宣告服務支援的思考等級（選填）",
+  ],
+  "上下文窗口（tokens，可选）": [
+    "Context window (tokens, optional)",
+    "上下文視窗（tokens，選填）",
+  ],
+  "最大输出（tokens，可选）": [
+    "Max output (tokens, optional)",
+    "最大輸出（tokens，選填）",
+  ],
+  "设置已更新，其他草稿仍保留；请重新输入 API Key 后添加。": [
+    "Settings updated; other draft fields are preserved. Re-enter the API Key before adding.",
+    "設定已更新，其他草稿仍保留；請重新輸入 API Key 後新增。",
+  ],
+  "已读取最新配置，请核对草稿后再次添加。": [
+    "Latest settings loaded. Review the draft before adding again.",
+    "已讀取最新設定，請核對草稿後再次新增。",
+  ],
+  "草稿连接检查通过，尚未保存。": [
+    "Draft connection check passed. Not saved yet.",
+    "草稿連線檢查通過，尚未儲存。",
+  ],
+  检查草稿连接: ["Check draft connection", "檢查草稿連線"],
+  取消: ["Cancel", "取消"],
+  添加服务: ["Add service", "新增服務"],
+  编辑模型: ["Edit model", "編輯模型"],
+  添加模型: ["Add model", "新增模型"],
+  "模型配置已保存。": ["Model settings saved.", "模型設定已儲存。"],
+  "模型已添加。": ["Model added.", "模型已新增。"],
+  "· 手动模型配置。保存不会测试连接。": [
+    "· Manual model settings. Saving does not test the connection.",
+    "· 手動模型設定。儲存不會測試連線。",
+  ],
+  "显示名称（可选）": ["Display name (optional)", "顯示名稱（選填）"],
+  "声明模型支持的思考等级（可选）": [
+    "Supported model reasoning levels (optional)",
+    "宣告模型支援的思考等級（選填）",
+  ],
+  设为共享默认模型: ["Set as shared default model", "設為共用預設模型"],
+  "原服务或模型已不存在，请从最新列表重新开始。": [
+    "The original service or model no longer exists. Start from the latest list.",
+    "原服務或模型已不存在，請從最新清單重新開始。",
+  ],
+  "已读取最新配置，草稿仍保留。核对后再次保存。": [
+    "Latest settings loaded; the draft is preserved. Review before saving again.",
+    "已讀取最新設定，草稿仍保留。核對後再次儲存。",
+  ],
+  保存模型: ["Save model", "儲存模型"],
+  上次更新: ["Last updated", "上次更新"],
+  "刷新模型：": ["Refresh models: ", "重新整理模型："],
+  "正在刷新模型…": ["Refreshing models…", "正在重新整理模型…"],
+  刷新模型: ["Refresh models", "重新整理模型"],
+  "模型目录更新失败。": [
+    "Could not update the model catalog.",
+    "模型目錄更新失敗。",
+  ],
+  思考选项: ["Reasoning options", "思考選項"],
+  使用自动预算: ["Use automatic budget", "使用自動預算"],
+  "与 TUI 一致，按该服务的可信模型容量采用自动上下文与压缩阈值；不发送模型请求。":
+    [
+      "Like TUI, use trusted service capacity for automatic context and compaction thresholds. Does not send a model request.",
+      "與 TUI 一致，依此服務的可信模型容量採用自動上下文與壓縮閾值；不傳送模型請求。",
+    ],
+  自动预算: ["Automatic budget", "自動預算"],
+  "编辑模型：": ["Edit model: ", "編輯模型："],
+  编辑: ["Edit", "編輯"],
+  "测试模型：": ["Test model: ", "測試模型："],
+  测试模型: ["Test model", "測試模型"],
+  "在模型选择中显示 ": ["Show in model picker: ", "在模型選擇中顯示 "],
+  "暂无模型。": ["No models yet.", "暫無模型。"],
+  "服务已断开。": ["Service disconnected.", "服務已中斷。"],
+  "接入可见性已更新。": ["Service visibility updated.", "服務可見性已更新。"],
+  "服务已移除。": ["Service removed.", "服務已移除。"],
+  "账号已断开。": ["Account disconnected.", "帳號已中斷。"],
+  "本地已断开，远端撤销尚未确认。": [
+    "Disconnected locally; remote revocation is not confirmed.",
+    "本機已中斷，遠端撤銷尚未確認。",
+  ],
+  "模型列表已刷新。": ["Model list refreshed.", "模型清單已重新整理。"],
+  已隐藏: ["Hidden", "已隱藏"],
+  断开: ["Disconnect", "中斷"],
+  更换密钥: ["Replace key", "更換金鑰"],
+  连接: ["Connect", "連接"],
+  显示此服务: ["Show service", "顯示此服務"],
+  "正在读取模型列表…": ["Loading models…", "正在讀取模型清單…"],
+  环境变量已接入: ["Environment variable configured", "環境變數已接入"],
+  密钥已保存: ["Key saved", "金鑰已儲存"],
+  "· 模型列表读取失败": ["· Could not load models", "· 模型清單讀取失敗"],
+  重试: ["Retry", "重試"],
+  查看模型: ["View models", "查看模型"],
+  隐藏此服务: ["Hide service", "隱藏此服務"],
+  移除此服务: ["Remove service", "移除此服務"],
+  "同时移除该服务下的模型配置。历史对话会保留。": [
+    "This also removes the service's model configurations. Conversation history is kept.",
+    "同時移除該服務下的模型設定。歷史對話會保留。",
+  ],
+  确认移除服务: ["Confirm removal", "確認移除服務"],
+  "断开会清除本地授权并尝试撤销远端授权。模型配置和会话历史会保留。": [
+    "Disconnecting removes local authorization and attempts remote revocation. Model settings and history are kept.",
+    "中斷會清除本機授權並嘗試撤銷遠端授權。模型設定和對話歷史會保留。",
+  ],
+  "有 ": ["After disconnecting, ", "有 "],
+  " 项模型配置将暂时不可用。重新连接后可继续使用。": [
+    " model configurations will be unavailable until you reconnect.",
+    " 項模型設定將暫時不可用。重新連接後可繼續使用。",
+  ],
+  "断开后仍可重新连接此服务。": [
+    "You can reconnect to this service later.",
+    "中斷後仍可重新連接此服務。",
+  ],
+  确认断开: ["Confirm disconnect", "確認中斷"],
+  "‹ 返回设置": ["‹ Back to settings", "‹ 返回設定"],
+  "正在读取模型与接入…": [
+    "Loading models and providers…",
+    "正在讀取模型與接入…",
+  ],
+  "暂时无法读取模型配置。": [
+    "Could not read model settings.",
+    "暫時無法讀取模型設定。",
+  ],
+  重新读取: ["Reload", "重新讀取"],
+  "当前配置无法读取，不会用空白文件覆盖它。": [
+    "Cannot read the current configuration. It will not be overwritten with a blank file.",
+    "目前設定無法讀取，不會用空白檔案覆寫它。",
+  ],
+  "已恢复最近有效配置。": [
+    "Last valid configuration restored.",
+    "已還原最近有效設定。",
+  ],
+  恢复最近有效配置: ["Restore last valid configuration", "還原最近有效設定"],
+  模型与服务分类: ["Models and services", "模型與服務分類"],
+  模型: ["Models", "模型"],
+  服务: ["Services", "服務"],
+  搜索模型: ["Search models", "搜尋模型"],
+  "搜索模型…": ["Search models…", "搜尋模型…"],
+  "这次测试已收到有效回复。设置和对话记录未改动。": [
+    "The test received a valid response. Settings and history are unchanged.",
+    "這次測試已收到有效回覆。設定和對話記錄未改動。",
+  ],
+  "已采用自动预算。当前运行中的会话不重建。": [
+    "Automatic budget adopted. Running conversations were not rebuilt.",
+    "已採用自動預算。目前執行中的對話不重建。",
+  ],
+  "没有匹配的模型。": ["No matching models.", "沒有符合的模型。"],
+  "接入服务后，可用模型会显示在这里。": [
+    "Available models appear here after you connect a service.",
+    "接入服務後，可用模型會顯示在這裡。",
+  ],
+  已连接: ["Connected", "已連接"],
+  "还没有已连接的服务。": [
+    "No connected services yet.",
+    "還沒有已連接的服務。",
+  ],
+  可连接: ["Available to connect", "可連接"],
+  模型与接入: ["Models and providers", "模型與接入"],
+  "模型和凭据与此电脑的 CBA 终端共用。": [
+    "Models and credentials are shared with CBA Terminal on this computer.",
+    "模型和憑據與此電腦的 CBA 終端共用。",
+  ],
+  "打开会话后可查看实际的 MCP 工具目录状态。": [
+    "Open a conversation to inspect its actual MCP tool catalog status.",
+    "開啟對話後可查看實際的 MCP 工具目錄狀態。",
+  ],
+  "当前会话没有启用的 MCP 服务。": [
+    "No MCP servers are enabled for this conversation.",
+    "目前對話沒有啟用的 MCP 服務。",
+  ],
+  "当前会话将在下一轮尝试加载已保存的配置。": [
+    "This conversation will try the saved configuration on its next turn.",
+    "目前對話將在下一輪嘗試載入已儲存的設定。",
+  ],
+  "当前会话正在刷新 MCP 工具目录。": [
+    "Refreshing this conversation's MCP catalog.",
+    "目前對話正在重新整理 MCP 工具目錄。",
+  ],
+  "当前会话已连接 MCP 服务并更新工具目录。": [
+    "This conversation connected to MCP and updated its catalog.",
+    "目前對話已連接 MCP 服務並更新工具目錄。",
+  ],
+  "当前会话无法读取有效的 MCP 配置。": [
+    "This conversation cannot read a valid MCP configuration.",
+    "目前對話無法讀取有效的 MCP 設定。",
+  ],
+  "当前会话无法确认旧 MCP 进程已退出。": [
+    "This conversation cannot confirm the old MCP process exited.",
+    "目前對話無法確認舊 MCP 程序已退出。",
+  ],
+  "当前会话未能刷新 MCP 工具目录。": [
+    "Could not refresh this conversation's MCP catalog.",
+    "目前對話未能重新整理 MCP 工具目錄。",
+  ],
+  "尚未确认当前会话的 MCP 工具目录状态。": [
+    "This conversation's MCP catalog status is not yet confirmed.",
+    "尚未確認目前對話的 MCP 工具目錄狀態。",
+  ],
+  "该服务名称已登记。": [
+    "That server name is already registered.",
+    "該服務名稱已登記。",
+  ],
+  "配置格式无效。请核对名称、传输参数或工具选择后再试。": [
+    "Invalid configuration. Check the name, transport or tool selection.",
+    "設定格式無效。請核對名稱、傳輸參數或工具選擇後再試。",
+  ],
+  "请先停用服务，再移除最后一项许可。": [
+    "Disable the server before removing its last permission.",
+    "請先停用服務，再移除最後一項許可。",
+  ],
+  "至少需要一项许可：选择工具，或允许服务声明的资源。": [
+    "Allow at least one tool or the resources declared by this server.",
+    "至少需要一項許可：選擇工具，或允許服務宣告的資源。",
+  ],
+  "本机共享配置无效，无法在这里覆盖。请核对配置文件。": [
+    "The shared local configuration is invalid and cannot be overwritten here. Check the file.",
+    "本機共用設定無效，無法在此覆寫。請核對設定檔。",
+  ],
+  "该配置路径受保护，未写入任何更改。": [
+    "This configuration path is protected. Nothing was written.",
+    "該設定路徑受保護，未寫入任何變更。",
+  ],
+  "无法读取工作区的有效权限，本次没有连接。": [
+    "Workspace permissions could not be read. No connection was made.",
+    "無法讀取工作區的有效權限，本次沒有連接。",
+  ],
+  "请从工作台打开项目文件夹，再检查此服务。": [
+    "Open a project folder from the workbench before checking this server.",
+    "請從工作台開啟專案資料夾，再檢查此服務。",
+  ],
+  "检查未在限时内完成。不会将此服务标为可用。": [
+    "The check timed out. This server will not be marked available.",
+    "檢查未在限時內完成。不會將此服務標為可用。",
+  ],
+  "该服务已不存在，请重新打开 MCP 服务设置。": [
+    "This server no longer exists. Reopen MCP settings.",
+    "該服務已不存在，請重新開啟 MCP 服務設定。",
+  ],
+  "配置或检查正被使用，请稍后重试。": [
+    "Configuration or a check is busy. Retry later.",
+    "設定或檢查正被使用，請稍後重試。",
+  ],
+  "本次授权不符合当前工作区权限或服务的安全要求，未继续。": [
+    "Authorization does not meet workspace permissions or server security requirements. Stopped.",
+    "本次授權不符合目前工作區權限或服務安全要求，未繼續。",
+  ],
+  "本机受保护的授权存储不可用。": [
+    "Protected authorization storage is unavailable on this computer.",
+    "本機受保護的授權儲存不可用。",
+  ],
+  "等待授权超时，可重试。": [
+    "Authorization timed out. Retry.",
+    "等待授權逾時，可重試。",
+  ],
+  "服务方未批准授权，可重试。": [
+    "The server did not approve authorization. Retry.",
+    "服務方未批准授權，可重試。",
+  ],
+  "此服务已有本机授权。请重新打开此页以刷新状态。": [
+    "This server already has local authorization. Reopen this page to reload status.",
+    "此服務已有本機授權。請重新開啟此頁以重新整理狀態。",
+  ],
+  "OAuth 配置无效，请核对 HTTPS 服务地址、发行者及公共客户端 ID。": [
+    "Invalid OAuth configuration. Check the HTTPS endpoint, issuer and public client ID.",
+    "OAuth 設定無效，請核對 HTTPS 服務位址、發行者及公共用戶端 ID。",
+  ],
+  "未能完成 OAuth 授权，可重试。": [
+    "Could not finish OAuth authorization. Retry.",
+    "未能完成 OAuth 授權，可重試。",
+  ],
+  "未能移除本机授权，可重试。": [
+    "Could not remove local authorization. Retry.",
+    "未能移除本機授權，可重試。",
+  ],
+  "无法读取本机 MCP 配置。": [
+    "Could not read local MCP configuration.",
+    "無法讀取本機 MCP 設定。",
+  ],
+  "未能完成检查，请重试。": [
+    "Could not finish the check. Retry.",
+    "未能完成檢查，請重試。",
+  ],
+  "未能保存更改，请重试。": [
+    "Could not save changes. Retry.",
+    "未能儲存變更，請重試。",
+  ],
+  未能确认连接或进程已清理: [
+    "Connection or process cleanup is unconfirmed",
+    "未能確認連接或程序已清理",
+  ],
+  上次检查通过: ["Last check passed", "上次檢查通過"],
+  上次检查未通过: ["Last check failed", "上次檢查未通過"],
+  当前权限不允许检查: [
+    "Current permissions disallow this check",
+    "目前權限不允許檢查",
+  ],
+  "需要 OAuth 授权": ["OAuth authorization required", "需要 OAuth 授權"],
+  当前授权范围不足: [
+    "Current authorization scope is insufficient",
+    "目前授權範圍不足",
+  ],
+  当前平台不支持检查: [
+    "Check unsupported on this platform",
+    "目前平台不支援檢查",
+  ],
+  上次检查已取消: ["Last check cancelled", "上次檢查已取消"],
+  "本次没有确认连接或进程已关闭，不会将服务标为可用。": [
+    "Connection or process closure was not confirmed. The server will not be marked available.",
+    "本次未確認連接或程序已關閉，不會將服務標為可用。",
+  ],
+  "检查未获得当前工作区的权限。没有提高权限或绕过限制。": [
+    "The check was not allowed by workspace permissions. No elevation or bypass occurred.",
+    "檢查未獲目前工作區的權限。沒有提高權限或繞過限制。",
+  ],
+  "此平台不支持运行该传输。": [
+    "This transport cannot run on this platform.",
+    "此平台不支援執行該傳輸。",
+  ],
+  "未能完成握手或读取工具目录。请核对服务配置后重试。": [
+    "Could not complete the handshake or read tools. Check the server configuration and retry.",
+    "未能完成交握或讀取工具目錄。請核對服務設定後重試。",
+  ],
+  "服务需要 OAuth 授权。请核对本机授权，再重新检查。": [
+    "The server requires OAuth. Check local authorization and run the check again.",
+    "服務需要 OAuth 授權。請核對本機授權，再重新檢查。",
+  ],
+  "服务拒绝了当前授权范围，未获得工具目录。": [
+    "The server rejected the authorization scope. No tool catalog was obtained.",
+    "服務拒絕了目前授權範圍，未取得工具目錄。",
+  ],
+  "检查已取消，没有更改配置。": [
+    "Check cancelled. No configuration changes.",
+    "檢查已取消，沒有變更設定。",
+  ],
+  "已完成握手和检查，连接已关闭；没有调用工具或访问资源。": [
+    "Handshake and check finished; connection closed. No tools called or resources accessed.",
+    "已完成交握和檢查，連接已關閉；沒有呼叫工具或存取資源。",
+  ],
+  "正在取消授权…": ["Cancelling authorization…", "正在取消授權…"],
+  "正在授权…": ["Authorizing…", "正在授權…"],
+  尚未授权: ["Not authorized", "尚未授權"],
+  本机已授权: ["Authorized locally", "本機已授權"],
+  需要重新授权: ["Reauthorization required", "需要重新授權"],
+  本机授权状态不可用: [
+    "Local authorization status unavailable",
+    "本機授權狀態不可用",
+  ],
+  "正在取消…": ["Cancelling…", "正在取消…"],
+  取消授权: ["Cancel authorization", "取消授權"],
+  重新授权: ["Reauthorize", "重新授權"],
+  授权: ["Authorize", "授權"],
+  请先从工作台打开工作区: [
+    "Open a workspace from the workbench first",
+    "請先從工作台開啟工作區",
+  ],
+  移除: ["Remove", "移除"],
+  添加: ["Add", "新增"],
+  "请输入完整的 URL。": ["Enter a complete URL.", "請輸入完整 URL。"],
+  "请填写直连 URL，不含用户名、密码、查询参数或片段。": [
+    "Enter a direct URL without username, password, query or fragment.",
+    "請填寫直連 URL，不含使用者名稱、密碼、查詢參數或片段。",
+  ],
+  "OAuth 服务需要 HTTPS 地址。": [
+    "OAuth servers require HTTPS.",
+    "OAuth 服務需要 HTTPS 位址。",
+  ],
+  "填写公共客户端 ID 时，也需要填写发行者（Issuer）。": [
+    "A public client ID also requires an issuer.",
+    "填寫公共用戶端 ID 時，也需要填寫發行者（Issuer）。",
+  ],
+  "环境变量请逐项填写名称，不填等号或值。": [
+    "Enter environment variable names individually, without equals signs or values.",
+    "環境變數請逐項填寫名稱，不填等號或值。",
+  ],
+  替换服务连接配置: ["Replace server connection", "取代服務連線設定"],
+  "添加 MCP 服务": ["Add MCP server", "新增 MCP 服務"],
+  "请完整填写新的连接配置。更改地址、认证方式或启动参数会停用服务，并清除原工具选择。":
+    [
+      "Enter the full new connection configuration. Changing address, authentication or launch arguments disables the server and clears tool selection.",
+      "請完整填寫新的連線設定。變更位址、認證方式或啟動參數會停用服務，並清除原工具選擇。",
+    ],
+  服务名称: ["Server name", "服務名稱"],
+  "最多 32 个字符；以字母或数字开头，可含 . _ -": [
+    "Up to 32 characters; starts with a letter or number. Allows . _ -",
+    "最多 32 個字元；以字母或數字開頭，可含 . _ -",
+  ],
+  类型: ["Type", "類型"],
+  "OAuth 服务使用 HTTPS。": [
+    "OAuth servers use HTTPS.",
+    "OAuth 服務使用 HTTPS。",
+  ],
+  "使用 HTTPS；仅本机环回地址可用 HTTP。": [
+    "Use HTTPS; HTTP is allowed only for loopback addresses.",
+    "使用 HTTPS；僅本機環回位址可用 HTTP。",
+  ],
+  "不填认证信息。": ["Do not include authentication data.", "不填認證資訊。"],
+  认证方式: ["Authentication", "認證方式"],
+  无认证: ["None", "無認證"],
+  "OAuth 高级选项": ["Advanced OAuth options", "OAuth 進階選項"],
+  "发行者（Issuer，可选）": ["Issuer (optional)", "發行者（Issuer，選填）"],
+  "公共客户端 ID（可选）": [
+    "Public client ID (optional)",
+    "公共用戶端 ID（選填）",
+  ],
+  "留空使用自动注册。使用预注册的公共客户端时，须同时填写发行者，不填写客户端密钥。":
+    [
+      "Leave blank for automatic registration. A pre-registered public client also requires an issuer. Do not enter a client secret.",
+      "留空使用自動註冊。使用預先註冊的公共用戶端時，須同時填寫發行者，不填寫用戶端密鑰。",
+    ],
+  启动命令: ["Launch command", "啟動命令"],
+  "受信任的本机可执行文件绝对路径。不经过 Shell。": [
+    "Absolute path to a trusted local executable. Does not run through a shell.",
+    "受信任的本機可執行檔絕對路徑。不經過 Shell。",
+  ],
+  "参数（可选）": ["Arguments (optional)", "參數（選填）"],
+  参数: ["Arguments", "參數"],
+  "每项按原样传给程序，不按空格拆分。": [
+    "Each item is passed as-is, not split by spaces.",
+    "每項按原樣傳給程式，不依空格分割。",
+  ],
+  "环境变量传递（可选）": [
+    "Forward environment variables (optional)",
+    "環境變數傳遞（選填）",
+  ],
+  环境变量名称: ["Environment variable name", "環境變數名稱"],
+  "只填写要传递的名称，不存值；请勿把凭据写进命令参数。": [
+    "Names only; values are not stored. Do not put credentials in command arguments.",
+    "只填寫要傳遞的名稱，不儲存值；請勿把憑據寫進命令參數。",
+  ],
+  "工作目录（可选）": ["Working directory (optional)", "工作目錄（選填）"],
+  "相对工作区的目录；留空使用工作区。": [
+    "Workspace-relative path; leave blank to use the workspace.",
+    "相對工作區的目錄；留空使用工作區。",
+  ],
+  "正在保存…": ["Saving…", "正在儲存…"],
+  保存: ["Save", "儲存"],
+  替换启动配置: ["Replace launch configuration", "取代啟動設定"],
+  替换连接地址: ["Replace connection address", "取代連接位址"],
+  "本机 OAuth 授权": ["Local OAuth authorization", "本機 OAuth 授權"],
+  "请在系统浏览器完成授权，或在这里取消。": [
+    "Complete authorization in your system browser, or cancel here.",
+    "請在系統瀏覽器完成授權，或在此取消。",
+  ],
+  "打开已登记的工作区后，才能开始授权。": [
+    "Open a registered workspace before starting authorization.",
+    "開啟已登記的工作區後，才能開始授權。",
+  ],
+  "授权已存于本机，不代表服务已连接。": [
+    "Authorization is stored locally; this does not mean the server is connected.",
+    "授權已存於本機，不代表服務已連接。",
+  ],
+  "授权不调用工具，也不启用服务。": [
+    "Authorization does not call tools or enable the server.",
+    "授權不呼叫工具，也不啟用服務。",
+  ],
+  "移除 ": ["Remove ", "移除 "],
+  " 的本机授权": ["'s local authorization", " 的本機授權"],
+  移除本机授权: ["Remove local authorization", "移除本機授權"],
+  检查与工具: ["Check and tools", "檢查與工具"],
+  "打开已登记的工作区后，才能检查连接。": [
+    "Open a registered workspace before checking a connection.",
+    "開啟已登記的工作區後，才能檢查連接。",
+  ],
+  "正在检查连接…": ["Checking connection…", "正在檢查連接…"],
+  "检查只核对服务声明和工具目录，不调用工具、不访问资源。": [
+    "Checks only server declarations and the tool catalog. Does not call tools or access resources.",
+    "檢查只核對服務宣告和工具目錄，不呼叫工具、不存取資源。",
+  ],
+  "检查中…": ["Checking…", "檢查中…"],
+  检查连接: ["Check connection", "檢查連接"],
+  "，没有发现工具。": ["; no tools found.", "，沒有發現工具。"],
+  允许的工具: ["Allowed tools", "允許的工具"],
+  不支持的工具参数结构: [
+    "Unsupported tool parameter schema",
+    "不支援的工具參數結構",
+  ],
+  本次未发现: ["Not found in this check", "本次未發現"],
+  "已保存，未经本次检查": [
+    "Saved, not checked this time",
+    "已儲存，未經本次檢查",
+  ],
+  "请先停用服务，再清空最后的工具许可。": [
+    "Disable the server before clearing its last tool permission.",
+    "請先停用服務，再清空最後的工具許可。",
+  ],
+  "已选 ": ["Selected ", "已選 "],
+  "。调用时按会话权限和工具规则处理。": [
+    ". Calls follow conversation permissions and tool rules.",
+    "。呼叫時依對話權限和工具規則處理。",
+  ],
+  允许会话访问资源: ["Allow conversation resource access", "允許對話存取資源"],
+  "服务声明了资源能力。": [
+    "Server declares resource support.",
+    "服務宣告了資源能力。",
+  ],
+  "服务未声明资源能力。": [
+    "Server does not declare resource support.",
+    "服務未宣告資源能力。",
+  ],
+  "请先停用服务，再关闭最后的资源许可。": [
+    "Disable the server before removing its last resource permission.",
+    "請先停用服務，再關閉最後的資源許可。",
+  ],
+  "在新建或重新打开会话时生效。列出和读取资源仍需分别批准。": [
+    "Applies to new or reopened conversations. Listing and reading resources still require separate approval.",
+    "在新建或重新開啟對話時生效。列出和讀取資源仍需分別批准。",
+  ],
+  "移除「": ["Remove “", "移除「"],
+  "」的共享登记及工具选择。不删除本机程序或会话。": [
+    "” and its tool selection from shared configuration. Local programs and conversations are not deleted.",
+    "」的共用登記及工具選擇。不刪除本機程式或對話。",
+  ],
+  确认移除: ["Confirm removal", "確認移除"],
+  移除服务: ["Remove server", "移除服務"],
+  保存工具: ["Save tools", "儲存工具"],
+  "已取消授权。": ["Authorization cancelled.", "已取消授權。"],
+  "共享配置已更改，已重新读取。请核对后再操作。": [
+    "Shared configuration changed and was reloaded. Review before continuing.",
+    "共用設定已變更，已重新讀取。請核對後再操作。",
+  ],
+  "配置已保存。": ["Configuration saved.", "設定已儲存。"],
+  "未能取消授权。你可以重试取消。": [
+    "Could not cancel authorization. You can retry cancellation.",
+    "未能取消授權。你可以重試取消。",
+  ],
+  "已移除本机授权。未登出服务网站。": [
+    "Local authorization removed. You were not signed out of the server website.",
+    "已移除本機授權。未登出服務網站。",
+  ],
+  返回: ["Back", "返回"],
+  替换连接配置: ["Replace connection configuration", "取代連線設定"],
+  "MCP 服务": ["MCP servers", "MCP 服務"],
+  "保存时不会连接或启动。添加后可检查服务并选择允许的工具。": [
+    "Saving does not connect or launch anything. Check the server and choose allowed tools after adding it.",
+    "儲存時不會連接或啟動。新增後可檢查服務並選擇允許的工具。",
+  ],
+  "保留同一服务名称，更换传输地址或启动配置。": [
+    "Keep the server name; replace its address or launch configuration.",
+    "保留同一服務名稱，更換傳輸位址或啟動設定。",
+  ],
+  "此服务与 CLI、TUI 共用。": [
+    "Shared with CLI and TUI.",
+    "此服務與 CLI、TUI 共用。",
+  ],
+  "连接外部工具和数据源，与 CLI 和 TUI 共用。": [
+    "Connect external tools and data sources, shared with CLI and TUI.",
+    "連接外部工具和資料來源，與 CLI 和 TUI 共用。",
+  ],
+  "当前会话 MCP 工具": ["Current conversation MCP tools", "目前對話 MCP 工具"],
+  "当前会话尚未发布 MCP 工具。": [
+    "No MCP tools published for this conversation yet.",
+    "目前對話尚未發布 MCP 工具。",
+  ],
+  已登记的服务: ["Registered servers", "已登記的服務"],
+  "正在读取本机配置…": ["Reading local configuration…", "正在讀取本機設定…"],
+  "未能载入服务列表。": ["Could not load servers.", "未能載入服務清單。"],
+  "还没有添加 MCP 服务。": [
+    "No MCP servers added yet.",
+    "還沒有新增 MCP 服務。",
+  ],
+  本页尚未检查: ["Not checked on this page", "本頁尚未檢查"],
+  已启用: ["Enabled", "已啟用"],
+  已停用: ["Disabled", "已停用"],
+  " 项工具": [" tools", " 項工具"],
+  未选择工具: ["No tools selected", "未選擇工具"],
+  "已允许资源，但服务未声明": [
+    "Resources allowed, but not declared by server",
+    "已允許資源，但服務未宣告",
+  ],
+  "已允许资源，启用前请检查": [
+    "Resources allowed; check before enabling",
+    "已允許資源，啟用前請檢查",
+  ],
+  已允许资源: ["Resources allowed", "已允許資源"],
+  "配置 ": ["Configure ", "設定 "],
+  服务详情: ["Server details", "服務詳細資料"],
+  "启用 ": ["Enable ", "啟用 "],
+  "已达到 8 个服务的上限。": [
+    "The limit of 8 servers has been reached.",
+    "已達到 8 個服務的上限。",
+  ],
+  "ChatGPT 账号": ["ChatGPT account", "ChatGPT 帳號"],
+  查找技能: ["Find skills", "尋找技能"],
+  "草稿已变化，请重新打开技能目录后再插入。": [
+    "The draft changed. Reopen the skill catalog before inserting.",
+    "草稿已變化，請重新開啟技能目錄後再插入。",
+  ],
+  技能: ["Skills", "技能"],
+  部分技能无法读取: ["Some skills could not be read", "部分技能無法讀取"],
+  " 条诊断）": [" diagnostics)", " 條診斷）"],
+  "没有匹配的技能。": ["No matching skills.", "沒有符合的技能。"],
+  "没有发现已配置的技能。": [
+    "No configured skills found.",
+    "沒有發現已設定的技能。",
+  ],
+  已禁用: ["Disabled", "已停用"],
+  允许自动使用: ["Automatic use allowed", "允許自動使用"],
+  仅显式调用: ["Explicit use only", "僅明確呼叫"],
+  禁用: ["Disable", "停用"],
+  启用: ["Enable", "啟用"],
+  "插入 $": ["Insert $", "插入 $"],
+  插入: ["Insert", "插入"],
+  "保存中…": ["Saving…", "儲存中…"],
+  "受保护输入暂不可用，请重新打开表单": [
+    "Protected input is unavailable. Reopen the form.",
+    "受保護輸入暫不可用，請重新開啟表單",
+  ],
+  "准备输入…": ["Preparing input…", "準備輸入…"],
+};
+export function settingsText(key: string) {
+  const value = settingsCatalog[key];
+  return value ? translate(key, value[0], value[1]) : key;
+}

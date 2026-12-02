@@ -1,3 +1,4 @@
+import { settingsText as st } from "./settings-locales";
 import { useI18n } from "./i18n";
 import { useState } from "react";
 import { Icon } from "./parts";
@@ -71,8 +72,8 @@ export function Skills({
           <Icon n="search" size={16} />
           <input
             data-dialog-focus
-            placeholder="查找技能"
-            aria-label="查找技能"
+            placeholder={st("查找技能")}
+            aria-label={st("查找技能")}
             value={q}
             onChange={(e) => query(e.target.value)}
           />
@@ -135,18 +136,18 @@ export function Skills({
       </p>
       {insertProblem && (
         <p className="ext-notice ext-state" role="status">
-          草稿已变化，请重新打开技能目录后再插入。
+          {st("草稿已变化，请重新打开技能目录后再插入。")}
         </p>
       )}
       {!data ? (
-        <Pending error={"error" in res} retry={retry} topic="技能" />
+        <Pending error={"error" in res} retry={retry} topic={st("技能")} />
       ) : (
         <>
           {(!data.complete || data.diagnosticCount > 0) && (
             <p className="ext-notice ext-warning">
-              部分技能无法读取
+              {st("部分技能无法读取")}
               {data.diagnosticCount > 0
-                ? "（" + data.diagnosticCount + " 条诊断）"
+                ? "（" + data.diagnosticCount + st(" 条诊断）")
                 : ""}
               。
             </p>
@@ -154,8 +155,8 @@ export function Skills({
           {rows.length === 0 ? (
             <p className="ext-notice ext-state">
               {data.items.length
-                ? "没有匹配的技能。"
-                : "没有发现已配置的技能。"}
+                ? st("没有匹配的技能。")
+                : st("没有发现已配置的技能。")}
             </p>
           ) : (
             <ul className="ext-list">
@@ -167,17 +168,23 @@ export function Skills({
                       <span>{skillSourceLabel(s.source)}</span>
                       <span>
                         {!s.enabled
-                          ? "已禁用"
+                          ? st("已禁用")
                           : s.implicit
-                            ? "允许自动使用"
-                            : "仅显式调用"}
+                            ? st("允许自动使用")
+                            : st("仅显式调用")}
                       </span>
                       <button
                         type="button"
                         className="link"
                         role="switch"
                         aria-checked={s.enabled}
-                        aria-label={`启用 ${s.name}（${skillSourceLabel(s.source)}）`}
+                        aria-label={
+                          st("启用 ") +
+                          s.name +
+                          "（" +
+                          skillSourceLabel(s.source) +
+                          "）"
+                        }
                         disabled={pending || !data.version}
                         onClick={() =>
                           void act(async () => {
@@ -218,12 +225,12 @@ export function Skills({
                         <button
                           className="link ext-skill-insert"
                           type="button"
-                          aria-label={"插入 $" + s.name}
+                          aria-label={st("插入 $") + s.name}
                           onClick={() =>
                             setInsertProblem(!insert?.("$" + s.name))
                           }
                         >
-                          插入
+                          {st("插入")}
                         </button>
                       )}
                     </div>

@@ -1,3 +1,5 @@
+import { useLanguage } from "./i18n";
+import { settingsText as st } from "./settings-locales";
 import React, { useEffect, useRef, useState } from "react";
 import "./protected-key-field.css";
 
@@ -51,6 +53,7 @@ export function ProtectedKeyField({
   onChange?: (hasValue: boolean) => void;
   disabled?: boolean;
 }) {
+  useLanguage();
   const element = useRef<HTMLDivElement>(null);
   const mountedId = useRef<string | null>(null);
   const changed = useRef(onChange);
@@ -283,11 +286,11 @@ export function ProtectedKeyField({
     >
       <span className="protected-key-placeholder" aria-live="polite">
         {disabled
-          ? "保存中…"
+          ? st("保存中…")
           : state === "failed"
-            ? "受保护输入暂不可用，请重新打开表单"
+            ? st("受保护输入暂不可用，请重新打开表单")
             : state === "loading"
-              ? "准备输入…"
+              ? st("准备输入…")
               : "sk-..."}
       </span>
     </div>
