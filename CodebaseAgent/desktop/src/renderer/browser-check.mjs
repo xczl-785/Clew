@@ -1122,7 +1122,8 @@ try {
       session: "other-fixture-session",
     }),
   );
-  assert.equal(await phase.innerText(), "执行中");
+  assert.equal(await phase.count(), 0, "ordinary execution needs only Stop");
+  assert.ok(await by("stop").isVisible());
   await page.evaluate(() =>
     window.fixture.emit("live-thread-a", { type: "compaction_started" }),
   );

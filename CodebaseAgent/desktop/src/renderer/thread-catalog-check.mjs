@@ -328,6 +328,8 @@ try {
   );
   await by("composer-input").fill("saved independently");
   await page.evaluate(() => window.fixture.startTurn());
+  await by("stop").waitFor();
+  assert.equal(await page.locator(".compose-phase").count(), 0);
   const sidebarArchive = async () => {
     await page
       .getByRole("button", {

@@ -371,6 +371,13 @@ function Conversation({
         : s.outcome === "本轮失败"
           ? "failed"
           : "normal";
+  const activePhase = s.asks.length
+    ? "等待审批"
+    : s.status === "finishing"
+      ? "正在收尾"
+      : s.contextCompaction?.active
+        ? "正在压缩上下文"
+        : undefined;
   const canSubmit =
     !!project &&
     !lockedHistory &&
@@ -1190,20 +1197,14 @@ function Conversation({
                           正在准备会话
                         </span>
                       )}
-                      {running && (
+                      {running && activePhase && (
                         <span
                           className="compose-phase"
                           role="status"
                           data-state={state}
                         >
                           <span aria-hidden="true" />
-                          {s.asks.length
-                            ? "等待审批"
-                            : s.status === "finishing"
-                              ? "正在收尾"
-                              : s.contextCompaction?.active
-                                ? "正在压缩上下文"
-                                : "执行中"}
+                          {activePhase}
                         </span>
                       )}
                     </>
