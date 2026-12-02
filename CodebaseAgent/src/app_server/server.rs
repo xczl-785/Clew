@@ -583,6 +583,25 @@ where
                     .await;
                 transport.response(request.id, result)?;
             }
+            Command::Compact => {
+                let Some(current) = port.as_mut() else {
+                    transport.response(request.id, Err("no_conversation_to_compact"))?;
+                    continue;
+                };
+                transport.files.quiesce().await;
+                transport.response(request.id, Ok(json!({"accepted":true})))?;
+                if !active(
+                    &mut transport,
+                    current,
+                    TurnRequest::Compact,
+                    &mut approvals,
+                    lifecycle.collaboration_view(),
+                )
+                .await?
+                {
+                    return Ok(());
+                }
+            }
             Command::Start {
                 input_id,
                 text,
@@ -642,7 +661,7 @@ where
                 if !active(
                     &mut transport,
                     port.as_mut().unwrap(),
-                    input,
+                    TurnRequest::Steered(input),
                     &mut approvals,
                     lifecycle.collaboration_view(),
                 )
@@ -709,7 +728,7 @@ async fn prepare_skill_input(
 async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
     transport: &mut Transport,
     port: &mut SessionPort<M, T, C>,
-    input: TurnInput,
+    request: TurnRequest,
     approvals: &mut BTreeMap<u64, PendingApproval>,
     collaboration: Option<(String, crate::subagent_tools::view::CollaborationView)>,
 ) -> io::Result<bool> {
@@ -719,7 +738,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
     let skills_session = port.skills_session();
     let mcp = port.mcp_runtime_view();
     let mcp_tools = port.mcp_published_tools_view();
-    let (turn, events, steer, _) = port.start(TurnRequest::Steered(input));
+    let (turn, events, steer, _) = port.start(request);
     let mut turn = Box::pin(turn);
     let mut check = tokio::time::interval(Duration::from_millis(15));
     check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -803,7 +822,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                         set_permission_mode(approval.as_ref(), approvals, mode, version),
                     Command::Approval {request_id,decision} =>
                         answer(approval.as_ref(), approvals, request_id, decision),
-                    Command::Start { .. } | Command::SelectModel { .. } => Err("turn_busy"),
+                    Command::Start { .. } | Command::SelectModel { .. } | Command::Compact => Err("turn_busy"),
                     _ => Err("invalid_active_command"),
                 };
                 transport.response(request.id,result)?;
@@ -1230,6 +1249,9 @@ fn event_data(
             };
             let mut body = json!({"type":name,"thread":record.thread_id().as_str(),"session":record.session_id().as_str(),"turn":record.turn_id().value(),"step":record.step_id().map(|step|step.value()),"call":call});
             super::activity::enrich_trace(&mut body, record.event());
+            if let TraceEvent::TurnStarted { task_kind } = record.event() {
+                body["task_kind"] = json!(task_kind);
+            }
             // TurnStarted is recorded only after the runtime has prepared this
             // turn's model. Project visible fields from that same session, never
             // a config file, provider catalog, credentials or production request.
@@ -1289,7 +1311,15 @@ fn completed(completion: TurnCompletion) -> Value {
         TurnCompletion::Regular(Err(error)) => {
             json!({"type":"turn_result","outcome":"failed","failure_kind":public_turn_failure(&error)})
         }
-        TurnCompletion::Compact(_) => json!({"type":"turn_result","outcome":"failed"}),
+        TurnCompletion::Compact(Ok(outcome)) => {
+            json!({"type":"turn_result","outcome":"completed","task_kind":"compact","compacted":matches!(outcome, codebase_agent::CompactionOutcome::Compacted(_))})
+        }
+        TurnCompletion::Compact(Err(TurnError::Cancelled)) => {
+            json!({"type":"turn_result","outcome":"cancelled","task_kind":"compact"})
+        }
+        TurnCompletion::Compact(Err(error)) => {
+            json!({"type":"turn_result","outcome":"failed","task_kind":"compact","failure_kind":public_turn_failure(&error)})
+        }
     }
 }
 

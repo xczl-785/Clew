@@ -1341,3 +1341,106 @@ async fn context_projection_follows_real_preflight_compaction_and_usage_stays_se
         "the preflight estimate is not the last provider report"
     );
 }
+
+#[tokio::test]
+async fn manual_compact_is_a_distinct_task_without_a_synthetic_user_message() {
+    let fixture = Fixture::new();
+    let fresh = Client::spawn(fixture.process(), 8).unwrap();
+    bounded(fresh.request(Command::HelloIdentity { version: VERSION }))
+        .await
+        .unwrap();
+    let absent = bounded(fresh.request(Command::Compact)).await.unwrap_err();
+    assert!(absent.to_string().contains("no_conversation_to_compact"));
+    assert!(!fixture.has_thread());
+    bounded(fresh.request(Command::Close)).await.unwrap();
+    drop(fresh);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    fs::write(fixture.0.join("config.json"),json!({"models":{"default_profile":"fixture",
+      "services":{"fixture":{"base_url":format!("http://{address}/v1"),"auth":{"type":"none"}}},
+      "profiles":{"fixture":{"service":"fixture","model":"fixture","protocol":"chat_completions","context_window_tokens":65536,"max_output_tokens":1024,"output_reserve_tokens":1024,"compact_threshold_tokens":40000,"connect_timeout_seconds":2,"wait_notice_seconds":1,"read_timeout_seconds":6,"request_deadline_seconds":10}}}}).to_string()).unwrap();
+    let model = tokio::spawn(async move {
+        let mut requests = Vec::new();
+        for response in [
+            "Detailed answer ".repeat(300),
+            "Short retained summary.".to_owned(),
+        ] {
+            let (socket, _) = listener.accept().await.unwrap();
+            let (read, mut write) = socket.into_split();
+            let mut reader = BufReader::new(read);
+            let mut line = String::new();
+            let mut length = 0;
+            loop {
+                line.clear();
+                reader.read_line(&mut line).await.unwrap();
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':') {
+                    if name.eq_ignore_ascii_case("content-length") {
+                        length = value.trim().parse::<usize>().unwrap();
+                    }
+                }
+            }
+            let mut bytes = vec![0; length];
+            reader.read_exact(&mut bytes).await.unwrap();
+            let request: Value = serde_json::from_slice(&bytes).unwrap();
+            let (mime, body) = if request["stream"] == true {
+                let delta = json!({"id":"manual-compact","object":"chat.completion.chunk","created":1,"model":"fixture","choices":[{"index":0,"delta":{"role":"assistant","content":response},"finish_reason":"stop"}]});
+                (
+                    "text/event-stream",
+                    format!("data: {delta}\n\ndata: [DONE]\n\n"),
+                )
+            } else {
+                ("application/json",json!({"id":"manual-compact","object":"chat.completion","created":1,"model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":response},"finish_reason":"stop"}]}).to_string())
+            };
+            write.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
+            requests.push(request);
+        }
+        requests
+    });
+    let mut client = Client::spawn(fixture.process(), 8).unwrap();
+    bounded(client.request(Command::HelloIdentity { version: VERSION }))
+        .await
+        .unwrap();
+    bounded(client.request(Command::Start {
+        input_id: "only-user-input".into(),
+        text: "Keep this context for manual compaction.".into(),
+        skills: vec![],
+    }))
+    .await
+    .unwrap();
+    let mut facts = Vec::new();
+    for compact in [false, true] {
+        if compact {
+            bounded(client.request(Command::Compact)).await.unwrap();
+        }
+        bounded(async {
+            while let Some(Frame::Event { event, .. }) = client.next_event().await {
+                let terminal = event["type"] == "turn_result";
+                facts.push(event);
+                if terminal {
+                    break;
+                }
+            }
+        })
+        .await;
+        assert_eq!(facts.last().unwrap()["outcome"], "completed");
+    }
+    assert_eq!(facts.last().unwrap()["task_kind"], "compact");
+    assert_eq!(facts.last().unwrap()["compacted"], true);
+    assert_eq!(
+        facts
+            .iter()
+            .filter(|e| e["type"] == "input_recorded")
+            .count(),
+        1
+    );
+    assert!(facts.iter().any(|e| e["type"] == "compaction_succeeded"));
+    let requests = bounded(model).await.unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(!requests[1].to_string().contains("/compact"));
+    bounded(client.request(Command::Close)).await.unwrap();
+    drop(client);
+}

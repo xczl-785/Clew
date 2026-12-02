@@ -229,6 +229,29 @@ export async function newFixture() {
           toolReply,
           ...(user === modelProbeQuestion ? { model: body.model } : {}),
         });
+        if (body.stream === false) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              id: "qa-compact",
+              object: "chat.completion",
+              created: 1,
+              model: "qa-model",
+              choices: [
+                {
+                  index: 0,
+                  message: {
+                    role: "assistant",
+                    content:
+                      "Retained synthetic QA context: desktop parity checks.",
+                  },
+                  finish_reason: "stop",
+                },
+              ],
+            }),
+          );
+          return;
+        }
         res.writeHead(200, {
           "Content-Type": "text/event-stream",
           "Cache-Control": "no-cache",

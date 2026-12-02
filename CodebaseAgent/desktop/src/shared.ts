@@ -211,7 +211,16 @@ export type LastView = {
 /** Navigation only: native notification clicks cannot request execution. */
 export type NotificationTarget = { projectId: string; threadId: string };
 export type DesktopSkillReference = { id: string; name: string };
+export type PendingDesktopInput = {
+  id: string;
+  sessionId: string;
+  text: string;
+  isSteer?: boolean;
+  skills?: import("./draft-skills").DraftSkill[];
+};
 export type ShellUI = {
+  pendingInputs?: Record<string, PendingDesktopInput[]>;
+  queuedKinds?: Record<string, ("text" | "compact")[]>;
   /** Navigation only: never a running session, permission, or execution request. */
   lastView?: LastView;
   drafts: Record<string, string>;
@@ -599,13 +608,16 @@ export interface DesktopAPI {
     text: string,
     skills?: DesktopSkillReference[],
     draftPermission?: DraftPermission,
+    inputId?: string,
   ): Promise<void>;
   steer(
     id: string,
     turn: number,
     text: string,
     skills?: DesktopSkillReference[],
+    inputId?: string,
   ): Promise<void>;
+  compact(id: string): Promise<void>;
   interrupt(id: string, turn: number): Promise<void>;
   approve(id: string, requestId: number, decision: Decision): Promise<void>;
   release(id: string): Promise<void>;

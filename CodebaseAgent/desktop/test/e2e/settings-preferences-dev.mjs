@@ -93,7 +93,13 @@ const requestCount = (text) => f.seen.filter((q) => q.user === text).length;
 async function launch() {
   app = await _electron.launch({
     executablePath: electron,
-    args: [stage, "--user-data-dir=" + f.userData],
+    args: [
+      stage,
+      "--user-data-dir=" + f.userData,
+      "--disable-renderer-backgrounding",
+      "--disable-background-timer-throttling",
+      "--disable-backgrounding-occluded-windows",
+    ],
     env: { ...f.env, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
     cwd: f.repo,
     timeout: 22000,
@@ -206,7 +212,7 @@ async function durable(text) {
 async function initStage() {
   await mkdir(path.join(stage, "resources", "bin"), { recursive: true });
   if (artifacts) await mkdir(artifacts, { recursive: true });
-  for (const folder of ["src", "scripts", "package.json"])
+  for (const folder of ["src", "scripts", "assets", "package.json"])
     await cp(path.join(appSource, folder), path.join(stage, folder), {
       recursive: true,
     });
@@ -433,28 +439,173 @@ try {
   assert(await by("send").isEnabled());
   await by("stop").click();
   await by("stop").waitFor({ state: "hidden" });
-  assert.equal(await input().inputValue(), unsent);
+  await eventually(
+    () =>
+      input()
+        .inputValue()
+        .then((value) => value === pending + "\n" + unsent),
+    "Queue restored ahead of later typing",
+  );
   assert.equal(requestCount(unsent), 0);
   assert.equal(requestCount(pending), 0);
-  await pendingItems.getByText(pending, { exact: true }).waitFor();
-  await by("queue-next").waitFor();
+  await pendingItems.waitFor({ state: "hidden" });
   assert(
     (await durable(navStreamQuestion)).entries.some(
       (record) => record.event === "turn_cancelled",
     ),
   );
-  await by("queue-next").click();
-  await eventually(
-    () => requestCount(pending) === 1,
-    "manually resumed one queued turn",
+  await sleep(150);
+  assert.equal(
+    requestCount(pending),
+    0,
+    "cancel must not automatically replay Queue",
   );
-  await pendingItems.waitFor({ state: "hidden" });
-  assert.equal(await input().inputValue(), unsent);
-  assert.equal(requestCount(pending), 1);
-  assert.equal(requestCount(unsent), 0);
   await input().fill("");
   mark(
-    "Stop keeps the editable draft and queue; idle resume sends exactly one queued turn",
+    "Stop restores queued text before the editable draft in order, without implicit resend",
+  );
+
+  // A cancelled, command-accepted but unrecorded ordinary Steer is salvaged once.
+  await openSettings();
+  await change("settings-follow-up", "steer");
+  await closeSettings();
+  await input().fill(navStreamQuestion);
+  await by("send").click();
+  await eventually(
+    () => requestCount(navStreamQuestion) === 2,
+    "second held turn",
+  );
+  const unrecorded = "QA cancel: exact unrecorded steer  ";
+  await input().fill(unrecorded);
+  await by("send").click();
+  await eventually(
+    () =>
+      input()
+        .inputValue()
+        .then((text) => !text),
+    "steer command accepted",
+  );
+  assert.equal(requestCount(unrecorded), 0);
+  const laterDraft = "Later typing must stay here.";
+  await input().fill(laterDraft);
+  await by("stop").click();
+  await eventually(
+    () => requestCount(unrecorded) === 1,
+    "one replacement start for unrecorded ordinary steer",
+  );
+  await eventually(
+    () => by("release-session").isEnabled(),
+    "replacement completed",
+  );
+  assert.equal(await input().inputValue(), laterDraft);
+  assert.equal(requestCount(unrecorded), 1);
+  const recoveredRecords = (await durable(navStreamQuestion)).entries;
+  assert.equal(
+    recoveredRecords.filter((entry) => entry.content === unrecorded).length,
+    1,
+  );
+  await input().fill("/wat");
+  await by("send").click();
+  await page.getByText(/未知命令 \/wat/).waitFor();
+  assert.equal(await input().inputValue(), "/wat");
+  assert.equal(requestCount("/wat"), 0);
+  await input().fill("/us");
+  await page
+    .getByRole("listbox", { name: "本地命令" })
+    .getByRole("option")
+    .click();
+  assert.equal(await input().inputValue(), "/usage");
+  await input().fill("/compact");
+  const beforeCompact = (await durable(navStreamQuestion)).entries.filter(
+    (entry) =>
+      entry.event === "user_message_submitted" ||
+      entry.event === "user_message",
+  ).length;
+  await by("send").click();
+  await eventually(
+    () =>
+      input()
+        .inputValue()
+        .then((text) => !text),
+    "compact command accepted",
+  );
+  await by("stop").waitFor({ state: "hidden" });
+  await eventually(
+    () => by("release-session").isEnabled(),
+    "manual compact terminal",
+  );
+  const compactRecords = (await durable(navStreamQuestion)).entries;
+  assert(
+    compactRecords.some(
+      (entry) =>
+        entry.event === "turn_started" && entry.task_kind === "compact",
+    ),
+  );
+  assert.equal(
+    compactRecords.filter(
+      (entry) =>
+        entry.event === "user_message_submitted" ||
+        entry.event === "user_message",
+    ).length,
+    beforeCompact,
+  );
+  assert.equal(requestCount("/compact"), 0);
+  await screenshot("a-composer-command-and-compaction");
+  mark(
+    "cancelled unrecorded Steer salvaged exactly once; local slash candidates/unknown and independent manual compact preserve history",
+  );
+
+  await openSettings();
+  await change("settings-follow-up", "queue");
+  await closeSettings();
+  // A typed Compact remains an ordered action between ordinary queued inputs.
+  await input().fill(navStreamQuestion);
+  await by("send").click();
+  await eventually(
+    () => requestCount(navStreamQuestion) === 3,
+    "third held turn",
+  );
+  const beforeAction = "QA before queued compaction",
+    afterAction = "QA after queued compaction";
+  for (const text of [beforeAction, "/compact", afterAction]) {
+    await input().fill(text);
+    await by("send").click();
+    await page
+      .getByLabel("待发消息", { exact: true })
+      .getByText(text, { exact: true })
+      .waitFor();
+  }
+  f.advanceNavigationStream();
+  f.finishNavigationStream();
+  await eventually(
+    () => requestCount(afterAction) === 1,
+    "ordinary queue resumes after typed compact",
+  );
+  await by("stop").waitFor({ state: "hidden" });
+  await eventually(
+    () => by("release-session").isEnabled(),
+    "ordered queue finished",
+  );
+  const ordered = (await durable(navStreamQuestion)).entries;
+  const beforeIndex = ordered.findIndex(
+    (entry) => entry.content === beforeAction,
+  );
+  const compactIndex = ordered.findIndex(
+    (entry, i) =>
+      i > beforeIndex &&
+      entry.event === "turn_started" &&
+      entry.task_kind === "compact",
+  );
+  const afterIndex = ordered.findIndex(
+    (entry) => entry.content === afterAction,
+  );
+  assert(
+    beforeIndex >= 0 && compactIndex > beforeIndex && afterIndex > compactIndex,
+  );
+  assert.equal(requestCount("/compact"), 0);
+  assert.equal(requestCount(beforeAction), 1);
+  mark(
+    "typed Compact is an ordered independent queued action; ordinary inputs on both sides send once",
   );
 
   await openSettings("permissions");
