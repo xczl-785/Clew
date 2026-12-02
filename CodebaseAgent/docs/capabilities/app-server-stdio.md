@@ -4,6 +4,7 @@
 
 - 版本 1 内部 JSON Lines 协议，首握手用 `hello` 或 `hello_identity`，请求 ID 单连接递增。普通握手可带有限恢复摘要；`hello_identity` 只返回版本、已绑定项目路径和既有持久线程 ID，新会话首问前 ID 为空。接口包括回合控制、审批、路径候选、模型选择、权限档位和 MCP 运行态，完整命令见 [`wire::Command`](../../src/app_server_client/wire.rs)。可按 ID 等待多个请求，同一会话仍只执行一轮；协议只覆盖 CBA 本机客户端需要的入口。
 - `start/steer` 返回接纳不等于持久写入；`input_recorded/assistant_committed/turn_completed` 等有序事件是显示事实。正序序号属于当前传输，不是持久游标；暂时内容预览序号为零，可降级。恢复摘要为首个握手的有限帧，不提供活跃重订阅或大历史分页。
+- `compact` 在已取得写权的空闲会话运行独立 `TurnRequest::Compact`，与普通轮共用取消、审批、事件和失败通道。没有已装配会话时拒绝，不隐式建 Thread；运行中拒绝第二个压缩。`turn_started/turn_result` 的 `task_kind=compact` 区分此任务，`compacted=false` 表示没有可压缩内容。
 - 审批是既有 Ask broker 的呈现和答复路由，不多授予权限。输送失败不放行；服务器提供单次允许、拒绝或中止，不通过这个初版入口新增或持久化授权。断开会关闭进程内执行与待审范围，不会给未完成轮伪造取消事实。
 - `permission_state` 返回当前档位、策略版本和自动审核可用性。`set_permission_mode` 按所读版本更新已连接会话的 Thread 档位，人工待审时会拒绝切档。策略变更后，过期审批通过 `approval_invalidated` 撤下。新会话可带 `--permission-mode` 初值，首发前更改只作用于未建立 Thread 的会话。已有 Thread 的只读档位通过受限桌面数据入口读取。
 - 输入帧和请求在途有界，服务器分别限制响应、关键事件和 Ask 投递通道；客户端本地消费队列不加硬限。在完全断流或必达帧无法送出时终止连接，不静默丢必达事实或自动重连。归档实测、限制见[交付记录](../archive/2026-11-30-cba-stdio-transport-delivery.md)。

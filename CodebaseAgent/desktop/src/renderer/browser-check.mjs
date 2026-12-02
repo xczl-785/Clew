@@ -113,6 +113,7 @@ await page.addInitScript(() => {
   const startupGate = new Promise((done) => {
     finishStartup = done;
   });
+  const fixtureTurns = new Map();
   const emit = (id, body) =>
     notify({
       id,
@@ -122,7 +123,7 @@ await page.addInitScript(() => {
         event: {
           thread: "thread-a",
           session: "fixture-session",
-          turn: 1,
+          turn: fixtureTurns.get(id) ?? 1,
           ...body,
         },
       },
@@ -263,13 +264,17 @@ await page.addInitScript(() => {
         threadId: tid || "",
       };
     },
-    send: async (id, text) => {
+    send: async (id, text, skills, permission, input_id) => {
       sent.push({ id, text });
+      fixtureTurns.set(id, (fixtureTurns.get(id) ?? 0) + 1);
       const thread = id === "live-thread-b" ? "thread-b" : "thread-a";
       emit(id, { thread, type: "turn_started" });
-      emit(id, { thread, type: "input_recorded", content: text });
+      emit(id, { thread, type: "input_recorded", input_id, content: text });
     },
-    steer: async (id, turn, text) => sent.push({ id, text, steer: true }),
+    steer: async (id, turn, text, skills, input_id) => {
+      sent.push({ id, text, steer: true });
+      emit(id, { type: "input_recorded", turn, input_id, content: text });
+    },
     interrupt: async (id) =>
       emit(id, { type: "turn_result", outcome: "cancelled" }),
     approve: async (id, n, d) => sent.push({ id, n, d }),
@@ -769,9 +774,25 @@ try {
   await page.waitForFunction(() =>
     window.fixture.sent.some((x) => x.text === "下轮执行"),
   );
-  // Deny pauses the existing queue even if the provider later reports a successful turn.
+  // Await the queued Start's receipt/UI boundary, not merely the mock IPC invocation.
+  await page.getByText("下轮执行", { exact: true }).waitFor();
+  await by("stop").waitFor();
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  // Deny restores the ordinary queue even if the provider later reports a successful turn.
   await by("composer-input").fill("保留而不自动重试");
+  await page.waitForFunction(() =>
+    Object.values(window.fixture.ui().drafts).includes("保留而不自动重试"),
+  );
   await by("send").click();
+  await page
+    .getByLabel("待发消息", { exact: true })
+    .getByText("保留而不自动重试", { exact: true })
+    .waitFor();
   await page.evaluate(() => window.fixture.approval("live-thread-a", 1));
   await by("approve-deny").click();
   await page.evaluate(() =>
@@ -780,26 +801,47 @@ try {
       outcome: "completed",
     }),
   );
-  await by("queue-next").waitFor();
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-testid="composer-input"]').value ===
+      "保留而不自动重试",
+  );
   assert.equal(
     await page.evaluate(() =>
       window.fixture.sent.some((x) => x.text === "保留而不自动重试"),
     ),
     false,
   );
-  await by("queue-next").click();
-  await by("stop").waitFor();
-  await by("composer-input").fill("停止后待发");
   await by("send").click();
+  await by("stop").waitFor();
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  await by("composer-input").fill("停止后待发");
+  await page.waitForFunction(() =>
+    Object.values(window.fixture.ui().drafts).includes("停止后待发"),
+  );
+  await by("send").click();
+  await page
+    .getByLabel("待发消息", { exact: true })
+    .getByText("停止后待发", { exact: true })
+    .waitFor();
   await by("stop").click();
-  await by("queue-next").waitFor();
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-testid="composer-input"]').value ===
+      "停止后待发",
+  );
   assert.equal(
     await page.evaluate(() =>
       window.fixture.sent.some((x) => x.text === "停止后待发"),
     ),
     false,
   );
-  await page.getByRole("button", { name: "移除第 1 条待发消息" }).click();
+  await by("composer-input").fill("");
   await by("settings").click();
   const settingsPage = by("settings-page");
   await settingsPage
@@ -1206,6 +1248,16 @@ try {
   );
 } catch (error) {
   if (errors.length) console.error(errors);
+  console.error(
+    "fixture delivery state",
+    await page.evaluate(() =>
+      JSON.stringify({
+        ui: window.fixture.ui(),
+        sent: window.fixture.sent,
+        draft: document.querySelector('[data-testid="composer-input"]')?.value,
+      }),
+    ),
+  );
   throw error;
 } finally {
   await context.close();

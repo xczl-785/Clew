@@ -783,7 +783,7 @@ function routes() {
             }),
       });
     },
-    send: async (id, s, selectedSkills, draftPermission) => {
+    send: async (id, s, selectedSkills, draftPermission, inputId) => {
       const p = peer(id);
       const input = text(s, 260000);
       const skills = skillReferences(selectedSkills);
@@ -820,7 +820,7 @@ function routes() {
         rejected = notifications.expectStart(p);
         await p.ask({
           method: "start",
-          input_id: randomUUID(),
+          input_id: inputId === undefined ? randomUUID() : text(inputId, 160),
           text: input,
           ...(skills.length ? { skills } : {}),
         });
@@ -832,15 +832,18 @@ function routes() {
         startingSessions.delete(p);
       }
     },
-    steer: async (id, t, s, selectedSkills) => {
+    steer: async (id, t, s, selectedSkills, inputId) => {
       const skills = skillReferences(selectedSkills);
       await peer(id).ask({
         method: "steer",
         turn: integer(t),
-        input_id: randomUUID(),
+        input_id: inputId === undefined ? randomUUID() : text(inputId, 160),
         text: text(s, 260000),
         ...(skills.length ? { skills } : {}),
       });
+    },
+    compact: async (id) => {
+      await peer(id).ask({ method: "compact" });
     },
     interrupt: async (id, t) => {
       await peer(id).ask({ method: "interrupt", turn: integer(t) });

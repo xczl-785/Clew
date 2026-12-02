@@ -86,6 +86,60 @@ export function checkedUI(v: unknown, includeNotifications = true): ShellUI {
     }
     out.queuedDrafts = q;
   }
+  if (o.queuedKinds !== undefined) {
+    const value = o.queuedKinds;
+    if (!value || typeof value !== "object" || Array.isArray(value))
+      throw Error("invalid_queue_kinds");
+    out.queuedKinds = Object.create(null);
+    for (const [key, kinds] of Object.entries(value)) {
+      if (
+        !safeKey(key) ||
+        !Array.isArray(kinds) ||
+        kinds.length !== out.queuedDrafts?.[key]?.length ||
+        !kinds.every((k) => k === "text" || k === "compact")
+      )
+        throw Error("invalid_queue_kinds");
+      out.queuedKinds![key] = kinds.slice();
+    }
+  }
+  if (o.pendingInputs !== undefined) {
+    const value = o.pendingInputs;
+    if (
+      !value ||
+      typeof value !== "object" ||
+      Array.isArray(value) ||
+      Object.keys(value).length > 256
+    )
+      throw Error("invalid_pending_inputs");
+    out.pendingInputs = Object.create(null);
+    for (const [key, list] of Object.entries(value)) {
+      if (!safeKey(key) || !Array.isArray(list) || list.length > 32)
+        throw Error("invalid_pending_inputs");
+      out.pendingInputs![key] = list.map((item) => {
+        if (
+          !item ||
+          typeof item.id !== "string" ||
+          !item.id ||
+          item.id.length > 160 ||
+          typeof item.sessionId !== "string" ||
+          !item.sessionId ||
+          item.sessionId.length > 160 ||
+          typeof item.text !== "string" ||
+          item.text.length > 260000
+        )
+          throw Error("invalid_pending_input");
+        return {
+          id: item.id,
+          sessionId: item.sessionId,
+          text: item.text,
+          isSteer: item.isSteer === true,
+          skills: item.skills
+            ? checkedDraftSkills(item.text, item.skills)
+            : undefined,
+        };
+      });
+    }
+  }
   if (o.draftSkills !== undefined) {
     const value = o.draftSkills;
     if (

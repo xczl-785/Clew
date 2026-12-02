@@ -46,6 +46,8 @@ pub enum Command {
         version: u64,
     },
     Ping,
+    /// Explicit local compaction task; never a synthetic user message.
+    Compact,
     Start {
         input_id: String,
         text: String,

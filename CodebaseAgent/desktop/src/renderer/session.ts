@@ -423,7 +423,11 @@ export function fromWire(s: Live, input: unknown): Live {
             ? "本轮失败"
             : txt(e.outcome) === "cancelled"
               ? "已停止"
-              : "已完成",
+              : e.task_kind === "compact"
+                ? e.compacted === false
+                  ? "当前没有可压缩的内容"
+                  : "上下文已压缩"
+                : "已完成",
       };
     default:
       return next;

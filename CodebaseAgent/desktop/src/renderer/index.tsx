@@ -90,6 +90,15 @@ import {
   type DraftSkill,
 } from "../draft-skills";
 import { InlineSkills } from "./InlineSkills";
+import {
+  reserveInput,
+  recordInput,
+  recoverDelivery,
+  recoverAfterRestart,
+  cancelledSteer,
+} from "./composer-delivery";
+import { localCommand, commandCandidates } from "./local-commands";
+import { SlashCandidates } from "./SlashCandidates";
 import "./style.css";
 import "./workspace-polish.css";
 import "./desktop-preferences.css";
@@ -97,7 +106,11 @@ import "./windows-chrome";
 
 const api = window.cba;
 type DraftChange = { range?: DraftRange; caret?: number; skill?: DraftSkill };
-type QueuedDraft = { text: string; skills?: DraftSkill[] };
+type QueuedDraft = {
+  text: string;
+  skills?: DraftSkill[];
+  kind?: "text" | "compact";
+};
 function withDraft(
   state: ShellUI,
   key: string,
@@ -242,6 +255,8 @@ function Conversation({
   reviewing,
   drawerOpen,
   openUsage,
+  localAction,
+  compact,
   agentsOpen,
   openAgents,
   closeAgents,
@@ -274,6 +289,8 @@ function Conversation({
   manage,
   favorite,
   pauseQueue,
+  pendingCount,
+  recoverPending,
 }: {
   v: View | undefined;
   project: Project | undefined;
@@ -290,6 +307,8 @@ function Conversation({
   reviewing: boolean;
   drawerOpen: boolean;
   openUsage: () => void;
+  localAction: (name: string) => void;
+  compact: (queued: boolean) => Promise<void>;
   agentsOpen: boolean;
   openAgents: () => void;
   closeAgents: () => void;
@@ -329,6 +348,8 @@ function Conversation({
   manage: (action: ThreadAction) => void;
   favorite: boolean;
   pauseQueue: (id: string) => void;
+  pendingCount: number;
+  recoverPending: () => void;
 }) {
   const s = useLive(v?.sid),
     [visible, setVisible] = useState(64),
@@ -443,7 +464,11 @@ function Conversation({
     !historyBusy &&
     s.status !== "finishing";
   const error = v?.error || s.notice || localErr;
-  const usageCommand = !!project && !lockedHistory && draft.trim() === "/usage";
+  const command = localCommand(draft);
+  const usageCommand =
+    !!project && !lockedHistory && command.kind === "command";
+  const [slashDismissed, dismissSlash] = useState("");
+  const candidates = slashDismissed === draft ? [] : commandCandidates(draft);
   const find = useConversationFind(
     sc,
     !empty,
@@ -545,30 +570,78 @@ function Conversation({
         preserveSelection,
       );
   }, [baseFirst, empty, find.pinned]);
-  const handleUsage = () => {
-    change("");
-    openUsage();
-  };
   const mac = /mac/i.test(navigator.platform);
   const sendHint = sendKeyLabel(sendKey, mac);
   const primaryFollowUp = followUp === "queue" ? "排到下一轮" : "插入指示";
   const sendLabel = usageCommand
-    ? "打开用量"
+    ? "执行本地命令"
     : running
       ? primaryFollowUp
       : "发送";
   const canStop = running && !!v?.sid && s.turn !== null;
   const showStop = running && !!v?.sid;
   const primaryStops = showStop && !canSubmit && !usageCommand;
-  const stop = () => {
+  const stop = (event?: { preventDefault: () => void }) => {
+    // An immediate terminal can turn this same DOM button back into Submit
+    // before the click's default action. Stop must never submit recovered text.
+    event?.preventDefault();
     if (drawerOpen || !canStop || !v?.sid || s.turn === null) return;
     pauseQueue(v.sid);
     void api.interrupt(v.sid, s.turn).catch((e) => showErr(apiError(e)));
   };
   const send = () => {
     if (drawerOpen) return;
-    if (usageCommand) {
-      handleUsage();
+    if (command.kind !== "text" && project && !lockedHistory) {
+      if (command.kind === "unknown") {
+        showErr(
+          `未知命令 ${command.token}。使用命令列表，或在开头加空格作为正文发送。`,
+        );
+        dismissSlash(draft);
+        return;
+      }
+      if (
+        running &&
+        ![
+          "/settings",
+          "/language",
+          "/usage",
+          "/permissions",
+          "/agents",
+          "/skills",
+        ].includes(command.name) &&
+        !(command.name === "/compact" && followUp === "queue")
+      ) {
+        showErr("当前任务仍在运行；请等待结束。压缩可按队列模式排队。");
+        return;
+      }
+      showErr("");
+      if (command.name === "/compact") {
+        void compact(running && followUp === "queue").catch((e) =>
+          showErr(apiError(e)),
+        );
+      } else {
+        change("");
+        if (command.name === "/usage") openUsage();
+        else if (command.name === "/agents") openAgents();
+        else if (command.name === "/skills") openSkills();
+        else if (command.name === "/models")
+          requestAnimationFrame(() =>
+            document
+              .querySelector<HTMLButtonElement>(
+                '[data-testid="composer-model"]',
+              )
+              ?.click(),
+          );
+        else if (command.name === "/permissions")
+          requestAnimationFrame(() =>
+            document
+              .querySelector<HTMLButtonElement>(
+                '[data-testid="composer-permission"]',
+              )
+              ?.click(),
+          );
+        else localAction(command.name);
+      }
       return;
     }
     if (!canSubmit) return;
@@ -998,6 +1071,22 @@ function Conversation({
                     </div>
                   </div>
                 )}
+                {!lockedHistory && pendingCount > 0 && (
+                  <div className="compose-receipt" role="status">
+                    {running
+                      ? `${pendingCount} 条输入等待记录回执`
+                      : "尚有未确认输入；请核对历史，取回不会自动发送。"}
+                    {!running && (
+                      <button
+                        type="button"
+                        className="link"
+                        onClick={recoverPending}
+                      >
+                        取回未确认输入
+                      </button>
+                    )}
+                  </div>
+                )}
                 {!lockedHistory && !!queue.length && (
                   <section aria-label="待发消息" className="queued">
                     <ol>
@@ -1162,6 +1251,18 @@ function Conversation({
                     }
                   }}
                 />
+                {project && !lockedHistory && !!candidates.length && (
+                  <SlashCandidates
+                    commands={candidates}
+                    inputRef={input}
+                    onPick={(name) => {
+                      change(name);
+                      dismissSlash(name);
+                      input.current?.focus();
+                    }}
+                    onDismiss={() => dismissSlash(draft)}
+                  />
+                )}
                 {project && !lockedHistory && (
                   <InlineReferences
                     key={"files:" + (v?.key || project.id)}
@@ -1485,7 +1586,9 @@ function App() {
     submittedSkills = useRef(new Map<string, QueuedDraft>()),
     steeredSkills = useRef(new Map<string, QueuedDraft[]>()),
     dispatch = useRef<(sid: string) => void>(() => {}),
-    onTerminal = useRef<(sid: string, success: boolean) => void>(() => {});
+    onTerminal = useRef<
+      (sid: string, success: boolean, cancelled?: boolean) => void
+    >(() => {});
   const v = views[sel],
     p = projects.find((p) => p.id === pid),
     catalogTitle = v?.tid
@@ -1540,6 +1643,14 @@ function App() {
     );
   const patchView = (key: string, fn: (x: View) => View) =>
     setViews((vs) => (vs[key] ? { ...vs, [key]: fn(vs[key]) } : vs));
+  const cancelRequested = useRef(new Set<string>());
+  const compactInFlight = useRef(new Set<string>());
+  const compactQueued = useRef(new Map<string, string>());
+  const ackCompact = useRef<(sid: string) => void>(() => {});
+  const deliveryWaiting = useRef(new Set<string>());
+  const deliveryTerminal = useRef(
+    new Map<string, { success: boolean; cancelled: boolean }>(),
+  );
   const setLocal = (change: (old: ShellUI) => ShellUI) => {
     const u = change(uiCurrent.current);
     uiCurrent.current = u;
@@ -1552,6 +1663,13 @@ function App() {
         .then(() => api.saveUI(state))
         .catch((e) => fail(apiError(e)));
     }, 180);
+  };
+  const persistDelivery = () => {
+    clearTimeout(deb.current);
+    const state = uiCurrent.current;
+    const saved = saveTail.current.then(() => api.saveUI(state));
+    saveTail.current = saved.catch(() => {});
+    return saved;
   };
   useEffect(() => {
     if (!hydrated) return;
@@ -1579,7 +1697,9 @@ function App() {
   };
   const dk = sourceDraftKey(v);
   const draft = (dk && ui.drafts[dk]) || "";
+  const draftVersions = useRef(new Map<string, number>());
   const editDraft = (key: string, text: string, operation?: DraftChange) => {
+    draftVersions.current.set(key, (draftVersions.current.get(key) ?? 0) + 1);
     if (!key) return;
     setLocal((old) => {
       const previous = old.drafts[key] ?? "";
@@ -1870,30 +1990,80 @@ function App() {
           prev = old.lastSeq;
         frame(id, f);
         const next = live(id);
+        if (
+          f.kind === "event" &&
+          f.seq > prev &&
+          f.event.type === "turn_started" &&
+          f.event.task_kind === "compact"
+        )
+          ackCompact.current(id);
+        if (
+          f.kind === "event" &&
+          f.seq > prev &&
+          f.event.type === "input_recorded" &&
+          f.event.input_id
+        ) {
+          const recorded = Object.values(uiCurrent.current.pendingInputs ?? {})
+            .flat()
+            .find(
+              (item) => item.sessionId === id && item.id === f.event.input_id,
+            );
+          if (recorded?.isSteer && recorded.skills?.length)
+            steeredSkills.current.set(id, [
+              ...(steeredSkills.current.get(id) ?? []),
+              recorded,
+            ]);
+          setLocal((state) => recordInput(state, id, f.event.input_id!));
+          void persistDelivery().catch((error) => fail(apiError(error)));
+        }
         if (!old.thread && next.thread) {
           const v = Object.values(viewRefs.current).find((v) => v.sid === id);
           if (v && !v.tid) {
             const from = v.key,
               to = byThread(v.pid, next.thread);
-            if (uiCurrent.current.drafts[from])
+            if (
+              uiCurrent.current.drafts[from] ||
+              uiCurrent.current.pendingInputs?.[from]?.length
+            )
               setLocal((o) => {
                 const next = o.drafts[to]
                   ? o
                   : withDraft(o, to, o.drafts[from], o.draftSkills?.[from]);
-                return withDraft(next, from, "");
+                const pendingInputs = { ...next.pendingInputs };
+                if (pendingInputs[from]?.length) {
+                  pendingInputs[to] = [
+                    ...(pendingInputs[to] ?? []),
+                    ...pendingInputs[from],
+                  ];
+                  delete pendingInputs[from];
+                }
+                return { ...withDraft(next, from, ""), pendingInputs };
               });
           }
         }
         const action = dispatchPolicy(f, prev);
-        if (action !== "none") onTerminal.current(id, action === "next");
+        if (action !== "none")
+          onTerminal.current(
+            id,
+            action === "next",
+            f.kind === "event" && f.event.outcome === "cancelled",
+          );
       }),
       bad = onBadge(() => revision((i) => i + 1));
     const restoredUI = api
       .readUI()
       .then((saved) => {
         if (mounted) {
-          uiCurrent.current = saved;
-          setUi(saved);
+          const unreconciled = Object.values(saved.pendingInputs ?? {}).some(
+            (items) => items.length,
+          );
+          const recovered = recoverAfterRestart(saved);
+          uiCurrent.current = recovered;
+          setUi(recovered);
+          if (unreconciled)
+            fail(
+              "上次未收到记录回执的输入已放回草稿。请先核对历史；不会自动重发。",
+            );
           uiLoaded.current = true;
         }
       })
@@ -2535,7 +2705,8 @@ function App() {
       return;
     const origin = v,
       k = origin.key,
-      storedKey = sourceDraftKey(origin);
+      storedKey = sourceDraftKey(origin),
+      originalVersion = draftVersions.current.get(sourceDraftKey(origin));
     const skills = uiCurrent.current.draftSkills?.[storedKey];
     if (origin.tid) clearArchiveFailure(origin.pid, origin.tid, true);
     locks.current.add(k);
@@ -2577,44 +2748,66 @@ function App() {
         }
       }
       if (text !== undefined) {
-        const l = live(sid);
-        const references = draftSkillReferences(skills);
-        if (l.turn !== null && l.status === "running") {
-          const earlier = steeredSkills.current.get(sid) ?? [];
-          await api.steer(sid, l.turn, text, references);
-          const latest = live(sid);
-          if (
-            skills?.length &&
-            (latest.turn === l.turn || latest.failureKind === "skills")
-          )
-            steeredSkills.current.set(sid, [...earlier, { text, skills }]);
-        } else {
-          await api.send(
-            sid,
-            text,
-            references,
-            l.thread ? undefined : draftPermission,
-          );
-          steeredSkills.current.delete(sid);
-          if (skills?.length)
-            submittedSkills.current.set(sid, { text, skills });
-          else submittedSkills.current.delete(sid);
-        }
+        const l = live(sid),
+          inputId = crypto.randomUUID();
         const actual = sourceDraftKey({ ...origin, sid });
+        const input = {
+          id: inputId,
+          sessionId: sid,
+          text,
+          skills,
+          isSteer: l.turn !== null && l.status === "running",
+        };
+        setLocal((state) => {
+          const reserved = reserveInput(state, actual, input);
+          return draftVersions.current.get(storedKey) === originalVersion
+            ? reserved
+            : {
+                ...reserved,
+                drafts: state.drafts,
+                draftSkills: state.draftSkills,
+              };
+        });
+        // The original new-draft key may have just migrated to a thread key.
         if (
-          (uiCurrent.current.drafts[actual] ??
-            uiCurrent.current.drafts[storedKey]) === text
-        ) {
-          setLocal((old) => {
-            return [storedKey, actual].reduce(
-              (state, key) =>
-                state.drafts[key] === text &&
-                state.draftSkills?.[key] === skills
-                  ? withDraft(state, key, "")
-                  : state,
-              old,
+          actual !== storedKey &&
+          draftVersions.current.get(storedKey) === originalVersion
+        )
+          setLocal((state) =>
+            state.drafts[storedKey] === text
+              ? withDraft(state, storedKey, "")
+              : state,
+          );
+        deliveryWaiting.current.add(sid);
+        try {
+          await persistDelivery();
+          if (input.isSteer)
+            await api.steer(
+              sid,
+              l.turn!,
+              text,
+              draftSkillReferences(skills),
+              inputId,
             );
-          });
+          else
+            await api.send(
+              sid,
+              text,
+              draftSkillReferences(skills),
+              l.thread ? undefined : draftPermission,
+              inputId,
+            );
+          if (skills?.length && !input.isSteer)
+            submittedSkills.current.set(sid, { text, skills });
+        } catch (error) {
+          setLocal((state) => recoverDelivery(state, sid, undefined, inputId));
+          throw error;
+        } finally {
+          deliveryWaiting.current.delete(sid);
+          const terminal = deliveryTerminal.current.get(sid);
+          deliveryTerminal.current.delete(sid);
+          if (terminal !== undefined)
+            onTerminal.current(sid, terminal.success, terminal.cancelled);
         }
       }
       return sid;
@@ -2693,7 +2886,11 @@ function App() {
   const queuedDrafts = (state: ShellUI, key: string): QueuedDraft[] =>
     (state.queuedDrafts?.[key] ?? []).map((text, i) => {
       const skills = state.queuedSkills?.[key]?.[i];
-      return { text, skills: skills?.length ? skills : undefined };
+      return {
+        text,
+        skills: skills?.length ? skills : undefined,
+        kind: state.queuedKinds?.[key]?.[i] ?? "text",
+      };
     });
   const queueFor = (key: string) => queuedDrafts(uiCurrent.current, key);
   const setQueue = (
@@ -2710,7 +2907,15 @@ function App() {
       if (next.some((draft) => draft.skills?.length))
         skills[key] = next.map((draft) => draft.skills ?? []);
       else delete skills[key];
-      const state = { ...o, queuedDrafts: q, queuedSkills: skills };
+      const kinds = { ...o.queuedKinds };
+      if (next.length) kinds[key] = next.map((item) => item.kind ?? "text");
+      else delete kinds[key];
+      const state = {
+        ...o,
+        queuedDrafts: q,
+        queuedSkills: skills,
+        queuedKinds: kinds,
+      };
       return clearDraft ? withDraft(state, key, "") : state;
     });
   // Dispatch is bound to an explicitly armed live session, never to the currently selected project.
@@ -2722,42 +2927,128 @@ function App() {
       queueDue.current.add(sid);
       return;
     }
-    if (live(sid).status !== "idle") return;
+    if (
+      live(sid).status !== "idle" ||
+      dlg ||
+      settingsRoute ||
+      Object.values(uiCurrent.current.pendingInputs ?? {}).some((items) =>
+        items.some((item) => item.sessionId === sid),
+      )
+    )
+      return;
     const first = queueFor(key)[0];
     queueLocks.current.add(sid);
     revision((x) => x + 1);
+    const inputId = crypto.randomUUID();
+    deliveryWaiting.current.add(sid);
     try {
-      await api.send(sid, first.text, draftSkillReferences(first.skills));
-      if (first.skills?.length) submittedSkills.current.set(sid, first);
-      else submittedSkills.current.delete(sid);
-      setQueue(key, (q) =>
-        q[0]?.text === first.text && q[0]?.skills === first.skills
-          ? q.slice(1)
-          : q,
-      );
+      if (first.kind !== "compact")
+        setLocal((state) =>
+          reserveInput(
+            state,
+            key,
+            {
+              id: inputId,
+              sessionId: sid,
+              text: first.text,
+              skills: first.skills,
+            },
+            false,
+          ),
+        );
+      if (first.kind === "compact") compactQueued.current.set(sid, key);
+      else setQueue(key, (q) => q.slice(1));
+      await persistDelivery();
+      if (first.kind === "compact") {
+        compactInFlight.current.add(sid);
+        await api.compact(sid);
+      } else {
+        await api.send(
+          sid,
+          first.text,
+          draftSkillReferences(first.skills),
+          undefined,
+          inputId,
+        );
+        if (first.skills?.length) submittedSkills.current.set(sid, first);
+      }
     } catch (e) {
       armed.current.delete(sid);
       queueDue.current.delete(sid);
+      compactInFlight.current.delete(sid);
+      compactQueued.current.delete(sid);
+      setLocal((state) => recoverDelivery(state, sid, key));
       fail(apiError(e));
     } finally {
+      deliveryWaiting.current.delete(sid);
       queueLocks.current.delete(sid);
+      const terminal = deliveryTerminal.current.get(sid);
+      deliveryTerminal.current.delete(sid);
+      if (terminal !== undefined)
+        onTerminal.current(sid, terminal.success, terminal.cancelled);
       revision((x) => x + 1);
       if (queueDue.current.delete(sid))
         queueMicrotask(() => dispatch.current(sid));
     }
   };
+  ackCompact.current = (sid) => {
+    const key = compactQueued.current.get(sid);
+    if (key) {
+      compactQueued.current.delete(sid);
+      setQueue(key, (q) => (q[0]?.kind === "compact" ? q.slice(1) : q));
+      void persistDelivery().catch((error) => fail(apiError(error)));
+    }
+  };
   dispatch.current = (sid) => void submitQueued(sid);
-  onTerminal.current = (sid, success) => {
+  onTerminal.current = (sid, success, cancelled = false) => {
+    if (deliveryWaiting.current.has(sid)) {
+      deliveryTerminal.current.set(sid, { success, cancelled });
+      return;
+    }
     if (live(sid).failureKind !== "skills") steeredSkills.current.delete(sid);
-    if (!success) {
+    const owner = Object.values(viewRefs.current).find(
+      (view) => view.sid === sid,
+    );
+    const key =
+      armed.current.get(sid) ?? (owner && sourceDraftKey({ ...owner, sid }));
+    const wasCancelled = cancelRequested.current.delete(sid);
+    const wasCompact = compactInFlight.current.delete(sid);
+    if (!success || wasCancelled) {
       armed.current.delete(sid);
       queueDue.current.delete(sid);
+      const salvage =
+        !wasCompact && cancelled
+          ? cancelledSteer(uiCurrent.current, sid, crypto.randomUUID())
+          : undefined;
+      if (salvage) {
+        setLocal(() => recoverDelivery(salvage.state, null, key));
+        // Do not mix queued tasks or later typing into the one permitted replacement start.
+        queueLocks.current.add(sid);
+        void persistDelivery()
+          .then(() =>
+            api.send(
+              sid,
+              salvage.input.text,
+              draftSkillReferences(salvage.input.skills),
+              undefined,
+              salvage.input.id,
+            ),
+          )
+          .catch((error) => {
+            setLocal((state) => recoverDelivery(state, sid, key));
+            fail(apiError(error));
+          })
+          .finally(() => {
+            queueLocks.current.delete(sid);
+            revision((x) => x + 1);
+          });
+      } else setLocal((state) => recoverDelivery(state, sid, key));
       return;
     }
     submittedSkills.current.delete(sid);
     if (armed.current.has(sid)) dispatch.current(sid);
   };
-  const enqueue = (text: string) => {
+  const enqueue = (text: string, kind: "text" | "compact" = "text") => {
     if (!v?.sid || !dk || !text.trim()) return;
     const sid = v.sid;
     if (!live(sid).thread || live(sid).status !== "running") return;
@@ -2767,7 +3058,14 @@ function App() {
     }
     armed.current.set(sid, dk);
     const skills = uiCurrent.current.draftSkills?.[dk];
-    setQueue(dk, (q) => [...q, { text, skills }], true);
+    setQueue(
+      dk,
+      (q) => [
+        ...q,
+        { text, skills: kind === "compact" ? undefined : skills, kind },
+      ],
+      true,
+    );
   };
   const unqueue = (i: number) => {
     if (!dk || (v?.sid && queueLocks.current.has(v.sid))) return;
@@ -2791,6 +3089,10 @@ function App() {
     armed.current.set(sid, dk);
     dispatch.current(sid);
   };
+  useEffect(() => {
+    if (!dlg && !settingsRoute)
+      for (const sid of armed.current.keys()) dispatch.current(sid);
+  }, [dlg, settingsRoute]);
   const editMeta = (
     kind: "thread" | "project",
     id: string,
@@ -3404,6 +3706,56 @@ function App() {
         reviewing={reviews}
         drawerOpen={drawerOpen}
         openUsage={() => dialog("usage")}
+        localAction={(name) => {
+          if (name === "/new") {
+            if (p) newThread();
+          } else if (name === "/sessions") openSearch();
+          else {
+            openSettings();
+            setSettingsRoute((route) =>
+              route
+                ? {
+                    ...route,
+                    section:
+                      name === "/mcp"
+                        ? "mcp"
+                        : name === "/configure"
+                          ? "models"
+                          : "general",
+                  }
+                : route,
+            );
+          }
+        }}
+        compact={async (queued) => {
+          const originKey = dk,
+            original = uiCurrent.current.drafts[dk],
+            version = draftVersions.current.get(dk);
+          if (queued) {
+            enqueue("/compact", "compact");
+            return;
+          }
+          if (!v || !(v.tid || (v.sid && live(v.sid).thread)))
+            throw Error("当前还没有可压缩的会话。");
+          const sid =
+            v.sid && live(v.sid).status !== "closed" ? v.sid : await execute();
+          if (!sid) throw Error("无法取得当前会话的写入权。");
+          if (compactInFlight.current.has(sid))
+            throw Error("压缩请求仍在处理中。");
+          compactInFlight.current.add(sid);
+          try {
+            await api.compact(sid);
+            if (draftVersions.current.get(originKey) === version)
+              setLocal((state) =>
+                state.drafts[originKey] === original
+                  ? withDraft(state, originKey, "")
+                  : state,
+              );
+          } catch (error) {
+            compactInFlight.current.delete(sid);
+            throw error;
+          }
+        }}
         agentsOpen={agentsOpen}
         openAgents={() => {
           if (!visibleView) return;
@@ -3508,12 +3860,23 @@ function App() {
         choosePermission={changeComposerPermission}
         prev={() => void previous()}
         historyBusy={!!historyBusy[sel]}
+        pendingCount={ui.pendingInputs?.[dk]?.length ?? 0}
+        recoverPending={() =>
+          setLocal((state) => {
+            for (const sid of new Set(
+              (state.pendingInputs?.[dk] ?? []).map((input) => input.sessionId),
+            ))
+              state = recoverDelivery(state, sid);
+            return state;
+          })
+        }
         queue={ui.queuedDrafts?.[dk] || []}
         queueItem={enqueue}
         unqueue={unqueue}
         startQueue={() => void manualQueue()}
         queueBusy={!!v?.sid && queueLocks.current.has(v.sid)}
         pauseQueue={(sid) => {
+          cancelRequested.current.add(sid);
           armed.current.delete(sid);
           queueDue.current.delete(sid);
         }}
