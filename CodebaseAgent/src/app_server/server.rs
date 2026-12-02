@@ -545,14 +545,26 @@ where
                     }
                 };
                 transport.files.quiesce().await;
-                let input =
-                    match prepare_skill_input(input, &skills, skill_input_context(port.as_ref(), lifecycle)).await {
-                        Ok(input) => input,
-                        Err(code) => {
-                            transport.response(request.id, Err(code))?;
-                            continue;
-                        }
-                    };
+                let input = match prepare_skill_input(
+                    input,
+                    &skills,
+                    if skills.is_empty() {
+                        None
+                    } else {
+                        Some(
+                            validate_skill_references(&skills)
+                                .and_then(|()| skill_input_context(port.as_ref(), lifecycle)),
+                        )
+                    },
+                )
+                .await
+                {
+                    Ok(input) => input,
+                    Err(code) => {
+                        transport.response(request.id, Err(code))?;
+                        continue;
+                    }
+                };
                 if port.is_none() {
                     match lifecycle.prepare().await {
                         Ok(prepared) => *port = Some(prepared),
@@ -595,7 +607,12 @@ where
 // Extract owned handles before constructing the future. SessionPort contains
 // single-writer observers and is Send, not Sync; never retain &SessionPort
 // across a supervised discovery await or widen its concurrency contract.
-fn skill_input_context<M: Model + Send, T: ToolExecutor, C: Compactor, L: SessionLifecycle<M, T, C>>(
+fn skill_input_context<
+    M: Model + Send,
+    T: ToolExecutor,
+    C: Compactor,
+    L: SessionLifecycle<M, T, C>,
+>(
     port: Option<&SessionPort<M, T, C>>,
     lifecycle: &L,
 ) -> Result<(SkillsSession, ToolExecutionRuntime), &'static str> {
@@ -611,12 +628,11 @@ fn skill_input_context<M: Model + Send, T: ToolExecutor, C: Compactor, L: Sessio
 async fn prepare_skill_input(
     input: TurnInput,
     choices: &[SkillReference],
-    context: Result<(SkillsSession, ToolExecutionRuntime), &'static str>,
+    context: Option<Result<(SkillsSession, ToolExecutionRuntime), &'static str>>,
 ) -> Result<TurnInput, &'static str> {
-    if choices.is_empty() {
+    let Some(context) = context else {
         return Ok(input);
-    }
-    validate_skill_references(choices)?;
+    };
     let (session, runtime) = context?;
     // Preflight before allocating a fresh history writer or admitting a turn.
     // Active turns do their own refresh at the established agent boundary.
