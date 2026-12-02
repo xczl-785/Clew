@@ -121,7 +121,18 @@ try {
       saveUI: async (state) => {
         saved = state;
       },
-      onFrame: () => () => {},
+      onFrame: (receive) => {
+        fixture.startTurn = () =>
+          receive({
+            id: "writer",
+            frame: {
+              kind: "event",
+              seq: 1,
+              event: { type: "turn_started", thread: "A", turn: 1 },
+            },
+          });
+        return () => {};
+      },
       fileCandidates: async () => ({ status: "empty", items: [] }),
       onBeforeClose: () => () => {},
       openSession: async (_p, tid) => {
@@ -281,12 +292,6 @@ try {
     "first ordinary send resumes only original A, and exactly once",
   );
   await by("composer-input").fill("saved independently");
-  await page.getByRole("button", { name: "整理当前会话", exact: true }).click();
-  await menu("归档会话").click();
-  await page
-    .getByRole("alert")
-    .filter({ hasText: /此桌面仍持有/ })
-    .waitFor();
   await nativeRemove();
   await page
     .getByRole("dialog", { name: "从桌面移除项目" })
@@ -299,8 +304,57 @@ try {
     "failed removal must not detach owner",
   );
   await page.getByRole("button", { name: "取消", exact: true }).click();
-  await by("release-session").click();
+  await page.getByRole("button", { name: "整理当前会话", exact: true }).click();
+  await menu("归档会话").click();
+  await by("archived-readonly").waitFor();
   await by("release-session").waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => window.fixture.releases), 1);
+  assert.equal(await by("composer-input").inputValue(), "saved independently");
+  await setArchivedList(true);
+  await page
+    .getByRole("button", {
+      name: "整理会话 Original conversation",
+      exact: true,
+    })
+    .click();
+  await menu("恢复会话").click();
+  await setArchivedList(false);
+  await by("thread-A").waitFor();
+  await send.click();
+  await by("release-session").waitFor();
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-testid="composer-input"]')?.value === "",
+  );
+  await by("composer-input").fill("saved independently");
+  await page.evaluate(() => window.fixture.startTurn());
+  const sidebarArchive = async () => {
+    await page
+      .getByRole("button", {
+        name: "整理会话 Original conversation",
+        exact: true,
+      })
+      .click();
+    await menu("归档会话").click();
+  };
+  await sidebarArchive();
+  const stopConfirm = page.getByRole("dialog", { name: "停止并归档会话" });
+  await stopConfirm.getByRole("button", { name: "取消" }).click();
+  assert.equal(await page.evaluate(() => window.fixture.releases), 1);
+  await sidebarArchive();
+  await stopConfirm.getByRole("button", { name: "停止并归档" }).click();
+  await by("archived-readonly").waitFor();
+  assert.equal(await page.evaluate(() => window.fixture.releases), 2);
+  await setArchivedList(true);
+  await page
+    .getByRole("button", {
+      name: "整理会话 Original conversation",
+      exact: true,
+    })
+    .click();
+  await menu("恢复会话").click();
+  await setArchivedList(false);
+  await by("thread-A").waitFor();
   await page.evaluate(() => {
     window.fixture.holdDiscovery = true;
     window.fixture.catalogTick++;
@@ -326,7 +380,7 @@ try {
     "saved independently",
     "removal retains draft for reopening",
   );
-  assert.equal(await page.evaluate(() => window.fixture.sends), 1);
+  assert.equal(await page.evaluate(() => window.fixture.sends), 2);
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({
@@ -339,6 +393,8 @@ try {
         "restore does not open",
         "natural single send on original thread and nonblocking archive refusal",
         "remove rejects owner without release",
+        "archive releases an idle desktop writer, retains its draft and restores the same thread",
+        "sidebar archive requires confirmation before releasing a running writer",
         "late discovery discarded",
         "reopen preserves draft and local hidden preference",
       ],

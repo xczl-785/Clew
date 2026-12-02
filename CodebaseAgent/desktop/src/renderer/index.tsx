@@ -1294,6 +1294,12 @@ function App() {
     ),
     [removeBusy, setRemoveBusy] = useState(false),
     [removeError, setRemoveError] = useState(""),
+    [archiveConfirmation, setArchiveConfirmation] = useState<{
+      projectId: string;
+      threadId: string;
+      sid: string;
+      turn: number | null;
+    } | null>(null),
     [catalogNotice, setCatalogNotice] = useState(""),
     [archiveFailure, setArchiveFailure] = useState<ArchiveFailure | null>(null);
   const [notificationOpen, setNotificationOpen] =
@@ -2474,35 +2480,42 @@ function App() {
       patchView(k, (o) => ({ ...o, busy: false }));
     }
   };
-  const release = async () => {
-    if (!v?.sid || locks.current.has(v.key)) return;
-    const key = v.key,
-      sid = v.sid,
-      t = v.tid || live(sid).thread;
-    locks.current.add(key);
-    patchView(key, (o) => ({ ...o, busy: true, error: "" }));
-    try {
-      await api.release(sid);
-      submittedSkills.current.delete(sid);
-      steeredSkills.current.delete(sid);
-      armed.current.delete(sid);
-      queueDue.current.delete(sid);
-      if (t) {
-        patchView(key, (o) => ({
-          ...o,
-          sid: undefined,
-          tid: t,
-          label: o.label || live(sid).title,
-          base: undefined,
-        }));
-        const base = await api.history(v.pid, t, undefined, 60);
+  const releaseView = async (origin: View, sid: string) => {
+    const { key } = origin;
+    const t = origin.tid || live(sid).thread;
+    armed.current.delete(sid);
+    queueDue.current.delete(sid);
+    await api.release(sid);
+    submittedSkills.current.delete(sid);
+    steeredSkills.current.delete(sid);
+    if (t) {
+      patchView(key, (o) => ({
+        ...o,
+        sid: undefined,
+        tid: t,
+        label: o.label || live(sid).title,
+        base: undefined,
+      }));
+      try {
+        const base = await api.history(origin.pid, t, undefined, 60);
         patchView(key, (o) => ({
           ...o,
           base,
           archiveState: base.archiveState || o.archiveState,
         }));
-      } else patchView(key, (o) => ({ ...o, sid: undefined }));
-      forget(sid);
+      } catch (e) {
+        patchView(key, (o) => ({ ...o, error: apiError(e) }));
+      }
+    } else patchView(key, (o) => ({ ...o, sid: undefined }));
+    forget(sid);
+  };
+  const release = async () => {
+    if (!v?.sid || locks.current.has(v.key)) return;
+    const { key, sid } = v;
+    locks.current.add(key);
+    patchView(key, (o) => ({ ...o, busy: true, error: "" }));
+    try {
+      await releaseView(v, sid);
       void page(v.pid, 0, false);
     } catch (e) {
       patchView(key, (o) => ({ ...o, error: apiError(e) }));
@@ -2671,31 +2684,64 @@ function App() {
       workingMeta(false);
     }
   };
-  const archiveAction = async (id: string, tid: string, archive: boolean) => {
+  const archiveAction = async (
+    id: string,
+    tid: string,
+    archive: boolean,
+    confirmed?: { sid: string; turn: number | null },
+  ) => {
     const key = byThread(id, tid);
     if (!canReadProject(id) || archiveJobs.current.has(key)) return false;
-    const local = Object.values(viewRefs.current).find(
+    const matching = Object.values(viewRefs.current).filter(
       (v) =>
         v.pid === id &&
         (v.tid === tid || (v.sid && live(v.sid).thread === tid)),
     );
+    const local =
+      matching.find((v) => v.sid && live(v.sid).status !== "closed") ??
+      matching[0];
+    const sid = local?.sid;
     if (
-      (local?.sid && live(local.sid).status !== "closed") ||
-      (local && locks.current.has(local.key))
+      matching.some((v) => locks.current.has(v.key)) ||
+      (sid && queueLocks.current.has(sid))
     ) {
       setArchiveFailure({
         projectId: id,
         threadId: tid,
-        writer: true,
-        text: "此桌面仍持有该会话。请打开对应会话，从顶栏释放后再归档。",
+        writer: false,
+        text: "会话正在处理另一项操作，请稍后重试。",
+      });
+      return false;
+    }
+    const session = sid ? live(sid) : undefined;
+    if (
+      archive &&
+      sid &&
+      session &&
+      (session.status === "running" || session.status === "finishing") &&
+      (confirmed?.sid !== sid || confirmed.turn !== session.turn)
+    ) {
+      setArchiveConfirmation({
+        projectId: id,
+        threadId: tid,
+        sid,
+        turn: session.turn,
       });
       return false;
     }
     archiveJobs.current.add(key);
+    if (local) {
+      locks.current.add(local.key);
+      patchView(local.key, (o) => ({ ...o, busy: true }));
+    }
     const valid = knownLifetime(id);
     stateEpoch.current.invalidate(key);
     clearArchiveFailure(id, tid);
     try {
+      if (archive && local && sid && session?.status !== "closed") {
+        await releaseView(local, sid);
+        if (!valid()) return false;
+      }
       if (archive) await api.archiveThread(id, tid);
       else await api.restoreThread(id, tid);
       if (!valid()) return false;
@@ -2759,6 +2805,10 @@ function App() {
       }
       return false;
     } finally {
+      if (local) {
+        locks.current.delete(local.key);
+        patchView(local.key, (o) => ({ ...o, busy: false }));
+      }
       archiveJobs.current.delete(key);
     }
   };
@@ -3372,6 +3422,40 @@ function App() {
             }}
           />
         </div>
+      )}
+      {archiveConfirmation && (
+        <Dialog
+          label="停止并归档会话"
+          size="compact"
+          description="此会话还有回合在运行。归档会停止当前回合，已保存的历史和草稿会保留。"
+          close={() => setArchiveConfirmation(null)}
+        >
+          <footer className="nav-meta-actions">
+            <button
+              type="button"
+              data-dialog-focus
+              onClick={() => setArchiveConfirmation(null)}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                const { projectId, threadId } = archiveConfirmation;
+                setArchiveConfirmation(null);
+                void archiveAction(
+                  projectId,
+                  threadId,
+                  true,
+                  archiveConfirmation,
+                );
+              }}
+            >
+              停止并归档
+            </button>
+          </footer>
+        </Dialog>
       )}
       {dlg === "remove-project" && removal && (
         <ProjectRemoveDialog
