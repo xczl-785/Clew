@@ -1,3 +1,4 @@
+import { composerCopy } from "./composer-copy";
 import { useEffect, useState, type RefObject } from "react";
 import "./slash-candidates.css";
 import { localCommand } from "./local-commands";
@@ -49,7 +50,11 @@ export function SlashCandidates({
     return () => input.removeEventListener("keydown", key, true);
   }, [commands, active, inputRef, onPick, onDismiss]);
   return (
-    <div className="slash-candidates" role="listbox" aria-label="本地命令">
+    <div
+      className="slash-candidates"
+      role="listbox"
+      aria-label={composerCopy("本地命令")}
+    >
       {commands.map((c, i) => (
         <button
           type="button"
@@ -60,7 +65,7 @@ export function SlashCandidates({
           onClick={() => onPick(c.name)}
         >
           <strong>{c.name}</strong>
-          <span>{c.label}</span>
+          <span>{composerCopy(c.label)}</span>
         </button>
       ))}
     </div>

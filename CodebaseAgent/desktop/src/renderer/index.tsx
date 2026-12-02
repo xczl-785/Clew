@@ -1,7 +1,8 @@
+import { composerCopy } from "./composer-copy";
 import { ActivityRows, RuntimeActivityHint } from "./ActivityRows";
 import { ComposerTextArea } from "./ComposerTextArea";
 import { SessionSearch } from "./SessionSearch";
-import { applyLanguage, tr, useLanguage } from "./i18n";
+import { applyLanguage, tr, translate, useLanguage } from "./i18n";
 import React, {
   useCallback,
   useEffect,
@@ -162,9 +163,13 @@ const missingModelSetup = (value: string) =>
 const apiError = (e: unknown) => {
   const s = errText(e);
   if (/\bmodel_unavailable\b/.test(s))
-    return "未能为这次会话准备可用模型。草稿仍在，请在输入栏选择模型，或核对接入。";
+    return composerCopy(
+      "未能为这次会话准备可用模型。草稿仍在，请在输入栏选择模型，或核对接入。",
+    );
   if (missingModelSetup(s))
-    return "未能为这次会话准备可用模型。草稿仍在，请核对模型和接入。";
+    return composerCopy(
+      "未能为这次会话准备可用模型。草稿仍在，请核对模型和接入。",
+    );
   if (/thread_archived/.test(s)) return "此会话已归档。恢复后才能继续。";
   if (/invalid_archive_state/.test(s))
     return "无法验证归档状态，已保留会话为只读。";
@@ -172,9 +177,9 @@ const apiError = (e: unknown) => {
     return "该项目有已打开或正在连接的会话。请先切回相关会话，从顶栏释放会话后再移除。";
   if (/project_removal_in_progress/.test(s)) return "正在移除项目，请稍候。";
   if (/\b(?:skill_selection_unavailable|invalid_skill_selection)\b/.test(s))
-    return "所选技能已不可用。草稿仍在，请删除原引用后重新选择。";
+    return composerCopy("所选技能已不可用。草稿仍在，请删除原引用后重新选择。");
   if (/\bskill_catalog_unavailable\b/.test(s))
-    return "暂时无法校验所选技能。草稿仍在，请稍后重试。";
+    return composerCopy("暂时无法校验所选技能。草稿仍在，请稍后重试。");
   if (/\b(?:invalid_model_profile|model_profile_unavailable)\b/.test(s))
     return "选择的模型配置已无法打开。草稿仍在，请在「模型配置」里重新选择或使用共享默认。";
   if (isWriterConflict(s))
@@ -242,6 +247,14 @@ function captureTranscriptAnchor(box: HTMLElement): TranscriptAnchor {
       ? element.getBoundingClientRect().top - viewport.top
       : undefined,
   };
+}
+
+function removeQueuedLabel(position: number) {
+  return translate(
+    `移除第 ${position} 条待发消息`,
+    `Remove queued message ${position}`,
+    `移除第 ${position} 則待傳送訊息`,
+  );
 }
 
 function Conversation({
@@ -580,7 +593,7 @@ function Conversation({
   const primaryFollowUp =
     followUp === "queue" ? tr("排到下一轮") : tr("插入指示");
   const sendLabel = usageCommand
-    ? "执行本地命令"
+    ? composerCopy("执行本地命令")
     : running
       ? primaryFollowUp
       : tr("发送");
@@ -600,7 +613,11 @@ function Conversation({
     if (command.kind !== "text" && project && !lockedHistory) {
       if (command.kind === "unknown") {
         showErr(
-          `未知命令 ${command.token}。使用命令列表，或在开头加空格作为正文发送。`,
+          translate(
+            `未知命令 ${command.token}。使用命令列表，或在开头加空格作为正文发送。`,
+            `Unknown command ${command.token}. Use the command list, or add a leading space to send it as text.`,
+            `未知命令 ${command.token}。請使用命令清單，或在開頭加空格以文字傳送。`,
+          ),
         );
         dismissSlash(draft);
         return;
@@ -617,7 +634,9 @@ function Conversation({
         ].includes(command.name) &&
         !(command.name === "/compact" && followUp === "queue")
       ) {
-        showErr("当前任务仍在运行；请等待结束。压缩可按队列模式排队。");
+        showErr(
+          composerCopy("当前任务仍在运行；请等待结束。压缩可按队列模式排队。"),
+        );
         return;
       }
       showErr("");
@@ -748,7 +767,7 @@ function Conversation({
               <Icon n="folder" size={16} />
             </span>
           )}
-          <h1 title={title}>{project ? title : "工作台"}</h1>
+          <h1 title={title}>{project ? title : composerCopy("工作台")}</h1>
           {project && (
             <span className="active-project" title={project.name}>
               {project.name}
@@ -870,8 +889,10 @@ function Conversation({
                   <>
                     <p>
                       {setupNeeded === "first"
-                        ? "先配置一个模型，再发送你的第一条消息。"
-                        : "当前模型缺少所需凭据。你也可以在输入框切换模型。"}
+                        ? composerCopy("先配置一个模型，再发送你的第一条消息。")
+                        : composerCopy(
+                            "当前模型缺少所需凭据。你也可以在输入框切换模型。",
+                          )}
                     </p>
                     <button
                       type="button"
@@ -1090,15 +1111,21 @@ function Conversation({
                 {!lockedHistory && pendingCount > 0 && (
                   <div className="compose-receipt" role="status">
                     {running
-                      ? `${pendingCount} 条输入等待记录回执`
-                      : "尚有未确认输入；请核对历史，取回不会自动发送。"}
+                      ? translate(
+                          `${pendingCount} 条输入等待记录回执`,
+                          `Awaiting a record receipt for ${pendingCount} input(s)`,
+                          `${pendingCount} 則輸入正在等候記錄回執`,
+                        )
+                      : composerCopy(
+                          "尚有未确认输入；请核对历史，取回不会自动发送。",
+                        )}
                     {!running && (
                       <button
                         type="button"
                         className="link"
                         onClick={recoverPending}
                       >
-                        取回未确认输入
+                        {composerCopy("取回未确认输入")}
                       </button>
                     )}
                   </div>
@@ -1129,8 +1156,8 @@ function Conversation({
                             <button
                               type="button"
                               disabled={queueBusy}
-                              aria-label={"移除第 " + (i + 1) + " 条待发消息"}
-                              title={"移除第 " + (i + 1) + " 条待发消息"}
+                              aria-label={removeQueuedLabel(i + 1)}
+                              title={removeQueuedLabel(i + 1)}
                               onClick={() => unqueue(i)}
                             >
                               <Icon n="close" size={14} />
@@ -1140,14 +1167,24 @@ function Conversation({
                       ))}
                     </ol>
                     {queue.length > 3 && (
-                      <small>另有 {queue.length - 3} 条待发消息</small>
+                      <small>
+                        {translate(
+                          `另有 ${queue.length - 3} 条待发消息`,
+                          `${queue.length - 3} more queued`,
+                          `另有 ${queue.length - 3} 則待傳送訊息`,
+                        )}
+                      </small>
                     )}
                   </section>
                 )}
                 {error && (
                   <div className="inline-error workbench-error" role="alert">
-                    <b>{state === "closed" ? "连接已断开" : "未能完成操作"}</b>
-                    <span>{error}</span>
+                    <b>
+                      {state === "closed"
+                        ? composerCopy("连接已断开")
+                        : composerCopy("未能完成操作")}
+                    </b>
+                    <span>{composerCopy(error)}</span>
                     {v?.modelSetupFailure && (
                       <button
                         type="button"
@@ -1298,7 +1335,7 @@ function Conversation({
                     bindings={draftSkills}
                     onPick={(range, skill) => {
                       if (draftSkills.length >= MAX_DRAFT_SKILLS) {
-                        showErr("此草稿已达到技能引用上限。");
+                        showErr(composerCopy("此草稿已达到技能引用上限。"));
                         return false;
                       }
                       const token = "$" + skill.name;
@@ -2085,7 +2122,9 @@ function App() {
           setUi(recovered);
           if (unreconciled)
             fail(
-              "上次未收到记录回执的输入已放回草稿。请先核对历史；不会自动重发。",
+              composerCopy(
+                "上次未收到记录回执的输入已放回草稿。请先核对历史；不会自动重发。",
+              ),
             );
           uiLoaded.current = true;
         }
@@ -3075,7 +3114,7 @@ function App() {
     const sid = v.sid;
     if (!live(sid).thread || live(sid).status !== "running") return;
     if (queueFor(dk).length >= 32) {
-      fail("此会话已有 32 条待发消息。");
+      fail(composerCopy("此会话已有 32 条待发消息。"));
       return;
     }
     armed.current.set(sid, dk);
@@ -3744,12 +3783,12 @@ function App() {
             return;
           }
           if (!v || !(v.tid || (v.sid && live(v.sid).thread)))
-            throw Error("当前还没有可压缩的会话。");
+            throw Error(composerCopy("当前还没有可压缩的会话。"));
           const sid =
             v.sid && live(v.sid).status !== "closed" ? v.sid : await execute();
-          if (!sid) throw Error("无法取得当前会话的写入权。");
+          if (!sid) throw Error(composerCopy("无法取得当前会话的写入权。"));
           if (compactInFlight.current.has(sid))
-            throw Error("压缩请求仍在处理中。");
+            throw Error(composerCopy("压缩请求仍在处理中。"));
           compactInFlight.current.add(sid);
           try {
             await api.compact(sid);

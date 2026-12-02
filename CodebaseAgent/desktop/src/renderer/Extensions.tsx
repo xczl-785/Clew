@@ -1,3 +1,4 @@
+import { composerCopy } from "./composer-copy";
 import { useEffect, useId, useRef, useState } from "react";
 import { Dialog, Icon } from "./parts";
 import "./extensions.css";
@@ -95,7 +96,7 @@ export function SkillsCatalog({
 }) {
   return (
     <Dialog
-      label="技能"
+      label={composerCopy("技能")}
       size="wide"
       close={close}
       description={
@@ -122,7 +123,7 @@ export function formatReference(path: string): string {
     /^(?:\/|\\\\|[a-z]:[\\/])/iu.test(path) ||
     path.split(/[\\/]/u).some((p) => p === ".." || p === ".git")
   )
-    throw new Error("不是项目内的可引用路径");
+    throw new Error(composerCopy("不是项目内的可引用路径"));
   return /[\s"\\]/u.test(path) ? JSON.stringify(path) : path;
 }
 type FileHit = { path: string; isDirectory: boolean };
@@ -348,22 +349,22 @@ export function InlineReferences({
       failed: "路径查找失败，可改用文件按钮。",
       limited: "结果范围受限。",
       restricted: "当前权限不允许搜索项目路径。",
-      ready: res.items.length ? "" : "没有匹配的路径。",
+      ready: res.items.length ? "" : composerCopy("没有匹配的路径。"),
     } as Record<string, string>
   )[res.status];
   return (
     <div className="ext-completion ext-candidate-card">
       <div className="ext-toolbar">
-        <small>项目路径</small>
+        <small>{composerCopy("项目路径")}</small>
         {query && (
           <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => includeIgnored((b) => !b)}
             aria-pressed={include}
-            title="包含忽略项（F9）"
+            title={composerCopy("包含忽略项（F9）")}
           >
-            包含忽略项
+            {composerCopy("包含忽略项")}
           </button>
         )}
       </div>
@@ -373,7 +374,12 @@ export function InlineReferences({
         </div>
       )}
       {hasOptions && (
-        <ul role="listbox" id={listId} ref={list} aria-label="项目路径候选">
+        <ul
+          role="listbox"
+          id={listId}
+          ref={list}
+          aria-label={composerCopy("项目路径候选")}
+        >
           {res.items.map((r, i) => {
             // Rust supplies slash-separated paths relative to this project.
             const split = r.path.lastIndexOf("/");

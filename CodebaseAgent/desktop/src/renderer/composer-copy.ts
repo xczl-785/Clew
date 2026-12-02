@@ -198,6 +198,11 @@ const copy: Record<string, readonly [string, string]> = {
   停止: ["Stop", "停止"],
   插入指示: ["Steer current turn", "插入本輪指示"],
   本地命令: ["Local commands", "本機命令"],
+  "压缩请求仍在处理中。": [
+    "Compaction is still being requested.",
+    "仍在請求壓縮。",
+  ],
+  "未发草稿仍在。": ["Your unsent draft is safe.", "尚未傳送的草稿仍在。"],
   执行本地命令: ["Run local command", "執行本機命令"],
   "当前任务仍在运行；请等待结束。压缩可按队列模式排队。": [
     "A task is running. Wait for it to finish, or queue compaction in queue mode.",
