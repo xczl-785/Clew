@@ -10,6 +10,10 @@
 
 用户选择官方接入扩展、明确OpenCode Go必须支持，并已确认SDK自动确定协议、Custom保留Chat/Responses选择。源于[协议求证](research/2026-11-09-model-protocol-evidence.md)及[厂商候选](research/2026-11-09-provider-expansion-proposal.md)；完整选型与影响面见[接入评估](research/2026-11-09-sdk-integration-assessment.md)，行为、职责、旧逻辑处置及P0–P5退出条件见[渐进计划](practice/model-provider-expansion-plan.md)。按用户要求先P0脏基线归档，再P1协议选择与DeepSeek闭环；计划不授权清理未知改动、批量迁移旧profile或默认调用真实模型。当前是否开工仍只看STATUS。
 
+## MCP 旧会话与多协议
+
+实施顺序为旧会话兼容、原生声明能力和缓存验证、缺少原生追加能力时的稳定入口。场景与验收见 [MCP 后续计划](practice/cba-mcp-integration-plan.md#旧会话和多协议的后续计划)。
+
 ## 已交付的三级权限、命令策略与审批界面
 
 本专题基于0009权限/执行和0008编码能力演进，产品体验已确认通过，范围及保留边界见[收口记录](archive/closed/2026-11-06-permission-approval-ui.md)。现行行为归权限/持久/界面契约，操作入口见[审批指南](guides/permission-approval.md)；三份原阶段计划与固定版本调查归[权限历史包](archive/permissions/README.md)，不再按P0–P5或P1–P4重新开工。原P5理解复核及独立平台/模型专项见[Deferred](DEFERRED.md#权限审批专项验证与理解复核)，不以产品通过替代全部教学义务。

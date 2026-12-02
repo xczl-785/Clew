@@ -331,10 +331,16 @@ Windows 保留 Credential Manager 和仅 Windows 的账号保护。macOS 独立�
 | --- | --- | --- | --- |
 | 用户暂缓的厂商接入 | 百炼标准API | 用户2026-11-09明确暂时用不到，P4仅推进Kimi/GLM/MiniMax。待用户重新选择百炼产品/地区时，先处理Responses有效输入预算及自动截断边界；不随本批开工 | 官方接入有完整工具/恢复及明确预算边界，不只增加入口 |
 | 现有接入的实测候选 | 真实API专项验证 | 当前本批DeepSeek/MiMo Responses、Go及Kimi/GLM/MiniMax标准API已有确定性夹具和安装，未据此认定真实账号/订阅、目录权限、工具多轮、恢复与压缩质量已通过；旧MiMo短样本不覆盖新协议。用户稍后日常体验归STATUS；独立专项需再选服务、模型、调用量及范围，不自动读取密钥或付费调用 | 记录真实成功/失败及字段差异，按样本限定结论，不泄露凭据 |
-| 按需能力扩展候选 | 扩展思考协议或厂商 | 本批已交付范围见模型服务能力，不重复列为缺口。剩余候选为原生Anthropic Messages/Gemini、其他明确厂商/地区、Coding Plan等独立产品及新的签名/思考能力；用户实际需要并选定后单独定义身份、历史与预算边界，不因同品牌或OpenAI兼容就视为等价 | 新状态可完整保存、恢复、回传，产品认证与已有配置保持隔离 |
+| 按需能力扩展候选 | 扩展思考协议或厂商 | 本批已交付范围见模型服务能力，不重复列为缺口。剩余候选为[原生 Anthropic Messages](#原生-anthropic-messages-与-mcp-增量声明)、Gemini、其他明确厂商/地区、Coding Plan等独立产品及新的签名/思考能力；用户实际需要并选定后单独定义身份、历史与预算边界 | 新状态可完整保存、恢复、回传，产品认证与已有配置保持隔离 |
 | 按需载体替换候选 | Rust客户端库迁移 | async-openai BYOT可行性已核对，但本批沿用公共HTTP/SSE更直接，当前没有值得强绑的迁移收益。真实SSE维护负担、原生协议需求或可证明的净简化出现且用户选定后，再做有限本地夹具验证；不为采用SDK增加另一语言宿主 | 完整事件/思考事实、禁重试、取消/背压、代理及错误隐私均有等价证据，且确实删除旧载体责任 |
 
 独立详细记录页仍是体验调研中未采纳的推荐；出现整段记录浏览需求时再由用户决定，见[历史专题](archive/conversation-experience/README.md)。最近使用排序、收藏属于可选体验增强，不是已批准未完成项。长上下文及压缩质量另属专题，当前不推进。旧方案与校准保留历史来源，不从其中的早期“未实现”推导最新待办。
+
+### 原生 Anthropic Messages 与 MCP 增量声明
+
+CBA 当前模型接入覆盖 Chat Completions 和 Responses。原生 Anthropic Messages 由用户明确延期。经 OpenAI 兼容端点接入的模型继续按其实际路由判断。旧会话兼容和现有协议的 MCP 声明计划可以独立推进。 [当前模型协议](capabilities/model-protocols.md) · [MCP 后续计划](practice/cba-mcp-integration-plan.md#旧会话和多协议的后续计划)
+
+重新启动条件为用户明确选定原生 Messages 的目标服务和模型。先验证普通工具调用、历史恢复、流式响应和 Call/Output，再按端点与模型确认原生系统更新及 `tool_addition`、`tool_removal` 的合法位置。原生增量验收覆盖新增、同名替换、撤回、旧会话、压缩以及独立的缓存计量。 [OpenCode Messages 适配参考](https://github.com/anomalyco/opencode/blob/8b3bb7dda472f62f0d5f5feca9db6d4799eca669/packages/ai/src/protocols/anthropic-messages.ts#L976)
 
 ## 0004-D：同一 Call 的工具自动重试
 
