@@ -347,6 +347,9 @@ async fn verify_top_level_replacement(
         true,
     )
     .await?;
+    if require_call(&replaced, None, json!({"label":"first"})).is_ok() {
+        return Err("the model used the original top-level schema and value".into());
+    }
     require_call(&replaced, None, json!({"revision":"second"}))?;
     println!("A tool originally declared at top level used its updated schema");
     Ok(())
