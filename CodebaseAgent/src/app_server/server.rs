@@ -545,14 +545,26 @@ where
                     }
                 };
                 transport.files.quiesce().await;
-                let input =
-                    match prepare_skill_input(input, &skills, port.as_ref(), lifecycle).await {
-                        Ok(input) => input,
-                        Err(code) => {
-                            transport.response(request.id, Err(code))?;
-                            continue;
-                        }
-                    };
+                let input = match prepare_skill_input(
+                    input,
+                    &skills,
+                    if skills.is_empty() {
+                        None
+                    } else {
+                        Some(
+                            validate_skill_references(&skills)
+                                .and_then(|()| skill_input_context(port.as_ref(), lifecycle)),
+                        )
+                    },
+                )
+                .await
+                {
+                    Ok(input) => input,
+                    Err(code) => {
+                        transport.response(request.id, Err(code))?;
+                        continue;
+                    }
+                };
                 if port.is_none() {
                     match lifecycle.prepare().await {
                         Ok(prepared) => *port = Some(prepared),
@@ -592,28 +604,36 @@ where
     }
 }
 
-async fn prepare_skill_input<
+// Extract owned handles before constructing the future. SessionPort contains
+// single-writer observers and is Send, not Sync; never retain &SessionPort
+// across a supervised discovery await or widen its concurrency contract.
+fn skill_input_context<
     M: Model + Send,
     T: ToolExecutor,
     C: Compactor,
     L: SessionLifecycle<M, T, C>,
 >(
-    input: TurnInput,
-    choices: &[SkillReference],
     port: Option<&SessionPort<M, T, C>>,
     lifecycle: &L,
-) -> Result<TurnInput, &'static str> {
-    if choices.is_empty() {
-        return Ok(input);
-    }
-    validate_skill_references(choices)?;
-    let (session, runtime) = match port {
-        Some(port) => (
+) -> Result<(SkillsSession, ToolExecutionRuntime), &'static str> {
+    match port {
+        Some(port) => Ok((
             port.skills_session().ok_or("skill_catalog_unavailable")?,
             port.tool_execution_runtime(),
-        ),
-        None => lifecycle.workspace_skills()?,
+        )),
+        None => lifecycle.workspace_skills(),
+    }
+}
+
+async fn prepare_skill_input(
+    input: TurnInput,
+    choices: &[SkillReference],
+    context: Option<Result<(SkillsSession, ToolExecutionRuntime), &'static str>>,
+) -> Result<TurnInput, &'static str> {
+    let Some(context) = context else {
+        return Ok(input);
     };
+    let (session, runtime) = context?;
     // Preflight before allocating a fresh history writer or admitting a turn.
     // Active turns do their own refresh at the established agent boundary.
     let refresh = session
