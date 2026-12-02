@@ -39,7 +39,7 @@
   --desktop-selection: light-dark(#d6e8fc, #3a536d);
 
   /* The three workbench planes do not recolor settings or dialogs. */
-  --workbench-shell: light-dark(#f2f4f7, #23262d);
+  --workbench-shell: light-dark(#f7f9fc, #23262d);
   --workbench-conversation: light-dark(#ffffff, #1b1d22);
   --workbench-review: light-dark(#f8f9fb, #242830);
   --workbench-rule: light-dark(#e4e7ec, #383e48);

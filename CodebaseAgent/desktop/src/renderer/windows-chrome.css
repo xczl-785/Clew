@@ -46,3 +46,6 @@
   inset-block-start: calc((var(--cba-caption-strip) + 30px) / -2);
   app-region: no-drag;
 }
+:root[data-cba-window-chrome="inline"] .nav-workbench .nav-chrome {
+  padding-inline-start: var(--desk-16);
+}

@@ -20,12 +20,23 @@
   gap: var(--desk-8);
   padding-inline: var(--desk-16);
   border-color: var(--workbench-rule);
-  background: var(--workbench-conversation);
-  border-start-start-radius: inherit;
+  background: transparent;
 }
 @media (min-width: 751px) {
+  .app.nav-on .sidebar.nav-workbench {
+    border-inline-end: 0;
+  }
   .app.nav-on .conversation {
     border-start-start-radius: 10px;
+  }
+  .app.nav-on .conversation::before {
+    position: absolute;
+    inset: 0;
+    border-block-start: 1px solid var(--workbench-rule);
+    border-inline-start: 1px solid var(--workbench-rule);
+    border-start-start-radius: inherit;
+    pointer-events: none;
+    content: "";
   }
 }
 .conversation .title-block {
