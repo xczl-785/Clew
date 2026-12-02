@@ -760,51 +760,81 @@ try {
   );
   await settingsSurface(page).waitFor();
   await visualShot("11-settings-narrow-dark");
-  const model = page.getByRole("combobox", {
-      name: verifyPolish ? /^(共享)?默认模型/ : /^默认模型配置/,
-    }),
-    permission = page.getByRole("combobox", {
-      name: verifyPolish ? /^默认权限/ : /^新会话默认权限/,
-    });
-  if (verifyPolish) {
-    const candidates = await model.getByRole("option").allTextContents();
-    assert.equal(
-      new Set(candidates).size,
-      candidates.length,
-      "same-model configurations must still have distinct picker labels",
-    );
-  }
-  await model.selectOption("qa-alternate");
-  await page.waitForFunction(() =>
-    Array.from(document.querySelectorAll("select")).find(
-      (s) => s.value === "qa-alternate" && !s.disabled,
-    ),
-  );
   const cfg = () =>
     readFile(path.join(f.home, ".cba", "config.json"), "utf8").then(JSON.parse);
-  assert.equal((await cfg()).models.default_profile, "qa-alternate");
-  assert.equal((await cfg()).permissions.mode, "ask");
-  const confirmation = await observeConfirmations(app, {
-    legacy: visualBaseline,
+  assert.equal((await cfg()).models.default_profile, "qa");
+  const model = page.getByRole("combobox", {
+    name: verifyPolish ? /^(共享)?默认模型/ : /^默认模型配置/,
   });
+  const permission = page.getByRole("combobox", {
+    name: visualBaseline && !verifyPolish ? /^新会话默认权限/ : /^默认权限/,
+  });
+  if (visualBaseline) {
+    if (verifyPolish) {
+      const candidates = await model.getByRole("option").allTextContents();
+      assert.equal(
+        new Set(candidates).size,
+        candidates.length,
+        "same-model configurations must still have distinct picker labels",
+      );
+    }
+    await model.selectOption("qa-alternate");
+    await page.waitForFunction(() =>
+      Array.from(document.querySelectorAll("select")).some(
+        (s) => s.value === "qa-alternate" && !s.disabled,
+      ),
+    );
+    assert.equal((await cfg()).models.default_profile, "qa-alternate");
+  } else {
+    // The historical comparison has a global picker that was deliberately
+    // removed from current Desktop. Explicit defaults are tested separately.
+    assert.equal(await model.count(), 0);
+    assert.equal((await cfg()).models.default_profile, "qa");
+  }
+  assert.equal((await cfg()).permissions.mode, "ask");
   await settingsSection(page, "权限与执行");
-  await permission.selectOption("auto");
+  if (visualBaseline) {
+    const confirmation = await observeConfirmations(app, { legacy: true });
+    await permission.selectOption("auto");
+    const [cancel] = await confirmation.records();
+    assert.equal(cancel.cancelId, 0);
+    assert.equal(cancel.defaultId, 0);
+    assert.deepEqual(cancel.buttons, ["取消", "更改默认权限"]);
+  } else {
+    const prompt = app.waitForEvent("window");
+    await permission.selectOption("auto");
+    const confirmation = await prompt;
+    await confirmation.waitForURL("**/confirmation.html");
+    const cancel = confirmation.locator("#confirmation-cancel");
+    assert.deepEqual(
+      [
+        await cancel.innerText(),
+        await confirmation.locator("#confirmation-accept").innerText(),
+      ],
+      ["取消", "更改默认权限"],
+    );
+    await confirmation.waitForFunction(
+      () => document.activeElement?.id === "confirmation-cancel",
+    );
+    await cancel.click().catch((error) => {
+      if (!confirmation.isClosed()) throw error;
+    });
+  }
   await page.waitForFunction(() =>
     Array.from(document.querySelectorAll("select")).some(
       (s) => s.value === "ask" && !s.disabled,
     ),
   );
-  const [cancel] = await confirmation.records();
-  assert.equal(cancel.cancelId, 0);
-  assert.equal(cancel.defaultId, 0);
-  assert.deepEqual(cancel.buttons, ["取消", "更改默认权限"]);
   assert.equal(
     (await cfg()).permissions.mode,
     "ask",
     "cancel must not change shared permission",
   );
   mark(
-    "shared default model persisted, cancellation does not weaken permission",
+    "opening model settings and cancelling permission changes keeps config",
+    {
+      historicalModelWrite: visualBaseline,
+    },
   );
   await settingsSection(page, "桌面外观");
   await page.getByRole("button", { name: "浅色" }).click();
