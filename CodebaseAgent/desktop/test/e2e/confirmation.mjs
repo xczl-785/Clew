@@ -24,9 +24,18 @@ export async function observeConfirmations(
   let failure;
   app.on("window", async (window) => {
     try {
-      await window.waitForLoadState("domcontentloaded");
-      const url = new URL(window.url());
-      if (!url.pathname.endsWith("/confirmation.html")) return;
+      // A native BrowserWindow may be announced while still on about:blank.
+      // Observe the actual confirmation page, not that initial document.
+      const isConfirmation = await window
+        .waitForURL("**/confirmation.html", {
+          waitUntil: "domcontentloaded",
+          timeout: 5000,
+        })
+        .then(
+          () => true,
+          () => false,
+        );
+      if (!isConfirmation) return;
       const title = window.locator("#confirmation-title");
       const cancel = window.locator("#confirmation-cancel");
       const proceed = window.locator("#confirmation-accept");
