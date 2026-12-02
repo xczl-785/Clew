@@ -121,7 +121,7 @@ await page.addInitScript(() => {
         kind: "event",
         seq: ++seq,
         event: {
-          thread: "thread-a",
+          thread: id === "live-thread-b" ? "thread-b" : "thread-a",
           session: "fixture-session",
           turn: fixtureTurns.get(id) ?? 1,
           ...body,

@@ -437,7 +437,7 @@ async fn fake_model() -> Server {
         let Some(prompt) = messages.iter().rev()
             .find(|item| item["role"] == "user")
             .and_then(|item| item["content"].as_str())
-            .filter(|p| matches!(*p, "allow" | "deny" | TRY_RETIRED_TOOL))
+            .filter(|p| matches!(*p, "allow" | "deny" | "interrupt" | TRY_RETIRED_TOOL))
         else {
             let chunk = json!({"id":"w2-metadata","object":"chat.completion.chunk","created":1,"model":"fixture",
                 "choices":[{"index":0,"delta":{"role":"assistant","content":"Synthetic metadata"},"finish_reason":"stop"}]});
