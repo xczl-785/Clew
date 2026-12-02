@@ -1449,6 +1449,10 @@ impl Model for ProductionModel {
         }
     }
 
+    fn supports_mcp_tool_dispatch(&self) -> bool {
+        matches!(self, Self::Custom(model) if model.supports_mcp_tool_dispatch())
+    }
+
     async fn sample_observed(
         &mut self,
         request: ModelRequest,

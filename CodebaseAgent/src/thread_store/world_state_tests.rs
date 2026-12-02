@@ -27,6 +27,7 @@ fn snapshot(text: &str) -> WorldStateSnapshot {
         sections: [(WorldStateSectionId::Permissions, text.into())].into(),
         tool_catalog: None,
         tool_prefix: None,
+        tool_prefix_replacements_blocked: false,
     }
 }
 fn latest(history: &InMemoryHistory) -> Option<&WorldStateSnapshot> {
@@ -466,6 +467,7 @@ fn world_state_cannot_advance_an_unannounced_section_in_memory_or_recovery() {
         .into(),
         tool_catalog: None,
         tool_prefix: None,
+        tool_prefix_replacements_blocked: false,
     };
     store
         .append(

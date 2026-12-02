@@ -228,6 +228,10 @@ impl ConfiguredModel {
 }
 
 impl Model for ConfiguredModel {
+    fn supports_mcp_tool_dispatch(&self) -> bool {
+        self.config.protocol == ModelProtocol::ChatCompletions
+    }
+
     async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
         self.sample_with_usage(request)
             .await

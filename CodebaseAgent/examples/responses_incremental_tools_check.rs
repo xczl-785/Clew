@@ -152,6 +152,16 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let (model, token, namespace, keep_top_level) = match args.as_slice() {
         [flag, model] if flag == "--api" => (model, std::env::var("OPENAI_API_KEY")?, None, false),
+        [flag, model] if flag == "--api-replace-top-level" => {
+            let token = std::env::var("OPENAI_API_KEY")?;
+            let client = probe_client()?;
+            return verify_top_level_replacement(&client, ENDPOINT, &token, model).await;
+        }
+        [flag, path, model] if flag == "--stored-api-replace-top-level" => {
+            let token = stored_openai_key(path, model)?;
+            let client = probe_client()?;
+            return verify_top_level_replacement(&client, ENDPOINT, &token, model).await;
+        }
         [flag, path, model] if flag == "--stored-api-legacy" => (model, stored_openai_key(path, model)?, None, true),
         [flag, path, model] if flag == "--siwc" => {
             let root = PathBuf::from(path);
@@ -163,14 +173,18 @@ async fn run() -> Result<(), Box<dyn Error>> {
             let connection = SiwcConnection::new(root, account.registration_id)?;
             (model, connection.access_token().await?, Some("functions"), false)
         }
-        _ => return Err("usage: responses_incremental_tools_check --api <model> | --stored-api-legacy <config> <model> | --siwc <account-root> <model>".into()),
+        _ => return Err("usage: responses_incremental_tools_check --api <model> | --api-replace-top-level <model> | --stored-api-legacy <config> <model> | --stored-api-replace-top-level <config> <model> | --siwc <account-root> <model>".into()),
     };
 
-    let client = codebase_agent::http_client_builder()
+    let client = probe_client()?;
+    verify_sequence(&client, ENDPOINT, &token, model, namespace, keep_top_level).await
+}
+
+fn probe_client() -> Result<reqwest::Client, reqwest::Error> {
+    codebase_agent::http_client_builder()
         .timeout(Duration::from_secs(55))
         .redirect(reqwest::redirect::Policy::none())
-        .build()?;
-    verify_sequence(&client, ENDPOINT, &token, model, namespace, keep_top_level).await
+        .build()
 }
 
 fn stored_openai_key(path: &str, model: &str) -> Result<String, Box<dyn Error>> {
@@ -290,7 +304,51 @@ async fn verify_sequence(
     )
     .await?;
     require_call(&response, namespace, json!({"revision":"second"}))?;
-    println!("Same-name declaration used the updated schema");
+    println!("A tool originally introduced via additional_tools used its updated schema");
+    Ok(())
+}
+
+async fn verify_top_level_replacement(
+    client: &reqwest::Client,
+    endpoint: &str,
+    token: &str,
+    model: &str,
+) -> Result<(), Box<dyn Error>> {
+    let mut input = vec![
+        declaration(None, TOOL, "label", "first"),
+        json!({"role":"user","content":"Call incremental_probe with label first."}),
+    ];
+    let baseline = sample(
+        client,
+        endpoint,
+        token,
+        model,
+        "top-level baseline",
+        &input,
+        true,
+    )
+    .await?;
+    let call = require_call(&baseline, None, json!({"label":"first"}))?;
+    let result =
+        json!({"type":"function_call_output","call_id":call["call_id"],"output":"CBA-PROBE-391"});
+    input.extend([
+        call,
+        result,
+        declaration(None, TOOL, "revision", "second"),
+        json!({"role":"user","content":"Call incremental_probe using the latest schema, with revision second."}),
+    ]);
+    let replaced = sample(
+        client,
+        endpoint,
+        token,
+        model,
+        "replace top-level schema",
+        &input,
+        true,
+    )
+    .await?;
+    require_call(&replaced, None, json!({"revision":"second"}))?;
+    println!("A tool originally declared at top level used its updated schema");
     Ok(())
 }
 

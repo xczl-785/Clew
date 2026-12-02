@@ -14,6 +14,7 @@ pub enum WorldStateSectionId {
     Permissions,
     Capabilities,
     SkillCatalog,
+    McpAvailability,
 }
 
 #[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,6 +26,10 @@ pub struct WorldStateSnapshot {
     /// Original ordered declarations for an existing top-level tools prefix.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_prefix: Option<Vec<WorldStateToolDeclaration>>,
+    /// Replay older events with their original encoding. New hybrid Responses
+    /// events cannot replace the tools originally declared in the top-level prefix.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tool_prefix_replacements_blocked: bool,
 }
 
 #[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,10 +72,26 @@ pub struct WorldStateToolDelta {
 }
 
 impl WorldStateSnapshot {
+    pub(crate) fn dispatches_mcp_tools(&self) -> bool {
+        self.tool_prefix
+            .iter()
+            .flatten()
+            .any(|tool| tool.name == crate::tools::MCP_DISPATCH_TOOL)
+    }
+
     pub fn set_tool_catalog(&mut self, tools: &[ToolSpec]) {
         let mut catalog: Vec<_> = tools
             .iter()
             .map(WorldStateToolDeclaration::from_spec)
+            .filter(|tool| {
+                !self.tool_prefix_replacements_blocked
+                    || self
+                        .tool_prefix
+                        .iter()
+                        .flatten()
+                        .find(|initial| initial.name == tool.name)
+                        .is_none_or(|initial| initial == tool)
+            })
             .collect();
         catalog.sort_by(|left, right| left.name.cmp(&right.name));
         self.tool_catalog = Some(catalog);
@@ -94,7 +115,8 @@ impl WorldStateSnapshot {
         let tool_catalog_delta = self.tool_catalog_update(previous.tool_catalog.as_deref());
         (!changed.is_empty()
             || tool_catalog_delta.is_some()
-            || self.tool_prefix != previous.tool_prefix)
+            || self.tool_prefix != previous.tool_prefix
+            || self.tool_prefix_replacements_blocked != previous.tool_prefix_replacements_blocked)
             .then(|| WorldStateUpdate {
                 snapshot: self.clone(),
                 changed,
@@ -122,7 +144,9 @@ impl WorldStateSnapshot {
         let previous = match previous {
             Some(previous) => previous,
             None => {
-                prefix.extend(self.tool_prefix.iter().flatten().cloned());
+                if !self.dispatches_mcp_tools() {
+                    prefix.extend(self.tool_prefix.iter().flatten().cloned());
+                }
                 prefix.sort_by(|left, right| left.name.cmp(&right.name));
                 &prefix
             }

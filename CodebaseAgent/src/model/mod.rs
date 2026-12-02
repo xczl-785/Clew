@@ -304,8 +304,37 @@ impl ModelRequest {
         !self.incremental_tool_declarations || self.preserve_tool_prefix
     }
 
-    pub(crate) fn legacy_tool_declarations(&self) -> Option<&[ToolSpec]> {
-        (self.preserve_tool_prefix && !self.incremental_tool_declarations).then_some(&self.tools)
+    pub(crate) fn dispatches_mcp_tools(&self) -> bool {
+        self.preserve_tool_prefix
+            && self
+                .tools
+                .iter()
+                .any(|tool| tool.name() == crate::tools::MCP_DISPATCH_TOOL)
+    }
+
+    pub(crate) fn frozen_mcp_declarations(&self) -> Option<Vec<ToolSpec>> {
+        if !self.preserve_tool_prefix {
+            return None;
+        }
+        if !self.incremental_tool_declarations {
+            return Some(self.tools.clone());
+        }
+        self.history
+            .iter()
+            .rev()
+            .find_map(|entry| match entry {
+                HistoryEntry::WorldState(update) => Some(&update.snapshot),
+                _ => None,
+            })
+            .filter(|snapshot| snapshot.tool_prefix_replacements_blocked)
+            .and_then(|snapshot| snapshot.tool_catalog.as_ref())
+            .map(|catalog| {
+                catalog
+                    .iter()
+                    .filter(|tool| crate::tools::is_mcp_operation(&tool.name))
+                    .map(|tool| tool.specification())
+                    .collect()
+            })
     }
 
     pub(crate) fn with_mcp_images(
@@ -357,8 +386,13 @@ impl ModelRequest {
                     if update.has_text_projection() {
                         state["content"] = json!(update.render());
                     }
-                    if self.incremental_tool_declarations && let Some(delta) = &update.tool_catalog_delta {
-                        state["tool_items"] = json!(history_projection::tool_catalog_items(delta, Some("functions")));
+                    if let Some(delta) = &update.tool_catalog_delta {
+                        if self.dispatches_mcp_tools() {
+                            state["mcp_catalog"] = json!(history_projection::mcp_catalog_notice(delta));
+                        } else if self.incremental_tool_declarations {
+                            let prefix = update.snapshot.tool_prefix_replacements_blocked.then_some(self.tools.as_slice());
+                            state["tool_items"] = json!(history_projection::tool_catalog_items(delta, Some("functions"), prefix));
+                        }
                     }
                     state
                 }
@@ -661,6 +695,11 @@ pub trait Model {
 
     /// Whether this adapter can declare functions through appended Responses input items.
     fn supports_incremental_tool_declarations(&self) -> bool {
+        false
+    }
+
+    /// Whether a new model window can use the fixed MCP dispatcher and catalog updates.
+    fn supports_mcp_tool_dispatch(&self) -> bool {
         false
     }
 

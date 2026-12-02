@@ -399,7 +399,22 @@ pub trait ToolExecutor {
     }
 }
 
-fn is_mcp_operation(name: &str) -> bool {
+pub(crate) const MCP_DISPATCH_TOOL: &str = "call_mcp_tool";
+
+pub(crate) fn mcp_dispatch_specification() -> ToolSpec {
+    ToolSpec::new(
+        MCP_DISPATCH_TOOL,
+        "Call an available MCP tool using the exact name and argument schema in the latest host MCP catalog updates.",
+        json!({
+            "type":"object",
+            "properties":{"tool":{"type":"string"},"arguments":{"type":"object"}},
+            "required":["tool","arguments"],
+            "additionalProperties":false
+        }),
+    )
+}
+
+pub(crate) fn is_mcp_operation(name: &str) -> bool {
     name.starts_with("mcp__") || mcp_resources::is_operation(name)
 }
 
@@ -1001,7 +1016,7 @@ impl ToolExecutor for ToolRegistry {
         context: &ToolCallContext<'_>,
         cancellation: TurnCancellation,
     ) -> Option<ToolAuthorizationFuture> {
-        if is_mcp_operation(name) {
+        if name == MCP_DISPATCH_TOOL || is_mcp_operation(name) {
             return Some(self.authorize_mcp(name, args, context, cancellation));
         }
         self.authorize_call(name, args, context, cancellation)
@@ -1030,7 +1045,7 @@ impl ToolExecutor for ToolRegistry {
         context: ToolCallContext<'_>,
         authorization: &crate::approvals::Authorization,
     ) -> ToolJob {
-        if is_mcp_operation(name) {
+        if name == MCP_DISPATCH_TOOL || is_mcp_operation(name) {
             return self.prepare_authorized_mcp(name, args, &context, authorization);
         }
         let _ = args;

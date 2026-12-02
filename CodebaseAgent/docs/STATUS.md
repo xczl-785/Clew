@@ -22,6 +22,8 @@
 
 [渐进实施计划](practice/cba-mcp-integration-plan.md#渐进实施与验收)已按试用反馈拆开 MCP 运行时刷新与声明，并对齐 Codex 的普通工具审批路径。使用普通 OpenAI API `gpt-6.1-sol` 实测了固定顶层工具表与追加声明同时生效，追加请求命中 1,856 个输入 token。原 Thread 的 Agent Board 回归由用户试用。支持范围和旧窗口基线边界见 [MCP 能力](capabilities/mcp-client.md#mcp-009-根会话在下一轮刷新)。
 
+[旧会话和多协议切片](practice/cba-mcp-integration-plan.md#旧会话和多协议的后续计划)有旧 Thread 两次恢复及原 Call/Output 回归。官方 `gpt-6.1-sol` 接受同名追加但仍使用顶层旧参数，现对这类变更撤回旧定义的执行资格。Custom Chat Completions 新窗口的固定 MCP 入口已覆盖请求前缀、实际回环审批和撤回。新行为的桌面、TUI 真实模型体验与其他端点缓存命中待验。 [MCP 能力](capabilities/mcp-client.md#mcp-009-根会话在下一轮刷新)
+
 Windows 试用反馈中的本地 MCP 缺口已补齐。MXC 受管 STDIO 使用独立启动配置和协议管道，Windows 原生诊断、逐次审批和进程回收已验证。`pattern` 已接入共享参数校验，Agent Board 五个工具通过发现并启用，只读调用在隔离看板通过。生产模型服务的体验待确认，详见[实测记录](capabilities/evidence/mcp-stdio.md#agent-board-参数校验)。
 
 ### 系统内置Skill架子（2026-12-01）

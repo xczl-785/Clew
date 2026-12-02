@@ -85,6 +85,7 @@ fn world_snapshot(environment: &str) -> crate::world_state::WorldStateSnapshot {
         ]),
         tool_catalog: None,
         tool_prefix: None,
+        tool_prefix_replacements_blocked: false,
     }
 }
 
@@ -310,6 +311,139 @@ fn legacy_responses_keep_ordered_top_level_tools_when_appending_an_mcp_tool() {
     assert_eq!(input.last().unwrap()["type"], "additional_tools");
     assert_eq!(input.last().unwrap()["tools"].as_array().unwrap().len(), 1);
     assert_eq!(input.last().unwrap()["tools"][0]["name"], "mcp_board_get");
+}
+
+#[test]
+fn responses_hybrid_withdraws_changed_top_level_tools_without_replacing_the_prefix() {
+    use crate::world_state::WorldStateToolDeclaration;
+
+    let name = "mcp__board__get";
+    let original = crate::ToolSpec::new(
+        name,
+        "Original",
+        json!({"type":"object","properties":{"label":{"type":"string"}}}),
+    );
+    let replacement = crate::ToolSpec::new(
+        name,
+        "Replacement",
+        json!({"type":"object","properties":{"revision":{"type":"string"}}}),
+    );
+    let appended = crate::ToolSpec::new("mcp__board__list", "List", json!({"type":"object"}));
+    let mut before = world_snapshot("workspace");
+    before.tool_prefix = Some(vec![WorldStateToolDeclaration::from_spec(&original)]);
+    before.set_tool_catalog(std::slice::from_ref(&original));
+    let mut history = vec![HistoryEntry::WorldState(before.full_update())];
+    let request = |history| {
+        ModelRequest::new("instructions".into(), history, vec![original.clone()])
+            .with_incremental_tool_declarations(true)
+            .with_preserved_tool_prefix(true)
+    };
+    let body = |req: &ModelRequest| {
+        crate::model::responses::request_body(req, "fixture", 100, &json!({})).unwrap()
+    };
+    let earlier = body(&request(history.clone()));
+
+    let mut after = before.clone();
+    after.tool_prefix_replacements_blocked = true;
+    after.set_tool_catalog(&[replacement, appended.clone()]);
+    history.push(HistoryEntry::WorldState(
+        after.update_from(Some(&before)).unwrap(),
+    ));
+    let replaced = request(history.clone());
+    assert_eq!(
+        replaced.frozen_mcp_declarations().unwrap(),
+        vec![appended.clone()]
+    );
+    let later = body(&replaced);
+    assert_eq!(earlier["tools"], later["tools"]);
+    assert!(
+        later["input"]
+            .as_array()
+            .unwrap()
+            .starts_with(earlier["input"].as_array().unwrap())
+    );
+    let new_items =
+        &later["input"].as_array().unwrap()[earlier["input"].as_array().unwrap().len()..];
+    assert_eq!(new_items[0]["tools"].as_array().unwrap().len(), 1);
+    assert_eq!(new_items[0]["tools"][0]["name"], appended.name());
+    assert!(new_items[1]["content"].as_str().unwrap().contains(name));
+
+    let mut revived = after.clone();
+    revived.set_tool_catalog(&[original.clone(), appended]);
+    history.push(HistoryEntry::WorldState(
+        revived.update_from(Some(&after)).unwrap(),
+    ));
+    let restored = body(&request(history));
+    let last = restored["input"].as_array().unwrap().last().unwrap();
+    assert!(
+        last["content"]
+            .as_str()
+            .unwrap()
+            .contains("available again")
+    );
+    assert!(last["content"].as_str().unwrap().contains(name));
+    assert!(last.get("tools").is_none());
+}
+
+#[test]
+fn chat_mcp_dispatch_keeps_serialized_tools_and_messages_when_the_catalog_changes() {
+    let gateway = crate::tools::mcp_dispatch_specification();
+    let mut before = world_snapshot("workspace");
+    before.tool_prefix = Some(vec![
+        crate::world_state::WorldStateToolDeclaration::from_spec(&gateway),
+    ]);
+    before.set_tool_catalog(&[]);
+
+    let mut history = vec![
+        HistoryEntry::UserMessage("question".into()),
+        HistoryEntry::WorldState(before.full_update()),
+        HistoryEntry::AssistantMessage("answer".into()),
+    ];
+    let body = |history| {
+        let request = ModelRequest::new("instructions".into(), history, vec![gateway.clone()])
+            .with_preserved_tool_prefix(true);
+        crate::model::chat_wire::request_body(
+            &request,
+            "fixture",
+            100,
+            &json!({}),
+            &Default::default(),
+        )
+        .unwrap()
+    };
+    let baseline = body(history.clone());
+    let mut after = before.clone();
+    let mcp = crate::ToolSpec::new("mcp__board__get", "get board", json!({"type":"object"}));
+    after.set_tool_catalog(&[mcp]);
+    history.push(HistoryEntry::UserMessage("get board".into()));
+    history.push(HistoryEntry::WorldState(
+        after.update_from(Some(&before)).unwrap(),
+    ));
+    let next = body(history.clone());
+
+    let mut removed = after.clone();
+    removed.set_tool_catalog(&[]);
+    history.push(HistoryEntry::WorldState(
+        removed.update_from(Some(&after)).unwrap(),
+    ));
+    let withdrawn = body(history);
+    assert_eq!(baseline["tools"], next["tools"]);
+    assert_eq!(baseline["tools"], withdrawn["tools"]);
+    assert_eq!(baseline["tools"][0]["function"]["name"], "call_mcp_tool");
+    let original_messages = baseline["messages"].as_array().unwrap();
+    let appended_messages = next["messages"].as_array().unwrap();
+    assert!(appended_messages.starts_with(original_messages));
+    let notice = appended_messages.last().unwrap();
+    assert_eq!(notice["role"], "system");
+    let notice = notice["content"].as_str().unwrap();
+    assert!(notice.contains("mcp__board__get"));
+    assert!(notice.contains("parameters"));
+    let withdrawal_messages = withdrawn["messages"].as_array().unwrap();
+    assert!(withdrawal_messages.starts_with(appended_messages));
+    let notice = withdrawal_messages.last().unwrap()["content"]
+        .as_str()
+        .unwrap();
+    assert!(notice.contains(r#""removed":["mcp__board__get"]"#));
 }
 
 #[test]

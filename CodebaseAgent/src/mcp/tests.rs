@@ -338,13 +338,24 @@ async fn next_turn_declares_a_newly_saved_mcp_tool_and_delivers_its_approved_res
         (ApprovalMode::FullAccess, false),
         (ApprovalMode::Ask, true),
     ] {
-        verify_new_mcp_tool_call(mode, read_only, false).await;
+        verify_new_mcp_tool_call(mode, read_only, false, false).await;
     }
 }
 
 #[tokio::test]
 async fn legacy_window_preserves_top_level_tools_when_it_begins_appending_mcp_declarations() {
-    verify_new_mcp_tool_call(crate::approvals::ApprovalMode::FullAccess, false, true).await;
+    verify_new_mcp_tool_call(
+        crate::approvals::ApprovalMode::FullAccess,
+        false,
+        true,
+        false,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn fixed_dispatch_exposes_saved_mcp_with_a_stable_model_tool_prefix() {
+    verify_new_mcp_tool_call(crate::approvals::ApprovalMode::Ask, false, false, true).await;
 }
 
 #[tokio::test]
@@ -498,6 +509,7 @@ async fn verify_new_mcp_tool_call(
     mode: crate::approvals::ApprovalMode,
     read_only: bool,
     starts_legacy: bool,
+    dispatch: bool,
 ) {
     use crate::approvals::{
         ApprovalBroker, ApprovalMode, ApprovalRequest, ApprovalReviewer, Decision,
@@ -525,18 +537,34 @@ async fn verify_new_mcp_tool_call(
     struct IncrementalModel {
         requests: Vec<ModelRequest>,
         starts_legacy: bool,
+        dispatch: bool,
     }
     impl Model for IncrementalModel {
         fn supports_incremental_tool_declarations(&self) -> bool {
-            !self.starts_legacy || !self.requests.is_empty()
+            !self.dispatch && (!self.starts_legacy || !self.requests.is_empty())
+        }
+        fn supports_mcp_tool_dispatch(&self) -> bool {
+            self.dispatch
         }
         async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
             self.requests.push(request);
-            if self.requests.len() == 2 {
+            if self.requests.len() == 2 || (self.dispatch && self.requests.len() == 4) {
                 Ok(ModelResponse::tool_calls([ToolCallIntent::new(
-                    ProviderCallId::new("after-enabling"),
-                    ALIAS,
-                    r#"{"query":"after-enable"}"#,
+                    ProviderCallId::new(if self.requests.len() == 2 {
+                        "after-enabling"
+                    } else {
+                        "after-removal"
+                    }),
+                    if self.dispatch {
+                        crate::tools::MCP_DISPATCH_TOOL
+                    } else {
+                        ALIAS
+                    },
+                    if self.dispatch {
+                        r#"{"tool":"mcp__fixture__lookup","arguments":{"query":"after-enable"}}"#
+                    } else {
+                        r#"{"query":"after-enable"}"#
+                    },
                 )])
                 .unwrap())
             } else {
@@ -600,6 +628,7 @@ async fn verify_new_mcp_tool_call(
         IncrementalModel {
             requests: Vec::new(),
             starts_legacy,
+            dispatch,
         },
         tools,
         AgentLimits::new(4, 1024 * 1024).unwrap(),
@@ -615,7 +644,12 @@ async fn verify_new_mcp_tool_call(
             let approve = async {
                 loop {
                     if let Some(request) = broker.pending().first() {
-                        assert_eq!(request.action.tool_name(), ALIAS);
+                        if dispatch {
+                            assert_eq!(request.action.tool_name(), crate::tools::MCP_DISPATCH_TOOL);
+                            assert_eq!(request.action.arguments()["tool"], ALIAS);
+                        } else {
+                            assert_eq!(request.action.tool_name(), ALIAS);
+                        }
                         assert!(!request.forced_ask);
                         broker
                             .respond(request.request_id, Decision::Approved)
@@ -646,20 +680,64 @@ async fn verify_new_mcp_tool_call(
         assert_eq!(recv(&mut requests).await.body["method"], method);
     }
     assert!(requests.try_recv().is_err());
+    if dispatch {
+        *saved.lock().unwrap() = McpConfig::default();
+        tokio::time::timeout(Duration::from_secs(5), agent.run_turn("try after removal"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(recv(&mut requests).await.method, "DELETE");
+        assert!(requests.try_recv().is_err());
+        assert!(broker.pending().is_empty());
+    }
     let requests = agent.into_model().requests;
-    let [before, declared, output] = requests.as_slice() else {
-        panic!("expected three samples");
+    let [before, declared, output, remaining @ ..] = requests.as_slice() else {
+        panic!("expected at least three samples");
     };
-    assert_eq!(before.incremental_tool_declarations(), !starts_legacy);
-    assert!(declared.incremental_tool_declarations());
-    assert!(output.incremental_tool_declarations());
-    if starts_legacy {
+    assert_eq!(
+        before.incremental_tool_declarations(),
+        !starts_legacy && !dispatch
+    );
+    assert_eq!(declared.incremental_tool_declarations(), !dispatch);
+    assert_eq!(output.incremental_tool_declarations(), !dispatch);
+    if starts_legacy || dispatch {
         assert!(before.uses_top_level_tools());
         assert!(declared.uses_top_level_tools());
         assert!(output.uses_top_level_tools());
         assert!(!before.tools().is_empty());
         assert_eq!(declared.tools(), before.tools());
         assert_eq!(output.tools(), before.tools());
+    }
+    if dispatch {
+        assert!(
+            before
+                .tools()
+                .iter()
+                .any(|spec| spec.name() == crate::tools::MCP_DISPATCH_TOOL)
+        );
+        assert!(output.tools().iter().all(|spec| spec.name() != ALIAS));
+        let [withdrawn, rejected] = remaining else {
+            panic!("expected two additional samples for a withdrawn call");
+        };
+        assert_eq!(withdrawn.tools(), before.tools());
+        assert_eq!(rejected.tools(), before.tools());
+        assert!(withdrawn.history().iter().any(|entry| matches!(
+            entry, HistoryEntry::WorldState(update)
+            if update.tool_catalog_delta.as_ref().is_some_and(|delta| delta.removed.iter().any(|name| name == ALIAS))
+        )));
+        assert!(
+            rejected
+                .history()
+                .iter()
+                .rev()
+                .find_map(|entry| match entry {
+                    HistoryEntry::FunctionCallOutput(result) => Some(result.is_error()),
+                    _ => None,
+                })
+                .unwrap()
+        );
+    } else {
+        assert!(remaining.is_empty());
     }
     assert_eq!(
         &declared.history()[..before.history().len()],

@@ -4,7 +4,7 @@
 
 ## 状态来源与范围
 
-World State描述宿主当前可核实的环境、限制和可用能力。宿主继续决定工具执行资格。状态包含environment、permissions、capabilities、skill_catalog，以及支持增量工具投影时的结构化工具目录。
+World State 描述宿主当前可核实的环境、限制和可用能力。宿主继续决定工具执行资格。状态包含 environment、permissions、capabilities、skill_catalog，以及适用时的结构化工具目录和旧窗口的 MCP 可用性提示。
 
 - environment当前只包含绑定工作区和宿主平台。绑定工作区不等于shell当前目录；当前没有完整发布shell、cwd、日期或任意环境变量。
 - permissions来自当前有效权限，包含原摘要及readwrite、readonly、denied完整路径清单和include_temp。不能只用条目数量判断路径变化；网络等已有权限含义继续由原权限来源决定。
@@ -32,7 +32,9 @@ World State描述宿主当前可核实的环境、限制和可用能力。宿主
 
 History使用专用WorldState条目，不能伪造UserMessage、工具Call/Output或助手回答，也不展示为用户发言。Responses映射为developer消息，Chat按现有兼容映射为system消息，均保持在其历史位置。原生Responses项及工具因果对保持原顺序，不能把状态插入未完成的工具调用批次中间。
 
-增量工具窗口把工具定义作为 `additional_tools` 输入项，撤回用宿主追加通知。重复采样保留这些项目的原位置。旧窗口可保存顶层工具前缀，并从该基线追加变化。普通投影保留顶层基线，执行层拒绝未声明、撤回或声明变化的工具。自动压缩建立新模型窗口时，按当前目录重建基线。[MCP 运行时约束](MCP_CONTRACT.md)。
+Responses 增量窗口把工具定义作为 `additional_tools` 输入项，撤回用宿主追加通知。重复采样保留这些项目的原位置。旧窗口保留已知的顶层工具基线，新工具继续追加。该基线中的工具发生同名声明变化时，追加撤回并拒绝该工具的调用。原定义恢复时追加重新可用的通知，更新后的定义在新窗口声明。已保存的历史更新按各自接纳时的格式回放。
+
+采用固定 MCP 入口的窗口保留 `call_mcp_tool` 顶层声明，将当前 MCP 目录的新增、同名变更和撤回作为宿主消息投影。每次调用须匹配当前请求已发布的工具和运行时目录，并沿用原审批与执行路径。没有原生追加能力或固定入口的已有窗口保留有序基线，通过宿主提示说明新增或变化工具须在新模型窗口声明。自动压缩建立新模型窗口时，按当前目录重建基线。 [MCP 运行时约束](MCP_CONTRACT.md)
 
 compactor可读取已准备请求中的候选状态；生成摘要后，Agent先完成最终Skills使用清单的刷新/核对，再单次捕获当前World State并重建全量状态。该同一快照用于replacement计量、checkpoint和运行态安装，不继续采用压缩前候选，也不在这三个提交步骤之间再次采集。状态置于摘要及已有Skills清单之后，待采样协作输入之前，并与它们共同校验容量。持久checkpoint原子接受这些部分，成功后再替换运行态。管理式显式compact只保留已接纳状态，不采集现场宿主；恢复后下一真实Step再比较当前来源。详见[持久恢复契约](PERSISTENCE_CONTRACT.md#宿主状态与checkpoint)。
 

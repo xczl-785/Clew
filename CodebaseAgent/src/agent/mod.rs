@@ -1310,7 +1310,7 @@ where
                 bootstrap.await;
             }
             if !cancellation.is_cancelled() {
-                self.capture_tool_prefix();
+                self.pending_tool_prefix = Some(self.tool_prefix(false));
             }
         }
         if !cancellation.is_cancelled()
@@ -1323,7 +1323,8 @@ where
             discovery.await;
         }
         if capture_tool_prefix && !existing_tool_window && !cancellation.is_cancelled() {
-            self.capture_tool_prefix();
+            self.pending_tool_prefix =
+                Some(self.tool_prefix(self.model.supports_mcp_tool_dispatch()));
         }
         let mut use_compacted_request_once = false;
 
@@ -1393,10 +1394,7 @@ where
                 },
             );
 
-            let legacy_tools = prepared
-                .request
-                .legacy_tool_declarations()
-                .map(<[_]>::to_vec);
+            let legacy_tools = prepared.request.frozen_mcp_declarations();
             let (response, assistant_state) = self
                 .sample_step(turn_id, step_id, prepared, cancellation)
                 .await?;
@@ -1576,23 +1574,29 @@ where
             return false;
         }
         if let Some(snapshot) = latest_world_state(history) {
-            return snapshot.tool_catalog.is_some()
-                || snapshot.tool_prefix.is_some()
-                || self.pending_tool_prefix.is_some();
+            return !snapshot.dispatches_mcp_tools()
+                && (snapshot.tool_catalog.is_some()
+                    || snapshot.tool_prefix.is_some()
+                    || self.pending_tool_prefix.is_some());
         }
         // The first input and any explicit Skills may be durable before sampling.
         // Older windows containing a model exchange keep their original projection.
         self.pending_tool_prefix.is_some() || history.iter().all(first_request_input)
     }
 
-    fn capture_tool_prefix(&mut self) {
-        self.pending_tool_prefix = Some(
-            self.tool_executor
-                .specifications()
-                .iter()
-                .map(crate::world_state::WorldStateToolDeclaration::from_spec)
-                .collect(),
-        );
+    fn tool_prefix(
+        &self,
+        dispatch_mcp_tools: bool,
+    ) -> Vec<crate::world_state::WorldStateToolDeclaration> {
+        let mut tools = self.tool_executor.specifications();
+        if dispatch_mcp_tools {
+            tools.retain(|tool| !crate::tools::is_mcp_operation(tool.name()));
+            tools.push(crate::tools::mcp_dispatch_specification());
+        }
+        tools
+            .iter()
+            .map(crate::world_state::WorldStateToolDeclaration::from_spec)
+            .collect()
     }
 
     fn current_world_state(
@@ -1618,12 +1622,46 @@ where
         current.tool_prefix = previous
             .and_then(|state| state.tool_prefix.clone())
             .or_else(|| self.pending_tool_prefix.clone());
-        if self.incremental_tool_window(history) {
+        current.tool_prefix_replacements_blocked =
+            previous.is_some_and(|state| state.tool_prefix_replacements_blocked);
+        if current.dispatches_mcp_tools() {
+            let mcp_tools: Vec<_> = tools
+                .iter()
+                .filter(|tool| crate::tools::is_mcp_operation(tool.name()))
+                .cloned()
+                .collect();
+            current.set_tool_catalog(&mcp_tools);
+        } else if self.incremental_tool_window(history) {
+            current.tool_prefix_replacements_blocked = current.tool_prefix.is_some();
             current.set_tool_catalog(tools);
-        } else if let Some(previous) = previous {
-            // An incompatible model uses its ordinary declaration projection.
-            // Keep the accepted incremental baseline available when switching back.
-            current.tool_catalog.clone_from(&previous.tool_catalog);
+        } else {
+            if let Some(previous) = previous {
+                // Keep an accepted native catalog available when switching back.
+                current.tool_catalog.clone_from(&previous.tool_catalog);
+            }
+            if let Some(prefix) = &current.tool_prefix {
+                let unavailable: Vec<_> = tools
+                    .iter()
+                    .filter(|tool| crate::tools::is_mcp_operation(tool.name()))
+                    .filter(|tool| {
+                        !prefix.iter().any(|declared| {
+                            declared.name == tool.name()
+                                && declared.description == tool.description()
+                                && &declared.parameters == tool.parameters()
+                        })
+                    })
+                    .map(|tool| tool.name())
+                    .collect();
+                if !unavailable.is_empty() {
+                    current.sections.insert(
+                        crate::world_state::WorldStateSectionId::McpAvailability,
+                        format!(
+                            "These added or updated MCP tools are unavailable in this model window and can be declared in a new model window: {}",
+                            serde_json::json!(unavailable)
+                        ),
+                    );
+                }
+            }
         }
         // An executor without a host-state source need not publish an empty bootstrap.
         if current.sections.is_empty()

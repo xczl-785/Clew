@@ -146,18 +146,23 @@ where
         // Discovery may change while the summary is generated. Capture once after
         // its final refresh for replacement capacity, checkpoint and installation.
         let mut current = self.current_world_state().map_err(TurnError::from)?;
-        if self.model.supports_incremental_tool_declarations() {
+        if self.model.supports_mcp_tool_dispatch()
+            && self.tool_executor.mcp_runtime_view().is_some()
+        {
+            current.tool_prefix = Some(self.tool_prefix(true));
+            let mcp_tools: Vec<_> = self
+                .tool_executor
+                .specifications()
+                .into_iter()
+                .filter(|tool| crate::tools::is_mcp_operation(tool.name()))
+                .collect();
+            current.set_tool_catalog(&mcp_tools);
+        } else if self.model.supports_incremental_tool_declarations() {
             current.set_tool_catalog(&self.tool_executor.specifications());
         } else if latest_world_state(request.history())
             .is_some_and(|state| state.tool_prefix.is_some())
         {
-            current.tool_prefix = Some(
-                self.tool_executor
-                    .specifications()
-                    .iter()
-                    .map(crate::world_state::WorldStateToolDeclaration::from_spec)
-                    .collect(),
-            );
+            current.tool_prefix = Some(self.tool_prefix(false));
         }
         let world_state = (!current.sections.is_empty()
             || current.tool_catalog.is_some()

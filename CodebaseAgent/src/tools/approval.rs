@@ -376,6 +376,72 @@ impl ToolRegistry {
         Ok(())
     }
 
+    fn resolve_mcp_arguments<'a>(
+        &self,
+        name: &'a str,
+        arguments: &'a str,
+        context: &ToolCallContext<'_>,
+    ) -> Result<(std::borrow::Cow<'a, str>, std::borrow::Cow<'a, str>), ApprovalError> {
+        use std::borrow::Cow;
+
+        if name != super::MCP_DISPATCH_TOOL {
+            self.ensure_current_legacy_mcp_declaration(name, context)?;
+            return Ok((Cow::Borrowed(name), Cow::Borrowed(arguments)));
+        }
+        if !context.legacy_tools.is_some_and(|tools| {
+            tools
+                .iter()
+                .any(|tool| tool.name() == super::MCP_DISPATCH_TOOL)
+        }) {
+            return Err(ApprovalError::Forbidden);
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Dispatch {
+            tool: String,
+            arguments: serde_json::Map<String, serde_json::Value>,
+        }
+        let call: Dispatch = serde_json::from_str(arguments).map_err(|_| ApprovalError::Denied)?;
+        let catalog = context
+            .history
+            .iter()
+            .rev()
+            .find_map(|entry| match entry {
+                crate::HistoryEntry::WorldState(update) => {
+                    Some(update.snapshot.tool_catalog.as_deref())
+                }
+                _ => None,
+            })
+            .flatten();
+        let declared = catalog.and_then(|tools| tools.iter().find(|tool| tool.name == call.tool));
+        let is_current = super::is_mcp_operation(&call.tool)
+            && declared.is_some_and(|declared| {
+                self.mcp_specs().iter().any(|tool| {
+                    crate::world_state::WorldStateToolDeclaration::from_spec(tool) == *declared
+                })
+            });
+        if !is_current {
+            return Err(ApprovalError::Forbidden);
+        }
+        Ok((
+            Cow::Owned(call.tool),
+            Cow::Owned(serde_json::Value::Object(call.arguments).to_string()),
+        ))
+    }
+
+    fn mcp_action_payload(
+        name: &str,
+        arguments: &str,
+        invocation: &McpInvocation,
+    ) -> Result<serde_json::Value, ApprovalError> {
+        if name == super::MCP_DISPATCH_TOOL {
+            // Bind approval to the exact outer Call as well as the resolved target.
+            serde_json::from_str(arguments).map_err(|_| ApprovalError::Denied)
+        } else {
+            Ok(invocation.arguments.clone())
+        }
+    }
+
     pub(super) fn authorize_mcp(
         &self,
         name: &str,
@@ -386,13 +452,14 @@ impl ToolRegistry {
         let prepared = (|| {
             let (mcp, _, version) = self.mcp_access().ok_or(ApprovalError::Forbidden)?;
             let session = self.approvals.clone().ok_or(ApprovalError::Forbidden)?;
-            self.ensure_current_legacy_mcp_declaration(name, context)?;
-            let invocation = mcp_invocation(mcp, name, arguments)?;
+            let (target, target_args) = self.resolve_mcp_arguments(name, arguments, context)?;
+            let invocation = mcp_invocation(mcp, &target, &target_args)?;
+            let payload = Self::mcp_action_payload(name, arguments, &invocation)?;
             let scope = self.mcp_permission_scope(invocation.target.uses_network())?;
             let admission = invocation.admission();
             // Host-owned and opaque. A remembered approval cannot transfer to
             // a new connection exposing the same alias and arguments.
-            let action = Action::new(name, invocation.arguments, Some(invocation.reason), false)
+            let action = Action::new(name, payload, Some(invocation.reason), false)
                 .with_policy_version(version)
                 .with_permission_scope(scope)
                 .with_context(action_context(context.history))
@@ -416,8 +483,9 @@ impl ToolRegistry {
     ) -> ToolJob {
         let prepared = (|| {
             let (mcp, broker, version) = self.mcp_access().ok_or(ApprovalError::Forbidden)?;
-            self.ensure_current_legacy_mcp_declaration(name, context)?;
-            let invocation = mcp_invocation(mcp, name, arguments)?;
+            let (target, target_args) = self.resolve_mcp_arguments(name, arguments, context)?;
+            let invocation = mcp_invocation(mcp, &target, &target_args)?;
+            let payload = Self::mcp_action_payload(name, arguments, &invocation)?;
             let scope = self.mcp_permission_scope(invocation.target.uses_network())?;
             let action = authorization.action();
             if authorization.is_forced_ask()
@@ -425,7 +493,7 @@ impl ToolRegistry {
                 || authorization.version() != version
                 || authorization.identity() != &mcp_action_identity(context)
                 || action.tool_name() != name
-                || action.arguments() != &invocation.arguments
+                || action.arguments() != &payload
                 || action.reason() != Some(invocation.reason.as_str())
                 || action.additional_permissions()
                 || action.permission_scope() != Some(&scope)
@@ -435,7 +503,7 @@ impl ToolRegistry {
             }
             // The Worker consumes the real token; a resource snapshot already
             // owns the exact approved target, not a model-supplied URI.
-            let approved_args = action.arguments().to_string();
+            let approved_args = invocation.arguments.to_string();
             let runtime =
                 tokio::runtime::Handle::try_current().map_err(|_| ApprovalError::Forbidden)?;
             Ok((

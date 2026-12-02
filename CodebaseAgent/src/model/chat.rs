@@ -54,7 +54,13 @@ pub(super) fn to_genai_request_with_reasoning(
         match entry {
             Entry::Summary(text) => compaction_summary = Some(text),
             Entry::Host(text) => messages.push(ChatMessage::system(text)),
-            Entry::ToolCatalog(_) => {}
+            Entry::ToolCatalog { delta, .. } => {
+                if request.dispatches_mcp_tools()
+                    && let Some(notice) = super::history_projection::mcp_catalog_notice(&delta)
+                {
+                    messages.push(ChatMessage::system(notice));
+                }
+            }
             Entry::User(text) => messages.push(ChatMessage::user(text)),
             Entry::Output {
                 id, name, content, ..

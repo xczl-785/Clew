@@ -445,6 +445,7 @@ mod tests {
             )]),
             tool_catalog: None,
             tool_prefix: None,
+            tool_prefix_replacements_blocked: false,
         }
         .full_update();
         let mut history = InMemoryHistory::new();
