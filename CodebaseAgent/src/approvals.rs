@@ -316,6 +316,11 @@ impl ApprovalBroker {
         (state.mode, state.version)
     }
 
+    pub fn mode_status(&self) -> (ApprovalMode, u64, bool) {
+        let state = self.shared.state.lock().unwrap();
+        (state.mode, state.version, state.reviewer.is_some())
+    }
+
     pub fn bind_mode_store(&self, store: crate::ThreadPermissionStore) {
         let mut state = self.shared.state.lock().unwrap();
         assert_eq!(state.mode, store.mode());
@@ -334,12 +339,46 @@ impl ApprovalBroker {
 
     pub fn set_mode(&self, mode: ApprovalMode) -> Result<(), String> {
         let mut state = self.shared.state.lock().unwrap();
-        if let Some(store) = &state.mode_store {
-            store.set_mode(mode).map_err(|error| format!("{error:?}"))?;
-        }
-        Self::update_state_policy(&mut state, Some(mode), None);
+        Self::persist_mode(&mut state, mode).map_err(|error| format!("{error:?}"))?;
         drop(state);
         self.shared.changed.notify_waiters();
+        Ok(())
+    }
+
+    /// Apply a selection against the version that was presented to the user.
+    pub fn set_mode_at_version(
+        &self,
+        mode: ApprovalMode,
+        version: u64,
+    ) -> Result<(ApprovalMode, u64, bool), &'static str> {
+        let mut state = self.shared.state.lock().unwrap();
+        if state.version != version {
+            return Err("stale_permission_mode");
+        }
+        let auto_available = state.reviewer.is_some();
+        if mode == ApprovalMode::Auto && !auto_available {
+            return Err("permission_reviewer_unavailable");
+        }
+        if state.mode == mode {
+            return Ok((mode, version, auto_available));
+        }
+        if state.pending.values().any(|pending| {
+            pending.request.mode == ApprovalMode::Ask && !pending.cancellation.is_cancelled()
+        }) {
+            return Err("approval_pending");
+        }
+        Self::persist_mode(&mut state, mode).map_err(|_| "permission_save_failed")?;
+        let status = (state.mode, state.version, auto_available);
+        drop(state);
+        self.shared.changed.notify_waiters();
+        Ok(status)
+    }
+
+    fn persist_mode(state: &mut State, mode: ApprovalMode) -> Result<(), crate::ThreadStoreError> {
+        if let Some(store) = &state.mode_store {
+            store.set_mode(mode)?;
+        }
+        Self::update_state_policy(state, Some(mode), None);
         Ok(())
     }
 
@@ -905,6 +944,44 @@ mod turn_reviewer_tests {
             Some("review isolation test".into()),
             true,
         )
+    }
+
+    #[tokio::test]
+    async fn versioned_mode_changes_preserve_manual_ask_priority() {
+        let broker = ApprovalBroker::new(ApprovalMode::Ask, 3);
+        let (_, version, _) = broker.mode_status();
+        assert_eq!(
+            broker.set_mode_at_version(ApprovalMode::Auto, version),
+            Err("permission_reviewer_unavailable")
+        );
+
+        let session = broker.session("thread", "session");
+        let cancellation = TurnCancellation::new();
+        let mut waiting = Box::pin(session.authorize(
+            identity("session", 1),
+            action("pending"),
+            AdmissionDecision::NeedsApproval,
+            &cancellation,
+        ));
+        assert!(waiting.as_mut().now_or_never().is_none());
+        assert_eq!(
+            broker.set_mode_at_version(ApprovalMode::FullAccess, version),
+            Err("approval_pending")
+        );
+        assert_eq!(broker.mode_status(), (ApprovalMode::Ask, version, false));
+        let request_id = broker.pending()[0].request_id;
+        broker.respond(request_id, Decision::Approved).unwrap();
+        waiting.await.unwrap().commit_start().unwrap();
+
+        let (mode, next_version, _) = broker
+            .set_mode_at_version(ApprovalMode::FullAccess, version)
+            .unwrap();
+        assert_eq!(mode, ApprovalMode::FullAccess);
+        assert_ne!(next_version, version);
+        assert_eq!(
+            broker.set_mode_at_version(ApprovalMode::Ask, version),
+            Err("stale_permission_mode")
+        );
     }
 
     #[tokio::test]

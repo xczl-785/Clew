@@ -217,6 +217,17 @@ test("startup args preserve the normal default and the exact managed resume pref
     profile,
   ]);
   const resume = sessionArgs(repo, id, profile);
+  assert.deepEqual(sessionArgs(repo, undefined, profile, "auto"), [
+    "app-server",
+    "--stdio",
+    "--repo",
+    repo,
+    "--profile",
+    profile,
+    "--permission-mode",
+    "auto",
+  ]);
+  assert.deepEqual(sessionArgs(repo, id, profile, "auto"), resume);
   assert.deepEqual(resume, [
     "app-server",
     "--stdio",
@@ -417,7 +428,7 @@ const script = `const rl=require('node:readline').createInterface({input:process
 rl.on('line',x=>{const {id,command:c}=JSON.parse(x);if(c.method==='hello_identity'){emit({kind:'response',id,result:{Ok:{version:1,restored:null,repo:process.cwd(),thread:null}}})}else if(c.method==='close'){emit({kind:'response',id,result:{Ok:{closed:true}}});process.stdout.write('',()=>process.exit(0))}
 else if(c.method==='ping'){const i=c.i;setTimeout(()=>emit({kind:'response',id,result:{Ok:{i}}}),3-i)}
 else if(c.method==='gap'){emit({kind:'event',seq:7,event:{type:'turn_started'}})}
-else if(c.method==='start'){emit({kind:'event',seq:1,event:{type:'turn_started'}});emit({kind:'event',seq:0,event:{type:'preview'}});emit({kind:'approval',request:{request_id:9}});emit({kind:'response',id,result:{Ok:{accepted:true}}})}
+else if(c.method==='start'){emit({kind:'event',seq:1,event:{type:'turn_started'}});emit({kind:'event',seq:0,event:{type:'preview'}});emit({kind:'approval',request:{request_id:9}});emit({kind:'approval_invalidated',request_id:9});emit({kind:'event',seq:2,event:{type:'turn_result'}});emit({kind:'response',id,result:{Ok:{accepted:true}}})}
 else emit({kind:'response',id,result:{Err:'invalid_idle_command'}})});`;
 test("correlated concurrent replies; interleaved preview, Ask and required facts; real child exits", async () => {
   const frames: PublicFrame[] = [];
@@ -438,8 +449,12 @@ test("correlated concurrent replies; interleaved preview, Ask and required facts
     await p.ask({ method: "start" });
     assert.deepEqual(
       frames.map((v) => v.kind),
-      ["event", "event", "approval"],
+      ["event", "event", "approval", "approval_invalidated", "event"],
     );
+    assert.deepEqual(frames[3], {
+      kind: "approval_invalidated",
+      request_id: 9,
+    });
     await p.close();
     assert.equal(p.child.exitCode, 0);
   } finally {

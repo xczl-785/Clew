@@ -464,3 +464,15 @@ test("live model projection tracks only reliable new turns of the same session",
   assert.equal(absent.observedModel.value, null);
   assert.equal(fromWire(newer, { kind: "disconnected" }).observedModel, null);
 });
+test("policy changes remove just the invalidated approval without a failure notice", () => {
+  const pending = {
+    ...initial(),
+    asks: [{ request_id: 7 }, { request_id: 8 }],
+  };
+  const next = fromWire(pending, {
+    kind: "approval_invalidated",
+    request_id: 7,
+  });
+  assert.deepEqual(next.asks, [{ request_id: 8 }]);
+  assert.equal(next.notice, pending.notice);
+});

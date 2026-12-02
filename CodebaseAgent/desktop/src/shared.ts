@@ -229,6 +229,7 @@ export type PublicFrame =
   | { kind: "event"; seq: number; event: Body }
   | { kind: "approval"; request: Ask }
   | { kind: "approval_failed"; request_id: number; reason: string }
+  | { kind: "approval_invalidated"; request_id: number }
   | { kind: "disconnected"; reason: string };
 export type Notice = { id: string; frame: PublicFrame };
 export type Session = {
@@ -239,6 +240,13 @@ export type Session = {
   workingModel?: WorkingModel;
 };
 export type Decision = "once" | "deny" | "abort";
+export type PermissionMode = "ask" | "auto" | "full_access";
+export type PermissionState = {
+  mode: PermissionMode;
+  version: number;
+  autoAvailable: boolean;
+};
+export type DraftPermission = { mode: PermissionMode; confirmation?: string };
 export type DesktopSources = {
   platform: string;
   sharedConfig: string | null;
@@ -484,7 +492,19 @@ export interface DesktopAPI {
     projectId: string,
     threadId?: string,
     profile?: string,
+    permission?: DraftPermission,
   ): Promise<Session>;
+  threadPermission(
+    projectId: string,
+    threadId: string,
+  ): Promise<{ mode: PermissionMode }>;
+  sessionPermission(id: string): Promise<PermissionState>;
+  chooseDraftPermission(mode: PermissionMode): Promise<DraftPermission>;
+  setSessionPermission(
+    id: string,
+    mode: PermissionMode,
+    version: number,
+  ): Promise<{ state: PermissionState; choice: DraftPermission }>;
   selectModel(
     id: string,
     profile: string,
@@ -495,6 +515,7 @@ export interface DesktopAPI {
     id: string,
     text: string,
     skills?: DesktopSkillReference[],
+    draftPermission?: DraftPermission,
   ): Promise<void>;
   steer(
     id: string,

@@ -2742,6 +2742,13 @@ impl SessionFactory {
             .map(|(permissions, _, _)| permissions)
     }
 
+    pub(crate) fn session_initial_approval_mode(
+        &self,
+        history_path: &Path,
+    ) -> Result<codebase_agent::approvals::ApprovalMode, SessionPreparationError> {
+        self.session_policy(history_path).map(|(_, mode, _)| mode)
+    }
+
     fn session_policy(
         &self,
         history_path: &Path,

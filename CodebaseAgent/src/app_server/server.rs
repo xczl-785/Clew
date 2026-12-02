@@ -349,6 +349,16 @@ pub(super) trait SessionLifecycle<M, T, C> {
     fn working_model(&self) -> Option<Value> {
         None
     }
+    fn draft_permission_state(&self) -> Result<Value, &'static str> {
+        Err("permission_unavailable")
+    }
+    fn set_draft_permission_mode(
+        &mut self,
+        _mode: ApprovalMode,
+        _version: u64,
+    ) -> Result<Value, &'static str> {
+        Err("permission_unavailable")
+    }
 
     async fn select_model(
         &mut self,
@@ -467,6 +477,25 @@ where
                 transport.response(request.id, result)?;
             }
             Command::Ping => transport.response(request.id, Ok(json!({"busy":false})))?,
+            Command::PermissionState => {
+                let result = match port.as_ref() {
+                    Some(port) => permission_state(port.approvals().as_ref()),
+                    None => lifecycle.draft_permission_state(),
+                };
+                transport.response(request.id, result)?;
+            }
+            Command::SetPermissionMode { mode, version } => {
+                let result = match port.as_ref() {
+                    Some(port) => set_permission_mode(
+                        port.approvals().as_ref(),
+                        &mut approvals,
+                        mode,
+                        version,
+                    ),
+                    None => lifecycle.set_draft_permission_mode(mode, version),
+                };
+                transport.response(request.id, result)?;
+            }
             Command::Approval {
                 request_id,
                 decision,
@@ -684,6 +713,9 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                     Command::Steer {turn,input_id,text,skills} => input_for_turn(&steer, turn, input_id, text, &skills, skills_session.as_ref()),
                     Command::Interrupt {turn} =>
                         interrupt(&steer, &escape, turn),
+                    Command::PermissionState => permission_state(approval.as_ref()),
+                    Command::SetPermissionMode { mode, version } =>
+                        set_permission_mode(approval.as_ref(), approvals, mode, version),
                     Command::Approval {request_id,decision} =>
                         answer(approval.as_ref(), approvals, request_id, decision),
                     Command::Start { .. } | Command::SelectModel { .. } => Err("turn_busy"),
@@ -747,6 +779,36 @@ fn interrupt(
 struct PendingApproval {
     request: ApprovalRequest,
     delivery: Option<(tokio::time::Instant, oneshot::Receiver<()>)>,
+    invalidated: bool,
+}
+
+pub(super) fn permission_view((mode, version, auto_available): (ApprovalMode, u64, bool)) -> Value {
+    json!({"mode":mode,"version":version,"autoAvailable":auto_available})
+}
+
+fn permission_state(approval: Option<&ApprovalPort>) -> Result<Value, &'static str> {
+    approval
+        .map(|approval| permission_view(approval.mode_status()))
+        .ok_or("permission_unavailable")
+}
+
+fn set_permission_mode(
+    approval: Option<&ApprovalPort>,
+    sent: &mut BTreeMap<u64, PendingApproval>,
+    mode: ApprovalMode,
+    version: u64,
+) -> Result<Value, &'static str> {
+    let approval = approval.ok_or("permission_unavailable")?;
+    let status = approval.set_mode_at_version(mode, version)?;
+    if status.1 != version {
+        for old in sent
+            .values_mut()
+            .filter(|old| old.request.version < status.1)
+        {
+            old.invalidated = true;
+        }
+    }
+    Ok(permission_view(status))
 }
 
 fn publish_approvals(
@@ -754,6 +816,25 @@ fn publish_approvals(
     approval: Option<&ApprovalPort>,
     sent: &mut BTreeMap<u64, PendingApproval>,
 ) -> io::Result<()> {
+    // Put withdrawals behind the original cards on the same lane. When the
+    // lane is full the next tick retries without blocking approval replies.
+    while let Some(request_id) = sent
+        .iter()
+        .find_map(|(id, old)| old.invalidated.then_some(*id))
+    {
+        let slot = match transport.approvals.try_reserve() {
+            Ok(slot) => slot,
+            Err(mpsc::error::TrySendError::Full(_)) => return Ok(()),
+            Err(mpsc::error::TrySendError::Closed(_)) => {
+                return Err(wire::invalid("writer_closed"));
+            }
+        };
+        slot.send(Outbound {
+            frame: Frame::ApprovalInvalidated { request_id },
+            written: None,
+        });
+        sent.remove(&request_id);
+    }
     let Some(approval) = approval else {
         return Ok(());
     };
@@ -814,6 +895,7 @@ fn publish_approvals(
                 PendingApproval {
                     request,
                     delivery: Some((tokio::time::Instant::now() + WRITE_DEADLINE, received)),
+                    invalidated: false,
                 },
             );
         }
@@ -828,6 +910,9 @@ fn answer(
     decision: HumanDecision,
 ) -> Result<Value, &'static str> {
     let pending = sent.get_mut(&id).ok_or("unknown_approval")?;
+    if pending.invalidated {
+        return Err("stale_approval");
+    }
     if let Some((deadline, written)) = pending.delivery.as_mut() {
         if tokio::time::Instant::now() >= *deadline {
             return Err("approval_delivery_expired");

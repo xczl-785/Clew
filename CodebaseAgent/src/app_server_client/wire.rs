@@ -38,6 +38,11 @@ pub enum Command {
         #[serde(default)]
         reasoning: Option<crate::ReasoningPolicy>,
     },
+    PermissionState,
+    SetPermissionMode {
+        mode: crate::approvals::ApprovalMode,
+        version: u64,
+    },
     Ping,
     Start {
         input_id: String,
@@ -94,6 +99,9 @@ pub enum Frame {
     ApprovalFailed {
         request_id: u64,
         reason: String,
+    },
+    ApprovalInvalidated {
+        request_id: u64,
     },
 }
 

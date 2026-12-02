@@ -12,12 +12,16 @@ import React, {
 } from "react";
 import { createPortal } from "react-dom";
 import type {
+  PermissionMode,
   Project,
   Settings,
   WorkingModel,
   WorkingReasoning,
 } from "../shared";
-import { accountCredentialProblem } from "../model-credential";
+import {
+  accountCredentialProblem,
+  launchableCredential,
+} from "../model-credential";
 import { Icon } from "./parts";
 import { formatReference } from "./Extensions";
 import {
@@ -54,6 +58,14 @@ type Props = {
   opening: boolean;
   workingModel?: WorkingModel;
   running: boolean;
+  permissionMode?: PermissionMode;
+  permissionThread: boolean;
+  permissionLive: boolean;
+  permissionAutoAvailable?: boolean;
+  permissionPending: boolean;
+  permissionReadFailed: boolean;
+  retryPermission: () => void;
+  choosePermission: (mode: PermissionMode) => Promise<void>;
   selectModel: (
     id: string,
     revision: string,
@@ -286,6 +298,14 @@ export function ComposerToolbar({
   opening,
   workingModel,
   running,
+  permissionMode,
+  permissionThread,
+  permissionLive,
+  permissionAutoAvailable,
+  permissionPending,
+  permissionReadFailed,
+  retryPermission,
+  choosePermission,
   selectModel,
   onProject,
   onOpenProject,
@@ -353,31 +373,6 @@ export function ComposerToolbar({
       if (!sharedSettings) void readSettings();
     }
   }, [locked, connected, readSettings, sharedSettings]);
-  const save = async (write: (version: string) => Promise<Settings>) => {
-    if (!settings || occupied.current || reading) return;
-    occupied.current = true;
-    const revision = ++seq.current;
-    setSaving(true);
-    setProblem("");
-    try {
-      const actual = await write(settings.version);
-      if (revision === seq.current) setSettings(actual);
-    } catch (e) {
-      if (!/\bconfirmation_cancelled\b/.test(String(e))) {
-        if (revision === seq.current) setProblem(settingIssue(e, false));
-        // Never retry a write automatically, particularly a permission change.
-        try {
-          const latest = await window.cba.settings(project.id);
-          if (revision === seq.current) setSettings(latest);
-        } catch {
-          if (revision === seq.current) setSettings(null);
-        }
-      }
-    } finally {
-      if (revision === seq.current) setSaving(false);
-      occupied.current = false;
-    }
-  };
   const close = (focus = false) => {
     const anchor = opened?.anchor;
     show(undefined);
@@ -404,7 +399,48 @@ export function ComposerToolbar({
         ? "开启（未指定档位）"
         : reasoningLabel(activeEffort);
   const modelLabel = shown?.name || "模型";
-  const permissionLabel = permissionModeLabel(settings?.permission);
+  const currentPermission =
+    permissionMode ??
+    (!permissionThread && !permissionLive && settings
+      ? knownPermission(settings.permission)
+        ? settings.permission
+        : "ask"
+      : undefined);
+  const permissionLabel = permissionModeLabel(currentPermission);
+  const permissionTitle = permissionThread ? "会话权限" : "新会话权限";
+  const autoAvailable =
+    permissionAutoAvailable ??
+    launchableCredential(sharedProfile?.credentialStatus);
+  const applyPermission = async (mode: PermissionMode) => {
+    if (occupied.current || waiting || permissionPending) return;
+    occupied.current = true;
+    setSaving(true);
+    setProblem("");
+    try {
+      await choosePermission(mode);
+      if (mounted.current) close(true);
+    } catch (error) {
+      if (!mounted.current || /\bconfirmation_cancelled\b/.test(String(error)))
+        return;
+      const code = String(error);
+      setProblem(
+        /\bapproval_pending\b/.test(code)
+          ? "请先处理当前审批请求。"
+          : /\b(?:auto_reviewer_unavailable|permission_reviewer_unavailable)\b/.test(
+                code,
+              )
+            ? "当前模型没有可用的自动审核器。"
+            : /\b(?:stale_version|version_conflict|stale_permission_mode)\b/.test(
+                  code,
+                )
+              ? "会话权限已变化。请核对当前权限后重试。"
+              : "未能更改会话权限。",
+      );
+    } finally {
+      if (mounted.current) setSaving(false);
+      occupied.current = false;
+    }
+  };
   const applyChoice = async (id: string, reasoning?: WorkingReasoning) => {
     if (!settings || occupied.current || reading || running || waiting) return;
     occupied.current = true;
@@ -455,10 +491,7 @@ export function ComposerToolbar({
   }, [locked, connected, settings, sharedProfile, onModelSetupState]);
   const launchLabel = "选择模型";
   const menu =
-    locked ||
-    ((opened?.type === "project" || opened?.type === "permission") && !fresh)
-      ? undefined
-      : opened;
+    locked || (opened?.type === "project" && !fresh) ? undefined : opened;
   const trigger = (name: Popup, label: string) => ({
     type: "button" as const,
     "data-testid": "composer-" + name,
@@ -471,7 +504,14 @@ export function ComposerToolbar({
       if (menu?.type === name) close(true);
       else {
         show({ type: name, anchor: e.currentTarget });
-        if (name === "model" || name === "reasoning" || name === "permission")
+        setProblem("");
+        if (name === "permission" && (permissionLive || permissionThread))
+          retryPermission();
+        if (
+          name === "model" ||
+          name === "reasoning" ||
+          (name === "permission" && !settings)
+        )
           void readSettings();
       }
     },
@@ -522,14 +562,14 @@ export function ComposerToolbar({
           )}
         </div>
       )}
-      {reading && (
+      {reading && menu?.type !== "permission" && (
         <p className="compose-popup-note" role="status">
           正在读取本机配置…
         </p>
       )}
       {saving && (
         <p className="compose-popup-save" role="status">
-          正在保存共享配置…
+          {menu?.type === "permission" ? "正在更改权限…" : "正在保存共享配置…"}
         </p>
       )}
     </>
@@ -562,21 +602,20 @@ export function ComposerToolbar({
               <Icon n="down" size={12} />
             </button>
           )}
-          {fresh && (
-            <button
-              {...trigger(
-                "permission",
-                permissionLabel
-                  ? "新会话默认权限 · " + permissionLabel
-                  : "新会话默认权限",
-              )}
-              className="compose-control compose-permission-control"
-              data-permission={settings?.permission}
-            >
-              <span>{permissionLabel ?? "默认权限"}</span>
-              <Icon n="down" size={12} />
-            </button>
-          )}
+          <button
+            {...trigger(
+              "permission",
+              permissionLabel
+                ? permissionTitle + " · " + permissionLabel
+                : permissionTitle,
+            )}
+            className="compose-control compose-permission-control"
+            data-permission={currentPermission}
+            disabled={permissionPending || waiting}
+          >
+            <span>{permissionLabel ?? "权限"}</span>
+            <Icon n="down" size={12} />
+          </button>
           {phase}
         </div>
       )}
@@ -638,7 +677,7 @@ export function ComposerToolbar({
               project: "本地项目",
               model: "模型配置",
               reasoning: "思考等级",
-              permission: "新会话默认权限",
+              permission: permissionTitle,
             }[menu.type]
           }
           id={id}
@@ -798,20 +837,25 @@ export function ComposerToolbar({
           )}
           {menu.type === "permission" && (
             <div className="compose-popup-form">
-              <p>
-                与 CLI/TUI
-                共享，只影响之后新建的会话，不改变当前连接或恢复的旧会话。
-              </p>
-              {settings && knownPermission(settings.permission) && (
+              {permissionReadFailed ? (
+                <div className="compose-popup-problem" role="alert">
+                  <span>暂时无法读取会话权限。</span>
+                  <button type="button" onClick={retryPermission}>
+                    重新读取
+                  </button>
+                </div>
+              ) : currentPermission ? (
                 <PermissionChoices
-                  current={settings.permission}
-                  waiting={reading || saving || waiting}
-                  onChoose={(mode) =>
-                    void save((version) =>
-                      window.cba.setPermission(project.id, mode, version),
-                    )
-                  }
+                  current={currentPermission}
+                  waiting={saving || waiting || permissionPending}
+                  autoAvailable={autoAvailable}
+                  title={permissionTitle}
+                  onChoose={(mode) => void applyPermission(mode)}
                 />
+              ) : (
+                <p className="compose-popup-note" role="status">
+                  正在读取权限…
+                </p>
               )}
             </div>
           )}

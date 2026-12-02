@@ -111,7 +111,10 @@ const inbox = () => page.getByLabel("会话记录", { exact: true });
 const modelDialog = () =>
   page.getByRole("dialog", { name: "模型配置", exact: true });
 const permDialog = () =>
-  page.getByRole("dialog", { name: "新会话默认权限", exact: true });
+  page.getByRole("dialog", {
+    name: stage === "after" ? "新会话权限" : "新会话默认权限",
+    exact: true,
+  });
 const exactOption = (control, value) =>
   control.locator('[data-value="' + value + '"]');
 const emit = (name, data = {}) => {
@@ -697,7 +700,12 @@ try {
   }
   const threadId = await seedHistory();
   assert((await config()).models.default_profile === a);
-  assert.equal(await opener("permission").count(), 0);
+  if (stage === "after")
+    assert.match(
+      await opener("permission").getAttribute("aria-label"),
+      /^会话权限/,
+    );
+  else assert.equal(await opener("permission").count(), 0);
   assert.equal(await opener("project").count(), 0);
   for (const v of [...frames].reverse()) {
     await setWindow(v.width, v.height, v.theme);
@@ -712,7 +720,7 @@ try {
   assert.deepEqual(errors, []);
   assert.deepEqual(f.errors, []);
   emit(
-    "only the synthetic fixture first turn sent; saved original ID keeps model scope and has no new-default permissions control",
+    "only the synthetic fixture first turn sent; saved original ID keeps its own model and permission scope",
     {
       durableIdPresent: !!threadId,
       requestCount: f.seen.length + betaCalls.length,

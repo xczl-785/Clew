@@ -5,6 +5,7 @@
 - 版本 1 内部 JSON Lines 协议，首握手用 `hello` 或 `hello_identity`，请求 ID 单连接递增。普通握手可带有限恢复摘要；`hello_identity` 只返回版本、已绑定项目路径和既有持久线程 ID，新会话首问前 ID 为空。其余协议入口为 `ping/start/steer/interrupt/approval/close/file_candidates`，见 [`wire::Command`](../../src/app_server_client/wire.rs)。可按 ID 等待多个请求，同一会话仍只执行一轮；不承诺兼容 Codex wire 或实现全部 TUI 命令。
 - `start/steer` 返回接纳不等于持久写入；`input_recorded/assistant_committed/turn_completed` 等有序事件是显示事实。正序序号属于当前传输，不是持久游标；暂时内容预览序号为零，可降级。恢复摘要为首个握手的有限帧，不提供活跃重订阅或大历史分页。
 - 审批是既有 Ask broker 的呈现和答复路由，不多授予权限。输送失败不放行；服务器提供单次允许、拒绝或中止，不通过这个初版入口新增或持久化授权。断开会关闭进程内执行与待审范围，不会给未完成轮伪造取消事实。
+- `permission_state` 返回当前档位、策略版本和自动审核可用性。`set_permission_mode` 按所读版本更新已连接会话的 Thread 档位，人工待审时会拒绝切档。策略变更后，过期审批通过 `approval_invalidated` 撤下。新会话可带 `--permission-mode` 初值，首发前更改只作用于未建立 Thread 的会话。已有 Thread 的只读档位通过受限桌面数据入口读取。
 - 输入帧和请求在途有界，服务器分别限制响应、关键事件和 Ask 投递通道；客户端本地消费队列不加硬限。在完全断流或必达帧无法送出时终止连接，不静默丢必达事实或自动重连。归档实测、限制见[交付记录](../archive/2026-11-30-cba-stdio-transport-delivery.md)。
 
 `file_candidates` 只查询已绑定项目里的路径候选（可显式包含忽略项），不返回文件正文。桌面用此协议执行会话，用单独的受限入口读取目录、历史和设置；见[桌面能力](desktop-local.md)。

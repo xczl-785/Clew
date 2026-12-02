@@ -432,6 +432,9 @@ async fn terminal(client: &mut Client, budget: Duration) -> Vec<Value> {
                     }
                 }
                 Frame::Approval { request } => panic!("unexpected approval: {request}"),
+                Frame::ApprovalInvalidated { request_id } => {
+                    panic!("unexpected approval withdrawal: {request_id}")
+                }
                 Frame::ApprovalFailed { reason, .. } => {
                     panic!("approval transport failed: {reason}")
                 }

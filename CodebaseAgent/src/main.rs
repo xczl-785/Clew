@@ -217,7 +217,7 @@ async fn application_main() -> ExitCode {
         None
     } else {
         Some(
-            CliArguments::parse_localized(raw_arguments.clone(), &locale)
+            CliArguments::parse_with_stdio_options(raw_arguments.clone(), &locale, local_stdio)
                 .and_then(|arguments| arguments.resolve(data_root.as_ref().ok(), &locale)),
         )
     };
@@ -915,6 +915,7 @@ struct CliArguments {
     resume_id: Option<String>,
     debug_compact: bool,
     config_path: Option<String>,
+    initial_permission_mode: Option<codebase_agent::approvals::ApprovalMode>,
 }
 
 struct StartupTarget {
@@ -961,7 +962,16 @@ impl CliArguments {
         )
     }
 
+    #[cfg(test)]
     fn parse_localized(arguments: Vec<String>, locale: &LocaleSnapshot) -> Result<Self, String> {
+        Self::parse_with_stdio_options(arguments, locale, false)
+    }
+
+    fn parse_with_stdio_options(
+        arguments: Vec<String>,
+        locale: &LocaleSnapshot,
+        local_stdio: bool,
+    ) -> Result<Self, String> {
         let explicit_tui = arguments.first().is_some_and(|value| value == "tui");
         if let Some(command) = arguments
             .first()
@@ -978,6 +988,7 @@ impl CliArguments {
         let mut resume_id = None;
         let mut debug_compact = false;
         let mut config_path = None;
+        let mut initial_permission_mode = None;
         let mut index = usize::from(explicit_tui);
         while index < arguments.len() {
             match arguments[index].as_str() {
@@ -1035,6 +1046,20 @@ impl CliArguments {
                     debug_compact = true;
                     index += 1;
                 }
+                "--permission-mode" if local_stdio => {
+                    use codebase_agent::approvals::ApprovalMode;
+                    if initial_permission_mode.is_some() {
+                        return Err("duplicate_initial_permission_mode".into());
+                    }
+                    initial_permission_mode =
+                        Some(match arguments.get(index + 1).map(String::as_str) {
+                            Some("ask") => ApprovalMode::Ask,
+                            Some("auto") => ApprovalMode::Auto,
+                            Some("full_access") => ApprovalMode::FullAccess,
+                            _ => return Err("invalid_initial_permission_mode".into()),
+                        });
+                    index += 2;
+                }
                 value if value.starts_with("--") => {
                     return Err(locale.format(&messages::cli_option_unknown(value)));
                 }
@@ -1044,6 +1069,9 @@ impl CliArguments {
 
         if repository_root.is_some() && resume_id.is_some() {
             return Err(locale.format(&messages::cli_binding_exclusive()));
+        }
+        if resume_id.is_some() && initial_permission_mode.is_some() {
+            return Err("initial_permission_mode_requires_new_thread".into());
         }
         if index < arguments.len() {
             return Err(locale.format(&messages::cli_interactive_question()));
@@ -1066,6 +1094,7 @@ impl CliArguments {
             resume_id,
             debug_compact,
             config_path,
+            initial_permission_mode,
         })
     }
 }

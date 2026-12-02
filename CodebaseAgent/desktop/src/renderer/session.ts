@@ -215,6 +215,8 @@ export function fromWire(s: Live, input: unknown): Live {
       ],
     };
   }
+  if (f.kind === "approval_invalidated")
+    return { ...s, asks: s.asks.filter((a) => a.request_id !== f.request_id) };
   if (f.kind === "approval_failed")
     return {
       ...s,

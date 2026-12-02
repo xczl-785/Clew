@@ -39,6 +39,9 @@ import {
 import type {
   Decision,
   DesktopSkillReference,
+  DraftPermission,
+  PermissionMode,
+  PermissionState,
   PublicFrame,
   Session,
   ShellUI,
@@ -56,6 +59,8 @@ const bin = app.isPackaged
   : path.join(__dirname, "..", "resources", "bin", exe);
 const store = new DesktopStore(app.getPath("userData"));
 const sessions = new Map<string, Peer>();
+const unstartedSessions = new WeakSet<Peer>();
+const startingSessions = new WeakSet<Peer>();
 let projectFileQuery:
   { projectId: string; controller: AbortController } | undefined;
 
@@ -76,6 +81,7 @@ let flushRequest: { token: string; done: () => void } | null = null;
 let protectedKeyInput: ProtectedKeyInput | undefined;
 let notificationPreference = 0;
 let workbenchDocument = 0;
+let fullAccessGrant: { document: number; token: string } | undefined;
 let mcpHandlers: ReturnType<typeof createMcpSettingsHandlers> | undefined;
 
 function readyWorkbenchWindow(owner: BrowserWindow) {
@@ -173,16 +179,52 @@ function sendFrame(id: string, frame: PublicFrame) {
 function ownsThread(repo: string, id: string) {
   return query(bin, { op: "owns", repo, id }) as Promise<{ exists: boolean }>;
 }
+function permissionMode(value: unknown): PermissionMode {
+  if (value === "ask" || value === "auto" || value === "full_access")
+    return value;
+  throw Error("invalid_permission");
+}
+function permissionState(value: unknown): PermissionState {
+  const state = value as PermissionState | null;
+  if (
+    !state ||
+    !Number.isSafeInteger(state.version) ||
+    state.version < 0 ||
+    typeof state.autoAvailable !== "boolean"
+  )
+    throw Error("invalid_permission_state");
+  return {
+    mode: permissionMode(state.mode),
+    version: state.version,
+    autoAvailable: state.autoAvailable,
+  };
+}
+function validatedDraftPermission(permission: DraftPermission): PermissionMode {
+  const mode = permissionMode(permission?.mode);
+  if (
+    mode === "full_access" &&
+    (!fullAccessGrant ||
+      fullAccessGrant.document !== workbenchDocument ||
+      permission.confirmation !== fullAccessGrant.token)
+  )
+    throw Error("confirmation_cancelled");
+  return mode;
+}
 async function openSession(
   projectKey: unknown,
   thread?: unknown,
   requestedProfile?: unknown,
+  permission?: DraftPermission,
   ...extra: unknown[]
 ): Promise<Session> {
   if (extra.length) throw Error("invalid_session_request");
   const p = project(projectKey);
   const owner = win;
+  const document = workbenchDocument;
   const tid = thread === undefined ? undefined : threadId(thread);
+  if (tid && permission !== undefined) throw Error("invalid_session_request");
+  const mode =
+    permission === undefined ? undefined : validatedDraftPermission(permission);
   const finishSession = projectSessions.beginSession(p.id);
   let childOwnsReservation = false;
   const owns = (id: string) => ownsThread(p.path, id);
@@ -197,9 +239,15 @@ async function openSession(
             query(bin, { op: "settings", repo: p.path }),
           );
     if (closing || sessions.size >= 16) throw Error("session_limit");
+    if (
+      mode === "full_access" &&
+      (!owner || document !== workbenchDocument || !readyWorkbenchWindow(owner))
+    )
+      throw Error("confirmation_cancelled");
     const id = randomUUID(),
-      args = sessionArgs(p.path, tid, profile);
+      args = sessionArgs(p.path, tid, profile, mode);
     const child = new Peer(bin, args, p.path, (f) => {
+      if (f.kind === "event" && f.event.thread) unstartedSessions.delete(child);
       sendFrame(id, f);
       // The side effect is best-effort and never controls protocol handling.
       try {
@@ -207,6 +255,7 @@ async function openSession(
       } catch {}
     });
     sessions.set(id, child);
+    if (!tid) unstartedSessions.add(child);
     void child.done.then(() => {
       notifications.unbind(child);
       if (sessions.get(id) === child) sessions.delete(id);
@@ -323,6 +372,25 @@ function routes() {
     return (
       accepted && epoch === workbenchDocument && readyWorkbenchWindow(owner)
     );
+  };
+  const confirmFullAccess = async (owner: BrowserWindow | null) => {
+    if (
+      !owner ||
+      !(await confirmAction(owner, {
+        warning: true,
+        action: "启用完全访问",
+        message: "启用完全访问？",
+        detail:
+          "工具可以在无需逐次审批的情况下执行操作。此选择也适用于本次运行中之后新建的会话。",
+      }))
+    )
+      throw Error("confirmation_cancelled");
+  };
+  const rememberPermission = (mode: PermissionMode): DraftPermission => {
+    if (mode !== "full_access") return { mode };
+    if (fullAccessGrant?.document !== workbenchDocument)
+      fullAccessGrant = { document: workbenchDocument, token: randomUUID() };
+    return { mode, confirmation: fullAccessGrant.token };
   };
   const mcp = createMcpSettingsHandlers({
     owner: () => {
@@ -627,6 +695,49 @@ function routes() {
         version: text(version, 256),
       }),
     openSession,
+    threadPermission: (k, tid) =>
+      query(bin, {
+        op: "threadPermission",
+        repo: project(k).path,
+        id: threadId(tid),
+      }),
+    sessionPermission: async (id) =>
+      permissionState(await peer(id).ask({ method: "permission_state" })),
+    chooseDraftPermission: async (requested) => {
+      const mode = permissionMode(requested);
+      if (mode === "full_access") await confirmFullAccess(win);
+      return rememberPermission(mode);
+    },
+    setSessionPermission: async (id, requested, version) => {
+      const child = peer(id);
+      if (startingSessions.has(child)) throw Error("turn_busy");
+      const owner = win;
+      const document = workbenchDocument;
+      const mode = permissionMode(requested);
+      const current = permissionState(
+        await child.ask({ method: "permission_state" }),
+      );
+      if (current.version !== version) throw Error("stale_version");
+      if (current.mode === mode) throw Error("stale_version");
+      if (mode === "auto" && !current.autoAvailable)
+        throw Error("auto_reviewer_unavailable");
+      if (
+        !owner ||
+        !readyWorkbenchWindow(owner) ||
+        document !== workbenchDocument ||
+        peer(id) !== child
+      )
+        throw Error("session_not_active");
+      if (mode === "full_access") await confirmFullAccess(owner);
+      if (peer(id) !== child) throw Error("session_not_active");
+      if (startingSessions.has(child)) throw Error("turn_busy");
+      const state = permissionState(
+        await child.ask({ method: "set_permission_mode", mode, version }),
+      );
+      if (document !== workbenchDocument || !readyWorkbenchWindow(owner))
+        throw Error("session_not_active");
+      return { state, choice: rememberPermission(state.mode) };
+    },
     selectModel: (id, profile, revision, reasoning) => {
       if (
         reasoning !== undefined &&
@@ -651,21 +762,53 @@ function routes() {
             }),
       });
     },
-    send: async (id, s, selectedSkills) => {
+    send: async (id, s, selectedSkills, draftPermission) => {
       const p = peer(id);
       const input = text(s, 260000);
       const skills = skillReferences(selectedSkills);
-      const rejected = notifications.expectStart(p);
+      if (startingSessions.has(p)) throw Error("turn_busy");
+      const unstarted = unstartedSessions.has(p);
+      if (draftPermission !== undefined && !unstarted)
+        throw Error("invalid_session_request");
+      if (unstarted) startingSessions.add(p);
+      let rejected = () => {};
       try {
+        if (draftPermission !== undefined) {
+          // Model selection may have prepared this writer before a later
+          // workbench permission choice. Bind the selected draft mode before Start.
+          const document = workbenchDocument;
+          const owner = win;
+          const mode = validatedDraftPermission(draftPermission);
+          const current = permissionState(
+            await p.ask({ method: "permission_state" }),
+          );
+          if (
+            !owner ||
+            document !== workbenchDocument ||
+            !readyWorkbenchWindow(owner) ||
+            peer(id) !== p
+          )
+            throw Error("session_not_active");
+          if (mode !== current.mode)
+            await p.ask({
+              method: "set_permission_mode",
+              mode,
+              version: current.version,
+            });
+        }
+        rejected = notifications.expectStart(p);
         await p.ask({
           method: "start",
           input_id: randomUUID(),
           text: input,
           ...(skills.length ? { skills } : {}),
         });
+        unstartedSessions.delete(p);
       } catch (error) {
         rejected();
         throw error;
+      } finally {
+        startingSessions.delete(p);
       }
     },
     steer: async (id, t, s, selectedSkills) => {

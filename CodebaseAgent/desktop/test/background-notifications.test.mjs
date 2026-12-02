@@ -219,7 +219,7 @@ test("resume cannot change the durable thread or replay a saved Ask; fresh reque
   assert.equal(h.shown[1].closed, false);
 });
 
-test("failed, answered, terminal and disconnected approval tickets reject stale activations", async () => {
+test("failed, invalidated, answered, terminal and disconnected approval tickets reject stale activations", async () => {
   const h = harness();
   h.policy.setEnabled(true);
   h.send(
@@ -233,6 +233,8 @@ test("failed, answered, terminal and disconnected approval tickets reject stale 
   );
   assert.equal(h.shown.length, 4);
   h.send({ kind: "approval_failed", request_id: 4 });
+  h.send({ kind: "approval_invalidated", request_id: 6 });
+  assert.equal(h.shown[2].closed, true);
   h.policy.approvalDeciding(h.p, 5);
   h.send(event(2, "turn_finishing", facts()), approval(8));
   assert(h.shown.every((n) => n.closed));

@@ -1,6 +1,6 @@
 //! Per-Thread settings, independent of the active Agent's JSONL writer.
 use super::{JsonlThreadStore, ThreadStoreError};
-use crate::approvals::ApprovalMode;
+use crate::{RepositoryBinding, approvals::ApprovalMode};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, OpenOptions},
@@ -56,15 +56,42 @@ impl ThreadPermissionStore {
         Ok(owner)
     }
 
+    /// Observe a saved root Thread's mode without opening its history for writing.
+    pub fn observe_saved(
+        thread_path: &Path,
+        repository: &RepositoryBinding,
+        thread_id: &str,
+    ) -> Result<ApprovalMode, ThreadStoreError> {
+        let owner =
+            Self::owner_from_identity(thread_path, repository, thread_id, ApprovalMode::Ask)?;
+        let header = JsonlThreadStore::inspect_header(&owner.inner.thread_path)?;
+        if header.thread_id != thread_id || header.subagent_origin.is_some() {
+            return Err(ThreadStoreError::ThreadMismatch);
+        }
+        if &header.repository != repository {
+            return Err(ThreadStoreError::RepositoryMismatch);
+        }
+        Ok(owner.read()?.mode)
+    }
+
     fn owner(store: &JsonlThreadStore, mode: ApprovalMode) -> Result<Self, ThreadStoreError> {
-        let thread_path = fs::canonicalize(store.path()).map_err(io_error)?;
+        Self::owner_from_identity(store.path(), store.repository(), store.thread_id(), mode)
+    }
+
+    fn owner_from_identity(
+        thread_path: &Path,
+        repository: &RepositoryBinding,
+        thread_id: &str,
+        mode: ApprovalMode,
+    ) -> Result<Self, ThreadStoreError> {
+        let thread_path = fs::canonicalize(thread_path).map_err(io_error)?;
         let path = thread_path.with_extension("permissions.json");
-        super::ensure_state_outside_repository(&path, store.repository(), false)?;
+        super::ensure_state_outside_repository(&path, repository, false)?;
         Ok(Self {
             inner: Arc::new(PermissionFile {
                 thread_path,
                 path,
-                thread_id: store.thread_id().to_owned(),
+                thread_id: thread_id.to_owned(),
                 mode: Mutex::new(mode),
                 #[cfg(test)]
                 fail_replace: std::sync::atomic::AtomicBool::new(false),

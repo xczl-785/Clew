@@ -6,7 +6,7 @@ import React, {
   useState,
   type RefObject,
 } from "react";
-import type { Settings } from "../shared";
+import type { PermissionMode, Settings } from "../shared";
 import {
   accountCredentialProblem,
   launchableCredential,
@@ -16,7 +16,6 @@ import { reasoningLabel } from "./composer-reasoning";
 import "./composer-choice-popovers.css";
 
 type Profile = Settings["profiles"][number];
-export type PermissionMode = "ask" | "auto" | "full_access";
 const PERMISSIONS = [
   { id: "ask", title: "需要时询问", detail: "需要审批时询问你。" },
   { id: "auto", title: "自动审核", detail: "将审批请求交给自动审核。" },
@@ -385,10 +384,14 @@ export function EffortChoices({
 export function PermissionChoices({
   current,
   waiting,
+  autoAvailable,
+  title,
   onChoose,
 }: {
   current: PermissionMode;
   waiting: boolean;
+  autoAvailable: boolean;
+  title: string;
   onChoose: (mode: PermissionMode) => void;
 }) {
   const selected = useRef<HTMLButtonElement>(null);
@@ -397,7 +400,7 @@ export function PermissionChoices({
     <div
       className="compose-permission-options"
       role="group"
-      aria-label="新会话默认权限"
+      aria-label={title}
       data-testid="composer-default-permission"
       data-compose-arrow-scope
     >
@@ -410,16 +413,23 @@ export function PermissionChoices({
           ref={current === id ? selected : undefined}
           data-compose-autofocus={current === id || undefined}
           aria-pressed={current === id}
-          aria-disabled={waiting || undefined}
+          aria-disabled={
+            waiting || (id === "auto" && !autoAvailable) || undefined
+          }
           className="compose-choice-row"
           key={id}
           onClick={() => {
-            if (!waiting && current !== id) onChoose(id);
+            if (!waiting && current !== id && (id !== "auto" || autoAvailable))
+              onChoose(id);
           }}
         >
           <span className="compose-choice-copy">
             <b>{title}</b>
-            <small>{detail}</small>
+            <small>
+              {id === "auto" && !autoAvailable
+                ? "当前模型没有可用的自动审核器。"
+                : detail}
+            </small>
           </span>
           {current === id && <Icon n="check" size={15} />}
         </button>

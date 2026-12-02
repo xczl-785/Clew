@@ -358,12 +358,13 @@ try {
     await permission().focus();
     await page.keyboard.press("Enter");
     const popup = page.getByRole("dialog", {
-      name: "新会话默认权限",
+      name: "新会话权限",
       exact: true,
     });
     await popup.waitFor();
-    assert.equal(await by("composer-permission-option").count(), 3);
-    assert(await popup.getByText(/只影响之后新建的会话/).isVisible());
+    const options = by("composer-permission-option");
+    await options.first().waitFor();
+    assert.equal(await options.count(), 3);
     assert(
       await popup.evaluate((el) => {
         const r = el.getBoundingClientRect();
@@ -458,8 +459,8 @@ try {
     { wide: widePermission, narrow: narrowPermission },
   );
   await press(promptOne);
-  await permission().waitFor({ state: "hidden" });
   await page.getByText(answerOne, { exact: true }).waitFor();
+  assert.match(await permission().getAttribute("aria-label"), /^会话权限/);
   await trigger().waitFor();
   assert.match(await trigger().getAttribute("aria-label"), /最近输入容量估计/);
   await open();

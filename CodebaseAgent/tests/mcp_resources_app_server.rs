@@ -411,6 +411,7 @@ async fn terminal(client: &mut Client) -> bool {
                 Frame::Approval { .. } => {
                     panic!("unexpected second approval or forged target asked")
                 }
+                Frame::ApprovalInvalidated { .. } => panic!("unexpected approval withdrawal"),
                 Frame::ApprovalFailed { .. } => panic!("failed approval event"),
                 Frame::Response { .. } => panic!("client handles response correlation"),
             }

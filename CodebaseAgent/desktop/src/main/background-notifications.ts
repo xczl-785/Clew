@@ -124,7 +124,10 @@ export class BackgroundNotifications<Peer, Window> {
       this.unbind(peer);
       return;
     }
-    if (frame.kind === "approval_failed") {
+    if (
+      frame.kind === "approval_failed" ||
+      frame.kind === "approval_invalidated"
+    ) {
       const request = frame.request_id;
       if (!idNumber(request)) return;
       this.approvalDeciding(peer, request);

@@ -3,6 +3,7 @@ use codebase_agent::app_server_client::{
     Client,
     wire::{Command, Frame, MAX_FRAME, Request, SkillReference, VERSION, read_frame, write_frame},
 };
+use codebase_agent::approvals::ApprovalMode;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -288,6 +289,34 @@ async fn subprocess_request_correlation_and_stale_commands_without_a_model() {
             .unwrap()
     );
     assert!(hello["thread"].is_null());
+    let status = bounded(client.request(Command::PermissionState))
+        .await
+        .unwrap();
+    assert_eq!(status["mode"], "ask");
+    assert_eq!(status["autoAvailable"], false);
+    let version = status["version"].as_u64().unwrap();
+    let chosen = bounded(client.request(Command::SetPermissionMode {
+        mode: ApprovalMode::FullAccess,
+        version,
+    }))
+    .await
+    .unwrap();
+    assert_eq!(chosen["mode"], "full_access");
+    assert_ne!(chosen["version"], version);
+    assert!(
+        bounded(client.request(Command::SetPermissionMode {
+            mode: ApprovalMode::Ask,
+            version,
+        }))
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        bounded(client.request(Command::PermissionState))
+            .await
+            .unwrap(),
+        chosen
+    );
     let handle = client.handle();
     let (a, b) = bounded(async {
         tokio::join!(client.request(Command::Ping), handle.request(Command::Ping))
@@ -375,10 +404,18 @@ async fn slow_presentation_over_real_subprocess_preserves_replies_and_committed_
         let body = format!("data: {delta}\n\ndata: [DONE]\n\n");
         w.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
     });
-    let mut client = Client::spawn(fixture.process(), 2).unwrap();
+    let mut process = fixture.process();
+    process.args(["--permission-mode", "auto"]);
+    let mut client = Client::spawn(process, 2).unwrap();
     bounded(client.request(Command::Hello { version: VERSION }))
         .await
         .unwrap();
+    let draft = bounded(client.request(Command::PermissionState))
+        .await
+        .unwrap();
+    assert_eq!(draft["mode"], "auto");
+    assert_eq!(draft["autoAvailable"], true);
+    assert!(!fixture.has_thread());
     bounded(client.request(Command::FileCandidates {
         query: "editing".into(),
         include_ignored: false,
@@ -393,6 +430,20 @@ async fn slow_presentation_over_real_subprocess_preserves_replies_and_committed_
     .await
     .unwrap();
     bounded(arrival).await.unwrap();
+    let active = bounded(client.request(Command::PermissionState))
+        .await
+        .unwrap();
+    assert_eq!(active["mode"], "auto");
+    assert_eq!(active["autoAvailable"], true);
+    assert_ne!(active["version"], draft["version"]);
+    let active_version = active["version"].as_u64().unwrap();
+    let changed = bounded(client.request(Command::SetPermissionMode {
+        mode: ApprovalMode::FullAccess,
+        version: active_version,
+    }))
+    .await
+    .unwrap();
+    assert_eq!(changed["mode"], "full_access");
     assert_eq!(
         bounded(client.request(Command::FileCandidates {
             query: "inside-turn".into(),
@@ -459,14 +510,46 @@ async fn slow_presentation_over_real_subprocess_preserves_replies_and_committed_
     );
     assert_eq!(reliable[input].1["input_id"], "fixture-id");
     assert_eq!(reliable[answer].1["content"], "fixture response");
+    assert_eq!(
+        bounded(client.request(Command::PermissionState))
+            .await
+            .unwrap(),
+        changed
+    );
+    let thread = reliable[answer].1["thread"].as_str().unwrap();
+    let mut data = fixture
+        .command()
+        .arg("desktop-data")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let query = json!({"op":"threadPermission","repo":fixture.0.join("repo"),"id":thread});
+    data.stdin
+        .take()
+        .unwrap()
+        .write_all(query.to_string().as_bytes())
+        .await
+        .unwrap();
+    let output = bounded(data.wait_with_output()).await.unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        json!({"mode":"full_access"})
+    );
     bounded(client.request(Command::Close)).await.unwrap();
     bounded(client.close()).await.unwrap();
     bounded(fake_model).await.unwrap();
-    let thread = reliable[answer].1["thread"].as_str().unwrap();
     let restored = Client::spawn(fixture.process_for(Some(thread)), 2).unwrap();
     let reply = bounded(restored.request(Command::Hello { version: VERSION }))
         .await
         .unwrap();
+    assert_eq!(
+        bounded(restored.request(Command::PermissionState))
+            .await
+            .unwrap()["mode"],
+        "full_access"
+    );
     let history = reply["restored"]["conversation"].as_array().unwrap();
     assert_eq!(
         history

@@ -13,4 +13,6 @@
 
 8. **桌面归档。** 本窗口持有的空闲会话可以直接归档。存在活跃回合时，用户确认停止后才继续。桌面先完成它持有的会话释放，再请求共享目录归档，保留历史和本窗口草稿。其他客户端仍持有写锁时，由共享目录拒绝并提示占用。
 
+9. **桌面与 TUI 共用会话权限。** 桌面输入框的选档沿用[权限来源与切档规则](PERMISSION_EXECUTION_CONTRACT.md#权限来源与范围)，设置页管理全局默认。已有 Thread 的档位由 Rust 读取，修改必须绑定原 Thread 的写者。活跃回合使用当前 broker 及其策略版本。桌面确认完全访问后才提交选择，人工待审请求优先，已有批准不会转成新策略下的许可。切换结果以 Rust 回执为准。
+
 参照公开 [Codex 桌面功能](https://developers.openai.com/codex/app/features/)、[审阅](https://developers.openai.com/codex/app/review/) 与 App Server 的 Thread/Turn/Item 分工。工作区能力以 CBA 自身契约为准，不宣布与 Codex 服务协议兼容。

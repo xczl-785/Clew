@@ -15,6 +15,9 @@ import type {
   Settings,
   ShellUI,
   Decision,
+  DraftPermission,
+  PermissionMode,
+  PermissionState,
   NotificationTarget,
   WorkingModel,
   WorkingReasoning,
@@ -120,6 +123,8 @@ type View = {
   writerConflict?: boolean;
   /** Accepted selection of this active writer; not persisted by the desktop. */
   workingModel?: WorkingModel;
+  draftPermission?: DraftPermission;
+  permissionRevision?: number;
   busy?: boolean;
   modelSetupFailure?: boolean;
   error?: string;
@@ -254,6 +259,8 @@ function Conversation({
   openSkills,
   chooseWorkingModel,
   workbenchModel,
+  workbenchPermission,
+  choosePermission,
   projectOpening,
   composeFocus,
   consumeComposeFocus,
@@ -307,6 +314,11 @@ function Conversation({
     reasoning?: WorkingReasoning,
   ) => Promise<string | undefined>;
   workbenchModel?: WorkingModel;
+  workbenchPermission?: PermissionMode;
+  choosePermission: (
+    mode: PermissionMode,
+    current?: PermissionState | { mode: PermissionMode },
+  ) => Promise<void>;
   prev: () => void;
   historyBusy: boolean;
   queue: string[];
@@ -378,6 +390,51 @@ function Conversation({
       : s.contextCompaction?.active
         ? "正在压缩上下文"
         : undefined;
+  const permissionThread = v?.tid || s.thread || undefined;
+  const permissionSession = hasOwner ? v?.sid : undefined;
+  const permissionKey = lockedHistory
+    ? undefined
+    : (permissionSession ??
+      (permissionThread && v && byThread(v.pid, permissionThread)));
+  const [permissionRead, readPermission] = useState<{
+    key: string;
+    state?: PermissionState | { mode: PermissionMode };
+  }>();
+  const [permissionRetry, retryPermission] = useState(0);
+  useEffect(() => {
+    if (!v || !permissionKey || (!permissionSession && !permissionThread))
+      return;
+    let current = true;
+    const { pid } = v;
+    void Promise.resolve()
+      .then(() =>
+        permissionSession
+          ? api.sessionPermission(permissionSession)
+          : api.threadPermission(pid, permissionThread!),
+      )
+      .then(
+        (state) => {
+          if (current) readPermission({ key: permissionKey, state });
+        },
+        () => {
+          if (current) readPermission({ key: permissionKey });
+        },
+      );
+    return () => {
+      current = false;
+    };
+  }, [
+    v?.pid,
+    v?.workingModel,
+    v?.permissionRevision,
+    permissionKey,
+    permissionSession,
+    permissionThread,
+    permissionRetry,
+  ]);
+  const permission =
+    permissionRead?.key === permissionKey ? permissionRead?.state : undefined;
+  const draftPermission = v?.draftPermission?.mode ?? workbenchPermission;
   const canSubmit =
     !!project &&
     !lockedHistory &&
@@ -1176,6 +1233,25 @@ function Conversation({
                   workingModel={hasOwner ? v?.workingModel : workbenchModel}
                   running={running}
                   selectModel={chooseWorkingModel}
+                  permissionMode={
+                    (permissionThread ? undefined : draftPermission) ??
+                    permission?.mode
+                  }
+                  permissionThread={!!permissionThread}
+                  permissionLive={!!permissionSession}
+                  permissionAutoAvailable={
+                    (permission as PermissionState | undefined)?.autoAvailable
+                  }
+                  permissionPending={s.asks.length > 0}
+                  permissionReadFailed={
+                    !!permissionKey &&
+                    permissionRead?.key === permissionKey &&
+                    !permission
+                  }
+                  retryPermission={() => retryPermission((n) => n + 1)}
+                  choosePermission={(mode) =>
+                    choosePermission(mode, permission)
+                  }
                   onProject={chooseComposerProject}
                   onOpenProject={openComposerProject}
                   onSkills={() =>
@@ -1266,6 +1342,8 @@ function App() {
   // Like the live TUI process, later view launches can inherit the last accepted
   // choice. On cold startup only the shared Rust model resolver supplies it.
   const [workbenchModel, setWorkbenchModel] = useState<WorkingModel>();
+  const [workbenchPermission, setWorkbenchPermission] =
+    useState<DraftPermission>();
   const [hydrated, setHydrated] = useState(false),
     [focusConversation, setFocusConversation] = useState<{
       key: string;
@@ -2306,13 +2384,16 @@ function App() {
         origin.sid && live(origin.sid).status !== "closed"
           ? origin.sid
           : undefined;
+      const tid =
+        origin.tid || (origin.sid && live(origin.sid).thread) || undefined;
       const sid =
         active ||
         (openedId = (
           await api.openSession(
             origin.pid,
-            origin.tid || (origin.sid && live(origin.sid).thread) || undefined,
+            tid,
             profile,
+            tid ? undefined : (origin.draftPermission ?? workbenchPermission),
           )
         ).id);
       const result = await api.selectModel(sid, profile, revision, reasoning);
@@ -2368,6 +2449,74 @@ function App() {
       patchView(origin.key, (view) => ({ ...view, busy: false }));
     }
   };
+  const changeComposerPermission = async (
+    mode: PermissionMode,
+    observed?: PermissionState | { mode: PermissionMode },
+  ) => {
+    if (
+      !v ||
+      locks.current.has(v.key) ||
+      !canReadProject(v.pid) ||
+      (v.archiveState && v.archiveState !== "active")
+    )
+      throw Error("turn_busy");
+    const origin = v;
+    const current = live(origin.sid || "");
+    const active = current.status !== "closed" ? origin.sid : undefined;
+    const tid = origin.tid || current.thread;
+    if (tid && archiveJobs.current.has(byThread(v.pid, tid)))
+      throw Error("turn_busy");
+    if (active && current.asks.length) throw Error("approval_pending");
+    locks.current.add(origin.key);
+    let openedId: string | undefined;
+    try {
+      if (!active && !tid) {
+        const choice = await api.chooseDraftPermission(mode);
+        setWorkbenchPermission(choice);
+        patchView(origin.key, (view) => ({ ...view, draftPermission: choice }));
+        return;
+      }
+      if (!observed) throw Error("stale_version");
+      let sid = active;
+      if (!sid) {
+        const reopened = await api.openSession(
+          origin.pid,
+          tid,
+          workbenchModel?.profile,
+        );
+        sid = openedId = reopened.id;
+      }
+      const expected =
+        active && "version" in observed
+          ? observed
+          : await api.sessionPermission(sid);
+      if (expected.mode !== observed.mode) throw Error("stale_version");
+      const choice =
+        !tid && expected.mode === mode
+          ? await api.chooseDraftPermission(mode)
+          : (await api.setSessionPermission(sid, mode, expected.version))
+              .choice;
+      setWorkbenchPermission(choice);
+      patchView(origin.key, (view) => ({
+        ...view,
+        draftPermission: tid ? undefined : choice,
+      }));
+    } catch (error) {
+      if (isWriterConflict(errText(error)) && tid)
+        patchView(origin.key, (view) => ({ ...view, writerConflict: true }));
+      throw error;
+    } finally {
+      if (openedId) {
+        await api.release(openedId).catch(() => {});
+        forget(openedId);
+      }
+      patchView(origin.key, (view) => ({
+        ...view,
+        permissionRevision: (view.permissionRevision ?? 0) + 1,
+      }));
+      locks.current.delete(origin.key);
+    }
+  };
   const execute = async (text?: string) => {
     if (
       !v ||
@@ -2393,11 +2542,16 @@ function App() {
     }));
     try {
       let sid = origin.sid;
+      const tid = origin.tid || (sid && live(sid).thread) || undefined;
+      const draftPermission = tid
+        ? undefined
+        : (origin.draftPermission ?? workbenchPermission);
       if (!sid || live(sid).status === "closed") {
         const opened: Session = await api.openSession(
           origin.pid,
-          origin.tid || (sid && live(sid).thread) || undefined,
+          tid,
           workbenchModel?.profile,
+          draftPermission,
         );
         sid = opened.id;
         patchView(k, (o) => ({
@@ -2429,7 +2583,12 @@ function App() {
           )
             steeredSkills.current.set(sid, [...earlier, { text, skills }]);
         } else {
-          await api.send(sid, text, references);
+          await api.send(
+            sid,
+            text,
+            references,
+            l.thread ? undefined : draftPermission,
+          );
           steeredSkills.current.delete(sid);
           if (skills?.length)
             submittedSkills.current.set(sid, { text, skills });
@@ -3339,6 +3498,8 @@ function App() {
         }}
         chooseWorkingModel={changeWorkingModel}
         workbenchModel={workbenchModel}
+        workbenchPermission={workbenchPermission?.mode}
+        choosePermission={changeComposerPermission}
         prev={() => void previous()}
         historyBusy={!!historyBusy[sel]}
         queue={ui.queuedDrafts?.[dk] || []}

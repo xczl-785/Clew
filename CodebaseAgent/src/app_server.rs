@@ -8,9 +8,15 @@ use crate::{
     model_management::ModelManagement,
     subagent_tools::CollaborationOwner,
 };
-use codebase_agent::{i18n::LocaleSnapshot, local_data_root::LocalDataRoot};
+use codebase_agent::{
+    approvals::ApprovalMode, i18n::LocaleSnapshot, local_data_root::LocalDataRoot,
+};
 use serde_json::{Value, json};
 use server::{SessionLifecycle, Transport};
+
+// Draft wire versions cannot accidentally match the newly attached broker's
+// first version, and remain exactly representable in the renderer.
+const DRAFT_PERMISSION_VERSION: u64 = 1 << 48;
 
 type LivePort = SessionPort<
     codebase_agent::ProductionModel,
@@ -22,8 +28,33 @@ struct Host<'app, 'data> {
     app: &'app mut StartupSession<'data>,
     owners: &'app mut CollaborationOwner,
     locale: &'app LocaleSnapshot,
+    draft_permission_version: u64,
 }
 impl Host<'_, '_> {
+    fn draft_permission(&self) -> Result<(ApprovalMode, u64, bool), &'static str> {
+        if self.app.runtime.thread_path.is_some() {
+            return Err("permission_unavailable");
+        }
+        let mode = self
+            .app
+            .factory
+            .session_initial_approval_mode(&self.app.application_root.threads_dir().join("preview"))
+            .map_err(|_| "permission_unavailable")?;
+        let auto_available = self.can_submit();
+        Ok((mode, self.draft_permission_version, auto_available))
+    }
+
+    fn can_submit(&self) -> bool {
+        let mut management = self.app.management.lock().unwrap();
+        management.publish_current(
+            self.app.runtime.current(),
+            self.app.runtime.ready(),
+            self.app.runtime.error.as_ref(),
+        );
+        management.poll();
+        management.can_submit().is_ok()
+    }
+
     async fn attach_prepared(&mut self) -> Result<Option<LivePort>, &'static str> {
         let Some(prepared) = self.app.runtime.take_prepared() else {
             return Ok(None);
@@ -52,6 +83,35 @@ impl
             .map(crate::model_management::desktop_working_model)
     }
 
+    fn draft_permission_state(&self) -> Result<Value, &'static str> {
+        self.draft_permission().map(server::permission_view)
+    }
+
+    fn set_draft_permission_mode(
+        &mut self,
+        mode: ApprovalMode,
+        version: u64,
+    ) -> Result<Value, &'static str> {
+        let (_, current_version, auto_available) = self.draft_permission()?;
+        if current_version != version {
+            return Err("stale_permission_mode");
+        }
+        if mode == ApprovalMode::Auto && !auto_available {
+            return Err("permission_reviewer_unavailable");
+        }
+        self.app.factory = self
+            .app
+            .factory
+            .clone()
+            .with_initial_approval_mode(Some(mode));
+        self.draft_permission_version += 1;
+        Ok(server::permission_view((
+            mode,
+            self.draft_permission_version,
+            auto_available,
+        )))
+    }
+
     fn workspace_skills(
         &self,
     ) -> Result<
@@ -71,15 +131,8 @@ impl
     }
 
     async fn prepare(&mut self) -> Result<LivePort, &'static str> {
-        {
-            let mut management = self.app.management.lock().unwrap();
-            management.publish_current(
-                self.app.runtime.current(),
-                self.app.runtime.ready(),
-                self.app.runtime.error.as_ref(),
-            );
-            management.poll();
-            management.can_submit().map_err(|_| "model_unavailable")?;
+        if !self.can_submit() {
+            return Err("model_unavailable");
         }
         self.app
             .runtime
@@ -183,6 +236,7 @@ pub(crate) async fn run(
     data_root: Option<&LocalDataRoot>,
     locale: &LocaleSnapshot,
 ) -> Result<(), String> {
+    let initial_permission_mode = target.arguments.initial_permission_mode;
     let mut app = StartupSession::open(
         target.repository,
         target.resume_path,
@@ -193,6 +247,9 @@ pub(crate) async fn run(
         data_root,
         locale,
     )?;
+    if let Some(mode) = initial_permission_mode {
+        app.factory = app.factory.with_initial_approval_mode(Some(mode));
+    }
     let mut owners = CollaborationOwner::default();
     let result = async {
         let already_open = if let Some(prepared) = app.runtime.take_prepared() {
@@ -224,6 +281,7 @@ pub(crate) async fn run(
                 app: &mut app,
                 owners: &mut owners,
                 locale,
+                draft_permission_version: DRAFT_PERMISSION_VERSION,
             },
         )
         .await

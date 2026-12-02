@@ -420,6 +420,16 @@ impl ApprovalPort {
     pub(crate) fn mode_snapshot(&self) -> (ApprovalMode, u64) {
         self.0.mode_snapshot()
     }
+    pub(crate) fn mode_status(&self) -> (ApprovalMode, u64, bool) {
+        self.0.mode_status()
+    }
+    pub(crate) fn set_mode_at_version(
+        &self,
+        mode: ApprovalMode,
+        version: u64,
+    ) -> Result<(ApprovalMode, u64, bool), &'static str> {
+        self.0.set_mode_at_version(mode, version)
+    }
     pub(crate) fn set_mode(&self, mode: ApprovalMode) -> Result<(), String> {
         self.0.set_mode(mode)
     }

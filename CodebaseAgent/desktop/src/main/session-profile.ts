@@ -1,4 +1,5 @@
 import { launchableCredential } from "../model-credential.ts";
+import type { PermissionMode } from "../shared.ts";
 
 /** A per-process choice over the existing safe settings projection, not a
  * configuration write, credential lookup, connection test, or default change. */
@@ -36,11 +37,17 @@ export async function sessionProfile(
   return requested;
 }
 
-export function sessionArgs(repo: string, thread?: string, profile?: string) {
+export function sessionArgs(
+  repo: string,
+  thread?: string,
+  profile?: string,
+  permission?: PermissionMode,
+) {
   return [
     "app-server",
     "--stdio",
     ...(thread ? ["--resume", thread] : ["--repo", repo]),
     ...(profile === undefined ? [] : ["--profile", profile]),
+    ...(!thread && permission ? ["--permission-mode", permission] : []),
   ];
 }

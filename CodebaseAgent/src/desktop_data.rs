@@ -16,8 +16,8 @@ use crate::{
 use codebase_agent::{
     ConversationCatalog, ConversationCatalogError, JsonlThreadStore, ModelProtocol,
     ReasoningOptions, ReasoningPolicy, RepositoryBinding, ThreadDisplayEntry as Entry,
-    ThreadDisplaySnapshot, TurnCancellation, approvals::ApprovalMode, desktop_catalog as catalog,
-    local_data_root::LocalDataRoot,
+    ThreadDisplaySnapshot, ThreadPermissionStore, TurnCancellation, approvals::ApprovalMode,
+    desktop_catalog as catalog, local_data_root::LocalDataRoot,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -56,6 +56,10 @@ enum Query {
         limit: Option<usize>,
     },
     Usage {
+        repo: PathBuf,
+        id: String,
+    },
+    ThreadPermission {
         repo: PathBuf,
         id: String,
     },
@@ -487,6 +491,13 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             }))
         }
         Query::Skills { repo } => crate::desktop_extensions::skills(root, &binding(&repo)?),
+        Query::ThreadPermission { repo, id } => {
+            let repository = binding(&repo)?;
+            let path = catalog::selected_path(root, &repository, &id).map_err(error)?;
+            let mode = ThreadPermissionStore::observe_saved(&path, &repository, &id)
+                .map_err(|_| "permission_unavailable")?;
+            Ok(json!({"mode":mode}))
+        }
         Query::ProjectFileCandidates {
             repo,
             query,

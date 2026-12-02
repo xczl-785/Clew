@@ -371,10 +371,7 @@ try {
   const perm = by("composer-default-permission");
   await perm.waitFor();
   await assertChoice(perm, "ask");
-  await page
-    .getByRole("dialog", { name: "新会话默认权限" })
-    .getByText(/不改变当前连接或恢复的旧会话/)
-    .waitFor();
+  await page.getByRole("dialog", { name: "新会话权限", exact: true }).waitFor();
   await choose(perm, "full_access");
   await wait(
     () => confirmation.records().length > 0,
@@ -443,7 +440,10 @@ try {
   assert.equal(primary(defaultText).length, 1);
   assert.equal(localReply(defaultText).length, 0);
   assert.equal(await by("composer-project").count(), 0);
-  assert.equal(await by("composer-permission").count(), 0);
+  assert.match(
+    await by("composer-permission").getAttribute("aria-label"),
+    /^会话权限/,
+  );
   await by("release-session").click();
   await by("release-session").waitFor({ state: "hidden" });
   await nav()

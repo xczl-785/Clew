@@ -182,7 +182,10 @@ export class Peer {
     } else if (f.kind === "approval") {
       if (!object(f.request) || !Number.isSafeInteger(f.request.request_id))
         throw Error();
-    } else if (f.kind === "approval_failed") {
+    } else if (
+      f.kind === "approval_failed" ||
+      f.kind === "approval_invalidated"
+    ) {
       if (!Number.isSafeInteger(f.request_id)) throw Error();
     } else throw Error();
     this.notice(f as PublicFrame);

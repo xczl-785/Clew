@@ -47,6 +47,7 @@ try {
       chooser: 0,
     };
     const sessions = new Map();
+    const sessionModes = new Map();
     const settings = () => ({
       diagnostic: "configured",
       permission,
@@ -195,6 +196,21 @@ try {
         configVersion++;
         return settings();
       },
+      chooseDraftPermission: async (mode) => {
+        calls.permissions.push({ mode });
+        if (mode === "full_access") throw Error("confirmation_cancelled");
+        if (forceConflict) {
+          forceConflict = false;
+          throw Error("stale_permission_mode");
+        }
+        return { mode };
+      },
+      sessionPermission: async (sid) => ({
+        mode: sessionModes.get(sid) || "ask",
+        version: 0,
+        autoAvailable: true,
+      }),
+      threadPermission: async () => ({ mode: "ask" }),
       setReasoning: async (_p, profile, value, version) => {
         calls.efforts.push({ profile, value, version });
         if (forceConflict) {
@@ -215,7 +231,7 @@ try {
       },
       skills: async () => ({ items: [], complete: true, diagnosticCount: 0 }),
       fileCandidates: async () => ({ status: "ready", items: [] }),
-      openSession: async (pid, tid, profile) => {
+      openSession: async (pid, tid, profile, draftPermission) => {
         calls.opens.push({ pid, tid, profile });
         if (tid && refuseResume) {
           refuseResume = false;
@@ -226,6 +242,7 @@ try {
         const id = "side-" + ++sidSeq,
           thread = tid || "generated-" + sidSeq;
         sessions.set(id, thread);
+        sessionModes.set(id, draftPermission?.mode || "ask");
         return { id, projectId: pid, threadId: tid };
       },
       send: async (sid, text) => {
@@ -571,7 +588,7 @@ try {
   await effortOption("low").click();
   await page
     .getByRole("alert")
-    .getByText(/共享配置已由其他客户端更新/)
+    .getByText(/会话权限已变化/)
     .waitFor();
   assert.equal(await effortOption("high").getAttribute("aria-pressed"), "true");
   assert.equal((await stats()).efforts.length, 2);
@@ -686,15 +703,7 @@ try {
     "never automatically retry a policy write",
   );
   await permissionOption("auto").click();
-  await page.waitForFunction(
-    () =>
-      document
-        .querySelector(
-          '[data-testid="composer-permission-option"][data-value="auto"]',
-        )
-        ?.getAttribute("aria-pressed") === "true",
-  );
-  await dismiss();
+  await permissionOption("auto").waitFor({ state: "hidden" });
   await waitFocus("composer-permission");
   assert.equal(
     await by("composer-permission").locator("span").innerText(),
@@ -706,7 +715,7 @@ try {
   );
   await by("composer-input").click();
   await page
-    .getByRole("dialog", { name: "新会话默认权限", exact: true })
+    .getByRole("dialog", { name: "新会话权限", exact: true })
     .waitFor({ state: "hidden" });
   await waitFocus("composer-input");
   checks.push(
@@ -759,7 +768,7 @@ try {
   );
   await by("composer-permission").click();
   const permissionPanel = page.getByRole("dialog", {
-    name: "新会话默认权限",
+    name: "新会话权限",
     exact: true,
   });
   await permissionPanel.waitFor();
@@ -912,7 +921,10 @@ try {
     (await stats()).sends.map((o) => o.text),
     ["中文首发"],
   );
-  assert.equal(await by("composer-permission").count(), 0);
+  assert.match(
+    await by("composer-permission").getAttribute("aria-label"),
+    /^会话权限/,
+  );
   await by("composer-model").click();
   await page.getByText(/不会立刻替换该连接/).waitFor();
   assert.equal(await by("composer-start-profile").count(), 0);
