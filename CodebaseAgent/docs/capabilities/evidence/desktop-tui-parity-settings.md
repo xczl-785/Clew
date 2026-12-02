@@ -12,6 +12,12 @@
 - `model_management::tests::automatic_budget_adoption_refresh_and_reload_preserve_manual_and_frozen_values`：共享 TUI 自动预算、目录刷新/重读、手工值及冻结值边界。
 - `tests/mcp_http_app_server.rs` 六项真实 stdio/HTTP 夹具通过，包括审批前零调用、非法参数、禁网/停用/未知目标、业务失败/断连不重放、取消回收和生产超时。运行/空闲目录查询另外断言直接 alias，且不产生 MCP 网络请求。
 
+## 设置文字的三语回归
+
+- `desktop/src/renderer/parity-settings-locale-check.mjs` 使用真实组件和隔离桥接夹具。以功能检查点 `e4d14ab` 的原组件运行时，英文入口仍显示中文，`Search models` 断言为 RED；现已覆盖英文/繁中模型、服务、账号、受保护输入和 MCP 主要弹窗及状态标签。
+- 明确字典只作用于界面自有文字；服务/模型名称、模型 ID、MCP 工具名、路径及第三方诊断不做转换。语种热切时自定义服务和 MCP 未提交字段保留，不重取服务配置；1264 与 680 宽度无文档横向溢出。
+- 中文原有组件用例、实际 Mac Electron + staged sidecar 用例仍通过。英文/繁中是实际 Chromium 组件测试，不冒称 Windows 原生或真实账号登录验收；共享语言存储/系统语言接入由同批 D 特性统一验收。
+
 ## 账号与工具声明边界
 
 Windows SIWC 的浏览器启动、回调、令牌提交仍归 TUI 同一 Rust owner；Desktop 仅在可信确认后启动固定 sidecar 命令，不新增通用打开 URL/命令接口。授权 URL 不过渲染器，取消通过私有管道 EOF 交回 owner；其凭据提交继续检查取消与同一持久 generation。该 Windows 路径的真实系统浏览器、实际登录/重新授权和令牌存储未在本轮 Mac 验证，已有 Windows 专属测试不计为本轮实测。

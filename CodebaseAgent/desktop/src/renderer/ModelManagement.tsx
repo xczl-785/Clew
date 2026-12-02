@@ -1,4 +1,5 @@
-import { translate } from "./i18n";
+import { settingsText as st } from "./settings-locales";
+import { tr, translate, useLanguage } from "./i18n";
 import {
   useEffect,
   useId,
@@ -39,12 +40,12 @@ const chatReasoning: Record<string, string[]> = {
   glm: ["low", "high", "max"],
   minimax: ["low", "medium", "high", "xhigh", "max"],
 };
-const authLabel: Record<Service["authKind"], string> = {
-  none: "免密钥",
-  environment: "环境变量",
+const authLabel = (): Record<Service["authKind"], string> => ({
+  none: st("免密钥"),
+  environment: st("环境变量"),
   protected: "API Key",
-  account: "账号授权",
-};
+  account: st("账号授权"),
+});
 function errorCode(error: unknown) {
   return (error instanceof Error ? error.message : String(error)).match(
     /\b(?:invalid_model_setup|shared_service_confirmation|protected_credential_unsupported|credential_scope_changed|credential_storage|backup_unavailable|probe_destination|probe_profile|probe_credential|probe_failed|version_conflict|confirmation_cancelled|model_setup_busy|protected_path|config_unavailable|catalog_failed|catalog_timeout|catalog_credential|account_disconnect_failed)\b/,
@@ -53,36 +54,43 @@ function errorCode(error: unknown) {
 function issue(error: unknown): Notice {
   const code = errorCode(error);
   const messages: Record<string, string> = {
-    invalid_model_setup:
+    invalid_model_setup: st(
       "无法保存这些设置。请核对地址、协议、模型 ID 和容量参数。",
-    shared_service_confirmation:
+    ),
+    shared_service_confirmation: st(
       "此变更会影响使用该服务的模型配置，请核对后确认。",
-    protected_credential_unsupported:
+    ),
+    protected_credential_unsupported: st(
       "这台电脑暂不支持保存 API Key。已有凭据未改动。",
-    credential_scope_changed:
+    ),
+    credential_scope_changed: st(
       "API 端点已改变，请为新端点设置 API Key，不能沿用原端点的凭据。",
-    credential_storage: "未能保存 API Key。配置未提交，请重试。",
-    backup_unavailable: "没有可恢复的有效备份。当前文件未被覆盖。",
-    probe_destination:
+    ),
+    credential_storage: st("未能保存 API Key。配置未提交，请重试。"),
+    backup_unavailable: st("没有可恢复的有效备份。当前文件未被覆盖。"),
+    probe_destination: st(
       "API 端点不符合连接要求。远程服务请使用 HTTPS，本机 HTTP 使用 127.0.0.1 或 [::1]。",
-    probe_profile: "此模型已不可用，请重新读取配置。",
-    probe_credential: "未能准备测试凭据，请核对连接设置。",
-    probe_failed: "连接检查未通过，请核对 API 端点、协议、模型 ID 和凭据。",
-    version_conflict:
+    ),
+    probe_profile: st("此模型已不可用，请重新读取配置。"),
+    probe_credential: st("未能准备测试凭据，请核对连接设置。"),
+    probe_failed: st("连接检查未通过，请核对 API 端点、协议、模型 ID 和凭据。"),
+    version_conflict: st(
       "配置已在其他客户端更新。草稿仍保留，请读取最新配置、核对后重试。",
-    confirmation_cancelled: "已取消，未提交更改。",
-    model_setup_busy: "另一项模型设置操作正在进行，请稍后重试。",
-    protected_path: "此位置的配置受保护，不能从桌面写入。",
-    config_unavailable: "暂时无法读取配置，原文件未改动。",
-    catalog_failed: "模型列表读取失败。已保存的凭据未改动，可直接重试。",
-    catalog_timeout: "模型列表读取超时。已保存的凭据未改动，可直接重试。",
-    catalog_credential: "刷新目录所需的凭据不可用，已保存的服务未改动。",
-    account_disconnect_failed:
+    ),
+    confirmation_cancelled: st("已取消，未提交更改。"),
+    model_setup_busy: st("另一项模型设置操作正在进行，请稍后重试。"),
+    protected_path: st("此位置的配置受保护，不能从桌面写入。"),
+    config_unavailable: st("暂时无法读取配置，原文件未改动。"),
+    catalog_failed: st("模型列表读取失败。已保存的凭据未改动，可直接重试。"),
+    catalog_timeout: st("模型列表读取超时。已保存的凭据未改动，可直接重试。"),
+    catalog_credential: st("刷新目录所需的凭据不可用，已保存的服务未改动。"),
+    account_disconnect_failed: st(
       "未能断开此 ChatGPT 账号。请重新读取账号状态后重试。",
+    ),
   };
   return {
     kind: code === "confirmation_cancelled" ? "info" : "error",
-    text: (code && messages[code]) || "操作未完成，请重试。",
+    text: (code && messages[code]) || st("操作未完成，请重试。"),
   };
 }
 function connected(service: Service) {
@@ -174,8 +182,8 @@ function ServiceEditor({
     const result = await run(
       () => window.cba.saveModelService(projectId, version, draft),
       simple
-        ? "API Key 已保存。可在「模型」页刷新模型列表。"
-        : "服务配置已保存。",
+        ? st("API Key 已保存。可在「模型」页刷新模型列表。")
+        : st("服务配置已保存。"),
       (error) => {
         if (errorCode(error) === "version_conflict") setConflict(true);
         setFeedback(issue(error));
@@ -197,7 +205,7 @@ function ServiceEditor({
         {!simple ? (
           <>
             <label className="model-field">
-              API 端点
+              {st("API 端点")}
               <input
                 type="url"
                 required
@@ -208,20 +216,20 @@ function ServiceEditor({
               />
             </label>
             <label className="model-field">
-              凭据
+              {st("凭据")}
               <select
                 value={credential}
                 onChange={(e) =>
                   setCredential(e.target.value as typeof credential)
                 }
               >
-                <option value="keep">保留已有凭据</option>
-                <option value="key">设置 API Key</option>
+                <option value="keep">{st("保留已有凭据")}</option>
+                <option value="key">{st("设置 API Key")}</option>
               </select>
             </label>
             {credential === "keep" && service?.authKind === "environment" ? (
               <p className="model-help">
-                保留已有环境变量凭据。若需替换，请选择「设置 API Key」。
+                {st("保留已有环境变量凭据。若需替换，请选择「设置 API Key」。")}
               </p>
             ) : null}
           </>
@@ -254,18 +262,18 @@ function ServiceEditor({
             disabled={conflict || (showKey && !keyReady)}
           >
             {busy
-              ? "处理中…"
+              ? st("处理中…")
               : simple
                 ? service && connected(service)
-                  ? "保存新密钥"
-                  : "连接服务"
-                : "保存连接设置"}
+                  ? st("保存新密钥")
+                  : st("连接服务")
+                : st("保存连接设置")}
           </button>
         </div>
       </fieldset>
       {conflict ? (
         <div className="model-shared-warning" role="alert">
-          <p>服务配置已在其他客户端更新，草稿仍保留。</p>
+          <p>{st("服务配置已在其他客户端更新，草稿仍保留。")}</p>
           <button
             className="secondary"
             type="button"
@@ -280,7 +288,7 @@ function ServiceEditor({
                 setConflict(false);
                 setFeedback({
                   kind: "error",
-                  text: "原服务已不可编辑，请返回列表重新开始。",
+                  text: st("原服务已不可编辑，请返回列表重新开始。"),
                 });
                 return;
               }
@@ -291,12 +299,14 @@ function ServiceEditor({
               setFeedback({
                 kind: "info",
                 text: showKey
-                  ? "设置已更新，其他草稿仍保留；请重新输入 API Key 后保存。"
-                  : "已读取最新配置，请核对草稿后再次保存。",
+                  ? st(
+                      "设置已更新，其他草稿仍保留；请重新输入 API Key 后保存。",
+                    )
+                  : st("已读取最新配置，请核对草稿后再次保存。"),
               });
             }}
           >
-            读取最新配置并保留草稿
+            {st("读取最新配置并保留草稿")}
           </button>
         </div>
       ) : null}
@@ -378,7 +388,7 @@ function CustomServiceDialog({
       }}
     >
       <header>
-        <h3 id={title}>添加自定义服务</h3>
+        <h3 id={title}>{st("添加自定义服务")}</h3>
       </header>
       <form
         data-testid="model-setup-form"
@@ -389,7 +399,7 @@ function CustomServiceDialog({
           setFeedback(undefined);
           const result = await run(
             () => window.cba.saveModelSetup(projectId, version, draft()),
-            "自定义服务已添加。",
+            st("自定义服务已添加。"),
             failure,
           );
           if (result.ok) close();
@@ -398,7 +408,7 @@ function CustomServiceDialog({
         <div className="model-custom-dialog-body">
           <fieldset className="model-configuration" disabled={busy}>
             <label className="model-field">
-              名称
+              {st("名称")}
               <input
                 required
                 value={name}
@@ -408,7 +418,7 @@ function CustomServiceDialog({
               />
             </label>
             <label className="model-field">
-              API 端点
+              {st("API 端点")}
               <input
                 required
                 type="url"
@@ -424,7 +434,7 @@ function CustomServiceDialog({
             </label>
             <div className="model-form-grid">
               <label className="model-field">
-                协议
+                {st("协议")}
                 <select
                   value={protocol}
                   data-testid="model-setup-protocol"
@@ -439,7 +449,7 @@ function CustomServiceDialog({
               </label>
               {protocol === "chat_completions" ? (
                 <label className="model-field">
-                  方言
+                  {st("方言")}
                   <select
                     value={dialect}
                     onChange={(e) => {
@@ -447,7 +457,7 @@ function CustomServiceDialog({
                       setLevels([]);
                     }}
                   >
-                    <option value="">通用 Chat Completions</option>
+                    <option value="">{st("通用 Chat Completions")}</option>
                     {Object.keys(chatReasoning).map((d) => (
                       <option key={d}>{d}</option>
                     ))}
@@ -456,7 +466,7 @@ function CustomServiceDialog({
               ) : null}
             </div>
             <label className="model-field">
-              模型 ID
+              {st("模型 ID")}
               <input
                 required
                 value={model}
@@ -482,14 +492,16 @@ function CustomServiceDialog({
               ) : (
                 <div className="protected-key-field" aria-disabled="true">
                   <span className="protected-key-placeholder">
-                    填写有效 API 端点后可输入
+                    {st("填写有效 API 端点后可输入")}
                   </span>
                 </div>
               )}
               {keyMissing ? (
                 <div className="model-key-reset" role="status">
                   <span>
-                    原草稿密钥已清除。请重新输入 API Key，或明确选择不使用。
+                    {st(
+                      "原草稿密钥已清除。请重新输入 API Key，或明确选择不使用。",
+                    )}
                   </span>
                   <button
                     className="plain"
@@ -497,13 +509,13 @@ function CustomServiceDialog({
                     disabled={busy}
                     onClick={() => setKeyRequired(false)}
                   >
-                    不使用 API Key
+                    {st("不使用 API Key")}
                   </button>
                 </div>
               ) : null}
             </div>
             <fieldset className="custom-reasoning-levels">
-              <legend>声明服务支持的思考等级（可选）</legend>
+              <legend>{st("声明服务支持的思考等级（可选）")}</legend>
               {offered.map((level) => (
                 <label className="model-check" key={level}>
                   <input
@@ -523,7 +535,7 @@ function CustomServiceDialog({
             </fieldset>
             <div className="model-form-grid">
               <label className="model-field">
-                上下文窗口（tokens，可选）
+                {st("上下文窗口（tokens，可选）")}
                 <input
                   type="number"
                   min="2"
@@ -533,7 +545,7 @@ function CustomServiceDialog({
                 />
               </label>
               <label className="model-field">
-                最大输出（tokens，可选）
+                {st("最大输出（tokens，可选）")}
                 <input
                   type="number"
                   min="1"
@@ -561,13 +573,15 @@ function CustomServiceDialog({
                     setFeedback({
                       kind: "info",
                       text: keyReady
-                        ? "设置已更新，其他草稿仍保留；请重新输入 API Key 后添加。"
-                        : "已读取最新配置，请核对草稿后再次添加。",
+                        ? st(
+                            "设置已更新，其他草稿仍保留；请重新输入 API Key 后添加。",
+                          )
+                        : st("已读取最新配置，请核对草稿后再次添加。"),
                     });
                   }
                 }}
               >
-                读取最新配置并保留草稿
+                {st("读取最新配置并保留草稿")}
               </button>
             </div>
           ) : null}
@@ -586,11 +600,11 @@ function CustomServiceDialog({
                 if (result.ok)
                   setFeedback({
                     kind: "info",
-                    text: "草稿连接检查通过，尚未保存。",
+                    text: st("草稿连接检查通过，尚未保存。"),
                   });
               }}
             >
-              检查草稿连接
+              {st("检查草稿连接")}
             </button>
             <button
               className="secondary"
@@ -598,7 +612,7 @@ function CustomServiceDialog({
               disabled={busy}
               onClick={close}
             >
-              取消
+              {st("取消")}
             </button>
             <button
               className="primary"
@@ -606,7 +620,7 @@ function CustomServiceDialog({
               data-testid="model-setup-save"
               disabled={busy || conflict || keyMissing}
             >
-              {busy ? "处理中…" : "添加服务"}
+              {busy ? st("处理中…") : st("添加服务")}
             </button>
           </div>
         </footer>
@@ -687,7 +701,7 @@ function ModelProfileDialog({
       }}
     >
       <header>
-        <h3 id={title}>{profile ? "编辑模型" : "添加模型"}</h3>
+        <h3 id={title}>{profile ? st("编辑模型") : st("添加模型")}</h3>
       </header>
       <form
         data-testid="model-profile-form"
@@ -713,7 +727,7 @@ function ModelProfileDialog({
                   ? { reasoningLevels: levels }
                   : {}),
               }),
-            profile ? "模型配置已保存。" : "模型已添加。",
+            profile ? st("模型配置已保存。") : st("模型已添加。"),
             (error) => {
               if (errorCode(error) === "version_conflict") setConflict(true);
               setFeedback(issue(error));
@@ -726,11 +740,11 @@ function ModelProfileDialog({
         <div className="model-custom-dialog-body">
           <fieldset className="model-configuration" disabled={busy || retired}>
             <p className="model-help">
-              {serviceName(service, snapshot.providers)} ·
-              手动模型配置。保存不会测试连接。
+              {serviceName(service, snapshot.providers)}
+              {" " + st("· 手动模型配置。保存不会测试连接。")}
             </p>
             <label className="model-field">
-              模型 ID
+              {st("模型 ID")}
               <input
                 required
                 maxLength={256}
@@ -739,7 +753,7 @@ function ModelProfileDialog({
               />
             </label>
             <label className="model-field">
-              显示名称（可选）
+              {st("显示名称（可选）")}
               <input
                 maxLength={160}
                 value={name}
@@ -747,7 +761,7 @@ function ModelProfileDialog({
               />
             </label>
             <label className="model-field">
-              协议
+              {st("协议")}
               <select
                 value={protocol}
                 onChange={(e) => {
@@ -767,7 +781,7 @@ function ModelProfileDialog({
             </label>
             {service.backend === "custom" && protocol === "responses" ? (
               <fieldset className="custom-reasoning-levels">
-                <legend>声明模型支持的思考等级（可选）</legend>
+                <legend>{st("声明模型支持的思考等级（可选）")}</legend>
                 {responsesLevels.map((level) => (
                   <label className="model-check" key={level}>
                     <input
@@ -789,7 +803,7 @@ function ModelProfileDialog({
             ) : null}
             <div className="model-form-grid">
               <label className="model-field">
-                上下文窗口（tokens，可选）
+                {st("上下文窗口（tokens，可选）")}
                 <input
                   type="number"
                   min="2"
@@ -799,7 +813,7 @@ function ModelProfileDialog({
                 />
               </label>
               <label className="model-field">
-                最大输出（tokens，可选）
+                {st("最大输出（tokens，可选）")}
                 <input
                   type="number"
                   min="1"
@@ -815,7 +829,7 @@ function ModelProfileDialog({
                 checked={makeDefault}
                 onChange={(e) => setMakeDefault(e.target.checked)}
               />
-              设为共享默认模型
+              {st("设为共享默认模型")}
             </label>
           </fieldset>
         </div>
@@ -840,7 +854,7 @@ function ModelProfileDialog({
                     setConflict(false);
                     setFeedback({
                       kind: "error",
-                      text: "原服务或模型已不存在，请从最新列表重新开始。",
+                      text: st("原服务或模型已不存在，请从最新列表重新开始。"),
                     });
                     return;
                   }
@@ -848,11 +862,11 @@ function ModelProfileDialog({
                   setConflict(false);
                   setFeedback({
                     kind: "info",
-                    text: "已读取最新配置，草稿仍保留。核对后再次保存。",
+                    text: st("已读取最新配置，草稿仍保留。核对后再次保存。"),
                   });
                 }}
               >
-                读取最新配置并保留草稿
+                {st("读取最新配置并保留草稿")}
               </button>
             </div>
           ) : null}
@@ -863,14 +877,14 @@ function ModelProfileDialog({
               disabled={busy}
               onClick={close}
             >
-              取消
+              {st("取消")}
             </button>
             <button
               className="primary"
               type="submit"
               disabled={busy || conflict || retired}
             >
-              {busy ? "处理中…" : "保存模型"}
+              {busy ? st("处理中…") : st("保存模型")}
             </button>
           </div>
         </footer>
@@ -970,7 +984,7 @@ function ModelVisibilityGroup({
           <div className="model-catalog-controls">
             {service.catalogAt ? (
               <small>
-                上次更新{" "}
+                {st("上次更新")}{" "}
                 <time dateTime={service.catalogAt}>
                   {new Date(service.catalogAt).toLocaleString()}
                 </time>
@@ -981,10 +995,10 @@ function ModelVisibilityGroup({
               className="secondary"
               disabled={busy || service.catalogLoading}
               ref={refreshButton}
-              aria-label={`刷新模型：${title}`}
+              aria-label={st("刷新模型：") + title + ""}
               onClick={refresh}
             >
-              {service.catalogLoading ? "正在刷新模型…" : "刷新模型"}
+              {service.catalogLoading ? st("正在刷新模型…") : st("刷新模型")}
             </button>
           </div>
         ) : isCustom ? (
@@ -994,13 +1008,14 @@ function ModelVisibilityGroup({
             disabled={busy}
             onClick={() => manage()}
           >
-            添加模型
+            {st("添加模型")}
           </button>
         ) : null}
       </div>
       {catalogError && !service.catalogLoading ? (
         <p className="model-catalog-message model-error" role="status">
-          模型目录更新失败。{catalogError}
+          {st("模型目录更新失败。")}
+          {catalogError}
         </p>
       ) : null}
       <div id={`${id}-models`} hidden={!expanded}>
@@ -1021,7 +1036,8 @@ function ModelVisibilityGroup({
                     <span title={profile.model}>{label}</span>
                     {levels.length ? (
                       <small className="model-visibility-effort">
-                        思考选项 {levels.join(" / ")}
+                        {st("思考选项") + " "}
+                        {levels.join(" / ")}
                       </small>
                     ) : null}
                   </div>
@@ -1036,7 +1052,17 @@ function ModelVisibilityGroup({
                             profile.compactThresholdMode === "auto")
                         }
                         onClick={() => automaticBudget(profile)}
-                        aria-label={`${translate("使用自动预算", "Use automatic budget", "使用自動預算")}：${label}`}
+                        aria-label={
+                          "" +
+                          translate(
+                            "使用自动预算",
+                            "Use automatic budget",
+                            "使用自動預算",
+                          ) +
+                          "：" +
+                          label +
+                          ""
+                        }
                         title={translate(
                           "与 TUI 一致，按该服务的可信模型容量采用自动上下文与压缩阈值；不发送模型请求。",
                           "Use the same trusted model capacity and automatic compaction budget as TUI; no model request is sent.",
@@ -1063,21 +1089,21 @@ function ModelVisibilityGroup({
                         <button
                           type="button"
                           className="plain"
-                          aria-label={`编辑模型：${label}`}
+                          aria-label={st("编辑模型：") + label + ""}
                           disabled={busy}
                           onClick={() => manage(profile)}
                         >
-                          编辑
+                          {st("编辑")}
                         </button>
                         {service.probeAvailable ? (
                           <button
                             type="button"
                             className="plain"
-                            aria-label={`测试模型：${label}`}
+                            aria-label={st("测试模型：") + label + ""}
                             disabled={busy}
                             onClick={() => probe(profile)}
                           >
-                            测试模型
+                            {st("测试模型")}
                           </button>
                         ) : null}
                       </>
@@ -1087,7 +1113,7 @@ function ModelVisibilityGroup({
                       className="model-visibility-switch"
                       role="switch"
                       aria-checked={profile.visible !== false}
-                      aria-label={`在模型选择中显示 ${label}`}
+                      aria-label={st("在模型选择中显示 ") + label + ""}
                       aria-disabled={busy}
                       onClick={() => {
                         if (!busy) toggle(profile);
@@ -1099,7 +1125,7 @@ function ModelVisibilityGroup({
             })}
           </ul>
         ) : (
-          <p className="model-visibility-empty">暂无模型。</p>
+          <p className="model-visibility-empty">{st("暂无模型。")}</p>
         )}
       </div>
     </section>
@@ -1123,6 +1149,7 @@ export function ModelManagement({
   onExitBlockedChange?: (blocked: boolean) => void;
   refreshVersion?: string;
 }) {
+  useLanguage();
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [section, setSection] = useState<"models" | "services">("models");
   const [catalogJump, setCatalogJump] = useState<string>();
@@ -1253,9 +1280,9 @@ export function ModelManagement({
       type === "disconnect" && service.authKind === "account";
     let accountRemoteRevoked: boolean | undefined;
     const messages = {
-      disconnect: "服务已断开。",
-      visibility: "接入可见性已更新。",
-      delete: "服务已移除。",
+      disconnect: st("服务已断开。"),
+      visibility: st("接入可见性已更新。"),
+      delete: st("服务已移除。"),
     };
     let refreshed: Service | undefined;
     if (type === "refresh") {
@@ -1298,17 +1325,17 @@ export function ModelManagement({
     if (result.ok && disconnectingAccount) {
       setNotice(
         accountRemoteRevoked === true
-          ? { kind: "info", text: "账号已断开。" }
+          ? { kind: "info", text: st("账号已断开。") }
           : {
               kind: "error",
-              text: "本地已断开，远端撤销尚未确认。",
+              text: st("本地已断开，远端撤销尚未确认。"),
               manageUsage: true,
             },
       );
     }
     if (type === "refresh") {
       if (result.ok && refreshed && !refreshed.catalogError)
-        setNotice({ kind: "info", text: "模型列表已刷新。" });
+        setNotice({ kind: "info", text: st("模型列表已刷新。") });
       else if (!result.ok && errorCode(result.error) === "version_conflict")
         await reload();
     }
@@ -1333,7 +1360,10 @@ export function ModelManagement({
       (p) => p.service === service?.id,
     ).length;
     const catalogError = service ? catalogErrorFor(service) : undefined;
-    const accountProblem = accountCredentialProblem(service?.credentialStatus);
+    const accountProblem = accountCredentialProblem(
+      service?.credentialStatus,
+      tr,
+    );
     return (
       <ServiceRow
         key={id}
@@ -1343,13 +1373,13 @@ export function ModelManagement({
         status={
           <>
             <span className="model-badge">
-              {service ? authLabel[service.authKind] : "API Key"}
+              {service ? authLabel()[service.authKind] : "API Key"}
             </span>
             {account && accountProblem ? (
               <span className="model-badge">{accountProblem}</span>
             ) : null}
             {service?.visible === false ? (
-              <span className="model-badge">已隐藏</span>
+              <span className="model-badge">{st("已隐藏")}</span>
             ) : null}
           </>
         }
@@ -1362,7 +1392,7 @@ export function ModelManagement({
                 aria-expanded={isOpen(id, "disconnect")}
                 onClick={() => toggle(id, "disconnect")}
               >
-                断开
+                {st("断开")}
               </button>
             ) : null
           ) : (
@@ -1374,7 +1404,7 @@ export function ModelManagement({
                   aria-expanded={isOpen(id, "key")}
                   onClick={() => toggle(id, "key")}
                 >
-                  {ready ? "更换密钥" : "连接"}
+                  {ready ? st("更换密钥") : st("连接")}
                 </button>
               ) : (
                 <button
@@ -1383,7 +1413,7 @@ export function ModelManagement({
                   aria-expanded={isOpen(id, "edit")}
                   onClick={() => toggle(id, "edit")}
                 >
-                  编辑
+                  {st("编辑")}
                 </button>
               )}
               {!custom && service?.visible === false ? (
@@ -1392,7 +1422,7 @@ export function ModelManagement({
                   type="button"
                   onClick={() => void action(service, "visibility", true)}
                 >
-                  显示此服务
+                  {st("显示此服务")}
                 </button>
               ) : null}
               {!custom && ready ? (
@@ -1402,7 +1432,7 @@ export function ModelManagement({
                   aria-expanded={isOpen(id, "disconnect")}
                   onClick={() => toggle(id, "disconnect")}
                 >
-                  断开
+                  {st("断开")}
                 </button>
               ) : null}
             </>
@@ -1411,16 +1441,16 @@ export function ModelManagement({
       >
         {service?.catalogLoading ? (
           <p className="model-service-note" role="status">
-            正在读取模型列表…
+            {st("正在读取模型列表…")}
           </p>
         ) : null}
         {ready && service && catalogError && !service.catalogLoading ? (
           <div className="model-service-note">
             <span className="model-error" role="status" title={catalogError}>
               {service.authKind === "environment"
-                ? "环境变量已接入"
-                : "密钥已保存"}{" "}
-              · 模型列表读取失败
+                ? st("环境变量已接入")
+                : st("密钥已保存")}{" "}
+              {st("· 模型列表读取失败")}
             </span>
             {!custom && !account ? (
               <button
@@ -1428,7 +1458,7 @@ export function ModelManagement({
                 type="button"
                 onClick={() => void action(service, "refresh")}
               >
-                重试
+                {st("重试")}
               </button>
             ) : null}
           </div>
@@ -1451,7 +1481,7 @@ export function ModelManagement({
                 setSection("models");
               }}
             >
-              查看模型
+              {st("查看模型")}
             </button>
           </div>
         ) : null}
@@ -1488,17 +1518,19 @@ export function ModelManagement({
                       )
                     }
                   >
-                    {service.visible === false ? "显示此服务" : "隐藏此服务"}
+                    {service.visible === false
+                      ? st("显示此服务")
+                      : st("隐藏此服务")}
                   </button>
                 </div>
                 <details className="model-danger">
-                  <summary>移除此服务</summary>
-                  <p>同时移除该服务下的模型配置。历史对话会保留。</p>
+                  <summary>{st("移除此服务")}</summary>
+                  <p>{st("同时移除该服务下的模型配置。历史对话会保留。")}</p>
                   <button
                     type="button"
                     onClick={() => void action(service, "delete")}
                   >
-                    确认移除服务
+                    {st("确认移除服务")}
                   </button>
                 </details>
               </>
@@ -1509,17 +1541,21 @@ export function ModelManagement({
           <div className="model-service-detail">
             <p>
               {account
-                ? "断开会清除本地授权并尝试撤销远端授权。模型配置和会话历史会保留。"
+                ? st(
+                    "断开会清除本地授权并尝试撤销远端授权。模型配置和会话历史会保留。",
+                  )
                 : count
-                  ? `有 ${count} 项模型配置将暂时不可用。重新连接后可继续使用。`
-                  : "断开后仍可重新连接此服务。"}
+                  ? st("有 ") +
+                    count +
+                    st(" 项模型配置将暂时不可用。重新连接后可继续使用。")
+                  : st("断开后仍可重新连接此服务。")}
             </p>
             <button
               className="secondary model-disconnect"
               type="button"
               onClick={() => void action(service, "disconnect")}
             >
-              确认断开
+              {st("确认断开")}
             </button>
           </div>
         ) : null}
@@ -1559,7 +1595,7 @@ export function ModelManagement({
           disabled={busy}
           onClick={close}
         >
-          ‹ 返回设置
+          {st("‹ 返回设置")}
         </button>
       ) : null}
       <Feedback notice={notice} />
@@ -1567,7 +1603,7 @@ export function ModelManagement({
       {!snapshot ? (
         <section className="model-card">
           <p role="status">
-            {busy ? "正在读取模型与接入…" : "暂时无法读取模型配置。"}
+            {busy ? st("正在读取模型与接入…") : st("暂时无法读取模型配置。")}
           </p>
           {!busy ? (
             <button
@@ -1575,7 +1611,7 @@ export function ModelManagement({
               type="button"
               onClick={() => void reload()}
             >
-              重新读取
+              {st("重新读取")}
             </button>
           ) : null}
         </section>
@@ -1584,7 +1620,7 @@ export function ModelManagement({
           {snapshot.status === "invalid" ? (
             <section className="model-card">
               <p className="model-error" role="alert">
-                当前配置无法读取，不会用空白文件覆盖它。
+                {st("当前配置无法读取，不会用空白文件覆盖它。")}
               </p>
               <div className="model-actions">
                 <button
@@ -1593,7 +1629,7 @@ export function ModelManagement({
                   disabled={busy}
                   onClick={() => void reload()}
                 >
-                  重新读取
+                  {st("重新读取")}
                 </button>
                 {snapshot.canRestore ? (
                   <button
@@ -1608,11 +1644,11 @@ export function ModelManagement({
                             projectId,
                             snapshot.version,
                           ),
-                        "已恢复最近有效配置。",
+                        st("已恢复最近有效配置。"),
                       )
                     }
                   >
-                    恢复最近有效配置
+                    {st("恢复最近有效配置")}
                   </button>
                 ) : null}
               </div>
@@ -1621,12 +1657,12 @@ export function ModelManagement({
           <div
             className="model-section-switcher"
             role="group"
-            aria-label="模型与服务分类"
+            aria-label={st("模型与服务分类")}
           >
             {(
               [
-                ["models", "模型"],
-                ["services", "服务"],
+                ["models", st("模型")],
+                ["services", st("服务")],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -1644,14 +1680,14 @@ export function ModelManagement({
           </div>
           <section
             className="model-visibility"
-            aria-label="模型"
+            aria-label={st("模型")}
             hidden={section !== "models"}
           >
             <input
               type="search"
               className="model-visibility-search"
-              aria-label="搜索模型"
-              placeholder="搜索模型…"
+              aria-label={st("搜索模型")}
+              placeholder={st("搜索模型…")}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -1678,7 +1714,7 @@ export function ModelManagement({
                         profile.id,
                         snapshot.version,
                       ),
-                    "这次测试已收到有效回复。设置和对话记录未改动。",
+                    st("这次测试已收到有效回复。设置和对话记录未改动。"),
                   )
                 }
                 automaticBudget={(profile) =>
@@ -1689,7 +1725,7 @@ export function ModelManagement({
                         snapshot.version,
                         { profileId: profile.id, action: "automaticBudget" },
                       ),
-                    "已采用自动预算。当前运行中的会话不重建。",
+                    st("已采用自动预算。当前运行中的会话不重建。"),
                   )
                 }
                 toggle={(profile) =>
@@ -1706,8 +1742,8 @@ export function ModelManagement({
             {!groups.length ? (
               <p className="model-visibility-empty" role="status">
                 {words.length
-                  ? "没有匹配的模型。"
-                  : "接入服务后，可用模型会显示在这里。"}
+                  ? st("没有匹配的模型。")
+                  : st("接入服务后，可用模型会显示在这里。")}
               </p>
             ) : null}
           </section>
@@ -1717,7 +1753,7 @@ export function ModelManagement({
           >
             <section
               className="model-services"
-              aria-label="服务"
+              aria-label={st("服务")}
               hidden={section !== "services"}
             >
               <ChatgptAccountPanel
@@ -1729,12 +1765,14 @@ export function ModelManagement({
                 }}
               />
               <div className="model-service-list">
-                <h3>已连接</h3>
+                <h3>{st("已连接")}</h3>
                 {snapshot.services.filter(connected).map((s) => row(s))}
                 {!snapshot.services.some(connected) ? (
-                  <p className="model-service-empty">还没有已连接的服务。</p>
+                  <p className="model-service-empty">
+                    {st("还没有已连接的服务。")}
+                  </p>
                 ) : null}
-                <h3>可连接</h3>
+                <h3>{st("可连接")}</h3>
                 {snapshot.services
                   .filter((s) => !connected(s))
                   .map((s) => row(s))}
@@ -1756,7 +1794,7 @@ export function ModelManagement({
                   data-testid="model-management-add"
                   onClick={() => setAddingCustom(true)}
                 >
-                  添加自定义服务
+                  {st("添加自定义服务")}
                 </button>
               </div>
             </section>
@@ -1790,9 +1828,9 @@ export function ModelManagement({
   if (embedded) return body;
   return (
     <Dialog
-      label="模型与接入"
+      label={st("模型与接入")}
       size="wide"
-      description="模型和凭据与此电脑的 CBA 终端共用。"
+      description={st("模型和凭据与此电脑的 CBA 终端共用。")}
       close={() => {
         if (!active.current) {
           if (addingCustom) closeCustom();

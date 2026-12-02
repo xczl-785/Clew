@@ -1,3 +1,4 @@
+import { settingsText as st } from "./settings-locales";
 import { useI18n } from "./i18n";
 import {
   type FormEvent,
@@ -48,89 +49,89 @@ function describeRuntime(
   sessionId: string | undefined,
   status?: McpRuntimeStatus,
 ) {
-  if (!sessionId) return "打开会话后可查看实际的 MCP 工具目录状态。";
+  if (!sessionId) return st("打开会话后可查看实际的 MCP 工具目录状态。");
   switch (status?.state) {
     case "inactive":
-      return "当前会话没有启用的 MCP 服务。";
+      return st("当前会话没有启用的 MCP 服务。");
     case "pending":
-      return "当前会话将在下一轮尝试加载已保存的配置。";
+      return st("当前会话将在下一轮尝试加载已保存的配置。");
     case "refreshing":
-      return "当前会话正在刷新 MCP 工具目录。";
+      return st("当前会话正在刷新 MCP 工具目录。");
     case "ready":
-      return "当前会话已连接 MCP 服务并更新工具目录。";
+      return st("当前会话已连接 MCP 服务并更新工具目录。");
     case "failed":
       if (status.code === "McpInvalidConfig")
-        return "当前会话无法读取有效的 MCP 配置。";
+        return st("当前会话无法读取有效的 MCP 配置。");
       if (status.code === "McpCleanupUnconfirmed")
-        return "当前会话无法确认旧 MCP 进程已退出。";
-      return "当前会话未能刷新 MCP 工具目录。";
+        return st("当前会话无法确认旧 MCP 进程已退出。");
+      return st("当前会话未能刷新 MCP 工具目录。");
     default:
-      return "尚未确认当前会话的 MCP 工具目录状态。";
+      return st("尚未确认当前会话的 MCP 工具目录状态。");
   }
 }
 
 function operationError(error: unknown, operation: Pending) {
-  if (errorHas(error, "mcp_server_exists")) return "该服务名称已登记。";
+  if (errorHas(error, "mcp_server_exists")) return st("该服务名称已登记。");
   if (errorHas(error, "invalid_mcp_edit"))
-    return "配置格式无效。请核对名称、传输参数或工具选择后再试。";
+    return st("配置格式无效。请核对名称、传输参数或工具选择后再试。");
   if (errorHas(error, "mcp_stop_before_revoking"))
-    return "请先停用服务，再移除最后一项许可。";
+    return st("请先停用服务，再移除最后一项许可。");
   if (errorHas(error, "mcp_tools_required"))
-    return "至少需要一项许可：选择工具，或允许服务声明的资源。";
+    return st("至少需要一项许可：选择工具，或允许服务声明的资源。");
   if (errorHas(error, "invalid_configuration"))
-    return "本机共享配置无效，无法在这里覆盖。请核对配置文件。";
+    return st("本机共享配置无效，无法在这里覆盖。请核对配置文件。");
   if (errorHas(error, "protected_path"))
-    return "该配置路径受保护，未写入任何更改。";
+    return st("该配置路径受保护，未写入任何更改。");
   if (errorHas(error, "mcp_policy_unavailable"))
-    return "无法读取工作区的有效权限，本次没有连接。";
+    return st("无法读取工作区的有效权限，本次没有连接。");
   if (errorHas(error, "mcp_project_required"))
-    return "请从工作台打开项目文件夹，再检查此服务。";
+    return st("请从工作台打开项目文件夹，再检查此服务。");
   if (errorHas(error, "mcp_probe_timeout"))
-    return "检查未在限时内完成。不会将此服务标为可用。";
+    return st("检查未在限时内完成。不会将此服务标为可用。");
   if (errorHas(error, "mcp_server_not_found"))
-    return "该服务已不存在，请重新打开 MCP 服务设置。";
+    return st("该服务已不存在，请重新打开 MCP 服务设置。");
   if (
     errorHas(error, "busy") ||
     errorHas(error, "mcp_check_in_progress") ||
     errorHas(error, "mcp_confirmation_in_progress")
   )
-    return "配置或检查正被使用，请稍后重试。";
+    return st("配置或检查正被使用，请稍后重试。");
   if (errorHas(error, "oauth_policy_denied"))
-    return "本次授权不符合当前工作区权限或服务的安全要求，未继续。";
+    return st("本次授权不符合当前工作区权限或服务的安全要求，未继续。");
   if (errorHas(error, "oauth_storage") || errorHas(error, "oauth_unsupported"))
-    return "本机受保护的授权存储不可用。";
-  if (errorHas(error, "oauth_timeout")) return "等待授权超时，可重试。";
+    return st("本机受保护的授权存储不可用。");
+  if (errorHas(error, "oauth_timeout")) return st("等待授权超时，可重试。");
   if (errorHas(error, "oauth_callback_denied"))
-    return "服务方未批准授权，可重试。";
+    return st("服务方未批准授权，可重试。");
   if (errorHas(error, "oauth_already_authorized"))
-    return "此服务已有本机授权。请重新打开此页以刷新状态。";
+    return st("此服务已有本机授权。请重新打开此页以刷新状态。");
   if (errorHas(error, "oauth_invalid_configuration"))
-    return "OAuth 配置无效，请核对 HTTPS 服务地址、发行者及公共客户端 ID。";
-  if (operation === "login") return "未能完成 OAuth 授权，可重试。";
-  if (operation === "logout") return "未能移除本机授权，可重试。";
-  if (operation === "read") return "无法读取本机 MCP 配置。";
+    return st("OAuth 配置无效，请核对 HTTPS 服务地址、发行者及公共客户端 ID。");
+  if (operation === "login") return st("未能完成 OAuth 授权，可重试。");
+  if (operation === "logout") return st("未能移除本机授权，可重试。");
+  if (operation === "read") return st("无法读取本机 MCP 配置。");
   return operation === "check"
-    ? "未能完成检查，请重试。"
-    : "未能保存更改，请重试。";
+    ? st("未能完成检查，请重试。")
+    : st("未能保存更改，请重试。");
 }
 
 function checkLabel(report: McpProbeReport) {
-  if (report.cleanup === "unconfirmed") return "未能确认连接或进程已清理";
+  if (report.cleanup === "unconfirmed") return st("未能确认连接或进程已清理");
   switch (report.status) {
     case "available":
-      return "上次检查通过";
+      return st("上次检查通过");
     case "unavailable":
-      return "上次检查未通过";
+      return st("上次检查未通过");
     case "policyDenied":
-      return "当前权限不允许检查";
+      return st("当前权限不允许检查");
     case "needsAuthorization":
-      return "需要 OAuth 授权";
+      return st("需要 OAuth 授权");
     case "insufficientScope":
-      return "当前授权范围不足";
+      return st("当前授权范围不足");
     case "unsupportedPlatform":
-      return "当前平台不支持检查";
+      return st("当前平台不支持检查");
     case "cancelled":
-      return "上次检查已取消";
+      return st("上次检查已取消");
   }
 }
 
@@ -144,19 +145,19 @@ function resourceCapability(report?: McpProbeReport) {
 
 function checkDescription(report: McpProbeReport) {
   if (report.cleanup === "unconfirmed")
-    return "本次没有确认连接或进程已关闭，不会将服务标为可用。";
+    return st("本次没有确认连接或进程已关闭，不会将服务标为可用。");
   if (report.status === "policyDenied")
-    return "检查未获得当前工作区的权限。没有提高权限或绕过限制。";
+    return st("检查未获得当前工作区的权限。没有提高权限或绕过限制。");
   if (report.status === "unsupportedPlatform")
-    return "此平台不支持运行该传输。";
+    return st("此平台不支持运行该传输。");
   if (report.status === "unavailable")
-    return "未能完成握手或读取工具目录。请核对服务配置后重试。";
+    return st("未能完成握手或读取工具目录。请核对服务配置后重试。");
   if (report.status === "needsAuthorization")
-    return "服务需要 OAuth 授权。请核对本机授权，再重新检查。";
+    return st("服务需要 OAuth 授权。请核对本机授权，再重新检查。");
   if (report.status === "insufficientScope")
-    return "服务拒绝了当前授权范围，未获得工具目录。";
-  if (report.status === "cancelled") return "检查已取消，没有更改配置。";
-  return "已完成握手和检查，连接已关闭；没有调用工具或访问资源。";
+    return st("服务拒绝了当前授权范围，未获得工具目录。");
+  if (report.status === "cancelled") return st("检查已取消，没有更改配置。");
+  return st("已完成握手和检查，连接已关闭；没有调用工具或访问资源。");
 }
 
 function savedAuthorization(server: Server) {
@@ -166,16 +167,17 @@ function savedAuthorization(server: Server) {
 }
 
 function authorizationLabel(status: Authorization, attempt?: LoginAttempt) {
-  if (attempt) return attempt.cancelling ? "正在取消授权…" : "正在授权…";
+  if (attempt)
+    return attempt.cancelling ? st("正在取消授权…") : st("正在授权…");
   switch (status) {
     case "signedOut":
-      return "尚未授权";
+      return st("尚未授权");
     case "authorized":
-      return "本机已授权";
+      return st("本机已授权");
     case "reauthorizationRequired":
-      return "需要重新授权";
+      return st("需要重新授权");
     case "unavailable":
-      return "本机授权状态不可用";
+      return st("本机授权状态不可用");
   }
 }
 
@@ -199,11 +201,11 @@ function AuthorizationButton({
     return null;
   const label = attempt
     ? attempt.cancelling
-      ? "正在取消…"
-      : "取消授权"
+      ? st("正在取消…")
+      : st("取消授权")
     : status === "reauthorizationRequired"
-      ? "重新授权"
-      : "授权";
+      ? st("重新授权")
+      : st("授权");
   return (
     <button
       type="button"
@@ -211,7 +213,7 @@ function AuthorizationButton({
       aria-label={label + " " + id}
       data-testid={(attempt ? "mcp-oauth-cancel-" : "mcp-authenticate-") + id}
       disabled={attempt ? attempt.cancelling : working || !actions.projectReady}
-      title={!actions.projectReady ? "请先从工作台打开工作区" : undefined}
+      title={!actions.projectReady ? st("请先从工作台打开工作区") : undefined}
       onClick={attempt ? actions.cancel : () => actions.login(id)}
     >
       {label}
@@ -257,7 +259,7 @@ function OptionalValues({
           <button
             type="button"
             className="cba-mcp-icon-button"
-            aria-label={"移除" + title + " " + (index + 1)}
+            aria-label={st("移除") + title + " " + (index + 1)}
             onClick={() => onChange(values.filter((_, i) => i !== index))}
           >
             <Icon n="close" size={14} />
@@ -270,7 +272,8 @@ function OptionalValues({
         disabled={values.length >= max}
         onClick={() => onChange([...values, ""])}
       >
-        添加{title}
+        {st("添加")}
+        {title}
       </button>
     </div>
   );
@@ -320,7 +323,7 @@ function DestinationForm({
       try {
         address = new URL(raw);
       } catch {
-        setValidation("请输入完整的 URL。");
+        setValidation(st("请输入完整的 URL。"));
         return;
       }
       if (
@@ -330,18 +333,20 @@ function DestinationForm({
         address.password ||
         /[?#]/.test(raw)
       ) {
-        setValidation("请填写直连 URL，不含用户名、密码、查询参数或片段。");
+        setValidation(st("请填写直连 URL，不含用户名、密码、查询参数或片段。"));
         return;
       }
       const pinnedIssuer = issuer.trim();
       const publicId = clientId.trim();
       if (httpAuth === "oauth") {
         if (address.protocol !== "https:") {
-          setValidation("OAuth 服务需要 HTTPS 地址。");
+          setValidation(st("OAuth 服务需要 HTTPS 地址。"));
           return;
         }
         if (publicId && !pinnedIssuer) {
-          setValidation("填写公共客户端 ID 时，也需要填写发行者（Issuer）。");
+          setValidation(
+            st("填写公共客户端 ID 时，也需要填写发行者（Issuer）。"),
+          );
           return;
         }
       }
@@ -359,7 +364,7 @@ function DestinationForm({
       };
     } else {
       if (envVars.some((item) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(item))) {
-        setValidation("环境变量请逐项填写名称，不填等号或值。");
+        setValidation(st("环境变量请逐项填写名称，不填等号或值。"));
         return;
       }
       destination = {
@@ -384,16 +389,18 @@ function DestinationForm({
       aria-labelledby={heading}
     >
       <span id={heading} className="cba-settings-sr">
-        {server ? "替换服务连接配置" : "添加 MCP 服务"}
+        {server ? st("替换服务连接配置") : st("添加 MCP 服务")}
       </span>
       <fieldset className="cba-mcp-fields" disabled={pending}>
         {server ? (
           <p className="cba-mcp-note" data-mcp-focus tabIndex={-1}>
-            请完整填写新的连接配置。更改地址、认证方式或启动参数会停用服务，并清除原工具选择。
+            {st(
+              "请完整填写新的连接配置。更改地址、认证方式或启动参数会停用服务，并清除原工具选择。",
+            )}
           </p>
         ) : (
           <label className="cba-mcp-field cba-mcp-field-card">
-            <span>服务名称</span>
+            <span>{st("服务名称")}</span>
             <input
               data-mcp-focus
               data-testid="mcp-server-name"
@@ -405,11 +412,11 @@ function DestinationForm({
               spellCheck={false}
               onChange={(event) => setName(event.target.value)}
             />
-            <small>最多 32 个字符；以字母或数字开头，可含 . _ -</small>
+            <small>{st("最多 32 个字符；以字母或数字开头，可含 . _ -")}</small>
           </label>
         )}
         <fieldset className="cba-mcp-transport">
-          <legend className="cba-settings-sr">类型</legend>
+          <legend className="cba-settings-sr">{st("类型")}</legend>
           <div>
             {(["stdio", "streamable_http"] as const).map((kind) => (
               <label key={kind}>
@@ -447,13 +454,13 @@ function DestinationForm({
               />
               <small id={heading + "-url"}>
                 {httpAuth === "oauth"
-                  ? "OAuth 服务使用 HTTPS。"
-                  : "使用 HTTPS；仅本机环回地址可用 HTTP。"}{" "}
-                不填认证信息。
+                  ? st("OAuth 服务使用 HTTPS。")
+                  : st("使用 HTTPS；仅本机环回地址可用 HTTP。")}{" "}
+                {st("不填认证信息。")}
               </small>
             </label>
             <label className="cba-mcp-detail-row cba-mcp-field">
-              <span>认证方式</span>
+              <span>{st("认证方式")}</span>
               <select
                 className="cba-settings-select"
                 data-testid="mcp-http-auth"
@@ -465,15 +472,15 @@ function DestinationForm({
                   setValidation("");
                 }}
               >
-                <option value="none">无认证</option>
+                <option value="none">{st("无认证")}</option>
                 <option value="oauth">OAuth</option>
               </select>
             </label>
             {httpAuth === "oauth" && (
               <details className="cba-mcp-oauth-options">
-                <summary>OAuth 高级选项</summary>
+                <summary>{st("OAuth 高级选项")}</summary>
                 <label className="cba-mcp-field">
-                  <span>发行者（Issuer，可选）</span>
+                  <span>{st("发行者（Issuer，可选）")}</span>
                   <input
                     type="url"
                     value={issuer}
@@ -485,7 +492,7 @@ function DestinationForm({
                   />
                 </label>
                 <label className="cba-mcp-field">
-                  <span>公共客户端 ID（可选）</span>
+                  <span>{st("公共客户端 ID（可选）")}</span>
                   <input
                     value={clientId}
                     maxLength={512}
@@ -495,7 +502,9 @@ function DestinationForm({
                     onChange={(event) => setClientId(event.target.value)}
                   />
                   <small>
-                    留空使用自动注册。使用预注册的公共客户端时，须同时填写发行者，不填写客户端密钥。
+                    {st(
+                      "留空使用自动注册。使用预注册的公共客户端时，须同时填写发行者，不填写客户端密钥。",
+                    )}
                   </small>
                 </label>
               </details>
@@ -504,7 +513,7 @@ function DestinationForm({
         ) : (
           <div className="cba-mcp-field-card cba-mcp-stdio-body">
             <label className="cba-mcp-field">
-              <span>启动命令</span>
+              <span>{st("启动命令")}</span>
               <input
                 data-testid="mcp-stdio-command"
                 value={command}
@@ -514,35 +523,37 @@ function DestinationForm({
                 spellCheck={false}
                 onChange={(event) => setCommand(event.target.value)}
               />
-              <small>受信任的本机可执行文件绝对路径。不经过 Shell。</small>
+              <small>
+                {st("受信任的本机可执行文件绝对路径。不经过 Shell。")}
+              </small>
             </label>
             <div className="cba-mcp-field">
-              <span>参数（可选）</span>
+              <span>{st("参数（可选）")}</span>
               <OptionalValues
-                title="参数"
+                title={st("参数")}
                 values={args}
                 max={64}
                 maxLength={4096}
                 emptyAllowed
                 onChange={setArgs}
               />
-              <small>每项按原样传给程序，不按空格拆分。</small>
+              <small>{st("每项按原样传给程序，不按空格拆分。")}</small>
             </div>
             <div className="cba-mcp-field">
-              <span>环境变量传递（可选）</span>
+              <span>{st("环境变量传递（可选）")}</span>
               <OptionalValues
-                title="环境变量名称"
+                title={st("环境变量名称")}
                 values={envVars}
                 max={32}
                 maxLength={128}
                 onChange={setEnvVars}
               />
               <small>
-                只填写要传递的名称，不存值；请勿把凭据写进命令参数。
+                {st("只填写要传递的名称，不存值；请勿把凭据写进命令参数。")}
               </small>
             </div>
             <label className="cba-mcp-field">
-              <span>工作目录（可选）</span>
+              <span>{st("工作目录（可选）")}</span>
               <input
                 data-testid="mcp-stdio-cwd"
                 value={cwd}
@@ -551,7 +562,7 @@ function DestinationForm({
                 spellCheck={false}
                 onChange={(event) => setCwd(event.target.value)}
               />
-              <small>相对工作区的目录；留空使用工作区。</small>
+              <small>{st("相对工作区的目录；留空使用工作区。")}</small>
             </label>
           </div>
         )}
@@ -568,7 +579,7 @@ function DestinationForm({
           disabled={pending || missingRequired}
           data-testid="mcp-save"
         >
-          {pending ? "正在保存…" : "保存"}
+          {pending ? st("正在保存…") : st("保存")}
         </button>
       </div>
     </form>
@@ -661,16 +672,18 @@ function ServerDetails({
           data-testid="mcp-replace"
           onClick={replace}
         >
-          {server.transport === "stdio" ? "替换启动配置" : "替换连接地址"}
+          {server.transport === "stdio"
+            ? st("替换启动配置")
+            : st("替换连接地址")}
         </button>
       </div>
       {authorization && (
         <section
           className="cba-mcp-field-card cba-mcp-detail-row cba-mcp-oauth-detail"
-          aria-label="本机 OAuth 授权"
+          aria-label={st("本机 OAuth 授权")}
         >
           <div>
-            <h3>本机 OAuth 授权</h3>
+            <h3>{st("本机 OAuth 授权")}</h3>
             <p
               className="cba-mcp-note"
               role="status"
@@ -681,12 +694,12 @@ function ServerDetails({
             </p>
             <p className="cba-mcp-note">
               {loginAttempt
-                ? "请在系统浏览器完成授权，或在这里取消。"
+                ? st("请在系统浏览器完成授权，或在这里取消。")
                 : !projectId && authorization !== "authorized"
-                  ? "打开已登记的工作区后，才能开始授权。"
+                  ? st("打开已登记的工作区后，才能开始授权。")
                   : authorization === "authorized"
-                    ? "授权已存于本机，不代表服务已连接。"
-                    : "授权不调用工具，也不启用服务。"}
+                    ? st("授权已存于本机，不代表服务已连接。")
+                    : st("授权不调用工具，也不启用服务。")}
             </p>
           </div>
           <div className="cba-mcp-controls">
@@ -703,11 +716,11 @@ function ServerDetails({
                   type="button"
                   className="cba-settings-secondary"
                   data-testid="mcp-oauth-logout"
-                  aria-label={"移除 " + server.id + " 的本机授权"}
+                  aria-label={st("移除 ") + server.id + st(" 的本机授权")}
                   disabled={working || view === "remove"}
                   onClick={() => authorizationActions.logout(server.id)}
                 >
-                  移除本机授权
+                  {st("移除本机授权")}
                 </button>
               )}
           </div>
@@ -715,19 +728,21 @@ function ServerDetails({
       )}
       <section
         className="cba-mcp-field-card cba-mcp-detail-work"
-        aria-label="检查与工具"
+        aria-label={st("检查与工具")}
       >
         <div className="cba-mcp-detail-row">
           <div>
-            <h3>检查与工具</h3>
+            <h3>{st("检查与工具")}</h3>
             <p className="cba-mcp-note">
               {!projectId
-                ? "打开已登记的工作区后，才能检查连接。"
+                ? st("打开已登记的工作区后，才能检查连接。")
                 : pending === "check"
-                  ? "正在检查连接…"
+                  ? st("正在检查连接…")
                   : report
                     ? checkDescription(report)
-                    : "检查只核对服务声明和工具目录，不调用工具、不访问资源。"}
+                    : st(
+                        "检查只核对服务声明和工具目录，不调用工具、不访问资源。",
+                      )}
             </p>
           </div>
           <button
@@ -737,7 +752,7 @@ function ServerDetails({
             data-testid="mcp-check"
             onClick={check}
           >
-            {pending === "check" ? "检查中…" : "检查连接"}
+            {pending === "check" ? st("检查中…") : st("检查连接")}
           </button>
         </div>
         {report && pending !== "check" && (
@@ -748,7 +763,7 @@ function ServerDetails({
           >
             {checkLabel(report)}
             {report.status === "available" && !tools.length
-              ? "，没有发现工具。"
+              ? st("，没有发现工具。")
               : "。"}
           </p>
         )}
@@ -758,7 +773,7 @@ function ServerDetails({
               className="cba-settings-card cba-settings-group cba-mcp-tools"
               disabled={working || view === "remove"}
             >
-              <legend className="cba-settings-sr">允许的工具</legend>
+              <legend className="cba-settings-sr">{st("允许的工具")}</legend>
               {choices.map((name) => {
                 const tool = discovered.get(name);
                 const selected = selection.has(name);
@@ -770,10 +785,10 @@ function ServerDetails({
                       {unavailable && (
                         <small>
                           {tool
-                            ? "不支持的工具参数结构"
+                            ? st("不支持的工具参数结构")
                             : report?.status === "available"
-                              ? "本次未发现"
-                              : "已保存，未经本次检查"}
+                              ? st("本次未发现")
+                              : st("已保存，未经本次检查")}
                         </small>
                       )}
                     </span>
@@ -799,14 +814,18 @@ function ServerDetails({
             </fieldset>
             <p className="cba-mcp-note">
               {clearingLastGrant
-                ? "请先停用服务，再清空最后的工具许可。"
-                : `已选 ${selection.size} / ${toolLimit}。调用时按会话权限和工具规则处理。`}
+                ? st("请先停用服务，再清空最后的工具许可。")
+                : st("已选 ") +
+                  selection.size +
+                  " / " +
+                  toolLimit +
+                  st("。调用时按会话权限和工具规则处理。")}
             </p>
           </>
         )}
         <div className="cba-mcp-detail-row cba-mcp-resource-permission">
           <div>
-            <h3>允许会话访问资源</h3>
+            <h3>{st("允许会话访问资源")}</h3>
             {resources && pending !== "check" && (
               <p
                 className="cba-mcp-note"
@@ -814,21 +833,23 @@ function ServerDetails({
                 data-testid="mcp-resource-capability"
               >
                 {resources === "advertised"
-                  ? "服务声明了资源能力。"
-                  : "服务未声明资源能力。"}
+                  ? st("服务声明了资源能力。")
+                  : st("服务未声明资源能力。")}
               </p>
             )}
             <p className="cba-mcp-note" id={resourceHelp}>
               {lastResourceGrant
-                ? "请先停用服务，再关闭最后的资源许可。"
-                : "在新建或重新打开会话时生效。列出和读取资源仍需分别批准。"}
+                ? st("请先停用服务，再关闭最后的资源许可。")
+                : st(
+                    "在新建或重新打开会话时生效。列出和读取资源仍需分别批准。",
+                  )}
             </p>
           </div>
           <input
             className="cba-settings-switch"
             type="checkbox"
             role="switch"
-            aria-label="允许会话访问资源"
+            aria-label={st("允许会话访问资源")}
             aria-describedby={resourceHelp}
             data-testid="mcp-allow-resources"
             checked={server.allowResources}
@@ -849,7 +870,9 @@ function ServerDetails({
       )}
       {view === "remove" && (
         <p className="cba-mcp-note" role="status">
-          移除「{server.id}」的共享登记及工具选择。不删除本机程序或会话。
+          {st("移除「")}
+          {server.id}
+          {st("」的共享登记及工具选择。不删除本机程序或会话。")}
         </p>
       )}
       <div className="cba-mcp-footer cba-mcp-detail-footer">
@@ -861,7 +884,7 @@ function ServerDetails({
               disabled={working}
               onClick={() => setView("details")}
             >
-              取消
+              {st("取消")}
             </button>
             <button
               type="button"
@@ -870,7 +893,7 @@ function ServerDetails({
               disabled={working}
               onClick={() => write({ action: "remove", id: server.id })}
             >
-              确认移除
+              {st("确认移除")}
             </button>
           </>
         ) : (
@@ -882,7 +905,7 @@ function ServerDetails({
               disabled={working}
               onClick={() => setView("remove")}
             >
-              移除服务
+              {st("移除服务")}
             </button>
             {choices.length > 0 && (
               <button
@@ -898,7 +921,7 @@ function ServerDetails({
                   })
                 }
               >
-                保存工具
+                {st("保存工具")}
               </button>
             )}
           </>
@@ -1088,7 +1111,7 @@ export function McpSettingsPane({
         errorHas(error, "confirmation_cancelled") ||
         errorHas(error, "oauth_cancelled")
       ) {
-        if (operation === "login") setNotice("已取消授权。");
+        if (operation === "login") setNotice(st("已取消授权。"));
         return;
       }
       if (errorHas(error, "version_conflict")) {
@@ -1100,7 +1123,7 @@ export function McpSettingsPane({
           const current = await api.mcpSettings(projectId);
           if (alive.current) {
             setSnapshot(current);
-            setNotice("共享配置已更改，已重新读取。请核对后再操作。");
+            setNotice(st("共享配置已更改，已重新读取。请核对后再操作。"));
           }
         } catch (readError) {
           if (alive.current) setProblem(operationError(readError, "read"));
@@ -1122,7 +1145,7 @@ export function McpSettingsPane({
       const next = await api.mcpWrite(projectId, version, edit);
       if (!alive.current) return;
       setSnapshot(next);
-      setNotice("配置已保存。");
+      setNotice(st("配置已保存。"));
       refreshRuntime((value) => value + 1);
       // An exact CAS acknowledges this edit only. Keep observations if the
       // corresponding saved destination was not replaced or removed.
@@ -1215,7 +1238,7 @@ export function McpSettingsPane({
         if (!alive.current || activeLogin.current !== attempt) return;
         attempt.cancelling = false;
         setLoginAttempt({ ...attempt });
-        setProblem("未能取消授权。你可以重试取消。");
+        setProblem(st("未能取消授权。你可以重试取消。"));
       });
   }
 
@@ -1232,7 +1255,7 @@ export function McpSettingsPane({
           (row) => row.id === id && row.authorization === "signedOut",
         )
       )
-        setNotice("已移除本机授权。未登出服务网站。");
+        setNotice(st("已移除本机授权。未登出服务网站。"));
     });
   }
 
@@ -1270,7 +1293,8 @@ export function McpSettingsPane({
           onClick={close}
           disabled={working}
         >
-          <Icon n="back" size={15} /> 返回
+          <Icon n="back" size={15} />
+          {" " + st("返回")}
         </button>
       )}
       <header className="cba-settings-section-head cba-mcp-heading">
@@ -1281,19 +1305,19 @@ export function McpSettingsPane({
           }
         >
           {editor?.kind === "add"
-            ? "添加 MCP 服务"
+            ? st("添加 MCP 服务")
             : editor?.kind === "replace"
-              ? "替换连接配置"
-              : (detailed?.id ?? "MCP 服务")}
+              ? st("替换连接配置")
+              : (detailed?.id ?? st("MCP 服务"))}
         </h2>
         <p>
           {editor?.kind === "add"
-            ? "保存时不会连接或启动。添加后可检查服务并选择允许的工具。"
+            ? st("保存时不会连接或启动。添加后可检查服务并选择允许的工具。")
             : editor?.kind === "replace"
-              ? "保留同一服务名称，更换传输地址或启动配置。"
+              ? st("保留同一服务名称，更换传输地址或启动配置。")
               : detailed
-                ? "此服务与 CLI、TUI 共用。"
-                : "连接外部工具和数据源，与 CLI 和 TUI 共用。"}
+                ? st("此服务与 CLI、TUI 共用。")
+                : st("连接外部工具和数据源，与 CLI 和 TUI 共用。")}
         </p>
         {(snapshot || sessionId) &&
           editor?.kind !== "add" &&
@@ -1308,7 +1332,10 @@ export function McpSettingsPane({
           )}
       </header>
       {!editor && sessionId && (
-        <section className="cba-settings-area" aria-label="当前会话 MCP 工具">
+        <section
+          className="cba-settings-area"
+          aria-label={st("当前会话 MCP 工具")}
+        >
           <h3>
             {t(
               "当前会话已发布的工具",
@@ -1343,7 +1370,7 @@ export function McpSettingsPane({
               ))}
             </ul>
           ) : (
-            <p>当前会话尚未发布 MCP 工具。</p>
+            <p>{st("当前会话尚未发布 MCP 工具。")}</p>
           )}
         </section>
       )}
@@ -1354,7 +1381,7 @@ export function McpSettingsPane({
           aria-busy={working || undefined}
         >
           <div className="cba-settings-group-head cba-mcp-list-head">
-            <h3 id="cba-mcp-list-heading">已登记的服务</h3>
+            <h3 id="cba-mcp-list-heading">{st("已登记的服务")}</h3>
             <button
               ref={add}
               type="button"
@@ -1365,20 +1392,21 @@ export function McpSettingsPane({
               }
               onClick={() => open({ kind: "add" })}
             >
-              <Icon n="plus" size={14} /> 添加服务
+              <Icon n="plus" size={14} />
+              {" " + st("添加服务")}
             </button>
           </div>
           <div className="cba-settings-card cba-settings-group">
             {!snapshot && pending === "read" && (
               <p className="cba-mcp-empty" role="status">
-                正在读取本机配置…
+                {st("正在读取本机配置…")}
               </p>
             )}
             {!snapshot && pending !== "read" && (
-              <p className="cba-mcp-empty">未能载入服务列表。</p>
+              <p className="cba-mcp-empty">{st("未能载入服务列表。")}</p>
             )}
             {snapshot?.servers.length === 0 && (
-              <p className="cba-mcp-empty">还没有添加 MCP 服务。</p>
+              <p className="cba-mcp-empty">{st("还没有添加 MCP 服务。")}</p>
             )}
             {snapshot?.servers.map((server) => {
               const report = reportFor(server.id);
@@ -1388,7 +1416,7 @@ export function McpSettingsPane({
               const authorization = savedAuthorization(server);
               const attempt =
                 loginAttempt?.id === server.id ? loginAttempt : undefined;
-              const status = report ? checkLabel(report) : "本页尚未检查";
+              const status = report ? checkLabel(report) : st("本页尚未检查");
               const description = "cba-mcp-status-" + server.id;
               return (
                 <div
@@ -1400,10 +1428,11 @@ export function McpSettingsPane({
                     <b>{server.id}</b>
                     <span id={description}>
                       {transportName(server.transport)} ·{" "}
-                      {server.enabled ? "已启用" : "已停用"} · {status} ·{" "}
+                      {server.enabled ? st("已启用") : st("已停用")} · {status}{" "}
+                      ·{" "}
                       {server.enabledTools.length
-                        ? `${server.enabledTools.length} 项工具`
-                        : "未选择工具"}
+                        ? "" + server.enabledTools.length + st(" 项工具")
+                        : st("未选择工具")}
                       {server.allowResources && (
                         <>
                           {" "}
@@ -1412,9 +1441,9 @@ export function McpSettingsPane({
                           !server.enabledTools.length &&
                           !allowResourceOnly
                             ? resources === "notAdvertised"
-                              ? "已允许资源，但服务未声明"
-                              : "已允许资源，启用前请检查"
-                            : "已允许资源"}
+                              ? st("已允许资源，但服务未声明")
+                              : st("已允许资源，启用前请检查")
+                            : st("已允许资源")}
                         </>
                       )}
                       {authorization && (
@@ -1444,8 +1473,8 @@ export function McpSettingsPane({
                     <button
                       type="button"
                       className="cba-mcp-icon-button"
-                      aria-label={"配置 " + server.id}
-                      title="服务详情"
+                      aria-label={st("配置 ") + server.id}
+                      title={st("服务详情")}
                       data-testid="mcp-details"
                       disabled={working}
                       onClick={() => open({ kind: "details", id: server.id })}
@@ -1456,7 +1485,7 @@ export function McpSettingsPane({
                       className="cba-settings-switch"
                       type="checkbox"
                       role="switch"
-                      aria-label={"启用 " + server.id}
+                      aria-label={st("启用 ") + server.id}
                       aria-describedby={description}
                       data-testid={"mcp-enabled-" + server.id}
                       checked={server.enabled}
@@ -1480,7 +1509,9 @@ export function McpSettingsPane({
             })}
           </div>
           {snapshot && snapshot.servers.length >= serverLimit && (
-            <p className="cba-settings-footnote">已达到 8 个服务的上限。</p>
+            <p className="cba-settings-footnote">
+              {st("已达到 8 个服务的上限。")}
+            </p>
           )}
           {notice && (
             <p className="cba-settings-footnote" role="status">
@@ -1502,7 +1533,7 @@ export function McpSettingsPane({
                     })
                   }
                 >
-                  重新读取
+                  {st("重新读取")}
                 </button>
               )}
             </div>
