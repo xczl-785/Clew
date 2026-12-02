@@ -1,3 +1,4 @@
+import { tr } from "./i18n";
 import React, {
   useId,
   useLayoutEffect,
@@ -30,7 +31,7 @@ export const knownPermission = (value: string): value is PermissionMode =>
 export const permissionModeLabel = (value: string | undefined) =>
   PERMISSIONS.find((p) => p.id === value)?.title;
 const reason = (p: Profile) =>
-  accountCredentialProblem(p.credentialStatus) ??
+  accountCredentialProblem(p.credentialStatus, tr) ??
   (p.credentialStatus === "env_missing"
     ? "缺少所需的环境凭据"
     : "桌面未能确认凭据");

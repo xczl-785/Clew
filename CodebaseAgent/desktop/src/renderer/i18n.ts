@@ -24,7 +24,7 @@ export function subscribeLanguage(notify: () => void) {
   };
 }
 export function useLanguage() {
-  return useSyncExternalStore(subscribeLanguage, languageState);
+  return useSyncExternalStore(subscribeLanguage, languageState, languageState);
 }
 export function textFor(
   locale: LanguageState["locale"],
@@ -45,6 +45,7 @@ export function useI18n() {
 import { catalog } from "./locale-catalog";
 /** Call only for authored UI copy, never arbitrary rendered user content. */
 export function tr(key: string): string {
-  const v = catalog[key];
-  return v ? translate(key, v[0], v[1]) : key;
+  if (!Object.hasOwn(catalog, key)) return key;
+  const v = catalog[key]!;
+  return translate(key, v[0], v[1]);
 }

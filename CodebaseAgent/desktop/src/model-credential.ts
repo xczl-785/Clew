@@ -21,20 +21,23 @@ export function launchableCredential(status: unknown): boolean {
   );
 }
 
-export function accountCredentialProblem(status?: ModelCredentialStatus) {
+export function accountCredentialProblem(
+  status?: ModelCredentialStatus,
+  translate: (key: string) => string = (key) => key,
+) {
   switch (status) {
     case "siwc_signed_out":
-      return "ChatGPT 账号已断开";
+      return translate("ChatGPT 账号已断开");
     case "siwc_identity_only":
-      return "ChatGPT 账号只完成了身份授权";
+      return translate("ChatGPT 账号只完成了身份授权");
     case "siwc_needs_login":
-      return "ChatGPT 账号需要重新授权";
+      return translate("ChatGPT 账号需要重新授权");
     case "siwc_refresh_uncertain":
-      return "ChatGPT 账号刷新结果未确认，请重新授权";
+      return translate("ChatGPT 账号刷新结果未确认，请重新授权");
     case "siwc_unavailable":
-      return "无法读取 ChatGPT 账号状态";
+      return translate("无法读取 ChatGPT 账号状态");
     case "siwc_unsupported":
-      return "此平台暂不支持 ChatGPT 账号授权";
+      return translate("此平台暂不支持 ChatGPT 账号授权");
     default:
       return undefined;
   }

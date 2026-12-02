@@ -1,3 +1,4 @@
+import { tr } from "./i18n";
 import { type RefObject, useRef } from "react";
 import { Icon } from "./parts";
 
@@ -73,7 +74,7 @@ export function SettingsFilter({
         <button
           type="button"
           data-testid={id.replace(/-search$/, "-clear")}
-          aria-label={"清除" + label}
+          aria-label={tr("清除") + label}
           onClick={() => {
             onChange("");
             input.current?.focus();

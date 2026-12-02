@@ -1,5 +1,161 @@
 // Presentation strings only. Never apply this table to message/tool payloads.
 export const catalog: Record<string, [string, string]> = {
+  系统内置: ["Built-in", "系統內建"],
+  应用: ["Application", "應用"],
+  用户: ["User", "使用者"],
+  额外目录: ["Additional directory", "額外目錄"],
+  技能: ["Skills", "技能"],
+  子代理详情: ["subagent details", "子代理詳情"],
+  子代理记录: ["subagent records", "子代理記錄"],
+  "列出的是上次成功读取的记录。": [
+    "Showing the last successfully loaded records.",
+    "顯示上次成功讀取的記錄。",
+  ],
+  "查看当前项目的技能。插入只将 $名称 放入草稿，不会发送。": [
+    "View skills for this project. Insert adds $name to the draft without sending.",
+    "查看目前專案的技能。插入僅將 $名稱 加入草稿，不會傳送。",
+  ],
+  "查看当前项目发现的技能及其启用状态。": [
+    "View skills discovered for this project and whether they are enabled.",
+    "查看目前專案探索到的技能及其啟用狀態。",
+  ],
+  默认: ["Default", "預設"],
+  极低: ["Minimal", "極低"],
+  低: ["Low", "低"],
+  中: ["Medium", "中"],
+  高: ["High", "高"],
+  很高: ["Extra high", "很高"],
+  最高: ["Maximum", "最高"],
+  开启: ["On", "開啟"],
+  "ChatGPT 账号已断开": [
+    "ChatGPT account is disconnected",
+    "ChatGPT 帳號已斷開",
+  ],
+  "ChatGPT 账号只完成了身份授权": [
+    "ChatGPT account has identity authorization only",
+    "ChatGPT 帳號僅完成身分授權",
+  ],
+  "ChatGPT 账号需要重新授权": [
+    "ChatGPT account needs reauthorization",
+    "ChatGPT 帳號需要重新授權",
+  ],
+  "ChatGPT 账号刷新结果未确认，请重新授权": [
+    "ChatGPT account refresh is unconfirmed. Reauthorize.",
+    "ChatGPT 帳號重新整理結果未確認，請重新授權",
+  ],
+  "无法读取 ChatGPT 账号状态": [
+    "Could not read ChatGPT account status",
+    "無法讀取 ChatGPT 帳號狀態",
+  ],
+  "此平台暂不支持 ChatGPT 账号授权": [
+    "ChatGPT account authorization is not supported on this platform yet",
+    "此平台暫不支援 ChatGPT 帳號授權",
+  ],
+
+  对话正文与代码预览: [
+    "Conversation text and code preview",
+    "對話正文與程式碼預覽",
+  ],
+  修改前: ["Before", "修改前"],
+  修改后: ["After", "修改後"],
+  未读取: ["Not read", "未讀取"],
+  "（内置默认）": [" (built-in default)", "（內建預設）"],
+  "桌面未收到此会话的有效权限与路径规则，不能从默认值推断。": [
+    "Desktop has not received effective permissions and path rules for this conversation. Defaults cannot establish them.",
+    "桌面未收到此對話的有效權限與路徑規則，不能由預設值推斷。",
+  ],
+  "未选中由本桌面持有的会话。": [
+    "No conversation owned by this Desktop is selected.",
+    "未選取由本桌面持有的對話。",
+  ],
+  未附着: ["Not attached", "未附著"],
+  未选择: ["Not selected", "未選擇"],
+
+  搜索本机项目的标题与最初提问: [
+    "Search local project titles and original questions",
+    "搜尋本機專案的標題與最初提問",
+  ],
+  在当前会话查找: ["Find in conversation", "在目前對話尋找"],
+  在打开的会话中查找内容: [
+    "Find content in the open conversation",
+    "在開啟的對話中尋找內容",
+  ],
+  显示或隐藏侧栏: ["Toggle sidebar", "顯示或隱藏側欄"],
+  切换项目与会话列表: [
+    "Show or hide projects and conversations",
+    "切換專案與對話清單",
+  ],
+  打开设置: ["Open Settings", "開啟設定"],
+  从工作台查看本机与工作区设置: [
+    "View local and workspace settings",
+    "從工作台查看本機與工作區設定",
+  ],
+  关闭当前面板: ["Close current panel", "關閉目前面板"],
+  作用于当前焦点所在的面板: [
+    "Applies to the focused panel",
+    "作用於目前焦點所在面板",
+  ],
+  提交消息: ["Send message", "傳送訊息"],
+  输入框换行: ["New line in composer", "輸入框換行"],
+  "已有多行时，直接按 Enter 也会换行": [
+    "Enter also inserts a new line in a multiline draft",
+    "已有多行時，直接按 Enter 也會換行",
+  ],
+  在草稿中插入新的一行: [
+    "Insert a new line in the draft",
+    "在草稿插入新的一行",
+  ],
+  已复制: ["Copied", "已複製"],
+  "未能复制，可选中路径文字复制": [
+    "Copy failed. Select and copy the path text instead.",
+    "無法複製，可選取路徑文字複製",
+  ],
+  复制路径: ["Copy path", "複製路徑"],
+  共享运行配置: ["Shared runtime configuration", "共用執行設定"],
+  "桌面默认使用此位置。CLI / TUI 未指定其他配置时通常共用。": [
+    "Desktop uses this location by default. CLI/TUI usually shares it unless another configuration is specified.",
+    "桌面預設使用此位置。CLI / TUI 未指定其他設定時通常共用。",
+  ],
+  桌面本机偏好: ["Desktop preferences", "桌面本機偏好"],
+  "外观、快捷键偏好和草稿等桌面状态。不作为 CLI / TUI 的运行配置。": [
+    "Appearance, shortcut preferences, drafts and other desktop state. Not the CLI/TUI runtime configuration.",
+    "外觀、快捷鍵偏好和草稿等桌面狀態。不作為 CLI / TUI 執行設定。",
+  ],
+  配置来源: ["Configuration sources", "設定來源"],
+  "只显示桌面报告的位置，不读取文件内容或检查文件是否存在。": [
+    "Shows locations reported by Desktop; does not read contents or check whether the files exist.",
+    "僅顯示桌面回報的位置，不讀取檔案內容或檢查檔案是否存在。",
+  ],
+  "正在读取位置…": ["Reading locations…", "正在讀取位置…"],
+  路径未报告: ["Path not reported", "未回報路徑"],
+  宿主平台: ["Host platform", "宿主平台"],
+  "正在读取…": ["Reading…", "正在讀取…"],
+  未报告: ["Not reported", "未回報"],
+  "未能读取配置位置。": [
+    "Could not read configuration locations.",
+    "無法讀取設定位置。",
+  ],
+  已登记的文件夹: ["Registered folders", "已登記資料夾"],
+  "改名只影响本机显示，不会重命名实际目录。": [
+    "Renaming changes the local label only, not the folder on disk.",
+    "改名僅影響本機顯示，不會重新命名實際目錄。",
+  ],
+  "正在打开…": ["Opening…", "正在開啟…"],
+  "打开文件夹…": ["Open folder…", "開啟資料夾…"],
+  当前工作区: ["Current workspace", "目前工作區"],
+  修改桌面显示名称: ["Change Desktop display name", "修改桌面顯示名稱"],
+  改名: ["Rename", "改名"],
+  "设置只显示登记的目录，不检查 Git 状态。可在工作台的「更改」查看当前工作区。":
+    [
+      "Settings lists registered folders, without checking Git status. Use Changes in the workbench to review the current workspace.",
+      "設定僅顯示登記目錄，不檢查 Git 狀態。可在工作台的「變更」查看目前工作區。",
+    ],
+  "尚未登记本机工作区。打开一个现有文件夹即可开始。": [
+    "No local workspace registered. Open an existing folder to begin.",
+    "尚未登記本機工作區。開啟現有資料夾即可開始。",
+  ],
+  清除: ["Clear ", "清除"],
+
   恢复会话: ["Restore conversation", "還原對話"],
   收藏会话: ["Favorite conversation", "收藏對話"],
   归档会话: ["Archive conversation", "封存對話"],

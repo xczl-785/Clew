@@ -1,3 +1,4 @@
+import { tr } from "./i18n";
 import React, {
   useCallback,
   useEffect,
@@ -484,7 +485,7 @@ export function ComposerToolbar({
             settings.profiles.length === 0
           ? "first"
           : sharedProfile?.credentialStatus === "env_missing" ||
-              accountCredentialProblem(sharedProfile?.credentialStatus)
+              accountCredentialProblem(sharedProfile?.credentialStatus, tr)
             ? "credential"
             : null,
     );
