@@ -8089,6 +8089,7 @@ mod tests {
                 "/settings",
                 "/language",
                 "/skills",
+                "/mcp",
                 "/usage",
                 "/permissions",
                 "/compact"

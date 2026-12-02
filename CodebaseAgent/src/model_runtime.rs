@@ -1140,12 +1140,10 @@ mod tests {
             assert_eq!(entry.source, SkillSource::System);
             let id = entry.package.id().path().to_owned();
             session.install_catalog(catalog);
-            assert!(
-                session
-                    .read_main(&id, &token)
-                    .unwrap()
-                    .content
-                    .contains("documentation content is pending")
+            let installed = session.read_main(&id, &token).unwrap();
+            assert_eq!(
+                installed.content,
+                include_str!("../assets/system-skills/cba-docs/SKILL.md")
             );
             assert_eq!(session.resolve_mentions("Use $cba-docs").unwrap().len(), 1);
         }
