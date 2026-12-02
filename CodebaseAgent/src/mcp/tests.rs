@@ -58,8 +58,12 @@ fn freezes_supported_schema_and_does_not_admit_incompatible_arguments() {
         "items": {"type":"array","items":{"type":"integer"},"minItems":1},
         "name": {"type":"string","maxLength":2}
     }, "required":["items","name"], "additionalProperties":false});
-    assert!(schema::check(&valid).is_ok());
-    assert!(schema::arguments(&valid, r#"{"name":"甲乙","items":[1,3.0]}"#).is_ok());
+    let validator = schema::compile(&valid).unwrap();
+    assert!(
+        validator
+            .arguments(r#"{"name":"甲乙","items":[1,3.0]}"#)
+            .is_ok()
+    );
     for arguments in [
         r#"{"name":"abc","items":[1]}"#,
         r#"{"name":"ab","items":[1.2]}"#,
@@ -67,15 +71,20 @@ fn freezes_supported_schema_and_does_not_admit_incompatible_arguments() {
         r#"{"name":"ab","items":[1],"tool":"remote_override"}"#,
     ] {
         assert_eq!(
-            schema::arguments(&valid, arguments),
+            validator.arguments(arguments),
             Err(McpError::InvalidArguments)
         );
     }
-    let unsupported =
-        json!({"type":"object","properties":{"name":{"type":"string","pattern":"^test"}}});
-    assert_eq!(schema::check(&unsupported), Err(McpError::InvalidSchema));
+    let unsupported = json!({"type":"object","patternProperties":{"^test":{"type":"string"}}});
+    assert!(matches!(
+        schema::compile(&unsupported),
+        Err(McpError::InvalidSchema)
+    ));
     let cyclic = json!({"type":"object", "$ref": "https://mcp.example.org/schema"});
-    assert_eq!(schema::check(&cyclic), Err(McpError::InvalidSchema));
+    assert!(matches!(
+        schema::compile(&cyclic),
+        Err(McpError::InvalidSchema)
+    ));
     assert_eq!(config::alias("fixture", "lookup"), "mcp__fixture__lookup");
     assert_ne!(config::alias("a_", "b"), config::alias("a", "_b"));
     assert_ne!(

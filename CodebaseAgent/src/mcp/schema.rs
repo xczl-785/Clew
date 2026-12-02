@@ -2,27 +2,50 @@
 //! rejected at discovery rather than silently promising to validate them.
 
 use super::McpError;
+use jsonschema::{Draft, PatternOptions, PatternSyntax, Validator};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
 const MAX_SCHEMA_BYTES: usize = 8 * 1024;
 const MAX_SCHEMA_DEPTH: usize = 12;
-pub(super) const MAX_ARGUMENT_BYTES: usize = 32 * 1024;
+const MAX_ARGUMENT_BYTES: usize = 32 * 1024;
+const MAX_COMPILED_REGEX_BYTES: usize = 256 * 1024;
+const MAX_REGEX_DFA_CACHE_BYTES: usize = 64 * 1024;
 
-const DIALECTS: &[&str] = &[
-    "http://json-schema.org/draft-07/schema#",
-    "https://json-schema.org/draft/2019-09/schema",
-    "https://json-schema.org/draft/2020-12/schema",
-];
+fn dialect(value: &Value) -> Option<Draft> {
+    match value.as_str()? {
+        "http://json-schema.org/draft-07/schema#" => Some(Draft::Draft7),
+        "https://json-schema.org/draft/2019-09/schema" => Some(Draft::Draft201909),
+        "https://json-schema.org/draft/2020-12/schema" => Some(Draft::Draft202012),
+        _ => None,
+    }
+}
 
-pub(super) fn check(schema: &Value) -> Result<(), McpError> {
+pub(super) struct ArgumentsSchema(Validator);
+
+pub(super) fn compile(schema: &Value) -> Result<ArgumentsSchema, McpError> {
     if serde_json::to_vec(schema).map_or(true, |v| v.len() > MAX_SCHEMA_BYTES)
         || schema.get("type").and_then(Value::as_str) != Some("object")
         || !schema_supported(schema, 0)
     {
         return Err(McpError::InvalidSchema);
     }
-    Ok(())
+    let draft = schema
+        .get("$schema")
+        .map_or(Some(Draft::Draft202012), dialect)
+        .ok_or(McpError::InvalidSchema)?;
+    jsonschema::options()
+        .with_draft(draft)
+        .offline()
+        .with_pattern_options(
+            PatternOptions::regex()
+                .syntax(PatternSyntax::Ecma262)
+                .size_limit(MAX_COMPILED_REGEX_BYTES)
+                .dfa_size_limit(MAX_REGEX_DFA_CACHE_BYTES),
+        )
+        .build(schema)
+        .map(ArgumentsSchema)
+        .map_err(|_| McpError::InvalidSchema)
 }
 
 fn schema_supported(schema: &Value, depth: usize) -> bool {
@@ -37,8 +60,8 @@ fn schema_supported(schema: &Value, depth: usize) -> bool {
     };
     for (key, value) in object {
         let valid = match key.as_str() {
-            "$schema" => depth == 0 && value.as_str().is_some_and(|v| DIALECTS.contains(&v)),
-            "title" | "description" | "$comment" => value.is_string(),
+            "$schema" => depth == 0 && dialect(value).is_some(),
+            "title" | "description" | "$comment" | "pattern" => value.is_string(),
             "default" | "const" => true,
             "examples" => value.is_array(),
             "type" => {
@@ -93,21 +116,6 @@ fn is_type(kind: &str) -> bool {
     )
 }
 
-fn matches_type(kind: &str, value: &Value) -> bool {
-    match kind {
-        "null" => value.is_null(),
-        "boolean" => value.is_boolean(),
-        "object" => value.is_object(),
-        "array" => value.is_array(),
-        "number" => value.is_number(),
-        "integer" => {
-            value.is_i64() || value.is_u64() || value.as_f64().is_some_and(|v| v.fract() == 0.0)
-        }
-        "string" => value.is_string(),
-        _ => false,
-    }
-}
-
 // JSON Schema equality compares the value, not the number's spelling or object order.
 fn json_equal(left: &Value, right: &Value) -> bool {
     match (left, right) {
@@ -143,88 +151,107 @@ fn json_equal(left: &Value, right: &Value) -> bool {
     }
 }
 
-fn within(schema: &Map<String, Value>, count: usize, min: &str, max: &str) -> bool {
-    let count = count as u64;
-    schema
-        .get(min)
-        .and_then(Value::as_u64)
-        .is_none_or(|bound| count >= bound)
-        && schema
-            .get(max)
-            .and_then(Value::as_u64)
-            .is_none_or(|bound| count <= bound)
-}
-
-fn validates(schema: &Value, value: &Value) -> bool {
-    let Some(schema) = schema.as_object() else {
-        return schema == &Value::Bool(true);
-    };
-    if let Some(kind) = schema.get("type") {
-        let valid_type = if let Some(kinds) = kind.as_array() {
-            kinds
-                .iter()
-                .filter_map(Value::as_str)
-                .any(|kind| matches_type(kind, value))
-        } else {
-            kind.as_str().is_some_and(|kind| matches_type(kind, value))
+impl ArgumentsSchema {
+    pub(super) fn arguments(&self, raw: &str) -> Result<Map<String, Value>, McpError> {
+        if raw.len() > MAX_ARGUMENT_BYTES {
+            return Err(McpError::ArgumentsTooLarge);
+        }
+        let value: Value = serde_json::from_str(raw).map_err(|_| McpError::InvalidArguments)?;
+        if !self.0.is_valid(&value) {
+            return Err(McpError::InvalidArguments);
+        }
+        let Value::Object(object) = value else {
+            return Err(McpError::InvalidArguments);
         };
-        if !valid_type {
-            return false;
+        Ok(object)
+    }
+}
+#[cfg(test)]
+#[test]
+fn compiled_schema_preserves_the_existing_mcp_subset() {
+    use serde_json::json;
+
+    let mut definition = json!({
+        "type": "object",
+        "minProperties": 2,
+        "maxProperties": 4,
+        "required": ["name", "items"],
+        "properties": {
+            "name": {"type": "string", "minLength": 2, "maxLength": 3},
+            "items": {"type": "array", "minItems": 1, "maxItems": 2,
+                      "items": {"type": "integer", "enum": [1, 3, 9007199254740993_u64]}},
+            "tag": {"type": ["null", "string"], "default": "fallback"},
+            "nested": {"type": "object", "additionalProperties": {"const": {"n": 1}}}
+        },
+        "additionalProperties": false
+    });
+    for dialect in [
+        "http://json-schema.org/draft-07/schema#",
+        "https://json-schema.org/draft/2019-09/schema",
+        "https://json-schema.org/draft/2020-12/schema",
+    ] {
+        definition["$schema"] = json!(dialect);
+        let compiled = compile(&definition).unwrap();
+        for (raw, expected) in [
+            (r#"{"name":"甲乙","items":[1,3.0]}"#, true),
+            (
+                r#"{"name":"ab","items":[9007199254740993],"nested":{"value":{"n":1.0}},"tag":null}"#,
+                true,
+            ),
+            (r#"{"name":"ab","items":[9007199254740992.0]}"#, false),
+            (r#"{"items":[1]}"#, false),
+            (r#"{"name":"甲","items":[1]}"#, false),
+            (r#"{"name":"abcd","items":[1]}"#, false),
+            (r#"{"name":"ab","items":[]}"#, false),
+            (r#"{"name":"ab","items":[1,3,1]}"#, false),
+            (r#"{"name":"ab","items":[1.2]}"#, false),
+            (r#"{"name":"ab","items":[2]}"#, false),
+            (r#"{"name":"ab","items":[1],"tag":false}"#, false),
+            (
+                r#"{"name":"ab","items":[1],"nested":{"value":{"n":2}}}"#,
+                false,
+            ),
+            (r#"{"name":"ab","items":[1],"extra":true}"#, false),
+        ] {
+            assert_eq!(
+                compiled.arguments(raw).is_ok(),
+                expected,
+                "{dialect}: {raw}"
+            );
         }
     }
-    if schema
-        .get("const")
-        .is_some_and(|constant| !json_equal(constant, value))
-        || schema
-            .get("enum")
-            .and_then(Value::as_array)
-            .is_some_and(|choices| !choices.iter().any(|choice| json_equal(choice, value)))
-    {
-        return false;
-    }
-    if let Some(object) = value.as_object() {
-        if !within(schema, object.len(), "minProperties", "maxProperties")
-            || schema
-                .get("required")
-                .and_then(Value::as_array)
-                .is_some_and(|keys| {
-                    keys.iter()
-                        .filter_map(Value::as_str)
-                        .any(|key| !object.contains_key(key))
-                })
-        {
-            return false;
-        }
-        let properties = schema.get("properties").and_then(Value::as_object);
-        let additional = schema.get("additionalProperties");
-        return object.iter().all(|(key, item)| {
-            properties
-                .and_then(|properties| properties.get(key))
-                .or(additional)
-                .is_none_or(|rule| validates(rule, item))
-        });
-    }
-    if let Some(items) = value.as_array() {
-        return within(schema, items.len(), "minItems", "maxItems")
-            && schema
-                .get("items")
-                .is_none_or(|rule| items.iter().all(|item| validates(rule, item)));
-    }
-    value
-        .as_str()
-        .is_none_or(|s| within(schema, s.chars().count(), "minLength", "maxLength"))
 }
 
-pub(super) fn arguments(schema: &Value, raw: &str) -> Result<Map<String, Value>, McpError> {
-    if raw.len() > MAX_ARGUMENT_BYTES {
-        return Err(McpError::ArgumentsTooLarge);
+#[cfg(test)]
+#[test]
+fn compiled_schema_uses_ecmascript_patterns_without_automatic_anchoring() {
+    use serde_json::json;
+
+    let board = compile(&json!({
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {"project": {"type": "string", "pattern": "^[a-zA-Z0-9_-]+$"}}
+    }))
+    .unwrap();
+    assert!(board.arguments("{}").is_ok());
+    assert!(board.arguments(r#"{"project":"CBA_1-test"}"#).is_ok());
+    for project in ["", "Codebase Agent", "甲", "CBA\n"] {
+        assert!(
+            board
+                .arguments(&json!({"project": project}).to_string())
+                .is_err()
+        );
     }
-    let value: Value = serde_json::from_str(raw).map_err(|_| McpError::InvalidArguments)?;
-    if !validates(schema, &value) {
-        return Err(McpError::InvalidArguments);
+
+    let definition = |pattern| json!({"type":"object","properties":{"value":{"pattern":pattern}}});
+    let digits = compile(&definition(json!(r"\d+"))).unwrap();
+    assert!(digits.arguments(r#"{"value":"item-17-end"}"#).is_ok());
+    assert!(digits.arguments(r#"{"value":"٣"}"#).is_err());
+    assert!(digits.arguments(r#"{"value":3}"#).is_ok());
+    for pattern in [json!("["), json!("(?<=x)y"), json!("a{1000000}"), json!(42)] {
+        assert!(matches!(
+            compile(&definition(pattern)),
+            Err(McpError::InvalidSchema)
+        ));
     }
-    let Value::Object(object) = value else {
-        return Err(McpError::InvalidArguments);
-    };
-    Ok(object)
 }

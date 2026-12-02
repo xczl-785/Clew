@@ -199,7 +199,7 @@ impl McpSession {
                     .into_iter()
                     .map(|tool| McpProbeTool {
                         name: tool.name.to_string(),
-                        schema_supported: schema::check(&Value::Object(
+                        schema_supported: schema::compile(&Value::Object(
                             (*tool.input_schema).clone(),
                         ))
                         .is_ok(),

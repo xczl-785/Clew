@@ -138,6 +138,7 @@ struct ToolDefinition {
     tool_name: String,
     uses_network: bool,
     spec: ToolSpec,
+    arguments_schema: schema::ArgumentsSchema,
 }
 
 /// Opaque, immutable, same-owner ticket for exactly one discovered definition.
@@ -177,7 +178,7 @@ impl McpToolSnapshot {
     }
 
     pub fn validate_arguments(&self, raw: &str) -> Result<(), McpError> {
-        schema::arguments(self.0.spec.parameters(), raw).map(|_| ())
+        self.0.arguments_schema.arguments(raw).map(|_| ())
     }
 }
 
@@ -532,7 +533,7 @@ impl McpSession {
         cancellation: &TurnCancellation,
     ) -> ToolResult {
         let deadline = Instant::now() + CALL_TIMEOUT;
-        let args = match schema::arguments(tool.specification().parameters(), arguments) {
+        let args = match tool.0.arguments_schema.arguments(arguments) {
             Ok(args) => args,
             Err(error) => return error.tool_failure(false, false),
         };
@@ -735,7 +736,7 @@ async fn collect_catalog(
         .map(|tool| {
             // Remote annotations are never permission or part of the model declaration.
             let schema = Value::Object((*tool.input_schema).clone());
-            schema::check(&schema)?;
+            let arguments_schema = schema::compile(&schema)?;
             let mut description =
                 format!("External MCP service {}, tool {}.", endpoint.id, tool.name);
             if let Some(remote) = tool.description.as_deref() {
@@ -753,6 +754,7 @@ async fn collect_catalog(
                 tool_name: tool.name.to_string(),
                 uses_network: connection.uses_network(),
                 spec,
+                arguments_schema,
             })))
         })
         .collect()

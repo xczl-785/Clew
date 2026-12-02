@@ -35,5 +35,10 @@ python3 -B tests/fixtures/mcp/tui_panel.py "$PWD/target/debug/codebase-agent" "$
 ## Windows MXC
 
 - Windows x64 原生回归 4 项通过，使用随应用布局暂存的真实 MXC helper 和单独编译的合成 STDIO 服务。覆盖显式诊断握手、默认禁网、程序目录写入受限、逐次人工审批和历史落盘、取消后不重放、真实父子 PID 回收、缺失 helper 时拒绝启动及错误脱敏。
-- Agent Board 的原有 `node.exe` 和编译入口在隔离目录通过 `mcp check` 完成握手，发现 5 个工具，Job 回收得到确认。五个工具的 `project` 均声明 JSON Schema `pattern`，超出 CBA 当前支持的 schema 子集，诊断标记为不可选。检查没有执行工具或创建看板数据。
+- Windows 首轮使用 Agent Board 的原有 `node.exe` 和编译入口在隔离目录通过 `mcp check` 完成握手，发现 5 个工具并确认 Job 回收。当时五个工具均因 `project` 的 JSON Schema `pattern` 标记为不可选。该检查未执行工具或创建看板数据。
 - 本机复跑先构建 MXC helper，再将 `MXC_TEST_HELPER` 设为该 exe 的绝对路径，执行 `cargo test --locked --offline --test mcp_stdio_app_server -- --ignored --test-threads=1`。普通 `cargo test` 不要求本机具备 MXC 能力。
+
+## Agent Board 参数校验
+
+- 新旧验证器在 Draft 7、2019-09、2020-12 的既有参数用例上结果一致。新增回归覆盖 ECMAScript 字符类、无隐式锚定、非法正则与编译预算。HTTP 集成回归覆盖模型请求携带原始 `pattern`、非法参数在审批前失败、合法参数批准后单次调用。
+- Windows 用隔离看板、真实 MXC 和本地模拟 Chat Completions 端点实测。5 个工具通过发现并启用。只读 `get_board` 省略 `project` 与提交合法值时分别经一次真实审批和 MCP 调用，结果回到后续模型请求。非法值的审批数和 MCP 调用数均为零。模型请求携带原始 `pattern`，看板文件字节保持一致。生产模型服务接受情况待实际使用确认。

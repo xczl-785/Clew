@@ -14,7 +14,7 @@
 
 ## Active
 
-Windows 试用反馈中的本地 MCP 缺口已补齐。MXC 受管 STDIO 使用独立启动配置和协议管道，Windows 原生诊断、逐次审批和进程回收已验证。Agent Board 握手通过，工具可选仍受既有 JSON Schema 子集限制，详见[实测记录](capabilities/evidence/mcp-stdio.md#windows-mxc)。
+Windows 试用反馈中的本地 MCP 缺口已补齐。MXC 受管 STDIO 使用独立启动配置和协议管道，Windows 原生诊断、逐次审批和进程回收已验证。`pattern` 已接入共享参数校验，Agent Board 五个工具通过发现并启用，只读调用在隔离看板通过。生产模型服务的体验待确认，详见[实测记录](capabilities/evidence/mcp-stdio.md#agent-board-参数校验)。
 
 ### 系统内置Skill架子（2026-12-01）
 

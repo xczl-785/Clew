@@ -47,10 +47,10 @@ fn schema() -> Value {
     })
 }
 
-fn definition(name: &str) -> Value {
+fn definition(name: &str, input_schema: &Value) -> Value {
     json!({
         "name": name, "description": "Find a synthetic lookup value",
-        "inputSchema": schema(), "annotations": {"readOnlyHint": true}
+        "inputSchema": input_schema, "annotations": {"readOnlyHint": true}
     })
 }
 
@@ -59,6 +59,10 @@ fn rpc(request: &Request, result: Value) -> Reply {
 }
 
 async fn mcp(behavior: Behavior) -> Server {
+    mcp_with_schema(behavior, schema()).await
+}
+
+async fn mcp_with_schema(behavior: Behavior, input_schema: Value) -> Server {
     Server::listen(move |req| {
         assert_eq!(req.path, "/mcp");
         if req.method == "DELETE" {
@@ -90,11 +94,11 @@ async fn mcp(behavior: Behavior) -> Server {
                 Reply::status("202 Accepted", "")
             }
             "tools/list" if req.body["params"]["cursor"].is_null() => {
-                rpc(req, json!({"tools":[definition("unselected")],"nextCursor":"fixture-page-2"}))
+                rpc(req, json!({"tools":[definition("unselected", &schema())],"nextCursor":"fixture-page-2"}))
             }
             "tools/list" => {
                 assert_eq!(req.body["params"]["cursor"], "fixture-page-2");
-                rpc(req, json!({"tools":[definition("lookup")]}))
+                rpc(req, json!({"tools":[definition("lookup", &input_schema)]}))
             }
             "tools/call" => {
                 assert_eq!(req.body["params"]["name"], "lookup", "unselected alias dispatched");
@@ -140,6 +144,14 @@ fn starts(server: &Server) -> usize {
 }
 
 async fn model(expected: Option<&'static str>, invoke: &'static str) -> Server {
+    model_with_schema(expected, invoke, schema()).await
+}
+
+async fn model_with_schema(
+    expected: Option<&'static str>,
+    invoke: &'static str,
+    input_schema: Value,
+) -> Server {
     Server::listen(move |req| {
         assert_eq!(req.method, "POST");
         assert_eq!(req.path, "/v1/chat/completions");
@@ -165,7 +177,7 @@ async fn model(expected: Option<&'static str>, invoke: &'static str) -> Server {
                     1,
                     "model must see just one stable matching MCP ToolSpec"
                 );
-                assert_eq!(entries[0]["function"]["parameters"], schema());
+                assert_eq!(entries[0]["function"]["parameters"], input_schema);
                 assert_eq!(
                     names
                         .iter()
@@ -652,6 +664,57 @@ async fn http_mcp_discovery_manual_approval_and_history_through_real_stdio() {
         !peer.requests().iter().any(|r| r.method == "GET"),
         "W1 does not open a standalone GET stream"
     );
+}
+
+#[tokio::test]
+async fn http_mcp_pattern_is_preserved_and_checked_before_approval() {
+    let mut patterned = schema();
+    patterned["properties"]["query"]["pattern"] = json!("^[a-zA-Z0-9_-]+$");
+    let peer = mcp_with_schema(Behavior::Ok, patterned.clone()).await;
+    let provider = model_with_schema(Some(TOOL), TOOL, patterned).await;
+    let case = Case::new(&provider, &peer, true, "allow");
+    let mut client = connect(&case, None).await;
+
+    start(&client, "invalid query").await;
+    let invalid = terminal(&mut client, QUICK).await;
+    assert!(
+        invalid
+            .iter()
+            .any(|event| event["type"] == "tool_output" && event["is_error"] == true),
+        "a non-matching argument must produce a local tool error without approval"
+    );
+    assert!(calls(&peer).is_empty());
+
+    start(&client, "valid_query-2").await;
+    let ask = approved_frame(&mut client).await;
+    check_ask(&ask, "valid_query-2");
+    assert!(
+        calls(&peer).is_empty(),
+        "matching arguments still require approval"
+    );
+    decide(&client, &ask, HumanDecision::Once).await;
+    assert_eq!(
+        terminal(&mut client, QUICK).await.last().unwrap()["outcome"],
+        "completed"
+    );
+    let recorded_calls = calls(&peer);
+    assert_eq!(recorded_calls.len(), 1);
+    assert_eq!(
+        recorded_calls[0]["params"]["arguments"],
+        json!({"query":"valid_query-2"})
+    );
+    assert_eq!(
+        starts(&peer),
+        1,
+        "both calls use the same discovered snapshot"
+    );
+    assert!(
+        tool_reply(&provider, "valid_query-2")["content"]
+            .as_str()
+            .unwrap()
+            .contains(OUTPUT)
+    );
+    close(client).await;
 }
 
 #[tokio::test]

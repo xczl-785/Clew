@@ -24,6 +24,8 @@
 
 真实根会话开始普通回合时，对已启用、符合当前权限的服务在模型采样前握手、分页发现，绑定该 Session 目录。HTTP 需要明确网络允许。受管 STDIO 是本地传输，网络拒绝时仍可受限启动，沙箱继续拒绝其网络访问。不可用、白名单之外、取消、新权限拒绝或失效的项不声明为可调用。合格 schema 及服务原工具名固定；模型名是独立、稳定、不挤占内建名称的别名。当前不会在运行中自动重连或重新登记目录；不读取服务全局指令，也不把服务注释当授权。
 
+工具输入沿用 CBA 的有界关键字子集，字符串支持 `pattern`。诊断和会话发现按 Draft 7、2019-09 或 2020-12 离线编译原始定义，省略 `$schema` 时使用 2020-12。正则按 ECMAScript 语义转换到有界引擎，无法编译或超限的 schema 不发布。会话快照持有已编译规则，审批前和传输前均用同一份规则验证实际参数。
+
 **Evidence**:
 - `src/mcp/mod.rs` — `McpSession`；`src/agent/mod.rs` — `run_turn_steps`。
 - `tests/mcp_http_app_server.rs` — `denied_network_disabled_server_and_unknown_alias_are_non_executing`。
