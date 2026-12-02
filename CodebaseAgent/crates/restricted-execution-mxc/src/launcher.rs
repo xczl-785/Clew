@@ -2,28 +2,39 @@
 //! The attribute list binds the Job atomically; no uncontained retry.
 
 use std::ffi::OsStr;
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io;
 use std::mem::{size_of, zeroed};
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle, OwnedHandle};
 use std::path::Path;
 use std::ptr::{null, null_mut};
-use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+use tokio::net::windows::named_pipe::NamedPipeServer;
+use windows_sys::Win32::Foundation::{
+    HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation,
+};
+use windows_sys::Win32::Security::Cryptography::{
+    BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
+};
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
-use windows_sys::Win32::System::Pipes::CreatePipe;
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_INBOUND, PIPE_ACCESS_OUTBOUND,
+    SECURITY_IDENTIFICATION,
+};
+use windows_sys::Win32::System::Pipes::{CreateNamedPipeW, CreatePipe, PIPE_REJECT_REMOTE_CLIENTS};
 use windows_sys::Win32::System::Threading::*;
 
 use crate::job::ExecutionJob as Job;
 use crate::proc_thread_attr::ProcThreadAttributeList;
 
-pub(crate) struct Helper {
+pub(crate) struct Helper<Pipe = File> {
     pub job: Job,
     pub process: OwnedHandle,
     pub input: File,
-    pub stdout: File,
-    pub stderr: File,
-    pub control: File,
+    pub stdout: Pipe,
+    pub stderr: Pipe,
+    pub control: Pipe,
 }
 
 pub(crate) struct Workload {
@@ -200,6 +211,68 @@ fn pipe(parent_reads: bool) -> io::Result<(File, OwnedHandle)> {
     Ok((File::from(parent), child))
 }
 
+fn protocol_pipe(parent_reads: bool) -> io::Result<(NamedPipeServer, OwnedHandle)> {
+    let mut random = [0u8; 16];
+    // SAFETY: The default system RNG requires a null algorithm handle. The
+    // supplied buffer is writable for exactly the specified number of bytes.
+    let status = unsafe {
+        BCryptGenRandom(
+            null_mut(),
+            random.as_mut_ptr(),
+            random.len() as u32,
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        )
+    };
+    if status != 0 {
+        return Err(io::Error::other("cannot generate an MXC pipe name"));
+    }
+    let address = format!(r"\\.\pipe\cba-mxc-{:032x}", u128::from_ne_bytes(random));
+    let path = wide(OsStr::new(&address))?;
+    let access = if parent_reads {
+        PIPE_ACCESS_INBOUND
+    } else {
+        PIPE_ACCESS_OUTBOUND
+    };
+    // SAFETY: The path is NUL terminated and the null security attributes keep
+    // the overlapped parent handle non-inheritable.
+    let parent = unsafe {
+        CreateNamedPipeW(
+            path.as_ptr(),
+            access | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_REJECT_REMOTE_CLIENTS,
+            1,
+            64 * 1024,
+            64 * 1024,
+            0,
+            null(),
+        )
+    };
+    if parent == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: Successful creation returns one owned pipe handle.
+    let parent = unsafe { OwnedHandle::from_raw_handle(parent) };
+    let child = OpenOptions::new()
+        .read(!parent_reads)
+        .write(parent_reads)
+        .security_qos_flags(SECURITY_IDENTIFICATION)
+        .open(&address)?;
+    if unsafe {
+        SetHandleInformation(
+            child.as_raw_handle(),
+            HANDLE_FLAG_INHERIT,
+            HANDLE_FLAG_INHERIT,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: The host end is an owned overlapped named pipe. Open the child
+    // end before registering it so Tokio sees an already-connected byte pipe.
+    let parent = unsafe { NamedPipeServer::from_raw_handle(parent.into_raw_handle())? };
+    Ok((parent, child.into()))
+}
+
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum SpawnError {
     #[error("helper was not created")]
@@ -213,7 +286,41 @@ pub(crate) fn spawn(helper_path: &Path) -> Result<Helper, SpawnError> {
     resume(helper, thread)
 }
 
-fn resume(helper: Helper, thread: OwnedHandle) -> Result<Helper, SpawnError> {
+pub(crate) fn spawn_stdio(
+    helper_path: &Path,
+) -> Result<(Helper<NamedPipeServer>, NamedPipeServer), SpawnError> {
+    let create = || {
+        let (input, request) = pipe(false)?;
+        let (stdin, child_stdin) = protocol_pipe(false)?;
+        let (stdout, child_stdout) = protocol_pipe(true)?;
+        let (stderr, child_stderr) = protocol_pipe(true)?;
+        let (control, child_control) = protocol_pipe(true)?;
+        let (job, process, thread) = create_helper_process(
+            helper_path,
+            &child_stdin,
+            &child_stdout,
+            &child_stderr,
+            &child_control,
+            Some(&request),
+        )?;
+        Ok((
+            Helper {
+                job,
+                process,
+                input,
+                stdout,
+                stderr,
+                control,
+            },
+            stdin,
+            thread,
+        ))
+    };
+    let (helper, stdin, thread) = create().map_err(SpawnError::NotCreated)?;
+    Ok((resume(helper, thread)?, stdin))
+}
+
+fn resume<Pipe>(helper: Helper<Pipe>, thread: OwnedHandle) -> Result<Helper<Pipe>, SpawnError> {
     if unsafe { ResumeThread(thread.as_raw_handle()) } != 1 {
         let error = io::Error::last_os_error();
         let _ = helper.job.terminate(u32::MAX);
@@ -223,9 +330,42 @@ fn resume(helper: Helper, thread: OwnedHandle) -> Result<Helper, SpawnError> {
     Ok(helper)
 }
 
+fn create_suspended(helper_path: &Path) -> io::Result<(Helper, OwnedHandle)> {
+    let (input, child_input) = pipe(false)?;
+    let (stdout, child_stdout) = pipe(true)?;
+    let (stderr, child_stderr) = pipe(true)?;
+    let (control, child_control) = pipe(true)?;
+    let (job, process, thread) = create_helper_process(
+        helper_path,
+        &child_input,
+        &child_stdout,
+        &child_stderr,
+        &child_control,
+        None,
+    )?;
+    Ok((
+        Helper {
+            job,
+            process,
+            input,
+            stdout,
+            stderr,
+            control,
+        },
+        thread,
+    ))
+}
+
 // Every error here precedes successful CreateProcess; no fallible operations
 // follow ownership of the returned process/thread handles.
-fn create_suspended(helper_path: &Path) -> io::Result<(Helper, OwnedHandle)> {
+fn create_helper_process(
+    helper_path: &Path,
+    child_input: &OwnedHandle,
+    child_stdout: &OwnedHandle,
+    child_stderr: &OwnedHandle,
+    child_control: &OwnedHandle,
+    request: Option<&OwnedHandle>,
+) -> io::Result<(Job, OwnedHandle, OwnedHandle)> {
     if !helper_path.is_absolute() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -234,22 +374,24 @@ fn create_suspended(helper_path: &Path) -> io::Result<(Helper, OwnedHandle)> {
     }
     let executable = wide(helper_path.as_os_str())?;
     let job = Job::new()?;
-    let (input, child_input) = pipe(false)?;
-    let (stdout, child_stdout) = pipe(true)?;
-    let (stderr, child_stderr) = pipe(true)?;
-    let (control, child_control) = pipe(true)?;
     let mut attributes = ProcThreadAttributeList::new(2)?;
-    attributes.set_handle_list(vec![
+    let mut handles = vec![
         child_input.as_raw_handle(),
         child_stdout.as_raw_handle(),
         child_stderr.as_raw_handle(),
         child_control.as_raw_handle(),
-    ])?;
-    attributes.set_job(job.raw_handle())?;
-    let command = format!(
+    ];
+    let mut command = format!(
         "mxc-helper --control {}",
         child_control.as_raw_handle() as usize
     );
+    if let Some(request) = request {
+        let handle = request.as_raw_handle();
+        handles.push(handle);
+        command.push_str(&format!(" --request {}", handle as usize));
+    }
+    attributes.set_handle_list(handles)?;
+    attributes.set_job(job.raw_handle())?;
     let mut command = wide(OsStr::new(&command))?;
     // Only bootstrap variables reach the trusted helper. Workload environment is
     // supplied separately through the validated request, never this environment.
@@ -297,22 +439,52 @@ fn create_suspended(helper_path: &Path) -> io::Result<(Helper, OwnedHandle)> {
     // Both handles are owned immediately; job close covers every subsequent error.
     let process = unsafe { OwnedHandle::from_raw_handle(info.hProcess) };
     let thread = unsafe { OwnedHandle::from_raw_handle(info.hThread) };
-    Ok((
-        Helper {
-            job,
-            process,
-            input,
-            stdout,
-            stderr,
-            control,
-        },
-        thread,
-    ))
+    Ok((job, process, thread))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Read, Write};
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn protocol_pipe_supports_asynchronous_host_and_blocking_child() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_io()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let timeout = Duration::from_secs(3);
+            let (mut parent, child) = protocol_pipe(true).unwrap();
+            File::from(child).write_all(b"stdout").unwrap();
+            let mut output = Vec::new();
+            tokio::time::timeout(timeout, parent.read_to_end(&mut output))
+                .await
+                .expect("host reads data then EOF")
+                .unwrap();
+            assert_eq!(output, b"stdout");
+
+            let (mut parent, child) = protocol_pipe(false).unwrap();
+            let reader = tokio::task::spawn_blocking(move || {
+                let mut request = Vec::new();
+                File::from(child).read_to_end(&mut request).unwrap();
+                request
+            });
+            tokio::time::timeout(timeout, parent.write_all(b"stdin"))
+                .await
+                .expect("host writes to child stdin")
+                .unwrap();
+            drop(parent);
+            let request = tokio::time::timeout(timeout, reader)
+                .await
+                .expect("child reads data then EOF")
+                .unwrap();
+            assert_eq!(request, b"stdin");
+        });
+    }
 
     #[test]
     fn failed_resume_is_unconfirmed_even_when_job_drop_later_cleans_up() {

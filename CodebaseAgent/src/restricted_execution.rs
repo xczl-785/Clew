@@ -92,6 +92,20 @@ impl ExecutionAdapter {
         }
     }
 
+    #[cfg(windows)]
+    pub(crate) fn start_stdio(
+        request: &ExecutionRequest,
+    ) -> Result<
+        (
+            backend::execution::StdioExecution,
+            backend::execution::ProtocolPipes,
+        ),
+        StartError,
+    > {
+        let adapter = Self::installed().map_err(|_| StartError::HelperUnavailable)?;
+        backend::execution::StdioExecution::start_restricted(&adapter.helper, request)
+    }
+
     /// The caller owns the authorization decision and immutable request snapshot.
     /// Only a supervised Worker may invoke this job; ordinary ToolRegistry does
     /// not expose it to the model.

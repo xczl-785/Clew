@@ -1,6 +1,6 @@
-//! Mac arm64/x86_64 W2 black-box: real CLI/config store, app-server, Mac
-//! managed process, synthetic STDIO peer and a separate loopback-only model.
-#![cfg(target_os = "macos")]
+//! Native managed STDIO black-box: real CLI/config store, app-server, synthetic
+//! STDIO peer and a separate loopback-only model.
+#![cfg(any(target_os = "macos", windows))]
 
 #[path = "fixtures/mcp/http.rs"]
 #[allow(dead_code)] // W1 also uses the HTTP fixture's held-socket support.
@@ -55,11 +55,33 @@ impl Case {
         for name in ["home/.cba", "repo", "temp", "fixture-tools"] {
             fs::create_dir_all(root.join(name)).unwrap();
         }
+        #[cfg(target_os = "macos")]
         let root = root.canonicalize().unwrap();
+        #[cfg(windows)]
+        let root = dunce::canonicalize(root).unwrap();
         let case = Self {
+            #[cfg(target_os = "macos")]
             peer: root.join("fixture-tools/stdio-peer"),
+            #[cfg(windows)]
+            peer: root.join("fixture-tools/stdio-peer.exe"),
             root,
         };
+        #[cfg(windows)]
+        {
+            let helper = PathBuf::from(
+                std::env::var_os("MXC_TEST_HELPER")
+                    .expect("set MXC_TEST_HELPER to the built native helper"),
+            );
+            assert!(helper.is_absolute() && helper.is_file());
+            let staged_helper = case.root.join("bin/mxc/0.1.0/mxc-helper.exe");
+            fs::create_dir_all(staged_helper.parent().unwrap()).unwrap();
+            fs::copy(helper, staged_helper).unwrap();
+            fs::copy(
+                env!("CARGO_BIN_EXE_codebase-agent"),
+                case.root.join("bin/codebase-agent.exe"),
+            )
+            .unwrap();
+        }
         let mut config = provider.map_or_else(
             || json!({}),
             |provider| {
@@ -94,6 +116,10 @@ impl Case {
             .env("TMPDIR", case.root.join("temp"))
             .current_dir(&case.root)
             .kill_on_drop(true);
+        #[cfg(windows)]
+        compiler
+            .env("TEMP", case.root.join("temp"))
+            .env("TMP", case.root.join("temp"));
         let output = bounded(
             "build standalone synthetic peer",
             Duration::from_secs(60),
@@ -120,7 +146,10 @@ impl Case {
     }
 
     fn command(&self) -> Process {
+        #[cfg(target_os = "macos")]
         let mut command = Process::new(env!("CARGO_BIN_EXE_codebase-agent"));
+        #[cfg(windows)]
+        let mut command = Process::new(self.root.join("bin/codebase-agent.exe"));
         let home = self.root.join("home");
         let temp = self.root.join("temp");
         command
@@ -137,6 +166,17 @@ impl Case {
             .env("W2_FIXTURE_INHERITED_ENV", PRIVATE_ENV)
             .current_dir(self.repo())
             .kill_on_drop(true);
+        #[cfg(windows)]
+        {
+            command
+                .env("USERPROFILE", &home)
+                .env("TEMP", &temp)
+                .env("TMP", &temp);
+            // The trusted native helper requires Windows bootstrap settings.
+            for name in ["SystemDrive", "SystemRoot", "LOCALAPPDATA"] {
+                command.env(name, std::env::var_os(name).unwrap());
+            }
+        }
         command
     }
 
@@ -192,7 +232,10 @@ impl Case {
         )
         .await
         .unwrap();
-        assert_eq!(hello["repo"], self.repo().to_str().unwrap());
+        assert_eq!(
+            hello["repo"],
+            self.repo().canonicalize().unwrap().to_str().unwrap()
+        );
         assert!(hello["thread"].is_null() && hello["restored"].is_null());
         client
     }
@@ -247,8 +290,11 @@ impl Case {
                         let worker = child["pid"].as_u64().unwrap();
                         assert_ne!(worker, parent);
                         assert_eq!(child["owner"], parent);
-                        assert_eq!(child["group"], root["group"]);
-                        assert_eq!(root["group"], parent, "CBA started an isolated new group");
+                        #[cfg(target_os = "macos")]
+                        {
+                            assert_eq!(child["group"], root["group"]);
+                            assert_eq!(root["group"], parent, "CBA started an isolated new group");
+                        }
                         assert_eq!(root["unselectedEnv"], false, "not inherited by default");
                         assert_eq!(
                             root["networkOpen"], false,
@@ -310,6 +356,7 @@ fn assert_private(text: &str) {
     }
 }
 
+#[cfg(target_os = "macos")]
 async fn alive(pid: u64) -> bool {
     let out = Process::new("/bin/ps")
         .args(["-p", &pid.to_string(), "-o", "pid="])
@@ -320,9 +367,39 @@ async fn alive(pid: u64) -> bool {
     String::from_utf8_lossy(&out.stdout).trim().parse::<u64>() == Ok(pid)
 }
 
+#[cfg(windows)]
+async fn alive(pid: u64) -> bool {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::{
+        Foundation::{ERROR_INVALID_PARAMETER, WAIT_OBJECT_0, WAIT_TIMEOUT},
+        System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
+    };
+    // SAFETY: the PID belongs to an observed fixture process, and no handle is inherited.
+    let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid.try_into().unwrap()) };
+    if process.is_null() {
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(ERROR_INVALID_PARAMETER as i32),
+            "unexpected error looking up fixture process {pid}"
+        );
+        return false;
+    }
+    // SAFETY: the successful call returned an owned process handle.
+    let process = unsafe { OwnedHandle::from_raw_handle(process) };
+    // SAFETY: poll the live owned process handle without blocking.
+    match unsafe { WaitForSingleObject(process.as_raw_handle(), 0) } {
+        WAIT_OBJECT_0 => false,
+        WAIT_TIMEOUT => true,
+        _ => panic!(
+            "waiting on fixture process {pid}: {}",
+            std::io::Error::last_os_error()
+        ),
+    }
+}
+
 async fn group_gone((parent, worker): (u64, u64)) {
     bounded(
-        "both originally observed same-group PIDs are actually gone",
+        "both observed managed process PIDs are actually gone",
         QUICK,
         async {
             while alive(parent).await || alive(worker).await {
@@ -563,6 +640,10 @@ fn assert_pair(rows: &[Value], approval: &Value, prompt: &str, error: bool) {
 }
 
 #[tokio::test]
+#[cfg_attr(
+    windows,
+    ignore = "requires native MXC and an explicit MXC_TEST_HELPER"
+)]
 async fn cli_save_and_list_are_passive_and_explicit_probe_reclaims_the_real_group() {
     let case = Case::new(None).await;
     assert!(
@@ -626,6 +707,10 @@ async fn cli_save_and_list_are_passive_and_explicit_probe_reclaims_the_real_grou
 }
 
 #[tokio::test]
+#[cfg_attr(
+    windows,
+    ignore = "requires native MXC and an explicit MXC_TEST_HELPER"
+)]
 async fn default_network_deny_still_offers_stdio_and_each_call_needs_real_ask() {
     let provider = fake_model(true, true).await;
     // This real synthetic local listener is reachable to the harness, but not
@@ -695,6 +780,10 @@ async fn default_network_deny_still_offers_stdio_and_each_call_needs_real_ask() 
 }
 
 #[tokio::test]
+#[cfg_attr(
+    windows,
+    ignore = "requires native MXC and an explicit MXC_TEST_HELPER"
+)]
 async fn interrupt_reaps_both_managed_pids_and_does_not_reopen_stdio() {
     let provider = fake_model(true, false).await;
     let case = Case::new(Some(&provider)).await;
@@ -747,12 +836,23 @@ async fn interrupt_reaps_both_managed_pids_and_does_not_reopen_stdio() {
 }
 
 #[tokio::test]
+#[cfg_attr(
+    windows,
+    ignore = "requires native MXC and an explicit MXC_TEST_HELPER"
+)]
 async fn invalid_and_unsafe_transport_values_do_not_launch_and_raw_faults_stay_private() {
     let case = Case::new(None).await;
     let before = fs::read(case.config()).unwrap();
+    #[cfg(target_os = "macos")]
+    let shell = PathBuf::from("/bin/sh");
+    #[cfg(windows)]
+    let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/cmd.exe");
     for (switches, argv) in [
         (vec!["add", "fixture"], vec!["relative-peer"]),
-        (vec!["add", "fixture"], vec!["/bin/sh", "--version"]),
+        (
+            vec!["add", "fixture"],
+            vec![shell.to_str().unwrap(), "--version"],
+        ),
         (
             vec!["add", "fixture", "--env-var", "NODE_OPTIONS"],
             vec![case.peer.to_str().unwrap(), "normal", "none", PRIVATE_ARGV],
@@ -769,7 +869,7 @@ async fn invalid_and_unsafe_transport_values_do_not_launch_and_raw_faults_stay_p
 
     // Structurally valid configuration, unsafe runtime trust location.
     // An unrestricted accidental spawn would write evidence before handshake.
-    let mutable_peer = case.repo().join("stdio-writable-peer");
+    let mutable_peer = case.repo().join(case.peer.file_name().unwrap());
     fs::copy(&case.peer, &mutable_peer).unwrap();
     case.ok(
         &["add", "fixture"],
@@ -791,6 +891,21 @@ async fn invalid_and_unsafe_transport_values_do_not_launch_and_raw_faults_stay_p
         "writable executable silently ran outside the sandbox"
     );
     case.ok(&["remove", "fixture"], &[]).await;
+
+    #[cfg(windows)]
+    {
+        // The managed transport must fail closed if its trusted helper is absent.
+        case.add("normal", "none").await;
+        let helper = case.root.join("bin/mxc/0.1.0/mxc-helper.exe");
+        let parked = helper.with_extension("unused");
+        fs::rename(&helper, &parked).unwrap();
+        let refused = json_output(case.cli(&["check", "fixture", "--json"], &[]).await);
+        assert_ne!(refused["status"], "available");
+        assert_eq!(refused["cleanup"], "notStarted");
+        assert!(!case.evidence().exists());
+        fs::rename(parked, helper).unwrap();
+        case.ok(&["remove", "fixture"], &[]).await;
+    }
 
     // A valid owned program emitted an invalid stdout protocol line and a
     // stderr canary. User-facing probe output is sanitized and the group dies.

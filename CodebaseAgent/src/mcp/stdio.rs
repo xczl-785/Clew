@@ -1,31 +1,50 @@
-//! Restricted Mac subprocess transport for newline-delimited MCP. A single
-//! actor owns the original group, three pipes, active request, and retirement.
+//! Restricted subprocess transport for newline-delimited MCP. A single actor
+//! owns the process group or Job, three pipes, active request, and retirement.
 
 use super::{
     McpError, McpStdioConfig, config,
     transport::{CLOSE_TIMEOUT, MAX_WIRE_BYTES, inspect_idle, message_result},
 };
+use crate::restricted_execution::{Environment, ExecutionRequest, FileSystemPolicy, NetworkMode};
 use crate::{
     TurnCancellation,
     permissions::{EffectivePermissions, NetworkPermission},
 };
-use restricted_execution_seatbelt::{
+#[cfg(windows)]
+use restricted_execution_mxc::{
     execution::{StartError, StdioExecution},
-    request::{Environment, ExecutionRequest, FileSystemPolicy, NetworkMode},
+    request::ReadOnlyVolumeSnapshot,
 };
+#[cfg(target_os = "macos")]
+use restricted_execution_seatbelt::execution::{StartError, StdioExecution};
 use rmcp::model::{ClientJsonRpcMessage, RequestId};
 use serde_json::Value;
+#[cfg(target_os = "macos")]
 use std::{
     fs::File,
-    io::{self, Read, Write},
+    io::{Read, Write},
+};
+use std::{
+    io,
     path::{Path, PathBuf},
     time::Duration,
 };
+#[cfg(target_os = "macos")]
+use tokio::io::unix::AsyncFd;
+#[cfg(windows)]
 use tokio::{
-    io::unix::AsyncFd,
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::windows::named_pipe::NamedPipeServer,
+};
+use tokio::{
     sync::{mpsc, oneshot, watch},
     time::Instant,
 };
+
+#[cfg(target_os = "macos")]
+type ProtocolPipe = AsyncFd<File>;
+#[cfg(windows)]
+type ProtocolPipe = NamedPipeServer;
 
 const READ_CHUNK: usize = 8 * 1024;
 const MAX_WRITE: usize = 64 * 1024;
@@ -36,8 +55,33 @@ const REAP_POLL: Duration = Duration::from_millis(10);
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
     Open,
-    Retiring,
-    Closed { reclaimed: bool },
+    Retiring {
+        startup_error: Option<McpError>,
+    },
+    Closed {
+        reclaimed: bool,
+        startup_error: Option<McpError>,
+    },
+}
+
+impl State {
+    fn unavailable(self) -> McpError {
+        match self {
+            Self::Retiring { startup_error } | Self::Closed { startup_error, .. } => {
+                startup_error.unwrap_or(McpError::Unavailable)
+            }
+            Self::Open => McpError::Unavailable,
+        }
+    }
+}
+
+fn launch_error(error: StartError) -> McpError {
+    match error {
+        StartError::InvalidRequest => McpError::LaunchDenied,
+        StartError::HelperUnavailable => McpError::UnsupportedPlatform,
+        StartError::NotStarted => McpError::Unavailable,
+        StartError::Unconfirmed => McpError::CleanupUnconfirmed,
+    }
 }
 
 struct Request {
@@ -67,17 +111,21 @@ impl StdioConnection {
         if cancellation.is_cancelled() {
             return Err(McpError::Cancelled);
         }
+        #[cfg(windows)]
+        let (execution, pipes) =
+            crate::restricted_execution::ExecutionAdapter::start_stdio(&request)
+                .map_err(launch_error)?;
+        #[cfg(windows)]
+        let (stdin, stdout, stderr) = (pipes.stdin, pipes.stdout, pipes.stderr);
+        #[cfg(target_os = "macos")]
         let (mut execution, pipes) =
-            StdioExecution::start_restricted(&request).map_err(|e| match e {
-                StartError::InvalidRequest => McpError::LaunchDenied,
-                StartError::HelperUnavailable => McpError::UnsupportedPlatform,
-                StartError::NotStarted => McpError::Unavailable,
-                StartError::Unconfirmed => McpError::CleanupUnconfirmed,
-            })?;
-        let stdin = AsyncFd::new(pipes.stdin);
-        let stdout = AsyncFd::new(pipes.stdout);
-        let stderr = AsyncFd::new(pipes.stderr);
-        let (stdin, stdout, stderr) = match (stdin, stdout, stderr) {
+            StdioExecution::start_restricted(&request).map_err(launch_error)?;
+        #[cfg(target_os = "macos")]
+        let (stdin, stdout, stderr) = match (
+            AsyncFd::new(pipes.stdin),
+            AsyncFd::new(pipes.stdout),
+            AsyncFd::new(pipes.stderr),
+        ) {
             (Ok(stdin), Ok(stdout), Ok(stderr)) => (stdin, stdout, stderr),
             _ => {
                 let _ = execution.signal_stop(true);
@@ -122,7 +170,13 @@ impl StdioConnection {
         let result = state
             .wait_for(|state| matches!(state, State::Closed { .. }))
             .await;
-        matches!(result.as_deref(), Ok(State::Closed { reclaimed: true }))
+        matches!(
+            result.as_deref(),
+            Ok(State::Closed {
+                reclaimed: true,
+                ..
+            })
+        )
     }
 
     pub(super) async fn request(
@@ -132,7 +186,7 @@ impl StdioConnection {
         limit: usize,
     ) -> Result<(Value, usize), McpError> {
         if !self.is_open() {
-            return Err(McpError::Unavailable);
+            return Err(self.state.borrow().unavailable());
         }
         let (reply, response) = oneshot::channel();
         self.requests
@@ -143,8 +197,10 @@ impl StdioConnection {
                 reply,
             })
             .await
-            .map_err(|_| McpError::Unavailable)?;
-        response.await.map_err(|_| McpError::Unavailable)?
+            .map_err(|_| self.state.borrow().unavailable())?;
+        response
+            .await
+            .map_err(|_| self.state.borrow().unavailable())?
     }
 }
 
@@ -159,6 +215,8 @@ fn paths(paths: &[PathBuf]) -> Result<Vec<String>, McpError> {
 }
 
 fn path_text(path: &Path) -> Result<String, McpError> {
+    #[cfg(windows)]
+    let path = dunce::simplified(path);
     path.to_str()
         .map(str::to_owned)
         .ok_or(McpError::LaunchDenied)
@@ -187,6 +245,14 @@ fn prepare_start(
     }
     let program = Path::new(&config.command);
     let canonical = program.canonicalize().map_err(|_| McpError::Unavailable)?;
+    #[cfg(windows)]
+    if !canonical
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    {
+        return Err(McpError::LaunchDenied);
+    }
     if !canonical.is_file()
         || config::is_shell_launcher(&canonical)
         || !permissions.can_read(program)
@@ -195,7 +261,7 @@ fn prepare_start(
         || permissions.can_write_declared(&canonical)
         // Seatbelt also lowers these compatibility scratch roots when temp
         // is enabled, beyond the host's process-specific temp directory.
-        || (permissions.include_temp()
+        || (cfg!(target_os = "macos") && permissions.include_temp()
             && ["/private/tmp", "/private/var/tmp"].iter().any(|root| canonical.starts_with(root)))
     {
         return Err(McpError::LaunchDenied);
@@ -204,7 +270,21 @@ fn prepare_start(
     argv.extend(config.args.iter().cloned());
     // Purposefully not a full environment inheritance. The fixed system PATH
     // is for children of the already-resolved executable, not launch selection.
+    #[cfg(target_os = "macos")]
     let mut environment = vec!["PATH=/usr/bin:/bin:/usr/sbin:/sbin".to_owned()];
+    #[cfg(windows)]
+    let mut environment = {
+        let windows = crate::windows_powershell::windows_directory()
+            .map_err(|_| McpError::EnvironmentUnavailable)?;
+        let root = path_text(&windows).map_err(|_| McpError::EnvironmentUnavailable)?;
+        let system =
+            path_text(&windows.join("System32")).map_err(|_| McpError::EnvironmentUnavailable)?;
+        vec![
+            format!("SystemRoot={root}"),
+            format!("windir={root}"),
+            format!("PATH={system};{root}"),
+        ]
+    };
     for name in &config.env_vars {
         let value = std::env::var(name).map_err(|_| McpError::EnvironmentUnavailable)?;
         if value.len() > MAX_ENV_VALUE || value.contains('\0') {
@@ -220,8 +300,19 @@ fn prepare_start(
             readwrite: paths(permissions.readwrite())?,
             readonly: paths(permissions.readonly())?,
             denied: paths(permissions.denied())?,
+            #[cfg(windows)]
+            readonly_volume_snapshot: if permissions.broad_read() {
+                Some(ReadOnlyVolumeSnapshot {
+                    policy_cwd: path_text(workspace)?,
+                })
+            } else {
+                None
+            },
+            #[cfg(target_os = "macos")]
             broad_read: permissions.broad_read(),
+            #[cfg(target_os = "macos")]
             include_platform_defaults: true,
+            #[cfg(target_os = "macos")]
             include_temp: permissions.include_temp(),
         },
         network: match permissions.network() {
@@ -233,9 +324,9 @@ fn prepare_start(
 
 struct Actor {
     execution: StdioExecution,
-    stdin: AsyncFd<File>,
+    stdin: ProtocolPipe,
     stdout: FrameReader,
-    stderr: AsyncFd<File>,
+    stderr: ProtocolPipe,
     stop: TurnCancellation,
     state: watch::Sender<State>,
     requests: mpsc::Receiver<Request>,
@@ -246,9 +337,9 @@ impl Actor {
     async fn run(self) {
         let Self {
             mut execution,
-            stdin,
+            mut stdin,
             mut stdout,
-            stderr,
+            mut stderr,
             stop,
             state,
             mut requests,
@@ -256,7 +347,7 @@ impl Actor {
         } = self;
         let drain_stderr = async {
             let mut discard = [0; READ_CHUNK];
-            while let Ok(n) = read(&stderr, &mut discard).await {
+            while let Ok(n) = read(&mut stderr, &mut discard).await {
                 if n == 0 {
                     break;
                 }
@@ -266,6 +357,15 @@ impl Actor {
             std::future::pending::<()>().await;
         };
         let serve = async {
+            #[cfg(windows)]
+            if let Err(error) = execution.ready().await {
+                // An uncertain startup frame is separate from the Job's
+                // actual cleanup result, which is observed below.
+                return Some(match error {
+                    StartError::Unconfirmed => McpError::Unavailable,
+                    error => launch_error(error),
+                });
+            }
             let mut pulse = tokio::time::interval(Duration::from_millis(50));
             pulse.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
@@ -273,10 +373,10 @@ impl Actor {
                     biased;
                     request = requests.recv() => {
                         let Some(request) = request else { break };
-                        let result = exchange(&stdin, &mut stdout, request.message, request.response_id, request.limit, observe_resource_changes).await;
+                        let result = exchange(&mut stdin, &mut stdout, request.message, request.response_id, request.limit, observe_resource_changes).await;
                         let fatal = result.as_ref().err().is_some_and(|error| *error != McpError::RemoteError);
                         if fatal {
-                            state.send_replace(State::Retiring);
+                            state.send_replace(State::Retiring { startup_error: None });
                         }
                         let _ = request.reply.send(result);
                         if fatal {
@@ -299,20 +399,24 @@ impl Actor {
                     }
                 }
             }
+            None
         };
-        tokio::select! {
+        let startup_error = tokio::select! {
             biased;
-            _ = stop.cancelled() => {},
-            _ = drain_stderr => {},
-            _ = serve => {},
-        }
-        state.send_replace(State::Retiring);
+            _ = stop.cancelled() => None,
+            _ = drain_stderr => None,
+            error = serve => error,
+        };
+        state.send_replace(State::Retiring { startup_error });
         drop(requests);
         drop(stdin); // close channel before terminating the same owned group.
         drop(stdout);
         drop(stderr);
         let reclaimed = reclaim(&mut execution).await;
-        state.send_replace(State::Closed { reclaimed });
+        state.send_replace(State::Closed {
+            reclaimed,
+            startup_error,
+        });
     }
 }
 
@@ -348,7 +452,7 @@ async fn reclaim(execution: &mut StdioExecution) -> bool {
 }
 
 async fn exchange(
-    stdin: &AsyncFd<File>,
+    stdin: &mut ProtocolPipe,
     stdout: &mut FrameReader,
     message: ClientJsonRpcMessage,
     id: Option<RequestId>,
@@ -360,15 +464,9 @@ async fn exchange(
         return Err(McpError::ArgumentsTooLarge);
     }
     message.push(b'\n');
-    let mut remaining = message.as_slice();
-    while !remaining.is_empty() {
-        let mut ready = stdin.writable().await.map_err(|_| McpError::Unavailable)?;
-        match ready.try_io(|inner| inner.get_ref().write(remaining)) {
-            Ok(Ok(n)) if n > 0 => remaining = &remaining[n..],
-            Ok(_) => return Err(McpError::Unavailable),
-            Err(_) => continue,
-        }
-    }
+    write(stdin, &message)
+        .await
+        .map_err(|_| McpError::Unavailable)?;
     let Some(id) = id else {
         return Ok((Value::Null, 0));
     };
@@ -383,7 +481,27 @@ async fn exchange(
     }
 }
 
-async fn read(fd: &AsyncFd<File>, bytes: &mut [u8]) -> io::Result<usize> {
+#[cfg(target_os = "macos")]
+async fn write(fd: &mut ProtocolPipe, mut bytes: &[u8]) -> io::Result<()> {
+    while !bytes.is_empty() {
+        let mut ready = fd.writable().await?;
+        match ready.try_io(|inner| inner.get_ref().write(bytes)) {
+            Ok(Ok(0)) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(Ok(n)) => bytes = &bytes[n..],
+            Ok(Err(error)) => return Err(error),
+            Err(_) => continue,
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+async fn write(fd: &mut ProtocolPipe, bytes: &[u8]) -> io::Result<()> {
+    fd.write_all(bytes).await
+}
+
+#[cfg(target_os = "macos")]
+async fn read(fd: &mut ProtocolPipe, bytes: &mut [u8]) -> io::Result<usize> {
     loop {
         let mut ready = fd.readable().await?;
         if let Ok(result) = ready.try_io(|inner| inner.get_ref().read(bytes)) {
@@ -392,13 +510,18 @@ async fn read(fd: &AsyncFd<File>, bytes: &mut [u8]) -> io::Result<usize> {
     }
 }
 
+#[cfg(windows)]
+async fn read(fd: &mut ProtocolPipe, bytes: &mut [u8]) -> io::Result<usize> {
+    fd.read(bytes).await
+}
+
 struct FrameReader {
-    fd: AsyncFd<File>,
+    fd: ProtocolPipe,
     buffer: Vec<u8>,
 }
 
 impl FrameReader {
-    fn new(fd: AsyncFd<File>) -> Self {
+    fn new(fd: ProtocolPipe) -> Self {
         Self {
             fd,
             buffer: Vec::new(),
@@ -424,7 +547,7 @@ impl FrameReader {
             }
             cursor = self.buffer.len();
             let mut bytes = [0; READ_CHUNK];
-            let n = read(&self.fd, &mut bytes)
+            let n = read(&mut self.fd, &mut bytes)
                 .await
                 .map_err(|_| McpError::Unavailable)?;
             if n == 0 {

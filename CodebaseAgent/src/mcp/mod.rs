@@ -8,7 +8,7 @@ pub mod oauth;
 mod probe;
 mod resource;
 mod schema;
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 mod stdio;
 mod transport;
 

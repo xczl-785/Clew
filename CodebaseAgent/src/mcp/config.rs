@@ -305,6 +305,10 @@ pub(super) fn is_shell_launcher(path: &Path) -> bool {
     path.file_name()
         .and_then(|file| file.to_str())
         .is_some_and(|name| {
+            #[cfg(windows)]
+            let folded = name.to_ascii_lowercase();
+            #[cfg(windows)]
+            let name = folded.strip_suffix(".exe").unwrap_or(&folded);
             matches!(
                 name,
                 "env"
@@ -319,6 +323,7 @@ pub(super) fn is_shell_launcher(path: &Path) -> bool {
                     | "cmd"
                     | "cmd.exe"
                     | "powershell"
+                    | "powershell_ise"
                     | "pwsh"
                     | "osascript"
                     | "sudo"
@@ -328,12 +333,21 @@ pub(super) fn is_shell_launcher(path: &Path) -> bool {
 }
 
 fn valid_env_name(name: &str) -> bool {
+    #[cfg(windows)]
+    let folded = name.to_ascii_uppercase();
+    #[cfg(windows)]
+    let name = folded.as_str();
     !name.is_empty()
         && name.len() <= 128
         && (name.as_bytes()[0].is_ascii_alphabetic() || name.as_bytes()[0] == b'_')
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
         && !name.starts_with("DYLD_")
         && !name.starts_with("LD_")
+        && (!cfg!(windows)
+            || !matches!(
+                name,
+                "SYSTEMROOT" | "WINDIR" | "SYSTEMDRIVE" | "LOCALAPPDATA"
+            ))
         && !matches!(
             name,
             "PATH"
@@ -352,7 +366,17 @@ fn valid_env_name(name: &str) -> bool {
 
 impl McpStdioConfig {
     fn validate(&self) -> Result<(), McpError> {
-        let env_names: BTreeSet<_> = self.env_vars.iter().collect();
+        let env_names: BTreeSet<_> = self
+            .env_vars
+            .iter()
+            .map(|name| {
+                if cfg!(windows) {
+                    name.to_ascii_uppercase()
+                } else {
+                    name.clone()
+                }
+            })
+            .collect();
         if !literal_path(&self.command, true)
             || is_shell_launcher(Path::new(&self.command))
             || self.args.len() > 64

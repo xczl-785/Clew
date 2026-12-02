@@ -5,6 +5,8 @@
 
 use std::io::{self, Read, Write};
 
+pub(crate) const EVENT_BYTES: usize = 12;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rejection {
     InvalidRequest,
@@ -50,7 +52,7 @@ pub fn write_event(mut writer: impl Write, event: Event) -> io::Result<()> {
             },
         ),
     };
-    let mut frame = [0_u8; 12];
+    let mut frame = [0_u8; EVENT_BYTES];
     frame[..4].copy_from_slice(b"MXC1");
     frame[4] = tag;
     frame[8..].copy_from_slice(&i32::to_le_bytes(value));
@@ -61,7 +63,7 @@ pub fn write_event(mut writer: impl Write, event: Event) -> io::Result<()> {
 /// EOF before a new frame is distinct from a truncated or malformed frame.
 /// The caller must poison its Observer on a decoding error.
 pub fn read_event(mut reader: impl Read) -> io::Result<Option<Event>> {
-    let mut frame = [0_u8; 12];
+    let mut frame = [0_u8; EVENT_BYTES];
     loop {
         match reader.read(&mut frame[..1]) {
             Ok(0) => return Ok(None),

@@ -8,11 +8,13 @@ CodebaseAgent 内置的 Windows MXC 执行 crate，源码位于 `crates/restrict
 
 调用方提供权限及命令请求；`Execution` 持有 helper、外层 Job 和输出管道，helper 持有受限业务进程。业务退出、结果交付与资源回收分别表达。取消请求不等于终止确认；不自动重试、不退回普通执行，不允许 ACL 修改回退。
 
+持续的受管标准流使用 `StdioExecution`。启动请求通过独立管道送给 helper，调用方等待私有控制通道确认启动后驱动业务标准流。关闭时由同一外层 Job 回收进程树，查询到 Job 为空才确认回收。
+
 默认请求使用显式绝对路径的 write/read/deny 列表；[只读卷快照](docs/readonly-volume-snapshot.md)须显式启用，旧显式模式不会自动扩大读取范围。卷根读取按后端转换处理，卷根写、完整符号路径语言、glob 和自动平台目录授权不属于本接口。启动快照描述授权集合生成时点，不承诺运行中新建卷根直属目录必定不可读；已有本机观察及未覆盖环境见该报告。
 
 网络模式为 `Deny`、`Allow`、`HostLoopback`。后者是 MXC 的宿主通信能力，既有实测包含 IPv4/IPv6 loopback 与本机网卡地址，不是只允许 127/8、::1 或指定代理端口。外部网络、DNS 和所有入站组合未全面验证。
 
-`ProfileDefault` 使用后端用户 profile 环境；空 `Explicit` 环境明确拒绝，`SystemDrive` 与 `LOCALAPPDATA` 保留宿主值。`StartError::{InvalidRequest,HelperUnavailable,NotStarted}` 表示确认未创建 helper，`Unconfirmed` 表示创建后事实或回收未确认；应用不可把后者当作安全重试依据。
+`ProfileDefault` 使用后端用户 profile 环境；空 `Explicit` 环境明确拒绝，`SystemDrive` 与 `LOCALAPPDATA` 保留宿主值。创建阶段的 `StartError::{InvalidRequest,HelperUnavailable,NotStarted}` 表示确认未创建 helper。标准流的启动等待阶段也会返回 helper 对业务进程的明确拒绝。`Unconfirmed` 表示执行事实或回收未确认；应用不可把它当作安全重试依据。
 
 显式策略条目沿用 Codex/MXC 对对象别名冲突的收紧，不承诺发现同一文件的所有名字。历史讨论见 [hardlink 调查](docs/hardlink-investigation.md)。PTY、后台服务保活和非 Windows 执行未承诺；有限夹具结果不是通用安全保证，来源限制见 [依赖调查](docs/source-dependencies.md)。
 

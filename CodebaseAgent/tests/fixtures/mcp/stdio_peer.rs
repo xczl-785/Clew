@@ -1,4 +1,4 @@
-//! Standalone, toolchain-only synthetic peer for the real Mac STDIO test.
+//! Standalone, toolchain-only synthetic peer for native managed STDIO tests.
 //! No project configuration, credentials, shell, or external network.
 use std::{
     fs::OpenOptions,
@@ -13,6 +13,7 @@ const EVIDENCE: &str = "mcp-stdio-fixture.jsonl";
 const STDERR_CANARY: &str = "PRIVATE_STDIO_FIXTURE_STDERR_5c2c";
 const BROKEN_CANARY: &str = "PRIVATE_INVALID_PROTOCOL_STDOUT_44f3";
 
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn getpgrp() -> i32;
 }
@@ -65,8 +66,12 @@ fn main() {
     let mut flags = std::env::args().skip(1);
     let mode = flags.next().unwrap();
     let pid = process::id();
+    #[cfg(target_os = "macos")]
     // SAFETY: reads this process's own group ID without preconditions or mutation.
     let group = unsafe { getpgrp() };
+    // Windows job identity is observed by the host. The fixture only reports PIDs.
+    #[cfg(windows)]
+    let group = 0;
     if mode == "group-worker" {
         let owner: u32 = flags.next().unwrap().parse().unwrap();
         event(&format!(

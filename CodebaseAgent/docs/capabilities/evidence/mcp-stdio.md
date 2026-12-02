@@ -30,4 +30,10 @@ python3 -B tests/fixtures/mcp/tui_panel.py "$PWD/target/debug/codebase-agent" "$
 - `cargo test --offline --locked --lib --bin codebase-agent mcp`：23 项通过，覆盖配置并发、过期权限、协议边界及真实/保存状态在三语言 TUI 的区分。
 - `cargo test --offline --locked -p restricted-execution-seatbelt`：30 项通过，包括普通子进程 capture、策略编译、管道与回收相关原范围。未用这组测试取代真正 MCP 进程测试。
 
-边界：仅真实验证 macOS 原生受管进程和同组后代的正常收尾/受控中断；不宣称可回收刻意脱组的后代、强杀、崩溃或挂死文件系统中的进程。HTTP 关闭指本地连接已退休，服务端 DELETE 为尽力。STDIO 未做 Windows/Linux 后端，也未涉及第三方真实服务、桌面 JSX、OAuth、资源或图片。
+首轮范围：macOS 原生受管进程及同组后代的正常收尾和受控中断。HTTP 关闭指本地连接已退休，服务端 DELETE 为尽力。当时尚无 Windows/Linux 后端，也未覆盖第三方真实服务、桌面 JSX、OAuth、资源或图片。
+
+## Windows MXC
+
+- Windows x64 原生回归 4 项通过，使用随应用布局暂存的真实 MXC helper 和单独编译的合成 STDIO 服务。覆盖显式诊断握手、默认禁网、程序目录写入受限、逐次人工审批和历史落盘、取消后不重放、真实父子 PID 回收、缺失 helper 时拒绝启动及错误脱敏。
+- Agent Board 的原有 `node.exe` 和编译入口在隔离目录通过 `mcp check` 完成握手，发现 5 个工具，Job 回收得到确认。五个工具的 `project` 均声明 JSON Schema `pattern`，超出 CBA 当前支持的 schema 子集，诊断标记为不可选。检查没有执行工具或创建看板数据。
+- 本机复跑先构建 MXC helper，再将 `MXC_TEST_HELPER` 设为该 exe 的绝对路径，执行 `cargo test --locked --offline --test mcp_stdio_app_server -- --ignored --test-threads=1`。普通 `cargo test` 不要求本机具备 MXC 能力。

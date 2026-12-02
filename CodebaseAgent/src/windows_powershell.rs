@@ -69,7 +69,7 @@ impl WindowsPowerShell {
     }
 }
 
-fn windows_directory() -> io::Result<PathBuf> {
+pub(crate) fn windows_directory() -> io::Result<PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     let mut buffer = vec![0u16; 32768];
     // The OS supplies the interpreter root; never search repository cwd or PATH.

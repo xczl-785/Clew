@@ -2457,6 +2457,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tokio",
  "tracelogging",
  "windows-sys 0.61.2",
  "wxc_common",

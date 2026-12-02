@@ -516,7 +516,7 @@ fn response_error(status: StatusCode) -> McpError {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 pub(super) fn inspect_idle(bytes: &[u8], observe_resource_changes: bool) -> Result<(), McpError> {
     let message: ServerMessage = serde_json::from_slice(bytes).map_err(|_| McpError::Protocol)?;
     match message {

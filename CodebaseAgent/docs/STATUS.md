@@ -14,6 +14,8 @@
 
 ## Active
 
+Windows 试用反馈中的本地 MCP 缺口已补齐。MXC 受管 STDIO 使用独立启动配置和协议管道，Windows 原生诊断、逐次审批和进程回收已验证。Agent Board 握手通过，工具可选仍受既有 JSON Schema 子集限制，详见[实测记录](capabilities/evidence/mcp-stdio.md#windows-mxc)。
+
 ### 系统内置Skill架子（2026-12-01）
 
 `feature/cba-system-skills`提供随二进制分发的System来源，复用现有按需读取、同名身份及各端共同装配，不扩GUI协议。用户已同意以OpenAI产品文档Skill为参照的首版内容方案；`cba-docs`现含简短入口和介绍、对话协作、配置定制、排障四份包内文档，全部显式加入内嵌清单。此feature单独交付，不自动合主线；首版已做静态校验，新增正文/引用懒加载及引用文件修复回归待有Rust环境执行，尚未安装或做真实模型选用验收。当前机制及已测/未测边界见[系统Skill证据](capabilities/evidence/system-skills.md)。

@@ -1,7 +1,7 @@
 //! Trusted helper entry; business stdio is never used for control facts.
 //! Adapted from Codex (Apache-2.0) mxc-sandbox/src/{native,windows,lib}.rs,
 //! revision 59cd242d5ea7464c8450b9f50a802ffdba0a7407. Local changes: bounded
-//! stdin JSON, private non-inherited control channel, and uncertain launch errors
+//! startup JSON, private non-inherited control channel, and uncertain launch errors
 //! rather than treating every spawn error as proof that nothing executed.
 
 #[cfg(windows)]
@@ -22,28 +22,49 @@ fn main() {
         sandbox_process::{SandboxBackend, StdioMode},
     };
 
+    fn pipe_handle(raw: &str) -> usize {
+        raw.parse::<usize>()
+            .ok()
+            .filter(|v| *v != 0 && *v != usize::MAX)
+            .unwrap_or_else(|| std::process::exit(2))
+    }
+
+    fn private_pipe(raw: usize) -> File {
+        let handle = raw as *mut std::ffi::c_void;
+        // Do not pass the request or authoritative control channel to the
+        // workload through a backend that inherits stdio.
+        if unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) } == 0 {
+            std::process::exit(2);
+        }
+        // SAFETY: The launcher transferred ownership of this inherited handle.
+        unsafe { File::from_raw_handle(handle) }
+    }
+
     let args: Vec<_> = std::env::args().collect();
-    if args.len() != 3 || args[1] != "--control" {
-        std::process::exit(2);
-    }
-    let Some(raw) = args[2]
-        .parse::<usize>()
-        .ok()
-        .filter(|v| *v != 0 && *v != usize::MAX)
-    else {
-        std::process::exit(2);
+    let (control, request) = match args.as_slice() {
+        [_, flag, control] if flag == "--control" => (pipe_handle(control), None),
+        [_, flag, control, request_flag, request]
+            if flag == "--control" && request_flag == "--request" =>
+        {
+            (pipe_handle(control), Some(pipe_handle(request)))
+        }
+        _ => std::process::exit(2),
     };
-    let handle = raw as *mut std::ffi::c_void;
-    // Never allow the business process to inherit or forge this control channel.
-    if unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) } == 0 {
+    if request == Some(control) {
         std::process::exit(2);
     }
-    let mut control = unsafe { File::from_raw_handle(handle) };
+    let mut control = private_pipe(control);
+    let mut request_pipe = request.map(private_pipe);
     let mut reject = |reason| {
         let _ = write_event(&mut control, Event::Rejected(reason));
     };
     let mut bytes = Vec::new();
-    if std::io::stdin()
+    let mut stdin = std::io::stdin().lock();
+    let source: &mut dyn Read = match request_pipe.as_mut() {
+        Some(pipe) => pipe,
+        None => &mut stdin,
+    };
+    if source
         .take(MAX_REQUEST_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
         .is_err()
@@ -52,6 +73,8 @@ fn main() {
         reject(Rejection::InvalidRequest);
         return;
     }
+    drop(request_pipe);
+    drop(stdin);
     let Ok(request) = serde_json::from_slice::<ExecutionRequest>(&bytes) else {
         reject(Rejection::InvalidRequest);
         return;

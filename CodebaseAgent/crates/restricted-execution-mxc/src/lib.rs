@@ -17,6 +17,9 @@ mod launcher;
 #[cfg(windows)]
 mod proc_thread_attr;
 
+#[cfg(windows)]
+mod stdio;
+
 #[cfg(all(windows, test))]
 mod proc_thread_attr_tests;
 

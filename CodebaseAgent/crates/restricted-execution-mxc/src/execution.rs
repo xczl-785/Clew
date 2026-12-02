@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
 use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
 
+pub use crate::stdio::{ProtocolPipes, StdioExecution};
+
 pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 const INCREMENTAL_OUTPUT_BYTES: usize = 64 * 1024;
 

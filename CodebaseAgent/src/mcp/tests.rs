@@ -434,9 +434,14 @@ fn rejects_unmatched_rpc_and_never_returns_remote_error_detail() {
 
 #[test]
 fn flat_stdio_config_is_explicit_without_rewriting_w1_http() {
-    let config: McpConfig = serde_yaml_ng::from_str(
-        "servers:\n  local:\n    transport: stdio\n    command: /opt/cba-fixture/bin/service\n    args: [literal argument]\n    cwd: subdirectory\n    env_vars: [CBA_FIXTURE_SYNTHETIC]\n  remote:\n    transport: streamable_http\n    url: http://127.0.0.1:9876/mcp\n",
-    ).unwrap();
+    let executable = if cfg!(windows) {
+        "C:/cba-fixture/bin/service.exe"
+    } else {
+        "/opt/cba-fixture/bin/service"
+    };
+    let config: McpConfig = serde_yaml_ng::from_str(&format!(
+        "servers:\n  local:\n    transport: stdio\n    command: {executable}\n    args: [literal argument]\n    cwd: subdirectory\n    env_vars: [CBA_FIXTURE_SYNTHETIC]\n  remote:\n    transport: streamable_http\n    url: http://127.0.0.1:9876/mcp\n",
+    )).unwrap();
     assert!(config.validate().is_ok());
     assert!(!config.has_enabled_servers());
     let flat = serde_json::to_value(&config).unwrap();
@@ -469,6 +474,30 @@ fn flat_stdio_config_is_explicit_without_rewriting_w1_http() {
     let mixed =
         r#"{"transport":"stdio","command":"/usr/bin/fixture","url":"https://fixture.example/mcp"}"#;
     assert!(serde_json::from_str::<McpServerConfig>(mixed).is_err());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_stdio_config_rejects_shells_and_case_insensitive_environment_aliases() {
+    for (command, env) in [
+        ("C:/Windows/System32/CmD.ExE", vec![]),
+        ("C:/apps/PwSh.ExE", vec![]),
+        ("C:/apps/fixture.exe", vec!["Path"]),
+        ("C:/apps/fixture.exe", vec!["systemRoot"]),
+        ("C:/apps/fixture.exe", vec!["Node_Options"]),
+        ("C:/apps/fixture.exe", vec!["KEY", "Key"]),
+    ] {
+        let server: McpServerConfig = serde_json::from_value(json!({
+            "transport": "stdio",
+            "command": command,
+            "env_vars": env,
+        }))
+        .unwrap();
+        assert!(matches!(
+            server.endpoint("local"),
+            Err(McpError::InvalidConfig)
+        ));
+    }
 }
 
 #[tokio::test]
