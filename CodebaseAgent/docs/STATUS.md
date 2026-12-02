@@ -20,6 +20,8 @@
 
 同一会话的 MCP 热加载已有[渐进实施计划](practice/cba-mcp-integration-plan.md#渐进实施与验收)。下一步验证模型端点的追加工具协议，随后实施 World State 增量声明、下一轮 MCP 刷新及桌面和 TUI 状态。验收目标是在同一增量上下文中启用 Agent Board，保留旧请求前缀并实际调用追加的工具。
 
+第 0 阶段已完成公开协议核对及回环 HTTP/SSE 验证。四次有序请求覆盖追加、按原调用 ID 回送结果和同名 schema 更新。当前环境在发起推理前发现未授权的 SIWC 状态，且普通 API 模式缺 `OPENAI_API_KEY`，真实模型调用和适用范围仍待验证。生产请求投影尚未变更。
+
 Windows 试用反馈中的本地 MCP 缺口已补齐。MXC 受管 STDIO 使用独立启动配置和协议管道，Windows 原生诊断、逐次审批和进程回收已验证。`pattern` 已接入共享参数校验，Agent Board 五个工具通过发现并启用，只读调用在隔离看板通过。生产模型服务的体验待确认，详见[实测记录](capabilities/evidence/mcp-stdio.md#agent-board-参数校验)。
 
 ### 系统内置Skill架子（2026-12-01）

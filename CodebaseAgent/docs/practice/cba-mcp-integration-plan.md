@@ -62,6 +62,8 @@
 
 先分别核对 CBA 的 Codex 登录请求与 OpenAI Responses 请求。固定测试输入，发出初始工具声明，追加一个带参数的工具定义，确认模型返回对应调用、CBA 可以回送结果，以及后续同名定义更新时采用新参数形状。用模拟端点证明请求结构和 Call/Output 因果，再在可用的真实端点做最小验证。记录已验证的模型和端点组合，作为启用增量投影的条件。仅接受请求但未调用追加工具的端点仍属于待验证。此切片交付协议验证和适用范围，尚不接入配置热加载。
 
+协议核对确认 CBA 的 ChatGPT 额度接入（SIWC）和普通 OpenAI API 都使用公开的 Responses HTTP 端点，认证方式不同。SIWC 公开支持 `additional_tools`，要求流式、`store: false` 及完整有序 `input`，并且不支持 Responses `tool_search`。Codex 自有 Responses Lite 请求头和功能开关只作为行为参考。有限的 HTTP/SSE 样本、调用参数和旧前缀可使用 [`responses_incremental_tools_check`](../../examples/responses_incremental_tools_check.rs) 复现。回环测试使用假认证，覆盖普通函数和 CBA SIWC 的 `functions` 命名空间两种请求结构。在线模式显式选择 `--api <model>` 或 `--siwc <账号保护目录> <model>`，模型应来自对应账号的可用目录。探针只发合成对话并返回固定工具结果。[SIWC 预览限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) · [Responses 请求定义](https://developers.openai.com/api/reference/resources/responses/methods/create)
+
 #### 1 · World State 增量工具声明
 
 在现有 World State 快照内增加工具目录分区，沿用 Agent 的容量检查、持久接纳和重试边界。新增量窗口写入初始声明，后续在 `input` 的原有历史之后追加有变化的定义和撤回通知。模型适配器按已验证的协议输出声明，顶层不再重复发送动态目录。增量窗口的身份随历史恢复。正常压缩在新窗口单次重建工具基线，并继续保护紧随其后的待采样输入。
