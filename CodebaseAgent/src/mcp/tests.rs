@@ -347,6 +347,153 @@ async fn legacy_window_preserves_top_level_tools_when_it_begins_appending_mcp_de
     verify_new_mcp_tool_call(crate::approvals::ApprovalMode::FullAccess, false, true).await;
 }
 
+#[tokio::test]
+async fn reopened_legacy_thread_adopts_current_mcp_and_replays_its_persisted_tool_baseline() {
+    use crate::approvals::{ApprovalBroker, ApprovalMode};
+    use crate::{
+        Agent, AgentLimits, HistoryEntry, JsonlThreadStore, Model, ModelError, ModelRequest,
+        ModelResponse, ProviderCallId, RepositoryBinding, SessionIdentity, ToolCallIntent,
+        ToolRegistry,
+    };
+
+    const THREAD: &str = "legacy-mcp-thread";
+    const ALIAS: &str = "mcp__fixture__lookup";
+
+    #[derive(Default)]
+    struct FixtureModel {
+        requests: Vec<ModelRequest>,
+        incremental: bool,
+        call_tool: bool,
+    }
+    impl Model for FixtureModel {
+        fn supports_incremental_tool_declarations(&self) -> bool {
+            self.incremental
+        }
+
+        async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
+            self.requests.push(request);
+            if self.call_tool && self.requests.len() == 1 {
+                return Ok(ModelResponse::tool_call(ToolCallIntent::new(
+                    ProviderCallId::new("resumed-mcp"),
+                    ALIAS,
+                    r#"{"query":"resumed"}"#,
+                )));
+            }
+            Ok(ModelResponse::final_text("done"))
+        }
+    }
+
+    let repository = RepositoryBinding::new(std::env::current_dir().unwrap()).unwrap();
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!(
+        "cba-legacy-mcp-{}-{unique}.jsonl",
+        std::process::id()
+    ));
+    let limits = || AgentLimits::new(4, 1024 * 1024).unwrap();
+    let mut old_agent = Agent::with_tool_executor(
+        FixtureModel::default(),
+        ToolRegistry::new(repository.clone()),
+        limits(),
+        SessionIdentity::new(THREAD, "before-upgrade").unwrap(),
+    )
+    .with_thread_store(JsonlThreadStore::create(&path, THREAD, &repository).unwrap())
+    .unwrap();
+    old_agent.run_turn("before upgrade").await.unwrap();
+    drop(old_agent);
+
+    let (config, mut requests, server) = fixture(|request| {
+        if request.method == "DELETE" {
+            return Some(response("204 No Content", "", ""));
+        }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => init_response(request),
+            "notifications/initialized" => response("202 Accepted", "", ""),
+            "tools/list" => json_response(request, json!({"tools":[definition("lookup")]})),
+            "tools/call" => {
+                assert_eq!(
+                    request.body["params"]["arguments"],
+                    json!({"query":"resumed"})
+                );
+                json_response(
+                    request,
+                    json!({"content":[{"type":"text","text":"reopened-proof"}]}),
+                )
+            }
+            other => panic!("unexpected request {other}"),
+        })
+    })
+    .await;
+    let make_agent = |session: &'static str, config: McpConfig, call_tool| {
+        let permissions = EffectivePermissions::repository_read_only(repository.root().to_owned())
+            .with_action_grants(&[], true)
+            .unwrap();
+        let broker = ApprovalBroker::new(ApprovalMode::FullAccess, 2);
+        let saved = config.clone();
+        let tools = ToolRegistry::new(repository.clone())
+            .with_permissions(permissions)
+            .unwrap()
+            .with_approvals(broker.session(THREAD, session))
+            .with_mcp_config_source(config, None, Arc::new(move || Ok(saved.clone())))
+            .unwrap();
+        Agent::with_tool_executor(
+            FixtureModel {
+                incremental: true,
+                call_tool,
+                ..FixtureModel::default()
+            },
+            tools,
+            limits(),
+            SessionIdentity::new(THREAD, session).unwrap(),
+        )
+        .with_thread_store(JsonlThreadStore::open(&path).unwrap())
+        .unwrap()
+    };
+
+    let mut resumed = make_agent("first-restore", config, true);
+    let shutdown = resumed.shutdown_tool_catalog().unwrap();
+    resumed.run_turn("use the tool").await.unwrap();
+    let first = resumed.into_model().requests;
+    let [call, output] = first.as_slice() else {
+        panic!("expected one tool call and its follow-up sample");
+    };
+    assert_eq!(call.conversation_thread_id(), Some(THREAD));
+    assert!(call.tools().iter().any(|tool| tool.name() == ALIAS));
+    assert!(output.history().iter().any(|entry| matches!(
+        entry, HistoryEntry::FunctionCallOutput(result)
+        if !result.is_error() && result.content().contains("reopened-proof")
+    )));
+    shutdown.await;
+    for method in [
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "tools/call",
+    ] {
+        assert_eq!(recv(&mut requests).await.body["method"], method);
+    }
+    assert_eq!(recv(&mut requests).await.method, "DELETE");
+
+    let mut restored = make_agent("second-restore", McpConfig::default(), false);
+    restored.run_turn("continue after removal").await.unwrap();
+    let second = restored.into_model().requests;
+    let continued = &second[0];
+    assert_eq!(continued.tools(), call.tools());
+    assert_eq!(
+        &continued.history()[..output.history().len()],
+        output.history()
+    );
+    assert!(continued.history().iter().any(|entry| matches!(
+        entry, HistoryEntry::WorldState(update)
+        if update.tool_catalog_delta.as_ref().is_some_and(|delta| delta.removed.iter().any(|name| name == ALIAS))
+    )));
+    assert!(requests.try_recv().is_err());
+    server.abort();
+    std::fs::remove_file(path).unwrap();
+}
+
 async fn verify_new_mcp_tool_call(
     mode: crate::approvals::ApprovalMode,
     read_only: bool,
