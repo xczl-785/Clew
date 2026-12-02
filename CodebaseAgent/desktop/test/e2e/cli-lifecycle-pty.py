@@ -114,7 +114,11 @@ def main():
         if text:
             # The input and Enter are deliberately separate terminal actions.
             os.write(fd, text.encode())
-            end = time.monotonic() + 0.4
+            # Slow CI hosts may deliver the burst through the TUI paste
+            # classifier after the initial write; keep Enter a separate action.
+            settle = float(os.environ.get("QA_TUI_INPUT_SETTLE_SECONDS", "0.4"))
+            assert 0.4 <= settle <= 3
+            end = time.monotonic() + settle
             while time.monotonic() < end:
                 drain()
             os.write(fd, b"\r")

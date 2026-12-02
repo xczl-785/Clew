@@ -206,7 +206,7 @@ async function durable(text) {
 async function initStage() {
   await mkdir(path.join(stage, "resources", "bin"), { recursive: true });
   if (artifacts) await mkdir(artifacts, { recursive: true });
-  for (const folder of ["src", "scripts", "package.json"])
+  for (const folder of ["src", "scripts", "assets", "package.json"])
     await cp(path.join(appSource, folder), path.join(stage, folder), {
       recursive: true,
     });

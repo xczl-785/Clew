@@ -1,5 +1,4 @@
 import { tr } from "./i18n";
-import { ComposerTextArea } from "./ComposerTextArea";
 import { SessionSearch } from "./SessionSearch";
 import { applyLanguage, useLanguage } from "./i18n";
 import React, {
@@ -1082,7 +1081,7 @@ function Conversation({
                 <span className="desktop-sr-only" id="compose-hint">
                   {sendHint}
                 </span>
-                <ComposerTextArea
+                <textarea
                   aria-label={tr("消息")}
                   data-testid="composer-input"
                   ref={input}
