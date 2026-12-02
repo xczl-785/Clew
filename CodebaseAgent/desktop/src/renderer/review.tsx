@@ -2,6 +2,8 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { Patch, Project, Review } from "../shared";
 import { Icon, IB } from "./parts";
 import "./review-polish.css";
+import { useExecutionText } from "./execution-copy";
+import { useI18n } from "./i18n";
 
 export const errText = (e: unknown) =>
   String(e instanceof Error ? e.message : e).replace(
@@ -121,6 +123,8 @@ export function ReviewPane({
   inert?: boolean;
   onNote: (s: string) => void;
 }) {
+  const tx = useExecutionText();
+  const t = useI18n();
   const [refresh, tick] = useState(0);
   const [review, rev] = useState<Review | null>(null);
   const [file, pick] = useState<string | null>(null);
@@ -248,19 +252,23 @@ export function ReviewPane({
   return (
     <aside
       className="review-panel review-polish"
-      aria-label="改动审阅"
+      aria-label={tx("改动审阅")}
       inert={inert}
     >
       <header className="pane-head review-bar">
         <h2 className="review-tab">
           <Icon n="diff" size={16} />
-          更改
+          {tx("更改")}
         </h2>
-        <div className="review-actions" role="group" aria-label="审阅工具">
-          <IB n="refresh" label="刷新更改" onClick={refreshNow} />
+        <div
+          className="review-actions"
+          role="group"
+          aria-label={tx("审阅工具")}
+        >
+          <IB n="refresh" label={tx("刷新更改")} onClick={refreshNow} />
           <IB
             n="close"
-            label="关闭审阅"
+            label={tx("关闭审阅")}
             onClick={() => {
               if (!keepDraft()) close();
             }}
@@ -271,11 +279,13 @@ export function ReviewPane({
         <div className="review-scope">
           <span
             className="review-scope-label"
-            title="整个本地工作树的未提交更改，包括你和 CBA 的改动，不只这一轮。"
+            title={tx(
+              "整个本地工作树的未提交更改，包括你和 CBA 的改动，不只这一轮。",
+            )}
           >
             <Icon n="branch" size={16} />
-            <span>整个本地工作树</span>
-            <span className="review-scope-kind">未提交</span>
+            <span>{tx("整个本地工作树")}</span>
+            <span className="review-scope-kind">{tx("未提交")}</span>
           </span>
           {!!review?.files.length && (
             <button
@@ -285,7 +295,7 @@ export function ReviewPane({
               aria-controls="review-file-list"
               onClick={() => show((v) => !v)}
             >
-              文件
+              {tx("文件")}
               <span>
                 {review.files.length}
                 {review.truncated ? "+" : ""}
@@ -301,21 +311,21 @@ export function ReviewPane({
         )}
         {!review && !listProblem && (
           <p className="review-helper" role="status">
-            正在读取更改…
+            {tx("正在读取更改…")}
           </p>
         )}
         {review?.kind === "not-repo" && (
           <ReviewEmpty
             icon="branch"
-            title="当前项目不是 Git 仓库"
-            description="打开已有 Git 工作区，即可查看未提交的更改。"
+            title={tx("当前项目不是 Git 仓库")}
+            description={tx("打开已有 Git 工作区，即可查看未提交的更改。")}
           />
         )}
         {review?.kind === "git" && review.files.length === 0 && (
           <ReviewEmpty
             icon="check"
-            title="没有未提交的更改"
-            description="你和 CBA 的本地改动都会显示在这里。"
+            title={tx("没有未提交的更改")}
+            description={tx("你和 CBA 的本地改动都会显示在这里。")}
           />
         )}
         {!!review?.files.length && (
@@ -346,26 +356,28 @@ export function ReviewPane({
                       )}
                     </span>
                     <small className="review-file-status" data-status={label}>
-                      {label}
+                      {tx(label)}
                     </small>
                   </button>
                 );
               })}
             </div>
             {showFiles && review.truncated && (
-              <p className="review-helper">文件太多，清单仅显示一部分。</p>
+              <p className="review-helper">
+                {tx("文件太多，清单仅显示一部分。")}
+              </p>
             )}
           </div>
         )}
         {review?.files.length && !selected ? (
           <ReviewEmpty
             icon="diff"
-            title="选择文件查看差异"
-            description="这里显示完整工作树相对于基线的文本更改。"
+            title={tx("选择文件查看差异")}
+            description={tx("这里显示完整工作树相对于基线的文本更改。")}
           />
         ) : null}
         {selected && path && (
-          <section className="review-diff" aria-label="当前文件">
+          <section className="review-diff" aria-label={tx("当前文件")}>
             <header className="review-diff-header">
               <div className="review-diff-identity">
                 <div className="review-file-heading">
@@ -379,12 +391,12 @@ export function ReviewPane({
                     className="review-summary"
                     title={
                       displayedPatch?.truncated
-                        ? "仅统计已加载的差异"
-                        : "当前文件的新增和删除行数"
+                        ? tx("仅统计已加载的差异")
+                        : tx("当前文件的新增和删除行数")
                     }
                   >
                     {displayedPatch?.truncated && (
-                      <span className="review-count-label">预览</span>
+                      <span className="review-count-label">{tx("预览")}</span>
                     )}
                     {added > 0 && <span className="addition">+{added}</span>}
                     {removed > 0 && (
@@ -395,7 +407,7 @@ export function ReviewPane({
                 {editable && (
                   <IB
                     n="arrow"
-                    label="在编辑器打开"
+                    label={tx("在编辑器打开")}
                     test="review-open-editor"
                     disabled={editorPending}
                     onClick={() => void openEditor()}
@@ -405,17 +417,17 @@ export function ReviewPane({
               <div className="review-diff-meta">
                 <span>
                   {selected.status === "??"
-                    ? "未跟踪"
+                    ? tx("未跟踪")
                     : [
-                        selected.staged && "已暂存",
-                        selected.unstaged && "未暂存",
+                        selected.staged && tx("已暂存"),
+                        selected.unstaged && tx("未暂存"),
                       ]
                         .filter(Boolean)
                         .join(" · ")}
                 </span>
                 {displayedPatch?.truncated && (
-                  <span className="review-limit" title="部分内容未加载。">
-                    预览已截断
+                  <span className="review-limit" title={tx("部分内容未加载。")}>
+                    {tx("预览已截断")}
                   </span>
                 )}
                 {lines.length > 0 && !displayedPatch?.binary && (
@@ -425,7 +437,7 @@ export function ReviewPane({
                     className="review-wrap"
                     onClick={() => setWrap((v) => !v)}
                   >
-                    长行换行
+                    {tx("长行换行")}
                   </button>
                 )}
               </div>
@@ -442,18 +454,18 @@ export function ReviewPane({
             )}
             {!displayedPatch && !patchProblem && (
               <p className="review-helper" role="status">
-                正在读取差异…
+                {tx("正在读取差异…")}
               </p>
             )}
             {displayedPatch?.binary && (
               <ReviewEmpty
                 icon="file"
-                title="二进制文件"
-                description="此文件没有可显示的文本差异。"
+                title={tx("二进制文件")}
+                description={tx("此文件没有可显示的文本差异。")}
               />
             )}
             {displayedPatch && !displayedPatch.binary && lines.length === 0 && (
-              <p className="review-helper">没有可显示的文本差异。</p>
+              <p className="review-helper">{tx("没有可显示的文本差异。")}</p>
             )}
             {displayedPatch && !displayedPatch.binary && lines.length > 0 && (
               <>
@@ -462,7 +474,7 @@ export function ReviewPane({
                   className="review-code"
                   data-wrap={wrap}
                   tabIndex={0}
-                  aria-label="文件差异"
+                  aria-label={tx("文件差异")}
                 >
                   {lines.slice(range, range + PAGE_SIZE).map((l) => {
                     const line = l.now || l.old,
@@ -481,18 +493,16 @@ export function ReviewPane({
                               type="button"
                               className="review-line-action"
                               aria-expanded={active}
-                              aria-label={
-                                "给第 " +
-                                line +
-                                " 行写反馈" +
-                                (l.now ? "（新）" : "（旧）")
-                              }
-                              title={
-                                "针对这一行写反馈（" +
-                                (l.now ? "新 " : "旧 ") +
-                                line +
-                                "）"
-                              }
+                              aria-label={t(
+                                `给第 ${line} 行写反馈${l.now ? "（新）" : "（旧）"}`,
+                                `Comment on ${l.now ? "new" : "old"} line ${line}`,
+                                `為第 ${line} 行寫回饋${l.now ? "（新）" : "（舊）"}`,
+                              )}
+                              title={t(
+                                `针对这一行写反馈（${l.now ? "新 " : "旧 "}${line}）`,
+                                `Comment on ${l.now ? "new" : "old"} line ${line}`,
+                                `針對這一行寫回饋（${l.now ? "新 " : "舊 "}${line}）`,
+                              )}
                               onClick={(e) => {
                                 if (active) {
                                   dismissNote();
@@ -535,16 +545,24 @@ export function ReviewPane({
                             }}
                           >
                             <label htmlFor="review-note-input">
-                              对 {note.line} 行的反馈
+                              {t(
+                                `对 ${note.line} 行的反馈`,
+                                `Feedback on ${note.line.startsWith("新 ") ? "new" : "old"} line ${note.line.slice(2)}`,
+                                `對 ${note.line.replace("旧 ", "舊 ")} 行的回饋`,
+                              )}
                             </label>
                             <textarea
                               id="review-note-input"
                               ref={noteInput}
-                              aria-label={"对 " + note.line + " 行的反馈"}
+                              aria-label={t(
+                                `对 ${note.line} 行的反馈`,
+                                `Feedback on ${note.line.startsWith("新 ") ? "new" : "old"} line ${note.line.slice(2)}`,
+                                `對 ${note.line.replace("旧 ", "舊 ")} 行的回饋`,
+                              )}
                               maxLength={8000}
                               autoFocus
                               value={note.body}
-                              placeholder="告诉 CBA 这行有什么问题"
+                              placeholder={tx("告诉 CBA 这行有什么问题")}
                               onChange={(e) =>
                                 noteAt({ ...note, body: e.target.value })
                               }
@@ -560,13 +578,13 @@ export function ReviewPane({
                             />
                             <div className="review-note-actions">
                               <button type="button" onClick={dismissNote}>
-                                取消
+                                {tx("取消")}
                               </button>
                               <button
                                 className="primary"
                                 disabled={!note.body.trim()}
                               >
-                                加入对话草稿
+                                {tx("加入对话草稿")}
                               </button>
                             </div>
                           </form>
@@ -576,13 +594,16 @@ export function ReviewPane({
                   })}
                 </div>
                 {lines.length > PAGE_SIZE && (
-                  <div className="pager review-pager" aria-label="差异分页">
+                  <div
+                    className="pager review-pager"
+                    aria-label={tx("差异分页")}
+                  >
                     <button
                       type="button"
                       disabled={range === 0}
                       onClick={() => page(range - PAGE_SIZE)}
                     >
-                      上页
+                      {tx("上页")}
                     </button>
                     <small>
                       {range + 1}–{Math.min(lines.length, range + PAGE_SIZE)} /{" "}
@@ -593,7 +614,7 @@ export function ReviewPane({
                       disabled={range + PAGE_SIZE >= lines.length}
                       onClick={() => page(range + PAGE_SIZE)}
                     >
-                      下页
+                      {tx("下页")}
                     </button>
                   </div>
                 )}

@@ -30,3 +30,11 @@ CHROME_BIN="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" node s
 - 未使用真实账号、厂商模型或用户历史；未做 Windows 原生/系统输入法验收。这里是 Mac Chromium 真实 renderer 与 Rust 受控链，不等同原生 Electron 或真实模型端到端；统一集成验收另行记录。
 - 子代理显示已提交活动，不承诺未提交 token 实时流；离线只读快照与驻留读取明确区分。没有记录的耗时、轮边界、状态或失败原因不推断。
 - 广泛旧测试中，system skill 占位正文和 `/mcp` 菜单期待已由集成负责人单独核对更新，不在本分支改写。旧 `browser-check` 的停止后 Queue 期待由 A 组负责按本轮已批准输入语义更新，不将该旧断言当作本分支全套通过。
+
+## 三语显示跟进
+
+同一语言 store 驱动工作树审阅、文件状态/行反馈、对话查找、审批卡片与已有活动详情；仅翻译产品文案。原路径、命令、参数、原因、输出、diff、typed 状态及既有反馈提交格式不作语言转换。`execution-copy.test.mjs` 首次红后通过，验证译文前缀与精确原值分离；额外 renderer 单测及查找回归 22 项通过。
+
+`execution-locale-check.mjs` 使用真实完整 renderer＋测试专用 locale bridge（无生产调试入口），实际切换 English / 繁體中文，1440/980px：展开审批、查找、审阅路径/差异、填写并取消行反馈，检查原文与 typed status 不变、无文档溢出和页面错误。截图 `b-review-{en,zh-Hant}-{1440,980}.png`、`b-approval-find-{en,zh-Hant}.png`。此处不冒称已验证设置持久化语言入口，统一集成 D 的语言设置后另验。
+
+`test-rich.mjs` 11 项在 D 的 `useSyncExternalStore` server snapshot 修正上通过；这条共同桥接修正由 D 分支提供，B 不重复提交。最后 `typecheck`、`build`、中文活动真实 renderer 回归仍通过。
