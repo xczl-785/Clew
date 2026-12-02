@@ -38,6 +38,9 @@ import {
 import type { Decision, PublicFrame, Session, ShellUI } from "../shared.ts";
 
 const html = path.join(__dirname, "renderer", "index.html");
+const developmentIcon = app.isPackaged
+  ? undefined
+  : path.join(app.getAppPath(), "assets", "icon.png");
 let viewURL = pathToFileURL(html).href;
 const exe =
   process.platform === "win32" ? "codebase-agent.exe" : "codebase-agent";
@@ -694,6 +697,7 @@ function createWindow() {
     minHeight: 510,
     show: false,
     title: "CBA Desktop",
+    icon: developmentIcon,
     // Keep application menu roles/Alt distinct from the native caption buttons.
     ...(windows ? { autoHideMenuBar: true } : {}),
     backgroundColor: "#191a1c",
@@ -859,6 +863,7 @@ if (!app.requestSingleInstanceLock()) {
   app
     .whenReady()
     .then(async () => {
+      if (developmentIcon) app.dock?.setIcon(developmentIcon);
       session.defaultSession.setPermissionRequestHandler((_c, _p, cb) =>
         cb(false),
       );
