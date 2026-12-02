@@ -1,3 +1,4 @@
+import { composerCopy } from "./composer-copy";
 import {
   useEffect,
   useId,
@@ -245,13 +246,13 @@ export function InlineSkills({
   const incomplete = data && (!data.complete || data.diagnosticCount > 0);
   const note =
     data === undefined
-      ? "正在读取技能…"
+      ? composerCopy("正在读取技能…")
       : data === null
-        ? "无法读取技能。"
+        ? composerCopy("无法读取技能。")
         : incomplete
-          ? "部分技能无法读取。"
+          ? composerCopy("部分技能无法读取。")
           : rows.length === 0
-            ? "没有匹配的可用技能。"
+            ? composerCopy("没有匹配的可用技能。")
             : "";
   return (
     <div
@@ -259,7 +260,7 @@ export function InlineSkills({
       data-testid="inline-skills"
     >
       <div className="ext-toolbar">
-        <small>技能</small>
+        <small>{composerCopy("技能")}</small>
       </div>
       {note && (
         <div role="status" className="ext-notice">
@@ -267,7 +268,12 @@ export function InlineSkills({
         </div>
       )}
       {rows.length > 0 && (
-        <ul ref={list} id={listId} role="listbox" aria-label="技能候选">
+        <ul
+          ref={list}
+          id={listId}
+          role="listbox"
+          aria-label={composerCopy("技能候选")}
+        >
           {rows.map((skill, position) => {
             const name = skill.displayName || skill.name;
             const source = skillSourceLabel(skill.source);

@@ -1,3 +1,5 @@
+import { composerCopy } from "./composer-copy";
+import { translate } from "./i18n";
 import React, {
   useCallback,
   useEffect,
@@ -104,13 +106,16 @@ function profileLabels(profiles: Profile[]) {
 function settingIssue(e: unknown, read: boolean) {
   const code = e instanceof Error ? e.message : String(e);
   if (/\b(?:stale_version|version_conflict)\b/.test(code))
-    return "共享配置已由其他客户端更新。已保留草稿；请核对最新值后重试。";
+    return composerCopy(
+      "共享配置已由其他客户端更新。已保留草稿；请核对最新值后重试。",
+    );
   if (/\bundeclared_effort\b/.test(code))
-    return "该模型的可选等级已变化。请核对最新配置。";
-  if (/\bbusy\b/.test(code)) return "共享配置正在保存，稍后可以重试。";
+    return composerCopy("该模型的可选等级已变化。请核对最新配置。");
+  if (/\bbusy\b/.test(code))
+    return composerCopy("共享配置正在保存，稍后可以重试。");
   return read
-    ? "暂时无法读取本机配置。你仍可保留草稿或重试。"
-    : "未能保存共享配置；没有更改本对话。";
+    ? composerCopy("暂时无法读取本机配置。你仍可保留草稿或重试。")
+    : composerCopy("未能保存共享配置；没有更改本对话。");
 }
 
 function AnchoredPopup({
@@ -390,15 +395,17 @@ export function ComposerToolbar({
   const shown = activeModel ?? choice;
   const effort = reasoningValue(shown?.reasoning);
   const effortLabel =
-    effort === "service_default" ? "服务默认" : reasoningLabel(effort);
+    effort === "service_default"
+      ? composerCopy("服务默认")
+      : reasoningLabel(effort);
   const activeEffort = reasoningValue(activeModel?.reasoning);
   const activeEffortDetail =
     activeEffort === "service_default"
-      ? "服务默认（未指定档位）"
+      ? composerCopy("服务默认（未指定档位）")
       : activeEffort === "enabled"
-        ? "开启（未指定档位）"
+        ? composerCopy("开启（未指定档位）")
         : reasoningLabel(activeEffort);
-  const modelLabel = shown?.name || "模型";
+  const modelLabel = shown?.name || composerCopy("模型");
   const currentPermission =
     permissionMode ??
     (!permissionThread && !permissionLive && settings
@@ -407,7 +414,9 @@ export function ComposerToolbar({
         : "ask"
       : undefined);
   const permissionLabel = permissionModeLabel(currentPermission);
-  const permissionTitle = permissionThread ? "会话权限" : "新会话权限";
+  const permissionTitle = permissionThread
+    ? composerCopy("会话权限")
+    : composerCopy("新会话权限");
   const autoAvailable =
     permissionAutoAvailable ??
     launchableCredential(sharedProfile?.credentialStatus);
@@ -425,16 +434,16 @@ export function ComposerToolbar({
       const code = String(error);
       setProblem(
         /\bapproval_pending\b/.test(code)
-          ? "请先处理当前审批请求。"
+          ? composerCopy("请先处理当前审批请求。")
           : /\b(?:auto_reviewer_unavailable|permission_reviewer_unavailable)\b/.test(
                 code,
               )
-            ? "当前模型没有可用的自动审核器。"
+            ? composerCopy("当前模型没有可用的自动审核器。")
             : /\b(?:stale_version|version_conflict|stale_permission_mode)\b/.test(
                   code,
                 )
-              ? "会话权限已变化。请核对当前权限后重试。"
-              : "未能更改会话权限。",
+              ? composerCopy("会话权限已变化。请核对当前权限后重试。")
+              : composerCopy("未能更改会话权限。"),
       );
     } finally {
       if (mounted.current) setSaving(false);
@@ -459,16 +468,16 @@ export function ComposerToolbar({
       reload = /version_conflict/.test(detail);
       setProblem(
         /version_conflict/.test(detail)
-          ? "模型配置已变化，请重选。"
+          ? composerCopy("模型配置已变化，请重选。")
           : /turn_busy/.test(detail)
-            ? "请等本轮结束再切换。"
+            ? composerCopy("请等本轮结束再切换。")
             : /thread_(?:already_)?active/.test(detail)
-              ? "其他客户端正在使用此会话，无法切换。"
+              ? composerCopy("其他客户端正在使用此会话，无法切换。")
               : /model_selection_restored/.test(detail)
-                ? "当前对话无法使用所选模型，已保留原模型。"
+                ? composerCopy("当前对话无法使用所选模型，已保留原模型。")
                 : /model_selection_restore_failed/.test(detail)
-                  ? "未能恢复原连接。记录仍在，可尝试重新选择。"
-                  : "未能切换。草稿和对话记录仍在。",
+                  ? composerCopy("未能恢复原连接。记录仍在，可尝试重新选择。")
+                  : composerCopy("未能切换。草稿和对话记录仍在。"),
       );
     } finally {
       setSaving(false);
@@ -489,7 +498,7 @@ export function ComposerToolbar({
             : null,
     );
   }, [locked, connected, settings, sharedProfile, onModelSetupState]);
-  const launchLabel = "选择模型";
+  const launchLabel = composerCopy("选择模型");
   const menu =
     locked || (opened?.type === "project" && !fresh) ? undefined : opened;
   const trigger = (name: Popup, label: string) => ({
@@ -530,7 +539,9 @@ export function ComposerToolbar({
       }
     } catch {
       if (mounted.current)
-        onReferenceError("未能引用该文件，请确认它位于当前项目内。");
+        onReferenceError(
+          composerCopy("未能引用该文件，请确认它位于当前项目内。"),
+        );
     } finally {
       if (mounted.current) {
         chooseBusy(false);
@@ -557,19 +568,21 @@ export function ComposerToolbar({
               onClick={() => void readSettings()}
               disabled={reading || saving}
             >
-              重新读取
+              {composerCopy("重新读取")}
             </button>
           )}
         </div>
       )}
       {reading && menu?.type !== "permission" && (
         <p className="compose-popup-note" role="status">
-          正在读取本机配置…
+          {composerCopy("正在读取本机配置…")}
         </p>
       )}
       {saving && (
         <p className="compose-popup-save" role="status">
-          {menu?.type === "permission" ? "正在更改权限…" : "正在保存共享配置…"}
+          {menu?.type === "permission"
+            ? composerCopy("正在更改权限…")
+            : composerCopy("正在保存共享配置…")}
         </p>
       )}
     </>
@@ -578,12 +591,12 @@ export function ComposerToolbar({
   return (
     <div className="compose-bar composer-toolbar" ref={area}>
       <span className="compose-sr" id="compose-hint" hidden={locked}>
-        Shift + Enter 换行
+        {composerCopy("Shift + Enter 换行")}
       </span>
       {!locked && (
         <div className="compose-tools">
           <button
-            {...trigger("add", "添加到消息")}
+            {...trigger("add", composerCopy("添加到消息"))}
             className="ib compose-control"
             disabled={referenceBusy}
             aria-busy={referenceBusy || undefined}
@@ -592,10 +605,10 @@ export function ComposerToolbar({
           </button>
           {fresh && (
             <button
-              {...trigger("project", "选择本地项目")}
+              {...trigger("project", composerCopy("选择本地项目"))}
               className="compose-control compose-project-control"
               disabled={waiting}
-              title={"选择本地项目 · " + project.name}
+              title={composerCopy("选择本地项目") + " · " + project.name}
             >
               <Icon n="folder" size={15} />
               <span>{project.name}</span>
@@ -613,7 +626,7 @@ export function ComposerToolbar({
             data-permission={currentPermission}
             disabled={permissionPending || waiting}
           >
-            <span>{permissionLabel ?? "权限"}</span>
+            <span>{permissionLabel ?? composerCopy("权限")}</span>
             <Icon n="down" size={12} />
           </button>
           {phase}
@@ -627,35 +640,51 @@ export function ComposerToolbar({
             onFocusLost={resumeTyping}
           />
           <button
-            {...trigger("model", "模型配置")}
+            {...trigger("model", composerCopy("模型配置"))}
             className="compose-control compose-model-control"
             title={
               activeModel
-                ? `最近采用的模型：${activeModel.name}`
+                ? translate(
+                    `最近采用的模型：${activeModel.name}`,
+                    `Last used model: ${activeModel.name}`,
+                    `最近採用的模型：${activeModel.name}`,
+                  )
                 : choice
-                  ? `工作模型：${choice.name}`
-                  : "选择模型"
+                  ? translate(
+                      `工作模型：${choice.name}`,
+                      `Working model: ${choice.name}`,
+                      `工作模型：${choice.name}`,
+                    )
+                  : composerCopy("选择模型")
             }
           >
             <span className="compose-model-full">{modelLabel}</span>
             <span className="compose-model-compact" aria-hidden="true">
-              模型
+              {composerCopy("模型")}
             </span>
             <Icon n="down" size={12} />
           </button>
           <button
-            {...trigger("reasoning", "思考等级")}
+            {...trigger("reasoning", composerCopy("思考等级"))}
             className="compose-control compose-reasoning-control"
             title={
               activeModel
-                ? `最近采用的思考配置：${activeEffortDetail}`
+                ? translate(
+                    `最近采用的思考配置：${activeEffortDetail}`,
+                    `Last used reasoning: ${activeEffortDetail}`,
+                    `最近採用的思考設定：${activeEffortDetail}`,
+                  )
                 : choice
-                  ? `工作模型的思考等级：${effortLabel}`
-                  : "选择思考等级"
+                  ? translate(
+                      `工作模型的思考等级：${effortLabel}`,
+                      `Working reasoning level: ${effortLabel}`,
+                      `工作模型的思考等級：${effortLabel}`,
+                    )
+                  : composerCopy("选择思考等级")
             }
           >
             <span>
-              思考
+              {composerCopy("思考")}
               {shown && effort && (
                 <span className="compose-reasoning-value"> {effortLabel}</span>
               )}
@@ -673,10 +702,10 @@ export function ComposerToolbar({
           align={["model", "reasoning"].includes(menu.type) ? "end" : "start"}
           title={
             {
-              add: "添加到消息",
-              project: "本地项目",
-              model: "模型配置",
-              reasoning: "思考等级",
+              add: composerCopy("添加到消息"),
+              project: composerCopy("本地项目"),
+              model: composerCopy("模型配置"),
+              reasoning: composerCopy("思考等级"),
               permission: permissionTitle,
             }[menu.type]
           }
@@ -695,8 +724,8 @@ export function ComposerToolbar({
               >
                 <Icon n="file" size={16} />
                 <span>
-                  <b>引用项目文件</b>
-                  <small>在光标处插入路径，不上传文件</small>
+                  <b>{composerCopy("引用项目文件")}</b>
+                  <small>{composerCopy("在光标处插入路径，不上传文件")}</small>
                 </span>
               </button>
               <button
@@ -710,8 +739,8 @@ export function ComposerToolbar({
               >
                 <Icon n="layers" size={16} />
                 <span>
-                  <b>查看技能</b>
-                  <small>查看当前项目可用的技能</small>
+                  <b>{composerCopy("查看技能")}</b>
+                  <small>{composerCopy("查看当前项目可用的技能")}</small>
                 </span>
               </button>
             </div>
@@ -719,7 +748,7 @@ export function ComposerToolbar({
           {menu.type === "project" && (
             <>
               <p className="compose-popup-note">
-                选择已有目录或工作树。当前草稿留在原项目。
+                {composerCopy("选择已有目录或工作树。当前草稿留在原项目。")}
               </p>
               <div className="compose-popup-rows">
                 {projects.map((p) => {
@@ -757,7 +786,7 @@ export function ComposerToolbar({
                 >
                   <Icon n="plus" size={16} />
                   <span>
-                    <b>打开文件夹…</b>
+                    <b>{composerCopy("打开文件夹…")}</b>
                   </span>
                 </button>
               </div>
@@ -773,7 +802,7 @@ export function ComposerToolbar({
                       <strong>{activeModel.name}</strong>
                     </div>
                   )}
-                  <p>请等本轮结束再切换。</p>
+                  <p>{composerCopy("请等本轮结束再切换。")}</p>
                 </>
               ) : (
                 <LaunchModelChoices
@@ -796,17 +825,20 @@ export function ComposerToolbar({
                   onManageModels();
                 }}
               >
-                管理模型与接入
+                {composerCopy("管理模型与接入")}
               </button>
             </div>
           )}
           {menu.type === "reasoning" && (
             <div className="compose-popup-form compose-reasoning-panel">
               {activeModel && activeEffort && (
-                <p>最近采用：{activeEffortDetail}</p>
+                <p>
+                  {translate("最近采用：", "Last used: ", "最近採用：")}
+                  {activeEffortDetail}
+                </p>
               )}
               {running ? (
-                <p>请等本轮结束再切换。</p>
+                <p>{composerCopy("请等本轮结束再切换。")}</p>
               ) : sharedProfile ? (
                 <>
                   <div className="compose-popup-scope">{choice?.name}</div>
@@ -827,11 +859,11 @@ export function ComposerToolbar({
                       }}
                     />
                   ) : (
-                    <p>此模型没有已声明的可调等级。</p>
+                    <p>{composerCopy("此模型没有已声明的可调等级。")}</p>
                   )}
                 </>
               ) : settings ? (
-                <p>请先选择工作模型。</p>
+                <p>{composerCopy("请先选择工作模型。")}</p>
               ) : null}
             </div>
           )}
@@ -839,9 +871,9 @@ export function ComposerToolbar({
             <div className="compose-popup-form">
               {permissionReadFailed ? (
                 <div className="compose-popup-problem" role="alert">
-                  <span>暂时无法读取会话权限。</span>
+                  <span>{composerCopy("暂时无法读取会话权限。")}</span>
                   <button type="button" onClick={retryPermission}>
-                    重新读取
+                    {composerCopy("重新读取")}
                   </button>
                 </div>
               ) : currentPermission ? (
@@ -854,7 +886,7 @@ export function ComposerToolbar({
                 />
               ) : (
                 <p className="compose-popup-note" role="status">
-                  正在读取权限…
+                  {composerCopy("正在读取权限…")}
                 </p>
               )}
             </div>

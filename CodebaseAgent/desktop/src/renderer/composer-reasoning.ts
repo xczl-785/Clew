@@ -1,3 +1,4 @@
+import { composerCopy } from "./composer-copy";
 import type { Settings } from "../shared";
 
 type Profile = Settings["profiles"][number];
@@ -15,7 +16,9 @@ const labels: Record<string, string> = {
 };
 
 export function reasoningLabel(value: string) {
-  return Object.hasOwn(labels, value) ? labels[value] : value || "未报告";
+  return Object.hasOwn(labels, value)
+    ? composerCopy(labels[value])
+    : value || composerCopy("未报告");
 }
 
 export function reasoningValue(policy: unknown): string {

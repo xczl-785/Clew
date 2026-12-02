@@ -1,8 +1,7 @@
 import { useId, useLayoutEffect, useRef } from "react";
 import type { ContextMeasurement } from "./session";
 import "./context-meter.css";
-
-const format = new Intl.NumberFormat("zh-CN").format;
+import { useLanguage, translate } from "./i18n";
 
 /** Ariadne web/components/ConversationComposer.tsx#ConversationContextGauge.
  * Adapts CBA's scoped measurement to the source ring, not provider usage. */
@@ -13,6 +12,8 @@ export function ConversationContextGauge({
   sample?: ContextMeasurement;
   onFocusLost: () => void;
 }) {
+  const locale = useLanguage().locale;
+  const format = new Intl.NumberFormat(locale).format;
   const detail = useId();
   const focused = useRef(false);
   useLayoutEffect(() => {
@@ -26,7 +27,12 @@ export function ConversationContextGauge({
     100,
     Math.round((sample.tokens / sample.capacity) * 100),
   );
-  const description = `最近输入容量估计 ${percent}% · ${(sample.tokens / 1000).toFixed(1)}k / ${(sample.capacity / 1000).toFixed(1)}k`;
+  const numbers = `${percent}% · ${(sample.tokens / 1000).toFixed(1)}k / ${(sample.capacity / 1000).toFixed(1)}k`;
+  const description = translate(
+    `最近输入容量估计 ${numbers}`,
+    `Last estimated input ${numbers}`,
+    `最近輸入容量估計 ${numbers}`,
+  );
   return (
     <span
       className="conversation-context-gauge"
@@ -74,18 +80,36 @@ export function ConversationContextGauge({
         className="compose-sr"
         data-testid="composer-context-measurement"
       >
-        最近一次模型输入估算，不是会话累计用量。 估算输入{" "}
-        {format(sample.tokens)} token。有效输入容量 {format(sample.capacity)}{" "}
-        token。
+        {translate(
+          `最近一次模型输入估算，不是会话累计用量。 估算输入 ${format(sample.tokens)} token。有效输入容量 ${format(sample.capacity)} token。`,
+          `The last request's input estimate, not cumulative usage. Estimated input: ${format(sample.tokens)} tokens. Usable input capacity: ${format(sample.capacity)} tokens. `,
+          `最近一次模型輸入估算，不是對話累計用量。估算輸入 ${format(sample.tokens)} token。有效輸入容量 ${format(sample.capacity)} token。`,
+        )}
         {sample.tokens > sample.capacity
-          ? `估算超出 ${format(sample.tokens - sample.capacity)} token。`
+          ? translate(
+              `估算超出 ${format(sample.tokens - sample.capacity)} token。`,
+              `Estimated overage: ${format(sample.tokens - sample.capacity)} tokens. `,
+              `估算超出 ${format(sample.tokens - sample.capacity)} token。`,
+            )
           : ""}
         {sample.compactionLimit !== undefined
-          ? `自动压缩阈值 ${format(sample.compactionLimit)} token。`
+          ? translate(
+              `自动压缩阈值 ${format(sample.compactionLimit)} token。`,
+              `Automatic compaction threshold: ${format(sample.compactionLimit)} tokens. `,
+              `自動壓縮門檻 ${format(sample.compactionLimit)} token。`,
+            )
           : ""}
         {sample.source === "hybrid"
-          ? "混合估算（结合已记录的输入用量）。"
-          : "输入 token 估算。"}
+          ? translate(
+              "混合估算（结合已记录的输入用量）。",
+              "Hybrid estimate using recorded input usage.",
+              "混合估算（結合已記錄的輸入用量）。",
+            )
+          : translate(
+              "输入 token 估算。",
+              "Estimated input tokens.",
+              "輸入 token 估算。",
+            )}
       </span>
     </span>
   );

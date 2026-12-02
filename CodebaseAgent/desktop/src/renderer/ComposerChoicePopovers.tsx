@@ -1,3 +1,5 @@
+import { composerCopy } from "./composer-copy";
+import { translate, useLanguage } from "./i18n";
 import React, {
   useId,
   useLayoutEffect,
@@ -27,13 +29,15 @@ const PERMISSIONS = [
 ] as const;
 export const knownPermission = (value: string): value is PermissionMode =>
   PERMISSIONS.some((p) => p.id === value);
-export const permissionModeLabel = (value: string | undefined) =>
-  PERMISSIONS.find((p) => p.id === value)?.title;
+export const permissionModeLabel = (value: string | undefined) => {
+  const title = PERMISSIONS.find((p) => p.id === value)?.title;
+  return title ? composerCopy(title) : undefined;
+};
 const reason = (p: Profile) =>
   accountCredentialProblem(p.credentialStatus) ??
   (p.credentialStatus === "env_missing"
-    ? "缺少所需的环境凭据"
-    : "桌面未能确认凭据");
+    ? composerCopy("缺少所需的环境凭据")
+    : composerCopy("桌面未能确认凭据"));
 const normalize = (s: string) => s.trim().toLocaleLowerCase();
 // The host focuses an empty shell while settings load; only replace that focus.
 function useFocusWhenReady<T extends HTMLElement>(ref: RefObject<T | null>) {
@@ -75,6 +79,7 @@ export function LaunchModelChoices({
   const [cursor, setCursor] = useState<string>();
   const [expanded, setExpanded] = useState(false);
   const needle = normalize(query);
+  const locale = useLanguage().locale;
   const match = useMemo(() => {
     const services = new Map<string, ServiceGroup>();
     const unavailable: Choice[] = [];
@@ -83,9 +88,9 @@ export function LaunchModelChoices({
       const serviceLabel =
         p.serviceLabel?.trim() ||
         (p.backend === "custom"
-          ? "自定义服务"
+          ? composerCopy("自定义服务")
           : p.backend?.replace(/ SDK$/, "")) ||
-        "其他服务";
+        composerCopy("其他服务");
       if (
         needle &&
         ![title, p.id, p.model, serviceLabel, p.service, p.backend].some(
@@ -114,7 +119,7 @@ export function LaunchModelChoices({
     if (selectedGroup > 0) groups.unshift(groups.splice(selectedGroup, 1)[0]);
     const available = groups.flatMap(([, group]) => group.choices);
     return { available, unavailable, groups };
-  }, [profiles, labels, needle, selected]);
+  }, [profiles, labels, needle, selected, locale]);
 
   const items = match.available;
   const itemIndices = new Map(items.map((choice, index) => [choice.id, index]));
@@ -219,10 +224,10 @@ export function LaunchModelChoices({
           type="search"
           ref={search}
           data-compose-autofocus
-          aria-label="搜索模型"
+          aria-label={composerCopy("搜索模型")}
           aria-describedby={id + "-scope"}
           data-testid="composer-model-search"
-          placeholder="搜索模型或服务…"
+          placeholder={composerCopy("搜索模型或服务…")}
           value={query}
           onCompositionStart={() => (composing.current = true)}
           onCompositionEnd={() => (composing.current = false)}
@@ -237,7 +242,7 @@ export function LaunchModelChoices({
         />
       </label>
       <p className="compose-model-scope" id={id + "-scope"}>
-        选择工作模型 · 已在运行的轮不受影响
+        {composerCopy("选择工作模型 · 已在运行的轮不受影响")}
       </p>
       <div
         ref={results}
@@ -247,8 +252,9 @@ export function LaunchModelChoices({
         {feedback}
         {loaded && stale && (
           <p className="compose-choice-stale" role="status">
-            原选项 {selectedProfile ? labels.get(selectedProfile.id) : selected}{" "}
-            已无法选择；可改选其他模型。
+            {composerCopy("原选项")}{" "}
+            {selectedProfile ? labels.get(selectedProfile.id) : selected}{" "}
+            {composerCopy("已无法选择；可改选其他模型。")}
           </p>
         )}
         <div
@@ -278,7 +284,7 @@ export function LaunchModelChoices({
         </div>
         {loaded && !items.length && (
           <p className="compose-choice-empty" role="status">
-            没有匹配的可选模型。
+            {composerCopy("没有匹配的可选模型。")}
           </p>
         )}
         {!!match.unavailable.length && (
@@ -296,12 +302,16 @@ export function LaunchModelChoices({
               onClick={() => setExpanded((previous) => !previous)}
             >
               <Icon n="right" size={13} />
-              凭据待确认（{match.unavailable.length}）
+              {translate(
+                `凭据待确认（${match.unavailable.length}）`,
+                `Unverified credentials (${match.unavailable.length})`,
+                `憑證待確認（${match.unavailable.length}）`,
+              )}
             </button>
             <div
               id={id + "-pending"}
               role="list"
-              aria-label="凭据待确认的模型"
+              aria-label={composerCopy("凭据待确认的模型")}
               hidden={!expanded}
               className="compose-choice-unavailable-list"
             >
@@ -325,7 +335,7 @@ export function LaunchModelChoices({
         )}
         {loaded && !profiles.length && (
           <p className="compose-choice-empty">
-            未找到可选模型。可在下方「管理模型与接入」里添加。
+            {composerCopy("未找到可选模型。可在下方「管理模型与接入」里添加。")}
           </p>
         )}
       </div>
@@ -350,7 +360,7 @@ export function EffortChoices({
     <div
       className="compose-effort-options"
       role="group"
-      aria-label="思考等级"
+      aria-label={composerCopy("思考等级")}
       data-testid="composer-effort"
       data-compose-arrow-scope
     >
@@ -424,11 +434,11 @@ export function PermissionChoices({
           }}
         >
           <span className="compose-choice-copy">
-            <b>{title}</b>
+            <b>{composerCopy(title)}</b>
             <small>
               {id === "auto" && !autoAvailable
-                ? "当前模型没有可用的自动审核器。"
-                : detail}
+                ? composerCopy("当前模型没有可用的自动审核器。")
+                : composerCopy(detail)}
             </small>
           </span>
           {current === id && <Icon n="check" size={15} />}

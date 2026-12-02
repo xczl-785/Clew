@@ -1,0 +1,303 @@
+// Authored composer copy, separate from user/model text and protocol IDs.
+import { tr, translate } from "./i18n";
+
+const copy: Record<string, readonly [string, string]> = {
+  "共享配置已由其他客户端更新。已保留草稿；请核对最新值后重试。": [
+    "Another client updated the shared settings. Your draft is safe. Review the latest settings and retry.",
+    "其他用戶端已更新共用設定。草稿已保留，請核對最新設定後重試。",
+  ],
+  "该模型的可选等级已变化。请核对最新配置。": [
+    "This model's available levels changed. Check the latest settings.",
+    "這個模型的可選等級已變更，請核對最新設定。",
+  ],
+  "共享配置正在保存，稍后可以重试。": [
+    "Shared settings are being saved. Try again shortly.",
+    "正在儲存共用設定，稍後可重試。",
+  ],
+  "暂时无法读取本机配置。你仍可保留草稿或重试。": [
+    "Local settings could not be read. Keep your draft or retry.",
+    "暫時無法讀取本機設定；你可以保留草稿或重試。",
+  ],
+  "未能保存共享配置；没有更改本对话。": [
+    "Could not save shared settings. This conversation is unchanged.",
+    "無法儲存共用設定；未變更此對話。",
+  ],
+  服务默认: ["Service default", "服務預設"],
+  "服务默认（未指定档位）": [
+    "Service default (no level specified)",
+    "服務預設（未指定等級）",
+  ],
+  "开启（未指定档位）": ["On (no level specified)", "開啟（未指定等級）"],
+  模型: ["Model", "模型"],
+  会话权限: ["Conversation permissions", "對話權限"],
+  新会话权限: ["New conversation permissions", "新對話權限"],
+  "请先处理当前审批请求。": [
+    "Resolve the current approval request first.",
+    "請先處理目前的審批請求。",
+  ],
+  "当前模型没有可用的自动审核器。": [
+    "Automatic review is unavailable for this model.",
+    "此模型沒有可用的自動審核器。",
+  ],
+  "会话权限已变化。请核对当前权限后重试。": [
+    "Conversation permissions changed. Check them and retry.",
+    "對話權限已變更，請核對目前權限後重試。",
+  ],
+  "未能更改会话权限。": [
+    "Could not change conversation permissions.",
+    "無法變更對話權限。",
+  ],
+  "模型配置已变化，请重选。": [
+    "Model settings changed. Choose again.",
+    "模型設定已變更，請重新選擇。",
+  ],
+  "请等本轮结束再切换。": [
+    "Wait for this turn to finish before switching.",
+    "請等本輪結束再切換。",
+  ],
+  "其他客户端正在使用此会话，无法切换。": [
+    "Another client is using this conversation. Switching is unavailable.",
+    "其他用戶端正在使用此對話，無法切換。",
+  ],
+  "当前对话无法使用所选模型，已保留原模型。": [
+    "This conversation could not use the selected model. The previous model is unchanged.",
+    "此對話無法使用所選模型，已保留原模型。",
+  ],
+  "未能恢复原连接。记录仍在，可尝试重新选择。": [
+    "Could not reconnect. The conversation is intact. Try selecting again.",
+    "無法恢復原連線，記錄仍在，可嘗試重新選擇。",
+  ],
+  "未能切换。草稿和对话记录仍在。": [
+    "Could not switch. Your draft and conversation are intact.",
+    "無法切換，草稿和對話記錄仍在。",
+  ],
+  选择模型: ["Choose a model", "選擇模型"],
+  "未能引用该文件，请确认它位于当前项目内。": [
+    "Could not reference that file. Check that it is inside the current project.",
+    "無法引用該檔案，請確認它在目前專案內。",
+  ],
+  "正在更改权限…": ["Changing permissions…", "正在變更權限…"],
+  "正在保存共享配置…": ["Saving shared settings…", "正在儲存共用設定…"],
+  "Shift + Enter 换行": ["Shift + Enter for a new line", "Shift + Enter 換行"],
+  添加到消息: ["Add to message", "加入訊息"],
+  选择本地项目: ["Choose a local project", "選擇本機專案"],
+  权限: ["Permissions", "權限"],
+  模型配置: ["Model selection", "模型選擇"],
+  思考等级: ["Reasoning level", "思考等級"],
+  选择思考等级: ["Choose a reasoning level", "選擇思考等級"],
+  思考: ["Reasoning", "思考"],
+  本地项目: ["Local projects", "本機專案"],
+  引用项目文件: ["Reference project files", "引用專案檔案"],
+  "在光标处插入路径，不上传文件": [
+    "Insert a path at the cursor without uploading a file",
+    "在游標處插入路徑，不上傳檔案",
+  ],
+  查看技能: ["View Skills", "查看技能"],
+  查看当前项目可用的技能: [
+    "View Skills available for this project",
+    "查看目前專案可用的技能",
+  ],
+  "选择已有目录或工作树。当前草稿留在原项目。": [
+    "Choose an existing folder or worktree. The draft stays in its original project.",
+    "選擇既有資料夾或工作樹。草稿會留在原專案。",
+  ],
+  "打开文件夹…": ["Open folder…", "開啟資料夾…"],
+  "此模型没有已声明的可调等级。": [
+    "This model does not report adjustable reasoning levels.",
+    "此模型未提供可調整的思考等級。",
+  ],
+  "请先选择工作模型。": ["Choose a working model first.", "請先選擇工作模型。"],
+  "暂时无法读取会话权限。": [
+    "Cannot read conversation permissions right now.",
+    "暫時無法讀取對話權限。",
+  ],
+  "正在读取权限…": ["Loading permissions…", "正在讀取權限…"],
+  需要时询问: ["Ask when needed", "需要時詢問"],
+  "需要审批时询问你。": [
+    "Ask you when approval is needed.",
+    "需要審批時詢問你。",
+  ],
+  "将审批请求交给自动审核。": [
+    "Route approval requests to automatic review.",
+    "將審批請求交給自動審核。",
+  ],
+  "无需逐次确认；禁用的操作仍受限制。": [
+    "Do not ask every time; disabled actions are still restricted.",
+    "無須逐次確認；停用的操作仍受限制。",
+  ],
+  缺少所需的环境凭据: [
+    "Required environment credentials are missing",
+    "缺少必要的環境憑證",
+  ],
+  桌面未能确认凭据: [
+    "Desktop could not verify credentials",
+    "桌面無法確認憑證",
+  ],
+  自定义服务: ["Custom service", "自訂服務"],
+  其他服务: ["Other services", "其他服務"],
+  搜索模型: ["Search models", "搜尋模型"],
+  "搜索模型或服务…": ["Search models or services…", "搜尋模型或服務…"],
+  "选择工作模型 · 已在运行的轮不受影响": [
+    "Choose a working model. A running turn will not change.",
+    "選擇工作模型。不影響正在執行的回合。",
+  ],
+  原选项: ["Previous selection:", "原選項："],
+  "已无法选择；可改选其他模型。": [
+    "is no longer available. Choose another model.",
+    "已無法選擇，可改選其他模型。",
+  ],
+  "没有匹配的可选模型。": [
+    "No available models match.",
+    "沒有符合的可用模型。",
+  ],
+  凭据待确认的模型: ["Models with unverified credentials", "憑證待確認的模型"],
+  "未找到可选模型。可在下方「管理模型与接入」里添加。": [
+    "No available models. Use Manage models and providers to add one.",
+    "找不到可用模型。可從下方「管理模型與接入」新增。",
+  ],
+  "正在读取技能…": ["Loading Skills…", "正在讀取技能…"],
+  "无法读取技能。": ["Could not load Skills.", "無法讀取技能。"],
+  "部分技能无法读取。": [
+    "Some Skills could not be loaded.",
+    "部分技能無法讀取。",
+  ],
+  "没有匹配的可用技能。": [
+    "No available Skills match.",
+    "沒有符合的可用技能。",
+  ],
+  技能: ["Skills", "技能"],
+  技能候选: ["Skill suggestions", "技能建議"],
+  "从哪里开始？": ["Where to begin?", "從哪裡開始？"],
+  "先配置一个模型，再发送你的第一条消息。": [
+    "Set up a model before sending your first message.",
+    "先設定模型，再傳送第一則訊息。",
+  ],
+  "当前模型缺少所需凭据。你也可以在输入框切换模型。": [
+    "The current model lacks required credentials. You can switch models in the composer.",
+    "目前模型缺少必要憑證。你也可以在輸入框中切換模型。",
+  ],
+  配置模型: ["Set up a model", "設定模型"],
+  打开一个项目: ["Open a project", "開啟專案"],
+  "选择本地文件夹作为工作目录，再开始对话。": [
+    "Choose a local folder as the workspace, then start a conversation.",
+    "選擇本機資料夾作為工作目錄，再開始對話。",
+  ],
+  "正在选择…": ["Selecting…", "正在選擇…"],
+  已保存的会话: ["Saved conversation", "已儲存的對話"],
+  工作台: ["Workbench", "工作台"],
+  消息: ["Message", "訊息"],
+  当前会话仅可阅读: ["This conversation is read-only", "此對話僅供閱讀"],
+  "添加待发消息…": ["Queue a message…", "加入待傳送訊息…"],
+  "添加本轮指示…": ["Steer the current turn…", "加入本輪指示…"],
+  正在准备会话: ["Preparing the conversation", "正在準備對話"],
+  "此草稿已达到技能引用上限。": [
+    "This draft has reached the Skill reference limit.",
+    "此草稿已達技能引用上限。",
+  ],
+  发送: ["Send", "傳送"],
+  停止: ["Stop", "停止"],
+  插入指示: ["Steer current turn", "插入本輪指示"],
+  本地命令: ["Local commands", "本機命令"],
+  执行本地命令: ["Run local command", "執行本機命令"],
+  "当前任务仍在运行；请等待结束。压缩可按队列模式排队。": [
+    "A task is running. Wait for it to finish, or queue compaction in queue mode.",
+    "目前仍在執行任務，請等待結束；可用佇列模式安排壓縮。",
+  ],
+  "尚有未确认输入；请核对历史，取回不会自动发送。": [
+    "Some inputs are unconfirmed. Check the transcript; retrieving does not send them.",
+    "仍有未確認的輸入，請核對記錄；取回不會自動傳送。",
+  ],
+  取回未确认输入: ["Retrieve unconfirmed input", "取回未確認的輸入"],
+  "上次未收到记录回执的输入已放回草稿。请先核对历史；不会自动重发。": [
+    "Input without a record receipt was returned to the draft. Check the transcript. It will not resend automatically.",
+    "上次未收到記錄回執的輸入已放回草稿。請核對記錄，不會自動重傳。",
+  ],
+  "当前还没有可压缩的会话。": [
+    "There is no conversation to compact yet.",
+    "目前沒有可壓縮的對話。",
+  ],
+  "无法取得当前会话的写入权。": [
+    "Could not obtain write access to this conversation.",
+    "無法取得此對話的寫入權。",
+  ],
+  "此会话有过多尚未确认的输入，请等待回执。": [
+    "Too many inputs are unconfirmed. Wait for their record receipts.",
+    "有太多輸入尚未確認，請等候記錄回執。",
+  ],
+  "此会话已有 32 条待发消息。": [
+    "This conversation already has 32 queued messages.",
+    "此對話已有 32 則待傳送訊息。",
+  ],
+  当前没有可压缩的内容: [
+    "There is no content to compact",
+    "目前沒有可壓縮的內容",
+  ],
+  上下文已压缩: ["Context compacted", "上下文已壓縮"],
+  会话列表: ["Conversation list", "對話清單"],
+  语言设置: ["Language settings", "語言設定"],
+  用量: ["Usage", "用量"],
+  压缩当前会话: ["Compact the current conversation", "壓縮目前對話"],
+  待发消息: ["Queued messages", "待傳送訊息"],
+  待发: ["Queued", "待傳送"],
+  发送下一条: ["Send the next message", "傳送下一則訊息"],
+  连接已断开: ["Disconnected", "連線已中斷"],
+  未能完成操作: ["Could not complete the operation", "無法完成操作"],
+  打开用量: ["Open usage", "開啟用量"],
+  "未能为这次会话准备可用模型。草稿仍在，请在输入栏选择模型，或核对接入。": [
+    "Could not prepare a model. Your draft is safe; choose a model in the composer or check the connection.",
+    "無法準備可用模型。草稿已保留，請在輸入欄選擇模型或核對接入。",
+  ],
+  "未能为这次会话准备可用模型。草稿仍在，请核对模型和接入。": [
+    "Could not prepare a model. Your draft is safe; check the model and connection.",
+    "無法準備可用模型。草稿已保留，請核對模型和接入。",
+  ],
+  "所选技能已不可用。草稿仍在，请删除原引用后重新选择。": [
+    "The selected Skill is unavailable. Your draft is safe; remove the reference and choose again.",
+    "所選技能已無法使用。草稿已保留，請移除原引用後重新選擇。",
+  ],
+  "暂时无法校验所选技能。草稿仍在，请稍后重试。": [
+    "Could not verify the selected Skill right now. Your draft is safe; try again later.",
+    "目前無法核對所選技能。草稿已保留，請稍後重試。",
+  ],
+  "输入文件名或相对路径开始搜索。": [
+    "Type a filename or relative path to search.",
+    "輸入檔名或相對路徑以搜尋。",
+  ],
+  "正在查找路径…": ["Searching paths…", "正在尋找路徑…"],
+  "正在处理会话，稍后查找。": [
+    "The conversation is busy. Search again shortly.",
+    "正在處理對話，稍後可再尋找。",
+  ],
+  "路径查找失败，可改用文件按钮。": [
+    "Path search failed. You can use the file button instead.",
+    "路徑搜尋失敗，可改用檔案按鈕。",
+  ],
+  "结果范围受限。": ["Results are limited.", "結果範圍受限。"],
+  "当前权限不允许搜索项目路径。": [
+    "Current permissions do not allow project path search.",
+    "目前權限不允許搜尋專案路徑。",
+  ],
+  "没有匹配的路径。": ["No matching paths.", "沒有符合的路徑。"],
+  项目路径: ["Project paths", "專案路徑"],
+  "包含忽略项（F9）": ["Include ignored items (F9)", "包含忽略項目（F9）"],
+  包含忽略项: ["Include ignored items", "包含忽略項目"],
+  项目路径候选: ["Project path suggestions", "專案路徑建議"],
+  不是项目内的可引用路径: [
+    "Not a path that can be referenced inside this project",
+    "不是此專案內可引用的路徑",
+  ],
+  默认: ["Default", "預設"],
+  极低: ["Minimal", "極低"],
+  低: ["Low", "低"],
+  中: ["Medium", "中"],
+  高: ["High", "高"],
+  很高: ["Very high", "很高"],
+  最高: ["Maximum", "最高"],
+  开启: ["On", "開啟"],
+  未报告: ["Not reported", "未回報"],
+};
+
+export function composerCopy(key: string): string {
+  const value = Object.hasOwn(copy, key) ? copy[key] : undefined;
+  return value ? translate(key, value[0], value[1]) : tr(key);
+}
