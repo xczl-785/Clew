@@ -173,11 +173,14 @@ export type LastView = {
 };
 /** Navigation only: native notification clicks cannot request execution. */
 export type NotificationTarget = { projectId: string; threadId: string };
+export type DesktopSkillReference = { id: string; name: string };
 export type ShellUI = {
   /** Navigation only: never a running session, permission, or execution request. */
   lastView?: LastView;
   drafts: Record<string, string>;
+  draftSkills?: Record<string, import("./draft-skills").DraftSkill[]>;
   queuedDrafts?: Record<string, string[]>;
+  queuedSkills?: Record<string, import("./draft-skills").DraftSkill[][]>;
   threadLabels?: Record<string, string>;
   projectLabels?: Record<string, string>;
   archivedThreads?: string[];
@@ -323,9 +326,13 @@ export interface DesktopAPI {
   usage(projectId: string, threadId: string): Promise<Usage>;
   skills(projectId: string): Promise<{
     items: {
+      id: string;
       name: string;
+      displayName: string;
+      shortDescription: string;
       description: string;
       source: string;
+      origin: string | null;
       enabled: boolean;
       implicit: boolean;
     }[];
@@ -468,6 +475,11 @@ export interface DesktopAPI {
       | "restricted";
     items: { path: string; isDirectory: boolean }[];
   }>;
+  projectFileCandidates(
+    projectId: string,
+    query: string,
+    includeIgnored?: boolean,
+  ): ReturnType<DesktopAPI["fileCandidates"]>;
   openSession(
     projectId: string,
     threadId?: string,
@@ -479,8 +491,17 @@ export interface DesktopAPI {
     revision: string,
     reasoning?: WorkingReasoning,
   ): Promise<WorkingModelResult>;
-  send(id: string, text: string): Promise<void>;
-  steer(id: string, turn: number, text: string): Promise<void>;
+  send(
+    id: string,
+    text: string,
+    skills?: DesktopSkillReference[],
+  ): Promise<void>;
+  steer(
+    id: string,
+    turn: number,
+    text: string,
+    skills?: DesktopSkillReference[],
+  ): Promise<void>;
   interrupt(id: string, turn: number): Promise<void>;
   approve(id: string, requestId: number, decision: Decision): Promise<void>;
   release(id: string): Promise<void>;

@@ -1,9 +1,11 @@
-use super::wire::{self, Command, Frame, HumanDecision, Request};
+use super::wire::{self, Command, Frame, HumanDecision, Request, SkillReference};
 use crate::application_host::{ApprovalPort, EscapePort, SessionPort, TurnCompletion, TurnRequest};
 use codebase_agent::approvals::{ApprovalMode, ApprovalRequest, Decision};
+use codebase_agent::skills::{SkillRefreshOutcome, SkillSelection, SkillsSession, skill_mentions};
 use codebase_agent::{
     Compactor, ContextTokenSource, Model, ModelErrorKind, ModelErrorReason, ModelFailureFacts,
-    RunObservation, ToolExecutor, TraceEvent, TurnError, TurnInput,
+    RunObservation, ToolExecutionRuntime, ToolExecutor, TraceEvent, TurnCancellation, TurnError,
+    TurnInput,
 };
 use futures::{FutureExt, StreamExt};
 use serde_json::{Value, json};
@@ -288,10 +290,62 @@ fn input(id: String, text: String) -> Result<TurnInput, &'static str> {
     TurnInput::new(id, text).map_err(|_| "invalid_input")
 }
 
+fn attach_skill_choices(
+    input: TurnInput,
+    choices: &[SkillReference],
+    session: Option<&SkillsSession>,
+) -> Result<TurnInput, &'static str> {
+    if choices.is_empty() {
+        return Ok(input);
+    }
+    let mentions = skill_mentions(input.content());
+    if choices
+        .iter()
+        .any(|choice| !mentions.contains(&choice.name))
+    {
+        return Err("invalid_skill_selection");
+    }
+    let session = session.ok_or("skill_catalog_unavailable")?;
+    let catalog = session.catalog().ok_or("skill_catalog_unavailable")?;
+    let selections = choices
+        .iter()
+        .map(|choice| {
+            catalog
+                .entries()
+                .iter()
+                .filter(|entry| entry.enabled && entry.package.name() == choice.name)
+                .map(SkillSelection::from_entry)
+                .find(|selection| selection.reference_id() == choice.id)
+                .ok_or("skill_selection_unavailable")
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    session
+        .validate_selections(&selections)
+        .map_err(|_| "skill_selection_unavailable")?;
+    Ok(input.with_skills(selections))
+}
+
+fn validate_skill_references(choices: &[SkillReference]) -> Result<(), &'static str> {
+    if choices.len() > 64
+        || choices.iter().any(|choice| {
+            choice.id.len() != 64
+                || !choice.id.bytes().all(|byte| byte.is_ascii_hexdigit())
+                || choice.name.is_empty()
+                || choice.name.len() > 180
+        })
+    {
+        return Err("invalid_skill_selection");
+    }
+    Ok(())
+}
+
 /// Owns session assembly; only the idle command loop can change its active
 /// SessionPort. A turn borrows the port exclusively and cannot switch models.
 pub(super) trait SessionLifecycle<M, T, C> {
     async fn prepare(&mut self) -> Result<SessionPort<M, T, C>, &'static str>;
+    fn workspace_skills(&self) -> Result<(SkillsSession, ToolExecutionRuntime), &'static str> {
+        Err("skill_catalog_unavailable")
+    }
     fn working_model(&self) -> Option<Value> {
         None
     }
@@ -445,7 +499,11 @@ where
                     .await;
                 transport.response(request.id, result)?;
             }
-            Command::Start { input_id, text } => {
+            Command::Start {
+                input_id,
+                text,
+                skills,
+            } => {
                 let input = match input(input_id, text) {
                     Ok(input) => input,
                     Err(code) => {
@@ -454,6 +512,14 @@ where
                     }
                 };
                 transport.files.quiesce().await;
+                let input =
+                    match prepare_skill_input(input, &skills, port.as_ref(), lifecycle).await {
+                        Ok(input) => input,
+                        Err(code) => {
+                            transport.response(request.id, Err(code))?;
+                            continue;
+                        }
+                    };
                 if port.is_none() {
                     match lifecycle.prepare().await {
                         Ok(prepared) => *port = Some(prepared),
@@ -493,6 +559,48 @@ where
     }
 }
 
+async fn prepare_skill_input<
+    M: Model + Send,
+    T: ToolExecutor,
+    C: Compactor,
+    L: SessionLifecycle<M, T, C>,
+>(
+    input: TurnInput,
+    choices: &[SkillReference],
+    port: Option<&SessionPort<M, T, C>>,
+    lifecycle: &L,
+) -> Result<TurnInput, &'static str> {
+    if choices.is_empty() {
+        return Ok(input);
+    }
+    validate_skill_references(choices)?;
+    let (session, runtime) = match port {
+        Some(port) => (
+            port.skills_session().ok_or("skill_catalog_unavailable")?,
+            port.tool_execution_runtime(),
+        ),
+        None => lifecycle.workspace_skills()?,
+    };
+    // Preflight before allocating a fresh history writer or admitting a turn.
+    // Active turns do their own refresh at the established agent boundary.
+    let refresh = session
+        .refresh(
+            &runtime,
+            "desktop-skill-preflight",
+            &TurnCancellation::new(),
+            true,
+        )
+        .await
+        .map_err(|_| "skill_catalog_unavailable")?;
+    if !matches!(
+        refresh,
+        SkillRefreshOutcome::Installed | SkillRefreshOutcome::Unchanged
+    ) {
+        return Err("skill_catalog_unavailable");
+    }
+    attach_skill_choices(input, choices, Some(&session))
+}
+
 async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
     transport: &mut Transport,
     port: &mut SessionPort<M, T, C>,
@@ -502,6 +610,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
     let approval = port.approvals();
     let turn_model = port.turn_model();
     let escape = port.cancel_route();
+    let skills_session = port.skills_session();
     let (turn, events, steer, _) = port.start(TurnRequest::Steered(input));
     let mut turn = Box::pin(turn);
     let mut check = tokio::time::interval(Duration::from_millis(15));
@@ -572,7 +681,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                         }).await?;
                         return Ok(false);
                     }
-                    Command::Steer {turn,input_id,text} => input_for_turn(&steer, turn, input_id, text),
+                    Command::Steer {turn,input_id,text,skills} => input_for_turn(&steer, turn, input_id, text, &skills, skills_session.as_ref()),
                     Command::Interrupt {turn} =>
                         interrupt(&steer, &escape, turn),
                     Command::Approval {request_id,decision} =>
@@ -603,14 +712,21 @@ fn input_for_turn(
     turn: u64,
     id: String,
     text: String,
+    choices: &[SkillReference],
+    skills_session: Option<&SkillsSession>,
 ) -> Result<Value, &'static str> {
     let active = steer
         .active_turn_id()
         .filter(|active| active.value() == turn)
         .ok_or("turn_mismatch")?;
-    steer
-        .steer(active, input(id, text)?)
-        .map_err(|_| "steer_rejected")?;
+    validate_skill_references(choices)?;
+    if !choices.is_empty() && skills_session.is_some_and(SkillsSession::needs_refresh) {
+        // The active command loop must remain responsive to approval and interrupt.
+        // It cannot wait for discovery while a turn holds the relevant workers.
+        return Err("skill_catalog_unavailable");
+    }
+    let input = attach_skill_choices(input(id, text)?, choices, skills_session)?;
+    steer.steer(active, input).map_err(|_| "steer_rejected")?;
     Ok(json!({"accepted":true}))
 }
 

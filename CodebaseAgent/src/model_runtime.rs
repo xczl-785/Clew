@@ -15,6 +15,66 @@ pub(crate) enum SessionPreparationError {
     Other(Text),
 }
 
+/// Load the same permission inputs for a managed session and for project-only
+/// file completion. Neither operation derives policy from repository config.
+fn managed_permission_settings(
+    repository: &RepositoryBinding,
+    application: &codebase_agent::local_data_root::LocalDataRoot,
+    config_path: &Path,
+) -> Result<(AppConfig, Vec<PathBuf>), SessionPreparationError> {
+    let store = crate::config_store::ConfigStore::new(config_path, Some(repository.root()))
+        .map_err(SessionPreparationError::from)?;
+    store
+        .ensure_writable()
+        .map_err(|_| "permission configuration must be outside the workspace".to_owned())?;
+    let mut protected = vec![application.path().to_path_buf()];
+    protected.extend(store.command_protected_paths());
+    protected.push(crate::siwc_management::accounts_root(config_path));
+    let settings = match std::fs::read_to_string(config_path) {
+        Ok(text) => AppConfig::parse_text(&text)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => AppConfig::parse_text("{}")?,
+        Err(_) => return Err("permission configuration unavailable".to_owned().into()),
+    };
+    Ok((settings, protected))
+}
+
+fn resolve_session_permissions(
+    repository: &RepositoryBinding,
+    settings: &AppConfig,
+    history_path: &Path,
+    mut protected: Vec<PathBuf>,
+) -> Result<codebase_agent::permissions::EffectivePermissions, SessionPreparationError> {
+    if let Some(directory) = history_path.parent() {
+        protected.push(directory.to_path_buf());
+    }
+    let executable =
+        std::env::current_exe().map_err(|_| "application location unavailable".to_owned())?;
+    if let Some(directory) = executable.parent() {
+        protected.push(directory.to_path_buf());
+    }
+    let mut permissions = settings.permissions().clone();
+    permissions.mode = codebase_agent::approvals::ApprovalMode::Ask;
+    permissions
+        .resolve(repository.root(), &protected)
+        .map_err(|error| error.to_string().into())
+}
+
+pub(crate) fn preview_file_search_source(
+    repository: RepositoryBinding,
+    application: &codebase_agent::local_data_root::LocalDataRoot,
+    config_path: &Path,
+) -> Result<codebase_agent::file_search::FileSearchSource, SessionPreparationError> {
+    let (settings, protected) = managed_permission_settings(&repository, application, config_path)?;
+    let permissions = resolve_session_permissions(
+        &repository,
+        &settings,
+        &application.threads_dir().join("preview"),
+        protected,
+    )?;
+    codebase_agent::file_search::FileSearchSource::new(repository, permissions)
+        .map_err(|error| format!("{error:?}").into())
+}
+
 impl From<String> for SessionPreparationError {
     fn from(message: String) -> Self {
         Self::Other(message.into())
@@ -2701,48 +2761,21 @@ impl SessionFactory {
                 .unwrap_or(self.startup_settings.permissions().mode);
             return Ok((permissions.clone(), mode, Default::default()));
         }
-        let mut protected = Vec::new();
-        let settings = if let Some(environment) = &self.skill_environment {
-            let config_store = crate::config_store::ConfigStore::new(
+        let (settings, protected) = if let Some(environment) = &self.skill_environment {
+            managed_permission_settings(
+                &self.repository,
+                &environment.application,
                 &environment.config_path,
-                Some(self.repository.root()),
-            )
-            .map_err(SessionPreparationError::from)?;
-            config_store
-                .ensure_writable()
-                .map_err(|_| "permission configuration must be outside the workspace".to_owned())?;
-            protected.push(environment.application.path().to_path_buf());
-            protected.extend(config_store.command_protected_paths());
-            protected.push(crate::siwc_management::accounts_root(
-                &environment.config_path,
-            ));
-            match std::fs::read_to_string(&environment.config_path) {
-                Ok(text) => AppConfig::parse_text(&text)?,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    AppConfig::parse_text("{}")?
-                }
-                Err(_) => return Err("permission configuration unavailable".to_owned().into()),
-            }
+            )?
         } else {
-            self.startup_settings.clone()
+            (self.startup_settings.clone(), Vec::new())
         };
-        if let Some(directory) = history_path.parent() {
-            protected.push(directory.to_path_buf());
-        }
-        let executable =
-            std::env::current_exe().map_err(|_| "application location unavailable".to_owned())?;
-        if let Some(directory) = executable.parent() {
-            protected.push(directory.to_path_buf());
-        }
-        let mut permission_settings = settings.permissions().clone();
         let mode = self
             .initial_approval_mode
-            .unwrap_or(permission_settings.mode);
-        permission_settings.mode = codebase_agent::approvals::ApprovalMode::Ask;
-        permission_settings
-            .resolve(self.repository.root(), &protected)
-            .map(|permissions| (permissions, mode, settings.mcp().clone()))
-            .map_err(|error| error.to_string().into())
+            .unwrap_or(settings.permissions().mode);
+        let permissions =
+            resolve_session_permissions(&self.repository, &settings, history_path, protected)?;
+        Ok((permissions, mode, settings.mcp().clone()))
     }
 
     pub fn workspace_skills(&self) -> Result<Option<codebase_agent::skills::SkillsSession>, Text> {

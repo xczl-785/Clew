@@ -52,6 +52,24 @@ impl
             .map(crate::model_management::desktop_working_model)
     }
 
+    fn workspace_skills(
+        &self,
+    ) -> Result<
+        (
+            codebase_agent::skills::SkillsSession,
+            codebase_agent::ToolExecutionRuntime,
+        ),
+        &'static str,
+    > {
+        let session = self
+            .app
+            .factory
+            .workspace_skills()
+            .map_err(|_| "skill_catalog_unavailable")?
+            .ok_or("skill_catalog_unavailable")?;
+        Ok((session, self.app.factory.tool_runtime()))
+    }
+
     async fn prepare(&mut self) -> Result<LivePort, &'static str> {
         {
             let mut management = self.app.management.lock().unwrap();

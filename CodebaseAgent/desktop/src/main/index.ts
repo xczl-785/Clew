@@ -36,7 +36,13 @@ import {
   reviewPatch,
   openReviewFile,
 } from "./workspace-review.ts";
-import type { Decision, PublicFrame, Session, ShellUI } from "../shared.ts";
+import type {
+  Decision,
+  DesktopSkillReference,
+  PublicFrame,
+  Session,
+  ShellUI,
+} from "../shared.ts";
 
 const html = path.join(__dirname, "renderer", "index.html");
 const developmentIcon = app.isPackaged
@@ -50,6 +56,18 @@ const bin = app.isPackaged
   : path.join(__dirname, "..", "resources", "bin", exe);
 const store = new DesktopStore(app.getPath("userData"));
 const sessions = new Map<string, Peer>();
+let projectFileQuery:
+  { projectId: string; controller: AbortController } | undefined;
+
+function cancelProjectFileQuery(projectId?: string) {
+  if (
+    projectFileQuery &&
+    (!projectId || projectFileQuery.projectId === projectId)
+  ) {
+    projectFileQuery.controller.abort();
+    projectFileQuery = undefined;
+  }
+}
 const projectSessions = new ProjectSessionGate();
 let win: BrowserWindow | null = null,
   closing = false,
@@ -235,6 +253,23 @@ async function openSession(
     if (!childOwnsReservation) finishSession();
   }
 }
+
+function skillReferences(raw: unknown): DesktopSkillReference[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw) || raw.length > 64)
+    throw Error("invalid_skill_selection");
+  return raw.map((choice) => {
+    if (
+      !choice ||
+      typeof choice.id !== "string" ||
+      !/^[0-9a-f]{64}$/.test(choice.id) ||
+      typeof choice.name !== "string" ||
+      !/^[A-Za-z][A-Za-z0-9_-]{0,179}$/.test(choice.name)
+    )
+      throw Error("invalid_skill_selection");
+    return { id: choice.id, name: choice.name };
+  });
+}
 async function changeArchived(
   projectKey: unknown,
   id: unknown,
@@ -405,6 +440,7 @@ function routes() {
       const finishRemoval = projectSessions.beginRemoval(p.id);
       try {
         const remaining = await store.remove(p.id);
+        cancelProjectFileQuery(p.id);
         notifications.removeProject(p.id);
         void mcp.cancel(p.id);
         return remaining;
@@ -499,6 +535,41 @@ function routes() {
         include_ignored: include === true,
       });
     },
+    projectFileCandidates: async (id, q, include) => {
+      const p = project(id);
+      if (
+        typeof q !== "string" ||
+        [...q].length > 256 ||
+        /[\s\p{Cc}]/u.test(q) ||
+        (include !== undefined && typeof include !== "boolean")
+      )
+        throw Error("invalid_search");
+      if (!q) {
+        cancelProjectFileQuery(p.id);
+        return { status: "empty", items: [] };
+      }
+      cancelProjectFileQuery();
+      const controller = new AbortController();
+      projectFileQuery = { projectId: p.id, controller };
+      try {
+        const repo = await realpath(p.path);
+        if (!sameProject(repo, p.path) || project(id).path !== p.path)
+          throw Error("invalid_project");
+        return await query(
+          bin,
+          {
+            op: "projectFileCandidates",
+            repo,
+            query: q,
+            includeIgnored: include === true,
+          },
+          { signal: controller.signal, immediate: true },
+        );
+      } finally {
+        if (projectFileQuery?.controller === controller)
+          projectFileQuery = undefined;
+      }
+    },
     renameThread: (k, id, title) => {
       if (
         typeof title !== "string" ||
@@ -580,23 +651,31 @@ function routes() {
             }),
       });
     },
-    send: async (id, s) => {
+    send: async (id, s, selectedSkills) => {
       const p = peer(id);
       const input = text(s, 260000);
+      const skills = skillReferences(selectedSkills);
       const rejected = notifications.expectStart(p);
       try {
-        await p.ask({ method: "start", input_id: randomUUID(), text: input });
+        await p.ask({
+          method: "start",
+          input_id: randomUUID(),
+          text: input,
+          ...(skills.length ? { skills } : {}),
+        });
       } catch (error) {
         rejected();
         throw error;
       }
     },
-    steer: async (id, t, s) => {
+    steer: async (id, t, s, selectedSkills) => {
+      const skills = skillReferences(selectedSkills);
       await peer(id).ask({
         method: "steer",
         turn: integer(t),
         input_id: randomUUID(),
         text: text(s, 260000),
+        ...(skills.length ? { skills } : {}),
       });
     },
     interrupt: async (id, t) => {
@@ -764,6 +843,7 @@ function createWindow() {
   w.webContents.on("did-start-navigation", (event) => {
     if (event.isMainFrame && !event.isSameDocument) {
       workbenchDocument++;
+      cancelProjectFileQuery();
       void mcpHandlers?.cancel();
     }
   });
@@ -809,6 +889,7 @@ async function waitMcpShutdown(closed: Promise<void> | undefined) {
 async function shutdown() {
   if (closing) return;
   closing = true;
+  cancelProjectFileQuery();
   const mcpClosed = waitMcpShutdown(mcpHandlers?.cancel());
   notifications.setEnabled(false);
   const w = win;

@@ -11,7 +11,7 @@
 
 - [Codex 桌面更新](https://learn.chatgpt.com/docs/changelog?type=chatgpt-desktop-app)记录技能建议位于输入域；[应用子代理指引](https://learn.chatgpt.com/docs/agent-configuration/subagents?surface=app#managing-subagents)以当前主会话活动进入子记录。借入口归属，不承诺平台几何或实时控制等能力等价。
 - DSH 官方源码 `841f76d3`：[Session 子代理区](https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/client/ui-subagent/src/client/SubagentsSection.tsx#L95-L133)用当前 Session 的侧面板展示实际记录或失败，[技能](https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/client/ui-skill/src/client/index.ts#L167-L185)由当前会话的输入域给出 `/` 候选。没有把 DSH 的功能或端侧截图当作 CBA 的实际证据。
-- CBA TUI 真正的 `$` 选择对应[技能契约](../../contracts/SKILLS_CONTRACT.md)的结构化身份；现有桌面 Start/Steer 仅传文本，手打 `$name` 仍沿原名称解析；不将浏览条目冒充身份绑定。[子代理协作能力](../subagents.md)与只读历史展示不是同一个作用域。
+- 此处的「查看技能」浏览入口仍插入普通 `$name`，和手打一样按名称解析。桌面后来增加的输入框 `$` 候选走[技能契约](../../contracts/SKILLS_CONTRACT.md)中的结构化身份，与浏览入口分开。[子代理协作能力](../subagents.md)与只读历史展示不是同一个作用域。
 
 ## 验证入口
 

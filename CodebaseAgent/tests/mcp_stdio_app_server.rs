@@ -430,6 +430,7 @@ async fn start(client: &Client, prompt: &str) {
         "real app-server Start",
         QUICK,
         client.request(Command::Start {
+            skills: vec![],
             input_id: format!("w2-{prompt}"),
             text: prompt.into(),
         }),

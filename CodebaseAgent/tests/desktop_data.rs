@@ -102,6 +102,39 @@ fn append_rows(path: &std::path::Path, id: &str) {
 }
 
 #[test]
+fn project_file_completion_is_read_only_before_a_session() {
+    let c = Case::new();
+    fs::create_dir_all(c.root.path()).unwrap();
+    fs::write(
+        c.root.config_path(),
+        json!({"permissions":{"denied":[c.repo.join("target-protected.txt")]}}).to_string(),
+    )
+    .unwrap();
+    fs::write(c.repo.join(".gitignore"), "target-ignored.txt\n").unwrap();
+    for file in [
+        "target-visible.txt",
+        "target-ignored.txt",
+        "target-protected.txt",
+    ] {
+        fs::write(c.repo.join(file), "file contents should not be returned").unwrap();
+    }
+    let paths = |include_ignored| {
+        let reply = c.call(json!({
+            "op":"projectFileCandidates", "repo":c.repo, "query":"target", "includeIgnored":include_ignored
+        }), true);
+        reply["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["path"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(paths(false), ["target-visible.txt"]);
+    assert_eq!(paths(true), ["target-ignored.txt", "target-visible.txt"]);
+    assert!(!c.root.threads_dir().exists());
+}
+
+#[test]
 fn empty_project_and_settings_inspection_are_non_mutating() {
     let c = Case::new();
     assert_eq!(

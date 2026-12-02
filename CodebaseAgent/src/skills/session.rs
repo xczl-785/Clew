@@ -32,6 +32,26 @@ impl SkillSelection {
     fn matches(&self, entry: &SkillEntry) -> bool {
         *self == Self::from_entry(entry)
     }
+
+    /// Opaque reference for local UI drafts. This identifies the selected
+    /// package snapshot without making its filesystem path a UI input.
+    pub fn reference_id(&self) -> String {
+        let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
+        for part in [
+            self.id.as_os_str().as_encoded_bytes(),
+            self.name.as_bytes(),
+            self.description.as_bytes(),
+            &[u8::from(self.allow_implicit_invocation)],
+        ] {
+            hash.update(&(part.len() as u64).to_be_bytes());
+            hash.update(part);
+        }
+        hash.finish()
+            .as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone)]

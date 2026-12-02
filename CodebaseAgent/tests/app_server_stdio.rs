@@ -1,7 +1,7 @@
 //! Real executable with private stdio and a loopback-only synthetic provider.
 use codebase_agent::app_server_client::{
     Client,
-    wire::{Command, Frame, MAX_FRAME, Request, VERSION, read_frame, write_frame},
+    wire::{Command, Frame, MAX_FRAME, Request, SkillReference, VERSION, read_frame, write_frame},
 };
 use serde_json::{Value, json};
 use std::{
@@ -109,6 +109,166 @@ async fn bounded<T>(future: impl std::future::Future<Output = T>) -> T {
 }
 
 #[tokio::test]
+async fn desktop_selected_skill_rejects_stale_choice_and_loads_exact_same_named_package() {
+    use codebase_agent::skills::{SkillCatalog, SkillRoot, SkillSelection, SkillSource};
+
+    let fixture = Fixture::new();
+    let root = fixture.0.join("repo/.agents/skills");
+    for (directory, body) in [
+        ("first", "EXACT_SELECTED_BODY"),
+        ("other", "UNSELECTED_BODY"),
+    ] {
+        let package = root.join(directory);
+        fs::create_dir_all(&package).unwrap();
+        fs::write(
+            package.join("SKILL.md"),
+            format!("---\nname: matched\ndescription: {directory} choice\n---\n{body}\n"),
+        )
+        .unwrap();
+    }
+    let catalog = SkillCatalog::discover(
+        &[SkillRoot {
+            path: root,
+            source: SkillSource::Project,
+        }],
+        &[],
+        Default::default(),
+        &codebase_agent::TurnCancellation::new(),
+    )
+    .unwrap();
+    let reference = |description| {
+        let entry = catalog
+            .entries()
+            .iter()
+            .find(|entry| entry.package.description() == description)
+            .unwrap();
+        SkillReference {
+            id: SkillSelection::from_entry(entry).reference_id(),
+            name: "matched".into(),
+        }
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    fs::write(
+        fixture.0.join("config.json"),
+        json!({"models":{"default_profile":"fixture","services":{"fixture":{"base_url":format!("http://{address}/v1"),"auth":{"type":"none"}}},"profiles":{"fixture":{"service":"fixture","model":"fixture-model","protocol":"chat_completions","context_window_tokens":65536,"max_output_tokens":1024,"output_reserve_tokens":1024,"compact_threshold_tokens":40960,"connect_timeout_seconds":2,"wait_notice_seconds":1,"read_timeout_seconds":8,"request_deadline_seconds":12}}}}).to_string(),
+    ).unwrap();
+    let mut client = Client::spawn(fixture.process(), 8).unwrap();
+    bounded(client.request(Command::HelloIdentity { version: VERSION }))
+        .await
+        .unwrap();
+    assert_eq!(
+        bounded(client.request(Command::Start {
+            skills: vec![SkillReference {
+                id: "0".repeat(64),
+                name: "matched".into()
+            }],
+            input_id: "invalid".into(),
+            text: "Use $matched".into(),
+        }))
+        .await
+        .unwrap_err(),
+        "skill_selection_unavailable",
+    );
+    assert_eq!(
+        bounded(client.request(Command::Start {
+            skills: vec![reference("first choice")],
+            input_id: "missing-visible-reference".into(),
+            text: "Use `$matched` only as an example".into(),
+        }))
+        .await
+        .unwrap_err(),
+        "invalid_skill_selection",
+    );
+    assert!(!fixture.has_thread());
+
+    async fn model_request(listener: &TcpListener) -> (String, tokio::net::tcp::OwnedWriteHalf) {
+        let (stream, _) = listener.accept().await.unwrap();
+        let (read, write) = stream.into_split();
+        let mut read = BufReader::new(read);
+        let mut length = None;
+        loop {
+            let mut header = String::new();
+            assert_ne!(read.read_line(&mut header).await.unwrap(), 0);
+            if header == "\r\n" {
+                break;
+            }
+            if let Some(size) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                length = Some(size.trim().parse::<usize>().unwrap());
+            }
+        }
+        let mut body = vec![0; length.unwrap()];
+        read.read_exact(&mut body).await.unwrap();
+        (String::from_utf8(body).unwrap(), write)
+    }
+    async fn answer(mut write: tokio::net::tcp::OwnedWriteHalf) {
+        let body = "data: {\"id\":\"fixture\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"fixture-model\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+        write.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+    }
+    let (arrived, waiting) = oneshot::channel();
+    let (release, held) = oneshot::channel();
+    let model = tokio::spawn(async move {
+        let (body, write) = model_request(&listener).await;
+        assert!(body.contains("EXACT_SELECTED_BODY"));
+        assert!(!body.contains("UNSELECTED_BODY"));
+        arrived.send(()).unwrap();
+        held.await.unwrap();
+        answer(write).await;
+        let (body, write) = model_request(&listener).await;
+        assert!(body.contains("now use $matched"));
+        assert!(body.contains("UNSELECTED_BODY"));
+        answer(write).await;
+    });
+    let response = bounded(client.request(Command::Start {
+        skills: vec![reference("first choice")],
+        input_id: "valid".into(),
+        text: "Use $matched".into(),
+    }))
+    .await
+    .unwrap();
+    assert_eq!(response["accepted"], true);
+    let turn = bounded(async {
+        while let Some(frame) = client.next_event().await {
+            if let Frame::Event { event, .. } = frame {
+                if event["type"] == "turn_started" {
+                    return event["turn"].as_u64().unwrap();
+                }
+            }
+        }
+        panic!("missing turn start");
+    })
+    .await;
+    bounded(waiting).await.unwrap();
+    assert_eq!(
+        bounded(client.request(Command::Steer {
+            turn,
+            skills: vec![reference("other choice")],
+            input_id: "steer".into(),
+            text: "now use $matched".into(),
+        }))
+        .await
+        .unwrap()["accepted"],
+        true
+    );
+    release.send(()).unwrap();
+    bounded(model).await.unwrap();
+    bounded(async {
+        while let Some(frame) = client.next_event().await {
+            if let Frame::Event { event, .. } = frame {
+                if event["type"] == "turn_result" {
+                    assert_eq!(event["outcome"], "completed");
+                    return;
+                }
+            }
+        }
+        panic!("missing turn result");
+    })
+    .await;
+    bounded(client.close()).await.unwrap();
+    assert!(fixture.has_thread());
+}
+
+#[tokio::test]
 async fn subprocess_request_correlation_and_stale_commands_without_a_model() {
     let fixture = Fixture::new();
     let client = Client::spawn(fixture.process(), 3).unwrap();
@@ -145,6 +305,7 @@ async fn subprocess_request_correlation_and_stale_commands_without_a_model() {
     );
     assert!(
         bounded(client.request(Command::Start {
+            skills: vec![],
             input_id: "synthetic".into(),
             text: "not sent".into()
         }))
@@ -225,6 +386,7 @@ async fn slow_presentation_over_real_subprocess_preserves_replies_and_committed_
     .await
     .unwrap();
     bounded(client.request(Command::Start {
+        skills: vec![],
         input_id: "fixture-id".into(),
         text: "fixture question".into(),
     }))
@@ -247,6 +409,7 @@ async fn slow_presentation_over_real_subprocess_preserves_replies_and_committed_
     );
     assert!(
         bounded(client.request(Command::Start {
+            skills: vec![],
             input_id: "other".into(),
             text: "must not start".into()
         }))
@@ -459,6 +622,7 @@ async fn archived_managed_id_is_hidden_and_never_resumes_until_explicit_restore(
         .await
         .unwrap();
     bounded(client.request(Command::Start {
+        skills: vec![],
         input_id: "first".into(),
         text: "first question".into(),
     }))
@@ -582,6 +746,7 @@ async fn archived_managed_id_is_hidden_and_never_resumes_until_explicit_restore(
     let history = hello["restored"]["conversation"].as_array().unwrap();
     assert!(history.iter().any(|entry| entry["text"] == "first answer"));
     bounded(resumed.request(Command::Start {
+        skills: vec![],
         input_id: "second".into(),
         text: "after restore".into(),
     }))
@@ -825,6 +990,7 @@ async fn desktop_reasoning_cas_is_loaded_only_at_the_next_turn_on_the_same_conne
     let (ok, base) = desktop(&f, json!({"op":"settings","repo":repo})).await;
     assert!(ok);
     bounded(client.request(Command::Start {
+        skills: vec![],
         input_id: "one".into(),
         text: "first fixture question".into(),
     }))
@@ -849,6 +1015,7 @@ async fn desktop_reasoning_cas_is_loaded_only_at_the_next_turn_on_the_same_conne
     release.send(()).unwrap();
     terminal(&mut client).await;
     bounded(client.request(Command::Start {
+        skills: vec![],
         input_id: "two".into(),
         text: "second fixture question".into(),
     }))
@@ -976,6 +1143,7 @@ async fn context_projection_follows_real_preflight_compaction_and_usage_stays_se
     assert!(hello["restored"].is_null() && hello.get("context").is_none());
     let mut facts = Vec::new();
     bounded(client.request(Command::Start {
+        skills: vec![],
         input_id: "first".into(),
         text: "First question".into(),
     }))
@@ -986,6 +1154,7 @@ async fn context_projection_follows_real_preflight_compaction_and_usage_stays_se
     let first_turn_end = facts.len();
 
     bounded(client.request(Command::Start {
+        skills: vec![],
         input_id: "second".into(),
         text: "SYNTHETIC_CONTEXT_SECOND".into(),
     }))
@@ -995,6 +1164,7 @@ async fn context_projection_follows_real_preflight_compaction_and_usage_stays_se
     let second = facts.last().unwrap().clone();
     bounded(second_request).await.unwrap();
     bounded(client.request(Command::Steer {
+        skills: vec![],
         turn: second["turn"].as_u64().unwrap(),
         input_id: "steer".into(),
         text: "SYNTHETIC_CONTEXT_STEER".into(),

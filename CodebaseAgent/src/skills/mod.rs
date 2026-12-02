@@ -10,6 +10,7 @@ mod tool;
 mod watch;
 
 pub use facts::{SkillContext, SkillUsageItem, SkillUsageManifest, SkillUsageStatus, SkillUse};
+pub use input::skill_mentions;
 pub use session::{PreparedSkills, SkillRefreshOutcome, SkillSelection, SkillsSession};
 pub use tool::{prepare_skill_tool, skill_tool_specs};
 

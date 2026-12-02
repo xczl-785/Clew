@@ -78,12 +78,37 @@ import {
   type Live,
 } from "./session";
 import { checkedLastView } from "../continuity";
+import {
+  draftEdit,
+  draftSkillReferences,
+  editDraftSkills,
+  MAX_DRAFT_SKILLS,
+  type DraftRange,
+  type DraftSkill,
+} from "../draft-skills";
+import { InlineSkills } from "./InlineSkills";
 import "./style.css";
 import "./workspace-polish.css";
 import "./desktop-preferences.css";
 import "./windows-chrome";
 
 const api = window.cba;
+type DraftChange = { range?: DraftRange; caret?: number; skill?: DraftSkill };
+type QueuedDraft = { text: string; skills?: DraftSkill[] };
+function withDraft(
+  state: ShellUI,
+  key: string,
+  text: string,
+  skills?: DraftSkill[],
+) {
+  const drafts = { ...state.drafts };
+  const draftSkills = { ...state.draftSkills };
+  if (text) drafts[key] = text;
+  else delete drafts[key];
+  if (text && skills?.length) draftSkills[key] = skills;
+  else delete draftSkills[key];
+  return { ...state, drafts, draftSkills };
+}
 type View = {
   key: string;
   pid: string;
@@ -123,6 +148,10 @@ const apiError = (e: unknown) => {
   if (/project_has_open_sessions?/.test(s))
     return "该项目有已打开或正在连接的会话。请先切回相关会话，从顶栏释放会话后再移除。";
   if (/project_removal_in_progress/.test(s)) return "正在移除项目，请稍候。";
+  if (/\b(?:skill_selection_unavailable|invalid_skill_selection)\b/.test(s))
+    return "所选技能已不可用。草稿仍在，请删除原引用后重新选择。";
+  if (/\bskill_catalog_unavailable\b/.test(s))
+    return "暂时无法校验所选技能。草稿仍在，请稍后重试。";
   if (/\b(?:invalid_model_profile|model_profile_unavailable)\b/.test(s))
     return "选择的模型配置已无法打开。草稿仍在，请在「模型配置」里重新选择或使用共享默认。";
   if (isWriterConflict(s))
@@ -196,8 +225,10 @@ function Conversation({
   v,
   project,
   draft,
+  draftSkills,
   change,
   recallFailedInput,
+  recallSkillFollowUp,
   act,
   archiveFailure,
   dismissArchiveFailure,
@@ -240,8 +271,10 @@ function Conversation({
   v: View | undefined;
   project: Project | undefined;
   draft: string;
-  change: (s: string) => void;
+  draftSkills: readonly DraftSkill[];
+  change: (s: string, operation?: DraftChange) => void;
   recallFailedInput: (text: string) => boolean;
+  recallSkillFollowUp?: () => boolean;
   act: (text: string) => Promise<unknown>;
   archiveFailure?: ArchiveFailure;
   dismissArchiveFailure: () => void;
@@ -295,10 +328,22 @@ function Conversation({
   const near = useRef(true),
     sc = useRef<HTMLDivElement>(null),
     input = useRef<HTMLTextAreaElement>(null),
+    inputRange = useRef<DraftRange | undefined>(undefined),
     composing = useRef(false),
     content = useRef<HTMLDivElement>(null),
     pinnedFirst = useRef<number | null>(null),
     beforeLoad = useRef<TranscriptAnchor | null>(null);
+  useEffect(() => {
+    const editor = input.current;
+    if (!editor) return;
+    const capture = () => {
+      const start = editor.selectionStart;
+      const end = editor.selectionEnd;
+      inputRange.current = start === end ? undefined : { start, end };
+    };
+    editor.addEventListener("beforeinput", capture);
+    return () => editor.removeEventListener("beforeinput", capture);
+  }, [project?.id, v?.key]);
   const history = React.useMemo(
       () =>
         (v?.base?.entries || [])
@@ -506,7 +551,7 @@ function Conversation({
           (left && !/\s$/.test(left) ? " " : "") +
           text +
           (right && !/^\s/.test(right) ? " " : "");
-      change(left + addition + right);
+      change(left + addition + right, { range: { start: a, end: b } });
       requestAnimationFrame(() => {
         if (!editor.isConnected || editor.disabled) return;
         editor.focus({ preventScroll: true });
@@ -791,6 +836,22 @@ function Conversation({
                       : ""}
                   </p>
                   {s.failureKind === "siwc_usage_limit" && <ManageSiwcUsage />}
+                  {!draft &&
+                    !lockedHistory &&
+                    s.failureKind === "skills" &&
+                    recallSkillFollowUp && (
+                      <button
+                        className="link"
+                        type="button"
+                        disabled={waiting || historyBusy}
+                        onClick={() => {
+                          if (recallSkillFollowUp())
+                            input.current?.focus({ preventScroll: true });
+                        }}
+                      >
+                        将本轮技能指示放回草稿
+                      </button>
+                    )}
                   {!draft && !lockedHistory && s.initialInput && (
                     <button
                       className="link"
@@ -969,7 +1030,14 @@ function Conversation({
                       : "先打开一个本地项目…"
                   }
                   value={draft}
-                  onChange={(e) => change(e.target.value)}
+                  onInput={(e) => {
+                    const range = inputRange.current;
+                    inputRange.current = undefined;
+                    change(e.currentTarget.value, {
+                      range,
+                      caret: e.currentTarget.selectionStart,
+                    });
+                  }}
                   onCompositionStart={() => {
                     composing.current = true;
                   }}
@@ -980,6 +1048,41 @@ function Conversation({
                     composing.current = false;
                   }}
                   onKeyDown={(e) => {
+                    const editor = e.currentTarget;
+                    if (
+                      !e.defaultPrevented &&
+                      !composing.current &&
+                      !e.nativeEvent.isComposing &&
+                      !e.altKey &&
+                      !e.ctrlKey &&
+                      !e.metaKey &&
+                      !e.shiftKey &&
+                      editor.selectionStart === editor.selectionEnd
+                    ) {
+                      const caret = editor.selectionStart;
+                      const selected = draftSkills.find((binding) =>
+                        e.key === "Backspace"
+                          ? binding.start < caret && caret <= binding.end
+                          : e.key === "Delete" &&
+                            binding.start <= caret &&
+                            caret < binding.end,
+                      );
+                      if (selected) {
+                        e.preventDefault();
+                        change(
+                          draft.slice(0, selected.start) +
+                            draft.slice(selected.end),
+                          { range: selected },
+                        );
+                        requestAnimationFrame(() =>
+                          editor.setSelectionRange(
+                            selected.start,
+                            selected.start,
+                          ),
+                        );
+                        return;
+                      }
+                    }
                     if (
                       !e.defaultPrevented &&
                       !composing.current &&
@@ -997,11 +1100,42 @@ function Conversation({
                 />
                 {project && !lockedHistory && (
                   <InlineReferences
-                    key={v?.key || project.id}
-                    sessionId={v?.sid}
+                    key={"files:" + (v?.key || project.id)}
+                    projectId={project.id}
+                    sessionId={hasOwner ? v?.sid : undefined}
                     inputRef={input}
                     draft={draft}
-                    onChange={change}
+                    onChange={(text, range) => change(text, { range })}
+                  />
+                )}
+                {project && !lockedHistory && (
+                  <InlineSkills
+                    key={"skills:" + (v?.key || project.id)}
+                    projectId={project.id}
+                    inputRef={input}
+                    draft={draft}
+                    bindings={draftSkills}
+                    onPick={(range, skill) => {
+                      if (draftSkills.length >= MAX_DRAFT_SKILLS) {
+                        showErr("此草稿已达到技能引用上限。");
+                        return false;
+                      }
+                      const token = "$" + skill.name;
+                      const tail = draft.slice(range.end);
+                      const separator = /^\s/u.test(tail) ? "" : " ";
+                      change(
+                        draft.slice(0, range.start) + token + separator + tail,
+                        {
+                          range,
+                          skill: {
+                            ...skill,
+                            start: range.start,
+                            end: range.start + token.length,
+                          },
+                        },
+                      );
+                      return true;
+                    }}
                   />
                 )}
                 <ComposerToolbar
@@ -1263,6 +1397,8 @@ function App() {
   const armed = useRef(new Map<string, string>()),
     queueLocks = useRef(new Set<string>()),
     queueDue = useRef(new Set<string>()),
+    submittedSkills = useRef(new Map<string, QueuedDraft>()),
+    steeredSkills = useRef(new Map<string, QueuedDraft[]>()),
     dispatch = useRef<(sid: string) => void>(() => {}),
     onTerminal = useRef<(sid: string, success: boolean) => void>(() => {});
   const v = views[sel],
@@ -1358,13 +1494,21 @@ function App() {
   };
   const dk = sourceDraftKey(v);
   const draft = (dk && ui.drafts[dk]) || "";
-  const editDraft = (key: string, text: string, _alias?: string) => {
+  const editDraft = (key: string, text: string, operation?: DraftChange) => {
     if (!key) return;
     setLocal((old) => {
-      const d = { ...old.drafts };
-      if (text) d[key] = text;
-      else delete d[key];
-      return { ...old, drafts: d };
+      const previous = old.drafts[key] ?? "";
+      const skills = editDraftSkills(
+        old.draftSkills?.[key] ?? [],
+        text,
+        draftEdit(previous, text, operation?.range, operation?.caret),
+        text.length - previous.length,
+      );
+      if (operation?.skill) {
+        skills.push(operation.skill);
+        skills.sort((a, b) => a.start - b.start);
+      }
+      return withDraft(old, key, text, skills);
     });
   };
   const updatePages = (
@@ -1648,10 +1792,10 @@ function App() {
               to = byThread(v.pid, next.thread);
             if (uiCurrent.current.drafts[from])
               setLocal((o) => {
-                const d = { ...o.drafts };
-                if (!d[to]) d[to] = d[from];
-                delete d[from];
-                return { ...o, drafts: d };
+                const next = o.drafts[to]
+                  ? o
+                  : withDraft(o, to, o.drafts[from], o.draftSkills?.[from]);
+                return withDraft(next, from, "");
               });
           }
         }
@@ -2230,6 +2374,7 @@ function App() {
     const origin = v,
       k = origin.key,
       storedKey = sourceDraftKey(origin);
+    const skills = uiCurrent.current.draftSkills?.[storedKey];
     if (origin.tid) clearArchiveFailure(origin.pid, origin.tid, true);
     locks.current.add(k);
     patchView(k, (o) => ({
@@ -2266,19 +2411,37 @@ function App() {
       }
       if (text !== undefined) {
         const l = live(sid);
-        if (l.turn !== null && l.status === "running")
-          await api.steer(sid, l.turn, text);
-        else await api.send(sid, text);
+        const references = draftSkillReferences(skills);
+        if (l.turn !== null && l.status === "running") {
+          const earlier = steeredSkills.current.get(sid) ?? [];
+          await api.steer(sid, l.turn, text, references);
+          const latest = live(sid);
+          if (
+            skills?.length &&
+            (latest.turn === l.turn || latest.failureKind === "skills")
+          )
+            steeredSkills.current.set(sid, [...earlier, { text, skills }]);
+        } else {
+          await api.send(sid, text, references);
+          steeredSkills.current.delete(sid);
+          if (skills?.length)
+            submittedSkills.current.set(sid, { text, skills });
+          else submittedSkills.current.delete(sid);
+        }
         const actual = sourceDraftKey({ ...origin, sid });
         if (
           (uiCurrent.current.drafts[actual] ??
             uiCurrent.current.drafts[storedKey]) === text
         ) {
           setLocal((old) => {
-            const d = { ...old.drafts };
-            for (const key of [storedKey, actual])
-              if (d[key] === text) delete d[key];
-            return { ...old, drafts: d };
+            return [storedKey, actual].reduce(
+              (state, key) =>
+                state.drafts[key] === text &&
+                state.draftSkills?.[key] === skills
+                  ? withDraft(state, key, "")
+                  : state,
+              old,
+            );
           });
         }
       }
@@ -2320,6 +2483,8 @@ function App() {
     patchView(key, (o) => ({ ...o, busy: true, error: "" }));
     try {
       await api.release(sid);
+      submittedSkills.current.delete(sid);
+      steeredSkills.current.delete(sid);
       armed.current.delete(sid);
       queueDue.current.delete(sid);
       if (t) {
@@ -2346,14 +2511,28 @@ function App() {
       patchView(key, (o) => ({ ...o, busy: false }));
     }
   };
-  const queueFor = (key: string) => uiCurrent.current.queuedDrafts?.[key] || [];
-  const setQueue = (key: string, fn: (items: string[]) => string[]) =>
+  const queuedDrafts = (state: ShellUI, key: string): QueuedDraft[] =>
+    (state.queuedDrafts?.[key] ?? []).map((text, i) => {
+      const skills = state.queuedSkills?.[key]?.[i];
+      return { text, skills: skills?.length ? skills : undefined };
+    });
+  const queueFor = (key: string) => queuedDrafts(uiCurrent.current, key);
+  const setQueue = (
+    key: string,
+    fn: (items: QueuedDraft[]) => QueuedDraft[],
+    clearDraft = false,
+  ) =>
     setLocal((o) => {
       const q = { ...o.queuedDrafts },
-        next = fn(q[key] || []);
-      if (next.length) q[key] = next;
+        skills = { ...o.queuedSkills },
+        next = fn(queuedDrafts(o, key));
+      if (next.length) q[key] = next.map(({ text }) => text);
       else delete q[key];
-      return { ...o, queuedDrafts: q };
+      if (next.some((draft) => draft.skills?.length))
+        skills[key] = next.map((draft) => draft.skills ?? []);
+      else delete skills[key];
+      const state = { ...o, queuedDrafts: q, queuedSkills: skills };
+      return clearDraft ? withDraft(state, key, "") : state;
     });
   // Dispatch is bound to an explicitly armed live session, never to the currently selected project.
   // Restart, failed/cancelled turns, or losing the writer disarm; persisted items remain drafts.
@@ -2369,8 +2548,14 @@ function App() {
     queueLocks.current.add(sid);
     revision((x) => x + 1);
     try {
-      await api.send(sid, first);
-      setQueue(key, (q) => (q[0] === first ? q.slice(1) : q));
+      await api.send(sid, first.text, draftSkillReferences(first.skills));
+      if (first.skills?.length) submittedSkills.current.set(sid, first);
+      else submittedSkills.current.delete(sid);
+      setQueue(key, (q) =>
+        q[0]?.text === first.text && q[0]?.skills === first.skills
+          ? q.slice(1)
+          : q,
+      );
     } catch (e) {
       armed.current.delete(sid);
       queueDue.current.delete(sid);
@@ -2384,11 +2569,13 @@ function App() {
   };
   dispatch.current = (sid) => void submitQueued(sid);
   onTerminal.current = (sid, success) => {
+    if (live(sid).failureKind !== "skills") steeredSkills.current.delete(sid);
     if (!success) {
       armed.current.delete(sid);
       queueDue.current.delete(sid);
       return;
     }
+    submittedSkills.current.delete(sid);
     if (armed.current.has(sid)) dispatch.current(sid);
   };
   const enqueue = (text: string) => {
@@ -2400,8 +2587,8 @@ function App() {
       return;
     }
     armed.current.set(sid, dk);
-    setQueue(dk, (q) => [...q, text]);
-    editDraft(dk, "", v.key);
+    const skills = uiCurrent.current.draftSkills?.[dk];
+    setQueue(dk, (q) => [...q, { text, skills }], true);
   };
   const unqueue = (i: number) => {
     if (!dk || (v?.sid && queueLocks.current.has(v.sid))) return;
@@ -3023,10 +3210,11 @@ function App() {
           p ? { ...p, name: ui.projectLabels?.[p.id] || p.name } : undefined
         }
         draft={draft}
+        draftSkills={ui.draftSkills?.[dk] ?? []}
         sendKey={ui.sendKey ?? "enter"}
         followUp={ui.followUp ?? "steer"}
         showContext={ui.showContext !== false}
-        change={(text) => editDraft(dk, text, v?.key)}
+        change={(text, operation) => editDraft(dk, text, operation)}
         recallFailedInput={(text) => {
           if (!v?.sid || !dk || v.busy || uiCurrent.current.drafts[dk])
             return false;
@@ -3038,9 +3226,37 @@ function App() {
             (v.archiveState && v.archiveState !== "active")
           )
             return false;
-          editDraft(dk, text, v.key);
+          const submitted = submittedSkills.current.get(v.sid);
+          setLocal((old) =>
+            withDraft(
+              old,
+              dk,
+              text,
+              submitted?.text === text ? submitted.skills : undefined,
+            ),
+          );
           return true;
         }}
+        recallSkillFollowUp={
+          v?.sid && steeredSkills.current.get(v.sid)?.length
+            ? () => {
+                if (
+                  !v.sid ||
+                  !dk ||
+                  v.busy ||
+                  uiCurrent.current.drafts[dk] ||
+                  live(v.sid).failureKind !== "skills"
+                )
+                  return false;
+                const [first, ...rest] = steeredSkills.current.get(v.sid) ?? [];
+                if (!first) return false;
+                if (rest.length) steeredSkills.current.set(v.sid, rest);
+                else steeredSkills.current.delete(v.sid);
+                setLocal((old) => withDraft(old, dk, first.text, first.skills));
+                return true;
+              }
+            : undefined
+        }
         act={execute}
         archiveFailure={inlineArchiveFailure}
         dismissArchiveFailure={() => {
@@ -3107,7 +3323,7 @@ function App() {
               fail("当前会话只读。恢复后才能加入对话草稿。");
               return;
             }
-            editDraft(dk, (draft ? draft + "\n\n" : "") + s, v?.key);
+            editDraft(dk, (draft ? draft + "\n\n" : "") + s);
             document
               .querySelector<HTMLTextAreaElement>(
                 '[data-testid="composer-input"]',

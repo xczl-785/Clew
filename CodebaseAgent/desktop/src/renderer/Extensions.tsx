@@ -21,6 +21,7 @@ const sources: Record<string, string> = {
   user: "用户",
   extra: "额外目录",
 };
+export const skillSourceLabel = (source: string) => sources[source] ?? source;
 const states: Record<string, string> = {
   restorable: "已保存 · 可恢复",
   closed: "已关闭",
@@ -164,7 +165,7 @@ function Skills({
                   <div className="ext-item">
                     <strong>{s.name}</strong>
                     <div className="ext-tags">
-                      <span>{sources[s.source] ?? s.source}</span>
+                      <span>{skillSourceLabel(s.source)}</span>
                       <span>
                         {!s.enabled
                           ? "已禁用"
@@ -541,15 +542,17 @@ function tokenAt(text: string, caret: number) {
   return { start, end: caret + tail.length, query: left[1].slice(1) };
 }
 export function InlineReferences({
+  projectId,
   sessionId,
   inputRef,
   draft,
   onChange,
 }: {
+  projectId: string;
   sessionId?: string;
   inputRef: InputRef;
   draft: string;
-  onChange: (text: string) => void;
+  onChange: (text: string, edit?: { start: number; end: number }) => void;
 }) {
   const listId = useId();
   const list = useRef<HTMLUListElement>(null);
@@ -563,14 +566,19 @@ export function InlineReferences({
     res: { status: "empty", items: [] },
   });
   const t = tokenAt(draft, caret),
-    signature = t ? [sessionId ?? "", t.start, t.end, t.query].join(":") : "";
+    signature = t
+      ? [projectId, sessionId ?? "", t.start, t.end, t.query].join(":")
+      : "";
   const query = t?.query ?? "",
-    show = !!t && !!query && focused && signature !== dismissed,
+    show = !!t && focused && signature !== dismissed,
     requestKey = signature + (include ? ":all" : ":skip");
-  const res =
-      out.key === requestKey ? out.res : { status: "searching", items: [] },
+  const res = !query
+      ? { status: "empty", items: [] }
+      : out.key === requestKey
+        ? out.res
+        : { status: "searching", items: [] },
     idx = Math.min(selection, res.items.length - 1);
-  const hasOptions = !!sessionId && show && res.items.length > 0;
+  const hasOptions = show && res.items.length > 0;
   const optionId = hasOptions && idx >= 0 ? listId + "-" + idx : "";
   useEffect(() => {
     const el = inputRef.current;
@@ -624,16 +632,22 @@ export function InlineReferences({
     if (!focused || !t) dismiss("");
   }, [focused, !!t]);
   useEffect(() => {
-    if (!sessionId) return;
-    if (!show) {
-      void window.cba.fileCandidates(sessionId, "").catch(() => {});
+    const search = (q: string, ignored?: boolean) =>
+      sessionId
+        ? window.cba.fileCandidates(sessionId, q, ignored)
+        : window.cba.projectFileCandidates(projectId, q, ignored);
+    if (!show || !query) {
+      void Promise.resolve()
+        .then(() => search(""))
+        .catch(() => {});
+      setOut({ key: "", res: { status: "empty", items: [] } });
       return;
     }
     let alive = true,
       timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
       try {
-        const data = await window.cba.fileCandidates(sessionId, query, include);
+        const data = await search(query, include);
         if (!alive) return;
         setOut({ key: requestKey, res: data });
         if (data.status === "searching" || data.status === "deferred")
@@ -652,13 +666,15 @@ export function InlineReferences({
       alive = false;
       clearTimeout(timer);
     };
-  }, [sessionId, show, query, include, requestKey]);
+  }, [projectId, sessionId, show, query, include, requestKey]);
   useEffect(
     () => () => {
       if (sessionId)
         void window.cba.fileCandidates(sessionId, "").catch(() => {});
+      else if (window.cba.projectFileCandidates)
+        void window.cba.projectFileCandidates(projectId, "").catch(() => {});
     },
-    [sessionId],
+    [projectId, sessionId],
   );
   const pick = (row: FileHit) => {
     const el = inputRef.current;
@@ -676,6 +692,7 @@ export function InlineReferences({
       next = t.start + fragment.length + endSpace.length;
     onChange(
       draft.slice(0, t.start) + fragment + endSpace + draft.slice(t.end),
+      { start: t.start, end: t.end },
     );
     dismiss(signature);
     requestAnimationFrame(() => {
@@ -696,8 +713,7 @@ export function InlineReferences({
         dismiss(signature);
         return;
       }
-      if (!sessionId) return;
-      if (e.key === "F9") {
+      if (e.key === "F9" && query) {
         e.preventDefault();
         e.stopImmediatePropagation();
         includeIgnored((b) => !b);
@@ -727,25 +743,24 @@ export function InlineReferences({
     };
     el.addEventListener("keydown", pressed, true);
     return () => el.removeEventListener("keydown", pressed, true);
-  }, [inputRef, show, signature, sessionId, draft, res, idx]);
+  }, [inputRef, show, signature, query, draft, res, idx]);
   if (!show) return null;
-  const note = !sessionId
-    ? "可用文件按钮插入项目路径；会话连接后可搜索。"
-    : (
-        {
-          searching: "正在查找路径…",
-          deferred: "正在处理会话，稍后查找。",
-          failed: "路径查找失败，可改用文件按钮。",
-          limited: "结果范围受限。",
-          restricted: "此会话不可搜索路径。",
-          ready: res.items.length ? "" : "没有匹配的路径。",
-        } as Record<string, string>
-      )[res.status];
+  const note = (
+    {
+      empty: "输入文件名或相对路径开始搜索。",
+      searching: "正在查找路径…",
+      deferred: "正在处理会话，稍后查找。",
+      failed: "路径查找失败，可改用文件按钮。",
+      limited: "结果范围受限。",
+      restricted: "当前权限不允许搜索项目路径。",
+      ready: res.items.length ? "" : "没有匹配的路径。",
+    } as Record<string, string>
+  )[res.status];
   return (
     <div className="ext-completion ext-candidate-card">
       <div className="ext-toolbar">
         <small>项目路径</small>
-        {sessionId && (
+        {query && (
           <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}

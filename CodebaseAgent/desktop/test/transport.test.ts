@@ -28,7 +28,45 @@ import {
   observeArchiveState,
 } from "../src/main/thread-archive-failure.ts";
 import { submitsComposer } from "../src/desktop-preferences.ts";
+import { draftEdit, editDraftSkills } from "../src/draft-skills.ts";
 import type { PublicFrame } from "../src/shared.ts";
+test("desktop state keeps skill choices on their matching draft and queue text", () => {
+  const skill = { id: "a".repeat(64), name: "review", start: 3, end: 10 };
+  const state = {
+    drafts: { origin: "复查 $review" },
+    draftSkills: { origin: [skill] },
+    queuedDrafts: { origin: ["普通消息", "复查 $review"] },
+    queuedSkills: { origin: [[], [skill]] },
+  };
+  const ui = checkedUI(state);
+  assert.deepEqual(ui.draftSkills?.origin, [skill]);
+  assert.deepEqual(ui.queuedSkills?.origin, [[], [skill]]);
+  assert.throws(() => checkedUI({ ...state, drafts: { origin: "$other" } }));
+});
+test("editing equal skill names keeps the identity of the untouched occurrence", () => {
+  const first = { id: "a".repeat(64), name: "review", start: 0, end: 7 };
+  const second = { ...first, id: "b".repeat(64), start: 8, end: 15 };
+  const original = "$review $review";
+  const next = "$review";
+  assert.deepEqual(
+    editDraftSkills(
+      [first, second],
+      next,
+      draftEdit(original, next, undefined, 0),
+      -8,
+    ),
+    [{ ...first, id: second.id }],
+  );
+  const replaced = draftEdit(original, original, first, 7);
+  assert.deepEqual(editDraftSkills([first, second], original, replaced, 0), [
+    second,
+  ]);
+  const appended = "$reviewer $review";
+  assert.deepEqual(
+    editDraftSkills([first, second], appended, { start: 7, end: 7 }, 2),
+    [{ ...second, start: 10, end: 17 }],
+  );
+});
 test("repository identity supports canonical Windows drive/UNC forms, rejects foreign repo and devices", () => {
   const p = String.raw;
   assert(sameProject(p`C:\People\Agent`, p`\\?\C:\People\Agent`, "win32"));

@@ -124,6 +124,7 @@ async fn pipe_responses_progress_with_presentation_paused_then_committed_facts_d
         .unwrap();
     client
         .ask(Command::Start {
+            skills: vec![],
             input_id: "input".into(),
             text: "first question".into(),
         })
@@ -254,6 +255,7 @@ async fn eof_during_real_pending_ask_closes_broker_and_does_not_start_worker() {
         .unwrap();
     client
         .ask(Command::Start {
+            skills: vec![],
             input_id: "input".into(),
             text: "ask first".into(),
         })
@@ -308,6 +310,7 @@ async fn oversized_approval_is_not_silently_approved_and_does_not_strand_turn() 
         .unwrap();
     client
         .ask(Command::Start {
+            skills: vec![],
             input_id: "input".into(),
             text: "ask first".into(),
         })
@@ -466,6 +469,7 @@ async fn normal_fact_enqueued_and_not_written_does_not_pin_turn_polling() {
     peer.response(hi).await;
     let start = peer
         .command(Command::Start {
+            skills: vec![],
             input_id: "fixture-input".into(),
             text: "fixture-question".into(),
         })
@@ -560,6 +564,7 @@ async fn physical_saturation(end: SaturationEnd) {
     peer.response(hello).await;
     let start = peer
         .command(Command::Start {
+            skills: vec![],
             input_id: "fixture-input".into(),
             text: "fixture-question".into(),
         })

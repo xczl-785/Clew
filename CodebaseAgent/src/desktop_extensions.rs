@@ -5,7 +5,7 @@ use crate::{config_store::ConfigStore, desktop_data::display};
 use codebase_agent::{
     ConversationCatalog, JsonlThreadStore, RepositoryBinding, TurnCancellation, desktop_catalog,
     local_data_root::LocalDataRoot,
-    skills::{self, SkillCatalog, SkillSource},
+    skills::{self, SkillCatalog, SkillSelection, SkillSource},
     subagent_catalog::{SubagentCatalog, SubagentRecordState},
 };
 use serde_json::{Value, json};
@@ -51,10 +51,16 @@ fn skills_in(root: &LocalDataRoot, repo: &RepositoryBinding, home: &Path) -> Rep
     .map_err(|_| "skills_unavailable")?;
     let mut items: Vec<_> = catalog.entries().iter().map(|entry| {
         let p = &entry.package;
-        json!({"name":p.name().chars().take(180).collect::<String>(),
+        let origin = p.root().file_name().and_then(|name| name.to_str()).map(|name| {
+            name.chars().filter(|ch| !ch.is_control()).take(100).collect::<String>()
+        });
+        json!({"id":SkillSelection::from_entry(entry).reference_id(),
+            "name":p.name().chars().take(180).collect::<String>(),
+            "displayName":p.display_name().chars().take(128).collect::<String>(),
+            "shortDescription":p.short_description().chars().take(480).collect::<String>(),
             "description":p.short_description().chars().take(480).collect::<String>(),
             "source":match entry.source {SkillSource::System=>"system",SkillSource::User=>"user",SkillSource::Application=>"application",SkillSource::Project=>"project",SkillSource::Extra=>"extra"},
-            "enabled":entry.enabled,"implicit":p.allows_implicit_invocation()})
+            "origin":origin,"enabled":entry.enabled,"implicit":p.allows_implicit_invocation()})
     }).collect();
     items.sort_by(|a, b| {
         a["name"]
@@ -238,7 +244,12 @@ mod tests {
         assert!(entries.iter().all(|entry| entry["name"] == "cba-docs"));
         assert!(entries.iter().any(|entry| entry["source"] == "system"));
         assert!(entries.iter().any(|entry| entry["source"] == "project"));
-        // Existing GUI name-count admission therefore offers no ambiguous insertion.
+        assert_ne!(entries[0]["id"], entries[1]["id"]);
+        assert!(
+            entries
+                .iter()
+                .all(|entry| entry["id"].as_str().unwrap().len() == 64)
+        );
     }
 
     #[test]

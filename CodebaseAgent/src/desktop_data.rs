@@ -79,6 +79,12 @@ enum Query {
     Skills {
         repo: PathBuf,
     },
+    ProjectFileCandidates {
+        repo: PathBuf,
+        query: String,
+        #[serde(rename = "includeIgnored")]
+        include_ignored: Option<bool>,
+    },
     ChildAgents {
         repo: PathBuf,
         id: String,
@@ -481,6 +487,11 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             }))
         }
         Query::Skills { repo } => crate::desktop_extensions::skills(root, &binding(&repo)?),
+        Query::ProjectFileCandidates {
+            repo,
+            query,
+            include_ignored,
+        } => project_file_candidates(root, &repo, &query, include_ignored.unwrap_or(false)),
         Query::ChildAgents { repo, id } => {
             crate::desktop_extensions::children(root, &binding(&repo)?, &id)
         }
@@ -622,6 +633,50 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             model_setup::restore(root, repo.as_deref(), &version)
         }
     }
+}
+
+fn project_file_candidates(
+    root: &LocalDataRoot,
+    repo: &Path,
+    query: &str,
+    include_ignored: bool,
+) -> Reply {
+    use codebase_agent::file_search::{FileSearchError, MAXIMUM_QUERY_CHARACTERS};
+
+    if query.chars().count() > MAXIMUM_QUERY_CHARACTERS
+        || query
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace())
+    {
+        return Err("invalid_file_query");
+    }
+    if query.is_empty() {
+        return Ok(json!({"status":"empty","items":[]}));
+    }
+    let repo = exact_binding(repo)?;
+    let store = config_store(root, Some(repo.root()))?;
+    let Ok(source) = crate::model_runtime::preview_file_search_source(repo, root, store.path())
+    else {
+        return Ok(json!({"status":"restricted","items":[]}));
+    };
+    let index = match source.scan_with_ignored(&TurnCancellation::new(), include_ignored) {
+        Ok(index) => index,
+        Err(FileSearchError::Repository(_)) => {
+            return Ok(json!({"status":"restricted","items":[]}));
+        }
+        Err(FileSearchError::Cancelled) => return Ok(json!({"status":"failed","items":[]})),
+    };
+    let status = if index.truncated || index.ignore_rules_incomplete || index.skipped_entries > 0 {
+        "limited"
+    } else {
+        "ready"
+    };
+    let items = index
+        .search(query, 8)
+        .into_iter()
+        .map(|item| json!({"path":item.path, "isDirectory":item.is_directory}))
+        .collect::<Vec<_>>();
+    Ok(json!({"status":status, "items":items}))
 }
 
 fn set_archive(root: &LocalDataRoot, repo: &Path, id: &str, archived: bool) -> Reply {

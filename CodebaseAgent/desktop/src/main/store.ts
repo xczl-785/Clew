@@ -12,6 +12,7 @@ import {
 import path from "node:path";
 import { projectPathIdentity } from "./identity.ts";
 import { checkedLastView } from "../continuity.ts";
+import { checkedDraftSkills, type DraftSkill } from "../draft-skills.ts";
 import type { Project, ShellUI } from "../shared.ts";
 
 type Disk = { projects: Project[]; removedProjects: string[]; ui: ShellUI };
@@ -84,6 +85,43 @@ export function checkedUI(v: unknown, includeNotifications = true): ShellUI {
       q[k] = lines.slice();
     }
     out.queuedDrafts = q;
+  }
+  if (o.draftSkills !== undefined) {
+    const value = o.draftSkills;
+    if (
+      !value ||
+      typeof value !== "object" ||
+      Array.isArray(value) ||
+      Object.keys(value).length > 256
+    )
+      throw Error("invalid_draft_skills");
+    const saved: Record<string, DraftSkill[]> = Object.create(null);
+    for (const [key, list] of Object.entries(value)) {
+      const text = out.drafts[key];
+      if (text === undefined) throw Error("invalid_draft_skills");
+      const checked = checkedDraftSkills(text, list);
+      if (checked.length) saved[key] = checked;
+    }
+    out.draftSkills = saved;
+  }
+  if (o.queuedSkills !== undefined) {
+    const value = o.queuedSkills;
+    if (
+      !value ||
+      typeof value !== "object" ||
+      Array.isArray(value) ||
+      Object.keys(value).length > 256
+    )
+      throw Error("invalid_queued_skills");
+    const saved: Record<string, DraftSkill[][]> = Object.create(null);
+    for (const [key, list] of Object.entries(value)) {
+      const texts = out.queuedDrafts?.[key];
+      if (!texts || !Array.isArray(list) || list.length !== texts.length)
+        throw Error("invalid_queued_skills");
+      const checked = texts.map((text, i) => checkedDraftSkills(text, list[i]));
+      if (checked.some((items) => items.length)) saved[key] = checked;
+    }
+    out.queuedSkills = saved;
   }
   for (const field of ["threadLabels", "projectLabels"] as const) {
     if (o[field] === undefined) continue;

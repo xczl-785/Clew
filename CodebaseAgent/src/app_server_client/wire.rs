@@ -42,11 +42,15 @@ pub enum Command {
     Start {
         input_id: String,
         text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        skills: Vec<SkillReference>,
     },
     Steer {
         turn: u64,
         input_id: String,
         text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        skills: Vec<SkillReference>,
     },
     Interrupt {
         turn: u64,
@@ -56,6 +60,13 @@ pub enum Command {
         decision: HumanDecision,
     },
     Close,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkillReference {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

@@ -351,6 +351,7 @@ async fn start(client: &Client, prompt: &str) {
         "start command",
         QUICK,
         client.request(Command::Start {
+            skills: vec![],
             input_id: format!("fixture-input-{prompt}"),
             text: prompt.to_owned(),
         }),

@@ -295,11 +295,21 @@ function releaseDataSlot() {
 export async function query(
   file: string,
   request: Obj,
-  options: { timeoutMs?: number; immediate?: boolean } = {},
+  options: {
+    timeoutMs?: number;
+    immediate?: boolean;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<unknown> {
   await dataSlot(options.immediate === true);
   try {
-    return await runQuery(file, request, options.timeoutMs ?? 30_000);
+    options.signal?.throwIfAborted();
+    return await runQuery(
+      file,
+      request,
+      options.timeoutMs ?? 30_000,
+      options.signal,
+    );
   } finally {
     releaseDataSlot();
   }
@@ -323,6 +333,7 @@ function runQuery(
   file: string,
   request: Obj,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<unknown> {
   const stdin = Buffer.from(JSON.stringify(request) + "\n", "utf8");
   if (stdin.length > 65_536) {
@@ -338,10 +349,14 @@ function runQuery(
       parts: Buffer[] = [];
     let bytes = 0,
       settled = false;
+    const abort = () => {
+      child.kill();
+    };
     const settle = (f: () => void) => {
       if (!settled) {
         settled = true;
         clearTimeout(timer);
+        signal?.removeEventListener("abort", abort);
         f();
       }
     };
@@ -363,12 +378,14 @@ function runQuery(
     child.on("close", (status) =>
       settle(() => {
         try {
+          signal?.throwIfAborted();
           resolve(dataReply(parts, status));
         } catch (e) {
           reject(e);
         }
       }),
     );
+    signal?.addEventListener("abort", abort, { once: true });
     // Short lived private pipe only, never argv, env, ShellUI, or diagnostics.
     // Node/structured-clone may make transient copies; do not promise wiping
     // their internal memory. Clear the buffer we do own after use.

@@ -344,6 +344,7 @@ async fn start(client: &Client, prompt: &str) {
     let result = bounded(
         "start",
         client.request(Command::Start {
+            skills: vec![],
             input_id: format!("fixture-{prompt}"),
             text: prompt.to_owned(),
         }),

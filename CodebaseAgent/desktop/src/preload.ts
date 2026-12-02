@@ -20,6 +20,7 @@ const api: DesktopAPI = {
   childHistory: (...a) => call("childHistory", ...a),
   chooseReference: (...a) => call("chooseReference", ...a),
   fileCandidates: (...a) => call("fileCandidates", ...a),
+  projectFileCandidates: (...a) => call("projectFileCandidates", ...a),
   renameThread: (...a) => call("renameThread", ...a),
   setPermission: (...a) => call("setPermission", ...a),
   setReasoning: (...a) => call("setReasoning", ...a),
