@@ -25,7 +25,18 @@ pub(crate) fn skills(root: &LocalDataRoot, repo: &RepositoryBinding) -> Reply {
     skills_in(root, repo, &home)
 }
 
-fn skills_in(root: &LocalDataRoot, repo: &RepositoryBinding, home: &Path) -> Reply {
+fn skill_context(
+    root: &LocalDataRoot,
+    repo: &RepositoryBinding,
+    home: &Path,
+) -> Result<
+    (
+        ConfigStore,
+        crate::config_store::ConfigSnapshot,
+        SkillCatalog,
+    ),
+    &'static str,
+> {
     let path = root.config_path();
     if fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file() || m.len() > 4 * 1024 * 1024) {
         return Err("protected_path");
@@ -49,6 +60,11 @@ fn skills_in(root: &LocalDataRoot, repo: &RepositoryBinding, home: &Path) -> Rep
         &TurnCancellation::new(),
     )
     .map_err(|_| "skills_unavailable")?;
+    Ok((store, snapshot, catalog))
+}
+
+fn skills_in(root: &LocalDataRoot, repo: &RepositoryBinding, home: &Path) -> Reply {
+    let (_, snapshot, catalog) = skill_context(root, repo, home)?;
     let mut items: Vec<_> = catalog.entries().iter().map(|entry| {
         let p = &entry.package;
         let origin = p.root().file_name().and_then(|name| name.to_str()).map(|name| {
@@ -69,8 +85,46 @@ fn skills_in(root: &LocalDataRoot, repo: &RepositoryBinding, home: &Path) -> Rep
             .then_with(|| a["source"].as_str().cmp(&b["source"].as_str()))
     });
     Ok(
-        json!({"items":items,"complete":catalog.is_complete(),"diagnosticCount":catalog.diagnostics().len()}),
+        json!({"version":snapshot.desktop_revision(),"items":items,"complete":catalog.is_complete(),"diagnosticCount":catalog.diagnostics().len()}),
     )
+}
+
+pub(crate) fn set_skill_enabled(
+    root: &LocalDataRoot,
+    repo: &RepositoryBinding,
+    id: &str,
+    enabled: bool,
+    version: &str,
+) -> Reply {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .map(PathBuf::from)
+        .ok_or("home_unavailable")?;
+    set_skill_enabled_in(root, repo, &home, id, enabled, version)
+}
+fn set_skill_enabled_in(
+    root: &LocalDataRoot,
+    repo: &RepositoryBinding,
+    home: &Path,
+    id: &str,
+    enabled: bool,
+    version: &str,
+) -> Reply {
+    let (store, snapshot, catalog) = skill_context(root, repo, home)?;
+    if snapshot.desktop_revision() != version {
+        return Err("version_conflict");
+    }
+    let identity = catalog
+        .entries()
+        .iter()
+        .map(SkillSelection::from_entry)
+        .find(|selection| selection.reference_id() == id)
+        .ok_or("skill_selection_unavailable")?
+        .id;
+    let mut manager = crate::model_management::ModelManagement::new_desktop(store, snapshot);
+    manager
+        .set_skill_enabled(identity, enabled)
+        .map_err(|_| "settings_unavailable")?;
+    skills_in(root, repo, home)
 }
 
 fn selected_children(
@@ -226,6 +280,62 @@ mod tests {
             !result
                 .to_string()
                 .contains(&f.base.to_string_lossy().to_string())
+        );
+    }
+    #[test]
+    fn skill_toggle_uses_exact_identity_and_rejects_stale_version() {
+        let f = Fixture::new();
+        let owner = f.repo.root().join(".agents/skills/cba-docs");
+        fs::create_dir_all(&owner).unwrap();
+        fs::write(
+            owner.join("SKILL.md"),
+            "---\nname: cba-docs\ndescription: Project docs\n---\nBody",
+        )
+        .unwrap();
+        let before = skills_in(&f.root, &f.repo, &f.home).unwrap();
+        let item = before["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["source"] == "project")
+            .unwrap();
+        let id = item["id"].as_str().unwrap();
+        let version = before["version"].as_str().unwrap();
+        let result = set_skill_enabled_in(&f.root, &f.repo, &f.home, id, false, version).unwrap();
+        assert!(
+            result["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["source"] == "system")
+                .unwrap()["enabled"]
+                == true
+        );
+        assert!(
+            result["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["source"] == "project")
+                .unwrap()["enabled"]
+                == false
+        );
+        assert_eq!(
+            set_skill_enabled_in(&f.root, &f.repo, &f.home, id, true, version).unwrap_err(),
+            "version_conflict"
+        );
+        let version = result["version"].as_str().unwrap();
+        assert_eq!(
+            set_skill_enabled_in(&f.root, &f.repo, &f.home, "wrong", true, version).unwrap_err(),
+            "skill_selection_unavailable"
+        );
+        let result = set_skill_enabled_in(&f.root, &f.repo, &f.home, id, true, version).unwrap();
+        assert!(
+            result["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|s| s["enabled"] == true)
         );
     }
     #[test]

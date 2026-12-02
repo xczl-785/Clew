@@ -227,8 +227,15 @@ pub trait ToolExecutor {
         None
     }
 
-    /// The same current declarations available to a root model request.
-    /// Reading this snapshot never starts a server or loads configuration.
+    /// Names in this session's live MCP publication, filtered by its permissions.
+    /// This is not a record of declarations already sent to a model sample.
+    /// Reading it never starts a server or loads configuration.
+    fn mcp_published_tools_view(
+        &self,
+    ) -> Option<std::sync::Arc<dyn Fn() -> Vec<String> + Send + Sync>> {
+        None
+    }
+
     fn mcp_published_tools(&self) -> Vec<String> {
         Vec::new()
     }
@@ -982,6 +989,13 @@ impl ToolExecutor for ToolRegistry {
         let source = self.mcp_source.clone()?;
         self.approvals.as_ref()?;
         Some(std::sync::Arc::new(move || mcp.runtime_status(&source)))
+    }
+
+    fn mcp_published_tools_view(
+        &self,
+    ) -> Option<std::sync::Arc<dyn Fn() -> Vec<String> + Send + Sync>> {
+        let registry = self.clone();
+        Some(std::sync::Arc::new(move || registry.mcp_published_tools()))
     }
 
     fn mcp_published_tools(&self) -> Vec<String> {

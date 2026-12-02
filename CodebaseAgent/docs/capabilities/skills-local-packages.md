@@ -36,7 +36,7 @@ Agent每Turn补扫、失效后的Step边界刷新及压缩最终核对服从同�
 
 `SkillsRefreshUi`持有单个可取消Future，空闲tick轮询而不await扫描；活动Turn交Agent处理，忙时排队。只有实际接纳后提示完成，不完整/失败同revision不反复提交；切换、重绑定及开始Turn取消旧UI任务，runtime继续监督worker。last-good、not-ready和unverified状态及刷新反馈有简繁英文案。新会话自动首条与队列启动在首次目录扫描完成后再预检，已有目录的后台刷新不阻塞自动提交；不完整扫描仍按原错误处理。
 
-Desktop `desktop-data`的`skills`查询也走相同catalog，投影`source=system`并显示“系统内置”，不返回正文。唯一`cba-docs`可按现有普通`$name`插入并提交；同名时GUI保留来源并禁止歧义快捷插入，不新增结构化身份协议。TUI精确候选及底层`read_skill`规范路径仍可选对具体包；不能把GUI裸名称选择说成已支持精确路径选择。
+Desktop `desktop-data` 的 `skills` 查询走相同 catalog，不返回正文。输入框 `$` 候选携带精确身份；目录弹窗的普通 `$name` 快捷插入仅允许唯一可用名称，两者不能混称。目录内按完整身份启停并写入 TUI 同一策略，配置版本不匹配拒绝；同名包不会一起禁用。「清除草稿技能引用」只移除仍与已绑定范围匹配的引用，普通文本保留。目录重读不代表会话接纳；「刷新当前会话技能」在空闲时使用原会话执行域刷新，运行中记为待安全边界采用，不假报完成。保存策略成功但会话更新失败时明确显示「已保存、当前会话未采用」，不假称回滚。见[桌面设置对齐证据](evidence/desktop-tui-parity-settings.md)。
 
 ## 证据入口与限制
 

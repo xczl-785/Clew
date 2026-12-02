@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Dialog, Icon } from "./parts";
 import type { History } from "../shared";
 import "./extensions.css";
+import { Skills } from "./SkillsPanel";
 
 type Skill = {
   name: string;
@@ -28,7 +29,7 @@ const states: Record<string, string> = {
   legacy: "历史记录",
   unavailable: "记录不可用",
 };
-function useLoad<T>(
+export function useLoad<T>(
   fetch: () => Promise<T>,
   deps: (string | number)[],
 ): Load<T> {
@@ -50,7 +51,7 @@ function useLoad<T>(
   }, [key]);
   return s?.key === key ? s.result : { loading: true };
 }
-function Pending({
+export function Pending({
   error,
   retry,
   topic,
@@ -75,7 +76,13 @@ function Pending({
     </p>
   );
 }
-function Refresh({ busy, action }: { busy: boolean; action: () => void }) {
+export function Refresh({
+  busy,
+  action,
+}: {
+  busy: boolean;
+  action: () => void;
+}) {
   return (
     <button
       type="button"
@@ -86,115 +93,6 @@ function Refresh({ busy, action }: { busy: boolean; action: () => void }) {
       <Icon n="refresh" size={14} />
       刷新
     </button>
-  );
-}
-function Skills({
-  pid,
-  insert,
-}: {
-  pid: string;
-  insert?: (text: string) => boolean;
-}) {
-  const [epoch, refresh] = useState(0),
-    [q, query] = useState(""),
-    [insertProblem, setInsertProblem] = useState(false);
-  const retry = () => refresh((n) => n + 1),
-    res = useLoad<Catalog>(() => window.cba.skills(pid), [pid, epoch]);
-  const data = "value" in res ? res.value : null,
-    needle = q.trim().toLocaleLowerCase(),
-    rows =
-      data?.items.filter((s) =>
-        (s.name + " " + s.description).toLocaleLowerCase().includes(needle),
-      ) ?? [];
-  // Use the full result, not the search subset. A projected 180-character
-  // name may have been truncated by desktop-data, so it cannot be inserted.
-  const nameCounts = new Map<string, number>();
-  if (data?.complete && data.diagnosticCount === 0)
-    for (const skill of data.items)
-      nameCounts.set(skill.name, (nameCounts.get(skill.name) ?? 0) + 1);
-  const canInsert = (skill: Skill) =>
-    !!insert &&
-    skill.enabled &&
-    skill.name.length < 180 &&
-    skill.name === skill.name.trim() &&
-    /^[A-Za-z][A-Za-z0-9_-]*$/.test(skill.name) &&
-    nameCounts.get(skill.name) === 1;
-  return (
-    <div className="ext-body ext-surface">
-      <div className="ext-toolbar">
-        <label className="search-box">
-          <Icon n="search" size={16} />
-          <input
-            data-dialog-focus
-            placeholder="查找技能"
-            aria-label="查找技能"
-            value={q}
-            onChange={(e) => query(e.target.value)}
-          />
-        </label>
-        <Refresh busy={"loading" in res} action={retry} />
-      </div>
-      {insertProblem && (
-        <p className="ext-notice ext-state" role="status">
-          草稿已变化，请重新打开技能目录后再插入。
-        </p>
-      )}
-      {!data ? (
-        <Pending error={"error" in res} retry={retry} topic="技能" />
-      ) : (
-        <>
-          {(!data.complete || data.diagnosticCount > 0) && (
-            <p className="ext-notice ext-warning">
-              部分技能无法读取
-              {data.diagnosticCount > 0
-                ? "（" + data.diagnosticCount + " 条诊断）"
-                : ""}
-              。
-            </p>
-          )}
-          {rows.length === 0 ? (
-            <p className="ext-notice ext-state">
-              {data.items.length
-                ? "没有匹配的技能。"
-                : "没有发现已配置的技能。"}
-            </p>
-          ) : (
-            <ul className="ext-list">
-              {rows.map((s, i) => (
-                <li key={i}>
-                  <div className="ext-item">
-                    <strong>{s.name}</strong>
-                    <div className="ext-tags">
-                      <span>{skillSourceLabel(s.source)}</span>
-                      <span>
-                        {!s.enabled
-                          ? "已禁用"
-                          : s.implicit
-                            ? "允许自动使用"
-                            : "仅显式调用"}
-                      </span>
-                      {canInsert(s) && (
-                        <button
-                          className="link ext-skill-insert"
-                          type="button"
-                          aria-label={"插入 $" + s.name}
-                          onClick={() =>
-                            setInsertProblem(!insert?.("$" + s.name))
-                          }
-                        >
-                          插入
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  {s.description && <p>{s.description}</p>}
-                </li>
-              ))}
-            </ul>
-          )}
-        </>
-      )}
-    </div>
   );
 }
 function ChildLog({
@@ -499,8 +397,12 @@ export function SkillsCatalog({
   projectId,
   close,
   insert,
+  clear,
+  sessionId,
 }: {
   projectId: string;
+  clear?: () => void;
+  sessionId?: string;
   close: () => void;
   insert?: (text: string) => boolean;
 }) {
@@ -515,7 +417,13 @@ export function SkillsCatalog({
           : "查看当前项目发现的技能及其启用状态。"
       }
     >
-      <Skills key={projectId} pid={projectId} insert={insert} />
+      <Skills
+        key={projectId}
+        pid={projectId}
+        insert={insert}
+        clear={clear}
+        sessionId={sessionId}
+      />
     </Dialog>
   );
 }

@@ -93,6 +93,7 @@ try {
         receiver = listener;
         return () => {};
       },
+      desktopSources: async () => ({ platform: "darwin", sources: [] }),
       settings: async () => modelSettings,
       modelSettings: async () => modelSettings,
       fileCandidates: async () => ({ status: "empty", items: [] }),
@@ -117,6 +118,10 @@ try {
           },
         });
       },
+      mcpPublishedTools: async (id) => ({
+        tools:
+          mock.status[id]?.state === "ready" ? ["mcp__fixture__lookup"] : [],
+      }),
       mcpSettings: async () => snapshot(),
       mcpRuntimeStatus: async (id) => {
         mock.reads.push(id);
@@ -242,6 +247,10 @@ try {
   await status("pending");
   await setState("alpha", { state: "ready" });
   await status("ready");
+  await page
+    .getByRole("region", { name: "当前会话 MCP 工具" })
+    .getByText("mcp__fixture__lookup", { exact: true })
+    .waitFor();
   await by("mcp-runtime-status")
     .getByText("当前会话已连接 MCP 服务并更新工具目录。", { exact: true })
     .waitFor();
@@ -255,6 +264,10 @@ try {
   await by("thread-alpha").click();
   await openSettings();
   await status("ready");
+  await page
+    .getByRole("region", { name: "当前会话 MCP 工具" })
+    .getByText("mcp__fixture__lookup", { exact: true })
+    .waitFor();
   await closeSettings();
   await page.evaluate(() => {
     window.mcpFixture.invalid = true;

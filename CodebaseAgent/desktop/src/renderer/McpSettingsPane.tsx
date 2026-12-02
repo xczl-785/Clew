@@ -1,3 +1,4 @@
+import { useI18n } from "./i18n";
 import {
   type FormEvent,
   useEffect,
@@ -916,6 +917,7 @@ export function McpSettingsPane({
   sessionId?: string;
   onWriting: (writing: boolean) => void;
 }) {
+  const t = useI18n();
   const api = window.cba;
   const [snapshot, setSnapshot] = useState<McpSettings>();
   const [pending, setPending] = useState<Pending | undefined>("read");
@@ -926,6 +928,7 @@ export function McpSettingsPane({
     revision?: string;
     generation: number;
     status?: McpRuntimeStatus;
+    tools?: string[];
   }>();
   const [runtimeRevision, refreshRuntime] = useState(0);
   const [checks, setChecks] = useState<Check[]>([]);
@@ -948,13 +951,21 @@ export function McpSettingsPane({
     let timer: number | undefined;
     const read = async () => {
       let status: McpRuntimeStatus | undefined;
+      let tools: string[] | undefined;
       try {
         status = await api.mcpRuntimeStatus(sessionId);
+        tools = (await api.mcpPublishedTools(sessionId)).tools;
       } catch {
         // A detached session has no runtime claim, even if settings loaded.
       }
       if (disposed) return;
-      setRuntime({ sessionId, revision, generation: runtimeRevision, status });
+      setRuntime({
+        sessionId,
+        revision,
+        generation: runtimeRevision,
+        status,
+        tools,
+      });
       timer = window.setTimeout(() => void read(), 750);
     };
     void read();
@@ -1296,6 +1307,46 @@ export function McpSettingsPane({
             </p>
           )}
       </header>
+      {!editor && sessionId && (
+        <section className="cba-settings-area" aria-label="当前会话 MCP 工具">
+          <h3>
+            {t(
+              "当前会话已发布的工具",
+              "Tools published in this session",
+              "目前工作階段已發布的工具",
+            )}
+          </h3>
+          <p>
+            {t(
+              "这是运行时已发布的可调用目录，不等于模型此刻上下文中可见的全部声明；审批和权限仍按实际调用判断。查看不会连接、发现或执行工具。",
+              "This is the runtime-published callable catalog, not a record of every declaration in the model’s current context. Approval and permission checks still apply. Viewing it does not connect, discover or execute tools.",
+              "這是執行時已發布的可呼叫目錄，不等於模型此刻上下文中可見的全部宣告；審批和權限仍按實際呼叫判斷。查看不會連接、探索或執行工具。",
+            )}
+          </p>
+          {runtime?.sessionId !== sessionId ||
+          runtime?.revision !== revision ||
+          runtime?.generation !== runtimeRevision ||
+          runtime.tools === undefined ? (
+            <p role="status">
+              {t(
+                "运行时目录暂不可用。",
+                "Runtime catalog is unavailable.",
+                "執行時目錄暫不可用。",
+              )}
+            </p>
+          ) : runtime.tools.length ? (
+            <ul>
+              {runtime.tools.map((name) => (
+                <li key={name}>
+                  <code>{name}</code>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>当前会话尚未发布 MCP 工具。</p>
+          )}
+        </section>
+      )}
       {!editor && (
         <section
           className="cba-settings-area cba-mcp-list"

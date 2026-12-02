@@ -41,6 +41,12 @@ pub enum Command {
     PermissionState,
     /// Read the live MCP publication state without performing discovery.
     McpRuntimeStatus,
+    McpPublishedTools,
+    RefreshSkills,
+    SetSkillPolicy {
+        id: String,
+        enabled: bool,
+    },
     SetPermissionMode {
         mode: crate::approvals::ApprovalMode,
         version: u64,

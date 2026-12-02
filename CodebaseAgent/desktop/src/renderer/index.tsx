@@ -88,6 +88,7 @@ import {
   MAX_DRAFT_SKILLS,
   type DraftRange,
   type DraftSkill,
+  clearDraftSkills,
 } from "../draft-skills";
 import { InlineSkills } from "./InlineSkills";
 import "./style.css";
@@ -3650,6 +3651,22 @@ function App() {
         <SkillsCatalog
           key={p.id + ":" + sel}
           projectId={p.id}
+          sessionId={visibleView?.sid}
+          clear={() => {
+            if (!visibleView || !dk || visibleView.archiveState === "archived")
+              return;
+            setLocal((old) =>
+              withDraft(
+                old,
+                dk,
+                clearDraftSkills(
+                  old.drafts[dk] ?? "",
+                  old.draftSkills?.[dk] ?? [],
+                ),
+                [],
+              ),
+            );
+          }}
           close={() => dialog("")}
           insert={
             canInsertSkill

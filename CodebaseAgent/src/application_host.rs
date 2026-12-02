@@ -314,6 +314,12 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
         self.agent.effective_permissions_snapshot()
     }
 
+    pub(crate) fn mcp_published_tools_view(
+        &self,
+    ) -> Option<std::sync::Arc<dyn Fn() -> Vec<String> + Send + Sync>> {
+        self.agent.mcp_published_tools_view()
+    }
+
     pub(crate) fn mcp_published_tools(&self) -> Vec<String> {
         self.agent.mcp_published_tools()
     }

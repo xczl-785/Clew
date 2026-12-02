@@ -1,3 +1,4 @@
+import { translate } from "./i18n";
 import {
   useEffect,
   useId,
@@ -16,6 +17,7 @@ import { Dialog } from "./parts";
 import { ProtectedKeyField } from "./ProtectedKeyField";
 import { ManageSiwcUsage } from "./rich";
 import "./model-management.css";
+import { ChatgptAccountPanel } from "./ChatgptAccountPanel";
 
 // Source: the user's Ariadne ModelServices / ModelSettings components. Desktop
 // adapts IPC and protected input; saving never implicitly starts network work.
@@ -923,6 +925,7 @@ function ModelVisibilityGroup({
   toggle,
   manage,
   probe,
+  automaticBudget,
 }: {
   service: Service;
   title: string;
@@ -935,6 +938,7 @@ function ModelVisibilityGroup({
   toggle: (profile: Profile) => void;
   manage: (profile?: Profile) => void;
   probe: (profile: Profile) => void;
+  automaticBudget: (profile: Profile) => void;
 }) {
   const id = useId();
   const refreshButton = useRef<HTMLButtonElement>(null);
@@ -1022,6 +1026,38 @@ function ModelVisibilityGroup({
                     ) : null}
                   </div>
                   <div className="model-row-actions">
+                    {!isCustom && (
+                      <button
+                        type="button"
+                        className="plain"
+                        disabled={
+                          busy ||
+                          (profile.contextMode === "auto" &&
+                            profile.compactThresholdMode === "auto")
+                        }
+                        onClick={() => automaticBudget(profile)}
+                        aria-label={`${translate("使用自动预算", "Use automatic budget", "使用自動預算")}：${label}`}
+                        title={translate(
+                          "与 TUI 一致，按该服务的可信模型容量采用自动上下文与压缩阈值；不发送模型请求。",
+                          "Use the same trusted model capacity and automatic compaction budget as TUI; no model request is sent.",
+                          "與 TUI 一致，按此服務的可信模型容量採用自動上下文與壓縮閾值；不傳送模型請求。",
+                        )}
+                      >
+                        {profile.contextMode === "auto" &&
+                        profile.compactThresholdMode === "auto"
+                          ? translate(
+                              "自动预算",
+                              "Automatic budget",
+                              "自動預算",
+                            )
+                          : translate(
+                              "使用自动预算",
+                              "Use automatic budget",
+                              "使用自動預算",
+                            )}
+                      </button>
+                    )}
+
                     {isCustom ? (
                       <>
                         <button
@@ -1645,6 +1681,17 @@ export function ModelManagement({
                     "这次测试已收到有效回复。设置和对话记录未改动。",
                   )
                 }
+                automaticBudget={(profile) =>
+                  void run(
+                    () =>
+                      window.cba.modelProfileAction(
+                        projectId,
+                        snapshot.version,
+                        { profileId: profile.id, action: "automaticBudget" },
+                      ),
+                    "已采用自动预算。当前运行中的会话不重建。",
+                  )
+                }
                 toggle={(profile) =>
                   void run(() =>
                     window.cba.modelProfileAction(projectId, snapshot.version, {
@@ -1673,6 +1720,14 @@ export function ModelManagement({
               aria-label="服务"
               hidden={section !== "services"}
             >
+              <ChatgptAccountPanel
+                projectId={projectId}
+                snapshot={snapshot}
+                accepted={(state) => {
+                  setSnapshot(state);
+                  accepted(state);
+                }}
+              />
               <div className="model-service-list">
                 <h3>已连接</h3>
                 {snapshot.services.filter(connected).map((s) => row(s))}

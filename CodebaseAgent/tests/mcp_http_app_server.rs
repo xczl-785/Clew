@@ -24,6 +24,7 @@ const WIRE: &str = "2025-11-25";
 const SESSION_CANARY: &str = "private-mcp-session-fixture-4d1";
 const SERVICE_ERROR_CANARY: &str = "fixture transport diagnostic must stay private";
 const TOOL: &str = "mcp__fixture__lookup";
+const DISPATCH: &str = "call_mcp_tool";
 const HIDDEN_TOOL: &str = "mcp__fixture__unselected";
 const OUTPUT: &str = "W1_MCP_CALL_CONSUMED_BY_REAL_MODEL_REQUEST";
 const DONE: &str = "Fixture turn finished";
@@ -157,41 +158,37 @@ async fn model_with_schema(
         assert_eq!(req.path, "/v1/chat/completions");
         assert_eq!(req.body["stream"], true, "real CBA default streaming shape");
         let messages = req.body["messages"].as_array().unwrap();
-        let for_tool = messages.last().is_some_and(|m| m["role"] == "tool");
+        let for_tool = messages.iter().rev().find(|m| m["role"] != "system").is_some_and(|m| m["role"] == "tool");
         let names: Vec<_> = req.body["tools"]
             .as_array()
             .unwrap()
             .iter()
             .filter_map(|item| item["function"]["name"].as_str())
             .collect();
+        // Custom Chat keeps a fixed top-level dispatcher. Exact MCP targets
+        // and their original schemas are incremental host World State data.
+        assert_eq!(names.iter().filter(|name| **name == DISPATCH).count(), 1);
+        assert!(!names.iter().any(|name| name.starts_with("mcp__")));
+        let mut published = std::collections::BTreeMap::new();
+        for message in messages {
+            if message["role"] != "system" { continue; }
+            let Some(content) = message["content"].as_str() else { continue; };
+            if !content.starts_with("Host MCP catalog update.") { continue; }
+            let delta: Value = serde_json::from_str(content.split_once('\n').unwrap().1).unwrap();
+            for removed in delta["removed"].as_array().unwrap() {
+                published.remove(removed.as_str().unwrap());
+            }
+            for item in delta["added_or_changed"].as_array().unwrap() {
+                published.insert(item["name"].as_str().unwrap().to_owned(), item["parameters"].clone());
+            }
+        }
         match expected {
             Some(alias) if !for_tool => {
-                let entries: Vec<_> = req.body["tools"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .filter(|t| t["function"]["name"] == alias)
-                    .collect();
-                assert_eq!(
-                    entries.len(),
-                    1,
-                    "model must see just one stable matching MCP ToolSpec"
-                );
-                assert_eq!(entries[0]["function"]["parameters"], input_schema);
-                assert_eq!(
-                    names
-                        .iter()
-                        .filter(|n| n.starts_with("mcp__"))
-                        .copied()
-                        .collect::<Vec<_>>(),
-                    [alias]
-                );
+                assert_eq!(published.len(), 1, "exact selected MCP target in host World State");
+                assert_eq!(published.get(alias), Some(&input_schema), "original schema survives dispatcher projection");
             }
-            Some(alias) => assert!(
-                names.iter().all(|n| !n.starts_with("mcp__") || *n == alias),
-                "a retired catalog may be missing, not replaced by other MCP tools",
-            ),
-            None => assert!(!names.iter().any(|n| n.starts_with("mcp__"))),
+            Some(alias) => assert!(published.keys().all(|name| name == alias), "retired catalog may disappear but cannot gain unselected aliases"),
+            None => assert!(published.is_empty(), "denied/disabled target is not published"),
         }
         let user = messages.iter().rev().find(|m| m["role"] == "user").unwrap();
         let prompt = user["content"].as_str().unwrap();
@@ -201,7 +198,7 @@ async fn model_with_schema(
             (
                 json!({"role":"assistant","tool_calls":[{
                     "index":0,"id":format!("provider-{prompt}"),"type":"function",
-                    "function":{"name":invoke,"arguments":json!({"query":prompt}).to_string()}
+                    "function":{"name":DISPATCH,"arguments":json!({"tool":invoke,"arguments":{"query":prompt}}).to_string()}
                 }]}),
                 "tool_calls",
             )
@@ -450,7 +447,11 @@ fn tool_reply(model: &Server, prompt: &str) -> Value {
         .into_iter()
         .find(|r| {
             let messages = r.body["messages"].as_array().unwrap();
-            messages.last().is_some_and(|m| m["role"] == "tool")
+            messages
+                .iter()
+                .rev()
+                .find(|m| m["role"] != "system")
+                .is_some_and(|m| m["role"] == "tool")
                 && messages
                     .iter()
                     .rev()
@@ -462,7 +463,9 @@ fn tool_reply(model: &Server, prompt: &str) -> Value {
     let item = request.body["messages"]
         .as_array()
         .unwrap()
-        .last()
+        .iter()
+        .rev()
+        .find(|m| m["role"] == "tool")
         .unwrap()
         .clone();
     assert_eq!(item["tool_call_id"], format!("provider-{prompt}"));
@@ -483,10 +486,10 @@ fn pair(log: &[Value], thread: &str, request: &Value, prompt: &str, is_error: bo
     assert_eq!(batch["thread_id"], thread);
     assert_eq!(batch["turn_id"], request["turn"]);
     assert_eq!(call["call_id"], request["call"]);
-    assert_eq!(call["tool_name"], TOOL);
+    assert_eq!(call["tool_name"], DISPATCH);
     assert_eq!(
         serde_json::from_str::<Value>(call["arguments"].as_str().unwrap()).unwrap(),
-        json!({"query":prompt})
+        json!({"tool":TOOL,"arguments":{"query":prompt}})
     );
     let outputs: Vec<_> = log
         .iter()
@@ -510,8 +513,11 @@ fn pair(log: &[Value], thread: &str, request: &Value, prompt: &str, is_error: bo
 }
 fn check_ask(req: &Value, prompt: &str) {
     assert_private(&req.to_string());
-    assert_eq!(req["tool"], TOOL);
-    assert_eq!(req["arguments"], json!({"query":prompt}));
+    assert_eq!(req["tool"], DISPATCH);
+    assert_eq!(
+        req["arguments"],
+        json!({"tool":TOOL,"arguments":{"query":prompt}})
+    );
     let reason = req["reason"].as_str().unwrap();
     assert!(reason.contains("fixture") && reason.contains("lookup"));
     assert!(
@@ -535,8 +541,20 @@ async fn http_mcp_discovery_manual_approval_and_history_through_real_stdio() {
         "opening an idle app-server must not discover remote tools"
     );
 
+    assert!(client.request(Command::McpPublishedTools).await.is_err());
+    assert_eq!(peer.accepted(), 0, "publication read cannot discover MCP");
     start(&client, "allow").await;
     let a = approved_frame(&mut client).await;
+    let before = peer.requests().len();
+    assert_eq!(
+        client.request(Command::McpPublishedTools).await.unwrap()["tools"],
+        json!([TOOL])
+    );
+    assert_eq!(
+        peer.requests().len(),
+        before,
+        "active publication read makes no network request"
+    );
     check_ask(&a, "allow");
     let thread = a["thread_id"].as_str().unwrap();
     let handshake = mcp_posts(&peer);
@@ -574,6 +592,16 @@ async fn http_mcp_discovery_manual_approval_and_history_through_real_stdio() {
             .contains(OUTPUT)
     );
 
+    let before = peer.requests().len();
+    assert_eq!(
+        client.request(Command::McpPublishedTools).await.unwrap()["tools"],
+        json!([TOOL])
+    );
+    assert_eq!(
+        peer.requests().len(),
+        before,
+        "idle publication read makes no network request"
+    );
     start(&client, "deny").await;
     let b = approved_frame(&mut client).await;
     assert_eq!(b["thread_id"], thread);

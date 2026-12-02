@@ -83,6 +83,17 @@ enum Query {
     Skills {
         repo: PathBuf,
     },
+    SetSkillEnabled {
+        repo: PathBuf,
+        id: String,
+        enabled: bool,
+        version: String,
+    },
+    UseAutomaticBudget {
+        repo: Option<PathBuf>,
+        profile: String,
+        version: String,
+    },
     ProjectFileCandidates {
         repo: PathBuf,
         query: String,
@@ -304,6 +315,64 @@ pub(crate) async fn run_mcp_login(root: Option<&LocalDataRoot>) -> ExitCode {
     write_reply(result)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ChatgptLoginQuery {
+    repo: Option<PathBuf>,
+    version: String,
+    service_id: Option<String>,
+}
+
+/// The trusted TUI owner owns Windows browser launch, callback and storage. EOF cancels it.
+pub(crate) async fn run_chatgpt_login(root: Option<&LocalDataRoot>) -> ExitCode {
+    let result = async {
+        let (request, cancellation): (ChatgptLoginQuery, _) = read_managed_request().await?;
+        if !cfg!(windows) { return Err("account_platform_unsupported"); }
+        let root = root.ok_or("data_root_unavailable")?;
+        let repo = request.repo.as_deref().map(exact_binding).transpose()?;
+        let repo = repo.as_ref().map(|repo| repo.root());
+        let store = config_store(root, repo)?;
+        let snapshot = store.load_unobserved().map_err(|_| "settings_unavailable")?;
+        if snapshot.desktop_revision() != request.version { return Err("version_conflict"); }
+        let registration = if let Some(id) = request.service_id.as_deref() {
+            let service = snapshot.document.as_ref().map_err(|_| "settings_unavailable")?.models.services.get(id).ok_or("invalid_model_setup")?;
+            match (&service.backend, &service.auth) {
+                (ServiceBackend::ChatgptSiwc, Authentication::SiwcAccount {registration}) => Some(registration.clone()),
+                _ => return Err("invalid_model_setup"),
+            }
+        } else { None };
+        let expected = snapshot.version();
+        let mut manager = ModelManagement::new_desktop(store, snapshot);
+        use crate::model_management::Command;
+        use crate::siwc_management::AccountCommand;
+        if cancellation.is_cancelled() { return Err("account_cancelled"); }
+        manager.execute_at(Command::Siwc(AccountCommand::Login(registration)), &expected).map_err(|_| "account_login_failed")?;
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(320);
+        loop {
+            tokio::select! { biased;
+                _ = cancellation.cancelled() => { let _ = manager.execute(Command::Siwc(AccountCommand::Cancel)); return Err("account_cancelled"); }
+                _ = tokio::time::sleep_until(deadline) => { let _ = manager.execute(Command::Siwc(AccountCommand::Cancel)); return Err("account_timeout"); }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(30)) => {}
+            }
+            let (view, pending) = manager.desktop_account_poll();
+            if view.authorization_url.is_some() && !view.browser_opened && pending {
+                // Do not send the OAuth URL through the renderer or add a generic
+                // shell-open escape hatch. Retry the same trusted owner explicitly.
+                let _ = manager.execute(Command::Siwc(AccountCommand::Cancel));
+                return Err("account_browser_unavailable");
+            }
+            if !pending {
+                let mut reply = model_setup::inspect(root, repo)?;
+                // Account messages are fixed local copy; neither the authorization URL
+                // nor connection/token fields are included in this projection.
+                reply["accountNotice"] = json!(codebase_agent::i18n::LocaleSnapshot::new("en").unwrap().text(&view.message));
+                return Ok(reply);
+            }
+        }
+    }.await;
+    write_reply(result)
+}
+
 pub(crate) async fn run(root: Option<&LocalDataRoot>) -> ExitCode {
     let result = async {
         let mut data = Vec::new();
@@ -490,6 +559,23 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
                 "partialTail": snapshot.partial_tail,
             }))
         }
+        Query::SetSkillEnabled {
+            repo,
+            id,
+            enabled,
+            version,
+        } => crate::desktop_extensions::set_skill_enabled(
+            root,
+            &exact_binding(&repo)?,
+            &id,
+            enabled,
+            &version,
+        ),
+        Query::UseAutomaticBudget {
+            repo,
+            profile,
+            version,
+        } => model_setup::automatic_budget(root, repo.as_deref(), &version, &profile),
         Query::Skills { repo } => crate::desktop_extensions::skills(root, &binding(&repo)?),
         Query::ThreadPermission { repo, id } => {
             let repository = binding(&repo)?;
@@ -1257,6 +1343,7 @@ fn view_profiles(
                 "reasoningChoices": choices, "reasoningSource": reasoning_source,
                 "protocol": p.protocol, "credentialStatus": credentials[p.service.as_str()],
                 "contextWindowTokens":p.context_window_tokens,"maxOutputTokens":p.max_output_tokens,
+                "contextMode":p.context_mode,"compactThresholdMode":p.compact_threshold_mode,
             })
         })
         .collect::<Vec<_>>();

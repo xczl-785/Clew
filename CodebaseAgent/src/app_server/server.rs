@@ -477,6 +477,41 @@ where
                 transport.response(request.id, result)?;
             }
             Command::Ping => transport.response(request.id, Ok(json!({"busy":false})))?,
+            Command::McpPublishedTools => {
+                let tools = port
+                    .as_ref()
+                    .ok_or("mcp_runtime_unavailable")
+                    .map(|port| json!({"tools":port.mcp_published_tools()}));
+                transport.response(request.id, tools)?;
+            }
+            Command::SetSkillPolicy { id, enabled } => {
+                transport.response(
+                    request.id,
+                    set_skill_policy(
+                        port.as_ref().and_then(SessionPort::skills_session).as_ref(),
+                        &id,
+                        enabled,
+                    ),
+                )?;
+            }
+            Command::RefreshSkills => {
+                // No current owner means there is no session to refresh. Do not
+                // discover a transient workspace catalog and claim adoption.
+                let context = port
+                    .as_ref()
+                    .ok_or("skill_catalog_unavailable")
+                    .and_then(|port| {
+                        Ok((
+                            port.skills_session().ok_or("skill_catalog_unavailable")?,
+                            port.tool_execution_runtime(),
+                        ))
+                    });
+                let result = match context {
+                    Ok((session, runtime)) => refresh_skills(Some(session), &runtime).await,
+                    Err(code) => Err(code),
+                };
+                transport.response(request.id, result)?;
+            }
             Command::McpRuntimeStatus => {
                 let view = port.as_ref().and_then(SessionPort::mcp_runtime_view);
                 transport.response(request.id, mcp_runtime_status(view.as_ref()))?;
@@ -665,6 +700,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
     let escape = port.cancel_route();
     let skills_session = port.skills_session();
     let mcp = port.mcp_runtime_view();
+    let mcp_tools = port.mcp_published_tools_view();
     let (turn, events, steer, _) = port.start(TurnRequest::Steered(input));
     let mut turn = Box::pin(turn);
     let mut check = tokio::time::interval(Duration::from_millis(15));
@@ -740,6 +776,9 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                         interrupt(&steer, &escape, turn),
                     Command::PermissionState => permission_state(approval.as_ref()),
                     Command::McpRuntimeStatus => mcp_runtime_status(mcp.as_ref()),
+                    Command::McpPublishedTools => mcp_tools.as_ref().map(|view| json!({"tools":view()})).ok_or("mcp_runtime_unavailable"),
+                    Command::RefreshSkills => skills_session.as_ref().map(|session| {session.request_refresh(); json!({"status":"queued"})}).ok_or("skill_catalog_unavailable"),
+                    Command::SetSkillPolicy { id, enabled } => set_skill_policy(skills_session.as_ref(), &id, enabled),
                     Command::SetPermissionMode { mode, version } =>
                         set_permission_mode(approval.as_ref(), approvals, mode, version),
                     Command::Approval {request_id,decision} =>
@@ -816,6 +855,47 @@ fn permission_state(approval: Option<&ApprovalPort>) -> Result<Value, &'static s
     approval
         .map(|approval| permission_view(approval.mode_status()))
         .ok_or("permission_unavailable")
+}
+
+fn set_skill_policy(
+    session: Option<&SkillsSession>,
+    id: &str,
+    enabled: bool,
+) -> Result<Value, &'static str> {
+    let session = session.ok_or("skill_catalog_unavailable")?;
+    let catalog = session
+        .display_catalog()
+        .or_else(|| session.catalog())
+        .ok_or("skill_catalog_unavailable")?;
+    let selection = catalog
+        .entries()
+        .iter()
+        .map(SkillSelection::from_entry)
+        .find(|s| s.reference_id() == id)
+        .ok_or("skill_selection_unavailable")?;
+    session.set_enabled(selection.id, enabled);
+    Ok(json!({"status":"queued"}))
+}
+async fn refresh_skills(
+    session: Option<SkillsSession>,
+    runtime: &ToolExecutionRuntime,
+) -> Result<Value, &'static str> {
+    let session = session.ok_or("skill_catalog_unavailable")?;
+    session.request_refresh();
+    let status = match session
+        .refresh(
+            runtime,
+            "desktop-manual-skills",
+            &TurnCancellation::new(),
+            true,
+        )
+        .await
+    {
+        Ok(SkillRefreshOutcome::Installed | SkillRefreshOutcome::Unchanged) => "refreshed",
+        Ok(SkillRefreshOutcome::Deferred | SkillRefreshOutcome::Superseded) => "queued",
+        _ => return Err("skill_catalog_unavailable"),
+    };
+    Ok(json!({"status":status}))
 }
 
 fn mcp_runtime_status(
@@ -1505,5 +1585,76 @@ mod turn_failure_projection_tests {
             completed(TurnCompletion::Regular(Err(TurnError::Cancelled))),
             json!({"type":"turn_result","outcome":"cancelled"})
         );
+    }
+}
+
+#[cfg(test)]
+mod desktop_skill_policy_tests {
+    use super::*;
+    use codebase_agent::skills::{SkillLimits, SkillRoot, SkillSource};
+    #[tokio::test]
+    async fn exact_policy_marks_boundary_and_explicit_refresh_adopts_without_model() {
+        let root = std::env::temp_dir().join(format!(
+            "cba-desktop-skill-policy-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        for dir in ["one", "two"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            std::fs::write(
+                root.join(dir).join("SKILL.md"),
+                "---\nname: shared-name\ndescription: fixture\n---\nFixture method",
+            )
+            .unwrap();
+        }
+        let session = SkillsSession::new(
+            vec![SkillRoot {
+                path: root.clone(),
+                source: SkillSource::Extra,
+            }],
+            vec![],
+            SkillLimits::default(),
+        )
+        .unwrap();
+        let runtime = ToolExecutionRuntime::new(1);
+        assert_eq!(
+            refresh_skills(Some(session.clone()), &runtime)
+                .await
+                .unwrap()["status"],
+            "refreshed"
+        );
+        let catalog = session.catalog().unwrap();
+        let chosen = SkillSelection::from_entry(&catalog.entries()[0]);
+        assert_eq!(
+            set_skill_policy(Some(&session), &chosen.reference_id(), false).unwrap()["status"],
+            "queued"
+        );
+        assert!(session.needs_refresh());
+        assert_eq!(
+            set_skill_policy(Some(&session), &"0".repeat(64), true).unwrap_err(),
+            "skill_selection_unavailable"
+        );
+        refresh_skills(Some(session.clone()), &runtime)
+            .await
+            .unwrap();
+        let catalog = session.catalog().unwrap();
+        assert_eq!(catalog.entries().iter().filter(|e| e.enabled).count(), 1);
+        assert!(
+            !catalog
+                .entries()
+                .iter()
+                .find(|e| e.package.id().path() == chosen.id)
+                .unwrap()
+                .enabled
+        );
+        assert_eq!(
+            refresh_skills(None, &runtime).await.unwrap_err(),
+            "skill_catalog_unavailable"
+        );
+        drop(session);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

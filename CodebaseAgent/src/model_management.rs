@@ -2196,6 +2196,17 @@ impl ModelManagement {
         Ok(id)
     }
 
+    /// Explicit desktop account flight only. Never used by ordinary model reads.
+    pub(crate) fn desktop_account_poll(&mut self) -> (crate::siwc_management::AccountView, bool) {
+        let _ = self.reload_file();
+        self.collect_accounts();
+        self.collect_catalog();
+        let pending = self.accounts.busy()
+            || !self.background_catalogs.is_empty()
+            || self.catalog_job.is_some();
+        (self.accounts.view(), pending)
+    }
+
     fn collect_accounts(&mut self) -> bool {
         if self.accounts.busy() && self.account_version.as_ref() != Some(&self.snapshot.version()) {
             self.accounts.cancel();

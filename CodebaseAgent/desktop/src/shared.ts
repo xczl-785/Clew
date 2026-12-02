@@ -111,6 +111,8 @@ export type ModelSetup = Omit<Settings, "profiles"> & {
     visible: boolean;
     contextWindowTokens: number;
     maxOutputTokens: number;
+    contextMode?: "manual" | "auto";
+    compactThresholdMode?: "manual" | "auto";
   })[];
 };
 export type ModelSetupDraft = {
@@ -349,7 +351,23 @@ export interface DesktopAPI {
     }[];
     complete: boolean;
     diagnosticCount: number;
+    version: string;
   }>;
+  setSkillEnabled(
+    projectId: string,
+    id: string,
+    enabled: boolean,
+    version: string,
+    sessionId?: string,
+  ): Promise<
+    Awaited<ReturnType<DesktopAPI["skills"]>> & {
+      sessionUpdate?: "applied" | "unavailable";
+    }
+  >;
+  refreshSessionSkills(
+    sessionId: string,
+  ): Promise<{ status: "queued" | "refreshed" }>;
+  mcpPublishedTools(sessionId: string): Promise<{ tools: string[] }>;
   childAgents(
     projectId: string,
     threadId: string,
@@ -389,6 +407,13 @@ export interface DesktopAPI {
   ): Promise<McpSettings>;
   mcpCancelLogin(projectId: string, version: string, id: string): Promise<void>;
   modelSettings(projectId?: string): Promise<ModelSetup>;
+  chatgptLogin(
+    projectId: string | undefined,
+    version: string,
+    serviceId: string | undefined,
+    attemptId: string,
+  ): Promise<ModelSetup & { accountNotice?: string }>;
+  cancelChatgptLogin(attemptId: string): Promise<void>;
   saveModelService(
     projectId: string | undefined,
     version: string,
@@ -406,7 +431,9 @@ export interface DesktopAPI {
   modelProfileAction(
     projectId: string | undefined,
     version: string,
-    action: { profileId: string; action: "visibility"; visible: boolean },
+    action:
+      | { profileId: string; action: "visibility"; visible: boolean }
+      | { profileId: string; action: "automaticBudget" },
   ): Promise<ModelSetup>;
   probeModelSetup(
     projectId: string | undefined,
