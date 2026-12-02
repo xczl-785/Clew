@@ -109,8 +109,8 @@
   font-size: 13px;
   font-weight: 500;
 }
-.nav-workbench .nav-project-wrap > .project-row[aria-current] {
-  font-weight: 650;
+.nav-workbench .nav-project-wrap:has(> .project-row[aria-current="true"]) {
+  background: var(--nav-selected);
 }
 .nav-workbench .nav-project-disclosure.ib {
   width: 24px;
@@ -145,7 +145,6 @@
 }
 .nav-workbench .nav-thread-wrap > .thread-row.selected {
   color: var(--nav-ink);
-  font-weight: 550;
 }
 .nav-workbench :is(.nav-project-wrap, .nav-thread-wrap) > button:focus-visible {
   outline-offset: -2px;
