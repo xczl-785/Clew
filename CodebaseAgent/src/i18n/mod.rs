@@ -413,35 +413,43 @@ mod tests {
             id: "en-XA",
             bundle,
         };
+        let english = catalogs()
+            .iter()
+            .find(|catalog| catalog.id == "en")
+            .unwrap();
         let schema: serde_json::Value = serde_json::from_str(MESSAGE_SCHEMA_JSON).unwrap();
         for (key, metadata) in schema.as_object().unwrap() {
+            let mut markers = Vec::new();
             let args = metadata["args"]
                 .as_object()
                 .unwrap()
                 .iter()
                 .map(|(name, kind)| {
                     let name: &'static str = Box::leak(name.clone().into_boxed_str());
-                    (
-                        name,
-                        if kind == "number" {
-                            Argument::Number(2)
-                        } else {
-                            Argument::Text("ARGUMENT原文".into())
-                        },
-                    )
+                    let value = if kind == "number" {
+                        Argument::Number(2)
+                    } else {
+                        let marker = format!("ARGUMENT({name})原文");
+                        markers.push(marker.clone());
+                        Argument::Text(marker.into())
+                    };
+                    (name, value)
                 })
                 .collect();
             let key: &'static str = Box::leak(key.clone().into_boxed_str());
-            let result = LocaleSnapshot::try_format(&pseudo, &Message::new(key, args))
+            let message = Message::new(key, args);
+            let original =
+                LocaleSnapshot::try_format(english, &message).unwrap_or_else(|| panic!("en:{key}"));
+            let expanded = LocaleSnapshot::try_format(&pseudo, &message)
                 .unwrap_or_else(|| panic!("pseudo:{key}"));
 
-            if metadata["args"]
-                .as_object()
-                .unwrap()
-                .values()
-                .any(|kind| kind == "text")
-            {
-                assert!(result.contains("ARGUMENT原文"), "{key}");
+            // Variables used only as Fluent selectors do not appear in the output.
+            for marker in markers {
+                assert_eq!(
+                    expanded.matches(&marker).count(),
+                    original.matches(&marker).count(),
+                    "{key}: {marker}"
+                );
             }
         }
     }
