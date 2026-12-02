@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    />
+    <title>CBA Desktop · 确认操作</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font:
+          14px/1.6 system-ui,
+          "Microsoft YaHei",
+          sans-serif;
+        background: light-dark(#ffffff, #1b1d22);
+        color: light-dark(#1d232e, #e9edf2);
+        --rule: light-dark(#e4e7ec, #383e48);
+        --quiet: light-dark(#555f6f, #b0bac8);
+        --primary: light-dark(#242831, #e6eaf0);
+        --on-primary: light-dark(#ffffff, #202329);
+        --focus: light-dark(#356ecc, #92baff);
+      }
+      :root[data-theme="light"] {
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+      }
+      main {
+        display: grid;
+        grid-template-rows: auto minmax(0, 1fr) auto;
+        height: 100dvh;
+        gap: 12px;
+        padding: 24px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 600;
+        line-height: 1.4;
+      }
+      #confirmation-detail {
+        margin: 0;
+        color: var(--quiet);
+        overflow: auto;
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+      }
+      footer {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        padding-block-start: 16px;
+        border-block-start: 1px solid var(--rule);
+      }
+      button {
+        min-height: 34px;
+        padding: 4px 14px;
+        border: 1px solid var(--rule);
+        border-radius: 8px;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+      }
+      button:hover {
+        background: light-dark(#edf0f4, #303540);
+      }
+      button:focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 2px;
+      }
+      #confirmation-accept {
+        background: var(--primary);
+        color: var(--on-primary);
+        border-color: transparent;
+        font-weight: 500;
+      }
+      #confirmation-accept:hover {
+        opacity: 0.88;
+      }
+      [data-tone="warning"] h1 {
+        color: light-dark(#714809, #f5c576);
+      }
+    </style>
+  </head>
+  <body>
+    <main
+      aria-labelledby="confirmation-title"
+      aria-describedby="confirmation-detail"
+    >
+      <h1 id="confirmation-title"></h1>
+      <p id="confirmation-detail"></p>
+      <footer>
+        <button type="button" id="confirmation-cancel">取消</button>
+        <button type="button" id="confirmation-accept"></button>
+      </footer>
+    </main>
+  </body>
+</html>

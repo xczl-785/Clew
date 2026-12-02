@@ -3,6 +3,7 @@
 // CBA_QA_DEV_ROOT=$PWD CBA_QA_TMPDIR=... CBA_QA_NPM="$(command -v npm)" \
 //   node desktop/test/e2e/mcp-settings-dev.mjs ARTIFACTS ISOLATED_CARGO_HOME TOOLCHAIN_BIN
 import assert from "node:assert/strict";
+import { observeConfirmations } from "./confirmation.mjs";
 import { spawnSync } from "node:child_process";
 import {
   access,
@@ -146,26 +147,12 @@ try {
   page.setDefaultTimeout(9000);
   await app.evaluate(({ dialog }, dir) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
-    // The production main still must request native confirmation and bind it
-    // to the saved identity. Only replace the OS dialog's answer in this QA app.
-    globalThis.qaMcpDialog = [];
-    globalThis.qaMcpAllow = false;
-    dialog.showMessageBox = async (_owner, options) => {
-      globalThis.qaMcpDialog.push({
-        message: options.message,
-        detail: options.detail,
-        cancelId: options.cancelId,
-        defaultId: options.defaultId,
-      });
-      return {
-        response:
-          globalThis.qaMcpAllow &&
-          options.message === "启动本地 MCP 服务进行检查？"
-            ? 1
-            : 0,
-      };
-    };
   }, f.repo);
+  let allowCheck = false;
+  const confirmation = await observeConfirmations(app, {
+    accept: ({ message }) =>
+      allowCheck && message === "启动本地 MCP 服务进行检查？",
+  });
   const by = (key) => page.getByTestId(key);
   const settings = () => by("settings-page");
   const section = async (id) => {
@@ -383,20 +370,18 @@ try {
   assert.equal(await peerStarted(), false);
   await by("mcp-check").click();
   await eventually(
-    () => app.evaluate(() => globalThis.qaMcpDialog.length === 1),
-    "no native confirmation requested",
+    () => confirmation.records().length === 1,
+    "no CBA confirmation requested",
   );
   await eventually(
     () => by("mcp-check").isEnabled(),
     "check dialog did not resolve",
   );
   assert.equal(await peerStarted(), false);
-  await app.evaluate(() => {
-    globalThis.qaMcpAllow = true;
-  });
+  allowCheck = true;
   await by("mcp-check").click();
   await by("mcp-tool-lookup").waitFor();
-  const asks = await app.evaluate(() => globalThis.qaMcpDialog);
+  const asks = confirmation.records();
   assert.equal(asks.length, 2);
   assert(
     asks.every(

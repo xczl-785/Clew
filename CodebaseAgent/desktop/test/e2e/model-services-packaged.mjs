@@ -2,6 +2,7 @@
 // sidecar is replaced in a disposable COPY to avoid the user's default Keychain.
 // This proves UI/private IPC wiring, not the production credential backend.
 import assert from "node:assert/strict";
+import { observeConfirmations } from "./confirmation.mjs";
 import {
   mkdtemp,
   mkdir,
@@ -89,14 +90,11 @@ try {
   page = await app.firstWindow();
   page.setDefaultTimeout(12000);
   page.on("pageerror", (e) => failures.push(e.message));
-  await app.evaluate(({ dialog, nativeTheme, BrowserWindow }) => {
+  await app.evaluate(({ nativeTheme, BrowserWindow }) => {
     nativeTheme.themeSource = "light";
-    dialog.showMessageBox = async (_parent, opts) => ({
-      response: opts.buttons.findIndex((_b, i) => i !== opts.cancelId),
-      checkboxChecked: false,
-    });
     BrowserWindow.getAllWindows()[0].setContentSize(1280, 900);
   });
+  await observeConfirmations(app, { accept: () => true });
   await page.waitForFunction(() => !!window.cba);
   await page
     .getByRole("navigation", { name: "项目与会话" })

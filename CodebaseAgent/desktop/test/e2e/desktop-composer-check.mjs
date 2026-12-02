@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { observeConfirmations } from "./confirmation.mjs";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -275,26 +276,17 @@ try {
   await app.evaluate(
     ({ dialog }, data) => {
       globalThis.qaProject = data.repo;
-      globalThis.qaDialogs = [];
       dialog.showOpenDialog = async (_win, options) => {
         const isFile = options.properties?.includes("openFile");
-        globalThis.qaDialogs.push({ kind: isFile ? "file" : "folder" });
         return {
           filePaths: [isFile ? data.file : globalThis.qaProject],
           canceled: false,
         };
       };
-      dialog.showMessageBox = async (_win, options) => {
-        globalThis.qaDialogs.push({
-          kind: "confirm",
-          labels: options.buttons,
-          cancel: options.cancelId,
-        });
-        return { response: options.cancelId, checkboxChecked: false };
-      };
     },
     { repo: f.repo, file: path.join(f.repo, "review.txt") },
   );
+  const confirmation = await observeConfirmations(app);
   await openProject(f.repo);
   const aDraft = "QA project A retains this exact draft.";
   const bDraft = "QA project B retains a different draft.";
@@ -385,11 +377,8 @@ try {
     .waitFor();
   await choose(perm, "full_access");
   await wait(
-    async () =>
-      await app.evaluate(() =>
-        globalThis.qaDialogs.some((d) => d.kind === "confirm"),
-      ),
-    "native confirmation rather than changing policy",
+    () => confirmation.records().length > 0,
+    "CBA confirmation rather than changing policy",
   );
   assert.equal((await config()).permissions.mode, "ask");
   await page.keyboard.press("Escape");

@@ -15,6 +15,7 @@ import path from "node:path";
 import { realpath, stat } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { askProtectedSecret } from "./credential-prompt.ts";
+import { askConfirmation, type ConfirmationCopy } from "./confirmation.ts";
 import { ProtectedKeyInput } from "./credential-input.ts";
 import { createModelSetupHandlers } from "./model-settings.ts";
 import { createMcpSettingsHandlers } from "./mcp-settings.ts";
@@ -56,10 +57,10 @@ let win: BrowserWindow | null = null,
 let flushRequest: { token: string; done: () => void } | null = null;
 let protectedKeyInput: ProtectedKeyInput | undefined;
 let notificationPreference = 0;
-let mcpDocument = 0;
+let workbenchDocument = 0;
 let mcpHandlers: ReturnType<typeof createMcpSettingsHandlers> | undefined;
 
-function notificationWindow(owner: BrowserWindow) {
+function readyWorkbenchWindow(owner: BrowserWindow) {
   return (
     !closing &&
     win === owner &&
@@ -73,7 +74,7 @@ function notificationWindow(owner: BrowserWindow) {
 
 const notifications = new BackgroundNotifications<Peer, BrowserWindow>({
   background: (owner) => {
-    if (!notificationWindow(owner)) return false;
+    if (!readyWorkbenchWindow(owner)) return false;
     const focused = BrowserWindow.getFocusedWindow();
     // A protected input or any other app-owned focused window is foreground.
     if (focused && focused.isVisible() && !focused.isMinimized()) return false;
@@ -88,12 +89,12 @@ const notifications = new BackgroundNotifications<Peer, BrowserWindow>({
     return notice;
   },
   open: async (owner, route, valid) => {
-    if (!valid() || !notificationWindow(owner)) return;
+    if (!valid() || !readyWorkbenchWindow(owner)) return;
     const p = project(route.projectId);
     if ((await ownsThread(p.path, route.threadId)).exists !== true) return;
     if (
       !valid() ||
-      !notificationWindow(owner) ||
+      !readyWorkbenchWindow(owner) ||
       project(route.projectId).path !== p.path
     )
       return;
@@ -201,7 +202,7 @@ async function openSession(
         (tid ?? null) !== h.thread
       )
         throw Error("session_binding_mismatch");
-      if (owner && notificationWindow(owner)) {
+      if (owner && readyWorkbenchWindow(owner)) {
         notifications.bind(
           child,
           p.id,
@@ -209,7 +210,7 @@ async function openSession(
           tid,
           () =>
             sessions.get(id) === child &&
-            notificationWindow(owner) &&
+            readyWorkbenchWindow(owner) &&
             project(p.id).path === p.path,
         );
       }
@@ -274,22 +275,34 @@ async function mcpRegisteredRepo(id: string): Promise<string> {
 }
 
 function routes() {
+  const confirmAction = async (
+    owner: BrowserWindow,
+    copy: Omit<ConfirmationCopy, "theme">,
+  ) => {
+    const epoch = workbenchDocument;
+    if (!readyWorkbenchWindow(owner)) return false;
+    const accepted = await askConfirmation(owner, {
+      ...copy,
+      theme: store.ui().theme,
+    });
+    return (
+      accepted && epoch === workbenchDocument && readyWorkbenchWindow(owner)
+    );
+  };
   const mcp = createMcpSettingsHandlers({
     owner: () => {
       const owner = modelSettingsWindow();
-      const epoch = mcpDocument;
-      const valid = () => epoch === mcpDocument && notificationWindow(owner);
+      const epoch = workbenchDocument;
+      const valid = () =>
+        epoch === workbenchDocument && readyWorkbenchWindow(owner);
       return {
         valid,
         confirm: async (intent, id) => {
           if (!valid()) return false;
           const check = intent === "check";
-          const selection = await dialog.showMessageBox(owner, {
-            type: "warning",
-            buttons: ["取消", check ? "启动并检查" : "启用"],
-            defaultId: 0,
-            cancelId: 0,
-            noLink: true,
+          const accepted = await confirmAction(owner, {
+            warning: true,
+            action: check ? "启动并检查" : "启用",
             message: check
               ? "启动本地 MCP 服务进行检查？"
               : "启用本地 MCP 服务？",
@@ -297,21 +310,16 @@ function routes() {
               ? `服务「${id}」将从已保存的配置，在当前已登记工作区受限启动。只检查工具列表，不调用工具。`
               : `服务「${id}」可能在之后的新会话中受限启动。现在不会启动，调用工具仍须逐次批准。`,
           });
-          return selection.response === 1 && valid();
+          return accepted && valid();
         },
         openAuthorization: async (id, url, checked) => {
           if (!valid()) throw Error("oauth_cancelled");
-          const selection = await dialog.showMessageBox(owner, {
-            type: "question",
-            buttons: ["取消", "打开浏览器"],
-            defaultId: 0,
-            cancelId: 0,
-            noLink: true,
+          const accepted = await confirmAction(owner, {
+            action: "打开浏览器",
             message: "在浏览器中授权 MCP 服务？",
             detail: `服务「${id}」将前往 ${url.origin}。授权完成后返回此窗口。`,
           });
-          if (selection.response !== 1 || !valid())
-            throw Error("oauth_cancelled");
+          if (!accepted || !valid()) throw Error("oauth_cancelled");
           await checked();
           if (!valid()) throw Error("oauth_cancelled");
           try {
@@ -340,16 +348,12 @@ function routes() {
     },
     confirm: async (message, detail) => {
       const owner = modelSettingsWindow();
-      const choice = await dialog.showMessageBox(owner, {
-        type: "question",
-        buttons: ["取消", "继续"],
-        defaultId: 0,
-        cancelId: 0,
-        noLink: true,
+      const accepted = await confirmAction(owner, {
+        action: "继续",
         message,
         detail,
       });
-      if (choice.response !== 1 || owner !== modelSettingsWindow())
+      if (!accepted || owner !== modelSettingsWindow())
         throw Error("confirmation_cancelled");
     },
     requestProtectedSecret: () => askProtectedSecret(modelSettingsWindow()),
@@ -364,15 +368,12 @@ function routes() {
     openWebLink: async (raw) => {
       const u = checkedWebLink(raw);
       if (!win) return;
-      const r = await dialog.showMessageBox(win, {
-        type: "question",
-        buttons: ["取消", "在浏览器打开"],
-        defaultId: 0,
-        cancelId: 0,
+      const accepted = await confirmAction(win, {
+        action: "在浏览器打开",
         message: "在默认浏览器打开外部网站？",
         detail: u.origin + "\n" + u.pathname + u.search + u.hash,
       });
-      if (r.response === 1) await shell.openExternal(u.href);
+      if (accepted) await shell.openExternal(u.href);
     },
     projects: async () => {
       const rows = (await query(bin, { op: "projects" })) as {
@@ -392,7 +393,7 @@ function routes() {
     chooseProject: async () => {
       if (!win) return null;
       const r = await dialog.showOpenDialog(win, {
-        title: "Open project",
+        title: "打开项目文件夹",
         properties: ["openDirectory"],
       });
       return r.canceled || !r.filePaths.length
@@ -457,6 +458,7 @@ function routes() {
       if (!win) return null;
       const root = await realpath(project(k).path);
       const res = await dialog.showOpenDialog(win, {
+        title: "选择要引用的文件",
         defaultPath: root,
         properties: ["openFile"],
       });
@@ -532,18 +534,16 @@ function routes() {
       const ranks = ["ask", "auto", "full_access"];
       if (ranks.indexOf(mode) > ranks.indexOf(current.permission)) {
         if (!win) throw Error("confirmation_cancelled");
-        const r = await dialog.showMessageBox(win, {
-          type: "warning",
-          buttons: ["取消", "更改默认权限"],
-          defaultId: 0,
-          cancelId: 0,
+        const accepted = await confirmAction(win, {
+          warning: true,
+          action: "更改默认权限",
           message: "放宽新会话的默认权限？",
           detail:
             mode === "full_access"
               ? "完全访问允许后续会话在无额外确认时操作。不会更改已打开的会话。"
               : "后续会话将使用自动审批策略。不会更改已打开的会话。",
         });
-        if (r.response !== 1) throw Error("confirmation_cancelled");
+        if (!accepted) throw Error("confirmation_cancelled");
       }
       return query(bin, { op: "setPermission", repo, mode, version: v });
     },
@@ -763,7 +763,7 @@ function createWindow() {
   w.webContents.on("will-navigate", (event) => event.preventDefault());
   w.webContents.on("did-start-navigation", (event) => {
     if (event.isMainFrame && !event.isSameDocument) {
-      mcpDocument++;
+      workbenchDocument++;
       void mcpHandlers?.cancel();
     }
   });

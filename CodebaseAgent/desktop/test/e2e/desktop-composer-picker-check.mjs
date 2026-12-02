@@ -1,5 +1,6 @@
 import { settingsSection, settingsSurface } from "./settings-navigation.mjs";
 import assert from "node:assert/strict";
+import { observeConfirmations } from "./confirmation.mjs";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -47,7 +48,7 @@ const { deadline } = await import(
   pathToFileURL(path.join(fixtures, "sidecar-check.mjs"))
 );
 const betaCalls = [];
-let app, page, holding;
+let app, page, holding, confirmation;
 const marks = [],
   errors = [];
 const betaServer = createServer(async (req, res) => {
@@ -184,7 +185,7 @@ async function attemptNativeSelectCapture(control, filename) {
   return captured;
 }
 async function confirmCount() {
-  return app.evaluate(() => globalThis.qaPickerConfirmation?.slice() ?? []);
+  return confirmation.records();
 }
 async function chooseModel(key) {
   if (stage === "before") await model().selectOption(key);
@@ -364,7 +365,7 @@ async function permission(label) {
   await poll(
     async () =>
       (await confirmCount()).length >= (label.startsWith("01") ? 1 : 2),
-    "trusted host routes unsafe choice for OS confirmation",
+    "trusted host routes unsafe choice for confirmation",
   );
   const latest = (await confirmCount()).at(-1);
   assert.equal(latest.cancelId, 0);
@@ -376,8 +377,7 @@ async function permission(label) {
       "true",
     );
   emit(
-    label +
-      " permission default stayed Ask after intercepted native-confirmation cancellation",
+    label + " permission default stayed Ask after confirmation cancellation",
     {
       confirmationButtons: latest.buttons,
       recordedHostRoute: true,
@@ -677,20 +677,14 @@ try {
   page.setDefaultTimeout(8500);
   page.on("pageerror", (e) => errors.push(e.message));
   await app.evaluate(({ dialog }, repo) => {
-    globalThis.qaPickerConfirmation = [];
     dialog.showOpenDialog = async () => ({
       filePaths: [repo],
       canceled: false,
     });
-    dialog.showMessageBox = async (_window, current) => {
-      globalThis.qaPickerConfirmation.push({
-        buttons: current.buttons,
-        cancelId: current.cancelId,
-        defaultId: current.defaultId,
-      });
-      return { response: current.cancelId, checkboxChecked: false };
-    };
   }, f.repo);
+  confirmation = await observeConfirmations(app, {
+    legacy: stage === "before",
+  });
   await by("project-open").click();
   const frames = [
     { width: 1330, height: 838, theme: "light", label: "01-light-1330" },

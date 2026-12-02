@@ -40,10 +40,19 @@ const [, , web] = await Promise.all([
     entryPoints: ["src/credential-preload.ts"],
     outfile: "dist/credential-preload.cjs",
   }),
+  build({
+    ...nodeBase,
+    entryPoints: ["src/confirmation-preload.ts"],
+    outfile: "dist/confirmation-preload.cjs",
+  }),
 ]);
 await writeFile(
   "dist/renderer/credential.html",
   await readFile("src/renderer/credential.html"),
+);
+await writeFile(
+  "dist/renderer/confirmation.html",
+  await readFile("src/renderer/confirmation.html"),
 );
 const html = await readFile("src/renderer/index.html", "utf8");
 if (!/<head[\s>]/i.test(html))

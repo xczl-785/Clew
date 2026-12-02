@@ -1,6 +1,7 @@
 // Run from the desktop package after build + sidecar. --packaged is the actual app executable.
 import { settingsSection, settingsSurface } from "./settings-navigation.mjs";
 import assert from "node:assert/strict";
+import { observeConfirmations } from "./confirmation.mjs";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
@@ -783,17 +784,8 @@ try {
     readFile(path.join(f.home, ".cba", "config.json"), "utf8").then(JSON.parse);
   assert.equal((await cfg()).models.default_profile, "qa-alternate");
   assert.equal((await cfg()).permissions.mode, "ask");
-  // Native confirmation is the only authority. Answer CANCEL, never auto-approve.
-  await app.evaluate(({ dialog }) => {
-    globalThis.qaCancelDialog = null;
-    dialog.showMessageBox = async (_win, options) => {
-      globalThis.qaCancelDialog = {
-        cancelId: options.cancelId,
-        defaultId: options.defaultId,
-        buttons: options.buttons,
-      };
-      return { response: options.cancelId, checkboxChecked: false };
-    };
+  const confirmation = await observeConfirmations(app, {
+    legacy: visualBaseline,
   });
   await settingsSection(page, "权限与执行");
   await permission.selectOption("auto");
@@ -802,12 +794,10 @@ try {
       (s) => s.value === "ask" && !s.disabled,
     ),
   );
-  const cancel = await app.evaluate(() => globalThis.qaCancelDialog);
-  assert.deepEqual(cancel, {
-    cancelId: 0,
-    defaultId: 0,
-    buttons: ["取消", "更改默认权限"],
-  });
+  const [cancel] = await confirmation.records();
+  assert.equal(cancel.cancelId, 0);
+  assert.equal(cancel.defaultId, 0);
+  assert.deepEqual(cancel.buttons, ["取消", "更改默认权限"]);
   assert.equal(
     (await cfg()).permissions.mode,
     "ask",

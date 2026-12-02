@@ -20,6 +20,7 @@
 - 输入栏右侧圆环显示当前连接最近的输入估算/有效容量；没有有效样本或压缩期间不显示旧数。独立 `/usage` 查[已记录的主会话用量](model-services.md#ms-019-模型用量与缓存命中观测)，不发模型，不代表容量、余额或费用。
 - 审批展示真实对象、工具、原因和宿主读写范围；没有范围不猜。可展开详情，原有允许一次、拒绝、结束本轮都作用于当前请求；查看详情和切会话不是批准。Rust 执行授权及工具结果不归 GUI 决定，见[命令与权限审批](restricted-commands.md)。
 - 回复按 Markdown/GFM 安全渲染，不执行 HTML 或代码块，不自动加载远程图片。可复制原消息或眼前代码段；外部 HTTP(S) 链接须用户点击并经本机确认才交浏览器，不打开本地路径或自定义协议。
+- 外链、权限放宽、模型设置和 MCP 操作共用独立的 CBA 确认窗口。确认由主进程绑定到当前工作台页面，默认焦点为取消，关闭窗口也取消。项目和引用文件仍由系统选择器打开，启动失败保留系统错误提示。
 
 **证据：** [查找、用量和审批](evidence/desktop-experience.md)、[输入栏、选择器和共用设置](evidence/desktop-composer-settings.md)、[模型与思考](evidence/desktop-ariadne-alignment.md)、[上下文数据](evidence/desktop-context.md)、[技能和只读子会话](evidence/desktop-session-extensions.md)、[窄窗防误发](evidence/desktop-drawer.md)。
 

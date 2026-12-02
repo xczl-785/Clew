@@ -1,6 +1,7 @@
 // Actual isolated Electron and Rust; fresh setup, never use real credentials.
 // CBA_QA_TMPDIR=/absolute/disposable node test/e2e/desktop-explicit-startup-model-check.mjs
 import assert from "node:assert/strict";
+import { observeConfirmations } from "./confirmation.mjs";
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -42,18 +43,12 @@ try {
           filePaths: [fixture.repo],
           canceled: false,
         });
-        dialog.showMessageBox = async (_window, opts) => ({
-          response:
-            opts.message === "保存模型设置？"
-              ? opts.buttons.findIndex(
-                  (_button, index) => index !== opts.cancelId,
-                )
-              : opts.cancelId,
-          checkboxChecked: false,
-        });
       },
       { profile: f.userData, repo: f.repo },
     );
+    await observeConfirmations(app, {
+      accept: ({ message }) => message === "保存模型设置？",
+    });
     return page;
   };
   let page = await launch();

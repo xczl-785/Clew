@@ -2,6 +2,7 @@
 // profile, a disposable loopback custom provider, and a fake SDK env key.
 // CBA_QA_TMPDIR=/absolute/disposable node test/e2e/desktop-custom-model-management-check.mjs
 import assert from "node:assert/strict";
+import { observeConfirmations } from "./confirmation.mjs";
 import { readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -64,17 +65,13 @@ try {
         filePaths: [fixture.repo],
         canceled: false,
       });
-      dialog.showMessageBox = async (_window, opts) => ({
-        response: ["保存模型设置？", "测试这个已保存的模型？"].includes(
-          opts.message,
-        )
-          ? opts.buttons.findIndex((_button, index) => index !== opts.cancelId)
-          : opts.cancelId,
-        checkboxChecked: false,
-      });
     },
     { profile: f.userData, repo: f.repo },
   );
+  await observeConfirmations(app, {
+    accept: ({ message }) =>
+      ["保存模型设置？", "测试这个已保存的模型？"].includes(message),
+  });
 
   const by = (id) => page.getByTestId(id);
   await by("project-open").click();

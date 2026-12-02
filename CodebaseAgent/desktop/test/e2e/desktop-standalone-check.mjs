@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { observeConfirmations } from "./confirmation.mjs";
 import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import {
@@ -65,7 +66,8 @@ const serverFaults = [],
   rendererFaults = [],
   wire = [],
   results = [];
-let app, page;
+let app, page, confirmation;
+let confirmationMode = "cancel";
 let probePass = false;
 function mark(name, details = {}) {
   results.push(name);
@@ -234,28 +236,11 @@ try {
         canceled: false,
         filePaths: [repo],
       });
-      globalThis.qaNativeConfirm = { mode: "cancel", seen: [] };
-      dialog.showMessageBox = async (_parent, opts) => {
-        const row = {
-          message: opts.message,
-          title: opts.title,
-          detail: opts.detail,
-          buttons: opts.buttons,
-          cancelId: opts.cancelId,
-        };
-        globalThis.qaNativeConfirm.seen.push(row);
-        const [other] = opts.buttons
-          .map((_, i) => i)
-          .filter((i) => i !== opts.cancelId);
-        return {
-          response:
-            globalThis.qaNativeConfirm.mode === "continue"
-              ? other
-              : opts.cancelId,
-          checkboxChecked: false,
-        };
-      };
     }, gitRepo);
+    confirmationMode = "cancel";
+    confirmation = await observeConfirmations(app, {
+      accept: () => confirmationMode === "continue",
+    });
   };
   await launch();
   const by = (id) => page.getByTestId(id);
@@ -455,14 +440,9 @@ try {
     await input().fill(t);
     assert.equal(await input().inputValue(), t);
   };
-  const confirmations = () =>
-    app.evaluate(() => globalThis.qaNativeConfirm.seen.slice());
-  const nativeChoice = (mode) =>
-    app.evaluate((_electron, m) => {
-      globalThis.qaNativeConfirm.mode = m;
-    }, mode);
+  const confirmations = () => confirmation.records();
   async function nativeStep(message, mode, action, n) {
-    await nativeChoice(mode);
+    confirmationMode = mode;
     await action();
     const item = await wait(
       async () => (await confirmations()).at(n),
