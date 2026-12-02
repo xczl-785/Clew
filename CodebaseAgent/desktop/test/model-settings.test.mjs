@@ -278,3 +278,34 @@ test("the host refuses a redacted saved model before prompting or starting a pro
   assert.equal(f.dialogs.length, 0);
   assert.deepEqual(ops, ["modelSettings"]);
 });
+
+test("automatic budget adoption uses the same versioned model action without probing", async () => {
+  const f = fixture();
+  await f.handlers.modelProfileAction("project", "v1", {
+    profileId: "p",
+    action: "automaticBudget",
+  });
+  assert.deepEqual(f.operations.at(-1)[0], {
+    op: "useAutomaticBudget",
+    repo: "/synthetic/project",
+    version: "v1",
+    profile: "p",
+  });
+  assert.equal(f.dialogs.length, 0);
+  await assert.rejects(
+    f.handlers.modelProfileAction("project", "stale", {
+      profileId: "p",
+      action: "automaticBudget",
+    }),
+    /version_conflict/,
+  );
+  assert.throws(
+    () =>
+      f.handlers.modelProfileAction("project", "v1", {
+        profileId: "p",
+        action: "automaticBudget",
+        visible: true,
+      }),
+    /invalid_model_setup/,
+  );
+});

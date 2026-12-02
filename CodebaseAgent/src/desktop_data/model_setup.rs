@@ -689,6 +689,22 @@ fn management_error(kind: ManagementErrorKind) -> &'static str {
     }
 }
 
+pub(super) fn automatic_budget(
+    root: &LocalDataRoot,
+    repo: Option<&Path>,
+    version: &str,
+    profile: &str,
+) -> Reply {
+    let store = config_store(root, repo)?;
+    let base = checked(&store, version)?;
+    let expected = base.version();
+    let mut manager = ModelManagement::new_desktop(store, base);
+    manager
+        .execute_at(Command::UseAutomaticBudget(profile.to_owned()), &expected)
+        .map_err(|error| management_error(error.kind()))?;
+    inspect(root, repo)
+}
+
 pub(super) async fn service_action(
     root: &LocalDataRoot,
     repo: Option<&Path>,

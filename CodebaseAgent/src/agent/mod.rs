@@ -1521,6 +1521,12 @@ where
         self.tool_runner.clone()
     }
 
+    pub fn mcp_published_tools_view(
+        &self,
+    ) -> Option<std::sync::Arc<dyn Fn() -> Vec<String> + Send + Sync>> {
+        self.tool_executor.mcp_published_tools_view()
+    }
+
     pub fn mcp_published_tools(&self) -> Vec<String> {
         self.tool_executor.mcp_published_tools()
     }

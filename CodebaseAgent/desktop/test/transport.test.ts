@@ -28,7 +28,11 @@ import {
   observeArchiveState,
 } from "../src/main/thread-archive-failure.ts";
 import { submitsComposer } from "../src/desktop-preferences.ts";
-import { draftEdit, editDraftSkills } from "../src/draft-skills.ts";
+import {
+  draftEdit,
+  editDraftSkills,
+  clearDraftSkills,
+} from "../src/draft-skills.ts";
 import type { PublicFrame } from "../src/shared.ts";
 test("desktop state keeps skill choices on their matching draft and queue text", () => {
   const skill = { id: "a".repeat(64), name: "review", start: 3, end: 10 };
@@ -895,5 +899,19 @@ test("desktop preferences accept only local typed fields and bounded integer fon
   assert.throws(
     () => checkedUI({ ...local, showContext: "false" }),
     /invalid_context_preference/,
+  );
+});
+
+test("clear skill references removes only explicitly selected matching tokens, preserving plain text and queues", () => {
+  const text = "$review and $review then $plain";
+  const refs = [
+    { id: "a".repeat(64), name: "review", start: 0, end: 7 },
+    { id: "b".repeat(64), name: "review", start: 12, end: 19 },
+  ];
+  assert.equal(clearDraftSkills(text, refs), " and  then $plain");
+  assert.equal(clearDraftSkills("$changed", refs.slice(0, 1)), "$changed");
+  assert.deepEqual(
+    refs.map((s) => s.start),
+    [0, 12],
   );
 });

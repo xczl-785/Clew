@@ -1,3 +1,5 @@
+import type { DesktopAPI } from "../shared";
+import { applySkillPolicy } from "./skill-policy";
 import {
   app,
   BrowserWindow,
@@ -18,6 +20,10 @@ import { askProtectedSecret } from "./credential-prompt.ts";
 import type { LanguageState } from "../desktop-language.ts";
 import { askConfirmation, type ConfirmationCopy } from "./confirmation.ts";
 import { ProtectedKeyInput } from "./credential-input.ts";
+import {
+  createChatgptLoginHandlers,
+  startChatgptLogin,
+} from "./chatgpt-login.ts";
 import { createModelSetupHandlers } from "./model-settings.ts";
 import { createMcpSettingsHandlers } from "./mcp-settings.ts";
 import { checkedWebLink } from "./web-link.ts";
@@ -61,6 +67,7 @@ const bin = app.isPackaged
   : path.join(__dirname, "..", "resources", "bin", exe);
 const store = new DesktopStore(app.getPath("userData"));
 const sessions = new Map<string, Peer>();
+const sessionProjects = new WeakMap<Peer, string>();
 const unstartedSessions = new WeakSet<Peer>();
 const startingSessions = new WeakSet<Peer>();
 let projectFileQuery:
@@ -84,6 +91,7 @@ let protectedKeyInput: ProtectedKeyInput | undefined;
 let notificationPreference = 0;
 let workbenchDocument = 0;
 let fullAccessGrant: { document: number; token: string } | undefined;
+let accountHandlers: ReturnType<typeof createChatgptLoginHandlers> | undefined;
 let mcpHandlers: ReturnType<typeof createMcpSettingsHandlers> | undefined;
 
 function readyWorkbenchWindow(owner: BrowserWindow) {
@@ -257,6 +265,7 @@ async function openSession(
       } catch {}
     });
     sessions.set(id, child);
+    sessionProjects.set(child, p.id);
     if (!tid) unstartedSessions.add(child);
     void child.done.then(() => {
       notifications.unbind(child);
@@ -478,8 +487,26 @@ function routes() {
     protectedInput: () =>
       (protectedKeyInput ??= new ProtectedKeyInput(modelSettingsWindow())),
   });
+  const account = createChatgptLoginHandlers({
+    platform: process.platform,
+    repo: modelSettingsRepo,
+    valid: () => !!win && readyWorkbenchWindow(win),
+    confirm: async () => {
+      const owner = modelSettingsWindow();
+      return await confirmAction(owner, {
+        action: "继续登录",
+        message: "在系统浏览器中登录 ChatGPT？",
+        detail:
+          "使用与 TUI 相同的 Windows 账号登录通道。授权信息由本机受保护存储管理，不交给对话或网页。",
+      });
+    },
+    query: (request) => query(bin, request),
+    start: (request) => startChatgptLogin(bin, request),
+  });
+  accountHandlers = account;
   const handlers: Record<string, (...args: any[]) => unknown> = {
     ...models,
+    ...account.routes,
     ...mcp.routes,
     openWebLink: async (raw) => {
       const u = checkedWebLink(raw);
@@ -604,6 +631,44 @@ function routes() {
       }) as Promise<
         import("../shared").ChildCatalog | import("../shared").ChildView
       >,
+    setSkillEnabled: async (k, id, enabled, version, sid) => {
+      if (
+        typeof enabled !== "boolean" ||
+        typeof id !== "string" ||
+        !/^[a-f0-9]{64}$/.test(id)
+      )
+        throw Error("invalid_skill_selection");
+      const p = project(k);
+      const active = sid === undefined ? undefined : peer(sid);
+      if (active && sessionProjects.get(active) !== p.id)
+        throw Error("invalid_project");
+      return applySkillPolicy(
+        () =>
+          query(bin, {
+            op: "setSkillEnabled",
+            repo: p.path,
+            id,
+            enabled,
+            version: text(version, 256),
+          }) as ReturnType<DesktopAPI["skills"]>,
+        active
+          ? () => active.ask({ method: "set_skill_policy", id, enabled })
+          : undefined,
+      );
+    },
+    refreshSessionSkills: (sid) => peer(sid).ask({ method: "refresh_skills" }),
+    mcpPublishedTools: async (sid) => {
+      const result = (await peer(sid).ask({
+        method: "mcp_published_tools",
+      })) as { tools?: unknown };
+      if (
+        !Array.isArray(result?.tools) ||
+        result.tools.length > 4096 ||
+        result.tools.some((t) => typeof t !== "string" || t.length > 512)
+      )
+        throw Error("invalid_mcp_runtime_tools");
+      return { tools: result.tools };
+    },
     childAgents: (k, id) =>
       query(bin, {
         op: "childAgents",
@@ -1069,6 +1134,7 @@ function createWindow() {
       workbenchDocument++;
       cancelProjectFileQuery();
       void mcpHandlers?.cancel();
+      void accountHandlers?.cancel();
     }
   });
   w.webContents.on("will-attach-webview", (event) => event.preventDefault());
@@ -1115,6 +1181,7 @@ async function shutdown() {
   closing = true;
   cancelProjectFileQuery();
   const mcpClosed = waitMcpShutdown(mcpHandlers?.cancel());
+  const accountClosed = waitMcpShutdown(accountHandlers?.cancel());
   notifications.setEnabled(false);
   const w = win;
   // Persist the authoritative renderer draft once, before it or its bridge disappears.
@@ -1142,7 +1209,11 @@ async function shutdown() {
       }
     });
   }
-  await Promise.allSettled([mcpClosed, ...[...sessions.keys()].map(release)]);
+  await Promise.allSettled([
+    mcpClosed,
+    accountClosed,
+    ...[...sessions.keys()].map(release),
+  ]);
   canExit = true;
   app.quit();
 }

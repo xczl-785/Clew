@@ -233,7 +233,7 @@ function keyTarget(draft: ModelKeyTarget): ModelKeyTarget {
   };
 }
 
-function checkedSetup(raw: unknown): ModelSetup {
+export function checkedSetup(raw: unknown): ModelSetup {
   if (
     !object(raw) ||
     typeof raw.version !== "string" ||
@@ -264,6 +264,8 @@ function checkedSetup(raw: unknown): ModelSetup {
       "reasoningLevels",
       "reasoningSource",
       "protocol",
+      "contextMode",
+      "compactThresholdMode",
       "contextWindowTokens",
       "maxOutputTokens",
       "visible",
@@ -704,8 +706,10 @@ export function createModelSetupHandlers(input: {
         Object.keys(raw).some(
           (key) => !["profileId", "action", "visible"].includes(key),
         ) ||
-        raw.action !== "visibility" ||
-        typeof raw.visible !== "boolean"
+        (raw.action !== "visibility" && raw.action !== "automaticBudget") ||
+        (raw.action === "visibility"
+          ? typeof raw.visible !== "boolean"
+          : raw.visible !== undefined)
       )
         throw Error("invalid_model_setup");
       const profileId = modelSetupText(raw.profileId, 512);
@@ -715,11 +719,15 @@ export function createModelSetupHandlers(input: {
           throw Error("invalid_model_setup");
         return checkedSetup(
           await query({
-            op: "setModelVisibility",
+            op:
+              raw.action === "automaticBudget"
+                ? "useAutomaticBudget"
+                : "setModelVisibility",
             repo,
             version: setup.version,
-            profileId,
-            visible: raw.visible,
+            ...(raw.action === "automaticBudget"
+              ? { profile: profileId }
+              : { profileId, visible: raw.visible }),
           }),
         );
       });

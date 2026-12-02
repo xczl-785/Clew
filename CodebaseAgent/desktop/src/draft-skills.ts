@@ -98,3 +98,12 @@ export const draftSkillReferences = (
   skills: readonly DraftSkill[] | undefined,
 ) =>
   skills?.length ? skills.map(({ id, name }) => ({ id, name })) : undefined;
+
+/** Only remove explicitly selected, still-valid references, just like TUI /skills clear. */
+export function clearDraftSkills(text: string, skills: readonly DraftSkill[]) {
+  for (const skill of [...skills].sort((a, b) => b.start - a.start)) {
+    if (matches(text, skill))
+      text = text.slice(0, skill.start) + text.slice(skill.end);
+  }
+  return text;
+}

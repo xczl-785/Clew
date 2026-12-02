@@ -339,6 +339,12 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         self.repository_tools.mcp_runtime_view()
     }
 
+    fn mcp_published_tools_view(
+        &self,
+    ) -> Option<std::sync::Arc<dyn Fn() -> Vec<String> + Send + Sync>> {
+        self.repository_tools.mcp_published_tools_view()
+    }
+
     fn mcp_published_tools(&self) -> Vec<String> {
         self.repository_tools.mcp_published_tools()
     }

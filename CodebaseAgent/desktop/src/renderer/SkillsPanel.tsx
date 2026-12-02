@@ -1,0 +1,240 @@
+import { useI18n } from "./i18n";
+import { useState } from "react";
+import { Icon } from "./parts";
+import { useLoad, Pending, Refresh, skillSourceLabel } from "./Extensions";
+import type { DesktopAPI } from "../shared";
+type Catalog = Awaited<ReturnType<DesktopAPI["skills"]>>;
+type Skill = Catalog["items"][number];
+export function Skills({
+  pid,
+  insert,
+  clear,
+  sessionId,
+}: {
+  pid: string;
+  sessionId?: string;
+  clear?: () => void;
+  insert?: (text: string) => boolean;
+}) {
+  const t = useI18n();
+  const [pending, setPending] = useState(false),
+    [notice, setNotice] = useState("");
+  const [epoch, refresh] = useState(0),
+    [q, query] = useState(""),
+    [insertProblem, setInsertProblem] = useState(false);
+  const retry = () => refresh((n) => n + 1),
+    res = useLoad<Catalog>(() => window.cba.skills(pid), [pid, epoch]);
+  const data = "value" in res ? res.value : null,
+    needle = q.trim().toLocaleLowerCase(),
+    rows =
+      data?.items.filter((s) =>
+        (s.name + " " + s.description).toLocaleLowerCase().includes(needle),
+      ) ?? [];
+  // Use the full result, not the search subset. A projected 180-character
+  // name may have been truncated by desktop-data, so it cannot be inserted.
+  const nameCounts = new Map<string, number>();
+  if (data?.complete && data.diagnosticCount === 0)
+    for (const skill of data.items)
+      nameCounts.set(skill.name, (nameCounts.get(skill.name) ?? 0) + 1);
+  const canInsert = (skill: Skill) =>
+    !!insert &&
+    skill.enabled &&
+    skill.name.length < 180 &&
+    skill.name === skill.name.trim() &&
+    /^[A-Za-z][A-Za-z0-9_-]*$/.test(skill.name) &&
+    nameCounts.get(skill.name) === 1;
+  async function act(action: () => Promise<unknown>, message: string) {
+    if (pending) return;
+    setPending(true);
+    setNotice("");
+    try {
+      await action();
+      if (message) setNotice(message);
+      retry();
+    } catch {
+      setNotice(
+        t(
+          "操作未完成。配置可能已保存，请重新读取目录；当前会话更新失败时请重新连接后核对。",
+          "The operation did not finish. Reload the catalog to check saved policy; reconnect if the current session could not adopt it.",
+          "操作未完成。設定可能已儲存，請重新讀取目錄；目前工作階段更新失敗時請重新連接後核對。",
+        ),
+      );
+      retry();
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <div className="ext-body ext-surface">
+      <div className="ext-toolbar">
+        <label className="search-box">
+          <Icon n="search" size={16} />
+          <input
+            data-dialog-focus
+            placeholder="查找技能"
+            aria-label="查找技能"
+            value={q}
+            onChange={(e) => query(e.target.value)}
+          />
+        </label>
+        <Refresh busy={"loading" in res} action={retry} />
+      </div>
+      <div className="ext-toolbar">
+        {clear && (
+          <button type="button" className="secondary" onClick={clear}>
+            {t(
+              "清除草稿技能引用",
+              "Clear draft skill references",
+              "清除草稿技能引用",
+            )}
+          </button>
+        )}
+        {sessionId && (
+          <button
+            type="button"
+            className="secondary"
+            disabled={pending}
+            onClick={() =>
+              void act(async () => {
+                const result = await window.cba.refreshSessionSkills(sessionId);
+                setNotice(
+                  result.status === "queued"
+                    ? t(
+                        "刷新已请求，将在当前会话安全边界采用。",
+                        "Refresh requested; it will apply at the current session’s safe boundary.",
+                        "已請求重新整理，將在目前工作階段安全邊界採用。",
+                      )
+                    : t(
+                        "当前会话技能已刷新。",
+                        "Current session skills refreshed.",
+                        "目前工作階段技能已重新整理。",
+                      ),
+                );
+              }, "")
+            }
+          >
+            {t(
+              "刷新当前会话技能",
+              "Refresh current session skills",
+              "重新整理目前工作階段技能",
+            )}
+          </button>
+        )}
+      </div>
+      {notice && (
+        <p role="status" className="ext-notice">
+          {notice}
+        </p>
+      )}
+      <p className="ext-notice">
+        {t(
+          "启停按完整技能身份保存，与 TUI 共用。目录刷新只重读列表，不代表当前会话已刷新。",
+          "Policy uses the full skill identity shared with TUI. Catalog reload does not refresh an active session.",
+          "啟停按完整技能身分儲存，與 TUI 共用。目錄重新整理只重讀清單，不代表目前工作階段已更新。",
+        )}
+      </p>
+      {insertProblem && (
+        <p className="ext-notice ext-state" role="status">
+          草稿已变化，请重新打开技能目录后再插入。
+        </p>
+      )}
+      {!data ? (
+        <Pending error={"error" in res} retry={retry} topic="技能" />
+      ) : (
+        <>
+          {(!data.complete || data.diagnosticCount > 0) && (
+            <p className="ext-notice ext-warning">
+              部分技能无法读取
+              {data.diagnosticCount > 0
+                ? "（" + data.diagnosticCount + " 条诊断）"
+                : ""}
+              。
+            </p>
+          )}
+          {rows.length === 0 ? (
+            <p className="ext-notice ext-state">
+              {data.items.length
+                ? "没有匹配的技能。"
+                : "没有发现已配置的技能。"}
+            </p>
+          ) : (
+            <ul className="ext-list">
+              {rows.map((s, i) => (
+                <li key={s.id}>
+                  <div className="ext-item">
+                    <strong>{s.name}</strong>
+                    <div className="ext-tags">
+                      <span>{skillSourceLabel(s.source)}</span>
+                      <span>
+                        {!s.enabled
+                          ? "已禁用"
+                          : s.implicit
+                            ? "允许自动使用"
+                            : "仅显式调用"}
+                      </span>
+                      <button
+                        type="button"
+                        className="link"
+                        role="switch"
+                        aria-checked={s.enabled}
+                        aria-label={`启用 ${s.name}（${skillSourceLabel(s.source)}）`}
+                        disabled={pending || !data.version}
+                        onClick={() =>
+                          void act(async () => {
+                            const result = await window.cba.setSkillEnabled(
+                              pid,
+                              s.id,
+                              !s.enabled,
+                              data.version,
+                              sessionId,
+                            );
+                            setNotice(
+                              result.sessionUpdate === "unavailable"
+                                ? t(
+                                    "技能启停已保存，但当前会话未采用。请释放并重新连接此会话后核对。",
+                                    "Skill policy saved, but this session did not adopt it. Release and reconnect this conversation to apply it.",
+                                    "技能啟停已儲存，但目前工作階段未採用。請釋放並重新連接此對話後核對。",
+                                  )
+                                : result.sessionUpdate === "applied"
+                                  ? t(
+                                      "技能启停已保存，当前会话将在安全边界刷新。",
+                                      "Skill policy saved; the current session will refresh at its safe boundary.",
+                                      "技能啟停已儲存，目前工作階段將在安全邊界重新整理。",
+                                    )
+                                  : t(
+                                      "技能启停已保存，新会话会使用此设置。",
+                                      "Skill policy saved. New sessions will use this setting.",
+                                      "技能啟停已儲存，新工作階段會使用此設定。",
+                                    ),
+                            );
+                          }, "")
+                        }
+                      >
+                        {s.enabled
+                          ? t("禁用", "Disable", "停用")
+                          : t("启用", "Enable", "啟用")}
+                      </button>
+                      {canInsert(s) && (
+                        <button
+                          className="link ext-skill-insert"
+                          type="button"
+                          aria-label={"插入 $" + s.name}
+                          onClick={() =>
+                            setInsertProblem(!insert?.("$" + s.name))
+                          }
+                        >
+                          插入
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {s.description && <p>{s.description}</p>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

@@ -140,6 +140,10 @@ async fn application_main() -> ExitCode {
         return desktop_data::run_mcp_login(data_root.as_ref().ok()).await;
     }
 
+    if raw_arguments.as_slice() == ["desktop-data", "--chatgpt-login"] {
+        return desktop_data::run_chatgpt_login(data_root.as_ref().ok()).await;
+    }
+
     let environment_language = env::var("CODEBASE_AGENT_LANG").ok();
     let system_languages = codebase_agent::application_settings::system_language::detect();
     let fallback = codebase_agent::application_settings::LanguageController::new(
