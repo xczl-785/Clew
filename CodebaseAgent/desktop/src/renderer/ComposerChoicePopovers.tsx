@@ -1,5 +1,5 @@
 import { composerCopy } from "./composer-copy";
-import { translate, useLanguage } from "./i18n";
+import { tr, translate, useLanguage } from "./i18n";
 import React, {
   useId,
   useLayoutEffect,
@@ -34,7 +34,7 @@ export const permissionModeLabel = (value: string | undefined) => {
   return title ? composerCopy(title) : undefined;
 };
 const reason = (p: Profile) =>
-  accountCredentialProblem(p.credentialStatus) ??
+  accountCredentialProblem(p.credentialStatus, tr) ??
   (p.credentialStatus === "env_missing"
     ? composerCopy("缺少所需的环境凭据")
     : composerCopy("桌面未能确认凭据"));

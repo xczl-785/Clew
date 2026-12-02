@@ -25,13 +25,13 @@ const shortcutNames = (query, mac = true, mode = "enter") =>
   );
 
 test("looks up action names, displayed keys, and written platform aliases", () => {
-  assert.deepEqual(shortcutNames("  已加载会话 "), ["查找已加载会话"]);
+  assert.deepEqual(shortcutNames("  查找会话 "), ["查找会话"]);
   for (const variant of ["⌘+F", "Cmd+F", "Command F", "Ｍｅｔａ＋Ｆ", "⌘f"])
     assert.deepEqual(shortcutNames(variant), ["在当前会话查找"]);
   assert.deepEqual(shortcutNames("cmd+comma"), ["打开设置"]);
   assert.deepEqual(shortcutNames("Escape"), ["关闭当前面板"]);
   assert.deepEqual(shortcutNames("Ctrl + B", false), ["显示或隐藏侧栏"]);
-  assert.deepEqual(shortcutNames("ControlK", false), ["查找已加载会话"]);
+  assert.deepEqual(shortcutNames("ControlK", false), ["查找会话"]);
   assert.deepEqual(shortcutNames("Cmd+F", false), []);
   assert.deepEqual(shortcutNames("没有此命令"), []);
   assert.equal(shortcutNames("  ").length, 7);

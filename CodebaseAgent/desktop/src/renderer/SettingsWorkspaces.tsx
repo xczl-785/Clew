@@ -1,3 +1,4 @@
+import { tr, useI18n } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import type { DesktopSources, Project } from "../shared";
 import { copyFromGesture } from "./rich";
@@ -33,19 +34,20 @@ function CopyPath({
         className="cba-settings-secondary cba-settings-copy-path"
         data-testid={id}
         aria-label={label}
-        title={status || label}
+        title={status ? tr(status) : label}
         onClick={() => void copy()}
       >
-        {status === "已复制" ? "已复制" : "复制路径"}
+        {status === "已复制" ? tr("已复制") : tr("复制路径")}
       </button>
       <span className="cba-settings-sr" role="status">
-        {status}
+        {tr(status)}
       </span>
     </>
   );
 }
 
 function ConfigurationSources() {
+  const t = useI18n();
   const [result, setResult] = useState<DesktopSources | null>();
   const [retry, setRetry] = useState(0);
   useEffect(() => {
@@ -75,15 +77,18 @@ function ConfigurationSources() {
   const paths = [
     {
       id: "shared-config",
-      title: "共享运行配置",
-      description: "桌面默认使用此位置。CLI / TUI 未指定其他配置时通常共用。",
+      title: tr("共享运行配置"),
+      description: tr(
+        "桌面默认使用此位置。CLI / TUI 未指定其他配置时通常共用。",
+      ),
       path: result?.sharedConfig,
     },
     {
       id: "desktop-state",
-      title: "桌面本机偏好",
-      description:
+      title: tr("桌面本机偏好"),
+      description: tr(
         "外观、快捷键偏好和草稿等桌面状态。不作为 CLI / TUI 的运行配置。",
+      ),
       path: result?.desktopState,
     },
   ];
@@ -94,16 +99,16 @@ function ConfigurationSources() {
       data-testid="settings-config-sources"
     >
       <div className="cba-settings-group-head">
-        <h3 id="settings-config-sources-title">配置来源</h3>
-        <p>只显示桌面报告的位置，不读取文件内容或检查文件是否存在。</p>
+        <h3 id="settings-config-sources-title">{tr("配置来源")}</h3>
+        <p>{tr("只显示桌面报告的位置，不读取文件内容或检查文件是否存在。")}</p>
       </div>
       <div className="cba-settings-card cba-settings-group cba-settings-source-list">
         {paths.map(({ id, title, description, path }) => (
           <dl className="cba-settings-row cba-settings-path-row" key={id}>
             <dt className="cba-settings-row-copy">
-              <span className="cba-settings-row-title">{title}</span>
+              <span className="cba-settings-row-title">{tr(title)}</span>
               <span className="cba-settings-row-description">
-                {description}
+                {tr(description)}
               </span>
             </dt>
             <dd className="cba-settings-path-value">
@@ -117,7 +122,11 @@ function ConfigurationSources() {
                   </code>
                   <CopyPath
                     path={path}
-                    label={`复制${title}路径`}
+                    label={t(
+                      `复制${title}路径`,
+                      `Copy ${tr(title)} path`,
+                      `複製${tr(title)}路徑`,
+                    )}
                     id={`settings-copy-${id}`}
                   />
                 </>
@@ -126,22 +135,25 @@ function ConfigurationSources() {
                   className="cba-settings-row-value"
                   data-testid={`settings-path-${id}`}
                 >
-                  {result === undefined ? "正在读取位置…" : "路径未报告"}
+                  {result === undefined
+                    ? tr("正在读取位置…")
+                    : tr("路径未报告")}
                 </span>
               )}
             </dd>
           </dl>
         ))}
         <dl className="cba-settings-row cba-settings-path-row">
-          <dt className="cba-settings-row-title">宿主平台</dt>
+          <dt className="cba-settings-row-title">{tr("宿主平台")}</dt>
           <dd className="cba-settings-row-control cba-settings-row-value">
-            {platform ?? (result === undefined ? "正在读取…" : "未报告")}
+            {platform ??
+              (result === undefined ? tr("正在读取…") : tr("未报告"))}
           </dd>
         </dl>
       </div>
       {result === null && (
         <div className="cba-settings-error" role="alert">
-          <p>未能读取配置位置。</p>
+          <p>{tr("未能读取配置位置。")}</p>
           <button
             type="button"
             className="cba-settings-secondary"
@@ -152,8 +164,11 @@ function ConfigurationSources() {
         </div>
       )}
       <p className="cba-settings-footnote">
-        CLI 的 <code>--config</code>{" "}
-        指向本次启动选用的文件；终端界面偏好也另行保存，不在此列出。
+        {t(
+          "CLI 的 --config 指向本次启动选用的文件；终端界面偏好也另行保存，不在此列出。",
+          "CLI --config selects the configuration for that launch. Terminal preferences are stored separately and are not listed here.",
+          "CLI 的 --config 指向此次啟動選用的檔案；終端介面偏好也另行儲存，不在此列出。",
+        )}
       </p>
     </section>
   );
@@ -176,6 +191,7 @@ export function SettingsWorkspaces({
   open: () => void;
   rename: () => void;
 }) {
+  const t = useI18n();
   const picker = useRef<HTMLButtonElement>(null);
   const wasOpening = useRef(false);
   useEffect(() => {
@@ -195,8 +211,8 @@ export function SettingsWorkspaces({
       >
         <div className="cba-settings-group-head cba-settings-heading-with-action">
           <div>
-            <h3 id="cba-settings-folder">已登记的文件夹</h3>
-            <p>改名只影响本机显示，不会重命名实际目录。</p>
+            <h3 id="cba-settings-folder">{tr("已登记的文件夹")}</h3>
+            <p>{tr("改名只影响本机显示，不会重命名实际目录。")}</p>
           </div>
           <button
             type="button"
@@ -206,7 +222,7 @@ export function SettingsWorkspaces({
             disabled={disabled}
             onClick={open}
           >
-            {opening ? "正在打开…" : "打开文件夹…"}
+            {opening ? tr("正在打开…") : tr("打开文件夹…")}
           </button>
         </div>
         {openProblem && (
@@ -235,7 +251,9 @@ export function SettingsWorkspaces({
                         {project.name}
                       </strong>
                       {current && (
-                        <span className="cba-settings-current">当前工作区</span>
+                        <span className="cba-settings-current">
+                          {tr("当前工作区")}
+                        </span>
                       )}
                     </div>
                     <div className="cba-settings-path-value">
@@ -248,7 +266,11 @@ export function SettingsWorkspaces({
                       <div className="cba-settings-workspace-actions">
                         <CopyPath
                           path={project.path}
-                          label={`复制 ${project.name} 的路径`}
+                          label={t(
+                            `复制 ${project.name} 的路径`,
+                            `Copy path for ${project.name}`,
+                            `複製 ${project.name} 的路徑`,
+                          )}
                           id="settings-copy-workspace-path"
                         />
                         {current && (
@@ -257,11 +279,11 @@ export function SettingsWorkspaces({
                             className="cba-settings-secondary"
                             data-testid="project-rename"
                             disabled={disabled}
-                            aria-label="修改桌面显示名称"
-                            title="修改桌面显示名称"
+                            aria-label={tr("修改桌面显示名称")}
+                            title={tr("修改桌面显示名称")}
                             onClick={rename}
                           >
-                            改名
+                            {tr("改名")}
                           </button>
                         )}
                       </div>
@@ -271,13 +293,14 @@ export function SettingsWorkspaces({
               })}
             </ul>
             <p className="cba-settings-footnote">
-              设置只显示登记的目录，不检查 Git
-              状态。可在工作台的「更改」查看当前工作区。
+              {tr(
+                "设置只显示登记的目录，不检查 Git 状态。可在工作台的「更改」查看当前工作区。",
+              )}
             </p>
           </>
         ) : (
           <div className="cba-settings-empty">
-            <p>尚未登记本机工作区。打开一个现有文件夹即可开始。</p>
+            <p>{tr("尚未登记本机工作区。打开一个现有文件夹即可开始。")}</p>
           </div>
         )}
       </section>

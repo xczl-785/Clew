@@ -1,4 +1,4 @@
-import { tr } from "./i18n";
+import { tr, useI18n } from "./i18n";
 import { LanguageSettings } from "./LanguageSettings";
 import {
   type KeyboardEvent,
@@ -169,7 +169,9 @@ function FontSizeControl({
 function AppearancePreview() {
   return (
     <div className="cba-settings-font-preview">
-      <span className="cba-settings-preview-caption">对话正文与代码预览</span>
+      <span className="cba-settings-preview-caption">
+        {tr("对话正文与代码预览")}
+      </span>
       <code
         className="cba-settings-preview-diff"
         data-testid="settings-diff-preview"
@@ -184,7 +186,7 @@ function AppearancePreview() {
               data-diff-side={side}
               key={side}
               role="group"
-              aria-label={before ? "修改前" : "修改后"}
+              aria-label={before ? tr("修改前") : tr("修改后")}
             >
               <span className="cba-settings-preview-line">
                 <span
@@ -276,9 +278,11 @@ function PermissionFacts({
         <div>
           <dt>{tr("新建会话默认")}</dt>
           <dd>
-            {permissions.find((item) => item.mode === permission)?.label ??
-              "未读取"}
-            {configMissing && "（内置默认）"}
+            {tr(
+              permissions.find((item) => item.mode === permission)?.label ??
+                "未读取",
+            )}
+            {configMissing && tr("（内置默认）")}
           </dd>
         </div>
         <div>
@@ -286,16 +290,16 @@ function PermissionFacts({
             {tr("当前会话有效权限")}
             <small>
               {hasSession
-                ? "桌面未收到此会话的有效权限与路径规则，不能从默认值推断。"
-                : "未选中由本桌面持有的会话。"}
+                ? tr("桌面未收到此会话的有效权限与路径规则，不能从默认值推断。")
+                : tr("未选中由本桌面持有的会话。")}
             </small>
           </dt>
-          <dd>{hasSession ? "未报告" : "未附着"}</dd>
+          <dd>{hasSession ? tr("未报告") : tr("未附着")}</dd>
         </div>
         <div>
           <dt>{tr("已选工作区")}</dt>
           <dd>
-            {project?.label ?? "未选择"}
+            {project?.label ?? tr("未选择")}
             {project && (
               <details>
                 <summary>{tr("显示绑定的目录")}</summary>
@@ -377,9 +381,10 @@ export function SettingsPane({
     backgroundNotifications.saving || !backgroundNotifications.available;
   const mac = /mac/i.test(navigator.platform);
   const modifier = primaryKey(mac);
+  const t = useI18n();
   const [shortcutQuery, setShortcutQuery] = useState("");
   const shortcuts = filterSettingsShortcuts(
-    settingsShortcuts(mac, preferences.sendKey ?? "enter"),
+    settingsShortcuts(mac, preferences.sendKey ?? "enter", tr),
     shortcutQuery,
   );
   const compact = useSyncExternalStore(subscribeCompact, isCompact);
@@ -742,7 +747,11 @@ export function SettingsPane({
               <SettingsFilter
                 id="settings-shortcut-search"
                 label={tr("查找快捷键")}
-                placeholder={`输入命令名称或键序，如 ${modifier}+F`}
+                placeholder={t(
+                  `输入命令名称或键序，如 ${modifier}+F`,
+                  `Command or shortcut, e.g. ${modifier}+F`,
+                  `輸入命令名稱或按鍵組合，如 ${modifier}+F`,
+                )}
                 value={shortcutQuery}
                 onChange={setShortcutQuery}
                 describedBy="settings-shortcut-scope"

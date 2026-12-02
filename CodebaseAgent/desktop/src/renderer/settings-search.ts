@@ -20,12 +20,16 @@ type Shortcut = {
   bindings: readonly (readonly string[])[];
 };
 
-export function settingsShortcuts(mac: boolean, sendKey: SendKey): Shortcut[] {
+export function settingsShortcuts(
+  mac: boolean,
+  sendKey: SendKey,
+  translate: (key: string) => string = (key) => key,
+): Shortcut[] {
   const mod = primaryKey(mac);
   return [
     {
-      command: "查找已加载会话",
-      explanation: "搜索本机已加载的活动会话列表",
+      command: "查找会话",
+      explanation: "搜索本机项目的标题与最初提问",
       bindings: [[mod, "K"]],
     },
     {
@@ -65,7 +69,11 @@ export function settingsShortcuts(mac: boolean, sendKey: SendKey): Shortcut[] {
           ? [["Shift", "Enter"]]
           : [["Enter"], ["Shift", "Enter"]],
     },
-  ];
+  ].map((row) => ({
+    ...row,
+    command: translate(row.command),
+    explanation: translate(row.explanation),
+  }));
 }
 
 // Normalize written or pasted chords, not DOM key events. Keep Command and

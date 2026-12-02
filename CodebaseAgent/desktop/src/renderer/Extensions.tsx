@@ -2,6 +2,7 @@ import { composerCopy } from "./composer-copy";
 import { useEffect, useId, useRef, useState } from "react";
 import { Dialog, Icon } from "./parts";
 import "./extensions.css";
+import { tr, useI18n } from "./i18n";
 
 import { Skills } from "./SkillsPanel";
 
@@ -13,7 +14,8 @@ const sources: Record<string, string> = {
   user: "用户",
   extra: "额外目录",
 };
-export const skillSourceLabel = (source: string) => sources[source] ?? source;
+export const skillSourceLabel = (source: string) =>
+  Object.hasOwn(sources, source) ? tr(sources[source]!) : source;
 export function useLoad<T>(
   fetch: () => Promise<T>,
   deps: (string | number)[],
@@ -47,17 +49,24 @@ export function Pending({
   topic: string;
   stale?: boolean;
 }) {
+  const t = useI18n();
   return error ? (
     <div role="alert" className="ext-notice ext-state ext-error">
-      <p>无法读取{topic}。</p>
-      {stale && <p>列出的是上次成功读取的记录。</p>}
+      <p>
+        {t(
+          `无法读取${topic}。`,
+          `Could not load ${tr(topic)}.`,
+          `無法讀取${tr(topic)}。`,
+        )}
+      </p>
+      {stale && <p>{tr("列出的是上次成功读取的记录。")}</p>}
       <button className="link" type="button" onClick={retry}>
-        重试
+        {tr("重试")}
       </button>
     </div>
   ) : (
     <p className="ext-notice ext-state" role="status">
-      正在读取{topic}…
+      {t(`正在读取${topic}…`, `Loading ${tr(topic)}…`, `正在讀取${tr(topic)}…`)}
     </p>
   );
 }
@@ -68,6 +77,7 @@ export function Refresh({
   busy: boolean;
   action: () => void;
 }) {
+  useI18n();
   return (
     <button
       type="button"
@@ -76,7 +86,7 @@ export function Refresh({
       onClick={action}
     >
       <Icon n="refresh" size={14} />
-      刷新
+      {tr("刷新")}
     </button>
   );
 }
@@ -94,6 +104,7 @@ export function SkillsCatalog({
   close: () => void;
   insert?: (text: string) => boolean;
 }) {
+  useI18n();
   return (
     <Dialog
       label={composerCopy("技能")}
@@ -101,8 +112,8 @@ export function SkillsCatalog({
       close={close}
       description={
         insert
-          ? "查看当前项目的技能。插入只将 $名称 放入草稿，不会发送。"
-          : "查看当前项目发现的技能及其启用状态。"
+          ? tr("查看当前项目的技能。插入只将 $名称 放入草稿，不会发送。")
+          : tr("查看当前项目发现的技能及其启用状态。")
       }
     >
       <Skills
