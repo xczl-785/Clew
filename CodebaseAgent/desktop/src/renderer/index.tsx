@@ -1,3 +1,4 @@
+import { ActivityRows, RuntimeActivityHint } from "./ActivityRows";
 import React, {
   useCallback,
   useEffect,
@@ -633,6 +634,8 @@ function Conversation({
     project?.id,
     parentThread,
     s.childCatalogRevision,
+    hasOwner ? v?.sid : undefined,
+    agentsOpen,
   );
   return (
     <main
@@ -860,12 +863,17 @@ function Conversation({
                   {historyBusy ? "正在读取…" : "查看更早的记录"}
                 </button>
               )}
-              {history
-                .slice(baseFirst)
-                .map((m) => renderItem(m, "history:" + m.id))}
-              {s.messages
-                .slice(Math.max(0, baseFirst - history.length))
-                .map((m) => renderItem(m, "live:" + m.id))}
+              <ActivityRows
+                items={history.slice(baseFirst)}
+                render={(m) => renderItem(m, "history:" + m.id)}
+              />
+              <ActivityRows
+                items={s.messages.slice(
+                  Math.max(0, baseFirst - history.length),
+                )}
+                render={(m) => renderItem(m, "live:" + m.id)}
+              />
+              {s.activityHint && <RuntimeActivityHint hint={s.activityHint} />}
               {s.process && (
                 <details className="activity message-activity">
                   <summary>
@@ -1332,6 +1340,7 @@ function Conversation({
           pid={project.id}
           parent={parentThread}
           catalog={childCatalog}
+          sessionId={hasOwner ? v?.sid : undefined}
           close={closeAgents}
         />
       )}

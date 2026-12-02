@@ -346,6 +346,11 @@ pub(super) trait SessionLifecycle<M, T, C> {
     fn workspace_skills(&self) -> Result<(SkillsSession, ToolExecutionRuntime), &'static str> {
         Err("skill_catalog_unavailable")
     }
+    fn collaboration_view(
+        &self,
+    ) -> Option<(String, crate::subagent_tools::view::CollaborationView)> {
+        None
+    }
     fn working_model(&self) -> Option<Value> {
         None
     }
@@ -477,6 +482,17 @@ where
                 transport.response(request.id, result)?;
             }
             Command::Ping => transport.response(request.id, Ok(json!({"busy":false})))?,
+            Command::ChildrenView {
+                parent,
+                child,
+                before,
+            } => {
+                let view = lifecycle.collaboration_view();
+                transport.response(
+                    request.id,
+                    super::children::read(view.as_ref(), &parent, child, before).await,
+                )?;
+            }
             Command::McpRuntimeStatus => {
                 let view = port.as_ref().and_then(SessionPort::mcp_runtime_view);
                 transport.response(request.id, mcp_runtime_status(view.as_ref()))?;
@@ -593,6 +609,7 @@ where
                     port.as_mut().unwrap(),
                     input,
                     &mut approvals,
+                    lifecycle.collaboration_view(),
                 )
                 .await?
                 {
@@ -659,6 +676,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
     port: &mut SessionPort<M, T, C>,
     input: TurnInput,
     approvals: &mut BTreeMap<u64, PendingApproval>,
+    collaboration: Option<(String, crate::subagent_tools::view::CollaborationView)>,
 ) -> io::Result<bool> {
     let approval = port.approvals();
     let turn_model = port.turn_model();
@@ -671,6 +689,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
     check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let writer = transport.events.clone();
     let mut completion = None;
+    let mut reviews = std::collections::BTreeMap::new();
     // At most one fact lives outside the bounded writer queue on this side
     // of the projection, and only while waiting for a writer slot.
     let mut pending: Option<(Value, bool)> = None;
@@ -740,6 +759,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                         interrupt(&steer, &escape, turn),
                     Command::PermissionState => permission_state(approval.as_ref()),
                     Command::McpRuntimeStatus => mcp_runtime_status(mcp.as_ref()),
+                    Command::ChildrenView {parent,child,before} => super::children::read(collaboration.as_ref(),&parent,child,before).await,
                     Command::SetPermissionMode { mode, version } =>
                         set_permission_mode(approval.as_ref(), approvals, mode, version),
                     Command::Approval {request_id,decision} =>
@@ -754,7 +774,18 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                 // wakes the loop into the same single-producer enqueue point.
                 drop(slot.map_err(|_| wire::invalid("writer_closed"))?);
             }
-            _ = check.tick() => publish_approvals(transport,approval.as_ref(),approvals)?,
+            _ = check.tick() => {
+                publish_approvals(transport,approval.as_ref(),approvals)?;
+                if !waiting_for_space {
+                    for request in approval.as_ref().map(ApprovalPort::pending).unwrap_or_default() {
+                        if reviews.get(&request.request_id)==Some(&request.mode) { continue; }
+                        if let Ok(slot)=writer.try_reserve() {
+                            transport.commit_fact(slot,json!({"type":"tool_review","thread":request.identity.thread_id,"session":request.identity.session_id,"turn":request.identity.turn,"step":request.identity.step,"call":request.identity.call_id,"mode":request.mode}))?;
+                            reviews.insert(request.request_id,request.mode);
+                        }
+                    }
+                }
+            },
             event = events.next(), if !waiting_for_space => {
                 if let Some(event) = event { pending = project(transport, event, turn_model.as_ref()); }
             }
@@ -1118,6 +1149,7 @@ fn event_data(
                 _ => None,
             };
             let mut body = json!({"type":name,"thread":record.thread_id().as_str(),"session":record.session_id().as_str(),"turn":record.turn_id().value(),"step":record.step_id().map(|step|step.value()),"call":call});
+            super::activity::enrich_trace(&mut body, record.event());
             // TurnStarted is recorded only after the runtime has prepared this
             // turn's model. Project visible fields from that same session, never
             // a config file, provider catalog, credentials or production request.
@@ -1149,9 +1181,9 @@ fn event_data(
             step_id,
             call_id,
             tool_name,
-            ..
+            arguments,
         } => Required(
-            json!({"type":"tool_invocation","turn":turn_id.value(),"step":step_id.value(),"call":call_id.value(),"tool":tool_name}),
+            json!({"type":"tool_invocation","turn":turn_id.value(),"step":step_id.value(),"call":call_id.value(),"tool":tool_name,"arguments":crate::desktop_data::clip(&arguments,65536),"arguments_truncated":arguments.len()>65536}),
         ),
         RunObservation::ToolOutput {
             turn_id,
@@ -1159,9 +1191,9 @@ fn event_data(
             call_id,
             content,
             is_error,
-            ..
+            approval,
         } => Required(
-            json!({"type":"tool_output","turn":turn_id.value(),"step":step_id.value(),"call":call_id.value(),"content":content,"is_error":is_error}),
+            json!({"type":"tool_output","turn":turn_id.value(),"step":step_id.value(),"call":call_id.value(),"content":content,"is_error":is_error,"approval":approval}),
         ),
     }
 }
@@ -1169,7 +1201,7 @@ fn event_data(
 fn completed(completion: TurnCompletion) -> Value {
     match completion {
         TurnCompletion::Regular(Ok(answer)) => {
-            json!({"type":"turn_result","outcome":"completed","content":answer.content()})
+            json!({"type":"turn_result","outcome":"completed","content":answer.content(),"elapsed_ms":answer.elapsed_ms()})
         }
         TurnCompletion::Regular(Err(TurnError::Cancelled)) => {
             json!({"type":"turn_result","outcome":"cancelled"})

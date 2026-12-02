@@ -668,3 +668,6 @@ async fn physical_stdout_disconnect_reports_failure_instead_of_hanging() {
 async fn saturated_close_delivers_preexisting_facts_before_success() {
     physical_saturation(SaturationEnd::GracefulClose).await;
 }
+
+#[path = "activity_tests.rs"]
+mod activity_tests;

@@ -1,0 +1,80 @@
+.activity-section {
+  margin: 12px 0;
+  min-width: 0;
+}
+.activity-section h4 {
+  font-size: 12px;
+  font-weight: 600;
+  margin: 0 0 6px;
+  color: var(--muted);
+}
+.activity-section pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 360px;
+  overflow: auto;
+  font: 12px/1.6 var(--mono, monospace);
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  margin: 0;
+}
+.activity-section small,
+.activity-muted,
+.message-elapsed {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.activity-receipt dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 16px;
+  margin: 8px 0;
+  font-size: 12px;
+}
+.activity-receipt dt {
+  color: var(--muted);
+}
+.activity-receipt dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.activity-section code {
+  overflow-wrap: anywhere;
+}
+.message-elapsed {
+  margin-top: 8px;
+}
+.activity-runtime-hint {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 10px 0;
+}
+.turn-work {
+  margin: 12px 0;
+  min-width: 0;
+}
+.turn-work > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 6px 0;
+}
+.turn-work > summary small {
+  margin-left: 6px;
+}
+.turn-work > div {
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+.ext-child-copy {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ext-surface > .activity pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 240px;
+  overflow: auto;
+}

@@ -1,4 +1,6 @@
 //! Opt-in, same-user local application transport; never listens on a socket.
+pub(crate) mod activity;
+mod children;
 mod server;
 use codebase_agent::app_server_client::wire;
 
@@ -76,6 +78,13 @@ impl
         codebase_agent::ModelCompactor<codebase_agent::ProductionModel>,
     > for Host<'_, '_>
 {
+    fn collaboration_view(
+        &self,
+    ) -> Option<(String, crate::subagent_tools::view::CollaborationView)> {
+        let parent = self.app.runtime.thread_id.as_ref()?;
+        Some((parent.clone(), self.owners.view(parent)?))
+    }
+
     fn working_model(&self) -> Option<Value> {
         self.app
             .runtime
