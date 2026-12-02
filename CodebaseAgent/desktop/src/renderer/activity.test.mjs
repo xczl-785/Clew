@@ -1,0 +1,131 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { initial, fromWire, historyItem } from "./session.ts";
+import { patchView, toolStatusLabel, elapsedLabel } from "./activity.ts";
+const event = (seq, type, extra = {}) => ({
+  kind: "event",
+  seq,
+  event: {
+    type,
+    thread: "root",
+    session: "s",
+    turn: 1,
+    step: 1,
+    call: 1,
+    ...extra,
+  },
+});
+test("tool acceptance, review, actual start and structured receipt remain distinct", () => {
+  let s = fromWire(initial(), event(1, "turn_started"));
+  s = fromWire(
+    s,
+    event(2, "tool_invocation", {
+      tool: "read_file",
+      arguments: '{"path":"README.md"}',
+    }),
+  );
+  assert.equal(s.messages[0].activity.state, "queued");
+  assert.equal(s.messages[0].activity.arguments, '{"path":"README.md"}');
+  s = fromWire(s, event(3, "tool_review", { mode: "auto" }));
+  assert.equal(toolStatusLabel(s.messages[0].activity), "审查中");
+  s = fromWire(s, event(4, "tool_started"));
+  assert.equal(s.messages[0].activity.state, "running");
+  const receipt = {
+    mode: "auto",
+    version: 1,
+    start_admitted: false,
+    source: "automatic",
+    decision: "review_failed",
+    failure: "timed_out",
+  };
+  s = fromWire(
+    s,
+    event(5, "tool_output", {
+      content: "not executed",
+      error: true,
+      approval: receipt,
+    }),
+  );
+  assert.deepEqual(s.messages[0].activity.approval, receipt);
+  assert.equal(toolStatusLabel(s.messages[0].activity), "审查超时");
+  const before = s.messages;
+  s = fromWire(s, event(6, "tool_started", { thread: "other" }));
+  assert.deepEqual(s.messages, before);
+});
+test("success elapsed is metadata on last answer only; unknown history never invents it", () => {
+  let s = fromWire(initial(), event(1, "turn_started"));
+  s = fromWire(s, event(2, "assistant_committed", { content: "one" }));
+  s = fromWire(s, event(3, "assistant_committed", { content: "two" }));
+  s = fromWire(
+    s,
+    event(4, "turn_result", { outcome: "completed", elapsed_ms: 133000 }),
+  );
+  assert.equal(s.messages[0].elapsedMs, undefined);
+  assert.equal(s.messages[1].elapsedMs, 133000);
+  assert.equal(elapsedLabel(133000), "耗时 2 分 13 秒");
+  assert.equal(
+    historyItem({ id: "h", kind: "assistant", text: "old" }).elapsedMs,
+    undefined,
+  );
+});
+test("turn patch projection uses confirmed paths, bounded output and explicit scope", () => {
+  const p = patchView(
+    "apply_patch",
+    '{"patch":"*** Add File: wrong.md"}',
+    JSON.stringify({
+      operation: "apply_patch",
+      paths: [],
+      diff: "a",
+      exact: false,
+      turn_diff: "net",
+      turn_diff_exact: false,
+      truncated: true,
+    }),
+  );
+  assert.deepEqual(p.paths, []);
+  assert.equal(p.turnDiff, "net");
+  assert.equal(p.turnExact, false);
+  assert.equal(p.truncated, true);
+  assert.equal(patchView("read_file", "", "{}"), null);
+});
+test("wait/retry status is observed, clears on new accepted output and terminal", () => {
+  let s = fromWire(initial(), event(1, "turn_started"));
+  s = fromWire(
+    s,
+    event(2, "model_retry_scheduled", { failed_attempt: 1, delay_millis: 500 }),
+  );
+  assert.equal(s.activityHint.kind, "retry_wait");
+  s = fromWire(s, event(3, "assistant_committed", { content: "ok" }));
+  assert.equal(s.activityHint, null);
+});
+
+test("turn groups never merge a different scope or hide a delivered message", async () => {
+  const { groupActivity } = await import("./activity.ts");
+  const rows = [
+    { id: "1", kind: "process", text: "p", turnKey: "s:1" },
+    { id: "2", kind: "tool", text: "read", turnKey: "s:1" },
+    { id: "3", kind: "assistant", text: "answer", turnKey: "s:1" },
+    { id: "4", kind: "tool", text: "read", turnKey: "s:2" },
+    { id: "5", kind: "tool", text: "legacy" },
+  ];
+  const groups = groupActivity(rows);
+  assert.deepEqual(
+    groups.map((g) => g.items.map((r) => r.id)),
+    [["1", "2"], ["3"], ["4"], ["5"]],
+  );
+  assert.deepEqual(
+    groups.map((g) => g.activity),
+    [true, false, true, false],
+  );
+});
+test("malformed patch output never becomes a confirmed change", () => {
+  for (const output of [
+    "null",
+    "[]",
+    '{"operation":"apply_patch","future":true}',
+    '{"operation":"apply_patch","exact":true,"diff":null,"turn_diff_exact":false,"turn_diff":false}',
+  ]) {
+    const p = patchView("apply_patch", "{}", output);
+    assert.equal(p.confirmed, false);
+  }
+});

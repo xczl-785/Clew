@@ -544,6 +544,18 @@ function routes() {
         id: threadId(id),
       }),
     skills: (k) => query(bin, { op: "skills", repo: project(k).path }),
+    collaborationView: (id, parent, child, before) =>
+      peer(id).ask({
+        method: "children_view",
+        parent: text(parent, 240),
+        child: child === undefined ? null : text(child, 240),
+        before:
+          before === undefined
+            ? null
+            : integer(before, 0, Number.MAX_SAFE_INTEGER),
+      }) as Promise<
+        import("../shared").ChildCatalog | import("../shared").ChildView
+      >,
     childAgents: (k, id) =>
       query(bin, {
         op: "childAgents",

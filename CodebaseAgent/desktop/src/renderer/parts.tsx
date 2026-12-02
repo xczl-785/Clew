@@ -1,3 +1,4 @@
+import { useI18n } from "./i18n";
 import React, { memo, useId, useLayoutEffect, useRef } from "react";
 import type { Item, Approval } from "./session";
 import { Rich, CopyText } from "./rich";
@@ -9,6 +10,11 @@ import {
 export { Rich };
 import { detail } from "./session";
 import "./dialogs-polish.css";
+import {
+  ActivityDetails,
+  elapsedLabel,
+  toolStatusLabel,
+} from "./ActivityDetails";
 
 export type IconName =
   | "side"
@@ -291,6 +297,7 @@ export function Dialog({
   );
 }
 export const Message = memo(function Message({ item }: { item: Item }) {
+  const t = useI18n();
   return item.kind === "tool" || item.kind === "process" ? (
     <details
       className={"activity message-activity" + (item.error ? " error" : "")}
@@ -300,15 +307,19 @@ export const Message = memo(function Message({ item }: { item: Item }) {
         <span className="message-activity-title">
           {item.kind === "tool" ? item.text : "工作过程"}
         </span>
-        {item.error && <small>失败</small>}
+        {item.activity ? (
+          <small>{toolStatusLabel(item.activity, t)}</small>
+        ) : (
+          item.error && <small>失败</small>
+        )}
         <Icon n="right" size={12} />
       </summary>
       <div className="message-activity-body">
-        <Rich
-          text={
-            item.detail ?? (item.kind === "process" ? item.text : "尚无输出")
-          }
-        />
+        {item.kind === "tool" ? (
+          <ActivityDetails item={item} />
+        ) : (
+          <Rich text={item.text} />
+        )}
       </div>
     </details>
   ) : item.kind === "status" ? (
@@ -319,6 +330,9 @@ export const Message = memo(function Message({ item }: { item: Item }) {
       className={"message " + item.kind}
     >
       <Rich text={item.text} />
+      {item.elapsedMs !== undefined && (
+        <p className="message-elapsed">{elapsedLabel(item.elapsedMs, t)}</p>
+      )}
       <div className="message-actions">
         <CopyText text={item.text} label="复制消息" compact />
       </div>

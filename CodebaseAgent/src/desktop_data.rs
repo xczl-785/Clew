@@ -455,11 +455,7 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
                 return Err("invalid_cursor");
             }
             let from = end.saturating_sub(limit(n)?);
-            let entries = s.entries[from..end]
-                .iter()
-                .enumerate()
-                .map(|(i, e)| display(from + i, e))
-                .collect::<Vec<_>>();
+            let entries = crate::app_server::activity::history_page(&s.entries, from, end);
             Ok(
                 json!({"entries":entries, "before":(from>0).then_some(from), "partialTail":s.partial_tail,
                 "authority":"read_only_snapshot","sequence":s.sequence,
@@ -787,9 +783,34 @@ pub(crate) fn display(i: usize, e: &Entry) -> Value {
         Entry::CallOutcomeUnknown => ("status", "Tool outcome unknown".into()),
         Entry::CompactionCheckpoint { .. } => ("status", "Context compacted".into()),
     };
-    json!({"id":format!("history:{i}"),"kind":kind,"text":clip(&text,MAX_VISIBLE_TEXT)})
+    let mut value =
+        json!({"id":format!("history:{i}"),"kind":kind,"text":clip(&text,MAX_VISIBLE_TEXT)});
+    let scope = match e {
+        Entry::ToolCall(t) => Some((&t.session_id, t.turn_id)),
+        Entry::AssistantProcessMessage {
+            session_id,
+            turn_id,
+            ..
+        } => Some((session_id, *turn_id)),
+        _ => None,
+    };
+    if let Some((session, turn)) = scope {
+        value["turnKey"] = json!(json!([session, turn]).to_string());
+    }
+    if let Entry::ToolCall(t) = e {
+        value["text"] = json!(t.tool_name);
+        if let Some(output) = &t.output {
+            value["detail"] = json!(clip(output, 16384));
+            if let Some(patch) = crate::app_server::activity::patch_details(&t.tool_name, output) {
+                value["patch"] = patch;
+            }
+        }
+        value["error"] = json!(t.is_error);
+        value["activity"] = json!({"state":if t.outcome_unknown {"unknown"}else if t.output.is_none(){"unknown"}else if t.is_error{"failure"}else{"success"},"arguments":clip(&t.arguments,4096),"approval":t.approval,"truncated":t.arguments.len()>4096||t.output.as_ref().is_some_and(|v|v.len()>16384)});
+    }
+    value
 }
-fn clip(s: &str, max: usize) -> String {
+pub(crate) fn clip(s: &str, max: usize) -> String {
     if s.len() <= max {
         return s.to_owned();
     }

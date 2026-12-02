@@ -41,6 +41,11 @@ pub enum Command {
     PermissionState,
     /// Read the live MCP publication state without performing discovery.
     McpRuntimeStatus,
+    ChildrenView {
+        parent: String,
+        child: Option<String>,
+        before: Option<usize>,
+    },
     SetPermissionMode {
         mode: crate::approvals::ApprovalMode,
         version: u64,

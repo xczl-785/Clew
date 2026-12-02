@@ -1,7 +1,7 @@
 //! Read-only projections of the existing skills and parent/child owners.
 //! Bundled skills are initialized by the shared catalog discovery entry.
-//! No watcher, writer, execution handle, credential or child prompt is exposed.
-use crate::{config_store::ConfigStore, desktop_data::display};
+//! No watcher, writer, execution handle, credential or inherited replay prompt is exposed.
+use crate::config_store::ConfigStore;
 use codebase_agent::{
     ConversationCatalog, JsonlThreadStore, RepositoryBinding, TurnCancellation, desktop_catalog,
     local_data_root::LocalDataRoot,
@@ -97,7 +97,7 @@ pub(crate) fn children(root: &LocalDataRoot, repo: &RepositoryBinding, parent: &
         "state":match c.state {SubagentRecordState::Restorable=>"restorable",SubagentRecordState::Closed=>"closed",SubagentRecordState::Legacy=>"legacy",SubagentRecordState::Unavailable(_)=>"unavailable"},
         "model":c.model.map(|m|m.model.chars().take(180).collect::<String>()),
     })).collect::<Vec<_>>();
-    Ok(json!({"items":items,"truncated":truncated}))
+    Ok(json!({"items":items,"truncated":truncated,"authority":"read_only_snapshot"}))
 }
 
 pub(crate) fn child_history(
@@ -138,11 +138,7 @@ pub(crate) fn child_history(
         return Err("invalid_cursor");
     }
     let from = end.saturating_sub(limit);
-    let entries = s.entries[from..end]
-        .iter()
-        .enumerate()
-        .map(|(n, e)| display(from + n, e))
-        .collect::<Vec<_>>();
+    let entries = crate::app_server::activity::history_page(&s.entries, from, end);
     Ok(
         json!({"entries":entries,"before":(from>0).then_some(from),"partialTail":s.partial_tail,"authority":"read_only_snapshot","sequence":s.sequence}),
     )

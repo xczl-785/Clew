@@ -1,3 +1,4 @@
+import type { ToolActivity, ActivityHint } from "./activity.ts";
 // The renderer is an observer, not an execution/persistence authority.
 // A successful command response is not a new transcript entry.
 export type Item = {
@@ -6,6 +7,10 @@ export type Item = {
   text: string;
   detail?: string;
   error?: boolean;
+  activity?: ToolActivity;
+  elapsedMs?: number;
+  turnKey?: string;
+  patch?: import("./activity.ts").PatchDetails;
 };
 export type Approval = {
   request_id: number;
@@ -33,6 +38,8 @@ type ObservedModel = ContextOwner & { value: ConnectionModel | null };
 
 export type Live = {
   thread: string;
+  activityHint: ActivityHint | null;
+  answerId: string | null;
   turn: number | null;
   status: "idle" | "running" | "finishing" | "closed";
   messages: Item[];
@@ -55,6 +62,8 @@ export type Live = {
 };
 export const initial = (): Live => ({
   thread: "",
+  activityHint: null,
+  answerId: null,
   turn: null,
   status: "idle",
   messages: [],
@@ -178,6 +187,7 @@ export function fromWire(s: Live, input: unknown): Live {
     return {
       ...s,
       status: "closed",
+      activityHint: null,
       turn: null,
       contextCompaction: null,
       contextMeasurement: null,
@@ -231,11 +241,36 @@ export function fromWire(s: Live, input: unknown): Live {
   if (seq > 0 && seq <= s.lastSeq) return s;
   // Only transient snapshots use zero. Old previews cannot resurrect a finished turn.
   if (!seq && (s.turn !== turn || s.status !== "running")) return s;
+  if (
+    t !== "turn_started" &&
+    txt(e.thread) &&
+    s.thread &&
+    e.thread !== s.thread
+  )
+    return seq > 0 ? { ...s, lastSeq: seq } : s;
+  if (
+    t.startsWith("tool_") &&
+    txt(e.session) &&
+    s.observedModel &&
+    (e.session !== s.observedModel.session || turn !== s.observedModel.turn)
+  )
+    return seq > 0 ? { ...s, lastSeq: seq } : s;
   let next = s;
   if (seq > 0) next = { ...s, lastSeq: seq, thread: txt(e.thread) || s.thread };
   const append = (it: Item): Live => ({
     ...next,
-    messages: [...next.messages, it],
+    messages: [
+      ...next.messages,
+      {
+        ...it,
+        turnKey: next.observedModel
+          ? JSON.stringify([
+              next.observedModel.session,
+              next.observedModel.turn,
+            ])
+          : undefined,
+      },
+    ],
   });
   switch (t) {
     case "turn_started": {
@@ -259,6 +294,8 @@ export function fromWire(s: Live, input: unknown): Live {
       return {
         ...next,
         status: "running",
+        answerId: null,
+        activityHint: null,
         turn,
         notice: "",
         outcome: "",
@@ -316,9 +353,38 @@ export function fromWire(s: Live, input: unknown): Live {
             ? txt(e.content)
             : null),
       };
+    case "model_wait_threshold":
+      return { ...next, activityHint: { kind: "wait" } };
+    case "model_retry_scheduled":
+      return {
+        ...next,
+        activityHint: {
+          kind: "retry_wait",
+          attempt: Number.isSafeInteger(e.failed_attempt)
+            ? (e.failed_attempt as number)
+            : undefined,
+          delayMs: Number.isSafeInteger(e.delay_millis)
+            ? (e.delay_millis as number)
+            : undefined,
+        },
+      };
+    case "model_retry_started":
+      return {
+        ...next,
+        activityHint: {
+          kind: "retry",
+          attempt: Number.isSafeInteger(e.attempt)
+            ? (e.attempt as number)
+            : undefined,
+        },
+      };
+    case "model_requested":
+      return { ...next, activityHint: null };
     case "assistant_committed":
       return {
         ...append({ id: "e" + seq, kind: "assistant", text: txt(e.content) }),
+        answerId: "e" + seq,
+        activityHint: null,
         preview: "",
       };
     case "assistant_process_committed":
@@ -344,10 +410,41 @@ export function fromWire(s: Live, input: unknown): Live {
           id: "tool:" + turn + ":" + e.step + ":" + e.call,
           kind: "tool",
           text: txt(e.tool) || "工具调用",
+          activity: {
+            state: "queued",
+            arguments: txt(e.arguments),
+            truncated: e.arguments_truncated === true,
+          },
         }),
         childCatalogTouched:
           next.childCatalogTouched || changesChildCatalog(e.tool),
       };
+    case "tool_review":
+    case "tool_started":
+    case "tool_queued":
+    case "tool_finished":
+    case "tool_rejected":
+    case "tool_skipped":
+    case "tool_aborted": {
+      const key = "tool:" + turn + ":" + e.step + ":" + e.call;
+      const states: Record<string, ToolActivity["state"]> = {
+        tool_review: e.mode === "auto" ? "reviewing" : "awaiting_approval",
+        tool_started: "running",
+        tool_queued: "queued",
+        tool_finished: e.outcome === "success" ? "success" : "failure",
+        tool_rejected: "rejected",
+        tool_skipped: "skipped",
+        tool_aborted: "aborted",
+      };
+      return {
+        ...next,
+        messages: next.messages.map((it) =>
+          it.id === key && it.activity && it.detail === undefined
+            ? { ...it, activity: { ...it.activity, state: states[t] } }
+            : it,
+        ),
+      };
+    }
     case "tool_output": {
       const key = "tool:" + turn + ":" + e.step + ":" + e.call,
         ix = next.messages.map((i) => i.id).lastIndexOf(key);
@@ -357,13 +454,21 @@ export function fromWire(s: Live, input: unknown): Live {
           kind: "tool",
           text: "工具输出",
           detail: txt(e.content),
-          error: !!e.is_error,
+          error: !!(e.is_error ?? e.error),
         });
       const messages = next.messages.slice();
       messages[ix] = {
         ...messages[ix],
+        activity: {
+          ...messages[ix].activity,
+          state: (e.is_error ?? e.error) ? "failure" : "success",
+          approval:
+            e.approval && typeof e.approval === "object"
+              ? (e.approval as ToolActivity["approval"])
+              : undefined,
+        },
         detail: txt(e.content),
-        error: !!e.is_error,
+        error: !!(e.is_error ?? e.error),
       };
       return {
         ...next,
@@ -381,6 +486,7 @@ export function fromWire(s: Live, input: unknown): Live {
       return {
         ...next,
         status: "idle",
+        activityHint: null,
         turn: null,
         contextCompaction: null,
         childCatalogRevision:
@@ -399,10 +505,22 @@ export function fromWire(s: Live, input: unknown): Live {
               ? "本轮失败"
               : "已完成",
       };
-    case "turn_result":
+    case "turn_result": {
+      const messages = next.messages.slice();
+      if (
+        e.outcome === "completed" &&
+        Number.isSafeInteger(e.elapsed_ms) &&
+        (e.elapsed_ms as number) >= 0
+      ) {
+        const ix = messages.findIndex((it) => it.id === next.answerId);
+        if (ix >= 0)
+          messages[ix] = { ...messages[ix], elapsedMs: e.elapsed_ms as number };
+      }
       return {
         ...next,
+        messages,
         status: "idle",
+        activityHint: null,
         turn: null,
         contextCompaction: null,
         childCatalogRevision:
@@ -425,6 +543,7 @@ export function fromWire(s: Live, input: unknown): Live {
               ? "已停止"
               : "已完成",
       };
+    }
     default:
       return next;
   }
@@ -499,6 +618,7 @@ export function statusLabel(s: Live) {
 
 // Return presentation facts rather than repeating internal session boundaries for every restored turn.
 export function historyItem(item: Item): Item | null {
+  if (item.kind === "tool" && item.activity) return item;
   if (item.kind === "tool") {
     const [title, ...lines] = item.text.split("\n"),
       plain = title

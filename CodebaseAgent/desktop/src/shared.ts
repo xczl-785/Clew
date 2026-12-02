@@ -11,6 +11,31 @@ export type Entry = {
   id: string;
   kind: "user" | "assistant" | "tool" | "status";
   text: string;
+  detail?: string;
+  error?: boolean;
+  activity?: import("./renderer/activity").ToolActivity;
+  elapsedMs?: number;
+  turnKey?: string;
+  patch?: import("./renderer/activity").PatchDetails;
+};
+export type ChildRecord = {
+  id: string;
+  name: string;
+  state: string;
+  model: string | null;
+  task?: string | null;
+  reason?: string | null;
+};
+export type ChildCatalog = {
+  items: ChildRecord[];
+  truncated: boolean;
+  authority?: "parent_runtime_view" | "read_only_snapshot";
+};
+export type ChildView = History & {
+  child?: ChildRecord;
+  authority?: string;
+  sequence?: number;
+  partialTail?: boolean;
 };
 export type ArchiveState = "active" | "archived" | "unavailable";
 export type History = {
@@ -350,6 +375,12 @@ export interface DesktopAPI {
     complete: boolean;
     diagnosticCount: number;
   }>;
+  collaborationView(
+    sessionId: string,
+    parent: string,
+    child?: string,
+    before?: number,
+  ): Promise<ChildCatalog | ChildView>;
   childAgents(
     projectId: string,
     threadId: string,

@@ -16,6 +16,7 @@ const api: DesktopAPI = {
   history: (...a) => call("history", ...a),
   usage: (...a) => call("usage", ...a),
   skills: (...a) => call("skills", ...a),
+  collaborationView: (...a) => call("collaborationView", ...a),
   childAgents: (...a) => call("childAgents", ...a),
   childHistory: (...a) => call("childHistory", ...a),
   chooseReference: (...a) => call("chooseReference", ...a),

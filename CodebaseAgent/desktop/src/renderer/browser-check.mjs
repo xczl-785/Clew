@@ -301,6 +301,19 @@ await page.addInitScript(() => {
         diagnosticCount: 0,
       };
     },
+    collaborationView: async (sid, parent, child, before) =>
+      child
+        ? window.cba.childHistory(
+            parent === "thread-b" ? "tools" : "orchard",
+            parent,
+            child,
+            before,
+            16,
+          )
+        : window.cba.childAgents(
+            parent === "thread-b" ? "tools" : "orchard",
+            parent,
+          ),
     childAgents: async (pid, id) => {
       childReads.push([pid, id]);
       if (id === "thread-a" && delayFirstA) {
