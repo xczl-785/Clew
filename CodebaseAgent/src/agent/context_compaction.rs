@@ -145,8 +145,12 @@ where
         }
         // Discovery may change while the summary is generated. Capture once after
         // its final refresh for replacement capacity, checkpoint and installation.
-        let current = self.current_world_state().map_err(TurnError::from)?;
+        let mut current = self.current_world_state().map_err(TurnError::from)?;
+        if self.model.supports_incremental_tool_declarations() {
+            current.set_tool_catalog(&self.tool_executor.specifications());
+        }
         let world_state = (!current.sections.is_empty()
+            || current.tool_catalog.is_some()
             || request
                 .history()
                 .iter()

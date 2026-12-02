@@ -1,0 +1,458 @@
+use super::*;
+use crate::approvals::{ApprovalBroker, ApprovalMode};
+use std::path::PathBuf;
+
+pub type McpConfigSource = Arc<dyn Fn() -> Result<McpConfig, McpError> + Send + Sync>;
+pub type McpRuntimeView = Arc<dyn Fn() -> McpRuntimeStatus + Send + Sync>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum McpRuntimeStatus {
+    Inactive,
+    Pending,
+    Refreshing,
+    Ready,
+    Failed { code: &'static str },
+    Unsupported,
+}
+
+#[derive(Default)]
+pub(super) struct LiveState {
+    pub(super) endpoints: Vec<Endpoint>,
+    pub(super) blocked_stdio: BTreeSet<PathBuf>,
+    pinned: Option<McpConfig>,
+    revision: Option<Result<McpConfig, McpError>>,
+    refreshing: bool,
+    candidate: Option<McpSession>,
+    retiring: Vec<(Option<PathBuf>, Arc<Connection>)>,
+}
+
+impl LiveState {
+    pub(super) fn extend_owned_connections(&self, connections: &mut Vec<Arc<Connection>>) {
+        connections.extend(
+            self.retiring
+                .iter()
+                .map(|(_, connection)| connection.clone()),
+        );
+        if let Some(candidate) = &self.candidate {
+            connections.extend(
+                candidate
+                    .0
+                    .state
+                    .lock()
+                    .unwrap()
+                    .connections
+                    .values()
+                    .cloned(),
+            );
+        }
+    }
+
+    pub(super) fn close(&self, allow_network: bool) {
+        if let Some(candidate) = &self.candidate {
+            candidate.terminate(allow_network);
+        }
+        for (_, connection) in &self.retiring {
+            connection.close(true, allow_network);
+        }
+    }
+
+    fn retire_candidate(&mut self, allow_network: bool) {
+        let Some(candidate) = self.candidate.take() else {
+            return;
+        };
+        candidate.terminate(allow_network);
+        let mut state = candidate.0.state.lock().unwrap();
+        self.blocked_stdio.append(&mut state.live.blocked_stdio);
+        for (id, connection) in std::mem::take(&mut state.connections) {
+            let target = candidate
+                .0
+                .endpoints
+                .iter()
+                .find(|endpoint| endpoint.id == id)
+                .and_then(|endpoint| endpoint.target.stdio_executable());
+            self.retiring.push((target, connection));
+        }
+    }
+}
+
+/// An abandoned Turn leaves its workers owned but never reports a candidate as
+/// live. The next preparation or Session shutdown settles those workers.
+struct Refreshing<'a>(&'a Inner);
+
+impl Drop for Refreshing<'_> {
+    fn drop(&mut self) {
+        self.0.state.lock().unwrap().live.refreshing = false;
+    }
+}
+
+impl McpSession {
+    pub(crate) fn remember_initial_config(&self, config: McpConfig) {
+        let mut state = self.0.state.lock().unwrap();
+        state.live.pinned = Some(config.clone());
+        state.live.revision = Some(Ok(config));
+    }
+
+    pub(crate) async fn load_pinned_catalog(
+        &self,
+        broker: &ApprovalBroker,
+        version: u64,
+        cancellation: &TurnCancellation,
+    ) {
+        let pinned = {
+            let state = self.0.state.lock().unwrap();
+            if state.result.is_some()
+                && state.live.revision.is_some()
+                && state.live.candidate.is_none()
+                && state.live.retiring.is_empty()
+            {
+                None
+            } else {
+                state.live.pinned.clone()
+            }
+        };
+        if let Some(config) = pinned {
+            let source: McpConfigSource = Arc::new(move || Ok(config.clone()));
+            self.reload(&source, broker, version, cancellation).await;
+        } else {
+            self.retire_stale_auth_connections().await;
+        }
+    }
+
+    pub(crate) fn runtime_status(&self, source: &McpConfigSource) -> McpRuntimeStatus {
+        let saved = source();
+        let state = self.0.state.lock().unwrap();
+        if state.live.refreshing {
+            return McpRuntimeStatus::Refreshing;
+        }
+        match saved {
+            Err(error) => McpRuntimeStatus::Failed { code: error.code() },
+            Ok(_)
+                if state.result == Some(Err(McpError::CleanupUnconfirmed))
+                    && state.live.revision.as_ref() == Some(&saved) =>
+            {
+                McpRuntimeStatus::Failed {
+                    code: McpError::CleanupUnconfirmed.code(),
+                }
+            }
+            Ok(ref config) if !config.has_enabled_servers() && state.live.endpoints.is_empty() => {
+                McpRuntimeStatus::Inactive
+            }
+            Ok(_) if state.live.revision.as_ref() != Some(&saved) => McpRuntimeStatus::Pending,
+            Ok(_) => match state.result {
+                None => McpRuntimeStatus::Pending,
+                Some(Ok(()))
+                    if state
+                        .connections
+                        .values()
+                        .any(|connection| connection.is_open()) =>
+                {
+                    McpRuntimeStatus::Ready
+                }
+                Some(Ok(())) => McpRuntimeStatus::Failed {
+                    code: McpError::Unavailable.code(),
+                },
+                Some(Err(error)) => McpRuntimeStatus::Failed { code: error.code() },
+            },
+        }
+    }
+
+    /// Retire transport state when the same owning Thread loses MCP admission.
+    /// The bound configuration can be used again after eligibility returns.
+    pub(crate) fn suspend_reload(&self) {
+        let mut state = self.0.state.lock().unwrap();
+        retire_changed(&mut state, &[], false);
+        state.live.retire_candidate(false);
+        state.live.close(false);
+        state.live.revision = None;
+        state.result = None;
+    }
+
+    pub(crate) async fn reload(
+        &self,
+        source: &McpConfigSource,
+        broker: &ApprovalBroker,
+        version: u64,
+        cancellation: &TurnCancellation,
+    ) {
+        let operation = self.0.operation.lock();
+        let _operation = tokio::select! {
+            biased;
+            _ = self.0.stopped.cancelled() => return,
+            _ = cancellation.cancelled() => return,
+            guard = operation => guard,
+        };
+        let eligible = || {
+            let (mode, current) = broker.mode_snapshot();
+            mode != ApprovalMode::FullAccess
+                && current == version
+                && !cancellation.is_cancelled()
+                && !self.0.stopped.is_cancelled()
+        };
+        if !eligible() {
+            return;
+        }
+        let saved = source();
+        let unchanged = {
+            let state = self.0.state.lock().unwrap();
+            state.result.is_some()
+                && state.live.revision.as_ref() == Some(&saved)
+                && state.live.candidate.is_none()
+                && state.live.retiring.is_empty()
+        };
+        if unchanged {
+            self.retire_stale_auth_connections().await;
+            return;
+        }
+
+        let endpoints = saved
+            .as_ref()
+            .map_err(|error| *error)
+            .and_then(McpConfig::endpoints);
+        let mut desired = endpoints.as_ref().map_or_else(|_| Vec::new(), Clone::clone);
+        if self
+            .0
+            .permissions
+            .as_ref()
+            .is_some_and(|p| p.network() != NetworkPermission::Allow)
+        {
+            desired.retain(|endpoint| !endpoint.target.is_http());
+        }
+        let mut failure = endpoints.as_ref().err().copied();
+        if desired.is_empty()
+            && endpoints
+                .as_ref()
+                .is_ok_and(|endpoints| !endpoints.is_empty())
+        {
+            failure = Some(McpError::AccessDenied);
+        }
+        {
+            let mut state = self.0.state.lock().unwrap();
+            state.live.refreshing = true;
+            state.live.revision = None;
+            let network = broker.mode_snapshot().0 != ApprovalMode::FullAccess;
+            state.live.retire_candidate(network);
+            retire_changed(&mut state, &desired, network);
+        }
+        let _refreshing = Refreshing(&self.0);
+        let cleanup_unconfirmed = self.settle_retiring_with_policy(broker, version).await;
+        if !eligible() || source() != saved {
+            if broker.mode_snapshot().0 == ApprovalMode::FullAccess {
+                self.suspend_reload();
+                self.settle_retiring().await;
+            }
+            return;
+        }
+
+        let candidate = {
+            let mut state = self.0.state.lock().unwrap();
+            let new_endpoints: Vec<_> = desired
+                .iter()
+                .filter(|endpoint| !state.live.endpoints.contains(endpoint))
+                .cloned()
+                .collect();
+            if new_endpoints.is_empty() {
+                None
+            } else {
+                let owner = McpSession::with_endpoints(
+                    new_endpoints,
+                    self.0.permissions.clone(),
+                    self.0.auth.clone(),
+                );
+                owner.0.state.lock().unwrap().live.blocked_stdio = state.live.blocked_stdio.clone();
+                state.live.candidate = Some(owner.clone());
+                Some(owner)
+            }
+        };
+        if let Some(candidate) = &candidate {
+            let stop_discovery = TurnCancellation::new();
+            let discovery = candidate.discover(&stop_discovery);
+            tokio::pin!(discovery);
+            let result = tokio::select! {
+                biased;
+                _ = self.0.stopped.cancelled() => {
+                    stop_discovery.cancel();
+                    discovery.await
+                }
+                _ = broker.policy_changed_since(version) => {
+                    if broker.mode_snapshot().0 == ApprovalMode::FullAccess { candidate.revoke(); }
+                    stop_discovery.cancel();
+                    discovery.await
+                }
+                _ = cancellation.cancelled() => {
+                    stop_discovery.cancel();
+                    discovery.await
+                }
+                result = &mut discovery => result,
+            };
+            failure = failure.or(result.err());
+        }
+
+        // Only this owning Turn can publish. A second read compares the bound
+        // MCP fragment, so an unrelated preference save need not restart it.
+        let current = source() == saved && eligible();
+        let published = {
+            let mut state = self.0.state.lock().unwrap();
+            let published = current && eligible();
+            if published {
+                if failure.is_none()
+                    && let Some(candidate) = &candidate
+                {
+                    failure = merge_candidate(&mut state, candidate).err();
+                }
+                if failure.is_none()
+                    && !desired.is_empty()
+                    && !state
+                        .connections
+                        .values()
+                        .any(|connection| connection.is_open())
+                {
+                    failure = state
+                        .result
+                        .and_then(Result::err)
+                        .or(Some(McpError::Unavailable));
+                }
+                if cleanup_unconfirmed
+                    || !state.live.blocked_stdio.is_empty()
+                        && desired.iter().any(|endpoint| {
+                            endpoint
+                                .target
+                                .stdio_executable()
+                                .is_some_and(|target| state.live.blocked_stdio.contains(&target))
+                        })
+                {
+                    failure = Some(McpError::CleanupUnconfirmed);
+                }
+                state.live.endpoints = desired;
+                // A later legacy window may resume only the last adopted
+                // configuration. It must never restore a withdrawn binding.
+                state.live.pinned = Some(saved.clone().unwrap_or_default());
+                state.live.revision = Some(saved);
+                state.result = Some(failure.map_or(Ok(()), Err));
+            }
+            let allow_network = broker.mode_snapshot().0 != ApprovalMode::FullAccess;
+            state.live.retire_candidate(allow_network);
+            if !allow_network {
+                retire_changed(&mut state, &[], false);
+                state.live.close(false);
+                state.live.revision = None;
+                state.result = None;
+            }
+            published
+        };
+        if self.settle_retiring_with_policy(broker, version).await && published {
+            self.0.state.lock().unwrap().result = Some(Err(McpError::CleanupUnconfirmed));
+        }
+    }
+
+    async fn settle_retiring_with_policy(&self, broker: &ApprovalBroker, version: u64) -> bool {
+        let cleanup = self.settle_retiring();
+        tokio::pin!(cleanup);
+        tokio::select! {
+            biased;
+            _ = broker.policy_changed_since(version) => {
+                if broker.mode_snapshot().0 == ApprovalMode::FullAccess {
+                    self.0.state.lock().unwrap().live.close(false);
+                }
+                cleanup.await
+            }
+            unconfirmed = &mut cleanup => unconfirmed,
+        }
+    }
+
+    async fn settle_retiring(&self) -> bool {
+        let connections: Vec<_> = self
+            .0
+            .state
+            .lock()
+            .unwrap()
+            .live
+            .retiring
+            .iter()
+            .map(|(_, connection)| connection.clone())
+            .collect();
+        if connections.is_empty() {
+            return false;
+        }
+        let cleanup = futures::future::join_all(
+            connections
+                .iter()
+                .map(|connection| connection.wait_closed()),
+        );
+        let results = tokio::time::timeout(transport::CLOSE_TIMEOUT, cleanup)
+            .await
+            .ok();
+        let mut state = self.0.state.lock().unwrap();
+        let mut cleanup_unconfirmed = false;
+        for (index, (target, _)) in std::mem::take(&mut state.live.retiring)
+            .into_iter()
+            .enumerate()
+        {
+            if let Some(target) = target
+                && results
+                    .as_ref()
+                    .is_none_or(|result| result[index] == McpProbeCleanup::Unconfirmed)
+            {
+                cleanup_unconfirmed = true;
+                state.live.blocked_stdio.insert(target);
+                tracing::warn!(
+                    event = "mcp_cleanup_unconfirmed",
+                    code = McpError::CleanupUnconfirmed.code()
+                );
+            }
+        }
+        cleanup_unconfirmed
+    }
+}
+
+fn retire_changed(state: &mut State, desired: &[Endpoint], allow_network: bool) {
+    let removals: Vec<_> = state
+        .live
+        .endpoints
+        .iter()
+        .filter(|endpoint| !desired.contains(endpoint))
+        .map(|endpoint| (endpoint.id.clone(), endpoint.target.stdio_executable()))
+        .collect();
+    for (id, target) in removals {
+        state.tools.retain(|_, tool| tool.server_id() != id);
+        state.resources.remove(&id);
+        if let Some(connection) = state.connections.remove(&id) {
+            connection.close(true, allow_network);
+            state.live.retiring.push((target, connection));
+        }
+    }
+    state
+        .live
+        .endpoints
+        .retain(|endpoint| desired.contains(endpoint));
+}
+
+fn merge_candidate(state: &mut State, candidate: &McpSession) -> Result<(), McpError> {
+    let mut next = candidate.0.state.lock().unwrap();
+    state
+        .live
+        .blocked_stdio
+        .append(&mut next.live.blocked_stdio);
+    if state.tools.len() + next.tools.len() > MAX_EXPOSED_TOOLS {
+        return Err(McpError::Catalog);
+    }
+    let mut exposed_bytes = 0;
+    for (name, item) in state.tools.iter().chain(&next.tools) {
+        let spec = item.specification();
+        exposed_bytes += name.len()
+            + spec.description().len()
+            + serde_json::to_vec(spec.parameters())
+                .map_err(|_| McpError::Catalog)?
+                .len();
+        if exposed_bytes > MAX_EXPOSED_BYTES
+            || next.tools.contains_key(name) && state.tools.contains_key(name)
+        {
+            return Err(McpError::Catalog);
+        }
+    }
+    state.connections.append(&mut next.connections);
+    state.tools.append(&mut next.tools);
+    state.resources.append(&mut next.resources);
+    state.handle = next.handle.take().or_else(|| state.handle.take());
+    Ok(())
+}

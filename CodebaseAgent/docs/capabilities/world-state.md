@@ -4,13 +4,13 @@
 
 ## 当前范围与责任
 
-`src/world_state.rs`拥有environment、permissions、capabilities、skill_catalog四分区快照、差异判断、确定性渲染及合法性检查，不读盘或安排采样。`ToolExecutor::world_state`从原有效权限/工具上下文提供来源：environment只含bound workspace/platform，permissions含摘要及完整有效路径规则，capabilities保留原能力说明；`Agent::current_world_state`组合Skills目录。没有完整shell/cwd/date采集，也不热加载权限配置文件；`/permissions`模式变更仍由审批宿主生效并在后续快照反映，见[权限来源](../contracts/PERMISSION_EXECUTION_CONTRACT.md#权限来源与范围)。
+`src/world_state.rs`拥有environment、permissions、capabilities、skill_catalog和工具目录的快照、差异判断及合法性检查。`ToolExecutor::world_state`提供有效权限和工具上下文，`Agent`组合Skills目录，并为支持增量投影的模型窗口捕获实际声明。已有文字说明保持原格式。`/permissions`模式变更由审批宿主生效并在后续快照反映，见[权限来源](../contracts/PERMISSION_EXECUTION_CONTRACT.md#权限来源与范围)。
 
 `Agent::project_world_state`准备候选，`accept_prepared_world_state`在容量与取消检查后持久接纳再安装。基线来自保留History完整快照，不单独维护“模型已读”标志。同Step重试冻结；新Step重新比较；不变无新增。`model/history_projection`及Chat适配器保留宿主身份与原历史位置，实际正文参与容量计量；固定instructions不再拼权限，ToolSpec与原生调用身份不因状态变化改写。
 
 `thread_store`保存更新及一条完整状态checkpoint，纯projection负责恢复，已接纳宿主事实不受Turn后续失败影响。`agent/turn_context`的compactor可以读取prepared旧候选；最终Skills清单刷新/核对后单次捕获当前状态，供replacement容量、checkpoint和安装共同使用。`SubagentOrigin`排除父状态，子方从自身装配建立状态。持久细节归[持久契约](../contracts/PERSISTENCE_CONTRACT.md#宿主状态与checkpoint)。
 
-Skills目录已作为独立分区消费通用机制，完整性、last-good、当前禁用、预算和来源监控由[Skills能力](skills-local-packages.md)拥有，不在World State模块重建扫描器。项目规则仍独立投影；字段diff、动态工具声明、其他来源监控及持久存储优化仍见[Deferred](../DEFERRED.md)与[Skills延期登记](../SKILLS_DEFERRED.md)。
+Skills目录的来源及刷新见[Skills能力](skills-local-packages.md)。工具目录的有类型增量从保留历史投影成 Responses 输入项。已有窗口保持原模式，受支持的新窗口或自动压缩窗口启用增量。持久层回放验证目录差异，MCP 运行时拥有实际调用绑定。其他来源监控及持久存储优化见[Deferred](../DEFERRED.md)与[Skills延期登记](../SKILLS_DEFERRED.md)。
 
 ## 回归证据入口
 

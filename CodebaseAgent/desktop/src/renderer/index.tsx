@@ -2030,6 +2030,12 @@ function App() {
   }, [hydrated]);
   const settingsProject =
     settingsRoute && p && p.id === settingsRoute.projectId ? p : undefined;
+  const settingsView = settingsRoute?.viewKey
+    ? views[settingsRoute.viewKey]
+    : undefined;
+  const settingsSid =
+    settingsView?.pid === settingsProject?.id ? settingsView?.sid : undefined;
+  const settingsSession = settingsSid ? live(settingsSid) : undefined;
   const permissionScope =
     settingsRoute?.section === "permissions" ? settingsProject?.id : undefined;
   const closeSettingsBlocked =
@@ -3866,6 +3872,13 @@ function App() {
             <McpSettingsPane
               key={settingsProject?.id || "global-mcp"}
               projectId={settingsProject?.id}
+              sessionId={
+                settingsSession &&
+                (settingsView?.tid || settingsSession.thread) &&
+                settingsSession.status !== "closed"
+                  ? settingsSid
+                  : undefined
+              }
               onWriting={setMcpBusy}
             />
           }

@@ -18,9 +18,9 @@
 
 桌面输入框沿用 TUI 的 Rust 审批档位。新对话使用当前进程选择，已有对话读取并保存各自档位，全局初值由设置页维护。Windows 上以 Electron、Rust 和隔离模型验证了完全访问确认、先选模型再切档、对话间隔离、运行中切档和释放后读取持久档位。用户体验待确认，见[桌面能力](capabilities/desktop-local.md)。
 
-同一会话的 MCP 热加载已有[渐进实施计划](practice/cba-mcp-integration-plan.md#渐进实施与验收)。下一步验证模型端点的追加工具协议，随后实施 World State 增量声明、下一轮 MCP 刷新及桌面和 TUI 状态。验收目标是在同一增量上下文中启用 Agent Board，保留旧请求前缀并实际调用追加的工具。
+### MCP 同会话刷新（2026-12-02）
 
-第 0 阶段已完成公开协议核对及回环 HTTP/SSE 验证。四次有序请求覆盖追加、按原调用 ID 回送结果和同名 schema 更新。当前环境在发起推理前发现未授权的 SIWC 状态，且普通 API 模式缺 `OPENAI_API_KEY`，真实模型调用和适用范围仍待验证。生产请求投影尚未变更。
+[渐进实施计划](practice/cba-mcp-integration-plan.md#渐进实施与验收)已接入 World State 增量工具声明、下一轮 MCP 配置采用及桌面和 TUI 状态。支持范围见 [MCP 能力](capabilities/mcp-client.md#mcp-009-受支持窗口在下一轮刷新)。已有传统上下文先沿用原投影，正常压缩建立新窗口后可采用增量。用户负责实际账号试用，需分别验证同会话启用 Agent Board 后的工具调用与服务端 `cached_tokens`。公开协议、回环探针和实际请求前缀回归的证据只覆盖对应边界。
 
 Windows 试用反馈中的本地 MCP 缺口已补齐。MXC 受管 STDIO 使用独立启动配置和协议管道，Windows 原生诊断、逐次审批和进程回收已验证。`pattern` 已接入共享参数校验，Agent Board 五个工具通过发现并启用，只读调用在隔离看板通过。生产模型服务的体验待确认，详见[实测记录](capabilities/evidence/mcp-stdio.md#agent-board-参数校验)。
 

@@ -221,6 +221,7 @@ pub struct ModelRequest {
     tools: Vec<ToolSpec>,
     cache_root_thread_id: Option<String>,
     conversation_thread_id: Option<String>,
+    incremental_tool_declarations: bool,
     // Memory-only companion to durable text History, populated by the active Turn.
     mcp_images: HashMap<CallId, Vec<VerifiedMcpImage>>,
 }
@@ -234,6 +235,7 @@ impl ModelRequest {
             tools,
             cache_root_thread_id: None,
             conversation_thread_id: None,
+            incremental_tool_declarations: false,
             mcp_images: HashMap::new(),
         }
     }
@@ -282,6 +284,15 @@ impl ModelRequest {
         &self.tools
     }
 
+    pub(crate) fn with_incremental_tool_declarations(mut self, enabled: bool) -> Self {
+        self.incremental_tool_declarations = enabled;
+        self
+    }
+
+    pub(crate) fn incremental_tool_declarations(&self) -> bool {
+        self.incremental_tool_declarations
+    }
+
     pub(crate) fn with_mcp_images(
         mut self,
         images: HashMap<CallId, Vec<VerifiedMcpImage>>,
@@ -326,7 +337,16 @@ impl ModelRequest {
             .history
             .iter()
             .map(|entry| match entry {
-                HistoryEntry::WorldState(update) => json!({"kind":"world_state","role":"host","content":update.render()}),
+                HistoryEntry::WorldState(update) => {
+                    let mut state = json!({"kind":"world_state","role":"host"});
+                    if !update.changed.is_empty() || update.tool_catalog_delta.is_none() {
+                        state["content"] = json!(update.render());
+                    }
+                    if self.incremental_tool_declarations && let Some(delta) = &update.tool_catalog_delta {
+                        state["tool_items"] = json!(history_projection::tool_catalog_items(delta, Some("functions")));
+                    }
+                    state
+                }
                 HistoryEntry::SkillContext(context) => json!({"kind":"skill_context","context":context}),
                 HistoryEntry::SkillUsageManifest(manifest) => json!({"kind":"skill_usage_manifest","manifest":manifest}),
                 HistoryEntry::CompactionSummary(content) => {
@@ -360,6 +380,7 @@ impl ModelRequest {
         let tools = self
             .tools
             .iter()
+            .filter(|_| !self.incremental_tool_declarations)
             .map(|tool| {
                 json!({
                     "name": tool.name(),
@@ -620,6 +641,11 @@ impl ModelContentObserver for IgnoreModelContent {
 pub trait Model {
     /// Only opt in when the selected model and transport support typed tool outputs.
     fn supports_tool_images(&self) -> bool {
+        false
+    }
+
+    /// Whether this adapter can declare functions through appended Responses input items.
+    fn supports_incremental_tool_declarations(&self) -> bool {
         false
     }
 

@@ -161,6 +161,12 @@ impl SiwcModel {
     }
 }
 impl Model for SiwcModel {
+    fn supports_incremental_tool_declarations(&self) -> bool {
+        matches!(
+            self.config.model.as_str(),
+            "gpt-6.1-sol" | "gpt-6.2-sol" | "gpt-6.2-astra"
+        )
+    }
     async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
         self.sample_with_usage(request)
             .await
@@ -251,12 +257,17 @@ fn auth_failure(kind: AuthErrorKind) -> ModelError {
 }
 
 fn request_body(config: &SiwcModelConfig, request: &ModelRequest) -> Result<Value, ModelError> {
-    let input = super::history_projection::responses_request_input(request, Some(&config.scope()))?;
+    let input = super::history_projection::responses_request_input_with_tools(
+        request,
+        Some(&config.scope()),
+        false,
+        Some("functions"),
+    )?;
     let mut body = json!({"model":config.model,"instructions":request.instructions(),"input":input,"stream":true,"store":false,"include":["reasoning.encrypted_content"]});
     if let Some(effort) = &config.reasoning_effort {
         body["reasoning"] = json!({"effort":effort});
     }
-    if !request.tools().is_empty() {
+    if !request.incremental_tool_declarations() && !request.tools().is_empty() {
         body["tools"] = json!([{"type":"namespace","name":"functions","description":"Read-only repository tools","tools":request.tools().iter().map(|tool| json!({"type":"function","name":tool.name(),"description":tool.description(),"parameters":tool.parameters(),"strict":false})).collect::<Vec<_>>()}]);
     }
     if let Some(thread_id) = request.cache_root_thread_id() {

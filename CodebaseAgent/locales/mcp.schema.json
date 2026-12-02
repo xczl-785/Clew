@@ -69,6 +69,31 @@
     "context": "Read-only TUI MCP projection; no network or config edits",
     "max_columns": null
   },
+  "mcp-panel-state-inactive": {
+    "args": {},
+    "context": "MCP runtime publication status for this TUI session",
+    "max_columns": null
+  },
+  "mcp-panel-state-pending": {
+    "args": {},
+    "context": "Saved MCP configuration awaits the next turn",
+    "max_columns": null
+  },
+  "mcp-panel-state-refreshing": {
+    "args": {},
+    "context": "MCP runtime is refreshing the current tool catalog",
+    "max_columns": null
+  },
+  "mcp-panel-state-ready": {
+    "args": {},
+    "context": "Current session has adopted its MCP tool catalog",
+    "max_columns": null
+  },
+  "mcp-panel-state-failed": {
+    "args": {},
+    "context": "Current session MCP refresh failed",
+    "max_columns": null
+  },
   "mcp-panel-no-probe": {
     "args": {},
     "context": "Read-only TUI MCP projection; no network or config edits",

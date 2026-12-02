@@ -10,6 +10,7 @@ import type {
   McpDestination,
   McpEdit,
   McpProbeReport,
+  McpRuntimeStatus,
   McpSettings,
 } from "../shared";
 import { Icon } from "./parts";
@@ -41,6 +42,33 @@ const transportName = (t: Transport) =>
   t === "stdio" ? "STDIO" : "Streamable HTTP";
 const errorHas = (error: unknown, code: string) =>
   error instanceof Error && error.message.split(/[^A-Za-z_]+/).includes(code);
+
+function describeRuntime(
+  sessionId: string | undefined,
+  status?: McpRuntimeStatus,
+) {
+  if (!sessionId) return "打开会话后可查看实际的 MCP 工具目录状态。";
+  switch (status?.state) {
+    case "inactive":
+      return "当前会话没有启用的 MCP 服务。";
+    case "pending":
+      return "当前会话将在下一轮尝试加载已保存的配置。";
+    case "refreshing":
+      return "当前会话正在刷新 MCP 工具目录。";
+    case "ready":
+      return "当前会话的 MCP 工具目录已就绪。";
+    case "failed":
+      if (status.code === "McpInvalidConfig")
+        return "当前会话无法读取有效的 MCP 配置。";
+      if (status.code === "McpCleanupUnconfirmed")
+        return "当前会话无法确认旧 MCP 进程已退出。";
+      return "当前会话未能刷新 MCP 工具目录。";
+    case "unsupported":
+      return "请新建或重新打开会话以应用已保存的配置。";
+    default:
+      return "尚未确认当前会话的 MCP 工具目录状态。";
+  }
+}
 
 function operationError(error: unknown, operation: Pending) {
   if (errorHas(error, "mcp_server_exists")) return "该服务名称已登记。";
@@ -883,9 +911,11 @@ function ServerDetails({
 
 export function McpSettingsPane({
   projectId,
+  sessionId,
   onWriting,
 }: {
   projectId?: string;
+  sessionId?: string;
   onWriting: (writing: boolean) => void;
 }) {
   const api = window.cba;
@@ -893,6 +923,13 @@ export function McpSettingsPane({
   const [pending, setPending] = useState<Pending | undefined>("read");
   const [problem, setProblem] = useState("");
   const [notice, setNotice] = useState("");
+  const [runtime, setRuntime] = useState<{
+    sessionId: string;
+    revision?: string;
+    generation: number;
+    status?: McpRuntimeStatus;
+  }>();
+  const [runtimeRevision, refreshRuntime] = useState(0);
   const [checks, setChecks] = useState<Check[]>([]);
   const [editor, setEditor] = useState<Editor>();
   const [loginAttempt, setLoginAttempt] = useState<LoginAttempt>();
@@ -905,6 +942,35 @@ export function McpSettingsPane({
   const returnFocus = useRef<{ id?: string } | undefined>(undefined);
   const editorFocus = useRef<string | null>(null);
   const activityFocus = useRef<HTMLElement | null>(null);
+
+  const revision = snapshot?.version;
+  useEffect(() => {
+    if (!sessionId) return;
+    let disposed = false;
+    let timer: number | undefined;
+    const read = async () => {
+      let status: McpRuntimeStatus | undefined;
+      try {
+        status = await api.mcpRuntimeStatus(sessionId);
+      } catch {
+        // A detached session has no runtime claim, even if settings loaded.
+      }
+      if (disposed) return;
+      setRuntime({ sessionId, revision, generation: runtimeRevision, status });
+      timer = window.setTimeout(() => void read(), 750);
+    };
+    void read();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [api, sessionId, revision, runtimeRevision]);
+  const runtimeStatus =
+    runtime?.sessionId === sessionId &&
+    runtime?.revision === revision &&
+    runtime?.generation === runtimeRevision
+      ? runtime?.status
+      : undefined;
 
   useLayoutEffect(() => {
     if (pending || !pane.current) return;
@@ -1047,6 +1113,8 @@ export function McpSettingsPane({
       const next = await api.mcpWrite(projectId, version, edit);
       if (!alive.current) return;
       setSnapshot(next);
+      setNotice("配置已保存。");
+      refreshRuntime((value) => value + 1);
       // An exact CAS acknowledges this edit only. Keep observations if the
       // corresponding saved destination was not replaced or removed.
       setChecks((before) =>
@@ -1094,6 +1162,7 @@ export function McpSettingsPane({
   function acceptAuthorization(next: McpSettings, id: string) {
     if (!alive.current) return;
     setSnapshot(next);
+    refreshRuntime((value) => value + 1);
     // Credentials can change without a config-version change. Do not keep
     // tool discovery for this service from a prior authorization.
     setChecks((before) =>
@@ -1217,6 +1286,17 @@ export function McpSettingsPane({
                 ? "此服务与 CLI、TUI 共用。"
                 : "连接外部工具和数据源，与 CLI 和 TUI 共用。"}
         </p>
+        {(snapshot || sessionId) &&
+          editor?.kind !== "add" &&
+          editor?.kind !== "replace" && (
+            <p
+              data-testid="mcp-runtime-status"
+              data-state={runtimeStatus?.state}
+              role="status"
+            >
+              {describeRuntime(sessionId, runtimeStatus)}
+            </p>
+          )}
       </header>
       {!editor && (
         <section
@@ -1350,12 +1430,8 @@ export function McpSettingsPane({
               );
             })}
           </div>
-          {snapshot && (
-            <p className="cba-settings-footnote">
-              {snapshot.servers.length >= serverLimit &&
-                "已达到 8 个服务的上限。"}
-              更改在新建或恢复会话时生效，不会重启当前会话。
-            </p>
+          {snapshot && snapshot.servers.length >= serverLimit && (
+            <p className="cba-settings-footnote">已达到 8 个服务的上限。</p>
           )}
           {notice && (
             <p className="cba-settings-footnote" role="status">

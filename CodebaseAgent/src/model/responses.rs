@@ -28,7 +28,7 @@ fn request_body_from_input(
     input: Vec<Value>,
 ) -> Result<Value, ModelError> {
     let mut body = json!({"model":model,"instructions":request.instructions(),"input":input,"stream":true,"store":false,"max_output_tokens":max_output,"reasoning":{"effort":"none"}});
-    if !request.tools().is_empty() {
+    if !request.incremental_tool_declarations() && !request.tools().is_empty() {
         body["tools"] = json!(request.tools().iter().map(|tool|json!({"type":"function","name":tool.name(),"description":tool.description(),"parameters":tool.parameters()})).collect::<Vec<_>>());
     }
     let mut extra = extra.as_object().expect("validated extra").clone();

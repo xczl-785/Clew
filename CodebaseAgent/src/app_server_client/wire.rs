@@ -39,6 +39,8 @@ pub enum Command {
         reasoning: Option<crate::ReasoningPolicy>,
     },
     PermissionState,
+    /// Read the live MCP publication state without performing discovery.
+    McpRuntimeStatus,
     SetPermissionMode {
         mode: crate::approvals::ApprovalMode,
         version: u64,

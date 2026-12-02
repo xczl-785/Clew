@@ -187,6 +187,7 @@ impl Serialize for McpServerConfig {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
 pub(super) enum Target {
     Http(Url),
     OAuthHttp { url: Url, binding: OAuthBinding },
@@ -197,8 +198,17 @@ impl Target {
     pub(super) fn is_http(&self) -> bool {
         matches!(self, Self::Http(_) | Self::OAuthHttp { .. })
     }
+
+    pub(super) fn stdio_executable(&self) -> Option<std::path::PathBuf> {
+        let Self::Stdio(config) = self else {
+            return None;
+        };
+        let path = Path::new(&config.command);
+        Some(path.canonicalize().unwrap_or_else(|_| path.to_owned()))
+    }
 }
 
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Endpoint {
     pub id: String,
     pub target: Target,

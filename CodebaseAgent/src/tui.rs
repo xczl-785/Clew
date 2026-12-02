@@ -5,6 +5,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use codebase_agent::application_settings::{LanguageSelection, LanguageSource, SharedLanguage};
 use codebase_agent::i18n::{LocaleSnapshot, Text, messages};
+use codebase_agent::mcp::McpRuntimeStatus;
 use codebase_agent::usage::{UsageSample, UsageSnapshot, billed_input_tokens};
 #[cfg(test)]
 use codebase_agent::{Agent, RunObserver};
@@ -676,9 +677,11 @@ where
                 state.service_skill_refresh();
                 redraw = true;
             }
-            UiAction::OpenMcpCatalog => {
-                state.open_mcp_catalog(managed, Some(session.mcp_published_tools()))
-            }
+            UiAction::OpenMcpCatalog => state.open_mcp_catalog(
+                managed,
+                Some(session.mcp_published_tools()),
+                session.mcp_runtime_view().map(|view| view()),
+            ),
             UiAction::Exit => return Ok(TuiOutcome::Exit),
             UiAction::NewConversation => {
                 state.cancel_skill_refresh();
@@ -1200,7 +1203,7 @@ async fn run_blank_loop(
                 state.skills_command(&command, Some(managed));
                 state.service_skill_refresh();
             }
-            UiAction::OpenMcpCatalog => state.open_mcp_catalog(Some(managed), None),
+            UiAction::OpenMcpCatalog => state.open_mcp_catalog(Some(managed), None, None),
             UiAction::NewConversation => {
                 state.cancel_skill_refresh();
                 state.quiesce_file_search().await;
@@ -2541,6 +2544,7 @@ impl TuiState {
         &mut self,
         managed: Option<&ManagedTuiContext>,
         published: Option<Vec<String>>,
+        runtime: Option<McpRuntimeStatus>,
     ) {
         let saved = managed.and_then(|context| {
             let config = context.model_management.as_ref()?.lock().ok()?.view().path;
@@ -2553,7 +2557,7 @@ impl TuiState {
             crate::mcp_management::read(&store).ok()
         });
         self.reset_selection_for_view();
-        self.mcp_panel = Some(mcp_panel::Panel::new(saved, published));
+        self.mcp_panel = Some(mcp_panel::Panel::new(saved, published, runtime));
     }
 
     fn apply_composer_paste(&mut self, text: &str) {
@@ -4361,7 +4365,7 @@ mod tests {
             state.handle_local_command(),
             Some(UiAction::OpenMcpCatalog)
         ));
-        state.open_mcp_catalog(None, None);
+        state.open_mcp_catalog(None, None, None);
         assert!(!state.escape_cancels_turn());
         state.input = "preserved draft".to_owned().into();
         assert!(matches!(

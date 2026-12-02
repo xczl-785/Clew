@@ -600,7 +600,7 @@ fn project(value: &impl Serialize) -> Result<String, McpError> {
     Ok(output)
 }
 
-fn nonce(prefix: &str) -> Result<String, McpError> {
+pub(super) fn nonce(prefix: &str) -> Result<String, McpError> {
     use std::fmt::Write;
     let mut random = [0u8; 16];
     SystemRandom::new()

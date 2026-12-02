@@ -3,6 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::tools::ToolSpec;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -17,6 +20,8 @@ pub enum WorldStateSectionId {
 #[serde(deny_unknown_fields)]
 pub struct WorldStateSnapshot {
     pub sections: BTreeMap<WorldStateSectionId, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_catalog: Option<Vec<WorldStateToolDeclaration>>,
 }
 
 #[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,9 +29,40 @@ pub struct WorldStateSnapshot {
 pub struct WorldStateUpdate {
     pub snapshot: WorldStateSnapshot,
     pub changed: Vec<WorldStateSectionId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_catalog_delta: Option<WorldStateToolDelta>,
+}
+
+/// The model-visible part of a tool definition. Local execution policy stays in ToolSpec.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorldStateToolDeclaration {
+    pub name: String,
+    pub description: String,
+    pub parameters: Value,
+}
+
+#[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorldStateToolDelta {
+    pub added_or_changed: Vec<WorldStateToolDeclaration>,
+    pub removed: Vec<String>,
 }
 
 impl WorldStateSnapshot {
+    pub fn set_tool_catalog(&mut self, tools: &[ToolSpec]) {
+        let mut catalog: Vec<_> = tools
+            .iter()
+            .map(|tool| WorldStateToolDeclaration {
+                name: tool.name().to_owned(),
+                description: tool.description().to_owned(),
+                parameters: tool.parameters().clone(),
+            })
+            .collect();
+        catalog.sort_by(|left, right| left.name.cmp(&right.name));
+        self.tool_catalog = Some(catalog);
+    }
+
     /// Compare against the state represented by retained context. `None` is an
     /// unknown baseline, distinct from a known snapshot with no sections.
     pub fn update_from(&self, previous: Option<&Self>) -> Option<WorldStateUpdate> {
@@ -42,9 +78,11 @@ impl WorldStateSnapshot {
             .into_iter()
             .filter(|key| self.sections.get(key) != previous.sections.get(key))
             .collect();
-        (!changed.is_empty()).then(|| WorldStateUpdate {
+        let tool_catalog_delta = self.tool_catalog_update(previous.tool_catalog.as_deref());
+        (!changed.is_empty() || tool_catalog_delta.is_some()).then(|| WorldStateUpdate {
             snapshot: self.clone(),
             changed,
+            tool_catalog_delta,
         })
     }
 
@@ -52,8 +90,52 @@ impl WorldStateSnapshot {
         WorldStateUpdate {
             snapshot: self.clone(),
             changed: self.sections.keys().copied().collect(),
+            tool_catalog_delta: self.tool_catalog_update(None),
         }
     }
+
+    fn tool_catalog_update(
+        &self,
+        previous: Option<&[WorldStateToolDeclaration]>,
+    ) -> Option<WorldStateToolDelta> {
+        let current = self.tool_catalog.as_deref();
+        if previous == current {
+            return None;
+        }
+        let previous = previous.unwrap_or_default();
+        let current = current.unwrap_or_default();
+        Some(WorldStateToolDelta {
+            added_or_changed: current
+                .iter()
+                .filter(|tool| find_tool(previous, &tool.name) != Some(*tool))
+                .cloned()
+                .collect(),
+            removed: previous
+                .iter()
+                .filter(|tool| find_tool(current, &tool.name).is_none())
+                .map(|tool| tool.name.clone())
+                .collect(),
+        })
+    }
+}
+
+fn find_tool<'a>(
+    catalog: &'a [WorldStateToolDeclaration],
+    name: &str,
+) -> Option<&'a WorldStateToolDeclaration> {
+    catalog
+        .binary_search_by(|tool| tool.name.as_str().cmp(name))
+        .ok()
+        .map(|index| &catalog[index])
+}
+
+fn valid_names<'a>(mut names: impl Iterator<Item = &'a str>) -> bool {
+    let mut previous = "";
+    names.all(|name| {
+        let ordered = previous < name;
+        previous = name;
+        ordered
+    })
 }
 
 impl WorldStateUpdate {
@@ -81,8 +163,24 @@ impl WorldStateUpdate {
     }
 
     pub fn is_valid(&self) -> bool {
-        (self.snapshot.sections.is_empty() || !self.changed.is_empty())
+        let catalog = self.snapshot.tool_catalog.as_deref().unwrap_or_default();
+        ((self.snapshot.sections.is_empty() && self.snapshot.tool_catalog.is_none())
+            || !self.changed.is_empty()
+            || self.tool_catalog_delta.is_some())
             && self.changed.iter().copied().collect::<BTreeSet<_>>().len() == self.changed.len()
+            && valid_names(catalog.iter().map(|tool| tool.name.as_str()))
+            && self.tool_catalog_delta.as_ref().is_none_or(|delta| {
+                valid_names(delta.added_or_changed.iter().map(|tool| tool.name.as_str()))
+                    && valid_names(delta.removed.iter().map(String::as_str))
+                    && delta
+                        .added_or_changed
+                        .iter()
+                        .all(|tool| find_tool(catalog, &tool.name) == Some(tool))
+                    && delta
+                        .removed
+                        .iter()
+                        .all(|name| find_tool(catalog, name).is_none())
+            })
     }
 }
 
@@ -97,6 +195,7 @@ mod tests {
                 .iter()
                 .map(|(key, text)| (*key, (*text).into()))
                 .collect(),
+            ..WorldStateSnapshot::default()
         }
     }
 
@@ -143,14 +242,16 @@ mod tests {
         assert!(
             !WorldStateUpdate {
                 snapshot: current.clone(),
-                changed: vec![]
+                changed: vec![],
+                tool_catalog_delta: None,
             }
             .is_valid()
         );
         assert!(
             !WorldStateUpdate {
                 snapshot: current,
-                changed: vec![Environment, Environment]
+                changed: vec![Environment, Environment],
+                tool_catalog_delta: None,
             }
             .is_valid()
         );
@@ -195,6 +296,82 @@ mod tests {
                 r#"{"snapshot":{"sections":{}},"changed":[],"other":1}"#
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn catalog_reports_additions_schema_changes_and_removals_in_order() {
+        use crate::tools::ToolSpec;
+        let create = |name, schema| ToolSpec::new(name, "Description", schema);
+        let empty = serde_json::json!({"type":"object"});
+        let changed = serde_json::json!({"type":"object","required":["file"]});
+        let still = create("keep", empty.clone());
+        let mut previous = snapshot(&[(Environment, "repo")]);
+        previous.set_tool_catalog(&[
+            create("update", empty.clone()),
+            still.clone(),
+            create("gone", empty.clone()),
+        ]);
+        let mut current = snapshot(&[(Environment, "repo")]);
+        current.set_tool_catalog(&[
+            create("update", changed.clone()),
+            still,
+            create("add", empty),
+        ]);
+
+        let update = current.update_from(Some(&previous)).unwrap();
+        assert!(update.changed.is_empty());
+        assert!(update.is_valid());
+        assert_eq!(update.snapshot, current);
+        let delta = update.tool_catalog_delta.unwrap();
+        assert_eq!(delta.removed, ["gone"]);
+        assert_eq!(
+            delta
+                .added_or_changed
+                .iter()
+                .map(|tool| tool.name.as_str())
+                .collect::<Vec<_>>(),
+            ["add", "update"]
+        );
+        assert_eq!(delta.added_or_changed[1].parameters, changed);
+        assert_eq!(current.update_from(Some(&current)), None);
+    }
+
+    #[test]
+    fn tool_catalog_ignores_order_and_local_dispatch_policy() {
+        use crate::tools::{ToolConcurrency, ToolExecutionKind, ToolSpec};
+        let a = ToolSpec::new("a", "First", serde_json::json!({"type":"object"}));
+        let b = ToolSpec::new("b", "Second", serde_json::json!({"type":"object"}));
+        let mut previous = WorldStateSnapshot::default();
+        previous.set_tool_catalog(&[a.clone(), b.clone()]);
+        let mut current = WorldStateSnapshot::default();
+        current.set_tool_catalog(&[
+            b.with_execution_kind(ToolExecutionKind::Coordination),
+            a.with_concurrency(ToolConcurrency::Shared),
+        ]);
+        assert_eq!(current.update_from(Some(&previous)), None);
+    }
+
+    #[test]
+    fn legacy_snapshots_and_updates_load_without_a_catalog() {
+        let raw = r#"{"snapshot":{"sections":{"environment":"repo"}},"changed":["environment"]}"#;
+        let old: WorldStateUpdate = serde_json::from_str(raw).unwrap();
+        assert!(old.snapshot.tool_catalog.is_none());
+        assert!(old.tool_catalog_delta.is_none());
+        assert_eq!(serde_json::to_string(&old).unwrap(), raw);
+
+        let mut known_empty = old.snapshot.clone();
+        known_empty.set_tool_catalog(&[]);
+        let update = known_empty.update_from(Some(&old.snapshot)).unwrap();
+        assert!(update.is_valid());
+        assert_eq!(
+            update.tool_catalog_delta,
+            Some(WorldStateToolDelta::default())
+        );
+        assert_eq!(
+            serde_json::from_str::<WorldStateUpdate>(&serde_json::to_string(&update).unwrap())
+                .unwrap(),
+            update
         );
     }
 }

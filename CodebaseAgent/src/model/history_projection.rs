@@ -18,6 +18,7 @@ pub(super) enum Part {
 pub(super) enum Entry {
     Summary(String),
     Host(String),
+    ToolCatalog(crate::world_state::WorldStateToolDelta),
     User(String),
     Assistant(Vec<Part>),
     Native(Vec<Value>),
@@ -173,7 +174,12 @@ pub(super) fn project(
                 if !update.is_valid() {
                     return Err(invalid("invalid World State update"));
                 }
-                projected.push(Entry::Host(update.render()));
+                if !update.changed.is_empty() || update.tool_catalog_delta.is_none() {
+                    projected.push(Entry::Host(update.render()));
+                }
+                if let Some(delta) = &update.tool_catalog_delta {
+                    projected.push(Entry::ToolCatalog(delta.clone()));
+                }
             }
             HistoryEntry::SkillContext(context) => {
                 if !context.usage.is_valid() || context.content.is_empty() {
@@ -283,10 +289,21 @@ pub(super) fn responses_request_input_with_mcp_images(
     scope: Option<&ResponsesReplayScope>,
     include_mcp_images: bool,
 ) -> Result<Vec<Value>, ModelError> {
+    responses_request_input_with_tools(request, scope, include_mcp_images, None)
+}
+
+pub(super) fn responses_request_input_with_tools(
+    request: &super::ModelRequest,
+    scope: Option<&ResponsesReplayScope>,
+    include_mcp_images: bool,
+    namespace: Option<&str>,
+) -> Result<Vec<Value>, ModelError> {
     let mut input = responses_input_projected(
         request.history(),
         scope,
         include_mcp_images.then(|| request.mcp_images()),
+        request.incremental_tool_declarations(),
+        namespace,
     )?;
     if let Some(context) = request.instruction_context() {
         input.insert(0, json!({"role":"user","content":context.render()}));
@@ -298,19 +315,26 @@ pub(super) fn responses_input(
     history: &[HistoryEntry],
     scope: Option<&ResponsesReplayScope>,
 ) -> Result<Vec<Value>, ModelError> {
-    responses_input_projected(history, scope, None)
+    responses_input_projected(history, scope, None, false, None)
 }
 
 fn responses_input_projected(
     history: &[HistoryEntry],
     scope: Option<&ResponsesReplayScope>,
     mcp_images: Option<&HashMap<CallId, Vec<crate::mcp::image::VerifiedMcpImage>>>,
+    incremental_tools: bool,
+    namespace: Option<&str>,
 ) -> Result<Vec<Value>, ModelError> {
     let mut input = Vec::new();
     for entry in project(history, scope)? {
         match entry {
             Entry::Summary(text) => input.push(json!({"role":"developer","content":text})),
             Entry::Host(text) => input.push(json!({"role":"developer","content":text})),
+            Entry::ToolCatalog(delta) => {
+                if incremental_tools {
+                    input.extend(tool_catalog_items(&delta, namespace));
+                }
+            }
             Entry::User(text) => input.push(json!({"role":"user","content":text})),
             Entry::Native(items) => input.extend(items),
             Entry::Output {
@@ -351,6 +375,46 @@ fn responses_input_projected(
         }
     }
     Ok(input)
+}
+
+pub(super) fn tool_catalog_items(
+    delta: &crate::world_state::WorldStateToolDelta,
+    namespace: Option<&str>,
+) -> Vec<Value> {
+    let mut items = Vec::new();
+    if !delta.added_or_changed.is_empty() {
+        let functions: Vec<_> = delta
+            .added_or_changed
+            .iter()
+            .map(|tool| {
+                json!({
+                    "type":"function", "name":tool.name, "description":tool.description,
+                    "parameters":tool.parameters, "strict":false,
+                })
+            })
+            .collect();
+        let tools = match namespace {
+            Some(name) => vec![json!({"type":"namespace", "name":name,
+                "description":"Available session tools", "tools":functions})],
+            None => functions,
+        };
+        items.push(json!({"type":"additional_tools", "role":"developer", "tools":tools}));
+    }
+    if !delta.removed.is_empty() {
+        let names: Vec<_> = delta
+            .removed
+            .iter()
+            .map(|name| match namespace {
+                Some(namespace) => format!("{namespace}.{name}"),
+                None => name.clone(),
+            })
+            .collect();
+        items.push(json!({"role":"developer", "content":format!(
+            "Host tool catalog update. These tools are no longer available. Do not call them: {}",
+            json!(names)
+        )}));
+    }
+    items
 }
 
 fn invalid(message: &'static str) -> ModelError {

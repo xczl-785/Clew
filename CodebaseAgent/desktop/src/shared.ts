@@ -255,6 +255,9 @@ export type DesktopSources = {
 export type McpTransport = "streamable_http" | "stdio";
 export type McpAuthorization =
   "signedOut" | "authorized" | "reauthorizationRequired" | "unavailable";
+export type McpRuntimeStatus =
+  | { state: "inactive" | "pending" | "refreshing" | "ready" | "unsupported" }
+  | { state: "failed"; code: string };
 export type McpDestination =
   | {
       transport: "streamable_http";
@@ -363,6 +366,7 @@ export interface DesktopAPI {
   ): Promise<History>;
   chooseReference(projectId: string): Promise<string | null>;
   mcpSettings(projectId?: string): Promise<McpSettings>;
+  mcpRuntimeStatus(sessionId: string): Promise<McpRuntimeStatus>;
   mcpWrite(
     projectId: string | undefined,
     version: string,

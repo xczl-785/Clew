@@ -234,6 +234,347 @@ async fn recv(receiver: &mut mpsc::UnboundedReceiver<Request>) -> Request {
         .unwrap()
 }
 
+#[tokio::test]
+async fn live_config_enables_an_empty_session_then_retires_only_changed_servers() {
+    let handler = |request: &Request| {
+        if request.method == "DELETE" {
+            return Some(response("204 No Content", "", ""));
+        }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => init_response(request),
+            "notifications/initialized" => response("202 Accepted", "", ""),
+            "tools/list" => json_response(request, json!({"tools":[definition("lookup")]})),
+            other => panic!("unexpected request {other}"),
+        })
+    };
+    let (first, mut first_requests, first_server) = fixture(handler).await;
+    let (second, mut second_requests, second_server) = fixture(handler).await;
+    let start = McpConfig::default();
+    let repo = std::env::current_dir().unwrap();
+    let permissions = EffectivePermissions::repository_read_only(repo)
+        .with_action_grants(&[], true)
+        .unwrap();
+    let owner = McpSession::new_with_permissions(start.clone(), permissions).unwrap();
+    let saved = Arc::new(Mutex::new(start));
+    let source: McpConfigSource = Arc::new({
+        let saved = saved.clone();
+        move || Ok(saved.lock().unwrap().clone())
+    });
+    let broker = crate::approvals::ApprovalBroker::new(crate::approvals::ApprovalMode::Ask, 2);
+    let (_, version) = broker.mode_snapshot();
+    let cancellation = TurnCancellation::new();
+    owner.reload(&source, &broker, version, &cancellation).await;
+    assert!(owner.specifications().is_empty());
+
+    let first_config = first.servers["fixture"].clone();
+    let second_config = second.servers["fixture"].clone();
+    saved.lock().unwrap().servers = BTreeMap::from([
+        ("alpha".into(), first_config),
+        ("beta".into(), second_config),
+    ]);
+    owner.reload(&source, &broker, version, &cancellation).await;
+    let old_alpha = owner
+        .resolve("mcp__alpha__lookup")
+        .expect("newly enabled alpha");
+    let beta = owner
+        .resolve("mcp__beta__lookup")
+        .expect("newly enabled beta");
+    for requests in [&mut first_requests, &mut second_requests] {
+        for method in ["initialize", "notifications/initialized", "tools/list"] {
+            assert_eq!(recv(requests).await.body["method"], method);
+        }
+    }
+
+    saved.lock().unwrap().servers.remove("alpha");
+    owner.reload(&source, &broker, version, &cancellation).await;
+    assert_eq!(recv(&mut first_requests).await.method, "DELETE");
+    assert!(owner.bound_connection(&old_alpha).is_none());
+    assert!(owner.bound_connection(&beta).is_some());
+    owner.reload(&source, &broker, version, &cancellation).await;
+    assert!(second_requests.try_recv().is_err());
+
+    owner.suspend_reload();
+    owner
+        .load_pinned_catalog(&broker, version, &cancellation)
+        .await;
+    assert!(owner.resolve("mcp__alpha__lookup").is_none());
+    assert!(owner.resolve("mcp__beta__lookup").is_some());
+    assert!(first_requests.try_recv().is_err());
+    for method in ["initialize", "notifications/initialized", "tools/list"] {
+        assert_eq!(recv(&mut second_requests).await.body["method"], method);
+    }
+    owner.shutdown().await;
+    assert_eq!(recv(&mut second_requests).await.method, "DELETE");
+    first_server.abort();
+    second_server.abort();
+}
+
+#[tokio::test]
+async fn next_turn_declares_a_newly_saved_mcp_tool_and_delivers_its_approved_result() {
+    use crate::approvals::{ApprovalBroker, ApprovalMode, Decision};
+    use crate::{
+        Agent, AgentLimits, HistoryEntry, Model, ModelError, ModelRequest, ModelResponse,
+        ProviderCallId, RepositoryBinding, SessionIdentity, ToolCallIntent, ToolExecutor,
+        ToolRegistry,
+    };
+
+    const ALIAS: &str = "mcp__fixture__lookup";
+    struct IncrementalModel(Vec<ModelRequest>);
+    impl Model for IncrementalModel {
+        fn supports_incremental_tool_declarations(&self) -> bool {
+            true
+        }
+        async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
+            self.0.push(request);
+            if self.0.len() == 2 {
+                Ok(ModelResponse::tool_calls([ToolCallIntent::new(
+                    ProviderCallId::new("after-enabling"),
+                    ALIAS,
+                    r#"{"query":"after-enable"}"#,
+                )])
+                .unwrap())
+            } else {
+                Ok(ModelResponse::final_text("done"))
+            }
+        }
+    }
+
+    let (config, mut requests, server) = fixture(|request| {
+        if request.method == "DELETE" {
+            return Some(response("204 No Content", "", ""));
+        }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => init_response(request),
+            "notifications/initialized" => response("202 Accepted", "", ""),
+            "tools/list" => json_response(request, json!({"tools":[definition("lookup")]})),
+            "tools/call" => {
+                assert_eq!(
+                    request.body["params"],
+                    json!({"name":"lookup","arguments":{"query":"after-enable"}})
+                );
+                json_response(
+                    request,
+                    json!({"content":[{"type":"text","text":"reload-proof"}]}),
+                )
+            }
+            other => panic!("unexpected request {other}"),
+        })
+    })
+    .await;
+    let saved = Arc::new(Mutex::new(McpConfig::default()));
+    let source: McpConfigSource = Arc::new({
+        let saved = saved.clone();
+        move || Ok(saved.lock().unwrap().clone())
+    });
+    let directory = std::env::current_dir().unwrap();
+    let repository = RepositoryBinding::new(&directory).unwrap();
+    let permissions = EffectivePermissions::repository_read_only(repository.root().to_owned())
+        .with_action_grants(&[], true)
+        .unwrap();
+    let broker = ApprovalBroker::new(ApprovalMode::Ask, 2);
+    let identity = SessionIdentity::new("reload-thread", "reload-session").unwrap();
+    let tools = ToolRegistry::new(repository)
+        .with_permissions(permissions)
+        .unwrap()
+        .with_approvals(broker.session("reload-thread", "reload-session"))
+        .with_mcp_config_source(McpConfig::default(), None, source)
+        .unwrap();
+    let shutdown = tools.shutdown_tool_catalog().unwrap();
+    let mut agent = Agent::with_tool_executor(
+        IncrementalModel(Vec::new()),
+        tools,
+        AgentLimits::new(4, 1024 * 1024).unwrap(),
+        identity,
+    );
+    agent.run_turn("before configure").await.unwrap();
+    assert!(requests.try_recv().is_err());
+    *saved.lock().unwrap() = config;
+
+    let approve = async {
+        loop {
+            if let Some(request) = broker.pending().first() {
+                assert_eq!(request.action.tool_name(), ALIAS);
+                broker
+                    .respond(request.request_id, Decision::Approved)
+                    .unwrap();
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(agent.run_turn("after configure"), approve)
+    })
+    .await
+    .unwrap();
+    result.unwrap();
+    for method in [
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "tools/call",
+    ] {
+        assert_eq!(recv(&mut requests).await.body["method"], method);
+    }
+    assert!(requests.try_recv().is_err());
+    let requests = agent.into_model().0;
+    let [before, declared, output] = requests.as_slice() else {
+        panic!("expected three samples");
+    };
+    assert!(
+        requests
+            .iter()
+            .all(ModelRequest::incremental_tool_declarations)
+    );
+    assert_eq!(
+        &declared.history()[..before.history().len()],
+        before.history()
+    );
+    let declarations = declared
+        .history()
+        .iter()
+        .skip(before.history().len())
+        .filter_map(|entry| match entry {
+            HistoryEntry::WorldState(update) => update.tool_catalog_delta.as_ref(),
+            _ => None,
+        });
+    let added: Vec<_> = declarations
+        .flat_map(|delta| &delta.added_or_changed)
+        .map(|spec| spec.name.as_str())
+        .collect();
+    assert_eq!(added, [ALIAS]);
+    assert!(output.history().iter().any(
+        |entry| matches!(entry, HistoryEntry::FunctionCallOutput(output)
+        if !output.is_error() && output.content().contains("reload-proof"))
+    ));
+    shutdown.await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn saved_config_supersedes_a_discovery_before_it_can_publish() {
+    let saved = Arc::new(Mutex::new(McpConfig::default()));
+    let switch = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let handler = {
+        let saved = saved.clone();
+        move |request: &Request| {
+            if request.method == "DELETE" {
+                return Some(response("204 No Content", "", ""));
+            }
+            Some(match request.body["method"].as_str().unwrap() {
+                "initialize" => init_response(request),
+                "notifications/initialized" => response("202 Accepted", "", ""),
+                "tools/list" => {
+                    if switch.swap(false, Ordering::SeqCst) {
+                        *saved.lock().unwrap() = McpConfig::default();
+                    }
+                    json_response(request, json!({"tools":[definition("lookup")]}))
+                }
+                other => panic!("unexpected request {other}"),
+            })
+        }
+    };
+    let (config, mut requests, server) = fixture(handler).await;
+    let permissions = EffectivePermissions::repository_read_only(std::env::current_dir().unwrap())
+        .with_action_grants(&[], true)
+        .unwrap();
+    let owner = McpSession::new_with_permissions(McpConfig::default(), permissions).unwrap();
+    *saved.lock().unwrap() = config.clone();
+    let source: McpConfigSource = Arc::new({
+        let saved = saved.clone();
+        move || Ok(saved.lock().unwrap().clone())
+    });
+    let broker = crate::approvals::ApprovalBroker::new(crate::approvals::ApprovalMode::Ask, 2);
+    let (_, version) = broker.mode_snapshot();
+    let cancellation = TurnCancellation::new();
+    owner.reload(&source, &broker, version, &cancellation).await;
+    assert!(owner.specifications().is_empty());
+    assert_eq!(owner.runtime_status(&source), McpRuntimeStatus::Inactive);
+    for method in ["initialize", "notifications/initialized", "tools/list"] {
+        assert_eq!(recv(&mut requests).await.body["method"], method);
+    }
+    assert_eq!(recv(&mut requests).await.method, "DELETE");
+
+    *saved.lock().unwrap() = config;
+    owner.reload(&source, &broker, version, &cancellation).await;
+    assert!(owner.resolve("mcp__fixture__lookup").is_some());
+    assert_eq!(owner.runtime_status(&source), McpRuntimeStatus::Ready);
+    assert_eq!(recv(&mut requests).await.body["method"], "initialize");
+    owner.shutdown().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn full_access_during_discovery_retires_the_candidate_without_network_cleanup() {
+    use crate::approvals::{ApprovalBroker, ApprovalMode};
+
+    let (config, mut requests, server) = fixture(|request| match request.body["method"].as_str() {
+        Some("initialize") => Some(init_response(request)),
+        Some("notifications/initialized") => Some(response("202 Accepted", "", "")),
+        Some("tools/list") => None,
+        _ => panic!("unexpected cleanup after permission revocation"),
+    })
+    .await;
+    let permissions = EffectivePermissions::repository_read_only(std::env::current_dir().unwrap())
+        .with_action_grants(&[], true)
+        .unwrap();
+    let owner = McpSession::new_with_permissions(McpConfig::default(), permissions).unwrap();
+    let source: McpConfigSource = Arc::new(move || Ok(config.clone()));
+    let broker = ApprovalBroker::new(ApprovalMode::Ask, 2);
+    let cancellation = TurnCancellation::new();
+    let version = broker.mode_snapshot().1;
+    tokio::join!(
+        owner.reload(&source, &broker, version, &cancellation),
+        async {
+            for method in ["initialize", "notifications/initialized", "tools/list"] {
+                assert_eq!(recv(&mut requests).await.body["method"], method);
+            }
+            broker.set_mode(ApprovalMode::FullAccess).unwrap();
+        }
+    );
+    assert!(owner.specifications().is_empty());
+    owner.shutdown().await;
+    assert!(requests.try_recv().is_err());
+    server.abort();
+}
+
+#[tokio::test]
+async fn reload_rejects_a_previously_unconfirmed_native_target_under_a_new_service_id() {
+    let directory = std::env::current_dir().unwrap();
+    let executable = directory.join("fixture-native-target-not-present.exe");
+    let config: McpConfig = serde_json::from_value(json!({"servers":{"renamed":{
+        "enabled":true,"transport":"stdio","command":executable,"enabled_tools":["lookup"]
+    }}}))
+    .unwrap();
+    let permissions = EffectivePermissions::repository_read_only(directory);
+    let owner = McpSession::new_with_permissions(McpConfig::default(), permissions).unwrap();
+    owner
+        .0
+        .state
+        .lock()
+        .unwrap()
+        .live
+        .blocked_stdio
+        .insert(executable);
+    let source: McpConfigSource = Arc::new(move || Ok(config.clone()));
+    let broker = crate::approvals::ApprovalBroker::new(crate::approvals::ApprovalMode::Ask, 2);
+    owner
+        .reload(
+            &source,
+            &broker,
+            broker.mode_snapshot().1,
+            &TurnCancellation::new(),
+        )
+        .await;
+    assert!(owner.specifications().is_empty());
+    assert_eq!(
+        owner.runtime_status(&source),
+        McpRuntimeStatus::Failed {
+            code: "McpCleanupUnconfirmed"
+        }
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn discovers_bounded_pages_calls_exact_original_through_worker_and_awaits_delete() {
     let (config, mut requests, server) = fixture(|request| {

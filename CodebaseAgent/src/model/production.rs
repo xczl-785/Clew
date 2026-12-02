@@ -1433,6 +1433,22 @@ impl Model for ProductionModel {
         matches!(self, Self::Sdk(model) if model.image_client.is_some())
     }
 
+    fn supports_incremental_tool_declarations(&self) -> bool {
+        match self {
+            Self::Siwc(model) => model.supports_incremental_tool_declarations(),
+            Self::Sdk(model) => {
+                model.provider == SdkProvider::OpenAI
+                    && model.config.protocol == ModelProtocol::Responses
+                    && model.config.base_url == "https://api.openai.com/v1/"
+                    && matches!(
+                        model.config.model_name.as_str(),
+                        "gpt-6.2-sol" | "gpt-6.2-astra"
+                    )
+            }
+            Self::Custom(_) => false,
+        }
+    }
+
     async fn sample_observed(
         &mut self,
         request: ModelRequest,

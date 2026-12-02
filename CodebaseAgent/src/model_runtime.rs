@@ -3083,24 +3083,37 @@ impl SessionFactory {
             &permissions,
             mode_store,
         );
-        let tools = if store.subagent_origin().is_none() && mcp.has_enabled_servers() {
+        let tools = if store.subagent_origin().is_none() {
             // Only this root factory opens the user-local authorization
             // namespace. All saved registrations still use the already-bound
             // repository policy; children and anonymous owners stay unchanged.
-            let auth = self.skill_environment.as_ref().and_then(|environment| {
-                let store = crate::config_store::ConfigStore::new(
+            if let Some(environment) = &self.skill_environment {
+                let config = crate::config_store::ConfigStore::new(
                     &environment.config_path,
                     Some(self.repository.root()),
                 )
-                .ok()?;
-                Some(std::sync::Arc::new(crate::mcp_auth::McpAuthVault::system(
+                .map_err(|_| "MCP configuration unavailable".to_owned())?;
+                let auth = std::sync::Arc::new(crate::mcp_auth::McpAuthVault::system(
                     &environment.application,
-                    &store,
-                )))
-            });
-            match auth {
-                Some(auth) => tools.with_mcp_config_and_auth(mcp, auth),
-                None => tools.with_mcp_config(mcp),
+                    &config,
+                ));
+                let source = std::sync::Arc::new(move || {
+                    use codebase_agent::mcp::McpError;
+                    config
+                        .ensure_writable()
+                        .map_err(|_| McpError::InvalidConfig)?;
+                    config
+                        .load_unobserved()
+                        .map_err(|_| McpError::Unavailable)?
+                        .document
+                        .map(|doc| doc.mcp)
+                        .map_err(|_| McpError::InvalidConfig)
+                });
+                tools.with_mcp_config_source(mcp, Some(auth), source)
+            } else if mcp.has_enabled_servers() {
+                tools.with_mcp_config(mcp)
+            } else {
+                Ok(tools)
             }
             .map_err(|error| {
                 SessionPreparationError::from(format!(

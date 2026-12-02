@@ -25,6 +25,7 @@ const api: DesktopAPI = {
   setPermission: (...a) => call("setPermission", ...a),
   setReasoning: (...a) => call("setReasoning", ...a),
   mcpSettings: (...a) => call("mcpSettings", ...a),
+  mcpRuntimeStatus: (...a) => call("mcpRuntimeStatus", ...a),
   mcpWrite: (...a) => call("mcpWrite", ...a),
   mcpCheck: (...a) => call("mcpCheck", ...a),
   mcpLogin: (...a) => call("mcpLogin", ...a),

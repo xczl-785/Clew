@@ -287,7 +287,7 @@ struct McpInvocation {
     target: McpTarget,
     arguments: Value,
     reason: String,
-    approval_tag: Option<String>,
+    approval_tag: String,
 }
 
 fn mcp_invocation(
@@ -300,7 +300,7 @@ fn mcp_invocation(
             mcp_resources::resolve(owner, name, raw).ok_or(ApprovalError::Denied)?;
         return Ok(McpInvocation {
             reason: mcp_resources::reason(name, &resource),
-            approval_tag: Some(resource.approval_tag().to_owned()),
+            approval_tag: resource.approval_tag().to_owned(),
             target: McpTarget::Resource(resource),
             arguments,
         });
@@ -314,10 +314,10 @@ fn mcp_invocation(
         tool.transport_name()
     );
     Ok(McpInvocation {
+        approval_tag: tool.approval_tag().to_owned(),
         target: McpTarget::Tool(tool),
         arguments,
         reason,
-        approval_tag: None,
     })
 }
 
@@ -356,15 +356,12 @@ impl ToolRegistry {
             let session = self.approvals.clone().ok_or(ApprovalError::Forbidden)?;
             let invocation = mcp_invocation(mcp, name, arguments)?;
             let scope = self.mcp_permission_scope(invocation.target.uses_network())?;
-            let mut action =
-                Action::new(name, invocation.arguments, Some(invocation.reason), false)
-                    .with_policy_version(version)
-                    .with_permission_scope(scope);
-            if let Some(tag) = invocation.approval_tag {
-                // A non-secret, host-owned identity for this operation and its
-                // live connection. ForceAsk never sends it to the Auto reviewer.
-                action = action.with_context(tag);
-            }
+            // A non-secret identity for the exact host-owned binding. ForceAsk
+            // never transmits it to the automatic approval reviewer.
+            let action = Action::new(name, invocation.arguments, Some(invocation.reason), false)
+                .with_policy_version(version)
+                .with_permission_scope(scope)
+                .with_context(invocation.approval_tag);
             Ok((session, action, mcp_action_identity(context)))
         })();
         Box::pin(async move {
@@ -396,10 +393,7 @@ impl ToolRegistry {
                 || action.reason() != Some(invocation.reason.as_str())
                 || action.additional_permissions()
                 || action.permission_scope() != Some(&scope)
-                || invocation
-                    .approval_tag
-                    .as_deref()
-                    .is_some_and(|tag| action.context() != tag)
+                || action.context() != invocation.approval_tag
             {
                 return Err(ApprovalError::Forbidden);
             }
@@ -417,6 +411,7 @@ impl ToolRegistry {
                 runtime,
             ))
         })();
+        let can_reload = self.mcp_source.is_some();
         match prepared {
             Ok((mcp, target, arguments, broker, version, runtime)) => {
                 Box::new(move |cancellation| {
@@ -424,20 +419,30 @@ impl ToolRegistry {
                     // Do not accept a result under an obsolete session policy. Once
                     // sent, a remote effect is unconfirmed; never replay it.
                     runtime.block_on(async move {
-                        let operation = target.invoke(&mcp, &arguments, &cancellation);
+                        let invocation_lifetime = TurnCancellation::new();
+                        let operation = target.invoke(&mcp, &arguments, &invocation_lifetime);
                         tokio::pin!(operation);
+                        let revoke = || {
+                            if can_reload { mcp.suspend_reload(); }
+                            else { mcp.revoke(); }
+                        };
                         tokio::select! {
                             biased;
                             _ = broker.policy_changed_since(version) => {
-                                mcp.revoke();
+                                revoke();
+                                invocation_lifetime.cancel();
                                 let _ = operation.await;
                                 failure("McpPolicyChanged", "MCP authorization changed; execution outcome is unconfirmed")
+                            }
+                            _ = cancellation.cancelled() => {
+                                invocation_lifetime.cancel();
+                                operation.await
                             }
                             result = &mut operation => {
                                 if broker.mode_snapshot().1 == version {
                                     result
                                 } else {
-                                    mcp.revoke();
+                                    revoke();
                                     failure("McpPolicyChanged", "MCP authorization changed; execution outcome is unconfirmed")
                                 }
                             }

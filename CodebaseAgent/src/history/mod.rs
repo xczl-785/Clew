@@ -443,6 +443,7 @@ mod tests {
                 crate::world_state::WorldStateSectionId::Permissions,
                 "workspace write; network denied".into(),
             )]),
+            tool_catalog: None,
         }
         .full_update();
         let mut history = InMemoryHistory::new();

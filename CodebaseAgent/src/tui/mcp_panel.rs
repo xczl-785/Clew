@@ -3,22 +3,29 @@
 use super::{modal, theme, wrap_conversation};
 use crate::mcp_management::Snapshot;
 use codebase_agent::i18n::{LocaleSnapshot, messages};
+use codebase_agent::mcp::McpRuntimeStatus;
 use crossterm::event::{KeyCode, MouseEventKind};
 use ratatui::{Frame, layout::Rect, style::Style, widgets::Paragraph};
 
 pub(super) struct Panel {
     saved: Option<Snapshot>,
     published: Option<Vec<String>>,
+    runtime: Option<McpRuntimeStatus>,
     scroll: usize,
     visible_rows: usize,
     scroll_max: usize,
 }
 
 impl Panel {
-    pub(super) fn new(saved: Option<Snapshot>, published: Option<Vec<String>>) -> Self {
+    pub(super) fn new(
+        saved: Option<Snapshot>,
+        published: Option<Vec<String>>,
+        runtime: Option<McpRuntimeStatus>,
+    ) -> Self {
         Self {
             saved,
             published,
+            runtime,
             scroll: 0,
             visible_rows: 1,
             scroll_max: 0,
@@ -104,7 +111,17 @@ impl Panel {
             }
         }
         lines.push(String::new());
-        lines.push(locale.format(&messages::mcp_panel_next_session()));
+        if let Some(runtime) = &self.runtime {
+            let message = match runtime {
+                McpRuntimeStatus::Inactive => messages::mcp_panel_state_inactive(),
+                McpRuntimeStatus::Pending => messages::mcp_panel_state_pending(),
+                McpRuntimeStatus::Refreshing => messages::mcp_panel_state_refreshing(),
+                McpRuntimeStatus::Ready => messages::mcp_panel_state_ready(),
+                McpRuntimeStatus::Failed { .. } => messages::mcp_panel_state_failed(),
+                McpRuntimeStatus::Unsupported => messages::mcp_panel_next_session(),
+            };
+            lines.push(locale.format(&message));
+        }
         lines.push(locale.format(&messages::mcp_panel_no_probe()));
         lines.join("\n")
     }
@@ -163,13 +180,13 @@ mod tests {
         };
         for language in ["en", "zh-Hans", "zh-Hant"] {
             let locale = LocaleSnapshot::new(language).unwrap();
-            let panel = Panel::new(None, None);
+            let panel = Panel::new(None, None, None);
             let text = panel.content(&locale);
             assert!(text.contains(&locale.format(&messages::mcp_panel_no_session())));
             assert!(text.contains(&locale.format(&messages::mcp_panel_config_unavailable())));
         }
         let locale = LocaleSnapshot::new("en").unwrap();
-        let mut panel = Panel::new(Some(saved), Some(vec![]));
+        let mut panel = Panel::new(Some(saved), Some(vec![]), Some(McpRuntimeStatus::Pending));
         let text = panel.content(&locale);
         assert!(text.contains("fixture · streamable_http"));
         for language in ["en", "zh-Hans", "zh-Hant"] {
@@ -182,6 +199,7 @@ mod tests {
         }
         assert!(!text.contains("list_mcp_resources") && !text.contains("read_mcp_resource"));
         assert!(text.contains(&locale.format(&messages::mcp_panel_no_tools())));
+        assert!(text.contains(&locale.format(&messages::mcp_panel_state_pending())));
         assert!(!text.contains("mcp__fixture__lookup"));
         assert!(!text.contains("private-origin") && !text.contains("fixture-version"));
         panel.published = Some(vec![
@@ -189,10 +207,12 @@ mod tests {
             "list_mcp_resources".into(),
             "read_mcp_resource".into(),
         ]);
+        panel.runtime = Some(McpRuntimeStatus::Ready);
         let text = panel.content(&locale);
         assert!(text.contains("mcp__fixture__lookup"));
         assert!(text.contains("list_mcp_resources") && text.contains("read_mcp_resource"));
         assert!(text.contains(&locale.format(&messages::mcp_panel_approval())));
+        assert!(text.contains(&locale.format(&messages::mcp_panel_state_ready())));
         assert!(!text.contains(&locale.format(&messages::mcp_panel_no_tools())));
     }
 }

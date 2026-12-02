@@ -209,7 +209,13 @@ pub trait ToolExecutor {
     fn prepare_tool_catalog(
         &self,
         _cancellation: TurnCancellation,
+        _allow_mcp_reload: bool,
     ) -> Option<futures::future::BoxFuture<'static, ()>> {
+        None
+    }
+
+    /// Read only the saved configuration and already adopted Session state.
+    fn mcp_runtime_view(&self) -> Option<crate::mcp::McpRuntimeView> {
         None
     }
 
@@ -400,6 +406,7 @@ pub struct ToolRegistry {
     editing: Option<editing::EditingTools>,
     web: Option<web::WebTools>,
     mcp: Option<crate::mcp::McpSession>,
+    mcp_source: Option<crate::mcp::McpConfigSource>,
     #[cfg(any(windows, target_os = "macos"))]
     command_execution: Option<run_command::CommandExecution>,
 }
@@ -416,6 +423,7 @@ impl ToolRegistry {
             editing: None,
             web: None,
             mcp: None,
+            mcp_source: None,
             #[cfg(any(windows, target_os = "macos"))]
             command_execution: None,
         }
@@ -427,6 +435,7 @@ impl ToolRegistry {
         }) && let Some(owner) = self.mcp.take()
         {
             owner.revoke();
+            self.mcp_source = None;
         }
         self.approvals = Some(session);
         self
@@ -472,7 +481,27 @@ impl ToolRegistry {
         Ok(self)
     }
 
+    /// Bind the root Session to the host's saved MCP fragment, including an
+    /// initially empty configuration. The host controls when a reload is safe.
+    pub fn with_mcp_config_source(
+        mut self,
+        config: crate::mcp::McpConfig,
+        auth: Option<std::sync::Arc<dyn crate::mcp::oauth::OAuthAuthContext>>,
+        source: crate::mcp::McpConfigSource,
+    ) -> Result<Self, crate::mcp::McpError> {
+        let owner = crate::mcp::McpSession::with_permissions_and_auth(
+            config.clone(),
+            self.repository.permissions().clone(),
+            auth,
+        )?;
+        owner.remember_initial_config(config);
+        self.replace_mcp_owner(owner);
+        self.mcp_source = Some(source);
+        Ok(self)
+    }
+
     fn replace_mcp_owner(&mut self, owner: crate::mcp::McpSession) {
+        self.mcp_source = None;
         if let Some(prior) = self.mcp.replace(owner) {
             prior.revoke();
         }
@@ -546,6 +575,7 @@ impl ToolRegistry {
             // An already configured owner can hold a connection or a process
             // with the previous baseline. A new baseline never inherits it.
             owner.revoke();
+            self.mcp_source = None;
         }
         if self.project_instructions.is_some() {
             self = self
@@ -866,14 +896,29 @@ impl ToolExecutor for ToolRegistry {
     fn prepare_tool_catalog(
         &self,
         cancellation: TurnCancellation,
+        allow_mcp_reload: bool,
     ) -> Option<futures::future::BoxFuture<'static, ()>> {
         let Some((mcp, broker, version)) = self.mcp_access() else {
             if let Some(mcp) = &self.mcp {
-                mcp.revoke();
+                if self.mcp_source.is_some() {
+                    mcp.suspend_reload();
+                } else {
+                    mcp.revoke();
+                }
             }
             return None;
         };
         let mcp = mcp.clone();
+        if let Some(source) = self.mcp_source.clone() {
+            return Some(Box::pin(async move {
+                if allow_mcp_reload {
+                    mcp.reload(&source, &broker, version, &cancellation).await;
+                } else {
+                    mcp.load_pinned_catalog(&broker, version, &cancellation)
+                        .await;
+                }
+            }));
+        }
         Some(Box::pin(async move {
             let preparation = TurnCancellation::new();
             let discover = mcp.discover(&preparation);
@@ -896,6 +941,23 @@ impl ToolExecutor for ToolRegistry {
             if let Err(error) = outcome {
                 tracing::warn!(event = "mcp_discovery_unavailable", code = error.code());
             }
+        }))
+    }
+
+    fn mcp_runtime_view(&self) -> Option<crate::mcp::McpRuntimeView> {
+        let mcp = self.mcp.clone()?;
+        let source = self.mcp_source.clone()?;
+        let broker = self.approvals.as_ref()?.broker();
+        Some(std::sync::Arc::new(move || {
+            let status = mcp.runtime_status(&source);
+            if broker.mode_snapshot().0 == crate::approvals::ApprovalMode::FullAccess
+                && status != crate::mcp::McpRuntimeStatus::Inactive
+            {
+                return crate::mcp::McpRuntimeStatus::Failed {
+                    code: crate::mcp::McpError::AccessDenied.code(),
+                };
+            }
+            status
         }))
     }
 

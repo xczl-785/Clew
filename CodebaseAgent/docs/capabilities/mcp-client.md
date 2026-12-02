@@ -15,14 +15,14 @@
 
 ### MCP-001: 可信用户配置与报告范围
 
-现可通过用户级 `config.json` 或 CLI 原 `--config` 指定已有配置。缺 `mcp` 当作无服务；服务默认停用，启用要显式允许原工具名或资源。匿名 `streamable_http` 只接受 HTTPS 或明确的数字回环 HTTP，不接受 URL 凭据、查询、片段或重定向；OAuth HTTP 另按 MCP-006。macOS 的受管 `stdio` 使用 Seatbelt，Windows 使用安装随附的原生 MXC helper；其他平台可保存配置，受管本地传输报不支持。配置读取和旧历史展示不会联网，不把同一文件在项目中的副本自动采纳。当前生效点是新建或重开运行 Session，未实现配置热加载或旧会话重播。
+现可通过用户级 `config.json` 或 CLI 原 `--config` 指定已有配置。缺 `mcp` 当作无服务；服务默认停用，启用要显式允许原工具名或资源。匿名 `streamable_http` 只接受 HTTPS 或明确的数字回环 HTTP，不接受 URL 凭据、查询、片段或重定向；OAuth HTTP 另按 MCP-006。macOS 的受管 `stdio` 使用 Seatbelt，Windows 使用安装随附的原生 MXC helper；其他平台可保存配置，受管本地传输报不支持。配置读取和旧历史展示不会联网。增量上下文的同会话生效规则见 MCP-009。
 
 **Evidence**:
 - `src/app_config.rs` — `mcp_configuration_defaults_to_off_and_round_trips_without_a_legacy_migration`；`src/mcp/config.rs` — `McpConfig`。
 
 ### MCP-002: 探测、目录与调用归同一会话
 
-真实根会话开始普通回合时，对已启用、符合当前权限的服务在模型采样前握手、分页发现，绑定该 Session 目录。HTTP 需要明确网络允许。受管 STDIO 是本地传输，网络拒绝时仍可受限启动，沙箱继续拒绝其网络访问。不可用、白名单之外、取消、新权限拒绝或失效的项不声明为可调用。合格 schema 及服务原工具名固定；模型名是独立、稳定、不挤占内建名称的别名。当前不会在运行中自动重连或重新登记目录；不读取服务全局指令，也不把服务注释当授权。
+真实根会话开始普通回合时，对已启用、符合当前权限且需要发现的服务在模型采样前握手、分页并绑定到该 Session。HTTP 需要明确网络允许。受管 STDIO 是本地传输，网络拒绝时仍可受限启动，沙箱继续拒绝其网络访问。不可用、白名单之外、取消、新权限拒绝或失效的项不声明为可调用。模型名是独立、稳定、不挤占内建名称的别名。发现不读取服务全局指令，也不把服务注释当授权。
 
 工具输入沿用 CBA 的有界关键字子集，字符串支持 `pattern`。诊断和会话发现按 Draft 7、2019-09 或 2020-12 离线编译原始定义，省略 `$schema` 时使用 2020-12。正则按 ECMAScript 语义转换到有界引擎，无法编译或超限的 schema 不发布。会话快照持有已编译规则，审批前和传输前均用同一份规则验证实际参数。
 
@@ -100,6 +100,10 @@ macOS 可对已保存的公共 HTTPS Streamable HTTP 服务主动选择 OAuth。
 **Evidence**:
 - `src/mcp/image.rs`、`src/agent/tool_batch.rs`、`src/model/history_projection.rs` — PNG 验证、当前轮关联及最终请求。
 - [类型化图片实证](evidence/mcp-images.md) — 真请求协议、仅文字回退及未通过第三方真实模型的边界。
+
+### MCP-009 受支持窗口在下一轮刷新
+
+SIWC 的 `gpt-6.1-sol`、`gpt-6.2-sol`、`gpt-6.2-astra` 以及官方 OpenAI Responses 的 `gpt-6.2-sol` 和 `gpt-6.2-astra` 新模型窗口采用追加声明。保存绑定配置后，下一普通回合首次采样前刷新目录，同一 Thread 继续使用。原有非增量窗口在正常压缩建立新窗口后可采用增量。GUI 设置和闲置时的 TUI `/mcp` 读取当前会话状态。模型与缓存在线验收状态见[当前状态](../STATUS.md)。
 
 ## Impact Surface
 

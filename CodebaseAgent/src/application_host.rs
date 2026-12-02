@@ -318,6 +318,10 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
         self.agent.mcp_published_tools()
     }
 
+    pub(crate) fn mcp_runtime_view(&self) -> Option<codebase_agent::mcp::McpRuntimeView> {
+        self.agent.mcp_runtime_view()
+    }
+
     pub(crate) fn shutdown_tool_catalog(&self) -> Option<futures::future::BoxFuture<'static, ()>> {
         self.agent.shutdown_tool_catalog()
     }

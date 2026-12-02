@@ -83,6 +83,7 @@ fn world_snapshot(environment: &str) -> crate::world_state::WorldStateSnapshot {
                 "network denied".to_owned(),
             ),
         ]),
+        tool_catalog: None,
     }
 }
 
@@ -182,6 +183,80 @@ fn world_state_changes_append_without_rewriting_wire_prefix_or_tool_declarations
 }
 
 #[test]
+fn incremental_catalog_keeps_responses_prefix_and_native_call_pairs() {
+    let builtin = crate::ToolSpec::new("read_file", "read", json!({"type":"object"}));
+    let added = crate::ToolSpec::new("mcp_board_get", "read board", json!({"type":"object"}));
+    let mut initial = world_snapshot("workspace");
+    initial.set_tool_catalog(std::slice::from_ref(&builtin));
+    let legacy_call = native_batch(1, "prior", "call_prior");
+    let mut history = vec![
+        HistoryEntry::WorldState(initial.full_update()),
+        HistoryEntry::UserMessage("read".into()),
+    ];
+    history.extend(legacy_call);
+    let initial_request = request(history.clone())
+        .with_cache_root_thread_id(Some("stable-root".into()))
+        .with_incremental_tool_declarations(true);
+
+    let mut enlarged = initial.clone();
+    enlarged.set_tool_catalog(&[builtin, added]);
+    history.push(HistoryEntry::UserMessage("read board".into()));
+    history.push(HistoryEntry::WorldState(
+        enlarged.update_from(Some(&initial)).unwrap(),
+    ));
+    let next_request = request(history.clone())
+        .with_cache_root_thread_id(Some("stable-root".into()))
+        .with_incremental_tool_declarations(true);
+
+    let responses = |request| {
+        crate::model::responses::request_body(request, "test-model", 100, &json!({})).unwrap()
+    };
+    let before = responses(&initial_request);
+    let after = responses(&next_request);
+    assert!(before.get("tools").is_none() && after.get("tools").is_none());
+    assert_eq!(before["prompt_cache_key"], after["prompt_cache_key"]);
+    let prefix = before["input"].as_array().unwrap();
+    let actual = after["input"].as_array().unwrap();
+    assert!(actual.starts_with(prefix));
+    assert_eq!(
+        serde_json::to_vec(prefix).unwrap(),
+        serde_json::to_vec(&actual[..prefix.len()]).unwrap(),
+    );
+    let added = actual.last().unwrap();
+    assert_eq!(added["type"], "additional_tools");
+    assert_eq!(added["tools"].as_array().unwrap().len(), 1);
+    assert_eq!(added["tools"][0]["name"], "mcp_board_get");
+
+    let native = |request| {
+        responses_request_input_with_tools(request, Some(&scope()), false, Some("functions"))
+            .unwrap()
+    };
+    let native_before = native(&initial_request);
+    let native_after = native(&next_request);
+    assert!(native_after.starts_with(&native_before));
+    assert!(
+        native_before
+            .iter()
+            .any(|item| item["call_id"] == "call_prior" && item["type"] == "function_call_output")
+    );
+    let namespace = &native_after.last().unwrap()["tools"][0];
+    assert_eq!(namespace["name"], "functions");
+    assert_eq!(namespace["tools"][0]["name"], "mcp_board_get");
+
+    history.push(HistoryEntry::WorldState(
+        initial.update_from(Some(&enlarged)).unwrap(),
+    ));
+    let withdrawn = native(&request(history).with_incremental_tool_declarations(true));
+    assert!(withdrawn.starts_with(&native_after));
+    assert!(
+        withdrawn.last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("functions.mcp_board_get")
+    );
+}
+
+#[test]
 fn world_state_counts_toward_canonical_and_projected_request_capacity() {
     let baseline = request(vec![HistoryEntry::UserMessage("task".into())]);
     let update = world_snapshot(&"host state \"甲\"\\\n".repeat(100)).full_update();
@@ -208,6 +283,7 @@ fn invalid_world_state_update_is_rejected_before_projection() {
     let invalid = crate::world_state::WorldStateUpdate {
         snapshot: world_snapshot("workspace"),
         changed: vec![],
+        tool_catalog_delta: None,
     };
     assert!(project(&[HistoryEntry::WorldState(invalid)], None).is_err());
 }

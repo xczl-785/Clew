@@ -477,6 +477,10 @@ where
                 transport.response(request.id, result)?;
             }
             Command::Ping => transport.response(request.id, Ok(json!({"busy":false})))?,
+            Command::McpRuntimeStatus => {
+                let view = port.as_ref().and_then(SessionPort::mcp_runtime_view);
+                transport.response(request.id, mcp_runtime_status(view.as_ref()))?;
+            }
             Command::PermissionState => {
                 let result = match port.as_ref() {
                     Some(port) => permission_state(port.approvals().as_ref()),
@@ -640,6 +644,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
     let turn_model = port.turn_model();
     let escape = port.cancel_route();
     let skills_session = port.skills_session();
+    let mcp = port.mcp_runtime_view();
     let (turn, events, steer, _) = port.start(TurnRequest::Steered(input));
     let mut turn = Box::pin(turn);
     let mut check = tokio::time::interval(Duration::from_millis(15));
@@ -714,6 +719,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                     Command::Interrupt {turn} =>
                         interrupt(&steer, &escape, turn),
                     Command::PermissionState => permission_state(approval.as_ref()),
+                    Command::McpRuntimeStatus => mcp_runtime_status(mcp.as_ref()),
                     Command::SetPermissionMode { mode, version } =>
                         set_permission_mode(approval.as_ref(), approvals, mode, version),
                     Command::Approval {request_id,decision} =>
@@ -790,6 +796,13 @@ fn permission_state(approval: Option<&ApprovalPort>) -> Result<Value, &'static s
     approval
         .map(|approval| permission_view(approval.mode_status()))
         .ok_or("permission_unavailable")
+}
+
+fn mcp_runtime_status(
+    view: Option<&codebase_agent::mcp::McpRuntimeView>,
+) -> Result<Value, &'static str> {
+    let view = view.ok_or("mcp_runtime_unavailable")?;
+    serde_json::to_value(view()).map_err(|_| "mcp_runtime_unavailable")
 }
 
 fn set_permission_mode(
@@ -1223,6 +1236,29 @@ mod tests {
     use super::*;
     use codebase_agent::TurnCancellation;
     use codebase_agent::approvals::{Action, ApprovalBroker, ApprovalError, Identity};
+
+    #[test]
+    fn mcp_status_response_reads_the_live_handle_and_distinguishes_missing_session() {
+        use codebase_agent::mcp::{McpRuntimeStatus, McpRuntimeView};
+        let state = Arc::new(Mutex::new(McpRuntimeStatus::Pending));
+        let held = state.clone();
+        let view: McpRuntimeView = Arc::new(move || *held.lock().unwrap());
+        assert_eq!(mcp_runtime_status(None), Err("mcp_runtime_unavailable"));
+        assert_eq!(
+            mcp_runtime_status(Some(&view)).unwrap(),
+            json!({"state": "pending"})
+        );
+        *state.lock().unwrap() = McpRuntimeStatus::Refreshing;
+        assert_eq!(
+            mcp_runtime_status(Some(&view)).unwrap(),
+            json!({"state": "refreshing"})
+        );
+        *state.lock().unwrap() = McpRuntimeStatus::Failed { code: "McpTimeout" };
+        assert_eq!(
+            mcp_runtime_status(Some(&view)).unwrap(),
+            json!({"state": "failed", "code": "McpTimeout"})
+        );
+    }
 
     struct Endpoint {
         transport: Transport,

@@ -6,6 +6,7 @@ mod connection;
 pub(crate) mod image;
 pub mod oauth;
 mod probe;
+mod reload;
 mod resource;
 mod schema;
 #[cfg(any(windows, target_os = "macos"))]
@@ -16,6 +17,7 @@ pub use config::{McpConfig, McpServerConfig, McpStdioConfig, McpTransport};
 pub use probe::{
     McpProbeCleanup, McpProbeReport, McpProbeStatus, McpProbeTool, McpResourceCapability,
 };
+pub use reload::{McpConfigSource, McpRuntimeStatus, McpRuntimeView};
 pub(crate) use resource::McpResourceRequest;
 
 use crate::{
@@ -138,6 +140,7 @@ struct ToolDefinition {
     tool_name: String,
     uses_network: bool,
     spec: ToolSpec,
+    approval_tag: String,
     arguments_schema: schema::ArgumentsSchema,
 }
 
@@ -147,6 +150,10 @@ struct ToolDefinition {
 pub struct McpToolSnapshot(Arc<ToolDefinition>);
 
 impl McpToolSnapshot {
+    pub(crate) fn approval_tag(&self) -> &str {
+        &self.0.approval_tag
+    }
+
     pub fn alias(&self) -> &str {
         self.0.spec.name()
     }
@@ -190,6 +197,7 @@ struct State {
     connections: BTreeMap<String, Arc<Connection>>,
     tools: BTreeMap<String, McpToolSnapshot>,
     resources: BTreeMap<String, resource::ResourceDirectory>,
+    live: reload::LiveState,
 }
 
 #[derive(Default)]
@@ -243,7 +251,7 @@ impl McpSession {
         Self::with_permissions_and_auth(config, permissions, Some(auth))
     }
 
-    fn with_permissions_and_auth(
+    pub(crate) fn with_permissions_and_auth(
         config: McpConfig,
         permissions: EffectivePermissions,
         auth: Option<Arc<dyn OAuthAuthContext>>,
@@ -299,6 +307,8 @@ impl McpSession {
     /// publication point and one deadline for every endpoint and catalog page.
     pub async fn discover(&self, cancellation: &TurnCancellation) -> Result<(), McpError> {
         if self.0.endpoints.is_empty() {
+            let mut state = self.0.state.lock().unwrap();
+            state.result.get_or_insert(Ok(()));
             return Ok(());
         }
         let deadline = Instant::now() + DISCOVERY_TIMEOUT;
@@ -316,6 +326,7 @@ impl McpSession {
                     // future cannot reopen this Session under a new grant.
                     state.result = Some(Err(McpError::Unavailable));
                     state.handle = Some(handle.clone());
+                    state.live.endpoints = self.0.endpoints.clone();
                 }
                 cached
             };
@@ -386,6 +397,19 @@ impl McpSession {
             if self.0.stopped.is_cancelled() {
                 return Err(McpError::Stopped);
             }
+            let stdio = endpoint.target.stdio_executable();
+            if stdio.as_ref().is_some_and(|target| {
+                self.0
+                    .state
+                    .lock()
+                    .unwrap()
+                    .live
+                    .blocked_stdio
+                    .contains(target)
+            }) {
+                last_error = Some(McpError::CleanupUnconfirmed);
+                continue;
+            }
             let connection = match Connection::open(
                 &endpoint.target,
                 self.0.permissions.as_ref(),
@@ -401,6 +425,17 @@ impl McpSession {
             ) {
                 Ok(connection) => Arc::new(connection),
                 Err(error) => {
+                    if error == McpError::CleanupUnconfirmed
+                        && let Some(target) = stdio
+                    {
+                        self.0
+                            .state
+                            .lock()
+                            .unwrap()
+                            .live
+                            .blocked_stdio
+                            .insert(target);
+                    }
                     last_error = Some(error);
                     continue;
                 }
@@ -632,15 +667,12 @@ impl McpSession {
             // Wait for a discovery already in its native launch to publish
             // the connection before collecting the owners to await.
             let _operation = self.0.operation.lock().await;
-            let connections: Vec<_> = self
-                .0
-                .state
-                .lock()
-                .unwrap()
-                .connections
-                .values()
-                .cloned()
-                .collect();
+            let connections = {
+                let state = self.0.state.lock().unwrap();
+                let mut connections: Vec<_> = state.connections.values().cloned().collect();
+                state.live.extend_owned_connections(&mut connections);
+                connections
+            };
             let cleanup = futures::future::join_all(
                 connections
                     .iter()
@@ -675,6 +707,7 @@ impl McpSession {
         for connection in &connections {
             connection.close(true, allow_network);
         }
+        state.live.close(allow_network);
         self.0.stopped.cancel();
     }
 }
@@ -754,6 +787,7 @@ async fn collect_catalog(
                 tool_name: tool.name.to_string(),
                 uses_network: connection.uses_network(),
                 spec,
+                approval_tag: resource::nonce("a_")?,
                 arguments_schema,
             })))
         })

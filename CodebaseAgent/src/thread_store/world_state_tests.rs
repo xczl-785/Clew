@@ -25,6 +25,7 @@ fn fixture() -> (Case, RepositoryBinding, PathBuf) {
 fn snapshot(text: &str) -> WorldStateSnapshot {
     WorldStateSnapshot {
         sections: [(WorldStateSectionId::Permissions, text.into())].into(),
+        tool_catalog: None,
     }
 }
 fn latest(history: &InMemoryHistory) -> Option<&WorldStateSnapshot> {
@@ -462,6 +463,7 @@ fn world_state_cannot_advance_an_unannounced_section_in_memory_or_recovery() {
             (WorldStateSectionId::Environment, "old environment".into()),
         ]
         .into(),
+        tool_catalog: None,
     };
     store
         .append(
@@ -582,4 +584,106 @@ fn declared_removal_and_checkpoint_reset_restore_consistently() {
     drop(store);
     let reopened = JsonlThreadStore::open(&path).unwrap();
     assert_eq!(latest(reopened.restored_history()), Some(&snapshot("deny")));
+}
+
+#[test]
+fn tool_catalog_delta_replays_and_rejects_unreported_changes() {
+    use crate::tools::ToolSpec;
+
+    let (_case, repository, path) = fixture();
+    let mut store = JsonlThreadStore::create(&path, "world", &repository).unwrap();
+    store
+        .append(
+            "s",
+            1,
+            None,
+            ThreadEvent::TurnStarted {
+                task_kind: crate::TaskKind::Regular,
+            },
+        )
+        .unwrap();
+    let previous = snapshot("ok");
+    store
+        .append(
+            "s",
+            1,
+            Some(1),
+            ThreadEvent::WorldState {
+                update: previous.full_update(),
+            },
+        )
+        .unwrap();
+
+    let mut current = previous.clone();
+    current.set_tool_catalog(&[ToolSpec::new(
+        "read_fixture",
+        "Read",
+        serde_json::json!({"type":"object"}),
+    )]);
+    let expected = current.update_from(Some(&previous)).unwrap();
+    let mut invalid = expected.clone();
+    invalid
+        .tool_catalog_delta
+        .as_mut()
+        .unwrap()
+        .added_or_changed
+        .clear();
+    assert!(invalid.is_valid());
+    assert!(matches!(
+        store.append(
+            "s",
+            1,
+            Some(2),
+            ThreadEvent::WorldState {
+                update: invalid.clone()
+            }
+        ),
+        Err(ThreadStoreError::InvalidRecord),
+    ));
+    store
+        .append(
+            "s",
+            1,
+            Some(2),
+            ThreadEvent::WorldState {
+                update: expected.clone(),
+            },
+        )
+        .unwrap();
+    store
+        .append(
+            "s",
+            1,
+            None,
+            ThreadEvent::TurnCompleted { elapsed_ms: None },
+        )
+        .unwrap();
+    drop(store);
+    let reopened = JsonlThreadStore::open(&path).unwrap();
+    assert_eq!(latest(reopened.restored_history()), Some(&current));
+    assert!(
+        reopened
+            .restored_history()
+            .entries()
+            .contains(&HistoryEntry::WorldState(expected))
+    );
+    assert!(!format!("{:?}", reopened.display_history()).contains("read_fixture"));
+    drop(reopened);
+
+    let data = fs::read_to_string(&path).unwrap();
+    let changed = data
+        .lines()
+        .map(|line| {
+            let mut row: serde_json::Value = serde_json::from_str(line).unwrap();
+            if row["event"] == "world_state" && row["step_id"] == 2 {
+                row["update"] = serde_json::to_value(&invalid).unwrap();
+            }
+            row.to_string() + "\n"
+        })
+        .collect::<String>();
+    fs::write(&path, changed).unwrap();
+    assert!(matches!(
+        JsonlThreadStore::open(&path),
+        Err(ThreadStoreError::InvalidRecord)
+    ));
 }

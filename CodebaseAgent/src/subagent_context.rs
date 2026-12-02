@@ -214,6 +214,7 @@ mod tests {
                     "parent network allowed".into(),
                 ),
             ]),
+            tool_catalog: None,
         }
         .full_update();
         let entries = vec![

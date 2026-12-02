@@ -323,8 +323,14 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
     fn prepare_tool_catalog(
         &self,
         cancellation: TurnCancellation,
+        allow_mcp_reload: bool,
     ) -> Option<futures::future::BoxFuture<'static, ()>> {
-        self.repository_tools.prepare_tool_catalog(cancellation)
+        self.repository_tools
+            .prepare_tool_catalog(cancellation, allow_mcp_reload)
+    }
+
+    fn mcp_runtime_view(&self) -> Option<codebase_agent::mcp::McpRuntimeView> {
+        self.repository_tools.mcp_runtime_view()
     }
 
     fn mcp_published_tools(&self) -> Vec<String> {

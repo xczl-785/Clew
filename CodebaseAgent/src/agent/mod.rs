@@ -1291,9 +1291,10 @@ where
         mcp_images: &mut McpTurnImages,
     ) -> Result<tasks::TaskOutput, TurnError> {
         if !cancellation.is_cancelled()
-            && let Some(discovery) = self
-                .tool_executor
-                .prepare_tool_catalog(cancellation.clone())
+            && let Some(discovery) = self.tool_executor.prepare_tool_catalog(
+                cancellation.clone(),
+                self.incremental_tool_window(self.history.entries()),
+            )
         {
             // Host lifecycle only. Discovery has its own cancellation/cleanup
             // and is not represented as a model tool call or a history event.
@@ -1490,6 +1491,18 @@ where
         self.tool_executor.mcp_published_tools()
     }
 
+    pub fn mcp_runtime_view(&self) -> Option<crate::mcp::McpRuntimeView> {
+        let view = self.tool_executor.mcp_runtime_view()?;
+        if self.incremental_tool_window(self.history.entries()) {
+            Some(view)
+        } else {
+            Some(std::sync::Arc::new(move || match view() {
+                crate::mcp::McpRuntimeStatus::Pending => crate::mcp::McpRuntimeStatus::Unsupported,
+                status => status,
+            }))
+        }
+    }
+
     pub fn shutdown_tool_catalog(&self) -> Option<futures::future::BoxFuture<'static, ()>> {
         self.tool_executor.shutdown_tool_catalog()
     }
@@ -1502,19 +1515,43 @@ where
         &self,
         mut history: Vec<HistoryEntry>,
     ) -> Result<ModelRequest, crate::skills::SkillError> {
-        self.project_world_state(&mut history)?;
-        Ok(self.model_request_from_history(history))
+        let tools = self.tool_executor.specifications();
+        self.project_world_state(&mut history, &tools)?;
+        Ok(self.model_request_from_parts(history, tools))
     }
 
     fn model_request_from_history(&self, history: Vec<HistoryEntry>) -> ModelRequest {
-        ModelRequest::new(
-            self.model_instructions(),
-            history,
-            self.tool_executor.specifications(),
-        )
-        .with_instruction_context(self.tool_executor.project_instructions().cloned())
-        .with_cache_root_thread_id(Some(self.prompt_cache_root_thread_id().to_owned()))
-        .with_conversation_thread_id(Some(self.identity.thread_id().as_str().to_owned()))
+        self.model_request_from_parts(history, self.tool_executor.specifications())
+    }
+
+    fn model_request_from_parts(
+        &self,
+        history: Vec<HistoryEntry>,
+        tools: Vec<crate::ToolSpec>,
+    ) -> ModelRequest {
+        let incremental = self.incremental_tool_window(&history);
+        ModelRequest::new(self.model_instructions(), history, tools)
+            .with_incremental_tool_declarations(incremental)
+            .with_instruction_context(self.tool_executor.project_instructions().cloned())
+            .with_cache_root_thread_id(Some(self.prompt_cache_root_thread_id().to_owned()))
+            .with_conversation_thread_id(Some(self.identity.thread_id().as_str().to_owned()))
+    }
+
+    fn incremental_tool_window(&self, history: &[HistoryEntry]) -> bool {
+        if !self.model.supports_incremental_tool_declarations() {
+            return false;
+        }
+        if let Some(snapshot) = latest_world_state(history) {
+            return snapshot.tool_catalog.is_some();
+        }
+        // The first input and any explicit Skills may be durable before sampling.
+        // Older windows containing a model exchange keep their original projection.
+        history.iter().all(|entry| {
+            matches!(
+                entry,
+                HistoryEntry::UserMessage(_) | HistoryEntry::SkillContext(_)
+            )
+        })
     }
 
     fn current_world_state(
@@ -1533,14 +1570,19 @@ where
     fn project_world_state(
         &self,
         history: &mut Vec<HistoryEntry>,
+        tools: &[crate::ToolSpec],
     ) -> Result<(), crate::skills::SkillError> {
-        let current = self.current_world_state()?;
-        let previous = history.iter().rev().find_map(|entry| match entry {
-            HistoryEntry::WorldState(update) => Some(&update.snapshot),
-            _ => None,
-        });
+        let mut current = self.current_world_state()?;
+        let previous = latest_world_state(history);
+        if self.incremental_tool_window(history) {
+            current.set_tool_catalog(tools);
+        } else if let Some(previous) = previous {
+            // An incompatible model uses its ordinary declaration projection.
+            // Keep the accepted incremental baseline available when switching back.
+            current.tool_catalog.clone_from(&previous.tool_catalog);
+        }
         // An executor without a host-state source need not publish an empty bootstrap.
-        if current.sections.is_empty() && previous.is_none() {
+        if current.sections.is_empty() && current.tool_catalog.is_none() && previous.is_none() {
             return Ok(());
         }
         if let Some(update) = current.update_from(previous) {
@@ -1939,6 +1981,13 @@ where
             },
         );
     }
+}
+
+fn latest_world_state(history: &[HistoryEntry]) -> Option<&crate::world_state::WorldStateSnapshot> {
+    history.iter().rev().find_map(|entry| match entry {
+        HistoryEntry::WorldState(update) => Some(&update.snapshot),
+        _ => None,
+    })
 }
 
 fn record_trace_into(
@@ -2638,6 +2687,45 @@ mod tests {
     }
 
     struct CaptureModel(Option<ModelRequest>);
+
+    #[test]
+    fn incremental_tools_adopt_new_windows_and_keep_legacy_history() {
+        use super::latest_world_state;
+        use crate::HistoryEntry;
+
+        struct IncrementalModel;
+        impl Model for IncrementalModel {
+            fn supports_incremental_tool_declarations(&self) -> bool {
+                true
+            }
+            async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
+                unreachable!("this test prepares requests without sampling")
+            }
+        }
+        let agent = Agent::new(
+            IncrementalModel,
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("thread", "window").unwrap(),
+        );
+        let input = HistoryEntry::UserMessage("first".into());
+        let fresh = agent.model_request(vec![input.clone()]).unwrap();
+        assert!(fresh.incremental_tool_declarations());
+        assert_eq!(
+            latest_world_state(fresh.history()).unwrap().tool_catalog,
+            Some(vec![])
+        );
+        let mut resumed = fresh.history().to_vec();
+        resumed.push(HistoryEntry::AssistantMessage("seen".into()));
+        let resumed = agent.model_request(resumed.clone()).unwrap();
+        assert!(resumed.incremental_tool_declarations());
+        assert_eq!(resumed.history().len(), fresh.history().len() + 1);
+
+        let legacy = agent
+            .model_request(vec![input, HistoryEntry::AssistantMessage("old".into())])
+            .unwrap();
+        assert!(!legacy.incremental_tool_declarations());
+        assert!(latest_world_state(legacy.history()).is_none());
+    }
 
     impl Model for CaptureModel {
         async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
