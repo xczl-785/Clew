@@ -2,6 +2,73 @@
 import { tr, translate } from "./i18n";
 
 const copy: Record<string, readonly [string, string]> = {
+  等待审批: ["Awaiting approval", "等待審批"],
+  正在收尾: ["Finishing", "正在收尾"],
+  正在压缩上下文: ["Compacting context", "正在壓縮上下文"],
+  "再次发送前，先核对本轮已产生的改动。": [
+    "Check the changes made during this turn before sending again.",
+    "再次傳送前，請先核對本輪已產生的變更。",
+  ],
+  将本轮技能指示放回草稿: [
+    "Return this turn's Skill instruction to the draft",
+    "將本輪技能指示放回草稿",
+  ],
+  将本轮首条输入放回草稿: [
+    "Return this turn's first input to the draft",
+    "將本輪首則輸入放回草稿",
+  ],
+  "ChatGPT 共享用量已达上限。": [
+    "ChatGPT shared usage is at its limit.",
+    "ChatGPT 共用用量已達上限。",
+  ],
+  "模型服务未接受当前认证。请检查模型接入。": [
+    "The model service did not accept the credentials. Check the connection settings.",
+    "模型服務未接受目前的認證，請檢查模型接入。",
+  ],
+  "模型服务限制了本次请求。请稍后再试。": [
+    "The model service rate-limited this request. Try again later.",
+    "模型服務限制了這次請求，請稍後再試。",
+  ],
+  "模型服务未接受当前思考等级。请检查配置。": [
+    "The model service rejected the selected reasoning level. Check the settings.",
+    "模型服務未接受目前的思考等級，請檢查設定。",
+  ],
+  "模型服务拒绝了本次请求。请检查模型配置或调整输入。": [
+    "The model service rejected this request. Check the model settings or adjust the input.",
+    "模型服務拒絕了這次請求，請檢查模型設定或調整輸入。",
+  ],
+  "本次未能连接模型服务或等待超时。请检查连接。": [
+    "The model service could not be reached or timed out. Check the connection.",
+    "這次無法連線至模型服務或等待逾時，請檢查連線。",
+  ],
+  "模型返回了未能处理的响应。请检查服务或尝试其他模型。": [
+    "The model returned an unreadable response. Check the service or try another model.",
+    "模型回傳了無法處理的回應，請檢查服務或嘗試其他模型。",
+  ],
+  "本轮未能使用会话记录。请重新打开会话确认状态。": [
+    "This turn could not use the conversation history. Reopen the conversation to check its state.",
+    "本輪無法使用對話記錄，請重新開啟對話確認狀態。",
+  ],
+  "本轮未能加载技能。请检查此项目的技能配置。": [
+    "Could not load Skills for this turn. Check this project's Skill settings.",
+    "本輪無法載入技能，請檢查此專案的技能設定。",
+  ],
+  "本轮超过可用上下文。请缩短输入，或新建对话后继续。": [
+    "This turn exceeded available context. Shorten the input or start a new conversation.",
+    "本輪超過可用上下文，請縮短輸入或開啟新對話後繼續。",
+  ],
+  "本轮未能整理上下文。请检查模型配置，或新建对话后继续。": [
+    "Could not compact context for this turn. Check model settings or start a new conversation.",
+    "本輪無法整理上下文，請檢查模型設定或開啟新對話後繼續。",
+  ],
+  "本次记录未能保存。请检查磁盘是否可写，再重新打开会话。": [
+    "Could not save this record. Check whether the disk is writable and reopen the conversation.",
+    "無法儲存這筆記錄，請檢查磁碟是否可寫入後重新開啟對話。",
+  ],
+  "本轮未完成，未收到具体原因。": [
+    "The turn did not complete. No specific reason was reported.",
+    "本輪未完成，沒有回報具體原因。",
+  ],
   "共享配置已由其他客户端更新。已保留草稿；请核对最新值后重试。": [
     "Another client updated the shared settings. Your draft is safe. Review the latest settings and retry.",
     "其他用戶端已更新共用設定。草稿已保留，請核對最新設定後重試。",

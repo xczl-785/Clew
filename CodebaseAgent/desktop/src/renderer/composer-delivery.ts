@@ -22,8 +22,7 @@ export function reserveInput(
   consumeDraft = true,
 ): ShellUI {
   const list = state.pendingInputs?.[key] ?? [];
-  if (list.length >= 32)
-    throw Error("此会话有过多尚未确认的输入，请等待回执。");
+  if (list.length >= 32) throw Error("pending_input_capacity");
   if (list.some((x) => x.id === input.id)) throw Error("duplicate_input_id");
   const drafts = { ...state.drafts },
     draftSkills = { ...state.draftSkills };

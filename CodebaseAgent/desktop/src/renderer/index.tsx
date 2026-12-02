@@ -77,7 +77,6 @@ import {
   onBadge,
   put,
   subscribe,
-  statusLabel,
   forget,
   historyItem,
   dispatchPolicy,
@@ -162,6 +161,8 @@ const missingModelSetup = (value: string) =>
   );
 const apiError = (e: unknown) => {
   const s = errText(e);
+  if (s === "pending_input_capacity")
+    return composerCopy("此会话有过多尚未确认的输入，请等待回执。");
   if (/\bmodel_unavailable\b/.test(s))
     return composerCopy(
       "未能为这次会话准备可用模型。草稿仍在，请在输入栏选择模型，或核对接入。",
@@ -423,11 +424,11 @@ function Conversation({
           ? "failed"
           : "normal";
   const activePhase = s.asks.length
-    ? "等待审批"
+    ? composerCopy("等待审批")
     : s.status === "finishing"
-      ? "正在收尾"
+      ? composerCopy("正在收尾")
       : s.contextCompaction?.active
-        ? "正在压缩上下文"
+        ? composerCopy("正在压缩上下文")
         : undefined;
   const permissionThread = v?.tid || s.thread || undefined;
   const permissionSession = hasOwner ? v?.sid : undefined;
@@ -1004,9 +1005,9 @@ function Conversation({
               {state === "failed" && !error && (
                 <div className="fact turn-status" data-state="failed">
                   <p role="status">
-                    {failureHint(s.failureKind)}
+                    {composerCopy(failureHint(s.failureKind))}
                     {s.initialInput
-                      ? "再次发送前，先核对本轮已产生的改动。"
+                      ? composerCopy("再次发送前，先核对本轮已产生的改动。")
                       : ""}
                   </p>
                   {s.failureKind === "siwc_usage_limit" && <ManageSiwcUsage />}
@@ -1023,7 +1024,7 @@ function Conversation({
                             input.current?.focus({ preventScroll: true });
                         }}
                       >
-                        将本轮技能指示放回草稿
+                        {composerCopy("将本轮技能指示放回草稿")}
                       </button>
                     )}
                   {!draft && !lockedHistory && s.initialInput && (
@@ -1037,7 +1038,7 @@ function Conversation({
                           input.current?.focus({ preventScroll: true });
                       }}
                     >
-                      将本轮首条输入放回草稿
+                      {composerCopy("将本轮首条输入放回草稿")}
                     </button>
                   )}
                 </div>
@@ -1049,6 +1050,11 @@ function Conversation({
                   aria-live="polite"
                 >
                   {tr("已停止")}
+                </p>
+              )}
+              {s.outcome === "当前没有可压缩的内容" && (
+                <p className="fact turn-status" role="status">
+                  {composerCopy(s.outcome)}
                 </p>
               )}
               {!count && readOnly && (
@@ -1102,7 +1108,7 @@ function Conversation({
                       <strong>{tr("本次未能继续")}</strong>
                       <p>
                         {tr("上次尝试时，另一个客户端在使用此会话。")}
-                        {!!draft.trim() && "未发草稿仍在。"}
+                        {!!draft.trim() && composerCopy("未发草稿仍在。")}
                         {tr("请在原客户端释放会话后重试。")}
                       </p>
                     </div>
@@ -1184,7 +1190,7 @@ function Conversation({
                         ? composerCopy("连接已断开")
                         : composerCopy("未能完成操作")}
                     </b>
-                    <span>{composerCopy(error)}</span>
+                    <span>{error}</span>
                     {v?.modelSetupFailure && (
                       <button
                         type="button"
