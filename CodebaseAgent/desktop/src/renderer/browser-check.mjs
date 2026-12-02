@@ -239,6 +239,18 @@ await page.addInitScript(() => {
       });
       return { threads: results, nextOffset: null, complete: true };
     },
+    desktopSources: async () => ({
+      platform: "darwin",
+      sharedConfig: "/isolated/.cba/config.json",
+      desktopState: "/isolated/desktop-state-v1.json",
+    }),
+    language: async () => ({
+      preference: "zh-Hans",
+      locale: "zh-Hans",
+      source: "UserSettings",
+      version: "fixture-v1",
+      writable: true,
+    }),
     catalogRevision: async () => ({
       catalog: directoryRevision,
       project: "unchanged",

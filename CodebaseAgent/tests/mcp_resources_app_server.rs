@@ -22,6 +22,7 @@ use std::{
 };
 use tokio::{process::Command as Process, time::timeout};
 
+const DISPATCH: &str = "call_mcp_tool";
 const LIST: &str = "list_mcp_resources";
 const READ: &str = "read_mcp_resource";
 const SERVER: &str = "library";
@@ -193,23 +194,23 @@ async fn model(expected_resources: bool, resource_id: Remembered) -> Server {
         } else {
             assert_eq!(last["role"], "user");
             let tools = req.body["tools"].as_array().unwrap();
+            assert_eq!(tools.iter().filter(|item| item["function"]["name"] == DISPATCH).count(), 1);
+            let published = http::published_mcp_catalog(messages);
             for spec in [LIST, READ] {
-                let matching = tools.iter().filter_map(|entry| {
-                    let f = &entry["function"];
-                    (f["name"] == spec).then_some(&f["parameters"])
-                }).collect::<Vec<_>>();
+                assert!(tools.iter().all(|item| item["function"]["name"] != spec),
+                    "fixed dispatcher, not directly callable MCP resource operations");
                 if expected_resources {
-                    assert_eq!(matching.len(), 1);
-                    assert_eq!(matching[0]["additionalProperties"], false);
-                    assert_eq!(matching[0]["properties"]["server"]["enum"], json!([SERVER]));
-                    assert!(matching[0]["properties"].get("uri").is_none());
+                    let schema = &published[spec];
+                    assert_eq!(schema["additionalProperties"], false);
+                    assert_eq!(schema["properties"]["server"]["enum"], json!([SERVER]));
+                    assert!(schema["properties"].get("uri").is_none());
                 } else {
-                    assert!(matching.is_empty(), "unavailable resource facility was advertised");
+                    assert!(!published.contains_key(spec), "unavailable resource facility was advertised");
                 }
             }
             let (name, args) = dynamic_arguments(prompt, &resource_id);
             (json!({"role":"assistant","tool_calls":[{"index":0,"id":format!("provider-{prompt}"),
-                "type":"function","function":{"name":name,"arguments":args.to_string()}}]}),"tool_calls")
+                "type":"function","function":{"name":DISPATCH,"arguments":json!({"tool":name,"arguments":args}).to_string()}}]}),"tool_calls")
         };
         let chunk = json!({"id":"cba-resource-fixture","object":"chat.completion.chunk","created":1,"model":"fixture",
             "choices":[{"index":0,"delta":delta,"finish_reason":finish}]});
@@ -369,8 +370,8 @@ async fn ask(client: &mut Client, tool: &str, args: Value) -> Value {
     })
     .await;
     private(&request.to_string());
-    assert_eq!(request["tool"], tool);
-    assert_eq!(request["arguments"], args);
+    assert_eq!(request["tool"], DISPATCH);
+    assert_eq!(request["arguments"], json!({"tool":tool,"arguments":args}));
     assert_eq!(
         request["scope"],
         json!({"readwrite":[],"network":true,"unrestricted":false})

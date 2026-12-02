@@ -237,3 +237,28 @@ async fn serve_one(
         }
     }
 }
+
+/// Reconstruct the exact Custom Chat MCP catalog a provider received, replaying
+/// removals as well as additions; only model-facing host deltas count.
+#[allow(dead_code)]
+pub fn published_mcp_catalog(messages: &[Value]) -> std::collections::BTreeMap<String, Value> {
+    let mut published = std::collections::BTreeMap::new();
+    for content in messages
+        .iter()
+        .filter(|item| item["role"] == "system")
+        .filter_map(|item| item["content"].as_str())
+        .filter(|text| text.starts_with("Host MCP catalog update."))
+    {
+        let delta: Value = serde_json::from_str(content.split_once('\n').unwrap().1).unwrap();
+        for removed in delta["removed"].as_array().unwrap() {
+            published.remove(removed.as_str().unwrap());
+        }
+        for entry in delta["added_or_changed"].as_array().unwrap() {
+            published.insert(
+                entry["name"].as_str().unwrap().to_owned(),
+                entry["parameters"].clone(),
+            );
+        }
+    }
+    published
+}

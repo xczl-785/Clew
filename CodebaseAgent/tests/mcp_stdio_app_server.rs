@@ -24,6 +24,7 @@ use tokio::{process::Command as Process, time::timeout};
 
 const QUICK: Duration = Duration::from_secs(12);
 const TOOL: &str = "mcp__fixture__lookup";
+const DISPATCH: &str = "call_mcp_tool";
 const OUTPUT: &str = "W2_STDIO_MANAGED_LOOKUP_CONSUMED";
 const PRIVATE_ARGV: &str = "PRIVATE_FIXTURE_ARGV_f8dc";
 const PRIVATE_ENV: &str = "PRIVATE_UNSELECTED_PARENT_VALUE_e151";
@@ -433,39 +434,33 @@ async fn fake_model() -> Server {
         assert_eq!(req.body["stream"], true);
         assert_private(&req.body.to_string());
         let messages = req.body["messages"].as_array().unwrap();
-        let user = messages
-            .iter()
-            .rev()
-            .find(|msg| msg["role"] == "user")
-            .unwrap();
-        let prompt = user["content"].as_str().unwrap();
-        let for_tool = messages.last().is_some_and(|msg| msg["role"] == "tool");
+        let Some(prompt) = messages.iter().rev()
+            .find(|item| item["role"] == "user")
+            .and_then(|item| item["content"].as_str())
+            .filter(|p| matches!(*p, "allow" | "deny" | TRY_RETIRED_TOOL))
+        else {
+            let chunk = json!({"id":"w2-metadata","object":"chat.completion.chunk","created":1,"model":"fixture",
+                "choices":[{"index":0,"delta":{"role":"assistant","content":"Synthetic metadata"},"finish_reason":"stop"}]});
+            return Reply::sse(format!("data: {chunk}\n\ndata: [DONE]\n\n"));
+        };
+        let last = messages.iter().rev().find(|msg| msg["role"] != "system");
+        let for_tool = last.is_some_and(|msg| msg["role"] == "tool");
         if !for_tool {
-            let entries: Vec<_> = req.body["tools"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|t| {
-                    t["function"]["name"]
-                        .as_str()
-                        .is_some_and(|n| n.starts_with("mcp__"))
-                })
-                .collect();
-            assert_eq!(
-                entries.len(),
-                1,
-                "exact filtered STDIO model tool definition"
-            );
-            assert_eq!(entries[0]["function"]["name"], TOOL);
-            assert_eq!(
-                entries[0]["function"]["parameters"],
-                json!({
+            let tools = req.body["tools"].as_array().unwrap();
+            assert_eq!(tools.iter().filter(|item| item["function"]["name"] == DISPATCH).count(), 1);
+            assert!(tools.iter().all(|item| !item["function"]["name"].as_str().unwrap_or_default().starts_with("mcp__")));
+            let published = http::published_mcp_catalog(messages);
+            if prompt == TRY_RETIRED_TOOL {
+                assert!(published.is_empty(), "retired tool is not republished");
+            } else {
+                assert_eq!(published.len(), 1, "exact selected STDIO MCP target");
+                assert_eq!(published[TOOL], json!({
                     "type":"object","properties":{"query":{"type":"string"}},
                     "required":["query"],"additionalProperties":false
-                })
-            );
+                }));
+            }
         } else if prompt == TRY_RETIRED_TOOL {
-            let output = messages.last().unwrap();
+            let output = last.unwrap();
             assert_eq!(output["tool_call_id"], format!("provider-{prompt}"));
             let content: Value = serde_json::from_str(output["content"].as_str().unwrap()).unwrap();
             assert_eq!(content["error"]["code"], "ApprovalRejected");
@@ -480,7 +475,7 @@ async fn fake_model() -> Server {
             (
                 json!({"role":"assistant","tool_calls":[{
                     "index":0,"id":format!("provider-{prompt}"),"type":"function",
-                    "function":{"name":TOOL,"arguments":json!({"query":prompt}).to_string()}
+                    "function":{"name":DISPATCH,"arguments":json!({"tool":TOOL,"arguments":{"query":prompt}}).to_string()}
                 }]}),
                 "tool_calls",
             )
@@ -532,8 +527,11 @@ async fn ask(client: &mut Client, prompt: &str) -> Value {
             {
                 Frame::Approval { request } => {
                     assert_private(&request.to_string());
-                    assert_eq!(request["tool"], TOOL);
-                    assert_eq!(request["arguments"], json!({"query":prompt}));
+                    assert_eq!(request["tool"], DISPATCH);
+                    assert_eq!(
+                        request["arguments"],
+                        json!({"tool":TOOL,"arguments":{"query":prompt}})
+                    );
                     assert_eq!(request["scope"]["network"], false);
                     assert_eq!(request["scope"]["unrestricted"], false);
                     let reason = request["reason"].as_str().unwrap();
@@ -620,7 +618,7 @@ fn assert_pair(rows: &[Value], approval: &Value, prompt: &str, error: bool) {
         .find(|c| c["provider_call_id"] == format!("provider-{prompt}"))
         .expect("missing original durable call");
     assert_eq!(call["call_id"], approval["call"]);
-    assert_eq!(call["tool_name"], TOOL);
+    assert_eq!(call["tool_name"], DISPATCH);
     let outputs: Vec<_> = rows
         .iter()
         .filter(|r| r["event"] == "function_call_output" && r["call_id"] == call["call_id"])
