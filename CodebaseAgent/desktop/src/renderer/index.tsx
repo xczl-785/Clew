@@ -1,3 +1,7 @@
+import { tr } from "./i18n";
+import { ComposerTextArea } from "./ComposerTextArea";
+import { SessionSearch } from "./SessionSearch";
+import { applyLanguage, useLanguage } from "./i18n";
 import React, {
   useCallback,
   useEffect,
@@ -550,13 +554,14 @@ function Conversation({
     openUsage();
   };
   const mac = /mac/i.test(navigator.platform);
-  const sendHint = sendKeyLabel(sendKey, mac);
-  const primaryFollowUp = followUp === "queue" ? "排到下一轮" : "插入指示";
+  const sendHint = tr(sendKeyLabel(sendKey, mac));
+  const primaryFollowUp =
+    followUp === "queue" ? tr("排到下一轮") : tr("插入指示");
   const sendLabel = usageCommand
-    ? "打开用量"
+    ? tr("打开用量")
     : running
       ? primaryFollowUp
-      : "发送";
+      : tr("发送");
   const canStop = running && !!v?.sid && s.turn !== null;
   const showStop = running && !!v?.sid;
   const primaryStops = showStop && !canSubmit && !usageCommand;
@@ -624,7 +629,8 @@ function Conversation({
       return true;
     };
   };
-  const title = v?.label || s.title || (v?.tid ? "已保存的会话" : "新对话");
+  const title =
+    v?.label || s.title || (v?.tid ? tr("已保存的会话") : tr("新对话"));
   const parentThread =
     project && v?.pid === project.id
       ? v.tid || s.thread || undefined
@@ -641,7 +647,7 @@ function Conversation({
         (empty ? " fresh" : "") +
         (!project ? " no-project" : "")
       }
-      aria-label="对话"
+      aria-label={tr("对话")}
       inert={drawerOpen}
       data-find-open={find.open ? "true" : undefined}
       onKeyDown={(event) => {
@@ -676,7 +682,7 @@ function Conversation({
         <div
           className="thread-actions"
           role="group"
-          aria-label="查看与工作区工具"
+          aria-label={tr("查看与工作区工具")}
         >
           {!empty && (
             <button
@@ -686,7 +692,7 @@ function Conversation({
               ref={find.toggle}
               aria-expanded={find.open}
               aria-controls={find.open ? "thread-find-bar" : undefined}
-              aria-label="在当前对话查找"
+              aria-label={tr("在当前对话查找")}
               aria-keyshortcuts={
                 /mac/i.test(navigator.platform) ? "Meta+F" : "Control+F"
               }
@@ -705,27 +711,27 @@ function Conversation({
               type="button"
               className="ib thread-agents-toggle"
               data-testid="thread-agents"
-              aria-label="查看当前会话的子代理"
-              title="查看当前会话的子代理"
+              aria-label={tr("查看当前会话的子代理")}
+              title={tr("查看当前会话的子代理")}
               aria-haspopup="dialog"
               onClick={openAgents}
             >
               <Icon n="branch" size={16} />
-              <span aria-hidden="true">子代理</span>
+              <span aria-hidden="true">{tr("子代理")}</span>
             </button>
           )}
           {(v?.tid || s.thread) && (
             <IB
               n="layers"
               test="usage-open"
-              label="查看本对话用量"
+              label={tr("查看本对话用量")}
               onClick={openUsage}
             />
           )}
           {hasOwner && (
             <IB
               n="release"
-              label="释放会话"
+              label={tr("释放会话")}
               test="release-session"
               disabled={running || waiting}
               onClick={release}
@@ -735,20 +741,20 @@ function Conversation({
             type="button"
             className="review-entry"
             data-testid="review-toggle"
-            aria-label="查看更改"
+            aria-label={tr("查看更改")}
             aria-pressed={reviewing}
-            title={reviewing ? "关闭更改" : "查看更改"}
+            title={reviewing ? tr("关闭更改") : tr("查看更改")}
             disabled={!project}
             onClick={review}
           >
             <Icon n="diff" size={16} />
-            <span>更改</span>
+            <span>{tr("更改")}</span>
           </button>
           {!archiveUnavailable && (v?.tid || s.thread) && (
             <div className="thread-owner-actions">
               <ThreadMenu
                 title={title}
-                ariaLabel="整理当前会话"
+                ariaLabel={tr("整理当前会话")}
                 favorite={favorite}
                 archived={archived}
                 onAction={manage}
@@ -766,7 +772,7 @@ function Conversation({
               className="link"
               onClick={childCatalog.refresh}
             >
-              重试
+              {tr("重试")}
             </button>
           </div>
         )}
@@ -783,7 +789,7 @@ function Conversation({
           <section className={project ? "welcome welcome-project" : "welcome"}>
             {project ? (
               <>
-                <h2>从哪里开始？</h2>
+                <h2>{tr("从哪里开始？")}</h2>
                 {setupNeeded && !v?.modelSetupFailure && (
                   <>
                     <p>
@@ -797,7 +803,7 @@ function Conversation({
                       data-testid="welcome-model-setup"
                       onClick={openModelManagement}
                     >
-                      配置模型
+                      {tr("配置模型")}
                     </button>
                   </>
                 )}
@@ -807,8 +813,8 @@ function Conversation({
                 <span className="welcome-folder">
                   <Icon n="folder" size={23} />
                 </span>
-                <h2>打开一个项目</h2>
-                <p>选择本地文件夹作为工作目录，再开始对话。</p>
+                <h2>{tr("打开一个项目")}</h2>
+                <p>{tr("选择本地文件夹作为工作目录，再开始对话。")}</p>
                 <div className="welcome-actions">
                   <button
                     type="button"
@@ -816,7 +822,7 @@ function Conversation({
                     onClick={openProject}
                     disabled={projectOpening}
                   >
-                    {projectOpening ? "正在选择…" : "打开文件夹"}
+                    {projectOpening ? tr("正在选择…") : tr("打开文件夹")}
                   </button>
                   <button
                     type="button"
@@ -824,7 +830,7 @@ function Conversation({
                     data-testid="global-model-setup"
                     onClick={openModelManagement}
                   >
-                    配置模型
+                    {tr("配置模型")}
                   </button>
                 </div>
               </>
@@ -834,7 +840,7 @@ function Conversation({
           <div
             ref={sc}
             className="timeline"
-            aria-label="会话记录"
+            aria-label={tr("会话记录")}
             onScroll={(e) => {
               const a = e.currentTarget;
               if (beforeLoad.current && historyBusy)
@@ -870,7 +876,9 @@ function Conversation({
                 <details className="activity message-activity">
                   <summary>
                     <Icon n="layers" size={15} />
-                    <span className="message-activity-title">工作过程</span>
+                    <span className="message-activity-title">
+                      {tr("工作过程")}
+                    </span>
                     <Icon n="right" size={12} />
                   </summary>
                   <div className="message-activity-body">
@@ -938,12 +946,12 @@ function Conversation({
                   data-state="stopped"
                   aria-live="polite"
                 >
-                  已停止
+                  {tr("已停止")}
                 </p>
               )}
               {!count && readOnly && (
                 <p className="minor">
-                  {historyBusy ? "正在读取会话…" : "尚无可显示的消息。"}
+                  {historyBusy ? tr("正在读取会话…") : "尚无可显示的消息。"}
                 </p>
               )}
             </div>
@@ -962,7 +970,7 @@ function Conversation({
                     <span>{archiveFailure.text}</span>
                     <IB
                       n="close"
-                      label="关闭归档提示"
+                      label={tr("关闭归档提示")}
                       onClick={dismissArchiveFailure}
                     />
                   </div>
@@ -989,21 +997,21 @@ function Conversation({
                   >
                     <Icon n="lock" size={15} />
                     <div>
-                      <strong>本次未能继续</strong>
+                      <strong>{tr("本次未能继续")}</strong>
                       <p>
-                        上次尝试时，另一个客户端在使用此会话。
+                        {tr("上次尝试时，另一个客户端在使用此会话。")}
                         {!!draft.trim() && "未发草稿仍在。"}
-                        请在原客户端释放会话后重试。
+                        {tr("请在原客户端释放会话后重试。")}
                       </p>
                     </div>
                   </div>
                 )}
                 {!lockedHistory && !!queue.length && (
-                  <section aria-label="待发消息" className="queued">
+                  <section aria-label={tr("待发消息")} className="queued">
                     <ol>
                       {queue.slice(0, 3).map((q, i) => (
                         <li key={i}>
-                          <span className="queued-label">待发</span>
+                          <span className="queued-label">{tr("待发")}</span>
                           <span className="queued-text" title={q}>
                             {q}
                           </span>
@@ -1018,7 +1026,7 @@ function Conversation({
                                 }
                                 onClick={startQueue}
                               >
-                                发送下一条
+                                {tr("发送下一条")}
                               </button>
                             )}
                             <button
@@ -1050,7 +1058,7 @@ function Conversation({
                         data-testid="model-setup-error-action"
                         onClick={openModelManagement}
                       >
-                        管理模型与接入
+                        {tr("管理模型与接入")}
                       </button>
                     )}
                   </div>
@@ -1074,8 +1082,8 @@ function Conversation({
                 <span className="desktop-sr-only" id="compose-hint">
                   {sendHint}
                 </span>
-                <textarea
-                  aria-label="消息"
+                <ComposerTextArea
+                  aria-label={tr("消息")}
                   data-testid="composer-input"
                   ref={input}
                   rows={1}
@@ -1085,13 +1093,13 @@ function Conversation({
                   placeholder={
                     project
                       ? lockedHistory
-                        ? "当前会话仅可阅读"
+                        ? tr("当前会话仅可阅读")
                         : running
                           ? followUp === "queue"
-                            ? "添加待发消息…"
-                            : "添加本轮指示…"
-                          : "向 CBA 描述任务…"
-                      : "先打开一个本地项目…"
+                            ? tr("添加待发消息…")
+                            : tr("添加本轮指示…")
+                          : tr("向 CBA 描述任务…")
+                      : tr("先打开一个本地项目…")
                   }
                   value={draft}
                   onInput={(e) => {
@@ -1270,7 +1278,7 @@ function Conversation({
                     <>
                       {waiting && !running && (
                         <span className="compose-phase" role="status">
-                          正在准备会话
+                          {tr("正在准备会话")}
                         </span>
                       )}
                       {running && activePhase && (
@@ -1291,8 +1299,8 @@ function Conversation({
                         <button
                           data-testid="stop"
                           className="round stop"
-                          title="停止"
-                          aria-label="停止"
+                          title={tr("停止")}
+                          aria-label={tr("停止")}
                           type="button"
                           disabled={!canStop}
                           onClick={stop}
@@ -1306,8 +1314,8 @@ function Conversation({
                         }
                         type={primaryStops ? "button" : "submit"}
                         data-testid={primaryStops ? "stop" : "send"}
-                        aria-label={primaryStops ? "停止" : sendLabel}
-                        title={primaryStops ? "停止" : sendLabel}
+                        aria-label={primaryStops ? tr("停止") : sendLabel}
+                        title={primaryStops ? tr("停止") : sendLabel}
                         disabled={
                           primaryStops ? !canStop : !canSubmit && !usageCommand
                         }
@@ -1388,6 +1396,13 @@ function App() {
     notificationWriteInFlight = useRef(false);
   const [notificationSaving, setNotificationSaving] = useState(false),
     [notificationProblem, setNotificationProblem] = useState("");
+  useLanguage();
+  useEffect(() => {
+    void api
+      .language?.()
+      .then(applyLanguage)
+      .catch(() => {});
+  }, []);
   const [ui, setUi] = useState<ShellUI>({ drafts: {}, theme: "system" }),
     uiLoaded = useRef(false),
     uiCurrent = useRef(ui),
@@ -1420,7 +1435,6 @@ function App() {
       projectId: string;
       insert: (text: string) => boolean;
     }>(),
-    [filter, setFilter] = useState(""),
     [settings, setSettings] = useState<Settings | null>(null),
     [composerSettings, setComposerSettings] = useState<{
       projectId: string;
@@ -2120,7 +2134,6 @@ function App() {
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setFilter("");
         dialog("search");
       } else if ((e.metaKey || e.ctrlKey) && e.key === ",") {
         e.preventDefault();
@@ -3224,27 +3237,13 @@ function App() {
     projects,
   ]);
   const openSearch = () => {
-    setFilter("");
     dialog("search");
   };
-  useEffect(() => {
-    if (dlg !== "search") return;
-    let keep = true;
-    void (async () => {
-      for (const q of projects) {
-        if (!keep) break;
-        if (!pages[q.id] && !pendingPages[q.id]) await page(q.id);
-      }
-    })();
-    return () => {
-      keep = false;
-    };
-  }, [dlg, projects]);
   if (!hydrated)
     return (
       <main className="hydrating" aria-busy="true" role="status">
         <Mark />
-        正在打开本地工作区…
+        {tr("正在打开本地工作区…")}
       </main>
     );
   const workbench = (
@@ -3261,8 +3260,8 @@ function App() {
       <button
         ref={sidebarToggle}
         className="sidebar-toggle ib"
-        title="切换侧栏"
-        aria-label="切换侧栏"
+        title={tr("切换侧栏")}
+        aria-label={tr("切换侧栏")}
         aria-expanded={nav}
         onClick={() => openNav((x) => !x)}
       >
@@ -3286,7 +3285,7 @@ function App() {
         <>
           <button
             className="nav-backdrop"
-            aria-label="关闭侧栏"
+            aria-label={tr("关闭侧栏")}
             tabIndex={-1}
             onClick={() => openNav(false)}
           />
@@ -3553,7 +3552,7 @@ function App() {
       {problem && (
         <div className="toast" role="alert" inert={drawerOpen}>
           {problem}
-          <IB n="close" label="关闭提示" onClick={() => fail("")} />
+          <IB n="close" label={tr("关闭提示")} onClick={() => fail("")} />
         </div>
       )}
       {((archiveFailure && !inlineArchiveFailure) || catalogNotice) && (
@@ -3577,7 +3576,7 @@ function App() {
             n="close"
             label={
               archiveFailure && !inlineArchiveFailure
-                ? "关闭归档提示"
+                ? tr("关闭归档提示")
                 : "关闭操作提示"
             }
             onClick={() => {
@@ -3593,9 +3592,11 @@ function App() {
       )}
       {archiveConfirmation && (
         <Dialog
-          label="停止并归档会话"
+          label={tr("停止并归档会话")}
           size="compact"
-          description="此会话还有回合在运行。归档会停止当前回合，已保存的历史和草稿会保留。"
+          description={tr(
+            "此会话还有回合在运行。归档会停止当前回合，已保存的历史和草稿会保留。",
+          )}
           close={() => setArchiveConfirmation(null)}
         >
           <footer className="nav-meta-actions">
@@ -3604,7 +3605,7 @@ function App() {
               data-dialog-focus
               onClick={() => setArchiveConfirmation(null)}
             >
-              取消
+              {tr("取消")}
             </button>
             <button
               type="button"
@@ -3620,7 +3621,7 @@ function App() {
                 );
               }}
             >
-              停止并归档
+              {tr("停止并归档")}
             </button>
           </footer>
         </Dialog>
@@ -3663,119 +3664,19 @@ function App() {
           }
         />
       )}
-      {dlg === "search" &&
-        (() => {
-          const needle = filter.toLowerCase();
-          const matches = projects.flatMap((project) =>
-            sideRows(project)
-              .filter((row) => row.title.toLowerCase().includes(needle))
-              .map((row) => ({ project, row })),
-          );
-          const loading = projects.some(({ id }) => pendingPages[id]);
-          const hasUnloaded = projects.some(({ id }) => !pages[id]);
-          const hasOlder = projects.some(
-            ({ id }) => pages[id]?.nextOffset != null,
-          );
-          // Page errors do not replace a retained page or produce a scoped
-          // error value here. Report coverage, not a guessed failure reason.
-          const status = loading
-            ? matches.length
-              ? "正在载入更多会话。这里只显示已载入的匹配。"
-              : "正在载入会话…"
-            : hasUnloaded
-              ? matches.length
-                ? "有工作区的会话尚未载入。这里只显示已载入的匹配。"
-                : "有工作区的会话尚未载入。已载入的标题中暂未找到匹配。"
-              : matches.length
-                ? ""
-                : !projects.length
-                  ? "目前没有可查找的工作区。"
-                  : hasOlder
-                    ? "没有匹配的已载入会话。还可加载更早的会话。"
-                    : "没有匹配的已载入会话。";
-          return (
-            <Dialog
-              label="查找会话"
-              size="regular"
-              description="按标题查找已载入的活动会话。可从项目菜单查看归档会话。"
-              close={() => dialog("")}
-            >
-              <div className="session-search">
-                <label className="search-box">
-                  <Icon n="search" size={16} />
-                  <input
-                    autoFocus
-                    aria-label="筛选已载入的会话"
-                    placeholder="按名称查找已载入的会话"
-                    value={filter}
-                    onChange={(e) => setFilter(e.target.value)}
-                  />
-                </label>
-                {matches.length > 0 && (
-                  <ul
-                    className="session-search-results"
-                    aria-label="已载入的匹配会话"
-                    data-testid="session-search-results"
-                  >
-                    {matches.map(({ project, row }) => {
-                      const label =
-                        ui.projectLabels?.[project.id] || project.name;
-                      return (
-                        <li key={project.id + ":" + row.key}>
-                          <button
-                            type="button"
-                            onClick={() => goRow(project, row)}
-                          >
-                            <span
-                              className="session-search-title"
-                              title={row.title}
-                            >
-                              {row.title}
-                            </span>
-                            <small
-                              className="session-search-project"
-                              title={label}
-                            >
-                              {label}
-                            </small>
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-                {status && (
-                  <p
-                    className="session-search-status"
-                    data-testid="session-search-status"
-                    data-empty={matches.length === 0}
-                    role="status"
-                  >
-                    {status}
-                  </p>
-                )}
-                {hasOlder && (
-                  <div className="session-search-footer">
-                    <button
-                      type="button"
-                      className="link"
-                      data-testid="session-search-load-more"
-                      disabled={loading}
-                      onClick={async () => {
-                        for (const project of projects) {
-                          const cursor = pages[project.id]?.nextOffset;
-                          if (cursor != null) await page(project.id, cursor);
-                        }
-                      }}
-                    >
-                      加载更早的会话
-                    </button>
-                  </div>
-                )}
-              </div>
-            </Dialog>
-          );
-        })()}
+      {dlg === "search" && (
+        <SessionSearch
+          projects={projects.filter((p) => canReadProject(p.id))}
+          close={() => dialog("")}
+          open={(project, row) => {
+            const existing = sideRows(project, row.archived).find(
+              (item) => item.id === row.id,
+            );
+            if (existing) goRow(project, existing);
+            else void openHistorical(project, row.id, row.title, row.archived);
+          }}
+        />
+      )}
     </div>
   );
   const registeredProjects = settingsRoute
@@ -3836,6 +3737,17 @@ function App() {
               restore={(projectId, threadId) =>
                 archiveAction(projectId, threadId, false)
               }
+              onDeleted={(projectId, threadId) => {
+                setViews((old) =>
+                  Object.fromEntries(
+                    Object.entries(old).filter(
+                      ([, v]) => !(v.pid === projectId && v.tid === threadId),
+                    ),
+                  ),
+                );
+                void page(projectId);
+                void page(projectId, 0, true);
+              }}
             />
           }
           project={registeredProjects.find(

@@ -24,6 +24,9 @@ export async function observeConfirmations(
   let failure;
   app.on("window", async (window) => {
     try {
+      // Electron emits a new window before its first committed navigation.
+      // Do not mistake the initial empty URL for a malformed application page.
+      await window.waitForURL((url) => url.protocol === "file:");
       await window.waitForLoadState("domcontentloaded");
       const url = new URL(window.url());
       if (!url.pathname.endsWith("/confirmation.html")) return;

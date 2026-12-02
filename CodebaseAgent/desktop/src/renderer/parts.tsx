@@ -1,3 +1,4 @@
+import { tr } from "./i18n";
 import React, { memo, useId, useLayoutEffect, useRef } from "react";
 import type { Item, Approval } from "./session";
 import { Rich, CopyText } from "./rich";
@@ -284,7 +285,7 @@ export function Dialog({
           </h2>
           {description && <p id={descriptionId}>{description}</p>}
         </div>
-        <IB n="close" label="关闭" onClick={close} />
+        <IB n="close" label={tr("关闭")} onClick={close} />
       </header>
       <div className="desktop-dialog-body">{children}</div>
     </dialog>
@@ -298,9 +299,9 @@ export const Message = memo(function Message({ item }: { item: Item }) {
       <summary>
         <Icon n={item.kind === "tool" ? "terminal" : "layers"} size={15} />
         <span className="message-activity-title">
-          {item.kind === "tool" ? item.text : "工作过程"}
+          {item.kind === "tool" ? item.text : tr("工作过程")}
         </span>
-        {item.error && <small>失败</small>}
+        {item.error && <small>{tr("失败")}</small>}
         <Icon n="right" size={12} />
       </summary>
       <div className="message-activity-body">
@@ -320,7 +321,7 @@ export const Message = memo(function Message({ item }: { item: Item }) {
     >
       <Rich text={item.text} />
       <div className="message-actions">
-        <CopyText text={item.text} label="复制消息" compact />
+        <CopyText text={item.text} label={tr("复制消息")} compact />
       </div>
     </article>
   );
@@ -329,14 +330,14 @@ function HostScope({ value }: { value: unknown }) {
   const { readwrite, network, unrestricted } = approvalHostScope(value);
   return (
     <section className="approval-scope" data-testid="approval-host-scope">
-      <h4>宿主权限范围</h4>
+      <h4>{tr("宿主权限范围")}</h4>
       {network || unrestricted || readwrite.length > 0 ? (
         <>
-          <p>以下是本次申请的权限。此申请尚未批准。</p>
+          <p>{tr("以下是本次申请的权限。此申请尚未批准。")}</p>
           {(network || unrestricted) && (
             <ul>
-              {unrestricted && <li>请求不受限执行</li>}
-              {network && <li>请求网络访问</li>}
+              {unrestricted && <li>{tr("请求不受限执行")}</li>}
+              {network && <li>{tr("请求网络访问")}</li>}
             </ul>
           )}
           {readwrite.length > 0 && (
@@ -344,14 +345,14 @@ function HostScope({ value }: { value: unknown }) {
               <div className="approval-scope-label">
                 可读写路径（{readwrite.length}）
               </div>
-              <pre aria-label="可读写路径">
+              <pre aria-label={tr("可读写路径")}>
                 {readwrite.map(scopePathDisplay).join("\n")}
               </pre>
             </>
           )}
         </>
       ) : (
-        <p>宿主未列出本次申请的额外资源范围，不代表操作已获授权。</p>
+        <p>{tr("宿主未列出本次申请的额外资源范围，不代表操作已获授权。")}</p>
       )}
     </section>
   );
@@ -370,7 +371,7 @@ export function Ask({
     <section
       className="approval approval-card"
       role="group"
-      aria-label="待审批的操作"
+      aria-label={tr("待审批的操作")}
       aria-busy={disabled}
     >
       <div className="approval-content">
@@ -381,13 +382,14 @@ export function Ask({
             </span>
             <bdi dir="auto">{context.target || "允许这次操作？"}</bdi>
           </h3>
-          <span className="approval-waiting">待审批</span>
+          <span className="approval-waiting">{tr("待审批")}</span>
         </div>
         <p className="approval-tool">
-          工具：<code dir="ltr">{a.tool}</code>
+          {tr("工具：")}
+          <code dir="ltr">{a.tool}</code>
         </p>
         {context.rights.length > 0 && (
-          <ul className="approval-rights" aria-label="请求的权限">
+          <ul className="approval-rights" aria-label={tr("请求的权限")}>
             {context.rights.map((right) => (
               <li key={right}>{right}</li>
             ))}
@@ -398,14 +400,14 @@ export function Ask({
             className="approval-reason"
             tabIndex={a.reason.length > 220 ? 0 : undefined}
           >
-            <strong>原因：</strong>
+            <strong>{tr("原因：")}</strong>
             {a.reason}
           </p>
         )}
         <details className="approval-card-details">
           <summary>
             <Icon n="right" size={12} />
-            操作详情
+            {tr("操作详情")}
           </summary>
           <div
             className="approval-card-detail-body"
@@ -415,7 +417,7 @@ export function Ask({
             <HostScope value={a.scope} />
             {a.arguments != null && a.arguments !== false && (
               <section>
-                <h4>操作参数</h4>
+                <h4>{tr("操作参数")}</h4>
                 <pre>{detail(a.arguments)}</pre>
               </section>
             )}
@@ -442,7 +444,7 @@ export function Ask({
           data-testid="approve-once"
           onClick={() => answer("once")}
         >
-          允许一次
+          {tr("允许一次")}
         </button>
         <button
           type="button"
@@ -450,7 +452,7 @@ export function Ask({
           data-testid="approve-deny"
           onClick={() => answer("deny")}
         >
-          拒绝
+          {tr("拒绝")}
         </button>
         <button
           type="button"
@@ -458,7 +460,7 @@ export function Ask({
           onClick={() => answer("abort")}
           className="plain"
         >
-          结束本轮
+          {tr("结束本轮")}
         </button>
       </div>
     </section>

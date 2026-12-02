@@ -20,6 +20,8 @@ window.addEventListener("DOMContentLoaded", async () => {
     document.documentElement.dataset.tone = copy.warning
       ? "warning"
       : "default";
+    if (copy.locale) document.documentElement.lang = copy.locale;
+    if (copy.cancel) cancel.textContent = copy.cancel;
     title.textContent = copy.message;
     detail.textContent = copy.detail;
     accept.textContent = copy.action;

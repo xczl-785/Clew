@@ -123,6 +123,12 @@ export async function newFixture() {
   try {
     for (const dir of [repo, userData, path.join(home, ".cba")])
       await mkdir(dir, { recursive: true });
+    // Existing UI fixtures target Chinese copy; actual language cases override
+    // this isolated shared preference, never production fallback or user state.
+    await writeFile(
+      path.join(home, ".cba", "settings.json"),
+      JSON.stringify({ schema_version: 1, ui: { language: "zh-Hans" } }),
+    );
     const env = {
       PATH: process.env.PATH,
       HOME: home,

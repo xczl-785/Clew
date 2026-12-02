@@ -868,3 +868,154 @@ fn opening_existing_catalog_does_not_follow_linked_managed_directories() {
     );
     assert!(fs::read_dir(external).unwrap().next().is_none());
 }
+
+#[test]
+fn desktop_permanent_delete_requires_archived_and_rechecks_writer_and_marker() {
+    let case = Case::new();
+    let root = LocalDataRoot::new(case.root.join("data"));
+    let catalog = ConversationCatalog::with_data_root(&root, case.repository("repo")).unwrap();
+    let store = catalog.create("disposable").unwrap();
+    let path = store.path().to_owned();
+    assert_eq!(
+        catalog.delete_archived(&path),
+        Err(ConversationCatalogError::ThreadAlreadyActive)
+    );
+    drop(store);
+    assert_eq!(
+        catalog.delete_archived(&path),
+        Err(ConversationCatalogError::ThreadNotArchived)
+    );
+    catalog.archive(&path).unwrap();
+    // The confirmation was shown while archived, but another client restored it.
+    catalog.restore(&path).unwrap();
+    assert_eq!(
+        catalog.delete_archived(&path),
+        Err(ConversationCatalogError::ThreadNotArchived)
+    );
+    assert!(path.exists());
+    catalog.archive(&path).unwrap();
+    fs::write(path.with_extension("archive.json"), b"broken").unwrap();
+    assert_eq!(
+        catalog.delete_archived(&path),
+        Err(ConversationCatalogError::InvalidArchiveState)
+    );
+    assert!(path.exists());
+    fs::remove_file(path.with_extension("archive.json")).unwrap();
+    catalog.archive(&path).unwrap();
+    assert_eq!(catalog.delete_archived(&path), Ok(None));
+    assert!(!path.exists());
+}
+
+#[test]
+fn desktop_search_matches_renamed_title_and_only_original_prompt_per_project() {
+    use codebase_agent::desktop_catalog;
+    use std::io::Write;
+    let case = Case::new();
+    let root = LocalDataRoot::new(case.root.join("data"));
+    let repo = case.repository("one");
+    let catalog = ConversationCatalog::with_data_root(&root, repo.clone()).unwrap();
+    let store = catalog.create("searchable").unwrap();
+    let path = store.path().to_owned();
+    drop(store);
+    let mut log = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    writeln!(
+        log,
+        "{}",
+        serde_json::json!({"event":"user_message_submitted","content":"Original Needle"})
+    )
+    .unwrap();
+    writeln!(
+        log,
+        "{}",
+        serde_json::json!({"event":"user_message_submitted","content":"private later text"})
+    )
+    .unwrap();
+    drop(log);
+    catalog.rename(&path, "Renamed").unwrap();
+    for query in ["renamed", "original needle"] {
+        let (rows, next, complete) = desktop_catalog::search(&root, &repo, query, 0, 30).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(complete);
+        assert!(next.is_none());
+        assert_eq!(rows[0].summary.id, "searchable");
+        assert_eq!(rows[0].first_prompt.as_deref(), Some("Original Needle"));
+    }
+    assert!(
+        desktop_catalog::search(&root, &repo, "private later", 0, 30)
+            .unwrap()
+            .0
+            .is_empty()
+    );
+    assert!(
+        desktop_catalog::search(&root, &case.repository("other"), "Original", 0, 30)
+            .unwrap()
+            .0
+            .is_empty()
+    );
+    catalog
+        .rename(&path, &format!("{} tail-unique", "a".repeat(120)))
+        .unwrap();
+    assert_eq!(
+        desktop_catalog::search(&root, &repo, "tail-unique", 0, 30)
+            .unwrap()
+            .0
+            .len(),
+        1
+    );
+    catalog.archive(&path).unwrap();
+    assert!(
+        desktop_catalog::search(&root, &repo, "original", 0, 30)
+            .unwrap()
+            .0[0]
+            .archived
+    );
+}
+
+#[test]
+fn desktop_search_reports_exact_prefix_limit_and_malformed_prompt_as_incomplete() {
+    use codebase_agent::desktop_catalog;
+    use std::io::Write;
+    let case = Case::new();
+    let root = LocalDataRoot::new(case.root.join("data"));
+    let repo = case.repository("repo");
+    let catalog = ConversationCatalog::with_data_root(&root, repo.clone()).unwrap();
+    let store = catalog.create("bounded").unwrap();
+    let path = store.path().to_owned();
+    drop(store);
+    let len = fs::metadata(&path).unwrap().len() as usize;
+    let mut f = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    // A valid irrelevant record ending at the exact byte cap, followed by the
+    // real original prompt. EOF of Take is not EOF of the record file.
+    let padding = serde_json::json!({"event":"padding","text":""}).to_string();
+    let pad = "x".repeat(1024 * 1024 - len - padding.len() - 1);
+    writeln!(f, "{}", serde_json::json!({"event":"padding","text":pad})).unwrap();
+    writeln!(
+        f,
+        "{}",
+        serde_json::json!({"event":"user_message","content":"later-original"})
+    )
+    .unwrap();
+    drop(f);
+    let result = desktop_catalog::search(&root, &repo, "later-original", 0, 30).unwrap();
+    assert!(!result.2);
+    assert!(result.0.is_empty());
+    let empty = desktop_catalog::search(&root, &repo, "", 0, 30).unwrap();
+    assert!(empty.2);
+    assert!(empty.0[0].first_prompt.is_none());
+    let store = catalog.create("malformed").unwrap();
+    let path = store.path().to_owned();
+    drop(store);
+    let mut f = fs::OpenOptions::new().append(true).open(path).unwrap();
+    writeln!(
+        f,
+        "{}",
+        serde_json::json!({"event":"user_message","content":9})
+    )
+    .unwrap();
+    drop(f);
+    assert!(
+        !desktop_catalog::search(&root, &repo, "anything", 0, 30)
+            .unwrap()
+            .2
+    );
+}

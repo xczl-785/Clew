@@ -1,3 +1,4 @@
+import { tr } from "./i18n";
 import {
   type KeyboardEvent as ReactKeyEvent,
   type MouseEvent as ReactMouseEvent,
@@ -158,7 +159,7 @@ function RowMenu<Action extends string>({
         type="button"
         ref={ref}
         className="nav-thread-more ib"
-        aria-label={label}
+        aria-label={tr(label)}
         title={position ? undefined : label}
         data-testid={test}
         aria-haspopup="menu"
@@ -226,7 +227,7 @@ function RowMenu<Action extends string>({
               }}
             >
               <span aria-hidden="true">{mark}</span>
-              {label}
+              {tr(label)}
             </button>
           ))}
         </div>
@@ -256,20 +257,20 @@ export function ThreadMenu({
   content,
 }: ThreadMenuProps) {
   const items: MenuItem<ThreadAction>[] = archived
-    ? [{ action: "restore", label: "恢复会话", mark: "↶" }]
+    ? [{ action: "restore", label: tr("恢复会话"), mark: "↶" }]
     : [
         { action: "rename", label: "重命名", mark: "✎" },
         {
           action: "favorite",
-          label: favorite ? "取消收藏" : "收藏会话",
+          label: favorite ? tr("取消收藏") : tr("收藏会话"),
           mark: favorite ? "★" : "☆",
         },
-        { action: "archive", label: "归档会话", mark: "⇩" },
+        { action: "archive", label: tr("归档会话"), mark: "⇩" },
       ];
   return (
     <RowMenu
-      label={ariaLabel || "整理会话 " + title}
-      menuLabel="会话操作"
+      label={ariaLabel || tr("整理会话 ") + title}
+      menuLabel={tr("会话操作")}
       align={align}
       items={items}
       onAction={onAction}
@@ -283,7 +284,7 @@ function ThreadActivity({
   activity: NonNullable<NavThread["activity"]>;
 }) {
   const needsApproval = activity === "approval";
-  const label = needsApproval ? "待批" : "运行中";
+  const label = needsApproval ? tr("待批") : tr("运行中");
   return (
     <span
       className={"nav-thread-status nav-thread-status--" + activity}
@@ -318,11 +319,11 @@ function ThreadActivity({
 const projectItems = (archived: boolean): MenuItem<ProjectAction>[] => [
   {
     action: "archives",
-    label: archived ? "返回会话列表" : "查看已归档会话",
+    label: archived ? tr("返回会话列表") : tr("查看已归档会话"),
     mark: archived ? "↶" : "⇩",
   },
-  { action: "refresh", label: "刷新会话", mark: "↻" },
-  { action: "remove", label: "从桌面移除", mark: "−" },
+  { action: "refresh", label: tr("刷新会话"), mark: "↻" },
+  { action: "remove", label: tr("从桌面移除"), mark: "−" },
 ];
 export function WorkbenchNav({
   activeId,
@@ -342,7 +343,7 @@ export function WorkbenchNav({
 }: NavProps) {
   const mac = /mac/i.test(navigator.platform);
   return (
-    <nav className="sidebar nav-workbench" aria-label="项目与会话">
+    <nav className="sidebar nav-workbench" aria-label={tr("项目与会话")}>
       <div className="nav-chrome" aria-hidden="true">
         CBA
       </div>
@@ -354,7 +355,7 @@ export function WorkbenchNav({
           data-testid="new-thread"
         >
           <Icon n="compose" />
-          新建对话
+          {tr("新建对话")}
         </button>
         <button
           type="button"
@@ -362,17 +363,18 @@ export function WorkbenchNav({
           aria-keyshortcuts={mac ? "Meta+K" : "Control+K"}
         >
           <Icon n="search" />
-          查找会话<kbd>{mac ? "⌘ K" : "Ctrl K"}</kbd>
+          {tr("查找会话")}
+          <kbd>{mac ? "⌘ K" : "Ctrl K"}</kbd>
         </button>
       </div>
       <div className="nav-project-heading">
-        <h2>项目</h2>
+        <h2>{tr("项目")}</h2>
         <button
           type="button"
           className="ib nav-project-refresh"
           data-testid="projects-refresh"
-          aria-label="刷新项目"
-          title="刷新项目"
+          aria-label={tr("刷新项目")}
+          title={tr("刷新项目")}
           onClick={onRefreshProjects}
         >
           <Icon n="refresh" size={13} />
@@ -381,8 +383,8 @@ export function WorkbenchNav({
           type="button"
           className="ib"
           data-testid="project-open"
-          aria-label="打开文件夹"
-          title="打开文件夹"
+          aria-label={tr("打开文件夹")}
+          title={tr("打开文件夹")}
           disabled={opening}
           onClick={onOpen}
         >
@@ -391,18 +393,19 @@ export function WorkbenchNav({
       </div>
       <div className="project-list">
         {!projects.length && (
-          <p className="sidebar-empty">打开一个文件夹即可开始。</p>
+          <p className="sidebar-empty">{tr("打开一个文件夹即可开始。")}</p>
         )}
         {projects.map((p) => {
           const current = p.id === activeId;
           const panel = "project-sessions-" + p.id;
-          const disclosureLabel = (p.expanded ? "折叠 " : "展开 ") + p.label;
+          const disclosureLabel =
+            (p.expanded ? tr("折叠 ") : tr("展开 ")) + p.label;
           return (
             <section className="project-group" key={p.id}>
               <div className="nav-project-wrap">
                 <RowMenu
-                  label={"管理项目 " + p.label}
-                  menuLabel="项目操作"
+                  label={tr("管理项目 ") + p.label}
+                  menuLabel={tr("项目操作")}
                   test={"project-menu-" + p.id}
                   items={projectItems(!!p.archivedView)}
                   onAction={(action) => onProjectAction(p.id, action)}
@@ -442,12 +445,13 @@ export function WorkbenchNav({
                 {p.expanded && (
                   <>
                     {p.archivedView && (
-                      <p className="nav-archived-caption">已归档会话</p>
+                      <p className="nav-archived-caption">{tr("已归档会话")}</p>
                     )}
                     <div
                       className="thread-list"
                       aria-label={
-                        p.label + (p.archivedView ? " 的已归档会话" : " 的会话")
+                        p.label +
+                        (p.archivedView ? tr(" 的已归档会话") : tr(" 的会话"))
                       }
                       aria-busy={p.loading || undefined}
                     >
@@ -472,7 +476,10 @@ export function WorkbenchNav({
                           >
                             <span className="nav-thread-title">
                               {t.favorite && (
-                                <i aria-label="已收藏" title="已收藏">
+                                <i
+                                  aria-label={tr("已收藏")}
+                                  title={tr("已收藏")}
+                                >
                                   ★
                                 </i>
                               )}
@@ -509,10 +516,10 @@ export function WorkbenchNav({
                       {!p.rows.length && (
                         <p className="sidebar-empty">
                           {p.loading && !p.catalogLoaded
-                            ? "正在读取会话…"
+                            ? tr("正在读取会话…")
                             : p.archivedView
-                              ? "没有归档会话"
-                              : "还没有可见会话"}
+                              ? tr("没有归档会话")
+                              : tr("还没有可见会话")}
                         </p>
                       )}
                       {p.hasMore && (
@@ -522,7 +529,7 @@ export function WorkbenchNav({
                           disabled={p.loading}
                           onClick={() => onMore(p.id)}
                         >
-                          {p.loading ? "正在加载…" : "载入更早的会话"}
+                          {p.loading ? tr("正在加载…") : tr("载入更早的会话")}
                         </button>
                       )}
                     </div>
@@ -541,7 +548,7 @@ export function WorkbenchNav({
           aria-keyshortcuts={mac ? "Meta+," : "Control+,"}
         >
           <Icon n="settings" />
-          设置
+          {tr("设置")}
         </button>
       </footer>
     </nav>
@@ -576,7 +583,7 @@ export function RenameDialog({
   }, []);
   return (
     <Dialog
-      label={project ? "项目显示名称" : "重命名会话"}
+      label={project ? tr("项目显示名称") : tr("重命名会话")}
       size="compact"
       close={busy ? () => {} : close}
     >
@@ -589,7 +596,7 @@ export function RenameDialog({
         }}
       >
         <label className="nav-meta-field">
-          <span>{project ? "显示名称" : "会话标题"}</span>
+          <span>{project ? tr("显示名称") : tr("会话标题")}</span>
           <span className="nav-meta-input">
             <span className="nav-meta-input-icon" aria-hidden="true">
               <Icon n={project ? "folder" : "compose"} size={16} />
@@ -607,8 +614,8 @@ export function RenameDialog({
         </label>
         <p className="nav-meta-help" id={helpId}>
           {project
-            ? "名称只在本机桌面显示，不会重命名文件夹。留空恢复文件夹名。"
-            : "会话名称与 CLI/TUI 共用。留空恢复默认标题。"}
+            ? tr("名称只在本机桌面显示，不会重命名文件夹。留空恢复文件夹名。")
+            : tr("会话名称与 CLI/TUI 共用。留空恢复默认标题。")}
         </p>
         {error && (
           <p className="inline-error nav-meta-error" id={errorId} role="alert">
@@ -617,10 +624,10 @@ export function RenameDialog({
         )}
         <footer className="nav-meta-actions">
           <button type="button" disabled={busy} onClick={close}>
-            取消
+            {tr("取消")}
           </button>
           <button type="submit" className="primary" disabled={busy}>
-            {busy ? "正在保存…" : "保存名称"}
+            {busy ? tr("正在保存…") : tr("保存名称")}
           </button>
         </footer>
       </form>
@@ -645,9 +652,9 @@ export function ProjectRemoveDialog({
 }) {
   return (
     <Dialog
-      label="从桌面移除项目"
+      label={tr("从桌面移除项目")}
       size="compact"
-      description="仅从此桌面的项目列表移除。"
+      description={tr("仅从此桌面的项目列表移除。")}
       close={busy ? () => {} : close}
     >
       <div className="nav-meta-form" aria-busy={busy || undefined}>
@@ -659,7 +666,7 @@ export function ProjectRemoveDialog({
           </div>
         </div>
         <p className="nav-meta-help">
-          不删除目录、会话历史或草稿。重新打开原目录即可恢复。
+          {tr("不删除目录、会话历史或草稿。重新打开原目录即可恢复。")}
         </p>
         {error && (
           <p className="inline-error nav-meta-error" role="alert">
@@ -668,7 +675,7 @@ export function ProjectRemoveDialog({
         )}
         <footer className="nav-meta-actions">
           <button type="button" disabled={busy} onClick={close}>
-            取消
+            {tr("取消")}
           </button>
           <button
             type="button"
@@ -677,7 +684,7 @@ export function ProjectRemoveDialog({
             disabled={busy}
             onClick={confirm}
           >
-            {busy ? "正在移除…" : "从桌面移除"}
+            {busy ? tr("正在移除…") : tr("从桌面移除")}
           </button>
         </footer>
       </div>

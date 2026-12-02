@@ -112,6 +112,16 @@ pub struct SettingsSnapshot {
     bytes: Option<Vec<u8>>,
 }
 impl SettingsSnapshot {
+    /// Opaque revision for UI clients of the same settings owner.
+    pub fn version(&self) -> String {
+        let bytes = self.bytes.as_deref().unwrap_or(b"");
+        ring::digest::digest(&ring::digest::SHA256, bytes)
+            .as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
     pub fn preference(&self) -> Option<&str> {
         self.document["ui"]["language"].as_str()
     }
