@@ -1,4 +1,5 @@
 import { tr, useI18n } from "./i18n";
+import { useExecutionText } from "./execution-copy";
 import React, { memo, useId, useLayoutEffect, useRef } from "react";
 import type { Item, Approval } from "./session";
 import { Rich, CopyText } from "./rich";
@@ -340,32 +341,45 @@ export const Message = memo(function Message({ item }: { item: Item }) {
   );
 });
 function HostScope({ value }: { value: unknown }) {
+  const tx = useExecutionText();
+  const t = useI18n();
   const { readwrite, network, unrestricted } = approvalHostScope(value);
   return (
     <section className="approval-scope" data-testid="approval-host-scope">
-      <h4>{tr("宿主权限范围")}</h4>
+      <h4>{tx("宿主权限范围")}</h4>
       {network || unrestricted || readwrite.length > 0 ? (
         <>
-          <p>{tr("以下是本次申请的权限。此申请尚未批准。")}</p>
+          <p>{tx("以下是本次申请的权限。此申请尚未批准。")}</p>
           {(network || unrestricted) && (
             <ul>
-              {unrestricted && <li>{tr("请求不受限执行")}</li>}
-              {network && <li>{tr("请求网络访问")}</li>}
+              {unrestricted && <li>{tx("请求不受限执行")}</li>}
+              {network && <li>{tx("请求网络访问")}</li>}
             </ul>
           )}
           {readwrite.length > 0 && (
             <>
               <div className="approval-scope-label">
-                可读写路径（{readwrite.length}）
+                {tx("可读写路径")}（{readwrite.length}）
               </div>
-              <pre aria-label={tr("可读写路径")}>
-                {readwrite.map(scopePathDisplay).join("\n")}
+              <pre aria-label={tx("可读写路径")}>
+                {readwrite
+                  .map((path) =>
+                    scopePathDisplay(
+                      path,
+                      t(
+                        "〔控制字符已转义〕 ",
+                        "[Control characters escaped] ",
+                        "〔控制字元已跳脫〕 ",
+                      ),
+                    ),
+                  )
+                  .join("\n")}
               </pre>
             </>
           )}
         </>
       ) : (
-        <p>{tr("宿主未列出本次申请的额外资源范围，不代表操作已获授权。")}</p>
+        <p>{tx("宿主未列出本次申请的额外资源范围，不代表操作已获授权。")}</p>
       )}
     </section>
   );
@@ -379,12 +393,14 @@ export function Ask({
   answer: (d: "once" | "deny" | "abort") => void;
   disabled: boolean;
 }) {
-  const context = approvalContext(a);
+  const tx = useExecutionText();
+  const t = useI18n();
+  const context = approvalContext(a, t);
   return (
     <section
       className="approval approval-card"
       role="group"
-      aria-label={tr("待审批的操作")}
+      aria-label={tx("待审批的操作")}
       aria-busy={disabled}
     >
       <div className="approval-content">
@@ -393,16 +409,16 @@ export function Ask({
             <span className="approval-mark">
               <Icon n="lock" size={16} />
             </span>
-            <bdi dir="auto">{context.target || "允许这次操作？"}</bdi>
+            <bdi dir="auto">{context.target || tx("允许这次操作？")}</bdi>
           </h3>
-          <span className="approval-waiting">{tr("待审批")}</span>
+          <span className="approval-waiting">{tx("待审批")}</span>
         </div>
         <p className="approval-tool">
-          {tr("工具：")}
+          {tx("工具：")}
           <code dir="ltr">{a.tool}</code>
         </p>
         {context.rights.length > 0 && (
-          <ul className="approval-rights" aria-label={tr("请求的权限")}>
+          <ul className="approval-rights" aria-label={tx("请求的权限")}>
             {context.rights.map((right) => (
               <li key={right}>{right}</li>
             ))}
@@ -413,24 +429,24 @@ export function Ask({
             className="approval-reason"
             tabIndex={a.reason.length > 220 ? 0 : undefined}
           >
-            <strong>{tr("原因：")}</strong>
+            <strong>{tx("原因：")}</strong>
             {a.reason}
           </p>
         )}
         <details className="approval-card-details">
           <summary>
             <Icon n="right" size={12} />
-            {tr("操作详情")}
+            {tx("操作详情")}
           </summary>
           <div
             className="approval-card-detail-body"
             tabIndex={0}
-            aria-label="操作详情正文"
+            aria-label={tx("操作详情正文")}
           >
             <HostScope value={a.scope} />
             {a.arguments != null && a.arguments !== false && (
               <section>
-                <h4>{tr("操作参数")}</h4>
+                <h4>{tx("操作参数")}</h4>
                 <pre>{detail(a.arguments)}</pre>
               </section>
             )}
@@ -442,7 +458,7 @@ export function Ask({
             ).map(([label, value]) =>
               value != null && value !== false ? (
                 <section key={label}>
-                  <h4>{label}</h4>
+                  <h4>{tx(label)}</h4>
                   <pre>{detail(value)}</pre>
                 </section>
               ) : null,
@@ -457,7 +473,7 @@ export function Ask({
           data-testid="approve-once"
           onClick={() => answer("once")}
         >
-          {tr("允许一次")}
+          {tx("允许一次")}
         </button>
         <button
           type="button"
@@ -465,7 +481,7 @@ export function Ask({
           data-testid="approve-deny"
           onClick={() => answer("deny")}
         >
-          {tr("拒绝")}
+          {tx("拒绝")}
         </button>
         <button
           type="button"
@@ -473,7 +489,7 @@ export function Ask({
           onClick={() => answer("abort")}
           className="plain"
         >
-          {tr("结束本轮")}
+          {tx("结束本轮")}
         </button>
       </div>
     </section>

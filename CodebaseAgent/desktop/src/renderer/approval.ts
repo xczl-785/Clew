@@ -25,10 +25,13 @@ const invisiblePath =
 // Preserve the exact value in ordinary paths, including Windows separators.
 // Mark a rare line with controls as escaped, and escape its literal
 // backslashes as well so the transformation of that line is unambiguous.
-export function scopePathDisplay(path: string) {
+export function scopePathDisplay(
+  path: string,
+  escapedLabel = "〔控制字符已转义〕 ",
+) {
   if (!invisiblePath.test(path)) return path;
   return (
-    "〔控制字符已转义〕 " +
+    escapedLabel +
     path
       .replace(/\\/g, "\\\\")
       .replace(new RegExp(invisiblePath.source, "gu"), (char) => {
@@ -36,7 +39,10 @@ export function scopePathDisplay(path: string) {
       })
   );
 }
-export function approvalContext(a: Approval): {
+export function approvalContext(
+  a: Approval,
+  t: (zh: string, en: string, hant: string) => string = (zh) => zh,
+): {
   target: string;
   rights: string[];
 } {
@@ -53,10 +59,20 @@ export function approvalContext(a: Approval): {
   const short = (s: string) =>
     visible(s).slice(0, 200) + (s.length > 200 ? "…" : "");
   const rights: string[] = [];
-  if (scope.unrestricted === true) rights.push("请求不受限执行");
-  if (scope.network === true) rights.push("请求网络访问");
+  if (scope.unrestricted === true)
+    rights.push(
+      t("请求不受限执行", "Unrestricted execution requested", "請求不受限執行"),
+    );
+  if (scope.network === true)
+    rights.push(t("请求网络访问", "Network access requested", "請求網路存取"));
   if (scope.readwrite.length)
-    rights.push("本次请求可读写 " + scope.readwrite.length + " 个路径");
+    rights.push(
+      t(
+        `本次请求可读写 ${scope.readwrite.length} 个路径`,
+        `Read/write access requested for ${scope.readwrite.length} ${scope.readwrite.length === 1 ? "path" : "paths"}`,
+        `本次請求可讀寫 ${scope.readwrite.length} 個路徑`,
+      ),
+    );
   if (a.tool === "apply_patch" && typeof arg.patch === "string") {
     const patch = arg.patch.slice(0, 256 * 1024);
     const names = [
@@ -72,10 +88,18 @@ export function approvalContext(a: Approval): {
     if (names.length)
       return {
         target:
-          "改动 " +
+          t("改动 ", "Change ", "改動 ") +
           short(names[0]) +
-          (names.length > 1 ? "，另 " + (names.length - 1) + " 个目标" : "") +
-          (patch.length < arg.patch.length ? "（摘要已截断）" : ""),
+          (names.length > 1
+            ? t(
+                `，另 ${names.length - 1} 个目标`,
+                `, plus ${names.length - 1} other ${names.length === 2 ? "target" : "targets"}`,
+                `，另 ${names.length - 1} 個目標`,
+              )
+            : "") +
+          (patch.length < arg.patch.length
+            ? t("（摘要已截断）", " (summary truncated)", "（摘要已截斷）")
+            : ""),
         rights,
       };
   }
@@ -88,5 +112,8 @@ export function approvalContext(a: Approval): {
       : Array.isArray(raw) && raw.every((x) => typeof x === "string")
         ? raw.join(" ")
         : "";
-  return { target: cmd ? "命令：" + short(cmd) : "", rights };
+  return {
+    target: cmd ? t("命令：", "Command: ", "命令：") + short(cmd) : "",
+    rights,
+  };
 }

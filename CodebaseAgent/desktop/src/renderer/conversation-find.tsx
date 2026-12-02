@@ -16,6 +16,8 @@ import {
   type VisibleHit,
 } from "./conversation-find-model";
 import "./conversation-find.css";
+import { useExecutionText } from "./execution-copy";
+import { useI18n } from "./i18n";
 
 const HIGHLIGHT = "cba-thread-find";
 type ScrollArea = { current: HTMLDivElement | null };
@@ -224,13 +226,15 @@ export function ConversationFindBar({
   load: () => void;
   latest: () => void;
 }) {
+  const tx = useExecutionText();
+  const t = useI18n();
   const activeIndex = find.current ? find.keys.indexOf(find.current) + 1 : 0;
   const hasQuery = !!normalizeFind(find.query);
   return (
     <section
       className="thread-find"
       id="thread-find-bar"
-      aria-label="在当前对话查找"
+      aria-label={tx("在当前对话查找")}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
           return;
@@ -247,8 +251,8 @@ export function ConversationFindBar({
           <input
             ref={find.input}
             data-testid="thread-find-input"
-            aria-label="查找当前对话"
-            placeholder="查找当前对话"
+            aria-label={tx("查找当前对话")}
+            placeholder={tx("查找当前对话")}
             maxLength={512}
             enterKeyHint="search"
             value={find.query}
@@ -276,14 +280,18 @@ export function ConversationFindBar({
           {!hasQuery
             ? ""
             : find.keys.length
-              ? activeIndex + " / " + find.keys.length + " 条"
-              : "无匹配"}
+              ? t(
+                  `${activeIndex} / ${find.keys.length} 条`,
+                  `${activeIndex} / ${find.keys.length}`,
+                  `${activeIndex} / ${find.keys.length} 條`,
+                )
+              : tx("无匹配")}
         </output>
         <button
           type="button"
           className="ib thread-find-up"
-          aria-label="上一条匹配"
-          title="上一条匹配（Shift + Enter）"
+          aria-label={tx("上一条匹配")}
+          title={tx("上一条匹配（Shift + Enter）")}
           data-testid="thread-find-prev"
           disabled={!find.keys.length}
           onClick={() => find.step(-1)}
@@ -293,8 +301,8 @@ export function ConversationFindBar({
         <button
           type="button"
           className="ib"
-          aria-label="下一条匹配"
-          title="下一条匹配（Enter）"
+          aria-label={tx("下一条匹配")}
+          title={tx("下一条匹配（Enter）")}
           data-testid="thread-find-next"
           disabled={!find.keys.length}
           onClick={() => find.step(1)}
@@ -305,8 +313,8 @@ export function ConversationFindBar({
           type="button"
           className="ib"
           data-testid="thread-find-close"
-          aria-label="关闭当前对话查找"
-          title="关闭（Esc）"
+          aria-label={tx("关闭当前对话查找")}
+          title={tx("关闭（Esc）")}
           onClick={find.close}
         >
           <Icon n="close" size={15} />
@@ -314,7 +322,7 @@ export function ConversationFindBar({
       </div>
       <div className="thread-find-foot">
         <span data-testid="thread-find-scope">
-          仅搜当前已显示内容；工具只搜标题。
+          {tx("仅搜当前已显示内容；工具只搜标题。")}
         </span>
         {older && (
           <button
@@ -327,7 +335,7 @@ export function ConversationFindBar({
               find.input.current?.focus({ preventScroll: true });
             }}
           >
-            {historyBusy ? "正在读取…" : "查更早记录"}
+            {historyBusy ? tx("正在读取…") : tx("查更早记录")}
           </button>
         )}
         <button
@@ -336,7 +344,7 @@ export function ConversationFindBar({
           data-testid="thread-jump-latest"
           onClick={latest}
         >
-          回到最新
+          {tx("回到最新")}
         </button>
       </div>
     </section>
