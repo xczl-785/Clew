@@ -1,6 +1,6 @@
 # GUI 与 TUI 行为差异盘点
 
-本记录供后续补齐桌面能力时使用。基线是 CodebaseAgent `master` 的 `c4a86ab`。结论来自 TUI、桌面和 app-server 的源码及既有测试，尚待桌面实机复现。用户决定以后补齐，启动条件见 [Deferred](../DEFERRED.md#gui-与-tui-行为补齐)。现有能力见 [TUI](../capabilities/tui-conversation.md) 和 [桌面](../capabilities/desktop-local.md)。
+这是实施前的十二项盘点，记录 `c4a86ab` 时 TUI 和桌面的差别，不代表现状。[后续交付与验证](../capabilities/evidence/desktop-tui-parity.md)基于 `c87fa39` 实施；桌面独有的原生粘贴、仅归档永久删除等取舍以新证据为准。现有能力见 [TUI](../capabilities/tui-conversation.md) 和 [桌面](../capabilities/desktop-local.md)。
 
 ## 发送、队列和本地命令
 

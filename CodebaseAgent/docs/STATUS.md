@@ -6,8 +6,8 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| 主线 | 本地与远端仅保留 `master`。桌面视觉、会话权限、MCP 同会话刷新和内置 `cba-docs` 均已合主。 |
-| 下一动作 | 有 Windows 真机试用时，复核两种主题、窄窗、审阅开合、键盘焦点和原生窗控。GUI/TUI 行为补齐等待用户选定范围。 [视觉验收点](capabilities/evidence/desktop-workbench-layout.md) · [GUI/TUI 延期](DEFERRED.md#gui-与-tui-行为补齐) |
+| 主线 | `master` 是主线。桌面视觉、会话权限、MCP 同会话刷新和内置 `cba-docs` 已合主；本轮 GUI/TUI 行为对齐的交付分支和工作区留至用户复验。 |
+| 下一动作 | 在 Windows 真机复验输入与取消恢复、工作树/模型/MCP 页面切语种、正式 ChatGPT 登录和系统控件。其他桌面差别按实际使用再开题，不自动承接其他 Deferred。 [本轮证据](capabilities/evidence/desktop-tui-parity.md) · [视觉验收点](capabilities/evidence/desktop-workbench-layout.md) |
 | 交付约束 | 桌面独立安装，使用同源 Rust 和共享配置/历史。不同会话可并行，同一 Thread 保持单写者。不因验证重启用户现有应用。 [桌面契约](contracts/DESKTOP_CONTRACT.md) |
 | 验证边界 | 构建、夹具、原生平台、真实模型和用户体验分别记证据。新主题由用户选定后进入实施。 |
 
@@ -15,6 +15,7 @@
 
 | 主题 | 已有证据与下一项检查 |
 | --- | --- |
+| GUI/TUI 行为对齐 | 普通发送/Queue/本地命令、执行和协作、设置、会话管理与界面语言按本轮边界交付。桌面保持单层原生编辑框并直接显示粘贴全文；TUI 折叠不受影响。 [入口、证据和未验证项](capabilities/evidence/desktop-tui-parity.md) |
 | 桌面布局与权限 | 视觉提交 `8e6380e` 已在主线。Windows 已以 Electron、Rust 和隔离模型覆盖权限确认、各会话独立保存、运行中切档和释放后恢复。真实用户布局与权限体验仍待确认。 [视觉验收点](capabilities/evidence/desktop-workbench-layout.md) · [桌面能力](capabilities/desktop-local.md) |
 | MCP 同会话刷新 | 旧 Thread 恢复、Custom Chat Completions 固定入口、回环审批和撤回已有确定性证据。官方 `gpt-6.1-sol` 的新增工具样本命中 1,856 个输入 token。该端点接受旧顶层工具的同名追加请求，但实际调用仍用旧参数。Agent Board 原对话、桌面/TUI 真实模型体验和其他端点缓存仍待验。 [当前 MCP 规则](capabilities/mcp-client.md#mcp-009-根会话在下一轮刷新) · [Windows STDIO 证据](capabilities/evidence/mcp-stdio.md#agent-board-参数校验) |
 | 内置 Skills | PR #1 的合入提交为 `501c4cd`，含系统来源与首版 `cba-docs`。证据分别覆盖架子阶段的 Rust 回归、首版内容检查及平台限制。真实模型自主选用、Windows 实机和分发体验仍待确认。 [系统 Skill 证据](capabilities/evidence/system-skills.md) |
