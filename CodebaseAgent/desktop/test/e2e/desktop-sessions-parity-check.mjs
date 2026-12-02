@@ -39,7 +39,12 @@ const cliSeed = async (repo, text) =>
       await run(
         "python3",
         [path.join(root, "test/e2e/cli-lifecycle-pty.py"), cli, repo, text],
-        { env: f.env, cwd: repo, encoding: "utf8", timeout: 30000 },
+        {
+          env: { ...f.env, QA_TUI_INPUT_SETTLE_SECONDS: "1.2" },
+          cwd: repo,
+          encoding: "utf8",
+          timeout: 30000,
+        },
       )
     ).stdout,
   ).threadId;
@@ -270,6 +275,15 @@ try {
   await page.waitForFunction(() => document.documentElement.lang === "en");
   mark("shared TUI preference three languages + full Electron cold restart");
   await settings();
+  await page.locator('[aria-controls="cba-settings-panel-shortcuts"]').click();
+  await page.getByTestId("settings-shortcut-search").fill("Find conversations");
+  await page.getByRole("rowheader", { name: /Find conversations/ }).waitFor();
+  await screenshot("02-shortcuts-en");
+  await page.locator('[aria-controls="cba-settings-panel-workspaces"]').click();
+  await page.getByRole("heading", { name: "Registered folders" }).waitFor();
+  await page.getByRole("heading", { name: "Configuration sources" }).waitFor();
+  await screenshot("02-workspaces-en");
+  await page.locator('[aria-controls="cba-settings-panel-general"]').click();
   await page.getByTestId("settings-language").selectOption("auto");
   await page.waitForFunction(
     (expected) => document.documentElement.lang === expected,
@@ -307,30 +321,59 @@ try {
     fragment = "Line one\r\nLine two\rLine three";
   await input.fill("");
   await paste(fragment);
-  await page.getByTestId("composer-folded-paste").waitFor();
   assert.equal(await input.inputValue(), fragment.replace(/\r\n?/g, "\n"));
-  await page.getByTestId("composer-folded-paste").click();
+  assert.equal(await page.getByTestId("composer-folded-paste").count(), 0);
   await input.press("Meta+z");
   assert.equal(await input.inputValue(), "");
-  mark("native undo and CRLF/CR normalization survive collapsed paste expand");
-  await input.fill("prefix suffix");
+  mark("native paste has no folding; CRLF/CR and native undo preserved");
+  await input.fill("prefix [Pasted #1] suffix");
   await input.evaluate((el) => el.setSelectionRange(7, 7));
-  await paste("a\nb\nc");
-  assert.equal(await input.inputValue(), "prefix a\nb\ncsuffix");
+  const first = "a\nb\nc";
+  await paste(first);
+  let mixed = "prefix " + first + "[Pasted #1] suffix";
+  assert.equal(await input.inputValue(), mixed);
+  const second = "🙂".repeat(151);
+  await input.evaluate((el) =>
+    el.setSelectionRange(el.value.length, el.value.length),
+  );
+  await paste(second);
+  mixed += second;
+  assert.equal(await input.inputValue(), mixed);
   assert.equal(await page.getByTestId("composer-folded-paste").count(), 0);
-  mark("mixed draft paste preserves prefix/suffix and remains editable");
+  await input.press("Meta+z");
+  assert.equal(await input.inputValue(), mixed.slice(0, -second.length));
+  const retained = await input.inputValue();
+  await settings();
+  await page.getByTestId("settings-back").click();
+  assert.equal(await input.inputValue(), retained);
+  const beforeIME = f.seen.length;
+  await input.dispatchEvent("compositionstart");
+  await input.dispatchEvent("keydown", {
+    key: "Enter",
+    code: "Enter",
+    isComposing: true,
+    keyCode: 229,
+    bubbles: true,
+    cancelable: true,
+  });
+  await page.waitForTimeout(100);
+  assert.equal(f.seen.length, beforeIME);
+  await input.dispatchEvent("compositionend");
+  assert.equal(await input.inputValue(), retained);
+  mark(
+    "raw mixed long paste preserves literal tokens, undo, settings return and controlled IME guard",
+  );
   await input.fill("");
   const long = "D paste exact " + "🙂".repeat(160);
   await paste(long);
-  await page.getByTestId("composer-folded-paste").waitFor();
-  await screenshot("03-paste-fold");
+  await screenshot("03-native-long-paste");
   await input.press("Enter");
   await page.waitForFunction(
     () => document.querySelector('[data-testid="composer-input"]').value === "",
   );
   await page.waitForTimeout(1000);
   assert.equal(f.seen.filter((x) => x.user === long).length, 1);
-  mark("folded native editor keyboard submits exact full Unicode text once");
+  mark("native editor keyboard submits exact full Unicode text once");
   assert.deepEqual(errors, []);
   assert.deepEqual(f.errors, []);
   console.log(

@@ -1,6 +1,5 @@
 import { composerCopy } from "./composer-copy";
 import { ActivityRows, RuntimeActivityHint } from "./ActivityRows";
-import { ComposerTextArea } from "./ComposerTextArea";
 import { SessionSearch } from "./SessionSearch";
 import { applyLanguage, tr, translate, useLanguage } from "./i18n";
 import React, {
@@ -1222,7 +1221,7 @@ function Conversation({
                 <span className="desktop-sr-only" id="compose-hint">
                   {sendHint}
                 </span>
-                <ComposerTextArea
+                <textarea
                   aria-label={tr("消息")}
                   data-testid="composer-input"
                   ref={input}
