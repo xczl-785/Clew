@@ -161,7 +161,7 @@ fn main() {
                 r#"{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"managed synthetic STDIO","version":"1"}}"#
             }
             r#""tools/list""# => {
-                r#"{"tools":[{"name":"unselected","inputSchema":{"type":"object"}},{"name":"lookup","description":"Synthetic read-only-labelled lookup","inputSchema":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false},"annotations":{"readOnlyHint":true}}]}"#
+                r#"{"tools":[{"name":"unselected","inputSchema":{"type":"object"}},{"name":"lookup","description":"Synthetic lookup with unspecified effects","inputSchema":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false}}]}"#
             }
             r#""tools/call""# if mode == "hold" => {
                 // Keep reading (to receive any optional cancellation notice)

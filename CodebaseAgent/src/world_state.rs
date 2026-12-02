@@ -22,6 +22,9 @@ pub struct WorldStateSnapshot {
     pub sections: BTreeMap<WorldStateSectionId, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_catalog: Option<Vec<WorldStateToolDeclaration>>,
+    /// Original ordered declarations for an existing top-level tools prefix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_prefix: Option<Vec<WorldStateToolDeclaration>>,
 }
 
 #[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +45,20 @@ pub struct WorldStateToolDeclaration {
     pub parameters: Value,
 }
 
+impl WorldStateToolDeclaration {
+    pub(crate) fn from_spec(spec: &ToolSpec) -> Self {
+        Self {
+            name: spec.name().to_owned(),
+            description: spec.description().to_owned(),
+            parameters: spec.parameters().clone(),
+        }
+    }
+
+    pub(crate) fn specification(&self) -> ToolSpec {
+        ToolSpec::new(&self.name, &self.description, self.parameters.clone())
+    }
+}
+
 #[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorldStateToolDelta {
@@ -53,11 +70,7 @@ impl WorldStateSnapshot {
     pub fn set_tool_catalog(&mut self, tools: &[ToolSpec]) {
         let mut catalog: Vec<_> = tools
             .iter()
-            .map(|tool| WorldStateToolDeclaration {
-                name: tool.name().to_owned(),
-                description: tool.description().to_owned(),
-                parameters: tool.parameters().clone(),
-            })
+            .map(WorldStateToolDeclaration::from_spec)
             .collect();
         catalog.sort_by(|left, right| left.name.cmp(&right.name));
         self.tool_catalog = Some(catalog);
@@ -79,11 +92,14 @@ impl WorldStateSnapshot {
             .filter(|key| self.sections.get(key) != previous.sections.get(key))
             .collect();
         let tool_catalog_delta = self.tool_catalog_update(previous.tool_catalog.as_deref());
-        (!changed.is_empty() || tool_catalog_delta.is_some()).then(|| WorldStateUpdate {
-            snapshot: self.clone(),
-            changed,
-            tool_catalog_delta,
-        })
+        (!changed.is_empty()
+            || tool_catalog_delta.is_some()
+            || self.tool_prefix != previous.tool_prefix)
+            .then(|| WorldStateUpdate {
+                snapshot: self.clone(),
+                changed,
+                tool_catalog_delta,
+            })
     }
 
     pub fn full_update(&self) -> WorldStateUpdate {
@@ -102,7 +118,15 @@ impl WorldStateSnapshot {
         if previous == current {
             return None;
         }
-        let previous = previous.unwrap_or_default();
+        let mut prefix = Vec::new();
+        let previous = match previous {
+            Some(previous) => previous,
+            None => {
+                prefix.extend(self.tool_prefix.iter().flatten().cloned());
+                prefix.sort_by(|left, right| left.name.cmp(&right.name));
+                &prefix
+            }
+        };
         let current = current.unwrap_or_default();
         Some(WorldStateToolDelta {
             added_or_changed: current
@@ -139,6 +163,10 @@ fn valid_names<'a>(mut names: impl Iterator<Item = &'a str>) -> bool {
 }
 
 impl WorldStateUpdate {
+    pub(crate) fn has_text_projection(&self) -> bool {
+        !self.changed.is_empty()
+            || (self.tool_catalog_delta.is_none() && self.snapshot.tool_prefix.is_none())
+    }
     pub fn render(&self) -> String {
         let updates: BTreeMap<_, _> = self
             .changed
@@ -166,8 +194,18 @@ impl WorldStateUpdate {
         let catalog = self.snapshot.tool_catalog.as_deref().unwrap_or_default();
         ((self.snapshot.sections.is_empty() && self.snapshot.tool_catalog.is_none())
             || !self.changed.is_empty()
-            || self.tool_catalog_delta.is_some())
+            || self.tool_catalog_delta.is_some()
+            || self.snapshot.tool_prefix.is_some())
             && self.changed.iter().copied().collect::<BTreeSet<_>>().len() == self.changed.len()
+            && self.snapshot.tool_prefix.as_ref().is_none_or(|prefix| {
+                prefix.iter().all(|tool| !tool.name.is_empty())
+                    && prefix
+                        .iter()
+                        .map(|tool| &tool.name)
+                        .collect::<BTreeSet<_>>()
+                        .len()
+                        == prefix.len()
+            })
             && valid_names(catalog.iter().map(|tool| tool.name.as_str()))
             && self.tool_catalog_delta.as_ref().is_none_or(|delta| {
                 valid_names(delta.added_or_changed.iter().map(|tool| tool.name.as_str()))

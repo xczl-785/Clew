@@ -200,6 +200,7 @@ pub struct ToolCallContext<'a> {
     pub step_id: crate::StepId,
     pub call_id: crate::CallId,
     pub history: &'a [crate::HistoryEntry],
+    pub(crate) legacy_tools: Option<&'a [ToolSpec]>,
     pub turn_input: crate::TurnInputHandle,
 }
 
@@ -209,7 +210,14 @@ pub trait ToolExecutor {
     fn prepare_tool_catalog(
         &self,
         _cancellation: TurnCancellation,
-        _allow_mcp_reload: bool,
+    ) -> Option<futures::future::BoxFuture<'static, ()>> {
+        None
+    }
+
+    /// Read the session's initial catalog when a legacy wire window needs a baseline.
+    fn prepare_initial_tool_catalog(
+        &self,
+        _cancellation: TurnCancellation,
     ) -> Option<futures::future::BoxFuture<'static, ()>> {
         None
     }
@@ -522,12 +530,12 @@ impl ToolRegistry {
         }
         let session = self.mcp.as_ref()?;
         let broker = self.approvals.as_ref()?.broker();
-        let (mode, version) = broker.mode_snapshot();
-        (mode != crate::approvals::ApprovalMode::FullAccess).then_some((session, broker, version))
+        let (_, version) = broker.mode_snapshot();
+        Some((session, broker, version))
     }
 
     fn mcp_specs(&self) -> Vec<ToolSpec> {
-        self.mcp_access().map_or_else(Vec::new, |(mcp, _, _)| {
+        self.mcp_access().map_or_else(Vec::new, |(mcp, broker, _)| {
             let mut specs: Vec<_> = mcp
                 .specifications()
                 .into_iter()
@@ -540,15 +548,17 @@ impl ToolRegistry {
                     )
                 })
                 .collect();
-            let servers = mcp
-                .resource_servers()
-                .into_iter()
-                .filter_map(|server| {
-                    self.mcp_permission_scope(server.uses_network()).ok()?;
-                    Some(server.server_id().to_owned())
-                })
-                .collect();
-            specs.extend(mcp_resources::specifications(servers));
+            if broker.mode_snapshot().0 != crate::approvals::ApprovalMode::FullAccess {
+                let servers = mcp
+                    .resource_servers()
+                    .into_iter()
+                    .filter_map(|server| {
+                        self.mcp_permission_scope(server.uses_network()).ok()?;
+                        Some(server.server_id().to_owned())
+                    })
+                    .collect();
+                specs.extend(mcp_resources::specifications(servers));
+            }
             specs
         })
     }
@@ -893,10 +903,23 @@ impl ToolRegistry {
 }
 
 impl ToolExecutor for ToolRegistry {
+    fn prepare_initial_tool_catalog(
+        &self,
+        cancellation: TurnCancellation,
+    ) -> Option<futures::future::BoxFuture<'static, ()>> {
+        let source = self.mcp_source.clone()?;
+        let (owner, broker, version) = self.mcp_access()?;
+        let owner = owner.clone();
+        Some(Box::pin(async move {
+            owner
+                .load_pinned_catalog(&source, &broker, version, &cancellation)
+                .await;
+        }))
+    }
+
     fn prepare_tool_catalog(
         &self,
         cancellation: TurnCancellation,
-        allow_mcp_reload: bool,
     ) -> Option<futures::future::BoxFuture<'static, ()>> {
         let Some((mcp, broker, version)) = self.mcp_access() else {
             if let Some(mcp) = &self.mcp {
@@ -911,12 +934,7 @@ impl ToolExecutor for ToolRegistry {
         let mcp = mcp.clone();
         if let Some(source) = self.mcp_source.clone() {
             return Some(Box::pin(async move {
-                if allow_mcp_reload {
-                    mcp.reload(&source, &broker, version, &cancellation).await;
-                } else {
-                    mcp.load_pinned_catalog(&broker, version, &cancellation)
-                        .await;
-                }
+                mcp.reload(&source, &broker, version, &cancellation).await;
             }));
         }
         Some(Box::pin(async move {
@@ -947,18 +965,8 @@ impl ToolExecutor for ToolRegistry {
     fn mcp_runtime_view(&self) -> Option<crate::mcp::McpRuntimeView> {
         let mcp = self.mcp.clone()?;
         let source = self.mcp_source.clone()?;
-        let broker = self.approvals.as_ref()?.broker();
-        Some(std::sync::Arc::new(move || {
-            let status = mcp.runtime_status(&source);
-            if broker.mode_snapshot().0 == crate::approvals::ApprovalMode::FullAccess
-                && status != crate::mcp::McpRuntimeStatus::Inactive
-            {
-                return crate::mcp::McpRuntimeStatus::Failed {
-                    code: crate::mcp::McpError::AccessDenied.code(),
-                };
-            }
-            status
-        }))
+        self.approvals.as_ref()?;
+        Some(std::sync::Arc::new(move || mcp.runtime_status(&source)))
     }
 
     fn mcp_published_tools(&self) -> Vec<String> {
@@ -970,14 +978,9 @@ impl ToolExecutor for ToolRegistry {
 
     fn shutdown_tool_catalog(&self) -> Option<futures::future::BoxFuture<'static, ()>> {
         let owner = self.mcp.clone()?;
-        let broker = self.approvals.as_ref().map(|session| session.broker());
-        let unrestricted = self.repository.permissions().is_unrestricted();
+        let unowned = self.approvals.is_none() || self.repository.permissions().is_unrestricted();
         Some(Box::pin(async move {
-            if unrestricted
-                || broker.is_none_or(|broker| {
-                    broker.mode_snapshot().0 == crate::approvals::ApprovalMode::FullAccess
-                })
-            {
+            if unowned {
                 owner.revoke();
             }
             owner.shutdown().await;

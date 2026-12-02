@@ -1,5 +1,5 @@
 use super::*;
-use crate::approvals::{ApprovalBroker, ApprovalMode};
+use crate::approvals::ApprovalBroker;
 use std::path::PathBuf;
 
 pub type McpConfigSource = Arc<dyn Fn() -> Result<McpConfig, McpError> + Send + Sync>;
@@ -13,7 +13,6 @@ pub enum McpRuntimeStatus {
     Refreshing,
     Ready,
     Failed { code: &'static str },
-    Unsupported,
 }
 
 #[derive(Default)]
@@ -95,6 +94,7 @@ impl McpSession {
 
     pub(crate) async fn load_pinned_catalog(
         &self,
+        source: &McpConfigSource,
         broker: &ApprovalBroker,
         version: u64,
         cancellation: &TurnCancellation,
@@ -112,8 +112,8 @@ impl McpSession {
             }
         };
         if let Some(config) = pinned {
-            let source: McpConfigSource = Arc::new(move || Ok(config.clone()));
-            self.reload(&source, broker, version, cancellation).await;
+            self.reload_matching(source, Some(&config), broker, version, cancellation)
+                .await;
         } else {
             self.retire_stale_auth_connections().await;
         }
@@ -175,6 +175,18 @@ impl McpSession {
         version: u64,
         cancellation: &TurnCancellation,
     ) {
+        self.reload_matching(source, None, broker, version, cancellation)
+            .await;
+    }
+
+    async fn reload_matching(
+        &self,
+        source: &McpConfigSource,
+        expected: Option<&McpConfig>,
+        broker: &ApprovalBroker,
+        version: u64,
+        cancellation: &TurnCancellation,
+    ) {
         let operation = self.0.operation.lock();
         let _operation = tokio::select! {
             biased;
@@ -183,9 +195,7 @@ impl McpSession {
             guard = operation => guard,
         };
         let eligible = || {
-            let (mode, current) = broker.mode_snapshot();
-            mode != ApprovalMode::FullAccess
-                && current == version
+            broker.mode_snapshot().1 == version
                 && !cancellation.is_cancelled()
                 && !self.0.stopped.is_cancelled()
         };
@@ -193,6 +203,9 @@ impl McpSession {
             return;
         }
         let saved = source();
+        if expected.is_some_and(|config| saved.as_ref().ok() != Some(config)) {
+            return;
+        }
         let unchanged = {
             let state = self.0.state.lock().unwrap();
             state.result.is_some()
@@ -230,17 +243,13 @@ impl McpSession {
             let mut state = self.0.state.lock().unwrap();
             state.live.refreshing = true;
             state.live.revision = None;
-            let network = broker.mode_snapshot().0 != ApprovalMode::FullAccess;
+            let network = broker.mode_snapshot().1 == version;
             state.live.retire_candidate(network);
             retire_changed(&mut state, &desired, network);
         }
         let _refreshing = Refreshing(&self.0);
-        let cleanup_unconfirmed = self.settle_retiring_with_policy(broker, version).await;
+        let cleanup_unconfirmed = self.settle_retiring().await;
         if !eligible() || source() != saved {
-            if broker.mode_snapshot().0 == ApprovalMode::FullAccess {
-                self.suspend_reload();
-                self.settle_retiring().await;
-            }
             return;
         }
 
@@ -275,7 +284,7 @@ impl McpSession {
                     discovery.await
                 }
                 _ = broker.policy_changed_since(version) => {
-                    if broker.mode_snapshot().0 == ApprovalMode::FullAccess { candidate.revoke(); }
+                    candidate.revoke();
                     stop_discovery.cancel();
                     discovery.await
                 }
@@ -330,33 +339,13 @@ impl McpSession {
                 state.live.revision = Some(saved);
                 state.result = Some(failure.map_or(Ok(()), Err));
             }
-            let allow_network = broker.mode_snapshot().0 != ApprovalMode::FullAccess;
-            state.live.retire_candidate(allow_network);
-            if !allow_network {
-                retire_changed(&mut state, &[], false);
-                state.live.close(false);
-                state.live.revision = None;
-                state.result = None;
-            }
+            state
+                .live
+                .retire_candidate(broker.mode_snapshot().1 == version);
             published
         };
-        if self.settle_retiring_with_policy(broker, version).await && published {
+        if self.settle_retiring().await && published {
             self.0.state.lock().unwrap().result = Some(Err(McpError::CleanupUnconfirmed));
-        }
-    }
-
-    async fn settle_retiring_with_policy(&self, broker: &ApprovalBroker, version: u64) -> bool {
-        let cleanup = self.settle_retiring();
-        tokio::pin!(cleanup);
-        tokio::select! {
-            biased;
-            _ = broker.policy_changed_since(version) => {
-                if broker.mode_snapshot().0 == ApprovalMode::FullAccess {
-                    self.0.state.lock().unwrap().live.close(false);
-                }
-                cleanup.await
-            }
-            unconfirmed = &mut cleanup => unconfirmed,
         }
     }
 

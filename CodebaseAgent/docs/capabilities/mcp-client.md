@@ -32,7 +32,7 @@
 
 ### MCP-003: 现有审批和持久结果
 
-目录存在不代表权限允许。每次调用用宿主确认的服务、原名和原 JSON 参数走人工单次 Ask，Auto 不代批，Full Access 禁用 MCP；当前不向子代理继承外部工具。允许后才由监督 Worker 发送 `tools/call`，拒绝不发调用。用户启用或显式诊断授权本地程序按受限策略启动，不等于同意其后任一工具调用。输出有界，当前保留文本及受限结构化内容；远端断连、超时及取消的未确认效果不会重放，网络撤回不额外联网。收尾所测范围、未覆盖平台见[验收](evidence/mcp-http.md)。
+普通工具按 Codex 的默认策略解释风险提示。明确只读或明确非破坏且闭世界的工具可直接准入，破坏性提示优先，缺少安全提示的调用进入审批。Ask 交给用户，Auto 交给现有审核器，Full Access 可调用已启用的普通工具，仍受宿主传输许可、沙箱、工具名单及参数校验约束。资源保持独立人工批准，子代理不继承外部工具。允许后才由监督 Worker 发送 `tools/call`。远端断连、超时及取消均不自动重放。[调用契约](../contracts/MCP_CONTRACT.md)。
 
 **Evidence**:
 - `src/tools/approval.rs` — `authorize_mcp` 与 `prepare_authorized_mcp`；`src/mcp/transport.rs`。
@@ -101,9 +101,9 @@ macOS 可对已保存的公共 HTTPS Streamable HTTP 服务主动选择 OAuth。
 - `src/mcp/image.rs`、`src/agent/tool_batch.rs`、`src/model/history_projection.rs` — PNG 验证、当前轮关联及最终请求。
 - [类型化图片实证](evidence/mcp-images.md) — 真请求协议、仅文字回退及未通过第三方真实模型的边界。
 
-### MCP-009 受支持窗口在下一轮刷新
+### MCP-009 根会话在下一轮刷新
 
-SIWC 的 `gpt-6.1-sol`、`gpt-6.2-sol`、`gpt-6.2-astra` 以及官方 OpenAI Responses 的 `gpt-6.2-sol` 和 `gpt-6.2-astra` 新模型窗口采用追加声明。保存绑定配置后，下一普通回合首次采样前刷新目录，同一 Thread 继续使用。原有非增量窗口在正常压缩建立新窗口后可采用增量。GUI 设置和闲置时的 TUI `/mcp` 读取当前会话状态。模型与缓存在线验收状态见[当前状态](../STATUS.md)。
+保存绑定配置后，根会话在下一普通回合首次采样前刷新运行时目录，同一 Thread 继续使用。SIWC 和官方 OpenAI Responses 的 `gpt-6.1-sol`、`gpt-6.2-sol`、`gpt-6.2-astra` 可追加声明。旧窗口保存首次可捕获的有序顶层工具基线，之后在其上追加变化。升级前未持久化的历史工具表无法总是精确还原。暂未支持追加声明的适配器在当前窗口保留顶层工具基线，可在新窗口装入最新定义。执行层拒绝未声明、撤回及旧定义与当前绑定不符的调用。GUI 和 TUI 的状态指运行时目录，参见[当前状态](../STATUS.md)。
 
 ## Impact Surface
 

@@ -50,7 +50,7 @@ fn schema() -> Value {
 fn definition(name: &str, input_schema: &Value) -> Value {
     json!({
         "name": name, "description": "Find a synthetic lookup value",
-        "inputSchema": input_schema, "annotations": {"readOnlyHint": true}
+        "inputSchema": input_schema, "annotations": {"openWorldHint": true}
     })
 }
 
@@ -242,7 +242,7 @@ impl Case {
         fs::write(
             home.join(".cba/config.json"),
             json!({
-                "permissions":{"mode":"auto","network":network,"include_temp":false},
+                "permissions":{"mode":"ask","network":network,"include_temp":false},
                 "mcp":{"servers":{"fixture":{
                     "enabled":enabled,"transport":"streamable_http","url":mcp.url("/mcp"),
                     "enabled_tools":["lookup"]
@@ -556,7 +556,7 @@ async fn http_mcp_discovery_manual_approval_and_history_through_real_stdio() {
     assert_eq!(
         calls(&peer).len(),
         0,
-        "remote readOnlyHint cannot call before a real host decision"
+        "an open-world tool cannot call before a real host decision"
     );
 
     decide(&client, &a, HumanDecision::Once).await;

@@ -29,7 +29,7 @@ const PRIVATE_ARGV: &str = "PRIVATE_FIXTURE_ARGV_f8dc";
 const PRIVATE_ENV: &str = "PRIVATE_UNSELECTED_PARENT_VALUE_e151";
 const PRIVATE_STDERR: &str = "PRIVATE_STDIO_FIXTURE_STDERR_5c2c";
 const PRIVATE_RAW_STDOUT: &str = "PRIVATE_INVALID_PROTOCOL_STDOUT_44f3";
-const CONTINUE_WITHOUT_CALL: &str = "catalog-check-without-call";
+const TRY_RETIRED_TOOL: &str = "verify-retired-tool-is-rejected";
 
 struct Case {
     root: PathBuf,
@@ -87,7 +87,7 @@ impl Case {
             |provider| {
                 json!({
                     // Intentionally omit network: actual default is Deny.
-                    "permissions":{"mode":"auto","include_temp":false},
+                    "permissions":{"mode":"ask","include_temp":false},
                     "models":{"default_profile":"fixture",
                         "services":{"fixture":{"base_url":provider.url("/v1"),"auth":{"type":"none"}}},
                         "profiles":{"fixture":{
@@ -426,9 +426,7 @@ fn method_names(requests: &[Value]) -> Vec<&str> {
         .collect()
 }
 
-async fn fake_model(first_catalog: bool, after_first_catalog: bool) -> Server {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    let initial_requests = AtomicUsize::new(0);
+async fn fake_model() -> Server {
     Server::listen(move |req| {
         assert_eq!(req.path, "/v1/chat/completions");
         assert_eq!(req.method, "POST");
@@ -443,11 +441,6 @@ async fn fake_model(first_catalog: bool, after_first_catalog: bool) -> Server {
         let prompt = user["content"].as_str().unwrap();
         let for_tool = messages.last().is_some_and(|msg| msg["role"] == "tool");
         if !for_tool {
-            let expected = if initial_requests.fetch_add(1, Ordering::Relaxed) == 0 {
-                first_catalog
-            } else {
-                after_first_catalog
-            };
             let entries: Vec<_> = req.body["tools"]
                 .as_array()
                 .unwrap()
@@ -458,28 +451,27 @@ async fn fake_model(first_catalog: bool, after_first_catalog: bool) -> Server {
                         .is_some_and(|n| n.starts_with("mcp__"))
                 })
                 .collect();
-            if expected {
-                assert_eq!(
-                    entries.len(),
-                    1,
-                    "exact filtered STDIO model tool definition"
-                );
-                assert_eq!(entries[0]["function"]["name"], TOOL);
-                assert_eq!(
-                    entries[0]["function"]["parameters"],
-                    json!({
-                        "type":"object","properties":{"query":{"type":"string"}},
-                        "required":["query"],"additionalProperties":false
-                    })
-                );
-            } else {
-                assert!(
-                    entries.is_empty(),
-                    "unavailable STDIO tool remained in real ModelRequest"
-                );
-            }
+            assert_eq!(
+                entries.len(),
+                1,
+                "exact filtered STDIO model tool definition"
+            );
+            assert_eq!(entries[0]["function"]["name"], TOOL);
+            assert_eq!(
+                entries[0]["function"]["parameters"],
+                json!({
+                    "type":"object","properties":{"query":{"type":"string"}},
+                    "required":["query"],"additionalProperties":false
+                })
+            );
+        } else if prompt == TRY_RETIRED_TOOL {
+            let output = messages.last().unwrap();
+            assert_eq!(output["tool_call_id"], format!("provider-{prompt}"));
+            let content: Value = serde_json::from_str(output["content"].as_str().unwrap()).unwrap();
+            assert_eq!(content["error"]["code"], "ApprovalRejected");
+            assert_eq!(content["started"], false);
         }
-        let (delta, finish) = if for_tool || prompt == CONTINUE_WITHOUT_CALL {
+        let (delta, finish) = if for_tool {
             (
                 json!({"role":"assistant","content":"synthetic model finished"}),
                 "stop",
@@ -712,7 +704,7 @@ async fn cli_save_and_list_are_passive_and_explicit_probe_reclaims_the_real_grou
     ignore = "requires native MXC and an explicit MXC_TEST_HELPER"
 )]
 async fn default_network_deny_still_offers_stdio_and_each_call_needs_real_ask() {
-    let provider = fake_model(true, true).await;
+    let provider = fake_model().await;
     // This real synthetic local listener is reachable to the harness, but not
     // to the managed service under the default sandbox's saved NetworkDeny.
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -785,7 +777,7 @@ async fn default_network_deny_still_offers_stdio_and_each_call_needs_real_ask() 
     ignore = "requires native MXC and an explicit MXC_TEST_HELPER"
 )]
 async fn interrupt_reaps_both_managed_pids_and_does_not_reopen_stdio() {
-    let provider = fake_model(true, false).await;
+    let provider = fake_model().await;
     let case = Case::new(Some(&provider)).await;
     case.add("hold", "none").await;
     case.enable().await;
@@ -824,14 +816,17 @@ async fn interrupt_reaps_both_managed_pids_and_does_not_reopen_stdio() {
     );
     assert_eq!(case.calls().len(), 1);
 
-    // Keep the first root alive and take another turn. The failed transport
-    // must not reopen or supply a stale executable catalogue to that model.
-    start(&client, CONTINUE_WITHOUT_CALL).await;
+    // The legacy provider retains its declaration prefix. A call to the
+    // stale alias must fail without reopening the transport.
+    start(&client, TRY_RETIRED_TOOL).await;
     terminal(&mut client, "completed").await;
     close(client).await;
     assert_eq!(case.calls().len(), 1);
     assert_eq!(case.launches().len(), 1);
-    assert_eq!(provider.requests().len(), 2);
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[0].body["tools"], requests[1].body["tools"]);
+    assert_eq!(requests[0].body["tools"], requests[2].body["tools"]);
     case.assert_safe_app_record(approved["thread_id"].as_str().unwrap());
 }
 

@@ -56,15 +56,13 @@ function describeRuntime(
     case "refreshing":
       return "当前会话正在刷新 MCP 工具目录。";
     case "ready":
-      return "当前会话的 MCP 工具目录已就绪。";
+      return "当前会话已连接 MCP 服务并更新工具目录。";
     case "failed":
       if (status.code === "McpInvalidConfig")
         return "当前会话无法读取有效的 MCP 配置。";
       if (status.code === "McpCleanupUnconfirmed")
         return "当前会话无法确认旧 MCP 进程已退出。";
       return "当前会话未能刷新 MCP 工具目录。";
-    case "unsupported":
-      return "请新建或重新打开会话以应用已保存的配置。";
     default:
       return "尚未确认当前会话的 MCP 工具目录状态。";
   }
@@ -801,7 +799,7 @@ function ServerDetails({
             <p className="cba-mcp-note">
               {clearingLastGrant
                 ? "请先停用服务，再清空最后的工具许可。"
-                : `已选 ${selection.size} / ${toolLimit}。保存后仍沿用会话审批。`}
+                : `已选 ${selection.size} / ${toolLimit}。调用时按会话权限和工具规则处理。`}
             </p>
           </>
         )}

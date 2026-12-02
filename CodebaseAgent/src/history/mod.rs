@@ -444,6 +444,7 @@ mod tests {
                 "workspace write; network denied".into(),
             )]),
             tool_catalog: None,
+            tool_prefix: None,
         }
         .full_update();
         let mut history = InMemoryHistory::new();

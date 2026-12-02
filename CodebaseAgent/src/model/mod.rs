@@ -222,6 +222,7 @@ pub struct ModelRequest {
     cache_root_thread_id: Option<String>,
     conversation_thread_id: Option<String>,
     incremental_tool_declarations: bool,
+    preserve_tool_prefix: bool,
     // Memory-only companion to durable text History, populated by the active Turn.
     mcp_images: HashMap<CallId, Vec<VerifiedMcpImage>>,
 }
@@ -236,6 +237,7 @@ impl ModelRequest {
             cache_root_thread_id: None,
             conversation_thread_id: None,
             incremental_tool_declarations: false,
+            preserve_tool_prefix: false,
             mcp_images: HashMap::new(),
         }
     }
@@ -293,6 +295,19 @@ impl ModelRequest {
         self.incremental_tool_declarations
     }
 
+    pub(crate) fn with_preserved_tool_prefix(mut self, preserve: bool) -> Self {
+        self.preserve_tool_prefix = preserve;
+        self
+    }
+
+    pub(crate) fn uses_top_level_tools(&self) -> bool {
+        !self.incremental_tool_declarations || self.preserve_tool_prefix
+    }
+
+    pub(crate) fn legacy_tool_declarations(&self) -> Option<&[ToolSpec]> {
+        (self.preserve_tool_prefix && !self.incremental_tool_declarations).then_some(&self.tools)
+    }
+
     pub(crate) fn with_mcp_images(
         mut self,
         images: HashMap<CallId, Vec<VerifiedMcpImage>>,
@@ -339,7 +354,7 @@ impl ModelRequest {
             .map(|entry| match entry {
                 HistoryEntry::WorldState(update) => {
                     let mut state = json!({"kind":"world_state","role":"host"});
-                    if !update.changed.is_empty() || update.tool_catalog_delta.is_none() {
+                    if update.has_text_projection() {
                         state["content"] = json!(update.render());
                     }
                     if self.incremental_tool_declarations && let Some(delta) = &update.tool_catalog_delta {
@@ -380,7 +395,7 @@ impl ModelRequest {
         let tools = self
             .tools
             .iter()
-            .filter(|_| !self.incremental_tool_declarations)
+            .filter(|_| self.uses_top_level_tools())
             .map(|tool| {
                 json!({
                     "name": tool.name(),

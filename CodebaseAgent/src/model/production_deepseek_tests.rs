@@ -104,6 +104,7 @@ async fn deepseek_responses_tools_replay_exact_plaintext_state_and_host_roles() 
             "new host policy".into(),
         )]),
         tool_catalog: None,
+        tool_prefix: None,
     }
     .full_update();
     let host_update = update.render();

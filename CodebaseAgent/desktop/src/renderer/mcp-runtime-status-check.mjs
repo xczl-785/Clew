@@ -48,7 +48,7 @@ try {
       writes: [],
       opens: [],
       sends: [],
-      status: { alpha: { state: "inactive" }, beta: { state: "unsupported" } },
+      status: { alpha: { state: "inactive" }, beta: { state: "pending" } },
       version: 1,
       enabled: false,
       holdRead: false,
@@ -242,12 +242,15 @@ try {
   await status("pending");
   await setState("alpha", { state: "ready" });
   await status("ready");
+  await by("mcp-runtime-status")
+    .getByText("当前会话已连接 MCP 服务并更新工具目录。", { exact: true })
+    .waitFor();
   await closeSettings();
 
   await by("thread-beta").click();
   await start();
   await openSettings();
-  await status("unsupported");
+  await status("pending");
   await closeSettings();
   await by("thread-alpha").click();
   await openSettings();

@@ -222,7 +222,6 @@ async fn fixture(
 
 fn definition(name: &str) -> Value {
     json!({"name":name, "description":"Fixture lookup",
-       "annotations":{"readOnlyHint":true},
        "inputSchema":{"type":"object","properties":{"query":{"type":"string"}},
            "required":["query"],"additionalProperties":false}})
 }
@@ -295,7 +294,7 @@ async fn live_config_enables_an_empty_session_then_retires_only_changed_servers(
 
     owner.suspend_reload();
     owner
-        .load_pinned_catalog(&broker, version, &cancellation)
+        .load_pinned_catalog(&source, &broker, version, &cancellation)
         .await;
     assert!(owner.resolve("mcp__alpha__lookup").is_none());
     assert!(owner.resolve("mcp__beta__lookup").is_some());
@@ -309,9 +308,53 @@ async fn live_config_enables_an_empty_session_then_retires_only_changed_servers(
     second_server.abort();
 }
 
+#[test]
+fn default_mcp_review_requires_conservative_complete_hints() {
+    assert!(requires_mcp_approval(None));
+    for (hints, expected) in [
+        (json!({}), true),
+        (json!({"destructiveHint":true,"readOnlyHint":true}), true),
+        (json!({"readOnlyHint":true}), false),
+        (json!({"destructiveHint":false}), true),
+        (json!({"openWorldHint":false}), true),
+        (
+            json!({"destructiveHint":false,"openWorldHint":false}),
+            false,
+        ),
+    ] {
+        assert_eq!(
+            requires_mcp_approval(Some(&serde_json::from_value(hints).unwrap())),
+            expected
+        );
+    }
+}
+
 #[tokio::test]
 async fn next_turn_declares_a_newly_saved_mcp_tool_and_delivers_its_approved_result() {
-    use crate::approvals::{ApprovalBroker, ApprovalMode, Decision};
+    use crate::approvals::ApprovalMode;
+    for (mode, read_only) in [
+        (ApprovalMode::Ask, false),
+        (ApprovalMode::Auto, false),
+        (ApprovalMode::FullAccess, false),
+        (ApprovalMode::Ask, true),
+    ] {
+        verify_new_mcp_tool_call(mode, read_only, false).await;
+    }
+}
+
+#[tokio::test]
+async fn legacy_window_preserves_top_level_tools_when_it_begins_appending_mcp_declarations() {
+    verify_new_mcp_tool_call(crate::approvals::ApprovalMode::FullAccess, false, true).await;
+}
+
+async fn verify_new_mcp_tool_call(
+    mode: crate::approvals::ApprovalMode,
+    read_only: bool,
+    starts_legacy: bool,
+) {
+    use crate::approvals::{
+        ApprovalBroker, ApprovalMode, ApprovalRequest, ApprovalReviewer, Decision,
+    };
     use crate::{
         Agent, AgentLimits, HistoryEntry, Model, ModelError, ModelRequest, ModelResponse,
         ProviderCallId, RepositoryBinding, SessionIdentity, ToolCallIntent, ToolExecutor,
@@ -319,14 +362,30 @@ async fn next_turn_declares_a_newly_saved_mcp_tool_and_delivers_its_approved_res
     };
 
     const ALIAS: &str = "mcp__fixture__lookup";
-    struct IncrementalModel(Vec<ModelRequest>);
+    struct CountingReviewer(Arc<AtomicUsize>);
+    impl ApprovalReviewer for CountingReviewer {
+        fn review<'a>(
+            &'a self,
+            request: &'a ApprovalRequest,
+            _: &'a TurnCancellation,
+        ) -> futures::future::BoxFuture<'a, Decision> {
+            assert_eq!(request.action.tool_name(), ALIAS);
+            assert_eq!(request.mode, ApprovalMode::Auto);
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Decision::Approved })
+        }
+    }
+    struct IncrementalModel {
+        requests: Vec<ModelRequest>,
+        starts_legacy: bool,
+    }
     impl Model for IncrementalModel {
         fn supports_incremental_tool_declarations(&self) -> bool {
-            true
+            !self.starts_legacy || !self.requests.is_empty()
         }
         async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
-            self.0.push(request);
-            if self.0.len() == 2 {
+            self.requests.push(request);
+            if self.requests.len() == 2 {
                 Ok(ModelResponse::tool_calls([ToolCallIntent::new(
                     ProviderCallId::new("after-enabling"),
                     ALIAS,
@@ -339,14 +398,20 @@ async fn next_turn_declares_a_newly_saved_mcp_tool_and_delivers_its_approved_res
         }
     }
 
-    let (config, mut requests, server) = fixture(|request| {
+    let (config, mut requests, server) = fixture(move |request| {
         if request.method == "DELETE" {
             return Some(response("204 No Content", "", ""));
         }
         Some(match request.body["method"].as_str().unwrap() {
             "initialize" => init_response(request),
             "notifications/initialized" => response("202 Accepted", "", ""),
-            "tools/list" => json_response(request, json!({"tools":[definition("lookup")]})),
+            "tools/list" => {
+                let mut tool = definition("lookup");
+                if read_only {
+                    tool["annotations"] = json!({"readOnlyHint":true});
+                }
+                json_response(request, json!({"tools":[tool]}))
+            }
             "tools/call" => {
                 assert_eq!(
                     request.body["params"],
@@ -371,7 +436,11 @@ async fn next_turn_declares_a_newly_saved_mcp_tool_and_delivers_its_approved_res
     let permissions = EffectivePermissions::repository_read_only(repository.root().to_owned())
         .with_action_grants(&[], true)
         .unwrap();
-    let broker = ApprovalBroker::new(ApprovalMode::Ask, 2);
+    let broker = ApprovalBroker::new(mode, 2);
+    let reviews = Arc::new(AtomicUsize::new(0));
+    if mode == ApprovalMode::Auto {
+        broker.set_reviewer(Some(Arc::new(CountingReviewer(reviews.clone()))));
+    }
     let identity = SessionIdentity::new("reload-thread", "reload-session").unwrap();
     let tools = ToolRegistry::new(repository)
         .with_permissions(permissions)
@@ -381,7 +450,10 @@ async fn next_turn_declares_a_newly_saved_mcp_tool_and_delivers_its_approved_res
         .unwrap();
     let shutdown = tools.shutdown_tool_catalog().unwrap();
     let mut agent = Agent::with_tool_executor(
-        IncrementalModel(Vec::new()),
+        IncrementalModel {
+            requests: Vec::new(),
+            starts_legacy,
+        },
         tools,
         AgentLimits::new(4, 1024 * 1024).unwrap(),
         identity,
@@ -390,24 +462,34 @@ async fn next_turn_declares_a_newly_saved_mcp_tool_and_delivers_its_approved_res
     assert!(requests.try_recv().is_err());
     *saved.lock().unwrap() = config;
 
-    let approve = async {
-        loop {
-            if let Some(request) = broker.pending().first() {
-                assert_eq!(request.action.tool_name(), ALIAS);
-                broker
-                    .respond(request.request_id, Decision::Approved)
-                    .unwrap();
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(2)).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let run = agent.run_turn("after configure");
+        if mode == ApprovalMode::Ask && !read_only {
+            let approve = async {
+                loop {
+                    if let Some(request) = broker.pending().first() {
+                        assert_eq!(request.action.tool_name(), ALIAS);
+                        assert!(!request.forced_ask);
+                        broker
+                            .respond(request.request_id, Decision::Approved)
+                            .unwrap();
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(2)).await;
+                }
+            };
+            tokio::join!(run, approve).0.unwrap();
+        } else {
+            run.await.unwrap();
         }
-    };
-    let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
-        tokio::join!(agent.run_turn("after configure"), approve)
     })
     .await
     .unwrap();
-    result.unwrap();
+    assert_eq!(
+        reviews.load(Ordering::SeqCst),
+        usize::from(mode == ApprovalMode::Auto)
+    );
+    assert!(broker.pending().is_empty());
     for method in [
         "initialize",
         "notifications/initialized",
@@ -417,15 +499,21 @@ async fn next_turn_declares_a_newly_saved_mcp_tool_and_delivers_its_approved_res
         assert_eq!(recv(&mut requests).await.body["method"], method);
     }
     assert!(requests.try_recv().is_err());
-    let requests = agent.into_model().0;
+    let requests = agent.into_model().requests;
     let [before, declared, output] = requests.as_slice() else {
         panic!("expected three samples");
     };
-    assert!(
-        requests
-            .iter()
-            .all(ModelRequest::incremental_tool_declarations)
-    );
+    assert_eq!(before.incremental_tool_declarations(), !starts_legacy);
+    assert!(declared.incremental_tool_declarations());
+    assert!(output.incremental_tool_declarations());
+    if starts_legacy {
+        assert!(before.uses_top_level_tools());
+        assert!(declared.uses_top_level_tools());
+        assert!(output.uses_top_level_tools());
+        assert!(!before.tools().is_empty());
+        assert_eq!(declared.tools(), before.tools());
+        assert_eq!(output.tools(), before.tools());
+    }
     assert_eq!(
         &declared.history()[..before.history().len()],
         before.history()

@@ -84,6 +84,7 @@ fn world_snapshot(environment: &str) -> crate::world_state::WorldStateSnapshot {
             ),
         ]),
         tool_catalog: None,
+        tool_prefix: None,
     }
 }
 
@@ -254,6 +255,61 @@ fn incremental_catalog_keeps_responses_prefix_and_native_call_pairs() {
             .unwrap()
             .contains("functions.mcp_board_get")
     );
+}
+
+#[test]
+fn legacy_responses_keep_ordered_top_level_tools_when_appending_an_mcp_tool() {
+    use crate::world_state::WorldStateToolDeclaration;
+
+    let specs = vec![
+        crate::ToolSpec::new("search", "look up a file", json!({"type":"object"})),
+        crate::ToolSpec::new("read", "read a file", json!({"type":"object"})),
+    ];
+    let initial = world_snapshot("workspace");
+    let mut history = vec![
+        HistoryEntry::WorldState(initial.full_update()),
+        HistoryEntry::UserMessage("question".into()),
+        HistoryEntry::AssistantMessage("answer".into()),
+    ];
+    let body = |history, prefix, incremental| {
+        let request = ModelRequest::new("instructions".into(), history, specs.clone())
+            .with_incremental_tool_declarations(incremental)
+            .with_preserved_tool_prefix(prefix);
+        crate::model::responses::request_body(&request, "fixture", 100, &json!({})).unwrap()
+    };
+    let before = body(history.clone(), false, false);
+    let mut adopted = initial.clone();
+    adopted.tool_prefix = Some(
+        specs
+            .iter()
+            .map(WorldStateToolDeclaration::from_spec)
+            .collect(),
+    );
+    let mut now = specs.clone();
+    now.push(crate::ToolSpec::new(
+        "mcp_board_get",
+        "read board",
+        json!({"type":"object"}),
+    ));
+    adopted.set_tool_catalog(&now);
+    history.push(HistoryEntry::UserMessage("read board".into()));
+    history.push(HistoryEntry::WorldState(
+        adopted.update_from(Some(&initial)).unwrap(),
+    ));
+    let after = body(history, true, true);
+    assert_eq!(
+        serde_json::to_vec(&before["tools"]).unwrap(),
+        serde_json::to_vec(&after["tools"]).unwrap()
+    );
+    let prefix = before["input"].as_array().unwrap();
+    let input = after["input"].as_array().unwrap();
+    assert_eq!(
+        serde_json::to_vec(prefix).unwrap(),
+        serde_json::to_vec(&input[..prefix.len()]).unwrap()
+    );
+    assert_eq!(input.last().unwrap()["type"], "additional_tools");
+    assert_eq!(input.last().unwrap()["tools"].as_array().unwrap().len(), 1);
+    assert_eq!(input.last().unwrap()["tools"][0]["name"], "mcp_board_get");
 }
 
 #[test]

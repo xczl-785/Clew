@@ -106,7 +106,7 @@ async fn mcp(foreign: String) -> Server {
             "tools/list" => rpc(request, json!({"tools":[{
                 "name":"lookup","description":"Synthetic image receipt fixture",
                 "inputSchema":{"type":"object","properties":{"sample":{"type":"string"}},"required":["sample"],"additionalProperties":false},
-                "annotations":{"readOnlyHint":true}
+                "annotations":{"openWorldHint":true}
             }]})),
             "tools/call" => {
                 assert_eq!(request.body["params"], json!({"name":"lookup","arguments":{"sample":"allow-image"}}));
@@ -343,7 +343,7 @@ impl Case {
         }
         let root = root.canonicalize().unwrap();
         fs::write(root.join("home/.cba/config.json"), json!({
-            "permissions":{"mode":"auto","network":"allow","include_temp":false},
+            "permissions":{"mode":"ask","network":"allow","include_temp":false},
             "mcp":{"servers":{"fixture":{
                 "enabled":true,"transport":"streamable_http","url":mcp.url("/mcp"),"enabled_tools":["lookup"]
             }}},
@@ -504,7 +504,7 @@ async fn ask(client: &mut Client, prompt: &str) -> Value {
                 Frame::Approval { request } => break request,
                 Frame::Event { event, .. } => assert_ne!(
                     event["type"], "turn_result",
-                    "MCP must not bypass approval even under Auto"
+                    "MCP with ambiguous effects must wait for Ask"
                 ),
                 other => panic!("unexpected native frame: {other:?}"),
             }

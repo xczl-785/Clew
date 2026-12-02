@@ -1442,7 +1442,7 @@ impl Model for ProductionModel {
                     && model.config.base_url == "https://api.openai.com/v1/"
                     && matches!(
                         model.config.model_name.as_str(),
-                        "gpt-6.2-sol" | "gpt-6.2-astra"
+                        "gpt-6.1-sol" | "gpt-6.2-sol" | "gpt-6.2-astra"
                     )
             }
             Self::Custom(_) => false,

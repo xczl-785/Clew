@@ -4,6 +4,10 @@ use std::{error::Error, path::PathBuf, time::Duration};
 use codebase_agent::siwc_auth::{ConnectionStatus, SiwcConnection, list_connections};
 use serde_json::{Value, json};
 
+#[path = "../src/credentials.rs"]
+#[allow(dead_code, unused_imports)]
+mod credentials;
+
 const ENDPOINT: &str = "https://api.openai.com/v1/responses";
 const TOOL: &str = "incremental_probe";
 
@@ -24,8 +28,14 @@ fn declaration(namespace: Option<&str>, name: &str, required: &str, value: &str)
     json!({"type":"additional_tools", "role":"developer", "tools":[tool]})
 }
 
-fn request_body(model: &str, input: &[Value]) -> Value {
-    json!({"model": model, "input": input, "stream": true, "store": false})
+fn request_body(model: &str, input: &[Value], keep_top_level: bool) -> Value {
+    let mut body = json!({"model": model, "input": input, "stream": true, "store": false});
+    if keep_top_level {
+        body["tools"] = input[0]["tools"].clone();
+        body["input"] = json!(&input[1..]);
+        body["prompt_cache_key"] = json!(format!("cba-probe-{}", std::process::id()));
+    }
+    body
 }
 
 async fn sample(
@@ -35,11 +45,12 @@ async fn sample(
     model: &str,
     phase: &str,
     input: &[Value],
+    keep_top_level: bool,
 ) -> Result<Value, Box<dyn Error>> {
     let response = client
         .post(endpoint)
         .bearer_auth(token)
-        .json(&request_body(model, input))
+        .json(&request_body(model, input, keep_top_level))
         .send()
         .await?;
     let status = response.status();
@@ -63,7 +74,15 @@ async fn sample(
             .unwrap_or("unknown");
         return Err(format!("{phase}: HTTP {status}, code={code}, param={param}").into());
     }
-    completed_response(phase, &body)
+    let completed = completed_response(phase, &body)?;
+    if keep_top_level {
+        let usage = &completed["usage"];
+        println!(
+            "{phase}: cached {}, input {}",
+            usage["input_tokens_details"]["cached_tokens"], usage["input_tokens"]
+        );
+    }
+    Ok(completed)
 }
 
 fn completed_response(phase: &str, body: &str) -> Result<Value, Box<dyn Error>> {
@@ -131,8 +150,9 @@ fn require_text(response: &Value, expected: &str) -> Result<(), Box<dyn Error>> 
 
 async fn run() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let (model, token, namespace) = match args.as_slice() {
-        [flag, model] if flag == "--api" => (model, std::env::var("OPENAI_API_KEY")?, None),
+    let (model, token, namespace, keep_top_level) = match args.as_slice() {
+        [flag, model] if flag == "--api" => (model, std::env::var("OPENAI_API_KEY")?, None, false),
+        [flag, path, model] if flag == "--stored-api-legacy" => (model, stored_openai_key(path, model)?, None, true),
         [flag, path, model] if flag == "--siwc" => {
             let root = PathBuf::from(path);
             let mut ready = list_connections(&root)?.into_iter().filter(|connection| connection.status == ConnectionStatus::Ready);
@@ -141,16 +161,47 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 return Err("use an isolated store containing one authorized SIWC account".into());
             }
             let connection = SiwcConnection::new(root, account.registration_id)?;
-            (model, connection.access_token().await?, Some("functions"))
+            (model, connection.access_token().await?, Some("functions"), false)
         }
-        _ => return Err("usage: responses_incremental_tools_check --api <model> | --siwc <account-root> <model>".into()),
+        _ => return Err("usage: responses_incremental_tools_check --api <model> | --stored-api-legacy <config> <model> | --siwc <account-root> <model>".into()),
     };
 
     let client = codebase_agent::http_client_builder()
         .timeout(Duration::from_secs(55))
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
-    verify_sequence(&client, ENDPOINT, &token, model, namespace).await
+    verify_sequence(&client, ENDPOINT, &token, model, namespace, keep_top_level).await
+}
+
+fn stored_openai_key(path: &str, model: &str) -> Result<String, Box<dyn Error>> {
+    use credentials::{CredentialStore, SystemCredentials};
+    let document: Value = serde_json::from_reader(std::fs::File::open(path)?)?;
+    let profiles = document["models"]["profiles"]
+        .as_object()
+        .ok_or("profiles unavailable")?;
+    let mut references = profiles
+        .values()
+        .filter(|profile| profile["model"] == model && profile["protocol"] == "responses")
+        .filter_map(|profile| {
+            let service = &document["models"]["services"][profile["service"].as_str()?];
+            (service["backend"] == "openai_sdk"
+                && matches!(
+                    service["base_url"]
+                        .as_str()
+                        .map(|url| url.trim_end_matches('/')),
+                    None | Some("") | Some("https://api.openai.com/v1")
+                )
+                && service["auth"]["type"] == "local_credential")
+                .then(|| service["auth"]["reference"].as_str())
+                .flatten()
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    if references.len() != 1 {
+        return Err("expected one stored official OpenAI SDK credential for this model".into());
+    }
+    SystemCredentials
+        .read(references.pop_first().unwrap())?
+        .ok_or_else(|| "stored OpenAI API credential unavailable".into())
 }
 
 async fn verify_sequence(
@@ -159,13 +210,32 @@ async fn verify_sequence(
     token: &str,
     model: &str,
     namespace: Option<&str>,
+    keep_top_level: bool,
 ) -> Result<(), Box<dyn Error>> {
-    let mut input = vec![
-        declaration(namespace, "initial_probe", "baseline", "initial"),
-        json!({"role":"user", "content":"Reply exactly READY without calling any tool."}),
-    ];
+    let mut input = vec![declaration(
+        namespace,
+        "initial_probe",
+        "baseline",
+        "initial",
+    )];
+    if keep_top_level {
+        let reference = (0..180)
+            .map(|i| format!("Fixture record {i} uses test label {i:03}.\n"))
+            .collect::<String>();
+        input.push(json!({"role":"developer", "content":reference}));
+    }
+    input.push(json!({"role":"user", "content":"Reply exactly READY without calling any tool."}));
     require_text(
-        &sample(client, endpoint, token, model, "initial", &input).await?,
+        &sample(
+            client,
+            endpoint,
+            token,
+            model,
+            "initial",
+            &input,
+            keep_top_level,
+        )
+        .await?,
         "READY",
     )?;
     input.push(json!({"role":"assistant", "content":"READY"}));
@@ -173,7 +243,16 @@ async fn verify_sequence(
 
     input.push(declaration(namespace, TOOL, "label", "first"));
     input.push(json!({"role":"user", "content":"Call incremental_probe now with label first. Do not answer before the tool returns."}));
-    let response = sample(client, endpoint, token, model, "append", &input).await?;
+    let response = sample(
+        client,
+        endpoint,
+        token,
+        model,
+        "append",
+        &input,
+        keep_top_level,
+    )
+    .await?;
     let call = require_call(&response, namespace, json!({"label":"first"}))?;
     let result =
         json!({"type":"function_call_output", "call_id":call["call_id"], "output":"CBA-PROBE-391"});
@@ -183,7 +262,16 @@ async fn verify_sequence(
         json!({"role":"user", "content":"Reply with the exact tool output and nothing else."}),
     ]);
     require_text(
-        &sample(client, endpoint, token, model, "tool output", &input).await?,
+        &sample(
+            client,
+            endpoint,
+            token,
+            model,
+            "tool output",
+            &input,
+            keep_top_level,
+        )
+        .await?,
         "CBA-PROBE-391",
     )?;
     println!("Appended declaration was called and its output consumed");
@@ -191,7 +279,16 @@ async fn verify_sequence(
     input.push(json!({"role":"assistant", "content":"CBA-PROBE-391"}));
     input.push(declaration(namespace, TOOL, "revision", "second"));
     input.push(json!({"role":"user", "content":"Call incremental_probe again, using its latest definition. Set revision to second. Do not answer before the tool returns."}));
-    let response = sample(client, endpoint, token, model, "replace schema", &input).await?;
+    let response = sample(
+        client,
+        endpoint,
+        token,
+        model,
+        "replace schema",
+        &input,
+        keep_top_level,
+    )
+    .await?;
     require_call(&response, namespace, json!({"revision":"second"}))?;
     println!("Same-name declaration used the updated schema");
     Ok(())
@@ -274,7 +371,7 @@ mod tests {
                 .timeout(Duration::from_secs(5))
                 .build()
                 .unwrap();
-            verify_sequence(&client, &endpoint, "synthetic", "fixture", namespace)
+            verify_sequence(&client, &endpoint, "synthetic", "fixture", namespace, false)
                 .await
                 .unwrap();
             let requests = server.await.unwrap();

@@ -118,7 +118,6 @@ impl Panel {
                 McpRuntimeStatus::Refreshing => messages::mcp_panel_state_refreshing(),
                 McpRuntimeStatus::Ready => messages::mcp_panel_state_ready(),
                 McpRuntimeStatus::Failed { .. } => messages::mcp_panel_state_failed(),
-                McpRuntimeStatus::Unsupported => messages::mcp_panel_next_session(),
             };
             lines.push(locale.format(&message));
         }

@@ -290,6 +290,16 @@ struct McpInvocation {
     approval_tag: String,
 }
 
+impl McpInvocation {
+    fn admission(&self) -> AdmissionDecision {
+        match &self.target {
+            McpTarget::Resource(_) => AdmissionDecision::ForceAsk,
+            McpTarget::Tool(tool) if tool.requires_approval() => AdmissionDecision::NeedsApproval,
+            McpTarget::Tool(_) => AdmissionDecision::Allow,
+        }
+    }
+}
+
 fn mcp_invocation(
     owner: &McpSession,
     name: &str,
@@ -308,7 +318,7 @@ fn mcp_invocation(
     let tool = owner.resolve(name).ok_or(ApprovalError::Forbidden)?;
     let arguments = mcp_action_arguments(&tool, raw)?;
     let reason = format!(
-        "External MCP server {} / tool {} ({}). Approve these arguments for this invocation only.",
+        "External MCP server {} / tool {} ({}). Review these invocation arguments.",
         tool.server_id(),
         tool.tool_name(),
         tool.transport_name()
@@ -344,6 +354,28 @@ impl ToolRegistry {
         })
     }
 
+    fn ensure_current_legacy_mcp_declaration(
+        &self,
+        name: &str,
+        context: &ToolCallContext<'_>,
+    ) -> Result<(), ApprovalError> {
+        if let Some(advertised) = context.legacy_tools {
+            let announced = advertised.iter().find(|tool| tool.name() == name);
+            let current = self
+                .mcp_specs()
+                .into_iter()
+                .find(|tool| tool.name() == name);
+            let matches = announced.zip(current).is_some_and(|(announced, current)| {
+                announced.description() == current.description()
+                    && announced.parameters() == current.parameters()
+            });
+            if !matches {
+                return Err(ApprovalError::Forbidden);
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn authorize_mcp(
         &self,
         name: &str,
@@ -354,20 +386,23 @@ impl ToolRegistry {
         let prepared = (|| {
             let (mcp, _, version) = self.mcp_access().ok_or(ApprovalError::Forbidden)?;
             let session = self.approvals.clone().ok_or(ApprovalError::Forbidden)?;
+            self.ensure_current_legacy_mcp_declaration(name, context)?;
             let invocation = mcp_invocation(mcp, name, arguments)?;
             let scope = self.mcp_permission_scope(invocation.target.uses_network())?;
-            // A non-secret identity for the exact host-owned binding. ForceAsk
-            // never transmits it to the automatic approval reviewer.
+            let admission = invocation.admission();
+            // Host-owned and opaque. A remembered approval cannot transfer to
+            // a new connection exposing the same alias and arguments.
             let action = Action::new(name, invocation.arguments, Some(invocation.reason), false)
                 .with_policy_version(version)
                 .with_permission_scope(scope)
-                .with_context(invocation.approval_tag);
-            Ok((session, action, mcp_action_identity(context)))
+                .with_context(action_context(context.history))
+                .with_mcp_binding(invocation.approval_tag);
+            Ok((session, action, mcp_action_identity(context), admission))
         })();
         Box::pin(async move {
-            let (session, action, identity) = prepared?;
+            let (session, action, identity, admission) = prepared?;
             session
-                .authorize(identity, action, AdmissionDecision::ForceAsk, &cancellation)
+                .authorize(identity, action, admission, &cancellation)
                 .await
         })
     }
@@ -381,11 +416,12 @@ impl ToolRegistry {
     ) -> ToolJob {
         let prepared = (|| {
             let (mcp, broker, version) = self.mcp_access().ok_or(ApprovalError::Forbidden)?;
+            self.ensure_current_legacy_mcp_declaration(name, context)?;
             let invocation = mcp_invocation(mcp, name, arguments)?;
             let scope = self.mcp_permission_scope(invocation.target.uses_network())?;
             let action = authorization.action();
-            if !authorization.is_forced_ask()
-                || authorization.mode() != ApprovalMode::Ask
+            if authorization.is_forced_ask()
+                != matches!(invocation.admission(), AdmissionDecision::ForceAsk)
                 || authorization.version() != version
                 || authorization.identity() != &mcp_action_identity(context)
                 || action.tool_name() != name
@@ -393,7 +429,7 @@ impl ToolRegistry {
                 || action.reason() != Some(invocation.reason.as_str())
                 || action.additional_permissions()
                 || action.permission_scope() != Some(&scope)
-                || action.context() != invocation.approval_tag
+                || action.mcp_binding() != Some(invocation.approval_tag.as_str())
             {
                 return Err(ApprovalError::Forbidden);
             }

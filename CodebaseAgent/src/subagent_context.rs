@@ -215,6 +215,7 @@ mod tests {
                 ),
             ]),
             tool_catalog: None,
+            tool_prefix: None,
         }
         .full_update();
         let entries = vec![

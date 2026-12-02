@@ -706,7 +706,6 @@ function routes() {
         case "pending":
         case "refreshing":
         case "ready":
-        case "unsupported":
           return { state: status.state };
         case "failed":
           if (

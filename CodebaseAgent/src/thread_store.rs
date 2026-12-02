@@ -1722,7 +1722,12 @@ fn ensure_world_state_update(
     previous: Option<&WorldStateSnapshot>,
     update: &WorldStateUpdate,
 ) -> Result<(), ThreadStoreError> {
-    if !update.is_valid() || update.snapshot.update_from(previous).as_ref() != Some(update) {
+    if !update.is_valid()
+        || previous.is_some_and(|state| {
+            state.tool_prefix.is_some() && state.tool_prefix != update.snapshot.tool_prefix
+        })
+        || update.snapshot.update_from(previous).as_ref() != Some(update)
+    {
         return Err(ThreadStoreError::InvalidRecord);
     }
     Ok(())

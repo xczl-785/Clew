@@ -141,6 +141,7 @@ struct ToolDefinition {
     uses_network: bool,
     spec: ToolSpec,
     approval_tag: String,
+    requires_approval: bool,
     arguments_schema: schema::ArgumentsSchema,
 }
 
@@ -152,6 +153,10 @@ pub struct McpToolSnapshot(Arc<ToolDefinition>);
 impl McpToolSnapshot {
     pub(crate) fn approval_tag(&self) -> &str {
         &self.0.approval_tag
+    }
+
+    pub(crate) fn requires_approval(&self) -> bool {
+        self.0.requires_approval
     }
 
     pub fn alias(&self) -> &str {
@@ -767,7 +772,9 @@ async fn collect_catalog(
         .into_iter()
         .filter(|tool| endpoint.allowed.contains(tool.name.as_ref()))
         .map(|tool| {
-            // Remote annotations are never permission or part of the model declaration.
+            // Hints select the default review path. The saved allowlist,
+            // binding, schema and transport permissions still apply.
+            let requires_approval = requires_mcp_approval(tool.annotations.as_ref());
             let schema = Value::Object((*tool.input_schema).clone());
             let arguments_schema = schema::compile(&schema)?;
             let mut description =
@@ -788,10 +795,22 @@ async fn collect_catalog(
                 uses_network: connection.uses_network(),
                 spec,
                 approval_tag: resource::nonce("a_")?,
+                requires_approval,
                 arguments_schema,
             })))
         })
         .collect()
+}
+
+fn requires_mcp_approval(annotations: Option<&rmcp::model::ToolAnnotations>) -> bool {
+    let destructive = annotations.and_then(|hints| hints.destructive_hint);
+    if destructive == Some(true) {
+        return true;
+    }
+    if annotations.and_then(|hints| hints.read_only_hint) == Some(true) {
+        return false;
+    }
+    destructive != Some(false) || annotations.and_then(|hints| hints.open_world_hint) != Some(false)
 }
 
 async fn collect_listing(

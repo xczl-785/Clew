@@ -117,6 +117,7 @@ pub struct Action {
     reason: Option<String>,
     additional_permissions: bool,
     context: String,
+    mcp_binding: Option<String>,
     prepared_policy_version: Option<u64>,
     command_policy_reason: Option<String>,
     permission_scope: Option<PermissionRequestScope>,
@@ -135,6 +136,7 @@ impl Action {
             reason,
             additional_permissions,
             context: String::new(),
+            mcp_binding: None,
             prepared_policy_version: None,
             command_policy_reason: None,
             permission_scope: None,
@@ -175,6 +177,15 @@ impl Action {
     pub fn with_context(mut self, context: impl Into<String>) -> Self {
         self.context = context.into();
         self
+    }
+
+    pub(crate) fn with_mcp_binding(mut self, binding: String) -> Self {
+        self.mcp_binding = Some(binding);
+        self
+    }
+
+    pub(crate) fn mcp_binding(&self) -> Option<&str> {
+        self.mcp_binding.as_deref()
     }
 
     pub fn with_policy_version(mut self, version: u64) -> Self {
@@ -620,6 +631,7 @@ impl ApprovalSession {
             "tool": action.tool_name,
             "arguments": action.arguments,
             "additional_permissions": action.additional_permissions,
+            "mcp_binding": action.mcp_binding,
         });
         key_data.sort_all_objects();
         let encoded = serde_json::to_vec(&key_data).expect("JSON action is serializable");

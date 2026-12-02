@@ -209,7 +209,7 @@ async fn serve(stream: TcpStream, behavior: OnCall, seen: &Mutex<Vec<Seen>>) {
             rpc(json!({
                 "tools":[{
                     "name":"lookup","description":"Lookup in the synthetic fixture",
-                    "annotations":{"readOnlyHint":true},
+                    "annotations":{"openWorldHint":true},
                     "inputSchema":{"type":"object","properties":{"query":{"type":"string"}},
                                    "required":["query"],"additionalProperties":false}
                 }]
@@ -382,7 +382,7 @@ async fn pending(broker: &ApprovalBroker) -> ApprovalRequest {
         }
     })
     .await
-    .expect("real CBA ForceAsk did not become visible")
+    .expect("real CBA Ask did not become visible")
 }
 
 fn live_agent(
@@ -396,7 +396,7 @@ fn live_agent(
     let vault = vault(&config, 1);
     let (repo, permissions) = permissions(true);
     let owner = session(config, permissions.clone(), vault.clone(), peer);
-    let broker = ApprovalBroker::new(ApprovalMode::Auto, 8);
+    let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
     let mut tools = ToolRegistry::new(repo)
         .with_permissions(permissions)
         .unwrap()
@@ -430,7 +430,7 @@ async fn decide(
         approval = pending(broker) => approval,
     };
     assert_eq!(approval.mode, ApprovalMode::Ask);
-    assert!(approval.forced_ask);
+    assert!(!approval.forced_ask);
     assert_eq!(approval.identity.thread_id, IDENTITY);
     assert_eq!(approval.identity.session_id, IDENTITY);
     assert_eq!(approval.action.tool_name(), ALIAS);
@@ -484,7 +484,7 @@ async fn oauth_mcp_no_grant_wrong_binding_or_network_denial_never_connect() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn oauth_mcp_real_force_ask_and_bound_single_call_are_independent() {
+async fn oauth_mcp_real_ask_and_bound_single_call_are_independent() {
     let peer = Peer::listen(OnCall::Ok).await;
     let (mut agent, broker, _) = live_agent(&peer);
     decide(&mut agent, &broker, &peer, "deny", Decision::Denied, || {}).await;

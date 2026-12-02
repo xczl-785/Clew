@@ -64,11 +64,6 @@
     "context": "Saved resource authorization only; not a connectivity or runtime claim",
     "max_columns": null
   },
-  "mcp-panel-next-session": {
-    "args": {},
-    "context": "Read-only TUI MCP projection; no network or config edits",
-    "max_columns": null
-  },
   "mcp-panel-state-inactive": {
     "args": {},
     "context": "MCP runtime publication status for this TUI session",

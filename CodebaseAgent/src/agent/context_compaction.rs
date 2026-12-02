@@ -148,9 +148,20 @@ where
         let mut current = self.current_world_state().map_err(TurnError::from)?;
         if self.model.supports_incremental_tool_declarations() {
             current.set_tool_catalog(&self.tool_executor.specifications());
+        } else if latest_world_state(request.history())
+            .is_some_and(|state| state.tool_prefix.is_some())
+        {
+            current.tool_prefix = Some(
+                self.tool_executor
+                    .specifications()
+                    .iter()
+                    .map(crate::world_state::WorldStateToolDeclaration::from_spec)
+                    .collect(),
+            );
         }
         let world_state = (!current.sections.is_empty()
             || current.tool_catalog.is_some()
+            || current.tool_prefix.is_some()
             || request
                 .history()
                 .iter()
@@ -278,6 +289,7 @@ where
             self.history.append_user_message(message.model_content());
         }
         self.token_anchor = None;
+        self.pending_tool_prefix = None;
         self.record_trace(
             turn_id,
             None,

@@ -635,6 +635,36 @@ async fn cache_canonicalizes_arguments_but_ignores_conversation_evidence() {
     assert!(broker.pending().is_empty());
 }
 
+#[tokio::test]
+async fn cache_cannot_transfer_an_mcp_grant_to_a_replacement_binding() {
+    let broker = ApprovalBroker::new(ApprovalMode::Ask, 1);
+    let session = broker.session("thread", "session");
+    let cancellation = TurnCancellation::new();
+    let action = |binding: &str| {
+        Action::new("mcp__fixture__write", json!({"value":1}), None, false)
+            .with_mcp_binding(binding.to_owned())
+    };
+    let mut first = Box::pin(session.authorize(identity(1), action("first"), true, &cancellation));
+    assert!(first.as_mut().now_or_never().is_none());
+    broker
+        .respond(broker.pending()[0].request_id, Decision::ApprovedForSession)
+        .unwrap();
+    first.await.unwrap().commit_start().unwrap();
+    let cached = session
+        .authorize(identity(2), action("first"), true, &cancellation)
+        .now_or_never()
+        .unwrap()
+        .unwrap();
+    assert_eq!(cached.receipt().source, ApprovalSource::SessionCache);
+    let mut replacement =
+        Box::pin(session.authorize(identity(3), action("replacement"), true, &cancellation));
+    assert!(replacement.as_mut().now_or_never().is_none());
+    broker
+        .respond(broker.pending()[0].request_id, Decision::Denied)
+        .unwrap();
+    assert!(matches!(replacement.await, Err(ApprovalError::Denied)));
+}
+
 struct ExplainedDenial;
 impl ApprovalReviewer for ExplainedDenial {
     fn review<'a>(

@@ -38,6 +38,7 @@ where
         calls: &[FunctionCall],
         cancellation: &TurnCancellation,
         mcp_images: &mut McpTurnImages,
+        legacy_tools: Option<&[crate::ToolSpec]>,
     ) -> Result<(), TurnError> {
         let limit = self.limits.max_parallel_tool_calls();
         let capabilities: Vec<_> = calls
@@ -132,6 +133,7 @@ where
                         step_id,
                         call_id: call.id(),
                         history: self.history.entries(),
+                        legacy_tools,
                         turn_input: self.turn_input.clone(),
                     },
                     cancellation.clone(),
@@ -212,6 +214,7 @@ where
                         step_id,
                         call_id: call.id(),
                         history: self.history.entries(),
+                        legacy_tools,
                         turn_input: self.turn_input.clone(),
                     };
                     if self.tool_executor.execution_kind(call.tool_name())

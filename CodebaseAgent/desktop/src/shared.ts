@@ -256,7 +256,7 @@ export type McpTransport = "streamable_http" | "stdio";
 export type McpAuthorization =
   "signedOut" | "authorized" | "reauthorizationRequired" | "unavailable";
 export type McpRuntimeStatus =
-  | { state: "inactive" | "pending" | "refreshing" | "ready" | "unsupported" }
+  | { state: "inactive" | "pending" | "refreshing" | "ready" }
   | { state: "failed"; code: string };
 export type McpDestination =
   | {

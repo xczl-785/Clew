@@ -174,7 +174,7 @@ pub(super) fn project(
                 if !update.is_valid() {
                     return Err(invalid("invalid World State update"));
                 }
-                if !update.changed.is_empty() || update.tool_catalog_delta.is_none() {
+                if update.has_text_projection() {
                     projected.push(Entry::Host(update.render()));
                 }
                 if let Some(delta) = &update.tool_catalog_delta {
