@@ -33,7 +33,7 @@ impl<'a> StartupSession<'a> {
         selected_model: Option<app_config::ResolvedModel>,
         data_root: Option<&'a LocalDataRoot>,
         locale: &LocaleSnapshot,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, crate::ApplicationFailure> {
         let startup_settings = management
             .config()
             .unwrap_or_else(|_| app_config::AppConfig::parse("{}").expect("default tool settings"));
@@ -64,12 +64,19 @@ impl<'a> StartupSession<'a> {
         let mut runtime = model_runtime::ModelRuntime::new(selected_model);
         if let Some(path) = resume_path {
             runtime
-                .switch_thread(&factory, path)
-                .map_err(|error| locale.text(&error))?;
+                .switch_thread_with_failure(&factory, path)
+                .map_err(|error| match error {
+                    model_runtime::ThreadSwitchFailure::ThreadAlreadyActive(message) => {
+                        crate::ApplicationFailure::ResumeWriterActive(locale.text(&message))
+                    }
+                    model_runtime::ThreadSwitchFailure::Other(message) => {
+                        locale.text(&message).into()
+                    }
+                })?;
             if runtime.thread_id.as_deref() != resume_id {
-                return Err(
-                    locale.format(&messages::cli_thread_recovery("thread identity changed"))
-                );
+                return Err(locale
+                    .format(&messages::cli_thread_recovery("thread identity changed"))
+                    .into());
             }
         }
         Ok(Self {

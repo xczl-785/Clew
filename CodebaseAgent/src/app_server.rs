@@ -244,7 +244,7 @@ pub(crate) async fn run(
     selected: Option<app_config::ResolvedModel>,
     data_root: Option<&LocalDataRoot>,
     locale: &LocaleSnapshot,
-) -> Result<(), String> {
+) -> Result<(), crate::ApplicationFailure> {
     let initial_permission_mode = target.arguments.initial_permission_mode;
     let mut app = StartupSession::open(
         target.repository,
@@ -301,7 +301,7 @@ pub(crate) async fn run(
     }
     .await;
     crate::application_host::shutdown(&app.tool_runtime, &mut owners).await;
-    result
+    result.map_err(Into::into)
 }
 
 #[cfg(test)]

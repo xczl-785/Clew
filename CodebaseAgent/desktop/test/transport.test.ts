@@ -16,7 +16,7 @@ import {
   FRAME_LIMIT,
   Peer,
   query,
-  failureHint,
+  startupFailure,
 } from "../src/main/transport.ts";
 import {
   allowedPreviewRequest,
@@ -349,15 +349,6 @@ test("startup args preserve the normal default and the exact managed resume pref
     "--profile",
     profile,
   ]);
-  assert.equal(
-    failureHint(
-      "Conversation recovery failed: ThreadAlreadyActive; original path retained: " +
-        path.join(repo, id + ".jsonl") +
-        "\n",
-      resume[3],
-    ),
-    "thread_already_active",
-  );
 });
 
 test("catalog revision is a read-only opaque hint for an optionally registered project", async () => {
@@ -574,41 +565,30 @@ test("correlated concurrent replies; interleaved preview, Ask and required facts
     await p.dispose();
   }
 });
-test("only the exact Rust resume lock diagnostic can report another writer", () => {
-  const id = "fixture-session",
-    managed = path.join(process.cwd(), id + ".jsonl"),
-    english =
-      "Conversation recovery failed: ThreadAlreadyActive; original path retained: " +
-      managed +
-      "\n";
-  for (const diagnostic of [
-    english,
-    "Conversation recovery failed: thread reopen failed: ThreadAlreadyActive; original path retained: " +
-      managed +
-      "\n",
-    "对话恢复失败：thread reopen failed: ThreadAlreadyActive；原路径保留：" +
-      managed +
-      "\n",
-    "對話復原失敗：ThreadAlreadyActive；原路徑保留：" + managed + "\r\n",
-  ])
-    assert.equal(failureHint(diagnostic, id), "thread_already_active");
-  for (const diagnostic of [
-    "configuration is already in use\n",
-    "当前配置正在使用 / 被另一个窗口打开 / 已由管理员设置\n",
-    "thread_active\n",
-    "Conversation recovery failed: ThreadAlreadyActiveHint; original path retained: " +
-      managed +
-      "\n",
-    "Conversation recovery failed: RepositoryMismatch; original path retained: " +
-      managed +
-      "/ThreadAlreadyActive\n",
-    "Conversation recovery failed: ThreadAlreadyActive; original path retained: " +
-      path.join(process.cwd(), "other.jsonl") +
-      "\n",
-    "Could not open a path containing a newline:\n" + english,
-  ])
-    assert.equal(failureHint(diagnostic, id), "sidecar_disconnected");
-  assert.equal(failureHint(english), "sidecar_disconnected");
+test("an exact pre-stdout resume status is the only lock classification", () => {
+  assert.equal(startupFailure(45, false, true), "thread_already_active");
+  assert.equal(startupFailure(1, false, true), "sidecar_disconnected");
+  assert.equal(startupFailure(45, true, true), "sidecar_disconnected");
+  assert.equal(startupFailure(45, false, false), "sidecar_disconnected");
+  assert.equal(startupFailure(null, false, true), "sidecar_disconnected");
+});
+test("child stderr prose is not a Desktop startup classification", async () => {
+  const p = new Peer(
+    process.execPath,
+    [
+      "-e",
+      "process.stderr.write('configuration named api-key failed\\n');process.exitCode=1",
+    ],
+    process.cwd(),
+    () => {},
+  );
+  try {
+    await assert.rejects(p.hello(), /^Error: sidecar_disconnected$/);
+    await p.done;
+    assert.equal(p.child.exitCode, 1);
+  } finally {
+    await p.dispose();
+  }
 });
 test("missing reliable sequence terminates rather than fabricating recovery", async () => {
   const frames: PublicFrame[] = [];

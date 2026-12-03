@@ -127,6 +127,22 @@ fn main() -> ExitCode {
     runtime_entry::run(application_main)
 }
 
+/// The failure category is independent of the text printed for human users.
+pub(crate) enum ApplicationFailure {
+    ResumeWriterActive(String),
+    Other(String),
+}
+impl From<String> for ApplicationFailure {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+// Private contract with the bundled Desktop sidecar. A regular stdio v1
+// client never opts in, and neither its framing nor its exit status changes.
+const DESKTOP_STARTUP_STATUS_ENV: &str = "CODEBASE_AGENT_DESKTOP_STARTUP_STATUS";
+const DESKTOP_RESUME_WRITER_ACTIVE: u8 = 45;
+
 async fn application_main() -> ExitCode {
     let mut raw_arguments = env::args().skip(1).collect::<Vec<_>>();
     let data_root = LocalDataRoot::resolve().map_err(|error| error.to_string());
@@ -310,7 +326,18 @@ async fn application_main() -> ExitCode {
     }
     match result {
         Ok(()) => ExitCode::SUCCESS,
-        Err(message) => {
+        Err(ApplicationFailure::ResumeWriterActive(message)) => {
+            eprintln!("{message}");
+            if local_stdio
+                && env::var_os(DESKTOP_STARTUP_STATUS_ENV).as_deref()
+                    == Some(std::ffi::OsStr::new("1"))
+            {
+                ExitCode::from(DESKTOP_RESUME_WRITER_ACTIVE)
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(ApplicationFailure::Other(message)) => {
             eprintln!("{message}");
             ExitCode::FAILURE
         }
@@ -354,16 +381,18 @@ async fn run(
     startup: Option<Result<StartupTarget, String>>,
     data_root: Option<&LocalDataRoot>,
     language: codebase_agent::application_settings::SharedLanguage,
-) -> Result<(), String> {
+) -> Result<(), ApplicationFailure> {
     let locale = language.lock().unwrap().selection.locale.clone();
     if !local_stdio && raw_arguments.first().map(String::as_str) == Some("thread") {
-        return run_thread_command(&raw_arguments[1..], data_root, &locale);
+        return run_thread_command(&raw_arguments[1..], data_root, &locale).map_err(Into::into);
     }
     if !local_stdio && raw_arguments.first().map(String::as_str) == Some("config") {
-        return run_config_command(&raw_arguments[1..], data_root, &locale);
+        return run_config_command(&raw_arguments[1..], data_root, &locale).map_err(Into::into);
     }
     if !local_stdio && raw_arguments.first().map(String::as_str) == Some("mcp") {
-        return mcp_cli::run(&raw_arguments[1..], data_root, &locale).await;
+        return mcp_cli::run(&raw_arguments[1..], data_root, &locale)
+            .await
+            .map_err(Into::into);
     }
     let target = startup.expect("interactive startup was resolved")?;
     let arguments = &target.arguments;
@@ -405,7 +434,7 @@ async fn run_managed_tui(
     selected_model: Option<app_config::ResolvedModel>,
     data_root: Option<&LocalDataRoot>,
     language: codebase_agent::application_settings::SharedLanguage,
-) -> Result<(), String> {
+) -> Result<(), ApplicationFailure> {
     let locale = language.lock().unwrap().selection.locale.clone();
     let StartupTarget {
         arguments,
@@ -628,7 +657,7 @@ async fn run_managed_tui(
     }
     .await;
     application_host::shutdown(&app.tool_runtime, &mut collaboration).await;
-    terminal.finish(result)
+    terminal.finish(result).map_err(Into::into)
 }
 
 #[cfg(test)]

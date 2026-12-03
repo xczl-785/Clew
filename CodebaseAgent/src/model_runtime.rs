@@ -12,7 +12,22 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug)]
 pub(crate) enum SessionPreparationError {
     History(Option<codebase_agent::ModelErrorReason>),
+    ThreadAlreadyActive,
     Other(Text),
+}
+
+/// Recovery diagnostics keep their existing localized rendering; startup can
+/// also carry the concrete writer-lock reason to its process boundary.
+pub(crate) enum ThreadSwitchFailure {
+    ThreadAlreadyActive(Text),
+    Other(Text),
+}
+impl ThreadSwitchFailure {
+    pub(crate) fn into_message(self) -> Text {
+        match self {
+            Self::ThreadAlreadyActive(message) | Self::Other(message) => message,
+        }
+    }
 }
 
 /// Load the same permission inputs for a managed session and for project-only
@@ -91,6 +106,7 @@ impl SessionPreparationError {
         use codebase_agent::i18n::messages;
         match self {
             Self::Other(error) => error.into(),
+            Self::ThreadAlreadyActive => self.to_string().into(),
             Self::History(Some(codebase_agent::ModelErrorReason::HistoryProjectionInvalid)) => {
                 messages::ui_selection_history_invalid().into()
             }
@@ -105,6 +121,7 @@ impl std::fmt::Display for SessionPreparationError {
             Self::Other(Text::Literal(message)) => f.write_str(message),
             Self::Other(Text::Message(message)) => f.write_str(message.key()),
             Self::Other(Text::Lines(_))=> f.write_str("session preparation failed"),
+            Self::ThreadAlreadyActive => f.write_str("thread reopen failed: ThreadAlreadyActive"),
             Self::History(reason) => f.write_str(match reason {
                 Some(ModelErrorReason::HistoryProjectionInvalid) =>
                     "当前历史无法安全构造目标请求，请检查历史完整性；原始记录未改写，也可新建对话继续",
@@ -2844,6 +2861,9 @@ impl SessionFactory {
             codebase_agent::ThreadStoreError::ThreadArchived => {
                 SessionPreparationError::Other(messages::cli_thread_archived().into())
             }
+            codebase_agent::ThreadStoreError::ThreadAlreadyActive => {
+                SessionPreparationError::ThreadAlreadyActive
+            }
             other => format!("thread reopen failed: {other:?}").into(),
         })?;
         if store.subagent_origin().is_some() {
@@ -3456,6 +3476,15 @@ impl ModelRuntime {
     }
 
     pub fn switch_thread(&mut self, factory: &SessionFactory, path: PathBuf) -> Result<(), Text> {
+        self.switch_thread_with_failure(factory, path)
+            .map_err(ThreadSwitchFailure::into_message)
+    }
+
+    pub(crate) fn switch_thread_with_failure(
+        &mut self,
+        factory: &SessionFactory,
+        path: PathBuf,
+    ) -> Result<(), ThreadSwitchFailure> {
         let operation = codebase_agent::logging::new_operation_id();
         let _span =
             tracing::info_span!("conversation_switch", operation_id = operation.as_str()).entered();
@@ -3473,7 +3502,11 @@ impl ModelRuntime {
         result
     }
 
-    fn switch_thread_inner(&mut self, factory: &SessionFactory, path: PathBuf) -> Result<(), Text> {
+    fn switch_thread_inner(
+        &mut self,
+        factory: &SessionFactory,
+        path: PathBuf,
+    ) -> Result<(), ThreadSwitchFailure> {
         self.prepared = None;
         let snapshot = match &self.selection {
             Selection::Frozen(snapshot) => Some(snapshot.clone()),
@@ -3487,6 +3520,8 @@ impl ModelRuntime {
                     if self.thread_path.is_none() {
                         self.thread_path = Some(path.clone());
                     }
+                    let already_active =
+                        error == codebase_agent::ThreadStoreError::ThreadAlreadyActive;
                     let cause: Text = match error {
                         codebase_agent::ThreadStoreError::ThreadArchived => {
                             messages::cli_thread_archived().into()
@@ -3496,17 +3531,27 @@ impl ModelRuntime {
                     let message: Text =
                         messages::runtime_recovery_path(cause, path.display().to_string()).into();
                     self.error = Some(message.clone());
-                    return Err(message);
+                    return Err(if already_active {
+                        ThreadSwitchFailure::ThreadAlreadyActive(message)
+                    } else {
+                        ThreadSwitchFailure::Other(message)
+                    });
                 }
             };
             if store.subagent_origin().is_some() {
-                return Err(messages::cli_subagent_managed().into());
+                return Err(ThreadSwitchFailure::Other(
+                    messages::cli_subagent_managed().into(),
+                ));
             }
             if store.repository().root() != factory.repository.root() {
-                return Err(messages::runtime_binding_changed().into());
+                return Err(ThreadSwitchFailure::Other(
+                    messages::runtime_binding_changed().into(),
+                ));
             }
             ThreadPermissionStore::open(&store).map_err(|error| {
-                Text::from(format!("thread permission settings unavailable: {error:?}"))
+                ThreadSwitchFailure::Other(
+                    format!("thread permission settings unavailable: {error:?}").into(),
+                )
             })?;
             self.thread_id = Some(store.thread_id().to_owned());
             self.thread_path = Some(path);
@@ -3529,7 +3574,9 @@ impl ModelRuntime {
                             self.thread_id = Some(prepared.thread_id.clone());
                             self.prepared = Some(prepared);
                             self.error = None;
-                            Err(messages::runtime_switch_restored(error.message()).into())
+                            Err(ThreadSwitchFailure::Other(
+                                messages::runtime_switch_restored(error.message()).into(),
+                            ))
                         }
                         Err(fallback_error) => {
                             let message: Text = messages::runtime_switch_recovery(
@@ -3539,7 +3586,7 @@ impl ModelRuntime {
                             )
                             .into();
                             self.error = Some(message.clone());
-                            Err(message)
+                            Err(ThreadSwitchFailure::Other(message))
                         }
                     }
                 } else {
@@ -3550,7 +3597,13 @@ impl ModelRuntime {
                     )
                     .into();
                     self.error = Some(message.clone());
-                    Err(message)
+                    Err(
+                        if matches!(error, SessionPreparationError::ThreadAlreadyActive) {
+                            ThreadSwitchFailure::ThreadAlreadyActive(message)
+                        } else {
+                            ThreadSwitchFailure::Other(message)
+                        },
+                    )
                 }
             }
         }
