@@ -81,6 +81,17 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         skills: Vec<SkillReference>,
     },
+    /// User-selected, bounded and prepared picture bytes; only the attached
+    /// session may accept them. Never returned by a history/event response.
+    StartImages {
+        input_id: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        desktop_user: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        skills: Vec<SkillReference>,
+        images: Vec<WireUserImage>,
+    },
     Steer {
         turn: u64,
         input_id: String,
@@ -96,6 +107,18 @@ pub enum Command {
         decision: HumanDecision,
     },
     Close,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct WireUserImage(pub String);
+
+impl std::fmt::Debug for WireUserImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WireUserImage")
+            .field("encoded_len", &self.0.len())
+            .finish()
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]

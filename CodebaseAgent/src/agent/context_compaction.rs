@@ -12,6 +12,7 @@ where
         turn_id: TurnId,
         prepared: &PreparedModelRequest,
         cancellation: &TurnCancellation,
+        user_images: &mut UserTurnImages,
     ) -> Result<crate::thread_store::CompactionReceipt, TurnError> {
         // Snapshot only already-recorded input. Messages arriving while the compactor
         // awaits remain queued and are recorded at the next normal boundary.
@@ -64,9 +65,13 @@ where
             .iter()
             .map(|message| message.model_content())
             .collect();
-        let summarized_history = request.history().iter().filter(|entry| {
-            !matches!(entry, crate::history::HistoryEntry::UserMessage(content) if preserved_content.contains(content))
-        }).cloned().collect();
+        // The current explicit visual input is retained verbatim. The compactor
+        // must neither pretend to see its pixels nor replace its unsummarized intent.
+        let preserved_image = user_images.preserved(request);
+        let summarized_history = request.history().iter().enumerate().filter(|(index, entry)| {
+            preserved_image.as_ref().is_none_or(|(preserved, _)| preserved != index)
+                && !matches!(entry, crate::history::HistoryEntry::UserMessage(content) if preserved_content.contains(content))
+        }).map(|(_, entry)| entry.clone()).collect();
         let compaction_source = ModelRequest::new(
             request.instructions().to_owned(),
             summarized_history,
@@ -180,7 +185,26 @@ where
                 .iter()
                 .map(|message| crate::history::HistoryEntry::UserMessage(message.model_content())),
         );
-        let compacted_request = self.model_request_from_history(replacement);
+        let image_index = replacement.len();
+        if let Some((_, input)) = &preserved_image {
+            replacement.push(HistoryEntry::UserMessageWithImages {
+                content: input.content.clone(),
+                attachments: input.attachments.clone(),
+            });
+        }
+        let mut compacted_request = self.model_request_from_history(replacement);
+        if preserved_image.is_some() {
+            // Candidate projection uses the new occurrence index, but live ownership
+            // is not changed until the checkpoint commit below succeeds.
+            compacted_request =
+                compacted_request.with_user_images(std::collections::HashMap::from([(
+                    image_index,
+                    request
+                        .user_images_at(preserved_image.as_ref().unwrap().0)
+                        .unwrap()
+                        .to_vec(),
+                )]));
+        }
         let compacted_bytes = compacted_request.encoded_size_bytes();
         let compacted_tokens = self.model.estimate_request_tokens(&compacted_request);
         if let (Some(before_tokens), Some(after_tokens)) =
@@ -264,12 +288,16 @@ where
                 ),
             });
         };
-        let receipt = match thread_store.compact_with_skills_and_world_state(
+        let receipt = match thread_store.compact_with_skills_world_state_and_images(
             summary.clone(),
             establishes_new_context,
             pending_collaboration.clone(),
             skill_usage.clone(),
             world_state.clone(),
+            preserved_image
+                .iter()
+                .map(|(_, input)| input.clone())
+                .collect(),
         ) {
             Ok(receipt) => receipt,
             Err(error) => {
@@ -292,6 +320,11 @@ where
         }
         for message in pending_collaboration {
             self.history.append_user_message(message.model_content());
+        }
+        if let Some((_, input)) = preserved_image {
+            self.history
+                .append_user_message_with_images(input.content, input.attachments);
+            user_images.rebase(image_index);
         }
         self.token_anchor = None;
         self.pending_tool_prefix = None;

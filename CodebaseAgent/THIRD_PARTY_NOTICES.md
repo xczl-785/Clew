@@ -23,6 +23,15 @@ transition, including retained MIT contributions. The original sse-stream
 The Parallel hosted service is an external service, not bundled software; its
 terms and availability are separate from these library licenses.
 
+## User image attachment preparation
+
+The Rust sidecar uses `image` 0.25.10 with only its JPEG codec enabled,
+and the existing `png` crate for PNG. Attribution for newly resolved
+codec dependencies is in [LICENSES](licenses/user-images/LICENSES.txt)
+and [SOURCES](licenses/user-images/SOURCES.json); [PNG licenses](licenses/png)
+are unchanged. The decoder and CBA attachment policy are not copied
+from the Codex or OpenCode applications.
+
 ## OpenAI Codex paste-burst detection
 
 `src/tui/paste_burst.rs` is adapted from OpenAI Codex,

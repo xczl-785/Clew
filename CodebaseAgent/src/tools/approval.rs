@@ -209,6 +209,9 @@ fn action_context(history: &[crate::HistoryEntry]) -> String {
         .rev()
         .filter_map(|entry| match entry {
             crate::HistoryEntry::UserMessage(content) => Some(("user", content.as_str())),
+            crate::HistoryEntry::UserMessageWithImages { content, .. } => {
+                Some(("user (image not supplied to reviewer)", content.as_str()))
+            }
             crate::HistoryEntry::AssistantMessage(content)
             | crate::HistoryEntry::AssistantMessageWithState { content, .. } => {
                 Some(("assistant", content.as_str()))

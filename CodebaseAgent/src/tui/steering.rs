@@ -499,7 +499,9 @@ fn steer_error_text(error: &SteerError) -> codebase_agent::i18n::Message {
         SteerError::ExpectedTurnMismatch { expected, actual } => {
             messages::pending_turn_mismatch(actual.value(), expected.value())
         }
-        SteerError::ActiveTurnNotSteerable { .. } => messages::pending_not_steerable(),
+        SteerError::ActiveTurnNotSteerable { .. } | SteerError::ImagesRequireNewTurn => {
+            messages::pending_not_steerable()
+        }
         SteerError::DuplicateInput => messages::pending_duplicate(),
     }
 }

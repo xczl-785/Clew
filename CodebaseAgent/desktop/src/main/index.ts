@@ -39,6 +39,13 @@ import { BrowserPreviews } from "./browser-preview";
 import { DesktopDisplayOwner } from "./desktop-display";
 import { LocalTerminals } from "./local-terminal.ts";
 import {
+  MAX_SOURCE_BYTES,
+  UserImageDrafts,
+  imagePreview,
+  imageRefId,
+  readPickedImage,
+} from "./user-images.ts";
+import {
   archiveFailureAfterResume,
   observeArchiveState,
 } from "./thread-archive-failure.ts";
@@ -59,6 +66,8 @@ import type {
   Decision,
   DesktopSkillReference,
   DraftPermission,
+  DraftImage,
+  ImageDraftScope,
   McpRuntimeStatus,
   PermissionMode,
   PermissionState,
@@ -98,6 +107,7 @@ function cancelProjectFileQuery(projectId?: string) {
 }
 const projectSessions = new ProjectSessionGate();
 const localTerminals = new LocalTerminals();
+const userImageDrafts = new UserImageDrafts();
 const browserPreviews = new BrowserPreviews();
 let win: BrowserWindow | null = null,
   closing = false,
@@ -312,8 +322,10 @@ async function openSession(
     const child = new Peer(bin, args, p.path, (f) => {
       if (f.kind === "event" && f.event.thread) {
         unstartedSessions.delete(child);
-        if (f.event.type === "turn_started")
+        if (f.event.type === "turn_started") {
           sessionThreads.set(child, f.event.thread);
+          userImageDrafts.bindThread(id, f.event.thread);
+        }
       }
       if (f.kind !== "event" || f.event.type !== "desktop_browser_request")
         sendFrame(id, f);
@@ -450,6 +462,50 @@ function modelSettingsWindow() {
   if (!win || win.isDestroyed() || closing)
     throw Error("confirmation_cancelled");
   return win;
+}
+function imageScope(raw: unknown): ImageDraftScope {
+  if (
+    !raw ||
+    typeof raw !== "object" ||
+    !("projectId" in raw) ||
+    Object.keys(raw).some((key) => key !== "projectId" && key !== "threadId")
+  )
+    throw Error("invalid_image_scope");
+  const p = project(raw.projectId);
+  const selected =
+    "threadId" in raw && raw.threadId !== undefined
+      ? threadId(raw.threadId)
+      : undefined;
+  return { projectId: p.id, threadId: selected };
+}
+function imageWorkbench(scope: ImageDraftScope) {
+  const document = workbenchDocument;
+  const owner = modelSettingsWindow();
+  const repo = project(scope.projectId).path;
+  const assertCurrent = () => {
+    if (
+      !readyWorkbenchWindow(owner) ||
+      workbenchDocument !== document ||
+      project(scope.projectId).path !== repo
+    )
+      throw Error("image_draft_unavailable");
+  };
+  return { document, owner, repo, assertCurrent };
+}
+async function historyImage(scope: ImageDraftScope, rawId: unknown) {
+  const id = imageRefId(rawId);
+  if (!scope.threadId) throw Error("invalid_image_scope");
+  const workbench = imageWorkbench(scope);
+  const result = await query(bin, {
+    op: "imageAttachment",
+    repo: workbench.repo,
+    id: scope.threadId,
+    refId: id,
+  });
+  workbench.assertCurrent();
+  const image = imagePreview(result);
+  if (image.ref.id !== id) throw Error("invalid_image_reply");
+  return { workbench, image };
 }
 async function mcpRegisteredRepo(id: string): Promise<string> {
   if (!/^[a-f0-9]{32}$/.test(id)) throw Error("mcp_project_required");
@@ -607,6 +663,61 @@ function routes() {
     ...models,
     ...account.routes,
     ...mcp.routes,
+    prepareImage: async (rawScope, bytes: unknown) => {
+      const scope = imageScope(rawScope);
+      const workbench = imageWorkbench(scope);
+      if (!(bytes instanceof ArrayBuffer)) throw Error("invalid_image_input");
+      if (bytes.byteLength > MAX_SOURCE_BYTES)
+        throw Error("image_source_too_large");
+      const image = await userImageDrafts.prepare(
+        bin,
+        workbench.document,
+        Buffer.from(bytes),
+      );
+      workbench.assertCurrent();
+      return userImageDrafts.stage(workbench.document, scope, image);
+    },
+    pickImages: async (rawScope) => {
+      const scope = imageScope(rawScope);
+      const workbench = imageWorkbench(scope);
+      const choice = await dialog.showOpenDialog(workbench.owner, {
+        properties: ["openFile", "multiSelections"],
+        filters: [{ name: "PNG / JPEG", extensions: ["png", "jpg", "jpeg"] }],
+      });
+      if (choice.canceled) return [];
+      workbench.assertCurrent();
+      if (choice.filePaths.length > 4) throw Error("image_count_limit");
+      const staged: DraftImage[] = [];
+      try {
+        for (const path of choice.filePaths) {
+          workbench.assertCurrent();
+          const raw = await readPickedImage(path);
+          workbench.assertCurrent();
+          const image = await userImageDrafts.prepare(
+            bin,
+            workbench.document,
+            raw,
+          );
+          workbench.assertCurrent();
+          staged.push(userImageDrafts.stage(workbench.document, scope, image));
+        }
+        return staged;
+      } catch (error) {
+        userImageDrafts.release(
+          workbench.document,
+          staged.map(({ key }) => key),
+        );
+        throw error;
+      }
+    },
+    attachmentPreview: async (projectId, threadId, refId) =>
+      (await historyImage(imageScope({ projectId, threadId }), refId)).image,
+    reattachImage: async (rawScope, refId) => {
+      const scope = imageScope(rawScope);
+      const { workbench, image } = await historyImage(scope, refId);
+      return userImageDrafts.stage(workbench.document, scope, image);
+    },
+    releaseImages: (keys) => userImageDrafts.release(workbenchDocument, keys),
     openWebLink: async (raw) => {
       const u = checkedWebLink(raw);
       if (!win) return;
@@ -652,6 +763,7 @@ function routes() {
         cancelProjectFileQuery(p.id);
         localTerminals.removeProject(p.id);
         browserPreviews.removeProject(p.id);
+        userImageDrafts.removeProject(p.id);
         notifications.removeProject(p.id);
         void mcp.cancel(p.id);
         return remaining;
@@ -1018,16 +1130,31 @@ function routes() {
       draftPermission,
       inputId,
       browserScope,
+      imageKeys,
     ) => {
       const p = peer(id);
-      const input = text(s, 260000);
+      if (startingSessions.has(p)) throw Error("turn_busy");
+      const unstarted = unstartedSessions.has(p);
+      const staged = userImageDrafts.payload(
+        workbenchDocument,
+        sessionProjects.get(p),
+        sessionThreads.get(p),
+        id,
+        unstarted,
+        imageKeys,
+      );
+      const input =
+        staged.length &&
+        typeof s === "string" &&
+        s.length <= 260000 &&
+        !s.trim()
+          ? ""
+          : text(s, 260000);
       const originInputId =
         inputId === undefined ? randomUUID() : text(inputId, 160);
       const desktopUser =
         browserScope !== undefined && browserControlPeers.has(p);
       const skills = skillReferences(selectedSkills);
-      if (startingSessions.has(p)) throw Error("turn_busy");
-      const unstarted = unstartedSessions.has(p);
       if (draftPermission !== undefined && !unstarted)
         throw Error("invalid_session_request");
       if (unstarted) startingSessions.add(p);
@@ -1096,7 +1223,8 @@ function routes() {
           }
         }
         await p.ask({
-          method: "start",
+          method: staged.length ? "start_images" : "start",
+          ...(staged.length ? { images: staged } : {}),
           ...(desktopUser ? { desktop_user: true } : {}),
           input_id: originInputId,
           text: input,
@@ -1428,6 +1556,7 @@ function createWindow() {
   w.webContents.on("did-start-navigation", (event) => {
     if (event.isMainFrame && !event.isSameDocument) {
       const departed = workbenchDocument++;
+      userImageDrafts.clear(departed);
       void localTerminals.drain(departed);
       browserPreviews.drain(departed);
       cancelProjectFileQuery();
@@ -1448,6 +1577,7 @@ function createWindow() {
   });
   w.on("closed", () => {
     protectedKeyInput = undefined;
+    userImageDrafts.clear(workbenchDocument);
     win = null;
     void shutdown();
   });

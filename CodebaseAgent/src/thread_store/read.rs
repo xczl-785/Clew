@@ -148,7 +148,8 @@ fn display_snapshot(path: &Path, bytes: &[u8]) -> Result<ThreadDisplaySnapshot, 
     let initial_task = records.iter().find_map(|record| match &record.event {
         ThreadEvent::UserMessage { content }
         | ThreadEvent::UserMessageSubmitted { content, .. }
-        | ThreadEvent::SkillUserMessageSubmitted { content, .. } => Some(content.clone()),
+        | ThreadEvent::SkillUserMessageSubmitted { content, .. }
+        | ThreadEvent::ImageUserMessageSubmitted { content, .. } => Some(content.clone()),
         _ => None,
     });
     Ok(ThreadDisplaySnapshot {

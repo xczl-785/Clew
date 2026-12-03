@@ -69,6 +69,12 @@ enum Query {
         before: Option<usize>,
         limit: Option<usize>,
     },
+    ImageAttachment {
+        repo: PathBuf,
+        id: String,
+        #[serde(rename = "refId")]
+        ref_id: String,
+    },
     Usage {
         repo: PathBuf,
         id: String,
@@ -610,6 +616,13 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
                 "archiveState":catalog::observed_archive_state(&path)}),
             )
         }
+        Query::ImageAttachment { repo, id, ref_id } => {
+            let repo = binding(&repo)?;
+            let path = catalog::selected_path(root, &repo, &id).map_err(error)?;
+            let image = JsonlThreadStore::read_image_attachment(&path, &repo, &id, &ref_id)
+                .map_err(|_| "image_unavailable")?;
+            Ok(json!({"ref":image.reference(), "preview":image.data_url()}))
+        }
         Query::Usage { repo, id } => {
             let (snapshot, _) = root_snapshot(root, &repo, &id)?;
             let usage = &snapshot.usage;
@@ -928,6 +941,7 @@ fn subagent_feedback(
 pub(crate) fn display(i: usize, e: &Entry) -> Value {
     let (kind, text) = match e {
         Entry::UserMessage(t) => ("user", t.clone()),
+        Entry::UserMessageWithImages { content, .. } => ("user", content.clone()),
         Entry::AssistantMessage {
             content,
             delivered: true,
@@ -991,6 +1005,9 @@ pub(crate) fn display(i: usize, e: &Entry) -> Value {
     };
     let mut value =
         json!({"id":format!("history:{i}"),"kind":kind,"text":clip(&text,MAX_VISIBLE_TEXT)});
+    if let Entry::UserMessageWithImages { attachments, .. } = e {
+        value["attachments"] = json!(attachments);
+    }
     let scope = match e {
         Entry::ToolCall(t) => Some((&t.session_id, t.turn_id)),
         Entry::AssistantProcessMessage {
@@ -1902,5 +1919,46 @@ mod reasoning_tests {
                 "unknown"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod user_image_metadata_tests {
+    use super::*;
+    use codebase_agent::user_image::ImageAttachmentRef;
+
+    #[test]
+    fn history_image_projection_is_only_small_owned_metadata() {
+        let reference = ImageAttachmentRef {
+            id: "a".repeat(64),
+            mime: "image/png".into(),
+            width: 2,
+            height: 1,
+            byte_len: 80,
+        };
+        let value = display(
+            3,
+            &Entry::UserMessageWithImages {
+                content: "look at this".into(),
+                attachments: vec![reference.clone()],
+            },
+        );
+        assert_eq!(value["kind"], "user");
+        assert_eq!(value["text"], "look at this");
+        assert_eq!(value["attachments"], json!([reference]));
+        assert!(value.get("preview").is_none());
+        assert!(!value.to_string().contains("base64"));
+        assert!(
+            display(4, &Entry::UserMessage("old text".into()))
+                .get("attachments")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn explicit_image_read_takes_ids_not_a_path_or_uri() {
+        assert!(serde_json::from_value::<Query>(json!({"op":"imageAttachment","repo":"/fixture","id":"thread","refId":"a".repeat(64)})).is_ok());
+        assert!(serde_json::from_value::<Query>(json!({"op":"imageAttachment","repo":"/fixture","id":"thread","path":"/private/data"})).is_err());
+        assert!(serde_json::from_value::<Query>(json!({"op":"imageAttachment","repo":"/fixture","id":"thread","refId":"a".repeat(64),"url":"file:///private/data"})).is_err());
     }
 }

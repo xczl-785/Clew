@@ -76,6 +76,8 @@ type Props = {
   onProject: (id: string) => void;
   onOpenProject: () => void;
   onSkills: () => void;
+  onImages?: () => void;
+  imagesDisabled?: boolean;
   /** Snapshot caret/text at chooser launch, then return a scoped inserter. */
   beginReference: () => (text: string) => void;
   onReferenceError: (error: string) => void;
@@ -315,6 +317,8 @@ export function ComposerToolbar({
   onProject,
   onOpenProject,
   onSkills,
+  onImages,
+  imagesDisabled,
   beginReference,
   onReferenceError,
   resumeTyping,
@@ -716,6 +720,30 @@ export function ComposerToolbar({
         >
           {menu.type === "add" && (
             <div className="compose-popup-rows">
+              {onImages && (
+                <button
+                  data-compose-menu-item
+                  type="button"
+                  data-testid="composer-images-pick"
+                  disabled={imagesDisabled}
+                  onClick={() => {
+                    close(false);
+                    onImages();
+                  }}
+                >
+                  <Icon n="image" size={16} />
+                  <span>
+                    <b>{translate("添加图片", "Add images", "新增圖片")}</b>
+                    <small>
+                      {translate(
+                        "PNG / JPEG，仅发送到当前这一轮",
+                        "PNG / JPEG, sent only with this turn",
+                        "PNG / JPEG，僅傳送至這一輪",
+                      )}
+                    </small>
+                  </span>
+                </button>
+              )}
               <button
                 data-compose-menu-item
                 type="button"

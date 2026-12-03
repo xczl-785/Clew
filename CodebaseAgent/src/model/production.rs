@@ -18,6 +18,9 @@ mod mcp_image_tests;
 #[path = "production_mimo_tests.rs"]
 mod mimo_tests;
 #[cfg(test)]
+#[path = "production_user_image_tests.rs"]
+mod user_image_tests;
+#[cfg(test)]
 mod tests {
     use super::super::configured::wire_tests::{mock, mock_sse_sequence, sse};
     use super::*;
@@ -1357,6 +1360,27 @@ pub enum ProductionModelConfig {
     Siwc(super::SiwcModelConfig),
 }
 impl ProductionModelConfig {
+    pub fn supports_user_image_route(
+        provider: SdkProvider,
+        protocol: ModelProtocol,
+        endpoint: &str,
+        model: &str,
+    ) -> bool {
+        let Ok(mut url) = reqwest::Url::parse(endpoint) else {
+            return false;
+        };
+        if !url.path().ends_with('/') {
+            url.set_path(&format!("{}/", url.path()));
+        }
+        provider == SdkProvider::OpenAI
+            && protocol == ModelProtocol::Responses
+            && url.as_str() == "https://api.openai.com/v1/"
+            && matches!(model, "gpt-6.2-astra" | "gpt-6.2-sol" | "gpt-5.4")
+    }
+    pub fn supports_user_images(&self) -> bool {
+        matches!(self, Self::Sdk(config) if Self::supports_user_image_route(config.provider, config.transport.protocol, &config.transport.base_url, &config.transport.model_name))
+    }
+
     pub fn catalog_target(&self) -> (&str, &ModelAuth) {
         // Account credentials are acquired by the account connection per request.
         // This legacy key projection intentionally contains no token.
@@ -1429,8 +1453,12 @@ impl ProductionModel {
     }
 }
 impl Model for ProductionModel {
+    fn supports_user_images(&self) -> bool {
+        matches!(self, Self::Sdk(model) if super::sdk_stream::supports_user_images(&model.config, model.provider))
+    }
+
     fn supports_tool_images(&self) -> bool {
-        matches!(self, Self::Sdk(model) if model.image_client.is_some())
+        matches!(self, Self::Sdk(model) if super::sdk_stream::supports_mcp_images(&model.config, model.provider))
     }
 
     fn supports_incremental_tool_declarations(&self) -> bool {
@@ -1458,6 +1486,12 @@ impl Model for ProductionModel {
         request: ModelRequest,
         observer: &mut dyn super::ModelContentObserver,
     ) -> Result<ModelSample, ModelError> {
+        if request.has_user_images() && !self.supports_user_images() {
+            return Err(ModelError::new(
+                super::ModelErrorKind::RequestRejected,
+                "selected model does not support user image attachments",
+            ));
+        }
         match self {
             Self::Custom(model) => model.sample_observed(request, observer).await,
             Self::Sdk(model) => model.sample_observed(request, observer).await,
@@ -1476,6 +1510,12 @@ impl Model for ProductionModel {
         &mut self,
         request: ModelRequest,
     ) -> Result<ModelSample, ModelError> {
+        if request.has_user_images() && !self.supports_user_images() {
+            return Err(ModelError::new(
+                super::ModelErrorKind::RequestRejected,
+                "selected model does not support user image attachments",
+            ));
+        }
         match self {
             Self::Custom(model) => model.sample_with_usage(request).await,
             Self::Sdk(model) => model.sample_with_usage(request).await,
@@ -1533,7 +1573,9 @@ impl SdkModel {
         }
         // Redirects must never move an image-bearing body, even if reqwest would
         // drop authorization. Ordinary text requests keep the existing client.
-        let image_client = super::sdk_stream::supports_mcp_images(&config, provider).then(|| {
+        let image_client = (super::sdk_stream::supports_mcp_images(&config, provider)
+            || super::sdk_stream::supports_user_images(&config, provider))
+        .then(|| {
             http_builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .retry(reqwest::retry::never())
@@ -1598,11 +1640,11 @@ impl SdkModel {
                     );
                 }
             })?;
-        let client = if super::sdk_stream::has_mcp_images(&body) {
+        let client = if super::sdk_stream::has_images(&body) {
             self.image_client.as_ref().ok_or_else(|| {
                 ModelError::new(
                     super::ModelErrorKind::RequestRejected,
-                    "unverified MCP image route",
+                    "unverified image route",
                 )
             })?
         } else {

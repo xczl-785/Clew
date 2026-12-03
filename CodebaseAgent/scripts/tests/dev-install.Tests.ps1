@@ -59,6 +59,11 @@ function cargo {
 }
 try {
     [IO.Directory]::CreateDirectory($scriptDir) | Out-Null
+    foreach ($dependency in @('rmcp', 'sse-stream', 'notify', 'png', 'user-images')) {
+        $licenseDir = Join-Path $source ('licenses/' + $dependency)
+        [IO.Directory]::CreateDirectory($licenseDir) | Out-Null
+        [IO.File]::WriteAllText((Join-Path $licenseDir 'LICENSE'), "$dependency license")
+    }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../dev-install.ps1') -Destination $scriptDir
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../installer-language.ps1') -Destination $scriptDir
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../generated') -Destination $scriptDir -Recurse
@@ -78,6 +83,7 @@ try {
         & $installer -InstallRoot $installRoot -NoPathUpdate
         Assert-True ([IO.File]::ReadAllText($destination) -eq 'first version') 'First installation failed.'
         Assert-True ([IO.File]::ReadAllText($helperDestination) -eq 'first version') 'Helper installation failed.'
+        Assert-True ([IO.File]::ReadAllText((Join-Path $installRoot 'bin/licenses/user-images/LICENSE')) -eq 'user-images license') 'Image codec license was not installed.'
         Assert-True ([IO.File]::ReadAllText((Join-Path (Split-Path $helperDestination) 'licenses/dependencies/test-license.txt')) -eq 'fixture licenses/dependencies/test-license.txt') 'Nested license tree was not installed.'
         Assert-True (Test-Path -LiteralPath (Join-Path (Split-Path $helperDestination) 'docs/SOURCES.md')) 'Source inventory was not installed.'
         foreach ($notice in @('LICENSE', 'NOTICE', 'UPSTREAM.md')) {

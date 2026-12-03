@@ -29,6 +29,7 @@ const workingModel = (raw: unknown): WorkingModel | undefined => {
     profile: raw.profile,
     model: raw.model,
     name: raw.name,
+    ...(raw.userImages === true ? { userImages: true as const } : {}),
     reasoning: { mode, ...(effort ? { effort } : {}) },
   };
 };

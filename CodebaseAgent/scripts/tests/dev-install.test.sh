@@ -10,6 +10,10 @@ trap 'rm -rf -- "$test_root"' EXIT
 source_root="$test_root/source with spaces"
 install_root="$test_root/installation with spaces"
 mkdir -p "$source_root/scripts" "$test_root/tools"
+for dependency in rmcp sse-stream notify png user-images; do
+    mkdir -p "$source_root/licenses/$dependency"
+    printf '%s' "$dependency license" > "$source_root/licenses/$dependency/LICENSE"
+done
 mkdir -p "$source_root/crates/coding-patch"
 for notice in LICENSE NOTICE UPSTREAM.md; do
     printf 'coding-patch %s' "$notice" > "$source_root/crates/coding-patch/$notice"
@@ -51,6 +55,7 @@ destination="$install_root/bin/codebase-agent"
 cd "$test_root"
 bash "$installer" --install-root "$install_root"
 [[ $("$destination") == first && -x "$destination" ]]
+[[ $(cat "$install_root/bin/licenses/user-images/LICENSE") == 'user-images license' ]]
 for notice in LICENSE NOTICE UPSTREAM.md; do
     [[ $(cat "$install_root/bin/licenses/coding-patch/$notice") == "coding-patch $notice" ]]
 done

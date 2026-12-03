@@ -310,6 +310,10 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
         self.agent.approval_broker().map(ApprovalPort)
     }
 
+    pub(crate) fn supports_user_images(&self) -> bool {
+        self.agent.supports_user_images()
+    }
+
     pub(crate) fn skills_session(&self) -> Option<codebase_agent::skills::SkillsSession> {
         self.agent.skills_session()
     }

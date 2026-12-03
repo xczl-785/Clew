@@ -52,6 +52,12 @@ WorldStateCompactionCheckpoint在一条记录内保存摘要、Skills清单、�
 
 日志读取继续支持schema 1／2及已有checkpoint；缺少宿主上下文基线时，下一真实请求建立完整状态，不从旧描述推导当前权限。此日志兼容不包括为缺少权限旁路元数据的旧根Thread自动补齐或迁移。旧读取器遇到world_state、world_state_compaction_checkpoint等未知事件必须明确拒绝。同步与身份规则唯一见[World State契约](WORLD_STATE_CONTRACT.md)。
 
+### 用户图片引用
+
+含图用户事件仍是一次输入提交，保存 `input_id`、原文字、已有技能选择和有界图片引用（SHA-256、MIME、尺寸、长度），不把 data URL 或文件来源路径写进日志。Thread 私有图片以先写并同步字节、后提交引用的顺序处理；普通历史只投影 metadata，显式预览按项目、Thread 和同一记录引用读取并复验。丢失或损坏字节只使图片不可见。失败/不确定同步不删除可能被引用的字节；原有归档保留，永久删除沿 Thread 清理，不删用户源文件。
+
+自动压缩可在 checkpoint 保存本轮必须保留的原输入与同一已提交引用，不重复保存图片字节或伪装为另一次用户消息。冷重开保留可视历史，不重发旧图片；实际模型可见范围见[模型协议](MODEL_PROTOCOL_CONTRACT.md#用户图片请求)。
+
 ### 过程回复的持久来源
 
 过程回复沿完整助手消息或工具批次的 `AssistantState` 保存，不新增重复的 History 消息或独立过程日志。Responses Off 的明确 commentary 保存为 `process_messages`，旧日志缺失该字段时默认为空；Native 从原生 message/phase 投影，Chat 从工具批次的助手正文投影。内部 reasoning 不进入此展示投影。

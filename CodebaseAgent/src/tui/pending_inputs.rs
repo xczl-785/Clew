@@ -316,7 +316,9 @@ impl PendingInputs {
                     input: item.input.clone(),
                 }
             }
-            SteerError::ActiveTurnNotSteerable { .. } | SteerError::DuplicateInput => return None,
+            SteerError::ActiveTurnNotSteerable { .. }
+            | SteerError::DuplicateInput
+            | SteerError::ImagesRequireNewTurn => return None,
         };
         item.retried = true;
         item.status = PendingStatus::AwaitingRecord;

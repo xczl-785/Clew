@@ -21,8 +21,21 @@ pub(super) fn restore_history(
     let mut responses_state_seen = false;
     let mut discovery_seen = false;
     let mut world_state_baseline = latest_world_state(&history);
+    let mut submitted_images = Vec::<super::PreservedImageInput>::new();
 
     for record in records {
+        super::images::validate_event(&record.event)?;
+        if let ThreadEvent::ImageUserMessageSubmitted {
+            content,
+            image_attachments,
+            ..
+        } = &record.event
+        {
+            submitted_images.push(super::PreservedImageInput {
+                content: content.clone(),
+                attachments: image_attachments.clone(),
+            });
+        }
         if let ThreadEvent::WorldState { update } = &record.event {
             ensure_world_state_update(world_state_baseline.as_ref(), update)?;
             world_state_baseline = Some(update.snapshot.clone());
@@ -126,6 +139,60 @@ pub(super) fn restore_history(
                 }
                 active_turn = None;
                 pending.clear();
+            }
+            ThreadEvent::ImageCompactionCheckpoint {
+                compacted_through_sequence,
+                summary,
+                model_context,
+                pending_collaboration,
+                skill_usage,
+                world_state,
+                preserved_images,
+            } => {
+                if responses_state_seen && model_context.is_none() {
+                    return Err(ThreadStoreError::ResponsesCompactionUnsupported);
+                }
+                if preserved_images
+                    .iter()
+                    .any(|input| !submitted_images.contains(input))
+                {
+                    return Err(ThreadStoreError::InvalidRecord);
+                }
+                ensure_valid_checkpoint(record, *compacted_through_sequence, summary)?;
+                if model_context.is_some() {
+                    let mut prefix = history.clone();
+                    replay_turn(
+                        &mut prefix,
+                        &pending,
+                        &mut call_ids,
+                        &mut next_call_id,
+                        false,
+                    )?;
+                    if prefix.has_pending_calls() {
+                        return Err(ThreadStoreError::IncompleteTurn);
+                    }
+                    responses_state_seen = false;
+                }
+                history.replace_with_compaction_summary_and_skills(
+                    summary.clone(),
+                    skill_usage.clone(),
+                );
+                world_state_baseline = world_state.clone();
+                if let Some(state) = world_state {
+                    history.append_world_state(state.full_update());
+                }
+                for message in pending_collaboration {
+                    history.append_user_message(message.model_content());
+                }
+                for input in preserved_images {
+                    history.append_user_message_with_images(
+                        input.content.clone(),
+                        input.attachments.clone(),
+                    );
+                }
+                pending.clear();
+                call_ids.clear();
+                next_call_id = 1;
             }
             ThreadEvent::WorldStateCompactionCheckpoint {
                 compacted_through_sequence,
@@ -314,6 +381,16 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
             | ThreadEvent::UserMessageSubmitted { content, .. } => {
                 entries.push(ThreadDisplayEntry::UserMessage(content.clone()))
             }
+            ThreadEvent::ImageUserMessageSubmitted {
+                content,
+                image_attachments,
+                ..
+            } => {
+                entries.push(ThreadDisplayEntry::UserMessageWithImages {
+                    content: content.clone(),
+                    attachments: image_attachments.clone(),
+                });
+            }
             ThreadEvent::CollaborationMessage { message } => {
                 entries.push(ThreadDisplayEntry::CollaborationMessage(message.clone()))
             }
@@ -402,7 +479,8 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
             }
             ThreadEvent::TurnCancelled => entries.push(ThreadDisplayEntry::TurnCancelled),
             ThreadEvent::Interrupted { .. } => entries.push(ThreadDisplayEntry::Interrupted),
-            ThreadEvent::WorldStateCompactionCheckpoint { .. }
+            ThreadEvent::ImageCompactionCheckpoint { .. }
+            | ThreadEvent::WorldStateCompactionCheckpoint { .. }
             | ThreadEvent::CompactionCheckpoint { .. }
             | ThreadEvent::SkillsCompactionCheckpoint { .. }
             | ThreadEvent::CollaborationCompactionCheckpoint { .. } => {
@@ -481,6 +559,13 @@ fn replay_turn(
             | ThreadEvent::SkillUserMessageSubmitted { content, .. }
             | ThreadEvent::UserMessageSubmitted { content, .. } => {
                 history.append_user_message(content.clone())
+            }
+            ThreadEvent::ImageUserMessageSubmitted {
+                content,
+                image_attachments,
+                ..
+            } => {
+                history.append_user_message_with_images(content.clone(), image_attachments.clone());
             }
             ThreadEvent::CollaborationMessage { message } => {
                 history.append_user_message(message.model_content())
@@ -630,6 +715,7 @@ fn replay_turn(
             | ThreadEvent::Interrupted { .. }
             | ThreadEvent::SkillsDiscoveryDirectory { .. }
             | ThreadEvent::SkillsCompactionCheckpoint { .. }
+            | ThreadEvent::ImageCompactionCheckpoint { .. }
             | ThreadEvent::WorldStateCompactionCheckpoint { .. }
             | ThreadEvent::CompactionCheckpoint { .. }
             | ThreadEvent::CollaborationCompactionCheckpoint { .. }

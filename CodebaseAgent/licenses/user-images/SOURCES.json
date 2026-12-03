@@ -1,0 +1,61 @@
+{
+  "scope": "New Cargo codec dependency closure in user image support; PNG stays in licenses/png.",
+  "licenses": [
+    {
+      "crate": "image",
+      "version": "0.25.10",
+      "selectedLicense": "MIT",
+      "upstreamLicenseFile": "LICENSE-MIT",
+      "licenseSha256": "c77a4cf9da729987d0fe7ccd811e3bd27393914ddf3d23467c18cc22954513b3",
+      "registry": "https://crates.io/crates/image/0.25.10"
+    },
+    {
+      "crate": "zune-core",
+      "version": "0.5.4",
+      "selectedLicense": "MIT",
+      "upstreamLicenseFile": "LICENSE-MIT",
+      "licenseSha256": "d30047bca3b516639339a3c279bb84c3483124fb5a9dafe3c75056a85090e745",
+      "registry": "https://crates.io/crates/zune-core/0.5.4"
+    },
+    {
+      "crate": "zune-jpeg",
+      "version": "0.5.15",
+      "selectedLicense": "MIT",
+      "upstreamLicenseFile": "LICENSE-MIT",
+      "licenseSha256": "d30047bca3b516639339a3c279bb84c3483124fb5a9dafe3c75056a85090e745",
+      "registry": "https://crates.io/crates/zune-jpeg/0.5.15"
+    },
+    {
+      "crate": "bytemuck",
+      "version": "1.25.2",
+      "selectedLicense": "MIT",
+      "upstreamLicenseFile": "LICENSE-MIT",
+      "licenseSha256": "9df9ba60a11af705f2e451b53762686e615d86f76b169cf075c3237730dbd7e2",
+      "registry": "https://crates.io/crates/bytemuck/1.25.2"
+    },
+    {
+      "crate": "byteorder-lite",
+      "version": "0.1.0",
+      "selectedLicense": "MIT",
+      "upstreamLicenseFile": "LICENSE-MIT",
+      "licenseSha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f",
+      "registry": "https://crates.io/crates/byteorder-lite/0.1.0"
+    },
+    {
+      "crate": "moxcms",
+      "version": "0.8.1",
+      "selectedLicense": "BSD-3-Clause",
+      "upstreamLicenseFile": "LICENSE.md",
+      "licenseSha256": "2aa92cada6431e75615e3fe6cb1a9082c98f777d48ae1c087c0da0e37f7b8bff",
+      "registry": "https://crates.io/crates/moxcms/0.8.1"
+    },
+    {
+      "crate": "pxfm",
+      "version": "0.1.30",
+      "selectedLicense": "BSD-3-Clause",
+      "upstreamLicenseFile": "LICENSE.md",
+      "licenseSha256": "2aa92cada6431e75615e3fe6cb1a9082c98f777d48ae1c087c0da0e37f7b8bff",
+      "registry": "https://crates.io/crates/pxfm/0.1.30"
+    }
+  ]
+}

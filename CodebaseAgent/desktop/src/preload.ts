@@ -11,6 +11,11 @@ import { checkedLastView } from "./continuity.ts";
 const call = (name: string, ...args: unknown[]) =>
   ipcRenderer.invoke("cba:" + name, ...args);
 const api: DesktopAPI = {
+  pickImages: (...args) => call("pickImages", ...args),
+  prepareImage: (...args) => call("prepareImage", ...args),
+  attachmentPreview: (...args) => call("attachmentPreview", ...args),
+  reattachImage: (...args) => call("reattachImage", ...args),
+  releaseImages: (...args) => call("releaseImages", ...args),
   browserPreviewOpen: (...args) => call("browserPreviewOpen", ...args),
   browserPreviewNavigate: (...args) => call("browserPreviewNavigate", ...args),
   browserPreviewPresent: (...args) => call("browserPreviewPresent", ...args),

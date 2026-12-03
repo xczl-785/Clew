@@ -63,7 +63,7 @@ pub(super) fn configured_request_body(
     config: &super::ConfiguredModelConfig,
     model: &str,
 ) -> Result<Value, ModelError> {
-    configured_request_body_for_service(request, config, model, None, false)
+    configured_request_body_for_service(request, config, model, None, false, false)
 }
 
 pub(super) fn fixed_request_body(
@@ -72,8 +72,16 @@ pub(super) fn fixed_request_body(
     model: &str,
     provider: super::SdkProvider,
     include_mcp_images: bool,
+    include_user_images: bool,
 ) -> Result<Value, ModelError> {
-    configured_request_body_for_service(request, config, model, Some(provider), include_mcp_images)
+    configured_request_body_for_service(
+        request,
+        config,
+        model,
+        Some(provider),
+        include_mcp_images,
+        include_user_images,
+    )
 }
 
 fn configured_request_body_for_service(
@@ -82,6 +90,7 @@ fn configured_request_body_for_service(
     model: &str,
     provider: Option<super::SdkProvider>,
     include_mcp_images: bool,
+    include_user_images: bool,
 ) -> Result<Value, ModelError> {
     let deepseek = provider == Some(super::SdkProvider::DeepSeek);
     let mimo = matches!(
@@ -94,10 +103,11 @@ fn configured_request_body_for_service(
         config.reasoning.policy.may_reason().then(|| {
             provider.map_or_else(|| config.responses_scope(), |p| p.responses_scope(config))
         });
-    let input = super::history_projection::responses_request_input_with_mcp_images(
+    let input = super::history_projection::responses_request_input_with_images(
         request,
         scope.as_ref(),
         include_mcp_images,
+        include_user_images,
     )?;
     let mut body = request_body_from_input(
         request,

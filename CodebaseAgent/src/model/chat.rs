@@ -62,6 +62,9 @@ pub(super) fn to_genai_request_with_reasoning(
                 }
             }
             Entry::User(text) => messages.push(ChatMessage::user(text)),
+            Entry::UserImages { text, count, .. } => messages.push(ChatMessage::user(
+                super::history_projection::unavailable_images_text(&text, count),
+            )),
             Entry::Output {
                 id, name, content, ..
             } => messages.push(ChatMessage::from(
