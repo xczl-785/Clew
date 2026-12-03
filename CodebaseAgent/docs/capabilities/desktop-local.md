@@ -56,12 +56,13 @@ Mac 阶段对照包括[项目和会话表单](evidence/codex-main-visual-stage3a
 
 从旧弹窗迁到独立设置页的 Mac 前后对照见[设置对齐阶段记录](evidence/desktop-settings-parity.md)。
 
-## 工作树审阅
+## 右侧工作区和审阅
 
-- Git 根目录可审阅整个本地工作树相对 HEAD 的改动，含暂存、未暂存和新文件；尚无首个提交时也显示实际工作树内容。不是[单轮编辑净差异](coding-edits.md)。标明二进制、截断、失效或非 Git；上限为 1,200 路径、单个 diff 192 KiB、画面每页 150 行。
-- 按行反馈只加入当前会话草稿，不发送或写工作树。可显式在固定的文本编辑器中打开合格文件，不执行文件关联程序；Git 读取禁外部 diff、textconv 和清理过滤器。只接入已有工作树，不创建工作树、提交、合并或删除，也不给渲染器通用 shell 或文件访问。
+- 会话标题栏可独立打开或收起右侧工作区。首次是新标签页；＋可再打开或切回首页。实际目标重复打开会聚焦既有标签；可切换或逐个关闭，关完回首页。隐藏整栏保留当前活动页与位置。宽窗可拖动分隔线调宽、两侧分别滚动；窄窗或主动扩大时右侧为覆盖层，关闭回到原对话，等待审批只提示返回原入口。
+- 首页只提供已实现的「更改」，并能搜当前工作树已列出的变更文件。工具栏「更改」直接打开工作树差异，可查看整个工作目录相对 HEAD 的改动，含暂存、未暂存、新文件及用户原有改动；尚无首个提交时也显示实际内容。标明二进制、截断、失效或非 Git；清单上限 1,200 路径，单 diff 192 KiB，每页 150 行。
+- 有精确回执的[单轮编辑净差异](coding-edits.md)从原消息打开到独立只读标签，永远不回退成当前工作树差异。标签、文件和位置按已登记工作目录及会话分别保存于本窗口，不跨工作树或会话复用。工作树按行反馈只加入当前原会话的可编辑草稿，归档不允许加入；不会发送或写工作树。可显式在固定文本编辑器中打开合格文件；Git 读取禁外部 diff、textconv 和清理过滤器，不运行文件关联程序或其他命令。
 
-**证据：** [工作树审阅](evidence/codex-main-visual-stage4.md)、[`workspace-review.test.mjs`](../../desktop/test/workspace-review.test.mjs) 中的 `reads do not execute repository's external diff or clean filter`、`before the first commit review compares the working file, not just staged bytes`。
+**证据：** [右侧工作区](evidence/desktop-right-workspace.md)、[此前工作树审阅](evidence/codex-main-visual-stage4.md)、[读取只读边界](../../desktop/test/workspace-review.test.mjs)。
 
 ## 平台、证据与回归
 

@@ -2,6 +2,7 @@ import { useI18n } from "./i18n";
 import { useActivityText } from "./activity-copy";
 import type { Item } from "./session";
 import { elapsedLabel, patchView, toolStatusLabel } from "./activity";
+import { turnReview, type TurnReview } from "./TurnReview";
 import "./activity.css";
 export { elapsedLabel, toolStatusLabel };
 const sources: Record<string, string> = {
@@ -30,12 +31,26 @@ function Raw({ text, label }: { text: string; label: string }) {
     </section>
   );
 }
-export function ActivityDetails({ item }: { item: Item }) {
+export function ActivityDetails({
+  item,
+  onTurnReview,
+}: {
+  item: Item;
+  onTurnReview?: (value: TurnReview) => void;
+}) {
   const b = useActivityText(),
     t = useI18n();
   const a = item.activity,
     p = item.patch ?? patchView(item.text, a?.arguments || "", item.detail),
     r = a?.approval;
+  const report = onTurnReview
+    ? turnReview(
+        JSON.stringify([item.turnKey, item.id]),
+        item.text,
+        p,
+        item.turnKey,
+      )
+    : null;
   return (
     <>
       {a?.arguments && <Raw label={b("调用参数")} text={a.arguments} />}
@@ -84,6 +99,20 @@ export function ActivityDetails({ item }: { item: Item }) {
       {p && (p.confirmed || p.paths.length > 0) && (
         <section className="activity-section" aria-label={b("本轮改动")}>
           <h4>{p.confirmed ? b("补丁改动") : b("请求修改的路径")}</h4>
+          {report && onTurnReview && (
+            <button
+              className="link"
+              type="button"
+              data-testid="open-turn-workspace"
+              onClick={() => onTurnReview(report)}
+            >
+              {t(
+                "在工作区查看本轮改动",
+                "Open this turn in workspace",
+                "在工作區查看本輪變更",
+              )}
+            </button>
+          )}
           {!!p.paths.length && (
             <ul>
               {p.paths.map((path) => (

@@ -1,0 +1,356 @@
+// Real Electron and shared Rust, disposable Git worktrees + loopback fixture.
+import assert from "node:assert/strict";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+import { _electron } from "playwright-core";
+import { afterText, newFixture, question, receipt } from "./fixture.mjs";
+assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+const desktop = fileURLToPath(new URL("../..", import.meta.url));
+const f = await newFixture();
+const out = process.env.CBA_RENDERER_OUTPUT;
+const errors = [];
+let app, page;
+const by = (id) => page.getByTestId(id);
+const panel = () => by("right-workspace");
+const tab = (title) => panel().getByRole("tab", { name: title, exact: true });
+const active = (title) =>
+  panel().getByRole("tab", { name: title, selected: true, exact: true });
+const closeTab = (title) =>
+  panel().getByRole("button", { name: "关闭此标签页: " + title, exact: true });
+const plus = () =>
+  panel().getByRole("button", { name: "新标签页", exact: true });
+const composer = () => by("composer-input");
+const code = () => panel().getByLabel("文件差异", { exact: true });
+const repo = (file) => path.join(f.repo, file);
+const cases = [];
+function mark(name) {
+  cases.push(name);
+  console.log("PASS", name);
+}
+async function shot(name) {
+  if (!out) return;
+  await mkdir(out, { recursive: true });
+  await page.screenshot({
+    path: path.join(out, name + ".png"),
+    animations: "disabled",
+  });
+}
+async function setView(width, color) {
+  await app.evaluate(
+    ({ BrowserWindow }, width) =>
+      BrowserWindow.getAllWindows()[0].setContentSize(width, 840),
+    width,
+  );
+  await page.emulateMedia({ colorScheme: color });
+  await page.waitForFunction((wish) => innerWidth === wish, width);
+}
+async function note(text) {
+  await panel()
+    .getByRole("button", { name: /给第 .*行写反馈/ })
+    .first()
+    .click();
+  await panel().getByRole("textbox", { name: /反馈/ }).fill(text);
+  await panel()
+    .getByRole("button", { name: "加入对话草稿", exact: true })
+    .click();
+}
+const selectedFile = (file) =>
+  panel().getByTestId("review-file").filter({ hasText: file });
+try {
+  app = await _electron.launch({
+    executablePath: createRequire(import.meta.url)("electron"),
+    args: [
+      desktop,
+      "--user-data-dir=" + f.userData,
+      "--disable-background-timer-throttling",
+      "--disable-renderer-backgrounding",
+      "--disable-backgrounding-occluded-windows",
+    ],
+    env: f.env,
+    cwd: f.repo,
+  });
+  page = await app.firstWindow();
+  page.setDefaultTimeout(12000);
+  page.on("pageerror", (e) => errors.push(e.message));
+  await app.evaluate(
+    ({ app, BrowserWindow, dialog }, f) => {
+      assertIsolated(app.getPath("userData"), f.userData);
+      BrowserWindow.getAllWindows()[0].hide();
+      let picks = 0;
+      dialog.showOpenDialog = async () => ({
+        filePaths: [picks++ ? f.worktree : f.repo],
+        canceled: false,
+      });
+      function assertIsolated(path, expected) {
+        if (path !== expected) throw Error("not isolated");
+      }
+    },
+    { userData: f.userData, repo: f.repo, worktree: f.worktree },
+  );
+  await setView(1320, "light");
+  await by("project-open").click();
+  await composer().fill("Workspace scope A");
+  await by("send").click();
+  await page.getByText(receipt, { exact: true }).waitFor();
+  await composer().fill("unsent draft A");
+  const toggle = by("right-workspace-toggle");
+  await toggle.click();
+  await active("新标签页").waitFor();
+  assert.equal(
+    await panel().evaluate((d) => d.open && !d.matches(":modal")),
+    true,
+  );
+  assert.deepEqual(
+    await panel().locator(".right-workspace-launches button").allTextContents(),
+    ["更改"],
+  );
+  await shot("01-wide-home");
+  const split = await panel().evaluate((e) => e.offsetWidth);
+  await panel()
+    .getByRole("button", { name: "扩大工作区", exact: true })
+    .click();
+  assert.equal(
+    await panel().evaluate((d) => d.matches(":modal") && d.offsetWidth > 500),
+    true,
+  );
+  await shot("01a-expanded-home");
+  await panel()
+    .getByRole("button", { name: "还原工作区", exact: true })
+    .click();
+  assert.equal(await panel().evaluate((e) => e.offsetWidth), split);
+  await closeTab("新标签页").click();
+  await active("新标签页").waitFor();
+  assert.equal(await panel().isVisible(), true);
+  const handle = page.getByRole("separator", { name: "审阅面板宽度" });
+  const width = await panel().evaluate((e) => e.offsetWidth);
+  await handle.focus();
+  await handle.press("ArrowLeft");
+  await page.waitForFunction(
+    (width) => document.querySelector(".right-workspace").offsetWidth > width,
+    width,
+  );
+  mark(
+    "generic toggle opens real landing; close last resets landing; keyboard resizes split",
+  );
+
+  await panel()
+    .getByRole("searchbox", { name: "查找改动文件" })
+    .fill("untracked-large");
+  await panel()
+    .getByRole("button", { name: "untracked-large.txt", exact: true })
+    .click();
+  await active("更改").waitFor();
+  await code().waitFor();
+  assert.equal(
+    await selectedFile("untracked-large.txt").getAttribute("aria-pressed"),
+    "true",
+  );
+  await code().evaluate(
+    (e) => (e.scrollTop = Math.min(180, e.scrollHeight - e.clientHeight)),
+  );
+  await page.waitForFunction(
+    () => document.querySelector(".review-code").scrollTop > 0,
+  );
+  const y = await code().evaluate((e) => e.scrollTop);
+  await plus().click();
+  await active("新标签页").waitFor();
+  await plus().click();
+  assert.equal(await tab("新标签页").count(), 1);
+  await tab("新标签页").press("ArrowRight");
+  await code().waitFor();
+  assert.equal(await code().evaluate((e) => e.scrollTop), y);
+  await toggle.click();
+  await panel().waitFor({ state: "hidden" });
+  await toggle.click();
+  await active("更改").waitFor();
+  assert.equal(
+    await selectedFile("untracked-large.txt").getAttribute("aria-pressed"),
+    "true",
+  );
+  assert.equal(await code().evaluate((e) => e.scrollTop), y);
+  await by("review-toggle").click();
+  assert.equal(await tab("更改").count(), 1);
+  assert.equal(
+    await active("更改").evaluate((e) => e === document.activeElement),
+    true,
+  );
+  await closeTab("新标签页").click();
+  await active("更改").waitFor();
+  assert.equal(await tab("新标签页").count(), 0);
+  await plus().click();
+  await active("新标签页").waitFor();
+  await closeTab("新标签页").click();
+  await active("更改").waitFor();
+  await shot("02-wide-worktree");
+  await note("inspect later");
+  assert.match(
+    await composer().inputValue(),
+    /unsent draft A[\s\S]*untracked-large\.txt[\s\S]*inspect later/,
+  );
+  assert.equal(
+    f.seen.length,
+    1,
+    "workspace feedback incorrectly sent the draft",
+  );
+  mark(
+    "search reads real changed paths; target de-dup, switching/hiding/cross-tab close, scroll and scoped line feedback",
+  );
+
+  // Split → overlay must leave conversation geometry/draft and approvals safe.
+  const beforeDraft = await composer().inputValue();
+  await toggle.click();
+  await setView(690, "dark");
+  const drawerClose = page.getByRole("button", {
+    name: "关闭侧栏",
+    exact: true,
+  });
+  if (await drawerClose.isVisible()) await drawerClose.click();
+  const geometry = await composer().boundingBox();
+  await toggle.click();
+  await active("更改").waitFor();
+  assert.equal(await panel().evaluate((d) => d.matches(":modal")), true);
+  assert.deepEqual(await composer().boundingBox(), geometry);
+  await plus().click();
+  await active("新标签页").waitFor();
+  await shot("03-narrow-home-dark");
+  await page.keyboard.press("Escape");
+  await panel().waitFor({ state: "hidden" });
+  await page.waitForFunction(
+    () =>
+      document.activeElement?.getAttribute("data-testid") ===
+      "right-workspace-toggle",
+  );
+  assert.equal(await composer().inputValue(), beforeDraft);
+  assert.deepEqual(await composer().boundingBox(), geometry);
+  await setView(1320, "light");
+  if (!(await by("new-thread").first().isVisible()))
+    await page.getByRole("button", { name: "切换侧栏", exact: true }).click();
+  await by("new-thread").first().click();
+  await toggle.click();
+  await active("新标签页").waitFor();
+  assert.equal(
+    await tab("更改").count(),
+    0,
+    "another conversation inherited worktree UI state",
+  );
+  await toggle.click();
+  mark(
+    "narrow overlay keeps chat size, draft and focus; new conversation isolates pages",
+  );
+
+  await composer().fill(question);
+  await by("send").click();
+  await by("approve-once").waitFor();
+  await setView(690, "light");
+  if (await drawerClose.isVisible()) await drawerClose.click();
+  await toggle.click();
+  await panel()
+    .getByRole("button", { name: /等待审批.*返回对话/ })
+    .click();
+  await panel().waitFor({ state: "hidden" });
+  assert.notEqual(await readFile(repo("review.txt"), "utf8"), afterText);
+  await setView(1320, "light");
+  if (!(await by("new-thread").first().isVisible()))
+    await page.getByRole("button", { name: "切换侧栏", exact: true }).click();
+  await by("approve-once").click();
+  await page.getByText(receipt, { exact: true }).waitFor();
+  assert.equal(await readFile(repo("review.txt"), "utf8"), afterText);
+  // New unrelated worktree edit must appear in workspace changes, never in recorded turn report.
+  const after = "A later worktree-only edit.\n";
+  await writeFile(repo("review.txt"), after);
+  const call = page.locator(".timeline details.message-activity").first();
+  await call.locator("summary").click();
+  await by("open-turn-workspace").click();
+  await active("本轮改动").waitFor();
+  const report = panel().getByLabel("本轮差异文本", { exact: true });
+  await report.waitFor();
+  const captured = await report.textContent();
+  assert(captured?.includes(afterText.trim()));
+  assert(!captured?.includes("later worktree-only"));
+  await by("review-toggle").click();
+  await selectedFile("review.txt").click();
+  await code()
+    .getByText(/later worktree-only/)
+    .waitFor();
+  await tab("本轮改动").click();
+  assert.equal(await report.textContent(), captured);
+  await by("open-turn-workspace").click();
+  assert.equal(await tab("本轮改动").count(), 1);
+  await shot("04-recorded-turn-alongside-worktree");
+  await closeTab("本轮改动").click();
+  await active("更改").waitFor();
+  mark(
+    "exact recorded report coexists with repo review; reopening does not recompute from later worktree state",
+  );
+  await by("settings").click();
+  await by("settings-page").waitFor();
+  await by("settings-back").click();
+  await active("更改").waitFor();
+  assert.equal(
+    await selectedFile("review.txt").getAttribute("aria-pressed"),
+    "true",
+  );
+
+  await by("project-open").click();
+  await page.getByRole("heading", { name: "新对话", exact: true }).waitFor();
+  await by("right-workspace-toggle").click();
+  await active("新标签页").waitFor();
+  assert.equal(
+    await tab("更改").count(),
+    0,
+    "a separate linked worktree inherited the prior selection",
+  );
+  await by("right-workspace-toggle").click();
+  const nav = page.getByRole("navigation", { name: "项目与会话" });
+  await nav.getByText(question, { exact: true }).click();
+  await by("right-workspace-toggle").click();
+  await active("更改").waitFor();
+  assert.equal(
+    await selectedFile("review.txt").getAttribute("aria-pressed"),
+    "true",
+  );
+
+  await page.getByRole("button", { name: "整理当前会话", exact: true }).click();
+  await page.getByRole("menuitem", { name: "归档会话", exact: true }).click();
+  await page.getByRole("heading", { name: "新对话", exact: true }).waitFor();
+  await by("settings").click();
+  const settings = by("settings-page");
+  await settings
+    .locator('[aria-controls="cba-settings-panel-archives"]')
+    .click();
+  await by("settings-archive-project").selectOption({
+    label: path.basename(f.repo),
+  });
+  await by("settings-archive-list")
+    .getByRole("listitem")
+    .filter({ hasText: question })
+    .getByTestId("settings-archive-open")
+    .click();
+  await by("archived-readonly").waitFor();
+  await by("review-toggle").click();
+  await selectedFile("review.txt").click();
+  await code().waitFor();
+  assert.equal(
+    await panel()
+      .getByRole("button", { name: /给第 .*行写反馈/ })
+      .count(),
+    0,
+  );
+  assert.equal(await composer().isDisabled(), true);
+  assert.equal(await by("send").isDisabled(), true);
+  assert.equal(await readFile(repo("review.txt"), "utf8"), after);
+  mark(
+    "settings preserves the workspace; worktree scope isolated; archived review is readable but cannot add feedback or send",
+  );
+  assert.deepEqual(errors, []);
+  assert.deepEqual(f.errors, []);
+  console.log(JSON.stringify(cases));
+} catch (error) {
+  if (page) await shot("failure").catch(() => {});
+  throw error;
+} finally {
+  if (app) await app.close();
+  await f.clean();
+}

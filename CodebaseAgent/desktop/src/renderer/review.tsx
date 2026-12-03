@@ -1,4 +1,11 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { Patch, Project, Review } from "../shared";
 import { Icon, IB } from "./parts";
 import "./review-polish.css";
@@ -111,32 +118,47 @@ function ReviewEmpty({
   );
 }
 type LineNote = { row: number; line: string; body: string; file: string };
+export type ReviewPosition = {
+  file?: string | null;
+  range?: number;
+  wrap?: boolean;
+  showFiles?: boolean;
+  codeTop?: number;
+  codeLeft?: number;
+  bodyTop?: number;
+  note?: LineNote | null;
+};
 
 export function ReviewPane({
   project,
-  close,
+  active,
+  position,
+  selectedTarget,
+  onSelectedTarget,
   onNote,
-  inert,
 }: {
   project: Project;
-  close: () => void;
-  inert?: boolean;
-  onNote: (s: string) => void;
+  active: boolean;
+  position: ReviewPosition;
+  selectedTarget?: { path: string };
+  onSelectedTarget: () => void;
+  onNote?: (s: string) => boolean;
 }) {
   const tx = useExecutionText();
   const t = useI18n();
   const [refresh, tick] = useState(0);
   const [review, rev] = useState<Review | null>(null);
-  const [file, pick] = useState<string | null>(null);
+  const [file, pick] = useState<string | null>(position.file ?? null);
   const [patch, setPatch] = useState<Patch | null>(null);
   const [listProblem, failList] = useState("");
   const [patchProblem, failPatch] = useState("");
   const [editorProblem, failEditor] = useState("");
   const [editorPending, setEditorPending] = useState(false);
-  const [range, setRange] = useState(0);
-  const [note, noteAt] = useState<LineNote | null>(null);
-  const [showFiles, show] = useState(true);
-  const [wrap, setWrap] = useState(false);
+  const [range, setRange] = useState(position.range ?? 0);
+  const [note, noteAt] = useState<LineNote | null>(position.note ?? null);
+  const [showFiles, show] = useState(position.showFiles ?? true);
+  const [wrap, setWrap] = useState(position.wrap ?? false);
+  const body = useRef<HTMLDivElement>(null);
   const code = useRef<HTMLDivElement>(null);
   const noteAnchor = useRef<HTMLButtonElement | null>(null);
   const noteInput = useRef<HTMLTextAreaElement | null>(null);
@@ -175,6 +197,17 @@ export function ReviewPane({
     };
   }, [project.id, file, refresh]);
 
+  useEffect(() => {
+    Object.assign(position, { file, range, note, showFiles, wrap });
+  }, [position, file, range, note, showFiles, wrap]);
+
+  useEffect(() => {
+    if (selectedTarget) {
+      select(selectedTarget.path);
+      onSelectedTarget();
+    }
+  }, [selectedTarget]);
+
   function keepDraft() {
     if (!note?.body.trim()) return false;
     noteInput.current?.focus();
@@ -182,6 +215,7 @@ export function ReviewPane({
   }
   function select(next: string) {
     if (next === file || keepDraft()) return;
+    Object.assign(position, { codeTop: 0, codeLeft: 0, bodyTop: 0 });
     noteAt(null);
     pick(next);
     setPatch(null);
@@ -215,6 +249,14 @@ export function ReviewPane({
   }
   const selected = review?.files.find((f) => f.path === file);
   const displayedPatch = patch?.path === selected?.path ? patch : null;
+  useLayoutEffect(() => {
+    if (!active || !displayedPatch) return;
+    code.current?.scrollTo({
+      top: position.codeTop ?? 0,
+      left: position.codeLeft ?? 0,
+    });
+    body.current?.scrollTo({ top: position.bodyTop ?? 0 });
+  }, [active, displayedPatch, position]);
   const lines = useMemo(
     () => visibleDiffLines(displayedPatch?.patch || ""),
     [displayedPatch],
@@ -250,11 +292,7 @@ export function ReviewPane({
   }
 
   return (
-    <aside
-      className="review-panel review-polish"
-      aria-label={tx("改动审阅")}
-      inert={inert}
-    >
+    <aside className="review-panel review-polish" aria-label={tx("改动审阅")}>
       <header className="pane-head review-bar">
         <h2 className="review-tab">
           <Icon n="diff" size={16} />
@@ -266,16 +304,15 @@ export function ReviewPane({
           aria-label={tx("审阅工具")}
         >
           <IB n="refresh" label={tx("刷新更改")} onClick={refreshNow} />
-          <IB
-            n="close"
-            label={tx("关闭审阅")}
-            onClick={() => {
-              if (!keepDraft()) close();
-            }}
-          />
         </div>
       </header>
-      <div className="review-body review-flow">
+      <div
+        className="review-body review-flow"
+        ref={body}
+        onScroll={(e) => {
+          if (active) position.bodyTop = e.currentTarget.scrollTop;
+        }}
+      >
         <div className="review-scope">
           <span
             className="review-scope-label"
@@ -475,6 +512,12 @@ export function ReviewPane({
                   data-wrap={wrap}
                   tabIndex={0}
                   aria-label={tx("文件差异")}
+                  onScroll={(e) => {
+                    if (active) {
+                      position.codeTop = e.currentTarget.scrollTop;
+                      position.codeLeft = e.currentTarget.scrollLeft;
+                    }
+                  }}
                 >
                   {lines.slice(range, range + PAGE_SIZE).map((l) => {
                     const line = l.now || l.old,
@@ -488,7 +531,7 @@ export function ReviewPane({
                           <span className="review-line-col" aria-hidden="true">
                             {l.now}
                           </span>
-                          {line ? (
+                          {line && onNote ? (
                             <button
                               type="button"
                               className="review-line-action"
@@ -528,20 +571,22 @@ export function ReviewPane({
                             {l.text.length > 4096 ? " …" : ""}
                           </code>
                         </div>
-                        {active && note && (
+                        {active && note && onNote && (
                           <form
                             className="review-note"
                             onSubmit={(e) => {
                               e.preventDefault();
                               if (!note.body.trim()) return;
-                              onNote(
-                                selected.path +
-                                  "（" +
-                                  note.line +
-                                  " 行）：" +
-                                  note.body.trim(),
-                              );
-                              noteAt(null);
+                              if (
+                                onNote(
+                                  selected.path +
+                                    "（" +
+                                    note.line +
+                                    " 行）：" +
+                                    note.body.trim(),
+                                )
+                              )
+                                noteAt(null);
                             }}
                           >
                             <label htmlFor="review-note-input">

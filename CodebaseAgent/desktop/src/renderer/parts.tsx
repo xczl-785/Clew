@@ -11,6 +11,7 @@ import {
 export { Rich };
 import { detail } from "./session";
 import { toolPresentation } from "./activity";
+import type { TurnReview } from "./TurnReview";
 import "./dialogs-polish.css";
 import {
   ActivityDetails,
@@ -20,6 +21,8 @@ import {
 
 export type IconName =
   | "side"
+  | "right-side"
+  | "expand"
   | "compose"
   | "folder"
   | "folder-open"
@@ -48,6 +51,13 @@ export type IconName =
   | "release"
   | "reply";
 const icons: Record<IconName, React.ReactNode> = {
+  "right-side": (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="3" />
+      <path d="M15 4v16" />
+    </>
+  ),
+  expand: <path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4" />,
   side: (
     <>
       <rect x="3" y="4" width="18" height="16" rx="3" />
@@ -302,10 +312,12 @@ export const Message = memo(function Message({
   item,
   transcript = false,
   hideElapsed = false,
+  onTurnReview,
 }: {
   item: Item;
   transcript?: boolean;
   hideElapsed?: boolean;
+  onTurnReview?: (value: TurnReview) => void;
 }) {
   const t = useI18n();
   const presentation = toolPresentation(item, t);
@@ -347,7 +359,7 @@ export const Message = memo(function Message({
       </summary>
       <div className="message-activity-body">
         {item.kind === "tool" ? (
-          <ActivityDetails item={item} />
+          <ActivityDetails item={item} onTurnReview={onTurnReview} />
         ) : (
           <Rich text={item.text} />
         )}

@@ -59,7 +59,9 @@ import {
   type SettingsPermissionMode,
   type SettingsSection,
 } from "./SettingsPane";
-import { ReviewPane, errText } from "./review";
+import { errText } from "./review";
+import { RightWorkspace, useRightWorkspace } from "./RightWorkspace";
+import type { TurnReview } from "./TurnReview";
 import { ConversationFindBar, useConversationFind } from "./conversation-find";
 import { UsagePanel } from "./UsagePanel";
 import { ManageSiwcUsage } from "./rich";
@@ -109,6 +111,13 @@ import "./desktop-preferences.css";
 import "./windows-chrome";
 
 const api = window.cba;
+const rightViewport = "(max-width: 750px)";
+const isRightNarrow = () => window.matchMedia(rightViewport).matches;
+const subscribeRightViewport = (notify: () => void) => {
+  const media = window.matchMedia(rightViewport);
+  media.addEventListener("change", notify);
+  return () => media.removeEventListener("change", notify);
+};
 type DraftChange = { range?: DraftRange; caret?: number; skill?: DraftSkill };
 type QueuedDraft = {
   text: string;
@@ -271,6 +280,9 @@ function Conversation({
   release,
   review,
   reviewing,
+  workspaceOpen,
+  toggleWorkspace,
+  openTurnReview,
   drawerOpen,
   openUsage,
   localAction,
@@ -323,6 +335,9 @@ function Conversation({
   release: () => void;
   review: () => void;
   reviewing: boolean;
+  workspaceOpen: boolean;
+  toggleWorkspace: () => void;
+  openTurnReview?: (report: TurnReview) => void;
   drawerOpen: boolean;
   openUsage: () => void;
   localAction: (name: string) => void;
@@ -528,7 +543,12 @@ function Conversation({
           searchable && find.current === key ? "true" : undefined
         }
       >
-        <Message item={m} transcript hideElapsed={hideElapsed} />
+        <Message
+          item={m}
+          transcript
+          hideElapsed={hideElapsed}
+          onTurnReview={openTurnReview}
+        />
       </div>
     );
   };
@@ -838,13 +858,26 @@ function Conversation({
             data-testid="review-toggle"
             aria-label={tr("查看更改")}
             aria-pressed={reviewing}
-            title={reviewing ? tr("关闭更改") : tr("查看更改")}
+            title={tr("查看更改")}
             disabled={!project}
             onClick={review}
           >
             <Icon n="diff" size={16} />
             <span>{tr("更改")}</span>
           </button>
+          {project && (
+            <IB
+              n="right-side"
+              test="right-workspace-toggle"
+              label={translate(
+                "切换右侧工作区",
+                "Toggle right workspace",
+                "切換右側工作區",
+              )}
+              active={workspaceOpen}
+              onClick={toggleWorkspace}
+            />
+          )}
           {!archiveUnavailable && (v?.tid || s.thread) && (
             <div className="thread-owner-actions">
               <ThreadMenu
@@ -1565,6 +1598,7 @@ function App() {
     uiCurrent = useRef(ui),
     saveTail = useRef(Promise.resolve()),
     [reviews, setReviews] = useState(false),
+    [rightScope, setRightScope] = useState(""),
     [nav, openNav] = useState(() => window.innerWidth > 750),
     [dlg, dialog] = useState<
       | ""
@@ -1609,7 +1643,7 @@ function App() {
     open: drawerOpen,
     shell,
     trigger: sidebarToggle,
-  } = useDrawerFocus(hydrated && nav && !settingsRoute);
+  } = useDrawerFocus(hydrated && nav && !settingsRoute && !reviews);
   const removedProjects = useRef(new Set<string>()),
     removing = useRef<string | null>(null),
     listFlights = useRef(new Set<string>()),
@@ -1668,6 +1702,49 @@ function App() {
       : undefined,
     visibleView =
       v && !v.label && catalogTitle ? { ...v, label: catalogTitle } : v;
+  const workspaceScope = p && v ? JSON.stringify([p.id, p.path, v.key]) : "";
+  const workspace = useRightWorkspace(workspaceScope);
+  const rightOpen =
+    reviews && !!workspaceScope && rightScope === workspaceScope;
+  useEffect(() => {
+    if (reviews && !rightOpen) setReviews(false);
+  }, [reviews, rightOpen]);
+  const narrowRight = useSyncExternalStore(
+    subscribeRightViewport,
+    isRightNarrow,
+  );
+  const rightModal = narrowRight || workspace.expanded;
+  const rightTrigger = useRef<HTMLElement | null>(null);
+  const restoreRightFocus = useCallback(() => {
+    const from = rightTrigger.current;
+    rightTrigger.current = null;
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (
+        active &&
+        active !== document.body &&
+        !(active instanceof HTMLElement && active.closest(".right-workspace"))
+      )
+        return;
+      const fallback = shell.current?.querySelector<HTMLElement>(
+        '[data-testid="right-workspace-toggle"]',
+      );
+      const target =
+        from?.isConnected && from.getClientRects().length ? from : fallback;
+      if (target && !target.closest("[inert], [hidden]"))
+        target.focus({ preventScroll: true });
+    });
+  }, [shell]);
+  const revealWorkspace = () => {
+    if (!workspaceScope) return;
+    if (!rightOpen)
+      rightTrigger.current =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+    setRightScope(workspaceScope);
+    setReviews(true);
+  };
   const agentsOpen = dlg === "agents" && agentsFor === visibleView?.key;
   useEffect(() => {
     if (dlg === "agents" && !agentsOpen) dialog("");
@@ -2348,6 +2425,7 @@ function App() {
         }
         return;
       }
+      if (rightOpen && rightModal) return; // native dialog owns focus and Escape
       if (drawerOpen) {
         if (dlg) return; // a native dialog is above the foreground drawer
         if (e.key === "Escape") {
@@ -2370,7 +2448,7 @@ function App() {
         e.preventDefault();
         openNav((x) => !x);
       } else if (e.key === "Escape" && !dlg) {
-        if (reviews) setReviews(false);
+        if (rightOpen) setReviews(false);
         else if (window.innerWidth <= 750) openNav(false);
       }
     };
@@ -2380,6 +2458,8 @@ function App() {
     dlg,
     drawerOpen,
     reviews,
+    rightOpen,
+    rightModal,
     hydrated,
     settingsRoute,
     closeSettingsBlocked,
@@ -3636,13 +3716,16 @@ function App() {
   const workbench = (
     <div
       className={
-        "app" + (nav ? " nav-on" : "") + (reviews && p ? " review-on" : "")
+        "app" +
+        (nav ? " nav-on" : "") +
+        (rightOpen && !rightModal ? " review-on" : "")
       }
       ref={shell}
       inert={!!settingsRoute}
       aria-hidden={settingsRoute ? true : undefined}
       data-settings-background={settingsRoute ? "true" : undefined}
       data-nav-drawer={drawerOpen ? "true" : undefined}
+      data-right-overlay={rightOpen && rightModal ? "true" : undefined}
     >
       <button
         ref={sidebarToggle}
@@ -3661,7 +3744,7 @@ function App() {
           save={(sidebarWidth) => setLocal((old) => ({ ...old, sidebarWidth }))}
         />
       )}
-      {reviews && p && (
+      {rightOpen && !rightModal && (
         <Divider
           side="review"
           value={ui.reviewWidth}
@@ -3787,7 +3870,19 @@ function App() {
             : 0
         }
         consumeComposeFocus={() => setFocusConversation(null)}
-        reviewing={reviews}
+        reviewing={rightOpen && workspace.active === "changes"}
+        workspaceOpen={rightOpen}
+        toggleWorkspace={() =>
+          rightOpen ? setReviews(false) : revealWorkspace()
+        }
+        openTurnReview={
+          workspaceScope
+            ? (report) => {
+                workspace.openTurn(report);
+                revealWorkspace();
+              }
+            : undefined
+        }
         drawerOpen={drawerOpen}
         openUsage={() => dialog("usage")}
         localAction={(name) => {
@@ -3847,7 +3942,9 @@ function App() {
           dialog("agents");
         }}
         closeAgents={() => dialog("")}
-        findBlocked={drawerOpen || !!dlg || !!settingsRoute}
+        findBlocked={
+          drawerOpen || (rightOpen && rightModal) || !!dlg || !!settingsRoute
+        }
         prepareFind={() => {
           if (window.innerWidth <= 750) openNav(false);
         }}
@@ -3919,7 +4016,10 @@ function App() {
             );
         }}
         release={() => void release()}
-        review={() => setReviews((x) => !x)}
+        review={() => {
+          workspace.openChanges();
+          revealWorkspace();
+        }}
         openProject={() => void add()}
         openModelManagement={() => openSettings()}
         openComposerProject={() => void add(true)}
@@ -3977,24 +4077,49 @@ function App() {
           }
         }}
       />
-      {reviews && p && (
-        <ReviewPane
-          key={p.id}
+      {workspaceScope && p && v && (
+        <RightWorkspace
+          key={workspaceScope}
+          workspace={workspace}
           project={p}
-          inert={drawerOpen}
+          open={rightOpen}
+          modal={rightModal}
+          awaitingApproval={!!v.sid && live(v.sid).asks.length > 0}
           close={() => setReviews(false)}
-          onNote={(s) => {
-            if (v?.archiveState && v.archiveState !== "active") {
-              fail("当前会话只读。恢复后才能加入对话草稿。");
-              return;
-            }
-            editDraft(dk, (draft ? draft + "\n\n" : "") + s);
-            document
-              .querySelector<HTMLTextAreaElement>(
-                '[data-testid="composer-input"]',
-              )
-              ?.focus();
-          }}
+          returnTo={restoreRightFocus}
+          feedback={
+            (!v.archiveState || v.archiveState === "active") && dk
+              ? (s) => {
+                  const selected = liveSelection.current;
+                  const current = viewRefs.current[selected.sel];
+                  if (
+                    !current ||
+                    selected.pid !== p.id ||
+                    selected.sel !== v.key ||
+                    selected.settingsRoute ||
+                    selected.dlg ||
+                    (current.archiveState &&
+                      current.archiveState !== "active") ||
+                    sourceDraftKey(current) !== dk
+                  )
+                    return false;
+                  const currentDraft = uiCurrent.current.drafts[dk] ?? "";
+                  editDraft(
+                    dk,
+                    (currentDraft ? currentDraft + "\n\n" : "") + s,
+                  );
+                  const editor =
+                    shell.current?.querySelector<HTMLTextAreaElement>(
+                      '[data-testid="composer-input"]',
+                    );
+                  if (rightModal) {
+                    rightTrigger.current = editor ?? null;
+                    setReviews(false);
+                  } else editor?.focus();
+                  return true;
+                }
+              : undefined
+          }
         />
       )}
       {problem && (

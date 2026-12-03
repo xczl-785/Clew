@@ -33,7 +33,7 @@ export function Divider({
   const current = () => {
     const g = el.current
       ?.closest(".app")
-      ?.querySelector(side === "nav" ? ".sidebar" : ".review-panel");
+      ?.querySelector(side === "nav" ? ".sidebar" : ".right-workspace");
     return Math.round(
       g?.getBoundingClientRect().width || (side === "nav" ? 208 : 360),
     );
