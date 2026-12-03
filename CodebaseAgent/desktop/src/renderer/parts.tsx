@@ -41,6 +41,8 @@ export type IconName =
   | "file"
   | "close"
   | "terminal"
+  | "globe"
+  | "forward"
   | "check"
   | "lock"
   | "more"
@@ -107,6 +109,14 @@ const icons: Record<IconName, React.ReactNode> = {
     </>
   ),
   back: <path d="m13 5-7 7 7 7M7 12h13" />,
+  forward: <path d="m11 5 7 7-7 7M17 12H4" />,
+  globe: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <ellipse cx="12" cy="12" rx="4" ry="9" />
+      <path d="M3 12h18" />
+    </>
+  ),
   branch: (
     <>
       <circle cx="6" cy="5" r="2" />

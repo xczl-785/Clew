@@ -1,9 +1,26 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { DesktopAPI, Notice, TerminalEvent } from "./shared.ts";
+import type {
+  BrowserPreviewEvent,
+  DesktopAPI,
+  Notice,
+  TerminalEvent,
+} from "./shared.ts";
 import { checkedLastView } from "./continuity.ts";
 const call = (name: string, ...args: unknown[]) =>
   ipcRenderer.invoke("cba:" + name, ...args);
 const api: DesktopAPI = {
+  browserPreviewOpen: (project) => call("browserPreviewOpen", project),
+  browserPreviewNavigate: (...args) => call("browserPreviewNavigate", ...args),
+  browserPreviewPresent: (...args) => call("browserPreviewPresent", ...args),
+  browserPreviewClose: (id) => call("browserPreviewClose", id),
+  onBrowserPreview: (fn) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      value: BrowserPreviewEvent,
+    ) => fn(value);
+    ipcRenderer.on("cba:browser-preview-event", listener);
+    return () => ipcRenderer.off("cba:browser-preview-event", listener);
+  },
   terminalOpen: (project) => call("terminalOpen", project),
   terminalReady: (id) => call("terminalReady", id),
   terminalConsumed: (id, seq) => call("terminalConsumed", id, seq),

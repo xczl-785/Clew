@@ -17,6 +17,13 @@ import {
   TerminalPane,
   type TerminalTab,
 } from "./LocalTerminal";
+import {
+  BrowserPreview,
+  closeBrowser,
+  forgetBrowsersForProject,
+  openBrowser,
+  type BrowserTab,
+} from "./BrowserPreview";
 import { StaticTurnDiff, type TurnReview } from "./TurnReview";
 import "./right-workspace.css";
 
@@ -24,6 +31,7 @@ type Page =
   | { id: string; kind: "home" }
   | { id: string; kind: "changes" }
   | { id: string; kind: "terminal"; terminal: TerminalTab; number: number }
+  | { id: string; kind: "browser"; browser: BrowserTab; number: number }
   | TurnReview;
 type Tabs = {
   items: Page[];
@@ -31,6 +39,7 @@ type Tabs = {
   expanded: boolean;
   activation: number;
   terminalNumber: number;
+  browserNumber: number;
 };
 const home = { id: "home", kind: "home" } as const;
 const changes = { id: "changes", kind: "changes" } as const;
@@ -39,6 +48,7 @@ const initial: Tabs = {
   expanded: false,
   activation: 0,
   terminalNumber: 0,
+  browserNumber: 0,
 };
 
 export function useRightWorkspace(scope: string) {
@@ -81,7 +91,11 @@ export function useRightWorkspace(scope: string) {
       const i = old.items.findIndex((t) => t.id === id);
       const items = old.items.filter((t) => t.id !== id);
       if (!items.length)
-        return { ...initial, terminalNumber: old.terminalNumber };
+        return {
+          ...initial,
+          terminalNumber: old.terminalNumber,
+          browserNumber: old.browserNumber,
+        };
       return {
         ...old,
         items,
@@ -124,9 +138,24 @@ export function useRightWorkspace(scope: string) {
           activation: old.activation + 1,
         };
       }),
+    openBrowser: (browser: BrowserTab) =>
+      update((old) => {
+        const number = old.browserNumber + 1;
+        return {
+          ...old,
+          items: [
+            ...old.items,
+            { id: browser.id, kind: "browser", browser, number },
+          ],
+          browserNumber: number,
+          active: browser.id,
+          activation: old.activation + 1,
+        };
+      }),
     select: (id: string) => update((old) => ({ ...old, active: id })),
     forgetProject: (id: string) => {
       forgetTerminalsForProject(id);
+      forgetBrowsersForProject(id);
       const prefix = JSON.stringify([id]).slice(0, -1) + ",";
       setAll((states) =>
         Object.fromEntries(
@@ -174,6 +203,8 @@ export function RightWorkspace({
   const [pick, setPick] = useState<{ path: string }>();
   const [terminalProblem, setTerminalProblem] = useState("");
   const [creating, setCreating] = useState(false);
+  const [browserProblem, setBrowserProblem] = useState("");
+  const [creatingBrowser, setCreatingBrowser] = useState(false);
   const closing = useRef(new Set<string>());
   const addTerminal = async () => {
     if (creating) return;
@@ -185,6 +216,24 @@ export function RightWorkspace({
       setTerminalProblem(errText(error));
     } finally {
       setCreating(false);
+    }
+  };
+  const addBrowser = async () => {
+    if (creatingBrowser) return;
+    setCreatingBrowser(true);
+    setBrowserProblem("");
+    try {
+      workspace.openBrowser(await openBrowser(project.id));
+    } catch {
+      setBrowserProblem(
+        t(
+          "无法打开浏览器标签页。",
+          "Could not open a browser tab.",
+          "無法開啟瀏覽器分頁。",
+        ),
+      );
+    } finally {
+      setCreatingBrowser(false);
     }
   };
   useLayoutEffect(() => {
@@ -251,6 +300,24 @@ export function RightWorkspace({
       } finally {
         closing.current.delete(page.id);
       }
+    } else if (page.kind === "browser") {
+      if (closing.current.has(page.id)) return;
+      closing.current.add(page.id);
+      setBrowserProblem("");
+      try {
+        await closeBrowser(page.browser);
+      } catch {
+        setBrowserProblem(
+          t(
+            "无法关闭浏览器标签页。",
+            "Could not close the browser tab.",
+            "無法關閉瀏覽器分頁。",
+          ),
+        );
+        return;
+      } finally {
+        closing.current.delete(page.id);
+      }
     }
     workspace.closePage(page.id);
     // Last-tab closure stays on the return-to-chat path. If the removed
@@ -271,7 +338,9 @@ export function RightWorkspace({
         ? t("更改", "Changes", "變更")
         : p.kind === "terminal"
           ? t("终端", "Terminal", "終端機") + " " + p.number
-          : t("本轮改动", "Turn changes", "本輪變更");
+          : p.kind === "browser"
+            ? t("浏览器", "Browser", "瀏覽器") + " " + p.number
+            : t("本轮改动", "Turn changes", "本輪變更");
   const handleSwitch = (
     e: React.KeyboardEvent<HTMLButtonElement>,
     current: number,
@@ -358,7 +427,9 @@ export function RightWorkspace({
                       ? "plus"
                       : p.kind === "terminal"
                         ? "terminal"
-                        : "diff"
+                        : p.kind === "browser"
+                          ? "globe"
+                          : "diff"
                   }
                   size={14}
                 />
@@ -440,6 +511,16 @@ export function RightWorkspace({
           />
         </div>
       )}
+      {browserProblem && (
+        <div className="right-workspace-terminal-problem" role="alert">
+          {browserProblem}
+          <IB
+            n="close"
+            label={t("关闭提示", "Dismiss error", "關閉提示")}
+            onClick={() => setBrowserProblem("")}
+          />
+        </div>
+      )}
       {(modal || workspace.expanded) && awaitingApproval && (
         <button
           type="button"
@@ -468,6 +549,8 @@ export function RightWorkspace({
               active={open && workspace.active === p.id}
               onTerminal={() => void addTerminal()}
               creatingTerminal={creating}
+              onBrowser={() => void addBrowser()}
+              creatingBrowser={creatingBrowser}
               onChanges={(path) => {
                 if (path) setPick({ path });
                 workspace.openChanges();
@@ -486,6 +569,18 @@ export function RightWorkspace({
             <TerminalPane
               terminal={p.terminal}
               active={open && workspace.active === p.id}
+            />
+          ) : p.kind === "browser" ? (
+            <BrowserPreview
+              browser={p.browser}
+              active={open && workspace.active === p.id && !drawerOpen}
+              onEscape={
+                workspace.expanded
+                  ? () => workspace.setExpanded(false)
+                  : modal
+                    ? close
+                    : undefined
+              }
             />
           ) : (
             <StaticTurnDiff report={p} />
@@ -526,12 +621,16 @@ function WorkspaceHome({
   onChanges,
   onTerminal,
   creatingTerminal,
+  onBrowser,
+  creatingBrowser,
 }: {
   project: string;
   active: boolean;
   onChanges: (path?: string) => void;
   onTerminal: () => void;
   creatingTerminal: boolean;
+  onBrowser: () => void;
+  creatingBrowser: boolean;
 }) {
   const t = useI18n();
   const [query, change] = useState("");
@@ -624,6 +723,10 @@ function WorkspaceHome({
           >
             <Icon n="terminal" size={16} />
             {t("终端", "Terminal", "終端機")}
+          </button>
+          <button type="button" disabled={creatingBrowser} onClick={onBrowser}>
+            <Icon n="globe" size={16} />
+            {t("浏览器", "Browser", "瀏覽器")}
           </button>
         </div>
       </div>

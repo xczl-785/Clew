@@ -128,7 +128,7 @@ try {
   );
   assert.deepEqual(
     await panel().locator(".right-workspace-launches button").allTextContents(),
-    ["更改", "终端"],
+    ["更改", "终端", "浏览器"],
   );
   await shot("01-wide-home");
   const split = await panel().evaluate((e) => e.offsetWidth);

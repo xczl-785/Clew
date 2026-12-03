@@ -34,6 +34,7 @@ import { BackgroundNotifications } from "./background-notifications.ts";
 import { sessionArgs, sessionProfile } from "./session-profile.ts";
 import { readCatalogRevision } from "./catalog-revision.ts";
 import { ProjectSessionGate } from "./project-session-gate.ts";
+import { BrowserPreviews } from "./browser-preview";
 import { LocalTerminals } from "./local-terminal.ts";
 import {
   archiveFailureAfterResume,
@@ -85,6 +86,7 @@ function cancelProjectFileQuery(projectId?: string) {
 }
 const projectSessions = new ProjectSessionGate();
 const localTerminals = new LocalTerminals();
+const browserPreviews = new BrowserPreviews();
 let win: BrowserWindow | null = null,
   closing = false,
   canExit = false;
@@ -554,6 +556,7 @@ function routes() {
         const remaining = await store.remove(p.id);
         cancelProjectFileQuery(p.id);
         localTerminals.removeProject(p.id);
+        browserPreviews.removeProject(p.id);
         notifications.removeProject(p.id);
         void mcp.cancel(p.id);
         return remaining;
@@ -1031,6 +1034,25 @@ function routes() {
       await store.saveUI(ui);
       syncWindowCaption?.();
     },
+    browserPreviewOpen: (key) => {
+      const owner = modelSettingsWindow(),
+        document = workbenchDocument;
+      const p = project(key);
+      return browserPreviews.open(owner, document, p.id, () => {
+        if (document !== workbenchDocument || !readyWorkbenchWindow(owner))
+          return false;
+        try {
+          return sameProject(p.path, project(p.id).path);
+        } catch {
+          return false;
+        }
+      });
+    },
+    browserPreviewNavigate: (id, action, address) =>
+      browserPreviews.navigate(workbenchDocument, id, action, address),
+    browserPreviewPresent: (id, bounds, escape) =>
+      browserPreviews.present(workbenchDocument, id, bounds, escape),
+    browserPreviewClose: (id) => browserPreviews.close(workbenchDocument, id),
     terminalOpen: async (key) => {
       const owner = modelSettingsWindow(),
         document = workbenchDocument;
@@ -1179,6 +1201,7 @@ function createWindow() {
     if (event.isMainFrame && !event.isSameDocument) {
       const departed = workbenchDocument++;
       void localTerminals.drain(departed);
+      browserPreviews.drain(departed);
       cancelProjectFileQuery();
       void mcpHandlers?.cancel();
       void accountHandlers?.cancel();
@@ -1230,6 +1253,7 @@ async function shutdown() {
   const mcpClosed = waitMcpShutdown(mcpHandlers?.cancel());
   const accountClosed = waitMcpShutdown(accountHandlers?.cancel());
   notifications.setEnabled(false);
+  browserPreviews.drain();
   const w = win;
   // Persist the authoritative renderer draft once, before it or its bridge disappears.
   // Do not let a crashed or failed-to-load renderer hold shutdown forever.

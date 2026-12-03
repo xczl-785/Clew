@@ -115,7 +115,7 @@ try {
     const cards = right
       .locator(".right-workspace-launches")
       .getByRole("button");
-    assert.deepEqual(await cards.allTextContents(), ["更改", "终端"]);
+    assert.deepEqual(await cards.allTextContents(), ["更改", "终端", "浏览器"]);
     await right.getByRole("button", { name: "终端", exact: true }).click();
     await term()
       .getByTestId("terminal-status")

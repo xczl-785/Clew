@@ -18,6 +18,10 @@ import {
   query,
   failureHint,
 } from "../src/main/transport.ts";
+import {
+  allowedPreviewRequest,
+  previewAddress,
+} from "../src/main/browser-preview-url.ts";
 import { checkedWebLink } from "../src/main/web-link.ts";
 import { sameProject } from "../src/main/identity.ts";
 import { DesktopStore, checkedUI } from "../src/main/store.ts";
@@ -83,6 +87,38 @@ test("repository identity supports canonical Windows drive/UNC forms, rejects fo
   assert(!sameProject("repo", "repo", "win32"));
   assert(!sameProject(p`C:\Repo`, p`C:\repo`, "win32"));
   assert(!sameProject("/A", "/a", "darwin"));
+});
+test("browser preview accepts only explicit loopback sites and local web requests", () => {
+  for (const [input, expected] of [
+    [
+      "http://localhost:5173/items?q=one#more",
+      "http://localhost:5173/items?q=one#more",
+    ],
+    ["https://[::1]:4443/", "https://[::1]:4443/"],
+    ["http://127.1.2.3:8888/test", "http://127.1.2.3:8888/test"],
+  ])
+    assert.equal(previewAddress(input)?.href, expected);
+  for (const value of [
+    "http://localhost.example.invalid/",
+    "http://example.invalid/localhost",
+    "http://user:password@127.0.0.1",
+    "http://localhost@external.invalid/",
+    "http://192.168.0.1/",
+    "http://0.0.0.0/",
+    "http://[::ffff:127.0.0.1]/",
+    "https://localhost:99999/",
+    "http://localhost\\name",
+    "localhost:8080",
+    "file:///tmp/",
+    "javascript:void(0)",
+    "ws://localhost:8888/",
+    "mailto:sample@example.invalid",
+  ])
+    assert.equal(previewAddress(value), null, value);
+  assert(allowedPreviewRequest("ws://localhost:5173/hmr"));
+  assert(allowedPreviewRequest("wss://[::1]:4443/socket"));
+  assert(!allowedPreviewRequest("wss://example.invalid/"));
+  assert(!allowedPreviewRequest("file:///private/fixture"));
 });
 test("external link only allows explicit web URLs without credentials, hidden controls or device schemes", () => {
   assert.equal(

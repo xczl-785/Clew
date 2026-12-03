@@ -362,7 +362,47 @@ export type TerminalEvent =
   | { id: string; kind: "data"; seq: number; data: string }
   | { id: string; kind: "exit"; code: number; signal?: number };
 
+export type BrowserPreviewState = {
+  url: string;
+  attempted: string;
+  loading: boolean;
+  canBack: boolean;
+  canForward: boolean;
+  problem?:
+    | "address"
+    | "outside"
+    | "popup"
+    | "download"
+    | "load"
+    | "authentication"
+    | "unavailable";
+};
+export type BrowserPreviewRect = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+export type BrowserPreviewEvent =
+  | { id: string; kind: "state"; state: BrowserPreviewState }
+  | { id: string; kind: "escape" };
+
 export interface DesktopAPI {
+  browserPreviewOpen(
+    project: string,
+  ): Promise<{ id: string; state: BrowserPreviewState }>;
+  browserPreviewNavigate(
+    id: string,
+    action: "address" | "back" | "forward" | "reload",
+    address?: string,
+  ): Promise<void>;
+  browserPreviewPresent(
+    id: string,
+    bounds: BrowserPreviewRect | null,
+    escape?: boolean,
+  ): Promise<void>;
+  browserPreviewClose(id: string): Promise<void>;
+  onBrowserPreview(fn: (event: BrowserPreviewEvent) => void): () => void;
   terminalOpen(project: string): Promise<{ id: string; shell: string }>;
   terminalReady(id: string): Promise<void>;
   terminalConsumed(id: string, seq: number): Promise<void>;
