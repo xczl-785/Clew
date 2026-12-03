@@ -70,7 +70,7 @@ Mac 阶段对照包括[项目和会话表单](evidence/codex-main-visual-stage3a
 
 - 桌面会话 Agent 用 `open_in_cba` 在原会话打开和复用文件、真实工作树或精确轮差异；手动发起的桌面根任务还可直接打开合规公开 HTTPS 及原会话已手动打开或当轮由用户明确给出 origin 的本机开发页，不需点击提示卡。不切用户当前会话或焦点。首次导航与旧标签复用回执分开，不代表网页加载或读取。网络与 Stop 规则见[桌面契约](../contracts/DESKTOP_CONTRACT.md)；复验见[显示请求实测](evidence/desktop-open-in-cba.md)。
 
-- 用户在桌面手动发送普通任务后，Agent 可直接使用来源会话中已打开并加载的浏览器，无需额外授权。可列候选、在同一任务内改用另一个合格标签，不改变用户选中的标签或会话。公开 HTTPS 支持观察、滚动和合规的同源链接阅读；本机开发页另支持普通点击及单行测试输入。可见页显示实际点击/输入位置的装饰指针；「停止网页操作」撤销整轮浏览器能力，不关闭或重载网页。TUI、子代理、自动任务与排队补发不承接；不会控制系统鼠标、外部浏览器、账号或凭据。网页新开由 `open_in_cba` 独立发起；停止后同一任务不能另用打开工具绕过。详见[桌面契约](../contracts/DESKTOP_CONTRACT.md)和[浏览器 Agent 复验](evidence/desktop-browser-agent-control.md)。
+- 用户在桌面手动发起普通任务后，Agent 默认可列出来源会话的合规浏览器、选择目标并读取或操作，无关键词或额外授权。收起、切换、设置和最小化只改变显示；关闭或重载只使当页失效，不能把旧操作悄悄转到另一页。公开 HTTPS 只读浏览，本机开发页支持受限点填；地址、账号、敏感动作和浏览器隔离不变。空列表、来源不匹配、安全限制和明确停止分开反馈。「停止网页操作」及任务结束收回整轮操作，不能改用另一个标签或 `open_in_cba` 绕行。详见[桌面契约](../contracts/DESKTOP_CONTRACT.md)和[浏览器 Agent 复验](evidence/desktop-browser-agent-control.md)。
 
 **证据：** [右侧工作区](evidence/desktop-right-workspace.md)、[此前工作树审阅](evidence/codex-main-visual-stage4.md)、[读取只读边界](../../desktop/test/workspace-review.test.mjs)。
 

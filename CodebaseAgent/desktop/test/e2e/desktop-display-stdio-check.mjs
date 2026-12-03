@@ -15,6 +15,8 @@ const bin =
     "codebase-agent" + (process.platform === "win32" ? ".exe" : ""),
   );
 const published = new Map();
+const browserPublished = new Map();
+const manualList = "native display manual browser list";
 const received = [];
 const fixtures = {
   "native display without opt-in": { kind: "file", path: "review.txt" },
@@ -24,7 +26,11 @@ const fixtures = {
 };
 const f = await newFixture({
   scriptTurn({ body, msgs, user, toolReply, emit }) {
-    if (!Object.hasOwn(fixtures, user)) return false;
+    if (!Object.hasOwn(fixtures, user) && user !== manualList) return false;
+    browserPublished.set(
+      user,
+      (body.tools ?? []).some((x) => x.function?.name === "browser_control"),
+    );
     published.set(
       user,
       (body.tools ?? []).some((x) => x.function?.name === "open_in_cba"),
@@ -41,8 +47,10 @@ const f = await newFixture({
               id: "qa-display-request",
               type: "function",
               function: {
-                name: "open_in_cba",
-                arguments: JSON.stringify(fixtures[user]),
+                name: user === manualList ? "browser_control" : "open_in_cba",
+                arguments: JSON.stringify(
+                  user === manualList ? { action: "list" } : fixtures[user],
+                ),
               },
             },
           ],
@@ -168,6 +176,49 @@ try {
       i === 0 ? /invalid_display_target/ : /no_recorded_turn_diff/,
     );
   }
+  for (const ordinary of [
+    noCapability,
+    question,
+    "native display rejects scope",
+  ])
+    assert.equal(browserPublished.get(ordinary), false);
+  const manualAt = active.history.length;
+  await deadline(
+    active.request("start", {
+      input_id: "manual-live-test",
+      text: manualList,
+      desktop_user: true,
+    }),
+  );
+  const typedBrowserRequest = (
+    await deadline(
+      active.wait((frame) => frame.event?.type === "desktop_browser_request"),
+    )
+  ).event;
+  assert.equal(typedBrowserRequest.task_input_id, "manual-live-test");
+  const started = active.history
+    .slice(manualAt)
+    .find((frame) => frame.event?.type === "turn_started").event;
+  assert.equal(started.task_input_id, typedBrowserRequest.task_input_id);
+  assert.equal(started.turn, typedBrowserRequest.turn);
+  assert.equal(started.session, typedBrowserRequest.session);
+  assert.equal(started.thread, typedBrowserRequest.thread);
+  await deadline(
+    active.request("desktop_browser_reply", {
+      request_id: typedBrowserRequest.request_id,
+      outcome: { status: "listed", tabs: [] },
+    }),
+  );
+  const terminal = await done(active, manualAt);
+  assert.equal(terminal.event.task_input_id, "manual-live-test");
+  assert.equal(browserPublished.get(manualList), true);
+  assert.deepEqual(
+    JSON.parse(received.find((item) => item.user === manualList).content),
+    { status: "listed", tabs: [] },
+  );
+  console.log(
+    "PASS manual Desktop request-local tool and same input ID on native start, action, and terminal; absent from automatic starts",
+  );
   await deadline(active.request("close"));
   await deadline(active.exit);
   assert.deepEqual(f.errors, []);

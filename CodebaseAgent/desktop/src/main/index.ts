@@ -99,16 +99,6 @@ function cancelProjectFileQuery(projectId?: string) {
 const projectSessions = new ProjectSessionGate();
 const localTerminals = new LocalTerminals();
 const browserPreviews = new BrowserPreviews();
-browserPreviews.control.setRevokeListener((connection, turn) => {
-  const child = sessions.get(connection);
-  if (child && browserControlPeers.has(child))
-    void child
-      .ask({
-        method: "revoke_desktop_browser_control",
-        ...(turn === undefined ? {} : { turn }),
-      })
-      .catch(() => {});
-});
 let win: BrowserWindow | null = null,
   closing = false,
   canExit = false;
@@ -1031,6 +1021,10 @@ function routes() {
     ) => {
       const p = peer(id);
       const input = text(s, 260000);
+      const originInputId =
+        inputId === undefined ? randomUUID() : text(inputId, 160);
+      const desktopUser =
+        browserScope !== undefined && browserControlPeers.has(p);
       const skills = skillReferences(selectedSkills);
       if (startingSessions.has(p)) throw Error("turn_busy");
       const unstarted = unstartedSessions.has(p);
@@ -1038,7 +1032,7 @@ function routes() {
         throw Error("invalid_session_request");
       if (unstarted) startingSessions.add(p);
       let rejected = () => {};
-      let browserBound = false;
+      let taskRegistered = false;
       try {
         if (draftPermission !== undefined) {
           // Model selection may have prepared this writer before a later
@@ -1065,16 +1059,18 @@ function routes() {
         }
         rejected = notifications.expectStart(p);
         const projectId = sessionProjects.get(p);
-        if (
-          browserScope !== undefined &&
-          projectId &&
-          browserControlPeers.has(p)
-        ) {
+        if (desktopUser && projectId) {
           const owner = modelSettingsWindow();
           const document = workbenchDocument;
           const registered = project(projectId);
-          const scoped = browserOwnerScope(registered, browserScope);
-          if (!owner.isMinimized() && readyWorkbenchWindow(owner)) {
+          let scoped: string | undefined;
+          try {
+            scoped = browserOwnerScope(registered, browserScope);
+          } catch {
+            // Do not fail a regular chat because its optional browser route
+            // is stale. A browser call returns browser_route_unmatched.
+          }
+          if (scoped && readyWorkbenchWindow(owner)) {
             const targets = browserPreviews.agentTargets(
               document,
               projectId,
@@ -1085,15 +1081,15 @@ function routes() {
               target.current = () =>
                 document === workbenchDocument &&
                 readyWorkbenchWindow(owner) &&
-                !owner.isMinimized() &&
                 current() &&
                 project(projectId).path === registered.path;
             }
-            browserBound = browserPreviews.control.beginTurn(
+            taskRegistered = browserPreviews.control.beginTurn(
               projectId,
               scoped,
               id,
               targets,
+              originInputId,
               sessionThreads.get(p),
               input,
             );
@@ -1101,15 +1097,16 @@ function routes() {
         }
         await p.ask({
           method: "start",
-          ...(browserBound ? { browser_control: true } : {}),
-          input_id: inputId === undefined ? randomUUID() : text(inputId, 160),
+          ...(desktopUser ? { desktop_user: true } : {}),
+          input_id: originInputId,
           text: input,
           ...(skills.length ? { skills } : {}),
         });
         unstartedSessions.delete(p);
       } catch (error) {
         rejected();
-        if (browserBound) browserPreviews.control.cancelConnection(id);
+        if (taskRegistered)
+          browserPreviews.control.cancelStart(id, originInputId);
         throw error;
       } finally {
         startingSessions.delete(p);
@@ -1196,8 +1193,8 @@ function routes() {
         browserOwnerScope(registered, scope),
       );
     },
-    browserControlStop: async () => {
-      browserPreviews.control.stop();
+    browserControlStop: async (token) => {
+      browserPreviews.control.stop(token);
     },
     browserPreviewNavigate: (id, action, address) =>
       browserPreviews.navigate(workbenchDocument, id, action, address),
@@ -1250,11 +1247,12 @@ function routes() {
       if (!action) return null;
       const address = agentReadingAddress(action.url);
       if (!address) {
-        await action.reply("target_unavailable");
+        await action.reply("browser_target_blocked");
         return null;
       }
       const grant = browserPreviews.control.reserveOpen(
         id,
+        action.inputId,
         action.turn,
         address.url,
         address.zone,
@@ -1396,7 +1394,7 @@ function createWindow() {
     if (readyWorkbenchWindow(w))
       w.webContents.send("cba:browser-control", status);
   });
-  w.on("minimize", () => browserPreviews.control.reset());
+  w.on("minimize", () => browserPreviews.hideActiveMarker());
   const overlay = !!candidate;
   const url = pathToFileURL(html);
   if (overlay) url.searchParams.set("cba-window", "overlay");

@@ -170,6 +170,10 @@ const foreignThread = gated(
   "another conversation B remains active",
   click("Apply sample"),
 );
+const obscuredByWorkbench = gated(
+  "settings and minimize do not stop task",
+  () => observe,
+);
 const stopped = gated(
   "stop prevents action or switching tabs",
   click("Apply sample"),
@@ -617,6 +621,36 @@ try {
     "active writer A and distinct visible conversation B preserve draft, focus and isolated page",
   );
 
+  await startCase(obscuredByWorkbench);
+  await by("settings").click();
+  await by("settings-page").waitFor();
+  for (let i = 0; i < 100 && (await views()).some((g) => g.visible); i++)
+    await new Promise((r) => setTimeout(r, 25));
+  assert(
+    !(await views()).some((g) => g.visible),
+    "untrusted browser is hidden behind settings",
+  );
+  await app.evaluate(({ BrowserWindow }) => {
+    // Exercise the isolated window's minimize handler even if the host OS
+    // declines to minimize a background test window.
+    BrowserWindow.getAllWindows()[0].emit("minimize");
+  });
+  obscuredByWorkbench.wait.release();
+  for (let i = 0; i < 180 && progress(obscuredByWorkbench).length < 3; i++)
+    await new Promise((r) => setTimeout(r, 25));
+  assert.deepEqual(progress(obscuredByWorkbench), [
+    "observed",
+    "observed",
+    "observed",
+  ]);
+  await page.keyboard.press("Escape");
+  await by("settings-page").waitFor({ state: "hidden" });
+  await finish(obscuredByWorkbench.name);
+  await revealA("/a");
+  mark(
+    "settings hides the guest, and a controlled minimize event does not revoke the live task",
+  );
+
   await startCase(stopped);
   await by("browser-control-stop").click();
   await status().waitFor({ state: "hidden" });
@@ -624,15 +658,15 @@ try {
   await finish(stopped.name);
   assert.deepEqual(progress(stopped), [
     "observed",
-    "not_authorized",
-    "not_authorized",
-    "not_authorized",
+    "browser_stopped",
+    "browser_stopped",
+    "browser_stopped",
   ]);
   assert(
     cases
       .get(stopped.name)
-      .declarations.some(({ step, declared }) => step === 2 && !declared),
-    "first provider request built after Stop must no longer declare the browser tool",
+      .declarations.some(({ step, declared }) => step === 2 && declared),
+    "the manual task still discovers the tool, but the authoritative host refuses all subsequent operations",
   );
 
   assert.equal(
@@ -673,7 +707,7 @@ try {
   await status().waitFor({ state: "hidden" });
   reloaded.wait.release();
   await finish(reloaded.name);
-  assert.equal(progress(reloaded)[1], "not_authorized");
+  assert.equal(progress(reloaded)[1], "target_changed");
   await waitPage("/a");
   mark(
     "overlay, replacement and manual reload do not convert stale references into unintended clicks",
@@ -693,7 +727,7 @@ try {
   await begin(cross);
   await finish(cross);
   assert.equal(unwanted, 0);
-  assert.equal(progress(cross)[2], "not_authorized");
+  assert.equal(progress(cross)[2], "target_changed");
   assert.equal(
     (await views()).find((g) => g.id === a.id).url,
     site + "/a#updated",
@@ -716,7 +750,7 @@ try {
   await panel().getByTestId("browser-control-stop").click();
   narrow.wait.release();
   await finish(narrow.name);
-  assert.equal(progress(narrow)[1], "not_authorized");
+  assert.equal(progress(narrow)[1], "browser_stopped");
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0].setContentSize(1150, 820),
   );
@@ -728,7 +762,7 @@ try {
   await status().waitFor({ state: "hidden" });
   closed.wait.release();
   await finish(closed.name);
-  assert.equal(progress(closed)[1], "not_authorized");
+  assert.equal(progress(closed)[1], "target_changed");
   assert(!(await views()).some((g) => g.id === a.id));
   assert(
     (await probe(

@@ -67,10 +67,12 @@ type Offer = {
   expiresAt: number;
   offered: boolean;
   claimed: boolean;
+  inputId?: string;
 };
 
 export class DesktopDisplayOwner {
   private scope: ReturnType<typeof scopeOf> = null;
+  private inputId?: string;
   private active = new Map<number, Offer>();
   // The app-server only offers eight at a time. Retain a finite set of seen
   // IDs, including overlapping calls whose metadata checks finish out of order.
@@ -105,6 +107,7 @@ export class DesktopDisplayOwner {
 
   stop() {
     this.scope = null;
+    this.inputId = undefined;
     for (const active of this.active.values())
       void this.reply(active.id, "client_unavailable");
     this.active.clear();
@@ -118,8 +121,13 @@ export class DesktopDisplayOwner {
     if (frame.kind !== "event" || !frame.seq) return;
     const event = frame.event;
     if (event.type === "turn_started") {
-      this.stop();
-      this.scope = event.task_kind === "compact" ? null : scopeOf(event);
+      const started = event.task_kind === "compact" ? null : scopeOf(event);
+      if (this.scope || !started) return;
+      this.scope = started;
+      this.inputId =
+        typeof event.task_input_id === "string"
+          ? event.task_input_id
+          : undefined;
       return;
     }
     if (
@@ -127,7 +135,16 @@ export class DesktopDisplayOwner {
       event.type === "turn_finishing" ||
       event.type === "turn_cancelled"
     ) {
-      this.stop();
+      const observed = scopeOf(event);
+      if (
+        this.scope &&
+        this.inputId === event.task_input_id &&
+        (!observed ||
+          (this.scope.thread === observed.thread &&
+            this.scope.session === observed.session &&
+            this.scope.turn === observed.turn))
+      )
+        this.stop();
       return;
     }
     if (event.type !== "desktop_display_request") return;
@@ -163,7 +180,13 @@ export class DesktopDisplayOwner {
     }
     const target = targetOf(event.target);
     if (!target) {
-      void this.reply(id, "target_unavailable");
+      const raw = event.target;
+      void this.reply(
+        id,
+        raw && typeof raw === "object" && "kind" in raw && raw.kind === "web"
+          ? "browser_target_blocked"
+          : "target_unavailable",
+      );
       return;
     }
     const now = Date.now();
@@ -185,6 +208,9 @@ export class DesktopDisplayOwner {
       expiresAt: Math.min(wireExpiry, now + 2400),
       offered: false,
       claimed: false,
+      ...(typeof event.task_input_id === "string"
+        ? { inputId: event.task_input_id }
+        : {}),
     };
     this.active.set(id, active);
     void Promise.resolve()
@@ -250,6 +276,7 @@ export class DesktopDisplayOwner {
     this.active.delete(entry.id);
     return {
       turn,
+      inputId: entry.inputId,
       url: entry.target.url,
       current: () =>
         this.scope === turn && entry.expiresAt > Date.now() && this.valid(),

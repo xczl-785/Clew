@@ -492,12 +492,6 @@ where
             _ if !transport.initialized => {
                 transport.response(request.id, Err("handshake_required"))?
             }
-            Command::RevokeDesktopBrowserControl { .. } => {
-                if let Some((display, _)) = transport.display.as_ref() {
-                    display.set_browser_armed(false);
-                }
-                transport.response(request.id, Ok(json!({"revoked":true})))?;
-            }
             Command::EnableDesktopDisplay => {
                 let result = transport
                     .display
@@ -641,8 +635,9 @@ where
                 input_id,
                 text,
                 skills,
-                browser_control,
+                desktop_user,
             } => {
+                let manual_input = desktop_user.then(|| input_id.clone());
                 let input = match input(input_id, text) {
                     Ok(input) => input,
                     Err(code) => {
@@ -695,7 +690,7 @@ where
                 transport.files = crate::desktop_extensions::FileSuggestions::new(source);
                 transport.response(request.id, Ok(json!({"accepted":true})))?;
                 if let Some((display, _)) = transport.display.as_ref() {
-                    display.set_browser_armed(browser_control);
+                    display.set_manual_input(manual_input);
                 }
                 let result = active(
                     &mut transport,
@@ -706,7 +701,7 @@ where
                 )
                 .await;
                 if let Some((display, _)) = transport.display.as_ref() {
-                    display.set_browser_armed(false);
+                    display.set_manual_input(None);
                 }
                 if !result? {
                     return Ok(());
@@ -791,6 +786,27 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
     // Only this turn consumes display requests. Temporarily move the receiver
     // out so the select can still serve control traffic from the same pipe.
     let mut display = transport.display.take();
+    // One trusted Start identity for the active task. It is never derived
+    // from provider output, renderer navigation or the browser's contents.
+    let manual_input = display.as_ref().and_then(|(owner, _)| owner.manual_input());
+    let tagged = |mut body: Value| {
+        if let Some(id) = manual_input.as_ref()
+            && matches!(
+                body["type"].as_str(),
+                Some(
+                    "turn_started"
+                        | "turn_cancelled"
+                        | "turn_finishing"
+                        | "turn_result"
+                        | "desktop_browser_request"
+                        | "desktop_display_request"
+                )
+            )
+        {
+            body["task_input_id"] = json!(id);
+        }
+        body
+    };
     let result = async {
     // At most one fact lives outside the bounded writer queue on this side
     // of the projection, and only while waiting for a writer slot.
@@ -812,7 +828,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
         if let Some((body, terminal)) = pending.take() {
             match writer.try_reserve() {
                 Ok(slot) => {
-                    transport.commit_fact(slot, body)?;
+                    transport.commit_fact(slot, tagged(body))?;
                     if terminal {
                         return Ok(true);
                     }
@@ -842,15 +858,15 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                         drop(turn);
                         with_write_deadline(async {
                             if let Some((body, _)) = pending.take() {
-                                transport.enqueue_required(body).await?;
+                                transport.enqueue_required(tagged(body)).await?;
                             }
                             while let Some(Some(event)) = events.next().now_or_never() {
                                 if let Projection::Required(body) = event_data(event, turn_model.as_ref()) {
-                                    transport.enqueue_required(body).await?;
+                                    transport.enqueue_required(tagged(body)).await?;
                                 }
                             }
                             if let Some(result) = completion.take() {
-                                transport.enqueue_required(completed(result)).await?;
+                                transport.enqueue_required(tagged(completed(result))).await?;
                             }
                             transport.close_fence(request.id).await
                         }).await?;
@@ -873,16 +889,6 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                         answer_display(&mut display_pending, request_id, false, DesktopReply::Display(outcome)),
                     Command::DesktopBrowserReply {request_id, outcome} =>
                         answer_display(&mut display_pending, request_id, true, DesktopReply::Browser(outcome)),
-                    Command::RevokeDesktopBrowserControl { turn } => {
-                        if turn.is_some_and(|expected| steer.active_turn_id().is_none_or(|actual| actual.value() != expected)) {
-                            Err("invalid_turn")
-                        } else {
-                            if let Some((capability, _)) = display.as_ref() {
-                                capability.set_browser_armed(false);
-                            }
-                            Ok(json!({"revoked":true}))
-                        }
-                    }
                     Command::Start { .. } | Command::SelectModel { .. } | Command::Compact => Err("turn_busy"),
                     _ => Err("invalid_active_command"),
                 };

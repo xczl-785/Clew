@@ -454,6 +454,12 @@ try {
     await begin(request);
     await finish(request);
     assert.equal(requested.get(request).status, "not_displayed");
+    assert.equal(
+      requested.get(request).code,
+      request === deniedAuth
+        ? "invalid_display_target"
+        : "browser_target_blocked",
+    );
   }
   assert.equal(outsideVisits, 0);
   assert(!hits.has("/never"));

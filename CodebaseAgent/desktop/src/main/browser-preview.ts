@@ -263,6 +263,16 @@ export class BrowserPreviews {
     const wc = view.webContents;
     wc.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
     view.setVisible(false);
+    // A task may open this guest before its tab is ever presented. Give it a
+    // bounded preview layout so DOM visibility/scrolling works while hidden.
+    // A shown tab will still take the renderer's actual measured bounds.
+    const [width, height] = tab.owner.getContentSize();
+    view.setBounds({
+      x: 0,
+      y: 0,
+      width: Math.max(1, Math.min(640, width)),
+      height: Math.max(1, Math.min(720, height)),
+    });
     tab.owner.contentView.addChildView(view);
     profile.on("will-download", (event) => {
       event.preventDefault();
@@ -465,7 +475,10 @@ export class BrowserPreviews {
         tab.documentRevision === revision &&
         !guest.view.webContents.isDestroyed() &&
         !guest.view.webContents.isCrashed(),
-      visible: () => this.active === tab && guest.view.getVisible(),
+      visible: () =>
+        this.active === tab &&
+        !tab.owner.isMinimized() &&
+        guest.view.getVisible(),
       navigatePublic: async (raw) => {
         const url = ordinaryPublicLink(raw, address.url.origin);
         if (
@@ -736,6 +749,10 @@ export class BrowserPreviews {
     }
     view.setBounds({ x, y, width: w, height: h });
     view.setVisible(true);
+  }
+
+  hideActiveMarker() {
+    if (this.active) this.control.hidden(this.active.id);
   }
 
   close(document: number, id: unknown) {

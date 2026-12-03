@@ -23,16 +23,18 @@ export type BrowserTurn = { thread: string; session: string; turn: number };
 type Binding = {
   connection: string;
   expectedThread?: string;
+  inputId: string;
+  stopToken: string;
   turn?: BrowserTurn;
+  stopped: boolean;
   project: string;
   scope: string;
   localOrigins: Set<string>;
   opened: number;
   targets: BrowserTarget[];
+  lastTarget?: string;
   lastRequest: number;
   nextReference: number;
-  expires: number;
-  timer: ReturnType<typeof setTimeout>;
 };
 type Lease = {
   target: BrowserTarget;
@@ -52,7 +54,10 @@ export type TaskOpen = {
   release: () => void;
 };
 type OpenProblem =
-  "browser_stopped" | "target_unavailable" | "client_unavailable";
+  | "browser_route_unmatched"
+  | "browser_stopped"
+  | "browser_target_blocked"
+  | "client_unavailable";
 
 type OpenState = {
   binding: Binding;
@@ -63,7 +68,6 @@ type OpenState = {
 type ReplyValue = { status: string; [key: string]: unknown };
 type Reply = (id: number, outcome: ReplyValue) => Promise<unknown>;
 
-const WINDOW_MS = 5 * 60 * 1000;
 const SAFE_STRING = (x: unknown): x is string =>
   typeof x === "string" && x.length > 0 && x.length <= 256;
 function turnOf(body: Record<string, unknown>): BrowserTurn | undefined {
@@ -76,6 +80,13 @@ function turnOf(body: Record<string, unknown>): BrowserTurn | undefined {
     turn > 0
   )
     return { thread, session, turn };
+}
+function sameTurn(left: BrowserTurn, right: BrowserTurn) {
+  return (
+    left.thread === right.thread &&
+    left.session === right.session &&
+    left.turn === right.turn
+  );
 }
 type RequestedAction =
   { action: "list" } | (BrowserControlAction & { tab?: string });
@@ -131,20 +142,16 @@ export class BrowserControl {
   private lease: Lease | undefined;
   private opening: OpenState | undefined;
   private notify?: (state: BrowserControlStatus | null) => void;
-  private revoke?: (connection: string, turn?: number) => void;
 
   setStatusListener(listener: (state: BrowserControlStatus | null) => void) {
     this.notify = listener;
-  }
-
-  setRevokeListener(listener: (connection: string, turn?: number) => void) {
-    this.revoke = listener;
   }
 
   private publish(lease: Lease, phase: BrowserControlStatus["phase"]) {
     if (this.lease !== lease) return;
     this.notify?.({
       tab: lease.target.tab,
+      stopToken: lease.binding.stopToken,
       origin: lease.target.origin,
       phase,
     });
@@ -155,10 +162,11 @@ export class BrowserControl {
     scope: string,
     connection: string,
     targets: BrowserTarget[],
+    inputId: string,
     expectedThread?: string,
     userInput = "",
   ) {
-    if (this.bindings.has(connection)) return false;
+    if (!SAFE_STRING(inputId) || this.bindings.has(connection)) return false;
     const clipped = targets.filter(
       (target) => target.project === project && target.scope === scope,
     );
@@ -176,6 +184,9 @@ export class BrowserControl {
     const binding: Binding = {
       connection,
       expectedThread,
+      inputId,
+      stopToken: randomUUID(),
+      stopped: false,
       project,
       scope,
       localOrigins,
@@ -183,32 +194,46 @@ export class BrowserControl {
       targets: clipped,
       lastRequest: 0,
       nextReference: 1,
-      expires: Date.now() + WINDOW_MS,
-      timer: setTimeout(() => this.cancelConnection(connection), WINDOW_MS),
     };
     this.bindings.set(connection, binding);
     return true;
   }
 
+  private matchTurn(
+    binding: Binding | undefined,
+    inputId: unknown,
+    turn: BrowserTurn | undefined,
+  ) {
+    if (
+      !binding ||
+      inputId !== binding.inputId ||
+      !turn ||
+      (binding.expectedThread && binding.expectedThread !== turn.thread) ||
+      (binding.turn && !sameTurn(binding.turn, turn))
+    )
+      return undefined;
+    // An authenticated host event can carry the identity before a separately
+    // projected turn-start event arrives. A duplicate never changes it.
+    binding.turn ??= turn;
+    return binding;
+  }
+
   reserveOpen(
     connection: string,
+    inputId: unknown,
     turn: BrowserTurn,
     address: URL,
     zone: "local" | "public",
   ): TaskOpen | { problem: OpenProblem } {
-    const binding = this.bindings.get(connection);
-    const running = binding?.turn;
-    if (
-      !binding ||
-      !running ||
-      running.thread !== turn.thread ||
-      running.session !== turn.session ||
-      running.turn !== turn.turn ||
-      binding.expires <= Date.now()
-    )
-      return { problem: "browser_stopped" } as const;
+    const binding = this.matchTurn(
+      this.bindings.get(connection),
+      inputId,
+      turn,
+    );
+    if (!binding) return { problem: "browser_route_unmatched" };
+    if (binding.stopped) return { problem: "browser_stopped" };
     if (zone === "local" && !binding.localOrigins.has(address.origin))
-      return { problem: "target_unavailable" } as const;
+      return { problem: "browser_target_blocked" };
     if (
       this.opening ||
       (this.lease && (this.lease.binding !== binding || this.lease.busy))
@@ -225,7 +250,7 @@ export class BrowserControl {
     const current = () =>
       this.opening === operation &&
       this.bindings.get(connection) === binding &&
-      binding.expires > Date.now() &&
+      !binding.stopped &&
       !operation.controller.signal.aborted;
     return {
       project: binding.project,
@@ -235,7 +260,12 @@ export class BrowserControl {
       present: (tab: string) => {
         if (current()) {
           operation.tab = tab;
-          this.notify?.({ tab, origin: address.origin, phase: "opening" });
+          this.notify?.({
+            tab,
+            stopToken: binding.stopToken,
+            origin: address.origin,
+            phase: "opening",
+          });
         }
       },
       dispatch: () => {
@@ -275,14 +305,18 @@ export class BrowserControl {
     return (
       this.lease === lease &&
       this.bindings.get(lease.binding.connection) === lease.binding &&
-      lease.binding.expires > Date.now() &&
+      !lease.binding.stopped &&
       this.current(lease.target)
     );
   }
 
-  stop() {
-    const binding = this.lease?.binding ?? this.opening?.binding;
-    if (binding) this.cancelConnection(binding.connection);
+  stop(token: unknown) {
+    const binding = Array.from(this.bindings.values()).find(
+      (candidate) => candidate.stopToken === token,
+    );
+    if (!binding) return;
+    binding.stopped = true;
+    this.releaseActions(binding);
   }
 
   reset() {
@@ -290,26 +324,41 @@ export class BrowserControl {
       this.cancelConnection(connection);
   }
 
-  cancelConnection(connection: string, turn?: number, finishing = false) {
+  cancelStart(connection: string, inputId: string) {
+    const binding = this.bindings.get(connection);
+    if (binding?.inputId === inputId) this.cancelConnection(connection);
+  }
+
+  cancelConnection(connection: string, turn?: number) {
     const binding = this.bindings.get(connection);
     if (!binding || (turn !== undefined && binding.turn?.turn !== turn)) return;
-    this.bindings.delete(connection);
-    clearTimeout(binding.timer);
+    if (turn !== undefined) {
+      binding.stopped = true;
+      this.releaseActions(binding);
+    } else this.endBinding(binding, false);
+  }
+
+  private endBinding(binding: Binding, finishing: boolean) {
+    if (this.bindings.get(binding.connection) !== binding) return;
+    this.bindings.delete(binding.connection);
+    this.releaseActions(binding, finishing);
+  }
+
+  private releaseActions(binding: Binding, finishing = false) {
     const opening = this.opening;
+    let changed = false;
     if (opening?.binding === binding) {
       this.opening = undefined;
-      // Normal task completion should not cancel a page already sent to the
-      // browser. Explicit Stop/cancellation still stops this same navigation.
       if (!finishing || !opening.dispatched) opening.controller.abort();
-      if (!this.lease) this.notify?.(null);
+      changed = true;
     }
     const lease = this.lease;
     if (lease?.binding === binding) {
       this.lease = undefined;
-      this.notify?.(null);
       this.clear(lease, "clear");
+      changed = true;
     }
-    this.revoke?.(connection, binding.turn?.turn);
+    if (changed && !this.lease && !this.opening) this.notify?.(null);
   }
 
   originFor(tab: string) {
@@ -318,16 +367,32 @@ export class BrowserControl {
   }
 
   closeTab(tab: string) {
-    const active = this.opening;
-    if (active?.tab === tab) this.cancelConnection(active.binding.connection);
-    else if (this.lease?.target.tab === tab) this.stop();
+    for (const binding of this.bindings.values())
+      binding.targets = binding.targets.filter((target) => target.tab !== tab);
+    const opening = this.opening;
+    const lease = this.lease;
+    let changed = false;
+    if (opening?.tab === tab) {
+      this.opening = undefined;
+      opening.controller.abort();
+      changed = true;
+    }
+    if (lease?.target.tab === tab) {
+      this.lease = undefined;
+      this.clear(lease, "clear");
+      changed = true;
+    }
+    if (changed && !this.opening) {
+      if (this.lease) this.publish(this.lease, "running");
+      else this.notify?.(null);
+    }
   }
 
   beforePageNavigation(tab: string, url: string) {
     const lease = this.lease;
     if (lease?.target.tab !== tab || originOf(url) === lease.target.origin)
       return true;
-    this.stop();
+    this.closeTab(tab);
     return false;
   }
 
@@ -352,25 +417,16 @@ export class BrowserControl {
   }
 
   observe(connection: string, frame: PublicFrame, reply: Reply) {
-    const binding = this.bindings.get(connection);
+    const registered = this.bindings.get(connection);
     if (frame.kind === "disconnected") {
       this.cancelConnection(connection);
       return;
     }
     if (frame.kind !== "event" || !frame.seq) return;
     const e = frame.event;
-    if (e.type === "turn_started" && binding) {
-      const actual = turnOf(e);
-      if (
-        !actual ||
-        binding.turn ||
-        e.task_kind === "compact" ||
-        (binding.expectedThread && actual.thread !== binding.expectedThread)
-      ) {
-        this.cancelConnection(connection);
-        return;
-      }
-      binding.turn = actual;
+    if (e.type === "turn_started") {
+      if (e.task_kind !== "compact")
+        this.matchTurn(registered, e.task_input_id, turnOf(e));
       return;
     }
     if (
@@ -378,40 +434,45 @@ export class BrowserControl {
       e.type === "turn_finishing" ||
       e.type === "turn_result"
     ) {
-      this.cancelConnection(connection, undefined, e.type !== "turn_cancelled");
+      if (registered && e.task_input_id === registered.inputId) {
+        const actual = turnOf(e);
+        if (
+          (e.type === "turn_result" && !actual) ||
+          (actual && this.matchTurn(registered, e.task_input_id, actual))
+        )
+          this.endBinding(
+            registered,
+            e.type === "turn_finishing" ||
+              (e.type === "turn_result" && e.outcome === "completed"),
+          );
+      }
       return;
     }
     if (e.type !== "desktop_browser_request") return;
     const id = e.request_id;
     if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) return;
-    const reject = (status: string, detail = {}) =>
+    const respond = (status: string, detail = {}) =>
       void reply(id, { status, ...detail }).catch(() => {});
-    const turn = turnOf(e);
     if (
-      !binding?.turn ||
-      !turn ||
-      binding.expires <= Date.now() ||
-      binding.turn.turn !== turn.turn ||
-      binding.turn.session !== turn.session ||
-      binding.turn.thread !== turn.thread ||
       typeof e.call !== "number" ||
       !Number.isSafeInteger(e.call) ||
       e.call < 1
-    ) {
-      reject("not_authorized");
-      return;
-    }
+    )
+      return respond("invalid_action");
+    const binding = this.matchTurn(registered, e.task_input_id, turnOf(e));
+    if (!binding) return respond("browser_route_unmatched");
+    if (binding.stopped) return respond("browser_stopped");
     if (id <= binding.lastRequest) return;
     binding.lastRequest = id;
     const expires = e.expires_at_ms;
     const action = parsedAction(e.action);
-    if (!action) return reject("invalid_action");
+    if (!action) return respond("invalid_action");
     if (
       typeof expires !== "number" ||
       !Number.isSafeInteger(expires) ||
       expires <= Date.now()
     )
-      return reject("expired");
+      return respond("expired");
 
     const candidates = binding.targets.filter((target) => this.current(target));
     const tabList = () =>
@@ -420,21 +481,29 @@ export class BrowserControl {
         label: target.label,
         candidate_number: index + 1,
       }));
-    if (action.action === "list") return reject("listed", { tabs: tabList() });
+    if (action.action === "list") return respond("listed", { tabs: tabList() });
 
     let lease = this.lease;
     if (this.opening || (lease && (lease.binding !== binding || lease.busy)))
-      return reject("busy");
+      return respond("busy");
     if (!lease || (action.tab && action.tab !== lease.target.tab)) {
-      if (action.action !== "observe") return reject("observe_first");
-      if (!candidates.length) return reject("no_eligible_tab");
+      if (
+        !lease &&
+        binding.lastTarget &&
+        !action.tab &&
+        !candidates.some((target) => target.tab === binding.lastTarget)
+      )
+        return respond("target_changed", { tabs: tabList() });
+      if (action.action !== "observe") return respond("observe_first");
+      if (!candidates.length) return respond("no_eligible_tab");
       if (candidates.length > 1 && !action.tab)
-        return reject("choose_tab", { tabs: tabList() });
+        return respond("choose_tab", { tabs: tabList() });
       const target = action.tab
         ? candidates.find((candidate) => candidate.tab === action.tab)
         : candidates[0];
-      if (!target) return reject("unknown_tab");
+      if (!target) return respond("unknown_tab");
       if (lease) this.clear(lease, "clear");
+      binding.lastTarget = target.tab;
       this.lease = lease = {
         target,
         token: randomUUID(),
@@ -443,7 +512,7 @@ export class BrowserControl {
         busy: false,
       };
     }
-    if (!this.valid(lease)) return reject("page_changed");
+    if (!this.valid(lease)) return respond("page_changed");
 
     const referenceStart = binding.nextReference;
     if (action.action === "observe") binding.nextReference += 24;
@@ -464,14 +533,20 @@ export class BrowserControl {
         referenceStart,
         action,
       };
-      if (!live()) return { status: "not_authorized" };
+      if (!live())
+        return { status: binding.stopped ? "browser_stopped" : "page_changed" };
       if (action.action !== "observe") {
         const checked = await runBrowserProgram(lease.target.contents, {
           ...args,
           kind: "check",
           visible: false,
         });
-        if (!live()) return { status: "revoked_before_dispatch" };
+        if (!live())
+          return {
+            status: binding.stopped
+              ? "browser_stopped"
+              : "revoked_before_dispatch",
+          };
         if (checked.status !== "ready") return { status: checked.status };
         issued = lease.target.zone === "local" || action.action !== "click";
       }
@@ -485,12 +560,22 @@ export class BrowserControl {
         action.action === "click" &&
         outcome.status === "navigate_link"
       ) {
-        if (!live()) return { status: "revoked_before_dispatch" };
+        if (!live())
+          return {
+            status: binding.stopped
+              ? "browser_stopped"
+              : "revoked_before_dispatch",
+          };
         // Let the visible native marker register before changing documents.
         // A Stop during this yield still prevents the external navigation.
         if (lease.target.visible())
           await new Promise((resolve) => setTimeout(resolve, 160));
-        if (!live()) return { status: "revoked_before_dispatch" };
+        if (!live())
+          return {
+            status: binding.stopped
+              ? "browser_stopped"
+              : "revoked_before_dispatch",
+          };
         issued = true;
         const arrived = await lease.target.navigatePublic(outcome.url);
         return live()
@@ -520,7 +605,7 @@ export class BrowserControl {
     const deadline = new Promise<ReplyValue>((resolve) => {
       timeout = setTimeout(
         () => {
-          if (this.lease === lease) this.stop();
+          if (this.lease === lease) this.closeTab(lease.target.tab);
           resolve({ status: issued ? "action_outcome_unknown" : "expired" });
         },
         Math.max(1, Math.min(2600, expires - Date.now())),

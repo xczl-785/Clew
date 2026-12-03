@@ -48,6 +48,7 @@ function scenario(run) {
           thread: "thread-a",
           session: "writer-a",
           turn: 1,
+          task_input_id: "manual-" + connection,
           ...fields,
         },
       },
@@ -69,7 +70,7 @@ function scenario(run) {
   }
   const start = (targets = [target]) => {
     assert.equal(
-      control.beginTurn("p", "view A", "a", targets, "thread-a"),
+      control.beginTurn("p", "view A", "a", targets, "manual-a", "thread-a"),
       true,
     );
     send("turn_started");
@@ -125,9 +126,9 @@ test("only the root originating turn can select a live in-scope tab, hidden or v
   assert.deepEqual(
     f.replies.map((r) => r.outcome.status),
     [
-      "not_authorized",
-      "not_authorized",
-      "not_authorized",
+      "browser_route_unmatched",
+      "browser_route_unmatched",
+      "browser_route_unmatched",
       "invalid_action",
       "choose_tab",
       "unknown_tab",
@@ -138,7 +139,10 @@ test("only the root originating turn can select a live in-scope tab, hidden or v
     f.replies[4].outcome.tabs.map((entry) => entry.tab),
     ["tab-a", "tab-also-in-view-A"],
   );
-  assert.equal(f.control.beginTurn("p", "view B", "b", [], "thread-b"), true);
+  assert.equal(
+    f.control.beginTurn("p", "view B", "b", [], "manual-b", "thread-b"),
+    true,
+  );
   f.send("turn_started", { thread: "thread-b" }, "b");
   f.request(8, { action: "observe" });
   f.request(9, { action: "observe" }, { thread: "thread-b" }, "b");
@@ -148,7 +152,7 @@ test("only the root originating turn can select a live in-scope tab, hidden or v
   f.send("turn_result");
   f.request(10, { action: "observe" });
   await tick();
-  assert.equal(f.replies.at(-1).outcome.status, "not_authorized");
+  assert.equal(f.replies.at(-1).outcome.status, "browser_route_unmatched");
   assert.equal(f.status.at(-1), null);
   f.control.reset();
 });
@@ -184,7 +188,7 @@ test("stop or a queued page change before act never dispatches the action", asyn
     f.request(102, { action: "click", reference: 1 });
     await tick();
     assert.equal(f.replies.at(-1).outcome.status, "busy");
-    if (end === "stop") f.control.stop();
+    if (end === "stop") f.control.stop(f.status.findLast(Boolean)?.stopToken);
     if (end === "same-document") f.control.sameDocumentChange("tab-a");
     if (end === "cross-origin") {
       assert(
@@ -206,10 +210,10 @@ test("stop or a queued page change before act never dispatches the action", asyn
     );
     assert.equal(
       f.replies.find((r) => r.id === 101).outcome.status,
-      "revoked_before_dispatch",
+      end === "stop" ? "browser_stopped" : "revoked_before_dispatch",
       end,
     );
-    f.control.stop();
+    f.control.stop(f.status.findLast(Boolean)?.stopToken);
   }
 });
 
@@ -229,7 +233,7 @@ test("one dispatched action is not repeated after a revoked unknown outcome", as
   await tick();
   f.request(2, { action: "click", reference: 1 });
   await tick();
-  f.control.stop();
+  f.control.stop(f.status.findLast(Boolean)?.stopToken);
   finish({ status: "action_issued" });
   await tick();
   assert.equal(
@@ -265,8 +269,8 @@ test("direct web opening is per manual task and Stop before dispatch also revoke
   const publicPage = new URL("https://example.com/docs");
   const local = new URL("http://127.0.0.1:9999/preview");
   assert.equal(
-    f.control.reserveOpen("a", turn, publicPage, "public").problem,
-    "browser_stopped",
+    f.control.reserveOpen("a", "manual-a", turn, publicPage, "public").problem,
+    "browser_route_unmatched",
   );
   assert(
     f.control.beginTurn(
@@ -274,33 +278,35 @@ test("direct web opening is per manual task and Stop before dispatch also revoke
       "view A",
       "a",
       [],
+      "manual-a",
       "thread-a",
       "Use my preview at " + local.origin + " for the work.",
     ),
   );
   f.send("turn_started");
   assert.equal(
-    f.control.reserveOpen("b", turn, publicPage, "public").problem,
-    "browser_stopped",
+    f.control.reserveOpen("b", "manual-b", turn, publicPage, "public").problem,
+    "browser_route_unmatched",
   );
   assert.equal(
     f.control.reserveOpen(
       "a",
+      "manual-a",
       turn,
       new URL("http://127.0.0.1:9998/preview"),
       "local",
     ).problem,
-    "target_unavailable",
+    "browser_target_blocked",
   );
-  const grant = f.control.reserveOpen("a", turn, local, "local");
+  const grant = f.control.reserveOpen("a", "manual-a", turn, local, "local");
   assert.equal(grant.current(), true);
   grant.present("exact-tab");
   assert.equal(f.status.at(-1).phase, "opening");
-  f.control.stop();
+  f.control.stop(f.status.findLast(Boolean)?.stopToken);
   assert.equal(grant.signal.aborted, true);
   assert.equal(grant.dispatch(), false);
   assert.equal(
-    f.control.reserveOpen("a", turn, publicPage, "public").problem,
+    f.control.reserveOpen("a", "manual-a", turn, publicPage, "public").problem,
     "browser_stopped",
   );
 });
@@ -311,6 +317,7 @@ test("normal completion lets already-dispatched read navigation finish, unlike b
   f.start();
   const grant = f.control.reserveOpen(
     "a",
+    "manual-a",
     turn,
     new URL("https://example.com/"),
     "public",
@@ -320,8 +327,99 @@ test("normal completion lets already-dispatched read navigation finish, unlike b
   assert.equal(grant.signal.aborted, false);
   assert.equal(grant.current(), false);
   assert.equal(
-    f.control.reserveOpen("a", turn, new URL("https://example.com/"), "public")
-      .problem,
+    f.control.reserveOpen(
+      "a",
+      "manual-a",
+      turn,
+      new URL("https://example.com/"),
+      "public",
+    ).problem,
+    "browser_route_unmatched",
+  );
+});
+
+test("stale, unscoped, and repeated terminal facts do not detach a later Desktop input", async () => {
+  const f = scenario();
+  f.start();
+  f.request(1, { action: "observe" });
+  await tick();
+  const oldToken = f.status.findLast(Boolean).stopToken;
+  f.send("turn_finishing");
+  assert(
+    f.control.beginTurn(
+      "p",
+      "view A",
+      "a",
+      [f.target],
+      "fresh-input",
+      "thread-a",
+    ),
+  );
+  f.send("turn_result");
+  f.send("turn_cancelled");
+  f.send("turn_result", {
+    task_input_id: undefined,
+    thread: undefined,
+    session: undefined,
+  });
+  // A real typed request may arrive just before the separate turn_started fact.
+  f.request(2, { action: "list" }, { task_input_id: "fresh-input", turn: 2 });
+  f.send("turn_started", { task_input_id: "fresh-input", turn: 2 });
+  f.send("turn_started", { task_input_id: "fresh-input", turn: 2 });
+  f.send("turn_finishing", { task_input_id: "fresh-input", turn: 1 });
+  f.send("turn_cancelled", { task_input_id: "fresh-input", turn: undefined });
+  f.control.stop(oldToken);
+  f.request(
+    3,
+    { action: "observe" },
+    { task_input_id: "fresh-input", turn: 2 },
+  );
+  await tick();
+  assert.equal(f.replies.find((r) => r.id === 2).outcome.status, "listed");
+  assert.equal(f.replies.find((r) => r.id === 3).outcome.status, "observed");
+  f.control.stop(f.status.findLast(Boolean).stopToken);
+  f.request(4, { action: "list" }, { task_input_id: "fresh-input", turn: 2 });
+  f.send("turn_result", {
+    task_input_id: "fresh-input",
+    thread: undefined,
+    session: undefined,
+  });
+  f.request(5, { action: "list" }, { task_input_id: "fresh-input", turn: 2 });
+  await tick();
+  assert.equal(
+    f.replies.find((r) => r.id === 4).outcome.status,
     "browser_stopped",
   );
+  assert.equal(
+    f.replies.find((r) => r.id === 5).outcome.status,
+    "browser_route_unmatched",
+  );
+});
+
+test("long thinking does not expire the task; closing a tab only invalidates that target", async (suite) => {
+  const f = scenario();
+  f.start([f.target, { ...f.target, tab: "tab-b" }]);
+  const start = Date.now();
+  suite.mock.method(Date, "now", () => start + 8 * 60 * 1000);
+  f.request(1, { action: "list" });
+  f.request(2, { action: "observe", tab: "tab-a" });
+  await tick();
+  assert.equal(f.replies.find((r) => r.id === 1).outcome.tabs.length, 2);
+  assert.equal(f.replies.find((r) => r.id === 2).outcome.status, "observed");
+  f.control.closeTab("tab-a");
+  f.request(3, { action: "observe" });
+  f.request(4, { action: "list" }, { expires_at_ms: Date.now() - 1 });
+  f.request(5, { action: "observe", tab: "tab-b" });
+  await tick();
+  assert.deepEqual(
+    f.replies.find((r) => r.id === 3).outcome.tabs.map((t) => t.tab),
+    ["tab-b"],
+  );
+  assert.equal(
+    f.replies.find((r) => r.id === 3).outcome.status,
+    "target_changed",
+  );
+  assert.equal(f.replies.find((r) => r.id === 4).outcome.status, "expired");
+  assert.equal(f.replies.find((r) => r.id === 5).outcome.status, "observed");
+  f.control.reset();
 });

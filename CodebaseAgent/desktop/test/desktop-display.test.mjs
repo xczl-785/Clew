@@ -133,7 +133,7 @@ test("obvious invalid file, scope or network destinations never become suggestio
   await f.tick();
   assert.deepEqual(
     f.receipts.map((x) => x.outcome),
-    ["target_unavailable", "target_unavailable", "target_unavailable"],
+    ["target_unavailable", "browser_target_blocked", "browser_target_blocked"],
   );
   assert.equal(f.notices.length, 1);
   assert.equal(f.notices[0].foreground, false);
@@ -171,4 +171,32 @@ test("expired offers are not delivered and concurrent validated requests each ge
     f.receipts.map((r) => r.id),
     [3, 1, 2],
   );
+});
+
+test("stale display terminal facts cannot invalidate a claimed later manual web intent", async () => {
+  const f = fixture();
+  f.emit({ type: "turn_started", task_input_id: "new-input", turn: 2 });
+  f.request(
+    1,
+    { kind: "web", url: "https://example.com/docs" },
+    {
+      task_input_id: "new-input",
+      turn: 2,
+    },
+  );
+  await f.tick();
+  assert(f.owner.claim(1));
+  const web = f.owner.takeWeb(1);
+  assert.equal(web.inputId, "new-input");
+  f.emit({ type: "turn_finishing", task_input_id: "old-input", turn: 1 });
+  f.emit({
+    type: "turn_result",
+    thread: undefined,
+    session: undefined,
+    turn: undefined,
+  });
+  f.emit({ type: "turn_started", task_input_id: "new-input", turn: 2 });
+  assert(web.current());
+  f.emit({ type: "turn_finishing", task_input_id: "new-input", turn: 2 });
+  assert.equal(web.current(), false);
 });

@@ -397,6 +397,7 @@ export type BrowserPreviewEvent =
 
 export type BrowserControlStatus = {
   tab: string;
+  stopToken: string;
   origin: string;
   phase: "running" | "observing" | "acting" | "opening";
 };
@@ -417,6 +418,8 @@ export type DesktopDisplayOutcome =
   | "browser_navigation_started"
   | "browser_reused"
   | "browser_stopped"
+  | "browser_route_unmatched"
+  | "browser_target_blocked"
   | "target_unavailable"
   | "client_unavailable";
 export type DesktopDisplayNotice = {
@@ -457,7 +460,7 @@ export interface DesktopAPI {
     escape?: boolean,
   ): Promise<void>;
   browserPreviewClose(id: string): Promise<void>;
-  browserControlStop(): Promise<void>;
+  browserControlStop(token: string): Promise<void>;
   onBrowserControl(
     fn: (status: BrowserControlStatus | null) => void,
   ): () => void;

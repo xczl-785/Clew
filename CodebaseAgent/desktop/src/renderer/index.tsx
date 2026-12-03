@@ -1752,8 +1752,9 @@ function App() {
     useState<BrowserControlStatus | null>(null);
   useEffect(() => api.onBrowserControl?.(setBrowserControl), []);
   const stopBrowserControl = () => {
+    if (!browserControl) return;
     void api
-      .browserControlStop?.()
+      .browserControlStop?.(browserControl.stopToken)
       .catch(() =>
         fail(
           translate(
@@ -1764,14 +1765,6 @@ function App() {
         ),
       );
   };
-  useLayoutEffect(() => {
-    if (
-      browserControl &&
-      browserControl.phase !== "opening" &&
-      (settingsRoute || dlg || archiveConfirmation)
-    )
-      stopBrowserControl();
-  }, [browserControl, settingsRoute, dlg, archiveConfirmation]);
 
   const restoreRightFocus = useCallback(
     (fromPanel: boolean) => {

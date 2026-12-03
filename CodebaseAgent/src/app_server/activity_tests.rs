@@ -17,7 +17,7 @@ async fn actual_tool_lifecycle_preserves_arguments_review_receipt_and_completion
             .unwrap();
         client
             .ask(Command::Start {
-                browser_control: false,
+                desktop_user: false,
                 skills: vec![],
                 input_id: "activity".into(),
                 text: "fixture".into(),

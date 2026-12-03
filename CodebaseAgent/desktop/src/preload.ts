@@ -15,7 +15,7 @@ const api: DesktopAPI = {
   browserPreviewNavigate: (...args) => call("browserPreviewNavigate", ...args),
   browserPreviewPresent: (...args) => call("browserPreviewPresent", ...args),
   browserPreviewClose: (id) => call("browserPreviewClose", id),
-  browserControlStop: () => call("browserControlStop"),
+  browserControlStop: (token) => call("browserControlStop", token),
   onBrowserControl: (fn) => {
     const listener = (
       _: Electron.IpcRendererEvent,

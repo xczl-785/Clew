@@ -35,10 +35,6 @@ pub enum Command {
         request_id: u64,
         outcome: crate::desktop_display::DisplayOutcome,
     },
-    RevokeDesktopBrowserControl {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        turn: Option<u64>,
-    },
     DesktopBrowserReply {
         request_id: u64,
         outcome: Value,
@@ -79,8 +75,9 @@ pub enum Command {
     Start {
         input_id: String,
         text: String,
+        // Source statement by the attached Desktop UI, not a browser grant.
         #[serde(default, skip_serializing_if = "is_false")]
-        browser_control: bool,
+        desktop_user: bool,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         skills: Vec<SkillReference>,
     },
