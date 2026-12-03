@@ -135,7 +135,7 @@ function allowedFile(file: string) {
       )
   );
 }
-async function repo(root: string) {
+async function repoRoot(root: string) {
   const real = await fs.realpath(root);
   const top = await invoke(real, ["rev-parse", "--show-toplevel"], 32768);
   if (top.code !== 0) {
@@ -150,6 +150,16 @@ async function repo(root: string) {
     ) !== ""
   )
     return null;
+  return real;
+}
+
+export async function isReviewWorktree(root: string) {
+  return (await repoRoot(root)) !== null;
+}
+
+async function repo(root: string) {
+  const real = await repoRoot(root);
+  if (!real) return null;
   // Ignore arbitrary external filter drivers when reading the working tree.
   const filters = await invoke(
     real,

@@ -5,7 +5,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { Project } from "../shared";
+import type { DesktopDisplayTarget, Project } from "../shared";
 import { useI18n } from "./i18n";
 import { IB, Icon } from "./parts";
 import { ReviewPane, errText, type ReviewPosition } from "./review";
@@ -47,6 +47,7 @@ type Tabs = {
   active?: string;
   expanded: boolean;
   activation: number;
+  passive?: boolean;
   terminalNumber: number;
   browserNumber: number;
   expandedFolders: string[];
@@ -69,37 +70,54 @@ export function useRightWorkspace(scope: string) {
   const [all, setAll] = useState<Record<string, Tabs>>({});
   const current = all[scope] ?? initial;
   const memories = useRef(new Map<string, ReviewPosition>());
-  function update(fn: (old: Tabs) => Tabs) {
-    if (scope)
+  function update(fn: (old: Tabs) => Tabs, owner = scope) {
+    if (owner)
       setAll((states) => ({
         ...states,
-        [scope]: fn(states[scope] ?? initial),
+        [owner]: fn(states[owner] ?? initial),
       }));
   }
-  function open(page: Page) {
-    update((old) => {
-      // The same durable receipt can receive a different display row ID when
-      // live data is re-read through history. Match only identical scoped facts.
-      const same = old.items.find(
-        (t) =>
-          t.id === page.id ||
-          (t.kind === "turn" &&
-            page.kind === "turn" &&
-            !!page.turnKey &&
-            t.turnKey === page.turnKey &&
-            t.diff === page.diff &&
-            t.truncated === page.truncated &&
-            t.paths.length === page.paths.length &&
-            t.paths.every((name, i) => name === page.paths[i])),
-      );
-      return {
-        ...old,
-        items: same ? old.items : [...old.items, page],
-        active: same?.id ?? page.id,
-        activation: old.activation + 1,
-      };
-    });
+  function insert(old: Tabs, page: Page, passive: boolean): Tabs {
+    // The same durable receipt can receive a different display row ID when
+    // live data is re-read through history. Match only identical scoped facts.
+    const same = old.items.find(
+      (t) =>
+        t.id === page.id ||
+        (t.kind === "turn" &&
+          page.kind === "turn" &&
+          !!page.turnKey &&
+          t.turnKey === page.turnKey &&
+          t.diff === page.diff &&
+          t.truncated === page.truncated &&
+          t.paths.length === page.paths.length &&
+          t.paths.every((name, i) => name === page.paths[i])),
+    );
+    const preserve = passive && !!old.active;
+    return {
+      ...old,
+      items: same ? old.items : [...old.items, page],
+      active: preserve ? old.active : (same?.id ?? page.id),
+      passive: preserve ? old.passive : passive,
+      activation: preserve ? old.activation : old.activation + 1,
+    };
   }
+  function open(page: Page) {
+    update((old) => insert(old, page, false));
+  }
+  function filePage(path: string) {
+    return { id: "file:" + path, kind: "file", path } as const;
+  }
+  function withFileAncestors(state: Tabs, path: string): Tabs {
+    const ancestors = path
+      .split("/")
+      .slice(0, -1)
+      .map((_, i, parts) => parts.slice(0, i + 1).join("/"));
+    return {
+      ...state,
+      expandedFolders: [...new Set([...state.expandedFolders, ...ancestors])],
+    };
+  }
+
   function closePage(id: string) {
     update((old) => {
       const i = old.items.findIndex((t) => t.id === id);
@@ -119,6 +137,7 @@ export function useRightWorkspace(scope: string) {
           old.active === id
             ? items[Math.min(i, items.length - 1)].id
             : old.active,
+        passive: false,
       };
     });
   }
@@ -133,30 +152,56 @@ export function useRightWorkspace(scope: string) {
   return {
     ...current,
     memory,
-    ensureHome: () =>
+    ensureHome: (passive = false) =>
       update((old) =>
-        old.items.length ? old : { ...old, items: [home], active: home.id },
+        old.items.length
+          ? { ...old, passive }
+          : { ...old, passive, items: [home], active: home.id },
       ),
     openHome: () => open(home),
     openChanges: () => open(changes),
     openFiles: () => open(files),
-    openFile: (path: string) => {
-      const id = "file:" + path;
+    openFile: (path: string) =>
+      update((old) =>
+        withFileAncestors(insert(old, filePage(path), false), path),
+      ),
+    openDisplay(
+      owner: string,
+      target: Exclude<DesktopDisplayTarget, { kind: "web" }>,
+      originalTurn: { session: string; turn: number },
+      present: boolean,
+    ) {
+      const page =
+        target.kind === "file"
+          ? filePage(target.path)
+          : target.kind === "changes"
+            ? changes
+            : {
+                id:
+                  "turn:" +
+                  JSON.stringify([
+                    originalTurn.session,
+                    originalTurn.turn,
+                    target.receipt_call,
+                  ]),
+                turnKey: JSON.stringify([
+                  originalTurn.session,
+                  originalTurn.turn,
+                ]),
+                kind: "turn" as const,
+                diff: target.diff || null,
+                paths: [],
+                truncated: target.truncated,
+              };
       update((old) => {
-        const ancestors = path
-          .split("/")
-          .slice(0, -1)
-          .map((_, i, parts) => parts.slice(0, i + 1).join("/"));
-        return {
-          ...old,
-          items: old.items.some((t) => t.id === id)
-            ? old.items
-            : [...old.items, { id, kind: "file", path }],
-          expandedFolders: [...new Set([...old.expandedFolders, ...ancestors])],
-          active: id,
-          activation: old.activation + 1,
-        };
-      });
+        // Opening never depends on what the person is reading. Keep existing
+        // foreground content; only choose a target for an empty/just-revealed pane.
+        const state = present ? { ...old, active: undefined } : old;
+        const next = insert(state, page, true);
+        return target.kind === "file"
+          ? withFileAncestors(next, target.path)
+          : next;
+      }, owner);
     },
     toggleFolder: (path: string) =>
       update((old) => ({
@@ -179,24 +224,51 @@ export function useRightWorkspace(scope: string) {
           ],
           terminalNumber: number,
           active: terminal.id,
+          passive: false,
           activation: old.activation + 1,
         };
       }),
-    openBrowser: (browser: BrowserTab) =>
+    async openAddress(
+      projectId: string,
+      address?: string,
+      fromCardStillCurrent?: () => boolean,
+    ) {
+      if (address && fromCardStillCurrent) {
+        const same = current.items.find((item) => {
+          if (item.kind !== "browser") return false;
+          const state = item.browser.snapshot();
+          return state.url === address && !state.loading;
+        });
+        if (same) {
+          open(same);
+          return true;
+        }
+      }
+      const browser = await openBrowser(projectId);
+      if (fromCardStillCurrent && !fromCardStillCurrent()) {
+        await closeBrowser(browser);
+        return false;
+      }
       update((old) => {
         const number = old.browserNumber + 1;
         return {
           ...old,
+          browserNumber: number,
+          active: browser.id,
+          passive: false,
+          activation: old.activation + 1,
           items: [
             ...old.items,
             { id: browser.id, kind: "browser", browser, number },
           ],
-          browserNumber: number,
-          active: browser.id,
-          activation: old.activation + 1,
         };
-      }),
-    select: (id: string) => update((old) => ({ ...old, active: id })),
+      });
+      if (address)
+        await window.cba.browserPreviewNavigate(browser.id, "address", address);
+      return true;
+    },
+    select: (id: string) =>
+      update((old) => ({ ...old, active: id, passive: false })),
     forgetProject: (id: string) => {
       forgetTerminalsForProject(id);
       forgetBrowsersForProject(id);
@@ -210,7 +282,8 @@ export function useRightWorkspace(scope: string) {
         if (key.startsWith(prefix)) memories.current.delete(key);
     },
     closePage,
-    setExpanded: (expanded: boolean) => update((old) => ({ ...old, expanded })),
+    setExpanded: (expanded: boolean) =>
+      update((old) => ({ ...old, expanded, passive: false })),
   };
 }
 
@@ -266,10 +339,7 @@ export function RightWorkspace({
     setCreatingBrowser(true);
     setBrowserProblem("");
     try {
-      const browser = await openBrowser(project.id);
-      workspace.openBrowser(browser);
-      if (address)
-        await window.cba.browserPreviewNavigate(browser.id, "address", address);
+      await workspace.openAddress(project.id, address);
     } catch {
       setBrowserProblem(
         t(
@@ -297,6 +367,9 @@ export function RightWorkspace({
     if (change) {
       if (panel.open) panel.close();
       if (modal) panel.showModal();
+      // Nonmodal split is already owned by the workbench. Do not invoke the
+      // dialog's automatic focus algorithm while a tool preserves the composer.
+      else if (workspace.passive) panel.open = true;
       else panel.show();
     }
     const exiting = wasExpanded.current && !workspace.expanded;
@@ -312,7 +385,8 @@ export function RightWorkspace({
           ? ".right-workspace-expand"
           : '[role="tab"][aria-selected="true"]',
       );
-      selected?.focus({ preventScroll: true });
+      if (!workspace.passive || modal || exiting)
+        selected?.focus({ preventScroll: true });
       // Scroll the selected tab as a unit so its close button isn't clipped
       // by the horizontal rail when a second terminal opens in split view.
       selected
@@ -330,6 +404,7 @@ export function RightWorkspace({
     returnTo,
     workspace.active,
     workspace.activation,
+    workspace.passive,
     workspace.expanded,
   ]);
   // Keep the tab until native close succeeds; an error leaves it visible.

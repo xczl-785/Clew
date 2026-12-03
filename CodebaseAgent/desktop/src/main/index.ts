@@ -35,17 +35,20 @@ import { sessionArgs, sessionProfile } from "./session-profile.ts";
 import { readCatalogRevision } from "./catalog-revision.ts";
 import { ProjectSessionGate } from "./project-session-gate.ts";
 import { BrowserPreviews } from "./browser-preview";
+import { DesktopDisplayOwner } from "./desktop-display";
 import { LocalTerminals } from "./local-terminal.ts";
 import {
   archiveFailureAfterResume,
   observeArchiveState,
 } from "./thread-archive-failure.ts";
 import {
+  isReviewWorktree,
   reviewFiles,
   reviewPatch,
   openReviewFile,
 } from "./workspace-review.ts";
 import {
+  canPreviewWorkspaceFile,
   listWorkspaceFiles,
   previewWorkspaceFile,
   searchWorkspaceFiles,
@@ -174,6 +177,7 @@ function peer(id: unknown) {
 function project(id: unknown) {
   return store.get(text(id, 64));
 }
+const desktopDisplays = new Map<string, DesktopDisplayOwner>();
 let fileSearch: AbortController | undefined;
 async function withWorkspaceFiles<T>(
   id: unknown,
@@ -197,6 +201,7 @@ function threadId(id: unknown) {
   return s;
 }
 async function release(id: string) {
+  desktopDisplays.get(id)?.stop();
   const p = peer(id);
   notifications.unbind(p);
   try {
@@ -285,6 +290,7 @@ async function openSession(
     const child = new Peer(bin, args, p.path, (f) => {
       if (f.kind === "event" && f.event.thread) unstartedSessions.delete(child);
       sendFrame(id, f);
+      desktopDisplays.get(id)?.observe(f);
       // The side effect is best-effort and never controls protocol handling.
       try {
         notifications.observe(child, f);
@@ -295,6 +301,8 @@ async function openSession(
     if (!tid) unstartedSessions.add(child);
     void child.done.then(() => {
       notifications.unbind(child);
+      desktopDisplays.get(id)?.stop();
+      desktopDisplays.delete(id);
       if (sessions.get(id) === child) sessions.delete(id);
       finishSession();
     });
@@ -317,6 +325,37 @@ async function openSession(
             readyWorkbenchWindow(owner) &&
             project(p.id).path === p.path,
         );
+      }
+      if (
+        h.desktopDisplay &&
+        owner &&
+        readyWorkbenchWindow(owner) &&
+        document === workbenchDocument
+      ) {
+        const valid = () =>
+          !closing &&
+          sessions.get(id) === child &&
+          document === workbenchDocument &&
+          readyWorkbenchWindow(owner) &&
+          project(p.id).path === p.path;
+        const display = new DesktopDisplayOwner({
+          connection: id,
+          projectId: p.id,
+          valid,
+          focused: () => owner.isFocused() && !owner.isMinimized(),
+          verify: async (target) => {
+            if (target.kind === "file")
+              return canPreviewWorkspaceFile(p.path, target.path);
+            if (target.kind === "changes") return isReviewWorktree(p.path);
+            return true;
+          },
+          offer: (notice) =>
+            owner.webContents.send("cba:desktop-display", notice),
+          reply: (request_id, outcome) =>
+            child.ask({ method: "desktop_display_reply", request_id, outcome }),
+        });
+        desktopDisplays.set(id, display);
+        await child.ask({ method: "enable_desktop_display" });
       }
       return {
         id,
@@ -1001,7 +1040,9 @@ function routes() {
       await peer(id).ask({ method: "compact" });
     },
     interrupt: async (id, t) => {
-      await peer(id).ask({ method: "interrupt", turn: integer(t) });
+      const turn = integer(t);
+      desktopDisplays.get(text(id, 128))?.cancel(turn);
+      await peer(id).ask({ method: "interrupt", turn });
     },
     approve: async (id, r, d: Decision) => {
       if (!["once", "deny", "abort"].includes(d))
@@ -1107,6 +1148,11 @@ function routes() {
     terminalClose: (id) => localTerminals.close(workbenchDocument, id),
     reviewFiles: (k) => reviewFiles(project(k).path),
     reviewPatch: (k, file) => reviewPatch(project(k).path, text(file, 4096)),
+    claimDesktopDisplay: (id, request) =>
+      desktopDisplays.get(text(id, 128))?.claim(request) ?? false,
+    acknowledgeDesktopDisplay: (id, request, outcome) =>
+      desktopDisplays.get(text(id, 128))?.acknowledge(request, outcome) ??
+      false,
     openReviewFile: (k, file) =>
       openReviewFile(project(k).path, text(file, 4096)),
     workspaceFilesList: (k, dir) =>

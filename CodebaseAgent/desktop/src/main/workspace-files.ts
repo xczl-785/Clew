@@ -230,15 +230,27 @@ function media(data: Buffer, ext: string) {
   )
     return "image/webp";
 }
+async function checkedFile(raw: string, relative: string) {
+  const root = await checkedRoot(raw);
+  const target = await checkedPath(root, relative);
+  const metadata = await lstat(target);
+  if (!metadata.isFile() || metadata.nlink > 1) throw error("blocked");
+  return { root, target, metadata };
+}
+
+// Validate the same pathname boundary before accepting a tab request. The
+// actual preview later opens and rechecks its descriptor exactly once.
+export async function canPreviewWorkspaceFile(raw: string, relative: string) {
+  await sanitized(() => checkedFile(raw, relative));
+  return true;
+}
+
 export function previewWorkspaceFile(
   raw: string,
   relative: string,
 ): Promise<WorkspaceFilePreview> {
   return sanitized(async () => {
-    const root = await checkedRoot(raw);
-    const target = await checkedPath(root, relative);
-    const metadata = await lstat(target);
-    if (!metadata.isFile() || metadata.nlink > 1) throw error("blocked");
+    const { root, target, metadata } = await checkedFile(raw, relative);
     const name = path.basename(target);
     const ext = (
       name.startsWith(".") && !name.slice(1).includes(".")

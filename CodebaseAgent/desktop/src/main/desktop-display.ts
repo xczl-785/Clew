@@ -1,0 +1,266 @@
+import type {
+  Body,
+  DesktopDisplayNotice,
+  DesktopDisplayOutcome,
+  DesktopDisplayTarget,
+  PublicFrame,
+} from "../shared";
+import { previewAddress } from "./browser-preview-url.ts";
+
+const scopeOf = (body: Body) => {
+  const { thread, session, turn } = body;
+  return typeof thread === "string" &&
+    !!thread &&
+    thread.length <= 256 &&
+    typeof session === "string" &&
+    !!session &&
+    session.length <= 256 &&
+    typeof turn === "number" &&
+    Number.isSafeInteger(turn) &&
+    turn > 0
+    ? { thread, session, turn }
+    : null;
+};
+
+function targetOf(raw: unknown): DesktopDisplayTarget | null {
+  if (!raw || typeof raw !== "object" || !("kind" in raw)) return null;
+  if (raw.kind === "changes") return { kind: "changes" };
+  if (
+    raw.kind === "file" &&
+    "path" in raw &&
+    typeof raw.path === "string" &&
+    raw.path.length <= 4096 &&
+    raw.path.split("/").every((p) => !!p && !/^[.]{1,2}$|[:\\\p{Cc}]/u.test(p))
+  )
+    return { kind: "file", path: raw.path };
+  if (
+    raw.kind === "web" &&
+    "url" in raw &&
+    typeof raw.url === "string" &&
+    raw.url.length <= 4096
+  ) {
+    const parsed = previewAddress(raw.url);
+    // The final browser policy is applied again only after the user's click.
+    if ("url" in parsed) return { kind: "web", url: parsed.url.href };
+  }
+  if (
+    raw.kind === "turn_diff" &&
+    "diff" in raw &&
+    typeof raw.diff === "string" &&
+    raw.diff.length <= 32768 &&
+    "receipt_call" in raw &&
+    typeof raw.receipt_call === "number" &&
+    Number.isSafeInteger(raw.receipt_call) &&
+    raw.receipt_call > 0
+  )
+    return {
+      kind: "turn_diff",
+      diff: raw.diff,
+      receipt_call: raw.receipt_call,
+      truncated: "truncated" in raw && raw.truncated === true,
+    };
+  return null;
+}
+
+type Offer = {
+  id: number;
+  target: DesktopDisplayTarget;
+  expiresAt: number;
+  offered: boolean;
+  claimed: boolean;
+};
+
+export class DesktopDisplayOwner {
+  private scope: ReturnType<typeof scopeOf> = null;
+  private active = new Map<number, Offer>();
+  // The app-server only offers eight at a time. Retain a finite set of seen
+  // IDs, including overlapping calls whose metadata checks finish out of order.
+  private seen = new Set<number>();
+  private retired = 0;
+
+  private readonly host: {
+    connection: string;
+    projectId: string;
+    valid: () => boolean;
+    focused: () => boolean;
+    verify: (target: DesktopDisplayTarget) => Promise<boolean>;
+    offer: (notice: DesktopDisplayNotice) => void;
+    reply: (id: number, outcome: DesktopDisplayOutcome) => Promise<unknown>;
+  };
+
+  constructor(host: DesktopDisplayOwner["host"]) {
+    this.host = host;
+  }
+
+  cancel(turn: number) {
+    if (this.scope?.turn === turn) this.stop();
+  }
+
+  private valid() {
+    try {
+      return this.host.valid();
+    } catch {
+      return false;
+    }
+  }
+
+  stop() {
+    this.scope = null;
+    for (const active of this.active.values())
+      void this.reply(active.id, "client_unavailable");
+    this.active.clear();
+  }
+
+  observe(frame: PublicFrame) {
+    if (frame.kind === "disconnected") {
+      this.stop();
+      return;
+    }
+    if (frame.kind !== "event" || !frame.seq) return;
+    const event = frame.event;
+    if (event.type === "turn_started") {
+      this.stop();
+      this.scope = event.task_kind === "compact" ? null : scopeOf(event);
+      return;
+    }
+    if (
+      event.type === "turn_result" ||
+      event.type === "turn_finishing" ||
+      event.type === "turn_cancelled"
+    ) {
+      this.stop();
+      return;
+    }
+    if (event.type !== "desktop_display_request") return;
+    const id = event.request_id;
+    if (
+      typeof id !== "number" ||
+      !Number.isSafeInteger(id) ||
+      id <= this.retired ||
+      this.seen.has(id)
+    )
+      return;
+    this.seen.add(id);
+    if (this.seen.size > 64) {
+      const oldest = Math.min(...this.seen);
+      this.seen.delete(oldest);
+      this.retired = Math.max(this.retired, oldest);
+    }
+    const scope = scopeOf(event),
+      call = event.call;
+    if (
+      !scope ||
+      !this.scope ||
+      scope.thread !== this.scope.thread ||
+      scope.session !== this.scope.session ||
+      scope.turn !== this.scope.turn ||
+      typeof call !== "number" ||
+      !Number.isSafeInteger(call) ||
+      call <= 0 ||
+      !this.valid()
+    ) {
+      void this.reply(id, "client_unavailable");
+      return;
+    }
+    const target = targetOf(event.target);
+    if (!target) {
+      void this.reply(id, "target_unavailable");
+      return;
+    }
+    const now = Date.now();
+    for (const [id, entry] of this.active)
+      if (entry.expiresAt <= now) this.active.delete(id);
+    const wireExpiry = event.expires_at_ms;
+    if (
+      typeof wireExpiry !== "number" ||
+      !Number.isSafeInteger(wireExpiry) ||
+      wireExpiry <= now ||
+      this.active.size >= 8
+    ) {
+      void this.reply(id, "client_unavailable");
+      return;
+    }
+    const active = {
+      id,
+      target,
+      expiresAt: Math.min(wireExpiry, now + 2400),
+      offered: false,
+      claimed: false,
+    };
+    this.active.set(id, active);
+    void Promise.resolve()
+      .then(() => this.host.verify(target))
+      .catch(() => false)
+      .then((ok) => {
+        if (this.active.get(id) !== active) return;
+        if (!this.valid() || active.expiresAt <= Date.now() || !ok) {
+          this.active.delete(id);
+          void this.reply(id, ok ? "client_unavailable" : "target_unavailable");
+          return;
+        }
+        active.offered = true;
+        this.host.offer({
+          ...scope,
+          call,
+          id,
+          connection: this.host.connection,
+          projectId: this.host.projectId,
+          target,
+          expiresAt: active.expiresAt,
+          foreground: this.host.focused(),
+        });
+      })
+      .catch(() => {
+        if (this.active.get(id) === active) {
+          this.active.delete(id);
+          void this.reply(id, "client_unavailable");
+        }
+      });
+  }
+
+  claim(id: unknown) {
+    const current = typeof id === "number" ? this.active.get(id) : undefined;
+    if (
+      !current ||
+      id !== current.id ||
+      !current.offered ||
+      current.claimed ||
+      !this.scope ||
+      current.expiresAt <= Date.now() ||
+      !this.valid()
+    )
+      return false;
+    current.claimed = true;
+    return true;
+  }
+
+  async acknowledge(id: unknown, outcome: unknown) {
+    const current = typeof id === "number" ? this.active.get(id) : undefined;
+    if (
+      !current ||
+      id !== current.id ||
+      !current.claimed ||
+      !this.scope ||
+      current.expiresAt <= Date.now() ||
+      !this.valid() ||
+      (outcome !== "displayed" &&
+        outcome !== "opened_in_workspace" &&
+        outcome !== "awaiting_user" &&
+        outcome !== "client_unavailable") ||
+      ((outcome === "displayed" || outcome === "opened_in_workspace") &&
+        current.target.kind === "web")
+    )
+      return false;
+    this.active.delete(current.id);
+    return this.reply(current.id, outcome);
+  }
+
+  private async reply(id: number, outcome: DesktopDisplayOutcome) {
+    try {
+      await this.host.reply(id, outcome);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}

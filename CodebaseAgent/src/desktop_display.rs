@@ -1,0 +1,339 @@
+//! Local app-server display requests. No desktop process, network, or shell access.
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::sync::{mpsc, oneshot};
+
+use crate::{HistoryEntry, ToolCallContext, ToolFuture, ToolResult, ToolSpec, TurnCancellation};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+pub const NAME: &str = "open_in_cba";
+const REQUEST_LIMIT: usize = 8;
+const DEADLINE: Duration = Duration::from_secs(4);
+
+#[derive(Clone)]
+pub struct DesktopDisplay {
+    enabled: Arc<AtomicBool>,
+    next: Arc<AtomicU64>,
+    requests: mpsc::Sender<DisplayRequest>,
+}
+pub struct DisplayRequest {
+    pub id: u64,
+    pub body: Value,
+    pub reply: oneshot::Sender<DisplayOutcome>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DisplayOutcome {
+    Displayed,
+    OpenedInWorkspace,
+    AwaitingUser,
+    TargetUnavailable,
+    ClientUnavailable,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum Target {
+    File { path: String },
+    Web { url: String },
+    Changes {},
+    TurnDiff {},
+}
+
+impl DesktopDisplay {
+    pub fn channel() -> (Self, mpsc::Receiver<DisplayRequest>) {
+        let (requests, rx) = mpsc::channel(REQUEST_LIMIT);
+        (
+            Self {
+                enabled: Arc::new(AtomicBool::new(false)),
+                next: Arc::new(AtomicU64::new(0)),
+                requests,
+            },
+            rx,
+        )
+    }
+    pub fn enable(&self) {
+        self.enabled.store(true, Ordering::Release);
+    }
+    pub fn available(&self) -> bool {
+        self.enabled.load(Ordering::Acquire) && !self.requests.is_closed()
+    }
+    pub fn spec(&self) -> Option<ToolSpec> {
+        self.available().then(|| {
+            ToolSpec::new(NAME,
+                "Ask the user's CBA Desktop to show a workspace-relative file, an explicit HTTP(S) page, the current Git worktree changes, or the current turn's already recorded exact diff. Use only when relevant to the user's request. A web page always waits for the user's click; files and diffs open in the source conversation without changing the user’s active conversation or taking focus. The receipt never returns file text or web content, confirms no page load, and grants no new permissions.",
+                json!({"type":"object","properties":{"kind":{"type":"string","enum":["file","web","changes","turn_diff"]},"path":{"type":"string"},"url":{"type":"string"}},"required":["kind"],"additionalProperties":false}))
+                .with_execution_kind(crate::ToolExecutionKind::Coordination)
+        })
+    }
+    pub fn prepare(
+        &self,
+        raw: &str,
+        context: &ToolCallContext<'_>,
+        permissions: Option<&crate::permissions::EffectivePermissions>,
+        cancel: TurnCancellation,
+    ) -> ToolFuture {
+        if !self.available() {
+            return failure("display_unavailable");
+        }
+        let Ok(target) = serde_json::from_str::<Target>(raw) else {
+            return failure("invalid_display_target");
+        };
+        let context_identity = json!({
+            "thread": context.identity.thread_id().as_str(),
+            "session": context.identity.session_id().as_str(),
+            "turn": context.turn_id.value(),
+            "call": context.call_id.value(),
+        });
+        let (target, file) = match target {
+            Target::File { path } => {
+                if !safe_path(&path) {
+                    return failure("invalid_display_target");
+                }
+                let Some(permissions) = permissions else {
+                    return failure("display_unavailable");
+                };
+                let permissions = permissions.clone();
+                (
+                    json!({"kind":"file", "path":path.clone()}),
+                    Some((permissions, path)),
+                )
+            }
+            Target::Web { url } => {
+                if !safe_url(&url) {
+                    return failure("invalid_display_target");
+                }
+                (json!({"kind":"web", "url":url}), None)
+            }
+            Target::Changes {} => (json!({"kind":"changes"}), None),
+            Target::TurnDiff {} => {
+                let Some(receipt) = recorded_diff(
+                    context.history,
+                    context.identity.thread_id().as_str(),
+                    context.identity.session_id().as_str(),
+                    context.turn_id.value(),
+                ) else {
+                    return failure("no_recorded_turn_diff");
+                };
+                (receipt, None)
+            }
+        };
+        let next = self.next.clone();
+        let tx = self.requests.clone();
+        let mut body = context_identity;
+        body["type"] = json!("desktop_display_request");
+        body["target"] = target;
+        Box::pin(async move {
+            let expiry = SystemTime::now()
+                .checked_add(DEADLINE)
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .and_then(|duration| u64::try_from(duration.as_millis()).ok());
+            let Some(expiry) = expiry else {
+                return failed("display_unavailable");
+            };
+            let request = async {
+                if let Some((permissions, path)) = file {
+                    // Resolve scope/permission without reading or returning file contents.
+                    let allowed = tokio::task::spawn_blocking(move || {
+                        let workspace = permissions.workspace();
+                        let proposed = workspace.join(path);
+                        permissions.can_read(&proposed)
+                            && std::fs::canonicalize(&proposed).ok().is_some_and(|actual| {
+                                actual.starts_with(workspace)
+                                    && permissions.can_read(&actual)
+                                    && std::fs::metadata(actual).is_ok_and(|m| m.is_file())
+                            })
+                    })
+                    .await
+                    .unwrap_or(false);
+                    if !allowed {
+                        return failed("target_unavailable");
+                    }
+                }
+                let id = next.fetch_add(1, Ordering::Relaxed) + 1;
+                body["request_id"] = json!(id);
+                body["expires_at_ms"] = json!(expiry);
+                let (reply, result) = oneshot::channel();
+                if tx.try_send(DisplayRequest { id, body, reply }).is_err() {
+                    return failed("display_busy_or_unavailable");
+                }
+                match result.await {
+                    Ok(DisplayOutcome::Displayed) => ToolResult::success(
+                        json!({"status":"view_presented","content_loaded":false}).to_string(),
+                    ),
+                    Ok(DisplayOutcome::OpenedInWorkspace) => ToolResult::success(
+                        json!({"status":"opened_in_workspace","content_loaded":false}).to_string(),
+                    ),
+                    Ok(DisplayOutcome::AwaitingUser) => ToolResult::success(
+                        json!({"status":"awaiting_user","content_loaded":false}).to_string(),
+                    ),
+                    Ok(DisplayOutcome::TargetUnavailable) => failed("target_unavailable"),
+                    _ => failed("display_unavailable"),
+                }
+            };
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => failed("display_cancelled"),
+                completed = tokio::time::timeout(DEADLINE, request) =>
+                    completed.unwrap_or_else(|_| failed("display_not_confirmed")),
+            }
+        })
+    }
+}
+
+fn safe_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= 4096
+        && !path
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\\' | ':'))
+        && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+}
+fn safe_url(value: &str) -> bool {
+    if value.len() > 4096
+        || value
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+        || !(value.to_ascii_lowercase().starts_with("https://")
+            || value.to_ascii_lowercase().starts_with("http://"))
+    {
+        return false;
+    }
+    url::Url::parse(value).is_ok_and(|url| {
+        url.host().is_some() && url.username().is_empty() && url.password().is_none()
+    })
+}
+
+fn recorded_diff(
+    history: &[HistoryEntry],
+    thread: &str,
+    session: &str,
+    turn: u64,
+) -> Option<Value> {
+    // Only a real result paired to a known editing call in this exact turn.
+    // A model argument, assistant text, old turn, or later worktree never supplies bytes.
+    for entry in history.iter().rev().take(512) {
+        let HistoryEntry::FunctionCallOutput(output) = entry else {
+            continue;
+        };
+        if output.is_error() || output.content().len() > 32768 {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(output.content()) else {
+            continue;
+        };
+        let scope = &value["scope"];
+        if scope["thread_id"].as_str() != Some(thread)
+            || scope["session_id"].as_str() != Some(session)
+            || scope["turn_id"].as_u64() != Some(turn)
+        {
+            continue;
+        }
+        let call = history
+            .iter()
+            .rev()
+            .take(512)
+            .find_map(|entry| match entry {
+                HistoryEntry::FunctionCallBatch(batch) => batch
+                    .calls()
+                    .iter()
+                    .find(|call| call.id() == output.call_id()),
+                _ => None,
+            });
+        let Some(call) = call else {
+            continue;
+        };
+        let text = match call.tool_name() {
+            "get_turn_diff" if value["operation"] == "get_turn_diff" && value["exact"] == true => {
+                value["diff"].as_str()
+            }
+            "apply_patch"
+                if value["operation"] == "apply_patch" && value["turn_diff_exact"] == true =>
+            {
+                value["turn_diff"].as_str()
+            }
+            _ => None,
+        };
+        if let Some(text) = text {
+            return Some(
+                json!({"kind":"turn_diff","diff":text,"receipt_call":output.call_id().value(),"truncated":value["truncated"] == true}),
+            );
+        }
+    }
+    None
+}
+fn failure(code: &'static str) -> ToolFuture {
+    Box::pin(async move { failed(code) })
+}
+fn failed(code: &'static str) -> ToolResult {
+    ToolResult::failure(json!({"status":"not_displayed","code":code}).to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rejects_argument_scope_injection_and_unsafe_targets() {
+        assert!(
+            serde_json::from_str::<Target>(r#"{"kind":"file","path":"test.md","project":"other"}"#)
+                .is_err()
+        );
+        assert!(
+            serde_json::from_str::<Target>(r#"{"kind":"turn_diff","diff":"model bytes"}"#).is_err()
+        );
+        assert!(serde_json::from_str::<Target>(r#"{"kind":"terminal","command":"ls"}"#).is_err());
+        assert!(!safe_path("../file.txt"));
+        assert!(!safe_path("x/y/../z"));
+        assert!(!safe_path("C:stream"));
+        assert!(safe_path("docs/my file.md"));
+        assert!(!safe_url("file:///some/path"));
+        assert!(!safe_url("https://u:p@example.org"));
+        assert!(safe_url("https://example.org/"));
+    }
+    #[test]
+    fn only_explicit_live_channel_can_advertise() {
+        let (host, rx) = DesktopDisplay::channel();
+        assert!(host.spec().is_none());
+        host.enable();
+        assert_eq!(host.spec().unwrap().name(), NAME);
+        drop(rx);
+        assert!(host.spec().is_none());
+    }
+
+    #[test]
+    fn turn_diff_uses_only_a_real_current_edit_receipt() {
+        use crate::{CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, ProviderCallId};
+        let result =
+            |id, tool: &str, text: &str, turn| {
+                let id = CallId::new(id);
+                [
+                    HistoryEntry::FunctionCallBatch(FunctionCallBatch::new(vec![
+                        FunctionCall::new(id, ProviderCallId::new(tool), tool, "{}"),
+                    ])),
+                    HistoryEntry::FunctionCallOutput(FunctionCallOutput::success(
+                        id,
+                        json!({"operation":"get_turn_diff", "scope":{
+                        "thread_id":"thread-a", "session_id":"writer-a", "turn_id": turn,
+                    }, "diff":text, "exact":true})
+                        .to_string(),
+                    )),
+                ]
+            };
+        let history = [
+            result(1, "get_turn_diff", "earlier turn", 4),
+            result(2, "get_turn_diff", "trusted captured diff", 5),
+            result(3, "mcp__fixture__fake", "untrusted tool contents", 5),
+        ]
+        .concat();
+        assert_eq!(
+            recorded_diff(&history, "thread-a", "writer-a", 5).unwrap()["diff"],
+            "trusted captured diff"
+        );
+        assert!(recorded_diff(&history, "thread-b", "writer-a", 5).is_none());
+        assert!(recorded_diff(&history, "thread-a", "writer-b", 5).is_none());
+        assert!(recorded_diff(&history, "thread-a", "writer-a", 6).is_none());
+    }
+}

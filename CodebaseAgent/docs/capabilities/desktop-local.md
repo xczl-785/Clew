@@ -67,6 +67,8 @@ Mac 阶段对照包括[项目和会话表单](evidence/codex-main-visual-stage3a
 
 - 「浏览器」在新标签中提供用户手动操作的公开 HTTPS 预览和本机开发预览。地址显示实际载入的网页，可点击、键入、滚动、后退、前进与刷新。公网和本机开发地址须手动切换，当前页与其记录会由新网页会话替换；网站链接、重定向或资源不能替用户跨区。浏览资料独立于 Chrome、CBA 设置和其他标签；收起、切标签/项目/会话、打开设置/弹窗只隐藏，回来保留原页；关闭/退出释放，不跨重启恢复。无 Agent 操作、下载、弹窗或默认浏览器跳转。详细边界见[桌面契约](../contracts/DESKTOP_CONTRACT.md)与[网页预览复验](evidence/desktop-browser-preview.md)。
 
+- 桌面会话 Agent 可以通过 `open_in_cba` 在原会话打开当前工作区文件、当前 Git 工作树更改或该轮已记录的精确差异。并行时不会把原任务的内容放到另一会话或改变键盘焦点；已在工作区的相同目标复用标签。网页建议显示完整可见地址，使用者点「在浏览器中打开」前不发请求。不会上传预览内容、控制浏览器或终端；TUI／无桌面桥接不发布工具。见[显示请求实测](evidence/desktop-open-in-cba.md)。
+
 **证据：** [右侧工作区](evidence/desktop-right-workspace.md)、[此前工作树审阅](evidence/codex-main-visual-stage4.md)、[读取只读边界](../../desktop/test/workspace-review.test.mjs)。
 
 ## 平台、证据与回归

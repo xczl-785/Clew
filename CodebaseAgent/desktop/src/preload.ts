@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type {
   BrowserPreviewEvent,
+  DesktopDisplayNotice,
   DesktopAPI,
   Notice,
   TerminalEvent,
@@ -119,6 +120,16 @@ const api: DesktopAPI = {
   reviewFiles: (...a) => call("reviewFiles", ...a),
   reviewPatch: (...a) => call("reviewPatch", ...a),
   openReviewFile: (...a) => call("openReviewFile", ...a),
+  onDesktopDisplay: (listener) => {
+    const handle = (
+      _: Electron.IpcRendererEvent,
+      notice: DesktopDisplayNotice,
+    ) => listener(notice);
+    ipcRenderer.on("cba:desktop-display", handle);
+    return () => ipcRenderer.off("cba:desktop-display", handle);
+  },
+  claimDesktopDisplay: (...a) => call("claimDesktopDisplay", ...a),
+  acknowledgeDesktopDisplay: (...a) => call("acknowledgeDesktopDisplay", ...a),
   workspaceFilesList: (...a) => call("workspaceFilesList", ...a),
   workspaceFilesSearch: (...a) => call("workspaceFilesSearch", ...a),
   workspaceFilesPreview: (...a) => call("workspaceFilesPreview", ...a),

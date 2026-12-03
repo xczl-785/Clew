@@ -390,6 +390,34 @@ export type BrowserPreviewEvent =
   | { id: string; kind: "state"; state: BrowserPreviewState }
   | { id: string; kind: "escape" };
 
+export type DesktopDisplayTarget =
+  | { kind: "file"; path: string }
+  | { kind: "web"; url: string }
+  | { kind: "changes" }
+  | {
+      kind: "turn_diff";
+      diff: string;
+      receipt_call: number;
+      truncated: boolean;
+    };
+export type DesktopDisplayOutcome =
+  | "displayed"
+  | "opened_in_workspace"
+  | "awaiting_user"
+  | "target_unavailable"
+  | "client_unavailable";
+export type DesktopDisplayNotice = {
+  id: number;
+  connection: string;
+  projectId: string;
+  thread: string;
+  session: string;
+  turn: number;
+  call: number;
+  target: DesktopDisplayTarget;
+  expiresAt: number;
+  foreground: boolean;
+};
 export type WorkspaceFileEntry = { path: string; kind: "directory" | "file" };
 export type WorkspaceFileList = {
   items: WorkspaceFileEntry[];
@@ -690,6 +718,13 @@ export interface DesktopAPI {
   reviewFiles(projectId: string): Promise<Review>;
   reviewPatch(projectId: string, path: string): Promise<Patch>;
   openReviewFile(projectId: string, path: string): Promise<void>;
+  onDesktopDisplay(fn: (notice: DesktopDisplayNotice) => void): () => void;
+  claimDesktopDisplay(connection: string, id: number): Promise<boolean>;
+  acknowledgeDesktopDisplay(
+    connection: string,
+    id: number,
+    outcome: DesktopDisplayOutcome,
+  ): Promise<boolean>;
   workspaceFilesList(
     projectId: string,
     path: string,

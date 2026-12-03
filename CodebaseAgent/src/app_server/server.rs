@@ -1,6 +1,7 @@
 use super::wire::{self, Command, Frame, HumanDecision, Request, SkillReference};
 use crate::application_host::{ApprovalPort, EscapePort, SessionPort, TurnCompletion, TurnRequest};
 use codebase_agent::approvals::{ApprovalMode, ApprovalRequest, Decision};
+use codebase_agent::desktop_display::{DesktopDisplay, DisplayOutcome, DisplayRequest};
 use codebase_agent::skills::{SkillRefreshOutcome, SkillSelection, SkillsSession, skill_mentions};
 use codebase_agent::{
     Compactor, ContextTokenSource, Model, ModelErrorKind, ModelErrorReason, ModelFailureFacts,
@@ -43,6 +44,7 @@ pub struct Transport {
     last_id: u64,
     initialized: bool,
     next_event: u64,
+    display: Option<(DesktopDisplay, mpsc::Receiver<DisplayRequest>)>,
 }
 
 impl Transport {
@@ -143,6 +145,7 @@ impl Transport {
             last_id: 0,
             initialized: false,
             next_event: 0,
+            display: None,
         })
     }
 
@@ -160,6 +163,15 @@ impl Transport {
         )>,
     ) -> Self {
         self.files = crate::desktop_extensions::FileSuggestions::new(source);
+        self
+    }
+
+    pub(super) fn bind_desktop_display(
+        mut self,
+        capability: DesktopDisplay,
+        requests: mpsc::Receiver<DisplayRequest>,
+    ) -> Self {
+        self.display = Some((capability, requests));
         self
     }
 
@@ -465,6 +477,9 @@ where
                 if let Some(working) = lifecycle.working_model() {
                     response["workingModel"] = working;
                 }
+                if transport.display.is_some() {
+                    response["desktopDisplay"] = json!(true);
+                }
                 transport.response(request.id, Ok(response))?;
             }
             Command::Close => {
@@ -473,6 +488,17 @@ where
             }
             _ if !transport.initialized => {
                 transport.response(request.id, Err("handshake_required"))?
+            }
+            Command::EnableDesktopDisplay => {
+                let result = transport
+                    .display
+                    .as_ref()
+                    .map(|(display, _)| {
+                        display.enable();
+                        json!({"enabled":true})
+                    })
+                    .ok_or("display_unavailable");
+                transport.response(request.id, result)?;
             }
             Command::FileCandidates {
                 query,
@@ -745,6 +771,11 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
     let writer = transport.events.clone();
     let mut completion = None;
     let mut reviews = std::collections::BTreeMap::new();
+    let mut display_pending = BTreeMap::<u64, oneshot::Sender<DisplayOutcome>>::new();
+    // Only this turn consumes display requests. Temporarily move the receiver
+    // out so the select can still serve control traffic from the same pipe.
+    let mut display = transport.display.take();
+    let result = async {
     // At most one fact lives outside the bounded writer queue on this side
     // of the projection, and only while waiting for a writer slot.
     let mut pending: Option<(Value, bool)> = None;
@@ -822,6 +853,12 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                         set_permission_mode(approval.as_ref(), approvals, mode, version),
                     Command::Approval {request_id,decision} =>
                         answer(approval.as_ref(), approvals, request_id, decision),
+                    Command::DesktopDisplayReply {request_id, outcome} => {
+                        display_pending.remove(&request_id)
+                            .and_then(|reply| reply.send(outcome).ok())
+                            .map(|_| json!({"received":true}))
+                            .ok_or("display_request_expired")
+                    }
                     Command::Start { .. } | Command::SelectModel { .. } | Command::Compact => Err("turn_busy"),
                     _ => Err("invalid_active_command"),
                 };
@@ -847,11 +884,27 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
             event = events.next(), if !waiting_for_space => {
                 if let Some(event) = event { pending = project(transport, event, turn_model.as_ref()); }
             }
+            request = async { display.as_mut().unwrap().1.recv().await }, if display.is_some() && !waiting_for_space && completion.is_none() => {
+                if let Some(request) = request {
+                    display_pending.retain(|_, reply| !reply.is_closed());
+                    if !request.reply.is_closed() && steer.active_turn_id().is_some_and(|turn| request.body["turn"] == turn.value()) {
+                        if display_pending.len() >= 8 {
+                            let _ = request.reply.send(DisplayOutcome::ClientUnavailable);
+                        } else {
+                            display_pending.insert(request.id, request.reply);
+                            pending = Some((request.body, false));
+                        }
+                    }
+                }
+            }
             result = &mut turn, if !waiting_for_space && completion.is_none() => {
                 completion = Some(result);
             }
         }
     }
+    }.await;
+    transport.display = display;
+    result
 }
 
 fn input_for_turn(
@@ -1450,6 +1503,7 @@ mod tests {
                 thread: None,
                 initialized: true,
                 next_event: 0,
+                display: None,
             },
             control: replies,
             prompts,

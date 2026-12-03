@@ -259,6 +259,8 @@ pub(crate) async fn run(
     if let Some(mode) = initial_permission_mode {
         app.factory = app.factory.with_initial_approval_mode(Some(mode));
     }
+    let (display, display_requests) = codebase_agent::desktop_display::DesktopDisplay::channel();
+    app.desktop_display = Some(display.clone());
     let mut owners = CollaborationOwner::default();
     let result = async {
         let already_open = if let Some(prepared) = app.runtime.take_prepared() {
@@ -282,7 +284,8 @@ pub(crate) async fn run(
         let transport = Transport::stdio()
             .map_err(|error| error.to_string())?
             .bind_identity(app.repository_root.clone(), app.runtime.thread_id.clone())
-            .bind_files(files);
+            .bind_files(files)
+            .bind_desktop_display(display, display_requests);
         server::serve_with_lifecycle(
             transport,
             already_open,

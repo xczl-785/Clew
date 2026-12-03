@@ -19,6 +19,7 @@ pub(crate) struct StartupSession<'a> {
     pub factory: model_runtime::SessionFactory,
     pub management: Arc<Mutex<model_management::ModelManagement>>,
     pub runtime: model_runtime::ModelRuntime,
+    pub desktop_display: Option<codebase_agent::desktop_display::DesktopDisplay>,
     pending_model_memory: bool,
 }
 
@@ -80,6 +81,7 @@ impl<'a> StartupSession<'a> {
             factory,
             management,
             runtime,
+            desktop_display: None,
             pending_model_memory: false,
         })
     }
@@ -167,6 +169,7 @@ impl<'a> StartupSession<'a> {
                     settings,
                     accounts_root,
                 )
+                .with_desktop_display(self.desktop_display.clone())
             })
             .with_collaboration_inbox(inbox);
         if remember {

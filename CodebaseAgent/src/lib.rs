@@ -7,6 +7,7 @@ pub mod approvals;
 pub mod collaboration_input;
 mod compaction;
 mod conversation_catalog;
+pub mod desktop_display;
 pub mod file_search;
 mod history;
 mod http_client;

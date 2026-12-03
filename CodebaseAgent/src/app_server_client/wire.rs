@@ -26,6 +26,11 @@ pub enum Command {
     HelloIdentity {
         version: u64,
     },
+    EnableDesktopDisplay,
+    DesktopDisplayReply {
+        request_id: u64,
+        outcome: crate::desktop_display::DisplayOutcome,
+    },
     /// GUI path suggestions only; exposes no file body or model/tool input.
     FileCandidates {
         query: String,

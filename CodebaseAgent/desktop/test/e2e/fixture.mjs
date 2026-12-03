@@ -93,7 +93,7 @@ export async function seedSearchTranscript(f, shard, header) {
 export const beforeText = "Before independent review.\n";
 export const afterText = "After independent review.\n";
 
-export async function newFixture() {
+export async function newFixture({ scriptTurn } = {}) {
   const root = await realpath(
     await mkdtemp(path.join(process.env.CBA_QA_TMPDIR || tmpdir(), "cba-qa-")),
   );
@@ -276,6 +276,11 @@ export async function newFixture() {
               }) +
               "\n\n",
           );
+        if (await scriptTurn?.({ body, msgs, user, toolReply, emit })) {
+          res.write("data: [DONE]\n\n");
+          res.end();
+          return;
+        }
         if ((user === question || user === deniedQuestion) && !toolReply) {
           const patch =
             "*** Begin Patch\n*** Update File: " +

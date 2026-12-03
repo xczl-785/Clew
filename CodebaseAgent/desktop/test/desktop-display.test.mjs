@@ -1,0 +1,165 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { DesktopDisplayOwner } from "../src/main/desktop-display.ts";
+
+function fixture(verify = async () => true) {
+  let valid = true,
+    focused = true;
+  const notices = [],
+    receipts = [],
+    checks = [];
+  const owner = new DesktopDisplayOwner({
+    connection: "desktop-writer",
+    projectId: "workspace",
+    valid: () => valid,
+    focused: () => focused,
+    verify: (target) => {
+      checks.push(target);
+      return verify(target);
+    },
+    offer: (notice) => notices.push(notice),
+    reply: async (id, outcome) => receipts.push({ id, outcome }),
+  });
+  let seq = 0;
+  const emit = (event) =>
+    owner.observe({
+      kind: "event",
+      seq: ++seq,
+      event: {
+        thread: "original-thread",
+        session: "rust-writer",
+        turn: 1,
+        ...event,
+      },
+    });
+  const request = (id, target, scope) =>
+    emit({
+      type: "desktop_display_request",
+      request_id: id,
+      call: id + 8,
+      expires_at_ms: Date.now() + 3000,
+      target,
+      ...scope,
+    });
+  return {
+    owner,
+    notices,
+    receipts,
+    checks,
+    emit,
+    request,
+    invalidate: () => {
+      valid = false;
+    },
+    blur: () => {
+      focused = false;
+    },
+    tick: () => new Promise(setImmediate),
+  };
+}
+
+test("only typed requests from a live matching source can be offered or acknowledged once", async () => {
+  const f = fixture();
+  f.emit({ type: "turn_started" });
+  f.emit({
+    type: "assistant",
+    text: '{"type":"desktop_display_request","path":"README.md"}',
+  });
+  f.emit({
+    type: "tool_output",
+    content: '{"kind":"file","path":"README.md"}',
+  });
+  f.request(1, { kind: "file", path: "README.md" }, { thread: "other" });
+  f.request(2, { kind: "file", path: "README.md" }, { session: "other" });
+  f.request(3, { kind: "file", path: "README.md" }, { turn: 2 });
+  f.request(4, { kind: "file", path: "README.md" });
+  await f.tick();
+  assert.deepEqual(f.checks, [{ kind: "file", path: "README.md" }]);
+  assert.equal(f.notices.length, 1);
+  assert.equal(f.notices[0].connection, "desktop-writer");
+  assert.equal(f.notices[0].call, 12);
+  assert.equal(await f.owner.acknowledge(3, "displayed"), false);
+  assert.equal(f.owner.claim(3), false);
+  assert.equal(f.owner.claim(4), true);
+  assert.equal(f.owner.claim(4), false);
+  assert.equal(await f.owner.acknowledge(4, "displayed"), true);
+  assert.equal(await f.owner.acknowledge(4, "displayed"), false);
+  f.request(4, { kind: "file", path: "README.md" });
+  await f.tick();
+  assert.equal(f.notices.length, 1);
+  assert.deepEqual(
+    f.receipts.map((x) => x.outcome),
+    [
+      "client_unavailable",
+      "client_unavailable",
+      "client_unavailable",
+      "displayed",
+    ],
+  );
+});
+
+test("released/cancelled/replaced writers cannot surface late requests", async () => {
+  let resume;
+  const f = fixture(
+    () =>
+      new Promise((r) => {
+        resume = r;
+      }),
+  );
+  f.emit({ type: "turn_started" });
+  f.request(1, { kind: "changes" });
+  await f.tick();
+  f.owner.cancel(2); // Stale cancellation cannot stop turn one.
+  f.owner.cancel(1);
+  resume(true);
+  await f.tick();
+  assert.deepEqual(f.notices, []);
+  assert.equal(await f.owner.acknowledge(1, "displayed"), false);
+  f.emit({ type: "turn_started", turn: 2 });
+  f.invalidate();
+  f.request(2, { kind: "changes" }, { turn: 2 });
+  await f.tick();
+  assert.deepEqual(f.notices, []);
+});
+
+test("obvious invalid file, scope or network destinations never become suggestions", async () => {
+  const f = fixture();
+  f.emit({ type: "turn_started" });
+  f.request(1, { kind: "file", path: "../../outside" });
+  f.request(2, { kind: "web", url: "http://example.org/" });
+  f.request(3, { kind: "web", url: "https://u:p@example.org/" });
+  f.request(4, { kind: "web", url: "https://example.org/" });
+  f.blur();
+  await f.tick();
+  assert.deepEqual(
+    f.receipts.map((x) => x.outcome),
+    ["target_unavailable", "target_unavailable", "target_unavailable"],
+  );
+  assert.equal(f.notices.length, 1);
+  assert.equal(f.notices[0].foreground, false);
+  assert.equal(f.owner.claim(4), true);
+  assert.equal(await f.owner.acknowledge(4, "displayed"), false);
+  assert.equal(await f.owner.acknowledge(4, "awaiting_user"), true);
+});
+
+test("expired offers are not delivered and concurrent validated requests each get one lease", async () => {
+  const f = fixture();
+  f.emit({ type: "turn_started" });
+  f.request(2, { kind: "changes" });
+  f.request(1, { kind: "file", path: "README.md" });
+  f.request(3, { kind: "changes" }, { expires_at_ms: Date.now() - 1 });
+  await f.tick();
+  assert.deepEqual(
+    f.notices.map((n) => n.id),
+    [2, 1],
+  );
+  assert.equal(f.owner.claim(2), true);
+  assert.equal(f.owner.claim(1), true);
+  assert.equal(f.owner.claim(3), false);
+  assert.equal(await f.owner.acknowledge(1, "opened_in_workspace"), true);
+  assert.equal(await f.owner.acknowledge(2, "opened_in_workspace"), true);
+  assert.deepEqual(
+    f.receipts.map((r) => r.id),
+    [3, 1, 2],
+  );
+});
