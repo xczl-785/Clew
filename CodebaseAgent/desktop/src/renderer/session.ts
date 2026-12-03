@@ -1,10 +1,12 @@
+import type { Entry } from "../shared";
 import type { ToolActivity, ActivityHint } from "./activity.ts";
 // The renderer is an observer, not an execution/persistence authority.
 // A successful command response is not a new transcript entry.
 export type Item = {
   id: string;
-  kind: "user" | "assistant" | "tool" | "status" | "process";
+  kind: Entry["kind"] | "process";
   text: string;
+  feedback?: Entry["feedback"];
   detail?: string;
   error?: boolean;
   activity?: ToolActivity;

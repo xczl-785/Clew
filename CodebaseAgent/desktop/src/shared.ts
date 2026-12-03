@@ -17,10 +17,13 @@ export type SearchPage = {
 };
 export type { LanguageState } from "./desktop-language";
 import type { LanguageState } from "./desktop-language";
+export type SubagentFeedbackKind =
+  "message" | "completed" | "failed" | "cancelled";
 export type Entry = {
   id: string;
-  kind: "user" | "assistant" | "tool" | "status";
+  kind: "user" | "assistant" | "tool" | "status" | "subagent_feedback";
   text: string;
+  feedback?: SubagentFeedbackKind | null;
   detail?: string;
   error?: boolean;
   activity?: import("./renderer/activity").ToolActivity;

@@ -35,6 +35,13 @@ Mac Electron 从同源开发入口运行，Rust 使用锁定依赖构建。可�
 - Mac 实窗两条同内容的插话分别显示本地等待气泡；切去其他会话不可见，切回后保留；记录回执回来后保留两个不同 ID 的原位置，不串会话。用受控 Chromium 将第二条的记录回执提前到命令接纳前，只确认第二条，第一条等其自己的回执；拒绝保留草稿，不造已记录消息。
 - 一轮摘要从同一份已加载历史与实时事实投影，纯单测覆盖同一真实轮跨两个来源、相邻不同轮、未知轮界和可见窗口切片。没有变更 Rust、协议、等待阈值、投递、恢复或权限。Windows 原生未验证。
 
+## 子代理反馈展示复验
+
+- Rust 桌面历史投影以持久 `CollaborationMessage` 的 `Message`／`Result` 类型作为来源，只有真实 Result 且符合运行时结构才出现完成、失败或停止。旧数据格式无法识别时按普通文本展开。保持既有历史字段显示上限，不改原始日志、TUI、子代理权限或投递时机。
+- Mac 原生 Electron 的 `desktop-subagent-feedback-check.mjs` 从隔离本地模型执行真实 `spawn_agent`、`send_message`、结果投递和故意失败的读取。确认释放／重读、重启和只读归档时默认折叠；键盘展开原有 Markdown，远程图片和原始 HTML 不自动加载，伪装成子代理消息的普通用户／助手文字和失败的读取仍原位置可见。宽亮窗与窄暗窗截图来自该入口。正在执行的桌面流没有单独的协作消息回执，本次不新增实时推送；Windows 原生和真实外部模型未测。
+
 ## 工程复验入口
 
 在 `CodebaseAgent` 运行 `cargo test --locked --bin codebase-agent app_server::activity::`。在 `desktop` 运行 `npm run typecheck && npm run sidecar && npm run build` 后，以绝对路径将 `CBA_QA_TMPDIR` 指向已有的独立临时目录，执行 `node test/e2e/desktop-transcript-check.mjs`（可选 `CBA_RENDERER_OUTPUT` 指定截图目录）；另以同一隔离目录运行 `node test/e2e/desktop-experience-check.mjs`。受控 Chromium 补充状态检查入口为 `node src/renderer/activity-check.mjs`，如本地非 Playwright 自带浏览器可设 `CHROME_BIN`。
+
+子代理反馈用同一原生桌面构建及隔离目录执行 `node test/e2e/desktop-subagent-feedback-check.mjs`，Rust 定向检查为 `cargo test --locked --bin codebase-agent desktop_data::subagent_feedback_tests`。

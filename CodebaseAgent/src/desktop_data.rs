@@ -887,6 +887,42 @@ fn root_snapshot(
     Ok((s, path))
 }
 
+// Historical child results contain this runtime-owned envelope. Only decode
+// it after establishing provenance from the typed collaboration record.
+#[derive(Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+enum ChildFeedbackResult {
+    Completed { content: String },
+    Failed { error_code: String },
+    Cancelled,
+}
+
+fn subagent_feedback(
+    id: usize,
+    message: &codebase_agent::collaboration_input::CollaborationMessage,
+) -> Option<Value> {
+    use codebase_agent::collaboration_input::CollaborationKind;
+    let raw = message.content.as_str();
+    let (text, feedback) = match message.kind {
+        CollaborationKind::Message => (clip(raw, MAX_VISIBLE_TEXT), Some("message")),
+        CollaborationKind::Result => match serde_json::from_str::<ChildFeedbackResult>(raw) {
+            Ok(ChildFeedbackResult::Completed { content }) => {
+                (clip(&content, MAX_VISIBLE_TEXT), Some("completed"))
+            }
+            Ok(ChildFeedbackResult::Failed { error_code }) => {
+                (clip(&error_code, MAX_VISIBLE_TEXT), Some("failed"))
+            }
+            Ok(ChildFeedbackResult::Cancelled) => (raw.to_owned(), Some("cancelled")),
+            Err(_) => (clip(raw, MAX_VISIBLE_TEXT), None),
+        },
+        CollaborationKind::Trigger => return None,
+    };
+    Some(json!({
+        "id":format!("history:{id}"), "kind":"subagent_feedback",
+        "text":text, "feedback":feedback
+    }))
+}
+
 /// Return only the presentational projection, not internal model replay state,
 /// prompts, credentials, or arbitrary JSONL payloads.
 pub(crate) fn display(i: usize, e: &Entry) -> Value {
@@ -938,7 +974,12 @@ pub(crate) fn display(i: usize, e: &Entry) -> Value {
             }
             .into(),
         ),
-        Entry::CollaborationMessage(m) => ("status", format!("Agent message: {}", m.content)),
+        Entry::CollaborationMessage(m) => {
+            if let Some(feedback) = subagent_feedback(i, m) {
+                return feedback;
+            }
+            ("status", format!("Agent message: {}", m.content))
+        }
         Entry::SessionBoundary { .. } => ("status", "Session opened".into()),
         Entry::TurnStarted { .. } => ("status", "Turn started".into()),
         Entry::TurnCompleted { .. } => ("status", "Turn completed".into()),
@@ -1467,6 +1508,88 @@ fn view_profiles(
         "version": snapshot.desktop_revision(), "permission": doc.permissions.mode,
         "diagnostic": diagnostic,
     }))
+}
+
+#[cfg(test)]
+mod subagent_feedback_tests {
+    use super::*;
+    use codebase_agent::collaboration_input::{
+        CollaborationKind, CollaborationMessage, CollaborationSource,
+    };
+
+    fn entry(kind: CollaborationKind, content: &str) -> Entry {
+        Entry::CollaborationMessage(CollaborationMessage {
+            id: "feedback-fixture".into(),
+            source: CollaborationSource {
+                thread_id: "child".into(),
+                session_id: "child-session".into(),
+                turn_id: Some(1),
+            },
+            kind,
+            content: content.into(),
+            trigger_ids: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn only_durable_child_content_is_a_disclosure() {
+        let body = "### Child report\n\n- Return the complete visible text.";
+        let raw = json!({"status":"completed","content":body}).to_string();
+        let result = display(4, &entry(CollaborationKind::Result, &raw));
+        assert_eq!(result["id"], "history:4");
+        assert_eq!(result["kind"], "subagent_feedback");
+        assert_eq!(result["feedback"], "completed");
+        assert_eq!(result["text"], body);
+        let note = display(5, &entry(CollaborationKind::Message, &raw));
+        assert_eq!(note["feedback"], "message");
+        assert_eq!(note["text"], raw);
+        assert_eq!(
+            display(6, &entry(CollaborationKind::Trigger, &raw))["kind"],
+            "status",
+        );
+        let lookalike = format!("Agent message: {raw}");
+        assert_eq!(
+            display(7, &Entry::UserMessage(lookalike.clone()))["kind"],
+            "user"
+        );
+        assert_eq!(
+            display(
+                8,
+                &Entry::AssistantMessage {
+                    content: lookalike,
+                    delivered: true
+                }
+            )["kind"],
+            "assistant",
+        );
+    }
+
+    #[test]
+    fn failed_cancelled_and_malformed_results_do_not_invent_status_or_drop_detail() {
+        let failed = display(
+            0,
+            &entry(
+                CollaborationKind::Result,
+                r#"{"status":"failed","error_code":"turn_failed"}"#,
+            ),
+        );
+        assert_eq!(failed["feedback"], "failed");
+        assert_eq!(failed["text"], "turn_failed");
+        let cancelled = r#"{"status":"cancelled"}"#;
+        let stopped = display(1, &entry(CollaborationKind::Result, cancelled));
+        assert_eq!(stopped["feedback"], "cancelled");
+        assert_eq!(stopped["text"], cancelled);
+        for raw in [
+            "<img src=x> malformed old receipt",
+            r#"{"status":"completed","content":1}"#,
+            r#"{"status":"completed","content":"body","other":"must remain visible"}"#,
+        ] {
+            let row = display(2, &entry(CollaborationKind::Result, raw));
+            assert_eq!(row["kind"], "subagent_feedback");
+            assert!(row["feedback"].is_null());
+            assert_eq!(row["text"], raw);
+        }
+    }
 }
 
 #[cfg(test)]

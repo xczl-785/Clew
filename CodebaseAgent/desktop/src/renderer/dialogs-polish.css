@@ -132,12 +132,14 @@
 .desktop-dialog .ext-log {
   min-width: 0;
 }
+.subagent-feedback > summary,
 .message-activity > summary {
   max-width: 100%;
   min-height: 28px;
   padding: 3px 7px;
   border-radius: 6px;
 }
+.subagent-feedback > summary:hover,
 .message-activity > summary:hover {
   color: var(--fg);
   background: var(--chip);
@@ -249,6 +251,7 @@
   border-radius: 6px;
 }
 .approval-card-details summary::-webkit-details-marker,
+.subagent-feedback > summary::-webkit-details-marker,
 .message-activity > summary::-webkit-details-marker {
   display: none;
 }
@@ -842,4 +845,30 @@
 .session-search-footer button {
   min-height: 30px;
   padding-inline: 8px;
+}
+
+.subagent-feedback > summary:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+.subagent-feedback > summary small {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.subagent-feedback[data-feedback="failed"] > summary small {
+  color: var(--intent-danger);
+}
+.subagent-feedback > .subagent-feedback-body {
+  min-width: 0;
+  margin-inline-start: 12px;
+  padding: 4px 0 8px 10px;
+  border-inline-start: 1px solid var(--border-subtle);
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.subagent-feedback-body > pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

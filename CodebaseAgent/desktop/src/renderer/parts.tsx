@@ -1,6 +1,6 @@
 import { tr, useI18n } from "./i18n";
 import { useExecutionText } from "./execution-copy";
-import React, { memo, useId, useLayoutEffect, useRef } from "react";
+import React, { memo, useId, useLayoutEffect, useRef, useState } from "react";
 import type { Item, Approval } from "./session";
 import { Rich, CopyText } from "./rich";
 import {
@@ -327,6 +327,49 @@ export function Dialog({
     </dialog>
   );
 }
+function SubagentFeedback({
+  item,
+  transcript,
+}: {
+  item: Item;
+  transcript: boolean;
+}) {
+  const t = useI18n();
+  const [open, setOpen] = useState(false);
+  const status =
+    item.feedback === "completed"
+      ? t("已完成", "Completed", "已完成")
+      : item.feedback === "failed"
+        ? t("失败", "Failed", "失敗")
+        : item.feedback === "cancelled"
+          ? t("已停止", "Stopped", "已停止")
+          : undefined;
+  const markdown = item.feedback === "completed" || item.feedback === "message";
+  return (
+    <details
+      className="activity subagent-feedback"
+      data-testid="subagent-feedback"
+      data-feedback={item.feedback || undefined}
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      <summary>
+        <Icon n="reply" size={14} />
+        <span>
+          {transcript
+            ? t("子代理消息", "Subagent message", "子代理訊息")
+            : t("协作消息", "Collaboration message", "協作訊息")}
+        </span>
+        {status && <small>{status}</small>}
+        <Icon n="right" size={12} />
+      </summary>
+      {open && (
+        <div className="subagent-feedback-body">
+          {markdown ? <Rich text={item.text} /> : <pre>{item.text}</pre>}
+        </div>
+      )}
+    </details>
+  );
+}
 export const Message = memo(function Message({
   item,
   transcript = false,
@@ -339,6 +382,8 @@ export const Message = memo(function Message({
   onTurnReview?: (value: TurnReview) => void;
 }) {
   const t = useI18n();
+  if (item.kind === "subagent_feedback")
+    return <SubagentFeedback item={item} transcript={transcript} />;
   const presentation = toolPresentation(item, t);
   if (transcript && item.kind === "process")
     return (
