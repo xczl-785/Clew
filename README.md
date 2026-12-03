@@ -28,6 +28,8 @@ cargo run -- --repo D:\path\to\repository
 
 Provider 配置、验证命令和交互方式见 [CodebaseAgent 使用说明](CodebaseAgent/README.md)。其中 `--repo` 指定程序要分析的目标代码库；实验工程的工作目录和被分析的目标目录分别选择。
 
+在 Windows x64 上双击根目录的 [package-codebaseagent.cmd](package-codebaseagent.cmd)，即可生成 CodebaseAgent 桌面安装包。产物位于 `CodebaseAgent/desktop/release/`，构建环境要求见[桌面端说明](CodebaseAgent/desktop/README.md#从源码运行)。
+
 ## 目录组织
 
 ```text
