@@ -1,30 +1,5 @@
-/** Display-only facts shared by live rows and saved snapshots. */
-export type ToolActivity = {
-  state:
-    | "queued"
-    | "reviewing"
-    | "awaiting_approval"
-    | "running"
-    | "success"
-    | "failure"
-    | "rejected"
-    | "skipped"
-    | "aborted"
-    | "unknown";
-  arguments?: string;
-  approval?: {
-    mode: string;
-    version: number;
-    decision?: string;
-    source: string;
-    start_admitted: boolean;
-    risk?: string;
-    authorization?: string;
-    rationale?: string;
-    failure?: string;
-  };
-  truncated?: boolean;
-};
+import type { PatchDetails, ToolActivity } from "../transcript-facts";
+
 export type Translate = (zh: string, en: string, hant: string) => string;
 const chinese: Translate = (zh) => zh;
 export function toolStatusLabel(
@@ -97,7 +72,11 @@ export function activityHintLabel(
     `正在重試${h.attempt ? "（第 " + h.attempt + " 次）" : ""}`,
   );
 }
-export function patchView(tool: string, args: string, output?: string) {
+export function patchView(
+  tool: string,
+  args: string,
+  output?: string,
+): PatchDetails | null {
   if (tool !== "apply_patch" && tool !== "get_turn_diff") return null;
   let data: Record<string, unknown> = {};
   try {
@@ -137,8 +116,6 @@ export function patchView(tool: string, args: string, output?: string) {
     truncated: confirmed && data.truncated === true,
   };
 }
-
-export type PatchDetails = NonNullable<ReturnType<typeof patchView>>;
 
 type ActivityRow = {
   id: string;

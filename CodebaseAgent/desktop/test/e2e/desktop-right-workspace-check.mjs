@@ -511,6 +511,18 @@ try {
     .getByTestId("settings-archive-open")
     .click();
   await by("archived-readonly").waitFor();
+  const savedCall = page
+    .locator('.timeline details.message-activity[data-tool-state="success"]')
+    .first();
+  await savedCall.locator("summary").click();
+  await savedCall.getByLabel("审批结果", { exact: true }).waitFor();
+  await savedCall.getByTestId("open-turn-workspace").click();
+  await active("本轮改动").waitFor();
+  await report.waitFor();
+  assert.equal(await report.textContent(), captured);
+  mark(
+    "restored Rust history preserves the approval and the exact recorded diff",
+  );
   await by("review-toggle").click();
   await selectedFile("review.txt").click();
   await code().waitFor();

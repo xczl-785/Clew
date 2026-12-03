@@ -1,5 +1,6 @@
 import type { Entry } from "../shared";
-import type { ToolActivity, ActivityHint } from "./activity.ts";
+import type { PatchDetails, ToolActivity } from "../transcript-facts";
+import type { ActivityHint } from "./activity.ts";
 // The renderer is an observer, not an execution/persistence authority.
 // A successful command response is not a new transcript entry.
 export type Item = {
@@ -13,7 +14,7 @@ export type Item = {
   elapsedMs?: number;
   turnKey?: string;
   pendingSteer?: boolean;
-  patch?: import("./activity.ts").PatchDetails;
+  patch?: PatchDetails;
 };
 export type Approval = {
   request_id: number;
@@ -732,8 +733,9 @@ export function statusLabel(s: Live) {
           : s.outcome || "就绪";
 }
 
-// Return presentation facts rather than repeating internal session boundaries for every restored turn.
-export function historyItem(item: Item): Item | null {
+// Project a shared history row into the renderer timeline. Routine transport
+// markers do not become visible entries.
+export function historyItem(item: Entry): Item | null {
   if (item.kind === "tool" && item.activity) return item;
   if (item.kind === "tool") {
     const [title, ...lines] = item.text.split("\n"),

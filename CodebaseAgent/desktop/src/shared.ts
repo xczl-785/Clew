@@ -1,5 +1,6 @@
 import type { FollowUp, SendKey } from "./desktop-preferences";
 import type { ModelCredentialStatus } from "./model-credential";
+import type { PatchDetails, ToolActivity } from "./transcript-facts";
 
 export type Project = { id: string; path: string; name: string };
 export type CatalogRevision = { catalog: string; project: string | null };
@@ -26,10 +27,10 @@ export type Entry = {
   feedback?: SubagentFeedbackKind | null;
   detail?: string;
   error?: boolean;
-  activity?: import("./renderer/activity").ToolActivity;
+  activity?: ToolActivity;
   elapsedMs?: number;
   turnKey?: string;
-  patch?: import("./renderer/activity").PatchDetails;
+  patch?: PatchDetails;
 };
 export type ChildRecord = {
   id: string;

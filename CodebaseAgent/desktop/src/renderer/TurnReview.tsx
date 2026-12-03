@@ -1,4 +1,4 @@
-import type { PatchDetails } from "./activity";
+import type { PatchDetails } from "../transcript-facts";
 import { useI18n } from "./i18n";
 
 export type TurnReview = {

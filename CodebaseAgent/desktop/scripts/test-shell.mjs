@@ -9,7 +9,13 @@ await build({
   target: "node22",
 });
 process.exit(
-  spawnSync(process.execPath, ["--test", "dist/tests/shell.test.cjs"], {
-    stdio: "inherit",
-  }).status ?? 1,
+  spawnSync(
+    process.execPath,
+    [
+      "--test",
+      "dist/tests/shell.test.cjs",
+      "test/desktop-type-boundary.test.mjs",
+    ],
+    { stdio: "inherit" },
+  ).status ?? 1,
 );
