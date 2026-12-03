@@ -2586,6 +2586,40 @@ impl SessionFactory {
             first_turn = false;
             Ok(prepared)
         });
+        let current_state = state.clone();
+        let current_startup = self.startup_settings.clone();
+        let prior_state = state.clone();
+        let prior_startup = self.startup_settings.clone();
+        let prior_path = environment.config_path.clone();
+        let debug_compact = self.debug_compact;
+        let agent = agent.with_downshift_source(
+            move || {
+                let snapshot = current_state.snapshot.lock().unwrap();
+                codebase_agent::SampledModelContext {
+                    model: snapshot.saved_identity(),
+                    input_capacity: crate::execution_limits_for_model(
+                        &current_startup,
+                        debug_compact,
+                        &snapshot.model,
+                    )
+                    .input_capacity_tokens()
+                    .expect("managed models have a known input capacity"),
+                }
+            },
+            move |old, _capacity| {
+                let selected = prior_state.snapshot.lock().unwrap();
+                let remembered = prior_state.previous.lock().unwrap();
+                crate::turn_model::resolve_downshift_source(
+                    &prior_path,
+                    old,
+                    &selected,
+                    remembered.as_ref(),
+                    &prior_startup,
+                    debug_compact,
+                    &crate::credentials::SystemCredentials,
+                )
+            },
+        );
         (agent, state)
     }
     pub fn new(
@@ -2716,7 +2750,9 @@ impl SessionFactory {
             .agent
             .map_tool_executor(|tools| tools.with_approvals(session));
         let snapshot = prepared.turn_model.snapshot.lock().unwrap().clone();
+        let previous = prepared.turn_model.previous.lock().unwrap().clone();
         (prepared.agent, prepared.turn_model) = self.bind_turn_model(prepared.agent, &snapshot);
+        *prepared.turn_model.previous.lock().unwrap() = previous;
         Ok(prepared)
     }
 
@@ -3390,6 +3426,9 @@ impl ModelRuntime {
         });
         match new_session {
             Ok((snapshot, prepared)) => {
+                if let Selection::Frozen(previous) = &self.selection {
+                    *prepared.turn_model.previous.lock().unwrap() = Some(previous.model.clone());
+                }
                 self.thread_id = Some(prepared.thread_id.clone());
                 self.selection = Selection::Frozen(snapshot);
                 self.prepared = Some(prepared);

@@ -48,6 +48,7 @@ fn record_turn(store: &mut JsonlThreadStore, session: &str, sample: UsageSample)
             None,
             ThreadEvent::TurnStarted {
                 task_kind: crate::TaskKind::Regular,
+                sampled_model_context: None,
             },
         )
         .unwrap();
@@ -132,6 +133,7 @@ fn duplicate_usage_and_missing_scope_are_rejected_without_increasing_totals() {
             None,
             ThreadEvent::TurnStarted {
                 task_kind: crate::TaskKind::Regular,
+                sampled_model_context: None,
             },
         )
         .unwrap();
@@ -251,6 +253,7 @@ fn failed_sync_does_not_publish_usage_but_recovery_reads_the_actual_record() {
             None,
             ThreadEvent::TurnStarted {
                 task_kind: crate::TaskKind::Regular,
+                sampled_model_context: None,
             },
         )
         .unwrap();

@@ -40,6 +40,7 @@ fn explicit_context_and_tool_receipt_survive_recovery_and_checkpoint() {
             None,
             ThreadEvent::TurnStarted {
                 task_kind: crate::TaskKind::Regular,
+                sampled_model_context: None,
             },
         )
         .unwrap();

@@ -48,6 +48,8 @@ M4使用独立版本化`<子Thread ID>.lifecycle.json`保存模型身份与永�
 
 WorldState事件在当前活动Turn范围内保存一次已接纳更新，更新包含完整snapshot与changed分区。写入和恢复均校验更新合法性及其与前一基线的一致性，不允许未声明变化的分区偷偷推进快照。持久成功后才应用运行态History；这些宿主事实在成功、失败、取消及中断Turn中均保留，不属于旧未提交助手消息，也不形成用户/助手展示消息。
 
+缩窗的轮前 checkpoint 以 `pre_sampling_downshift` 标识，按实际活跃普通轮的持久输入记录复原本轮用户正文和已载入的 Skill 上下文，按既有协作身份复原待采样消息。不会为这些转存记录补写第二份人类输入或伪造采样。候选需先通过目标模型的完整输入容量校验；落盘失败不安装候选、当前 Session 停写。旧二进制不理解新增 checkpoint 或阶段用量，不提供兼容层；当前版本继续读旧历史，不迁移或靠显示名猜模型。
+
 WorldStateCompactionCheckpoint在一条记录内保存摘要、Skills清单、待采样协作输入及完整宿主快照；恢复以full_update重建新上下文的宿主状态，包含skill_catalog分区。自动压缩的compactor可读取prepared候选，但最终Skills清单刷新/核对后才单次捕获current_world_state；replacement容量、checkpoint和运行态安装共同使用该快照。显式管理式compact及重复checkpoint保留最近已接纳状态，不读取现场来源。写入失败不安装replacement，沿用fail-stop；恢复继续验证全量旧事实。目录同步与旧使用事实的边界见[Skills契约](SKILLS_CONTRACT.md#两份清单与实际可见性)。
 
 日志读取继续支持schema 1／2及已有checkpoint；缺少宿主上下文基线时，下一真实请求建立完整状态，不从旧描述推导当前权限。此日志兼容不包括为缺少权限旁路元数据的旧根Thread自动补齐或迁移。旧读取器遇到world_state、world_state_compaction_checkpoint等未知事件必须明确拒绝。同步与身份规则唯一见[World State契约](WORLD_STATE_CONTRACT.md)。
@@ -119,16 +121,16 @@ WorldStateCompactionCheckpoint在一条记录内保存摘要、Skills清单、�
 7. 最后一条 JSONL 被截断时，恢复忽略该残缺尾部并按前一条完整事实处理；文件中部损坏、记录顺序倒退或引用不存在的 Call 时稳定失败。
 8. Repository Binding 失效时，恢复在创建模型和工具运行前失败，不产生新的 Turn 事实。
 9. 不同 Session 复用本地 CallId 时，持久引用和重建仍通过 Session 作用域正确配对，不发生跨 Session 冲突。
-10. 当前模型投影超过配置容量时，UserMessage 与 `TurnFailed(context_limit)` 留在 Thread 全量日志中，但 Provider 未被调用；显式写入 checkpoint 后，新 Session 的模型投影只包含 checkpoint 摘要和其后事实，checkpoint 之前的事实仍可审计。
+10. 当前模型投影超过配置容量且不能安全轮前压缩时，UserMessage 与失败事实留在 Thread 全量日志中，目标 Provider 不被调用；显式写入 checkpoint 后，新 Session 的模型投影只包含 checkpoint 摘要和其后事实，checkpoint 之前的事实仍可审计。
 11. 持久 Thread 已绑定时，Call batch 与 Output 必须先成功持久化再进入进程内 History；任一 Thread 写入或同步失败后，当前 Session 不得继续接受新 Turn，必须通过重新打开 Thread 执行恢复。
 
 ## 请求用量持久化
 
 每次普通模型采样响应规范化成功且提供用量后，在原Thread JSONL追加一条`ModelUsageRecorded`。记录保存供应方输入、缓存读取、缓存写入、输出tokens及实际服务/模型身份，沿ThreadRecord的Session/Turn/Step标识归属。缺失缓存字段与明确零值分别保存，不从消息正文或诊断日志猜计数。没有绑定ThreadStore的库内存运行仍只发布实时观察。
 
-计量先成功写入、flush并同步，随后才发布`ModelUsageMeasured`。写入失败沿既有持久化失败规则停止当前Session，不发布成功计量；完整写出但同步失败的记录，重新打开后仍按实际通过校验的日志恢复。样本已接受而随后助手消息/工具批次提交失败，不撤销该样本计量。模型失败、规范化失败和重试中的失败尝试不计量；重试成功只计一次，独立压缩请求不计量。
+计量先成功写入、flush并同步，随后才发布`ModelUsageMeasured`。写入失败沿既有持久化失败规则停止当前Session，不发布成功计量；完整写出但同步失败的记录，重新打开后仍按实际通过校验的日志恢复。样本已接受而随后助手消息/工具批次提交失败，不撤销该样本计量。模型失败、规范化失败和重试中的失败尝试不计量；重试成功只计一次，独立手动压缩与同模型自动压缩保持原计量。缩窗轮前的单次旧模型摘要若返回可核验用量，按旧服务和模型写入 `DownshiftUsageRecorded`，作用域为同一 Session/Turn、无 Step；即使随后候选不合格，也不撤销已发生的用量。未返回用量或取消时未取得结果，不估算、不补发。
 
-同一Thread内`(session_id, turn_id, step_id)`计量身份唯一，重复或不完整身份在恢复时拒绝；跨Session复用Turn/Step合法。计量不参与模型History重建、消息正文或工具因果，不改变请求、缓存key、前缀及上下文估算。checkpoint只替代模型上下文，不裁剪Thread累计。主线程和子Agent各自保存在自己的Thread中，不自动合并。
+同一Thread内普通用量的`(session_id, turn_id, step_id)`与轮前用量的`(session_id, turn_id)`分别唯一，重复或不完整身份在恢复时拒绝；跨Session复用Turn/Step合法。计量不参与模型History重建、消息正文或工具因果，不改变请求、缓存key、前缀及上下文估算。checkpoint只替代模型上下文，不裁剪Thread累计。主线程和子Agent各自保存在自己的Thread中，不自动合并。
 
 ThreadStore从完整事件流通过共享`UsageSnapshot`规则计算累计及最近样本；`RestoredSessionView.usage`传给界面一次性初始化，实时样本继续使用同一规则累计，不将旧记录重放为Trace。无需独立统计sidecar或统计checkpoint缓存。
 

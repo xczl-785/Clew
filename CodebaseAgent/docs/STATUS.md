@@ -20,6 +20,7 @@
 | MCP 同会话刷新 | 旧 Thread 恢复、Custom Chat Completions 固定入口、回环审批和撤回已有确定性证据。官方 `gpt-6.1-sol` 的新增工具样本命中 1,856 个输入 token。该端点接受旧顶层工具的同名追加请求，但实际调用仍用旧参数。Agent Board 原对话、桌面/TUI 真实模型体验和其他端点缓存仍待验。 [当前 MCP 规则](capabilities/mcp-client.md#mcp-009-根会话在下一轮刷新) · [Windows STDIO 证据](capabilities/evidence/mcp-stdio.md#agent-board-参数校验) |
 | 内置 Skills | PR #1 的合入提交为 `501c4cd`，含系统来源与首版 `cba-docs`。证据分别覆盖架子阶段的 Rust 回归、首版内容检查及平台限制。真实模型自主选用、Windows 实机和分发体验仍待确认。 [系统 Skill 证据](capabilities/evidence/system-skills.md) |
 | TUI 终端体验 | 标题栏三帧动效和输入溢出间距已交付。实际标签页、任务栏预览、退出恢复和多行编辑体验待复核。早期 P10 实际终端验收仍由独立任务维护。 [标题动效](capabilities/evidence/tui-conversation.md#标题动效) · [底部间距](capabilities/evidence/tui-conversation.md#底部间距) · [P10 状态](../interaction-redesign/STATUS.md) |
+| 切换到更小窗口的首轮压缩 | 独立验收分支，未合主线。Mac 真实 stdio 加受控请求验证；待用户使用桌面模型选择或 TUI `/model`，先在此版本以原大模型成功完成至少一个普通轮，再在原长对话切小并发送下一条。 [边界和复验](capabilities/model-services.md#切换到更小窗口的首轮压缩) |
 | 手动压缩 | 已技术交付并安装，待用户用原 Thread 核对独立压缩任务、输入接续和恢复。 [原交付](archive/2026-11-10-manual-compaction-delivery.md) |
 | 模型资料、预算和原生思考 | 选择器与 F6 预算采用、SDK 扩展已有测试及安装证据。真实账号、网关和各模型的质量仍待验证；偶发 SIWC 未知事件按独立现场证据处理。 [模型扩展交付](archive/2026-11-09-provider-expansion-delivery.md) · [SIWC 待核](DEFERRED.md#gpt账号偶发responses未知事件拒绝) |
 | 用量、缓存和编码规则 | 待复验真实模型多轮和重启后的用量累计、其他端点缓存、项目规则与编码行为。旧日志计量不完整的边界按持久契约处理。项目根标记与 @ 忽略项已有离线回归和安装，仍待终端体验。 [持久用量契约](contracts/PERSISTENCE_CONTRACT.md#请求用量持久化) · [前序证据](archive/2026-11-05-recent-delivery-history.md) · [规则与文件候选](archive/2026-11-09-rule-discovery-and-file-search.md) |

@@ -51,7 +51,7 @@ pub enum CollaborationError {
 }
 struct Pending {
     message: CollaborationMessage,
-    recorded: bool,
+    recorded_at: Option<usize>,
 }
 #[derive(Default)]
 struct State {
@@ -108,7 +108,7 @@ impl CollaborationInbox {
         }
         state.pending.push_back(Pending {
             message,
-            recorded: false,
+            recorded_at: None,
         });
         state.generation += 1;
         self.notify.notify_waiters();
@@ -168,8 +168,21 @@ impl CollaborationInbox {
             .unwrap()
             .pending
             .iter()
-            .filter(|p| p.recorded)
+            .filter(|p| p.recorded_at.is_some())
             .map(|p| p.message.clone())
+            .collect()
+    }
+    pub(crate) fn recorded_unsampled_positions(&self) -> Vec<(usize, CollaborationMessage)> {
+        self.state
+            .lock()
+            .unwrap()
+            .pending
+            .iter()
+            .filter_map(|pending| {
+                pending
+                    .recorded_at
+                    .map(|position| (position, pending.message.clone()))
+            })
             .collect()
     }
     pub(crate) fn unrecorded(&self) -> Vec<CollaborationMessage> {
@@ -178,11 +191,11 @@ impl CollaborationInbox {
             .unwrap()
             .pending
             .iter()
-            .filter(|p| !p.recorded)
+            .filter(|p| p.recorded_at.is_none())
             .map(|p| p.message.clone())
             .collect()
     }
-    pub(crate) fn recorded(&self, id: &str) {
+    pub(crate) fn recorded(&self, id: &str, history_position: usize) {
         if let Some(p) = self
             .state
             .lock()
@@ -191,7 +204,7 @@ impl CollaborationInbox {
             .iter_mut()
             .find(|p| p.message.id == id)
         {
-            p.recorded = true;
+            p.recorded_at = Some(history_position);
         }
     }
     /// Only the Agent consumer records inputs, so every recorded entry belongs to
@@ -200,7 +213,7 @@ impl CollaborationInbox {
         let mut state = self.state.lock().unwrap();
         let mut remaining = VecDeque::new();
         while let Some(p) = state.pending.pop_front() {
-            if p.recorded {
+            if p.recorded_at.is_some() {
                 if p.message.kind == CollaborationKind::Trigger {
                     state.sampled.push(p.message.id);
                 }

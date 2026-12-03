@@ -75,6 +75,7 @@ fn subagent_creation_persists_origin_and_interruption_keeps_schema() {
             None,
             ThreadEvent::TurnStarted {
                 task_kind: crate::TaskKind::Regular,
+                sampled_model_context: None,
             },
         )
         .unwrap();

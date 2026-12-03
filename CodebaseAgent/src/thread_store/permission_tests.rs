@@ -41,6 +41,7 @@ fn mode_updates_survive_reopen_without_touching_active_turn_or_history() {
             None,
             ThreadEvent::TurnStarted {
                 task_kind: crate::TaskKind::Regular,
+                sampled_model_context: None,
             },
         )
         .unwrap();
