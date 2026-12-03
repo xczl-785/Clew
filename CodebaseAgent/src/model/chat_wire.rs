@@ -61,8 +61,8 @@ pub(super) fn request_body(
         messages.push(message);
     }
     let mut body = json!({"model":model,"messages":messages,"stream":true,"stream_options":{"include_usage":true},"max_tokens":max_output});
-    if !request.tools().is_empty() {
-        body["tools"] = json!(request.tools().iter().map(|tool| json!({"type":"function","function":{"name":tool.name(),"description":tool.description(),"parameters":tool.parameters()}})).collect::<Vec<_>>());
+    if !request.tools().is_empty() || !request.request_local_tools().is_empty() {
+        body["tools"] = json!(request.tools().iter().chain(request.request_local_tools()).map(|tool| json!({"type":"function","function":{"name":tool.name(),"description":tool.description(),"parameters":tool.parameters()}})).collect::<Vec<_>>());
     }
     body.as_object_mut()
         .expect("object")

@@ -79,6 +79,8 @@ const bin = app.isPackaged
 const store = new DesktopStore(app.getPath("userData"));
 const sessions = new Map<string, Peer>();
 const sessionProjects = new WeakMap<Peer, string>();
+const sessionThreads = new WeakMap<Peer, string>();
+const browserControlPeers = new WeakSet<Peer>();
 const unstartedSessions = new WeakSet<Peer>();
 const startingSessions = new WeakSet<Peer>();
 let projectFileQuery:
@@ -96,6 +98,16 @@ function cancelProjectFileQuery(projectId?: string) {
 const projectSessions = new ProjectSessionGate();
 const localTerminals = new LocalTerminals();
 const browserPreviews = new BrowserPreviews();
+browserPreviews.control.setRevokeListener((connection, turn) => {
+  const child = sessions.get(connection);
+  if (child && browserControlPeers.has(child))
+    void child
+      .ask({
+        method: "revoke_desktop_browser_control",
+        ...(turn === undefined ? {} : { turn }),
+      })
+      .catch(() => {});
+});
 let win: BrowserWindow | null = null,
   closing = false,
   canExit = false;
@@ -202,6 +214,7 @@ function threadId(id: unknown) {
 }
 async function release(id: string) {
   desktopDisplays.get(id)?.stop();
+  browserPreviews.control.cancelConnection(id);
   const p = peer(id);
   notifications.unbind(p);
   try {
@@ -251,6 +264,24 @@ function validatedDraftPermission(permission: DraftPermission): PermissionMode {
     throw Error("confirmation_cancelled");
   return mode;
 }
+function browserOwnerScope(
+  registered: { id: string; path: string },
+  raw: unknown,
+) {
+  const scope: unknown = JSON.parse(text(raw, 16_384));
+  if (
+    !Array.isArray(scope) ||
+    scope.length !== 3 ||
+    scope[0] !== registered.id ||
+    scope[1] !== registered.path ||
+    typeof scope[2] !== "string" ||
+    !scope[2] ||
+    scope[2].length > 1024
+  )
+    throw Error("invalid_browser_workspace");
+  return JSON.stringify(scope);
+}
+
 async function openSession(
   projectKey: unknown,
   thread?: unknown,
@@ -288,9 +319,18 @@ async function openSession(
     const id = randomUUID(),
       args = sessionArgs(p.path, tid, profile, mode);
     const child = new Peer(bin, args, p.path, (f) => {
-      if (f.kind === "event" && f.event.thread) unstartedSessions.delete(child);
-      sendFrame(id, f);
+      if (f.kind === "event" && f.event.thread) {
+        unstartedSessions.delete(child);
+        if (f.event.type === "turn_started")
+          sessionThreads.set(child, f.event.thread);
+      }
+      if (f.kind !== "event" || f.event.type !== "desktop_browser_request")
+        sendFrame(id, f);
       desktopDisplays.get(id)?.observe(f);
+      if (browserControlPeers.has(child))
+        browserPreviews.control.observe(id, f, (request_id, outcome) =>
+          child.ask({ method: "desktop_browser_reply", request_id, outcome }),
+        );
       // The side effect is best-effort and never controls protocol handling.
       try {
         notifications.observe(child, f);
@@ -298,9 +338,11 @@ async function openSession(
     });
     sessions.set(id, child);
     sessionProjects.set(child, p.id);
+    if (tid) sessionThreads.set(child, tid);
     if (!tid) unstartedSessions.add(child);
     void child.done.then(() => {
       notifications.unbind(child);
+      browserPreviews.control.cancelConnection(id);
       desktopDisplays.get(id)?.stop();
       desktopDisplays.delete(id);
       if (sessions.get(id) === child) sessions.delete(id);
@@ -356,6 +398,7 @@ async function openSession(
         });
         desktopDisplays.set(id, display);
         await child.ask({ method: "enable_desktop_display" });
+        if (h.desktopBrowserControl) browserControlPeers.add(child);
       }
       return {
         id,
@@ -977,7 +1020,14 @@ function routes() {
             }),
       });
     },
-    send: async (id, s, selectedSkills, draftPermission, inputId) => {
+    send: async (
+      id,
+      s,
+      selectedSkills,
+      draftPermission,
+      inputId,
+      browserScope,
+    ) => {
       const p = peer(id);
       const input = text(s, 260000);
       const skills = skillReferences(selectedSkills);
@@ -987,6 +1037,7 @@ function routes() {
         throw Error("invalid_session_request");
       if (unstarted) startingSessions.add(p);
       let rejected = () => {};
+      let browserClaimed = false;
       try {
         if (draftPermission !== undefined) {
           // Model selection may have prepared this writer before a later
@@ -1012,8 +1063,23 @@ function routes() {
             });
         }
         rejected = notifications.expectStart(p);
+        const projectId = sessionProjects.get(p);
+        if (
+          browserScope !== undefined &&
+          projectId &&
+          browserControlPeers.has(p)
+        ) {
+          const scoped = browserOwnerScope(project(projectId), browserScope);
+          browserClaimed = browserPreviews.control.claim(
+            projectId,
+            scoped,
+            id,
+            sessionThreads.get(p),
+          );
+        }
         await p.ask({
           method: "start",
+          ...(browserClaimed ? { browser_control: true } : {}),
           input_id: inputId === undefined ? randomUUID() : text(inputId, 160),
           text: input,
           ...(skills.length ? { skills } : {}),
@@ -1021,6 +1087,7 @@ function routes() {
         unstartedSessions.delete(p);
       } catch (error) {
         rejected();
+        if (browserClaimed) browserPreviews.control.cancelConnection(id);
         throw error;
       } finally {
         startingSessions.delete(p);
@@ -1042,6 +1109,7 @@ function routes() {
     interrupt: async (id, t) => {
       const turn = integer(t);
       desktopDisplays.get(text(id, 128))?.cancel(turn);
+      browserPreviews.control.cancelConnection(id, turn);
       await peer(id).ask({ method: "interrupt", turn });
     },
     approve: async (id, r, d: Decision) => {
@@ -1097,12 +1165,60 @@ function routes() {
       await store.saveUI(ui);
       syncWindowCaption?.();
     },
-    browserPreviewOpen: (key) =>
-      browserPreviews.open(
+    browserPreviewOpen: (key, scope) => {
+      const registered = project(key);
+      return browserPreviews.open(
         modelSettingsWindow(),
         workbenchDocument,
-        project(key).id,
-      ),
+        registered.id,
+        browserOwnerScope(registered, scope),
+      );
+    },
+    browserControlArm: async (id) => {
+      const owner = modelSettingsWindow();
+      const document = workbenchDocument;
+      const target = browserPreviews.agentTarget(document, id);
+      const registered = project(target.project);
+      const locale = (await language()).locale;
+      const choose = (zh: string, en: string, hant: string) =>
+        locale === "en" ? en : locale === "zh-Hant" ? hant : zh;
+      const allowed = await confirmAction(owner, {
+        locale,
+        warning: true,
+        action: choose(
+          "仅允许下一次任务",
+          "Allow for next task",
+          "僅允許下一次任務",
+        ),
+        message: choose(
+          "允许 Agent 操作这个本机开发页？",
+          "Let the agent operate this local dev page?",
+          "允許 Agent 操作這個本機開發頁？",
+        ),
+        detail:
+          target.origin +
+          "\n" +
+          choose(
+            "仅用于本人控制的测试数据。会发送少量页面信息给当前模型并保留在会话；点击可能改变开发服务的数据。可随时停止。",
+            "Use only test data you control. Limited page information goes to the current model and into chat history. Clicks can change dev data. Stop at any time.",
+            "僅用於本人控制的測試資料。會傳送少量頁面資訊給目前模型並保留在會話；點擊可能改變開發服務的資料。可隨時停止。",
+          ),
+      });
+      if (!allowed) return false;
+      const valid = target.current;
+      target.current = () =>
+        !closing &&
+        document === workbenchDocument &&
+        readyWorkbenchWindow(owner) &&
+        valid() &&
+        project(target.project).path === registered.path;
+      if (!target.consentCurrent()) throw Error("browser_control_page_changed");
+      browserPreviews.control.arm(target);
+      return true;
+    },
+    browserControlStop: async () => {
+      browserPreviews.control.stop();
+    },
     browserPreviewNavigate: (id, action, address) =>
       browserPreviews.navigate(workbenchDocument, id, action, address),
     browserPreviewPresent: (id, bounds, escape) =>
@@ -1254,6 +1370,11 @@ function createWindow() {
     }
   }
   const w = (win = candidate ?? new BrowserWindow(options));
+  browserPreviews.control.setStatusListener((status) => {
+    if (readyWorkbenchWindow(w))
+      w.webContents.send("cba:browser-control", status);
+  });
+  w.on("minimize", () => browserPreviews.control.stop());
   const overlay = !!candidate;
   const url = pathToFileURL(html);
   if (overlay) url.searchParams.set("cba-window", "overlay");

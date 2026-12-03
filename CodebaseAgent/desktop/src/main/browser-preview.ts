@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { BrowserControl, type BrowserTarget } from "./browser-control.ts";
 import { BlockList, isIP } from "node:net";
 import { networkInterfaces } from "node:os";
 import { session, WebContentsView, type BrowserWindow } from "electron";
@@ -18,6 +19,7 @@ type Guest = {
   view: WebContentsView;
   zone: PreviewZone;
   direct: Promise<boolean>;
+  navigationOrigin?: string;
 };
 
 function publicPreviewResolver(profile: Electron.Session) {
@@ -60,10 +62,12 @@ function publicPreviewResolver(profile: Electron.Session) {
 type Preview = {
   id: string;
   project: string;
+  scope: string;
   document: number;
   owner: BrowserWindow;
   guest?: Guest;
   navigation: number;
+  addressRevision: number;
   state: BrowserPreviewState;
   bounds?: BrowserPreviewRect;
   escape: boolean;
@@ -72,16 +76,19 @@ type Preview = {
 export class BrowserPreviews {
   private tabs = new Map<string, Preview>();
   private active?: Preview;
+  readonly control = new BrowserControl();
 
-  open(owner: BrowserWindow, document: number, project: string) {
+  open(owner: BrowserWindow, document: number, project: string, scope: string) {
     const id = randomUUID();
     const tab: Preview = {
       id,
       project,
+      scope,
       document,
       owner,
       escape: false,
       navigation: 0,
+      addressRevision: 0,
       state: {
         url: "",
         attempted: "",
@@ -113,6 +120,13 @@ export class BrowserPreviews {
     profile.setDisplayMediaRequestHandler((_request, respond) => respond({}));
     const publicDestination = publicPreviewResolver(profile);
     profile.webRequest.onBeforeRequest((details, respond) => {
+      if (
+        details.resourceType === "mainFrame" &&
+        outsideControlOrigin(details.url)
+      ) {
+        respond({ cancel: true });
+        return;
+      }
       const permitted = allowedPreviewRequest(details.url, zone);
       const reject = (problem: BrowserPreviewState["problem"]) => {
         respond({ cancel: true });
@@ -199,6 +213,25 @@ export class BrowserPreviews {
     });
     const guest: Guest = { view, zone, direct };
     const current = () => tab.guest === guest && this.tabs.get(tab.id) === tab;
+    function hasOrigin(url: string, origin: string) {
+      return URL.parse(url)?.origin === origin;
+    }
+    const captureControlOrigin = () => {
+      // A navigation can begin before its will-navigate/request callback.
+      // Preserve the exact origin of this outstanding navigation even as the
+      // full document change revokes the tool lease. Never fence subresources.
+      guest.navigationOrigin ??= this.control.originFor(tab.id);
+      return guest.navigationOrigin;
+    };
+    const outsideControlOrigin = (url: string) => {
+      const origin = captureControlOrigin();
+      if (!origin || hasOrigin(url, origin)) return false;
+      this.control.closeTab(tab.id);
+      if (current())
+        this.patch(tab, { problem: "controlBoundary", loading: false });
+      return true;
+    };
+
     tab.guest = guest;
     const wc = view.webContents;
     wc.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
@@ -212,6 +245,10 @@ export class BrowserPreviews {
     const denyOutside = (
       event: Electron.Event & { url: string; isMainFrame: boolean },
     ) => {
+      if (event.isMainFrame && outsideControlOrigin(event.url)) {
+        event.preventDefault();
+        return;
+      }
       const target = previewAddress(event.url);
       if ("problem" in target || target.zone !== zone) {
         event.preventDefault();
@@ -261,6 +298,12 @@ export class BrowserPreviews {
       this.emit(tab, { id: tab.id, kind: "escape" });
     });
     wc.on("did-start-navigation", (event) => {
+      if (current() && event.isMainFrame && !event.isSameDocument) {
+        tab.addressRevision++;
+        const blocked = outsideControlOrigin(event.url);
+        this.control.closeTab(tab.id);
+        if (blocked) return;
+      }
       if (
         !current() ||
         !event.isMainFrame ||
@@ -278,9 +321,17 @@ export class BrowserPreviews {
       if (!current() || !allowedPreviewRequest(url, zone)) return;
       this.patch(tab, { url, attempted: url });
     };
-    wc.on("did-navigate", (_event, url) => committed(url));
+    wc.on("did-navigate", (_event, url) => {
+      guest.navigationOrigin = undefined;
+      committed(url);
+    });
     wc.on("did-navigate-in-page", (_event, url, main) => {
-      if (main) committed(url);
+      if (current() && main) {
+        tab.addressRevision++;
+        if (!this.control.beforePageNavigation(tab.id, url)) return;
+        this.control.sameDocumentChange(tab.id);
+        committed(url);
+      }
     });
     wc.on("did-fail-load", (_event, code, _description, requested, main) => {
       if (
@@ -299,11 +350,14 @@ export class BrowserPreviews {
       });
     });
     wc.on("did-stop-loading", () => {
+      guest.navigationOrigin = undefined;
       if (current()) this.patch(tab, { loading: false });
     });
     wc.on("render-process-gone", () => {
-      if (current())
+      if (current()) {
+        this.control.closeTab(tab.id);
         this.patch(tab, { url: "", loading: false, problem: "unavailable" });
+      }
     });
     return guest;
   }
@@ -338,8 +392,52 @@ export class BrowserPreviews {
     return tab;
   }
 
+  agentTarget(
+    document: number,
+    id: unknown,
+  ): BrowserTarget & { consentCurrent: () => boolean } {
+    const tab = this.get(document, id);
+    const guest = tab.guest;
+    const target = previewAddress(tab.state.url);
+    if (
+      !guest ||
+      "problem" in target ||
+      target.zone !== "local" ||
+      guest.zone !== "local" ||
+      !guest.view.getVisible() ||
+      tab.state.loading ||
+      guest.view.webContents.getURL() !== target.url.href
+    )
+      throw Error("browser_control_local_page_required");
+    const addressRevision = tab.addressRevision;
+    return {
+      consentCurrent: () => addressRevision === tab.addressRevision,
+      tab: tab.id,
+      scope: tab.scope,
+      project: tab.project,
+      origin: target.url.origin,
+      contents: guest.view.webContents,
+      current: () =>
+        !tab.owner.isDestroyed() &&
+        this.tabs.get(tab.id) === tab &&
+        tab.guest === guest &&
+        !guest.view.webContents.isDestroyed(),
+      visible: () => this.active === tab && guest.view.getVisible(),
+    };
+  }
+
   async navigate(document: number, id: unknown, action: unknown, raw: unknown) {
     const tab = this.get(document, id);
+    if (
+      action === "address" ||
+      action === "reload" ||
+      action === "back" ||
+      action === "forward"
+    ) {
+      tab.addressRevision++;
+      this.control.closeTab(tab.id);
+      if (tab.guest) tab.guest.navigationOrigin = undefined;
+    }
     const wc = tab.guest?.view.webContents;
     if (action === "back" || action === "forward") {
       const history = wc?.navigationHistory;
@@ -443,6 +541,7 @@ export class BrowserPreviews {
       !bounds ||
       owner.isDestroyed()
     ) {
+      if (view.getVisible()) this.control.hidden(tab.id);
       view.setVisible(false);
       return;
     }
@@ -455,6 +554,7 @@ export class BrowserPreviews {
     const w = clamp(bounds.x + bounds.width, width) - x;
     const h = clamp(bounds.y + bounds.height, height) - y;
     if (w <= 0 || h <= 0) {
+      if (view.getVisible()) this.control.hidden(tab.id);
       view.setVisible(false);
       return;
     }
@@ -478,6 +578,7 @@ export class BrowserPreviews {
   }
 
   private dispose(tab: Preview) {
+    this.control.closeTab(tab.id);
     this.tabs.delete(tab.id);
     if (this.active === tab) this.active = undefined;
     this.detach(tab);

@@ -113,6 +113,7 @@ pub(super) fn to_genai_request_with_reasoning(
     let tools = request
         .tools()
         .iter()
+        .chain(request.request_local_tools())
         .map(|spec| {
             Tool::new(spec.name())
                 .with_description(spec.description())

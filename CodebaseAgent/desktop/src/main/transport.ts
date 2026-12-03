@@ -225,6 +225,7 @@ export class Peer {
     restored: null;
     workingModel?: WorkingModel;
     desktopDisplay?: true;
+    desktopBrowserControl?: true;
   }> {
     const h = await this.ask({ method: "hello_identity", version: 1 });
     if (
@@ -243,6 +244,9 @@ export class Peer {
       thread: h.thread as string | null,
       restored: null,
       ...(h.desktopDisplay === true ? { desktopDisplay: true as const } : {}),
+      ...(h.desktopBrowserControl === true
+        ? { desktopBrowserControl: true as const }
+        : {}),
       ...(selected ? { workingModel: selected } : {}),
     };
   }

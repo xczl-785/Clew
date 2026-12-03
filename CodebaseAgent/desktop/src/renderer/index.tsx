@@ -25,6 +25,7 @@ import type {
   NotificationTarget,
   WorkingModel,
   WorkingReasoning,
+  BrowserControlStatus,
   DesktopDisplayNotice,
   DesktopDisplayOutcome,
 } from "../shared";
@@ -63,6 +64,7 @@ import {
 } from "./SettingsPane";
 import { errText } from "./review";
 import { RightWorkspace, useRightWorkspace } from "./RightWorkspace";
+import { BrowserControlBar } from "./BrowserPreview";
 import type { TurnReview } from "./TurnReview";
 import { ConversationFindBar, useConversationFind } from "./conversation-find";
 import { UsagePanel } from "./UsagePanel";
@@ -1775,6 +1777,27 @@ function App() {
     >(() => "client_unavailable"),
     openingLink = useRef<PendingDisplayLink | null>(null);
   const [displayLinks, setDisplayLinks] = useState<PendingDisplayLink[]>([]);
+  const [browserControl, setBrowserControl] =
+    useState<BrowserControlStatus | null>(null);
+  useEffect(() => api.onBrowserControl?.(setBrowserControl), []);
+  const stopBrowserControl = () => {
+    void api
+      .browserControlStop?.()
+      .catch(() =>
+        fail(
+          translate(
+            "无法确认网页操作已停止。可关闭该浏览器标签页。",
+            "Could not confirm page control stopped. You can close that browser tab.",
+            "無法確認網頁操作已停止。可關閉該瀏覽器分頁。",
+          ),
+        ),
+      );
+  };
+  useLayoutEffect(() => {
+    if (browserControl && (settingsRoute || dlg || archiveConfirmation))
+      stopBrowserControl();
+  }, [browserControl, settingsRoute, dlg, archiveConfirmation]);
+
   const [openingDisplayLink, setOpeningDisplayLink] = useState<string | null>(
     null,
   );
@@ -3172,6 +3195,9 @@ function App() {
               draftSkillReferences(skills),
               l.thread ? undefined : draftPermission,
               inputId,
+              browserControl?.phase === "armed"
+                ? JSON.stringify([p.id, p.path, origin.key])
+                : undefined,
             );
           if (skills?.length && !input.isSteer)
             submittedSkills.current.set(sid, { text, skills });
@@ -4291,6 +4317,8 @@ function App() {
             live(v.sid || "").title,
           )}
           awaitingApproval={!!v.sid && live(v.sid).asks.length > 0}
+          browserControl={browserControl}
+          stopBrowserControl={stopBrowserControl}
           close={() => setReviews(false)}
           returnTo={restoreRightFocus}
           feedback={
@@ -4484,7 +4512,22 @@ function App() {
     : [];
   return (
     <>
-      {workbench}
+      <div
+        className={
+          "workbench-root" +
+          (browserControl && !(rightOpen && rightModal)
+            ? " browser-control-shell"
+            : "")
+        }
+      >
+        {workbench}
+        {browserControl && !(rightOpen && rightModal) && (
+          <BrowserControlBar
+            status={browserControl}
+            stop={stopBrowserControl}
+          />
+        )}
+      </div>
       {settingsRoute && (
         <SettingsPane
           section={settingsRoute.section}

@@ -9,6 +9,10 @@ pub const REQUEST_WINDOW: usize = 24;
 pub const EVENT_WINDOW: usize = 12;
 pub const APPROVAL_WINDOW: usize = 4;
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
@@ -30,6 +34,14 @@ pub enum Command {
     DesktopDisplayReply {
         request_id: u64,
         outcome: crate::desktop_display::DisplayOutcome,
+    },
+    RevokeDesktopBrowserControl {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn: Option<u64>,
+    },
+    DesktopBrowserReply {
+        request_id: u64,
+        outcome: Value,
     },
     /// GUI path suggestions only; exposes no file body or model/tool input.
     FileCandidates {
@@ -67,6 +79,8 @@ pub enum Command {
     Start {
         input_id: String,
         text: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        browser_control: bool,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         skills: Vec<SkillReference>,
     },

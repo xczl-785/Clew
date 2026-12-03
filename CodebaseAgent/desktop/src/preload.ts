@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type {
+  BrowserControlStatus,
   BrowserPreviewEvent,
   DesktopDisplayNotice,
   DesktopAPI,
@@ -10,10 +11,20 @@ import { checkedLastView } from "./continuity.ts";
 const call = (name: string, ...args: unknown[]) =>
   ipcRenderer.invoke("cba:" + name, ...args);
 const api: DesktopAPI = {
-  browserPreviewOpen: (project) => call("browserPreviewOpen", project),
+  browserPreviewOpen: (...args) => call("browserPreviewOpen", ...args),
   browserPreviewNavigate: (...args) => call("browserPreviewNavigate", ...args),
   browserPreviewPresent: (...args) => call("browserPreviewPresent", ...args),
   browserPreviewClose: (id) => call("browserPreviewClose", id),
+  browserControlArm: (id) => call("browserControlArm", id),
+  browserControlStop: () => call("browserControlStop"),
+  onBrowserControl: (fn) => {
+    const listener = (
+      _: Electron.IpcRendererEvent,
+      value: BrowserControlStatus | null,
+    ) => fn(value);
+    ipcRenderer.on("cba:browser-control", listener);
+    return () => ipcRenderer.off("cba:browser-control", listener);
+  },
   onBrowserPreview: (fn) => {
     const listener = (
       _event: Electron.IpcRendererEvent,

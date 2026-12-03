@@ -182,6 +182,12 @@ try {
     { userData: f.userData, repo: f.repo, worktree: f.worktree },
   );
   await by("project-open").click();
+  await page
+    .locator(".nav-project-row[aria-current=true]")
+    .filter({
+      hasText: path.basename(f.repo),
+    })
+    .waitFor();
 
   await begin(second);
   await page.getByText(receipt, { exact: true }).waitFor();

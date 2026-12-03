@@ -1568,6 +1568,7 @@ where
             prefix.iter().map(|tool| tool.specification()).collect()
         });
         ModelRequest::new(self.model_instructions(), history, tools)
+            .with_request_local_tools(self.tool_executor.request_local_specifications())
             .with_incremental_tool_declarations(incremental)
             .with_preserved_tool_prefix(preserve_prefix)
             .with_instruction_context(self.tool_executor.project_instructions().cloned())

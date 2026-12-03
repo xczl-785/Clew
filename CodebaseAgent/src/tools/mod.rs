@@ -348,6 +348,12 @@ pub trait ToolExecutor {
         None
     }
 
+    /// Host-granted tools for this model request only, never a catalog or
+    /// replayable tool prefix. The executor still rechecks live authority.
+    fn request_local_specifications(&self) -> Vec<ToolSpec> {
+        Vec::new()
+    }
+
     fn specifications(&self) -> Vec<ToolSpec> {
         Vec::new()
     }

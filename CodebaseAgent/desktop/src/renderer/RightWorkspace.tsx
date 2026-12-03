@@ -5,7 +5,11 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { DesktopDisplayTarget, Project } from "../shared";
+import type {
+  BrowserControlStatus,
+  DesktopDisplayTarget,
+  Project,
+} from "../shared";
 import { useI18n } from "./i18n";
 import { IB, Icon } from "./parts";
 import { ReviewPane, errText, type ReviewPosition } from "./review";
@@ -17,6 +21,7 @@ import {
   type TerminalTab,
 } from "./LocalTerminal";
 import {
+  BrowserControlBar,
   BrowserPreview,
   closeBrowser,
   forgetBrowsersForProject,
@@ -244,7 +249,7 @@ export function useRightWorkspace(scope: string) {
           return true;
         }
       }
-      const browser = await openBrowser(projectId);
+      const browser = await openBrowser(projectId, scope);
       if (fromCardStillCurrent && !fromCardStillCurrent()) {
         await closeBrowser(browser);
         return false;
@@ -298,6 +303,8 @@ export function RightWorkspace({
   returnTo,
   feedback,
   awaitingApproval,
+  browserControl,
+  stopBrowserControl,
 }: {
   workspace: ReturnType<typeof useRightWorkspace>;
   project: Project;
@@ -309,6 +316,8 @@ export function RightWorkspace({
   returnTo: (fromPanel: boolean) => void;
   feedback?: (text: string) => boolean;
   awaitingApproval: boolean;
+  browserControl: BrowserControlStatus | null;
+  stopBrowserControl: () => void;
 }) {
   const t = useI18n();
   const container = useRef<HTMLDialogElement>(null);
@@ -512,6 +521,9 @@ export function RightWorkspace({
           close();
       }}
     >
+      {open && modal && browserControl && (
+        <BrowserControlBar status={browserControl} stop={stopBrowserControl} />
+      )}
       <header className="right-workspace-bar">
         {workspace.expanded && (
           <div className="right-workspace-breadcrumb">
@@ -723,6 +735,7 @@ export function RightWorkspace({
           ) : p.kind === "browser" ? (
             <BrowserPreview
               browser={p.browser}
+              controlled={browserControl?.tab === p.browser.id}
               active={open && workspace.active === p.id && !drawerOpen}
               onEscape={
                 workspace.expanded

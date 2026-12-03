@@ -1,7 +1,9 @@
 use super::wire::{self, Command, Frame, HumanDecision, Request, SkillReference};
 use crate::application_host::{ApprovalPort, EscapePort, SessionPort, TurnCompletion, TurnRequest};
 use codebase_agent::approvals::{ApprovalMode, ApprovalRequest, Decision};
-use codebase_agent::desktop_display::{DesktopDisplay, DisplayOutcome, DisplayRequest};
+use codebase_agent::desktop_display::{
+    DesktopDisplay, DesktopReply, DesktopRequest, DisplayOutcome,
+};
 use codebase_agent::skills::{SkillRefreshOutcome, SkillSelection, SkillsSession, skill_mentions};
 use codebase_agent::{
     Compactor, ContextTokenSource, Model, ModelErrorKind, ModelErrorReason, ModelFailureFacts,
@@ -44,7 +46,7 @@ pub struct Transport {
     last_id: u64,
     initialized: bool,
     next_event: u64,
-    display: Option<(DesktopDisplay, mpsc::Receiver<DisplayRequest>)>,
+    display: Option<(DesktopDisplay, mpsc::Receiver<DesktopRequest>)>,
 }
 
 impl Transport {
@@ -169,7 +171,7 @@ impl Transport {
     pub(super) fn bind_desktop_display(
         mut self,
         capability: DesktopDisplay,
-        requests: mpsc::Receiver<DisplayRequest>,
+        requests: mpsc::Receiver<DesktopRequest>,
     ) -> Self {
         self.display = Some((capability, requests));
         self
@@ -479,6 +481,7 @@ where
                 }
                 if transport.display.is_some() {
                     response["desktopDisplay"] = json!(true);
+                    response["desktopBrowserControl"] = json!(true);
                 }
                 transport.response(request.id, Ok(response))?;
             }
@@ -488,6 +491,12 @@ where
             }
             _ if !transport.initialized => {
                 transport.response(request.id, Err("handshake_required"))?
+            }
+            Command::RevokeDesktopBrowserControl { .. } => {
+                if let Some((display, _)) = transport.display.as_ref() {
+                    display.set_browser_armed(false);
+                }
+                transport.response(request.id, Ok(json!({"revoked":true})))?;
             }
             Command::EnableDesktopDisplay => {
                 let result = transport
@@ -632,6 +641,7 @@ where
                 input_id,
                 text,
                 skills,
+                browser_control,
             } => {
                 let input = match input(input_id, text) {
                     Ok(input) => input,
@@ -684,15 +694,21 @@ where
                 });
                 transport.files = crate::desktop_extensions::FileSuggestions::new(source);
                 transport.response(request.id, Ok(json!({"accepted":true})))?;
-                if !active(
+                if let Some((display, _)) = transport.display.as_ref() {
+                    display.set_browser_armed(browser_control);
+                }
+                let result = active(
                     &mut transport,
                     port.as_mut().unwrap(),
                     TurnRequest::Steered(input),
                     &mut approvals,
                     lifecycle.collaboration_view(),
                 )
-                .await?
-                {
+                .await;
+                if let Some((display, _)) = transport.display.as_ref() {
+                    display.set_browser_armed(false);
+                }
+                if !result? {
                     return Ok(());
                 }
             }
@@ -771,7 +787,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
     let writer = transport.events.clone();
     let mut completion = None;
     let mut reviews = std::collections::BTreeMap::new();
-    let mut display_pending = BTreeMap::<u64, oneshot::Sender<DisplayOutcome>>::new();
+    let mut display_pending = BTreeMap::<u64, (bool, oneshot::Sender<DesktopReply>)>::new();
     // Only this turn consumes display requests. Temporarily move the receiver
     // out so the select can still serve control traffic from the same pipe.
     let mut display = transport.display.take();
@@ -853,11 +869,19 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                         set_permission_mode(approval.as_ref(), approvals, mode, version),
                     Command::Approval {request_id,decision} =>
                         answer(approval.as_ref(), approvals, request_id, decision),
-                    Command::DesktopDisplayReply {request_id, outcome} => {
-                        display_pending.remove(&request_id)
-                            .and_then(|reply| reply.send(outcome).ok())
-                            .map(|_| json!({"received":true}))
-                            .ok_or("display_request_expired")
+                    Command::DesktopDisplayReply {request_id, outcome} =>
+                        answer_display(&mut display_pending, request_id, false, DesktopReply::Display(outcome)),
+                    Command::DesktopBrowserReply {request_id, outcome} =>
+                        answer_display(&mut display_pending, request_id, true, DesktopReply::Browser(outcome)),
+                    Command::RevokeDesktopBrowserControl { turn } => {
+                        if turn.is_some_and(|expected| steer.active_turn_id().is_none_or(|actual| actual.value() != expected)) {
+                            Err("invalid_turn")
+                        } else {
+                            if let Some((capability, _)) = display.as_ref() {
+                                capability.set_browser_armed(false);
+                            }
+                            Ok(json!({"revoked":true}))
+                        }
                     }
                     Command::Start { .. } | Command::SelectModel { .. } | Command::Compact => Err("turn_busy"),
                     _ => Err("invalid_active_command"),
@@ -886,12 +910,12 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
             }
             request = async { display.as_mut().unwrap().1.recv().await }, if display.is_some() && !waiting_for_space && completion.is_none() => {
                 if let Some(request) = request {
-                    display_pending.retain(|_, reply| !reply.is_closed());
+                    display_pending.retain(|_, (_, reply)| !reply.is_closed());
                     if !request.reply.is_closed() && steer.active_turn_id().is_some_and(|turn| request.body["turn"] == turn.value()) {
                         if display_pending.len() >= 8 {
-                            let _ = request.reply.send(DisplayOutcome::ClientUnavailable);
+                            let _ = request.reply.send(if request.browser {DesktopReply::Browser(json!({"status":"busy"}))} else {DesktopReply::Display(DisplayOutcome::ClientUnavailable)});
                         } else {
-                            display_pending.insert(request.id, request.reply);
+                            display_pending.insert(request.id, (request.browser, request.reply));
                             pending = Some((request.body, false));
                         }
                     }
@@ -905,6 +929,25 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
     }.await;
     transport.display = display;
     result
+}
+
+fn answer_display(
+    pending: &mut BTreeMap<u64, (bool, oneshot::Sender<DesktopReply>)>,
+    id: u64,
+    browser: bool,
+    value: DesktopReply,
+) -> Result<Value, &'static str> {
+    if pending
+        .get(&id)
+        .is_none_or(|(request_is_browser, _)| *request_is_browser != browser)
+    {
+        return Err("display_request_expired");
+    }
+    pending
+        .remove(&id)
+        .and_then(|(_, reply)| reply.send(value).ok())
+        .map(|_| json!({"received":true}))
+        .ok_or("display_request_expired")
 }
 
 fn input_for_turn(

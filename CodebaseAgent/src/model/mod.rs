@@ -219,6 +219,7 @@ pub struct ModelRequest {
     instruction_context: Option<crate::project_instructions::InstructionSnapshot>,
     history: Vec<HistoryEntry>,
     tools: Vec<ToolSpec>,
+    request_local_tools: Vec<ToolSpec>,
     cache_root_thread_id: Option<String>,
     conversation_thread_id: Option<String>,
     incremental_tool_declarations: bool,
@@ -234,6 +235,7 @@ impl ModelRequest {
             instruction_context: None,
             history,
             tools,
+            request_local_tools: Vec::new(),
             cache_root_thread_id: None,
             conversation_thread_id: None,
             incremental_tool_declarations: false,
@@ -284,6 +286,24 @@ impl ModelRequest {
 
     pub fn tools(&self) -> &[ToolSpec] {
         &self.tools
+    }
+
+    pub(crate) fn with_request_local_tools(mut self, tools: Vec<ToolSpec>) -> Self {
+        self.request_local_tools = tools;
+        self
+    }
+
+    /// Wire appendix only: these declarations never alter the fixed prefix
+    /// or the historical native catalog used for replay.
+    pub(crate) fn request_local_tools(&self) -> &[ToolSpec] {
+        &self.request_local_tools
+    }
+
+    pub(crate) fn top_level_tools(&self) -> impl Iterator<Item = &ToolSpec> {
+        self.tools
+            .iter()
+            .filter(|_| self.uses_top_level_tools())
+            .chain(self.request_local_tools.iter())
     }
 
     pub(crate) fn with_incremental_tool_declarations(mut self, enabled: bool) -> Self {
@@ -427,9 +447,7 @@ impl ModelRequest {
             })
             .collect::<Vec<Value>>();
         let tools = self
-            .tools
-            .iter()
-            .filter(|_| self.uses_top_level_tools())
+            .top_level_tools()
             .map(|tool| {
                 json!({
                     "name": tool.name(),

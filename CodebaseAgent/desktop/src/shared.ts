@@ -378,6 +378,7 @@ export type BrowserPreviewState = {
     | "download"
     | "load"
     | "authentication"
+    | "controlBoundary"
     | "unavailable";
 };
 export type BrowserPreviewRect = {
@@ -389,6 +390,12 @@ export type BrowserPreviewRect = {
 export type BrowserPreviewEvent =
   | { id: string; kind: "state"; state: BrowserPreviewState }
   | { id: string; kind: "escape" };
+
+export type BrowserControlStatus = {
+  tab: string;
+  origin: string;
+  phase: "armed" | "running" | "observing" | "acting";
+};
 
 export type DesktopDisplayTarget =
   | { kind: "file"; path: string }
@@ -431,6 +438,7 @@ export type WorkspaceFilePreview =
 export interface DesktopAPI {
   browserPreviewOpen(
     project: string,
+    scope: string,
   ): Promise<{ id: string; state: BrowserPreviewState }>;
   browserPreviewNavigate(
     id: string,
@@ -443,6 +451,11 @@ export interface DesktopAPI {
     escape?: boolean,
   ): Promise<void>;
   browserPreviewClose(id: string): Promise<void>;
+  browserControlArm(id: string): Promise<boolean>;
+  browserControlStop(): Promise<void>;
+  onBrowserControl(
+    fn: (status: BrowserControlStatus | null) => void,
+  ): () => void;
   onBrowserPreview(fn: (event: BrowserPreviewEvent) => void): () => void;
   terminalOpen(project: string): Promise<{ id: string; shell: string }>;
   terminalReady(id: string): Promise<void>;
@@ -701,6 +714,7 @@ export interface DesktopAPI {
     skills?: DesktopSkillReference[],
     draftPermission?: DraftPermission,
     inputId?: string,
+    browserScope?: string,
   ): Promise<void>;
   steer(
     id: string,

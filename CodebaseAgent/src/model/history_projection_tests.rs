@@ -259,6 +259,47 @@ fn incremental_catalog_keeps_responses_prefix_and_native_call_pairs() {
 }
 
 #[test]
+fn per_request_host_tool_does_not_change_frozen_session_or_history() {
+    let existing = request(vec![
+        HistoryEntry::UserMessage("old work".into()),
+        HistoryEntry::AssistantMessage("completed earlier".into()),
+    ]);
+    let unarmed = existing.clone().with_preserved_tool_prefix(true);
+    let spec = crate::ToolSpec::new(
+        "browser_control",
+        "only for an authorized dev view",
+        json!({"type":"object"}),
+    );
+    let armed = unarmed.clone().with_request_local_tools(vec![spec.clone()]);
+    let revoked = armed.clone().with_request_local_tools(Vec::new());
+    assert_eq!(armed.tools().len(), 1);
+    let off = world_state_wire_bodies(&unarmed);
+    let on = world_state_wire_bodies(&armed);
+    let after = world_state_wire_bodies(&revoked);
+    for (((before, array, _), (armed, _, _)), (revoked, _, _)) in off.into_iter().zip(on).zip(after)
+    {
+        assert_eq!(before, revoked);
+        assert_eq!(before[array], armed[array]);
+        assert!(!before["tools"].to_string().contains("browser_control"));
+        let tools = armed["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 2);
+        assert_eq!(tools[0], before["tools"][0]);
+        assert!(tools[1].to_string().contains("browser_control"));
+    }
+
+    // Independently of the native catalog, an incremental window with no
+    // top-level stable declarations must still get the local request grant.
+    let incremental = existing
+        .with_incremental_tool_declarations(true)
+        .with_request_local_tools(vec![spec]);
+    let body =
+        crate::model::responses::request_body(&incremental, "fixture", 100, &json!({})).unwrap();
+    assert_eq!(body["tools"].as_array().unwrap().len(), 1);
+    assert_eq!(body["tools"][0]["name"], "browser_control");
+    assert!(!body["input"].to_string().contains("browser_control"));
+}
+
+#[test]
 fn legacy_responses_keep_ordered_top_level_tools_when_appending_an_mcp_tool() {
     use crate::world_state::WorldStateToolDeclaration;
 

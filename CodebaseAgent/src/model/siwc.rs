@@ -267,8 +267,9 @@ fn request_body(config: &SiwcModelConfig, request: &ModelRequest) -> Result<Valu
     if let Some(effort) = &config.reasoning_effort {
         body["reasoning"] = json!({"effort":effort});
     }
-    if request.uses_top_level_tools() && !request.tools().is_empty() {
-        body["tools"] = json!([{"type":"namespace","name":"functions","description":"Read-only repository tools","tools":request.tools().iter().map(|tool| json!({"type":"function","name":tool.name(),"description":tool.description(),"parameters":tool.parameters(),"strict":false})).collect::<Vec<_>>()}]);
+    let tools: Vec<_> = request.top_level_tools().collect();
+    if !tools.is_empty() {
+        body["tools"] = json!([{"type":"namespace","name":"functions","description":"Read-only repository tools","tools":tools.into_iter().map(|tool| json!({"type":"function","name":tool.name(),"description":tool.description(),"parameters":tool.parameters(),"strict":false})).collect::<Vec<_>>()}]);
     }
     if let Some(thread_id) = request.cache_root_thread_id() {
         body["prompt_cache_key"] = json!(thread_id);

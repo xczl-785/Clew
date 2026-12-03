@@ -1,5 +1,9 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { BrowserPreviewEvent, BrowserPreviewState } from "../shared";
+import type {
+  BrowserControlStatus,
+  BrowserPreviewEvent,
+  BrowserPreviewState,
+} from "../shared";
 import { useI18n } from "./i18n";
 import { IB, Icon } from "./parts";
 
@@ -26,11 +30,11 @@ export class BrowserTab {
 const tabs = new Map<string, BrowserTab>();
 let observe: (() => void) | undefined;
 
-export async function openBrowser(project: string) {
+export async function openBrowser(project: string, scope: string) {
   observe ??= window.cba.onBrowserPreview((event) =>
     tabs.get(event.id)?.accept(event),
   );
-  const { id, state } = await window.cba.browserPreviewOpen(project);
+  const { id, state } = await window.cba.browserPreviewOpen(project, scope);
   const tab = new BrowserTab(id, project, state);
   tabs.set(id, tab);
   return tab;
@@ -46,13 +50,70 @@ export function forgetBrowsersForProject(project: string) {
     if (tab.project === project) tabs.delete(tab.id);
 }
 
+/* This toolbar is in the trusted workbench, not the guest's DOM. */
+export function BrowserControlBar({
+  status,
+  stop,
+}: {
+  status: BrowserControlStatus;
+  stop: () => void;
+}) {
+  const t = useI18n();
+  const label =
+    status.phase === "armed"
+      ? t(
+          "已允许下一次任务操作",
+          "Allowed for the next task",
+          "已允許下一次任務操作",
+        )
+      : status.phase === "observing"
+        ? t(
+            "Agent 正在观察开发页",
+            "Agent is observing the dev page",
+            "Agent 正在觀察開發頁",
+          )
+        : status.phase === "acting"
+          ? t(
+              "Agent 正在操作开发页",
+              "Agent is acting on the dev page",
+              "Agent 正在操作開發頁",
+            )
+          : t(
+              "本次任务已获授权",
+              "Dev page allowed for this task",
+              "本次任務已獲授權",
+            );
+  return (
+    <section
+      className="browser-control-bar"
+      aria-label={t(
+        "浏览器 Agent 控制",
+        "Browser agent control",
+        "瀏覽器 Agent 控制",
+      )}
+      data-testid="browser-control-bar"
+    >
+      <Icon n="globe" size={14} />
+      <span className="browser-control-state" role="status">
+        {label}
+      </span>
+      <bdi title={status.origin}>{status.origin}</bdi>
+      <button type="button" data-testid="browser-control-stop" onClick={stop}>
+        <Icon n="stop" size={13} />
+        {t("停止网页操作", "Stop page control", "停止網頁操作")}
+      </button>
+    </section>
+  );
+}
 export function BrowserPreview({
   browser,
   active,
+  controlled,
   onEscape,
 }: {
   browser: BrowserTab;
   active: boolean;
+  controlled: boolean;
   onEscape?: () => void;
 }) {
   const t = useI18n();
@@ -62,6 +123,8 @@ export function BrowserPreview({
   const [edit, setEdit] = useState<string>();
   const submitted = useRef<string>(undefined);
   const [bridgeProblem, setBridgeProblem] = useState(false);
+  const [arming, setArming] = useState(false);
+  const [controlProblem, setControlProblem] = useState("");
   const escape = useRef(onEscape);
   escape.current = onEscape;
   const handlesEscape = !!onEscape;
@@ -170,6 +233,11 @@ export function BrowserPreview({
       "Browser authentication is not supported in this preview.",
       "此預覽不支援瀏覽器驗證。",
     ),
+    controlBoundary: t(
+      "页面试图离开授权开发地址，已停止 Agent 网页操作。仍可手动输入地址。",
+      "The page tried to leave the allowed dev origin. Agent control stopped. You can still enter an address manually.",
+      "頁面試圖離開授權開發位址，已停止 Agent 網頁操作。仍可手動輸入位址。",
+    ),
     unavailable: t(
       "网页已停止运行，可以刷新重试。",
       "This page stopped running. Reload to try again.",
@@ -203,6 +271,30 @@ export function BrowserPreview({
     }
   }, [state.loading, state.attempted]);
 
+  const arm = async () => {
+    if (arming || controlled) return;
+    setArming(true);
+    setControlProblem("");
+    try {
+      await window.cba.browserControlArm(browser.id);
+    } catch {
+      setControlProblem(
+        t(
+          "无法授权此页面。请确认当前是已加载且可见的本机开发页，再重试。",
+          "Could not allow this page. Make sure the current local dev page is loaded and visible, then retry.",
+          "無法授權此頁面。請確認目前是已載入且可見的本機開發頁，再重試。",
+        ),
+      );
+    } finally {
+      setArming(false);
+    }
+  };
+  const url = URL.parse(state.url);
+  const local =
+    !!url &&
+    (url.hostname === "localhost" ||
+      url.hostname === "[::1]" ||
+      /^127(?:\.\d{1,3}){3}$/.test(url.hostname));
   return (
     <div className="browser-preview">
       <div className="browser-preview-tools">
@@ -250,7 +342,26 @@ export function BrowserPreview({
             }}
           />
         </form>
+        {local && !!window.cba.browserControlArm && (
+          <IB
+            n="arrow"
+            test="browser-control-arm"
+            active={controlled}
+            disabled={arming || controlled || state.loading}
+            label={t(
+              "允许 Agent 操作此开发页",
+              "Let agent use this dev page",
+              "允許 Agent 操作此開發頁",
+            )}
+            onClick={() => void arm()}
+          />
+        )}
       </div>
+      {controlProblem && (
+        <div className="browser-preview-status" role="alert">
+          {controlProblem}
+        </div>
+      )}
       {problem && (
         <div className="browser-preview-status" role="alert">
           {problem}
