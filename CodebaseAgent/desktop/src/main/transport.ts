@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { Buffer } from "node:buffer";
 import type { PublicFrame, WorkingModel } from "../shared.ts";
+import { liveNotice } from "./live-notice.ts";
 
 export const FRAME_LIMIT = 4 * 1024 * 1024;
 type Obj = Record<string, unknown>;
@@ -153,24 +154,15 @@ export class Peer {
       }
       return;
     }
-    if (f.kind === "event") {
-      if (
-        !Number.isSafeInteger(f.seq) ||
-        !object(f.event) ||
-        typeof f.event.type !== "string"
-      )
-        throw Error();
-      if (f.seq !== 0 && f.seq !== ++this.seq) throw Error("out_of_sequence");
-    } else if (f.kind === "approval") {
-      if (!object(f.request) || !Number.isSafeInteger(f.request.request_id))
-        throw Error();
-    } else if (
-      f.kind === "approval_failed" ||
-      f.kind === "approval_invalidated"
-    ) {
-      if (!Number.isSafeInteger(f.request_id)) throw Error();
-    } else throw Error();
-    this.notice(f as PublicFrame);
+    const notice = liveNotice(f);
+    if (!notice) throw Error("invalid_notice");
+    if (
+      notice.kind === "event" &&
+      notice.seq !== 0 &&
+      notice.seq !== ++this.seq
+    )
+      throw Error("out_of_sequence");
+    this.notice(notice);
   }
   private terminate(why: string) {
     if (this.ended) return;

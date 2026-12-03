@@ -531,8 +531,9 @@ test("incomplete, malformed UTF8, excessive line rejected", () => {
 const script = `const rl=require('node:readline').createInterface({input:process.stdin});const emit=x=>console.log(JSON.stringify(x));
 rl.on('line',x=>{const {id,command:c}=JSON.parse(x);if(c.method==='hello_identity'){emit({kind:'response',id,result:{Ok:{version:1,restored:null,repo:process.cwd(),thread:null}}})}else if(c.method==='close'){emit({kind:'response',id,result:{Ok:{closed:true}}});process.stdout.write('',()=>process.exit(0))}
 else if(c.method==='ping'){const i=c.i;setTimeout(()=>emit({kind:'response',id,result:{Ok:{i}}}),3-i)}
-else if(c.method==='gap'){emit({kind:'event',seq:7,event:{type:'turn_started'}})}
-else if(c.method==='start'){emit({kind:'event',seq:1,event:{type:'turn_started'}});emit({kind:'event',seq:0,event:{type:'preview'}});emit({kind:'approval',request:{request_id:9}});emit({kind:'approval_invalidated',request_id:9});emit({kind:'event',seq:2,event:{type:'turn_result'}});emit({kind:'response',id,result:{Ok:{accepted:true}}})}
+else if(c.method==='gap'){emit({kind:'event',seq:7,event:{type:'turn_started',thread:'thread-fixture',session:'session-fixture',turn:1}})}
+else if(c.method==='start'){emit({kind:'event',seq:1,event:{type:'turn_started',thread:'thread-fixture',session:'session-fixture',turn:1}});emit({kind:'event',seq:0,event:{type:'preview',turn:1,text:'work'}});emit({kind:'approval',request:{request_id:0,thread_id:'thread-fixture',session_id:'session-fixture',turn:1,step:1,call:1,tool:'apply_patch',arguments:{}}});emit({kind:'approval_invalidated',request_id:0});emit({kind:'event',seq:2,event:{type:'turn_result',outcome:'completed'}});emit({kind:'response',id,result:{Ok:{accepted:true}}})}
+else if(c.method==='fixture_frames'){c.frames.forEach(emit);emit({kind:'response',id,result:{Ok:true}})}
 else emit({kind:'response',id,result:{Err:'invalid_idle_command'}})});`;
 test("correlated concurrent replies; interleaved preview, Ask and required facts; real child exits", async () => {
   const frames: PublicFrame[] = [];
@@ -557,7 +558,7 @@ test("correlated concurrent replies; interleaved preview, Ask and required facts
     );
     assert.deepEqual(frames[3], {
       kind: "approval_invalidated",
-      request_id: 9,
+      request_id: 0,
     });
     await p.close();
     assert.equal(p.child.exitCode, 0);
@@ -565,6 +566,116 @@ test("correlated concurrent replies; interleaved preview, Ask and required facts
     await p.dispose();
   }
 });
+function live(seq: number, event: Record<string, unknown>) {
+  return { kind: "event", seq, event };
+}
+const scope = { thread: "thread-fixture", session: "session-fixture", turn: 1 };
+
+test("critical notices cannot fabricate a result, receipt, approval, or desktop route", async () => {
+  const malformed = [
+    live(1, { type: "turn_started", thread: scope.thread }),
+    live(1, { type: "turn_result" }),
+    live(1, { type: "turn_result", outcome: "future_outcome" }),
+    live(1, { type: "turn_result", outcome: "completed", turn: 1 }),
+    live(1, { type: "turn_result", outcome: "completed", task_input_id: {} }),
+    live(0, { type: "turn_result", outcome: "completed" }),
+    live(1, {
+      type: "turn_result",
+      outcome: "completed",
+      task_kind: "compact",
+    }),
+    live(1, { type: "turn_finishing", turn: 1, task_input_id: "request" }),
+    live(1, { type: "input_recorded", ...scope, content: "missing input ID" }),
+    live(0, {
+      type: "input_recorded",
+      ...scope,
+      content: "unreliable",
+      input_id: "id",
+    }),
+    live(1, { type: "assistant_committed", ...scope, step: 1, content: {} }),
+    { kind: "approval", request: { request_id: 0 } },
+    { kind: "approval_failed", request_id: 0 },
+    live(1, {
+      type: "desktop_display_request",
+      ...scope,
+      call: 1,
+      target: { kind: "changes" },
+    }),
+    live(1, {
+      type: "desktop_browser_request",
+      turn: 1,
+      call: 1,
+      request_id: 1,
+      expires_at_ms: 20,
+      action: { action: "list" },
+    }),
+  ];
+  for (const frame of malformed) {
+    const received: PublicFrame[] = [];
+    const p = new Peer(process.execPath, ["-e", script], process.cwd(), (v) =>
+      received.push(v),
+    );
+    try {
+      await p.hello();
+      await assert.rejects(
+        p.ask({ method: "fixture_frames", frames: [frame] }),
+        /invalid_sidecar_frame/,
+        JSON.stringify(frame),
+      );
+      await p.done;
+      assert.deepEqual(received, [
+        { kind: "disconnected", reason: "invalid_sidecar_frame" },
+      ]);
+    } finally {
+      await p.dispose();
+    }
+  }
+});
+
+test("scope-less terminal variants, zero-sequence previews and future event data remain v1 compatible", async () => {
+  const frames = [
+    live(1, { type: "future_fact", detail: ["unchanged"] }),
+    live(0, { type: "future_preview", added: 1 }),
+    live(0, { type: "preview", turn: 1, text: "temporary" }),
+    live(2, {
+      type: "turn_result",
+      outcome: "failed",
+      task_input_id: "failed-before-start",
+      failure_kind: "model_auth",
+    }),
+    live(3, {
+      type: "turn_result",
+      outcome: "completed",
+      task_kind: "compact",
+      compacted: false,
+    }),
+    live(4, { type: "turn_result", outcome: "cancelled" }),
+    live(5, {
+      type: "turn_result",
+      outcome: "completed",
+      ...scope,
+      extension: "preserved",
+    }),
+    {
+      kind: "approval_failed",
+      request_id: 0,
+      reason: "approval_transport_overloaded",
+    },
+  ];
+  const received: PublicFrame[] = [];
+  const p = new Peer(process.execPath, ["-e", script], process.cwd(), (v) =>
+    received.push(v),
+  );
+  try {
+    await p.hello();
+    assert.equal(await p.ask({ method: "fixture_frames", frames }), true);
+    assert.deepEqual(received, frames);
+    await p.close();
+  } finally {
+    await p.dispose();
+  }
+});
+
 test("an exact pre-stdout resume status is the only lock classification", () => {
   assert.equal(startupFailure(45, false, true), "thread_already_active");
   assert.equal(startupFailure(1, false, true), "sidecar_disconnected");
