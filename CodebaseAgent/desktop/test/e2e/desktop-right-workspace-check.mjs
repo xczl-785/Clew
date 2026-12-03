@@ -25,6 +25,8 @@ const expand = () =>
   panel().getByRole("button", { name: "扩大工作区", exact: true });
 const exitExpanded = () =>
   panel().getByRole("button", { name: "退出全屏视图", exact: true });
+const collapse = () =>
+  panel().getByRole("button", { name: /^(关闭右侧工作区|关闭审阅)$/ });
 const code = () => panel().getByLabel("文件差异", { exact: true });
 const checkDiffIcon = async () => {
   const entry = by("review-toggle");
@@ -141,6 +143,13 @@ try {
   const diffEntry = await checkDiffIcon();
   await toggle.click();
   await active("新标签页").waitFor();
+  await shot("01-wide-home");
+  assert.equal(
+    await toggle.count(),
+    0,
+    "workspace opener must be absent in split",
+  );
+  assert.equal(await diffEntry.isVisible(), true);
   assert.equal(
     await panel().evaluate((d) => d.open && !d.matches(":modal")),
     true,
@@ -149,13 +158,17 @@ try {
     await panel().locator(".right-workspace-launches button").allTextContents(),
     ["终端", "浏览器"],
   );
-  await shot("01-wide-home");
   const split = await panel().evaluate((e) => e.offsetWidth);
   const nav = page.getByRole("navigation", { name: "项目与会话" });
   const sidebar = await nav.boundingBox();
   assert(sidebar);
   await expand().click();
   await shot("01a-expanded-home");
+  assert.equal(
+    await toggle.count(),
+    0,
+    "workspace opener is absent in full view",
+  );
   assert.equal(
     await panel().evaluate((d) => d.open && !d.matches(":modal")),
     true,
@@ -196,6 +209,11 @@ try {
   await by("settings-page").waitFor({ state: "hidden" });
   await exitExpanded().waitFor();
   await exitExpanded().click();
+  assert.equal(
+    await toggle.count(),
+    0,
+    "returning to split does not show the opener",
+  );
   assert.equal(await panel().evaluate((e) => e.offsetWidth), split);
   assert.equal(
     await expand().evaluate((e) => e === document.activeElement),
@@ -266,10 +284,20 @@ try {
   await tab("新标签页").press("ArrowRight");
   await code().waitFor();
   assert.equal(await code().evaluate((e) => e.scrollTop), y);
-  await toggle.click();
+  await collapse().focus();
+  await page.keyboard.press("Enter");
   await panel().waitFor({ state: "hidden" });
-  await toggle.click();
+  assert.equal(await toggle.getAttribute("aria-label"), "打开右侧工作区");
+  await page.waitForFunction(() =>
+    document.activeElement?.matches('[data-testid="right-workspace-toggle"]'),
+  );
+  await page.keyboard.press("Enter");
   await active("更改").waitFor();
+  assert.equal(
+    await active("更改").evaluate((e) => e === document.activeElement),
+    true,
+  );
+  assert.equal(await toggle.count(), 0);
   assert.equal(
     await selectedFile("untracked-large.txt").getAttribute("aria-pressed"),
     "true",
@@ -305,7 +333,7 @@ try {
 
   // Split → overlay must leave conversation geometry/draft and approvals safe.
   const beforeDraft = await composer().inputValue();
-  await toggle.click();
+  await collapse().click();
   await setView(690, "dark");
   const drawerClose = page.getByRole("button", {
     name: "关闭侧栏",
@@ -316,6 +344,11 @@ try {
   const geometry = await composer().boundingBox();
   await toggle.click();
   await active("更改").waitFor();
+  assert.equal(
+    await toggle.count(),
+    0,
+    "workspace opener is absent in overlay",
+  );
   assert.equal(await panel().evaluate((d) => d.matches(":modal")), true);
   assert.deepEqual(await composer().boundingBox(), geometry);
   await plus();
@@ -379,7 +412,7 @@ try {
     0,
     "another conversation inherited worktree UI state",
   );
-  await toggle.click();
+  await collapse().click();
   await nav.getByText("Workspace scope A", { exact: true }).click();
   await page
     .getByRole("heading", { name: "Workspace scope A", exact: true })
@@ -452,7 +485,7 @@ try {
     0,
     "a separate linked worktree inherited the prior selection",
   );
-  await by("right-workspace-toggle").click();
+  await collapse().click();
   await nav.getByText(question, { exact: true }).click();
   await by("right-workspace-toggle").click();
   await active("更改").waitFor();

@@ -292,7 +292,7 @@ function Conversation({
   review,
   reviewing,
   workspaceOpen,
-  toggleWorkspace,
+  openWorkspace,
   openTurnReview,
   workspaceExpanded,
   drawerOpen,
@@ -348,7 +348,7 @@ function Conversation({
   review: () => void;
   reviewing: boolean;
   workspaceOpen: boolean;
-  toggleWorkspace: () => void;
+  openWorkspace: () => void;
   openTurnReview?: (report: TurnReview) => void;
   workspaceExpanded: boolean;
   drawerOpen: boolean;
@@ -873,17 +873,16 @@ function Conversation({
             disabled={!project}
             onClick={review}
           />
-          {project && (
+          {project && !workspaceOpen && (
             <IB
               n="right-side"
               test="right-workspace-toggle"
               label={translate(
-                "切换右侧工作区",
-                "Toggle right workspace",
-                "切換右側工作區",
+                "打开右侧工作区",
+                "Open right workspace",
+                "開啟右側工作區",
               )}
-              active={workspaceOpen}
-              onClick={toggleWorkspace}
+              onClick={openWorkspace}
             />
           )}
           {!archiveUnavailable && (v?.tid || s.thread) && (
@@ -3867,9 +3866,7 @@ function App() {
         consumeComposeFocus={() => setFocusConversation(null)}
         reviewing={rightOpen && workspace.active === "changes"}
         workspaceOpen={rightOpen}
-        toggleWorkspace={() =>
-          rightOpen ? setReviews(false) : revealWorkspace()
-        }
+        openWorkspace={revealWorkspace}
         openTurnReview={
           workspaceScope
             ? (report) => {

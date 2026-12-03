@@ -370,7 +370,9 @@ try {
       "; " +
       stamped("CBA-hidden-", "same-PTY"),
   );
-  await toggle.click();
+  await right
+    .getByRole("button", { name: "关闭右侧工作区", exact: true })
+    .click();
   await right.waitFor({ state: "hidden" });
   const greeting = "Terminal fixture: promote this draft";
   await composer.fill(greeting);
@@ -430,7 +432,9 @@ try {
   await toggle.click();
   await right.waitFor();
   assert.equal(await terminalTab(1).count(), 0);
-  await toggle.click();
+  await right
+    .getByRole("button", { name: "关闭右侧工作区", exact: true })
+    .click();
   const nav = page.getByRole("navigation", { name: "项目与会话" });
   await nav.getByText(greeting, { exact: true }).click();
   await toggle.click();
