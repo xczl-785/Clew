@@ -304,6 +304,50 @@ fn input(id: String, text: String) -> Result<TurnInput, &'static str> {
     TurnInput::new(id, text).map_err(|_| "invalid_input")
 }
 
+fn image_input(
+    id: String,
+    text: String,
+    urls: Vec<wire::WireUserImage>,
+) -> Result<TurnInput, &'static str> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use codebase_agent::user_image::{
+        MAX_IMAGE_BYTES, MAX_IMAGES_PER_INPUT, MAX_INPUT_IMAGE_BYTES, PreparedUserImage,
+    };
+    if id.len() > 160 || text.len() > 128 * 1024 {
+        return Err("input_too_large");
+    }
+    if urls.is_empty() || urls.len() > MAX_IMAGES_PER_INPUT {
+        return Err("image_count_limit");
+    }
+    let mut total = 0;
+    let mut attachments = Vec::with_capacity(urls.len());
+    for wire::WireUserImage(url) in urls {
+        let (mime, encoded) = if let Some(encoded) = url.strip_prefix("data:image/png;base64,") {
+            ("image/png", encoded)
+        } else if let Some(encoded) = url.strip_prefix("data:image/jpeg;base64,") {
+            ("image/jpeg", encoded)
+        } else {
+            return Err("invalid_image_attachment");
+        };
+        if encoded.len() > MAX_IMAGE_BYTES.div_ceil(3) * 4 {
+            return Err("image_request_too_large");
+        }
+        let bytes = STANDARD
+            .decode(encoded)
+            .map_err(|_| "invalid_image_attachment")?;
+        total += bytes.len();
+        if bytes.len() > MAX_IMAGE_BYTES || total > MAX_INPUT_IMAGE_BYTES {
+            return Err("image_request_too_large");
+        }
+        let image = PreparedUserImage::from_prepared(&bytes).map_err(|error| error.code())?;
+        if image.reference().mime != mime {
+            return Err("invalid_image_attachment");
+        }
+        attachments.push(image);
+    }
+    TurnInput::with_attachments(id, text, attachments).map_err(|_| "invalid_image_input")
+}
+
 fn attach_skill_choices(
     input: TurnInput,
     choices: &[SkillReference],
@@ -631,14 +675,46 @@ where
                     return Ok(());
                 }
             }
-            Command::Start {
-                input_id,
-                text,
-                skills,
-                desktop_user,
-            } => {
+            start @ (Command::Start { .. } | Command::StartImages { .. }) => {
+                let (input_id, text, skills, desktop_user, images) = match start {
+                    Command::Start {
+                        input_id,
+                        text,
+                        skills,
+                        desktop_user,
+                    } => (input_id, text, skills, desktop_user, None),
+                    Command::StartImages {
+                        input_id,
+                        text,
+                        skills,
+                        desktop_user,
+                        images,
+                    } => (input_id, text, skills, desktop_user, Some(images)),
+                    _ => unreachable!(),
+                };
                 let manual_input = desktop_user.then(|| input_id.clone());
-                let input = match input(input_id, text) {
+                if images.is_some()
+                    && !port.as_ref().map_or_else(
+                        || {
+                            lifecycle
+                                .working_model()
+                                .is_some_and(|model| model["userImages"] == true)
+                        },
+                        SessionPort::supports_user_images,
+                    )
+                {
+                    transport.response(request.id, Err("model_images_unsupported"))?;
+                    continue;
+                }
+                let parsed = match images {
+                    Some(images) => {
+                        tokio::task::spawn_blocking(move || image_input(input_id, text, images))
+                            .await
+                            .unwrap_or(Err("image_read_failed"))
+                    }
+                    None => input(input_id, text),
+                };
+                let input = match parsed {
                     Ok(input) => input,
                     Err(code) => {
                         transport.response(request.id, Err(code))?;
@@ -674,6 +750,12 @@ where
                             continue;
                         }
                     }
+                }
+                if !input.images().is_empty()
+                    && !port.as_ref().is_some_and(SessionPort::supports_user_images)
+                {
+                    transport.response(request.id, Err("model_images_unsupported"))?;
+                    continue;
                 }
                 // Replace preview permissions with this attached session's immutable
                 // snapshot. A prior scan cannot outlive Start or carry candidates across policies.
@@ -889,7 +971,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                         answer_display(&mut display_pending, request_id, false, DesktopReply::Display(outcome)),
                     Command::DesktopBrowserReply {request_id, outcome} =>
                         answer_display(&mut display_pending, request_id, true, DesktopReply::Browser(outcome)),
-                    Command::Start { .. } | Command::SelectModel { .. } | Command::Compact => Err("turn_busy"),
+                    Command::Start { .. } | Command::StartImages { .. } | Command::SelectModel { .. } | Command::Compact => Err("turn_busy"),
                     _ => Err("invalid_active_command"),
                 };
                 transport.response(request.id,result)?;
@@ -1278,9 +1360,14 @@ fn event_data(
             turn_id,
             input_id,
             content,
-        } => Required(
-            json!({"type":"input_recorded","thread":thread_id.as_str(),"session":session_id.as_str(),"turn":turn_id.value(),"input_id":input_id,"content":content}),
-        ),
+            attachments,
+        } => {
+            let mut value = json!({"type":"input_recorded","thread":thread_id.as_str(),"session":session_id.as_str(),"turn":turn_id.value(),"input_id":input_id,"content":content});
+            if !attachments.is_empty() {
+                value["attachments"] = json!(attachments);
+            }
+            Required(value)
+        }
         RunObservation::AssistantMessageCommitted {
             thread_id,
             session_id,
@@ -1434,6 +1521,10 @@ fn public_turn_failure(error: &TurnError) -> &'static str {
             ..
         } => "siwc_usage_limit",
         TurnError::Model {
+            facts: Some(ModelFailureFacts::HttpStatus(413)),
+            ..
+        } => "model_request_too_large",
+        TurnError::Model {
             reason: Some(ModelErrorReason::UnsupportedReasoningEffort),
             ..
         } => "model_reasoning",
@@ -1465,6 +1556,12 @@ fn snapshot_item(item: codebase_agent::RestoredConversationEntry) -> Value {
     use codebase_agent::RestoredConversationEntry::*;
     match item {
         UserMessage(text) => json!({"type":"user","text":text}),
+        UserMessageWithImages {
+            content,
+            attachments,
+        } => {
+            json!({"type":"user","text":content,"attachments":attachments})
+        }
         AssistantMessage { content, delivered } => {
             json!({"type":"assistant","text":content,"delivered":delivered})
         }
@@ -1739,6 +1836,15 @@ mod turn_failure_projection_tests {
                 facts: Some(ModelFailureFacts::SiwcUsageLimitExceeded),
             }))),
             json!({"type":"turn_result","outcome":"failed","failure_kind":"siwc_usage_limit"})
+        );
+        assert_eq!(
+            completed(TurnCompletion::Regular(Err(TurnError::Model {
+                kind: ModelErrorKind::RequestRejected,
+                reason: None,
+                diagnostic: "provider text is not a user-facing error".into(),
+                facts: Some(ModelFailureFacts::HttpStatus(413)),
+            }))),
+            json!({"type":"turn_result","outcome":"failed","failure_kind":"model_request_too_large"})
         );
         assert_eq!(
             completed(TurnCompletion::Regular(Err(

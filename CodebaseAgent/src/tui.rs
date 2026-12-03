@@ -3619,6 +3619,7 @@ impl TuiState {
                 turn_id,
                 input_id,
                 content,
+                ..
             } => {
                 self.record_user_message(
                     thread_id.as_str(),
@@ -4250,7 +4251,22 @@ fn project_restored_conversation(
             _ => {}
         }
         match entry {
-            RestoredConversationEntry::UserMessage(content) => {
+            RestoredConversationEntry::UserMessage(content)
+            | RestoredConversationEntry::UserMessageWithImages { content, .. } => {
+                let shown;
+                let content = if matches!(
+                    entry,
+                    RestoredConversationEntry::UserMessageWithImages { .. }
+                ) {
+                    shown = if content.is_empty() {
+                        "[Image attachment]".to_owned()
+                    } else {
+                        format!("{content}\n[Image attachment]")
+                    };
+                    &shown
+                } else {
+                    content
+                };
                 conversation.push_message(
                     MessagePresentation::User,
                     "You (recovered)",

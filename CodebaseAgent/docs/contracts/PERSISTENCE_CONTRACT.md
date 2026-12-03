@@ -48,11 +48,17 @@ M4使用独立版本化`<子Thread ID>.lifecycle.json`保存模型身份与永�
 
 WorldState事件在当前活动Turn范围内保存一次已接纳更新，更新包含完整snapshot与changed分区。写入和恢复均校验更新合法性及其与前一基线的一致性，不允许未声明变化的分区偷偷推进快照。持久成功后才应用运行态History；这些宿主事实在成功、失败、取消及中断Turn中均保留，不属于旧未提交助手消息，也不形成用户/助手展示消息。
 
-缩窗的轮前 checkpoint 以 `pre_sampling_downshift` 标识，按实际活跃普通轮的持久输入记录复原本轮用户正文和已载入的 Skill 上下文，按既有协作身份复原待采样消息。不会为这些转存记录补写第二份人类输入或伪造采样。候选需先通过目标模型的完整输入容量校验；落盘失败不安装候选、当前 Session 停写。旧二进制不理解新增 checkpoint 或阶段用量，不提供兼容层；当前版本继续读旧历史，不迁移或靠显示名猜模型。
+缩窗的轮前 checkpoint 以 `pre_sampling_downshift` 标识，按实际活跃普通轮的持久输入记录复原本轮原文、已有图片引用（若有）和已载入的 Skill 上下文，按既有协作身份复原待采样消息。使用同一缩窗检查点，不再另加图片检查点、重复人类输入或伪造采样；上一模型的摘要不携带历史或本轮图片字节，冷重开也不自动重发。候选需先通过目标模型的完整输入容量校验；落盘失败不安装候选、当前 Session 停写。旧二进制不理解新增 checkpoint 或阶段用量，不提供兼容层；当前版本继续读旧历史，不迁移或靠显示名猜模型。
 
 WorldStateCompactionCheckpoint在一条记录内保存摘要、Skills清单、待采样协作输入及完整宿主快照；恢复以full_update重建新上下文的宿主状态，包含skill_catalog分区。自动压缩的compactor可读取prepared候选，但最终Skills清单刷新/核对后才单次捕获current_world_state；replacement容量、checkpoint和运行态安装共同使用该快照。显式管理式compact及重复checkpoint保留最近已接纳状态，不读取现场来源。写入失败不安装replacement，沿用fail-stop；恢复继续验证全量旧事实。目录同步与旧使用事实的边界见[Skills契约](SKILLS_CONTRACT.md#两份清单与实际可见性)。
 
 日志读取继续支持schema 1／2及已有checkpoint；缺少宿主上下文基线时，下一真实请求建立完整状态，不从旧描述推导当前权限。此日志兼容不包括为缺少权限旁路元数据的旧根Thread自动补齐或迁移。旧读取器遇到world_state、world_state_compaction_checkpoint等未知事件必须明确拒绝。同步与身份规则唯一见[World State契约](WORLD_STATE_CONTRACT.md)。
+
+### 用户图片引用
+
+含图用户事件仍是一次输入提交，保存 `input_id`、原文字、已有技能选择和有界图片引用（SHA-256、MIME、尺寸、长度），不把 data URL 或文件来源路径写进日志。Thread 私有图片以先写并同步字节、后提交引用的顺序处理；普通历史只投影 metadata；桌面可见缩略及显式大图都按项目、Thread 和已提交引用读取并复验。小缩略是在读时生成的有界派生图，不另写 blob 或历史，也不参与模型输入。丢失或损坏字节只使图片不可见。失败/不确定同步不删除可能被引用的字节；原有归档保留，永久删除沿 Thread 清理，不删用户源文件。
+
+自动压缩可在 checkpoint 保存本轮必须保留的原输入与同一已提交引用，不重复保存图片字节或伪装为另一次用户消息。冷重开保留可视历史，不重发旧图片；实际模型可见范围见[模型协议](MODEL_PROTOCOL_CONTRACT.md#用户图片请求)。
 
 ### 过程回复的持久来源
 

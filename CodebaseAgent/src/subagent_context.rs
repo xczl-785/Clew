@@ -75,6 +75,15 @@ impl SubagentOrigin {
                             (InheritedRole::Summary, content)
                         }
                         HistoryEntry::UserMessage(content) => (InheritedRole::User, content),
+                        HistoryEntry::UserMessageWithImages { content, .. } => {
+                            return Some(InheritedMessage {
+                                role: InheritedRole::User,
+                                content: format!(
+                                    "{content}\n[The user attached an image; it is not inherited.]"
+                                ),
+                                skill_usage: None,
+                            });
+                        }
                         HistoryEntry::AssistantMessage(content)
                         | HistoryEntry::AssistantMessageWithState { content, .. } => {
                             (InheritedRole::Assistant, content)

@@ -37,6 +37,10 @@ const copy: Record<string, readonly [string, string]> = {
     "The model service rejected this request. Check the model settings or adjust the input.",
     "模型服務拒絕了這次請求，請檢查模型設定或調整輸入。",
   ],
+  "模型服务拒绝了过大的请求。可减少图片、压缩后再附，或缩短输入后重试。": [
+    "The model service rejected an oversized request. Use fewer images, reduce their size and attach again, or shorten the input before retrying.",
+    "模型服務拒絕了過大的請求。可減少圖片、壓縮後再附，或縮短輸入後重試。",
+  ],
   "本次未能连接模型服务或等待超时。请检查连接。": [
     "The model service could not be reached or timed out. Check the connection.",
     "這次無法連線至模型服務或等待逾時，請檢查連線。",

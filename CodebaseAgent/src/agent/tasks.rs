@@ -138,6 +138,17 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
         !matches!(self, Self::Collaboration)
     }
     fn prepare(&self, agent: &mut Agent<M, T, C>) -> Result<(), TurnError> {
+        if let Self::Submitted { input, .. } = self
+            && !input.images().is_empty()
+            && (!agent.supports_user_images() || agent.thread_store.is_none())
+        {
+            return Err(TurnError::Model {
+                kind: ModelErrorKind::RequestRejected,
+                reason: None,
+                diagnostic: "selected model or thread cannot accept user image attachments".into(),
+                facts: None,
+            });
+        }
         if let Some(session) = agent.skills_session() {
             session.clear_turn_authorization();
             let (text, choices) = match self {
@@ -166,14 +177,23 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
         } = context;
         let mut initial_prefix_len =
             (!matches!(self, Self::Collaboration)).then_some(agent.history.entries().len());
+        let mut user_images = UserTurnImages::default();
         match self {
             Self::Submitted { input, committed } => {
+                let history_index = agent.history.entries().len();
                 agent.record_turn_input(turn_id, input.clone())?;
+                user_images = UserTurnImages::new(history_index, input.images().to_vec());
                 if let Some(committed) = committed {
                     committed(turn_id);
                 }
                 if agent
-                    .load_input_skills(turn_id, &input, initial_prefix_len, cancellation)
+                    .load_input_skills(
+                        turn_id,
+                        &input,
+                        initial_prefix_len,
+                        cancellation,
+                        &mut user_images,
+                    )
                     .await?
                 {
                     initial_prefix_len = None;
@@ -190,7 +210,13 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
                 agent.history.append_user_message(question.clone());
                 if let Ok(input) = TurnInput::new("host-question", question)
                     && agent
-                        .load_input_skills(turn_id, &input, initial_prefix_len, cancellation)
+                        .load_input_skills(
+                            turn_id,
+                            &input,
+                            initial_prefix_len,
+                            cancellation,
+                            &mut user_images,
+                        )
                         .await?
                 {
                     initial_prefix_len = None;
@@ -212,6 +238,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
                     &mut step_sequence,
                     &mut initial_input_range,
                     &mut mcp_images,
+                    &mut user_images,
                 )
                 .await?;
             if !steerable {
@@ -285,7 +312,12 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Co
         }
         let prepared = agent.prepare_model_request(context.turn_id)?;
         let receipt = agent
-            .compact_context(context.turn_id, &prepared, context.cancellation)
+            .compact_context(
+                context.turn_id,
+                &prepared,
+                context.cancellation,
+                &mut UserTurnImages::default(),
+            )
             .await?;
         if context.cancellation.is_cancelled() {
             return Err(TurnError::Cancelled);

@@ -1,6 +1,7 @@
 // The Rust v1 live-notice boundary. Snapshots, response bodies, and arbitrary
 // tool/preview payloads are not new authority. Unknown event kinds remain open.
 import type { Ask, Body, PublicFrame } from "../shared.ts";
+import { isImageRef, MAX_IMAGES_PER_INPUT } from "./image-attachment-facts.ts";
 
 type WireObject = Record<string, unknown>;
 const object = (value: unknown): value is WireObject =>
@@ -55,7 +56,13 @@ function validBody(event: WireObject, seq: number): boolean {
       return scopedFact();
     case "input_recorded":
       return (
-        scopedFact() && id(event.input_id) && typeof event.content === "string"
+        scopedFact() &&
+        id(event.input_id) &&
+        typeof event.content === "string" &&
+        (event.attachments === undefined ||
+          (Array.isArray(event.attachments) &&
+            event.attachments.length <= MAX_IMAGES_PER_INPUT &&
+            event.attachments.every(isImageRef)))
       );
     case "assistant_committed":
     case "assistant_process_committed":

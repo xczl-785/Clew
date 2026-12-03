@@ -1,8 +1,13 @@
 import { build } from "esbuild";
 import { spawnSync } from "node:child_process";
 await build({
-  entryPoints: ["test/transport.test.ts"],
-  outfile: "dist/tests/shell.test.cjs",
+  entryPoints: {
+    "shell.test": "test/transport.test.ts",
+    "user-images-main.test": "test/user-images-main.test.ts",
+    "image-drafts.test": "test/image-drafts.test.ts",
+  },
+  outdir: "dist/tests",
+  outExtension: { ".js": ".cjs" },
   platform: "node",
   format: "cjs",
   bundle: true,
@@ -14,6 +19,8 @@ process.exit(
     [
       "--test",
       "dist/tests/shell.test.cjs",
+      "dist/tests/user-images-main.test.cjs",
+      "dist/tests/image-drafts.test.cjs",
       "test/desktop-type-boundary.test.mjs",
     ],
     { stdio: "inherit" },

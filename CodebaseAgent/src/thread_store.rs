@@ -2,11 +2,15 @@
 mod approval_tests;
 #[cfg(test)]
 pub(crate) mod fault_injection;
+#[cfg(test)]
+mod image_tests;
+pub(crate) mod images;
 mod permissions;
 pub use permissions::ThreadPermissionStore;
 #[cfg(test)]
 mod permission_tests;
 mod projection;
+pub(crate) use projection::append_pre_sampling_input;
 mod read;
 pub use read::{ThreadDisplaySnapshot, ThreadHeaderSnapshot, ThreadReadHandle};
 #[cfg(test)]
@@ -31,6 +35,7 @@ use crate::history::{FunctionCall, HistoryError, InMemoryHistory};
 use crate::repository::{RepositoryBinding, RepositoryError};
 use crate::subagent_context::SubagentOrigin;
 use crate::usage::{UsageSample, UsageSnapshot};
+use crate::user_image::ImageAttachmentRef;
 use crate::world_state::{WorldStateSnapshot, WorldStateUpdate};
 
 use projection::{
@@ -146,6 +151,10 @@ impl SampledModelProjection {
             | ThreadEvent::CollaborationCompactionCheckpoint {
                 pending_collaboration,
                 ..
+            }
+            | ThreadEvent::ImageCompactionCheckpoint {
+                pending_collaboration,
+                ..
             } => {
                 self.unsampled_collaboration = pending_collaboration
                     .iter()
@@ -205,6 +214,10 @@ pub enum ThreadDisplayEntry {
         elapsed_ms: Option<u64>,
     },
     UserMessage(String),
+    UserMessageWithImages {
+        content: String,
+        attachments: Vec<ImageAttachmentRef>,
+    },
     CollaborationMessage(crate::collaboration_input::CollaborationMessage),
     AssistantMessage {
         content: String,
@@ -375,6 +388,22 @@ pub(crate) enum ThreadEvent {
         content: String,
         selections: Vec<crate::skills::SkillSelection>,
     },
+    ImageUserMessageSubmitted {
+        input_id: String,
+        content: String,
+        image_attachments: Vec<ImageAttachmentRef>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        selections: Vec<crate::skills::SkillSelection>,
+    },
+    ImageCompactionCheckpoint {
+        compacted_through_sequence: u64,
+        summary: String,
+        model_context: Option<ModelContextTransition>,
+        pending_collaboration: Vec<crate::collaboration_input::CollaborationMessage>,
+        skill_usage: crate::skills::SkillUsageManifest,
+        world_state: Option<WorldStateSnapshot>,
+        preserved_images: Vec<PreservedImageInput>,
+    },
     SkillFunctionCallOutput {
         call_id: u64,
         content: String,
@@ -481,6 +510,21 @@ impl ThreadEvent {
             _ => None,
         }
     }
+}
+
+/// The current un-summarized image input; never carries byte payloads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PreservedImageInput {
+    pub content: String,
+    pub attachments: Vec<ImageAttachmentRef>,
+}
+
+// One replacement can retain the live input from pre-sampling facts, or
+// preserve a referenced image on the existing in-turn compaction path.
+enum ReplacementTail {
+    None,
+    PreSampling(Vec<crate::HistoryEntry>),
+    Image(Vec<PreservedImageInput>),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -717,6 +761,10 @@ impl JsonlThreadStore {
                     model_context: Some(_),
                     ..
                 }
+                | ThreadEvent::ImageCompactionCheckpoint {
+                    model_context: Some(ModelContextTransition::NewContext),
+                    ..
+                }
                 | ThreadEvent::SkillsCompactionCheckpoint {
                     model_context: Some(_),
                     ..
@@ -802,6 +850,7 @@ impl JsonlThreadStore {
                     interrupted_turn_id: repair.turn_id,
                 });
         }
+        images::cleanup_orphans(&store.path, &records);
         Ok(store)
     }
 
@@ -820,6 +869,7 @@ impl JsonlThreadStore {
             .filter_map(|record| match &record.event {
                 ThreadEvent::UserMessage { content }
                 | ThreadEvent::SkillUserMessageSubmitted { content, .. }
+                | ThreadEvent::ImageUserMessageSubmitted { content, .. }
                 | ThreadEvent::UserMessageSubmitted { content, .. } => {
                     let text = content.split_whitespace().collect::<Vec<_>>().join(" ");
                     (!text.is_empty()).then_some(text)
@@ -1045,7 +1095,31 @@ impl JsonlThreadStore {
             pending,
             skill_usage,
             world_state,
-            Vec::new(),
+            ReplacementTail::None,
+        )
+    }
+
+    pub(crate) fn compact_with_skills_world_state_and_images(
+        &mut self,
+        summary: String,
+        new_context: bool,
+        pending: Vec<crate::collaboration_input::CollaborationMessage>,
+        skill_usage: crate::skills::SkillUsageManifest,
+        world_state: Option<WorldStateSnapshot>,
+        preserved_images: Vec<PreservedImageInput>,
+    ) -> Result<CompactionReceipt, ThreadStoreError> {
+        let tail = if preserved_images.is_empty() {
+            ReplacementTail::None
+        } else {
+            ReplacementTail::Image(preserved_images)
+        };
+        self.commit_context_replacement(
+            summary,
+            new_context.then_some(ModelContextTransition::NewContext),
+            pending,
+            skill_usage,
+            world_state,
+            tail,
         )
     }
 
@@ -1063,7 +1137,7 @@ impl JsonlThreadStore {
             pending,
             skill_usage,
             world_state,
-            retained,
+            ReplacementTail::PreSampling(retained),
         )
     }
 
@@ -1074,7 +1148,7 @@ impl JsonlThreadStore {
         pending: Vec<crate::collaboration_input::CollaborationMessage>,
         skill_usage: crate::skills::SkillUsageManifest,
         world_state: Option<WorldStateSnapshot>,
-        retained: Vec<crate::HistoryEntry>,
+        tail: ReplacementTail,
     ) -> Result<CompactionReceipt, ThreadStoreError> {
         if world_state
             .as_ref()
@@ -1086,8 +1160,10 @@ impl JsonlThreadStore {
             return Err(ThreadStoreError::InvalidRecord);
         }
         if model_context.is_some() {
-            let retained = (model_context == Some(ModelContextTransition::PreSamplingDownshift))
-                .then_some(retained.as_slice());
+            let retained = match &tail {
+                ReplacementTail::PreSampling(input) => Some(input.as_slice()),
+                _ => None,
+            };
             self.validate_new_model_context(retained)?;
         } else if self.responses_state_seen {
             return Err(ThreadStoreError::ResponsesCompactionUnsupported);
@@ -1095,9 +1171,30 @@ impl JsonlThreadStore {
         if summary.trim().is_empty() {
             return Err(ThreadStoreError::EmptyCompactionSummary);
         }
+        if let ReplacementTail::Image(preserved_images) = &tail {
+            let snapshot = self.read_handle.snapshot()?;
+            if preserved_images.iter().any(|input| {
+                !snapshot.entries.iter().any(|entry| {
+                    matches!(entry, ThreadDisplayEntry::UserMessageWithImages {content, attachments}
+                    if content == &input.content && attachments == &input.attachments)
+                })
+            }) {
+                return Err(ThreadStoreError::InvalidRecord);
+            }
+        }
         let compacted_through_sequence = self.next_sequence - 1;
         let checkpoint_sequence = self.next_sequence;
-        let checkpoint = if let Some(world_state) = &world_state {
+        let checkpoint = if let ReplacementTail::Image(preserved_images) = &tail {
+            ThreadEvent::ImageCompactionCheckpoint {
+                compacted_through_sequence,
+                summary: summary.clone(),
+                model_context,
+                pending_collaboration: pending.clone(),
+                skill_usage: skill_usage.clone(),
+                world_state: world_state.clone(),
+                preserved_images: preserved_images.clone(),
+            }
+        } else if let Some(world_state) = &world_state {
             ThreadEvent::WorldStateCompactionCheckpoint {
                 compacted_through_sequence,
                 summary: summary.clone(),
@@ -1137,10 +1234,21 @@ impl JsonlThreadStore {
             self.restored_history
                 .append_world_state(snapshot.full_update());
         }
-        projection::append_pre_sampling_input(&mut self.restored_history, retained);
+        let preserved_images = match tail {
+            ReplacementTail::PreSampling(retained) => {
+                projection::append_pre_sampling_input(&mut self.restored_history, retained);
+                Vec::new()
+            }
+            ReplacementTail::Image(input) => input,
+            ReplacementTail::None => Vec::new(),
+        };
         for message in pending {
             self.restored_history
                 .append_user_message(message.model_content());
+        }
+        for input in preserved_images {
+            self.restored_history
+                .append_user_message_with_images(input.content, input.attachments);
         }
         self.next_call_id = 1;
         Ok(CompactionReceipt {
@@ -1198,6 +1306,8 @@ impl JsonlThreadStore {
             ThreadEvent::SkillsDiscoveryDirectory { .. } => "skills_discovery_directory",
             ThreadEvent::SkillContexts { .. } => "skill_contexts",
             ThreadEvent::SkillUserMessageSubmitted { .. } => "skill_user_message_submitted",
+            ThreadEvent::ImageUserMessageSubmitted { .. } => "image_user_message_submitted",
+            ThreadEvent::ImageCompactionCheckpoint { .. } => "image_compaction_checkpoint",
             ThreadEvent::SkillFunctionCallOutput { .. } => "skill_tool_output",
             ThreadEvent::SkillsCompactionCheckpoint { .. } => "skills_compaction_checkpoint",
             ThreadEvent::TurnStarted { .. } => "turn_started",
@@ -1266,6 +1376,15 @@ impl JsonlThreadStore {
             })
         {
             return Err(ThreadStoreError::InvalidRecord);
+        }
+        images::validate_event(&event)?;
+        if let ThreadEvent::ImageUserMessageSubmitted {
+            image_attachments, ..
+        } = &event
+        {
+            for reference in image_attachments {
+                images::read_blob(&self.path, reference)?;
+            }
         }
         let usage_key = if let Some((sample, downshift)) = event.usage_sample() {
             if downshift
@@ -1432,6 +1551,9 @@ impl JsonlThreadStore {
                 ..
             } | ThreadEvent::SkillsCompactionCheckpoint {
                 model_context: Some(_),
+                ..
+            } | ThreadEvent::ImageCompactionCheckpoint {
+                model_context: Some(ModelContextTransition::NewContext),
                 ..
             } | ThreadEvent::CollaborationCompactionCheckpoint {
                 model_context: Some(_),
@@ -1709,7 +1831,12 @@ fn find_incomplete_turn(
                 pending.clear();
                 repair_started = false;
             }
-            ThreadEvent::WorldStateCompactionCheckpoint {
+            ThreadEvent::ImageCompactionCheckpoint {
+                compacted_through_sequence,
+                summary,
+                ..
+            }
+            | ThreadEvent::WorldStateCompactionCheckpoint {
                 compacted_through_sequence,
                 summary,
                 ..
@@ -1809,6 +1936,7 @@ fn unresolved_call_ids(
             | ThreadEvent::DownshiftUsageRecorded { .. }
             | ThreadEvent::SkillContexts { .. }
             | ThreadEvent::SkillUserMessageSubmitted { .. }
+            | ThreadEvent::ImageUserMessageSubmitted { .. }
             | ThreadEvent::UserMessageSubmitted { .. }
             | ThreadEvent::CollaborationMessage { .. }
             | ThreadEvent::AssistantMessage { .. }
@@ -1820,6 +1948,7 @@ fn unresolved_call_ids(
             | ThreadEvent::Interrupted { .. }
             | ThreadEvent::SkillsDiscoveryDirectory { .. }
             | ThreadEvent::SkillsCompactionCheckpoint { .. }
+            | ThreadEvent::ImageCompactionCheckpoint { .. }
             | ThreadEvent::WorldStateCompactionCheckpoint { .. }
             | ThreadEvent::CompactionCheckpoint { .. }
             | ThreadEvent::CollaborationCompactionCheckpoint { .. }

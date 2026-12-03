@@ -7,6 +7,7 @@ export type Item = {
   id: string;
   kind: Entry["kind"] | "process";
   text: string;
+  attachments?: Entry["attachments"];
   feedback?: Entry["feedback"];
   detail?: string;
   error?: boolean;
@@ -236,6 +237,10 @@ const failureHints = new Map([
   ["model_rate_limited", "模型服务限制了本次请求。请稍后再试。"],
   ["model_reasoning", "模型服务未接受当前思考等级。请检查配置。"],
   ["model_rejected", "模型服务拒绝了本次请求。请检查模型配置或调整输入。"],
+  [
+    "model_request_too_large",
+    "模型服务拒绝了过大的请求。可减少图片、压缩后再附，或缩短输入后重试。",
+  ],
   ["model_unavailable", "本次未能连接模型服务或等待超时。请检查连接。"],
   [
     "model_invalid_response",
@@ -435,7 +440,12 @@ export function fromWire(s: Live, input: unknown): Live {
         s.steerPlacements.find((entry) => entry.inputId === inputId);
       if (match && match.recordedId) return next;
       return {
-        ...append({ id, kind: "user", text: txt(e.content) }),
+        ...append({
+          id,
+          kind: "user",
+          text: txt(e.content),
+          attachments: e.attachments as Entry["attachments"],
+        }),
         steerPlacements: match
           ? s.steerPlacements.map((entry) =>
               entry === match ? { ...entry, text: "", recordedId: id } : entry,

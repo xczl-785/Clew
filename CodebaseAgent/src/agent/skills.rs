@@ -53,6 +53,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         input: &TurnInput,
         initial_prefix_len: Option<usize>,
         cancellation: &TurnCancellation,
+        user_images: &mut UserTurnImages,
     ) -> Result<bool, TurnError> {
         let Some(session) = self.skills_session() else {
             return Ok(false);
@@ -73,7 +74,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         if cancellation.is_cancelled() {
             return Err(TurnError::Cancelled);
         }
-        let mut candidate = self.skill_input_request(&prepared.contexts)?;
+        let mut candidate = self.skill_input_request(&prepared.contexts, user_images)?;
         let mut compacted = false;
         if let Some(prefix) = initial_prefix_len
             && self
@@ -84,7 +85,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         {
             let initial_input = prefix..self.history.entries().len();
             self.record_collaboration_input(turn_id)?;
-            candidate = self.skill_input_request(&prepared.contexts)?;
+            candidate = self.skill_input_request(&prepared.contexts, user_images)?;
             compacted = self
                 .try_downshift_compaction(
                     turn_id,
@@ -92,10 +93,11 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
                     &prepared.contexts,
                     &candidate,
                     cancellation,
+                    user_images,
                 )
                 .await?;
             if compacted {
-                candidate = self.skill_input_request(&prepared.contexts)?;
+                candidate = self.skill_input_request(&prepared.contexts, user_images)?;
             }
         }
         self.check_request_capacity(turn_id, &candidate)?;
@@ -126,25 +128,25 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
     fn skill_input_request(
         &self,
         contexts: &[crate::skills::SkillContext],
+        user_images: &UserTurnImages,
     ) -> Result<PreparedModelRequest, TurnError> {
         let mut history = self.history.entries().to_vec();
         history.extend(contexts.iter().cloned().map(HistoryEntry::SkillContext));
         self.validate_skill_request().map_err(TurnError::from)?;
         let request = self.model_request(history).map_err(TurnError::from)?;
-        Ok(PreparedModelRequest {
+        let estimate = self.model.estimate_request_tokens(&request);
+        let prepared = PreparedModelRequest {
             encoded_bytes: request.encoded_size_bytes(),
-            estimated_tokens: self
-                .model
-                .estimate_request_tokens(&request)
-                .map(|estimate| {
-                    self.token_anchor.map_or(estimate, |(observed, baseline)| {
-                        observed
-                            .input_tokens()
-                            .saturating_add(estimate.saturating_sub(baseline))
-                    })
-                }),
+            estimated_tokens: estimate.map(|estimate| {
+                self.token_anchor.map_or(estimate, |(observed, baseline)| {
+                    observed
+                        .input_tokens()
+                        .saturating_add(estimate.saturating_sub(baseline))
+                })
+            }),
             request,
-        })
+        };
+        self.user_image_request(prepared, estimate, user_images)
     }
 
     pub(super) async fn refresh_authorized_skills(

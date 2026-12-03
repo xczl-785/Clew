@@ -14,6 +14,8 @@ mod failure_facts;
 pub(crate) mod history_projection;
 pub use failure_facts::{ModelFailureFacts, ModelTransportKind};
 mod production;
+#[cfg(test)]
+pub(crate) use production::user_image_tests::fixed_responses_test_body;
 mod reasoning;
 mod sdk_stream;
 pub use production::{ProductionModel, ProductionModelConfig, SdkModelConfig, SdkProvider};
@@ -226,6 +228,8 @@ pub struct ModelRequest {
     preserve_tool_prefix: bool,
     // Memory-only companion to durable text History, populated by the active Turn.
     mcp_images: HashMap<CallId, Vec<VerifiedMcpImage>>,
+    // Occurrence index, never content/hash matching: identical older messages stay text-only.
+    user_images: HashMap<usize, Vec<crate::user_image::PreparedUserImage>>,
 }
 
 impl ModelRequest {
@@ -241,6 +245,7 @@ impl ModelRequest {
             incremental_tool_declarations: false,
             preserve_tool_prefix: false,
             mcp_images: HashMap::new(),
+            user_images: HashMap::new(),
         }
     }
 
@@ -385,8 +390,52 @@ impl ModelRequest {
             .flatten()
     }
 
+    pub(crate) fn with_user_images(
+        mut self,
+        images: HashMap<usize, Vec<crate::user_image::PreparedUserImage>>,
+    ) -> Self {
+        self.user_images = images;
+        self
+    }
+
+    pub(crate) fn user_images_at(
+        &self,
+        index: usize,
+    ) -> Option<&[crate::user_image::PreparedUserImage]> {
+        let HistoryEntry::UserMessageWithImages { attachments, .. } = self.history.get(index)?
+        else {
+            return None;
+        };
+        let images = self.user_images.get(&index)?;
+        (!images.is_empty()
+            && images.len() == attachments.len()
+            && images
+                .iter()
+                .zip(attachments)
+                .all(|(image, saved)| image.reference() == saved))
+        .then_some(images.as_slice())
+    }
+
+    pub(crate) fn has_user_images(&self) -> bool {
+        self.projected_user_images().next().is_some()
+    }
+    pub(crate) fn projected_user_images(
+        &self,
+    ) -> impl Iterator<Item = &crate::user_image::PreparedUserImage> {
+        self.user_images
+            .keys()
+            .filter_map(|index| self.user_images_at(*index))
+            .flatten()
+    }
+
     pub fn encoded_size_bytes(&self) -> usize {
-        let text_bytes = self.encoded_text_size_bytes();
+        let text_bytes =
+            self.projected_user_images()
+                .fold(self.encoded_text_size_bytes(), |bytes, image| {
+                    bytes
+                        .saturating_add(image.bytes().len().div_ceil(3).saturating_mul(4))
+                        .saturating_add(128)
+                });
         self.projected_mcp_images()
             .fold(text_bytes, |bytes, image| {
                 // Base64 plus data-URL prefix and typed output envelope; ASCII needs no escaping.
@@ -423,6 +472,9 @@ impl ModelRequest {
                 }
                 HistoryEntry::UserMessage(content) => {
                     json!({ "kind": "user_message", "content": content })
+                }
+                HistoryEntry::UserMessageWithImages { content, attachments } => {
+                    json!({ "kind": "user_message", "content": history_projection::unavailable_images_text(content, attachments.len()) })
                 }
                 HistoryEntry::AssistantMessage(content) => {
                     json!({ "kind": "assistant_message", "content": content })
@@ -706,6 +758,11 @@ impl ModelContentObserver for IgnoreModelContent {
 }
 
 pub trait Model {
+    /// Explicit user image input is independent of optional MCP image outputs.
+    fn supports_user_images(&self) -> bool {
+        false
+    }
+
     /// Only opt in when the selected model and transport support typed tool outputs.
     fn supports_tool_images(&self) -> bool {
         false

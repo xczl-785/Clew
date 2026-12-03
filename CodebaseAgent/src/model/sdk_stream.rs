@@ -11,11 +11,36 @@ pub(super) fn request_body(
     config: &ConfiguredModelConfig,
     provider: SdkProvider,
 ) -> Result<Value, ModelError> {
-    request_body_with_mcp_images(
+    if request.has_user_images() && !supports_user_images(config, provider) {
+        return Err(ModelError::new(
+            ModelErrorKind::RequestRejected,
+            "selected model does not support user image attachments",
+        ));
+    }
+    let body = request_body_with_images(
         request,
         config,
         provider,
         supports_mcp_images(config, provider),
+        supports_user_images(config, provider),
+    )?;
+    if request.has_user_images()
+        && serde_json::to_vec(&body).expect("wire body").len() > 16 * 1024 * 1024
+    {
+        return Err(ModelError::new(
+            ModelErrorKind::RequestRejected,
+            "image request exceeds the 16 MiB wire limit",
+        ));
+    }
+    Ok(body)
+}
+
+pub(super) fn supports_user_images(config: &ConfiguredModelConfig, provider: SdkProvider) -> bool {
+    super::ProductionModelConfig::supports_user_image_route(
+        provider,
+        config.protocol,
+        &config.base_url,
+        &config.model_name,
     )
 }
 
@@ -39,23 +64,41 @@ pub(super) fn estimate_request_tokens(
     // The provider sees decoded pixels, not base64 text. Keep the existing text
     // estimate and reserve a conservative budget per ≤1 MP image. This is not usage.
     const MCP_IMAGE_TOKEN_RESERVE: u64 = 8_192;
-    let text_only = request_body_with_mcp_images(request, config, provider, false).ok()?;
+    let text_only = request_body_with_images(request, config, provider, false, false).ok()?;
     let images = if supports_mcp_images(config, provider) {
         request.projected_mcp_images().count() as u64
     } else {
         0
     };
+    // Each ≤2048² prepared user image gets a conservative pixel reserve, not Base64 tokens.
+    // This is admission accounting, never reported usage or a billing estimate.
+    let user_image_tokens = if supports_user_images(config, provider) {
+        request
+            .projected_user_images()
+            .map(|image| {
+                let reference = image.reference();
+                u64::from(reference.width)
+                    .saturating_mul(u64::from(reference.height))
+                    .div_ceil(1024 * 1024)
+                    .saturating_mul(8192)
+            })
+            .sum::<u64>()
+    } else {
+        0
+    };
     Some(
         super::chat::estimate_wire_tokens(&text_only)
-            .saturating_add(images.saturating_mul(MCP_IMAGE_TOKEN_RESERVE)),
+            .saturating_add(images.saturating_mul(MCP_IMAGE_TOKEN_RESERVE))
+            .saturating_add(user_image_tokens),
     )
 }
 
-fn request_body_with_mcp_images(
+fn request_body_with_images(
     request: &ModelRequest,
     config: &ConfiguredModelConfig,
     provider: SdkProvider,
     include_mcp_images: bool,
+    include_user_images: bool,
 ) -> Result<Value, ModelError> {
     let name = genai::ModelName::from(config.model_name.as_str());
     let (_, name) = name.namespace_and_name();
@@ -81,6 +124,7 @@ fn request_body_with_mcp_images(
             wire_name,
             provider,
             include_mcp_images,
+            include_user_images,
         )?,
     };
     match config.protocol {
@@ -148,6 +192,18 @@ pub(super) fn has_mcp_images(body: &Value) -> bool {
     })
 }
 
+pub(super) fn has_images(body: &Value) -> bool {
+    has_mcp_images(body)
+        || body["input"].as_array().into_iter().flatten().any(|entry| {
+            entry["role"] == "user"
+                && entry["content"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|part| part["type"] == "input_image")
+        })
+}
+
 pub(super) async fn send(
     client: &reqwest::Client,
     endpoint: &str,
@@ -177,10 +233,10 @@ pub(super) async fn send(
         .map_err(super::chat_wire::transport_error)?;
     if !response.status().is_success() {
         let status = response.status().as_u16();
-        if response.status().is_redirection() && has_mcp_images(body) {
+        if response.status().is_redirection() && has_images(body) {
             return Err(ModelError::new(
                 ModelErrorKind::RequestRejected,
-                "fixed provider redirected a request containing MCP images",
+                "fixed provider redirected a request containing images",
             )
             .with_facts(super::ModelFailureFacts::HttpStatus(status)));
         }

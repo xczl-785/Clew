@@ -85,6 +85,12 @@ Go复用公共Responses终态、完整原生状态和工具批次准入，回放
 
 协议选择不自动探测或回退；普通API与Custom Responses的Native思考状态遵循上文接入及下文有序状态准入。
 
+## 用户图片请求
+
+仅固定 OpenAI SDK、官方 API、Responses 和明确支持的模型可把当前已提交的用户附件投为同一用户消息的 `input_image`。能力和 token 预留不等于已成功上传、真实用量或计费。请求体大小、上下文估算与桌面帧上限独立；带图无重定向，不能悄悄降为只发文字。不混用 MCP 工具图能力与角色。
+
+当前任务必要的工具续步可携带同一经过校验且有界的图片；后续正常轮、冷恢复、手动/自动摘要不携带旧附件字节，只保留必要文本/不可见标记。把本轮未摘要输入移到有效 checkpoint 尾后继续时，仍核对原始提交与预算。具体支持和证据见[桌面用户图片](../capabilities/evidence/desktop-user-images.md)。
+
 ## Responses有序状态基础
 
 显式`accept_responses_reply`拥有严格原生响应准入，由SIWC生产适配器复用；`replay_responses_history`通过统一目标投影组装请求。普通Chat、自定义Responses与OpenAI API SDK的接收能力仍按上述范围运行，但可读取已有Responses记录并发送可移植表示；不得将发送侧兼容误当作放宽原生响应接受。

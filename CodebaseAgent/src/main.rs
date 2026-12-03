@@ -26,6 +26,7 @@ mod conversation_title;
 mod credentials;
 mod desktop_data;
 mod desktop_extensions;
+mod desktop_image_input;
 mod file_completion_ui;
 #[cfg(test)]
 mod live_reasoning_tests;
@@ -148,6 +149,9 @@ async fn application_main() -> ExitCode {
     let data_root = LocalDataRoot::resolve().map_err(|error| error.to_string());
     if raw_arguments.as_slice() == ["desktop-data"] {
         return desktop_data::run(data_root.as_ref().ok()).await;
+    }
+    if raw_arguments.as_slice() == ["desktop-data", "--prepare-image"] {
+        return desktop_image_input::run();
     }
     if raw_arguments.as_slice() == ["desktop-data", "--mcp-probe"] {
         return desktop_data::run_mcp_probe(data_root.as_ref().ok()).await;

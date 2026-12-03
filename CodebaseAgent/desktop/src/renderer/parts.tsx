@@ -40,6 +40,7 @@ export type IconName =
   | "back"
   | "branch"
   | "file"
+  | "image"
   | "close"
   | "terminal"
   | "globe"
@@ -55,6 +56,13 @@ export type IconName =
   | "release"
   | "reply";
 const icons: Record<IconName, React.ReactNode> = {
+  image: (
+    <>
+      <rect x="3" y="3" width="18" height="18" rx="3" />
+      <circle cx="8" cy="8" r="1.5" />
+      <path d="m3 16 5-5 4 4 3-3 6 6" />
+    </>
+  ),
   "file-tree": (
     <>
       <path d="M5 4v13a1 1 0 0 0 1 1h4M5 8h5M5 13h5" />

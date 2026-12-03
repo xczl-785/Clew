@@ -1,0 +1,120 @@
+"""Probe unmodified production ingress and model admission without calling an API."""
+import argparse
+import json
+import os
+from pathlib import Path
+import select
+import socket
+import struct
+import subprocess
+import tempfile
+import zlib
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("sidecar", type=Path)
+parser.add_argument("scratch", type=Path)
+args = parser.parse_args()
+binary = args.sidecar.resolve(strict=True)
+with tempfile.TemporaryDirectory(prefix="cba-production-image-", dir=args.scratch) as temporary:
+    root = Path(temporary)
+    home, repo = root / "home", root / "project"
+    repo.mkdir()
+    config = home / ".cba"
+    config.mkdir(parents=True)
+    environment = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(home),
+        "TMPDIR": str(root),
+        "LANG": "en_US.UTF-8",
+        "CBA_QA_OPENAI_KEY": "fixture-value-never-sent-to-an-api",
+    }
+
+    def prepare(raw: bytes):
+        run = subprocess.run(
+            [binary, "desktop-data", "--prepare-image"], input=raw,
+            env=environment, capture_output=True, check=True, timeout=10,
+        )
+        return json.loads(run.stdout)
+
+    def chunk(name: bytes, data: bytes):
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+
+    png = (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">II5B", 32, 30, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress((b"\0" + b"\xc0\x20\x30" * 32) * 30))
+        + chunk(b"IEND", b"")
+    )
+    image = prepare(png)
+    assert image["ref"]["width"] == 32 and image["ref"]["height"] == 30
+    assert image["preview"].startswith("data:image/png;base64,")
+    assert prepare(b"GIF89a" + bytes(100))["error"]["code"] == "image_unsupported_format"
+    assert prepare(bytes(16 * 1024 * 1024 + 1))["error"]["code"] == "image_source_too_large"
+
+    def exchange(backend, url=None):
+        service = {
+            "backend": backend,
+            "auth": {"type": "bearer_env", "variable": "CBA_QA_OPENAI_KEY"},
+        }
+        if url:
+            service["base_url"] = url
+        (config / "config.json").write_text(json.dumps({
+            "permissions": {"mode": "ask", "include_temp": False},
+            "models": {
+                "default_profile": "fixture",
+                "services": {"fixture": service},
+                "profiles": {"fixture": {
+                    "service": "fixture",
+                    "model": "gpt-5.4",
+                    "protocol": "responses",
+                    "context_window_tokens": 65536,
+                    "max_output_tokens": 1024,
+                    "output_reserve_tokens": 1024,
+                    "compact_threshold_tokens": 20000,
+                }},
+            },
+        }))
+        commands = [{"method": "hello_identity", "version": 1}]
+        if url:
+            commands.append({
+                "method": "start_images", "input_id": "fixture", "text": "fixture",
+                "images": [image["preview"]],
+            })
+        commands.append({"method": "close"})
+        with subprocess.Popen(
+            [binary, "app-server", "--stdio", "--repo", repo],
+            env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        ) as child:
+            try:
+                replies = []
+                for i, command in enumerate(commands, start=1):
+                    child.stdin.write((json.dumps({"id": i, "command": command}) + "\n").encode())
+                    child.stdin.flush()
+                    assert select.select([child.stdout], [], [], 6)[0], "no sidecar response"
+                    response = json.loads(child.stdout.readline())
+                    assert response["id"] == i, response
+                    replies.append(response["result"])
+                assert child.wait(timeout=5) == 0
+                return replies
+            finally:
+                if child.poll() is None:
+                    child.kill()
+
+    # Official service is exercised by the read-only hello, never an accepted Start.
+    official = exchange("openai_sdk")
+    assert official[0]["Ok"]["workingModel"]["userImages"] is True
+    # A failing assertion still never sends to an unrelated local service.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sink:
+        sink.bind(("127.0.0.1", 0))
+        sink.listen(1)
+        custom = exchange("custom", f"http://127.0.0.1:{sink.getsockname()[1]}/v1/")
+        assert "userImages" not in custom[0]["Ok"]["workingModel"]
+        assert custom[1] == {"Err": "model_images_unsupported"}
+        assert not select.select([sink], [], [], 0)[0], "unsupported model received request"
+    assert not list((config / "threads").rglob("*.jsonl"))
+    probe = subprocess.run(
+        [binary, "--qa-image-fixture-identity"], env=environment,
+        capture_output=True, timeout=5,
+    )
+    assert probe.stdout.strip() != b"cba-image-loopback-test-only"
+print("PASS production: native prepare, input limits, fixed SDK discovery, unsupported custom blocked")

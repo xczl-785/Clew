@@ -255,6 +255,10 @@ pub enum HistoryEntry {
     SkillUsageManifest(SkillUsageManifest),
     CompactionSummary(String),
     UserMessage(String),
+    UserMessageWithImages {
+        content: String,
+        attachments: Vec<crate::user_image::ImageAttachmentRef>,
+    },
     FunctionCallBatch(FunctionCallBatch),
     FunctionCallOutput(FunctionCallOutput),
     AssistantMessage(String),
@@ -347,6 +351,17 @@ impl InMemoryHistory {
 
     pub(crate) fn append_user_message(&mut self, content: impl Into<String>) {
         self.entries.push(HistoryEntry::UserMessage(content.into()));
+    }
+
+    pub(crate) fn append_user_message_with_images(
+        &mut self,
+        content: impl Into<String>,
+        attachments: Vec<crate::user_image::ImageAttachmentRef>,
+    ) {
+        self.entries.push(HistoryEntry::UserMessageWithImages {
+            content: content.into(),
+            attachments,
+        });
     }
 
     pub(crate) fn replace_with_compaction_summary(&mut self, content: impl Into<String>) {

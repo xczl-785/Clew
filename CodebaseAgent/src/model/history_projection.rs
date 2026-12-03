@@ -23,6 +23,11 @@ pub(super) enum Entry {
         replacements_blocked: bool,
     },
     User(String),
+    UserImages {
+        index: usize,
+        text: String,
+        count: usize,
+    },
     Assistant(Vec<Part>),
     Native(Vec<Value>),
     Output {
@@ -65,7 +70,7 @@ pub(super) fn project(
     let mut pending = HashMap::<CallId, (String, String)>::new();
     let mut projected = Vec::new();
     let mut summary_seen = false;
-    for entry in history {
+    for (index, entry) in history.iter().enumerate() {
         if !pending.is_empty() && !matches!(entry, HistoryEntry::FunctionCallOutput(_)) {
             return Err(invalid(
                 "Call batch crossed a History boundary before all Outputs",
@@ -207,6 +212,14 @@ pub(super) fn project(
                 projected.push(Entry::Summary(text.clone()));
             }
             HistoryEntry::UserMessage(text) => projected.push(Entry::User(text.clone())),
+            HistoryEntry::UserMessageWithImages {
+                content,
+                attachments,
+            } => projected.push(Entry::UserImages {
+                index,
+                text: content.clone(),
+                count: attachments.len(),
+            }),
             HistoryEntry::AssistantMessage(text) => {
                 projected.push(Entry::Assistant(vec![Part::Text(text.clone())]))
             }
@@ -298,16 +311,42 @@ pub(super) fn responses_request_input_with_mcp_images(
     responses_request_input_with_tools(request, scope, include_mcp_images, None)
 }
 
+pub(super) fn responses_request_input_with_images(
+    request: &super::ModelRequest,
+    scope: Option<&ResponsesReplayScope>,
+    include_mcp_images: bool,
+    include_user_images: bool,
+) -> Result<Vec<Value>, ModelError> {
+    responses_request_input_with_options(
+        request,
+        scope,
+        include_mcp_images,
+        include_user_images,
+        None,
+    )
+}
+
 pub(super) fn responses_request_input_with_tools(
     request: &super::ModelRequest,
     scope: Option<&ResponsesReplayScope>,
     include_mcp_images: bool,
     namespace: Option<&str>,
 ) -> Result<Vec<Value>, ModelError> {
+    responses_request_input_with_options(request, scope, include_mcp_images, false, namespace)
+}
+
+fn responses_request_input_with_options(
+    request: &super::ModelRequest,
+    scope: Option<&ResponsesReplayScope>,
+    include_mcp_images: bool,
+    include_user_images: bool,
+    namespace: Option<&str>,
+) -> Result<Vec<Value>, ModelError> {
     let mut input = responses_input_projected(
         request.history(),
         scope,
         include_mcp_images.then(|| request.mcp_images()),
+        include_user_images.then_some(request),
         request.incremental_tool_declarations(),
         request.dispatches_mcp_tools(),
         namespace,
@@ -323,13 +362,14 @@ pub(super) fn responses_input(
     history: &[HistoryEntry],
     scope: Option<&ResponsesReplayScope>,
 ) -> Result<Vec<Value>, ModelError> {
-    responses_input_projected(history, scope, None, false, false, None, &[])
+    responses_input_projected(history, scope, None, None, false, false, None, &[])
 }
 
 fn responses_input_projected(
     history: &[HistoryEntry],
     scope: Option<&ResponsesReplayScope>,
     mcp_images: Option<&HashMap<CallId, Vec<crate::mcp::image::VerifiedMcpImage>>>,
+    user_images: Option<&super::ModelRequest>,
     incremental_tools: bool,
     dispatches_mcp_tools: bool,
     namespace: Option<&str>,
@@ -357,6 +397,21 @@ fn responses_input_projected(
                 }
             }
             Entry::User(text) => input.push(json!({"role":"user","content":text})),
+            Entry::UserImages { index, text, count } => {
+                let content = if let Some(images) =
+                    user_images.and_then(|request| request.user_images_at(index))
+                {
+                    let mut parts = Vec::new();
+                    if !text.is_empty() {
+                        parts.push(json!({"type":"input_text", "text":text}));
+                    }
+                    parts.extend(images.iter().map(|image| json!({"type":"input_image", "image_url":image.data_url(), "detail":"high"})));
+                    Value::Array(parts)
+                } else {
+                    Value::String(unavailable_images_text(&text, count))
+                };
+                input.push(json!({"role":"user", "content":content}));
+            }
             Entry::Native(items) => input.extend(items),
             Entry::Output {
                 id,
@@ -475,3 +530,10 @@ fn invalid(message: &'static str) -> ModelError {
 #[cfg(test)]
 #[path = "history_projection_tests.rs"]
 mod tests;
+
+/// Honest portable projection for old inputs, cold restore and summary requests.
+pub(crate) fn unavailable_images_text(text: &str, count: usize) -> String {
+    format!(
+        "{text}\n[User attached {count} image(s). Their pixels are not included in this request. Do not infer their contents; ask for an explicit reattachment if needed.]"
+    )
+}

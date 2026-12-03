@@ -31,6 +31,7 @@ export type Entry = {
   elapsedMs?: number;
   turnKey?: string;
   patch?: PatchDetails;
+  attachments?: ImageAttachmentRef[];
 };
 export type ChildRecord = {
   id: string;
@@ -79,7 +80,21 @@ export type WorkingModel = {
   model: string;
   name: string;
   reasoning: WorkingReasoning;
+  userImages?: true;
 };
+export type ImageDraftScope = { projectId: string; threadId?: string };
+export type ImageAttachmentRef = {
+  id: string;
+  mime: string;
+  width: number;
+  height: number;
+  byte_len: number;
+};
+export type ImageAttachmentPreview = {
+  ref: ImageAttachmentRef;
+  preview: string;
+};
+export type DraftImage = ImageAttachmentPreview & { key: string };
 export type WorkingModelResult = {
   workingModel: WorkingModel | null;
   replaced: boolean;
@@ -446,6 +461,20 @@ export type WorkspaceFilePreview =
   | { kind: "unsupported" | "large"; size: number };
 
 export interface DesktopAPI {
+  pickImages(scope: ImageDraftScope): Promise<DraftImage[]>;
+  prepareImage(scope: ImageDraftScope, bytes: ArrayBuffer): Promise<DraftImage>;
+  attachmentPreview(
+    projectId: string,
+    threadId: string,
+    refId: string,
+  ): Promise<ImageAttachmentPreview>;
+  attachmentThumbnail(
+    projectId: string,
+    threadId: string,
+    refId: string,
+  ): Promise<ImageAttachmentPreview>;
+  reattachImage(scope: ImageDraftScope, refId: string): Promise<DraftImage>;
+  releaseImages(keys: string[]): Promise<void>;
   browserPreviewOpen(
     project: string,
     scope: string,
@@ -724,6 +753,7 @@ export interface DesktopAPI {
     draftPermission?: DraftPermission,
     inputId?: string,
     browserScope?: string,
+    imageKeys?: string[],
   ): Promise<void>;
   steer(
     id: string,

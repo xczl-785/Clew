@@ -1,3 +1,10 @@
+import {
+  ImageDrafts,
+  MAX_DRAFT_IMAGES,
+  MAX_IMAGE_SOURCE_BYTES,
+  type ImageDraftRow,
+} from "./image-drafts";
+import { HistoryImages, ImageDraftStrip, imageError } from "./ImageAttachments";
 import { composerCopy } from "./composer-copy";
 import { ActivityRows, RuntimeActivityHint } from "./ActivityRows";
 import { SessionSearch } from "./SessionSearch";
@@ -180,6 +187,16 @@ const missingModelSetup = (value: string) =>
   );
 const apiError = (e: unknown) => {
   const s = errText(e);
+  if (
+    /model_images_unsupported|user_images_unsupported|user_image_model_unsupported|image_capability/.test(
+      s,
+    )
+  )
+    return translate(
+      "此模型尚未支持用户图片。请切换模型，或移除图片后发送文字。",
+      "User images are not supported by this model. Switch models, or remove images to send text.",
+      "此模型尚未支援使用者圖片。請切換模型，或移除圖片後傳送文字。",
+    );
   if (s === "pending_input_capacity")
     return composerCopy("此会话有过多尚未确认的输入，请等待回执。");
   if (/\bmodel_unavailable\b/.test(s))
@@ -294,6 +311,11 @@ function Conversation({
   project,
   draft,
   draftSkills,
+  imageRows,
+  pickImages,
+  addImages,
+  removeImage,
+  reattachImage,
   change,
   recallFailedInput,
   recallSkillFollowUp,
@@ -350,6 +372,11 @@ function Conversation({
   project: Project | undefined;
   draft: string;
   draftSkills: readonly DraftSkill[];
+  imageRows: readonly ImageDraftRow[];
+  pickImages: () => Promise<void>;
+  addImages: (files: File[]) => Promise<void>;
+  removeImage: (id: string) => void;
+  reattachImage: (id: string) => Promise<boolean>;
   change: (s: string, operation?: DraftChange) => void;
   recallFailedInput: (text: string) => boolean;
   recallSkillFollowUp?: () => boolean;
@@ -530,10 +557,20 @@ function Conversation({
   const permission =
     permissionRead?.key === permissionKey ? permissionRead?.state : undefined;
   const draftPermission = v?.draftPermission?.mode ?? workbenchPermission;
+  const imageModel = hasOwner ? v?.workingModel : workbenchModel;
+  const imageBlocked =
+    imageRows.length > 0 &&
+    (running ||
+      imageRows.some((row) => row.status !== "ready") ||
+      (!!imageModel && imageModel.userImages !== true));
+  const [imageDrag, setImageDrag] = useState(false);
+  const imageInputDisabled =
+    !project || lockedHistory || running || waiting || historyBusy;
   const canSubmit =
     !!project &&
     !lockedHistory &&
-    !!draft.trim() &&
+    (!!draft.trim() || imageRows.length > 0) &&
+    !imageBlocked &&
     !waiting &&
     !historyBusy &&
     s.status !== "finishing";
@@ -586,12 +623,28 @@ function Conversation({
           searchable && find.current === key ? "true" : undefined
         }
       >
-        <Message
-          item={m}
-          transcript
-          hideElapsed={hideElapsed}
-          onTurnReview={openTurnReview}
-        />
+        {!!m.attachments?.length && project && (v?.tid || s.thread) && (
+          <HistoryImages
+            key={JSON.stringify([project.id, v?.tid || s.thread])}
+            project={project.id}
+            thread={(v?.tid || s.thread)!}
+            images={m.attachments}
+            reattach={
+              !imageInputDisabled && imageRows.length < MAX_DRAFT_IMAGES
+                ? reattachImage
+                : undefined
+            }
+            focusComposer={() => input.current?.focus({ preventScroll: true })}
+          />
+        )}
+        {(m.text || !m.attachments?.length) && (
+          <Message
+            item={m}
+            transcript
+            hideElapsed={hideElapsed}
+            onTurnReview={openTurnReview}
+          />
+        )}
       </div>
     );
   };
@@ -1278,11 +1331,57 @@ function Conversation({
               </div>
               <form
                 className="composer composer-surface"
+                data-image-drag={imageDrag || undefined}
+                onDragOver={(event) => {
+                  if (!event.dataTransfer.types.includes("Files")) return;
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = imageInputDisabled
+                    ? "none"
+                    : "copy";
+                  setImageDrag(!imageInputDisabled);
+                }}
+                onDragLeave={(event) => {
+                  if (
+                    !event.currentTarget.contains(event.relatedTarget as Node)
+                  )
+                    setImageDrag(false);
+                }}
+                onDrop={(event) => {
+                  if (!event.dataTransfer.types.includes("Files")) return;
+                  event.preventDefault();
+                  setImageDrag(false);
+                  if (!imageInputDisabled)
+                    void addImages(Array.from(event.dataTransfer.files));
+                }}
                 onSubmit={(e) => {
                   e.preventDefault();
                   send();
                 }}
               >
+                <ImageDraftStrip
+                  rows={imageRows}
+                  remove={(id) => {
+                    removeImage(id);
+                    input.current?.focus({ preventScroll: true });
+                  }}
+                  disabled={waiting}
+                />
+                {imageRows.length > 0 &&
+                  (running || (!!imageModel && !imageModel.userImages)) && (
+                    <p className="image-note" role="status">
+                      {running
+                        ? translate(
+                            "图片保留在草稿中，任务结束后才能发送；不加入队列或插话。",
+                            "Images remain in the draft until this task ends; they cannot be queued or inserted into a running turn.",
+                            "圖片保留在草稿中，任務結束後才能傳送；不加入佇列或插話。",
+                          )
+                        : translate(
+                            "此模型尚未支持用户图片。请选择支持图片的模型，或移除图片后发送文字。",
+                            "User images are not supported by this model. Choose a supported model, or remove images to send text.",
+                            "此模型尚未支援使用者圖片。請選擇支援圖片的模型，或移除圖片後傳送文字。",
+                          )}
+                    </p>
+                  )}
                 <span className="desktop-sr-only" id="compose-hint">
                   {sendHint}
                 </span>
@@ -1306,6 +1405,20 @@ function Conversation({
                       : tr("先打开一个本地项目…")
                   }
                   value={draft}
+                  onPaste={(event) => {
+                    const files = Array.from(event.clipboardData.items).flatMap(
+                      (item) =>
+                        item.kind === "file" && item.type.startsWith("image/")
+                          ? [item.getAsFile()].filter(
+                              (file): file is File => !!file,
+                            )
+                          : [],
+                    );
+                    if (!files.length) return; // Preserve native pure-text paste and IME behavior.
+                    const text = event.clipboardData.getData("text/plain");
+                    if (!text) event.preventDefault();
+                    if (!imageInputDisabled) void addImages(files);
+                  }}
                   onInput={(e) => {
                     const range = inputRange.current;
                     inputRange.current = undefined;
@@ -1485,6 +1598,17 @@ function Conversation({
                         : undefined,
                     )
                   }
+                  onImages={() => {
+                    const editor = input.current;
+                    void pickImages().finally(() => {
+                      if (
+                        editor?.isConnected &&
+                        document.activeElement === document.body
+                      )
+                        editor.focus({ preventScroll: true });
+                    });
+                  }}
+                  imagesDisabled={imageInputDisabled || imageRows.length >= 4}
                   beginReference={beginReference}
                   onReferenceError={showErr}
                   resumeTyping={() =>
@@ -1564,6 +1688,14 @@ function Conversation({
   );
 }
 function App() {
+  const [, imageRevision] = useState(0);
+  const imagePreparationTail = useRef<Promise<void>>(Promise.resolve());
+  const [imageDrafts] = useState(
+    () => new ImageDrafts(() => imageRevision((n) => n + 1)),
+  );
+  const releaseImageKeys = (keys: string[]) => {
+    if (keys.length) void api.releaseImages(keys).catch(() => {});
+  };
   // Like the live TUI process, later view launches can inherit the last accepted
   // choice. On cold startup only the shared Rust model resolver supplies it.
   const [workbenchModel, setWorkbenchModel] = useState<WorkingModel>();
@@ -2299,6 +2431,7 @@ function App() {
               ...(steeredSkills.current.get(id) ?? []),
               recorded,
             ]);
+          releaseImageKeys(imageDrafts.record(id, f.event.input_id!));
           setLocal((state) => recordInput(state, id, f.event.input_id!));
           void persistDelivery().catch((error) => fail(apiError(error)));
         }
@@ -3020,6 +3153,76 @@ function App() {
       locks.current.delete(origin.key);
     }
   };
+  const prepareDraftImages = async (
+    source: "picker" | File[] | { ref: string },
+  ) => {
+    if (
+      !v ||
+      !p ||
+      v.busy ||
+      locks.current.has(v.key) ||
+      (v.archiveState && v.archiveState !== "active")
+    )
+      return;
+    const state = v.sid && live(v.sid);
+    if (state && (state.status === "running" || state.status === "finishing"))
+      return;
+    const key = v.key;
+    if (
+      Array.isArray(source) &&
+      source.length + imageDrafts.rows(key).length > 4
+    ) {
+      patchView(key, (view) => ({
+        ...view,
+        error: imageError(Error("image_count")),
+      }));
+      return;
+    }
+    const scope = {
+      projectId: v.pid,
+      threadId: v.tid || (state && state.thread) || undefined,
+    };
+    const jobs = Array.isArray(source)
+      ? source.map((file) => ({
+          name: file.name,
+          run: async () => {
+            if (
+              !/^(image\/(png|jpeg))$/i.test(file.type) &&
+              !/\.(png|jpe?g)$/i.test(file.name)
+            )
+              throw Error("image_format_unsupported");
+            if (file.size > MAX_IMAGE_SOURCE_BYTES)
+              throw Error("image_source_too_large");
+            return [await api.prepareImage(scope, await file.arrayBuffer())];
+          },
+        }))
+      : [
+          {
+            name: "",
+            run: async () =>
+              source === "picker"
+                ? await api.pickImages(scope)
+                : [await api.reattachImage(scope, source.ref)],
+          },
+        ];
+    // Reserve all tokens before awaiting; each result remains in its originating View.
+    const reserved = jobs.flatMap((job) => {
+      const id = imageDrafts.begin(key, job.name);
+      return id ? [{ ...job, id }] : [];
+    });
+    for (const job of reserved) {
+      const run = imagePreparationTail.current.then(async () => {
+        if (!imageDrafts.rows(key).some((row) => row.id === job.id)) return;
+        try {
+          releaseImageKeys(imageDrafts.complete(key, job.id, await job.run()));
+        } catch (error) {
+          imageDrafts.failedPreparation(key, job.id, imageError(error));
+        }
+      });
+      imagePreparationTail.current = run.catch(() => {});
+    }
+    await imagePreparationTail.current;
+  };
   const execute = async (text?: string) => {
     if (
       !v ||
@@ -3035,6 +3238,14 @@ function App() {
       storedKey = sourceDraftKey(origin),
       originalVersion = draftVersions.current.get(sourceDraftKey(origin));
     const skills = uiCurrent.current.draftSkills?.[storedKey];
+    const hasImages = text !== undefined && imageDrafts.rows(k).length > 0;
+    if (
+      hasImages &&
+      (imageDrafts.rows(k).some((row) => row.status !== "ready") ||
+        (origin.sid &&
+          ["running", "finishing"].includes(live(origin.sid).status)))
+    )
+      return;
     if (origin.tid) clearArchiveFailure(origin.pid, origin.tid, true);
     locks.current.add(k);
     patchView(k, (o) => ({
@@ -3046,6 +3257,7 @@ function App() {
     }));
     try {
       let sid = origin.sid;
+      let submissionModel = origin.workingModel;
       const tid = origin.tid || (sid && live(sid).thread) || undefined;
       const draftPermission = tid
         ? undefined
@@ -3058,6 +3270,7 @@ function App() {
           draftPermission,
         );
         sid = opened.id;
+        submissionModel = opened.workingModel;
         patchView(k, (o) => ({
           ...o,
           sid,
@@ -3075,6 +3288,14 @@ function App() {
         }
       }
       if (text !== undefined) {
+        if (hasImages && submissionModel?.userImages !== true)
+          throw Error(
+            translate(
+              "此模型尚未支持用户图片。请切换模型，或移除图片后发送文字。",
+              "User images are not supported by this model. Switch models, or remove images to send text.",
+              "此模型尚未支援使用者圖片。請切換模型，或移除圖片後傳送文字。",
+            ),
+          );
         const l = live(sid),
           inputId = crypto.randomUUID();
         const actual = sourceDraftKey({ ...origin, sid });
@@ -3107,6 +3328,7 @@ function App() {
           );
         if (input.isSteer)
           put(sid, previewSteer(live(sid), l.turn!, inputId, text));
+        const imageKeys = hasImages ? imageDrafts.reserve(k, sid, inputId) : [];
         deliveryWaiting.current.add(sid);
         try {
           await persistDelivery();
@@ -3126,10 +3348,12 @@ function App() {
               l.thread ? undefined : draftPermission,
               inputId,
               JSON.stringify([p.id, p.path, origin.key]),
+              imageKeys.length ? imageKeys : undefined,
             );
           if (skills?.length && !input.isSteer)
             submittedSkills.current.set(sid, { text, skills });
         } catch (error) {
+          imageDrafts.failed(sid, inputId);
           if (input.isSteer) put(sid, removePendingSteer(live(sid), inputId));
           setLocal((state) => recoverDelivery(state, sid, undefined, inputId));
           throw error;
@@ -3338,6 +3562,7 @@ function App() {
       deliveryTerminal.current.set(sid, { success, cancelled });
       return;
     }
+    imageDrafts.failed(sid); // Only still-unrecorded image input is retained for a deliberate retry.
     if (live(sid).failureKind !== "skills") steeredSkills.current.delete(sid);
     const owner = Object.values(viewRefs.current).find(
       (view) => view.sid === sid,
@@ -3655,6 +3880,7 @@ function App() {
           .filter((v) => v.pid === id)
           .map((v) => v.key),
       );
+      for (const key of deletedKeys) releaseImageKeys(imageDrafts.discard(key));
       setViews((old) =>
         Object.fromEntries(Object.entries(old).filter(([, v]) => v.pid !== id)),
       );
@@ -4103,6 +4329,21 @@ function App() {
         }
         draft={draft}
         draftSkills={ui.draftSkills?.[dk] ?? []}
+        imageRows={imageDrafts.rows(visibleView?.key ?? "")}
+        pickImages={() => prepareDraftImages("picker")}
+        addImages={(files) => prepareDraftImages(files)}
+        removeImage={(id) => {
+          if (visibleView)
+            releaseImageKeys(imageDrafts.remove(visibleView.key, id));
+        }}
+        reattachImage={async (ref) => {
+          const origin = visibleView?.key;
+          if (!origin) return false;
+          await prepareDraftImages({ ref });
+          return imageDrafts
+            .rows(origin)
+            .some((row) => row.image?.ref.id === ref && row.status === "ready");
+        }}
         sendKey={ui.sendKey ?? "enter"}
         followUp={ui.followUp ?? "steer"}
         showContext={ui.showContext !== false}
@@ -4492,6 +4733,9 @@ function App() {
                 archiveAction(projectId, threadId, false)
               }
               onDeleted={(projectId, threadId) => {
+                for (const view of Object.values(viewRefs.current))
+                  if (view.pid === projectId && view.tid === threadId)
+                    releaseImageKeys(imageDrafts.discard(view.key));
                 setViews((old) =>
                   Object.fromEntries(
                     Object.entries(old).filter(

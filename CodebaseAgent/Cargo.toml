@@ -24,6 +24,8 @@ futures = "0.3"
 genai = "0.6"
 hyper-util = { version = "0.1.20", default-features = false, features = ["client-proxy"] }
 ignore = "0.4"
+# User-selected raster preparation; no other image formats or threaded codecs.
+image = { version = "=0.25.10", default-features = false, features = ["jpeg"] }
 notify = "=8.2.1"
 oauth2 = { version = "=5.0.0", default-features = false }
 png = "=0.17.16"
@@ -51,6 +53,10 @@ unicode-segmentation = "1.12"
 fluent-bundle = "0.16"
 unic-langid = "0.9"
 jsonschema = { version = "0.64", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+# Atomic no-follow reads of owned image blobs.
+libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 restricted-execution-seatbelt = { path = "crates/restricted-execution-seatbelt" }

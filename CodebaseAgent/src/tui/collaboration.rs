@@ -1125,6 +1125,13 @@ fn snapshot_view(snapshot: &codebase_agent::ThreadDisplaySnapshot) -> RestoredSe
                 elapsed_ms: *elapsed_ms,
             },
             E::UserMessage(content) => R::UserMessage(content.clone()),
+            E::UserMessageWithImages {
+                content,
+                attachments,
+            } => R::UserMessageWithImages {
+                content: content.clone(),
+                attachments: attachments.clone(),
+            },
             E::CollaborationMessage(message) => R::CollaborationMessage(message.clone()),
             E::AssistantMessage { content, delivered } => R::AssistantMessage {
                 content: content.clone(),

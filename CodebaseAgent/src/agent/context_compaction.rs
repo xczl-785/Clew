@@ -9,7 +9,7 @@ struct ReplacementInput<'a> {
     efficacy_before_tokens: Option<u64>,
     establishes_new_context: bool,
     pending_collaboration: Vec<crate::collaboration_input::CollaborationMessage>,
-    retained_initial_input: Option<Vec<HistoryEntry>>,
+    initial_input_range: Option<std::ops::Range<usize>>,
     staged_skill_contexts: &'a [crate::skills::SkillContext],
 }
 
@@ -24,6 +24,7 @@ where
         turn_id: TurnId,
         prepared: &PreparedModelRequest,
         cancellation: &TurnCancellation,
+        user_images: &mut UserTurnImages,
     ) -> Result<crate::thread_store::CompactionReceipt, TurnError> {
         // Snapshot only already-recorded input. Messages arriving while the compactor
         // awaits remain queued and are recorded at the next normal boundary.
@@ -76,9 +77,13 @@ where
             .iter()
             .map(|message| message.model_content())
             .collect();
-        let summarized_history = request.history().iter().filter(|entry| {
-            !matches!(entry, crate::history::HistoryEntry::UserMessage(content) if preserved_content.contains(content))
-        }).cloned().collect();
+        // The current explicit visual input is retained verbatim. The compactor
+        // must neither pretend to see its pixels nor replace its unsummarized intent.
+        let preserved_image = user_images.preserved(request);
+        let summarized_history = request.history().iter().enumerate().filter(|(index, entry)| {
+            preserved_image.as_ref().is_none_or(|(preserved, _)| preserved != index)
+                && !matches!(entry, crate::history::HistoryEntry::UserMessage(content) if preserved_content.contains(content))
+        }).map(|(_, entry)| entry.clone()).collect();
         let compaction_source = ModelRequest::new(
             request.instructions().to_owned(),
             summarized_history,
@@ -125,11 +130,12 @@ where
                 efficacy_before_tokens,
                 establishes_new_context,
                 pending_collaboration,
-                retained_initial_input: None,
+                initial_input_range: None,
                 staged_skill_contexts: &[],
             },
             summary_result,
             cancellation,
+            user_images,
         )
         .await
     }
@@ -141,6 +147,7 @@ where
         staged_skill_contexts: &[crate::skills::SkillContext],
         prepared: &PreparedModelRequest,
         cancellation: &TurnCancellation,
+        user_images: &mut UserTurnImages,
     ) -> Result<bool, TurnError> {
         let (Some(policy), Some(estimated)) =
             (self.limits.token_context, prepared.estimated_tokens)
@@ -180,7 +187,7 @@ where
             .filter(|(index, _)| !unsampled_positions.contains(index))
             .map(|(_, entry)| entry.clone())
             .collect::<Vec<_>>();
-        let retained = history[initial_input_range].to_vec();
+        let retained = &history[initial_input_range.clone()];
         // If the new input itself cannot fit, do not spend an old model request.
         let only_current = self.model_request_from_history(
             retained
@@ -198,6 +205,17 @@ where
                         .map(HistoryEntry::SkillContext),
                 )
                 .collect(),
+        );
+        let only_current = reproject_images(
+            only_current,
+            &prepared.request,
+            user_images
+                .preserved(&prepared.request)
+                .and_then(|(index, _)| {
+                    initial_input_range
+                        .contains(&index)
+                        .then(|| (index, index - initial_input_range.start))
+                }),
         );
         if self
             .limits
@@ -326,11 +344,12 @@ where
                 efficacy_before_tokens: Some(estimated),
                 establishes_new_context: true,
                 pending_collaboration,
-                retained_initial_input: Some(retained),
+                initial_input_range: Some(initial_input_range),
                 staged_skill_contexts,
             },
             summary_result,
             cancellation,
+            user_images,
         )
         .await?;
         Ok(true)
@@ -341,6 +360,7 @@ where
         input: ReplacementInput<'_>,
         summary_result: Result<String, CompactionError>,
         cancellation: &TurnCancellation,
+        user_images: &mut UserTurnImages,
     ) -> Result<crate::thread_store::CompactionReceipt, TurnError> {
         let ReplacementInput {
             turn_id,
@@ -350,9 +370,10 @@ where
             efficacy_before_tokens,
             establishes_new_context,
             pending_collaboration,
-            retained_initial_input,
+            initial_input_range,
             staged_skill_contexts,
         } = input;
+        let preserved_image = user_images.preserved(request);
         let summary = match summary_result {
             Ok(summary) if !summary.trim().is_empty() => summary,
             Ok(_) => {
@@ -424,13 +445,21 @@ where
         if let Some(snapshot) = &world_state {
             replacement.push(HistoryEntry::WorldState(snapshot.full_update()));
         }
-        if let Some(input) = &retained_initial_input {
-            replacement.extend(input.iter().cloned());
-        }
+        let mut moved_image = None;
+        let retained_initial_input = initial_input_range.as_ref().map(|range| {
+            if let Some((old_index, _)) = &preserved_image
+                && range.contains(old_index)
+            {
+                moved_image = Some((*old_index, replacement.len() + *old_index - range.start));
+            }
+            let retained = request.history()[range.clone()].to_vec();
+            replacement.extend(retained.iter().cloned());
+            retained
+        });
         replacement.extend(
             pending_collaboration
                 .iter()
-                .map(|message| crate::history::HistoryEntry::UserMessage(message.model_content())),
+                .map(|message| HistoryEntry::UserMessage(message.model_content())),
         );
         replacement.extend(
             staged_skill_contexts
@@ -438,7 +467,21 @@ where
                 .cloned()
                 .map(HistoryEntry::SkillContext),
         );
-        let compacted_request = self.model_request_from_history(replacement);
+        // For downshift the original durable input is already in the retained slice.
+        // Ordinary compaction has no retained slice, and records a separate image tail.
+        let preserved_image = preserved_image.filter(|_| initial_input_range.is_none());
+        if let Some((old_index, input)) = &preserved_image {
+            moved_image = Some((*old_index, replacement.len()));
+            replacement.push(HistoryEntry::UserMessageWithImages {
+                content: input.content.clone(),
+                attachments: input.attachments.clone(),
+            });
+        }
+        let compacted_request = reproject_images(
+            self.model_request_from_history(replacement),
+            request,
+            moved_image,
+        );
         let compacted_bytes = compacted_request.encoded_size_bytes();
         let compacted_tokens = self.model.estimate_request_tokens(&compacted_request);
         if retained_initial_input.is_some() && compacted_tokens.is_none() {
@@ -545,12 +588,16 @@ where
                 world_state.clone(),
                 input.clone(),
             ),
-            None => thread_store.compact_with_skills_and_world_state(
+            None => thread_store.compact_with_skills_world_state_and_images(
                 summary.clone(),
                 establishes_new_context,
                 pending_collaboration.clone(),
                 skill_usage.clone(),
                 world_state.clone(),
+                preserved_image
+                    .iter()
+                    .map(|(_, input)| input.clone())
+                    .collect(),
             ),
         };
         let receipt = match commit {
@@ -573,18 +620,23 @@ where
         if let Some(snapshot) = world_state {
             self.history.append_world_state(snapshot.full_update());
         }
-        for entry in retained_initial_input.into_iter().flatten() {
-            match entry {
-                HistoryEntry::UserMessage(content) => self.history.append_user_message(content),
-                HistoryEntry::SkillContext(context) => self.history.append_skill_context(context),
-                _ => unreachable!("only initial user and skill context retained for downshift"),
-            }
+        if let Some(retained) = retained_initial_input {
+            crate::thread_store::append_pre_sampling_input(&mut self.history, retained);
         }
         for message in pending_collaboration {
             if let Some(inbox) = &self.collaboration_inbox {
                 inbox.recorded(&message.id, self.history.entries().len());
             }
             self.history.append_user_message(message.model_content());
+        }
+        if let Some((_, input)) = preserved_image {
+            self.history
+                .append_user_message_with_images(input.content, input.attachments);
+        }
+        // Do not update the live pixel owner's position until the checkpoint and
+        // in-memory replacement agree on the new occurrence.
+        if let Some((_, new_index)) = moved_image {
+            user_images.rebase(new_index);
         }
         self.token_anchor = None;
         self.pending_tool_prefix = None;
@@ -602,5 +654,24 @@ where
             },
         );
         Ok(receipt)
+    }
+}
+
+fn reproject_images(
+    target: ModelRequest,
+    source: &ModelRequest,
+    moved_image: Option<(usize, usize)>,
+) -> ModelRequest {
+    match moved_image {
+        Some((old_index, new_index)) => {
+            target.with_user_images(std::collections::HashMap::from([(
+                new_index,
+                source
+                    .user_images_at(old_index)
+                    .expect("verified source image")
+                    .to_vec(),
+            )]))
+        }
+        None => target,
     }
 }

@@ -8,12 +8,15 @@ pub struct TurnInput {
     id: String,
     content: String,
     skills: Vec<crate::skills::SkillSelection>,
+    images: Vec<crate::user_image::PreparedUserImage>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TurnInputError {
     EmptyId,
     EmptyContent,
+    TooManyImages,
+    ImageBytesExceeded,
 }
 
 impl TurnInput {
@@ -22,6 +25,7 @@ impl TurnInput {
             id: id.into(),
             content: content.into(),
             skills: Vec::new(),
+            images: Vec::new(),
         };
         if input.id.trim().is_empty() {
             return Err(TurnInputError::EmptyId);
@@ -31,6 +35,43 @@ impl TurnInput {
         }
         Ok(input)
     }
+    /// Explicit prepared media; ordinary text admission retains its existing contract.
+    pub fn with_attachments(
+        id: impl Into<String>,
+        content: impl Into<String>,
+        images: Vec<crate::user_image::PreparedUserImage>,
+    ) -> Result<Self, TurnInputError> {
+        let input = Self {
+            id: id.into(),
+            content: content.into(),
+            skills: Vec::new(),
+            images,
+        };
+        if input.id.trim().is_empty() {
+            return Err(TurnInputError::EmptyId);
+        }
+        if input.content.trim().is_empty() && input.images.is_empty() {
+            return Err(TurnInputError::EmptyContent);
+        }
+        if input.images.len() > crate::user_image::MAX_IMAGES_PER_INPUT {
+            return Err(TurnInputError::TooManyImages);
+        }
+        if input
+            .images
+            .iter()
+            .map(|image| image.bytes().len())
+            .sum::<usize>()
+            > crate::user_image::MAX_INPUT_IMAGE_BYTES
+        {
+            return Err(TurnInputError::ImageBytesExceeded);
+        }
+        Ok(input)
+    }
+
+    pub fn images(&self) -> &[crate::user_image::PreparedUserImage] {
+        &self.images
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -54,6 +95,7 @@ pub enum SteerError {
     ExpectedTurnMismatch { expected: TurnId, actual: TurnId },
     ActiveTurnNotSteerable { task_kind: super::TaskKind },
     DuplicateInput,
+    ImagesRequireNewTurn,
 }
 
 #[derive(Default)]
@@ -125,6 +167,9 @@ impl TurnInputHandle {
 
     /// Success acknowledges admission only, not persistence or model visibility.
     pub fn steer(&self, expected: TurnId, input: TurnInput) -> Result<TurnId, SteerError> {
+        if !input.images().is_empty() {
+            return Err(SteerError::ImagesRequireNewTurn);
+        }
         let mut state = self.state.lock().unwrap();
         let active = state
             .active

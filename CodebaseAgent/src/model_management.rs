@@ -281,12 +281,23 @@ pub(crate) struct ModelManagement {
 
 pub(crate) fn desktop_working_model(model: &ResolvedModel) -> serde_json::Value {
     // A display projection only: no auth, endpoint, scope digests, or config dump.
-    serde_json::json!({
+    let mut value = serde_json::json!({
         "profile": model.profile_name,
         "model": model.model,
         "name": model.display_name,
         "reasoning": model.reasoning,
-    })
+    });
+    if model.backend().provider().is_some_and(|provider| {
+        codebase_agent::ProductionModelConfig::supports_user_image_route(
+            provider,
+            model.access_settings().1,
+            model.endpoint(),
+            &model.model,
+        )
+    }) {
+        value["userImages"] = serde_json::Value::Bool(true);
+    }
+    value
 }
 
 impl ModelManagement {

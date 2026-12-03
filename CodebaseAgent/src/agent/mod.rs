@@ -20,6 +20,9 @@ mod diagnostics;
 mod mcp_images;
 mod model_sampling;
 mod turn_context;
+#[cfg(test)]
+mod user_image_tests;
+mod user_images;
 use tracing::Instrument;
 mod skills;
 mod tasks;
@@ -32,6 +35,7 @@ mod turn_preparation_tests;
 use context_limit::ContextLimit;
 use mcp_images::McpTurnImages;
 pub use turn_input::{SteerError, TurnInput, TurnInputError, TurnInputHandle};
+use user_images::UserTurnImages;
 
 const CODING_INSTRUCTIONS: &str = include_str!("../prompts/coding.md");
 const CANCELLED_TOOL_OUTPUT: &str = r#"{"error":{"code":"CallSkippedDueToCancellation","message":"tool call was not started because the turn was cancelled"}}"#;
@@ -93,6 +97,10 @@ pub enum RestoredConversationEntry {
         sequence: Option<u64>,
     },
     UserMessage(String),
+    UserMessageWithImages {
+        content: String,
+        attachments: Vec<crate::user_image::ImageAttachmentRef>,
+    },
     CollaborationMessage(crate::collaboration_input::CollaborationMessage),
     AssistantMessage {
         content: String,
@@ -679,6 +687,7 @@ pub enum RunObservation {
         turn_id: TurnId,
         input_id: String,
         content: String,
+        attachments: Vec<crate::user_image::ImageAttachmentRef>,
     },
     /// Public process text accepted with the complete response, before tool execution.
     AssistantProcessMessageCommitted {
@@ -1158,6 +1167,13 @@ where
                         HistoryEntry::UserMessage(content) => {
                             RestoredConversationEntry::UserMessage(content.clone())
                         }
+                        HistoryEntry::UserMessageWithImages {
+                            content,
+                            attachments,
+                        } => RestoredConversationEntry::UserMessageWithImages {
+                            content: content.clone(),
+                            attachments: attachments.clone(),
+                        },
                         HistoryEntry::SkillContext(context) => {
                             RestoredConversationEntry::UserMessage(context.model_content())
                         }
@@ -1209,6 +1225,13 @@ where
                         ThreadDisplayEntry::UserMessage(content) => {
                             RestoredConversationEntry::UserMessage(content.clone())
                         }
+                        ThreadDisplayEntry::UserMessageWithImages {
+                            content,
+                            attachments,
+                        } => RestoredConversationEntry::UserMessageWithImages {
+                            content: content.clone(),
+                            attachments: attachments.clone(),
+                        },
                         ThreadDisplayEntry::CollaborationMessage(message) => {
                             RestoredConversationEntry::CollaborationMessage(message.clone())
                         }
@@ -1353,6 +1376,7 @@ where
         step_sequence: &mut u64,
         initial_input_range: &mut Option<std::ops::Range<usize>>,
         mcp_images: &mut McpTurnImages,
+        user_images: &mut UserTurnImages,
     ) -> Result<tasks::TaskOutput, TurnError> {
         let (turn_id, cancellation, active, steerable) =
             (task.turn_id, task.cancellation, task.active, task.steerable);
@@ -1404,7 +1428,7 @@ where
                     self.refresh_authorized_skills(cancellation).await?;
                 }
                 for input in &pending {
-                    self.load_input_skills(turn_id, input, None, cancellation)
+                    self.load_input_skills(turn_id, input, None, cancellation, user_images)
                         .await?;
                 }
             }
@@ -1416,10 +1440,23 @@ where
             }
             self.record_collaboration_input(turn_id)?;
             let (plain, plain_estimate) = self.build_model_request()?;
+            let plain = self.user_image_request(plain, plain_estimate, user_images)?;
+            let plain_estimate = if plain.request.has_user_images() {
+                self.model.estimate_request_tokens(&plain.request)
+            } else {
+                plain_estimate
+            };
             if *step_sequence == 0
                 && let Some(input_range) = initial_input_range.take()
                 && self
-                    .try_downshift_compaction(turn_id, input_range, &[], &plain, cancellation)
+                    .try_downshift_compaction(
+                        turn_id,
+                        input_range,
+                        &[],
+                        &plain,
+                        cancellation,
+                        user_images,
+                    )
                     .await?
             {
                 use_compacted_request_once = true;
@@ -1435,7 +1472,8 @@ where
                 // Compaction only sees portable text and replaces the active
                 // history that owned these image companions.
                 mcp_images.discard_attachments();
-                self.compact_context(turn_id, &plain, cancellation).await?;
+                self.compact_context(turn_id, &plain, cancellation, user_images)
+                    .await?;
                 use_compacted_request_once = true;
                 continue;
             }
@@ -2028,29 +2066,58 @@ where
     }
 
     fn record_turn_input(&mut self, turn_id: TurnId, input: TurnInput) -> Result<(), TurnError> {
-        self.persist_event(
-            turn_id,
-            None,
-            if input.skills().is_empty() {
-                ThreadEvent::UserMessageSubmitted {
-                    input_id: input.id().to_owned(),
-                    content: input.content().to_owned(),
+        let attachments = if input.images().is_empty() {
+            Vec::new()
+        } else {
+            let store = self.thread_store.as_mut().ok_or_else(|| TurnError::Model {
+                kind: ModelErrorKind::RequestRejected,
+                reason: None,
+                diagnostic: "user image attachments require a persistent thread".into(),
+                facts: None,
+            })?;
+            match store.stage_user_images(input.images()) {
+                Ok(attachments) => attachments,
+                Err(error) => {
+                    // Started is already durable. Do not keep writing after a
+                    // staging I/O failure leaves this input uncommitted.
+                    self.persistence_failed = true;
+                    return Err(TurnError::ThreadStore(error));
                 }
-            } else {
-                ThreadEvent::SkillUserMessageSubmitted {
-                    input_id: input.id().to_owned(),
-                    content: input.content().to_owned(),
-                    selections: input.skills().to_vec(),
-                }
-            },
-        )?;
-        self.history.append_user_message(input.content());
+            }
+        };
+        let event = if !attachments.is_empty() {
+            ThreadEvent::ImageUserMessageSubmitted {
+                input_id: input.id().to_owned(),
+                content: input.content().to_owned(),
+                image_attachments: attachments.clone(),
+                selections: input.skills().to_vec(),
+            }
+        } else if input.skills().is_empty() {
+            ThreadEvent::UserMessageSubmitted {
+                input_id: input.id().to_owned(),
+                content: input.content().to_owned(),
+            }
+        } else {
+            ThreadEvent::SkillUserMessageSubmitted {
+                input_id: input.id().to_owned(),
+                content: input.content().to_owned(),
+                selections: input.skills().to_vec(),
+            }
+        };
+        self.persist_event(turn_id, None, event)?;
+        if attachments.is_empty() {
+            self.history.append_user_message(input.content());
+        } else {
+            self.history
+                .append_user_message_with_images(input.content(), attachments.clone());
+        }
         self.observe_run(RunObservation::UserMessageRecorded {
             thread_id: self.identity.thread_id.clone(),
             session_id: self.identity.session_id.clone(),
             turn_id,
             input_id: input.id().to_owned(),
             content: input.content().to_owned(),
+            attachments,
         });
         Ok(())
     }
@@ -2152,7 +2219,9 @@ where
 fn first_request_input(entry: &HistoryEntry) -> bool {
     matches!(
         entry,
-        HistoryEntry::UserMessage(_) | HistoryEntry::SkillContext(_)
+        HistoryEntry::UserMessage(_)
+            | HistoryEntry::UserMessageWithImages { .. }
+            | HistoryEntry::SkillContext(_)
     )
 }
 

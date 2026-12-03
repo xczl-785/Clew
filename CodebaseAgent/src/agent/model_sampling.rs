@@ -16,7 +16,7 @@ where
     ) -> Result<(ModelResponse, crate::history::AssistantState), TurnError> {
         let request = prepared.request;
         let request_tokens = prepared.estimated_tokens;
-        let has_mcp_images = request.has_mcp_images();
+        let has_images = request.has_mcp_images() || request.has_user_images();
         let timing = self.model_request_timing;
         let retry_policy = self.model_retry_policy;
         let collaboration_inbox = self.collaboration_inbox.clone();
@@ -144,7 +144,7 @@ where
         let (response, usage) = sample.into_parts();
         // Media usage still goes to the durable usage ledger below, but it
         // must never calibrate future portable-text context estimates.
-        if !has_mcp_images && let (Some(usage), Some(estimate)) = (usage, request_tokens) {
+        if !has_images && let (Some(usage), Some(estimate)) = (usage, request_tokens) {
             self.token_anchor = Some((usage, estimate));
         }
 
