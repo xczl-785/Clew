@@ -10,7 +10,7 @@
 - 逐层浏览每目录最多检查 400 项；搜索名称/相对路径最多检查 6,400 条、240 个目录，最多显示 24 个结果，忽略版本库内部目录，不递归扫描常见依赖目录。达到上限或目录不可读时明确标为结果不完整；不索引、不读正文、不查询 Git。
 - 预览限 UTF-8 文本/常见源文件 256 KiB，PNG/JPEG/GIF/WebP/BMP 5 MiB。Markdown 安全渲染、源码切换、本地相对链接复用相同文件读取边界；不会执行 HTML、加载远程图片或给外站链接开窗。PDF、Office、归档与其他不支持格式或超限文件只做身份／体积提示和显式系统定位，不打开文件关联。没有编辑、文件增删改、共享、自动监看或跨重启的标签持久化。
 
-- 新标签输入 `相对路径:行号`（例如 `src/main.rs:42`）并回车；用鼠标或方向键选搜索结果也带行目标。借鉴 [VS Code 的 file:line 定位](https://code.visualstudio.com/docs/configure/command-line) 和 [Codex 的 Go to Line](https://learn.chatgpt.com/docs/reference/commands)，不引入编辑器依赖。复用同一文件标签和原预览规则，查不到的多级相对路径可显式提交并由主进程报真实读取结果。目标按原始文本换行算，Markdown 切源码；不扩大读取上限，也不改 `open_in_cba`、编辑、对话链接、`@` 选择或 Git 差异。
+- 新标签输入 `相对路径:行号`（例如 `src/main.rs:42`）并回车；用鼠标或方向键选搜索结果也带行目标。同名或搜索只返回部分结果时，不把唯一可见的候选冒充全局唯一，需显式选择或输入正确相对路径。借鉴 [VS Code 的 file:line 定位](https://code.visualstudio.com/docs/configure/command-line) 和 [Codex 的 Go to Line](https://learn.chatgpt.com/docs/reference/commands)，不引入编辑器依赖。复用同一文件标签和原预览规则，查不到的多级相对路径可显式提交并由主进程报真实读取结果。目标按原始文本换行算，Markdown 切源码；不扩大读取上限，也不改 `open_in_cba`、编辑、对话链接、`@` 选择或 Git 差异。
 
 ## 复验
 

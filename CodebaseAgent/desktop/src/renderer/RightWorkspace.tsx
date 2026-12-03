@@ -840,6 +840,13 @@ function WorkspaceHome({
     files.find(
       (item) => item.path.normalize("NFC") === linePath.normalize("NFC"),
     );
+  const uniqueLineFile =
+    linePath &&
+    !search?.list?.limited &&
+    files.length === 1 &&
+    fileName(files[0].path).normalize("NFC") === linePath.normalize("NFC")
+      ? files[0]
+      : undefined;
   const exactRelativePath =
     linePath?.includes("/") &&
     linePath.split("/").every((part) => part && part !== "." && part !== "..")
@@ -863,12 +870,7 @@ function WorkspaceHome({
     else if (linePath && !invalidLine) {
       if (implicitLineFile) openFile(implicitLineFile.path);
       else if (exactRelativePath) openFile(exactRelativePath);
-      else if (
-        files.length === 1 &&
-        fileName(files[0].path).normalize("NFC") === linePath.normalize("NFC")
-      ) {
-        openFile(files[0].path);
-      }
+      else if (uniqueLineFile) openFile(uniqueLineFile.path);
     } else if (!invalidLine && !choice && files.length) openFile(files[0].path);
   };
   return (
@@ -995,7 +997,8 @@ function WorkspaceHome({
                 </small>
               ) : linePath &&
                 !implicitLineFile &&
-                files.length > 1 &&
+                !uniqueLineFile &&
+                files.length > 0 &&
                 !exactRelativePath ? (
                 <small role="status">
                   {t(

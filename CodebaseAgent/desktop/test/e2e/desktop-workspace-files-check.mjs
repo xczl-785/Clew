@@ -78,6 +78,15 @@ try {
   await writeFile(path.join(plain, "README.md"), markdown);
   await writeFile(path.join(plain, "notes", "跳转 示例.md"), lineText);
   await writeFile(path.join(plain, "second", "跳转 示例.md"), "# wrong file");
+  await mkdir(path.join(plain, "node_modules"));
+  await writeFile(
+    path.join(plain, "notes", "uncertain.txt"),
+    "visible candidate",
+  );
+  await writeFile(
+    path.join(plain, "node_modules", "uncertain.txt"),
+    "unscanned same name",
+  );
 
   await writeFile(
     path.join(plain, "notes", "中文 说明.txt"),
@@ -350,6 +359,15 @@ try {
   await entry("notes/跳转 示例.md").click();
   await assertLineVisible(142, "");
   assert.equal(await lineTab.count(), 1);
+  await jump("uncertain.txt:1", "notes/uncertain.txt");
+  assert.equal(
+    await active().getByTestId("workspace-home-input").count(),
+    1,
+    "one partial result is not verified unique",
+  );
+  await lookup().press("ArrowDown");
+  await lookup().press("Enter");
+  await assertLineVisible(1, "visible candidate");
   await jump("notes/跳转 示例.md:181", "notes/跳转 示例.md");
   await assertLineVisible(181, "");
   await jump("notes/跳转 示例.md:182", "notes/跳转 示例.md");
