@@ -40,6 +40,15 @@
   app-region: drag;
   user-select: none;
 }
+/* The workbench's top edge is quieter beneath the Windows caption; its
+ * vertical divider and the native drag/safe areas are unchanged. */
+:root[data-cba-window-chrome="inline"] .app.nav-on .conversation::before {
+  border-block-start-color: color-mix(
+    in srgb,
+    var(--workbench-rule) 50%,
+    transparent
+  );
+}
 /* Keep the sidebar switch in the strip, above the app headers, and preserve
  * the same DOM/keyboard owner in both docked and drawer layouts. */
 :root[data-cba-window-chrome="inline"] .app .sidebar-toggle {

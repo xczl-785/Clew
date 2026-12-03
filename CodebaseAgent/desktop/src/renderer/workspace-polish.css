@@ -19,8 +19,11 @@
   height: var(--desk-titlebar);
   gap: var(--desk-8);
   padding-inline: var(--desk-16);
-  border-color: var(--workbench-rule);
+  border-block-end-color: transparent;
   background: transparent;
+}
+.app.review-on .conversation .thread-head {
+  border-block-end-color: var(--workbench-rule);
 }
 @media (min-width: 751px) {
   .app.nav-on .sidebar.nav-workbench {

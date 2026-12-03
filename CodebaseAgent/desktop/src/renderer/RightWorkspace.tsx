@@ -10,15 +10,14 @@ type Page =
   { id: string; kind: "home" } | { id: string; kind: "changes" } | TurnReview;
 type Tabs = {
   items: Page[];
-  active: string;
+  active?: string;
   expanded: boolean;
   activation: number;
 };
 const home = { id: "home", kind: "home" } as const;
 const changes = { id: "changes", kind: "changes" } as const;
 const initial: Tabs = {
-  items: [home],
-  active: home.id,
+  items: [],
   expanded: false,
   activation: 0,
 };
@@ -62,7 +61,7 @@ export function useRightWorkspace(scope: string) {
     update((old) => {
       const i = old.items.findIndex((t) => t.id === id);
       const items = old.items.filter((t) => t.id !== id);
-      if (!items.length) return { ...initial, expanded: old.expanded };
+      if (!items.length) return initial;
       return {
         ...old,
         items,
@@ -84,6 +83,10 @@ export function useRightWorkspace(scope: string) {
   return {
     ...current,
     memory,
+    ensureHome: () =>
+      update((old) =>
+        old.items.length ? old : { ...old, items: [home], active: home.id },
+      ),
     openHome: () => open(home),
     openChanges: () => open(changes),
     openTurn: (report: TurnReview) => open(report),
@@ -119,7 +122,7 @@ export function RightWorkspace({
   const t = useI18n();
   const container = useRef<HTMLDialogElement>(null);
   const wasVisible = useRef(false);
-  const lastTab = useRef("");
+  const lastTab = useRef<string | undefined>(undefined);
   const wasExpanded = useRef(false);
   const lastActivation = useRef(-1);
   const id = useId();
@@ -169,10 +172,10 @@ export function RightWorkspace({
     workspace.activation,
     workspace.expanded,
   ]);
-  // When the selected tab closes (including by keyboard), keep the workspace
-  // usable without jumping back to the chat or selecting another project's tab.
+  // Focus the remaining tab; last-tab closure uses the panel's return-to-chat path.
   const closeTab = (id: string) => {
     workspace.closePage(id);
+    if (workspace.items.length === 1) return;
     requestAnimationFrame(() =>
       container.current
         ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')

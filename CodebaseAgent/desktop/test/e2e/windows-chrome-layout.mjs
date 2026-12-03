@@ -94,6 +94,33 @@ try {
       );
     }, patch);
   const box = (selector) => page.locator(selector).boundingBox();
+  const conversationEdge = () =>
+    page.locator(".conversation").evaluate((el) => {
+      const border = getComputedStyle(el, "::before");
+      const pixel = (color) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 1;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 1, 1);
+        return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+      };
+      return [
+        pixel(border.borderTopColor),
+        pixel(border.borderInlineStartColor),
+      ];
+    });
+  const chatHeader = () =>
+    page.locator(".thread-head").evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      return [
+        rect.y,
+        rect.height,
+        style.borderBottomWidth,
+        style.borderBottomColor,
+      ];
+    });
   const title = ".thread-head .title-block";
   const close = ".review-bar button:last-child";
   const actionGeometry = (selector) =>
@@ -126,6 +153,15 @@ try {
   assert.equal(await mode(), null);
   assert.equal((await box(".app")).y, 0);
   assert.notEqual(await drag(title), "drag");
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    const [top, side] = await conversationEdge();
+    assert.deepEqual(
+      top,
+      side,
+      "without Windows Overlay, the shell edge stays unchanged",
+    );
+  }
 
   await page.goto("https://cba-fixture.test/?cba-window=overlay");
   await page.addStyleTag({ content: css });
@@ -168,6 +204,39 @@ try {
   await page.setViewportSize({ width: 1330, height: 810 });
   await setOverlay({ visible: true });
 
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    const [top, side] = await conversationEdge();
+    assert(
+      side[3] > top[3] && top[3] > 0,
+      "only the top edge must have lower opacity",
+    );
+    const hidden = await chatHeader();
+    assert.deepEqual(hidden, [36, 48, "1px", "rgba(0, 0, 0, 0)"]);
+    await page.locator(".app").evaluate((app) => {
+      app.classList.add("review-on");
+      const panel = app.querySelector(".right-workspace");
+      panel.removeAttribute("data-expanded");
+      panel.show();
+    });
+    const inSplit = await chatHeader();
+    const bar = page.locator(".right-workspace-bar");
+    assert.deepEqual(inSplit.slice(0, 3), hidden.slice(0, 3));
+    assert.equal((await bar.boundingBox()).y, 36);
+    assert.equal((await bar.boundingBox()).height, 48);
+    assert.equal(
+      inSplit[3],
+      await bar.evaluate((el) => getComputedStyle(el).borderBottomColor),
+    );
+    assert.notEqual(inSplit[3], hidden[3]);
+    await page.locator(".app").evaluate((app) => {
+      app.classList.remove("review-on");
+      const panel = app.querySelector(".right-workspace");
+      panel.close();
+      panel.setAttribute("data-expanded", "true");
+    });
+    assert.deepEqual(await chatHeader(), hidden);
+  }
   await page.locator(".app").evaluate((app) => app.classList.add("review-on"));
   for (const colorScheme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme });

@@ -1703,7 +1703,10 @@ function App() {
   const workspaceScope = p && v ? JSON.stringify([p.id, p.path, v.key]) : "";
   const workspace = useRightWorkspace(workspaceScope);
   const rightOpen =
-    reviews && !!workspaceScope && rightScope === workspaceScope;
+    reviews &&
+    !!workspaceScope &&
+    rightScope === workspaceScope &&
+    workspace.items.length > 0;
   useEffect(() => {
     if (reviews && !rightOpen) setReviews(false);
   }, [reviews, rightOpen]);
@@ -1752,6 +1755,7 @@ function App() {
   );
   const revealWorkspace = () => {
     if (!workspaceScope) return;
+    workspace.ensureHome();
     if (!rightOpen)
       rightTrigger.current =
         document.activeElement instanceof HTMLElement
@@ -3865,8 +3869,8 @@ function App() {
         openTurnReview={
           workspaceScope
             ? (report) => {
-                workspace.openTurn(report);
                 revealWorkspace();
+                workspace.openTurn(report);
               }
             : undefined
         }
@@ -4005,8 +4009,8 @@ function App() {
         }}
         release={() => void release()}
         review={() => {
-          workspace.openChanges();
           revealWorkspace();
+          workspace.openChanges();
         }}
         openProject={() => void add()}
         openModelManagement={() => openSettings()}

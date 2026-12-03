@@ -27,6 +27,25 @@ const expand = () =>
 const exitExpanded = () =>
   panel().getByRole("button", { name: "退出全屏视图", exact: true });
 const code = () => panel().getByLabel("文件差异", { exact: true });
+const headerRule = () =>
+  page.locator(".conversation .thread-head").evaluate((e) => {
+    const r = e.getBoundingClientRect();
+    const css = getComputedStyle(e);
+    return [r.top, r.height, css.borderBottomWidth, css.borderBottomColor];
+  });
+const tabCloseReturnsToChat = async (title) => {
+  await closeTab(title).click();
+  await panel().waitFor({ state: "hidden", timeout: 2500 });
+  assert.equal(await panel().locator('[role="tab"]').count(), 0);
+  assert.equal(await composer().isVisible(), true);
+  await page.waitForFunction(
+    () =>
+      document.activeElement?.getAttribute("data-testid") ===
+      "right-workspace-toggle",
+    null,
+    { timeout: 2500 },
+  );
+};
 const repo = (file) => path.join(f.repo, file);
 const cases = [];
 function mark(name) {
@@ -100,6 +119,8 @@ try {
   await page.getByText(receipt, { exact: true }).waitFor();
   await composer().fill("unsent draft A");
   const toggle = by("right-workspace-toggle");
+  const closedHeader = await headerRule();
+  await shot("00-wide-workspace-hidden");
   await toggle.click();
   await active("新标签页").waitFor();
   assert.equal(
@@ -142,8 +163,13 @@ try {
     await by("right-workspace-conversation-title").textContent(),
     "Workspace scope A",
   );
-  await closeTab("新标签页").click();
+  await tabCloseReturnsToChat("新标签页");
+  assert.equal(await composer().inputValue(), "unsent draft A");
+  await toggle.click();
   await active("新标签页").waitFor();
+  assert.equal(await panel().locator('[role="tab"]').count(), 1);
+  assert.equal(await expand().isVisible(), true);
+  await expand().click();
   await exitExpanded().waitFor();
   // Open Settings through the live sidebar, then return to the same full view.
   await by("settings").click();
@@ -158,9 +184,21 @@ try {
     true,
   );
   assert.equal(await composer().inputValue(), "unsent draft A");
-  await closeTab("新标签页").click();
+  const splitHeader = await headerRule();
+  assert.deepEqual(splitHeader.slice(0, 3), closedHeader.slice(0, 3));
+  assert.equal(closedHeader[3], "rgba(0, 0, 0, 0)");
+  assert.notEqual(splitHeader[3], closedHeader[3]);
+  assert.equal(
+    splitHeader[3],
+    await panel()
+      .locator(".right-workspace-bar")
+      .evaluate((e) => getComputedStyle(e).borderBlockEndColor),
+  );
+  await tabCloseReturnsToChat("新标签页");
+  assert.deepEqual(await headerRule(), closedHeader);
+  await toggle.click();
   await active("新标签页").waitFor();
-  assert.equal(await panel().isVisible(), true);
+  assert.equal(await panel().locator('[role="tab"]').count(), 1);
   const handle = page.getByRole("separator", { name: "审阅面板宽度" });
   const width = await panel().evaluate((e) => e.offsetWidth);
   await handle.focus();
@@ -290,6 +328,22 @@ try {
   );
   assert.equal(await composer().inputValue(), beforeDraft);
   assert.deepEqual(await composer().boundingBox(), geometry);
+  await toggle.click();
+  await active("新标签页").waitFor();
+  await closeTab("更改").click();
+  await active("新标签页").waitFor();
+  await tabCloseReturnsToChat("新标签页");
+  assert.deepEqual(await composer().boundingBox(), geometry);
+  assert.equal(await composer().inputValue(), beforeDraft);
+  await toggle.click();
+  await active("新标签页").waitFor();
+  assert.equal(await panel().locator('[role="tab"]').count(), 1);
+  assert.equal(await panel().evaluate((d) => d.matches(":modal")), true);
+  await page.keyboard.press("Escape");
+  await panel().waitFor({ state: "hidden" });
+  mark(
+    "last tab closes split, enlarged and narrow workspaces; reopening creates precisely one home and preserves the draft and focus",
+  );
   await setView(1320, "light");
   if (!(await by("new-thread").first().isVisible()))
     await page.getByRole("button", { name: "切换侧栏", exact: true }).click();
