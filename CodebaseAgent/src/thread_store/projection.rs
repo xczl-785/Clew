@@ -1,12 +1,13 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::history::{
-    CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, InMemoryHistory, ProviderCallId,
+    CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, HistoryEntry, InMemoryHistory,
+    ProviderCallId,
 };
 
 use super::{
-    OUTCOME_UNKNOWN_CONTENT, ThreadDisplayEntry, ThreadEvent, ThreadRecord, ThreadStoreError,
-    ThreadToolCall, ensure_world_state_update, latest_world_state,
+    ModelContextTransition, OUTCOME_UNKNOWN_CONTENT, ThreadDisplayEntry, ThreadEvent, ThreadRecord,
+    ThreadStoreError, ThreadToolCall, ensure_world_state_update, latest_world_state,
 };
 
 pub(super) fn restore_history(
@@ -16,6 +17,7 @@ pub(super) fn restore_history(
     let mut history = origin.map_or_else(InMemoryHistory::new, |origin| origin.initial_history());
     let mut pending = Vec::new();
     let mut active_turn: Option<(String, u64)> = None;
+    let mut pre_sampling = false;
     let mut call_ids = HashMap::<(String, u64), CallId>::new();
     let mut next_call_id = 1;
     let mut responses_state_seen = false;
@@ -62,7 +64,8 @@ pub(super) fn restore_history(
             responses_state_seen = true;
         }
         match &record.event {
-            ThreadEvent::TurnStarted { .. } => {
+            ThreadEvent::TurnStarted { task_kind, .. } => {
+                pre_sampling = task_kind.is_regular();
                 if active_turn.is_some() {
                     return Err(ThreadStoreError::IncompleteTurn);
                 }
@@ -154,6 +157,17 @@ pub(super) fn restore_history(
                     return Err(ThreadStoreError::ResponsesCompactionUnsupported);
                 }
                 ensure_valid_checkpoint(record, *compacted_through_sequence, summary)?;
+                let retained =
+                    if *model_context == Some(ModelContextTransition::PreSamplingDownshift) {
+                        if !pre_sampling || active_turn.is_none() {
+                            return Err(ThreadStoreError::InvalidRecord);
+                        }
+                        pre_sampling = false;
+                        pre_sampling_input(&pending)?
+                    } else {
+                        pre_sampling = false;
+                        Vec::new()
+                    };
                 if model_context.is_some() {
                     let mut prefix = history.clone();
                     replay_turn(
@@ -193,6 +207,7 @@ pub(super) fn restore_history(
                 } else {
                     world_state_baseline = None;
                 }
+                append_pre_sampling_input(&mut history, retained);
                 if let ThreadEvent::WorldStateCompactionCheckpoint {
                     pending_collaboration,
                     ..
@@ -297,7 +312,7 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
             }
         }
         match &record.event {
-            ThreadEvent::TurnStarted { task_kind } => {
+            ThreadEvent::TurnStarted { task_kind, .. } => {
                 entries.push(ThreadDisplayEntry::TurnStarted {
                     task_kind: *task_kind,
                     session_id: record.session_id.clone().unwrap_or_default(),
@@ -413,6 +428,7 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
             ThreadEvent::WorldState { .. }
             | ThreadEvent::ThreadCreated { .. }
             | ThreadEvent::ModelUsageRecorded { .. }
+            | ThreadEvent::DownshiftUsageRecorded { .. }
             | ThreadEvent::SkillContexts { .. }
             | ThreadEvent::SkillsDiscoveryDirectory { .. } => {}
         }
@@ -466,6 +482,53 @@ pub(super) fn ensure_active_scope(
         return Err(ThreadStoreError::InvalidRecord);
     }
     Ok(())
+}
+
+/// What is kept verbatim at a pre-sampling checkpoint beyond its summary. Collaboration
+/// is retained with its own durable identity in the checkpoint, never duplicated here.
+pub(super) fn pre_sampling_input(
+    records: &[ThreadRecord],
+) -> Result<Vec<HistoryEntry>, ThreadStoreError> {
+    let mut retained = Vec::new();
+    for record in records {
+        if record.step_id.is_some() {
+            return Err(ThreadStoreError::InvalidRecord);
+        }
+        match &record.event {
+            ThreadEvent::UserMessage { content }
+            | ThreadEvent::UserMessageSubmitted { content, .. }
+            | ThreadEvent::SkillUserMessageSubmitted { content, .. }
+                if retained.is_empty() =>
+            {
+                retained.push(HistoryEntry::UserMessage(content.clone()));
+            }
+            ThreadEvent::SkillContexts { contexts }
+                if matches!(retained.first(), Some(HistoryEntry::UserMessage(_))) =>
+            {
+                retained.extend(contexts.iter().cloned().map(HistoryEntry::SkillContext));
+            }
+            ThreadEvent::CollaborationMessage { .. }
+            | ThreadEvent::DownshiftUsageRecorded { .. } => {}
+            _ => return Err(ThreadStoreError::InvalidRecord),
+        }
+    }
+    if retained.is_empty() {
+        return Err(ThreadStoreError::InvalidRecord);
+    }
+    Ok(retained)
+}
+
+pub(crate) fn append_pre_sampling_input(
+    history: &mut InMemoryHistory,
+    retained: Vec<HistoryEntry>,
+) {
+    for entry in retained {
+        match entry {
+            HistoryEntry::UserMessage(content) => history.append_user_message(content),
+            HistoryEntry::SkillContext(context) => history.append_skill_context(context),
+            _ => unreachable!("only pre-sampling input and skill contexts can be retained"),
+        }
+    }
 }
 
 fn replay_turn(
@@ -587,7 +650,8 @@ fn replay_turn(
                     .map_err(ThreadStoreError::InvalidHistory)?;
             }
             ThreadEvent::AssistantMessage { .. } if !include_assistant => {}
-            ThreadEvent::ModelUsageRecorded { .. } => {}
+            ThreadEvent::ModelUsageRecorded { .. } | ThreadEvent::DownshiftUsageRecorded { .. } => {
+            }
             ThreadEvent::AssistantMessage {
                 content,
                 assistant_state,

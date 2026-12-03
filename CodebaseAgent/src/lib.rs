@@ -40,13 +40,13 @@ pub use http_client::http_client_builder;
 
 pub use agent::{
     Agent, AgentLimits, AgentLimitsError, CompactionFailureReason, CompactionOutcome, ContentScope,
-    ContextTokenSource, EventSequence, FinalAnswer, HistoryOperation, ModelRequestTiming,
-    ModelRequestTimingError, ModelRetryPolicy, ModelRetryPolicyError, ObservationDeliveryError,
-    PreparedTurn, ProcessContent, RestoredContextState, RestoredConversationEntry,
-    RestoredSessionView, RunObservation, RunObserver, SessionId, SessionIdentity,
-    SessionIdentityError, SteerError, StepId, TaskKind, ThreadId, TokenContextPolicy, ToolOutcome,
-    TraceEvent, TraceRecord, TurnCancellation, TurnError, TurnFailureKind, TurnId, TurnInput,
-    TurnInputError, TurnInputHandle,
+    ContextTokenSource, DownshiftSource, EventSequence, FinalAnswer, HistoryOperation,
+    ModelRequestTiming, ModelRequestTimingError, ModelRetryPolicy, ModelRetryPolicyError,
+    ObservationDeliveryError, PreparedTurn, ProcessContent, RestoredContextState,
+    RestoredConversationEntry, RestoredSessionView, RunObservation, RunObserver, SessionId,
+    SessionIdentity, SessionIdentityError, SteerError, StepId, TaskKind, ThreadId,
+    TokenContextPolicy, ToolOutcome, TraceEvent, TraceRecord, TurnCancellation, TurnError,
+    TurnFailureKind, TurnId, TurnInput, TurnInputError, TurnInputHandle,
 };
 pub use compaction::{
     CODEX_COMPACTION_PROMPT, CompactionError, Compactor, ModelCompactor, NoCompactor,
@@ -75,9 +75,9 @@ pub use repository::{
     RepositoryPath,
 };
 pub use thread_store::{
-    CompactionReceipt, JsonlThreadStore, ThreadDisplayEntry, ThreadDisplaySnapshot,
-    ThreadHeaderSnapshot, ThreadInspection, ThreadPermissionStore, ThreadReadHandle,
-    ThreadRecoveryEvent, ThreadStoreError, ThreadToolCall,
+    CompactionReceipt, JsonlThreadStore, SampledModelContext, ThreadDisplayEntry,
+    ThreadDisplaySnapshot, ThreadHeaderSnapshot, ThreadInspection, ThreadPermissionStore,
+    ThreadReadHandle, ThreadRecoveryEvent, ThreadStoreError, ThreadToolCall,
 };
 pub use tools::{
     ManagedToolJob, NoTools, ScriptedTool, ToolAuthorizationFuture, ToolCallContext,

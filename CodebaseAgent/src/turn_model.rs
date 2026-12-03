@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 pub(crate) struct TurnModelState {
     pub snapshot: Arc<Mutex<ModelSnapshot>>,
     pub error: Arc<Mutex<Option<Text>>>,
+    pub previous: Arc<Mutex<Option<crate::app_config::ResolvedModel>>>,
 }
 
 impl TurnModelState {
@@ -18,6 +19,7 @@ impl TurnModelState {
         Self {
             snapshot: Arc::new(Mutex::new(snapshot)),
             error: Arc::default(),
+            previous: Arc::default(),
         }
     }
 }
@@ -115,6 +117,59 @@ impl TurnModelSource {
     }
 }
 
+/// Resolve precisely the existing previously used instance, not a model-label
+/// search or global preference. Never recover a removed account or cached key.
+pub(crate) fn resolve_downshift_source(
+    path: &Path,
+    old: &codebase_agent::SampledModelContext,
+    selected: &ModelSnapshot,
+    known_old: Option<&crate::app_config::ResolvedModel>,
+    startup: &AppConfig,
+    debug_compact: bool,
+    credentials: &impl CredentialStore,
+) -> Option<codebase_agent::DownshiftSource<ProductionModel>> {
+    if old.model.profile_name == selected.model.profile_name {
+        return None;
+    }
+    let settings = read_settings(path).ok()?;
+    let model = settings
+        .resolve_model_with_reasoning_text(&old.model.profile_name, &old.model.reasoning)
+        .ok()?
+        .with_accounts_root(crate::siwc_management::accounts_root(path));
+    let model = crate::apply_debug_model(model, debug_compact);
+    // SIWC may need to refresh/renew a protected account session. That is
+    // deliberately not part of the automatic, single-call API-key path.
+    if model.backend() == crate::app_config::ServiceBackend::ChatgptSiwc {
+        return None;
+    }
+    let validated = ModelSnapshot::prepare_with_credentials(model, credentials).ok()?;
+    if validated.saved_identity() != old.model {
+        return None;
+    }
+    if let Some(old_runtime) =
+        known_old.filter(|known| known.profile_name == old.model.profile_name)
+        && !old_runtime.same_runtime_settings(&validated.model)
+    {
+        return None;
+    }
+    let capacity = crate::execution_limits_for_model(startup, debug_compact, &validated.model)
+        .input_capacity_tokens()?;
+    // Don't reinterpret the previous route with a changed budget as though it
+    // were demonstrated by its earlier normal sample.
+    if capacity != old.input_capacity {
+        return None;
+    }
+    Some(codebase_agent::DownshiftSource {
+        model: ProductionModel::new_fixed_target(validated.config),
+        identity: codebase_agent::usage::UsageModelIdentity {
+            service: old.model.service_id.clone(),
+            model: old.model.model.clone(),
+        },
+        input_capacity: capacity,
+        deadline: validated.model.timing().deadline(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,6 +187,72 @@ mod tests {
             unreachable!()
         }
     }
+    #[test]
+    fn downshift_reuses_the_exact_instance_and_never_a_same_named_replacement() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.json");
+        let mut config = json!({"models":{"default_profile":"other", "services":{
+            "old": {"base_url":"http://127.0.0.1:18401/v1", "auth":{"type":"local_credential","reference":"fixture-key"}},
+            "other": {"base_url":"http://127.0.0.1:18402/v1", "auth":{"type":"none"}}},
+            "profiles":{"prior":{"service":"old","model":"same-model", "context_window_tokens":65536,
+                "max_output_tokens":1024,"output_reserve_tokens":1024,"compact_threshold_tokens":49152},
+                "other":{"service":"other","model":"same-model", "context_window_tokens":8192,
+                "max_output_tokens":1024,"output_reserve_tokens":1024,"compact_threshold_tokens":4096}}}});
+        let save = |config: &serde_json::Value| std::fs::write(&path, config.to_string()).unwrap();
+        save(&config);
+        let settings = read_settings(&path).unwrap();
+        let keys = Keys(Mutex::new("synthetic-old-key".into()));
+        let prepare = |profile| {
+            ModelSnapshot::prepare_with_credentials(
+                settings
+                    .resolve_model(Some(profile))
+                    .unwrap()
+                    .with_accounts_root(crate::siwc_management::accounts_root(&path)),
+                &keys,
+            )
+            .unwrap()
+        };
+        let prior = prepare("prior");
+        let selected = prepare("other");
+        let sampled = codebase_agent::SampledModelContext {
+            model: prior.saved_identity(),
+            input_capacity: 64512,
+        };
+        let resolve = |known| {
+            resolve_downshift_source(&path, &sampled, &selected, known, &settings, false, &keys)
+        };
+        assert_eq!(resolve(Some(&prior.model)).unwrap().identity.service, "old");
+        assert_eq!(resolve(None).unwrap().identity.service, "old");
+        config["models"]["services"]["old"]["base_url"] = json!("http://127.0.0.1:18403/v1");
+        save(&config);
+        assert!(
+            resolve(Some(&prior.model)).is_none(),
+            "live snapshot knows the original endpoint"
+        );
+        config["models"]["profiles"]["prior"]["service"] = json!("other");
+        save(&config);
+        assert!(
+            resolve(None).is_none(),
+            "never use a different service instance with the same model ID"
+        );
+        config["models"]["profiles"]["prior"]["service"] = json!("old");
+        save(&config);
+        *keys.0.lock().unwrap() = String::new();
+        assert!(
+            resolve(None).is_none(),
+            "never fall back on a revoked local credential"
+        );
+        config["models"]["profiles"]
+            .as_object_mut()
+            .unwrap()
+            .remove("prior");
+        save(&config);
+        assert!(
+            resolve(None).is_none(),
+            "missing prior profile cannot fall back to the default"
+        );
+    }
+
     #[test]
     fn new_turn_reads_changed_key_even_with_identical_file_and_never_falls_back_on_invalid_config()
     {

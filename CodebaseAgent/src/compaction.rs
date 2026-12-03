@@ -1,5 +1,5 @@
 use crate::history::HistoryEntry;
-use crate::model::{Model, ModelError, ModelRequest, ModelResponse};
+use crate::model::{Model, ModelError, ModelRequest, ModelResponse, TokenUsage};
 
 pub const CODEX_COMPACTION_PROMPT: &str = include_str!("prompts/compact.md");
 
@@ -46,14 +46,8 @@ impl<M> ModelCompactor<M> {
     }
 }
 
-impl<M> Compactor for ModelCompactor<M>
-where
-    M: Model + Send,
-{
-    fn establishes_new_model_context(&self) -> bool {
-        self.model.supports_new_context_compaction()
-    }
-    async fn compact(&mut self, request: &ModelRequest) -> Result<String, CompactionError> {
+impl<M: Model + Send> ModelCompactor<M> {
+    fn summary_request(&self, request: &ModelRequest) -> Result<ModelRequest, CompactionError> {
         if request.history().iter().any(|entry| {
             entry
                 .assistant_state()
@@ -72,26 +66,70 @@ where
         history.push(HistoryEntry::UserMessage(
             CODEX_COMPACTION_PROMPT.trim().to_owned(),
         ));
-        let compaction_request =
+        Ok(
             ModelRequest::new(request.instructions().to_owned(), history, Vec::new())
                 .with_instruction_context(request.instruction_context().cloned())
                 .with_cache_root_thread_id(request.cache_root_thread_id().map(str::to_owned))
-                .with_conversation_thread_id(request.conversation_thread_id().map(str::to_owned));
+                .with_conversation_thread_id(request.conversation_thread_id().map(str::to_owned)),
+        )
+    }
 
-        match self
-            .model
-            .sample(compaction_request)
-            .await
-            .and_then(crate::model::normalize_responses_reply)
-            .map(|(response, _)| response)
+    /// Send exactly one ordinary summary request after checking the proven source
+    /// model's own budget. The caller owns cancellation and accounting.
+    pub(crate) async fn compact_downshift_once(
+        &mut self,
+        source: &ModelRequest,
+        input_capacity: u64,
+        max_bytes: usize,
+    ) -> Result<(Result<String, CompactionError>, Option<TokenUsage>), CompactionError> {
+        let request = self.summary_request(source)?;
+        if request.encoded_size_bytes() > max_bytes
+            || self
+                .model
+                .estimate_request_tokens(&request)
+                .is_none_or(|count| count > input_capacity)
         {
-            Ok(ModelResponse::FinalText(summary)) => Ok(summary),
-            Ok(ModelResponse::WithState { .. }) => unreachable!("assistant state normalized"),
-            Ok(ModelResponse::ToolCalls(_)) => Err(CompactionError::Failed(
-                "the compaction model returned tool calls".to_owned(),
-            )),
-            Err(error) => Err(CompactionError::Model(error)),
+            return Err(CompactionError::Failed(
+                "the previous model cannot fit the summary request within its proven budget"
+                    .to_owned(),
+            ));
         }
+        let (response, usage) = self
+            .model
+            .sample_with_usage(request)
+            .await
+            .map_err(CompactionError::Model)?
+            .into_parts();
+        // Account an actual accepted provider sample even if its summary is unusable.
+        Ok((summary_text(response), usage))
+    }
+}
+
+impl<M: Model + Send> Compactor for ModelCompactor<M> {
+    fn establishes_new_model_context(&self) -> bool {
+        self.model.supports_new_context_compaction()
+    }
+    async fn compact(&mut self, request: &ModelRequest) -> Result<String, CompactionError> {
+        let request = self.summary_request(request)?;
+        let response = self
+            .model
+            .sample(request)
+            .await
+            .map_err(CompactionError::Model)?;
+        summary_text(response)
+    }
+}
+
+fn summary_text(response: ModelResponse) -> Result<String, CompactionError> {
+    match crate::model::normalize_responses_reply(response)
+        .map_err(CompactionError::Model)?
+        .0
+    {
+        ModelResponse::FinalText(summary) => Ok(summary),
+        ModelResponse::WithState { .. } => unreachable!("assistant state normalized"),
+        ModelResponse::ToolCalls(_) => Err(CompactionError::Failed(
+            "the compaction model returned tool calls".to_owned(),
+        )),
     }
 }
 
@@ -106,6 +144,72 @@ mod tests {
             self.0 = Some(request);
             Ok(ModelResponse::final_text("summary"))
         }
+    }
+
+    struct MeteredSummary {
+        calls: usize,
+        estimate: Option<u64>,
+    }
+
+    impl Model for MeteredSummary {
+        async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
+            panic!("the downshift must use the metered request")
+        }
+
+        async fn sample_with_usage(
+            &mut self,
+            request: ModelRequest,
+        ) -> Result<crate::model::ModelSample, ModelError> {
+            self.calls += 1;
+            assert!(request.tools().is_empty());
+            assert_eq!(request.history().len(), 2);
+            assert!(
+                matches!(&request.history()[1], HistoryEntry::UserMessage(text)
+                if text == CODEX_COMPACTION_PROMPT.trim())
+            );
+            Ok(crate::model::ModelSample::new(
+                ModelResponse::final_text("summary"),
+                Some(TokenUsage::with_cached(90, Some(7), 4)),
+            ))
+        }
+
+        fn estimate_request_tokens(&self, _: &ModelRequest) -> Option<u64> {
+            self.estimate
+        }
+    }
+
+    #[tokio::test]
+    async fn downshift_summary_checks_old_budget_and_returns_its_reported_usage() {
+        let source = ModelRequest::new(
+            "summary purpose".into(),
+            vec![HistoryEntry::UserMessage("old input".into())],
+            vec![],
+        );
+        for (estimate, capacity, byte_capacity) in [
+            (None, 100, usize::MAX),
+            (Some(101), 100, usize::MAX),
+            (Some(90), 100, 1),
+        ] {
+            let mut compactor = ModelCompactor::new(MeteredSummary { calls: 0, estimate });
+            assert!(
+                compactor
+                    .compact_downshift_once(&source, capacity, byte_capacity)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(compactor.into_model().calls, 0);
+        }
+        let mut compactor = ModelCompactor::new(MeteredSummary {
+            calls: 0,
+            estimate: Some(90),
+        });
+        let (result, usage) = compactor
+            .compact_downshift_once(&source, 100, usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(result.unwrap(), "summary");
+        assert_eq!(usage, Some(TokenUsage::with_cached(90, Some(7), 4)));
+        assert_eq!(compactor.into_model().calls, 1);
     }
 
     #[tokio::test]

@@ -1,6 +1,18 @@
 //! Shared context compaction; the Agent retains candidate, checkpoint and trace ownership.
 use super::*;
 
+struct ReplacementInput<'a> {
+    turn_id: TurnId,
+    request: &'a ModelRequest,
+    before_bytes: usize,
+    before_tokens: Option<u64>,
+    efficacy_before_tokens: Option<u64>,
+    establishes_new_context: bool,
+    pending_collaboration: Vec<crate::collaboration_input::CollaborationMessage>,
+    retained_initial_input: Option<Vec<HistoryEntry>>,
+    staged_skill_contexts: &'a [crate::skills::SkillContext],
+}
+
 impl<M, T, C> Agent<M, T, C>
 where
     M: Model + Send,
@@ -104,6 +116,243 @@ where
         if cancellation.is_cancelled() {
             return Err(TurnError::Cancelled);
         }
+        self.commit_compaction_summary(
+            ReplacementInput {
+                turn_id,
+                request,
+                before_bytes: request_bytes,
+                before_tokens: request_tokens,
+                efficacy_before_tokens,
+                establishes_new_context,
+                pending_collaboration,
+                retained_initial_input: None,
+                staged_skill_contexts: &[],
+            },
+            summary_result,
+            cancellation,
+        )
+        .await
+    }
+
+    pub(super) async fn try_downshift_compaction(
+        &mut self,
+        turn_id: TurnId,
+        initial_input_range: std::ops::Range<usize>,
+        staged_skill_contexts: &[crate::skills::SkillContext],
+        prepared: &PreparedModelRequest,
+        cancellation: &TurnCancellation,
+    ) -> Result<bool, TurnError> {
+        let (Some(policy), Some(estimated)) =
+            (self.limits.token_context, prepared.estimated_tokens)
+        else {
+            return Ok(false);
+        };
+        let capacity = policy.input_capacity();
+        if estimated <= capacity || initial_input_range.start == 0 || self.thread_store.is_none() {
+            return Ok(false);
+        }
+        if cancellation.is_cancelled() {
+            return Err(TurnError::Cancelled);
+        }
+        let recorded = self
+            .collaboration_inbox
+            .as_ref()
+            .map_or_else(Vec::new, |inbox| inbox.recorded_unsampled_positions());
+        let unsampled_positions: std::collections::HashSet<_> =
+            recorded.iter().map(|(index, _)| *index).collect();
+        let live_ids = recorded
+            .iter()
+            .map(|(_, message)| message.id.as_str())
+            .collect();
+        if self
+            .thread_store
+            .as_ref()
+            .is_some_and(|store| store.has_unmatched_collaboration(&live_ids))
+        {
+            return Ok(false);
+        }
+        let pending_collaboration: Vec<_> =
+            recorded.into_iter().map(|(_, message)| message).collect();
+        let history = self.history.entries();
+        let prefix = history[..initial_input_range.start]
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !unsampled_positions.contains(index))
+            .map(|(_, entry)| entry.clone())
+            .collect::<Vec<_>>();
+        let retained = history[initial_input_range].to_vec();
+        // If the new input itself cannot fit, do not spend an old model request.
+        let only_current = self.model_request_from_history(
+            retained
+                .iter()
+                .cloned()
+                .chain(pending_collaboration.iter().map(
+                    |message: &crate::collaboration_input::CollaborationMessage| {
+                        HistoryEntry::UserMessage(message.model_content())
+                    },
+                ))
+                .chain(
+                    staged_skill_contexts
+                        .iter()
+                        .cloned()
+                        .map(HistoryEntry::SkillContext),
+                )
+                .collect(),
+        );
+        if self
+            .limits
+            .context_limit
+            .exceeded_by(&only_current)
+            .is_some()
+            || self
+                .model
+                .estimate_request_tokens(&only_current)
+                .is_none_or(|count| count > capacity)
+        {
+            return Ok(false);
+        }
+        let Some(previous) = self
+            .thread_store
+            .as_ref()
+            .filter(|store| store.subagent_origin().is_none())
+            .and_then(|store| store.last_sampled_model())
+            .filter(|model| model.input_capacity > capacity)
+        else {
+            return Ok(false);
+        };
+        let Some(models) = self.downshift_source.as_mut() else {
+            return Ok(false);
+        };
+        if previous.model.profile_name == (models.current)().model.profile_name {
+            return Ok(false);
+        }
+        let Some(source) = (models.previous)(previous, capacity) else {
+            return Err(TurnError::CompactionFailed {
+                error: CompactionError::Failed(
+                    "the previous model's original configuration is no longer available".into(),
+                ),
+            });
+        };
+        if source.input_capacity <= capacity {
+            return Ok(false);
+        }
+        if prefix.iter().any(|entry| {
+            entry
+                .assistant_state()
+                .is_some_and(|state| state.responses.is_some())
+        }) && (!self.model.supports_new_context_compaction()
+            || !source.model.supports_new_context_compaction())
+        {
+            return Err(TurnError::CompactionFailed {
+                error: CompactionError::Failed(
+                    "ordered Responses history requires chain-preserving compaction on both models"
+                        .into(),
+                ),
+            });
+        }
+        if prefix.is_empty() {
+            return Ok(false);
+        }
+        // Never attach newly read instructions, tool definitions, images or any
+        // unsampled current inputs to the previous provider's implicit request.
+        let request = ModelRequest::new(String::new(), prefix, Vec::new())
+            .with_cache_root_thread_id(Some(self.prompt_cache_root_thread_id().to_owned()))
+            .with_conversation_thread_id(Some(self.identity.thread_id().as_str().to_owned()));
+        self.record_prepared_context(turn_id, prepared);
+        self.record_trace(
+            turn_id,
+            None,
+            TraceEvent::CompactionStarted {
+                history_entries: request.history().len(),
+                before_tokens: Some(estimated),
+                before_bytes: prepared.encoded_bytes,
+            },
+        );
+        let mut compactor = crate::ModelCompactor::new(source.model);
+        let operation = compactor.compact_downshift_once(
+            &request,
+            source.input_capacity,
+            self.limits.context_limit.limit_bytes(),
+        );
+        let timed = tokio::time::timeout(source.deadline, operation);
+        tokio::pin!(timed);
+        let result = tokio::select! {
+            biased;
+            () = cancellation.cancelled() => return Err(TurnError::Cancelled),
+            result = &mut timed => result.unwrap_or(Err(CompactionError::DeadlineExceeded)),
+        };
+        let summary_result = match result {
+            Ok((summary, usage)) => {
+                if let Some(usage) = usage {
+                    let sample = crate::usage::UsageSample {
+                        model: Some(source.identity),
+                        input_tokens: usage.input_tokens(),
+                        cached_input_tokens: usage.cached_input_tokens(),
+                        cache_write_input_tokens: usage.cache_write_input_tokens(),
+                        output_tokens: usage.output_tokens(),
+                    };
+                    self.persist_event(
+                        turn_id,
+                        None,
+                        ThreadEvent::DownshiftUsageRecorded {
+                            sample: sample.clone(),
+                        },
+                    )?;
+                    self.record_trace(
+                        turn_id,
+                        None,
+                        TraceEvent::ModelUsageMeasured {
+                            model: sample.model,
+                            input_tokens: sample.input_tokens,
+                            cached_input_tokens: sample.cached_input_tokens,
+                            cache_write_input_tokens: sample.cache_write_input_tokens,
+                            output_tokens: sample.output_tokens,
+                        },
+                    );
+                }
+                summary
+            }
+            Err(error) => Err(error),
+        };
+        if cancellation.is_cancelled() {
+            return Err(TurnError::Cancelled);
+        }
+        self.commit_compaction_summary(
+            ReplacementInput {
+                turn_id,
+                request: &prepared.request,
+                before_bytes: prepared.encoded_bytes,
+                before_tokens: Some(estimated),
+                efficacy_before_tokens: Some(estimated),
+                establishes_new_context: true,
+                pending_collaboration,
+                retained_initial_input: Some(retained),
+                staged_skill_contexts,
+            },
+            summary_result,
+            cancellation,
+        )
+        .await?;
+        Ok(true)
+    }
+
+    async fn commit_compaction_summary(
+        &mut self,
+        input: ReplacementInput<'_>,
+        summary_result: Result<String, CompactionError>,
+        cancellation: &TurnCancellation,
+    ) -> Result<crate::thread_store::CompactionReceipt, TurnError> {
+        let ReplacementInput {
+            turn_id,
+            request,
+            before_bytes: request_bytes,
+            before_tokens: request_tokens,
+            efficacy_before_tokens,
+            establishes_new_context,
+            pending_collaboration,
+            retained_initial_input,
+            staged_skill_contexts,
+        } = input;
         let summary = match summary_result {
             Ok(summary) if !summary.trim().is_empty() => summary,
             Ok(_) => {
@@ -175,14 +424,38 @@ where
         if let Some(snapshot) = &world_state {
             replacement.push(HistoryEntry::WorldState(snapshot.full_update()));
         }
+        if let Some(input) = &retained_initial_input {
+            replacement.extend(input.iter().cloned());
+        }
         replacement.extend(
             pending_collaboration
                 .iter()
                 .map(|message| crate::history::HistoryEntry::UserMessage(message.model_content())),
         );
+        replacement.extend(
+            staged_skill_contexts
+                .iter()
+                .cloned()
+                .map(HistoryEntry::SkillContext),
+        );
         let compacted_request = self.model_request_from_history(replacement);
         let compacted_bytes = compacted_request.encoded_size_bytes();
         let compacted_tokens = self.model.estimate_request_tokens(&compacted_request);
+        if retained_initial_input.is_some() && compacted_tokens.is_none() {
+            self.record_compaction_failed(
+                turn_id,
+                CompactionFailureReason::StillOverLimit,
+                request_tokens,
+                None,
+                request_bytes,
+                Some(compacted_bytes),
+            );
+            return Err(TurnError::CompactionFailed {
+                error: CompactionError::Failed(
+                    "the replacement budget could not be verified on the selected model".into(),
+                ),
+            });
+        }
         if let (Some(before_tokens), Some(after_tokens)) =
             (efficacy_before_tokens, compacted_tokens)
             && after_tokens >= before_tokens
@@ -264,13 +537,23 @@ where
                 ),
             });
         };
-        let receipt = match thread_store.compact_with_skills_and_world_state(
-            summary.clone(),
-            establishes_new_context,
-            pending_collaboration.clone(),
-            skill_usage.clone(),
-            world_state.clone(),
-        ) {
+        let commit = match &retained_initial_input {
+            Some(input) => thread_store.compact_downshift(
+                summary.clone(),
+                pending_collaboration.clone(),
+                skill_usage.clone(),
+                world_state.clone(),
+                input.clone(),
+            ),
+            None => thread_store.compact_with_skills_and_world_state(
+                summary.clone(),
+                establishes_new_context,
+                pending_collaboration.clone(),
+                skill_usage.clone(),
+                world_state.clone(),
+            ),
+        };
+        let receipt = match commit {
             Ok(receipt) => receipt,
             Err(error) => {
                 self.persistence_failed = true;
@@ -290,7 +573,17 @@ where
         if let Some(snapshot) = world_state {
             self.history.append_world_state(snapshot.full_update());
         }
+        for entry in retained_initial_input.into_iter().flatten() {
+            match entry {
+                HistoryEntry::UserMessage(content) => self.history.append_user_message(content),
+                HistoryEntry::SkillContext(context) => self.history.append_skill_context(context),
+                _ => unreachable!("only initial user and skill context retained for downshift"),
+            }
+        }
         for message in pending_collaboration {
+            if let Some(inbox) = &self.collaboration_inbox {
+                inbox.recorded(&message.id, self.history.entries().len());
+            }
             self.history.append_user_message(message.model_content());
         }
         self.token_anchor = None;

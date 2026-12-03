@@ -189,12 +189,13 @@ pub struct ConfiguredModel {
 
 impl ConfiguredModel {
     pub fn new(config: ConfiguredModelConfig) -> Self {
-        Self::new_with_redirects(config, true)
+        Self::new_with_transport_policy(config, true, false)
     }
 
-    pub(super) fn new_with_redirects(
+    pub(super) fn new_with_transport_policy(
         config: ConfiguredModelConfig,
         follow_redirects: bool,
+        no_retry: bool,
     ) -> Self {
         let url = reqwest::Url::parse(&config.base_url).expect("configuration validates URL");
         let mut transport = crate::http_client_builder()
@@ -202,6 +203,9 @@ impl ConfiguredModel {
             .read_timeout(config.read_timeout);
         if !follow_redirects {
             transport = transport.redirect(reqwest::redirect::Policy::none());
+        }
+        if no_retry {
+            transport = transport.retry(reqwest::retry::never());
         }
         // Local service traffic must stay local even when the machine uses a cloud proxy.
         if matches!(

@@ -52,6 +52,9 @@ trait SessionTask<M: Model + Send, T: ToolExecutor, C: Compactor>: Send {
     fn kind(&self) -> TaskKind;
     fn initial_input_id(&self) -> Option<&str>;
     fn accepts_steering(&self, has_inbox: bool) -> bool;
+    fn user_started(&self) -> bool {
+        false
+    }
     fn prepare(&self, agent: &mut Agent<M, T, C>) -> Result<(), TurnError>;
     fn run(
         self,
@@ -131,6 +134,9 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
     fn accepts_steering(&self, has_inbox: bool) -> bool {
         matches!(self, Self::Submitted { .. }) || has_inbox
     }
+    fn user_started(&self) -> bool {
+        !matches!(self, Self::Collaboration)
+    }
     fn prepare(&self, agent: &mut Agent<M, T, C>) -> Result<(), TurnError> {
         if let Some(session) = agent.skills_session() {
             session.clear_turn_authorization();
@@ -158,15 +164,20 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
             steerable,
             ..
         } = context;
+        let mut initial_prefix_len =
+            (!matches!(self, Self::Collaboration)).then_some(agent.history.entries().len());
         match self {
             Self::Submitted { input, committed } => {
                 agent.record_turn_input(turn_id, input.clone())?;
                 if let Some(committed) = committed {
                     committed(turn_id);
                 }
-                agent
-                    .load_input_skills(turn_id, &input, cancellation)
-                    .await?;
+                if agent
+                    .load_input_skills(turn_id, &input, initial_prefix_len, cancellation)
+                    .await?
+                {
+                    initial_prefix_len = None;
+                }
             }
             Self::Question(question) => {
                 agent.persist_event(
@@ -177,14 +188,18 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
                     },
                 )?;
                 agent.history.append_user_message(question.clone());
-                if let Ok(input) = TurnInput::new("host-question", question) {
-                    agent
-                        .load_input_skills(turn_id, &input, cancellation)
-                        .await?;
+                if let Ok(input) = TurnInput::new("host-question", question)
+                    && agent
+                        .load_input_skills(turn_id, &input, initial_prefix_len, cancellation)
+                        .await?
+                {
+                    initial_prefix_len = None;
                 }
             }
             Self::Collaboration => {}
         }
+        let mut initial_input_range =
+            initial_prefix_len.map(|start| start..agent.history.entries().len());
         let mut step_sequence = 0u64;
         // This task owns the entire live Turn, including late steering
         // re-entry. No companion survives task return, failure or drop.
@@ -192,7 +207,12 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
             McpTurnImages::new(agent.thread_store.is_some() && agent.model.supports_tool_images());
         loop {
             let answer = agent
-                .run_turn_steps(&mut context, &mut step_sequence, &mut mcp_images)
+                .run_turn_steps(
+                    &mut context,
+                    &mut step_sequence,
+                    &mut initial_input_range,
+                    &mut mcp_images,
+                )
                 .await?;
             if !steerable {
                 return Ok(answer);
@@ -343,7 +363,26 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
                 .begin(turn_id, task.initial_input_id(), steerable, task.kind());
         tracing::Span::current().record("turn_id", turn_id.value());
         let task_kind = task.kind();
-        self.persist_event(turn_id, None, ThreadEvent::TurnStarted { task_kind })?;
+        let sampled_model_context = if task.user_started()
+            && self
+                .thread_store
+                .as_ref()
+                .is_some_and(|store| store.subagent_origin().is_none())
+        {
+            self.downshift_source
+                .as_ref()
+                .map(|models| (models.current)())
+        } else {
+            None
+        };
+        self.persist_event(
+            turn_id,
+            None,
+            ThreadEvent::TurnStarted {
+                task_kind,
+                sampled_model_context,
+            },
+        )?;
         receipt.started = Some(turn_id);
         self.record_trace(turn_id, None, TraceEvent::TurnStarted { task_kind });
         let result = task

@@ -80,6 +80,88 @@ pub enum ThreadStoreError {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ModelContextTransition {
     NewContext,
+    PreSamplingDownshift,
+}
+
+/// The exact existing configured profile_instance and service_instance used for
+/// a durable ordinary model response. Never carries credentials or connection URLs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SampledModelContext {
+    pub model: crate::subagent_catalog::SavedModelIdentity,
+    pub input_capacity: u64,
+}
+
+impl SampledModelContext {
+    fn valid(&self) -> bool {
+        self.input_capacity > 0
+            && [
+                &self.model.profile_name,
+                &self.model.service_id,
+                &self.model.model,
+            ]
+            .iter()
+            .all(|id| !id.trim().is_empty())
+    }
+}
+
+#[derive(Debug, Default)]
+struct SampledModelProjection {
+    active_selection: Option<SampledModelContext>,
+    last_sampled: Option<SampledModelContext>,
+    unsampled_collaboration: HashSet<String>,
+}
+
+impl SampledModelProjection {
+    fn record(&mut self, record: &ThreadRecord) {
+        match &record.event {
+            ThreadEvent::TurnStarted {
+                sampled_model_context,
+                ..
+            } => {
+                self.active_selection = sampled_model_context
+                    .clone()
+                    .filter(SampledModelContext::valid);
+            }
+            ThreadEvent::FunctionCallBatch { .. }
+            | ThreadEvent::AssistantMessage { .. }
+            | ThreadEvent::AssistantMessageCommitted { .. }
+                if record.step_id.is_some_and(|step| step > 0) =>
+            {
+                // No authority from a selection alone, compaction, reviewer or a
+                // usage report. Unknown older ordinary samples clear stale authority.
+                self.last_sampled = self.active_selection.clone();
+                self.unsampled_collaboration.clear();
+            }
+            ThreadEvent::CollaborationMessage { message } => {
+                self.unsampled_collaboration.insert(message.id.clone());
+            }
+            ThreadEvent::WorldStateCompactionCheckpoint {
+                pending_collaboration,
+                ..
+            }
+            | ThreadEvent::SkillsCompactionCheckpoint {
+                pending_collaboration,
+                ..
+            }
+            | ThreadEvent::CollaborationCompactionCheckpoint {
+                pending_collaboration,
+                ..
+            } => {
+                self.unsampled_collaboration = pending_collaboration
+                    .iter()
+                    .map(|message| message.id.clone())
+                    .collect();
+            }
+            ThreadEvent::CompactionCheckpoint { .. } => self.unsampled_collaboration.clear(),
+            ThreadEvent::TurnCompleted { .. }
+            | ThreadEvent::TurnCancelled
+            | ThreadEvent::TurnFailed { .. }
+            | ThreadEvent::Interrupted { .. } => {
+                self.active_selection = None;
+            }
+            _ => {}
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -100,8 +182,9 @@ pub struct JsonlThreadStore {
     next_call_id: u64,
     responses_state_seen: bool,
     usage_snapshot: UsageSnapshot,
-    usage_samples: HashSet<(String, u64, u64)>,
+    usage_samples: HashSet<UsageKey>,
     active_turn: Option<(String, u64)>,
+    sampled_models: SampledModelProjection,
     #[cfg(test)]
     successful_appends_before_failure: Option<usize>,
     #[cfg(test)]
@@ -309,8 +392,13 @@ pub(crate) enum ThreadEvent {
     TurnStarted {
         #[serde(default, skip_serializing_if = "crate::TaskKind::is_regular")]
         task_kind: crate::TaskKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sampled_model_context: Option<SampledModelContext>,
     },
     ModelUsageRecorded {
+        sample: UsageSample,
+    },
+    DownshiftUsageRecorded {
         sample: UsageSample,
     },
     UserMessage {
@@ -383,6 +471,16 @@ pub(crate) enum ThreadEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model_context: Option<ModelContextTransition>,
     },
+}
+
+impl ThreadEvent {
+    fn usage_sample(&self) -> Option<(&UsageSample, bool)> {
+        match self {
+            Self::ModelUsageRecorded { sample } => Some((sample, false)),
+            Self::DownshiftUsageRecorded { sample } => Some((sample, true)),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -500,6 +598,7 @@ impl JsonlThreadStore {
             usage_snapshot: UsageSnapshot::default(),
             usage_samples: HashSet::new(),
             active_turn: None,
+            sampled_models: SampledModelProjection::default(),
             #[cfg(test)]
             successful_appends_before_failure: None,
             #[cfg(test)]
@@ -611,19 +710,19 @@ impl JsonlThreadStore {
             .iter()
             .fold(false, |seen, record| match &record.event {
                 ThreadEvent::WorldStateCompactionCheckpoint {
-                    model_context: Some(ModelContextTransition::NewContext),
+                    model_context: Some(_),
                     ..
                 }
                 | ThreadEvent::CompactionCheckpoint {
-                    model_context: Some(ModelContextTransition::NewContext),
+                    model_context: Some(_),
                     ..
                 }
                 | ThreadEvent::SkillsCompactionCheckpoint {
-                    model_context: Some(ModelContextTransition::NewContext),
+                    model_context: Some(_),
                     ..
                 }
                 | ThreadEvent::CollaborationCompactionCheckpoint {
-                    model_context: Some(ModelContextTransition::NewContext),
+                    model_context: Some(_),
                     ..
                 } => false,
                 ThreadEvent::FunctionCallBatch {
@@ -637,6 +736,10 @@ impl JsonlThreadStore {
                 } if assistant_state.responses.is_some() => true,
                 _ => seen,
             });
+        let mut sampled_models = SampledModelProjection::default();
+        for record in &virtual_records {
+            sampled_models.record(record);
+        }
         let mut store = Self {
             read_handle: ThreadReadHandle::new(
                 &path,
@@ -667,6 +770,7 @@ impl JsonlThreadStore {
             usage_snapshot,
             usage_samples,
             active_turn: None,
+            sampled_models,
             #[cfg(test)]
             successful_appends_before_failure: None,
             #[cfg(test)]
@@ -745,6 +849,17 @@ impl JsonlThreadStore {
     }
 
     /// Metering facts across the complete Thread, independent of compacted model History.
+    pub(crate) fn has_unmatched_collaboration(&self, live: &HashSet<&str>) -> bool {
+        self.sampled_models
+            .unsampled_collaboration
+            .iter()
+            .any(|id| !live.contains(id.as_str()))
+    }
+
+    pub(crate) fn last_sampled_model(&self) -> Option<&SampledModelContext> {
+        self.sampled_models.last_sampled.as_ref()
+    }
+
     pub fn usage_snapshot(&self) -> &UsageSnapshot {
         &self.usage_snapshot
     }
@@ -788,7 +903,7 @@ impl JsonlThreadStore {
         &mut self,
         summary: impl Into<String>,
     ) -> Result<CompactionReceipt, ThreadStoreError> {
-        self.validate_new_model_context()?;
+        self.validate_new_model_context(None)?;
         self.commit_compaction(
             summary.into(),
             Some(ModelContextTransition::NewContext),
@@ -796,11 +911,28 @@ impl JsonlThreadStore {
         )
     }
 
-    fn validate_new_model_context(&self) -> Result<(), ThreadStoreError> {
+    fn validate_new_model_context(
+        &self,
+        retained: Option<&[crate::HistoryEntry]>,
+    ) -> Result<(), ThreadStoreError> {
         let bytes = fs::read(&self.path).map_err(|error| ThreadStoreError::Io(error.kind()))?;
         let (mut records, valid_length) = parse_records(&bytes)?;
         if valid_length != bytes.len() {
             return Err(ThreadStoreError::InvalidRecord);
+        }
+        if let Some(retained) = retained {
+            // The tail is the live regular turn's input, with no ordinary model
+            // sample yet. Verify against the same bytes used for recovery checks.
+            let start = records.iter().rposition(|r| matches!(r.event, ThreadEvent::TurnStarted { task_kind, .. } if task_kind.is_regular()))
+                .ok_or(ThreadStoreError::InvalidRecord)?;
+            let scope = self
+                .active_turn
+                .as_ref()
+                .ok_or(ThreadStoreError::InvalidRecord)?;
+            ensure_active_scope(&records[start], Some(scope))?;
+            if projection::pre_sampling_input(&records[start + 1..])? != retained {
+                return Err(ThreadStoreError::InvalidRecord);
+            }
         }
         if let Some(repair) = find_incomplete_turn(&records[1..])? {
             if !repair.unresolved_call_ids.is_empty() {
@@ -819,7 +951,7 @@ impl JsonlThreadStore {
         pending: Vec<crate::collaboration_input::CollaborationMessage>,
     ) -> Result<CompactionReceipt, ThreadStoreError> {
         if new_context {
-            self.validate_new_model_context()?;
+            self.validate_new_model_context(None)?;
         } else if self.responses_state_seen {
             return Err(ThreadStoreError::ResponsesCompactionUnsupported);
         }
@@ -907,6 +1039,43 @@ impl JsonlThreadStore {
         skill_usage: crate::skills::SkillUsageManifest,
         world_state: Option<WorldStateSnapshot>,
     ) -> Result<CompactionReceipt, ThreadStoreError> {
+        self.commit_context_replacement(
+            summary,
+            new_context.then_some(ModelContextTransition::NewContext),
+            pending,
+            skill_usage,
+            world_state,
+            Vec::new(),
+        )
+    }
+
+    pub(crate) fn compact_downshift(
+        &mut self,
+        summary: String,
+        pending: Vec<crate::collaboration_input::CollaborationMessage>,
+        skill_usage: crate::skills::SkillUsageManifest,
+        world_state: Option<WorldStateSnapshot>,
+        retained: Vec<crate::HistoryEntry>,
+    ) -> Result<CompactionReceipt, ThreadStoreError> {
+        self.commit_context_replacement(
+            summary,
+            Some(ModelContextTransition::PreSamplingDownshift),
+            pending,
+            skill_usage,
+            world_state,
+            retained,
+        )
+    }
+
+    fn commit_context_replacement(
+        &mut self,
+        summary: String,
+        model_context: Option<ModelContextTransition>,
+        pending: Vec<crate::collaboration_input::CollaborationMessage>,
+        skill_usage: crate::skills::SkillUsageManifest,
+        world_state: Option<WorldStateSnapshot>,
+        retained: Vec<crate::HistoryEntry>,
+    ) -> Result<CompactionReceipt, ThreadStoreError> {
         if world_state
             .as_ref()
             .is_some_and(|state| !state.full_update().is_valid())
@@ -916,8 +1085,10 @@ impl JsonlThreadStore {
         if !skill_usage.is_valid() {
             return Err(ThreadStoreError::InvalidRecord);
         }
-        if new_context {
-            self.validate_new_model_context()?;
+        if model_context.is_some() {
+            let retained = (model_context == Some(ModelContextTransition::PreSamplingDownshift))
+                .then_some(retained.as_slice());
+            self.validate_new_model_context(retained)?;
         } else if self.responses_state_seen {
             return Err(ThreadStoreError::ResponsesCompactionUnsupported);
         }
@@ -930,7 +1101,7 @@ impl JsonlThreadStore {
             ThreadEvent::WorldStateCompactionCheckpoint {
                 compacted_through_sequence,
                 summary: summary.clone(),
-                model_context: new_context.then_some(ModelContextTransition::NewContext),
+                model_context,
                 pending_collaboration: pending.clone(),
                 skill_usage: skill_usage.clone(),
                 world_state: world_state.clone(),
@@ -940,13 +1111,13 @@ impl JsonlThreadStore {
                 ThreadEvent::CompactionCheckpoint {
                     compacted_through_sequence,
                     summary: summary.clone(),
-                    model_context: new_context.then_some(ModelContextTransition::NewContext),
+                    model_context,
                 }
             } else {
                 ThreadEvent::CollaborationCompactionCheckpoint {
                     compacted_through_sequence,
                     summary: summary.clone(),
-                    model_context: new_context.then_some(ModelContextTransition::NewContext),
+                    model_context,
                     pending_collaboration: pending.clone(),
                 }
             }
@@ -954,7 +1125,7 @@ impl JsonlThreadStore {
             ThreadEvent::SkillsCompactionCheckpoint {
                 compacted_through_sequence,
                 summary: summary.clone(),
-                model_context: new_context.then_some(ModelContextTransition::NewContext),
+                model_context,
                 pending_collaboration: pending.clone(),
                 skill_usage: skill_usage.clone(),
             }
@@ -966,6 +1137,7 @@ impl JsonlThreadStore {
             self.restored_history
                 .append_world_state(snapshot.full_update());
         }
+        projection::append_pre_sampling_input(&mut self.restored_history, retained);
         for message in pending {
             self.restored_history
                 .append_user_message(message.model_content());
@@ -1030,6 +1202,7 @@ impl JsonlThreadStore {
             ThreadEvent::SkillsCompactionCheckpoint { .. } => "skills_compaction_checkpoint",
             ThreadEvent::TurnStarted { .. } => "turn_started",
             ThreadEvent::ModelUsageRecorded { .. } => "model_usage_recorded",
+            ThreadEvent::DownshiftUsageRecorded { .. } => "downshift_usage_recorded",
             ThreadEvent::UserMessage { .. } => "user_message",
             ThreadEvent::UserMessageSubmitted { .. } => "user_message_submitted",
             ThreadEvent::CollaborationMessage { .. } => "collaboration_message",
@@ -1094,8 +1267,15 @@ impl JsonlThreadStore {
         {
             return Err(ThreadStoreError::InvalidRecord);
         }
-        let usage_key = if let ThreadEvent::ModelUsageRecorded { sample } = &event {
-            let key = usage_identity(session_id.as_deref(), turn_id, step_id, sample)?;
+        let usage_key = if let Some((sample, downshift)) = event.usage_sample() {
+            if downshift
+                && self.active_turn.as_ref().is_none_or(|(session, turn)| {
+                    session_id.as_deref() != Some(session.as_str()) || turn_id != Some(*turn)
+                })
+            {
+                return Err(ThreadStoreError::InvalidRecord);
+            }
+            let key = usage_identity(session_id.as_deref(), turn_id, step_id, sample, downshift)?;
             if self.usage_samples.contains(&key) {
                 return Err(ThreadStoreError::InvalidRecord);
             }
@@ -1223,6 +1403,7 @@ impl JsonlThreadStore {
         self.read_handle.publish(encoded.len() as u64);
         self.writer = Some(writer);
         self.next_sequence += 1;
+        self.sampled_models.record(&record);
         match &record.event {
             ThreadEvent::TurnStarted { .. } => {
                 self.active_turn = record.session_id.clone().zip(record.turn_id);
@@ -1236,7 +1417,7 @@ impl JsonlThreadStore {
             }
             _ => {}
         }
-        if let ThreadEvent::ModelUsageRecorded { sample } = &record.event {
+        if let Some((sample, _)) = record.event.usage_sample() {
             self.usage_snapshot.record(sample.clone());
             self.usage_samples
                 .insert(usage_key.expect("usage record has a validated identity"));
@@ -1244,16 +1425,16 @@ impl JsonlThreadStore {
         if matches!(
             &record.event,
             ThreadEvent::WorldStateCompactionCheckpoint {
-                model_context: Some(ModelContextTransition::NewContext),
+                model_context: Some(_),
                 ..
             } | ThreadEvent::CompactionCheckpoint {
-                model_context: Some(ModelContextTransition::NewContext),
+                model_context: Some(_),
                 ..
             } | ThreadEvent::SkillsCompactionCheckpoint {
-                model_context: Some(ModelContextTransition::NewContext),
+                model_context: Some(_),
                 ..
             } | ThreadEvent::CollaborationCompactionCheckpoint {
-                model_context: Some(ModelContextTransition::NewContext),
+                model_context: Some(_),
                 ..
             }
         ) {
@@ -1267,21 +1448,26 @@ impl JsonlThreadStore {
     }
 }
 
+type UsageKey = (String, u64, Option<u64>);
+
 fn usage_identity(
     session_id: Option<&str>,
     turn_id: Option<u64>,
     step_id: Option<u64>,
     sample: &UsageSample,
-) -> Result<(String, u64, u64), ThreadStoreError> {
+    downshift: bool,
+) -> Result<UsageKey, ThreadStoreError> {
     let session = session_id
         .filter(|id| !id.trim().is_empty())
         .ok_or(ThreadStoreError::InvalidRecord)?;
     let turn = turn_id
         .filter(|id| *id > 0)
         .ok_or(ThreadStoreError::InvalidRecord)?;
-    let step = step_id
-        .filter(|id| *id > 0)
-        .ok_or(ThreadStoreError::InvalidRecord)?;
+    if (downshift && (step_id.is_some() || sample.model.is_none()))
+        || (!downshift && step_id.is_none_or(|id| id == 0))
+    {
+        return Err(ThreadStoreError::InvalidRecord);
+    }
     if sample
         .model
         .as_ref()
@@ -1289,12 +1475,12 @@ fn usage_identity(
     {
         return Err(ThreadStoreError::InvalidRecord);
     }
-    Ok((session.to_owned(), turn, step))
+    Ok((session.to_owned(), turn, step_id))
 }
 
 fn restore_usage(
     records: &[ThreadRecord],
-) -> Result<(UsageSnapshot, HashSet<(String, u64, u64)>), ThreadStoreError> {
+) -> Result<(UsageSnapshot, HashSet<UsageKey>), ThreadStoreError> {
     let mut snapshot = UsageSnapshot::default();
     snapshot.history_incomplete = !matches!(
         records.first().map(|r| &r.event),
@@ -1305,12 +1491,13 @@ fn restore_usage(
     );
     let mut samples = HashSet::new();
     for record in records {
-        if let ThreadEvent::ModelUsageRecorded { sample } = &record.event {
+        if let Some((sample, downshift)) = record.event.usage_sample() {
             let key = usage_identity(
                 record.session_id.as_deref(),
                 record.turn_id,
                 record.step_id,
                 sample,
+                downshift,
             )?;
             if !samples.insert(key) {
                 return Err(ThreadStoreError::InvalidRecord);
@@ -1619,6 +1806,7 @@ fn unresolved_call_ids(
             ThreadEvent::WorldState { .. }
             | ThreadEvent::UserMessage { .. }
             | ThreadEvent::ModelUsageRecorded { .. }
+            | ThreadEvent::DownshiftUsageRecorded { .. }
             | ThreadEvent::SkillContexts { .. }
             | ThreadEvent::SkillUserMessageSubmitted { .. }
             | ThreadEvent::UserMessageSubmitted { .. }
@@ -1773,7 +1961,7 @@ mod task_kind_tests {
                 crate::TaskKind::Regular
             };
             assert!(
-                matches!(start.event, ThreadEvent::TurnStarted { task_kind } if task_kind == expected)
+                matches!(start.event, ThreadEvent::TurnStarted { task_kind, .. } if task_kind == expected)
             );
             let wire = serde_json::to_value(&start).unwrap();
             if expected == crate::TaskKind::Regular {
@@ -1783,7 +1971,7 @@ mod task_kind_tests {
             }
             let (parsed, _) = parse_records(format!("{}\n", wire).as_bytes()).unwrap();
             assert!(
-                matches!(parsed[0].event, ThreadEvent::TurnStarted { task_kind } if task_kind == expected)
+                matches!(parsed[0].event, ThreadEvent::TurnStarted { task_kind, .. } if task_kind == expected)
             );
         }
     }

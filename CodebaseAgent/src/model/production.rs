@@ -1407,23 +1407,33 @@ pub enum ProductionModel {
 }
 impl ProductionModel {
     pub fn new(config: ProductionModelConfig) -> Self {
-        Self::new_with_redirects(config, true)
+        Self::new_with_transport_policy(config, true, false)
     }
 
-    /// For the Desktop's confirmed one-shot probe only. Normal sessions keep
-    /// their existing HTTP policy; an approved endpoint cannot redirect this probe.
+    /// A one-shot request may not redirect or retry to another target. Ordinary
+    /// sessions retain their existing HTTP behavior.
+    pub fn new_fixed_target(config: ProductionModelConfig) -> Self {
+        Self::new_with_transport_policy(config, false, true)
+    }
+
     pub fn new_desktop_probe(config: ProductionModelConfig) -> Self {
-        Self::new_with_redirects(config, false)
+        Self::new_with_transport_policy(config, false, false)
     }
 
-    fn new_with_redirects(config: ProductionModelConfig, follow_redirects: bool) -> Self {
+    fn new_with_transport_policy(
+        config: ProductionModelConfig,
+        follow_redirects: bool,
+        no_retry: bool,
+    ) -> Self {
         match config {
             ProductionModelConfig::Custom(config) => Self::Custom(
-                ConfiguredModel::new_with_redirects(config, follow_redirects),
+                ConfiguredModel::new_with_transport_policy(config, follow_redirects, no_retry),
             ),
-            ProductionModelConfig::Sdk(config) => {
-                Self::Sdk(SdkModel::new_with_redirects(config, follow_redirects))
-            }
+            ProductionModelConfig::Sdk(config) => Self::Sdk(SdkModel::new_with_transport_policy(
+                config,
+                follow_redirects,
+                no_retry,
+            )),
             ProductionModelConfig::Siwc(config) => Self::Siwc(super::SiwcModel::new(config)),
         }
     }
@@ -1500,14 +1510,19 @@ pub struct SdkModel {
     config: ConfiguredModelConfig,
 }
 impl SdkModel {
-    fn new_with_redirects(config: SdkModelConfig, follow_redirects: bool) -> Self {
+    fn new_with_transport_policy(
+        config: SdkModelConfig,
+        follow_redirects: bool,
+        no_retry: bool,
+    ) -> Self {
         let url = reqwest::Url::parse(&config.transport.base_url).expect("validated SDK URL");
-        Self::with_transport_url(config, follow_redirects, url)
+        Self::with_transport_url(config, follow_redirects, no_retry, url)
     }
 
     fn with_transport_url(
         config: SdkModelConfig,
         follow_redirects: bool,
+        no_retry: bool,
         url: reqwest::Url,
     ) -> Self {
         let SdkModelConfig {
@@ -1530,6 +1545,9 @@ impl SdkModel {
         let mut http = http_builder();
         if !follow_redirects {
             http = http.redirect(reqwest::redirect::Policy::none());
+        }
+        if no_retry {
+            http = http.retry(reqwest::retry::never());
         }
         // Redirects must never move an image-bearing body, even if reqwest would
         // drop authorization. Ordinary text requests keep the existing client.

@@ -182,7 +182,7 @@ impl TokenContextPolicy {
         })
     }
 
-    fn input_capacity(self) -> u64 {
+    pub fn input_capacity(self) -> u64 {
         self.context_window_tokens - self.output_reserve_tokens
     }
 }
@@ -208,6 +208,10 @@ impl AgentLimits {
 
     pub fn max_parallel_tool_calls(self) -> usize {
         self.max_parallel_tool_calls
+    }
+
+    pub fn input_capacity_tokens(self) -> Option<u64> {
+        self.token_context.map(TokenContextPolicy::input_capacity)
     }
 
     pub fn max_model_request_bytes(self) -> usize {
@@ -793,6 +797,22 @@ pub struct PreparedTurn<M, C> {
 type TurnPreparation<M, C> =
     Box<dyn FnMut() -> Result<Option<PreparedTurn<M, C>>, ModelError> + Send>;
 
+/// The still-authorized prior model, reconstructed by the application host.
+pub struct DownshiftSource<M> {
+    pub model: M,
+    pub identity: crate::usage::UsageModelIdentity,
+    pub input_capacity: u64,
+    pub deadline: std::time::Duration,
+}
+
+struct DownshiftModels<M> {
+    current: Box<dyn Fn() -> crate::thread_store::SampledModelContext + Send>,
+    previous: Box<
+        dyn FnMut(&crate::thread_store::SampledModelContext, u64) -> Option<DownshiftSource<M>>
+            + Send,
+    >,
+}
+
 pub struct Agent<M, T = NoTools, C = NoCompactor> {
     collaboration_inbox: Option<crate::collaboration_input::CollaborationInbox>,
     turn_input: TurnInputHandle,
@@ -814,6 +834,7 @@ pub struct Agent<M, T = NoTools, C = NoCompactor> {
     thread_store: Option<JsonlThreadStore>,
     compactor: C,
     turn_preparation: Option<TurnPreparation<M, C>>,
+    downshift_source: Option<DownshiftModels<M>>,
     token_anchor: Option<(TokenUsage, u64)>,
     pending_tool_prefix: Option<Vec<crate::world_state::WorldStateToolDeclaration>>,
     persistence_failed: bool,
@@ -851,6 +872,7 @@ where
             thread_store: None,
             compactor: NoCompactor,
             turn_preparation: None,
+            downshift_source: None,
             token_anchor: None,
             pending_tool_prefix: None,
             persistence_failed: false,
@@ -890,6 +912,7 @@ where
             thread_store: None,
             compactor: NoCompactor,
             turn_preparation: None,
+            downshift_source: None,
             token_anchor: None,
             pending_tool_prefix: None,
             persistence_failed: false,
@@ -925,6 +948,7 @@ where
             thread_store: self.thread_store,
             compactor: self.compactor,
             turn_preparation: self.turn_preparation,
+            downshift_source: self.downshift_source,
             token_anchor: self.token_anchor,
             pending_tool_prefix: self.pending_tool_prefix,
             persistence_failed: self.persistence_failed,
@@ -1013,6 +1037,7 @@ where
             thread_store: self.thread_store,
             compactor,
             turn_preparation: None,
+            downshift_source: self.downshift_source,
             token_anchor: self.token_anchor,
             pending_tool_prefix: self.pending_tool_prefix,
             persistence_failed: self.persistence_failed,
@@ -1027,6 +1052,25 @@ where
         preparation: impl FnMut() -> Result<Option<PreparedTurn<M, C>>, ModelError> + Send + 'static,
     ) -> Self {
         self.turn_preparation = Some(Box::new(preparation));
+        self
+    }
+
+    /// Bind a lazy, host-owned prior-model resolver. It is consulted only when an
+    /// ordinary first request is measured above the selected model's hard budget.
+    pub fn with_downshift_source(
+        mut self,
+        current: impl Fn() -> crate::thread_store::SampledModelContext + Send + 'static,
+        previous: impl FnMut(
+            &crate::thread_store::SampledModelContext,
+            u64,
+        ) -> Option<DownshiftSource<M>>
+        + Send
+        + 'static,
+    ) -> Self {
+        self.downshift_source = Some(DownshiftModels {
+            current: Box::new(current),
+            previous: Box::new(previous),
+        });
         self
     }
 
@@ -1307,6 +1351,7 @@ where
         &mut self,
         task: &mut tasks::TaskContext<'_>,
         step_sequence: &mut u64,
+        initial_input_range: &mut Option<std::ops::Range<usize>>,
         mcp_images: &mut McpTurnImages,
     ) -> Result<tasks::TaskOutput, TurnError> {
         let (turn_id, cancellation, active, steerable) =
@@ -1359,7 +1404,8 @@ where
                     self.refresh_authorized_skills(cancellation).await?;
                 }
                 for input in &pending {
-                    self.load_input_skills(turn_id, input, cancellation).await?;
+                    self.load_input_skills(turn_id, input, None, cancellation)
+                        .await?;
                 }
             }
             if self
@@ -1370,6 +1416,15 @@ where
             }
             self.record_collaboration_input(turn_id)?;
             let (plain, plain_estimate) = self.build_model_request()?;
+            if *step_sequence == 0
+                && let Some(input_range) = initial_input_range.take()
+                && self
+                    .try_downshift_compaction(turn_id, input_range, &[], &plain, cancellation)
+                    .await?
+            {
+                use_compacted_request_once = true;
+                continue;
+            }
             if self.should_auto_compact(
                 *step_sequence,
                 use_compacted_request_once,
@@ -1966,8 +2021,8 @@ where
                     message: message.clone(),
                 },
             )?;
+            inbox.recorded(&message.id, self.history.entries().len());
             self.history.append_user_message(message.model_content());
-            inbox.recorded(&message.id);
         }
         Ok(())
     }
@@ -3372,6 +3427,7 @@ mod tests {
             thread_store: None,
             compactor: NoCompactor,
             turn_preparation: None,
+            downshift_source: None,
             token_anchor: None,
             pending_tool_prefix: None,
             persistence_failed: false,
@@ -3439,6 +3495,7 @@ mod tests {
             thread_store: None,
             compactor: NoCompactor,
             turn_preparation: None,
+            downshift_source: None,
             token_anchor: None,
             pending_tool_prefix: None,
             persistence_failed: false,

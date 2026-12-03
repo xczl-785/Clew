@@ -60,6 +60,7 @@ fn accepted_world_state_survives_success_failure_cancellation_and_interruption_w
                 None,
                 ThreadEvent::TurnStarted {
                     task_kind: crate::TaskKind::Regular,
+                    sampled_model_context: None,
                 },
             )
             .unwrap();
@@ -103,6 +104,7 @@ fn administrative_compaction_and_repeated_checkpoints_preserve_full_world_state(
             None,
             ThreadEvent::TurnStarted {
                 task_kind: crate::TaskKind::Regular,
+                sampled_model_context: None,
             },
         )
         .unwrap();
@@ -133,6 +135,7 @@ fn administrative_compaction_and_repeated_checkpoints_preserve_full_world_state(
             None,
             ThreadEvent::TurnStarted {
                 task_kind: crate::TaskKind::Regular,
+                sampled_model_context: None,
             },
         )
         .unwrap();
@@ -246,6 +249,7 @@ fn partial_checkpoint_write_keeps_old_state_and_requires_reopen() {
             None,
             ThreadEvent::TurnStarted {
                 task_kind: crate::TaskKind::Regular,
+                sampled_model_context: None,
             },
         )
         .unwrap();
@@ -287,7 +291,8 @@ fn partial_checkpoint_write_keeps_old_state_and_requires_reopen() {
             2,
             None,
             ThreadEvent::TurnStarted {
-                task_kind: crate::TaskKind::Regular
+                task_kind: crate::TaskKind::Regular,
+                sampled_model_context: None,
             }
         ),
         Err(ThreadStoreError::Io(ErrorKind::BrokenPipe))
@@ -315,6 +320,7 @@ fn live_world_state_requires_the_current_active_turn() {
             None,
             ThreadEvent::TurnStarted {
                 task_kind: crate::TaskKind::Regular,
+                sampled_model_context: None,
             },
         )
         .unwrap();
@@ -339,6 +345,7 @@ fn partial_world_state_write_does_not_advance_the_store_snapshot() {
             None,
             ThreadEvent::TurnStarted {
                 task_kind: crate::TaskKind::Regular,
+                sampled_model_context: None,
             },
         )
         .unwrap();
@@ -383,6 +390,7 @@ fn malformed_world_state_is_rejected_during_write_and_recovery() {
             None,
             ThreadEvent::TurnStarted {
                 task_kind: crate::TaskKind::Regular,
+                sampled_model_context: None,
             },
         )
         .unwrap();
@@ -430,6 +438,7 @@ fn world_state_recovery_rejects_missing_and_mismatched_turn_scope() {
                 None,
                 ThreadEvent::TurnStarted {
                     task_kind: crate::TaskKind::Regular,
+                    sampled_model_context: None,
                 },
             )
             .unwrap();
@@ -456,6 +465,7 @@ fn world_state_cannot_advance_an_unannounced_section_in_memory_or_recovery() {
             None,
             ThreadEvent::TurnStarted {
                 task_kind: crate::TaskKind::Regular,
+                sampled_model_context: None,
             },
         )
         .unwrap();
@@ -533,6 +543,7 @@ fn declared_removal_and_checkpoint_reset_restore_consistently() {
             None,
             ThreadEvent::TurnStarted {
                 task_kind: crate::TaskKind::Regular,
+                sampled_model_context: None,
             },
         )
         .unwrap();
@@ -603,6 +614,7 @@ fn tool_catalog_delta_replays_and_rejects_unreported_changes() {
             None,
             ThreadEvent::TurnStarted {
                 task_kind: crate::TaskKind::Regular,
+                sampled_model_context: None,
             },
         )
         .unwrap();

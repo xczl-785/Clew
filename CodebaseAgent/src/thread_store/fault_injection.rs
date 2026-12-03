@@ -98,6 +98,7 @@ mod tests {
                     None,
                     ThreadEvent::TurnStarted {
                         task_kind: crate::TaskKind::Regular,
+                        sampled_model_context: None,
                     },
                 )
                 .unwrap();

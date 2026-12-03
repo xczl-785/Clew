@@ -48,7 +48,7 @@ fn fixture_model(
     // official config, and both HTTP clients use their actual production policies.
     let url = reqwest::Url::parse(&format!("{base}/")).unwrap();
     assert_eq!(url.host_str(), Some("127.0.0.1"));
-    ProductionModel::Sdk(SdkModel::with_transport_url(config, true, url))
+    ProductionModel::Sdk(SdkModel::with_transport_url(config, true, false, url))
 }
 
 fn png_fixture() -> VerifiedMcpImage {

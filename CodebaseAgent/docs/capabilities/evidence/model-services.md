@@ -119,3 +119,10 @@
 - `src/model_runtime.rs::SessionFactory::bind_turn_model`、`main.rs`及`subagent_tools/recovery_tests.rs`：主/子及恢复路径接入，恢复原profile采用当前模型，历史保留。
 - `src/model_management.rs`的lifecycle测试、`app_config.rs`的disconnected_sdk/hidden_service测试及`src/tui/provider_configuration.rs`：清认证、关联删除、可见性、版本确认及三语入口。
 - `src/approvals.rs::turn_reviewer_tests`：更新一个Session reviewer不改变共享策略版本、其他Session reviewer或pending请求。
+
+## 缩窗轮前压缩
+
+- `cargo test --locked --test model_downshift --test model_downshift_stdio`：内存切换和同一 Thread 冷恢复；真实 Mac Rust stdio 加回环替身可从两个同名模型的独立实例看见「旧普通 → 旧摘要 → 新普通」，不是按显示名或第三实例路由。断言旧摘要不含本轮原文/显式 Skill，新模型包含一次原文及摘要；真实日志归属旧实例的用量且没有虚构 Step。
+- 功能夹具覆盖旧模型失败、拒绝、取消、无须压缩、组合仍过窗、多个已落盘工具回执无重播，同文协作身份、只因本轮输入才超窗、旧模型失败后用户改用宽窗口及现有手动压缩继续。`src/turn_model.rs` 定向覆盖失效凭据、删除 profile、同名实例替换、会话内已知旧端点改动；不请求真实服务。
+- 已知对照：[开放 Codex 89461ea 轮前流程](https://github.com/openai/codex/blob/89461ea6833832b0551ce24ee32205824d5c108d/codex-rs/core/src/session/turn.rs)及[同版本回归](https://github.com/openai/codex/blob/89461ea6833832b0551ce24ee32205824d5c108d/codex-rs/core/tests/suite/compact.rs)，借鉴「上一模型摘要、本轮输入另保留」时序，不引入其远端压缩。
+- 未用真实模型、凭据、费用、Electron 或 Windows；本地替身不代表实网摘要质量、真实 tokenizer 或计价。向后读取旧历史有效；旧日志缺完整上一身份不能补造。

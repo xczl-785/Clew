@@ -51,16 +51,17 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         &mut self,
         turn_id: TurnId,
         input: &TurnInput,
+        initial_prefix_len: Option<usize>,
         cancellation: &TurnCancellation,
-    ) -> Result<(), TurnError> {
+    ) -> Result<bool, TurnError> {
         let Some(session) = self.skills_session() else {
-            return Ok(());
+            return Ok(false);
         };
         let selections = session
             .select_input(input.content(), input.skills())
             .map_err(TurnError::from)?;
         if selections.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         let worker_session = session.clone();
         let prepared: PreparedSkills = self
@@ -72,30 +73,31 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         if cancellation.is_cancelled() {
             return Err(TurnError::Cancelled);
         }
-        let mut history = self.history.entries().to_vec();
-        history.extend(
-            prepared
-                .contexts
-                .iter()
-                .cloned()
-                .map(HistoryEntry::SkillContext),
-        );
-        self.validate_skill_request().map_err(TurnError::from)?;
-        let request = self.model_request(history).map_err(TurnError::from)?;
-        let candidate = PreparedModelRequest {
-            encoded_bytes: request.encoded_size_bytes(),
-            estimated_tokens: self
-                .model
-                .estimate_request_tokens(&request)
-                .map(|estimate| {
-                    self.token_anchor.map_or(estimate, |(observed, baseline)| {
-                        observed
-                            .input_tokens()
-                            .saturating_add(estimate.saturating_sub(baseline))
-                    })
-                }),
-            request,
-        };
+        let mut candidate = self.skill_input_request(&prepared.contexts)?;
+        let mut compacted = false;
+        if let Some(prefix) = initial_prefix_len
+            && self
+                .limits
+                .token_context
+                .zip(candidate.estimated_tokens)
+                .is_some_and(|(policy, tokens)| tokens > policy.input_capacity())
+        {
+            let initial_input = prefix..self.history.entries().len();
+            self.record_collaboration_input(turn_id)?;
+            candidate = self.skill_input_request(&prepared.contexts)?;
+            compacted = self
+                .try_downshift_compaction(
+                    turn_id,
+                    initial_input,
+                    &prepared.contexts,
+                    &candidate,
+                    cancellation,
+                )
+                .await?;
+            if compacted {
+                candidate = self.skill_input_request(&prepared.contexts)?;
+            }
+        }
         self.check_request_capacity(turn_id, &candidate)?;
         // The entire group fits before persistence; permission follows durable acceptance.
         self.persist_event(
@@ -118,7 +120,31 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
                 count: prepared.contexts.len(),
             },
         );
-        Ok(())
+        Ok(compacted)
+    }
+
+    fn skill_input_request(
+        &self,
+        contexts: &[crate::skills::SkillContext],
+    ) -> Result<PreparedModelRequest, TurnError> {
+        let mut history = self.history.entries().to_vec();
+        history.extend(contexts.iter().cloned().map(HistoryEntry::SkillContext));
+        self.validate_skill_request().map_err(TurnError::from)?;
+        let request = self.model_request(history).map_err(TurnError::from)?;
+        Ok(PreparedModelRequest {
+            encoded_bytes: request.encoded_size_bytes(),
+            estimated_tokens: self
+                .model
+                .estimate_request_tokens(&request)
+                .map(|estimate| {
+                    self.token_anchor.map_or(estimate, |(observed, baseline)| {
+                        observed
+                            .input_tokens()
+                            .saturating_add(estimate.saturating_sub(baseline))
+                    })
+                }),
+            request,
+        })
     }
 
     pub(super) async fn refresh_authorized_skills(
