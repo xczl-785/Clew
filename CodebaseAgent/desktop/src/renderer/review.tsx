@@ -133,15 +133,11 @@ export function ReviewPane({
   project,
   active,
   position,
-  selectedTarget,
-  onSelectedTarget,
   onNote,
 }: {
   project: Project;
   active: boolean;
   position: ReviewPosition;
-  selectedTarget?: { path: string };
-  onSelectedTarget: () => void;
   onNote?: (s: string) => boolean;
 }) {
   const tx = useExecutionText();
@@ -200,13 +196,6 @@ export function ReviewPane({
   useEffect(() => {
     Object.assign(position, { file, range, note, showFiles, wrap });
   }, [position, file, range, note, showFiles, wrap]);
-
-  useEffect(() => {
-    if (selectedTarget) {
-      select(selectedTarget.path);
-      onSelectedTarget();
-    }
-  }, [selectedTarget]);
 
   function keepDraft() {
     if (!note?.body.trim()) return false;

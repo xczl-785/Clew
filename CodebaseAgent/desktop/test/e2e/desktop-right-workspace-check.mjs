@@ -210,13 +210,9 @@ try {
     "wide fullscreen uses the remaining grid with live sidebar, settings return, explicit exit and original draft; split still resizes",
   );
 
-  await panel()
-    .getByRole("searchbox", { name: "查找改动文件" })
-    .fill("untracked-large");
-  await panel()
-    .getByRole("button", { name: "untracked-large.txt", exact: true })
-    .click();
+  await panel().getByRole("button", { name: "更改", exact: true }).click();
   await active("更改").waitFor();
+  await selectedFile("untracked-large.txt").click();
   await code().waitFor();
   assert.equal(
     await selectedFile("untracked-large.txt").getAttribute("aria-pressed"),
@@ -280,7 +276,7 @@ try {
     "workspace feedback incorrectly sent the draft",
   );
   mark(
-    "full-screen Escape returns to split focus with current tab and diff scroll; change search and scoped draft feedback work",
+    "full-screen Escape returns to split focus with current tab and diff scroll; Changes launcher, file selection in review and scoped draft feedback work",
   );
 
   // Split → overlay must leave conversation geometry/draft and approvals safe.

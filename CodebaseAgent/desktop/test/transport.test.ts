@@ -23,6 +23,7 @@ import {
   previewAddress,
   publicPreviewIP,
 } from "../src/main/browser-preview-url.ts";
+import { workspaceHomeAddress } from "../src/renderer/workspace-home-address.ts";
 import { checkedWebLink } from "../src/main/web-link.ts";
 import { sameProject } from "../src/main/identity.ts";
 import { DesktopStore, checkedUI } from "../src/main/store.ts";
@@ -88,6 +89,32 @@ test("repository identity supports canonical Windows drive/UNC forms, rejects fo
   assert(!sameProject("repo", "repo", "win32"));
   assert(!sameProject(p`C:\Repo`, p`C:\repo`, "win32"));
   assert(!sameProject("/A", "/a", "darwin"));
+});
+test("workspace homepage recognizes complete web addresses, not ordinary filenames", () => {
+  assert.equal(
+    workspaceHomeAddress("  http://localhost:3000/my page  "),
+    "http://localhost:3000/my%20page",
+  );
+  assert.equal(
+    workspaceHomeAddress("https://www.baidu.com/s?q=test#item"),
+    "https://www.baidu.com/s?q=test#item",
+  );
+  assert.equal(workspaceHomeAddress("www.Baidu.com"), "https://www.baidu.com/");
+  for (const query of [
+    "README.md",
+    "package.json",
+    "www.chunk.js",
+    "src/www.baidu.com",
+    "./www.baidu.com",
+    "notes.ts",
+    "foo.example web",
+    "file:///local",
+    "https://user:x@site.com",
+    "localhost:5173",
+    "www.baidu.com/search",
+    "javascript:alert(1)",
+  ])
+    assert.equal(workspaceHomeAddress(query), undefined, query);
 });
 test("browser preview classifies local and public secure URLs without private destinations or plaintext public requests", () => {
   for (const [candidate, zone] of [

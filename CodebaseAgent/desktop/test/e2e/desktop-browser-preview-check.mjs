@@ -149,7 +149,7 @@ try {
   const rendererErrors = [];
   page.on("pageerror", (error) => rendererErrors.push(error.message));
   await app.evaluate(
-    ({ app, BrowserWindow, dialog, shell }, f) => {
+    ({ app, BrowserWindow, dialog, ipcMain, shell }, f) => {
       if (app.getPath("userData") !== f.userData) throw Error("not isolated");
       let picks = 0;
       dialog.showOpenDialog = async () => ({
@@ -157,6 +157,15 @@ try {
         filePaths: [picks++ ? f.worktree : f.repo],
       });
       globalThis.previewExternal = 0;
+      globalThis.homeReviewReads = 0;
+      const changeChannel = "cba:reviewFiles";
+      const original = ipcMain._invokeHandlers.get(changeChannel);
+      if (!original) throw Error("real Changes handler missing");
+      ipcMain.removeHandler(changeChannel);
+      ipcMain.handle(changeChannel, (...args) => {
+        globalThis.homeReviewReads++;
+        return original(...args);
+      });
       globalThis.previewExtraWindows = 0;
       app.on("browser-window-created", () => globalThis.previewExtraWindows++);
       shell.openExternal = () => {
@@ -322,9 +331,25 @@ try {
   await page.getByText(receipt, { exact: true }).waitFor();
   await by("composer-input").fill("draft untouched");
   await toggle.click();
-  await launch(1);
+  await by("workspace-add-tab").click();
+  const homeInput = right.getByRole("textbox", {
+    name: "输入网址",
+    exact: true,
+  });
+  await homeInput.fill("untracked-large");
+  await homeInput.press("Enter");
+  await right.getByText(/请输入完整网址/).waitFor();
+  await homeInput.fill(origin + "/one");
+  await right.getByRole("button", { name: /打开网页/ }).waitFor();
   assert.deepEqual(requests, []);
-  await go(origin + "/one");
+  assert.deepEqual(await views(), []);
+  assert.equal(
+    await app.evaluate(() => globalThis.homeReviewReads),
+    0,
+    "the homepage must not query Git changes when typing or submitting non-URLs",
+  );
+  await homeInput.press("Enter");
+  await tab(1, true).waitFor();
   const a = await urlShows(origin + "/one");
   assert(a.isolated);
   assert.equal(a.preferences.sandbox, true);
@@ -357,7 +382,7 @@ try {
   await hostGeometry();
   await screenshot("split");
   mark(
-    "real browser launcher, sandboxed page, local resource, guest pointer and keyboard input",
+    "URL-only homepage, no Git/web request before valid submission, sandboxed page and guest input",
   );
 
   await guestClick(a.id, "two");
@@ -634,7 +659,32 @@ try {
     .waitFor();
   if (testPublic) {
     // One-off public HTTPS acceptance, no sign-in or production credential.
-    await launch(3);
+    await homeInput.fill("https://www.iana.org/domains/");
+    await right.getByRole("button", { name: /打开网页/ }).waitFor();
+    assert.equal(
+      await tab(3).count(),
+      0,
+      "typing a full public URL must not create a guest",
+    );
+    await homeInput.press("Enter");
+    await tab(3, true).waitFor();
+    await urlShows("https://www.iana.org/domains");
+    await rb("关闭此标签页: 浏览器 3").click();
+    await tab(3).waitFor({ state: "hidden" });
+    // The bare-host path uses a real same-field chooser, not the browser card.
+    await homeInput.fill("www.iana.org");
+    const hostResult = right.getByRole("button", {
+      name: /打开网页.*www\.iana\.org/,
+    });
+    await hostResult.waitFor();
+    assert.equal(
+      await tab(4).count(),
+      0,
+      "typing a bare domain should not start a guest",
+    );
+    await hostResult.click();
+    await tab(4, true).waitFor();
+    await urlShows("https://www.iana.org/");
     await go(origin + "/web-device");
     const local = await urlShows(origin + "/web-device");
     await js(
@@ -752,7 +802,7 @@ try {
         "replaced guest was destroyed",
       );
     mark(
-      "real public HTTPS redirect + stylesheet + cross-origin resource, private DNS and WebSocket refused before local socket use, manually switched guest data is isolated",
+      "full public URL Enter + bare-domain chooser, real HTTPS redirects and CDN, private-network refusal and guest isolation",
     );
   }
   assert.equal(await app.evaluate(() => globalThis.previewExtraWindows), 0);

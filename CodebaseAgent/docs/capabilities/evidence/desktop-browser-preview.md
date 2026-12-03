@@ -2,7 +2,7 @@
 
 ## 实现入口与取舍
 
-- `desktop/src/renderer/RightWorkspace.tsx` 的「浏览器」与「更改」「终端」并列，＋只打开新标签首页。打开预览不自动联网；只有提交网址才创建网页。外框、标签、项目/实际路径/会话作用域、收起和切换沿用工作区。
+- `desktop/src/renderer/RightWorkspace.tsx` 的「浏览器」与「更改」「终端」并列，＋只打开新标签首页。新标签地址框回车或选择「打开网页」后才打开网址；`workspaceHomeAddress` 只识别界面输入，常见裸域名补 HTTPS。打字不联网、不查询 Git，不提供文件搜索。外框、标签、项目/实际路径/会话作用域、收起和切换沿用工作区。
 - `desktop/src/main/browser-preview.ts` — `BrowserPreviews` 以 [Electron WebContentsView](https://www.electronjs.org/docs/latest/api/web-contents-view) 承载网页。主进程持有每个网页的内存资料和生命周期；工作台只请求类型化操作、报告可见区域，遇上层 UI 隐藏原生子视图。禁用网页的 Node/特权桥接，不修改既有页面策略以放行访问。显式提交跨区地址会替换当前标签的 guest 和资料；需要保留原页应新开标签。
 - `previewAddress` / `allowedPreviewRequest` 按固定 guest 区域检查 URL 和请求。公网预览还查 Chromium 同一会话的 DNS 地址，拒绝非公开地址及本机接口；[Chromium 本地网络访问权限](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access) 另外禁用，并非代替主框架导航检查。DNS 预检与 Chromium 的实际 socket 建立不原子绑定；不宣称完整防重绑定或通用网络隔离，不限制本机预览服务自己联网。
 
@@ -19,7 +19,7 @@ node test/e2e/desktop-browser-preview-check.mjs
 
 ## 实测
 
-- macOS ARM64 的实际 Electron 和同版本 Rust，开发态与实际包：从按钮打开并载入真实本机 HTTP 页面，原生网页点击、输入、前进后退、锚点、History API、刷新和重定向；本机服务短暂离线后刷新恢复，自签证书拒绝。
+- macOS ARM64 的实际 Electron 和同版本 Rust，开发态与实际包：从新标签输入网址回车和候选按钮打开网页，输入过程中没有网页请求或 Git 查询，文件名不能发起浏览；「更改」独立开审阅，仍可在其中选取文件。载入真实本机 HTTP 页面，原生网页点击、输入、前进后退、锚点、History API、刷新和重定向；本机服务短暂离线后刷新恢复，自签证书拒绝。
 - 实际公开 HTTPS 完成 HTTPS→HTTPS 跳转、IANA 自身样式和跨域 CDN 样式加载；公网 HTTP 提示、权限与弹窗/下载限制不变。公开页面的本机链接、“公网形态但解析到本机”的 HTTPS 地址/子资源和 WSS 均被拦截，测试本机端口未收到这些连接；手动两向切换创建新 guest，旧浏览历史、cookie 和本机存储不串。
 - 工作区调宽、应用内全屏、设置与查找弹窗、窄覆盖及 Escape、隐藏后原表单、滚动、cookie 与本机 WebSocket 保留；跨会话/关联 worktree 不串，关标签或退出释放。网页不进入 Agent。宿主 URL/请求检查和原工作区、终端回归通过。
 - 未实测 Windows/Linux 原生、成功连接任意公网 WSS 服务、系统受信任的本机 HTTPS 或用户自有网站。公网 WSS 仅有路由检查及实际私网 WSS 拦截证据。未覆盖每个网络/操作系统下的 DNS 行为和所有浏览器网络机制。

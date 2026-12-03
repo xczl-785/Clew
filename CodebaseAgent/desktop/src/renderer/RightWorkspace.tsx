@@ -1,12 +1,11 @@
 import {
-  useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
-import type { Project, Review } from "../shared";
+import type { Project } from "../shared";
 import { useI18n } from "./i18n";
 import { IB, Icon } from "./parts";
 import { ReviewPane, errText, type ReviewPosition } from "./review";
@@ -25,6 +24,7 @@ import {
   type BrowserTab,
 } from "./BrowserPreview";
 import { StaticTurnDiff, type TurnReview } from "./TurnReview";
+import { workspaceHomeAddress } from "./workspace-home-address";
 import "./right-workspace.css";
 
 type Page =
@@ -200,7 +200,6 @@ export function RightWorkspace({
   const wasExpanded = useRef(false);
   const lastActivation = useRef(-1);
   const id = useId();
-  const [pick, setPick] = useState<{ path: string }>();
   const [terminalProblem, setTerminalProblem] = useState("");
   const [creating, setCreating] = useState(false);
   const [browserProblem, setBrowserProblem] = useState("");
@@ -218,12 +217,15 @@ export function RightWorkspace({
       setCreating(false);
     }
   };
-  const addBrowser = async () => {
+  const addBrowser = async (address?: string) => {
     if (creatingBrowser) return;
     setCreatingBrowser(true);
     setBrowserProblem("");
     try {
-      workspace.openBrowser(await openBrowser(project.id));
+      const browser = await openBrowser(project.id);
+      workspace.openBrowser(browser);
+      if (address)
+        await window.cba.browserPreviewNavigate(browser.id, "address", address);
     } catch {
       setBrowserProblem(
         t(
@@ -545,22 +547,15 @@ export function RightWorkspace({
         >
           {p.kind === "home" ? (
             <WorkspaceHome
-              project={project.id}
-              active={open && workspace.active === p.id}
               onTerminal={() => void addTerminal()}
               creatingTerminal={creating}
-              onBrowser={() => void addBrowser()}
+              onBrowser={(address) => void addBrowser(address)}
               creatingBrowser={creatingBrowser}
-              onChanges={(path) => {
-                if (path) setPick({ path });
-                workspace.openChanges();
-              }}
+              onChanges={workspace.openChanges}
             />
           ) : p.kind === "changes" ? (
             <ReviewPane
               project={project}
-              selectedTarget={pick}
-              onSelectedTarget={() => setPick(undefined)}
               active={open && workspace.active === p.id}
               position={workspace.memory!}
               onNote={feedback}
@@ -616,103 +611,81 @@ function TerminalCloseButton({
 }
 
 function WorkspaceHome({
-  project,
-  active,
   onChanges,
   onTerminal,
   creatingTerminal,
   onBrowser,
   creatingBrowser,
 }: {
-  project: string;
-  active: boolean;
-  onChanges: (path?: string) => void;
+  onChanges: () => void;
   onTerminal: () => void;
   creatingTerminal: boolean;
-  onBrowser: () => void;
+  onBrowser: (address?: string) => void;
   creatingBrowser: boolean;
 }) {
   const t = useI18n();
   const [query, change] = useState("");
-  const [result, setResult] = useState<Review>();
-  const [failure, setFailure] = useState("");
-  const term = query.trim().toLowerCase();
-  useEffect(() => {
-    if (!active || !term || result) return;
-    let current = true;
-    const task = setTimeout(() => {
-      void window.cba.reviewFiles(project).then(
-        (value) => {
-          if (current) setResult(value);
-        },
-        (e) => {
-          if (current) setFailure(errText(e));
-        },
-      );
-    }, 160);
-    return () => {
-      current = false;
-      clearTimeout(task);
-    };
-  }, [active, project, term, result]);
-  const matches =
-    result?.files
-      .filter((file) => file.path.toLowerCase().includes(term))
-      .slice(0, 12) ?? [];
+  const address = workspaceHomeAddress(query);
+  const label = t("输入网址", "Enter a URL", "輸入網址");
+  const openSite = () => {
+    if (address && !creatingBrowser) onBrowser(address);
+  };
   return (
     <div className="right-workspace-home">
       <div className="right-workspace-launch">
-        <label className="right-workspace-search">
-          <Icon n="search" size={15} />
+        <form
+          className="right-workspace-address"
+          onSubmit={(event) => {
+            event.preventDefault();
+            openSite();
+          }}
+        >
+          <Icon n="globe" size={15} />
           <input
-            type="search"
+            type="text"
+            inputMode="url"
             value={query}
-            aria-label={t("查找改动文件", "Find changed files", "尋找變更檔案")}
-            placeholder={t(
-              "查找改动文件",
-              "Find changed files",
-              "尋找變更檔案",
-            )}
-            onChange={(e) => {
-              setFailure("");
-              change(e.target.value);
+            aria-label={label}
+            placeholder={label}
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(e) => change(e.target.value)}
+            onKeyDown={(e) => {
+              if (
+                e.key === "Enter" &&
+                (e.nativeEvent.isComposing || e.keyCode === 229)
+              )
+                e.preventDefault();
             }}
           />
-        </label>
-        {term ? (
-          <div className="right-workspace-results">
-            {failure ? (
-              <p role="alert">{failure}</p>
-            ) : !result ? (
-              <p role="status">
-                {t("正在读取更改…", "Loading changes…", "正在讀取變更…")}
-              </p>
-            ) : !matches.length ? (
-              <p>
-                {t(
-                  "没有匹配的改动文件",
-                  "No matching changed files",
-                  "沒有相符的變更檔案",
-                )}
-              </p>
-            ) : (
-              matches.map((file) => (
-                <button
-                  type="button"
-                  key={file.path}
-                  title={file.path}
-                  onClick={() => onChanges(file.path)}
-                >
-                  <Icon n="file" size={15} />
-                  <bdi>{file.path}</bdi>
-                </button>
-              ))
-            )}
-          </div>
-        ) : null}
+        </form>
+        {query.trim() &&
+          (address ? (
+            <button
+              type="button"
+              className="right-workspace-address-result"
+              disabled={creatingBrowser}
+              title={address}
+              onClick={openSite}
+            >
+              <Icon n="globe" size={15} />
+              <span>
+                {t("打开网页", "Open website", "開啟網頁")}
+                <bdi>{address}</bdi>
+              </span>
+            </button>
+          ) : (
+            <small className="right-workspace-address-hint">
+              {t(
+                "请输入完整网址，例如 https://example.org。",
+                "Enter a complete address, such as https://example.org.",
+                "請輸入完整網址，例如 https://example.org。",
+              )}
+            </small>
+          ))}
         <h2>{t("打开", "Open", "開啟")}</h2>
         <div className="right-workspace-launches">
-          <button type="button" onClick={() => onChanges()}>
+          <button type="button" onClick={onChanges}>
             <Icon n="diff" size={16} />
             {t("更改", "Changes", "變更")}
           </button>
@@ -724,7 +697,11 @@ function WorkspaceHome({
             <Icon n="terminal" size={16} />
             {t("终端", "Terminal", "終端機")}
           </button>
-          <button type="button" disabled={creatingBrowser} onClick={onBrowser}>
+          <button
+            type="button"
+            disabled={creatingBrowser}
+            onClick={() => onBrowser()}
+          >
             <Icon n="globe" size={16} />
             {t("浏览器", "Browser", "瀏覽器")}
           </button>
