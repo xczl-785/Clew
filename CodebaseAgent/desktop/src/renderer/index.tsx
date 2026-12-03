@@ -865,19 +865,14 @@ function Conversation({
               onClick={release}
             />
           )}
-          <button
-            type="button"
-            className="review-entry"
-            data-testid="review-toggle"
-            aria-label={tr("查看更改")}
-            aria-pressed={reviewing}
-            title={tr("查看更改")}
+          <IB
+            n="diff"
+            test="review-toggle"
+            label={tr("查看差异")}
+            active={reviewing}
             disabled={!project}
             onClick={review}
-          >
-            <Icon n="diff" size={16} />
-            <span>{tr("更改")}</span>
-          </button>
+          />
           {project && (
             <IB
               n="right-side"

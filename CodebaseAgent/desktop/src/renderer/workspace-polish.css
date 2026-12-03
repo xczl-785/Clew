@@ -87,8 +87,7 @@
   flex-shrink: 0;
   gap: var(--desk-4);
 }
-:is(.thread-actions, .review-actions, .review-diff-identity)
-  :is(.ib, .review-entry) {
+:is(.thread-actions, .review-actions, .review-diff-identity) .ib {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -101,33 +100,26 @@
   border: 1px solid transparent;
   border-radius: var(--desk-radius);
 }
-:is(.thread-actions, .review-actions, .review-diff-identity)
-  :is(.ib, .review-entry)
-  > svg {
+:is(.thread-actions, .review-actions, .review-diff-identity) .ib > svg {
   display: block;
   width: var(--workbench-toolbar-icon);
   height: var(--workbench-toolbar-icon);
 }
 :is(.thread-actions, .review-actions, .review-diff-identity)
-  :is(.ib, .review-entry):not(
-    :disabled,
-    [aria-pressed="true"],
-    [aria-expanded="true"]
-  ):hover {
+  .ib:not(:disabled, [aria-pressed="true"], [aria-expanded="true"]):hover {
   color: var(--workbench-ink);
   background: var(--workbench-hover);
 }
 :is(.thread-actions, .review-actions, .review-diff-identity)
-  :is(.ib, .review-entry):is([aria-pressed="true"], [aria-expanded="true"]) {
+  .ib:is([aria-pressed="true"], [aria-expanded="true"]) {
   color: var(--workbench-ink);
   background: var(--workbench-selected);
 }
-:is(.thread-actions, .review-actions, .review-diff-identity)
-  :is(.ib, .review-entry):focus-visible {
+:is(.thread-actions, .review-actions, .review-diff-identity) .ib:focus-visible {
   outline-color: var(--workbench-focus);
   outline-offset: 1px;
 }
-.thread-actions :is(.review-entry, .thread-agents-toggle) {
+.thread-actions .thread-agents-toggle {
   width: auto;
   min-width: var(--desk-control);
   padding-inline: var(--desk-8);
@@ -142,11 +134,11 @@
   }
 }
 @container workbench-conversation (max-width: 520px) {
-  .thread-actions :is(.review-entry, .thread-agents-toggle) {
+  .thread-actions .thread-agents-toggle {
     width: var(--desk-control);
     padding: 0;
   }
-  .thread-actions :is(.review-entry, .thread-agents-toggle) > span {
+  .thread-actions .thread-agents-toggle > span {
     display: none;
   }
 }
@@ -625,10 +617,10 @@
     height: var(--workbench-compact-header);
   }
   .conversation .title-block .active-project,
-  .thread-actions :is(.review-entry, .thread-agents-toggle) > span {
+  .thread-actions .thread-agents-toggle > span {
     display: none;
   }
-  .thread-actions :is(.review-entry, .thread-agents-toggle) {
+  .thread-actions .thread-agents-toggle {
     width: var(--desk-control);
     padding: 0;
   }
@@ -667,7 +659,7 @@
 }
 @media (forced-colors: active) {
   :is(.thread-actions, .review-actions, .review-diff-identity)
-    :is(.ib, .review-entry):is([aria-pressed="true"], [aria-expanded="true"]) {
+    .ib:is([aria-pressed="true"], [aria-expanded="true"]) {
     border-color: Highlight;
   }
   .compose-phase > span {

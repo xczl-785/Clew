@@ -26,6 +26,24 @@ const expand = () =>
 const exitExpanded = () =>
   panel().getByRole("button", { name: "退出全屏视图", exact: true });
 const code = () => panel().getByLabel("文件差异", { exact: true });
+const checkDiffIcon = async () => {
+  const entry = by("review-toggle");
+  assert.equal(await entry.innerText(), "", "header diff entry is icon-only");
+  assert.equal(await entry.getAttribute("title"), "查看差异");
+  assert.equal(
+    await page.getByRole("button", { name: "查看差异", exact: true }).count(),
+    1,
+  );
+  const bounds = await entry.boundingBox();
+  const peer = await by("right-workspace-toggle").boundingBox();
+  const icon = await entry.locator("svg[aria-hidden=true]").boundingBox();
+  assert(bounds && peer && icon);
+  assert.deepEqual([bounds.width, bounds.height], [peer.width, peer.height]);
+  assert(bounds.width >= 32 && bounds.height >= 32);
+  assert.deepEqual([icon.width, icon.height], [16, 16]);
+  assert(bounds.x < peer.x, "diff control stays before workspace toggle");
+  return entry;
+};
 const headerRule = () =>
   page.locator(".conversation .thread-head").evaluate((e) => {
     const r = e.getBoundingClientRect();
@@ -120,6 +138,7 @@ try {
   const toggle = by("right-workspace-toggle");
   const closedHeader = await headerRule();
   await shot("00-wide-workspace-hidden");
+  const diffEntry = await checkDiffIcon();
   await toggle.click();
   await active("新标签页").waitFor();
   assert.equal(
@@ -210,7 +229,12 @@ try {
     "wide fullscreen uses the remaining grid with live sidebar, settings return, explicit exit and original draft; split still resizes",
   );
 
-  await by("review-toggle").click();
+  await diffEntry.focus();
+  assert.equal(
+    await diffEntry.evaluate((e) => e.matches(":focus-visible")),
+    true,
+  );
+  await page.keyboard.press("Enter");
   await active("更改").waitFor();
   await selectedFile("untracked-large.txt").click();
   await code().waitFor();
@@ -276,7 +300,7 @@ try {
     "workspace feedback incorrectly sent the draft",
   );
   mark(
-    "full-screen Escape returns to split focus with current tab and diff scroll; header Changes, file selection in review and scoped draft feedback work",
+    "full-screen Escape returns to split focus with current tab and diff scroll; header diff icon supports keyboard and click, real file selection and scoped draft feedback work",
   );
 
   // Split → overlay must leave conversation geometry/draft and approvals safe.
@@ -288,6 +312,7 @@ try {
     exact: true,
   });
   if (await drawerClose.isVisible()) await drawerClose.click();
+  await checkDiffIcon();
   const geometry = await composer().boundingBox();
   await toggle.click();
   await active("更改").waitFor();

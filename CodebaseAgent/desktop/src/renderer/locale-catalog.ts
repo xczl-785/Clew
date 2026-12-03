@@ -413,7 +413,7 @@ export const catalog: Record<string, [string, string]> = {
   查看当前会话的子代理: ["View conversation subagents", "查看目前對話的子代理"],
   查看本对话用量: ["View conversation usage", "查看本對話用量"],
   释放会话: ["Release conversation", "釋放對話"],
-  查看更改: ["View changes", "查看變更"],
+  查看差异: ["View diff", "查看差異"],
   更改: ["Changes", "變更"],
   整理当前会话: ["Manage conversation", "整理目前對話"],
   "从哪里开始？": ["Where should we start?", "從哪裡開始？"],

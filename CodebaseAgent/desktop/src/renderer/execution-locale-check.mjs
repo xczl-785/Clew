@@ -188,7 +188,13 @@ try {
       path: path.join(out, `b-approval-find-${locale}.png`),
     });
     await page.getByTestId("thread-find-close").click();
-    await page.getByTestId("review-toggle").click();
+    const diffLabel = english ? "View diff" : "查看差異";
+    const diffEntry = page.getByRole("button", {
+      name: diffLabel,
+      exact: true,
+    });
+    assert.equal(await diffEntry.getAttribute("title"), diffLabel);
+    await diffEntry.click();
     await page
       .getByRole("complementary", {
         name: english ? "Review changes" : "改動審閱",
