@@ -124,12 +124,13 @@ try {
   };
   const recordPath = (rel) =>
     win
-      ? "(Get-Location).Path | Set-Content -LiteralPath " +
+      ? "(Get-Location).Path | Set-Content -Encoding UTF8 -LiteralPath " +
         q(path.join(f.repo, rel))
       : "pwd -P > " + q(path.join(f.repo, rel));
   const recordPid = (rel) =>
     win
-      ? "$PID | Set-Content -LiteralPath " + q(path.join(f.repo, rel))
+      ? "$PID | Set-Content -Encoding UTF8 -LiteralPath " +
+        q(path.join(f.repo, rel))
       : "printf '%s\\n' $$ > " + q(path.join(f.repo, rel));
 
   await by("project-open").click();
@@ -187,7 +188,7 @@ try {
   await textInOutput("CBA-after-interrupt");
   const dims = (rel) =>
     win
-      ? "$Host.UI.RawUI.BufferSize.Width | Set-Content -LiteralPath " +
+      ? "$Host.UI.RawUI.BufferSize.Width | Set-Content -Encoding UTF8 -LiteralPath " +
         q(path.join(f.repo, rel))
       : "stty size > " + q(path.join(f.repo, rel));
   await sendCommand(dims("size-split.txt"));
@@ -287,6 +288,11 @@ try {
     }, f.worktree),
     /project_has_running_terminals/,
   );
+  const closeHome = () =>
+    right
+      .getByRole("button", { name: "关闭此标签页: 新标签页", exact: true })
+      .click();
+  await closeHome();
   await sendCommand("exit 17");
   await term()
     .getByTestId("terminal-status")
@@ -295,7 +301,29 @@ try {
   await right
     .getByRole("button", { name: "关闭此标签页: 终端 1", exact: true })
     .click();
-  await terminalTab(1).waitFor({ state: "hidden" });
+  await right.waitFor({ state: "hidden" });
+  await toggle.click();
+  await right
+    .getByRole("tab", { name: "新标签页", exact: true, selected: true })
+    .waitFor();
+  await launchTerminal();
+  await closeHome();
+  await sendCommand(recordPid("pid-last.txt"));
+  const pidLast = Number(await waitFile("pid-last.txt"));
+  const lastTitle = await right
+    .getByRole("tab", { selected: true })
+    .textContent();
+  const lastNumber = Number(lastTitle.match(/\d+$/)[0]);
+  await tabClose(lastNumber, false);
+  await right.waitFor();
+  process.kill(pidLast, 0);
+  await tabClose(lastNumber, true);
+  await right.waitFor({ state: "hidden" });
+  await waitGone([pidLast]);
+  await toggle.click();
+  await right
+    .getByRole("tab", { name: "新标签页", exact: true, selected: true })
+    .waitFor();
   await launchTerminal();
   await sendCommand(recordPid("pid-c.txt"));
   const pidC = Number(await waitFile("pid-c.txt"));
