@@ -108,6 +108,8 @@ use conversation::{ContentFormat, Conversation, DeliveryState, DisplayMessage};
 #[cfg(test)]
 mod content_tests;
 #[cfg(test)]
+mod layout_cache_tests;
+#[cfg(test)]
 mod performance_tests;
 #[cfg(test)]
 use crate::application_host::content_channel::{self, observation_channel};
@@ -1787,6 +1789,8 @@ struct CachedMessageLayout {
     id: usize,
     revision: u64,
     lines: Vec<ConversationLine>,
+    /// Exclusive flattened row boundary; invisible entries keep the previous boundary.
+    end_row: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

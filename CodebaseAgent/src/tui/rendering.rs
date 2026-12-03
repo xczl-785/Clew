@@ -1137,6 +1137,23 @@ pub(super) fn plain_lines(
     lines
 }
 
+fn separator_after(last: ConversationPosition) -> ConversationLine {
+    ConversationLine {
+        copy: super::copy_text::CopyRow::default(),
+        decoration: MessageDecoration::default(),
+        is_header: false,
+        text: String::new(),
+        spans: Vec::new(),
+        position: ConversationPosition {
+            // Follow every field, including elapsed metadata. Not a clickable summary.
+            field: u8::MAX,
+            byte: last.byte.saturating_add(1),
+            ..last
+        },
+        presentation: MessagePresentation::Plain,
+    }
+}
+
 pub(super) fn update_conversation_viewport(state: &mut TuiState) {
     let (conversation, activity, active_group, active_answer, running) = state
         .selection_snapshot
@@ -1187,79 +1204,77 @@ pub(super) fn update_conversation_viewport(state: &mut TuiState) {
         }
     }
     let content_width = content.width;
-    let changed = cache.messages.len() != conversation.len()
-        || cache
+    let width_changed = cache.width != content_width;
+    let unchanged_prefix = if width_changed {
+        0
+    } else {
+        cache
             .messages
             .iter()
             .zip(&conversation.messages)
-            .any(|(cached, message)| {
-                cached.id != message.id || cached.revision != message.revision
-            });
-    if changed || cache.width != content_width {
-        let previous = std::mem::take(&mut cache.messages);
-        let width_changed = cache.width != content_width;
-        cache.lines.clear();
-        let mut separator = None;
-        for (index, message) in conversation.messages.iter().enumerate() {
-            let lines = if !width_changed {
-                previous
-                    .get(index)
-                    .filter(|cached| cached.id == message.id && cached.revision == message.revision)
-                    .map(|cached| cached.lines.clone())
-            } else {
-                None
-            }
-            .unwrap_or_else(|| match conversation.group(message.id) {
-                Some(group) => group.lines_localized(
-                    message.id,
-                    content_width,
-                    &conversation.tools,
-                    if conversation.is_group_segment(message.id, active_group) {
-                        Some(activity)
-                    } else {
-                        None
-                    },
-                    conversation.is_group_segment(message.id, active_group)
-                        && active_answer.is_some()
-                        && running,
-                    &state.locale,
-                ),
-                None => message_lines_localized(message, content_width, &state.locale),
-            });
-            // Logical entries can render no rows (for example a completed empty
-            // activity). Only separate visible blocks, retaining the preceding
-            // visible block's anchor and never appending a trailing separator.
-            if !lines.is_empty() {
+            .take_while(|(cached, message)| {
+                cached.id == message.id && cached.revision == message.revision
+            })
+            .count()
+    };
+    if width_changed
+        || unchanged_prefix != cache.messages.len()
+        || unchanged_prefix != conversation.len()
+    {
+        // Retain the exact prefix, including copy coordinates and sweep geometry. A
+        // mutable message starts a suffix at a whole-entry boundary, never mid-table
+        // or mid-animation group. Width/locale/snapshot invalidation still reflows all.
+        let from_row = unchanged_prefix
+            .checked_sub(1)
+            .map_or(0, |index| cache.messages[index].end_row);
+        let mut previous = cache.messages.split_off(unchanged_prefix).into_iter();
+        cache.lines.truncate(from_row);
+        let mut separator = cache
+            .lines
+            .last()
+            .map(|line| separator_after(line.position));
+        for message in conversation.messages.iter().skip(unchanged_prefix) {
+            let lines = previous
+                .next()
+                .filter(|cached| {
+                    !width_changed && cached.id == message.id && cached.revision == message.revision
+                })
+                .map(|cached| cached.lines)
+                .unwrap_or_else(|| match conversation.group_for_message(message) {
+                    Some(group) => {
+                        let active = message.activity.is_some() && message.activity == active_group;
+                        group.lines_localized(
+                            message.id,
+                            content_width,
+                            &conversation.tools,
+                            if active { Some(activity) } else { None },
+                            active && active_answer.is_some() && running,
+                            &state.locale,
+                        )
+                    }
+                    None => message_lines_localized(message, content_width, &state.locale),
+                });
+            // Empty logical entries are invisible. Only separate visible blocks,
+            // retaining the preceding block's anchor with no trailing separator.
+            if let Some(last) = lines.last() {
                 if let Some(previous) = separator.take() {
                     cache.lines.push(previous);
                 }
+                separator = Some(separator_after(last.position));
                 cache.lines.extend(lines.iter().cloned());
-                let last = lines.last().expect("visible block has a row").position;
-                let position = ConversationPosition {
-                    // Follow every field of the visible block, including elapsed
-                    // metadata. Separators are not clickable node summaries.
-                    field: u8::MAX,
-                    byte: last.byte.saturating_add(1),
-                    ..last
-                };
-                separator = Some(ConversationLine {
-                    copy: super::copy_text::CopyRow::default(),
-                    decoration: MessageDecoration::default(),
-                    is_header: false,
-                    text: String::new(),
-                    spans: Vec::new(),
-                    position,
-                    presentation: MessagePresentation::Plain,
-                });
             }
             cache.messages.push(CachedMessageLayout {
                 id: message.id,
                 revision: message.revision,
                 lines,
+                end_row: cache.lines.len(),
             });
         }
-        cache.animation_rows = super::text_animation::rows(&cache.lines);
-        cache.copy_document = super::selection::CopyDocument::new(&cache.lines);
+        cache.animation_rows.truncate(from_row);
+        cache
+            .animation_rows
+            .extend(super::text_animation::rows(&cache.lines[from_row..]));
+        cache.copy_document.replace_suffix(&cache.lines, from_row);
         cache.width = content_width;
     }
     viewport.set_dimensions(cache.lines.len(), usize::from(content.height));

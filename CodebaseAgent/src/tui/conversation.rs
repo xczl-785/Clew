@@ -240,6 +240,10 @@ impl Conversation {
     pub fn group(&self, id: usize) -> Option<&ActivityGroup> {
         self.groups.get(&self.group_id(id)?)
     }
+    /// Layout already holds the entry, so it need not scan the history to find it again.
+    pub fn group_for_message(&self, message: &DisplayMessage) -> Option<&ActivityGroup> {
+        self.groups.get(&message.activity?)
+    }
     pub fn len(&self) -> usize {
         self.messages.len()
     }

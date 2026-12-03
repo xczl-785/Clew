@@ -96,12 +96,29 @@ impl CopyDocument {
         }
         doc
     }
+    #[cfg(test)]
     pub fn new(lines: &[ConversationLine]) -> Self {
         let mut doc = Self::default();
+        doc.replace_suffix(lines, 0);
+        doc
+    }
+
+    /// Replace rows from a complete message boundary, preserving the prefix's copy
+    /// offsets. The caller must not split a table row's column-major copy group.
+    pub fn replace_suffix(&mut self, lines: &[ConversationLine], from_row: usize) {
+        debug_assert!(from_row <= self.bounds.len() && from_row <= lines.len());
+        let text_end = from_row
+            .checked_sub(1)
+            .map_or(0, |row| self.bounds[row].end);
+        self.text.truncate(text_end);
+        self.rows.truncate(from_row);
+        self.bounds.truncate(from_row);
+        let doc = self;
         doc.rows.resize_with(lines.len(), Vec::new);
         doc.bounds.resize(lines.len(), 0..0);
-        let mut index = 0;
-        let mut has_text = false;
+        let mut index = from_row;
+        // An empty but present row still participates in hard line breaks.
+        let mut has_text = lines[..from_row].iter().any(|line| line.copy.present);
         while index < lines.len() {
             let row = &lines[index].copy;
             if !row.present {
@@ -167,7 +184,6 @@ impl CopyDocument {
                 index += 1;
             }
         }
-        doc
     }
     fn hit(&self, row: usize, column: u16) -> usize {
         let row = row.min(self.rows.len().saturating_sub(1));
