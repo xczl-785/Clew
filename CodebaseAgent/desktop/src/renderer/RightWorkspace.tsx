@@ -3,16 +3,27 @@ import type { Project, Review } from "../shared";
 import { useI18n } from "./i18n";
 import { IB, Icon } from "./parts";
 import { ReviewPane, errText, type ReviewPosition } from "./review";
+import {
+  openTerminal,
+  closeTerminal,
+  forgetTerminalsForProject,
+  TerminalPane,
+  type TerminalTab,
+} from "./LocalTerminal";
 import { StaticTurnDiff, type TurnReview } from "./TurnReview";
 import "./right-workspace.css";
 
 type Page =
-  { id: string; kind: "home" } | { id: string; kind: "changes" } | TurnReview;
+  | { id: string; kind: "home" }
+  | { id: string; kind: "changes" }
+  | { id: string; kind: "terminal"; terminal: TerminalTab; number: number }
+  | TurnReview;
 type Tabs = {
   items: Page[];
   active?: string;
   expanded: boolean;
   activation: number;
+  terminalNumber: number;
 };
 const home = { id: "home", kind: "home" } as const;
 const changes = { id: "changes", kind: "changes" } as const;
@@ -20,6 +31,7 @@ const initial: Tabs = {
   items: [],
   expanded: false,
   activation: 0,
+  terminalNumber: 0,
 };
 
 export function useRightWorkspace(scope: string) {
@@ -61,7 +73,8 @@ export function useRightWorkspace(scope: string) {
     update((old) => {
       const i = old.items.findIndex((t) => t.id === id);
       const items = old.items.filter((t) => t.id !== id);
-      if (!items.length) return initial;
+      if (!items.length)
+        return { ...initial, terminalNumber: old.terminalNumber };
       return {
         ...old,
         items,
@@ -90,7 +103,32 @@ export function useRightWorkspace(scope: string) {
     openHome: () => open(home),
     openChanges: () => open(changes),
     openTurn: (report: TurnReview) => open(report),
+    openTerminal: (terminal: TerminalTab) =>
+      update((old) => {
+        const number = old.terminalNumber + 1;
+        return {
+          ...old,
+          items: [
+            ...old.items,
+            { id: terminal.id, kind: "terminal", terminal, number },
+          ],
+          terminalNumber: number,
+          active: terminal.id,
+          activation: old.activation + 1,
+        };
+      }),
     select: (id: string) => update((old) => ({ ...old, active: id })),
+    forgetProject: (id: string) => {
+      forgetTerminalsForProject(id);
+      const prefix = JSON.stringify([id]).slice(0, -1) + ",";
+      setAll((states) =>
+        Object.fromEntries(
+          Object.entries(states).filter(([key]) => !key.startsWith(prefix)),
+        ),
+      );
+      for (const key of memories.current.keys())
+        if (key.startsWith(prefix)) memories.current.delete(key);
+    },
     closePage,
     setExpanded: (expanded: boolean) => update((old) => ({ ...old, expanded })),
   };
@@ -127,6 +165,53 @@ export function RightWorkspace({
   const lastActivation = useRef(-1);
   const id = useId();
   const [pick, setPick] = useState<{ path: string }>();
+  const [terminalProblem, setTerminalProblem] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const addMenu = useRef<HTMLDivElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const closing = useRef(new Set<string>());
+  useEffect(() => {
+    if (!menu || !open) return;
+    const owner = addMenu.current;
+    const flyout = owner?.querySelector<HTMLElement>('[role="menu"]');
+    if (owner && flyout && container.current) {
+      const area = container.current.getBoundingClientRect();
+      const anchor = owner.getBoundingClientRect();
+      const x = Math.max(
+        area.left + 8,
+        Math.min(anchor.left, area.right - 8 - flyout.offsetWidth),
+      );
+      flyout.style.insetInlineStart = x - anchor.left + "px";
+    }
+    flyout?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    const outside = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !addMenu.current?.contains(event.target)
+      )
+        setMenu(false);
+    };
+    document.addEventListener("pointerdown", outside, true);
+    return () => document.removeEventListener("pointerdown", outside, true);
+  }, [menu, open]);
+  const dismissMenu = () => {
+    setMenu(false);
+    addButton.current?.focus();
+  };
+  const addTerminal = async () => {
+    dismissMenu();
+    if (creating) return;
+    setCreating(true);
+    setTerminalProblem("");
+    try {
+      workspace.openTerminal(await openTerminal(project.id));
+    } catch (error) {
+      setTerminalProblem(errText(error));
+    } finally {
+      setCreating(false);
+    }
+  };
   useLayoutEffect(() => {
     const panel = container.current;
     if (!panel) return;
@@ -172,22 +257,39 @@ export function RightWorkspace({
     workspace.activation,
     workspace.expanded,
   ]);
-  // Focus the remaining tab; last-tab closure uses the panel's return-to-chat path.
-  const closeTab = (id: string) => {
-    workspace.closePage(id);
-    if (workspace.items.length === 1) return;
-    requestAnimationFrame(() =>
-      container.current
-        ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
-        ?.focus({ preventScroll: true }),
-    );
+  // Still close only after the native confirmation and child exit succeed.
+  const closeTab = async (page: Page) => {
+    if (page.kind === "terminal") {
+      if (closing.current.has(page.id)) return;
+      closing.current.add(page.id);
+      setTerminalProblem("");
+      try {
+        if (!(await closeTerminal(page.terminal))) return;
+      } catch (error) {
+        setTerminalProblem(errText(error));
+        return;
+      } finally {
+        closing.current.delete(page.id);
+      }
+    }
+    workspace.closePage(page.id);
+    // Last-tab closure stays on the workspace's normal return-to-chat path.
+    requestAnimationFrame(() => {
+      const panel = container.current;
+      if (panel?.open)
+        panel
+          .querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+          ?.focus({ preventScroll: true });
+    });
   };
   const title = (p: Page) =>
     p.kind === "home"
       ? t("新标签页", "New tab", "新分頁")
       : p.kind === "changes"
         ? t("更改", "Changes", "變更")
-        : t("本轮改动", "Turn changes", "本輪變更");
+        : p.kind === "terminal"
+          ? t("终端", "Terminal", "終端機") + " " + p.number
+          : t("本轮改动", "Turn changes", "本輪變更");
   const handleSwitch = (
     e: React.KeyboardEvent<HTMLButtonElement>,
     current: number,
@@ -268,7 +370,16 @@ export function RightWorkspace({
                 onKeyDown={(e) => handleSwitch(e, i)}
                 title={title(p)}
               >
-                <Icon n={p.kind === "home" ? "plus" : "diff"} size={14} />
+                <Icon
+                  n={
+                    p.kind === "home"
+                      ? "plus"
+                      : p.kind === "terminal"
+                        ? "terminal"
+                        : "diff"
+                  }
+                  size={14}
+                />
                 <span>{title(p)}</span>
               </button>
               <IB
@@ -278,16 +389,86 @@ export function RightWorkspace({
                   ": " +
                   title(p)
                 }
-                onClick={() => closeTab(p.id)}
+                onClick={() => void closeTab(p)}
               />
             </div>
           ))}
         </div>
-        <IB
-          n="plus"
-          label={t("新标签页", "New tab", "新分頁")}
-          onClick={workspace.openHome}
-        />
+        <div
+          className="right-workspace-add"
+          ref={addMenu}
+          onBlur={(e) => {
+            if (
+              e.relatedTarget instanceof Node &&
+              !e.currentTarget.contains(e.relatedTarget)
+            )
+              setMenu(false);
+          }}
+        >
+          <button
+            type="button"
+            className="ib"
+            ref={addButton}
+            data-testid="workspace-add-tab"
+            aria-haspopup="menu"
+            aria-expanded={menu && open}
+            aria-label={t("添加标签页", "Add workspace tab", "新增工作區分頁")}
+            title={t("添加标签页", "Add workspace tab", "新增工作區分頁")}
+            onClick={() => setMenu((current) => !current)}
+          >
+            <Icon n="plus" size={15} />
+          </button>
+          {menu && open && (
+            <div
+              role="menu"
+              className="right-workspace-add-menu"
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  dismissMenu();
+                } else if (["ArrowDown", "ArrowUp"].includes(e.key)) {
+                  e.preventDefault();
+                  const items = Array.from(
+                    e.currentTarget.querySelectorAll<HTMLButtonElement>(
+                      "button:not(:disabled)",
+                    ),
+                  );
+                  const current = items.indexOf(
+                    document.activeElement as HTMLButtonElement,
+                  );
+                  items[
+                    (current +
+                      (e.key === "ArrowDown" ? 1 : -1) +
+                      items.length) %
+                      items.length
+                  ]?.focus();
+                }
+              }}
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  dismissMenu();
+                  workspace.openHome();
+                }}
+              >
+                <Icon n="plus" size={15} />
+                {t("新标签页", "New tab", "新分頁")}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={creating}
+                onClick={() => void addTerminal()}
+              >
+                <Icon n="terminal" size={15} />
+                {t("终端", "Terminal", "終端機")}
+              </button>
+            </div>
+          )}
+        </div>
         <div className="right-workspace-actions">
           {workspace.expanded ? (
             <button
@@ -327,6 +508,17 @@ export function RightWorkspace({
           )}
         </div>
       </header>
+      {terminalProblem && (
+        <div className="right-workspace-terminal-problem" role="alert">
+          {t("终端操作失败", "Terminal action failed", "終端機操作失敗")} ·{" "}
+          {terminalProblem}
+          <IB
+            n="close"
+            label={t("关闭提示", "Dismiss error", "關閉提示")}
+            onClick={() => setTerminalProblem("")}
+          />
+        </div>
+      )}
       {(modal || workspace.expanded) && awaitingApproval && (
         <button
           type="button"
@@ -366,6 +558,11 @@ export function RightWorkspace({
               active={open && workspace.active === p.id}
               position={workspace.memory!}
               onNote={feedback}
+            />
+          ) : p.kind === "terminal" ? (
+            <TerminalPane
+              terminal={p.terminal}
+              active={open && workspace.active === p.id}
             />
           ) : (
             <StaticTurnDiff report={p} />

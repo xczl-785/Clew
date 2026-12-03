@@ -19,8 +19,12 @@ const active = (title) =>
   panel().getByRole("tab", { name: title, selected: true, exact: true });
 const closeTab = (title) =>
   panel().getByRole("button", { name: "关闭此标签页: " + title, exact: true });
-const plus = () =>
-  panel().getByRole("button", { name: "新标签页", exact: true });
+const plus = async () => {
+  await panel().getByTestId("workspace-add-tab").click();
+  await panel()
+    .getByRole("menuitem", { name: "新标签页", exact: true })
+    .click();
+};
 const composer = () => by("composer-input");
 const expand = () =>
   panel().getByRole("button", { name: "扩大工作区", exact: true });
@@ -240,9 +244,9 @@ try {
     true,
   );
   assert.equal(await code().evaluate((e) => e.scrollTop), y);
-  await plus().click();
+  await plus();
   await active("新标签页").waitFor();
-  await plus().click();
+  await plus();
   assert.equal(await tab("新标签页").count(), 1);
   await tab("新标签页").press("ArrowRight");
   await code().waitFor();
@@ -265,7 +269,7 @@ try {
   await closeTab("新标签页").click();
   await active("更改").waitFor();
   assert.equal(await tab("新标签页").count(), 0);
-  await plus().click();
+  await plus();
   await active("新标签页").waitFor();
   await closeTab("新标签页").click();
   await active("更改").waitFor();
@@ -298,7 +302,7 @@ try {
   await active("更改").waitFor();
   assert.equal(await panel().evaluate((d) => d.matches(":modal")), true);
   assert.deepEqual(await composer().boundingBox(), geometry);
-  await plus().click();
+  await plus();
   await active("新标签页").waitFor();
   await shot("03-narrow-home-dark");
   await expand().click();

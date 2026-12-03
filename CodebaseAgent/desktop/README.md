@@ -24,6 +24,10 @@ npm run dev
 3. 选择本机项目文件夹，或打开 CLI 已有会话所在的项目。普通文件夹可以对话；选择 Git 工作树根还可审阅相对 HEAD 的全部改动，不只当前轮。
 4. 上次的有效项目、历史或未发送草稿可安全重开；查看不抢 CLI 写权，发送才尝试获取原会话写权。活动写者离开后可继续；没有隐式发送。运行失败后按提示检视接入或主动取回该轮输入，不覆盖更新的草稿。
 
+### 本机终端
+
+打开项目后，从会话顶栏打开右侧工作区，再点右侧「＋ → 终端」。可同时开多个。窗口隐藏或切会话不关闭，关闭运行中的标签须确认。它与系统终端一样使用本机用户权限，但不是 Agent 工具；命令不会送给 Agent。Windows 使用系统 PowerShell/ConPTY，macOS/Linux 使用本机 shell。平台构建和复验入口见[本机终端](../docs/capabilities/evidence/desktop-local-terminal.md)。
+
 [独立使用旅程与限制](../docs/capabilities/evidence/desktop-standalone.md) · [设置及模型接入](../docs/capabilities/desktop-local.md#设置与模型) · [能力与范围](../docs/capabilities/desktop-local.md) · [范围与取舍](../docs/practice/cba-desktop-gui.md) · [验收与平台限制](../docs/capabilities/evidence/desktop-acceptance.md)
 
 ## 工程自检

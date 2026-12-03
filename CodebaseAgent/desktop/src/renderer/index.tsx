@@ -181,6 +181,12 @@ const apiError = (e: unknown) => {
   if (/thread_archived/.test(s)) return "此会话已归档。恢复后才能继续。";
   if (/invalid_archive_state/.test(s))
     return "无法验证归档状态，已保留会话为只读。";
+  if (/project_has_running_terminals/.test(s))
+    return translate(
+      "此项目仍有运行中的终端。请先从相关会话关闭终端，再移除项目。",
+      "Close the project's running terminals before removing the project.",
+      "此專案仍有執行中的終端機。請先關閉相關終端機，再移除專案。",
+    );
   if (/project_has_open_sessions?/.test(s))
     return "该项目有已打开或正在连接的会话。请先切回相关会话，从顶栏释放会话后再移除。";
   if (/project_removal_in_progress/.test(s)) return "正在移除项目，请稍候。";
@@ -2442,6 +2448,8 @@ function App() {
   useEffect(() => {
     const f = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
+      if (e.target instanceof Element && e.target.closest(".local-terminal"))
+        return;
       if (settingsRoute) {
         // Modal editors and the rename dialog own Escape before this route.
         if (document.querySelector("dialog:modal")) return;
@@ -3491,6 +3499,7 @@ function App() {
     invalidateList(id);
     try {
       const next = await api.removeProject(id);
+      workspace.forgetProject(id);
       removedProjects.current.add(id);
       projectLifecycle.current.set(
         id,

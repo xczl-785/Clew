@@ -1,14 +1,37 @@
 import { build } from "esbuild";
-import { mkdir, readFile, writeFile, readdir } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  readFile,
+  stat,
+  writeFile,
+  readdir,
+} from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 process.chdir(fileURLToPath(new URL("..", import.meta.url)));
 await mkdir("dist/renderer", { recursive: true });
+if (process.platform === "darwin") {
+  // node-pty 1.1.0's npm tarball strips the macOS helper's executable bit.
+  // Repair the installed, version-locked helper before dev or ASAR packaging.
+  for (const dir of [
+    "prebuilds/darwin-arm64",
+    "prebuilds/darwin-x64",
+    "build/Release",
+  ]) {
+    const helper = path.join("node_modules/node-pty", dir, "spawn-helper");
+    const info = await stat(helper).catch((e) => {
+      if (e.code !== "ENOENT") throw e;
+    });
+    if (info?.isFile() && !(info.mode & 0o100))
+      await chmod(helper, info.mode | 0o111);
+  }
+}
 const nodeBase = {
   bundle: true,
   platform: "node",
   format: "cjs",
-  external: ["electron"],
+  external: ["electron", "node-pty"],
   target: "node22",
   logLevel: "info",
 };
@@ -61,7 +84,7 @@ const csp =
   "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'\">";
 // Collect attribution for the packages actually embedded in the browser output.
 // NPM "devDependencies" are build inputs here; their shipped code is still licensed.
-const roots = new Set();
+const roots = new Set(["node_modules/node-pty", "node_modules/node-addon-api"]);
 for (const file of Object.keys(web.metafile.inputs)) {
   const rel = file.split(path.sep).join("/"),
     i = rel.lastIndexOf("node_modules/");

@@ -1,9 +1,23 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { DesktopAPI, Notice } from "./shared.ts";
+import type { DesktopAPI, Notice, TerminalEvent } from "./shared.ts";
 import { checkedLastView } from "./continuity.ts";
 const call = (name: string, ...args: unknown[]) =>
   ipcRenderer.invoke("cba:" + name, ...args);
 const api: DesktopAPI = {
+  terminalOpen: (project) => call("terminalOpen", project),
+  terminalReady: (id) => call("terminalReady", id),
+  terminalConsumed: (id, seq) => call("terminalConsumed", id, seq),
+  terminalInput: (id, data) => call("terminalInput", id, data),
+  terminalResize: (id, cols, rows) => call("terminalResize", id, cols, rows),
+  terminalClose: (id) => call("terminalClose", id),
+  onTerminal: (fn) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      value: TerminalEvent,
+    ) => fn(value);
+    ipcRenderer.on("cba:terminal-event", listener);
+    return () => ipcRenderer.off("cba:terminal-event", listener);
+  },
   openWebLink: (...a) => call("openWebLink", ...a),
   projects: () => call("projects"),
   catalogRevision: (...a) => call("catalogRevision", ...a),

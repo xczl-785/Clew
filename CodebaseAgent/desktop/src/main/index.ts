@@ -34,6 +34,7 @@ import { BackgroundNotifications } from "./background-notifications.ts";
 import { sessionArgs, sessionProfile } from "./session-profile.ts";
 import { readCatalogRevision } from "./catalog-revision.ts";
 import { ProjectSessionGate } from "./project-session-gate.ts";
+import { LocalTerminals } from "./local-terminal.ts";
 import {
   archiveFailureAfterResume,
   observeArchiveState,
@@ -83,6 +84,7 @@ function cancelProjectFileQuery(projectId?: string) {
   }
 }
 const projectSessions = new ProjectSessionGate();
+const localTerminals = new LocalTerminals();
 let win: BrowserWindow | null = null,
   closing = false,
   canExit = false;
@@ -545,10 +547,13 @@ function routes() {
     },
     removeProject: async (k) => {
       const p = project(k);
+      if (localTerminals.hasRunning(p.id))
+        throw Error("project_has_running_terminals");
       const finishRemoval = projectSessions.beginRemoval(p.id);
       try {
         const remaining = await store.remove(p.id);
         cancelProjectFileQuery(p.id);
+        localTerminals.removeProject(p.id);
         notifications.removeProject(p.id);
         void mcp.cancel(p.id);
         return remaining;
@@ -1026,6 +1031,81 @@ function routes() {
       await store.saveUI(ui);
       syncWindowCaption?.();
     },
+    terminalOpen: async (key) => {
+      const owner = modelSettingsWindow(),
+        document = workbenchDocument;
+      const p = project(key);
+      const releaseProject = projectSessions.beginSession(p.id);
+      try {
+        const cwd = await realpath(p.path);
+        if (
+          !(await stat(cwd)).isDirectory() ||
+          !sameProject(cwd, p.path) ||
+          !sameProject(cwd, project(p.id).path)
+        )
+          throw Error("terminal_project_unavailable");
+        return await localTerminals.open(
+          p.id,
+          cwd,
+          {
+            document,
+            valid: () =>
+              document === workbenchDocument && readyWorkbenchWindow(owner),
+            deliver: (event) =>
+              owner.webContents.send("cba:terminal-event", event),
+          },
+          releaseProject,
+        );
+      } catch (error) {
+        releaseProject();
+        throw error;
+      }
+    },
+    terminalReady: (id) => localTerminals.ready(workbenchDocument, id),
+    terminalConsumed: (id, seq) =>
+      localTerminals.consumed(workbenchDocument, id, seq),
+    terminalInput: (id, data) =>
+      localTerminals.write(workbenchDocument, id, data),
+    terminalResize: (id, cols, rows) =>
+      localTerminals.resize(workbenchDocument, id, cols, rows),
+    terminalClose: async (id) => {
+      const owner = modelSettingsWindow(),
+        document = workbenchDocument;
+      if (localTerminals.running(document, id)) {
+        const lang = activeLanguage?.locale;
+        const copy =
+          lang === "en"
+            ? {
+                action: "Close terminal",
+                message: "Close this running terminal?",
+                detail:
+                  "Programs attached to it will stop. Other terminals and agent sessions are unaffected.",
+              }
+            : lang === "zh-Hant"
+              ? {
+                  action: "關閉終端機",
+                  message: "關閉此執行中的終端機？",
+                  detail:
+                    "將停止接在此終端機的程式，不影響其他終端機或代理工作階段。",
+                }
+              : {
+                  action: "关闭终端",
+                  message: "关闭这个运行中的终端？",
+                  detail:
+                    "将停止附着在此终端的程序，不影响其他终端或 Agent 会话。",
+                };
+        if (
+          !(await confirmAction(owner, {
+            warning: true,
+            locale: lang,
+            ...copy,
+          }))
+        )
+          return false;
+      }
+      await localTerminals.close(document, id);
+      return true;
+    },
     reviewFiles: (k) => reviewFiles(project(k).path),
     reviewPatch: (k, file) => reviewPatch(project(k).path, text(file, 4096)),
     openReviewFile: (k, file) =>
@@ -1134,7 +1214,8 @@ function createWindow() {
   w.webContents.on("will-navigate", (event) => event.preventDefault());
   w.webContents.on("did-start-navigation", (event) => {
     if (event.isMainFrame && !event.isSameDocument) {
-      workbenchDocument++;
+      const departed = workbenchDocument++;
+      void localTerminals.drain(departed);
       cancelProjectFileQuery();
       void mcpHandlers?.cancel();
       void accountHandlers?.cancel();
@@ -1215,6 +1296,7 @@ async function shutdown() {
   await Promise.allSettled([
     mcpClosed,
     accountClosed,
+    localTerminals.drain(),
     ...[...sessions.keys()].map(release),
   ]);
   canExit = true;

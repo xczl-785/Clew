@@ -358,7 +358,18 @@ export type McpProbeReport = {
     "notStarted" | "processGroupReclaimed" | "transportClosed" | "unconfirmed";
 };
 
+export type TerminalEvent =
+  | { id: string; kind: "data"; seq: number; data: string }
+  | { id: string; kind: "exit"; code: number; signal?: number };
+
 export interface DesktopAPI {
+  terminalOpen(project: string): Promise<{ id: string; shell: string }>;
+  terminalReady(id: string): Promise<void>;
+  terminalConsumed(id: string, seq: number): Promise<void>;
+  terminalInput(id: string, data: string): Promise<void>;
+  terminalResize(id: string, cols: number, rows: number): Promise<void>;
+  terminalClose(id: string): Promise<boolean>;
+  onTerminal(fn: (event: TerminalEvent) => void): () => void;
   desktopSources(): Promise<DesktopSources>;
   openWebLink(url: string): Promise<void>;
   projects(): Promise<Project[]>;
