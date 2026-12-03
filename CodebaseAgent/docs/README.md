@@ -41,6 +41,7 @@ Skills 现行入口：[接入契约](contracts/SKILLS_CONTRACT.md)、[已实现�
 | [internationalization-plan.md](archive/internationalization-plan.md) | 用户已通过的国际化设计基线与原实施组织；现行入口与验证见国际化能力文档 | 追溯国际化设计决定时 | 仅纠正历史事实；现行规则变化更新对应契约/架构 |
 | [LOCALIZATION_STANDARD.md](guides/LOCALIZATION_STANDARD.md) | 产品文案的信达雅、术语、终端显示宽度与审校规范 | 创建、翻译或审校产品文本时 | 文案质量要求或语言约定变化时 |
 | [ARCHITECTURE.md](architecture/ARCHITECTURE.md) | 模块所有权、依赖和设计理由 | 判断类型归属与依赖时 | 责任边界变化时 |
+| [2026-12-03 架构健康度扫描](research/2026-12-03-architecture-health-scan.md) | 固定 `9e76f1b` 的层级、耦合、坏味道及验证缺口评估；建议不是实施排期 | 评估后续维护方向时；先核对源码是否已变化 | 仅纠正此基线的事实；新扫描明确新基线，当前状态仍归 STATUS |
 | [LOGGING_CONTRACT.md](contracts/LOGGING_CONTRACT.md) | 日志内容、级别、过滤、存储与故障语义 | 修改诊断记录或后端时 | 稳定日志行为变化时 |
 | [LOGGING.md](guides/LOGGING.md) | 日志定位、过滤和退出健康查询方法 | 本地排障时 | 诊断操作入口变化时 |
 | [PRACTICE_PLAN.md](PRACTICE_PLAN.md) | 实验来源、学习顺序和实践组织 | 确认任务来源或安排实施顺序时 | 来源映射或计划调整时 |
