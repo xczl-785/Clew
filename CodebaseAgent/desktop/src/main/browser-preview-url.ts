@@ -87,6 +87,27 @@ export function previewAddress(
   return url.protocol === "https:" ? { url, zone } : { problem: "insecure" };
 }
 
+// A public link is read navigation, not an agent-specified network target.
+export function ordinaryPublicLink(raw: unknown, origin: string) {
+  const target = previewAddress(raw);
+  if (
+    "problem" in target ||
+    target.zone !== "public" ||
+    target.url.origin !== origin ||
+    target.url.search
+  )
+    return null;
+  try {
+    return /(?:^|[^\p{L}\p{N}])(?:account|admin|api|auth|billing|checkout|credential|delete|download|login|logout|oauth|password|payment|remove|session|settings|sign[-_]?in|sign[-_]?out|token|upload)(?:[^\p{L}\p{N}]|$)/iu.test(
+      decodeURIComponent(target.url.pathname),
+    )
+      ? null
+      : target.url;
+  } catch {
+    return null;
+  }
+}
+
 export function allowedPreviewRequest(raw: string, zone: PreviewZone) {
   const url = webURL(raw, /^(?:https?|wss?):\/\//i);
   return url &&

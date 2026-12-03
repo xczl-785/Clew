@@ -397,7 +397,7 @@ export type BrowserPreviewEvent =
 export type BrowserControlStatus = {
   tab: string;
   origin: string;
-  phase: "armed" | "running" | "observing" | "acting";
+  phase: "running" | "observing" | "acting";
 };
 
 export type DesktopDisplayTarget =
@@ -454,7 +454,6 @@ export interface DesktopAPI {
     escape?: boolean,
   ): Promise<void>;
   browserPreviewClose(id: string): Promise<void>;
-  browserControlArm(id: string): Promise<boolean>;
   browserControlStop(): Promise<void>;
   onBrowserControl(
     fn: (status: BrowserControlStatus | null) => void,

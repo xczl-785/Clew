@@ -1,5 +1,5 @@
-// Real Electron + Rust + synthetic dev pages and model. No credentials, other apps,
-// public destinations, or native input automation. Internal fixture probes are QA only.
+// Real Electron + Rust + synthetic dev pages and model, optionally a neutral public
+// website. No credentials or native input automation. Internal fixture probes are QA only.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
@@ -92,7 +92,14 @@ const site = await bind(server);
 const cases = new Map();
 const add = (label, steps) => {
   const name = "QA control: " + label;
-  cases.set(name, { steps, outcomes: [], declared: null, declarations: [] });
+  cases.set(name, {
+    steps,
+    outcomes: [],
+    choices: [],
+    calls: 0,
+    declared: null,
+    declarations: [],
+  });
   return name;
 };
 const pick = (ctx, label, occurrence = 0) =>
@@ -149,11 +156,28 @@ const same = gated(
   "same conversation A while B selected",
   click("Apply sample"),
 );
+const switched = add("switch selected source target without moving user view", [
+  { action: "list" },
+  (ctx) => ({ action: "observe", tab: ctx.outcomes[0].tabs[0].tab }),
+  (ctx) => ({ action: "observe", tab: ctx.outcomes[0].tabs[1].tab }),
+  (ctx) => ({
+    action: "click",
+    reference: ctx.outcomes[1].controls.find((c) => c.label === "Apply sample")
+      .reference,
+  }),
+]);
 const foreignThread = gated(
   "another conversation B remains active",
   click("Apply sample"),
 );
-const stopped = gated("stop prevents next action", click("Apply sample"));
+const stopped = gated(
+  "stop prevents action or switching tabs",
+  click("Apply sample"),
+);
+cases
+  .get(stopped.name)
+  .steps.push((ctx) => ({ action: "observe", tab: ctx.choices[0][1].tab }));
+
 const stale = gated("reject stale reference", click("Apply sample"));
 const obscured = gated("reject overlay", click("Apply sample"));
 const reloaded = gated("reload removes grant", click("Apply sample"));
@@ -196,8 +220,29 @@ const scrolling = add("scroll with refreshed structural observation", [
   observe,
 ]);
 const narrow = gated("narrow modal stop", click("Apply sample"));
-const none = add("no grant", [observe]);
-const after = add("next turn has no grant", [observe]);
+const none = add("no eligible page", [observe]);
+const after = add("next manual task gets a new binding", [observe]);
+const publicLanding = "Summarize the reference for me";
+cases.set(publicLanding, {
+  steps: [observe],
+  outcomes: [],
+  choices: [],
+  calls: 0,
+  declared: null,
+  declarations: [],
+});
+const publicReads = add("inspect and navigate public docs", [
+  observe,
+  { action: "type", reference: 1, text: "not sent to a public site" },
+  { action: "scroll", direction: "down" },
+  { action: "scroll", direction: "up" },
+  observe,
+  click("Protocols"),
+  observe,
+]);
+const publicRestricted = add("unknown credential page is not inspected", [
+  observe,
+]);
 const f = await newFixture({
   async scriptTurn({ body, msgs, user, toolReply, emit }) {
     const ctx = cases.get(user);
@@ -205,16 +250,25 @@ const f = await newFixture({
     const declared = (body.tools ?? []).some(
       (t) => t.function?.name === "browser_control",
     );
+    let choice;
     if (toolReply) {
+      let outcome;
       try {
-        ctx.outcomes.push(JSON.parse(msgs.at(-1).content));
+        outcome = JSON.parse(msgs.at(-1).content);
       } catch {
-        ctx.outcomes.push(msgs.at(-1).content);
+        outcome = msgs.at(-1).content;
       }
+      if (outcome?.status === "choose_tab") {
+        ctx.choices.push(outcome.tabs);
+        assert.equal(ctx.choices.length, 1);
+        choice = outcome.tabs[0].tab;
+      } else ctx.outcomes.push(outcome);
     }
     ctx.declared ??= declared;
     ctx.declarations.push({ step: ctx.outcomes.length, declared });
-    const step = ctx.steps[ctx.outcomes.length];
+    const step = choice
+      ? { action: "observe", tab: choice }
+      : ctx.steps[ctx.outcomes.length];
     if (!step) emit({ content: "Completed " + user }, "stop");
     else {
       const args = typeof step === "function" ? await step(ctx) : step;
@@ -223,7 +277,7 @@ const f = await newFixture({
           tool_calls: [
             {
               index: 0,
-              id: "qa-browser-control-" + ctx.outcomes.length,
+              id: "qa-browser-control-" + ctx.calls++,
               type: "function",
               function: {
                 name: "browser_control",
@@ -277,10 +331,12 @@ const views = () =>
         visible: v.getVisible(),
       }));
   });
+const browserURL = (suffix) =>
+  suffix.startsWith("https://") ? suffix : site + suffix;
 const waitPage = async (suffix) => {
   for (let i = 0; i < 150; i++) {
     const guest = (await views()).find(
-      (g) => g.url === site + suffix && g.visible,
+      (g) => g.url === browserURL(suffix) && g.visible,
     );
     if (guest) return guest;
     await new Promise((r) => setTimeout(r, 25));
@@ -292,20 +348,11 @@ const browser = async (route) => {
   else await by("workspace-add-tab").click();
   await button("浏览器").click();
   const address = by("browser-preview-address").filter({ visible: true });
-  await address.fill(site + route);
+  await address.fill(browserURL(route));
   await address.press("Enter");
   return waitPage(route);
 };
-const arm = async () => {
-  const opening = app.waitForEvent("window", { timeout: 6000 });
-  await by("browser-control-arm").filter({ visible: true }).click();
-  const dialog = await opening;
-  await dialog.waitForURL((url) => url.href.includes("confirmation.html"));
-  await dialog.getByRole("button", { name: "仅允许下一次任务" }).click();
-  await status().getByText("已允许下一次任务操作", { exact: true }).waitFor();
-};
 const startCase = async (test) => {
-  await arm();
   await begin(test.name);
   await until(test.ready.wait, test.name);
 };
@@ -407,26 +454,30 @@ try {
     .waitFor();
   await begin("Dev conversation A");
   await page.getByText(receipt, { exact: true }).waitFor();
-  let a = await browser("/a");
-
   await begin(none);
   await finish(none);
-  assert.equal(cases.get(none).declared, false);
-  assert.equal(
-    await probe(a.id, "document.querySelector('#readback').textContent"),
-    "Initial /a",
-  );
-  assert(!JSON.stringify(cases.get(none).outcomes).includes("Dev surface"));
+  assert.equal(cases.get(none).declared, true);
+  assert.deepEqual(progress(none), ["no_eligible_tab"]);
+  assert.equal(await status().count(), 0);
   mark(
-    "unarmed desktop does not publish the tool, leak observations, or touch the guest",
+    "user-started Desktop task has the tool without a tab, but cannot inspect or start a guest",
   );
 
+  let a = await browser("/a");
+  assert.equal(await by("browser-control-arm").count(), 0);
+  assert.equal(
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().some((window) =>
+        window.webContents.getURL().includes("confirmation.html"),
+      ),
+    ),
+    false,
+  );
   // Native pixel proof under a resized/split live pane and guest zoom.
   await app.evaluate(({ BrowserWindow, webContents }, id) => {
     BrowserWindow.getAllWindows()[0].setContentSize(1120, 840);
     webContents.fromId(id).setZoomFactor(1.25);
   }, a.id);
-  await arm();
   await begin(visible);
   await until(pendingVisible.wait, "visible action");
   await samplePointer(a);
@@ -449,12 +500,13 @@ try {
     ),
   );
   mark(
-    "real authorization → observe, type, reread, click, real pointer pixels and current page readback",
+    "no toolbar opt-in → observe, type, reread, click, real pointer pixels and current page readback",
   );
 
   await begin(after);
   await finish(after);
-  assert(!cases.get(after).declarations.some((sample) => sample.declared));
+  assert.equal(cases.get(after).declared, true);
+  assert.deepEqual(progress(after), ["observed"]);
   assert.equal(
     await probe(a.id, "document.querySelector('#readback').textContent"),
     "/a applied 1",
@@ -462,6 +514,7 @@ try {
   const bSame = await browser("/b-same");
   await revealA("/a");
   await startCase(same);
+  assert.equal(cases.get(same.name).choices[0].length, 2);
   await tab(2).click();
   await waitPage("/b-same");
   await input().fill("B selected, preserve caret");
@@ -495,6 +548,29 @@ try {
   );
   mark(
     "same conversation B selected while original authorized A runs; no pointer or focus went to B",
+  );
+
+  await begin(switched);
+  await finish(switched);
+  assert.deepEqual(progress(switched), [
+    "listed",
+    "observed",
+    "observed",
+    "stale_reference",
+  ]);
+  assert(
+    JSON.stringify(cases.get(switched).outcomes[1]).includes("/a applied 2"),
+  );
+  assert(
+    JSON.stringify(cases.get(switched).outcomes[2]).includes("Initial /b-same"),
+  );
+  assert.equal((await views()).find((g) => g.id === bSame.id).visible, true);
+  assert.equal(
+    await probe(bSame.id, "document.querySelector('#readback').textContent"),
+    "Initial /b-same",
+  );
+  mark(
+    "Agent can list and switch A→B in one originating task; old A reference cannot hit B",
   );
 
   const aRow = page
@@ -550,6 +626,7 @@ try {
     "observed",
     "not_authorized",
     "not_authorized",
+    "not_authorized",
   ]);
   assert(
     cases
@@ -602,7 +679,6 @@ try {
     "overlay, replacement and manual reload do not convert stale references into unintended clicks",
   );
 
-  await arm();
   await begin(fresh);
   await finish(fresh);
   const freshOut = cases.get(fresh).outcomes;
@@ -614,7 +690,6 @@ try {
     pick({ outcomes: [freshOut[3]] }, "Apply sample"),
   );
   assert.equal(freshOut[4].status, "action_issued");
-  await arm();
   await begin(cross);
   await finish(cross);
   assert.equal(unwanted, 0);
@@ -627,7 +702,6 @@ try {
     "same-origin SPA can re-observe fresh refs; second loopback port never receives the requested navigation",
   );
 
-  await arm();
   await begin(scrolling);
   await finish(scrolling);
   assert.equal(progress(scrolling)[1], "action_issued");
@@ -664,7 +738,6 @@ try {
   );
   await by("new-thread").first().click();
   const original = await browser("/first-draft");
-  await arm();
   await begin(firstDraft);
   await finish(firstDraft);
   assert.equal(cases.get(firstDraft).declared, true);
@@ -674,10 +747,9 @@ try {
     "/first-draft applied 1",
   );
   mark(
-    "trusted arm before a first message binds the new draft's real writer, not another tab or thread",
+    "the first manual send binds the new draft's real writer without authorization, not another tab or thread",
   );
 
-  await arm();
   await begin(redirect);
   await until(redirectStarted.wait, "redirect origin reached");
   await until(redirectActionSeen.wait, "model waiting during navigation");
@@ -709,6 +781,101 @@ try {
   mark(
     "same-origin 302 to another localhost port remains fenced when turn is cancelled mid-navigation",
   );
+
+  if (process.env.CBA_QA_PUBLIC_HTTPS === "1") {
+    await by("new-thread").first().click();
+    const example = await browser("https://example.com/");
+    await begin(publicLanding);
+    await finish(publicLanding);
+    assert.equal(cases.get(publicLanding).declared, true);
+    assert.equal(progress(publicLanding)[0], "observed");
+    assert(
+      JSON.stringify(cases.get(publicLanding).outcomes).includes(
+        "documentation examples",
+      ),
+    );
+    assert.equal(await by("browser-control-arm").count(), 0);
+
+    const address = by("browser-preview-address").filter({ visible: true });
+    await address.fill("https://www.iana.org/domains");
+    await address.press("Enter");
+    const docs = await waitPage("https://www.iana.org/domains");
+    assert.equal(docs.id, example.id);
+    // Local DOM instrumentation only. No application API, account or form request.
+    await probe(
+      docs.id,
+      `(() => {
+      const main = document.body;
+      const p = document.createElement("p");
+      p.id = "qa-canary";
+      main.prepend(p);
+      const nav = [...document.querySelectorAll("a")].find((a) => a.textContent.trim() === "Protocols");
+      nav?.addEventListener("click", (event) => {
+        event.preventDefault();
+        p.textContent = "site-handler-ran";
+        sessionStorage.setItem("cba-qa-site-handler", "ran");
+      });
+      const unsafe = document.createElement("button");
+      unsafe.textContent = "Ordinary fixture button";
+      const cross = document.createElement("a");
+      cross.href = ${JSON.stringify(site + "/must-not-hit-public")};
+      cross.textContent = "Private link fixture";
+      main.prepend(unsafe, cross);
+      return Boolean(nav);
+    })()`,
+    );
+    await begin(publicReads);
+    await finish(publicReads);
+    assert.deepEqual(progress(publicReads), [
+      "observed",
+      "public_read_only",
+      "action_issued",
+      "action_issued",
+      "observed",
+      "action_issued",
+      "observed",
+    ]);
+    assert(
+      !JSON.stringify(cases.get(publicReads).outcomes).includes(
+        "Ordinary fixture button",
+      ),
+    );
+    assert(
+      !JSON.stringify(cases.get(publicReads).outcomes).includes(
+        "Private link fixture",
+      ),
+    );
+    await waitPage("https://www.iana.org/protocols");
+    assert.equal(
+      await probe(docs.id, "document.getElementById('qa-canary')"),
+      null,
+    );
+    assert.equal(
+      await probe(docs.id, 'sessionStorage.getItem("cba-qa-site-handler")'),
+      null,
+    );
+    assert(
+      JSON.stringify(cases.get(publicReads).outcomes.at(-1)).includes(
+        "Protocol",
+      ),
+    );
+    await probe(
+      docs.id,
+      `document.body.insertAdjacentHTML("afterbegin",
+      '<input type=password value="fake-public-credential-do-not-disclose">')`,
+    );
+    await begin(publicRestricted);
+    await finish(publicRestricted);
+    assert.deepEqual(progress(publicRestricted), ["restricted_page"]);
+    assert(
+      !JSON.stringify(cases.get(publicRestricted).outcomes).includes(
+        "fake-public-credential",
+      ),
+    );
+    mark(
+      "example.com observation and neutral public same-origin docs navigation without site click/typing; sensitive controls and cross-zone link not disclosed",
+    );
+  }
 
   assert.deepEqual(err, []);
   assert.deepEqual(f.errors, []);

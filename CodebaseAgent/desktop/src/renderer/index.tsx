@@ -3208,9 +3208,7 @@ function App() {
               draftSkillReferences(skills),
               l.thread ? undefined : draftPermission,
               inputId,
-              browserControl?.phase === "armed"
-                ? JSON.stringify([p.id, p.path, origin.key])
-                : undefined,
+              JSON.stringify([p.id, p.path, origin.key]),
             );
           if (skills?.length && !input.isSteer)
             submittedSkills.current.set(sid, { text, skills });

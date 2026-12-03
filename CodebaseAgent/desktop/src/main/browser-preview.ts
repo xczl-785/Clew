@@ -10,6 +10,7 @@ import type {
 } from "../shared";
 import {
   allowedPreviewRequest,
+  ordinaryPublicLink,
   previewAddress,
   publicPreviewIP,
   type PreviewZone,
@@ -20,6 +21,7 @@ type Guest = {
   zone: PreviewZone;
   direct: Promise<boolean>;
   navigationOrigin?: string;
+  publicRead?: { origin: string };
 };
 
 function publicPreviewResolver(profile: Electron.Session) {
@@ -67,7 +69,7 @@ type Preview = {
   owner: BrowserWindow;
   guest?: Guest;
   navigation: number;
-  addressRevision: number;
+  documentRevision: number;
   state: BrowserPreviewState;
   bounds?: BrowserPreviewRect;
   escape: boolean;
@@ -88,7 +90,7 @@ export class BrowserPreviews {
       owner,
       escape: false,
       navigation: 0,
-      addressRevision: 0,
+      documentRevision: 0,
       state: {
         url: "",
         attempted: "",
@@ -224,8 +226,13 @@ export class BrowserPreviews {
       return guest.navigationOrigin;
     };
     const outsideControlOrigin = (url: string) => {
-      const origin = captureControlOrigin();
-      if (!origin || hasOrigin(url, origin)) return false;
+      const read = guest.publicRead;
+      const origin = read?.origin ?? captureControlOrigin();
+      if (
+        !origin ||
+        (hasOrigin(url, origin) && (!read || ordinaryPublicLink(url, origin)))
+      )
+        return false;
       this.control.closeTab(tab.id);
       if (current())
         this.patch(tab, { problem: "controlBoundary", loading: false });
@@ -299,9 +306,11 @@ export class BrowserPreviews {
     });
     wc.on("did-start-navigation", (event) => {
       if (current() && event.isMainFrame && !event.isSameDocument) {
-        tab.addressRevision++;
         const blocked = outsideControlOrigin(event.url);
-        this.control.closeTab(tab.id);
+        if (!guest.publicRead || blocked) {
+          tab.documentRevision++;
+          this.control.closeTab(tab.id);
+        }
         if (blocked) return;
       }
       if (
@@ -327,7 +336,6 @@ export class BrowserPreviews {
     });
     wc.on("did-navigate-in-page", (_event, url, main) => {
       if (current() && main) {
-        tab.addressRevision++;
         if (!this.control.beforePageNavigation(tab.id, url)) return;
         this.control.sameDocumentChange(tab.id);
         committed(url);
@@ -392,38 +400,75 @@ export class BrowserPreviews {
     return tab;
   }
 
-  agentTarget(
-    document: number,
-    id: unknown,
-  ): BrowserTarget & { consentCurrent: () => boolean } {
-    const tab = this.get(document, id);
-    const guest = tab.guest;
-    const target = previewAddress(tab.state.url);
-    if (
-      !guest ||
-      "problem" in target ||
-      target.zone !== "local" ||
-      guest.zone !== "local" ||
-      !guest.view.getVisible() ||
-      tab.state.loading ||
-      guest.view.webContents.getURL() !== target.url.href
-    )
-      throw Error("browser_control_local_page_required");
-    const addressRevision = tab.addressRevision;
-    return {
-      consentCurrent: () => addressRevision === tab.addressRevision,
-      tab: tab.id,
-      scope: tab.scope,
-      project: tab.project,
-      origin: target.url.origin,
-      contents: guest.view.webContents,
-      current: () =>
-        !tab.owner.isDestroyed() &&
-        this.tabs.get(tab.id) === tab &&
-        tab.guest === guest &&
-        !guest.view.webContents.isDestroyed(),
-      visible: () => this.active === tab && guest.view.getVisible(),
-    };
+  agentTargets(document: number, project: string, scope: string) {
+    const targets: BrowserTarget[] = [];
+    for (const tab of this.tabs.values()) {
+      if (
+        tab.document !== document ||
+        tab.project !== project ||
+        tab.scope !== scope
+      )
+        continue;
+      const guest = tab.guest;
+      const address = previewAddress(tab.state.url);
+      if (
+        !guest ||
+        "problem" in address ||
+        address.zone !== guest.zone ||
+        tab.state.attempted !== tab.state.url ||
+        guest.view.webContents.isDestroyed() ||
+        guest.view.webContents.isCrashed() ||
+        guest.view.webContents.getURL() !== address.url.href
+      )
+        continue;
+      const revision = tab.documentRevision;
+      targets.push({
+        tab: tab.id,
+        scope,
+        project,
+        origin: address.url.origin,
+        label: address.url.origin,
+        zone: guest.zone,
+        contents: guest.view.webContents,
+        current: () =>
+          !tab.owner.isDestroyed() &&
+          this.tabs.get(tab.id) === tab &&
+          tab.guest === guest &&
+          tab.documentRevision === revision &&
+          !guest.view.webContents.isDestroyed() &&
+          !guest.view.webContents.isCrashed(),
+        visible: () => this.active === tab && guest.view.getVisible(),
+        navigatePublic: async (raw) => {
+          const url = ordinaryPublicLink(raw, address.url.origin);
+          if (
+            !url ||
+            guest.zone !== "public" ||
+            tab.guest !== guest ||
+            tab.documentRevision !== revision ||
+            guest.publicRead ||
+            tab.state.loading
+          )
+            return false;
+          const read = { origin: address.url.origin };
+          guest.publicRead = read;
+          try {
+            const wc = guest.view.webContents;
+            await wc.loadURL(url.href);
+            if (
+              !ordinaryPublicLink(wc.getURL(), read.origin) ||
+              tab.documentRevision !== revision
+            )
+              return false;
+            return true;
+          } catch {
+            return false;
+          } finally {
+            if (guest.publicRead === read) guest.publicRead = undefined;
+          }
+        },
+      });
+    }
+    return targets;
   }
 
   async navigate(document: number, id: unknown, action: unknown, raw: unknown) {
@@ -434,9 +479,12 @@ export class BrowserPreviews {
       action === "back" ||
       action === "forward"
     ) {
-      tab.addressRevision++;
+      tab.documentRevision++;
       this.control.closeTab(tab.id);
-      if (tab.guest) tab.guest.navigationOrigin = undefined;
+      if (tab.guest) {
+        tab.guest.navigationOrigin = undefined;
+        tab.guest.publicRead = undefined;
+      }
     }
     const wc = tab.guest?.view.webContents;
     if (action === "back" || action === "forward") {
@@ -572,6 +620,7 @@ export class BrowserPreviews {
   }
 
   drain(document?: number) {
+    this.control.reset();
     for (const tab of this.tabs.values())
       if (document === undefined || tab.document === document)
         this.dispose(tab);

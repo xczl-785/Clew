@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BrowserControl } from "../src/main/browser-control.ts";
+import { ordinaryPublicLink } from "../src/main/browser-preview-url.ts";
 
 const tick = () => new Promise(setImmediate);
 function scenario(run) {
@@ -15,6 +16,9 @@ function scenario(run) {
   control.setStatusListener((s) => status.push(s));
   const target = {
     origin,
+    zone: "local",
+    label: origin,
+    navigatePublic: async () => false,
     scope: "view A",
     project: "p",
     tab: "tab-a",
@@ -62,13 +66,15 @@ function scenario(run) {
       connection,
     );
   }
-  const arm = () => {
-    control.arm(target);
-    assert.equal(control.claim("p", "view A", "a", "thread-a"), true);
+  const start = (targets = [target]) => {
+    assert.equal(
+      control.beginTurn("p", "view A", "a", targets, "thread-a"),
+      true,
+    );
     send("turn_started");
   };
   return {
-    arm,
+    start,
     control,
     target,
     send,
@@ -90,32 +96,30 @@ function scenario(run) {
   };
 }
 
-test("only armed project/scope/peer/turn sees bounded observations; a hidden tab stays the target", async () => {
+test("only the root originating turn can select a live in-scope tab, hidden or visible", async () => {
   const f = scenario();
   f.request(1, { action: "observe" });
-  await tick();
-  assert.deepEqual(
-    f.replies.map((e) => e.outcome.status),
-    ["not_authorized"],
+  f.start([
+    f.target,
+    { ...f.target, tab: "tab-other-conversation", scope: "view B" },
+    { ...f.target, tab: "tab-also-in-view-A", origin: f.target.origin },
+  ]);
+  assert.equal(
+    f.status.length,
+    0,
+    "starting a chat does not start page control",
   );
-  assert.deepEqual(f.commands, []);
-  f.control.arm(f.target);
-  assert.equal(f.control.claim("not-p", "view A", "a"), false);
-  assert.equal(f.control.claim("p", "view B", "a"), false);
-  assert.equal(f.control.claim("p", "view A", "a", "thread-a"), true);
-  f.send("turn_started");
   f.hide();
   f.request(2, { action: "observe" }, {}, "b");
   f.request(3, { action: "observe" }, { turn: 2 });
   f.request(4, { action: "observe", selector: "p" });
   f.request(5, { action: "observe" });
+  f.request(6, { action: "observe", tab: "tab-other-conversation" });
+  f.request(7, { action: "observe", tab: "tab-a" });
   await tick();
   assert.deepEqual(
     f.commands.map((c) => [c.kind, c.visible]),
-    [
-      ["marker", undefined],
-      ["perform", false],
-    ],
+    [["perform", false]],
   );
   assert.deepEqual(
     f.replies.map((r) => r.outcome.status),
@@ -124,14 +128,42 @@ test("only armed project/scope/peer/turn sees bounded observations; a hidden tab
       "not_authorized",
       "not_authorized",
       "invalid_action",
+      "choose_tab",
+      "unknown_tab",
       "observed",
     ],
   );
+  assert.deepEqual(
+    f.replies[4].outcome.tabs.map((entry) => entry.tab),
+    ["tab-a", "tab-also-in-view-A"],
+  );
+  assert.equal(f.control.beginTurn("p", "view B", "b", [], "thread-b"), true);
+  f.send("turn_started", { thread: "thread-b" }, "b");
+  f.request(8, { action: "observe" });
+  f.request(9, { action: "observe" }, { thread: "thread-b" }, "b");
+  await tick();
+  assert.equal(f.replies.find((r) => r.id === 8).outcome.status, "observed");
+  assert.equal(f.replies.find((r) => r.id === 9).outcome.status, "busy");
   f.send("turn_result");
-  f.request(6, { action: "observe" });
+  f.request(10, { action: "observe" });
   await tick();
   assert.equal(f.replies.at(-1).outcome.status, "not_authorized");
   assert.equal(f.status.at(-1), null);
+  f.control.reset();
+});
+
+test("a new task gets its own default binding; no page can be picked up after send", async () => {
+  const f = scenario();
+  f.start([]);
+  f.request(1, { action: "observe", tab: "tab-a" });
+  await tick();
+  assert.equal(f.replies.at(-1).outcome.status, "no_eligible_tab");
+  f.send("turn_result");
+  f.start();
+  f.request(2, { action: "observe" });
+  await tick();
+  assert.equal(f.replies.at(-1).outcome.status, "observed");
+  f.control.reset();
 });
 
 test("stop or a queued page change before act never dispatches the action", async () => {
@@ -144,9 +176,11 @@ test("stop or a queued page change before act never dispatches the action", asyn
         });
       return { status: "cleared" };
     });
-    f.arm();
-    f.request(1, { action: "click", reference: 1 });
-    f.request(2, { action: "click", reference: 1 });
+    f.start();
+    f.request(100, { action: "observe" });
+    await tick();
+    f.request(101, { action: "click", reference: 1 });
+    f.request(102, { action: "click", reference: 1 });
     await tick();
     assert.equal(f.replies.at(-1).outcome.status, "busy");
     if (end === "stop") f.control.stop();
@@ -162,9 +196,15 @@ test("stop or a queued page change before act never dispatches the action", asyn
     if (end === "close") f.destroy();
     ready({ status: "ready" });
     await tick();
-    assert.equal(f.commands.filter((c) => c.kind === "perform").length, 0, end);
     assert.equal(
-      f.replies.find((r) => r.id === 1).outcome.status,
+      f.commands.filter(
+        (c) => c.kind === "perform" && c.action.action === "click",
+      ).length,
+      0,
+      end,
+    );
+    assert.equal(
+      f.replies.find((r) => r.id === 101).outcome.status,
       "revoked_before_dispatch",
       end,
     );
@@ -177,18 +217,43 @@ test("one dispatched action is not repeated after a revoked unknown outcome", as
   const f = scenario((c) =>
     c.kind === "check"
       ? { status: "ready" }
-      : c.kind === "perform"
+      : c.kind === "perform" && c.action.action === "click"
         ? new Promise((resolve) => {
             finish = resolve;
           })
         : { status: "cleared" },
   );
-  f.arm();
-  f.request(1, { action: "click", reference: 1 });
+  f.start();
+  f.request(1, { action: "observe" });
+  await tick();
+  f.request(2, { action: "click", reference: 1 });
   await tick();
   f.control.stop();
   finish({ status: "action_issued" });
   await tick();
-  assert.equal(f.commands.filter((c) => c.kind === "perform").length, 1);
+  assert.equal(
+    f.commands.filter(
+      (c) => c.kind === "perform" && c.action.action === "click",
+    ).length,
+    1,
+  );
   assert.equal(f.replies.at(-1).outcome.status, "action_outcome_unknown");
+});
+
+test("public links are confined to ordinary same-origin HTTPS navigation", () => {
+  const origin = "https://example.com";
+  assert.equal(
+    ordinaryPublicLink(origin + "/docs", origin)?.href,
+    origin + "/docs",
+  );
+  for (const url of [
+    "http://example.com/docs",
+    "https://example.org/docs",
+    "https://127.0.0.1/docs",
+    origin + "/docs?next=example.org",
+    origin + "/%61dmin",
+    "https://user@example.com/docs",
+    "file:///some-file.txt",
+  ])
+    assert.equal(ordinaryPublicLink(url, origin), null, url);
 });

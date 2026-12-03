@@ -15,14 +15,15 @@ type ProgramCall =
       kind: "check" | "perform";
       token: string;
       origin: string;
+      zone: "local" | "public";
+      referenceStart: number;
       action: BrowserControlAction;
       visible: boolean;
     };
 type Position = { x: number; y: number };
-type Ref = { element: Element; role: string; label: string };
+type Ref = { element: Element; role: string; label: string; href?: string };
 type GuestState = {
   owner: string;
-  next: number;
   page: string;
   refs: Map<number, Ref>;
   marker?: AbortController;
@@ -48,7 +49,6 @@ function browserProgram(input: ProgramCall) {
     state?.marker?.abort();
     state = realm.__cba_browser_actions_v1 = {
       owner: input.token,
-      next: 1,
       page: location.href,
       refs: new Map(),
     };
@@ -146,11 +146,52 @@ function browserProgram(input: ProgramCall) {
       hints,
     );
   }
+  const publicPage = input.zone === "public";
+  function publicPath(url: URL) {
+    try {
+      return !/(?:^|[^\p{L}\p{N}])(?:account|admin|api|auth|billing|checkout|credential|delete|download|login|logout|oauth|password|payment|remove|session|settings|sign[-_]?in|sign[-_]?out|token|upload)(?:[^\p{L}\p{N}]|$)/iu.test(
+        decodeURIComponent(url.pathname),
+      );
+    } catch {
+      return false;
+    }
+  }
+  function linkDestination(el: HTMLAnchorElement) {
+    try {
+      const url = new URL(el.href);
+      return url.origin === origin &&
+        !url.username &&
+        !url.password &&
+        !el.hasAttribute("download") &&
+        (!el.target || el.target === "_self") &&
+        (!publicPage ||
+          (!url.search &&
+            !el.hasAttribute("ping") &&
+            !el.closest("form") &&
+            publicPath(url)))
+        ? url
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  if (
+    publicPage &&
+    (!publicPath(new URL(location.href)) ||
+      document.querySelector(
+        'input[type="password"],input[type="file"],input[autocomplete="one-time-code"],input[autocomplete^="cc-"]',
+      ))
+  )
+    return { status: "restricted_page" };
+  if (publicPage && action.action === "type")
+    return { status: "public_read_only" };
+
   function control(el: Element, exact: boolean) {
     if (!inView(el, exact) || el.matches(":disabled,[aria-disabled=true]"))
       return null;
     const explicit = el.getAttribute("role");
     let role: string;
+    if (publicPage && !(el instanceof HTMLAnchorElement)) return null;
     if (el instanceof HTMLInputElement) {
       if (
         !["text", "search"].includes(el.type) ||
@@ -164,16 +205,7 @@ function browserProgram(input: ProgramCall) {
       if (el.form && el.type !== "button") return null;
       role = "button";
     } else if (el instanceof HTMLAnchorElement && el.hasAttribute("href")) {
-      try {
-        if (
-          new URL(el.href).origin !== origin ||
-          el.hasAttribute("download") ||
-          (el.target && el.target !== "_self")
-        )
-          return null;
-      } catch {
-        return null;
-      }
+      if (!linkDestination(el)) return null;
       role = "link";
     } else if (explicit === "button" && el instanceof HTMLElement) {
       role = "button";
@@ -196,7 +228,11 @@ function browserProgram(input: ProgramCall) {
       )
     )
       return null;
-    return { role, label };
+    return {
+      role,
+      label,
+      href: el instanceof HTMLAnchorElement ? el.href : undefined,
+    };
   }
 
   function paintPointer(point: Position) {
@@ -265,6 +301,7 @@ function browserProgram(input: ProgramCall) {
     const controls: { reference: number; role: string; label: string }[] = [];
     const visible: string[] = [];
     let visited = 0;
+    let nextReference = input.referenceStart;
     for (; visited < 1200; visited++) {
       const next = walker.nextNode();
       if (!next) break;
@@ -275,9 +312,13 @@ function browserProgram(input: ProgramCall) {
       ) {
         const found = control(next, true);
         if (found) {
-          const ref = current.next++;
+          const ref = nextReference++;
           current.refs.set(ref, { element: next, ...found });
-          controls.push({ reference: ref, ...found });
+          controls.push({
+            reference: ref,
+            role: found.role,
+            label: found.label,
+          });
         }
       } else if (
         visible.length < 8 &&
@@ -315,7 +356,12 @@ function browserProgram(input: ProgramCall) {
   if (!ref?.element.isConnected) return { status: "stale_reference" };
   const { element } = ref;
   const identity = control(element, false);
-  if (!identity || identity.role !== ref.role || identity.label !== ref.label)
+  if (
+    !identity ||
+    identity.role !== ref.role ||
+    identity.label !== ref.label ||
+    identity.href !== ref.href
+  )
     return { status: "stale_reference" };
   const point = inView(element, true);
   if (!point) return { status: "target_obscured" };
@@ -329,6 +375,35 @@ function browserProgram(input: ProgramCall) {
     return { status: "unsupported_target" };
   if (input.kind === "check") return { status: "ready" };
   current.refs.clear();
+
+  if (publicPage) {
+    const destination =
+      element instanceof HTMLAnchorElement ? linkDestination(element) : null;
+    if (!destination) return { status: "public_read_only" };
+    // Don't fire a site's click/input handler. In-document fragments are a
+    // read/navigation aid only. Other destinations go back to the trusted
+    // host for URL policy and native navigation, never through page scripts.
+    if (input.visible) paintPointer(point);
+    if (
+      destination.pathname === location.pathname &&
+      !location.search &&
+      destination.hash
+    ) {
+      try {
+        const section = document.getElementById(
+          decodeURIComponent(destination.hash.slice(1)),
+        );
+        if (!section) return { status: "unsupported_target" };
+        if (input.visible) paintPointer(point);
+        section.scrollIntoView();
+        return { status: "action_issued", observation_required: true };
+      } catch {
+        return { status: "unsupported_target" };
+      }
+    }
+    if (input.visible) paintPointer(point);
+    return { status: "navigate_link", url: destination.href };
+  }
 
   // Use the exact element and present its hit only at dispatch. No mouse
   // injection, native focus changes, synthetic drag trajectory or key hooks.

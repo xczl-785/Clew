@@ -10,22 +10,30 @@ export type BrowserTarget = {
   project: string;
   scope: string;
   origin: string;
+  zone: "local" | "public";
+  label: string;
   contents: Electron.WebContents;
   current: () => boolean;
   visible: () => boolean;
+  navigatePublic: (raw: unknown) => Promise<boolean>;
 };
-type Binding = { connection: string; expectedThread?: string };
 type Turn = { thread: string; session: string; turn: number };
+type Binding = {
+  connection: string;
+  expectedThread?: string;
+  turn?: Turn;
+  targets: BrowserTarget[];
+  lastRequest: number;
+  nextReference: number;
+  expires: number;
+  timer: ReturnType<typeof setTimeout>;
+};
 type Lease = {
   target: BrowserTarget;
   token: string;
-  expires: number;
+  binding: Binding;
   changed: number;
-  lastRequest: number;
-  owner?: Binding;
-  turn?: Turn;
   busy: boolean;
-  timer: ReturnType<typeof setTimeout>;
 };
 type ReplyValue = { status: string; [key: string]: unknown };
 type Reply = (id: number, outcome: ReplyValue) => Promise<unknown>;
@@ -44,13 +52,20 @@ function turnOf(body: Record<string, unknown>): Turn | undefined {
   )
     return { thread, session, turn };
 }
-function parsedAction(raw: unknown): BrowserControlAction | undefined {
+type RequestedAction =
+  { action: "list" } | (BrowserControlAction & { tab?: string });
+function parsedAction(raw: unknown): RequestedAction | undefined {
   if (!raw || typeof raw !== "object" || !("action" in raw)) return;
   const keys = Object.keys(raw);
   const positiveRef = (x: unknown): x is number =>
     typeof x === "number" && Number.isSafeInteger(x) && x > 0;
-  if (raw.action === "observe" && keys.length === 1)
-    return { action: "observe" };
+  if (raw.action === "list" && keys.length === 1) return { action: "list" };
+  if (raw.action === "observe") {
+    if (keys.length === 1) return { action: "observe" };
+    if (keys.length === 2 && "tab" in raw && SAFE_STRING(raw.tab))
+      return { action: "observe", tab: raw.tab };
+    return;
+  }
   if (
     raw.action === "click" &&
     keys.length === 2 &&
@@ -87,6 +102,7 @@ function originOf(url: string) {
 }
 
 export class BrowserControl {
+  private bindings = new Map<string, Binding>();
   private lease: Lease | undefined;
   private notify?: (state: BrowserControlStatus | null) => void;
   private revoke?: (connection: string, turn?: number) => void;
@@ -108,78 +124,70 @@ export class BrowserControl {
     });
   }
 
-  arm(target: BrowserTarget) {
-    if (!target.current() || !target.visible())
-      throw Error("browser_control_unavailable");
-    this.stop();
-    const lease: Lease = {
-      target,
-      token: randomUUID(),
-      changed: 0,
-      lastRequest: 0,
-      busy: false,
-      expires: Date.now() + WINDOW_MS,
-      timer: setTimeout(() => this.stop(), WINDOW_MS),
-    };
-    this.lease = lease;
-    this.publish(lease, "armed");
-  }
-
-  claim(
+  beginTurn(
     project: string,
-    scope: string | undefined,
+    scope: string,
     connection: string,
+    targets: BrowserTarget[],
     expectedThread?: string,
   ) {
-    const lease = this.lease;
-    if (
-      !lease ||
-      lease.owner ||
-      !scope ||
-      lease.target.project !== project ||
-      lease.target.scope !== scope ||
-      !this.valid(lease)
-    )
-      return false;
-    lease.owner = { connection, expectedThread };
-    this.publish(lease, "running");
+    if (this.bindings.has(connection)) return false;
+    const binding: Binding = {
+      connection,
+      expectedThread,
+      targets: targets.filter(
+        (target) => target.project === project && target.scope === scope,
+      ),
+      lastRequest: 0,
+      nextReference: 1,
+      expires: Date.now() + WINDOW_MS,
+      timer: setTimeout(() => this.cancelConnection(connection), WINDOW_MS),
+    };
+    this.bindings.set(connection, binding);
     return true;
   }
 
-  private valid(lease: Lease) {
+  private current(target: BrowserTarget) {
     try {
       return (
-        this.lease === lease &&
-        lease.expires > Date.now() &&
-        lease.target.current() &&
-        originOf(lease.target.contents.getURL()) === lease.target.origin
+        target.current() && originOf(target.contents.getURL()) === target.origin
       );
     } catch {
       return false;
     }
   }
 
+  private valid(lease: Lease) {
+    return (
+      this.lease === lease &&
+      this.bindings.get(lease.binding.connection) === lease.binding &&
+      lease.binding.expires > Date.now() &&
+      this.current(lease.target)
+    );
+  }
+
   stop() {
     const lease = this.lease;
-    if (!lease) return;
-    this.lease = undefined;
-    clearTimeout(lease.timer);
-    if (lease.owner) this.revoke?.(lease.owner.connection, lease.turn?.turn);
-    this.notify?.(null);
-    this.clear(lease, "clear");
+    if (lease) this.cancelConnection(lease.binding.connection);
+  }
+
+  reset() {
+    for (const connection of this.bindings.keys())
+      this.cancelConnection(connection);
   }
 
   cancelConnection(connection: string, turn?: number) {
+    const binding = this.bindings.get(connection);
+    if (!binding || (turn !== undefined && binding.turn?.turn !== turn)) return;
+    this.bindings.delete(connection);
+    clearTimeout(binding.timer);
     const lease = this.lease;
-    if (
-      lease?.owner?.connection === connection &&
-      (turn === undefined || !lease.turn || lease.turn.turn === turn)
-    )
-      this.stop();
-  }
-
-  isArmedTab(tab: string) {
-    return this.lease?.target.tab === tab;
+    if (lease?.binding === binding) {
+      this.lease = undefined;
+      this.notify?.(null);
+      this.clear(lease, "clear");
+    }
+    this.revoke?.(connection, binding.turn?.turn);
   }
 
   originFor(tab: string) {
@@ -188,7 +196,7 @@ export class BrowserControl {
   }
 
   closeTab(tab: string) {
-    if (this.isArmedTab(tab)) this.stop();
+    if (this.lease?.target.tab === tab) this.stop();
   }
 
   beforePageNavigation(tab: string, url: string) {
@@ -220,26 +228,25 @@ export class BrowserControl {
   }
 
   observe(connection: string, frame: PublicFrame, reply: Reply) {
-    const lease = this.lease;
+    const binding = this.bindings.get(connection);
     if (frame.kind === "disconnected") {
       this.cancelConnection(connection);
       return;
     }
     if (frame.kind !== "event" || !frame.seq) return;
     const e = frame.event;
-    if (e.type === "turn_started" && lease?.owner?.connection === connection) {
+    if (e.type === "turn_started" && binding) {
       const actual = turnOf(e);
       if (
         !actual ||
-        lease.turn ||
+        binding.turn ||
         e.task_kind === "compact" ||
-        (lease.owner.expectedThread &&
-          actual.thread !== lease.owner.expectedThread)
+        (binding.expectedThread && actual.thread !== binding.expectedThread)
       ) {
-        this.stop();
+        this.cancelConnection(connection);
         return;
       }
-      lease.turn = actual;
+      binding.turn = actual;
       return;
     }
     if (
@@ -253,18 +260,16 @@ export class BrowserControl {
     if (e.type !== "desktop_browser_request") return;
     const id = e.request_id;
     if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) return;
-    const reject = (status: string) =>
-      void reply(id, { status }).catch(() => {});
+    const reject = (status: string, detail = {}) =>
+      void reply(id, { status, ...detail }).catch(() => {});
     const turn = turnOf(e);
     if (
-      !lease ||
-      lease.owner?.connection !== connection ||
-      !lease.turn ||
+      !binding?.turn ||
       !turn ||
-      !this.valid(lease) ||
-      lease.turn.turn !== turn.turn ||
-      lease.turn.session !== turn.session ||
-      lease.turn.thread !== turn.thread ||
+      binding.expires <= Date.now() ||
+      binding.turn.turn !== turn.turn ||
+      binding.turn.session !== turn.session ||
+      binding.turn.thread !== turn.thread ||
       typeof e.call !== "number" ||
       !Number.isSafeInteger(e.call) ||
       e.call < 1
@@ -272,8 +277,8 @@ export class BrowserControl {
       reject("not_authorized");
       return;
     }
-    if (id <= lease.lastRequest) return;
-    lease.lastRequest = id;
+    if (id <= binding.lastRequest) return;
+    binding.lastRequest = id;
     const expires = e.expires_at_ms;
     const action = parsedAction(e.action);
     if (!action) return reject("invalid_action");
@@ -283,8 +288,41 @@ export class BrowserControl {
       expires <= Date.now()
     )
       return reject("expired");
-    if (lease.busy) return reject("busy");
 
+    const candidates = binding.targets.filter((target) => this.current(target));
+    const tabList = () =>
+      candidates.slice(0, 12).map((target, index) => ({
+        tab: target.tab,
+        label: target.label,
+        candidate_number: index + 1,
+      }));
+    if (action.action === "list") return reject("listed", { tabs: tabList() });
+
+    let lease = this.lease;
+    if (lease && (lease.binding !== binding || lease.busy))
+      return reject("busy");
+    if (!lease || (action.tab && action.tab !== lease.target.tab)) {
+      if (action.action !== "observe") return reject("observe_first");
+      if (!candidates.length) return reject("no_eligible_tab");
+      if (candidates.length > 1 && !action.tab)
+        return reject("choose_tab", { tabs: tabList() });
+      const target = action.tab
+        ? candidates.find((candidate) => candidate.tab === action.tab)
+        : candidates[0];
+      if (!target) return reject("unknown_tab");
+      if (lease) this.clear(lease, "clear");
+      this.lease = lease = {
+        target,
+        token: randomUUID(),
+        binding,
+        changed: 0,
+        busy: false,
+      };
+    }
+    if (!this.valid(lease)) return reject("page_changed");
+
+    const referenceStart = binding.nextReference;
+    if (action.action === "observe") binding.nextReference += 24;
     lease.busy = true;
     const revision = lease.changed;
     this.publish(lease, action.action === "observe" ? "observing" : "acting");
@@ -295,7 +333,13 @@ export class BrowserControl {
     const live = () =>
       this.valid(lease) && lease.changed === revision && expires > Date.now();
     const request = async (): Promise<ReplyValue> => {
-      const args = { token: lease.token, origin: lease.target.origin, action };
+      const args = {
+        token: lease.token,
+        origin: lease.target.origin,
+        zone: lease.target.zone,
+        referenceStart,
+        action,
+      };
       if (!live()) return { status: "not_authorized" };
       if (action.action !== "observe") {
         const checked = await runBrowserProgram(lease.target.contents, {
@@ -305,13 +349,32 @@ export class BrowserControl {
         });
         if (!live()) return { status: "revoked_before_dispatch" };
         if (checked.status !== "ready") return { status: checked.status };
-        issued = true;
+        issued = lease.target.zone === "local" || action.action !== "click";
       }
       const outcome = await runBrowserProgram(lease.target.contents, {
         ...args,
         kind: "perform",
         visible: lease.target.visible(),
       });
+      if (
+        lease.target.zone === "public" &&
+        action.action === "click" &&
+        outcome.status === "navigate_link"
+      ) {
+        if (!live()) return { status: "revoked_before_dispatch" };
+        // Let the visible native marker register before changing documents.
+        // A Stop during this yield still prevents the external navigation.
+        if (lease.target.visible())
+          await new Promise((resolve) => setTimeout(resolve, 160));
+        if (!live()) return { status: "revoked_before_dispatch" };
+        issued = true;
+        const arrived = await lease.target.navigatePublic(outcome.url);
+        return live()
+          ? arrived
+            ? { status: "action_issued", observation_required: true }
+            : { status: "navigation_unavailable" }
+          : { status: "action_outcome_unknown" };
+      }
       // A click can synchronously change a same-document route. Reporting
       // "issued" is still true; the host has invalidated the old references.
       if (
@@ -363,6 +426,8 @@ function boundedResult(
     "unsupported_target",
     "page_changed",
     "page_loading",
+    "restricted_page",
+    "public_read_only",
   ]);
   if (safe.has(raw.status)) return { status: raw.status };
   if (action.action !== "observe")

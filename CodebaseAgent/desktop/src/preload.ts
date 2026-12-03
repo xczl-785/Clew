@@ -15,7 +15,6 @@ const api: DesktopAPI = {
   browserPreviewNavigate: (...args) => call("browserPreviewNavigate", ...args),
   browserPreviewPresent: (...args) => call("browserPreviewPresent", ...args),
   browserPreviewClose: (id) => call("browserPreviewClose", id),
-  browserControlArm: (id) => call("browserControlArm", id),
   browserControlStop: () => call("browserControlStop"),
   onBrowserControl: (fn) => {
     const listener = (

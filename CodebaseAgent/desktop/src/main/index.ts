@@ -1037,7 +1037,7 @@ function routes() {
         throw Error("invalid_session_request");
       if (unstarted) startingSessions.add(p);
       let rejected = () => {};
-      let browserClaimed = false;
+      let browserBound = false;
       try {
         if (draftPermission !== undefined) {
           // Model selection may have prepared this writer before a later
@@ -1069,17 +1069,37 @@ function routes() {
           projectId &&
           browserControlPeers.has(p)
         ) {
-          const scoped = browserOwnerScope(project(projectId), browserScope);
-          browserClaimed = browserPreviews.control.claim(
-            projectId,
-            scoped,
-            id,
-            sessionThreads.get(p),
-          );
+          const owner = modelSettingsWindow();
+          const document = workbenchDocument;
+          const registered = project(projectId);
+          const scoped = browserOwnerScope(registered, browserScope);
+          if (!owner.isMinimized() && readyWorkbenchWindow(owner)) {
+            const targets = browserPreviews.agentTargets(
+              document,
+              projectId,
+              scoped,
+            );
+            for (const target of targets) {
+              const current = target.current;
+              target.current = () =>
+                document === workbenchDocument &&
+                readyWorkbenchWindow(owner) &&
+                !owner.isMinimized() &&
+                current() &&
+                project(projectId).path === registered.path;
+            }
+            browserBound = browserPreviews.control.beginTurn(
+              projectId,
+              scoped,
+              id,
+              targets,
+              sessionThreads.get(p),
+            );
+          }
         }
         await p.ask({
           method: "start",
-          ...(browserClaimed ? { browser_control: true } : {}),
+          ...(browserBound ? { browser_control: true } : {}),
           input_id: inputId === undefined ? randomUUID() : text(inputId, 160),
           text: input,
           ...(skills.length ? { skills } : {}),
@@ -1087,7 +1107,7 @@ function routes() {
         unstartedSessions.delete(p);
       } catch (error) {
         rejected();
-        if (browserClaimed) browserPreviews.control.cancelConnection(id);
+        if (browserBound) browserPreviews.control.cancelConnection(id);
         throw error;
       } finally {
         startingSessions.delete(p);
@@ -1173,48 +1193,6 @@ function routes() {
         registered.id,
         browserOwnerScope(registered, scope),
       );
-    },
-    browserControlArm: async (id) => {
-      const owner = modelSettingsWindow();
-      const document = workbenchDocument;
-      const target = browserPreviews.agentTarget(document, id);
-      const registered = project(target.project);
-      const locale = (await language()).locale;
-      const choose = (zh: string, en: string, hant: string) =>
-        locale === "en" ? en : locale === "zh-Hant" ? hant : zh;
-      const allowed = await confirmAction(owner, {
-        locale,
-        warning: true,
-        action: choose(
-          "仅允许下一次任务",
-          "Allow for next task",
-          "僅允許下一次任務",
-        ),
-        message: choose(
-          "允许 Agent 操作这个本机开发页？",
-          "Let the agent operate this local dev page?",
-          "允許 Agent 操作這個本機開發頁？",
-        ),
-        detail:
-          target.origin +
-          "\n" +
-          choose(
-            "仅用于本人控制的测试数据。会发送少量页面信息给当前模型并保留在会话；点击可能改变开发服务的数据。可随时停止。",
-            "Use only test data you control. Limited page information goes to the current model and into chat history. Clicks can change dev data. Stop at any time.",
-            "僅用於本人控制的測試資料。會傳送少量頁面資訊給目前模型並保留在會話；點擊可能改變開發服務的資料。可隨時停止。",
-          ),
-      });
-      if (!allowed) return false;
-      const valid = target.current;
-      target.current = () =>
-        !closing &&
-        document === workbenchDocument &&
-        readyWorkbenchWindow(owner) &&
-        valid() &&
-        project(target.project).path === registered.path;
-      if (!target.consentCurrent()) throw Error("browser_control_page_changed");
-      browserPreviews.control.arm(target);
-      return true;
     },
     browserControlStop: async () => {
       browserPreviews.control.stop();
@@ -1374,7 +1352,7 @@ function createWindow() {
     if (readyWorkbenchWindow(w))
       w.webContents.send("cba:browser-control", status);
   });
-  w.on("minimize", () => browserPreviews.control.stop());
+  w.on("minimize", () => browserPreviews.control.reset());
   const overlay = !!candidate;
   const url = pathToFileURL(html);
   if (overlay) url.searchParams.set("cba-window", "overlay");

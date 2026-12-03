@@ -735,7 +735,6 @@ export function RightWorkspace({
           ) : p.kind === "browser" ? (
             <BrowserPreview
               browser={p.browser}
-              controlled={browserControl?.tab === p.browser.id}
               active={open && workspace.active === p.id && !drawerOpen}
               onEscape={
                 workspace.expanded
