@@ -203,6 +203,7 @@ async fn preparation_is_shared_by_initial_commit_and_collaboration_turns() {
         .run_turn_with_initial_commit(
             TurnInput::new("initial", "first").unwrap(),
             &TurnCancellation::new(),
+            &mut TurnExecutionReceipt::default(),
             move |_| *observed_commit.lock().unwrap() = true,
         )
         .await
@@ -232,4 +233,80 @@ async fn preparation_is_shared_by_initial_commit_and_collaboration_turns() {
     );
     assert_eq!(*preparations.lock().unwrap(), 2);
     assert_eq!(*calls.lock().unwrap(), ["first", "next"]);
+}
+
+struct CancelPreparedRequest(TurnCancellation);
+
+impl RunObserver for CancelPreparedRequest {
+    fn observe(&mut self, event: &RunObservation) -> Result<(), ObservationDeliveryError> {
+        if let RunObservation::Trace(record) = event
+            && matches!(record.event(), TraceEvent::ModelRequested { .. })
+        {
+            self.0.cancel();
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_prepared_request_receipt_does_not_mark_mailbox_inputs_sampled() {
+    use crate::collaboration_input::{
+        CollaborationInbox, CollaborationKind, CollaborationMessage, CollaborationSource,
+    };
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let inbox = CollaborationInbox::default();
+    inbox
+        .send(CollaborationMessage {
+            id: "followup".into(),
+            source: CollaborationSource {
+                thread_id: "parent".into(),
+                session_id: "parent-session".into(),
+                turn_id: None,
+            },
+            kind: CollaborationKind::Trigger,
+            content: "new work".into(),
+            trigger_ids: vec![],
+        })
+        .unwrap();
+    let token = TurnCancellation::new();
+    let mut agent = Agent::new(
+        PreparedModel {
+            name: "fixture".into(),
+            calls: calls.clone(),
+            next_name: Arc::default(),
+            call_tool: false,
+        },
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
+        SessionIdentity::new("child", "session").unwrap(),
+    )
+    .with_collaboration_inbox(inbox.clone())
+    .with_run_observer(CancelPreparedRequest(token.clone()));
+    let mut receipt = TurnExecutionReceipt::default();
+
+    assert!(matches!(
+        agent
+            .run_turn_with_initial_commit(
+                TurnInput::new("initial", "work").unwrap(),
+                &token,
+                &mut receipt,
+                |_| {},
+            )
+            .await,
+        Err(TurnError::Cancelled)
+    ));
+    assert_eq!(receipt.started_turn(), Some(TurnId(1)));
+    assert!(receipt.model_request_prepared());
+    assert!(calls.lock().unwrap().is_empty());
+    assert!(inbox.take_sampled_trigger_ids().is_empty());
+    assert!(inbox.has_pending_trigger());
+
+    // A later attempt that never starts must not expose these facts again.
+    assert!(matches!(
+        agent
+            .run_collaboration_turn_with_receipt(&token, &mut receipt)
+            .await,
+        Err(TurnError::Cancelled)
+    ));
+    assert_eq!(receipt.started_turn(), None);
+    assert!(!receipt.model_request_prepared());
 }

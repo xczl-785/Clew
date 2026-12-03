@@ -25,6 +25,7 @@ mod skills;
 mod tasks;
 mod tool_batch;
 mod turn_input;
+pub(crate) use tasks::TurnExecutionReceipt;
 pub use tasks::{CompactionOutcome, TaskKind};
 #[cfg(test)]
 mod turn_preparation_tests;
@@ -959,7 +960,16 @@ where
         &mut self,
         cancellation: &TurnCancellation,
     ) -> Result<FinalAnswer, TurnError> {
-        self.run_regular_task(tasks::RegularTask::Collaboration, cancellation)
+        self.run_collaboration_turn_with_receipt(cancellation, &mut TurnExecutionReceipt::default())
+            .await
+    }
+
+    pub(crate) async fn run_collaboration_turn_with_receipt(
+        &mut self,
+        cancellation: &TurnCancellation,
+        receipt: &mut TurnExecutionReceipt,
+    ) -> Result<FinalAnswer, TurnError> {
+        self.run_regular_task(tasks::RegularTask::Collaboration, cancellation, receipt)
             .await
     }
     /// Bind a shared execution owner before running this Agent.
@@ -1249,6 +1259,7 @@ where
         &mut self,
         input: TurnInput,
         cancellation: &TurnCancellation,
+        receipt: &mut TurnExecutionReceipt,
         committed: impl FnOnce(TurnId) + Send + 'static,
     ) -> Result<FinalAnswer, TurnError> {
         self.run_regular_task(
@@ -1257,6 +1268,7 @@ where
                 committed: Some(Box::new(committed)),
             },
             cancellation,
+            receipt,
         )
         .await
     }
@@ -1273,6 +1285,7 @@ where
                 committed: None,
             },
             cancellation,
+            &mut TurnExecutionReceipt::default(),
         )
         .await
     }
@@ -1282,19 +1295,22 @@ where
         question: impl Into<String>,
         cancellation: &TurnCancellation,
     ) -> Result<FinalAnswer, TurnError> {
-        self.run_regular_task(tasks::RegularTask::Question(question.into()), cancellation)
-            .await
+        self.run_regular_task(
+            tasks::RegularTask::Question(question.into()),
+            cancellation,
+            &mut TurnExecutionReceipt::default(),
+        )
+        .await
     }
 
     async fn run_turn_steps(
         &mut self,
-        turn_id: TurnId,
+        task: &mut tasks::TaskContext<'_>,
         step_sequence: &mut u64,
-        cancellation: &TurnCancellation,
-        active: &turn_input::ActiveTurnInput,
-        steerable: bool,
         mcp_images: &mut McpTurnImages,
     ) -> Result<tasks::TaskOutput, TurnError> {
+        let (turn_id, cancellation, active, steerable) =
+            (task.turn_id, task.cancellation, task.active, task.steerable);
         let history = self.history.entries();
         let capture_tool_prefix = self.tool_executor.mcp_runtime_view().is_some()
             && self.pending_tool_prefix.is_none()
@@ -1386,6 +1402,7 @@ where
             self.accept_prepared_world_state(turn_id, &prepared)?;
             *step_sequence += 1;
             let step_id = StepId(*step_sequence);
+            task.receipt.model_request_prepared = true;
             self.record_trace(
                 turn_id,
                 Some(step_id),

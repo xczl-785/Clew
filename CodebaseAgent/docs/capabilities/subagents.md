@@ -41,7 +41,7 @@ M3增加`interrupt_agent`与`close_agent`，均接受`target`（直接子ID或�
 
 编码集成定向入口：`src/subagent_tools/coding_tests.rs`通过本地HTTP驱动真实父子应用，验证同时运行、编辑、来源回流、父子持久Call/Output、子差异scope及followup新Turn空累计；`tests/multi_agent_patch_conflicts.rs`在库层验证相同前像冲突/回读修正、非重叠上下文和同权限快照，不能替代生产spawn继承证据。Windows显式原生`native_coding_tests::native_parent_detects_child_schema_mismatch_then_delegates_repair_and_rechecks`串联子方编辑、父MXC检查exit7、followup修正和重新检查exit0。技术结果见[交付记录](../archive/2026-11-03-multi-agent-coding-validation.md)，真实模型案例、用户理解确认和覆盖限制见[体验与收口](../archive/2026-11-03-multi-agent-coding-experience.md)。
 
-`tests/subagent_creation.rs`以gate覆盖独立执行、父子取消、容量与失败清理；`src/subagents.rs`覆盖初始写入失败。`src/thread_store/subagent_tests.rs`覆盖背景过滤、恢复、checkpoint、schema兼容与非法来源。`tests/model_tool_specs.rs`覆盖实际准入时的父历史上下文及旧工具兼容。
+`tests/subagent_creation.rs`以gate覆盖独立执行、父子取消、容量与失败清理；`src/subagents.rs`覆盖初始写入失败、启动前取消不借旧轮次、初次及后续采样 panic 保留真实轮次与触发归属；`src/agent/turn_preparation_tests.rs`核对模型请求准备和实际采样之间的取消不会误标邮箱覆盖。`src/thread_store/subagent_tests.rs`覆盖背景过滤、恢复、checkpoint、schema兼容与非法来源。`tests/model_tool_specs.rs`覆盖实际准入时的父历史上下文及旧工具兼容。
 
 `src/subagent_tools.rs`测试通过本地HTTP gate调用ProductionModel，证明子模型尚未返回时父方已经继续、创建只有一次Output、子文件不进入普通目录，以及禁用/无效profile/关闭后创建不产生子文件。`app_config`与`model_runtime`测试覆盖容量解析与保留、独立装配、仓库和路径边界。没有调用外部收费模型；这些证据不等于用户已试用完整协作功能。
 

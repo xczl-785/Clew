@@ -1,4 +1,5 @@
 //! The collaboration owner retains children across Turns; only each driver owns its Agent.
+use crate::agent::TurnExecutionReceipt;
 use crate::collaboration_input::{
     CollaborationError, CollaborationInbox, CollaborationKind, CollaborationMessage,
     CollaborationSource,
@@ -445,71 +446,64 @@ async fn drive_child<M, T, C>(
     T: ToolExecutor + Send + 'static,
     C: Compactor + Send + 'static,
 {
-    // A restored Agent can retain an old trace; never attribute a pre-start
-    // cancellation to that previous Session/Turn.
-    let mut previous_trace_turn = agent
-        .trace_records()
-        .first()
-        .map(|record| record.turn_id().value());
-    let mut initial_trigger = None;
-    let initial_turn = if let Some((initial, committed, initial_cancellation)) = initial {
-        initial_trigger = Some(initial.id().to_owned());
-        let committed_state = state.clone();
-        let committed_changed = changed.clone();
-        AssertUnwindSafe(agent.run_turn_with_initial_commit(
-            initial,
-            &initial_cancellation,
-            move |_| {
-                {
-                    let mut state = committed_state.lock().unwrap();
-                    state.committed = true;
-                    if state.phase != SubagentState::Closing {
-                        state.phase = SubagentState::Running;
-                    }
-                }
-                committed_changed.notify_waiters();
-                let _ = committed.send(());
-            },
-        ))
-        .catch_unwind()
-        .await
-    } else {
-        let Some(token) = next_child_turn(&state, &changed, &inbox, &cancellation).await else {
-            return;
-        };
-        AssertUnwindSafe(agent.run_collaboration_turn(&token))
-            .catch_unwind()
-            .await
-    };
-    let mut panicked = initial_turn.is_err();
-    let mut result =
-        initial_turn.unwrap_or(Err(TurnError::SessionUnavailableAfterPersistenceFailure));
+    let mut initial = initial;
     let mut notification_sequence = 0_u64;
     loop {
+        let mut receipt = TurnExecutionReceipt::default();
+        let (initial_trigger, outcome) = if let Some((input, committed, token)) = initial.take() {
+            let trigger = input.id().to_owned();
+            let committed_state = state.clone();
+            let committed_changed = changed.clone();
+            let result = AssertUnwindSafe(agent.run_turn_with_initial_commit(
+                input,
+                &token,
+                &mut receipt,
+                move |_| {
+                    {
+                        let mut state = committed_state.lock().unwrap();
+                        state.committed = true;
+                        if state.phase != SubagentState::Closing {
+                            state.phase = SubagentState::Running;
+                        }
+                    }
+                    committed_changed.notify_waiters();
+                    let _ = committed.send(());
+                },
+            ))
+            .catch_unwind()
+            .await;
+            (Some(trigger), result)
+        } else {
+            let Some(token) = next_child_turn(&state, &changed, &inbox, &cancellation).await else {
+                break;
+            };
+            let result =
+                AssertUnwindSafe(agent.run_collaboration_turn_with_receipt(&token, &mut receipt))
+                    .catch_unwind()
+                    .await;
+            (None, result)
+        };
+        let panicked = outcome.is_err();
+        let result = outcome.unwrap_or(Err(TurnError::SessionUnavailableAfterPersistenceFailure));
         notification_sequence += 1;
         let mut trigger_ids = inbox.take_sampled_trigger_ids();
-        let sampled = !trigger_ids.is_empty()
-            || (initial_trigger.is_some()
-                && agent.trace_records().iter().any(|record| {
-                    matches!(record.event(), crate::TraceEvent::ModelRequested { .. })
-                }));
-        if let Some(id) = initial_trigger.take() {
+        // Keep initial input's existing request boundary. Later mailbox inputs
+        // are covered only when the model's first sampling attempt begins.
+        let request_covered = !trigger_ids.is_empty()
+            || (initial_trigger.is_some() && receipt.model_request_prepared());
+        if let Some(id) = initial_trigger {
             trigger_ids.insert(0, id);
         }
         let unavailable = panicked || agent.is_unavailable();
         if unavailable {
             trigger_ids.extend(close_failed_input(&state, &inbox));
-        } else if result.is_err() && !matches!(result, Err(TurnError::Cancelled)) && !sampled {
+        } else if result.is_err()
+            && !matches!(result, Err(TurnError::Cancelled))
+            && !request_covered
+        {
             trigger_ids.extend(inbox.fail_pending_triggers());
         }
-        let trace_turn = agent
-            .trace_records()
-            .first()
-            .map(|record| record.turn_id().value());
-        // Cancellation can win before Agent opens a Turn. Its previous trace
-        // then remains intact; never attribute this receipt to that older Turn.
-        let turn_id = trace_turn.filter(|id| Some(*id) != previous_trace_turn);
-        previous_trace_turn = trace_turn;
+        let turn_id = receipt.started_turn().map(crate::TurnId::value);
         let notification_key = turn_id
             .map(|id| id.to_string())
             .unwrap_or_else(|| format!("not-started-{notification_sequence}"));
@@ -553,16 +547,6 @@ async fn drive_child<M, T, C>(
         if unavailable || cancellation.is_cancelled() {
             break;
         }
-        let Some(turn_cancellation) =
-            next_child_turn(&state, &changed, &inbox, &cancellation).await
-        else {
-            break;
-        };
-        let outcome = AssertUnwindSafe(agent.run_collaboration_turn(&turn_cancellation))
-            .catch_unwind()
-            .await;
-        panicked = outcome.is_err();
-        result = outcome.unwrap_or(Err(TurnError::SessionUnavailableAfterPersistenceFailure));
     }
 }
 /// Shared admission boundary for initial restored work and all later Turns.
@@ -639,14 +623,12 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn initial_persistence_failure_joins_and_releases_capacity() {
+    async fn initial_persistence_failure(append_limit: usize, expected_turn: Option<u64>) {
         let root = std::env::temp_dir().join(crate::logging::new_operation_id());
         std::fs::create_dir_all(root.join("repo")).unwrap();
         let repo = RepositoryBinding::new(root.join("repo")).unwrap();
         let mut store = JsonlThreadStore::create(root.join("child.jsonl"), "child", &repo).unwrap();
-        // TurnStarted succeeds; committing the initial user input fails.
-        store.fail_after_successful_appends(1);
+        store.fail_after_successful_appends(append_limit);
         let mut runtime = SubagentRuntime::<MustNotSample, NoTools, NoCompactor>::new(
             "parent",
             1,
@@ -670,18 +652,226 @@ mod tests {
             .await;
         assert_eq!(result, Err(SubagentCreationError::InitialInputNotCommitted));
         assert!(runtime.list().is_empty());
+        let notices = runtime.parent_inbox.unrecorded();
+        assert_eq!(notices.len(), 1);
+        let notice = &notices[0];
+        assert_eq!(notice.source.turn_id, expected_turn);
+        assert_eq!(notice.trigger_ids, ["initial"]);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&notice.content).unwrap(),
+            serde_json::json!({"status":"failed","error_code":"session_unavailable"})
+        );
+        let facts = persisted_turn_facts(&root.join("child.jsonl"));
+        let starts: Vec<_> = facts
+            .iter()
+            .filter(|(_, kind)| kind == "turn_started")
+            .map(|(id, _)| *id)
+            .collect();
+        assert_eq!(starts, expected_turn.into_iter().collect::<Vec<_>>());
         assert!(
-            root.join("child.jsonl").exists(),
-            "failed creation retains truthful persisted facts"
+            !facts
+                .iter()
+                .any(|(_, kind)| kind == "user_message_submitted")
         );
         drop(runtime);
         std::fs::remove_dir_all(root).unwrap();
     }
+    fn persisted_turn_facts(path: &std::path::Path) -> Vec<(u64, String)> {
+        std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter_map(|record| {
+                Some((
+                    record["turn_id"].as_u64()?,
+                    record["event"].as_str()?.to_owned(),
+                ))
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn initial_persistence_failure_joins_and_releases_capacity() {
+        // TurnStarted is durable; the subsequent initial input append fails.
+        initial_persistence_failure(1, Some(1)).await;
+    }
+
+    #[tokio::test]
+    async fn start_persistence_failure_does_not_report_an_allocated_turn() {
+        initial_persistence_failure(0, None).await;
+    }
+
+    struct PanicOnSample {
+        current: u64,
+        fail_at: u64,
+    }
+    impl Model for PanicOnSample {
+        async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
+            self.current += 1;
+            assert_ne!(self.current, self.fail_at, "injected sampling panic");
+            Ok(ModelResponse::FinalText("done".into()))
+        }
+    }
+
+    #[tokio::test]
+    async fn sampling_panic_keeps_durable_turn_and_trigger_for_initial_and_followup() {
+        for failed_turn in [1, 2] {
+            let root = std::env::temp_dir().join(crate::logging::new_operation_id());
+            std::fs::create_dir_all(root.join("repo")).unwrap();
+            let repo = RepositoryBinding::new(root.join("repo")).unwrap();
+            let path = root.join("child.jsonl");
+            let store = JsonlThreadStore::create(&path, "child", &repo).unwrap();
+            let mut runtime = SubagentRuntime::<PanicOnSample, NoTools, NoCompactor>::new(
+                "parent",
+                1,
+                ToolExecutionRuntime::new(1),
+            );
+            runtime
+                .create(
+                    "child",
+                    SessionIdentity::new("child", "session").unwrap(),
+                    TurnInput::new("initial", "work").unwrap(),
+                    |identity| {
+                        Ok(Agent::new(
+                            PanicOnSample {
+                                current: 0,
+                                fail_at: failed_turn,
+                            },
+                            AgentLimits::new(2, 100000).unwrap(),
+                            identity,
+                        )
+                        .with_thread_store(store)
+                        .unwrap())
+                    },
+                )
+                .await
+                .unwrap();
+            runtime.wait_for_turn("child").await.unwrap();
+            let followup = CollaborationMessage {
+                id: "followup".into(),
+                source: CollaborationSource {
+                    thread_id: "parent".into(),
+                    session_id: "parent-session".into(),
+                    turn_id: Some(1),
+                },
+                kind: CollaborationKind::Trigger,
+                content: "continue".into(),
+                trigger_ids: vec![],
+            };
+            if failed_turn == 2 {
+                runtime.send("child", followup.clone()).unwrap();
+                runtime.wait_for_turn("child").await.unwrap();
+            }
+
+            let notices = runtime.parent_inbox.unrecorded();
+            assert_eq!(notices.len() as u64, failed_turn);
+            let notice = notices.last().unwrap();
+            assert_eq!(notice.source.turn_id, Some(failed_turn));
+            assert_eq!(notice.id, format!("child:session:turn:{failed_turn}"));
+            assert_eq!(
+                notice.trigger_ids,
+                [if failed_turn == 1 {
+                    "initial"
+                } else {
+                    "followup"
+                }]
+            );
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&notice.content).unwrap(),
+                serde_json::json!({"status":"failed","error_code":"worker_failed"})
+            );
+            assert_eq!(runtime.list()[0].state, SubagentState::Failed);
+            assert_eq!(
+                runtime.send("child", followup),
+                Err(SubagentMessageError::Unavailable)
+            );
+            runtime.shutdown().await;
+            let facts = persisted_turn_facts(&path);
+            assert!(facts.contains(&(failed_turn, "turn_started".into())));
+            assert!(!facts.iter().any(|(id, kind)| {
+                *id == failed_turn
+                    && matches!(
+                        kind.as_str(),
+                        "turn_completed" | "turn_failed" | "turn_cancelled"
+                    )
+            }));
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+
     struct AnswerModel;
     impl Model for AnswerModel {
         async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
             Ok(ModelResponse::FinalText("done".into()))
         }
+    }
+
+    #[tokio::test]
+    async fn cancelled_before_start_does_not_reuse_the_previous_turn() {
+        let root = std::env::temp_dir().join(crate::logging::new_operation_id());
+        std::fs::create_dir_all(root.join("repo")).unwrap();
+        let repo = RepositoryBinding::new(root.join("repo")).unwrap();
+        let path = root.join("child.jsonl");
+        let store = JsonlThreadStore::create(&path, "child", &repo).unwrap();
+        let limits = AgentLimits::new(2, 100000).unwrap();
+        let old_identity = SessionIdentity::new("child", "old-session").unwrap();
+        let mut previous = Agent::new(AnswerModel, limits, old_identity.clone())
+            .with_thread_store(store)
+            .unwrap();
+        previous.run_turn("previous completed work").await.unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert_pre_start_cancellation(previous, old_identity).await;
+
+        let restored_identity = SessionIdentity::new("child", "restored-session").unwrap();
+        let restored = Agent::new(AnswerModel, limits, restored_identity.clone())
+            .with_thread_store(JsonlThreadStore::open(&path).unwrap())
+            .unwrap();
+        assert_pre_start_cancellation(restored, restored_identity).await;
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    async fn assert_pre_start_cancellation(
+        agent: Agent<AnswerModel, NoTools, NoCompactor>,
+        identity: SessionIdentity,
+    ) {
+        let session = identity.session_id().as_str().to_owned();
+        let parent = CollaborationInbox::default();
+        let (commit, acknowledged) = oneshot::channel();
+        let attempt = TurnCancellation::new();
+        attempt.cancel();
+        let driver = TurnCancellation::new();
+        driver.cancel(); // the child only needs to close this one already accepted attempt
+        let state = Arc::new(Mutex::new(ChildState {
+            phase: SubagentState::Creating,
+            committed: false,
+            runnable: true,
+            notification_delivered: None,
+            active_turn: Some(attempt.clone()),
+        }));
+        drive_child(
+            agent,
+            identity,
+            Some((TurnInput::new("new", "new work").unwrap(), commit, attempt)),
+            state,
+            Arc::new(Notify::new()),
+            CollaborationInbox::default(),
+            parent.clone(),
+            driver,
+        )
+        .await;
+        assert!(acknowledged.await.is_err());
+        let notices = parent.unrecorded();
+        assert_eq!(notices.len(), 1);
+        let notice = &notices[0];
+        assert_eq!(notice.source.turn_id, None);
+        assert_eq!(notice.source.session_id, session);
+        assert_eq!(notice.id, format!("child:{session}:turn:not-started-1"));
+        assert_eq!(notice.trigger_ids, ["new"]);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&notice.content).unwrap(),
+            serde_json::json!({"status":"cancelled"})
+        );
     }
 
     #[tokio::test]

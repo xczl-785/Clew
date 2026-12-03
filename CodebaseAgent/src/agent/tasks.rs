@@ -22,10 +22,30 @@ pub enum CompactionOutcome {
 }
 
 pub(super) struct TaskContext<'a> {
-    turn_id: TurnId,
-    cancellation: &'a TurnCancellation,
-    active: &'a turn_input::ActiveTurnInput,
-    steerable: bool,
+    pub(super) turn_id: TurnId,
+    pub(super) cancellation: &'a TurnCancellation,
+    pub(super) active: &'a turn_input::ActiveTurnInput,
+    pub(super) steerable: bool,
+    pub(super) receipt: &'a mut TurnExecutionReceipt,
+}
+
+/// Facts from the Agent's current invocation, not a second lifecycle or
+/// durable record. The caller can read them even if the future unwinds.
+#[derive(Default)]
+pub(crate) struct TurnExecutionReceipt {
+    started: Option<TurnId>,
+    pub(super) model_request_prepared: bool,
+}
+
+impl TurnExecutionReceipt {
+    pub(crate) fn started_turn(&self) -> Option<TurnId> {
+        self.started
+    }
+
+    /// The normal request passed admission, not proof of a sampling attempt.
+    pub(crate) fn model_request_prepared(&self) -> bool {
+        self.model_request_prepared
+    }
 }
 
 trait SessionTask<M: Model + Send, T: ToolExecutor, C: Compactor>: Send {
@@ -129,13 +149,14 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
     async fn run(
         self,
         agent: &mut Agent<M, T, C>,
-        context: TaskContext<'_>,
+        mut context: TaskContext<'_>,
     ) -> Result<TaskOutput, TurnError> {
         let TaskContext {
             turn_id,
             cancellation,
             active,
             steerable,
+            ..
         } = context;
         match self {
             Self::Submitted { input, committed } => {
@@ -171,14 +192,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
             McpTurnImages::new(agent.thread_store.is_some() && agent.model.supports_tool_images());
         loop {
             let answer = agent
-                .run_turn_steps(
-                    turn_id,
-                    &mut step_sequence,
-                    cancellation,
-                    active,
-                    steerable,
-                    &mut mcp_images,
-                )
+                .run_turn_steps(&mut context, &mut step_sequence, &mut mcp_images)
                 .await?;
             if !steerable {
                 return Ok(answer);
@@ -268,7 +282,14 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         &mut self,
         cancellation: &TurnCancellation,
     ) -> Result<CompactionOutcome, TurnError> {
-        match self.run_task(CompactTask, cancellation).await? {
+        match self
+            .run_task(
+                CompactTask,
+                cancellation,
+                &mut TurnExecutionReceipt::default(),
+            )
+            .await?
+        {
             TaskOutput::Compaction(outcome) => Ok(outcome),
             TaskOutput::Answer { .. } => unreachable!("CompactTask returns a compaction outcome"),
         }
@@ -278,8 +299,9 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         &mut self,
         task: RegularTask,
         cancellation: &TurnCancellation,
+        receipt: &mut TurnExecutionReceipt,
     ) -> Result<FinalAnswer, TurnError> {
-        let output = self.run_task(task, cancellation).await?;
+        let output = self.run_task(task, cancellation, receipt).await?;
         match output {
             TaskOutput::Answer { answer, .. } => Ok(answer),
             TaskOutput::Compaction(_) => unreachable!("RegularTask returns an answer"),
@@ -291,7 +313,9 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         &mut self,
         task: S,
         cancellation: &TurnCancellation,
+        receipt: &mut TurnExecutionReceipt,
     ) -> Result<TaskOutput, TurnError> {
+        *receipt = TurnExecutionReceipt::default();
         if self.persistence_failed {
             return Err(TurnError::SessionUnavailableAfterPersistenceFailure);
         }
@@ -320,6 +344,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         tracing::Span::current().record("turn_id", turn_id.value());
         let task_kind = task.kind();
         self.persist_event(turn_id, None, ThreadEvent::TurnStarted { task_kind })?;
+        receipt.started = Some(turn_id);
         self.record_trace(turn_id, None, TraceEvent::TurnStarted { task_kind });
         let result = task
             .run(
@@ -329,6 +354,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
                     cancellation,
                     active: &active,
                     steerable,
+                    receipt,
                 },
             )
             .await;

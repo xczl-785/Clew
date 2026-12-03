@@ -56,6 +56,8 @@ M3运行时分别持有驱动关闭令牌和每Turn取消令牌。中断在状�
 
 `src/collaboration_input.rs`拥有进程内有界邮箱、消息来源、去重及活动代数；公共Agent在安全边界提交协作事实，只在实际模型请求开始时反馈覆盖的输入。收尾接续由子驱动处理，不靠可丢弃观察通路，也不把消息准入/持久记录视为已采样。普通消息不能迫使最终答复后再次生成；未采样触发输入需要接续。终结通知携带来源Thread/Session/Turn和触发ID，尽力投递；不可执行时先关闭准入再清理未履行输入。
 
+子驱动读取 Agent 当前调用的 `TurnExecutionReceipt`，不解析 Trace。回执只在 Agent 接纳启动后带该轮 ID，有存储时先耐久提交 `TurnStarted`；启动前结束没有轮次。初始输入保留普通模型请求已通过准入的收口边界，后续邮箱触发的请求覆盖仍由第一次采样尝试真正开始时确认，不能互相替代。回执在 panic 展开后仍可读，不写第二份终态或持久记录。
+
 `src/subagent_context.rs::SubagentOrigin` 定义过滤后的祖先背景快照；Thread store 拥有其持久表示与恢复投影。`ToolCallContext` 在工具实际准入时借用父方当前已提交 History，适配器只复制所需背景，不获得 History 写权。
 
 应用层`CollaborationOwner`由受管入口跨Turn/模型重建持有，按实际父Thread管理`SubagentSession`。后者组合SessionFactory、目录、父邮箱与子运行时；`SubagentTools`提供七个父协作工具，`ChildTools`只持父/自身邮箱及精确身份，不持整个组的Arc，避免循环所有权和递归工具类型。SessionFactory冻结启动容量，按ModelSnapshot独立装配子模型、压缩器及按宿主权限启用的读取、编辑与命令工具，复验仓库绑定和受控子文件路径。显式模型覆盖复用同一配置与账号目录。关闭先永久禁止准入，再停止和回收子方；同父模型重建复用组，实际切父或退出才shutdown，候选失败保留原组。验证范围见[Subagent能力](../capabilities/subagents.md)。
