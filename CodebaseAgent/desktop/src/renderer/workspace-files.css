@@ -236,3 +236,22 @@
 .workspace-file-empty > strong {
   color: var(--workbench-ink);
 }
+
+.workspace-file-source-text [data-source-line] {
+  background: var(--workbench-selected);
+  outline: 1px solid var(--workbench-focus);
+  border-radius: 2px;
+  box-decoration-break: clone;
+}
+.workspace-file-source-text [data-source-line]:empty::before {
+  content: "\00a0";
+}
+.workspace-file-line-status {
+  position: sticky;
+  top: 0;
+  margin: 0;
+  padding: 9px 16px;
+  background: var(--workbench-review);
+  color: var(--workbench-quiet);
+  font-size: 12px;
+}

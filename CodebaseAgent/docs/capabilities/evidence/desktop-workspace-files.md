@@ -10,8 +10,15 @@
 - 逐层浏览每目录最多检查 400 项；搜索名称/相对路径最多检查 6,400 条、240 个目录，最多显示 24 个结果，忽略版本库内部目录，不递归扫描常见依赖目录。达到上限或目录不可读时明确标为结果不完整；不索引、不读正文、不查询 Git。
 - 预览限 UTF-8 文本/常见源文件 256 KiB，PNG/JPEG/GIF/WebP/BMP 5 MiB。Markdown 安全渲染、源码切换、本地相对链接复用相同文件读取边界；不会执行 HTML、加载远程图片或给外站链接开窗。PDF、Office、归档与其他不支持格式或超限文件只做身份／体积提示和显式系统定位，不打开文件关联。没有编辑、文件增删改、共享、自动监看或跨重启的标签持久化。
 
+- 新标签输入 `相对路径:行号`（例如 `src/main.rs:42`）并回车；用鼠标或方向键选搜索结果也带行目标。借鉴 [VS Code 的 file:line 定位](https://code.visualstudio.com/docs/configure/command-line) 和 [Codex 的 Go to Line](https://learn.chatgpt.com/docs/reference/commands)，不引入编辑器依赖。复用同一文件标签和原预览规则，查不到的多级相对路径可显式提交并由主进程报真实读取结果。目标按原始文本换行算，Markdown 切源码；不扩大读取上限，也不改 `open_in_cba`、编辑、对话链接、`@` 选择或 Git 差异。
+
 ## 复验
 
 从 `CodebaseAgent/desktop` 运行 `npm run typecheck && npm run build`。设隔离绝对目录 `CBA_QA_TMPDIR`；`node --test test/workspace-files.test.mjs` 覆盖边界、大小、格式与上限；`node test/e2e/desktop-workspace-files-check.mjs` 用真实 Electron、Rust 和新建无 Git 工作目录，测试入口、目录、同名/中英路径、预览／源码、窄宽切换与焦点、超限／失效回退、跨实际工作树。可设置 `CBA_RENDERER_OUTPUT` 收截图。测试将 Finder/Explorer 定位动作替换为精确参数验证，不干扰用户系统窗口；原生 Windows 未实测。
 
 Mac ARM64 实测：文件工作区 4 组、文件宿主 3 组；已有右侧工作区 6 组、公开 HTTPS／本机浏览器 6 组、真实终端 5 组通过。保留对应的宽窗双栏、暗色窄窗、同名搜索同态截图。未改打包与系统窗框，也未发布安装包。
+
+
+### 文件跳行
+
+同一脚本在 macOS ARM64 用实际 Electron 与 Rust 侧车验证：非 Git 目录、同名中文路径选择、Markdown 指定行实际进入视窗并复用标签、CRLF/空行/末行、无效与越界、不能定位的格式、缺失与根外符号链接、窄宽窗及输入草稿保留。该组无网络请求、文件未改。未验证原生 Windows。

@@ -2,6 +2,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -78,10 +79,12 @@ export function FileResult({
   path,
   open,
   picked,
+  line,
 }: {
   path: string;
   open: (path: string) => void;
   picked?: boolean;
+  line?: number;
 }) {
   return (
     <button
@@ -89,7 +92,7 @@ export function FileResult({
       className="file-result"
       data-file-result={path}
       data-picked={picked || undefined}
-      title={path}
+      title={line === undefined ? path : `${path}:${line}`}
       onClick={() => open(path)}
     >
       <Icon n="file" size={16} />
@@ -97,6 +100,7 @@ export function FileResult({
         <bdi>{fileName(path)}</bdi>
         <small>
           <bdi>{path}</bdi>
+          {line !== undefined && <span>:{line}</span>}
         </small>
       </span>
     </button>
@@ -376,14 +380,29 @@ export function workspaceMarkdownTarget(
   return components.join("/") || undefined;
 }
 
+export type FileLineJump = { line: number; request: number };
+
+function lineRange(text: string, line: number) {
+  let start = 0;
+  let current = 1;
+  for (const eol of text.matchAll(/\r\n|[\r\n]/g)) {
+    if (current === line) return { start, end: eol.index };
+    start = eol.index + eol[0].length;
+    current++;
+  }
+  if (current === line) return { start, end: text.length };
+}
+
 export function WorkspaceFileView({
   path,
+  jump,
   active,
   wideTree,
   toggleWideTree,
   ...tree
 }: Omit<TreeProps, "selected" | "focusSearch"> & {
   path: string;
+  jump?: FileLineJump;
   active: boolean;
   wideTree: boolean;
   toggleWideTree: () => void;
@@ -404,7 +423,12 @@ export function WorkspaceFileView({
   const scroll = useRef<HTMLDivElement>(null);
   const priorScroll = useRef(0);
   const treeButton = useRef<HTMLButtonElement>(null);
-  const showTree = compact ? folderOnly : wideTree;
+  const lineMarker = useRef<HTMLSpanElement>(null);
+  const handledJump = useRef<number | undefined>(undefined);
+  const pendingJump = jump && handledJump.current !== jump.request;
+  const sourceVisible = source || !!pendingJump;
+  const inFolder = compact && folderOnly && !pendingJump;
+  const showTree = compact ? inFolder : wideTree;
   useLayoutEffect(() => {
     if (!active || !area.current) return;
     const fit = () => {
@@ -438,21 +462,46 @@ export function WorkspaceFileView({
   }, [active, project.id, path, epoch]);
   useLayoutEffect(() => {
     if (entry && scroll.current) scroll.current.scrollTop = priorScroll.current;
-  }, [entry, folderOnly]);
+  }, [entry, inFolder]);
+  const text = entry && "text" in entry ? entry.text : "";
+  const target = useMemo(
+    () =>
+      jump && entry && "text" in entry ? lineRange(text, jump.line) : undefined,
+    [entry, jump, text],
+  );
+  useLayoutEffect(() => {
+    if (
+      !active ||
+      !jump ||
+      handledJump.current === jump.request ||
+      (!entry && !issue)
+    )
+      return;
+    handledJump.current = jump.request;
+    setFolderOnly(false);
+    if (entry?.kind === "markdown") setSource(true);
+    const marker = lineMarker.current;
+    const viewport = scroll.current;
+    if (!marker || !viewport) return;
+    const line = marker.getBoundingClientRect();
+    const frame = viewport.getBoundingClientRect();
+    viewport.scrollTop +=
+      line.top - frame.top - Math.max(0, (frame.height - line.height) / 2);
+    priorScroll.current = viewport.scrollTop;
+  }, [active, entry, issue, jump]);
   const toggle = () => {
     if (compact) setFolderOnly(!folderOnly);
     else toggleWideTree();
     if (!showTree) requestFocus((n) => n + 1);
     else treeButton.current?.focus({ preventScroll: true });
   };
-  const text = entry && "text" in entry ? entry.text : "";
-  const title =
-    folderOnly && compact
-      ? t("返回预览", "Back to preview", "返回預覽")
-      : showTree
-        ? t("隐藏文件目录", "Hide file tree", "隱藏檔案目錄")
-        : t("显示文件目录", "Show file tree", "顯示檔案目錄");
+  const title = inFolder
+    ? t("返回预览", "Back to preview", "返回預覽")
+    : showTree
+      ? t("隐藏文件目录", "Hide file tree", "隱藏檔案目錄")
+      : t("显示文件目录", "Show file tree", "顯示檔案目錄");
   const retry = () => {
+    handledJump.current = undefined;
     setIssue(undefined);
     setEntry(undefined);
     setBadImage(false);
@@ -496,31 +545,37 @@ export function WorkspaceFileView({
           <Icon n="right" size={12} />
           <bdi>{fileName(path)}</bdi>
         </span>
-        {!(compact && folderOnly) && (
+        {!inFolder && (
           <div className="workspace-file-actions">
             {entry?.kind === "markdown" && (
               <button
                 type="button"
                 className="workspace-file-source"
-                aria-pressed={source}
+                aria-pressed={sourceVisible}
                 onClick={() => {
                   priorScroll.current = 0;
                   if (scroll.current) scroll.current.scrollTop = 0;
                   setSource((x) => !x);
                 }}
               >
-                {source
+                {sourceVisible
                   ? t("渲染预览", "Preview", "渲染預覽")
                   : t("源码", "Source", "原始碼")}
               </button>
             )}
-            {entry && "text" in entry && (source || entry.kind === "text") && (
-              <CopyText
-                text={text}
-                label={t("复制文件内容", "Copy file contents", "複製檔案內容")}
-                compact
-              />
-            )}
+            {entry &&
+              "text" in entry &&
+              (sourceVisible || entry.kind === "text") && (
+                <CopyText
+                  text={text}
+                  label={t(
+                    "复制文件内容",
+                    "Copy file contents",
+                    "複製檔案內容",
+                  )}
+                  compact
+                />
+              )}
             <CopyText
               text={path}
               label={t("复制路径", "Copy path", "複製路徑")}
@@ -537,7 +592,7 @@ export function WorkspaceFileView({
           aria-controls={showTree ? id : undefined}
           onClick={toggle}
         >
-          <Icon n={compact && folderOnly ? "back" : "file-tree"} size={16} />
+          <Icon n={inFolder ? "back" : "file-tree"} size={16} />
         </button>
       </header>
       <div
@@ -545,7 +600,7 @@ export function WorkspaceFileView({
           "workspace-file-body" + (showTree && !compact ? " with-tree" : "")
         }
       >
-        {!(compact && folderOnly) && (
+        {!inFolder && (
           <div
             className="workspace-file-scroll"
             ref={scroll}
@@ -553,6 +608,21 @@ export function WorkspaceFileView({
               priorScroll.current = e.currentTarget.scrollTop;
             }}
           >
+            {jump && entry && !issue && !target && (
+              <p className="workspace-file-line-status" role="status">
+                {"text" in entry
+                  ? t(
+                      `文件没有第 ${jump.line} 行。`,
+                      `This file has no line ${jump.line}.`,
+                      `檔案沒有第 ${jump.line} 行。`,
+                    )
+                  : t(
+                      "此文件无法定位到指定行。",
+                      "Cannot go to a line in this file.",
+                      "此檔案無法定位到指定行。",
+                    )}
+              </p>
+            )}
             {issue ? (
               <div className="workspace-file-empty" role="status">
                 <Icon n="file" size={28} />
@@ -573,7 +643,7 @@ export function WorkspaceFileView({
                 onError={() => setBadImage(true)}
               />
             ) : entry.kind === "text" || entry.kind === "markdown" ? (
-              entry.kind === "markdown" && !source ? (
+              entry.kind === "markdown" && !sourceVisible ? (
                 <article className="workspace-file-markdown">
                   <Rich
                     text={text}
@@ -599,7 +669,17 @@ export function WorkspaceFileView({
                   className="workspace-file-source-text"
                   data-testid="workspace-file-source"
                 >
-                  {text}
+                  {jump && target ? (
+                    <>
+                      {text.slice(0, target.start)}
+                      <span ref={lineMarker} data-source-line={jump.line}>
+                        {text.slice(target.start, target.end)}
+                      </span>
+                      {text.slice(target.end)}
+                    </>
+                  ) : (
+                    text
+                  )}
                 </pre>
               )
             ) : (
