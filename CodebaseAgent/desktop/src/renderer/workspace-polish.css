@@ -265,7 +265,7 @@
   margin-block-end: var(--desk-16);
 }
 .conversation .transcript .message {
-  margin-block: 14px;
+  margin-block: 20px;
 }
 .conversation .transcript .rich {
   font-size: 14px;
@@ -281,9 +281,9 @@
   max-width: 78%;
   background: var(--turn-bubble);
   margin-inline-start: auto;
-  margin-block-end: 24px;
-  padding: 8px 13px;
-  border-radius: 16px;
+  margin-block: 8px 28px;
+  padding: 10px 16px;
+  border-radius: 18px;
 }
 .conversation .transcript .message.user .rich p {
   overflow-wrap: anywhere;
@@ -308,8 +308,9 @@
   color: var(--text-muted);
 }
 .conversation .transcript .message-activity > summary {
+  width: 100%;
   max-width: 100%;
-  min-height: 26px;
+  min-height: 28px;
   margin-inline-start: -5px;
   padding: 3px 5px;
   gap: 6px;
@@ -321,12 +322,45 @@
 }
 .conversation .transcript .message-activity-title {
   min-width: 0;
-  overflow-wrap: anywhere;
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.conversation .transcript .message-activity-title > span:first-child {
+  flex: none;
+}
+.conversation .transcript .message-tool-name {
+  font-size: 10px;
+  opacity: 0.75;
+  flex: none;
 }
 .conversation .transcript .message-activity > summary > small {
   flex: none;
+  color: var(--text-muted);
+  font-size: 11px;
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+.conversation
+  .transcript
+  .message-activity:is(
+    .error,
+    [data-tool-state="failure"],
+    [data-tool-state="rejected"],
+    [data-tool-state="aborted"]
+  )
+  > summary
+  > small {
   color: var(--intent-danger);
-  font-size: 12px;
+}
+.conversation
+  .transcript
+  .message-activity[data-tool-state="awaiting_approval"]
+  > summary
+  > small {
+  color: var(--intent-warn);
 }
 .conversation .transcript .message-activity-body {
   margin-inline-start: 7px;
@@ -635,5 +669,104 @@
   }
   .compose-phase > span {
     background: CanvasText;
+  }
+}
+
+/* Transcript hierarchy follows the published Codex Desktop presentation.
+ * CBA keeps its own shared reading width and accessible status semantics. */
+.conversation .transcript .message.process {
+  color: var(--text-muted);
+  margin-block: 12px;
+  padding: 0;
+  border: 0;
+}
+.conversation .transcript .message.process .rich {
+  font-size: 13px;
+  line-height: 21px;
+}
+.conversation .transcript .message.assistant {
+  color: var(--text-primary);
+}
+.conversation .transcript .message.assistant .rich :is(h1, h2, h3, h4) {
+  margin-block: 1.2em 0.5em;
+}
+.conversation .transcript .message.assistant .rich > :first-child {
+  margin-block-start: 0;
+}
+.conversation .transcript .message.assistant .rich :is(ul, ol) {
+  padding-inline-start: 1.4em;
+  margin-block: 0.65em;
+}
+.conversation .transcript .message.assistant .rich li + li {
+  margin-block-start: 0.3em;
+}
+.conversation .transcript .turn-work {
+  margin-block: 18px 16px;
+}
+.conversation .transcript .turn-work > summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  padding-block: 4px;
+  font-size: 12px;
+  line-height: 18px;
+  list-style: none;
+  color: var(--text-muted);
+}
+.conversation .transcript .turn-work > summary::-webkit-details-marker {
+  display: none;
+}
+.conversation .transcript .turn-work > summary:hover {
+  color: var(--text-primary);
+}
+.conversation .transcript .turn-work > summary:focus-visible {
+  outline: 2px solid var(--workbench-focus);
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+.conversation .transcript .turn-work > summary small {
+  margin: 0 3px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.turn-work-chevron {
+  flex: none;
+}
+.turn-work[open] > summary .turn-work-chevron {
+  transform: rotate(90deg);
+}
+.turn-work-rule {
+  flex: 1;
+  min-width: 12px;
+  height: 1px;
+  margin-inline-start: 4px;
+  background: var(--workbench-rule);
+}
+.conversation .transcript .turn-work > .turn-work-content {
+  padding: 0;
+  border: 0;
+}
+.conversation .transcript .turn-duration {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-block: 18px 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.conversation .transcript .turn-duration::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: var(--workbench-rule);
+}
+@media (max-width: 740px) {
+  .conversation .transcript .message.user {
+    max-width: 90%;
+  }
+  .conversation .transcript .message-activity-title {
+    flex-wrap: wrap;
+    gap: 2px 6px;
   }
 }

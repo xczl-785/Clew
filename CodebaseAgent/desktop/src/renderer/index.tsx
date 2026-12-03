@@ -513,7 +513,7 @@ function Conversation({
     setVisible((value) => Math.max(value + 64, count - baseFirst + 64));
     if (baseFirst === 0) prev();
   };
-  const renderItem = (m: Item, key: string) => {
+  const renderItem = (m: Item, key: string, hideElapsed = false) => {
     const searchable =
       m.kind === "tool" || m.kind === "user" || m.kind === "assistant";
     return (
@@ -528,7 +528,7 @@ function Conversation({
           searchable && find.current === key ? "true" : undefined
         }
       >
-        <Message item={m} />
+        <Message item={m} transcript hideElapsed={hideElapsed} />
       </div>
     );
   };
@@ -965,28 +965,33 @@ function Conversation({
               )}
               <ActivityRows
                 items={history.slice(baseFirst)}
-                render={(m) => renderItem(m, "history:" + m.id)}
+                key={(v?.key ?? "new") + ":history"}
+                render={(m, hideElapsed) =>
+                  renderItem(m, "history:" + m.id, hideElapsed)
+                }
               />
               <ActivityRows
                 items={s.messages.slice(
                   Math.max(0, baseFirst - history.length),
                 )}
-                render={(m) => renderItem(m, "live:" + m.id)}
+                key={(v?.key ?? "new") + ":live"}
+                activeTurnKey={
+                  running && s.observedModel
+                    ? JSON.stringify([
+                        s.observedModel.session,
+                        s.observedModel.turn,
+                      ])
+                    : undefined
+                }
+                render={(m, hideElapsed) =>
+                  renderItem(m, "live:" + m.id, hideElapsed)
+                }
               />
               {s.activityHint && <RuntimeActivityHint hint={s.activityHint} />}
               {s.process && (
-                <details className="activity message-activity">
-                  <summary>
-                    <Icon n="layers" size={15} />
-                    <span className="message-activity-title">
-                      {tr("工作过程")}
-                    </span>
-                    <Icon n="right" size={12} />
-                  </summary>
-                  <div className="message-activity-body">
-                    <Rich text={s.process} />
-                  </div>
-                </details>
+                <article className="message process preview">
+                  <Rich text={s.process} />
+                </article>
               )}
               {s.preview && (
                 <div

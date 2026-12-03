@@ -10,6 +10,7 @@ import {
 } from "./approval";
 export { Rich };
 import { detail } from "./session";
+import { toolPresentation } from "./activity";
 import "./dialogs-polish.css";
 import {
   ActivityDetails,
@@ -297,16 +298,45 @@ export function Dialog({
     </dialog>
   );
 }
-export const Message = memo(function Message({ item }: { item: Item }) {
+export const Message = memo(function Message({
+  item,
+  transcript = false,
+  hideElapsed = false,
+}: {
+  item: Item;
+  transcript?: boolean;
+  hideElapsed?: boolean;
+}) {
   const t = useI18n();
+  const presentation = toolPresentation(item, t);
+  if (transcript && item.kind === "process")
+    return (
+      <article className="message process">
+        <Rich text={item.text} />
+      </article>
+    );
   return item.kind === "tool" || item.kind === "process" ? (
     <details
       className={"activity message-activity" + (item.error ? " error" : "")}
+      data-tool-state={item.activity?.state}
     >
       <summary>
         <Icon n={item.kind === "tool" ? "terminal" : "layers"} size={15} />
         <span className="message-activity-title">
-          {item.kind === "tool" ? item.text : tr("工作过程")}
+          {item.kind === "tool" && transcript ? (
+            <>
+              <span>{presentation.label}</span>
+              {presentation.technical && (
+                <span className="message-tool-name">
+                  {presentation.technical}
+                </span>
+              )}
+            </>
+          ) : item.kind === "tool" ? (
+            item.text
+          ) : (
+            tr("工作过程")
+          )}
         </span>
         {item.activity ? (
           <small>{toolStatusLabel(item.activity, t)}</small>
@@ -326,18 +356,23 @@ export const Message = memo(function Message({ item }: { item: Item }) {
   ) : item.kind === "status" ? (
     <p className="fact">{item.text}</p>
   ) : (
-    <article
-      aria-label={item.kind === "user" ? "你" : "CBA"}
-      className={"message " + item.kind}
-    >
-      <Rich text={item.text} />
-      {item.elapsedMs !== undefined && (
-        <p className="message-elapsed">{elapsedLabel(item.elapsedMs, t)}</p>
+    <>
+      {transcript && !hideElapsed && item.elapsedMs !== undefined && (
+        <p className="turn-duration">{elapsedLabel(item.elapsedMs, t)}</p>
       )}
-      <div className="message-actions">
-        <CopyText text={item.text} label={tr("复制消息")} compact />
-      </div>
-    </article>
+      <article
+        aria-label={item.kind === "user" ? "你" : "CBA"}
+        className={"message " + item.kind}
+      >
+        <Rich text={item.text} />
+        {!transcript && item.elapsedMs !== undefined && (
+          <p className="message-elapsed">{elapsedLabel(item.elapsedMs, t)}</p>
+        )}
+        <div className="message-actions">
+          <CopyText text={item.text} label={tr("复制消息")} compact />
+        </div>
+      </article>
+    </>
   );
 });
 function HostScope({ value }: { value: unknown }) {

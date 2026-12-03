@@ -23,6 +23,10 @@ export const modelProbeQuestion =
   "这是连接测试。不调用工具，只输出17乘23的结果。";
 export const usageQuestion = "QA: return one metered sample.";
 export const navOtherThreadWord = "QA: second workspace task.";
+export const transcriptQuestion =
+  "Inspect the transcript fixture before replying.";
+export const transcriptProgress = "I’ll check the two fixture files first.";
+export const transcriptFinal = "Both fixture files are readable.";
 
 // Only closed synthetic turns. Never insert into the running thread or into a
 // user profile. This ensures the production Rust catalog and cursor serve them.
@@ -96,7 +100,7 @@ export async function newFixture() {
   const home = path.join(root, "home"),
     repo = path.join(root, "demo-repo"),
     userData = path.join(root, "app-state");
-  let permit, advanceNavigation, finishNavigation;
+  let permit, advanceNavigation, finishNavigation, finishTranscript;
   const streamGate = new Promise((resolve) => {
     permit = resolve;
   });
@@ -106,6 +110,9 @@ export async function newFixture() {
   const navFinish = new Promise((resolve) => {
     finishNavigation = resolve;
   });
+  const transcriptFinish = new Promise((resolve) => {
+    finishTranscript = resolve;
+  });
   const seen = [],
     errors = [],
     metrics = { streamBytes: 0 };
@@ -114,6 +121,7 @@ export async function newFixture() {
     permit();
     advanceNavigation();
     finishNavigation();
+    finishTranscript();
     if (server) {
       server.closeAllConnections?.();
       await new Promise((resolve) => server.close(resolve));
@@ -290,6 +298,38 @@ export async function newFixture() {
             },
             "tool_calls",
           );
+        } else if (user === transcriptQuestion) {
+          if (!toolReply) {
+            emit({ role: "assistant", content: transcriptProgress });
+            emit(
+              {
+                tool_calls: ["review.txt", "denied.txt"].map((file, index) => ({
+                  index,
+                  id: "qa-transcript-read-" + index,
+                  type: "function",
+                  function: {
+                    name: "read_file",
+                    arguments: JSON.stringify({
+                      path: file,
+                      start_line: 1,
+                      end_line: 1,
+                    }),
+                  },
+                })),
+              },
+              "tool_calls",
+            );
+          } else {
+            await transcriptFinish;
+            if (res.destroyed) return;
+            emit(
+              {
+                role: "assistant",
+                content: `**${transcriptFinal}**\n\n1. Read the existing files.\n2. No files were changed.`,
+              },
+              "stop",
+            );
+          }
         } else if (user === navStreamQuestion) {
           const paragraphs = (label, count) =>
             Array.from({ length: count }, (_, i) => label + " " + i).join(
@@ -424,6 +464,7 @@ export async function newFixture() {
       releaseStream: permit,
       advanceNavigationStream: advanceNavigation,
       finishNavigationStream: finishNavigation,
+      finishTranscript,
       clean,
     };
   } catch (error) {

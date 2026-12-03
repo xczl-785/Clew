@@ -31,10 +31,20 @@ pub(crate) fn history_page(entries: &[ThreadDisplayEntry], from: usize, end: usi
     let mut values = (from..end)
         .map(|i| crate::desktop_data::display(i, &entries[i]))
         .collect::<Vec<_>>();
+    // The display page may start mid-turn. A previously persisted scope is the
+    // only authority for associating an answer's timing with its tool rows.
+    let mut scope = entries[..from]
+        .iter()
+        .rev()
+        .find_map(turn_boundary)
+        .flatten();
     // Completion may fall just outside a page. Read its durable boundary, not
     // the next turn or an estimated wall clock. Only the last delivered answer.
     for (offset, value) in values.iter_mut().enumerate() {
         let i = from + offset;
+        if let Some(boundary) = turn_boundary(&entries[i]) {
+            scope = boundary;
+        }
         if !matches!(
             entries[i],
             ThreadDisplayEntry::AssistantMessage {
@@ -49,6 +59,9 @@ pub(crate) fn history_page(entries: &[ThreadDisplayEntry], from: usize, end: usi
                 ThreadDisplayEntry::TurnCompleted { elapsed_ms } => {
                     if let Some(ms) = elapsed_ms {
                         value["elapsedMs"] = json!(ms);
+                        if let Some((session, turn)) = scope {
+                            value["turnKey"] = json!(json!([session, turn]).to_string());
+                        }
                     }
                     break;
                 }
@@ -65,6 +78,22 @@ pub(crate) fn history_page(entries: &[ThreadDisplayEntry], from: usize, end: usi
         }
     }
     values
+}
+
+fn turn_boundary(entry: &ThreadDisplayEntry) -> Option<Option<(&str, u64)>> {
+    match entry {
+        ThreadDisplayEntry::TurnStarted {
+            session_id,
+            turn_id,
+            ..
+        } => Some(Some((session_id, *turn_id))),
+        ThreadDisplayEntry::SessionBoundary { .. }
+        | ThreadDisplayEntry::TurnCompleted { .. }
+        | ThreadDisplayEntry::TurnFailed { .. }
+        | ThreadDisplayEntry::TurnCancelled
+        | ThreadDisplayEntry::Interrupted => Some(None),
+        _ => None,
+    }
 }
 
 /// Keep structured patch facts even when the separate raw output is clipped.
@@ -137,6 +166,7 @@ mod tests {
         let page = history_page(&rows, 0, 2);
         assert!(page[0].get("elapsedMs").is_none());
         assert_eq!(page[1]["elapsedMs"], 123);
+        assert!(page[1].get("turnKey").is_none());
         let rows = vec![
             AssistantMessage {
                 content: "partial".into(),
@@ -145,6 +175,42 @@ mod tests {
             TurnCancelled,
         ];
         assert!(history_page(&rows, 0, 1)[0].get("elapsedMs").is_none());
+    }
+    #[test]
+    fn paged_completed_answer_receives_persisted_turn_scope_not_nearby_tool_scope() {
+        use ThreadDisplayEntry::*;
+        let rows = [
+            TurnStarted {
+                session_id: "actual-session".into(),
+                turn_id: 9,
+                task_kind: codebase_agent::TaskKind::Regular,
+            },
+            AssistantProcessMessage {
+                session_id: "actual-session".into(),
+                turn_id: 9,
+                message_id: "progress".into(),
+                content: "verified scope".into(),
+            },
+            AssistantMessage {
+                content: "answer".into(),
+                delivered: true,
+            },
+            TurnCompleted {
+                elapsed_ms: Some(310),
+            },
+            AssistantMessage {
+                content: "legacy answer without scope".into(),
+                delivered: true,
+            },
+            TurnCompleted {
+                elapsed_ms: Some(420),
+            },
+        ];
+        let page = history_page(&rows, 2, 5);
+        assert_eq!(page[0]["turnKey"], r#"["actual-session",9]"#);
+        assert_eq!(page[0]["elapsedMs"], 310);
+        assert!(page[2].get("turnKey").is_none());
+        assert_eq!(page[2]["elapsedMs"], 420);
     }
     #[test]
     fn trace_projection_exposes_only_selected_numbers() {

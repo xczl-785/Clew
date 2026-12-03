@@ -129,3 +129,114 @@ test("malformed patch output never becomes a confirmed change", () => {
     assert.equal(p.confirmed, false);
   }
 });
+
+test("transcript work folding never owns follow-ups, approval, warnings or actual patches", async () => {
+  const { groupActivity } = await import("./activity.ts");
+  const rows = [
+    { id: "p", kind: "process", text: "Inspect", turnKey: "s:1" },
+    {
+      id: "c",
+      kind: "tool",
+      text: "read_file",
+      turnKey: "s:1",
+      activity: { state: "success" },
+    },
+    { id: "u", kind: "user", text: "Also check the error", turnKey: "s:1" },
+    { id: "q", kind: "process", text: "Continuing", turnKey: "s:1" },
+    {
+      id: "a",
+      kind: "tool",
+      text: "run_command",
+      turnKey: "s:1",
+      activity: { state: "awaiting_approval" },
+    },
+    {
+      id: "f",
+      kind: "tool",
+      text: "run_command",
+      turnKey: "s:1",
+      activity: { state: "failure" },
+    },
+    {
+      id: "missing",
+      kind: "tool",
+      text: "result missing",
+      turnKey: "s:1",
+      activity: { state: "unknown" },
+    },
+    {
+      id: "patch",
+      kind: "tool",
+      text: "apply_patch",
+      turnKey: "s:1",
+      detail: JSON.stringify({
+        operation: "apply_patch",
+        exact: true,
+        diff: "+checked",
+        turn_diff_exact: true,
+        turn_diff: "+checked",
+      }),
+    },
+    {
+      id: "answer",
+      kind: "assistant",
+      text: "Done",
+      turnKey: "s:1",
+      elapsedMs: 51000,
+    },
+  ];
+  const groups = groupActivity(rows);
+  assert.deepEqual(
+    groups.filter((g) => g.activity).map((g) => g.items.map((i) => i.id)),
+    [["p", "c"], ["q"]],
+  );
+  assert.deepEqual(
+    groups.flatMap((g) => g.items).map((i) => i.id),
+    rows.map((i) => i.id),
+  );
+});
+
+test("tool summaries keep searchable identity without exposing raw invocation arguments", async () => {
+  const { toolPresentation } = await import("./activity.ts");
+  assert.deepEqual(toolPresentation({ text: "constructor" }), {
+    label: "constructor",
+    technical: "",
+  });
+  assert.deepEqual(
+    toolPresentation({
+      text: "run_command",
+      activity: {
+        state: "success",
+        arguments: '{"command":"git status\\n--short"}',
+      },
+    }),
+    {
+      label: "运行命令",
+      technical: "run_command",
+    },
+  );
+  assert.deepEqual(
+    toolPresentation({
+      text: "read_file",
+      activity: { state: "queued", arguments: '{"path":"src/index.ts"}' },
+    }),
+    {
+      label: "读取文件",
+      technical: "read_file",
+    },
+  );
+  assert.deepEqual(
+    toolPresentation({
+      text: "run_command",
+      activity: { state: "queued", arguments: '{"command":' },
+    }),
+    {
+      label: "运行命令",
+      technical: "run_command",
+    },
+  );
+  assert.deepEqual(toolPresentation({ text: "unknown_tool" }), {
+    label: "unknown_tool",
+    technical: "",
+  });
+});

@@ -207,12 +207,223 @@ try {
   );
   await tool.getByText("自动审查", { exact: true }).waitFor();
   assert.match(await tool.innerText(), /部分差异不完整/);
+  await emit("assistant_process_committed", {
+    content: "Checking fixture files.",
+  });
+  await emit("tool_invocation", {
+    step: 2,
+    tool: "read_file",
+    arguments: '{"path":"PRIVATE_ARGUMENT_MARKER"}',
+  });
+  await emit("tool_output", {
+    step: 2,
+    content: "PRIVATE_OUTPUT_MARKER",
+    is_error: false,
+  });
+  const work = page.locator("details.turn-work").last();
+  await work.locator(".message.process").waitFor();
+  assert.equal(await work.evaluate((el) => el.open), true);
+  assert.equal(await work.locator(".message.process details").count(), 0);
+  assert.equal(
+    await work
+      .locator(".message-activity > summary")
+      .innerText()
+      .then((text) => /PRIVATE_ARGUMENT|PRIVATE_OUTPUT/.test(text)),
+    false,
+  );
   await emit("model_retry_scheduled", { failed_attempt: 1, delay_millis: 500 });
   await page.getByText(/准备重试/).waitFor();
   await emit("assistant_committed", { content: "Fixture complete." });
   await emit("turn_completed");
   await emit("turn_result", { outcome: "completed", elapsed_ms: 61000 });
   await page.getByText("耗时 1 分 1 秒").waitFor();
+  await page.waitForTimeout(120);
+  assert.equal(
+    await work.evaluate((el) => el.open),
+    false,
+    "completed work auto-folds, final remains outside",
+  );
+  assert.equal(
+    await page.getByText("Fixture complete.", { exact: true }).isVisible(),
+    true,
+  );
+  await page.keyboard.press("Control+KeyF");
+  await by("thread-find-input").fill("read_file");
+  await page.waitForTimeout(180);
+  assert.equal(
+    await work.evaluate((el) => el.open),
+    true,
+    "Find reveals an already-rendered folded tool title",
+  );
+  assert.equal(await by("thread-find-count").innerText(), "1 / 1 条");
+  await by("thread-find-input").fill("PRIVATE_ARGUMENT_MARKER");
+  await page.waitForTimeout(180);
+  assert.equal(await by("thread-find-count").innerText(), "无匹配");
+  await by("thread-find-close").click();
+  // A deliberate expansion during a later live turn must survive completion.
+  await emit("turn_started", { turn: 2 });
+  await emit("input_recorded", { turn: 2, content: "Second fixture turn" });
+  await emit("assistant_process_committed", {
+    turn: 2,
+    content: "Second progress",
+  });
+  await page.getByText("Second progress", { exact: true }).waitFor();
+  const manual = page.locator("details.turn-work").last();
+  await manual.locator(":scope > summary").click();
+  assert.equal(await manual.evaluate((el) => el.open), false);
+  await emit("assistant_process_committed", {
+    turn: 2,
+    content: "More progress",
+  });
+  assert.equal(
+    await manual.evaluate((el) => el.open),
+    false,
+    "live events do not undo explicit folding",
+  );
+  await manual.locator(":scope > summary").click();
+  await by("composer-input").focus();
+  await emit("assistant_committed", { turn: 2, content: "Second complete." });
+  await emit("turn_result", {
+    turn: 2,
+    outcome: "completed",
+    elapsed_ms: 1000,
+  });
+  await page.getByText("Second complete.", { exact: true }).waitFor();
+  await page.waitForTimeout(100);
+  assert.equal(
+    await manual.evaluate((el) => el.open),
+    true,
+    "explicit expansion survives completion",
+  );
+
+  // Tool-less success uses only the runtime's recorded duration, once above the answer.
+  const beforeToollessGroups = await page.locator("details.turn-work").count();
+  await emit("turn_started", { turn: 3 });
+  await emit("input_recorded", { turn: 3, content: "Answer without tools" });
+  await emit("assistant_committed", {
+    turn: 3,
+    content: "Toolless fixture answer.",
+  });
+  await emit("turn_result", {
+    turn: 3,
+    outcome: "completed",
+    elapsed_ms: 23000,
+  });
+  await page.getByText("Toolless fixture answer.", { exact: true }).waitFor();
+  assert.equal(
+    await page.locator("details.turn-work").count(),
+    beforeToollessGroups,
+  );
+  assert.equal(await page.getByText("耗时 23 秒", { exact: true }).count(), 1);
+  const toollessDuration = page
+    .locator(".turn-duration")
+    .filter({ hasText: "耗时 23 秒" });
+  assert.equal(
+    await toollessDuration.evaluate(
+      (el) => el.closest("details.turn-work") === null,
+    ),
+    true,
+  );
+
+  // A recorded mid-turn follow-up is a user message, not part of either work fold.
+  await emit("turn_started", { turn: 4 });
+  await emit("input_recorded", {
+    turn: 4,
+    content: "Keep the follow-up visible",
+  });
+  await emit("assistant_process_committed", {
+    turn: 4,
+    content: "Before follow-up progress",
+  });
+  await emit("input_recorded", {
+    turn: 4,
+    content: "VISIBLE_MIDTURN_FOLLOWUP",
+  });
+  await emit("assistant_process_committed", {
+    turn: 4,
+    content: "After follow-up progress",
+  });
+  await emit("assistant_committed", {
+    turn: 4,
+    content: "Follow-up fixture complete.",
+  });
+  await emit("turn_result", {
+    turn: 4,
+    outcome: "completed",
+    elapsed_ms: 42000,
+  });
+  await page
+    .getByText("Follow-up fixture complete.", { exact: true })
+    .waitFor();
+  await page.waitForTimeout(100);
+  const followup = page
+    .getByLabel("你", { exact: true })
+    .filter({ hasText: "VISIBLE_MIDTURN_FOLLOWUP" });
+  assert.equal(await followup.isVisible(), true);
+  assert.equal(
+    await followup.evaluate((el) => el.closest("details.turn-work") === null),
+    true,
+  );
+  const segments = page.locator("details.turn-work");
+  assert.equal(await segments.count(), beforeToollessGroups + 2);
+  assert.equal(
+    await segments.nth(beforeToollessGroups).evaluate((el) => el.open),
+    false,
+  );
+  assert.equal(
+    await segments.nth(beforeToollessGroups + 1).evaluate((el) => el.open),
+    false,
+  );
+  assert.equal(await page.getByText("耗时 42 秒", { exact: true }).count(), 1);
+
+  // Terminal warnings retain the existing renderer boundary and do not acquire
+  // a successful-completion label merely because the result has elapsed_ms.
+  await emit("turn_started", { turn: 5 });
+  await emit("input_recorded", { turn: 5, content: "Failure fixture" });
+  await emit("assistant_process_committed", {
+    turn: 5,
+    content: "Failed-turn progress",
+  });
+  await emit("turn_result", {
+    turn: 5,
+    outcome: "failed",
+    failure_kind: "model_unavailable",
+    elapsed_ms: 86000,
+  });
+  const failed = page.locator('.turn-status[data-state="failed"]');
+  await failed.waitFor();
+  assert.equal(
+    await failed.evaluate((el) => el.closest("details.turn-work") === null),
+    true,
+  );
+  assert.match(await failed.innerText(), /未能连接模型服务|等待超时/);
+  assert.equal(
+    await page.getByText("耗时 1 分 26 秒", { exact: true }).count(),
+    0,
+  );
+  await emit("turn_started", { turn: 6 });
+  await emit("input_recorded", { turn: 6, content: "Stop fixture" });
+  await emit("assistant_process_committed", {
+    turn: 6,
+    content: "Stopped-turn progress",
+  });
+  await emit("turn_result", {
+    turn: 6,
+    outcome: "cancelled",
+    elapsed_ms: 97000,
+  });
+  const stopped = page.locator('.turn-status[data-state="stopped"]');
+  await stopped.waitFor();
+  assert.equal(
+    await stopped.evaluate((el) => el.closest("details.turn-work") === null),
+    true,
+  );
+  assert.equal(await stopped.innerText(), "已停止");
+  assert.equal(
+    await page.getByText("耗时 1 分 37 秒", { exact: true }).count(),
+    0,
+  );
+
   await by("thread-agents").click();
   const dialog = page.getByRole("dialog", { name: "子代理" });
   await dialog.getByLabel("查找子代理").fill("validation");
@@ -266,7 +477,7 @@ try {
   }
   assert.deepEqual(errors, []);
   console.log(
-    "Activity real-renderer flow PASS: lifecycle/receipt/patch/elapsed, scoped child search + live committed refresh, closed polling, 1180/680 dark.",
+    "Activity real-renderer flow PASS: live→finished folding/manual intent/find reveal and hidden raw fields, toolless duration/mid-turn follow-up/failure/stopped visibility, lifecycle/receipt/patch/elapsed, scoped child search + live committed refresh, closed polling, 1180/680 dark.",
   );
 } finally {
   await browser.close();

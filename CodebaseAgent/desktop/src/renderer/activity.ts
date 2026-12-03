@@ -140,7 +140,16 @@ export type PatchDetails = NonNullable<ReturnType<typeof patchView>>;
 /** Only explicitly scoped adjacent process/tool entries share a group. Unknown
  * historical boundaries stay individual, and messages retain their order. */
 export function groupActivity<
-  T extends { id: string; kind: string; turnKey?: string },
+  T extends {
+    id: string;
+    kind: string;
+    turnKey?: string;
+    text?: string;
+    detail?: string;
+    error?: boolean;
+    activity?: ToolActivity;
+    patch?: PatchDetails;
+  },
 >(items: T[]) {
   const groups: {
     id: string;
@@ -150,7 +159,9 @@ export function groupActivity<
   }[] = [];
   for (const item of items) {
     const activity =
-      !!item.turnKey && (item.kind === "tool" || item.kind === "process");
+      !!item.turnKey &&
+      (item.kind === "tool" || item.kind === "process") &&
+      !activityMustStayVisible(item);
     const last = groups.at(-1);
     if (activity && last?.activity && last.turnKey === item.turnKey)
       last.items.push(item);
@@ -163,4 +174,57 @@ export function groupActivity<
       });
   }
   return groups;
+}
+
+/** A completed work disclosure is not the owner of warnings or produced diffs. */
+export function activityMustStayVisible(item: {
+  kind: string;
+  text?: string;
+  detail?: string;
+  error?: boolean;
+  activity?: ToolActivity;
+  patch?: PatchDetails;
+}): boolean {
+  if (item.kind !== "tool") return false;
+  if (
+    item.error ||
+    (item.activity &&
+      [
+        "failure",
+        "rejected",
+        "aborted",
+        "skipped",
+        "awaiting_approval",
+        "unknown",
+      ].includes(item.activity.state))
+  )
+    return true;
+  const patch =
+    item.patch ??
+    patchView(item.text ?? "", item.activity?.arguments ?? "", item.detail);
+  return !!patch?.confirmed;
+}
+
+/** Keep raw invocation parameters in the explicit detail view, including command
+ * strings that may carry sensitive input. No synthesized host-safe label exists. */
+export function toolPresentation(
+  item: { text: string; activity?: ToolActivity },
+  t: Translate = chinese,
+) {
+  const labels: Record<string, [string, string, string]> = {
+    run_command: ["运行命令", "Run command", "執行命令"],
+    read_file: ["读取文件", "Read file", "讀取檔案"],
+    list_files: ["列出文件", "List files", "列出檔案"],
+    search_code: ["搜索代码", "Search code", "搜尋程式碼"],
+    search: ["搜索", "Search", "搜尋"],
+    apply_patch: ["修改文件", "Edit files", "修改檔案"],
+    get_turn_diff: ["查看本轮改动", "Review turn changes", "查看本輪改動"],
+  };
+  const label = Object.hasOwn(labels, item.text)
+    ? labels[item.text]
+    : undefined;
+  return {
+    label: label ? t(...label) : item.text,
+    technical: label ? item.text : "",
+  };
 }

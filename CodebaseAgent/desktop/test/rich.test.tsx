@@ -195,3 +195,89 @@ test("host scope distinguishes unrestricted and network requests and keeps path 
   );
   assert.ok(!group.includes(unusualPath));
 });
+
+import { Message } from "../src/renderer/parts";
+import { ActivityRows } from "../src/renderer/ActivityRows";
+import type { Item } from "../src/renderer/session";
+test("transcript progress is unboxed prose; real command details remain a single disclosure", () => {
+  const progress = renderToStaticMarkup(
+    <Message
+      transcript
+      item={{ id: "p", kind: "process", text: "Checking the actual state." }}
+    />,
+  );
+  assert.match(progress, /message process/);
+  assert.doesNotMatch(progress, /<details|工作过程/);
+  const tool = renderToStaticMarkup(
+    <Message
+      transcript
+      item={{
+        id: "t",
+        kind: "tool",
+        text: "run_command",
+        activity: {
+          state: "success",
+          arguments: '{"command":"git status --short"}',
+        },
+        detail: "clean",
+      }}
+    />,
+  );
+  assert.match(tool, /运行命令/);
+  const summary = tool.slice(
+    tool.indexOf("<summary"),
+    tool.indexOf("</summary>"),
+  );
+  assert.doesNotMatch(summary, /git status --short/);
+  assert.match(tool, /git status --short/);
+  assert.match(tool, /run_command/);
+  assert.equal((tool.match(/<details/g) || []).length, 1);
+});
+
+test("real active work is expanded; completed work is folded with final and user steer outside", () => {
+  const items: Item[] = [
+    { id: "u", kind: "user", text: "Inspect", turnKey: "s:1" },
+    { id: "p", kind: "process", text: "Checking the entry", turnKey: "s:1" },
+    {
+      id: "t",
+      kind: "tool",
+      text: "run_command",
+      turnKey: "s:1",
+      activity: { state: "success" },
+    },
+    { id: "steer", kind: "user", text: "Also verify tests", turnKey: "s:1" },
+    { id: "q", kind: "process", text: "Checking tests", turnKey: "s:1" },
+    {
+      id: "a",
+      kind: "assistant",
+      text: "**Done**",
+      turnKey: "s:1",
+      elapsedMs: 61000,
+    },
+  ];
+  const render = (item: Item, hideElapsed?: boolean) => (
+    <Message key={item.id} transcript item={item} hideElapsed={hideElapsed} />
+  );
+  const active = renderToStaticMarkup(
+    <ActivityRows items={items} activeTurnKey="s:1" render={render} />,
+  );
+  assert.equal(
+    (active.match(/class="turn-work" data-active="true" open=""/g) || [])
+      .length,
+    2,
+  );
+  const complete = renderToStaticMarkup(
+    <ActivityRows items={items} render={render} />,
+  );
+  assert.doesNotMatch(complete, / open=/);
+  assert.equal((complete.match(/耗时 1 分 1 秒/g) || []).length, 1);
+  assert.match(
+    complete,
+    /<\/details><div><article aria-label="你" class="message user">/,
+  );
+  assert.match(
+    complete,
+    /<\/details><div><article aria-label="CBA" class="message assistant">/,
+  );
+  assert.match(complete, /<strong>Done<\/strong>/);
+});

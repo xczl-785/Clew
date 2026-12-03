@@ -56,7 +56,10 @@ function sourceOffset(piece: Piece, at: number, end: boolean) {
 }
 
 export function locateText(root: HTMLElement, query: string): Range | null {
-  if (!query || !root.getClientRects().length) return null;
+  // Completed work remains searchable through the same already-rendered titles.
+  // Only our outer work disclosure may be revealed; raw detail roots stay excluded.
+  const foldedWork = root.closest("details.turn-work:not([open])");
+  if (!query || (!foldedWork && !root.getClientRects().length)) return null;
   const doc = root.ownerDocument;
   const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let text = "",
@@ -75,7 +78,7 @@ export function locateText(root: HTMLElement, query: string): Range | null {
       const r = doc.createRange();
       r.setStart(start.node, sourceOffset(start, at - start.from, false));
       r.setEnd(end.node, sourceOffset(end, final - end.from, true));
-      if (r.getBoundingClientRect().height > 0) return r;
+      if (foldedWork || r.getBoundingClientRect().height > 0) return r;
     }
     return null;
   };
