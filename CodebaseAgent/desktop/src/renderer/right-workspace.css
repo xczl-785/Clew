@@ -1,5 +1,5 @@
-/* The right workspace is a grid column on wide windows and a top-layer
-   dialog on narrow windows. Its inner pages never resize the transcript. */
+/* Split is a grid column on wide windows and a top-layer dialog on narrow
+   windows. Explicit fullscreen replaces the conversation in the workbench. */
 .right-workspace {
   min-width: 0;
   min-height: 0;
@@ -34,8 +34,17 @@
   max-width: 100%;
   margin: 0;
 }
-.right-workspace:modal[data-expanded="true"] {
-  width: min(100%, 960px);
+/* Keep native window chrome and the project sidebar in their own layers. */
+.app[data-right-expanded="true"] > .conversation[hidden] {
+  display: none;
+}
+.app[data-right-expanded="true"] .right-workspace {
+  border-inline-start: 0;
+}
+@media (min-width: 751px) {
+  .app.nav-on[data-right-expanded="true"] .right-workspace {
+    border-inline-start: 1px solid var(--workbench-rule);
+  }
 }
 .right-workspace::backdrop {
   background: rgb(12 17 25 / 27%);
@@ -49,6 +58,68 @@
   gap: 3px;
   padding: 6px 9px;
   border-block-end: 1px solid var(--workbench-rule);
+}
+.right-workspace[data-expanded="true"] .right-workspace-bar {
+  height: 52px;
+  padding-inline: var(--desk-16);
+  gap: var(--desk-8);
+}
+/* Keep the header clear of the sidebar button on platforms where that button
+   is in the workbench rather than the separate window caption. */
+:root:not([data-cba-window-chrome="inline"])
+  .app:not(.nav-on)
+  .right-workspace[data-expanded="true"]
+  .right-workspace-bar {
+  padding-inline-start: 51px;
+}
+@media (max-width: 750px) {
+  :root:not([data-cba-window-chrome="inline"])
+    .app.nav-on
+    .right-workspace[data-expanded="true"]
+    .right-workspace-bar {
+    padding-inline-start: 51px;
+  }
+}
+.right-workspace-breadcrumb {
+  flex: 0 2 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--desk-8);
+  min-width: 0;
+  max-width: min(32%, 36ch);
+  color: var(--workbench-quiet);
+}
+.right-workspace-breadcrumb h1 {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--workbench-ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+.right-workspace-breadcrumb svg {
+  flex: none;
+}
+.right-workspace[data-expanded="true"] .right-workspace-tab {
+  min-width: clamp(104px, 16vw, 230px);
+  max-width: 240px;
+}
+.right-workspace .right-workspace-exit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  color: var(--workbench-icon-ink);
+  background: var(--workbench-hover);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.right-workspace .right-workspace-exit:hover {
+  background: var(--workbench-selected);
 }
 .right-workspace-tablist {
   overflow-x: auto;
@@ -131,6 +202,12 @@
 .right-workspace-launch {
   width: min(100%, 630px);
   margin-inline: auto;
+}
+.right-workspace[data-expanded="true"] .right-workspace-home {
+  padding-block-start: clamp(40px, 19.5vh, 180px);
+}
+.right-workspace[data-expanded="true"] .right-workspace-launch {
+  width: min(100%, 576px);
 }
 .right-workspace-search {
   display: flex;

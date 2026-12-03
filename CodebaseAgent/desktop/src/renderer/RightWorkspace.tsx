@@ -62,7 +62,7 @@ export function useRightWorkspace(scope: string) {
     update((old) => {
       const i = old.items.findIndex((t) => t.id === id);
       const items = old.items.filter((t) => t.id !== id);
-      if (!items.length) return initial;
+      if (!items.length) return { ...initial, expanded: old.expanded };
       return {
         ...old,
         items,
@@ -89,7 +89,7 @@ export function useRightWorkspace(scope: string) {
     openTurn: (report: TurnReview) => open(report),
     select: (id: string) => update((old) => ({ ...old, active: id })),
     closePage,
-    expand: () => update((old) => ({ ...old, expanded: !old.expanded })),
+    setExpanded: (expanded: boolean) => update((old) => ({ ...old, expanded })),
   };
 }
 
@@ -98,6 +98,8 @@ export function RightWorkspace({
   project,
   open,
   modal,
+  drawerOpen,
+  conversationTitle,
   close,
   returnTo,
   feedback,
@@ -107,8 +109,10 @@ export function RightWorkspace({
   project: Project;
   open: boolean;
   modal: boolean;
+  drawerOpen: boolean;
+  conversationTitle: string;
   close: () => void;
-  returnTo: () => void;
+  returnTo: (fromPanel: boolean) => void;
   feedback?: (text: string) => boolean;
   awaitingApproval: boolean;
 }) {
@@ -116,6 +120,7 @@ export function RightWorkspace({
   const container = useRef<HTMLDialogElement>(null);
   const wasVisible = useRef(false);
   const lastTab = useRef("");
+  const wasExpanded = useRef(false);
   const lastActivation = useRef(-1);
   const id = useId();
   const [pick, setPick] = useState<{ path: string }>();
@@ -123,9 +128,11 @@ export function RightWorkspace({
     const panel = container.current;
     if (!panel) return;
     if (!open) {
+      const fromPanel = panel.contains(document.activeElement);
       if (panel.open) panel.close();
-      if (wasVisible.current) returnTo();
+      if (wasVisible.current) returnTo(fromPanel);
       wasVisible.current = false;
+      wasExpanded.current = false;
       return;
     }
     const change = !panel.open || panel.matches(":modal") !== modal;
@@ -134,18 +141,34 @@ export function RightWorkspace({
       if (modal) panel.showModal();
       else panel.show();
     }
+    const exiting = wasExpanded.current && !workspace.expanded;
     if (
-      change ||
-      lastTab.current !== workspace.active ||
-      lastActivation.current !== workspace.activation
+      !drawerOpen &&
+      (change ||
+        wasExpanded.current !== workspace.expanded ||
+        lastTab.current !== workspace.active ||
+        lastActivation.current !== workspace.activation)
     )
       panel
-        .querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+        .querySelector<HTMLElement>(
+          exiting
+            ? ".right-workspace-expand"
+            : '[role="tab"][aria-selected="true"]',
+        )
         ?.focus({ preventScroll: true });
+    wasExpanded.current = workspace.expanded;
     lastTab.current = workspace.active;
     lastActivation.current = workspace.activation;
     wasVisible.current = true;
-  }, [open, modal, returnTo, workspace.active, workspace.activation]);
+  }, [
+    open,
+    modal,
+    drawerOpen,
+    returnTo,
+    workspace.active,
+    workspace.activation,
+    workspace.expanded,
+  ]);
   // When the selected tab closes (including by keyboard), keep the workspace
   // usable without jumping back to the chat or selecting another project's tab.
   const closeTab = (id: string) => {
@@ -190,7 +213,8 @@ export function RightWorkspace({
       className="right-workspace"
       aria-label={t("右侧工作区", "Right workspace", "右側工作區")}
       data-testid="right-workspace"
-      data-expanded={workspace.expanded || undefined}
+      data-expanded={open && workspace.expanded ? true : undefined}
+      inert={drawerOpen && workspace.expanded}
       onCancel={(e) => {
         e.preventDefault();
         close();
@@ -208,6 +232,17 @@ export function RightWorkspace({
       }}
     >
       <header className="right-workspace-bar">
+        {workspace.expanded && (
+          <div className="right-workspace-breadcrumb">
+            <h1
+              title={conversationTitle}
+              data-testid="right-workspace-conversation-title"
+            >
+              {conversationTitle}
+            </h1>
+            <Icon n="right" size={14} />
+          </div>
+        )}
         <div
           className="right-workspace-tablist"
           role="tablist"
@@ -251,28 +286,45 @@ export function RightWorkspace({
           onClick={workspace.openHome}
         />
         <div className="right-workspace-actions">
-          <IB
-            n="expand"
-            label={
-              workspace.expanded
-                ? t("还原工作区", "Restore workspace", "還原工作區")
-                : t("扩大工作区", "Expand workspace", "擴大工作區")
-            }
-            active={workspace.expanded}
-            onClick={workspace.expand}
-          />
-          <IB
-            n="right-side"
-            label={
-              workspace.active === changes.id
-                ? t("关闭审阅", "Close review", "關閉審閱")
-                : t("关闭右侧工作区", "Close right workspace", "關閉右側工作區")
-            }
-            onClick={close}
-          />
+          {workspace.expanded ? (
+            <button
+              type="button"
+              className="right-workspace-exit"
+              aria-keyshortcuts="Escape"
+              onClick={() => workspace.setExpanded(false)}
+            >
+              <Icon n="collapse" size={15} />
+              {t("退出全屏视图", "Exit full-screen view", "退出全螢幕檢視")}
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="ib right-workspace-expand"
+                aria-label={t("扩大工作区", "Expand workspace", "擴大工作區")}
+                title={t("扩大工作区", "Expand workspace", "擴大工作區")}
+                onClick={() => workspace.setExpanded(true)}
+              >
+                <Icon n="expand" size={15} />
+              </button>
+              <IB
+                n="right-side"
+                label={
+                  workspace.active === changes.id
+                    ? t("关闭审阅", "Close review", "關閉審閱")
+                    : t(
+                        "关闭右侧工作区",
+                        "Close right workspace",
+                        "關閉右側工作區",
+                      )
+                }
+                onClick={close}
+              />
+            </>
+          )}
         </div>
       </header>
-      {modal && awaitingApproval && (
+      {(modal || workspace.expanded) && awaitingApproval && (
         <button
           type="button"
           className="right-workspace-approval-link"

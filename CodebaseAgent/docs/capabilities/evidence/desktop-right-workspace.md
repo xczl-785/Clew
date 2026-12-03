@@ -2,25 +2,26 @@
 
 ## 对照
 
-用户提供的 Codex Windows 实图（右侧 677×893）是首页框架的参考：紧凑顶部标签轨，选中标签浅底、单独的关闭按钮；右端有扩大和收起，条下是细分隔线。主体留出大面积空白，在偏上方放长圆角搜索框和低强调启动卡。不把图中「搜索文件或输入 URL」的范围、侧边聊天、终端、新建页面、文件浏览器等当成 CBA 已有能力。CBA 搜索只匹配已登记工作树的真实变更文件，唯一首页启动卡是「更改」。没有占位标签或无效控件。
+用户提供的 Codex Windows 分栏、全屏实图为外框参考。分栏保留紧凑标签轨和扩大、收起；全屏保留正常项目侧栏，系统标题栏单独在上方，内容区同一栏排列当前会话标题、标签和「退出全屏视图」，其下细线和偏上居中的首页。按用户要求不做右下浮动聊天。没有新增文件/URL 搜索、终端、页面或文件浏览器：CBA 的搜索仍只匹配已登记工作树的真实变更，唯一首页启动卡仍是「更改」。
 
 ## 核心交互
 
 | 场景 | 呈现与断言 |
 | --- | --- |
 | 打开右侧工作区 | 用会话标题右侧的独立图标打开。不带目标时进入当前范围的标签状态，首次显示新标签页。宽窗独立分栏，滚动和缩放不改对话草稿；窄窗原生覆盖层在对话上方，按 Escape 关闭并还焦点。 |
+| 全屏视图 | 「扩大工作区」让工作区占满项目侧栏之外的内容区，不进入操作系统全屏、不遮住或调暗宽窗侧栏，也不保留背后的对话。可从侧栏切换会话和打开设置；跨会话不带走标签/草稿。「退出全屏视图」和 Escape 还原到分栏或常规窄窗覆盖层，归还焦点，保留活动标签、审阅选中和滚动、原分栏宽度与对话草稿。窄窗侧栏仍按抽屉工作。 |
 | 标签 | ＋打开或聚焦新标签页；真实目标可从工具栏、首页搜索或有精确回执的消息进入。相同变化来源聚焦同标签；不同来源并列。关闭非当前标签不切换内容；关闭当前选邻页；关完回首页。收起整栏不等于关标签，再开恢复。 |
 | 工作树差异和本轮报告 | 现有「更改」直接打开本地工作树的未提交改动（含用户修改）；有据可查的本轮回执独立打开，并说明这是记录时点而非当前工作树。报告确切内容缺失时不提供误导入口；不借随后工作树内容重算。只读报告没有回滚、暂存或写文件按钮。 |
 | 边界 | 位置、活动页、未提交行反馈仅当前项目、实际工作目录和会话视图有效。工作树行反馈只进入当前绑定的可写草稿，不发消息或改变权限；归档仅查看。窄窗若有真正待批，提供返回对话入口，不代批。 |
 
 ## 复验入口
 
-在 `CodebaseAgent/desktop`：`npm run typecheck && npm run sidecar && npm run build`。以隔离绝对路径设置 `CBA_QA_TMPDIR` 后执行 `node test/e2e/desktop-right-workspace-check.mjs`；可用 `CBA_RENDERER_OUTPUT` 收实际截图。使用真实 Electron、对应 Rust、临时 Git 工作树和合成模型；不接触个人工作区历史或主应用。
+在 `CodebaseAgent/desktop`：`npm run typecheck && npm run sidecar && npm run build`。以隔离绝对路径设置 `CBA_QA_TMPDIR` 后执行 `node test/e2e/desktop-right-workspace-check.mjs`；可用 `CBA_RENDERER_OUTPUT` 收实际截图。`CBA_CHROME_BIN` 指向本机 Chrome 后可运行 `node test/e2e/windows-chrome-layout.mjs` 复验 Windows 标题栏形状的内容布局，不替代原生 Windows。前一条使用真实 Electron、对应 Rust、临时 Git 工作树和合成模型；不接触个人工作区历史或主应用。
 
 ## 实测记录
 
-- 真实 macOS Electron＋同源 Rust：外层五组路径全部通过，覆盖标签新建／逐个关闭／最后回首页、独立开关恢复文件和滚动、键盘切页与调宽、扩大还原、窄暗覆盖与 Escape 焦点。验证既有「更改」不再兼作通用开关。
+- 真实 macOS Electron＋同源 Rust：外层五组路径全部通过，覆盖标签新建／逐个关闭／最后回首页、独立开关恢复文件和滚动、键盘切页与调宽、扩大与退出、窄暗覆盖与 Escape 焦点。旧版加入新断言表现为显式扩大打开了原生模态层；新版本不触发原生或 DOM 全屏，宽亮保留可交互侧栏，窄暗可以使用抽屉和逐层退出。
 - 真实临时 Git 工作树：搜索并打开已变更文件，行反馈进入原草稿而未发送；另一个关联 worktree 不承接旧页。真实已批准的补丁回执仍显示原报告，手工产生的后续工作树差异只在「更改」，同时两标签可见。归档从设置打开后可读，不能添加行反馈或发送。窄覆盖可退回真实待批请求，不代批。
-- 既有桌面对话体验 E2E 通过（记录、查找、分页和滚动、审批），工作树只读边界 5 项，桌面宿主 34 项；类型检查与 renderer 构建通过。Rust 后端无改动。未实测 Windows 机器上的原生窗口、DPI、尺寸及焦点，也不宣称已复制参考中未实现的功能。
+- 既有桌面对话体验 E2E 通过（记录、查找、分页和滚动、审批），工作树只读边界 5 项，桌面宿主 34 项；类型检查与 renderer 构建通过。Rust 后端无改动。Windows 标题栏形状在 Chromium 以 1466/900/680/420 px、36/48 px 顶部保留区核对：标题栏拖动区仍在其上，工作区在其下，退出按钮触达且无聊天残留。未实测 Windows 原生窗口、DPI 或系统按钮。
 
-Mac 同态图： [宽亮首页](desktop-right-workspace/01-wide-home.png) · [扩大](desktop-right-workspace/01a-expanded-home.png) · [工作树审阅](desktop-right-workspace/02-wide-worktree.png) · [窄暗覆盖](desktop-right-workspace/03-narrow-home-dark.png) · [本轮报告与工作树分标签](desktop-right-workspace/04-recorded-turn-alongside-worktree.png)。
+Mac 同态图： [宽亮首页](desktop-right-workspace/01-wide-home.png) · [扩大](desktop-right-workspace/01a-expanded-home.png) · [窄暗全屏](desktop-right-workspace/03a-narrow-expanded-dark.png) · [工作树审阅](desktop-right-workspace/02-wide-worktree.png) · [窄暗覆盖](desktop-right-workspace/03-narrow-home-dark.png) · [本轮报告与工作树分标签](desktop-right-workspace/04-recorded-turn-alongside-worktree.png)。

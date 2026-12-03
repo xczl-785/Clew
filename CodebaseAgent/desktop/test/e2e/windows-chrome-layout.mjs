@@ -45,6 +45,14 @@ try {
         </div>
       </header></aside>
       <dialog><input aria-label="测试对话框"></dialog>
+      <dialog class="right-workspace" data-expanded="true">
+        <header class="right-workspace-bar">
+          <div class="right-workspace-breadcrumb"><h1>当前会话</h1><span>›</span></div>
+          <div class="right-workspace-tablist"><div class="right-workspace-tab" data-selected="true"><button role="tab" aria-selected="true"><span>新标签页</span></button></div></div>
+          <div class="right-workspace-actions"><button class="right-workspace-exit">退出全屏视图</button></div>
+        </header>
+        <section class="right-workspace-page">工作区</section>
+      </dialog>
     </div></div>`,
     }),
   );
@@ -171,9 +179,11 @@ try {
     );
     await checkActionBar(".review-actions");
   }
-  await page.locator("dialog").evaluate((d) => d.showModal());
+  await page
+    .locator("dialog:not(.right-workspace)")
+    .evaluate((d) => d.showModal());
   assert.notEqual(await drag("#root", "::before"), "drag");
-  await page.locator("dialog").evaluate((d) => d.close());
+  await page.locator("dialog:not(.right-workspace)").evaluate((d) => d.close());
 
   await page.setViewportSize({ width: 680, height: 510 });
   await setOverlay({ visible: true });
@@ -200,8 +210,48 @@ try {
   assert.equal(await mode(), "inset");
   await setOverlay({ blockedRight: 138 });
   assert.equal(await mode(), "inline");
+  await page.locator(".app").evaluate((app) => {
+    app.removeAttribute("data-nav-drawer");
+    app.classList.remove("review-on");
+    app.setAttribute("data-right-expanded", "true");
+    app.querySelector(".review-panel").remove();
+    app.querySelector(".conversation").hidden = true;
+    app.querySelector(".right-workspace").show();
+  });
+  for (const width of [1466, 900, 680, 420]) {
+    await page.setViewportSize({ width, height: 913 });
+    await setOverlay({ visible: true });
+    for (const height of [36, 48]) {
+      await page
+        .locator("html")
+        .evaluate(
+          (root, h) => root.style.setProperty("--cba-caption-bottom", h + "px"),
+          height,
+        );
+      const header = await box(".right-workspace-bar");
+      const exit = await box(".right-workspace-exit");
+      const work = await box(".right-workspace");
+      assert.equal(header.y, height);
+      assert.equal(work.y + work.height, 913);
+      assert(exit.y >= height);
+      assert(exit.x + exit.width <= width);
+      assert.equal(await box(".conversation"), null);
+      assert.equal(await drag("#root", "::before"), "drag");
+      assert.notEqual(await drag(".right-workspace-bar"), "drag");
+      assert.equal(
+        await page
+          .locator(".right-workspace")
+          .evaluate((d) => d.matches(":modal")),
+        false,
+      );
+      if (width > 750) {
+        const side = await box(".sidebar");
+        assert.equal(work.x, side.x + side.width);
+      } else assert.equal(work.x, 0);
+    }
+  }
   console.log(
-    "PASS: Windows chrome DOM geometry, compact review, drawer/dialog and native-mode fallback",
+    "PASS: Windows chrome DOM geometry, compact review, drawer/dialog, native-mode fallback, and expanded workspace below caption",
   );
 } finally {
   await browser.close();

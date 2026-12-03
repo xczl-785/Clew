@@ -23,6 +23,7 @@ export type IconName =
   | "side"
   | "right-side"
   | "expand"
+  | "collapse"
   | "compose"
   | "folder"
   | "folder-open"
@@ -58,6 +59,7 @@ const icons: Record<IconName, React.ReactNode> = {
     </>
   ),
   expand: <path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4" />,
+  collapse: <path d="M4 8h4V4m12 4h-4V4M4 16h4v4m12-4h-4v4" />,
   side: (
     <>
       <rect x="3" y="4" width="18" height="16" rx="3" />

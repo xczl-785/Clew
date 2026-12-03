@@ -22,6 +22,10 @@ const closeTab = (title) =>
 const plus = () =>
   panel().getByRole("button", { name: "新标签页", exact: true });
 const composer = () => by("composer-input");
+const expand = () =>
+  panel().getByRole("button", { name: "扩大工作区", exact: true });
+const exitExpanded = () =>
+  panel().getByRole("button", { name: "退出全屏视图", exact: true });
 const code = () => panel().getByLabel("文件差异", { exact: true });
 const repo = (file) => path.join(f.repo, file);
 const cases = [];
@@ -108,18 +112,52 @@ try {
   );
   await shot("01-wide-home");
   const split = await panel().evaluate((e) => e.offsetWidth);
-  await panel()
-    .getByRole("button", { name: "扩大工作区", exact: true })
-    .click();
+  const nav = page.getByRole("navigation", { name: "项目与会话" });
+  const sidebar = await nav.boundingBox();
+  assert(sidebar);
+  await expand().click();
+  await shot("01a-expanded-home");
   assert.equal(
-    await panel().evaluate((d) => d.matches(":modal") && d.offsetWidth > 500),
+    await panel().evaluate((d) => d.open && !d.matches(":modal")),
+    true,
+    "explicit expansion must stay in the workbench, not a modal top layer",
+  );
+  assert.equal(await composer().isVisible(), false);
+  assert.equal(await by("send").isVisible(), false);
+  assert.equal(
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].isFullScreen(),
+    ),
+    false,
+  );
+  assert.equal(await page.evaluate(() => document.fullscreenElement), null);
+  assert.deepEqual(await nav.boundingBox(), sidebar);
+  const content = await panel().boundingBox();
+  assert(content);
+  assert.equal(content.x, sidebar.x + sidebar.width);
+  assert.equal(content.x + content.width, 1320);
+  assert.equal(content.y, sidebar.y);
+  assert.equal(content.height, sidebar.height);
+  assert.equal(
+    await by("right-workspace-conversation-title").textContent(),
+    "Workspace scope A",
+  );
+  await closeTab("新标签页").click();
+  await active("新标签页").waitFor();
+  await exitExpanded().waitFor();
+  // Open Settings through the live sidebar, then return to the same full view.
+  await by("settings").click();
+  await by("settings-page").waitFor();
+  await page.keyboard.press("Escape");
+  await by("settings-page").waitFor({ state: "hidden" });
+  await exitExpanded().waitFor();
+  await exitExpanded().click();
+  assert.equal(await panel().evaluate((e) => e.offsetWidth), split);
+  assert.equal(
+    await expand().evaluate((e) => e === document.activeElement),
     true,
   );
-  await shot("01a-expanded-home");
-  await panel()
-    .getByRole("button", { name: "还原工作区", exact: true })
-    .click();
-  assert.equal(await panel().evaluate((e) => e.offsetWidth), split);
+  assert.equal(await composer().inputValue(), "unsent draft A");
   await closeTab("新标签页").click();
   await active("新标签页").waitFor();
   assert.equal(await panel().isVisible(), true);
@@ -132,7 +170,7 @@ try {
     width,
   );
   mark(
-    "generic toggle opens real landing; close last resets landing; keyboard resizes split",
+    "wide fullscreen uses the remaining grid with live sidebar, settings return, explicit exit and original draft; split still resizes",
   );
 
   await panel()
@@ -154,6 +192,16 @@ try {
     () => document.querySelector(".review-code").scrollTop > 0,
   );
   const y = await code().evaluate((e) => e.scrollTop);
+  await expand().click();
+  await active("更改").waitFor();
+  assert.equal(await code().evaluate((e) => e.scrollTop), y);
+  await page.keyboard.press("Escape");
+  await expand().waitFor();
+  assert.equal(
+    await expand().evaluate((e) => e === document.activeElement),
+    true,
+  );
+  assert.equal(await code().evaluate((e) => e.scrollTop), y);
   await plus().click();
   await active("新标签页").waitFor();
   await plus().click();
@@ -195,7 +243,7 @@ try {
     "workspace feedback incorrectly sent the draft",
   );
   mark(
-    "search reads real changed paths; target de-dup, switching/hiding/cross-tab close, scroll and scoped line feedback",
+    "full-screen Escape returns to split focus with current tab and diff scroll; change search and scoped draft feedback work",
   );
 
   // Split → overlay must leave conversation geometry/draft and approvals safe.
@@ -215,6 +263,24 @@ try {
   await plus().click();
   await active("新标签页").waitFor();
   await shot("03-narrow-home-dark");
+  await expand().click();
+  await exitExpanded().waitFor();
+  assert.equal(await panel().evaluate((d) => d.matches(":modal")), false);
+  assert.equal(await composer().isVisible(), false);
+  await shot("03a-narrow-expanded-dark");
+  const sidebarToggle = page.getByRole("button", {
+    name: "切换侧栏",
+    exact: true,
+  });
+  await sidebarToggle.click();
+  await drawerClose.waitFor();
+  assert.equal(await panel().evaluate((e) => e.inert), true);
+  await page.keyboard.press("Escape");
+  await drawerClose.waitFor({ state: "hidden" });
+  await exitExpanded().waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await panel().evaluate((d) => d.matches(":modal")), true);
+  await expand().waitFor();
   await page.keyboard.press("Escape");
   await panel().waitFor({ state: "hidden" });
   await page.waitForFunction(
@@ -227,7 +293,11 @@ try {
   await setView(1320, "light");
   if (!(await by("new-thread").first().isVisible()))
     await page.getByRole("button", { name: "切换侧栏", exact: true }).click();
+  await toggle.click();
+  await expand().click();
   await by("new-thread").first().click();
+  await panel().waitFor({ state: "hidden" });
+  assert.equal(await composer().inputValue(), "");
   await toggle.click();
   await active("新标签页").waitFor();
   assert.equal(
@@ -236,8 +306,14 @@ try {
     "another conversation inherited worktree UI state",
   );
   await toggle.click();
+  await nav.getByText("Workspace scope A", { exact: true }).click();
+  await page
+    .getByRole("heading", { name: "Workspace scope A", exact: true })
+    .waitFor();
+  assert.equal(await composer().inputValue(), beforeDraft);
+  await by("new-thread").first().click();
   mark(
-    "narrow overlay keeps chat size, draft and focus; new conversation isolates pages",
+    "narrow explicit fullscreen differs from regular overlay; Escape returns each layer and preserves draft/focus",
   );
 
   await composer().fill(question);
@@ -303,7 +379,6 @@ try {
     "a separate linked worktree inherited the prior selection",
   );
   await by("right-workspace-toggle").click();
-  const nav = page.getByRole("navigation", { name: "项目与会话" });
   await nav.getByText(question, { exact: true }).click();
   await by("right-workspace-toggle").click();
   await active("更改").waitFor();

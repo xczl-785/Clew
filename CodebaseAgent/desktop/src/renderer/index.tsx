@@ -265,6 +265,12 @@ function removeQueuedLabel(position: number) {
   );
 }
 
+function conversationTitle(view: View | undefined, liveTitle: string) {
+  return (
+    view?.label || liveTitle || (view?.tid ? tr("已保存的会话") : tr("新对话"))
+  );
+}
+
 function Conversation({
   v,
   project,
@@ -282,6 +288,7 @@ function Conversation({
   workspaceOpen,
   toggleWorkspace,
   openTurnReview,
+  workspaceExpanded,
   drawerOpen,
   openUsage,
   localAction,
@@ -337,6 +344,7 @@ function Conversation({
   workspaceOpen: boolean;
   toggleWorkspace: () => void;
   openTurnReview?: (report: TurnReview) => void;
+  workspaceExpanded: boolean;
   drawerOpen: boolean;
   openUsage: () => void;
   localAction: (name: string) => void;
@@ -741,8 +749,7 @@ function Conversation({
       return true;
     };
   };
-  const title =
-    v?.label || s.title || (v?.tid ? tr("已保存的会话") : tr("新对话"));
+  const title = conversationTitle(v, s.title);
   const parentThread =
     project && v?.pid === project.id
       ? v.tid || s.thread || undefined
@@ -762,7 +769,8 @@ function Conversation({
         (!project ? " no-project" : "")
       }
       aria-label={tr("对话")}
-      inert={drawerOpen}
+      inert={drawerOpen || workspaceExpanded}
+      hidden={workspaceExpanded}
       data-find-open={find.open ? "true" : undefined}
       onKeyDown={(event) => {
         if (
@@ -1637,11 +1645,6 @@ function App() {
     [isAdd, adding] = useState(false),
     [historyBusy, busyHist] = useState<Record<string, boolean>>({}),
     [, revision] = useState(0);
-  const {
-    open: drawerOpen,
-    shell,
-    trigger: sidebarToggle,
-  } = useDrawerFocus(hydrated && nav && !settingsRoute && !reviews);
   const removedProjects = useRef(new Set<string>()),
     removing = useRef<string | null>(null),
     listFlights = useRef(new Set<string>()),
@@ -1708,28 +1711,45 @@ function App() {
     subscribeRightViewport,
     isRightNarrow,
   );
-  const rightModal = narrowRight || workspace.expanded;
+  const rightExpanded = rightOpen && workspace.expanded;
+  const rightModal = narrowRight && !rightExpanded;
+  const rightReplacesChat = rightOpen && (rightModal || rightExpanded);
+  const {
+    open: drawerOpen,
+    shell,
+    trigger: sidebarToggle,
+  } = useDrawerFocus(
+    hydrated && nav && !settingsRoute && !(rightOpen && rightModal),
+  );
   const rightTrigger = useRef<HTMLElement | null>(null);
-  const restoreRightFocus = useCallback(() => {
-    const from = rightTrigger.current;
-    rightTrigger.current = null;
-    requestAnimationFrame(() => {
-      const active = document.activeElement;
-      if (
-        active &&
-        active !== document.body &&
-        !(active instanceof HTMLElement && active.closest(".right-workspace"))
-      )
-        return;
-      const fallback = shell.current?.querySelector<HTMLElement>(
-        '[data-testid="right-workspace-toggle"]',
-      );
-      const target =
-        from?.isConnected && from.getClientRects().length ? from : fallback;
-      if (target && !target.closest("[inert], [hidden]"))
-        target.focus({ preventScroll: true });
-    });
-  }, [shell]);
+  const restoreRightFocus = useCallback(
+    (fromPanel: boolean) => {
+      const from = rightTrigger.current;
+      rightTrigger.current = null;
+      const nativeFocus = fromPanel ? document.activeElement : null;
+      requestAnimationFrame(() => {
+        const active = document.activeElement;
+        // A native dialog restores its last focus (possibly the sidebar button
+        // when leaving a narrow expanded view). Prefer the workspace opener
+        // if the user dismissed it from inside, not after navigating elsewhere.
+        if (
+          active &&
+          active !== document.body &&
+          active !== nativeFocus &&
+          !(active instanceof HTMLElement && active.closest(".right-workspace"))
+        )
+          return;
+        const fallback = shell.current?.querySelector<HTMLElement>(
+          '[data-testid="right-workspace-toggle"]',
+        );
+        const target =
+          from?.isConnected && from.getClientRects().length ? from : fallback;
+        if (target && !target.closest("[inert], [hidden]"))
+          target.focus({ preventScroll: true });
+      });
+    },
+    [shell],
+  );
   const revealWorkspace = () => {
     if (!workspaceScope) return;
     if (!rightOpen)
@@ -2420,7 +2440,7 @@ function App() {
       if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
       if (settingsRoute) {
         // Modal editors and the rename dialog own Escape before this route.
-        if (document.querySelector("dialog[open]")) return;
+        if (document.querySelector("dialog:modal")) return;
         if (e.key === "Escape") {
           e.preventDefault();
           closeSettings();
@@ -2455,7 +2475,10 @@ function App() {
         e.preventDefault();
         openNav((x) => !x);
       } else if (e.key === "Escape" && !dlg) {
-        if (rightOpen) setReviews(false);
+        if (rightExpanded) {
+          e.preventDefault();
+          workspace.setExpanded(false);
+        } else if (rightOpen) setReviews(false);
         else if (window.innerWidth <= 750) openNav(false);
       }
     };
@@ -2466,7 +2489,9 @@ function App() {
     drawerOpen,
     reviews,
     rightOpen,
+    rightExpanded,
     rightModal,
+    workspaceScope,
     hydrated,
     settingsRoute,
     closeSettingsBlocked,
@@ -3693,7 +3718,7 @@ function App() {
       className={
         "app" +
         (nav ? " nav-on" : "") +
-        (rightOpen && !rightModal ? " review-on" : "")
+        (rightOpen && !rightModal && !rightExpanded ? " review-on" : "")
       }
       ref={shell}
       inert={!!settingsRoute}
@@ -3701,6 +3726,7 @@ function App() {
       data-settings-background={settingsRoute ? "true" : undefined}
       data-nav-drawer={drawerOpen ? "true" : undefined}
       data-right-overlay={rightOpen && rightModal ? "true" : undefined}
+      data-right-expanded={rightExpanded ? "true" : undefined}
     >
       <button
         ref={sidebarToggle}
@@ -3719,7 +3745,7 @@ function App() {
           save={(sidebarWidth) => setLocal((old) => ({ ...old, sidebarWidth }))}
         />
       )}
-      {rightOpen && !rightModal && (
+      {rightOpen && !rightModal && !rightExpanded && (
         <Divider
           side="review"
           value={ui.reviewWidth}
@@ -3844,6 +3870,7 @@ function App() {
               }
             : undefined
         }
+        workspaceExpanded={rightExpanded}
         drawerOpen={drawerOpen}
         openUsage={() => dialog("usage")}
         localAction={(name) => {
@@ -3904,7 +3931,7 @@ function App() {
         }}
         closeAgents={() => dialog("")}
         findBlocked={
-          drawerOpen || (rightOpen && rightModal) || !!dlg || !!settingsRoute
+          drawerOpen || rightReplacesChat || !!dlg || !!settingsRoute
         }
         prepareFind={() => {
           if (window.innerWidth <= 750) openNav(false);
@@ -4045,6 +4072,11 @@ function App() {
           project={p}
           open={rightOpen}
           modal={rightModal}
+          drawerOpen={drawerOpen}
+          conversationTitle={conversationTitle(
+            visibleView,
+            live(v.sid || "").title,
+          )}
           awaitingApproval={!!v.sid && live(v.sid).asks.length > 0}
           close={() => setReviews(false)}
           returnTo={restoreRightFocus}
@@ -4073,7 +4105,7 @@ function App() {
                     shell.current?.querySelector<HTMLTextAreaElement>(
                       '[data-testid="composer-input"]',
                     );
-                  if (rightModal) {
+                  if (rightReplacesChat) {
                     rightTrigger.current = editor ?? null;
                     setReviews(false);
                   } else editor?.focus();

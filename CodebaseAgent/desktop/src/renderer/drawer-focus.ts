@@ -47,7 +47,7 @@ export function useDrawerFocus(nav: boolean) {
     navPanel.tabIndex = -1;
     const isFront = (target: EventTarget | null) =>
       target === close || (target instanceof Node && navPanel.contains(target));
-    const inDialog = () => !!root.querySelector("dialog[open]");
+    const inDialog = () => !!root.querySelector("dialog:modal");
     const stops = () =>
       [close, ...navPanel.querySelectorAll<HTMLElement>(focusable)].filter(
         (el): el is HTMLElement => usable(el) && el.tabIndex >= 0,
