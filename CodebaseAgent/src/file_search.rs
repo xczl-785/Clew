@@ -234,16 +234,56 @@ impl FileSearchSource {
 
 impl FileIndex {
     pub fn search(&self, query: &str, limit: usize) -> Vec<FileMatch> {
+        self.search_ranked(query, limit, false)
+    }
+
+    /// The Desktop picker keeps exact directory names in the capped result set,
+    /// including nested basenames and an explicitly written trailing separator.
+    pub fn search_desktop_mentions(&self, query: &str, limit: usize) -> Vec<FileMatch> {
+        self.search_ranked(query, limit, true)
+    }
+
+    fn search_ranked(&self, query: &str, limit: usize, prefer_folders: bool) -> Vec<FileMatch> {
         let query = query.replace('\\', "/");
         if query.is_empty() || query.chars().count() > MAXIMUM_QUERY_CHARACTERS || limit == 0 {
             return Vec::new();
         }
+        let folder_query = query.trim_end_matches('/');
+        let lower_folder_query: String =
+            folder_query.chars().flat_map(char::to_lowercase).collect();
+        let matches_folder_query = |value: &str| {
+            value
+                .chars()
+                .flat_map(char::to_lowercase)
+                .eq(lower_folder_query.chars())
+        };
         let mut matches: Vec<_> = self
             .entries
             .iter()
             .filter_map(|entry| {
-                let (score, indices) = fuzzy_match(&entry.path, &query)?;
+                let folder_rank = if prefer_folders && entry.is_directory {
+                    if matches_folder_query(&entry.path) {
+                        2
+                    } else if !folder_query.contains('/')
+                        && matches_folder_query(
+                            entry.path.rsplit('/').next().unwrap_or(&entry.path),
+                        )
+                    {
+                        1
+                    } else {
+                        0
+                    }
+                } else {
+                    0
+                };
+                let matched_query = if folder_rank > 0 {
+                    folder_query
+                } else {
+                    &query
+                };
+                let (score, indices) = fuzzy_match(&entry.path, matched_query)?;
                 Some((
+                    folder_rank,
                     score,
                     FileMatch {
                         path: entry.path.clone(),
@@ -253,13 +293,16 @@ impl FileIndex {
                 ))
             })
             .collect();
-        matches.sort_by(|(left_score, left), (right_score, right)| {
-            right_score
-                .cmp(left_score)
-                .then_with(|| left.path.cmp(&right.path))
-        });
+        matches.sort_by(
+            |(left_rank, left_score, left), (right_rank, right_score, right)| {
+                right_rank
+                    .cmp(left_rank)
+                    .then_with(|| right_score.cmp(left_score))
+                    .then_with(|| left.path.cmp(&right.path))
+            },
+        );
         matches.truncate(limit.min(MAXIMUM_SEARCH_RESULTS));
-        matches.into_iter().map(|(_, entry)| entry).collect()
+        matches.into_iter().map(|(_, _, entry)| entry).collect()
     }
 }
 
@@ -428,6 +471,30 @@ mod tests {
         assert_eq!(index.search("main", 1).len(), 1);
         assert!(index.search("", 20).is_empty());
         assert_eq!(index.search("main", 20), index.search("MAIN", 20));
+    }
+
+    #[test]
+    fn desktop_mentions_keep_real_exact_folders_ahead_of_the_result_cap() {
+        let fixture = Fixture::new();
+        fixture.write("product/module/src/entry.txt", "");
+        for n in 0..12 {
+            fixture.write(&format!("src{n}"), "");
+        }
+        let index = fixture
+            .source(vec![])
+            .scan(&TurnCancellation::new())
+            .unwrap();
+        assert_eq!(index.search("src", 1)[0].path, "src0");
+        let candidates = index.search_desktop_mentions("sRC", 8);
+        assert_eq!(candidates.len(), 8);
+        assert!(candidates[0].is_directory);
+        assert_eq!(candidates[0].path, "product/module/src");
+        assert!(candidates.iter().any(|entry| entry.path == "src0"));
+        for query in ["PRODUCT/MODULE/SRC", "product\\Module\\SRC\\", "SRC/"] {
+            let matches = index.search_desktop_mentions(query, 8);
+            assert!(matches[0].is_directory);
+            assert_eq!(matches[0].path, "product/module/src");
+        }
     }
 
     #[test]

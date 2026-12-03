@@ -1,4 +1,5 @@
 import { composerCopy } from "./composer-copy";
+import { ComposerCandidatePopup } from "./ComposerCandidatePopup";
 import {
   useEffect,
   useId,
@@ -255,10 +256,7 @@ export function InlineSkills({
             ? composerCopy("没有匹配的可用技能。")
             : "";
   return (
-    <div
-      className="ext-completion ext-candidate-card"
-      data-testid="inline-skills"
-    >
+    <ComposerCandidatePopup inputRef={inputRef} test="inline-skills">
       <div className="ext-toolbar">
         <small>{composerCopy("技能")}</small>
       </div>
@@ -305,6 +303,6 @@ export function InlineSkills({
           })}
         </ul>
       )}
-    </div>
+    </ComposerCandidatePopup>
   );
 }

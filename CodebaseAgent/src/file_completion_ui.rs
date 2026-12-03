@@ -19,6 +19,9 @@ pub(crate) enum FilePopupStatus {
 pub(crate) trait FileResults {
     fn query(&self) -> Option<&str>;
     fn includes_ignored(&self) -> bool;
+    fn rank(index: &FileIndex, query: &str) -> Vec<FileMatch> {
+        index.search(query, 8)
+    }
     fn set_status(&mut self, status: FilePopupStatus);
     fn set_results(&mut self, query: &str, rows: Vec<FileMatch>, status: FilePopupStatus);
 }
@@ -84,7 +87,7 @@ impl FileSearchUi {
         }
     }
 
-    pub(crate) fn service(&mut self, popup: &mut impl FileResults, allow_scan: bool) -> bool {
+    pub(crate) fn service<T: FileResults>(&mut self, popup: &mut T, allow_scan: bool) -> bool {
         let query = popup.query().map(str::to_owned);
         let mode_changed = popup.includes_ignored() != self.include_ignored;
         let mut changed = query != self.query || mode_changed;
@@ -182,7 +185,7 @@ impl FileSearchUi {
                 let worker_query = query.clone();
                 let (sender, receiver) = oneshot::channel();
                 tokio::task::spawn_blocking(move || {
-                    let _ = sender.send(index.search(&worker_query, 8));
+                    let _ = sender.send(T::rank(&index, &worker_query));
                 });
                 self.matching = Some(Matching { query, receiver });
                 popup.set_status(FilePopupStatus::Searching);

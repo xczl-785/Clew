@@ -19,7 +19,7 @@ Mac 阶段对照包括[项目和会话表单](evidence/codex-main-visual-stage3a
 ## 对话、输入与审批
 
 - 桌面沿用原单层原生编辑框。无论整段还是混合粘贴都直接显示全文，保持现有选区、原生撤销、IME 与文件引用；不引入折叠占位符，不改变 TUI 的长粘贴折叠。
-- 新草稿、只读打开的历史和已连接对话可用 `@` 搜索当前项目文件或目录，选中插入相对路径。`$` 可按名称选择当前项目技能，同名项并列，选中的身份随草稿与待发消息保存，发送时重新校验。候选确认只编辑输入，搜索不启动模型或获取历史写入权。
+- 新草稿、只读打开的历史和已连接对话可用 `@` 搜索当前项目文件或目录，选中插入相对路径。`$` 可按名称选择当前项目技能，同名项并列，选中的身份随草稿与待发消息保存，发送时重新校验。候选确认只编辑输入，搜索不启动模型或获取历史写入权。 两套候选都在输入框上方独立显示，结果内部可滚动，不挤动输入或接管编辑焦点；目录排序与权限边界见[文件引用契约](../contracts/FILE_REFERENCES_CONTRACT.md)。
 
 - 主栏呈现流式回复、运行/待批/失败状态与可折叠工具过程；跟随尾部时接续新消息，滚读旧页或选中文字不抢阅读位置。对话内查找只查已加载的消息正文、工具标题；可翻旧页、跳匹配、回最新，不查工具参数、输出或其他会话。
 - 草稿与项目/会话分别保存，恢复草稿不发送。执行中无可发送草稿时主按钮显示「停止」；有可发送草稿时主按钮按设置插入本轮或排到下一轮，旁边仍可停止。发送前先保存带 ID 的待确认输入；命令接纳不代表写入，只有对应连接的 `input_recorded` 回执才转为历史事实。取消/失败将未记录输入和普通 Queue 按原序放回原会话草稿，保留之后的输入与技能身份，不自动发送 Queue。普通 Steer 在真实取消终态仍未记录时，沿用 TUI 的一次新轮补救，排队内容不混入；第二次取消不会循环补发。重启时未收到回执的副本仅恢复为需核对历史的草稿，不声称必然未发送。恢复超过草稿容量时剩余副本仍可取回，不截断；压缩任务仍以独立队列项保留。输入栏「＋」查看[项目 Skills](skills-local-packages.md)和引用工作区文件，`@` 查询当前连接绑定目录的路径；只把相对路径或唯一可用的 `$name` 放入草稿，不上传、自动发送或授权。只有当前父会话有真实记录的[子代理](subagents.md)才可按准确 ID 只读查看。
@@ -30,7 +30,7 @@ Mac 阶段对照包括[项目和会话表单](evidence/codex-main-visual-stage3a
 - 回复按 Markdown/GFM 安全渲染，不执行 HTML 或代码块，不自动加载远程图片。可复制原消息或眼前代码段；外部 HTTP(S) 链接须用户点击并经本机确认才交浏览器，不打开本地路径或自定义协议。
 - 外链、权限放宽、模型设置和 MCP 操作共用独立的 CBA 确认窗口。确认由主进程绑定到当前工作台页面，默认焦点为取消，关闭窗口也取消。项目和引用文件仍由系统选择器打开，启动失败保留系统错误提示。
 
-**证据：** [投递、命令与压缩](evidence/desktop-input-delivery.md)、[查找、用量和审批](evidence/desktop-experience.md)、[输入栏、选择器和共用设置](evidence/desktop-composer-settings.md)、[模型与思考](evidence/desktop-ariadne-alignment.md)、[上下文数据](evidence/desktop-context.md)、[技能和只读子会话](evidence/desktop-session-extensions.md)、[窄窗防误发](evidence/desktop-drawer.md)。
+**证据：** [投递、命令与压缩](evidence/desktop-input-delivery.md)、[查找、用量和审批](evidence/desktop-experience.md)、[输入栏、选择器和共用设置](evidence/desktop-composer-settings.md)、[模型与思考](evidence/desktop-ariadne-alignment.md)、[上下文数据](evidence/desktop-context.md)、[技能和只读子会话](evidence/desktop-session-extensions.md)、[窄窗防误发](evidence/desktop-drawer.md)、[路径与技能候选](evidence/desktop-composer-pickers.md)。
 
 ## 执行与子代理观察
 

@@ -844,7 +844,7 @@ fn project_file_candidates(
         "ready"
     };
     let items = index
-        .search(query, 8)
+        .search_desktop_mentions(query, 8)
         .into_iter()
         .map(|item| json!({"path":item.path, "isDirectory":item.is_directory}))
         .collect::<Vec<_>>();

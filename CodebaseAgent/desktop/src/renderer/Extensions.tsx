@@ -1,4 +1,5 @@
 import { composerCopy } from "./composer-copy";
+import { ComposerCandidatePopup } from "./ComposerCandidatePopup";
 import { useEffect, useId, useRef, useState } from "react";
 import { Dialog, Icon } from "./parts";
 import "./extensions.css";
@@ -194,6 +195,7 @@ export function InlineReferences({
     el.setAttribute("aria-controls", listId);
     if (optionId) el.setAttribute("aria-activedescendant", optionId);
     return () => {
+      if (el.getAttribute("aria-controls") !== listId) return;
       el.removeAttribute("aria-autocomplete");
       el.removeAttribute("aria-controls");
       el.removeAttribute("aria-activedescendant");
@@ -212,12 +214,21 @@ export function InlineReferences({
   useEffect(() => {
     const el = inputRef.current;
     if (!el) return;
+    let composing = false;
     const sync = () => {
       setCaret(el.selectionStart);
       focus(
-        document.activeElement === el && el.selectionStart === el.selectionEnd,
+        !composing &&
+          document.activeElement === el &&
+          el.selectionStart === el.selectionEnd,
       );
     };
+    const composition = (e: Event) => {
+      composing = e.type === "compositionstart";
+      sync();
+    };
+    el.addEventListener("compositionstart", composition);
+    el.addEventListener("compositionend", composition);
     sync();
     for (const ev of ["input", "click", "select", "keyup", "focus", "blur"])
       el.addEventListener(ev, sync);
@@ -225,6 +236,8 @@ export function InlineReferences({
     return () => {
       for (const ev of ["input", "click", "select", "keyup", "focus", "blur"])
         el.removeEventListener(ev, sync);
+      el.removeEventListener("compositionstart", composition);
+      el.removeEventListener("compositionend", composition);
       document.removeEventListener("selectionchange", sync);
     };
   }, [inputRef]);
@@ -364,7 +377,7 @@ export function InlineReferences({
     } as Record<string, string>
   )[res.status];
   return (
-    <div className="ext-completion ext-candidate-card">
+    <ComposerCandidatePopup inputRef={inputRef} test="inline-references">
       <div className="ext-toolbar">
         <small>{composerCopy("项目路径")}</small>
         {query && (
@@ -401,12 +414,13 @@ export function InlineReferences({
                 className="ext-candidate-option"
                 id={listId + "-" + i}
                 aria-label={r.path}
+                title={r.path}
                 aria-selected={i === idx}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => pick(r)}
               >
                 <Icon n={r.isDirectory ? "folder" : "file"} size={14} />
-                <span className="ext-candidate-copy">
+                <span className="ext-candidate-copy ext-candidate-path">
                   <strong>{r.path.slice(split + 1)}</strong>
                   {split >= 0 && <small>{r.path.slice(0, split)}</small>}
                 </span>
@@ -415,6 +429,6 @@ export function InlineReferences({
           })}
         </ul>
       )}
-    </div>
+    </ComposerCandidatePopup>
   );
 }

@@ -406,7 +406,7 @@ mod tests {
 use crate::file_completion_ui::{FilePopupStatus, FileResults, FileSearchUi};
 use codebase_agent::{
     ToolExecutionRuntime,
-    file_search::{FileMatch, FileSearchSource},
+    file_search::{FileIndex, FileMatch, FileSearchSource},
 };
 #[derive(Default)]
 struct FilesView {
@@ -421,6 +421,9 @@ impl FileResults for FilesView {
     }
     fn includes_ignored(&self) -> bool {
         self.include
+    }
+    fn rank(index: &FileIndex, query: &str) -> Vec<FileMatch> {
+        index.search_desktop_mentions(query, 8)
     }
     fn set_status(&mut self, status: FilePopupStatus) {
         self.rows.clear();
