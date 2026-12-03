@@ -293,7 +293,7 @@ try {
     const cards = right
       .locator(".right-workspace-launches")
       .getByRole("button");
-    assert.deepEqual(await cards.allTextContents(), ["更改", "终端", "浏览器"]);
+    assert.deepEqual(await cards.allTextContents(), ["终端", "浏览器"]);
     await rb("浏览器").click();
     await address.waitFor();
     await tab(n, true).waitFor();

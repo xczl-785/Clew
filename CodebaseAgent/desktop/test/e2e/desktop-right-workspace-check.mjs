@@ -128,7 +128,7 @@ try {
   );
   assert.deepEqual(
     await panel().locator(".right-workspace-launches button").allTextContents(),
-    ["更改", "终端", "浏览器"],
+    ["终端", "浏览器"],
   );
   await shot("01-wide-home");
   const split = await panel().evaluate((e) => e.offsetWidth);
@@ -210,7 +210,7 @@ try {
     "wide fullscreen uses the remaining grid with live sidebar, settings return, explicit exit and original draft; split still resizes",
   );
 
-  await panel().getByRole("button", { name: "更改", exact: true }).click();
+  await by("review-toggle").click();
   await active("更改").waitFor();
   await selectedFile("untracked-large.txt").click();
   await code().waitFor();
@@ -276,7 +276,7 @@ try {
     "workspace feedback incorrectly sent the draft",
   );
   mark(
-    "full-screen Escape returns to split focus with current tab and diff scroll; Changes launcher, file selection in review and scoped draft feedback work",
+    "full-screen Escape returns to split focus with current tab and diff scroll; header Changes, file selection in review and scoped draft feedback work",
   );
 
   // Split → overlay must leave conversation geometry/draft and approvals safe.

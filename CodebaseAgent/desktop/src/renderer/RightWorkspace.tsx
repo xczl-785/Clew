@@ -551,7 +551,6 @@ export function RightWorkspace({
               creatingTerminal={creating}
               onBrowser={(address) => void addBrowser(address)}
               creatingBrowser={creatingBrowser}
-              onChanges={workspace.openChanges}
             />
           ) : p.kind === "changes" ? (
             <ReviewPane
@@ -611,13 +610,11 @@ function TerminalCloseButton({
 }
 
 function WorkspaceHome({
-  onChanges,
   onTerminal,
   creatingTerminal,
   onBrowser,
   creatingBrowser,
 }: {
-  onChanges: () => void;
   onTerminal: () => void;
   creatingTerminal: boolean;
   onBrowser: (address?: string) => void;
@@ -685,10 +682,6 @@ function WorkspaceHome({
           ))}
         <h2>{t("打开", "Open", "開啟")}</h2>
         <div className="right-workspace-launches">
-          <button type="button" onClick={onChanges}>
-            <Icon n="diff" size={16} />
-            {t("更改", "Changes", "變更")}
-          </button>
           <button
             type="button"
             disabled={creatingTerminal}
