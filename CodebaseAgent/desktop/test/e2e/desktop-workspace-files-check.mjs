@@ -36,6 +36,13 @@ const entry = (s) =>
 const openWorkspace = () => by("right-workspace-toggle").click();
 const home = () => by("workspace-add-tab").click();
 const lookup = () => by("workspace-home-input");
+const iconShape = async (button) => {
+  const svg = button.locator("svg");
+  assert.equal(await svg.getAttribute("width"), "16");
+  assert.equal(await svg.getAttribute("height"), "16");
+  assert.equal(await svg.getAttribute("aria-hidden"), "true");
+  return await svg.innerHTML();
+};
 const selectFiles = async () => {
   await home();
   await rb("文件").click();
@@ -174,9 +181,38 @@ try {
     .boundingBox();
   const treeBox = await tree().boundingBox();
   assert(previewBox && treeBox && previewBox.x < treeBox.x);
-  await rb("隐藏文件目录").click();
+  const hideTree = rb("隐藏文件目录");
+  const shape = await iconShape(hideTree);
+  assert.equal(
+    await hideTree.locator("svg rect").count(),
+    0,
+    "directory icon must not be an outline of the workspace pane",
+  );
+  assert.equal(await hideTree.getAttribute("aria-expanded"), "true");
+  assert.equal(await hideTree.getAttribute("title"), "隐藏文件目录");
+  const openBounds = await hideTree.boundingBox();
+  const activeBackground = await hideTree.evaluate(
+    (e) => getComputedStyle(e).backgroundColor,
+  );
+  await hideTree.click();
   assert.equal(await tree().count(), 0);
-  await rb("显示文件目录").click();
+  const showTree = rb("显示文件目录");
+  await page.mouse.move(500, 125);
+  const closedBounds = await showTree.boundingBox();
+  assert(openBounds && closedBounds);
+  assert.deepEqual(
+    [openBounds.width, openBounds.height],
+    [closedBounds.width, closedBounds.height],
+  );
+  assert.equal(await iconShape(showTree), shape);
+  assert.equal(await showTree.getAttribute("aria-expanded"), "false");
+  assert.equal(await showTree.getAttribute("title"), "显示文件目录");
+  assert.notEqual(
+    await showTree.evaluate((e) => getComputedStyle(e).backgroundColor),
+    activeBackground,
+  );
+  await shot("02b-wide-preview-tree-folded");
+  await showTree.click();
   await tree().waitFor();
   assert.equal(await row("notes").getAttribute("aria-expanded"), "true");
   await rb("Chinese document").click();
@@ -195,6 +231,7 @@ try {
   await width(680, true);
   await rb("显示文件目录").click();
   await rb("返回预览").waitFor();
+  assert.notEqual(await iconShape(rb("返回预览")), shape);
   await tree().waitFor();
   assert.equal(
     await tree()

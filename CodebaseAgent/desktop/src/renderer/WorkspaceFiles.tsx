@@ -530,14 +530,14 @@ export function WorkspaceFileView({
         <button
           type="button"
           ref={treeButton}
-          className="ib"
+          className={!compact && showTree ? "ib active" : "ib"}
           title={title}
           aria-label={title}
           aria-expanded={showTree}
           aria-controls={showTree ? id : undefined}
           onClick={toggle}
         >
-          <Icon n={compact && folderOnly ? "back" : "right-side"} size={16} />
+          <Icon n={compact && folderOnly ? "back" : "file-tree"} size={16} />
         </button>
       </header>
       <div

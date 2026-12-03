@@ -27,6 +27,7 @@ export type IconName =
   | "compose"
   | "folder"
   | "folder-open"
+  | "file-tree"
   | "search"
   | "settings"
   | "plus"
@@ -54,6 +55,12 @@ export type IconName =
   | "release"
   | "reply";
 const icons: Record<IconName, React.ReactNode> = {
+  "file-tree": (
+    <>
+      <path d="M5 4v13a1 1 0 0 0 1 1h4M5 8h5M5 13h5" />
+      <path d="M14 8h6m-6 5h4m-4 5h6" />
+    </>
+  ),
   "right-side": (
     <>
       <rect x="3" y="4" width="18" height="16" rx="3" />

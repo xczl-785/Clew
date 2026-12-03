@@ -153,6 +153,9 @@
   align-items: center;
   gap: 4px;
 }
+.workspace-file-toolbar > .ib.active {
+  background: var(--workbench-selected);
+}
 .workspace-file-identity > bdi {
   min-width: 0;
   overflow: hidden;
