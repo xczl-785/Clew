@@ -15,8 +15,8 @@
     "dev": "npm run sidecar && npm run build && electron .",
     "typecheck": "tsc --noEmit",
     "test:shell": "node scripts/test-shell.mjs",
-    "package:dir": "npm run sidecar -- --release && npm run build && electron-builder --dir --publish never",
-    "package:win": "npm run sidecar -- --release && npm run build && electron-builder --win nsis --x64 --publish never"
+    "package:dir": "install-electron && npm run sidecar -- --release && npm run build && electron-builder --dir --publish never",
+    "package:win": "install-electron && npm run sidecar -- --release && npm run build && electron-builder --win nsis --x64 --publish never"
   },
   "devDependencies": {
     "@types/node": "24.13.2",
