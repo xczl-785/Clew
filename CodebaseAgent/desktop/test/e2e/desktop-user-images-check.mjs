@@ -10,6 +10,7 @@ import {
   readFile,
   readdir,
   realpath,
+  rename,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -285,6 +286,26 @@ const sendText = async (text) => {
   return observations.at(-1);
 };
 const readyImages = () => page.locator(".image-draft-tile > img");
+const historyViewer = () => by("history-image-viewer");
+const viewerImage = () => by("history-image-viewer-image");
+const thumbImage = (thumb) => thumb.locator(".history-image-thumbnail");
+const waitPixels = async (locator, label, expected) => {
+  await locator.waitFor();
+  await until(
+    async () =>
+      locator.evaluate(
+        (img, width) =>
+          img.complete &&
+          img.naturalWidth > 0 &&
+          (width === null || img.naturalWidth === width),
+        expected ?? null,
+      ),
+    label,
+  );
+};
+const scrollPosition = () =>
+  page.locator(".timeline").evaluate((el) => el.scrollTop);
+
 const pick = async (file) => {
   await app.evaluate(({ dialog }, file) => {
     dialog.showOpenDialog = async () => ({
@@ -368,33 +389,99 @@ try {
   for (const text of ["QA text follow-up one", "QA text follow-up two"])
     assert.equal((await sendText(text)).images, 0);
   mark("two later text turns do not resend the historical image");
-  await page
-    .getByTestId("history-image")
+  const firstThumb = by("history-image").first();
+  await firstThumb.scrollIntoViewIfNeeded();
+  await waitPixels(thumbImage(firstThumb), "tiny history derivative");
+  assert(
+    (await thumbImage(firstThumb).evaluate((img) => img.naturalWidth)) <= 160,
+  );
+  assert.equal(await historyViewer().isVisible(), false);
+  const position = await by("history-image-strip")
     .first()
-    .getByRole("button", { name: /查看|View/ })
-    .click();
-  await page.locator(".history-image-preview").waitFor();
-  await page.locator(".history-image-preview").first().scrollIntoViewIfNeeded();
+    .evaluate((strip) => {
+      const outer = strip.getBoundingClientRect();
+      const text = strip
+        .closest("[data-transcript-entry]")
+        .querySelector(".message.user")
+        .getBoundingClientRect();
+      const icon = strip.querySelector("button").getBoundingClientRect();
+      return {
+        above: icon.bottom <= text.top + 1,
+        alignedRight: Math.abs(icon.right - text.right) <= 2,
+        width: icon.width,
+        stripRight: outer.right,
+      };
+    });
+  assert(position.above && position.alignedRight, JSON.stringify(position));
+  assert(
+    position.width >= 77 && position.width <= 82,
+    JSON.stringify(position),
+  );
+  await page.screenshot({
+    path: path.join(artifacts, "wide-history-thumbnails.png"),
+  });
+  await firstThumb.focus();
+  const previousScroll = await scrollPosition();
+  // The native button must open the exact scoped gallery using the keyboard too.
+  await firstThumb.press("Enter");
+  await historyViewer().waitFor();
+  await waitPixels(viewerImage(), "full-size normalized viewing", 2048);
+  assert.equal(await by("history-image-next").isVisible(), false);
+  await by("history-image-zoom-in").click();
+  assert.equal(await historyViewer().isVisible(), true);
   await page.screenshot({
     path: path.join(artifacts, "wide-history-preview.png"),
   });
+  await page.keyboard.press("Escape");
+  await historyViewer().waitFor({ state: "hidden" });
+  assert(
+    await firstThumb.evaluate((button) => button === document.activeElement),
+  );
+  assert(Math.abs((await scrollPosition()) - previousScroll) <= 1);
   assert.equal(
     observations.length,
     firstCount + 2,
-    "viewing history does not sample model",
+    "history viewing and closing do not sample model",
   );
-  await by("history-image-reattach").first().click();
+  assert.equal(await readyImages().count(), 0);
+  await firstThumb.click();
+  await historyViewer().waitFor();
+  await waitPixels(viewerImage(), "returned to exact selected image");
+  const panel = await historyViewer().boundingBox();
+  const stage = await by("history-image-stage").boundingBox();
+  assert(panel && stage && panel.x > 5);
+  const x = panel.x - 5;
+  const y = panel.y + 65;
+  await page.mouse.move(stage.x + stage.width - 3, stage.y + 70);
+  await page.mouse.down();
+  await page.mouse.move(x, y, { steps: 4 });
+  await page.mouse.up();
+  assert.equal(
+    await historyViewer().isVisible(),
+    true,
+    "dragging from inside is not backdrop dismissal",
+  );
+  await page.mouse.click(x, y);
+  await historyViewer().waitFor({ state: "hidden" });
+  await firstThumb.click();
+  await historyViewer().waitFor();
+  await waitPixels(viewerImage(), "viewer is ready for explicit reuse");
+  await by("history-image-reattach").click();
+  await historyViewer().waitFor({ state: "hidden" });
   await until(
     async () => (await readyImages().count()) === 1,
     "explicit history reattach",
   );
   assert.equal(await input().inputValue(), "");
+  assert(
+    await input().evaluate((element) => document.activeElement === element),
+  );
   const pureCount = observations.length + 1;
   await input().press("Enter");
   await endTurn(pureCount);
   assert.equal(observations.at(-1).images, 1);
   mark(
-    "history image is fetched on demand; explicit reattachment and image-only Enter work",
+    "historical tiny image above bubble; exact single gallery, zoom/Esc, same focus/scroll, actual backdrop only, explicit reuse and image-only Enter",
   );
   await by("release-session").click();
   await app.close();
@@ -403,6 +490,10 @@ try {
   await input().waitFor();
   assert.equal((await sendText("QA after cold reopen")).images, 0);
   assert((await by("history-image").count()) >= 2);
+  const reopened = by("history-image").first();
+  await reopened.scrollIntoViewIfNeeded();
+  await waitPixels(thumbImage(reopened), "cold reopen actual thumbnail");
+  assert.equal(await historyViewer().isVisible(), false);
   mark(
     "cold reopen retains image history without automatic reattachment or retransmission",
   );
@@ -584,10 +675,16 @@ try {
       const data = new DataTransfer();
       for (const color of ["#245ea8", "#bf6c22"]) {
         const canvas = document.createElement("canvas");
-        canvas.width = canvas.height = 32;
+        canvas.width = color === "#245ea8" ? 32 : 400;
+        canvas.height = color === "#245ea8" ? 32 : 1700;
         const context = canvas.getContext("2d");
         context.fillStyle = color;
-        context.fillRect(0, 0, 32, 32);
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        if (canvas.height > 32) {
+          context.fillStyle = "#fff";
+          context.fillRect(30, 95, canvas.width - 60, 22);
+          context.fillRect(30, canvas.height - 95, canvas.width - 60, 22);
+        }
         const bytes = Uint8Array.from(
           atob(canvas.toDataURL("image/png").split(",")[1]),
           (c) => c.charCodeAt(0),
@@ -629,6 +726,143 @@ try {
   assert.equal((await imageRecords()).at(-1).image_attachments.length, 2);
   mark(
     "two distinct File-drop images reach one user request and one durable metadata receipt",
+  );
+  // At this point the same actual window is 680px and in dark mode.
+  const latestPair = by("history-image-strip").last();
+  const first = latestPair.getByTestId("history-image").first();
+  const second = latestPair.getByTestId("history-image").last();
+  await first.scrollIntoViewIfNeeded();
+  await waitPixels(thumbImage(first), "narrow pair first thumbnail");
+  await waitPixels(thumbImage(second), "narrow pair tall thumbnail");
+  await page.screenshot({
+    path: path.join(artifacts, "narrow-two-thumbnails.png"),
+  });
+  const countBeforeGallery = observations.length;
+  await input().fill("QA main draft must survive preview");
+  await first.scrollIntoViewIfNeeded();
+  await first.focus();
+  const narrowScroll = await scrollPosition();
+  await first.press("Enter");
+  await waitPixels(viewerImage(), "first image of pair", 32);
+  assert.equal(await by("history-image-prev").isEnabled(), false);
+  await by("history-image-next").click();
+  await waitPixels(viewerImage(), "second image of pair", 400);
+  assert.equal(await viewerImage().evaluate((img) => img.naturalHeight), 1700);
+  const fit = await viewerImage().boundingBox();
+  await by("history-image-zoom-in").click();
+  const zoomed = await viewerImage().boundingBox();
+  assert(zoomed.height > fit.height, { fit, zoomed });
+  assert.equal(await by("history-image-next").isEnabled(), false);
+  const tallStage = await by("history-image-stage").boundingBox();
+  assert(tallStage);
+  await page.mouse.move(
+    tallStage.x + tallStage.width / 2,
+    tallStage.y + tallStage.height / 2,
+  );
+  await page.mouse.wheel(0, 260);
+  await until(
+    async () => by("history-image-stage").evaluate((el) => el.scrollTop > 0),
+    "tall image scroll remains usable",
+  );
+  await page.mouse.click(
+    tallStage.x + tallStage.width - 2,
+    tallStage.y + tallStage.height / 2,
+  );
+  assert.equal(
+    await historyViewer().isVisible(),
+    true,
+    "image viewport edge is not backdrop",
+  );
+
+  await page.screenshot({
+    path: path.join(artifacts, "narrow-gallery-tall.png"),
+  });
+  await page.keyboard.press("ArrowLeft");
+  await waitPixels(
+    viewerImage(),
+    "keyboard previous does not cross message group",
+    32,
+  );
+  await page.keyboard.press("Escape");
+  await historyViewer().waitFor({ state: "hidden" });
+  assert(await first.evaluate((button) => button === document.activeElement));
+  assert(Math.abs((await scrollPosition()) - narrowScroll) <= 1);
+  assert.equal(
+    await input().inputValue(),
+    "QA main draft must survive preview",
+  );
+  assert.equal(await readyImages().count(), 0);
+  assert.equal(observations.length, countBeforeGallery);
+  mark(
+    "narrow two-image scoped gallery: fit, zoom/scroll, bounded arrows, Esc and exact unchanged draft/focus/scroll",
+  );
+
+  // Simulate loss of just one owned blob, not a malformed conversation or user file.
+  const bottom = (await imageRecords()).at(-1).image_attachments[1];
+  const roots = path.join(f.home, ".cba", "threads");
+  let selected = null;
+  for (const shard of await readdir(roots, { withFileTypes: true })) {
+    if (!shard.isDirectory()) continue;
+    for (const entry of await readdir(path.join(roots, shard.name), {
+      withFileTypes: true,
+    })) {
+      if (!entry.isDirectory() || !entry.name.endsWith(".images")) continue;
+      if (
+        (await readdir(path.join(roots, shard.name, entry.name))).includes(
+          bottom.id,
+        )
+      )
+        selected = path.join(roots, shard.name, entry.name, bottom.id);
+    }
+  }
+  assert(selected);
+  const held = selected + ".qa-held";
+  await by("release-session").click();
+  await app.close();
+  app = undefined;
+  await rename(selected, held);
+  try {
+    await launch();
+    await input().waitFor();
+    const reopenedPair = by("history-image-strip").last();
+    const existing = reopenedPair.getByTestId("history-image").first();
+    const missing = reopenedPair.getByTestId("history-image").last();
+    await missing.scrollIntoViewIfNeeded();
+    await waitPixels(
+      thumbImage(existing),
+      "other thumbnail visible even if a blob is missing",
+    );
+    await missing.click();
+    await historyViewer().waitFor();
+    await historyViewer()
+      .getByText(/不可用|无法查看|unavailable/i)
+      .waitFor();
+    assert.equal(await viewerImage().count(), 0);
+    assert.equal(await by("history-image-reattach").isEnabled(), false);
+    assert.equal(observations.length, countBeforeGallery);
+    await page.screenshot({
+      path: path.join(artifacts, "missing-image-gallery.png"),
+    });
+    await by("history-image-close").click();
+    await historyViewer().waitFor({ state: "hidden" });
+    await reopenedPair.getByTestId("history-image").first().click();
+    await waitPixels(
+      viewerImage(),
+      "missing peer does not break valid full image",
+      32,
+    );
+    await by("history-image-close").click();
+    await historyViewer().waitFor({ state: "hidden" });
+    assert.equal(
+      await input().inputValue(),
+      "QA main draft must survive preview",
+    );
+    assert.equal(observations.length, countBeforeGallery);
+  } finally {
+    await rename(held, selected);
+  }
+  mark(
+    "cold reopen with one missing blob retains text/draft and unaffected image; all viewing and failures send zero model requests",
   );
   assert.deepEqual(errors, []);
   await writeFile(

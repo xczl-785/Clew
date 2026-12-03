@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { liveNotice } from "../src/main/live-notice.ts";
-import { UserImageDrafts, imagePreview } from "../src/main/user-images.ts";
+import {
+  HistoryThumbnails,
+  UserImageDrafts,
+  imagePreview,
+  smallHistoryThumbnail,
+} from "../src/main/user-images.ts";
 
 const ref = {
   id: "a".repeat(64),
@@ -99,4 +104,52 @@ test("live user receipt accepts a compact ref, never attachment bytes or out-of-
   );
   assert.equal(live({ ...body, attachments: Array(5).fill(ref) }), null);
   assert.equal(live({ ...body, attachments: [{ ...ref, width: 2049 }] }), null);
+});
+
+test("history thumbnails never accept a different source or full-size payload", () => {
+  const sourceId = "b".repeat(64);
+  assert.deepEqual(
+    smallHistoryThumbnail({ ...received, sourceId }, sourceId),
+    received,
+  );
+  assert.throws(
+    () => smallHistoryThumbnail({ ...received, sourceId }, ref.id),
+    /invalid_image_reply/,
+  );
+  assert.throws(
+    () =>
+      smallHistoryThumbnail(
+        { ...received, sourceId, ref: { ...ref, width: 161 } },
+        sourceId,
+      ),
+    /invalid_image_reply/,
+  );
+});
+
+test("history thumbnail work is serialized, bounded and continues after one failure", async () => {
+  const queue = new HistoryThumbnails();
+  let unlock!: () => void;
+  const gate = new Promise<void>((resolve) => (unlock = resolve));
+  const events: string[] = [];
+  const first = queue.read(async () => {
+    events.push("first");
+    await gate;
+    throw Error("missing_image");
+  });
+  const checked = assert.rejects(first, /missing_image/);
+  const remaining = Array.from({ length: 23 }, () =>
+    queue.read(async () => {
+      events.push("next");
+      return imagePreview(received);
+    }),
+  );
+  await assert.rejects(
+    queue.read(async () => imagePreview(received)),
+    /image_preview_queue_full/,
+  );
+  assert.deepEqual(events, ["first"]);
+  unlock();
+  await checked;
+  await Promise.all(remaining);
+  assert.equal(events.length, 24);
 });

@@ -41,6 +41,8 @@ import { LocalTerminals } from "./local-terminal.ts";
 import {
   MAX_SOURCE_BYTES,
   UserImageDrafts,
+  HistoryThumbnails,
+  smallHistoryThumbnail,
   imagePreview,
   imageRefId,
   readPickedImage,
@@ -108,6 +110,7 @@ function cancelProjectFileQuery(projectId?: string) {
 const projectSessions = new ProjectSessionGate();
 const localTerminals = new LocalTerminals();
 const userImageDrafts = new UserImageDrafts();
+const historyThumbnails = new HistoryThumbnails();
 const browserPreviews = new BrowserPreviews();
 let win: BrowserWindow | null = null,
   closing = false,
@@ -492,19 +495,30 @@ function imageWorkbench(scope: ImageDraftScope) {
   };
   return { document, owner, repo, assertCurrent };
 }
-async function historyImage(scope: ImageDraftScope, rawId: unknown) {
+async function historyImage(
+  scope: ImageDraftScope,
+  rawId: unknown,
+  thumbnail = false,
+) {
   const id = imageRefId(rawId);
   if (!scope.threadId) throw Error("invalid_image_scope");
   const workbench = imageWorkbench(scope);
-  const result = await query(bin, {
-    op: "imageAttachment",
-    repo: workbench.repo,
-    id: scope.threadId,
-    refId: id,
-  });
-  workbench.assertCurrent();
-  const image = imagePreview(result);
-  if (image.ref.id !== id) throw Error("invalid_image_reply");
+  const read = async () => {
+    workbench.assertCurrent();
+    const result = await query(bin, {
+      op: "imageAttachment",
+      repo: workbench.repo,
+      id: scope.threadId,
+      refId: id,
+      ...(thumbnail ? { thumbnail: true } : {}),
+    });
+    workbench.assertCurrent();
+    if (thumbnail) return smallHistoryThumbnail(result, id);
+    const image = imagePreview(result);
+    if (image.ref.id !== id) throw Error("invalid_image_reply");
+    return image;
+  };
+  const image = await (thumbnail ? historyThumbnails.read(read) : read());
   return { workbench, image };
 }
 async function mcpRegisteredRepo(id: string): Promise<string> {
@@ -712,6 +726,9 @@ function routes() {
     },
     attachmentPreview: async (projectId, threadId, refId) =>
       (await historyImage(imageScope({ projectId, threadId }), refId)).image,
+    attachmentThumbnail: async (projectId, threadId, refId) =>
+      (await historyImage(imageScope({ projectId, threadId }), refId, true))
+        .image,
     reattachImage: async (rawScope, refId) => {
       const scope = imageScope(rawScope);
       const { workbench, image } = await historyImage(scope, refId);

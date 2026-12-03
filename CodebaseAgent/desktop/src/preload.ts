@@ -14,6 +14,7 @@ const api: DesktopAPI = {
   pickImages: (...args) => call("pickImages", ...args),
   prepareImage: (...args) => call("prepareImage", ...args),
   attachmentPreview: (...args) => call("attachmentPreview", ...args),
+  attachmentThumbnail: (...args) => call("attachmentThumbnail", ...args),
   reattachImage: (...args) => call("reattachImage", ...args),
   releaseImages: (...args) => call("releaseImages", ...args),
   browserPreviewOpen: (...args) => call("browserPreviewOpen", ...args),

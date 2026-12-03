@@ -1,5 +1,12 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
+import {
+  galleryDimensions,
+  galleryStep,
+  galleryZoom,
+  thumbnailReadBusy,
+} from "../src/renderer/image-viewer-state";
+
 import { ImageDrafts } from "../src/renderer/image-drafts";
 const image = (key: string, id = key) => ({
   key,
@@ -76,4 +83,53 @@ test("trusted request-too-large failure gives an actionable image/input hint", a
     failureHint("model_request_too_large"),
     "模型服务拒绝了过大的请求。可减少图片、压缩后再附，或缩短输入后重试。",
   );
+});
+
+test("gallery moves only to adjacent items in its own message without wrapping", () => {
+  assert.equal(galleryStep(1, -1, 3), 0);
+  assert.equal(galleryStep(1, 1, 3), 2);
+  assert.equal(galleryStep(0, -1, 3), 0);
+  assert.equal(galleryStep(2, 1, 3), 2);
+  assert.equal(galleryStep(0, 1, 1), 0);
+});
+test("fit contains large, portrait and small attachments; zoom preserves their aspect ratio", () => {
+  const frame = { width: 640, height: 480 };
+  const large = { width: 2048, height: 1024 };
+  assert.deepEqual(galleryDimensions(frame, large, 1), {
+    width: 640,
+    height: 320,
+  });
+  assert.deepEqual(galleryDimensions(frame, large, 2), {
+    width: 1280,
+    height: 640,
+  });
+  assert.deepEqual(galleryDimensions(frame, { width: 500, height: 1000 }, 1), {
+    width: 240,
+    height: 480,
+  });
+  assert.deepEqual(galleryDimensions(frame, { width: 32, height: 16 }, 1), {
+    width: 32,
+    height: 16,
+  });
+});
+test("gallery zoom can return to fit and never exceeds the defined scale", () => {
+  assert.equal(galleryZoom(1, -1), 1);
+  assert.equal(galleryZoom(1, 1), 1.25);
+  assert.equal(galleryZoom(1.25, -1), 1);
+  assert.equal(galleryZoom(4, 1), 4);
+});
+
+test("only temporary native thumbnail queue saturation should be retried", () => {
+  assert.equal(
+    thumbnailReadBusy(
+      Error(
+        "Error invoking remote method 'cba:attachmentThumbnail': Error: image_preview_queue_full",
+      ),
+    ),
+    true,
+  );
+  assert.equal(thumbnailReadBusy(Error("data_queue_full")), true);
+  assert.equal(thumbnailReadBusy(Error("image_unavailable")), false);
+  assert.equal(thumbnailReadBusy(Error("image_invalid")), false);
+  assert.equal(thumbnailReadBusy(Error("data_query_timeout")), false);
 });

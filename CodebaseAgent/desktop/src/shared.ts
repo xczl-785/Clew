@@ -468,6 +468,11 @@ export interface DesktopAPI {
     threadId: string,
     refId: string,
   ): Promise<ImageAttachmentPreview>;
+  attachmentThumbnail(
+    projectId: string,
+    threadId: string,
+    refId: string,
+  ): Promise<ImageAttachmentPreview>;
   reattachImage(scope: ImageDraftScope, refId: string): Promise<DraftImage>;
   releaseImages(keys: string[]): Promise<void>;
   browserPreviewOpen(

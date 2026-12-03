@@ -1,5 +1,6 @@
 import {
   ImageDrafts,
+  MAX_DRAFT_IMAGES,
   MAX_IMAGE_SOURCE_BYTES,
   type ImageDraftRow,
 } from "./image-drafts";
@@ -375,7 +376,7 @@ function Conversation({
   pickImages: () => Promise<void>;
   addImages: (files: File[]) => Promise<void>;
   removeImage: (id: string) => void;
-  reattachImage: (id: string) => Promise<void>;
+  reattachImage: (id: string) => Promise<boolean>;
   change: (s: string, operation?: DraftChange) => void;
   recallFailedInput: (text: string) => boolean;
   recallSkillFollowUp?: () => boolean;
@@ -622,26 +623,26 @@ function Conversation({
           searchable && find.current === key ? "true" : undefined
         }
       >
+        {!!m.attachments?.length && project && (v?.tid || s.thread) && (
+          <HistoryImages
+            key={JSON.stringify([project.id, v?.tid || s.thread])}
+            project={project.id}
+            thread={(v?.tid || s.thread)!}
+            images={m.attachments}
+            reattach={
+              !imageInputDisabled && imageRows.length < MAX_DRAFT_IMAGES
+                ? reattachImage
+                : undefined
+            }
+            focusComposer={() => input.current?.focus({ preventScroll: true })}
+          />
+        )}
         {(m.text || !m.attachments?.length) && (
           <Message
             item={m}
             transcript
             hideElapsed={hideElapsed}
             onTurnReview={openTurnReview}
-          />
-        )}
-        {!!m.attachments?.length && project && (v?.tid || s.thread) && (
-          <HistoryImages
-            project={project.id}
-            thread={(v?.tid || s.thread)!}
-            images={m.attachments}
-            reattach={
-              !imageInputDisabled
-                ? (id) => {
-                    void reattachImage(id);
-                  }
-                : undefined
-            }
           />
         )}
       </div>
@@ -4335,7 +4336,14 @@ function App() {
           if (visibleView)
             releaseImageKeys(imageDrafts.remove(visibleView.key, id));
         }}
-        reattachImage={(ref) => prepareDraftImages({ ref })}
+        reattachImage={async (ref) => {
+          const origin = visibleView?.key;
+          if (!origin) return false;
+          await prepareDraftImages({ ref });
+          return imageDrafts
+            .rows(origin)
+            .some((row) => row.image?.ref.id === ref && row.status === "ready");
+        }}
         sendKey={ui.sendKey ?? "enter"}
         followUp={ui.followUp ?? "steer"}
         showContext={ui.showContext !== false}

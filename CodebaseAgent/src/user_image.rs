@@ -113,6 +113,32 @@ impl PreparedUserImage {
             bytes: bytes.into(),
         }
     }
+    /// Bounded derivative for the history strip only. This is never attached to
+    /// model input or written to a Thread. The full normalized image is unchanged.
+    pub fn thumbnail(&self) -> Result<Self, ImageError> {
+        let (_envelope, mut pixels) = decode(&self.bytes, true)?;
+        let edge = pixels.width().max(pixels.height());
+        if edge > 160 {
+            pixels = resize(pixels, 160);
+        }
+        loop {
+            let bytes = encode_png(&pixels)?;
+            if bytes.len() <= 64 * 1024 {
+                return Ok(Self::new(
+                    bytes,
+                    "image/png",
+                    pixels.width(),
+                    pixels.height(),
+                ));
+            }
+            let edge = pixels.width().max(pixels.height());
+            if edge <= 112 {
+                return Err(ImageError::OutputTooLarge);
+            }
+            pixels = resize(pixels, 112);
+        }
+    }
+
     pub fn reference(&self) -> &ImageAttachmentRef {
         &self.reference
     }
@@ -586,6 +612,35 @@ mod tests {
             .unwrap();
         raw
     }
+    #[test]
+    fn history_thumbnail_is_small_oriented_and_does_not_replace_the_blob() {
+        let mut pixels = vec![0; 300 * 1200 * 4];
+        for (i, pixel) in pixels.chunks_exact_mut(4).enumerate() {
+            if i < 300 * 600 {
+                pixel.copy_from_slice(&[10, 220, 0, 160]);
+            } else {
+                pixel.copy_from_slice(&[160, 10, 220, 255]);
+            }
+        }
+        let full = PreparedUserImage::prepare(&png(300, 1200, &pixels, true)).unwrap();
+        let thumb = full.thumbnail().unwrap();
+        assert_eq!(
+            (thumb.reference().width, thumb.reference().height),
+            (40, 160)
+        );
+        assert!(thumb.reference().byte_len <= 64 * 1024);
+        assert_ne!(thumb.reference().id, full.reference().id);
+        assert_eq!(
+            (full.reference().width, full.reference().height),
+            (300, 1200)
+        );
+        assert_eq!(
+            PreparedUserImage::from_prepared(thumb.bytes()).unwrap(),
+            thumb
+        );
+        assert_eq!(full.thumbnail().unwrap(), thumb);
+    }
+
     #[test]
     fn alpha_png_is_reencoded_without_metadata_and_reference_is_stable() {
         let source = png(2, 1, &[255, 0, 0, 0, 0, 180, 0, 180], true);

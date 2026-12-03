@@ -46,6 +46,41 @@ export function imagePreview(raw: unknown): ImageAttachmentPreview {
   return { ref: raw.ref, preview: raw.preview };
 }
 
+/** History can reveal many tiny thumbnails at once. Cap pending work and
+ * serialize native reads, independently of user-triggered full preview. */
+export class HistoryThumbnails {
+  private tail = Promise.resolve();
+  private pending = 0;
+
+  async read(task: () => Promise<ImageAttachmentPreview>) {
+    if (this.pending >= 24) throw Error("image_preview_queue_full");
+    this.pending++;
+    const work = this.tail.then(task);
+    this.tail = work.then(
+      () => {},
+      () => {},
+    );
+    try {
+      return await work;
+    } finally {
+      this.pending--;
+    }
+  }
+}
+
+export function smallHistoryThumbnail(raw: unknown, sourceId: string) {
+  if (!object(raw) || raw.sourceId !== sourceId)
+    throw Error("invalid_image_reply");
+  const image = imagePreview(raw);
+  if (
+    image.ref.width > 160 ||
+    image.ref.height > 160 ||
+    image.ref.byte_len > 64 * 1024
+  )
+    throw Error("invalid_image_reply");
+  return image;
+}
+
 /** Explicit native file picker only; never accepts a path from the renderer. */
 export async function readPickedImage(path: string): Promise<Buffer> {
   // Check the opened descriptor as well as avoiding a blocking special file.

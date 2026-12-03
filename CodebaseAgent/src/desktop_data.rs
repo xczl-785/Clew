@@ -74,6 +74,8 @@ enum Query {
         id: String,
         #[serde(rename = "refId")]
         ref_id: String,
+        #[serde(default)]
+        thumbnail: bool,
     },
     Usage {
         repo: PathBuf,
@@ -616,12 +618,22 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
                 "archiveState":catalog::observed_archive_state(&path)}),
             )
         }
-        Query::ImageAttachment { repo, id, ref_id } => {
+        Query::ImageAttachment {
+            repo,
+            id,
+            ref_id,
+            thumbnail,
+        } => {
             let repo = binding(&repo)?;
             let path = catalog::selected_path(root, &repo, &id).map_err(error)?;
             let image = JsonlThreadStore::read_image_attachment(&path, &repo, &id, &ref_id)
                 .map_err(|_| "image_unavailable")?;
-            Ok(json!({"ref":image.reference(), "preview":image.data_url()}))
+            let image = if thumbnail {
+                image.thumbnail().map_err(|error| error.code())?
+            } else {
+                image
+            };
+            Ok(json!({"sourceId":ref_id,"ref":image.reference(),"preview":image.data_url()}))
         }
         Query::Usage { repo, id } => {
             let (snapshot, _) = root_snapshot(root, &repo, &id)?;
