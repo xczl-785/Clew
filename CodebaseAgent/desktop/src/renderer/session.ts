@@ -10,6 +10,7 @@ export type Item = {
   activity?: ToolActivity;
   elapsedMs?: number;
   turnKey?: string;
+  pendingSteer?: boolean;
   patch?: import("./activity.ts").PatchDetails;
 };
 export type Approval = {
@@ -36,6 +37,13 @@ export type ConnectionModel = {
 };
 type ObservedModel = ContextOwner & { value: ConnectionModel | null };
 
+type SteerPlacement = {
+  inputId: string;
+  text: string;
+  afterId?: string;
+  recordedId?: string;
+};
+
 export type Live = {
   thread: string;
   activityHint: ActivityHint | null;
@@ -43,6 +51,7 @@ export type Live = {
   turn: number | null;
   status: "idle" | "running" | "finishing" | "closed";
   messages: Item[];
+  steerPlacements: SteerPlacement[];
   preview: string;
   process: string;
   title: string;
@@ -67,6 +76,7 @@ export const initial = (): Live => ({
   turn: null,
   status: "idle",
   messages: [],
+  steerPlacements: [],
   preview: "",
   process: "",
   title: "",
@@ -82,6 +92,62 @@ export const initial = (): Live => ({
   failureKind: null,
   initialInput: null,
 });
+// This is a local, session-scoped placement only. It never enters the
+// dispatch queue or the canonical message list before a durable receipt.
+export function previewSteer(
+  s: Live,
+  turn: number,
+  inputId: string,
+  text: string,
+): Live {
+  if (s.status !== "running" || s.turn !== turn || !s.observedModel) return s;
+  const placed = new Set(s.steerPlacements.map((entry) => entry.recordedId));
+  const afterId = s.messages.findLast((row) => !placed.has(row.id))?.id;
+  return {
+    ...s,
+    steerPlacements: [...s.steerPlacements, { inputId, text, afterId }],
+  };
+}
+
+export function removePendingSteer(s: Live, inputId: string): Live {
+  return {
+    ...s,
+    steerPlacements: s.steerPlacements.filter(
+      (entry) => entry.recordedId || entry.inputId !== inputId,
+    ),
+  };
+}
+
+const committedSteers = (s: Live) =>
+  s.steerPlacements.filter((entry) => entry.recordedId);
+
+export function liveTranscript(s: Live): Item[] {
+  if (!s.steerPlacements.length) return s.messages;
+  const placed = new Set<string>();
+  const byId = new Map(s.messages.map((row) => [row.id, row]));
+  const after = new Map<string | undefined, Item[]>();
+  for (const entry of s.steerPlacements) {
+    const recorded = entry.recordedId && byId.get(entry.recordedId);
+    if (entry.recordedId && !recorded) continue;
+    const id = "steer:" + entry.inputId;
+    if (recorded) placed.add(recorded.id);
+    const at = after.get(entry.afterId) ?? [];
+    at.push(
+      recorded
+        ? { ...recorded, id }
+        : { id, kind: "user", text: entry.text, pendingSteer: true },
+    );
+    after.set(entry.afterId, at);
+  }
+  return [
+    ...(after.get(undefined) ?? []),
+    ...s.messages.flatMap((row) => [
+      ...(placed.has(row.id) ? [] : [row]),
+      ...(after.get(row.id) ?? []),
+    ]),
+  ];
+}
+
 export const obj = (v: unknown): Record<string, unknown> =>
   v && typeof v === "object" ? (v as Record<string, unknown>) : {};
 const txt = (v: unknown) => (typeof v === "string" ? v : "");
@@ -187,6 +253,7 @@ export function fromWire(s: Live, input: unknown): Live {
     return {
       ...s,
       status: "closed",
+      steerPlacements: committedSteers(s),
       activityHint: null,
       turn: null,
       contextCompaction: null,
@@ -294,6 +361,7 @@ export function fromWire(s: Live, input: unknown): Live {
       return {
         ...next,
         status: "running",
+        steerPlacements: committedSteers(s),
         answerId: null,
         activityHint: null,
         turn,
@@ -313,7 +381,12 @@ export function fromWire(s: Live, input: unknown): Live {
       };
     }
     case "turn_finishing":
-      return { ...next, status: "finishing", contextCompaction: null };
+      return {
+        ...next,
+        status: "finishing",
+        activityHint: null,
+        contextCompaction: null,
+      };
     case "context_tokens_measured": {
       const scope = matchingLiveTurn(s, e, seq);
       if (!scope || scope.active) return seq > 0 ? { ...s, lastSeq: seq } : s;
@@ -343,9 +416,28 @@ export function fromWire(s: Live, input: unknown): Live {
         contextMeasurement: null,
       };
     }
-    case "input_recorded":
+    case "input_recorded": {
+      const id = "e" + seq;
+      const inputId = txt(e.input_id);
+      const owner = s.observedModel;
+      if (owner && txt(e.session) && e.session !== owner.session) return next;
+      const match =
+        seq > 0 &&
+        owner &&
+        s.turn === owner.turn &&
+        e.thread === owner.thread &&
+        e.session === owner.session &&
+        e.turn === owner.turn &&
+        inputId &&
+        s.steerPlacements.find((entry) => entry.inputId === inputId);
+      if (match && match.recordedId) return next;
       return {
-        ...append({ id: "e" + seq, kind: "user", text: txt(e.content) }),
+        ...append({ id, kind: "user", text: txt(e.content) }),
+        steerPlacements: match
+          ? s.steerPlacements.map((entry) =>
+              entry === match ? { ...entry, text: "", recordedId: id } : entry,
+            )
+          : s.steerPlacements,
         title: s.title || txt(e.content).split(/\r?\n/)[0].slice(0, 60),
         initialInput:
           s.initialInput ??
@@ -353,6 +445,7 @@ export function fromWire(s: Live, input: unknown): Live {
             ? txt(e.content)
             : null),
       };
+    }
     case "model_wait_threshold":
       return { ...next, activityHint: { kind: "wait" } };
     case "model_retry_scheduled":
@@ -379,6 +472,17 @@ export function fromWire(s: Live, input: unknown): Live {
         },
       };
     case "model_requested":
+      return {
+        ...next,
+        activityHint: next.status === "running" ? { kind: "thinking" } : null,
+      };
+    case "model_returned_tool_calls":
+      return {
+        ...next,
+        activityHint: next.status === "running" ? { kind: "tools" } : null,
+      };
+    case "model_returned_final_answer":
+    case "model_failed":
       return { ...next, activityHint: null };
     case "assistant_committed":
       return {
@@ -438,6 +542,10 @@ export function fromWire(s: Live, input: unknown): Live {
       };
       return {
         ...next,
+        activityHint:
+          t === "tool_started" && next.status === "running"
+            ? { kind: "tools" }
+            : next.activityHint,
         messages: next.messages.map((it) =>
           it.id === key && it.activity && it.detail === undefined
             ? { ...it, activity: { ...it.activity, state: states[t] } }
@@ -486,6 +594,7 @@ export function fromWire(s: Live, input: unknown): Live {
       return {
         ...next,
         status: "idle",
+        steerPlacements: committedSteers(s),
         activityHint: null,
         turn: null,
         contextCompaction: null,
@@ -520,6 +629,7 @@ export function fromWire(s: Live, input: unknown): Live {
         ...next,
         messages,
         status: "idle",
+        steerPlacements: committedSteers(s),
         activityHint: null,
         turn: null,
         contextCompaction: null,

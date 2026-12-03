@@ -55,10 +55,22 @@ function sourceOffset(piece: Piece, at: number, end: boolean) {
   return source;
 }
 
+/** Both an initial and a later fragment share the same one native disclosure. */
+export function findWorkOwner(root: Element) {
+  return (
+    root.closest<HTMLDetailsElement>("details.turn-work") ??
+    root
+      .closest(".turn-work-continuation")
+      ?.closest(".turn-work-scope")
+      ?.querySelector<HTMLDetailsElement>(":scope > details.turn-work")
+  );
+}
+
 export function locateText(root: HTMLElement, query: string): Range | null {
   // Completed work remains searchable through the same already-rendered titles.
   // Only our outer work disclosure may be revealed; raw detail roots stay excluded.
-  const foldedWork = root.closest("details.turn-work:not([open])");
+  const owner = findWorkOwner(root);
+  const foldedWork = owner && !owner.open;
   if (!query || (!foldedWork && !root.getClientRects().length)) return null;
   const doc = root.ownerDocument;
   const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);

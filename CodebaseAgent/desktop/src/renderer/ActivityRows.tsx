@@ -1,7 +1,14 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type { Item } from "./session";
 import {
-  groupActivity,
+  projectTurnWork,
   activityHintLabel,
   elapsedLabel,
   type ActivityHint,
@@ -9,133 +16,121 @@ import {
 import { useI18n } from "./i18n";
 import "./activity.css";
 
-/** Keep only adjacent, explicitly scoped work together. User follow-ups, delivered
- * answers and actionable/error facts stay in the timeline in their original order. */
 export function ActivityRows({
   items,
+  first,
   render,
   activeTurnKey,
 }: {
   items: Item[];
+  first: number;
   render: (item: Item, hideElapsed?: boolean) => ReactNode;
   activeTurnKey?: string;
 }) {
-  const groups = groupActivity(items);
-  const elapsed = new Map<string, number>();
-  const lastWork = new Map<string, string>();
-  for (const item of items)
-    if (
-      item.kind === "assistant" &&
-      item.turnKey &&
-      item.elapsedMs !== undefined
-    )
-      elapsed.set(item.turnKey, item.elapsedMs);
-  for (const group of groups)
-    if (group.activity && group.turnKey) lastWork.set(group.turnKey, group.id);
-  return groups.map((group) =>
-    group.activity ? (
-      <WorkGroup
-        key={group.id}
-        active={group.turnKey === activeTurnKey}
-        count={group.items.filter((item) => item.kind === "tool").length}
-        elapsedMs={
-          group.turnKey && lastWork.get(group.turnKey) === group.id
-            ? elapsed.get(group.turnKey)
-            : undefined
-        }
-      >
-        {group.items.map((item) => render(item))}
-      </WorkGroup>
-    ) : (
-      <div key={group.id}>
-        {group.items.map((item) =>
-          render(
-            item,
-            !!item.turnKey &&
-              lastWork.has(item.turnKey) &&
-              elapsed.has(item.turnKey),
-          ),
-        )}
-      </div>
+  const rows = useMemo(() => projectTurnWork(items, first), [items, first]);
+  const elapsedInHeader = new Set(
+    rows.flatMap((row) =>
+      row.turnKey && row.elapsedMs !== undefined ? [row.turnKey] : [],
     ),
   );
+  return rows.map((row) => {
+    const renderItems = (items: Item[]) =>
+      items.map((item) =>
+        render(item, !!item.turnKey && elapsedInHeader.has(item.turnKey)),
+      );
+    if (!row.turnKey)
+      return (
+        <div key={row.groups[0].id}>{renderItems(row.groups[0].items)}</div>
+      );
+    const firstGroup = row.groups[0];
+    return (
+      <WorkGroup
+        key={row.turnKey}
+        active={row.turnKey === activeTurnKey}
+        count={row.count}
+        elapsedMs={row.elapsedMs}
+        collapsible={row.groups.some((g) => g.activity)}
+        initialContent={
+          firstGroup.activity ? renderItems(firstGroup.items) : null
+        }
+        tail={row.groups.slice(firstGroup.activity ? 1 : 0).map((g) => ({
+          id: g.id,
+          collapsible: g.activity,
+          children: renderItems(g.items),
+        }))}
+      />
+    );
+  });
 }
 
 function WorkGroup({
   active,
   count,
   elapsedMs,
-  children,
+  collapsible,
+  initialContent,
+  tail,
 }: {
   active: boolean;
   count: number;
   elapsedMs?: number;
-  children: ReactNode;
+  collapsible: boolean;
+  initialContent: ReactNode;
+  tail: { id: string; collapsible: boolean; children: ReactNode }[];
 }) {
   const t = useI18n();
+  const scope = useRef<HTMLDivElement>(null);
   const ref = useRef<HTMLDetailsElement>(null);
   const manual = useRef<boolean | null>(null);
   const [open, setOpen] = useState(active);
+  const id = useId();
+
   useLayoutEffect(() => {
     const box = ref.current;
-    if (!box || manual.current !== null || open === active) return;
+    const wrapper = scope.current;
+    if (!box || !wrapper || manual.current !== null || open === active) return;
     const timeline = box.closest<HTMLElement>(".timeline");
     const selection = box.ownerDocument.getSelection();
-    const selecting =
-      !!selection &&
-      !selection.isCollapsed &&
-      (box.contains(selection.anchorNode) || box.contains(selection.focusNode));
-    const focused = box.contains(box.ownerDocument.activeElement);
     const area = timeline?.getBoundingClientRect();
-    const rect = box.getBoundingClientRect();
-    const reading =
+    const readingBack =
       !!timeline &&
-      !!area &&
-      timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight >=
-        80 &&
-      rect.bottom > area.top &&
-      rect.top < area.bottom;
-    // Finishing should not remove text currently being read/selected or a focused
-    // command. Explicit disclosure choices also survive subsequent live events.
-    if (!active && (selecting || focused || reading)) {
+      timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight >= 80;
+    const controlled = [
+      box,
+      ...wrapper.querySelectorAll(":scope > .turn-work-continuation"),
+    ];
+    const keepOpen = controlled.some((piece) => {
+      const r = piece.getBoundingClientRect();
+      return (
+        piece.contains(box.ownerDocument.activeElement) ||
+        (!!selection &&
+          !selection.isCollapsed &&
+          (piece.contains(selection.anchorNode) ||
+            piece.contains(selection.focusNode))) ||
+        (readingBack && !!area && r.bottom > area.top && r.top < area.bottom)
+      );
+    });
+    if (!active && keepOpen) {
       manual.current = true;
       return;
     }
-    const above = !!area && rect.bottom <= area.top;
-    const priorHeight = box.offsetHeight;
+    const above = !!area && wrapper.getBoundingClientRect().bottom <= area.top;
+    const priorHeight = wrapper.offsetHeight;
     box.open = active;
-    if (timeline && above) timeline.scrollTop += box.offsetHeight - priorHeight;
+    if (timeline && above)
+      timeline.scrollTop += wrapper.offsetHeight - priorHeight;
     setOpen(active);
   }, [active, open]);
-  return (
-    <details
-      ref={ref}
-      className="turn-work"
-      data-active={active ? "true" : undefined}
-      open={open}
-      onToggle={(event) => {
-        // Find may reveal a folded group without activating its summary.
-        const next = event.currentTarget.open;
-        if (next !== open) {
-          manual.current = next;
-          setOpen(next);
-        }
-      }}
-    >
-      <summary
-        onClick={(event) => {
-          event.preventDefault();
-          manual.current = !open;
-          setOpen(!open);
-        }}
-      >
-        <span>
-          {active
-            ? t("正在处理", "Working", "正在處理")
-            : elapsedMs !== undefined
-              ? elapsedLabel(elapsedMs, t)
-              : t("工作过程", "Work process", "工作過程")}
-        </span>
+
+  const label = active
+    ? t("正在处理", "Working", "正在處理")
+    : elapsedMs !== undefined
+      ? elapsedLabel(elapsedMs, t)
+      : t("工作过程", "Work process", "工作過程");
+  const title = (
+    <>
+      <span>{label}</span>
+      {collapsible && (
         <svg
           className="turn-work-chevron"
           width="12"
@@ -148,19 +143,71 @@ function WorkGroup({
         >
           <path d="m9 5 7 7-7 7" />
         </svg>
-        {count > 0 && (
-          <small>
-            {t(
-              `${count} 项操作`,
-              `${count} ${count === 1 ? "operation" : "operations"}`,
-              `${count} 項操作`,
-            )}
-          </small>
-        )}
-        <span className="turn-work-rule" aria-hidden="true" />
-      </summary>
-      <div className="turn-work-content">{children}</div>
-    </details>
+      )}
+      {count > 0 && (
+        <small>
+          {t(
+            `${count} 项操作`,
+            `${count} ${count === 1 ? "operation" : "operations"}`,
+            `${count} 項操作`,
+          )}
+        </small>
+      )}
+      <span className="turn-work-rule" aria-hidden="true" />
+    </>
+  );
+  return (
+    <div ref={scope} className="turn-work-scope">
+      {collapsible ? (
+        <details
+          ref={ref}
+          className="turn-work"
+          data-active={active ? "true" : undefined}
+          open={open}
+          onToggle={(event) => {
+            const next = event.currentTarget.open;
+            if (next !== open) {
+              manual.current = next;
+              setOpen(next);
+            }
+          }}
+        >
+          <summary
+            aria-controls={[
+              ...(initialContent ? [id + "-first"] : []),
+              ...tail.flatMap((g, i) => (g.collapsible ? [id + "-" + i] : [])),
+            ].join(" ")}
+            onClick={(event) => {
+              event.preventDefault();
+              manual.current = !open;
+              setOpen(!open);
+            }}
+          >
+            {title}
+          </summary>
+          {initialContent && (
+            <div id={id + "-first"} className="turn-work-content">
+              {initialContent}
+            </div>
+          )}
+        </details>
+      ) : active || elapsedMs !== undefined ? (
+        <div className="turn-work-static">{title}</div>
+      ) : null}
+      {tail.map((group, i) =>
+        group.collapsible ? (
+          <div
+            key={group.id}
+            id={id + "-" + i}
+            className="turn-work-continuation"
+          >
+            {group.children}
+          </div>
+        ) : (
+          <div key={group.id}>{group.children}</div>
+        ),
+      )}
+    </div>
   );
 }
 

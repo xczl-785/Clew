@@ -29,6 +29,12 @@ Mac Electron 从同源开发入口运行，Rust 使用锁定依赖构建。可�
 - 定向 Rust 历史投影 5 项、renderer 活动/会话 21 项、桌面宿主 34 项通过。历史投影仅从已持久的开始/结束边界给最终回复附上既有轮身份，不从相邻内容猜关联；没有修改存储和执行。
 - 本轮未测 Windows 原生窗口、真实模型或原生 Codex 同版本逐状态对照，不等同像素一致。
 
+## 后续验收：一轮一个摘要与真实状态
+
+- 在隔离 Mac Electron＋Rust 走过实际阶段：模型开始采样，触发测试配置 5 秒等待提示，返回工具后提示即时退场，审批不被折叠，下一次采样恢复「正在思考」，最终回复后无旧状态。四个真实工具（成功、失败、成功、审批后拒绝）分片显示，但始终只有一个轮摘要；折叠后错误仍原位可见，查找后续工具标题展开同一摘要，不展开私密参数。
+- Mac 实窗两条同内容的插话分别显示本地等待气泡；切去其他会话不可见，切回后保留；记录回执回来后保留两个不同 ID 的原位置，不串会话。用受控 Chromium 将第二条的记录回执提前到命令接纳前，只确认第二条，第一条等其自己的回执；拒绝保留草稿，不造已记录消息。
+- 一轮摘要从同一份已加载历史与实时事实投影，纯单测覆盖同一真实轮跨两个来源、相邻不同轮、未知轮界和可见窗口切片。没有变更 Rust、协议、等待阈值、投递、恢复或权限。Windows 原生未验证。
+
 ## 工程复验入口
 
 在 `CodebaseAgent` 运行 `cargo test --locked --bin codebase-agent app_server::activity::`。在 `desktop` 运行 `npm run typecheck && npm run sidecar && npm run build` 后，以绝对路径将 `CBA_QA_TMPDIR` 指向已有的独立临时目录，执行 `node test/e2e/desktop-transcript-check.mjs`（可选 `CBA_RENDERER_OUTPUT` 指定截图目录）；另以同一隔离目录运行 `node test/e2e/desktop-experience-check.mjs`。受控 Chromium 补充状态检查入口为 `node src/renderer/activity-check.mjs`，如本地非 Playwright 自带浏览器可设 `CHROME_BIN`。

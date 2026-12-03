@@ -8,6 +8,7 @@ import React, {
 import { Icon } from "./parts";
 import {
   FIND_ROW,
+  findWorkOwner,
   cycleFind,
   normalizeFind,
   retainFind,
@@ -23,16 +24,8 @@ const HIGHLIGHT = "cba-thread-find";
 type ScrollArea = { current: HTMLDivElement | null };
 
 export function scrollToFindHit(timeline: HTMLDivElement, hit: VisibleHit) {
-  for (
-    let ancestor = hit.row.parentElement;
-    ancestor && ancestor !== timeline;
-    ancestor = ancestor.parentElement
-  )
-    if (
-      ancestor instanceof HTMLDetailsElement &&
-      ancestor.classList.contains("turn-work")
-    )
-      ancestor.open = true;
+  const owner = findWorkOwner(hit.row);
+  if (owner) owner.open = true;
   const block = hit.range.startContainer.parentElement?.closest(
     "pre,.markdown-table",
   );
@@ -178,7 +171,9 @@ export function useConversationFind(
         const row = el?.closest<HTMLElement>(FIND_ROW);
         if (row) rows.delete(row);
         else if (el instanceof HTMLElement && el.matches("details.turn-work"))
-          for (const child of el.querySelectorAll<HTMLElement>(FIND_ROW))
+          for (const child of (
+            el.closest(".turn-work-scope") ?? el
+          ).querySelectorAll<HTMLElement>(FIND_ROW))
             rows.delete(child);
       }
       if (!raf) raf = window.requestAnimationFrame(update);

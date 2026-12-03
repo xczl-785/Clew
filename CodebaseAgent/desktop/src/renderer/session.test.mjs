@@ -476,3 +476,103 @@ test("policy changes remove just the invalidated approval without a failure noti
   assert.deepEqual(next.asks, [{ request_id: 8 }]);
   assert.equal(next.notice, pending.notice);
 });
+
+test("identical steers reconcile by active session, turn and ID without changing local slots", async () => {
+  const { liveTranscript, previewSteer, removePendingSteer } =
+    await import("./session.ts");
+  const wire = (seq, type, extras = {}) => ({
+    kind: "event",
+    seq,
+    event: {
+      type,
+      thread: "qa-thread",
+      session: "qa-session",
+      turn: 1,
+      ...extras,
+    },
+  });
+  let s = fromWire(initial(), wire(1, "turn_started"));
+  s = fromWire(s, wire(2, "input_recorded", { content: "original" }));
+  s = previewSteer(s, 1, "first", "repeat text");
+  s = previewSteer(s, 1, "second", "repeat text");
+  assert.equal(s.messages.length, 1);
+  s = fromWire(
+    s,
+    wire(3, "assistant_process_committed", { content: "intervening" }),
+  );
+  assert.deepEqual(
+    liveTranscript(s).map((r) => r.id),
+    ["e2", "steer:first", "steer:second", "e3"],
+  );
+  s = fromWire(
+    s,
+    wire(4, "input_recorded", {
+      input_id: "second",
+      content: "repeat text",
+      session: "foreign-session",
+    }),
+  );
+  assert.equal(s.steerPlacements.filter((p) => p.recordedId).length, 0);
+  s = fromWire(
+    s,
+    wire(5, "input_recorded", { input_id: "second", content: "repeat text" }),
+  );
+  assert.deepEqual(
+    liveTranscript(s)
+      .filter((r) => r.id.startsWith("steer:"))
+      .map((r) => [r.id, !!r.pendingSteer]),
+    [
+      ["steer:first", true],
+      ["steer:second", false],
+    ],
+  );
+  // The original RPC can resolve or reject late; the receipt is authoritative.
+  s = removePendingSteer(s, "second");
+  s = fromWire(s, wire(6, "turn_finishing"));
+  s = fromWire(
+    s,
+    wire(7, "input_recorded", { input_id: "first", content: "repeat text" }),
+  );
+  assert.deepEqual(
+    liveTranscript(s)
+      .slice(0, 4)
+      .map((r) => [r.id, !!r.pendingSteer]),
+    [
+      ["e2", false],
+      ["steer:first", false],
+      ["steer:second", false],
+      ["e3", false],
+    ],
+  );
+  assert.equal(liveTranscript(initial()).length, 0);
+
+  s = fromWire(s, wire(8, "turn_completed"));
+  s = fromWire(s, wire(9, "turn_started", { turn: 2 }));
+  s = previewSteer(s, 2, "cancelled", "must not appear confirmed");
+  s = fromWire(s, wire(10, "turn_result", { turn: 2, outcome: "cancelled" }));
+  assert(!liveTranscript(s).some((r) => r.id === "steer:cancelled"));
+});
+
+test("GUI phase follows actual sampling, handoff to tools, new sampling and terminal", async () => {
+  const wire = (seq, type) => ({
+    kind: "event",
+    seq,
+    event: { type, thread: "qa-thread", session: "qa-session", turn: 1 },
+  });
+  let s = fromWire(initial(), wire(1, "turn_started"));
+  assert.equal(s.activityHint, null);
+  for (const [n, type, hint] of [
+    [2, "model_requested", "thinking"],
+    [3, "model_wait_threshold", "wait"],
+    [4, "model_returned_tool_calls", "tools"],
+    [5, "model_requested", "thinking"],
+    [6, "model_wait_threshold", "wait"],
+    [7, "tool_started", "tools"],
+    [8, "model_requested", "thinking"],
+    [9, "model_returned_final_answer", undefined],
+    [10, "turn_finishing", undefined],
+  ]) {
+    s = fromWire(s, wire(n, type));
+    assert.equal(s.activityHint?.kind, hint);
+  }
+});

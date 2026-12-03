@@ -394,15 +394,23 @@ export const Message = memo(function Message({
       <article
         aria-label={item.kind === "user" ? "你" : "CBA"}
         className={"message " + item.kind}
+        data-pending-steer={item.pendingSteer ? "true" : undefined}
       >
         <Rich text={item.text} />
         {!transcript && item.elapsedMs !== undefined && (
           <p className="message-elapsed">{elapsedLabel(item.elapsedMs, t)}</p>
         )}
-        <div className="message-actions">
-          <CopyText text={item.text} label={tr("复制消息")} compact />
-        </div>
+        {!item.pendingSteer && (
+          <div className="message-actions">
+            <CopyText text={item.text} label={tr("复制消息")} compact />
+          </div>
+        )}
       </article>
+      {item.pendingSteer && (
+        <p className="steer-pending-status" role="status">
+          {t("等待加入本轮", "Waiting to join this turn", "等待加入本輪")}
+        </p>
+      )}
     </>
   );
 });

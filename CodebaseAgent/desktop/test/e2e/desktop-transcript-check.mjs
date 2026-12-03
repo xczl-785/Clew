@@ -22,7 +22,57 @@ assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
 if (out) await mkdir(out, { recursive: true });
 const baseline = process.env.CBA_QA_BASELINE_DESKTOP;
 const desktop = baseline ?? fileURLToPath(new URL("../..", import.meta.url));
-const f = await newFixture();
+const interruptedWork = "QA: work through split tool results.";
+const followUp = "QA: keep both follow-up messages.";
+const finishedWork = "QA: split work finished.";
+let releaseCalls, releaseAnswer;
+const callsGate = new Promise((resolve) => {
+  releaseCalls = resolve;
+});
+const answerGate = new Promise((resolve) => {
+  releaseAnswer = resolve;
+});
+const f = await newFixture({
+  async scriptTurn({ msgs, emit, toolReply }) {
+    if (!msgs.some((m) => m.role === "user" && m.content === interruptedWork))
+      return false;
+    if (!toolReply && !msgs.some((m) => m.role === "tool")) {
+      emit({ role: "assistant", content: "QA: preparing the tool batch." });
+      await callsGate;
+      const calls = [
+        ["read_file", { path: "review.txt", start_line: 1, end_line: 1 }],
+        ["read_file", { path: "not-present.txt", start_line: 1, end_line: 1 }],
+        ["list_files", { path: "." }],
+        [
+          "apply_patch",
+          {
+            patch:
+              "*** Begin Patch\n*** Update File: denied.txt\n@@\n-Before independent review.\n+blocked test\n*** End Patch",
+          },
+        ],
+      ];
+      emit(
+        {
+          tool_calls: calls.map(([name, args], index) => ({
+            index,
+            id: "qa-split-" + index,
+            type: "function",
+            function: { name, arguments: JSON.stringify(args) },
+          })),
+        },
+        "tool_calls",
+      );
+    } else {
+      assert.equal(
+        msgs.filter((m) => m.role === "user" && m.content === followUp).length,
+        2,
+      );
+      await answerGate;
+      emit({ role: "assistant", content: finishedWork }, "stop");
+    }
+    return true;
+  },
+});
 const errors = [];
 let app, page;
 const by = (id) => page.getByTestId(id);
@@ -101,6 +151,23 @@ async function showSidebar() {
 }
 const assertOutsideWork = (loc) =>
   loc.evaluate((el) => !el.closest(".turn-work"));
+async function expectSplitFailureBeforeContinuing() {
+  const tools = timeline().locator(".message-activity");
+  assert.deepEqual(
+    await tools.evaluateAll((items) =>
+      items.map((el) => [
+        el.querySelector(".message-tool-name")?.textContent,
+        el.getAttribute("data-tool-state"),
+      ]),
+    ),
+    [
+      ["read_file", "success"],
+      ["read_file", "failure"],
+      ["list_files", "success"],
+      ["apply_patch", "failure"],
+    ],
+  );
+}
 
 try {
   await start();
@@ -238,6 +305,97 @@ try {
     await rejected.waitFor();
     assert.equal(await assertOutsideWork(rejected), true);
   }
+  if (!baseline) {
+    await by("new-thread").first().click();
+    await send(interruptedWork);
+    const phase = timeline().locator(".activity-runtime-hint");
+    await phase.getByText("正在思考", { exact: true }).waitFor();
+    await phase.getByText("模型响应较慢，仍在等待", { exact: true }).waitFor();
+
+    for (let n = 1; n <= 2; n++) {
+      await send(followUp);
+      await timeline()
+        .locator("[data-pending-steer]")
+        .nth(n - 1)
+        .waitFor();
+    }
+    const text = timeline().getByText(followUp, { exact: true });
+    assert.equal(await text.count(), 2);
+    const keys = await timeline()
+      .locator("[data-pending-steer]")
+      .evaluateAll((items) =>
+        items.map((item) =>
+          item
+            .closest("[data-transcript-entry]")
+            .getAttribute("data-steer-row"),
+        ),
+      );
+    assert.equal(new Set(keys).size, 2);
+    await by("new-thread").first().click();
+    assert.equal(await page.locator("[data-pending-steer]").count(), 0);
+    await page
+      .getByRole("navigation", { name: "项目与会话" })
+      .getByText(interruptedWork, { exact: true })
+      .click();
+    await text.last().waitFor();
+    assert.equal(
+      await timeline().getByText("等待加入本轮", { exact: true }).count(),
+      2,
+    );
+    await shot("07-paused-model-pending-steer");
+
+    releaseCalls();
+    await approval.waitFor();
+    assert.equal(
+      await phase.getByText("模型响应较慢，仍在等待", { exact: true }).count(),
+      0,
+    );
+    await phase.getByText("正在处理工具", { exact: true }).waitFor();
+    assert.equal(await summary().count(), 1);
+    assert.equal(
+      await summary().getByText("4 项操作", { exact: true }).count(),
+      1,
+    );
+    await by("approve-deny").click();
+    await phase.getByText("正在思考", { exact: true }).waitFor();
+    await timeline()
+      .locator("[data-pending-steer]")
+      .first()
+      .waitFor({ state: "hidden" });
+    assert.equal(await text.count(), 2);
+    assert.deepEqual(
+      await timeline()
+        .locator("[data-steer-row]")
+        .evaluateAll((items) =>
+          items.map((item) => item.getAttribute("data-steer-row")),
+        ),
+      keys,
+    );
+    await expectSplitFailureBeforeContinuing();
+    releaseAnswer();
+    await timeline().getByText(finishedWork, { exact: true }).waitFor();
+    await phase.waitFor({ state: "hidden" });
+    await summary().getByText(/耗时/).waitFor();
+    assert.equal(await summary().count(), 1);
+    assert.equal(
+      await summary().getByText("4 项操作", { exact: true }).count(),
+      1,
+    );
+    assert(
+      await timeline()
+        .locator("[data-tool-state='failure']")
+        .first()
+        .isVisible(),
+    );
+    await shot("08-single-summary-failures-remain-visible");
+    await page.keyboard.press("Control+KeyF");
+    await by("thread-find-input").fill("list_files");
+    await timeline()
+      .locator(".turn-work-continuation .message-tool-name")
+      .getByText("list_files", { exact: true })
+      .waitFor();
+    assert.equal(await group().evaluate((el) => el.open), true);
+  }
   assert.deepEqual(errors, []);
   assert.deepEqual(f.errors, []);
   console.log(
@@ -257,6 +415,8 @@ try {
     );
   throw error;
 } finally {
+  releaseCalls();
+  releaseAnswer();
   f.finishTranscript();
   if (app) await app.close().catch(() => {});
   await f.clean();

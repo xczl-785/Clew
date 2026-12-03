@@ -87,6 +87,9 @@ import {
   failureHint,
   type Item,
   type Live,
+  liveTranscript,
+  previewSteer,
+  removePendingSteer,
 } from "./session";
 import { checkedLastView } from "../continuity";
 import {
@@ -440,6 +443,15 @@ function Conversation({
     editor.addEventListener("beforeinput", capture);
     return () => editor.removeEventListener("beforeinput", capture);
   }, [project?.id, v?.key]);
+  const currentRows = React.useMemo(
+    () => liveTranscript(s),
+    [s.messages, s.steerPlacements],
+  );
+  const waitingInputCount = Math.max(
+    0,
+    pendingCount -
+      s.steerPlacements.filter((entry) => !entry.recordedId).length,
+  );
   const history = React.useMemo(
       () =>
         (v?.base?.entries || [])
@@ -455,7 +467,14 @@ function Conversation({
     waiting = !!v?.busy,
     running = s.status === "running" || s.status === "finishing",
     empty = !v?.tid && !s.messages.length && !s.preview && !running,
-    count = history.length + s.messages.length;
+    count = history.length + currentRows.length;
+  const activityItems = React.useMemo(
+    () => [
+      ...history.map((row) => ({ ...row, id: "history:" + row.id })),
+      ...currentRows.map((row) => ({ ...row, id: "live:" + row.id })),
+    ],
+    [history, currentRows],
+  );
   const normalFirst = Math.max(0, count - visible);
   const baseFirst = Math.min(normalFirst, pinnedFirst.current ?? normalFirst);
   const state = s.asks.length
@@ -560,11 +579,13 @@ function Conversation({
   };
   const renderItem = (m: Item, key: string, hideElapsed = false) => {
     const searchable =
-      m.kind === "tool" || m.kind === "user" || m.kind === "assistant";
+      !m.pendingSteer &&
+      (m.kind === "tool" || m.kind === "user" || m.kind === "assistant");
     return (
       <div
         key={key}
         data-transcript-entry=""
+        data-steer-row={key.startsWith("live:steer:") ? key : undefined}
         data-conversation-find-row={searchable ? key : undefined}
         data-find-surface={
           searchable ? (m.kind === "tool" ? "summary" : "message") : undefined
@@ -1021,17 +1042,9 @@ function Conversation({
                 </button>
               )}
               <ActivityRows
-                items={history.slice(baseFirst)}
-                key={(v?.key ?? "new") + ":history"}
-                render={(m, hideElapsed) =>
-                  renderItem(m, "history:" + m.id, hideElapsed)
-                }
-              />
-              <ActivityRows
-                items={s.messages.slice(
-                  Math.max(0, baseFirst - history.length),
-                )}
-                key={(v?.key ?? "new") + ":live"}
+                items={activityItems}
+                first={baseFirst}
+                key={v?.key ?? "new"}
                 activeTurnKey={
                   running && s.observedModel
                     ? JSON.stringify([
@@ -1040,9 +1053,7 @@ function Conversation({
                       ])
                     : undefined
                 }
-                render={(m, hideElapsed) =>
-                  renderItem(m, "live:" + m.id, hideElapsed)
-                }
+                render={(m, hideElapsed) => renderItem(m, m.id, hideElapsed)}
               />
               {displayLinks.map((entry) => (
                 <div
@@ -1205,13 +1216,13 @@ function Conversation({
                     </div>
                   </div>
                 )}
-                {!lockedHistory && pendingCount > 0 && (
+                {!lockedHistory && waitingInputCount > 0 && (
                   <div className="compose-receipt" role="status">
                     {running
                       ? translate(
-                          `${pendingCount} 条输入等待记录回执`,
-                          `Awaiting a record receipt for ${pendingCount} input(s)`,
-                          `${pendingCount} 則輸入正在等候記錄回執`,
+                          `${waitingInputCount} 条输入等待记录回执`,
+                          `Awaiting a record receipt for ${waitingInputCount} input(s)`,
+                          `${waitingInputCount} 則輸入正在等候記錄回執`,
                         )
                       : composerCopy(
                           "尚有未确认输入；请核对历史，取回不会自动发送。",
@@ -3177,6 +3188,8 @@ function App() {
               ? withDraft(state, storedKey, "")
               : state,
           );
+        if (input.isSteer)
+          put(sid, previewSteer(live(sid), l.turn!, inputId, text));
         deliveryWaiting.current.add(sid);
         try {
           await persistDelivery();
@@ -3202,6 +3215,7 @@ function App() {
           if (skills?.length && !input.isSteer)
             submittedSkills.current.set(sid, { text, skills });
         } catch (error) {
+          if (input.isSteer) put(sid, removePendingSteer(live(sid), inputId));
           setLocal((state) => recoverDelivery(state, sid, undefined, inputId));
           throw error;
         } finally {

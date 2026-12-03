@@ -68,7 +68,7 @@ export function elapsedLabel(ms: number, t: Translate = chinese): string {
         );
 }
 export type ActivityHint = {
-  kind: "wait" | "retry_wait" | "retry";
+  kind: "thinking" | "tools" | "wait" | "retry_wait" | "retry";
   attempt?: number;
   delayMs?: number;
 };
@@ -76,11 +76,14 @@ export function activityHintLabel(
   h: ActivityHint,
   t: Translate = chinese,
 ): string {
+  if (h.kind === "thinking") return t("正在思考", "Thinking", "正在思考");
+  if (h.kind === "tools")
+    return t("正在处理工具", "Working with tools", "正在處理工具");
   if (h.kind === "wait")
     return t(
-      "模型仍在响应，已超过等待提示阈值",
-      "The model is still responding beyond the waiting threshold",
-      "模型仍在回應，已超過等待提示閾值",
+      "模型响应较慢，仍在等待",
+      "The model is taking longer to respond",
+      "模型回應較慢，仍在等待",
     );
   if (h.kind === "retry_wait")
     return t(
@@ -137,20 +140,21 @@ export function patchView(tool: string, args: string, output?: string) {
 
 export type PatchDetails = NonNullable<ReturnType<typeof patchView>>;
 
+type ActivityRow = {
+  id: string;
+  kind: string;
+  turnKey?: string;
+  text?: string;
+  detail?: string;
+  error?: boolean;
+  activity?: ToolActivity;
+  patch?: PatchDetails;
+  elapsedMs?: number;
+};
+
 /** Only explicitly scoped adjacent process/tool entries share a group. Unknown
  * historical boundaries stay individual, and messages retain their order. */
-export function groupActivity<
-  T extends {
-    id: string;
-    kind: string;
-    turnKey?: string;
-    text?: string;
-    detail?: string;
-    error?: boolean;
-    activity?: ToolActivity;
-    patch?: PatchDetails;
-  },
->(items: T[]) {
+export function groupActivity<T extends ActivityRow>(items: T[]) {
   const groups: {
     id: string;
     activity: boolean;
@@ -174,6 +178,62 @@ export function groupActivity<
       });
   }
   return groups;
+}
+
+/** One presentation scope per owned turn, with its original linear fragments.
+ * Ordinary/unknown rows between fragments are never made foldable. */
+export function projectTurnWork<T extends ActivityRow>(
+  items: T[],
+  first: number,
+) {
+  const groups = groupActivity(items.slice(first));
+  const facts = new Map<string, { count: number; elapsedMs?: number }>();
+  for (const item of items) {
+    if (!item.turnKey) continue;
+    if (
+      item.kind !== "tool" &&
+      (item.kind !== "assistant" || item.elapsedMs === undefined)
+    )
+      continue;
+    const summary = facts.get(item.turnKey) ?? { count: 0 };
+    if (item.kind === "tool") summary.count++;
+    else summary.elapsedMs = item.elapsedMs;
+    facts.set(item.turnKey, summary);
+  }
+  const result: {
+    turnKey?: string;
+    count: number;
+    elapsedMs?: number;
+    groups: typeof groups;
+  }[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < groups.length;) {
+    const g = groups[i];
+    const key = g.turnKey;
+    if (!key || seen.has(key) || (!g.activity && g.items[0].kind !== "tool")) {
+      result.push({ count: 0, groups: [{ ...g, activity: false }] });
+      i++;
+      continue;
+    }
+    let end = i + 1;
+    let lastOwned = end;
+    for (; end < groups.length; end++) {
+      if (groups[end].turnKey) {
+        if (groups[end].turnKey !== key) break;
+        if (groups[end].activity || groups[end].items[0].kind === "tool")
+          lastOwned = end + 1;
+      }
+    }
+    seen.add(key);
+    result.push({
+      turnKey: key,
+      count: facts.get(key)?.count ?? 0,
+      elapsedMs: facts.get(key)?.elapsedMs,
+      groups: groups.slice(i, lastOwned),
+    });
+    i = lastOwned;
+  }
+  return result;
 }
 
 /** A completed work disclosure is not the owner of warnings or produced diffs. */

@@ -51,6 +51,12 @@
   color: var(--muted);
   margin: 10px 0;
 }
+.steer-pending-status {
+  color: var(--muted);
+  font-size: 12px;
+  text-align: end;
+  margin: -10px 0 12px;
+}
 .turn-work {
   margin: 12px 0;
   min-width: 0;

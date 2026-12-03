@@ -240,3 +240,36 @@ test("tool summaries keep searchable identity without exposing raw invocation ar
     technical: "",
   });
 });
+
+test("one turn heading counts all loaded operations across folds, failures and sources", async () => {
+  const { projectTurnWork } = await import("./activity.ts");
+  const turnKey = '["fixed-session",3]';
+  const r = (id, kind, extra = {}) => ({ id, kind, turnKey, ...extra });
+  const rows = [
+    r("history:commentary", "process"),
+    r("history:ok", "tool", { activity: { state: "success" } }),
+    r("history:failed", "tool", { activity: { state: "failure" } }),
+    { id: "unscoped", kind: "user" },
+    r("live:later", "tool", { activity: { state: "success" } }),
+    r("live:answer", "assistant", { elapsedMs: 78000 }),
+    r("next:ok", "tool", { turnKey: '["fixed-session",4]' }),
+    { id: "legacy", kind: "tool" },
+  ];
+  for (const first of [0, 2, 3]) {
+    const scopes = projectTurnWork(rows, first);
+    const summaries = scopes.filter((g) => g.turnKey);
+    assert.equal(summaries.length, 2);
+    assert.equal(summaries[0].count, 3);
+    assert.equal(summaries[0].elapsedMs, 78000);
+    assert.deepEqual(
+      scopes.flatMap((s) => s.groups.flatMap((p) => p.items.map((i) => i.id))),
+      rows.slice(first).map((r) => r.id),
+    );
+    for (const id of ["history:failed", "unscoped", "legacy"]) {
+      const group = scopes
+        .flatMap((s) => s.groups)
+        .find((p) => p.items.some((i) => i.id === id));
+      if (group) assert.equal(group.activity, false);
+    }
+  }
+});

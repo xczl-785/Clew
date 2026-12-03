@@ -28,6 +28,8 @@ try {
       seq = 0,
       childState = "running",
       childRequests = 0;
+    const steers = [];
+    let acceptSecondSteer, rejectThirdSteer;
     const children = [
       {
         id: "child-alpha",
@@ -60,6 +62,9 @@ try {
         childState = "idle";
       },
       reads: () => childRequests,
+      steerInputs: () => steers,
+      ackSecond: () => acceptSecondSteer?.({ accepted: true }),
+      rejectThird: () => rejectThirdSteer?.(new Error("steer_rejected")),
     };
     window.cba = {
       projects: async () => [project],
@@ -89,6 +94,20 @@ try {
         window.activityFixture.emit("input_recorded", {
           content: "Inspect fixture",
         });
+      },
+      steer: async (sid, turn, text, _skills, inputId) => {
+        if (sid !== "fixture-session" || turn !== (steers.length < 2 ? 4 : 7))
+          throw Error("wrong turn");
+        steers.push({ inputId, text });
+        if (steers.length === 2)
+          return new Promise((resolve) => {
+            acceptSecondSteer = resolve;
+          });
+        if (steers.length === 3)
+          return new Promise((_, reject) => {
+            rejectThirdSteer = reject;
+          });
+        return { accepted: true };
       },
       childAgents: async () => ({ items: [], truncated: false }),
       collaborationView: async (sid, parent, id, before) => {
@@ -221,12 +240,14 @@ try {
     is_error: false,
   });
   const work = page.locator("details.turn-work").last();
-  await work.locator(".message.process").waitFor();
+  const workScope = work.locator("..");
+  await workScope.locator(".message.process").waitFor();
   assert.equal(await work.evaluate((el) => el.open), true);
-  assert.equal(await work.locator(".message.process details").count(), 0);
+  assert.equal(await workScope.locator(".message.process details").count(), 0);
   assert.equal(
-    await work
+    await workScope
       .locator(".message-activity > summary")
+      .filter({ hasText: "read_file" })
       .innerText()
       .then((text) => /PRIVATE_ARGUMENT|PRIVATE_OUTPUT/.test(text)),
     false,
@@ -335,6 +356,58 @@ try {
     turn: 4,
     content: "Before follow-up progress",
   });
+  const sameText = "IDENTICAL_STEERING_TEXT";
+  const pending = page.locator("[data-pending-steer]");
+  const entered = page.getByText(sameText, { exact: true });
+  await by("composer-input").fill(sameText);
+  await by("send").click();
+  await pending.first().waitFor();
+  await by("composer-input").fill(sameText);
+  await by("send").click();
+  await pending.nth(1).waitFor();
+  await page.waitForFunction(
+    () => window.activityFixture.steerInputs().length === 2,
+  );
+  const [first, second] = await page.evaluate(() =>
+    window.activityFixture.steerInputs(),
+  );
+  assert.notEqual(first.inputId, second.inputId);
+  const row = (id) => page.locator(`[data-steer-row="live:steer:${id}"]`);
+  await emit("input_recorded", {
+    turn: 4,
+    input_id: second.inputId,
+    content: sameText,
+  });
+  await row(second.inputId)
+    .locator("[data-pending-steer]")
+    .waitFor({ state: "hidden" });
+  assert.equal(await entered.count(), 2);
+  assert.equal(
+    await row(first.inputId).locator("[data-pending-steer]").count(),
+    1,
+  );
+  assert.equal(
+    await row(second.inputId).locator("[data-pending-steer]").count(),
+    0,
+  );
+  await page.evaluate(() => window.activityFixture.ackSecond());
+  await emit("input_recorded", {
+    turn: 4,
+    input_id: first.inputId,
+    content: sameText,
+  });
+  await pending.first().waitFor({ state: "hidden" });
+  assert.equal(await entered.count(), 2);
+  assert.equal(await pending.count(), 0);
+
+  const [firstRow, secondRow] = await page
+    .locator("[data-steer-row]")
+    .evaluateAll((rows) => rows.map((r) => r.getAttribute("data-steer-row")));
+  assert.deepEqual(
+    [firstRow, secondRow],
+    ["live:steer:" + first.inputId, "live:steer:" + second.inputId],
+  );
+
   await emit("input_recorded", {
     turn: 4,
     content: "VISIBLE_MIDTURN_FOLLOWUP",
@@ -342,6 +415,10 @@ try {
   await emit("assistant_process_committed", {
     turn: 4,
     content: "After follow-up progress",
+  });
+  await page.getByText("After follow-up progress", { exact: true }).waitFor();
+  await page.locator(".timeline").evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
   });
   await emit("assistant_committed", {
     turn: 4,
@@ -365,14 +442,28 @@ try {
     true,
   );
   const segments = page.locator("details.turn-work");
-  assert.equal(await segments.count(), beforeToollessGroups + 2);
+  assert.equal(await segments.count(), beforeToollessGroups + 1);
   assert.equal(
     await segments.nth(beforeToollessGroups).evaluate((el) => el.open),
     false,
   );
-  assert.equal(
-    await segments.nth(beforeToollessGroups + 1).evaluate((el) => el.open),
-    false,
+  const following = page.getByText("After follow-up progress", { exact: true });
+  assert.equal(await following.isVisible(), false);
+  await segments
+    .nth(beforeToollessGroups)
+    .locator(":scope > summary")
+    .press("Enter");
+  await following.waitFor();
+  assert(
+    await followup.evaluate((el) => {
+      const tail = el
+        .closest(".turn-work-scope")
+        ?.querySelector(".turn-work-continuation");
+      return !!(
+        tail &&
+        el.compareDocumentPosition(tail) & Node.DOCUMENT_POSITION_FOLLOWING
+      );
+    }),
   );
   assert.equal(await page.getByText("耗时 42 秒", { exact: true }).count(), 1);
 
@@ -475,6 +566,28 @@ try {
     );
     if (out) await page.screenshot({ path: out + `/b-activity-${width}.png` });
   }
+  await emit("turn_started", { turn: 7 });
+  await emit("input_recorded", {
+    turn: 7,
+    content: "Reject one follow-up fixture",
+  });
+  await page
+    .getByText("Reject one follow-up fixture", { exact: true })
+    .waitFor();
+  const rejectedText = "Rejected steer stays a draft";
+  await by("composer-input").fill(rejectedText);
+  await by("send").click();
+  await pending.first().waitFor();
+  await page.waitForFunction(
+    () => window.activityFixture.steerInputs().length === 3,
+  );
+  await page.evaluate(() => window.activityFixture.rejectThird());
+  await pending.first().waitFor({ state: "hidden" });
+  await page.waitForFunction(
+    (t) => document.querySelector('[data-testid="composer-input"]').value === t,
+    rejectedText,
+  );
+  await emit("turn_result", { turn: 7, outcome: "cancelled" });
   assert.deepEqual(errors, []);
   console.log(
     "Activity real-renderer flow PASS: live→finished folding/manual intent/find reveal and hidden raw fields, toolless duration/mid-turn follow-up/failure/stopped visibility, lifecycle/receipt/patch/elapsed, scoped child search + live committed refresh, closed polling, 1180/680 dark.",

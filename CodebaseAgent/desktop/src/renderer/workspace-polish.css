@@ -698,7 +698,7 @@
 .conversation .transcript .turn-work {
   margin-block: 18px 16px;
 }
-.conversation .transcript .turn-work > summary {
+.conversation .transcript :is(.turn-work > summary, .turn-work-static) {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -720,7 +720,7 @@
   outline-offset: 3px;
   border-radius: 3px;
 }
-.conversation .transcript .turn-work > summary small {
+.conversation .transcript :is(.turn-work > summary, .turn-work-static) small {
   margin: 0 3px;
   font-size: 11px;
   white-space: nowrap;
@@ -741,6 +741,12 @@
 .conversation .transcript .turn-work > .turn-work-content {
   padding: 0;
   border: 0;
+}
+.turn-work-scope:not(:has(> .turn-work[open])) > .turn-work-continuation {
+  display: none;
+}
+.conversation .transcript .turn-work-static {
+  margin-block: 18px 16px;
 }
 .conversation .transcript .turn-duration {
   display: flex;
