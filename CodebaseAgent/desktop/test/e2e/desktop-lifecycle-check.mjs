@@ -450,13 +450,17 @@ async function threadAction(id, label) {
     .click();
   await menu().getByRole("menuitem", { name: label, exact: true }).click();
 }
-async function projectArchiveMenu(id, archived) {
-  await by("project-menu-" + id).click();
-  await menu()
-    .getByRole("menuitem", {
-      name: archived ? "查看已归档会话" : "返回会话列表",
-      exact: true,
-    })
+async function openArchives(id) {
+  await by("settings").click();
+  await page.locator('[aria-controls="cba-settings-panel-archives"]').click();
+  await by("settings-archive-project").selectOption(id);
+}
+async function readArchived(id, title) {
+  await openArchives(id);
+  await by("settings-archive-list")
+    .getByRole("listitem")
+    .filter({ hasText: title })
+    .getByTestId("settings-archive-open")
     .click();
 }
 async function checkCompactCatalog(id) {
@@ -690,8 +694,8 @@ try {
   assert.deepEqual(archivedBeforeRead.data, base.data);
   assert.deepEqual(archivedBeforeRead.permissions, base.permissions);
   assert.equal(JSON.parse(archivedBeforeRead.archive).archived, true);
-  await projectArchiveMenu(pid, true);
-  await selectThread(current, passThread);
+  await readArchived(pid, passThread);
+  await thread(current).waitFor({ state: "hidden" });
   await timeline().getByText(takeover, { exact: true }).waitFor();
   await by("archived-readonly").waitFor();
   assert(
@@ -741,21 +745,26 @@ try {
     (await list(true)).includes(current),
     "archiving must survive the app restart",
   );
-  await projectArchiveMenu(pid, true);
-  await selectThread(current, passThread);
+  await readArchived(pid, passThread);
+  await thread(current).waitFor({ state: "hidden" });
   await by("archived-readonly").waitFor();
   assert(await composer().isDisabled());
   assert.deepEqual(await record(current), archivedBeforeRead);
   out(
     "shared archived flag, old readable timeline and write gate survive Desktop cold restart",
   );
-  await threadAction(current, "恢复会话");
+  await openArchives(pid);
+  await by("settings-archive-list")
+    .getByRole("listitem")
+    .filter({ hasText: passThread })
+    .getByTestId("settings-archive-restore")
+    .click();
   await waitUntil(
     async () => (await list(false)).includes(current),
     "shared restore via GUI",
   );
   assert(!(await list(true)).includes(current));
-  await projectArchiveMenu(pid, false);
+  await page.keyboard.press("Escape");
   await selectThread(current, passThread);
   const allBeforeRestoredTurn = await threadIds();
   await sameThreadTurn(current, restored);

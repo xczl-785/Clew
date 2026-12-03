@@ -709,7 +709,10 @@ try {
       ),
     "real archive mutation",
   );
-  await by("archived-readonly").waitFor();
+  await by("thread-" + start.thread_id).waitFor({ state: "hidden" });
+  await by("catalog-notice")
+    .filter({ hasText: /设置.*已归档会话/ })
+    .waitFor();
   await by("new-thread").first().click();
   await openProject(f.worktree);
   await eventually(

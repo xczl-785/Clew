@@ -1,9 +1,6 @@
 import type { Page } from "../shared";
 
 export const THREAD_PAGE_SIZE = 45;
-export const catalogKey = (projectId: string, archived: boolean) =>
-  archived ? "archive:" + projectId : projectId;
-
 export function appendThreadPages(current: Page | undefined, next: Page): Page {
   const previous = current?.threads ?? [];
   const seen = new Set(previous.map((t) => t.id));

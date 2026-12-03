@@ -131,7 +131,7 @@ try {
   await menu("归档会话").click();
   await by("thread-" + thread.id).waitFor({ state: "hidden" });
   await page
-    .getByText("会话已归档，可从项目菜单查看并恢复。", { exact: true })
+    .getByText("会话已归档，可在「设置 → 已归档会话」中恢复。", { exact: true })
     .waitFor();
   assert.equal(
     data({ op: "list", repo: f.repo, archived: true }).threads[0].id,
@@ -175,9 +175,10 @@ try {
     mark(
       "current archive exits to the same project's existing editable draft and focuses it",
     );
-    await by("project-menu-" + project.id).click();
-    await menu("查看已归档会话").click();
-    await by("thread-" + thread.id).click();
+    await by("settings").click();
+    await page.locator('[aria-controls="cba-settings-panel-archives"]').click();
+    await by("settings-archive-project").selectOption(project.id);
+    await by("settings-archive-open").click();
     await by("archived-readonly").waitFor();
     assert.equal(
       await by("composer-input").inputValue(),

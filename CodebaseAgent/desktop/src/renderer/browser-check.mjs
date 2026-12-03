@@ -532,13 +532,14 @@ try {
   await disclose("tools").click();
   await by("thread-external-tool").waitFor();
   await by("project-menu-tools").click();
-  await page.getByRole("menuitem", { name: "查看已归档会话" }).click();
-  await nav.getByText("没有归档会话").waitFor();
+  assert.equal(
+    await page.getByRole("menuitem", { name: "查看已归档会话" }).count(),
+    0,
+  );
+  await page.keyboard.press("Escape");
+  await by("thread-external-tool").waitFor();
   await orchardHeading.waitFor();
   assert.equal(await by("composer-input").inputValue(), "需要保留的草稿");
-  await by("project-menu-tools").click();
-  await page.getByRole("menuitem", { name: "返回会话列表" }).click();
-  await by("thread-external-tool").waitFor();
   await disclose("orchard").click();
   await by("thread-thread-a").waitFor({ state: "hidden" });
   await orchardHeading.waitFor();

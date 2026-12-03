@@ -233,12 +233,7 @@
     opacity: 1;
   }
 }
-.nav-workbench
-  :is(
-    .thread-list .sidebar-empty,
-    .nav-thread-pagination,
-    .nav-archived-caption
-  ) {
+.nav-workbench :is(.thread-list .sidebar-empty, .nav-thread-pagination) {
   margin: 0;
   padding-inline-start: var(--nav-content-inset);
   color: var(--nav-secondary);
@@ -274,10 +269,6 @@
 }
 .nav-thread-menu button:focus {
   background: var(--surface-active);
-}
-.nav-archived-caption {
-  padding-block: 3px;
-  font-size: 12px;
 }
 .archived-badge {
   border-inline-start: 2px solid var(--edge);

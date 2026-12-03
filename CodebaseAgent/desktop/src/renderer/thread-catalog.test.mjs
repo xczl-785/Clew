@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   appendThreadPages,
-  catalogKey,
   Epochs,
   refreshThreadPages,
 } from "./thread-catalog.ts";
@@ -10,15 +9,12 @@ import {
 const items = (ids) =>
   ids.map((id) => ({ id: String(id), title: "session " + id, updatedAt: 0 }));
 
-test("archive/active streams do not share identities, stale list promises lose authority", () => {
+test("invalidating an active list drops its stale promise without affecting another project", () => {
   const releases = new Epochs();
-  const active = catalogKey("project", false),
-    archive = catalogKey("project", true);
-  assert.notEqual(active, archive);
-  const a = releases.begin(active),
-    b = releases.begin(archive);
-  releases.invalidate(active);
-  const aNext = releases.begin(active);
+  const a = releases.begin("projectA"),
+    b = releases.begin("projectB");
+  releases.invalidate("projectA");
+  const aNext = releases.begin("projectA");
   assert.equal(a(), false);
   assert.equal(aNext(), true);
   assert.equal(b(), true);

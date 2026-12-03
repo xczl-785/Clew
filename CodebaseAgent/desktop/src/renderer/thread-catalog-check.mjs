@@ -30,6 +30,8 @@ try {
       otherKnown: false,
       holdArchive: false,
       finishArchive: null,
+      holdActivePage: false,
+      finishActivePage: null,
       removed: false,
       holdDiscovery: false,
       archived: false,
@@ -100,7 +102,7 @@ try {
                   "legacy-hidden",
                   ...(fixture.newSession ? ["B"] : []),
                 ];
-        return {
+        const result = {
           threads: ids.map((id) => ({
             id,
             title:
@@ -113,6 +115,13 @@ try {
           })),
           nextOffset: null,
         };
+        if (_project === "p" && !archive && fixture.holdActivePage) {
+          fixture.holdActivePage = false;
+          return new Promise((resolve) => {
+            fixture.finishActivePage = () => resolve(result);
+          });
+        }
+        return result;
       },
       archiveState: async (_project, id) =>
         id === "A" && fixture.archived ? "archived" : "active",
@@ -188,9 +197,18 @@ try {
   const by = (id) => page.getByTestId(id);
   const menu = (label) =>
     page.getByRole("menuitem", { name: label, exact: true });
-  const setArchivedList = async (show) => {
-    await by("project-menu-p").click();
-    await menu(show ? "查看已归档会话" : "返回会话列表").click();
+  const openArchives = async () => {
+    await by("settings").click();
+    await page.locator('[aria-controls="cba-settings-panel-archives"]').click();
+    await by("settings-archive-project").selectOption("p");
+  };
+  const restoreFromArchives = async () => {
+    await openArchives();
+    await by("settings-archive-restore").click();
+    await by("settings-archive-restore").waitFor({ state: "hidden" });
+    await by("settings-back").click();
+    await by("settings-page").waitFor({ state: "hidden" });
+    await by("thread-A").waitFor();
   };
   const nativeRemove = async () => {
     await by("project-menu-p").click();
@@ -244,19 +262,13 @@ try {
       .isVisible(),
   );
   assert.equal(await by("resume-session").count(), 0);
-  await setArchivedList(true);
-  await by("thread-A").click();
+  await by("thread-A").waitFor({ state: "hidden" });
+  await openArchives();
+  await by("settings-archive-open").click();
   await by("archived-readonly").waitFor();
   assert.equal(await by("composer-input").inputValue(), "saved independently");
-  await page
-    .getByRole("button", {
-      name: "整理会话 Original conversation",
-      exact: true,
-    })
-    .click();
-  await menu("恢复会话").click();
-  await setArchivedList(false);
-  await by("thread-A").waitFor();
+  assert.equal(await by("thread-A").count(), 0);
+  await restoreFromArchives();
   await page.waitForFunction(
     () =>
       document.querySelector('[data-testid="composer-input"]')?.disabled ===
@@ -348,15 +360,7 @@ try {
     () =>
       document.activeElement?.getAttribute("data-testid") === "composer-input",
   );
-  await setArchivedList(true);
-  await page
-    .getByRole("button", {
-      name: "整理会话 Original conversation",
-      exact: true,
-    })
-    .click();
-  await menu("恢复会话").click();
-  await setArchivedList(false);
+  await restoreFromArchives();
   await by("thread-A").click();
   assert.equal(await by("composer-input").inputValue(), "saved independently");
   await send.click();
@@ -391,29 +395,10 @@ try {
   );
   assert.equal(await by("archived-readonly").count(), 0);
   assert.equal(await page.evaluate(() => window.fixture.releases), 2);
-  await setArchivedList(true);
-  await page
-    .getByRole("button", {
-      name: "整理会话 Original conversation",
-      exact: true,
-    })
-    .click();
-  await menu("恢复会话").click();
-  await setArchivedList(false);
+  await restoreFromArchives();
   await by("thread-A").waitFor();
   // Archive is asynchronous: completion owns metadata, not subsequent navigation.
-  const restoreA = async () => {
-    await setArchivedList(true);
-    await page
-      .getByRole("button", {
-        name: "整理会话 Original conversation",
-        exact: true,
-      })
-      .click();
-    await menu("恢复会话").click();
-    await setArchivedList(false);
-    await by("thread-A").waitFor();
-  };
+  const restoreA = restoreFromArchives;
   const finishArchive = async () => {
     await page.evaluate(() => window.fixture.finishArchive());
     await by("thread-A").waitFor({ state: "hidden" });
@@ -421,8 +406,29 @@ try {
   };
   await by("thread-B").click();
   await by("composer-input").fill("B draft must remain selected");
+  await page.waitForFunction(
+    () => !document.querySelector(".thread-list[aria-busy=true]"),
+  );
+  await page.evaluate(() => {
+    window.fixture.holdActivePage = true;
+  });
+  await by("project-menu-p").click();
+  await menu("刷新会话").click();
+  await page.waitForFunction(() => !!window.fixture.finishActivePage);
   await sidebarArchive();
   await by("thread-A").waitFor({ state: "hidden" });
+  await page.evaluate(() => window.fixture.finishActivePage());
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  assert.equal(
+    await by("thread-A").count(),
+    0,
+    "late active page resurrected a just archived item",
+  );
   assert.equal(
     await by("composer-input").inputValue(),
     "B draft must remain selected",

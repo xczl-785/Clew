@@ -11,14 +11,13 @@ import { Dialog, Icon } from "./parts";
 import "./nav-polish.css";
 
 export type ThreadAction = "rename" | "favorite" | "archive" | "restore";
-type ProjectAction = "refresh" | "archives" | "remove";
+type ProjectAction = "refresh" | "remove";
 export type NavThread = {
   key: string;
   id?: string;
   live?: string;
   title: string;
   favorite: boolean;
-  archived?: boolean;
   selected: boolean;
   activity?: "busy" | "approval";
 };
@@ -29,7 +28,6 @@ export type NavProject = {
   catalogLoaded: boolean;
   hasMore: boolean;
   expanded: boolean;
-  archivedView?: boolean;
   rows: NavThread[];
 };
 type NavProps = {
@@ -316,12 +314,7 @@ function ThreadActivity({
   );
 }
 
-const projectItems = (archived: boolean): MenuItem<ProjectAction>[] => [
-  {
-    action: "archives",
-    label: archived ? tr("返回会话列表") : tr("查看已归档会话"),
-    mark: archived ? "↶" : "⇩",
-  },
+const projectItems = (): MenuItem<ProjectAction>[] => [
   { action: "refresh", label: tr("刷新会话"), mark: "↻" },
   { action: "remove", label: tr("从桌面移除"), mark: "−" },
 ];
@@ -407,7 +400,7 @@ export function WorkbenchNav({
                   label={tr("管理项目 ") + p.label}
                   menuLabel={tr("项目操作")}
                   test={"project-menu-" + p.id}
-                  items={projectItems(!!p.archivedView)}
+                  items={projectItems()}
                   onAction={(action) => onProjectAction(p.id, action)}
                   content={(triggers) => (
                     <>
@@ -444,15 +437,9 @@ export function WorkbenchNav({
               <div id={panel} hidden={!p.expanded}>
                 {p.expanded && (
                   <>
-                    {p.archivedView && (
-                      <p className="nav-archived-caption">{tr("已归档会话")}</p>
-                    )}
                     <div
                       className="thread-list"
-                      aria-label={
-                        p.label +
-                        (p.archivedView ? tr(" 的已归档会话") : tr(" 的会话"))
-                      }
+                      aria-label={p.label + tr(" 的会话")}
                       aria-busy={p.loading || undefined}
                     >
                       {p.rows.map((t) => {
@@ -501,7 +488,6 @@ export function WorkbenchNav({
                               <ThreadMenu
                                 title={t.title}
                                 favorite={t.favorite}
-                                archived={t.archived}
                                 content={row}
                                 onAction={(action) =>
                                   onThreadAction(p.id, t.key, action)
@@ -517,9 +503,7 @@ export function WorkbenchNav({
                         <p className="sidebar-empty">
                           {p.loading && !p.catalogLoaded
                             ? tr("正在读取会话…")
-                            : p.archivedView
-                              ? tr("没有归档会话")
-                              : tr("还没有可见会话")}
+                            : tr("还没有可见会话")}
                         </p>
                       )}
                       {p.hasMore && (

@@ -759,28 +759,34 @@ try {
   const pid = await project();
   const threadMenu = () =>
     nav().getByRole("button", { name: /整理会话 .*QA request review/ });
+  const archives = async () => {
+    await by("settings").click();
+    await page.locator('[aria-controls="cba-settings-panel-archives"]').click();
+    await by("settings-archive-project").selectOption(pid);
+  };
   await threadMenu().click();
   await page.getByRole("menuitem", { name: "归档会话", exact: true }).click();
   await by("thread-" + tid).waitFor({ state: "hidden" });
+  await archives();
+  await by("settings-archive-open").click();
+  await by("archived-readonly").waitFor();
   await app.close();
   app = undefined;
   await launch();
-  // The continuity feature should reopen read-only history without additional
-  // project, row, or menu navigation.
+  // Reopen an explicitly viewed archive read-only without inserting its row
+  // into the ordinary sidebar or switching that project to archive mode.
   await by("archived-readonly").waitFor();
-  await by("thread-" + tid).waitFor();
+  assert.equal(await by("thread-" + tid).count(), 0);
   await page
     .getByText("QA approved file was updated.", { exact: true })
     .waitFor();
   assert(await input().isDisabled());
   await shot("08a-cold-restart-directly-restored-archive-view");
-  await threadMenu().click();
-  await page.getByRole("menuitem", { name: "恢复会话", exact: true }).click();
+  await archives();
+  await by("settings-archive-restore").click();
+  await by("settings-archive-restore").waitFor({ state: "hidden" });
+  await page.keyboard.press("Escape");
   await by("archived-readonly").waitFor({ state: "hidden" });
-  await by("project-menu-" + pid).click();
-  await page
-    .getByRole("menuitem", { name: "返回会话列表", exact: true })
-    .click();
   await by("thread-" + tid).click();
   await type(restoredDraft);
   await by("send").click();

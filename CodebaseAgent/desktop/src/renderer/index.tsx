@@ -67,7 +67,6 @@ import { UsagePanel } from "./UsagePanel";
 import { ManageSiwcUsage } from "./rich";
 import {
   appendThreadPages,
-  catalogKey,
   Epochs,
   refreshThreadPages,
   THREAD_PAGE_SIZE,
@@ -1565,7 +1564,6 @@ function App() {
     [expandedProjects, setExpandedProjects] = useState<Set<string>>(
       () => new Set(),
     ),
-    [archiveTabs, setArchiveTabs] = useState<Record<string, boolean>>({}),
     [removal, setRemoval] = useState<{ id: string; label: string } | null>(
       null,
     ),
@@ -1663,7 +1661,6 @@ function App() {
     synchronizeCatalog = useRef<() => Promise<void>>(async () => {}),
     pendingArchiveProbe = useRef<string | null>(null);
   liveSelection.current = { pid, sel, settingsRoute, reviews, dlg };
-  const archiveView = (id: string) => !!archiveTabs[id];
   const viewRefs = useRef(views);
   viewRefs.current = views;
   const recentView = useRef(new Map<string, string>());
@@ -1676,9 +1673,9 @@ function App() {
       else next.delete(id);
       return next;
     });
-  const selectView = (projectId: string, key: string) => {
+  const selectView = (projectId: string, key: string, remember = true) => {
     setProjectExpanded(projectId, true);
-    recentView.current.set(projectId, key);
+    if (remember) recentView.current.set(projectId, key);
     select(key);
   };
   const locks = useRef(new Set<string>()),
@@ -1696,9 +1693,7 @@ function App() {
   const v = views[sel],
     p = projects.find((p) => p.id === pid),
     catalogTitle = v?.tid
-      ? pages[catalogKey(v.pid, v.archiveState === "archived")]?.threads.find(
-          (thread) => thread.id === v.tid,
-        )?.title
+      ? pages[v.pid]?.threads.find((thread) => thread.id === v.tid)?.title
       : undefined,
     visibleView =
       v && !v.label && catalogTitle ? { ...v, label: catalogTitle } : v;
@@ -1870,17 +1865,31 @@ function App() {
     pageRefs.current = next;
     setPages(next);
   };
-  const invalidateLists = (id: string) => {
-    const keys = [catalogKey(id, false), catalogKey(id, true)];
-    keys.forEach((k) => {
-      catalogEpoch.current.invalidate(k);
-      listFlights.current.delete(k);
-      refreshingAt.current.delete(k);
-    });
+  const invalidateList = (id: string) => {
+    catalogEpoch.current.invalidate(id);
+    listFlights.current.delete(id);
+    refreshingAt.current.delete(id);
     setPendingPages((old) => {
       const next = { ...old };
-      for (const k of keys) delete next[k];
+      delete next[id];
       return next;
+    });
+  };
+  const removeActiveRow = (id: string, tid: string) => {
+    // Invalidate pre-mutation replies before removing the stale row. Keeping
+    // the rest of the page preserves active entries and pagination depth.
+    invalidateList(id);
+    updatePages((old) => {
+      const data = old[id];
+      return data
+        ? {
+            ...old,
+            [id]: {
+              ...data,
+              threads: data.threads.filter((row) => row.id !== tid),
+            },
+          }
+        : old;
     });
   };
   const canReadProject = (id: string) =>
@@ -1890,14 +1899,11 @@ function App() {
     return () =>
       canReadProject(id) && (projectLifecycle.current.get(id) || 0) === value;
   };
-  const page = async (
-    id: string,
-    offset = 0,
-    archived = false,
-    quiet = false,
-  ) => {
+  // The workbench owns only the active list. SettingsArchives owns its
+  // separately scoped archive query, including paging and invalidation.
+  const page = async (id: string, offset = 0, quiet = false) => {
     if (!canReadProject(id)) return;
-    const key = catalogKey(id, archived);
+    const key = id;
     if (listFlights.current.has(key)) return;
     const current = catalogEpoch.current.begin(key);
     const valid = () => current() && canReadProject(id);
@@ -1906,7 +1912,7 @@ function App() {
     setPendingPages((ps) => ({ ...ps, [key]: true }));
     try {
       const read = (cursor: number) =>
-        api.threads(id, cursor, THREAD_PAGE_SIZE, archived);
+        api.threads(id, cursor, THREAD_PAGE_SIZE, false);
       const next = offset
         ? await read(offset)
         : await refreshThreadPages(
@@ -1936,7 +1942,7 @@ function App() {
     setProjectExpanded(id, open);
     // First open and reopening are explicit title-page requests; do not
     // navigate, reload the conversation, or stop a running session.
-    if (open) void page(id, 0, archiveView(id));
+    if (open) void page(id);
   };
   const readArchiveState = async (id: string, key: string) => {
     const view = viewRefs.current[key];
@@ -1955,6 +1961,13 @@ function App() {
     try {
       const archiveState = await api.archiveState(id, tid);
       if (!current() || !valid()) return false;
+      if (
+        archiveState === "archived" &&
+        pageRefs.current[id]?.threads.some((row) => row.id === tid)
+      ) {
+        removeActiveRow(id, tid);
+        void page(id, 0, true);
+      }
       patchView(key, (old) =>
         old.tid === tid && old.archiveState !== archiveState
           ? { ...old, archiveState }
@@ -1967,14 +1980,10 @@ function App() {
       return false;
     }
   };
-  const refreshProject = (
-    id: string,
-    archived = archiveView(id),
-    force = false,
-  ) => {
-    const last = refreshingAt.current.get(catalogKey(id, archived)) || 0;
+  const refreshProject = (id: string, force = false) => {
+    const last = refreshingAt.current.get(id) || 0;
     if (!force && Date.now() - last < 1250) return;
-    void page(id, 0, archived);
+    void page(id);
     const selected = liveSelection.current;
     if (selected.pid === id && !historyBusy[selected.sel]) {
       patchView(selected.sel, (old) =>
@@ -2035,14 +2044,13 @@ function App() {
       )
         known.catalog = { value: stamp.catalog, confirmed: sameCatalog };
       if (!id || liveSelection.current.pid !== id || !stillRegistered()) return;
-      const archived = archiveView(id);
-      const key = catalogKey(id, archived);
+      const key = id;
       const previousProject = known.projects.get(key);
       const sameProject = stamp.project === previousProject?.value;
       if (
         !(sameProject && previousProject?.confirmed) &&
         !listFlights.current.has(key) &&
-        (await page(id, 0, archived, true)) &&
+        (await page(id, 0, true)) &&
         stillRegistered()
       ) {
         known.projects.set(key, {
@@ -2095,11 +2103,11 @@ function App() {
     draftKey?: string,
   ) => {
     setPid(pr.id);
-    if (forceNew) setArchiveTabs((old) => ({ ...old, [pr.id]: false }));
     const last = recentView.current.get(pr.id);
+    const previous = last ? viewRefs.current[last] : undefined;
     const v =
-      !forceNew && last && viewRefs.current[last]
-        ? viewRefs.current[last]
+      !forceNew && previous && previous.archiveState !== "archived"
+        ? previous
         : blankFor(pr.id, draftKey);
     setViews((old) => ({ ...old, [v.key]: old[v.key] || v }));
     selectView(pr.id, v.key);
@@ -2109,7 +2117,6 @@ function App() {
   const newThread = () => {
     if (!p) return;
     const key = navigateProject(p, true);
-    if (archiveView(p.id)) refreshProject(p.id, false, true);
     setFocusConversation((old) => ({
       key,
       revision: (old?.revision || 0) + 1,
@@ -2302,7 +2309,7 @@ function App() {
     );
   }, [ui.uiFontSize, ui.codeFontSize]);
   useEffect(() => {
-    if (pid) refreshProject(pid, archiveView(pid), true);
+    if (pid) refreshProject(pid, true);
   }, [pid]);
   useEffect(() => {
     const focus = () => {
@@ -2312,7 +2319,7 @@ function App() {
     };
     window.addEventListener("focus", focus);
     return () => window.removeEventListener("focus", focus);
-  }, [pid, archiveTabs, historyBusy, isAdd, hydrated]);
+  }, [pid, historyBusy, isAdd, hydrated]);
   useEffect(() => {
     if (!hydrated) return;
     let stopped = false;
@@ -2564,11 +2571,7 @@ function App() {
           }
           setReviews(false);
         }
-        refreshProject(
-          q.id,
-          fromComposer && inOriginalView ? false : archiveView(q.id),
-          true,
-        );
+        refreshProject(q.id, true);
       }
     } catch (e) {
       if (settingsPick) settingsPick.failed();
@@ -2595,7 +2598,7 @@ function App() {
         (v.tid === id || (v.sid && live(v.sid).thread === id)),
     );
     const key = known?.key || byThread(proj.id, id);
-    selectView(proj.id, key);
+    selectView(proj.id, key, !archived && known?.archiveState !== "archived");
     if (known?.sid && live(known.sid).status !== "closed") return true;
     const valid = knownLifetime(proj.id);
     const current = stateEpoch.current.begin(byThread(proj.id, id));
@@ -2624,10 +2627,6 @@ function App() {
           ? h.archiveState || (archived ? "archived" : "active")
           : x.archiveState,
       }));
-      if (startup && current() && h.archiveState === "archived") {
-        setArchiveTabs((old) => ({ ...old, [proj.id]: true }));
-        void page(proj.id, 0, true);
-      }
       return true;
     } catch (e) {
       if (valid() && current()) {
@@ -2682,7 +2681,7 @@ function App() {
     const pr = projects.find((row) => row.id === id);
     if (!pr) return;
     const key = navigateProject(pr, true);
-    refreshProject(id, false, true);
+    refreshProject(id, true);
     setFocusConversation((old) => ({
       key,
       revision: (old?.revision || 0) + 1,
@@ -2978,7 +2977,9 @@ function App() {
             : "unavailable",
           error: "",
         }));
-        void page(origin.pid, 0, archiveView(origin.pid));
+        if (/thread_archived/.test(raw))
+          removeActiveRow(origin.pid, origin.tid);
+        void page(origin.pid);
       } else
         patchView(k, (o) => ({
           ...o,
@@ -3403,28 +3404,12 @@ function App() {
           setReviews(false);
         }
       }
-      invalidateLists(id);
-      // Retain visible pagination while the genuine mutation moves this row
-      // between lists, removing the old entry immediately.
-      updatePages((old) => {
-        const from = catalogKey(id, !archive),
-          data = old[from];
-        return data
-          ? {
-              ...old,
-              [from]: {
-                ...data,
-                threads: data.threads.filter((t) => t.id !== tid),
-              },
-            }
-          : old;
-      });
-      void page(id, 0, false);
-      if (archiveView(id) || pageRefs.current[catalogKey(id, true)])
-        void page(id, 0, true);
+      if (archive) removeActiveRow(id, tid);
+      else invalidateList(id);
+      void page(id);
       setCatalogNotice(
         archive
-          ? "会话已归档，可从项目菜单查看并恢复。"
+          ? "会话已归档，可在「设置 → 已归档会话」中恢复。"
           : "会话已恢复，可在项目会话列表继续。",
       );
       requestAnimationFrame(() => {
@@ -3474,7 +3459,7 @@ function App() {
     setRemoveError("");
     // Ignore old results as soon as the removal is attempted. If it fails,
     // refetch the lists; never make optimistic filesystem or session changes.
-    invalidateLists(id);
+    invalidateList(id);
     try {
       const next = await api.removeProject(id);
       removedProjects.current.add(id);
@@ -3482,7 +3467,7 @@ function App() {
         id,
         (projectLifecycle.current.get(id) || 0) + 1,
       );
-      invalidateLists(id);
+      invalidateList(id);
       const deletedKeys = new Set(
         Object.values(viewRefs.current)
           .filter((v) => v.pid === id)
@@ -3499,15 +3484,9 @@ function App() {
       recentView.current.delete(id);
       setProjectExpanded(id, false);
       setArchiveFailure((old) => (old?.projectId === id ? null : old));
-      setArchiveTabs((old) => {
-        const copy = { ...old };
-        delete copy[id];
-        return copy;
-      });
       updatePages((old) => {
         const copy = { ...old };
-        delete copy[catalogKey(id, false)];
-        delete copy[catalogKey(id, true)];
+        delete copy[id];
         return copy;
       });
       setProjects(next);
@@ -3538,8 +3517,7 @@ function App() {
     } finally {
       removing.current = null;
       setRemoveBusy(false);
-      if (!removedProjects.current.has(id))
-        refreshProject(id, archiveView(id), true);
+      if (!removedProjects.current.has(id)) refreshProject(id, true);
     }
   };
   const threadAction = (
@@ -3568,13 +3546,14 @@ function App() {
       };
     });
   };
-  const sideRows = (proj: Project, archived = false) => {
-    const owned = archived
-        ? []
-        : Object.values(views).filter(
-            (v) =>
-              v.pid === proj.id && v.sid && live(v.sid).status !== "closed",
-          ),
+  const sideRows = (proj: Project) => {
+    const owned = Object.values(views).filter(
+        (v) =>
+          v.pid === proj.id &&
+          v.archiveState !== "archived" &&
+          v.sid &&
+          live(v.sid).status !== "closed",
+      ),
       seen = new Set(owned.map((v) => v.tid || live(v.sid!).thread));
     return [
       ...owned.map((v) => ({
@@ -3583,7 +3562,7 @@ function App() {
         title: v.label || live(v.sid!).title || "新对话",
         live: v.sid,
       })),
-      ...(pages[catalogKey(proj.id, archived)]?.threads || [])
+      ...(pages[proj.id]?.threads || [])
         .filter((t) => !seen.has(t.id))
         .map((t) => ({
           key: byThread(proj.id, t.id),
@@ -3596,7 +3575,6 @@ function App() {
         const k = byThread(proj.id, row.id);
         return {
           ...row,
-          archived,
           title: row.title,
           favorite: ui.favoriteThreads?.includes(k) || false,
         };
@@ -3609,7 +3587,7 @@ function App() {
       selectView(proj.id, row.key);
       dialog("");
       if (window.innerWidth <= 750) openNav(false);
-    } else void openHistorical(proj, row.id, row.title, row.archived);
+    } else void openHistorical(proj, row.id, row.title);
   };
   useEffect(() => {
     if (
@@ -3660,18 +3638,15 @@ function App() {
       }
       const known = matching[0];
       if (known?.key === liveSelection.current.sel) return;
-      const activeRow = pageRefs.current[
-        catalogKey(projectId, false)
-      ]?.threads.find((row) => row.id === threadId);
-      const archivedRow = pageRefs.current[
-        catalogKey(projectId, true)
-      ]?.threads.find((row) => row.id === threadId);
+      const activeRow = pageRefs.current[projectId]?.threads.find(
+        (row) => row.id === threadId,
+      );
       // Normal local history navigation: no resume, approval, or execution.
       void openHistorical(
         project,
         threadId,
-        known?.label || activeRow?.title || archivedRow?.title || "",
-        known?.archiveState === "archived" || (!activeRow && !!archivedRow),
+        known?.label || activeRow?.title || "",
+        known?.archiveState === "archived",
       );
     };
     const schedule = () => {
@@ -3762,8 +3737,7 @@ function App() {
           <WorkbenchNav
             activeId={pid}
             projects={projects.map((pr) => {
-              const archivedView = archiveView(pr.id),
-                key = catalogKey(pr.id, archivedView);
+              const key = pr.id;
               return {
                 id: pr.id,
                 label: ui.projectLabels?.[pr.id] || pr.name,
@@ -3771,28 +3745,26 @@ function App() {
                 catalogLoaded: pages[key] !== undefined,
                 hasMore: pages[key]?.nextOffset != null,
                 expanded: expandedProjects.has(pr.id),
-                archivedView,
-                rows: (expandedProjects.has(pr.id)
-                  ? sideRows(pr, archivedView)
-                  : []
-                ).map((r) => {
-                  const state = r.live ? live(r.live) : null;
-                  return {
-                    ...r,
-                    selected:
-                      v?.key === r.key ||
-                      (!!r.id &&
-                        v?.pid === pr.id &&
-                        (v?.tid === r.id ||
-                          (!!v?.sid && live(v.sid).thread === r.id))),
-                    activity: state?.asks.length
-                      ? "approval"
-                      : state?.status === "running" ||
-                          state?.status === "finishing"
-                        ? "busy"
-                        : undefined,
-                  };
-                }),
+                rows: (expandedProjects.has(pr.id) ? sideRows(pr) : []).map(
+                  (r) => {
+                    const state = r.live ? live(r.live) : null;
+                    return {
+                      ...r,
+                      selected:
+                        v?.key === r.key ||
+                        (!!r.id &&
+                          v?.pid === pr.id &&
+                          (v?.tid === r.id ||
+                            (!!v?.sid && live(v.sid).thread === r.id))),
+                      activity: state?.asks.length
+                        ? "approval"
+                        : state?.status === "running" ||
+                            state?.status === "finishing"
+                          ? "busy"
+                          : undefined,
+                    };
+                  },
+                ),
               };
             })}
             opening={isAdd || removeBusy}
@@ -3801,53 +3773,42 @@ function App() {
               if (!pr) return;
               if (id === pid) {
                 setProjectExpanded(id, true);
-                refreshProject(id, archiveView(id), true);
+                refreshProject(id, true);
               } else navigateProject(pr);
             }}
             onToggleProject={toggleProject}
             onThread={(id, key) => {
               const pr = projects.find((x) => x.id === id);
               if (pr) {
-                const row = sideRows(pr, archiveView(id)).find(
-                  (x) => x.key === key,
-                );
+                const row = sideRows(pr).find((x) => x.key === key);
                 if (row) goRow(pr, row);
               }
             }}
             onThreadAction={(id, key, action) => {
               const pr = projects.find((x) => x.id === id);
               if (pr) {
-                const row = sideRows(pr, archiveView(id)).find(
-                  (x) => x.key === key,
-                );
+                const row = sideRows(pr).find((x) => x.key === key);
                 if (row) threadAction(id, row.id, row.title, action);
               }
             }}
             onProjectAction={(id, action) => {
               if (action === "refresh") {
                 void discoverProjects(true);
-                refreshProject(id, archiveView(id), true);
+                refreshProject(id, true);
               } else {
                 const pr = projects.find((x) => x.id === id);
                 if (!pr) return;
-                if (action === "archives") {
-                  const archived = !archiveView(id);
-                  setProjectExpanded(id, true);
-                  setArchiveTabs((old) => ({ ...old, [id]: archived }));
-                  openNav(true);
-                  void page(id, 0, archived);
-                } else askRemove(id, ui.projectLabels?.[id] || pr.name);
+                askRemove(id, ui.projectLabels?.[id] || pr.name);
               }
             }}
             onMore={(id) => {
-              const archived = archiveView(id),
-                offset = pages[catalogKey(id, archived)]?.nextOffset;
-              if (offset != null) void page(id, offset, archived);
+              const offset = pages[id]?.nextOffset;
+              if (offset != null) void page(id, offset);
             }}
             onOpen={() => void add()}
             onRefreshProjects={() => {
               void discoverProjects(true);
-              if (pid) refreshProject(pid, archiveView(pid), true);
+              if (pid) refreshProject(pid, true);
             }}
             onNew={newThread}
             onSearch={openSearch}
@@ -4144,7 +4105,7 @@ function App() {
         >
           {archiveFailure && !inlineArchiveFailure
             ? archiveFailure.text
-            : catalogNotice}
+            : tr(catalogNotice)}
           <IB
             n="close"
             label={
@@ -4258,9 +4219,9 @@ function App() {
           projects={projects.filter((p) => canReadProject(p.id))}
           close={() => dialog("")}
           open={(project, row) => {
-            const existing = sideRows(project, row.archived).find(
-              (item) => item.id === row.id,
-            );
+            const existing =
+              !row.archived &&
+              sideRows(project).find((item) => item.id === row.id);
             if (existing) goRow(project, existing);
             else void openHistorical(project, row.id, row.title, row.archived);
           }}
@@ -4334,8 +4295,8 @@ function App() {
                     ),
                   ),
                 );
+                removeActiveRow(projectId, threadId);
                 void page(projectId);
-                void page(projectId, 0, true);
               }}
             />
           }
