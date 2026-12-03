@@ -211,3 +211,38 @@ Auto非模态和取消：`automatic_review_is_nonmodal_and_does_not_consume_fore
 `display_messages::report_input_feedback` 将输入失败即时投影到公共消息区；`rejected_input_is_a_public_message_and_preserves_the_draft`、`scoped_feedback_long_input_error_has_a_visible_and_scrollable_full_text_route`覆盖草稿保留及长错误阅读。`retired_observation_keys_leave_conversation_and_draft_unchanged`覆盖宽窄正文与退役按键；`recovery_actions_remain_public_without_a_diagnostic_panel`覆盖恢复提示不随重绘重复。
 
 `TuiState::escape_cancels_turn`向EventReader发布前台归属；`rapid_completion_escape_waits_for_foreground_ownership`、`skills_escape_closes_foreground_before_cancelling_turn`和`rapid_settings_escape_is_ordered_and_never_cancels_the_active_turn`覆盖快速候选/设置关闭、草稿保留及下一Esc取消。主对话分段仍由`timeline_segment_tests.rs`覆盖，该文件不是退役诊断时间线。
+
+
+## 长历史增量布局
+
+对应规则：CV-009 / 历史阅读、选择与显示缓存。2026-12-03 的同机隔离测量，基线生产代码 `e4358d8`；两边使用相同的 `performance_tests::large_history_tui_benchmark`（含本次新增末尾预览更新测量），不是拿旧 Windows 测量作优化分母。
+
+### 选择与边界
+
+- 基线事实：稳态只绘制可见行，但任何消息变化都会复制所有缓存行、重建全部复制坐标和动画几何。10k轮追加/流式更新重复消耗约180–225ms，稳态约0.2ms，瓶颈不在终端的可见行绘制。
+- implementation：`rendering.rs::update_conversation_viewport` 按同宽、消息ID及revision保留不变前缀；`CachedMessageLayout::end_row`标出完整消息边界，重建只从该边界开始。`selection.rs::CopyDocument::replace_suffix`复用原列优先表格复制规则，空的present行仍参与硬换行；动画后缀也不截断同一消息组。`conversation.rs::group_for_message`在已持有消息时直接查原组别，避免冷布局再逐消息扫描ID。无新增依赖/事实来源/模型或持久化改动。
+- 未做虚拟化、分页恢复、History瘦身、新搜索或复制行为；冷恢复、全宽重排和更改很早的消息仍可能处理完整历史。不关闭“超大历史TUI增量/按需布局优化”Deferred，也不宣称整个后续范围已完成。
+
+### 成熟实现对照
+
+- [Codex transcript layout](https://github.com/openai/codex/blob/89461ea6833832b0551ce24ee32205824d5c108d/codex-rs/tui/src/transcript_view/layout.rs)，本机只读源码 `89461ea`，Apache-2.0：按entry/版本/宽度复用TextLayout，测量与绘制共享布局，阅读源锚点独立于可见行。借用“不可变历史与可变尾部分开”的原则，不复制其源码或直接替换CBA的复制/选区模型。
+- [OpenCode session](https://github.com/anomalyco/opencode/blob/cbe71595e1f370ff91b3081872b96bbe56519c41/packages/tui/src/routes/session/index.tsx)，本机只读源码 `cbe7159`，MIT：OpenTUI/Solid按尾部先挂载、接近顶部再补前段并保留位置。与CBA的Ratatui精确全历史行数及复制坐标契约不同，本波不直接迁入。
+- [Ratatui Paragraph 0.30.2](https://docs.rs/ratatui/0.30.2/ratatui/widgets/struct.Paragraph.html)与[0.30说明](https://ratatui.rs/highlights/v030/)：CBA锁定0.30.2；容器Layout缓存与会话文本缓存不是同一件事，未为解决本问题切换库或开启无关feature。以上为代码/官方文档依据，不是这些产品的本机体验测评。
+
+### 同机前后量级
+
+Apple M4、16GiB、macOS26.5.2、Rust1.93.1、release；独立target，编译后在无团队高负载的窗口顺序运行。每版3次独立进程，表格为每次操作p50的中位数（毫秒），不是90次原始样本的合并p50。数据生成、样本数及120×40/80×40/160×40窗口见基准指南；冷绘每进程1次，文件缓存通常已热。
+
+| 回合 | cold draw 前→后 | 追加 前→后 | 流式末尾 前→后 | resize 前→后 |
+| --- | --- | --- | --- | --- |
+| 500 | 53.433→60.750 | 8.712→0.191 | 8.941→0.194 | 41.738→41.353 |
+| 5,000 | 436.320→408.936 | 93.744→0.210 | 96.122→0.205 | 471.024→443.311 |
+| 10,000 | 991.881→803.135 | 183.029→0.401 | 203.611→0.250 | 1181.705→889.495 |
+
+10k追加的每轮p50范围为181.56–184.05→0.253–0.567ms，流式196.19–225.56→0.222–0.255ms；候选三次报告的p95最大值分别0.749/0.751ms。稳态0.211→0.282ms、滚动0.252→0.296ms，差异低于0.1ms，不据此宣称稳态更快。500轮冷绘波动53.18–71.57→55.36–62.72ms，不保证冷绘每次改善；10k resize仍可超过1s。选择500/5000条普通文本的独立基准通过，候选5000条快照约0.461ms、缓存拖动p50约0.236ms，仅1/20样本，不作总体延迟保证。
+
+### 正确性与真实入口
+
+- 新增 `layout_cache_tests` 5条：不变前缀行/复制cells分配保留（基线红→候选绿）；Unicode/Markdown表格/空组/耗时/增删改/宽度循环与强制重排逐项等价；空present前缀；选择快照冻结与释放回当前revision；中段插入与删除序列。既有TUI定向suite 517通过、11个opt-in忽略，未将被忽略的真实服务测试记为已测。
+- 正常release CLI以独立HOME、隔离工作区和合成5,000轮合法JSONL，通过 `--resume` 在macOS PTY启动。实际Crossterm路径核查尾部5000、Ctrl+Home首轮0001、PageDown、Ctrl+End、120→80→120列、中文草稿保留、Ctrl+Q退出码0；无模型请求，无用户配置/历史/剪贴板读写。
+- TestBackend涵盖真实布局、样式、字格和buffer差异，不涵盖终端I/O；PTY补充正常入口和输入/恢复路径，不是人工Terminal.app视觉、系统IME或系统剪贴板验收。未测Windows/Linux原生终端、峰值内存、超长单条回答和全部工具详情展开，不外推用户设备卡顿或模型延迟。原始合成日志与PTY字节记录保留在本任务本地verification证据，不入Git。

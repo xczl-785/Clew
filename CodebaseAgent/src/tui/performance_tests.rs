@@ -112,7 +112,20 @@ fn large_history_tui_benchmark() {
             visible.contains(&format!("ENDMARKER{}", turns - 1)),
             "benchmark must render the real tail"
         );
-        for operation in ["steady_draw", "scroll_draw", "append_draw"] {
+        for operation in [
+            "steady_draw",
+            "scroll_draw",
+            "append_draw",
+            "stream_tail_draw",
+        ] {
+            let preview = (operation == "stream_tail_draw").then(|| {
+                state.conversation.push_message(
+                    MessagePresentation::Agent,
+                    "Agent",
+                    "",
+                    DeliveryState::Preview,
+                )
+            });
             let mut samples = Vec::new();
             for index in 0..if operation == "append_draw" { 8 } else { 30 } {
                 if operation == "scroll_draw" {
@@ -123,6 +136,16 @@ fn large_history_tui_benchmark() {
                     state
                         .conversation
                         .push(format!("You\nadditional message {index}"));
+                }
+                if let Some(preview) = preview {
+                    state.conversation.replace_body(
+                        preview,
+                        &format!(
+                            "## Streaming\n\n{}",
+                            "中文 e\u{301} 👩‍💻 text ".repeat(index + 1)
+                        ),
+                        DeliveryState::Preview,
+                    );
                 }
                 let started = Instant::now();
                 terminal.draw(|frame| draw(frame, &mut state)).unwrap();
