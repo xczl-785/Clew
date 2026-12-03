@@ -1034,20 +1034,12 @@ function routes() {
       await store.saveUI(ui);
       syncWindowCaption?.();
     },
-    browserPreviewOpen: (key) => {
-      const owner = modelSettingsWindow(),
-        document = workbenchDocument;
-      const p = project(key);
-      return browserPreviews.open(owner, document, p.id, () => {
-        if (document !== workbenchDocument || !readyWorkbenchWindow(owner))
-          return false;
-        try {
-          return sameProject(p.path, project(p.id).path);
-        } catch {
-          return false;
-        }
-      });
-    },
+    browserPreviewOpen: (key) =>
+      browserPreviews.open(
+        modelSettingsWindow(),
+        workbenchDocument,
+        project(key).id,
+      ),
     browserPreviewNavigate: (id, action, address) =>
       browserPreviews.navigate(workbenchDocument, id, action, address),
     browserPreviewPresent: (id, bounds, escape) =>

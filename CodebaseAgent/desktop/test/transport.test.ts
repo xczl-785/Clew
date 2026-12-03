@@ -21,6 +21,7 @@ import {
 import {
   allowedPreviewRequest,
   previewAddress,
+  publicPreviewIP,
 } from "../src/main/browser-preview-url.ts";
 import { checkedWebLink } from "../src/main/web-link.ts";
 import { sameProject } from "../src/main/identity.ts";
@@ -88,37 +89,81 @@ test("repository identity supports canonical Windows drive/UNC forms, rejects fo
   assert(!sameProject(p`C:\Repo`, p`C:\repo`, "win32"));
   assert(!sameProject("/A", "/a", "darwin"));
 });
-test("browser preview accepts only explicit loopback sites and local web requests", () => {
-  for (const [input, expected] of [
-    [
-      "http://localhost:5173/items?q=one#more",
-      "http://localhost:5173/items?q=one#more",
-    ],
-    ["https://[::1]:4443/", "https://[::1]:4443/"],
-    ["http://127.1.2.3:8888/test", "http://127.1.2.3:8888/test"],
-  ])
-    assert.equal(previewAddress(input)?.href, expected);
-  for (const value of [
-    "http://localhost.example.invalid/",
-    "http://example.invalid/localhost",
-    "http://user:password@127.0.0.1",
-    "http://localhost@external.invalid/",
-    "http://192.168.0.1/",
-    "http://0.0.0.0/",
-    "http://[::ffff:127.0.0.1]/",
+test("browser preview classifies local and public secure URLs without private destinations or plaintext public requests", () => {
+  for (const [candidate, zone] of [
+    ["http://localhost:5173/items?q=one#more", "local"],
+    ["https://[::1]:4443/", "local"],
+    ["http://127.1.2.3:8888/test", "local"],
+    ["https://example.org/path?q=1#two", "public"],
+    ["https://www.iana.org/", "public"],
+  ]) {
+    const result = previewAddress(candidate);
+    assert("url" in result, candidate);
+    assert.equal(result.url.href, candidate);
+    assert.equal(result.zone, zone);
+  }
+  for (const candidate of [
     "https://localhost:99999/",
     "http://localhost\\name",
     "localhost:8080",
+    "http://user:password@127.0.0.1",
+    "http://localhost@external.invalid/",
     "file:///tmp/",
     "javascript:void(0)",
     "ws://localhost:8888/",
     "mailto:sample@example.invalid",
   ])
-    assert.equal(previewAddress(value), null, value);
-  assert(allowedPreviewRequest("ws://localhost:5173/hmr"));
-  assert(allowedPreviewRequest("wss://[::1]:4443/socket"));
-  assert(!allowedPreviewRequest("wss://example.invalid/"));
-  assert(!allowedPreviewRequest("file:///private/fixture"));
+    assert.deepEqual(
+      previewAddress(candidate),
+      { problem: "address" },
+      candidate,
+    );
+  assert.deepEqual(previewAddress("http://example.org/"), {
+    problem: "insecure",
+  });
+  for (const destination of [
+    "192.168.0.1",
+    "0.0.0.0",
+    "home.lan",
+    "machine.local",
+    "login.internal",
+    "test.localhost",
+    "localhost.",
+    "[::ffff:127.0.0.1]",
+    "[fe80::1]",
+    "[fd00::1]",
+    "0xA000001",
+  ])
+    assert.deepEqual(
+      previewAddress("https://" + destination + "/"),
+      { problem: "private" },
+      destination,
+    );
+  for (const ip of [
+    "127.1.2.3",
+    "10.0.0.2",
+    "100.64.0.5",
+    "169.254.169.254",
+    "192.0.2.1",
+    "198.18.3.2",
+    "240.0.0.5",
+    "::1",
+    "fc00::1",
+    "::ffff:10.0.0.3",
+    "2001:db8::101",
+  ])
+    assert.equal(publicPreviewIP(ip), false, ip);
+  assert(publicPreviewIP("172.66.157.237"));
+  assert(publicPreviewIP("2606:4700:10::a29f:987"));
+  assert(allowedPreviewRequest("ws://localhost:5173/hmr", "local"));
+  assert(allowedPreviewRequest("wss://[::1]:4443/socket", "local"));
+  assert(allowedPreviewRequest("https://cdn.example.org/style.css", "public"));
+  assert(allowedPreviewRequest("wss://ws.example.org/socket", "public"));
+  assert(!allowedPreviewRequest("http://cdn.example.org/style.css", "public"));
+  assert(!allowedPreviewRequest("ws://ws.example.org/socket", "public"));
+  assert(!allowedPreviewRequest("https://example.org/", "local"));
+  assert(!allowedPreviewRequest("https://127.0.0.1/", "public"));
+  assert(!allowedPreviewRequest("file:///private/fixture", "public"));
 });
 test("external link only allows explicit web URLs without credentials, hidden controls or device schemes", () => {
   assert.equal(

@@ -64,7 +64,7 @@ Mac 阶段对照包括[项目和会话表单](evidence/codex-main-visual-stage3a
 
 - 右侧新标签页里的「终端」新建独立的用户本机 shell：Windows 走系统 PowerShell/ConPTY；macOS/Linux 走本机登录 shell（未设时退回 `/bin/sh`）。启动目录是当前项目对应的实际目录，包括单独登记的 worktree。不同会话和草稿各自保留标签；首次发送不替换草稿所属终端。保留内存中的最近 3,000 行回滚，切页、切会话、关闭工作区外框不会停止任务；× 直接关闭该终端并停止附着的程序，悬停和辅助文本提示后果；失败不移除标签。退出应用不恢复旧终端。没有 Agent 工具入口、远端终端、自动执行、跨客户端会话同步或终端内容持久化。独立的 Windows/Linux 验收状态见[终端证据](evidence/desktop-local-terminal.md)。
 
-- 「浏览器」独立打开一个本机开发预览页，初始不自动导航。提交完整 `http://` / `https://` 地址（localhost、127/8 或 [::1]，可含端口、路径、查询和锚点）；可点击、键入、滚动、后退、前进、刷新，地址根据实际页面更新，加载和拦截失败可从原标签恢复。切标签、切项目/会话、收起或打开设置/弹窗时隐藏而不重开，回来仍是原页面；标签、浏览历史和存储按工作区/会话及浏览器标签隔离，关闭或退出清理、不跨重启恢复。它是用户操作面，不是系统浏览器替代品或 Agent 工具；边界与复跑见[本机浏览器预览](evidence/desktop-browser-preview.md)。
+- 「浏览器」在新标签中提供用户手动操作的公开 HTTPS 预览和本机开发预览。地址显示实际载入的网页，可点击、键入、滚动、后退、前进与刷新。公网和本机开发地址须手动切换，当前页与其记录会由新网页会话替换；网站链接、重定向或资源不能替用户跨区。浏览资料独立于 Chrome、CBA 设置和其他标签；收起、切标签/项目/会话、打开设置/弹窗只隐藏，回来保留原页；关闭/退出释放，不跨重启恢复。无 Agent 操作、下载、弹窗或默认浏览器跳转。详细边界见[桌面契约](../contracts/DESKTOP_CONTRACT.md)与[网页预览复验](evidence/desktop-browser-preview.md)。
 
 **证据：** [右侧工作区](evidence/desktop-right-workspace.md)、[此前工作树审阅](evidence/codex-main-visual-stage4.md)、[读取只读边界](../../desktop/test/workspace-review.test.mjs)。
 

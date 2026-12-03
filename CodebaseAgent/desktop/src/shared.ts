@@ -371,6 +371,9 @@ export type BrowserPreviewState = {
   problem?:
     | "address"
     | "outside"
+    | "insecure"
+    | "private"
+    | "certificate"
     | "popup"
     | "download"
     | "load"

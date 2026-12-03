@@ -110,7 +110,11 @@ const origin = "http://127.0.0.1:" + port;
 const dead = createServer((_, res) => res.end("local service restored"));
 const deadPort = await listen(dead);
 await new Promise((resolve) => dead.close(resolve));
-let tls;
+let tls,
+  tlsPort,
+  tlsConnections = 0;
+const testPublic = process.env.CBA_BROWSER_TEST_PUBLIC === "1";
+const privateAlias = "cba-preview-private.invalid";
 const cases = [];
 const mark = (name) => {
   cases.push(name);
@@ -133,6 +137,9 @@ try {
       "--user-data-dir=" + f.userData,
       "--disable-background-timer-throttling",
       "--disable-renderer-backgrounding",
+      ...(testPublic
+        ? ["--host-resolver-rules=MAP " + privateAlias + " 127.0.0.1"]
+        : []),
     ],
     env: f.env,
     cwd: f.repo,
@@ -383,21 +390,25 @@ try {
   mark("back, forward, reload, hash/History API, and final redirected URL");
 
   for (const bad of [
-    "https://example.invalid/",
     "file:///preview-denied",
-    "http://localhost.example.invalid/",
     "http://127.0.0.1@example.invalid/",
     "http://demo:password@127.0.0.1:" + port + "/",
     "127.0.0.1:" + port,
   ]) {
     await go(bad);
-    await blocked(/仅支持本机预览/);
+    await blocked(/输入完整网址/);
     assert.equal((await visible())?.url, routed);
   }
+  await go("http://example.org/");
+  await blocked(/公网网站只支持 HTTPS/);
+  assert.equal((await visible())?.url, routed);
+  await go("https://169.254.169.254/");
+  await blocked(/已阻止访问内网/);
+  assert.equal((await visible())?.url, routed);
   // From an already committed page, all blocked actions keep the real page recoverable.
   // Keyboard submit clears accepted edits but preserves malformed input for correction.
   await guestClick(a.id, "outside");
-  await blocked(/已阻止跳转/);
+  await blocked(/已阻止网页跨公网与本机跳转/);
   assert.equal((await visible())?.url, routed);
   await guestClick(a.id, "popup");
   await blocked(/已阻止网页打开新窗口/);
@@ -427,7 +438,7 @@ try {
     "guest cannot enter top-level fullscreen",
   );
   await go(origin + "/outside-redirect");
-  await blocked(/已阻止跳转/);
+  await blocked(/已阻止网页跨公网与本机跳转/);
   await go(origin + "/auth");
   await blocked(/不支持浏览器认证/);
   const retry = "http://127.0.0.1:" + deadPort + "/offline";
@@ -437,7 +448,7 @@ try {
   await rb("刷新网页").click();
   await urlShows(retry);
   await alert.waitFor({ state: "hidden" });
-  if (process.env.CBA_BROWSER_TEST_TLS === "1") {
+  if (testPublic || process.env.CBA_BROWSER_TEST_TLS === "1") {
     const tlsDir = path.join(f.userData, "tls-test");
     await mkdir(tlsDir, { recursive: true });
     execFileSync(
@@ -468,9 +479,10 @@ try {
       },
       (_, res) => res.end("untrusted certificate must not load"),
     );
-    const tlsPort = await listen(tls);
+    tls.on("connection", () => tlsConnections++);
+    tlsPort = await listen(tls);
     await go("https://127.0.0.1:" + tlsPort + "/");
-    await blocked(/无法加载/);
+    await blocked(/HTTPS 证书无效或不受信任/);
     console.log(
       "PASS a real self-signed HTTPS endpoint is not trusted or bypassed",
     );
@@ -620,6 +632,129 @@ try {
   await right
     .getByRole("tab", { name: "新标签页", selected: true, exact: true })
     .waitFor();
+  if (testPublic) {
+    // One-off public HTTPS acceptance, no sign-in or production credential.
+    await launch(3);
+    await go(origin + "/web-device");
+    const local = await urlShows(origin + "/web-device");
+    await js(
+      local.id,
+      "document.cookie='isolated=local'; localStorage.setItem('owned', 'local'); true",
+    );
+    await go("https://www.iana.org/domains/");
+    const publicPage = await urlShows("https://www.iana.org/domains");
+    assert.notEqual(publicPage.id, local.id);
+    assert(publicPage.isolated);
+    assert.equal(publicPage.preferences.preload, undefined);
+    assert.equal(
+      await js(publicPage.id, "typeof require + '/' + typeof window.cba"),
+      "undefined/undefined",
+    );
+    assert.match(await js(publicPage.id, "document.title"), /Domain Name/);
+    assert.equal(
+      await rb("后退").isDisabled(),
+      true,
+      "local history cannot follow the tab into a public guest",
+    );
+    await until(
+      () =>
+        js(
+          publicPage.id,
+          "Array.from(document.styleSheets).some(s=>s.href?.startsWith('https://'))",
+        ),
+      "real public HTTPS stylesheet loaded",
+    );
+    await go("https://www.rfc-editor.org/");
+    assert.equal(
+      (await urlShows("https://www.rfc-editor.org/")).id,
+      publicPage.id,
+    );
+    assert.equal(
+      await rb("后退").isEnabled(),
+      true,
+      "one public guest retains its own history",
+    );
+    // IANA's CSP does not allow arbitrary connect-src requests; verify the
+    // CDN from a neutral public page whose own policy allows this stylesheet.
+    const publicAsset = await js(
+      publicPage.id,
+      `new Promise(resolve=>{ const css = document.createElement("link");
+        css.rel="stylesheet";
+        css.href="https://cdn.jsdelivr.net/npm/normalize.css@8.0.1/normalize.css";
+        css.onload=()=>resolve(true); css.onerror=()=>resolve(false);
+        document.head.append(css);
+      })`,
+    );
+    assert.equal(
+      publicAsset,
+      true,
+      "cross-origin HTTPS CDN stylesheet receives a usable response",
+    );
+    const initialConnections = tlsConnections;
+    const initialLocal = requests.filter(
+      (route) => route === "/deny-from-public",
+    ).length;
+    const literal = "https://127.0.0.1:" + tlsPort + "/deny-from-public";
+    const alias =
+      "https://" + privateAlias + ":" + tlsPort + "/deny-from-public";
+    for (const url of [literal, alias]) {
+      const failed = await js(
+        publicPage.id,
+        `fetch(${JSON.stringify(url)}, {mode:"no-cors"}).then(()=>false,()=>true)`,
+      );
+      assert.equal(failed, true);
+    }
+    const wss = alias.replace("https:", "wss:");
+    assert.equal(
+      await js(
+        publicPage.id,
+        `new Promise(resolve => {
+        const ws = new WebSocket(${JSON.stringify(wss)});
+        ws.onerror = () => resolve(true);
+        ws.onopen = () => { ws.close(); resolve(false); };
+      })`,
+      ),
+      true,
+    );
+    await js(
+      publicPage.id,
+      `(()=>{ const el = document.createElement("a");
+        el.id="try-local"; el.href=${JSON.stringify(origin + "/deny-from-public")};
+        el.textContent="Local test"; document.body.prepend(el); return true;
+      })()`,
+    );
+    await guestClick(publicPage.id, "try-local");
+    await blocked(/已阻止网页跨公网与本机跳转/);
+    assert.equal((await visible())?.id, publicPage.id);
+    await go(alias);
+    await blocked(/已阻止访问内网/);
+    assert.equal(
+      tlsConnections,
+      initialConnections,
+      "public address fixtures must not reach the local TLS socket, even by DNS alias",
+    );
+    assert.equal(
+      requests.filter((route) => route === "/deny-from-public").length,
+      initialLocal,
+      "public programmatic link cannot hit local HTTP",
+    );
+    await go(origin + "/web-device");
+    const returned = await urlShows(origin + "/web-device");
+    assert.notEqual(returned.id, publicPage.id);
+    assert.notEqual(returned.id, local.id);
+    assert.equal(await js(returned.id, "document.cookie"), "");
+    assert.equal(await js(returned.id, "localStorage.getItem('owned')"), null);
+    assert.equal(await rb("后退").isDisabled(), true);
+    for (const id of [local.id, publicPage.id])
+      await until(
+        () =>
+          app.evaluate(({ webContents }, id) => !webContents.fromId(id), id),
+        "replaced guest was destroyed",
+      );
+    mark(
+      "real public HTTPS redirect + stylesheet + cross-origin resource, private DNS and WebSocket refused before local socket use, manually switched guest data is isolated",
+    );
+  }
   assert.equal(await app.evaluate(() => globalThis.previewExtraWindows), 0);
   assert.equal(f.seen.length, 1, "no web data or actions sent to Agent");
   assert.deepEqual(rendererErrors, []);

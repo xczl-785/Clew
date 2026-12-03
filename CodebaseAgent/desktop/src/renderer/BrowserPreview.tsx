@@ -123,17 +123,32 @@ export function BrowserPreview({
     };
   }, [active, browser, handlesEscape]);
 
-  const localOnly = t(
-    "仅支持本机预览，请输入完整的 http:// 或 https:// 地址，例如 http://localhost:3000。",
-    "Use a complete local HTTP or HTTPS address, such as http://localhost:3000.",
-    "僅支援本機預覽，請輸入完整的 http:// 或 https:// 位址，例如 http://localhost:3000。",
+  const addressHelp = t(
+    "输入完整网址，例如 https://example.org 或 http://localhost:3000。",
+    "Enter a complete address such as https://example.org or http://localhost:3000.",
+    "輸入完整網址，例如 https://example.org 或 http://localhost:3000。",
   );
   const problems = {
-    address: localOnly,
+    address: addressHelp,
     outside: t(
-      "已阻止跳转：此处只能访问本机。",
-      "Navigation blocked: only local addresses are allowed here.",
-      "已阻擋跳轉：此處只能存取本機。",
+      "已阻止网页跨公网与本机跳转。要切换，请在地址栏手动输入。",
+      "The page cannot switch between public and local browsing. Enter the address manually to switch.",
+      "已阻擋網頁跨公網與本機跳轉。要切換，請在網址列手動輸入。",
+    ),
+    insecure: t(
+      "公网网站只支持 HTTPS。请改用 https:// 地址。",
+      "Public sites require HTTPS. Enter an https:// address.",
+      "公網網站只支援 HTTPS。請改用 https:// 位址。",
+    ),
+    private: t(
+      "已阻止访问内网地址或本机设备。请使用公开 HTTPS，或手动输入 localhost 开发地址。",
+      "Private network or device access was blocked. Use public HTTPS or manually enter a localhost development address.",
+      "已阻擋存取內網位址或本機裝置。請使用公開 HTTPS，或手動輸入 localhost 開發位址。",
+    ),
+    certificate: t(
+      "HTTPS 证书无效或不受信任，已停止加载。",
+      "The HTTPS certificate is invalid or untrusted. Loading was stopped.",
+      "HTTPS 憑證無效或不受信任，已停止載入。",
     ),
     popup: t(
       "已阻止网页打开新窗口。",
@@ -146,9 +161,9 @@ export function BrowserPreview({
       "本機預覽不支援下載。",
     ),
     load: t(
-      "无法加载。请检查地址、本机服务与 HTTPS 证书，再试一次。",
-      "Could not load the page. Check the address, local server, and HTTPS certificate, then try again.",
-      "無法載入。請檢查位址、本機服務與 HTTPS 憑證，再試一次。",
+      "无法加载。请检查网址、网络或服务是否正常，再试一次。",
+      "Could not load the page. Check the address, network, or service, then try again.",
+      "無法載入。請檢查網址、網路或服務是否正常，再試一次。",
     ),
     authentication: t(
       "此预览不支持浏览器认证。",
@@ -221,8 +236,8 @@ export function BrowserPreview({
             autoComplete="off"
             spellCheck={false}
             data-testid="browser-preview-address"
-            aria-label={t("本机网页地址", "Local page address", "本機網頁位址")}
-            placeholder="http://localhost:3000"
+            aria-label={t("网页地址", "Page address", "網頁位址")}
+            placeholder="https://example.org"
             value={edit ?? (state.url || state.attempted)}
             onFocus={(event) => event.currentTarget.select()}
             onChange={(event) => setEdit(event.currentTarget.value)}
@@ -251,13 +266,13 @@ export function BrowserPreview({
         className="browser-preview-viewport"
         data-testid="browser-preview-viewport"
         role="region"
-        aria-label={t("本机网页内容", "Local page content", "本機網頁內容")}
+        aria-label={t("网页内容", "Page content", "網頁內容")}
       >
         {!state.url && !state.loading && (
           <div className="browser-preview-empty">
             <Icon n="globe" size={27} />
-            <h2>{t("本机网页预览", "Local web preview", "本機網頁預覽")}</h2>
-            <p>{localOnly}</p>
+            <h2>{t("网页预览", "Web preview", "網頁預覽")}</h2>
+            <p>{addressHelp}</p>
           </div>
         )}
       </div>
