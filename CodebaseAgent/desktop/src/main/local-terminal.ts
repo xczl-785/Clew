@@ -199,10 +199,6 @@ export class LocalTerminals {
       e.process.resize(cols, rows);
   }
 
-  running(document: number, id: unknown) {
-    return !this.get(document, id).stopped;
-  }
-
   close(document: number, id: unknown) {
     return this.stop(this.get(document, id));
   }

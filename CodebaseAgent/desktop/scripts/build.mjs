@@ -80,8 +80,6 @@ await writeFile(
 const html = await readFile("src/renderer/index.html", "utf8");
 if (!/<head[\s>]/i.test(html))
   throw new Error("renderer requires an HTML head");
-const csp =
-  "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'\">";
 // Collect attribution for the packages actually embedded in the browser output.
 // NPM "devDependencies" are build inputs here; their shipped code is still licensed.
 const roots = new Set(["node_modules/node-pty", "node_modules/node-addon-api"]);
@@ -117,7 +115,4 @@ for (const root of [...roots].sort()) {
     );
 }
 await writeFile("dist/THIRD-PARTY-NOTICES.txt", notices.join("\n\n"));
-await writeFile(
-  "dist/renderer/index.html",
-  html.replace(/<head>/i, "<head>" + csp),
-);
+await writeFile("dist/renderer/index.html", html);

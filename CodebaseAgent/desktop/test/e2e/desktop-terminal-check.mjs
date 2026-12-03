@@ -66,6 +66,15 @@ try {
   page = await app.firstWindow();
   page.setDefaultTimeout(8000);
   page.on("pageerror", (error) => stderr.push(error.message));
+  const styleViolations = [];
+  page.on("console", (message) => {
+    if (
+      message.type() === "error" &&
+      /Content Security Policy/.test(message.text()) &&
+      /style-src/.test(message.text())
+    )
+      styleViolations.push(message.text());
+  });
   await app.evaluate(
     ({ app, BrowserWindow, dialog }, fixture) => {
       if (app.getPath("userData") !== fixture.userData)
@@ -92,8 +101,22 @@ try {
       ? "Write-Output (" + q(begin) + " + " + q(end) + ")"
       : "printf '%s%s\\n' " + q(begin) + " " + q(end);
   const launchTerminal = async () => {
+    const before = await right.getByRole("tab", { name: /^终端 / }).count();
     await by("workspace-add-tab").click();
-    await right.getByRole("menuitem", { name: "终端", exact: true }).click();
+    await right
+      .getByRole("tab", { name: "新标签页", exact: true, selected: true })
+      .waitFor();
+    assert.equal(
+      await right.getByRole("tab", { name: /^终端 / }).count(),
+      before,
+      "plus must not spawn a shell",
+    );
+    assert.equal(await right.getByRole("menu").count(), 0);
+    const cards = right
+      .locator(".right-workspace-launches")
+      .getByRole("button");
+    assert.deepEqual(await cards.allTextContents(), ["更改", "终端"]);
+    await right.getByRole("button", { name: "终端", exact: true }).click();
     await term()
       .getByTestId("terminal-status")
       .getByText("运行中", { exact: true })
@@ -105,22 +128,37 @@ try {
     await page.keyboard.insertText(command);
     await page.keyboard.press("Enter");
   };
-  const textInOutput = async (value) =>
-    termRows().getByText(value, { exact: true }).waitFor();
-  const tabClose = async (number, confirm) => {
-    const waiting = app.waitForEvent("window");
-    await right
-      .getByRole("button", {
-        name: "关闭此标签页: 终端 " + number,
-        exact: true,
-      })
-      .click();
-    const popup = await waiting;
-    const closed = popup.waitForEvent("close", { timeout: 8000 });
-    await popup
-      .getByRole("button", { name: confirm ? "关闭终端" : "取消", exact: true })
-      .click();
-    await closed;
+  const textInOutput = async (value) => {
+    // Match an entire rendered row, not a glyph run inside the echoed command.
+    await page.waitForFunction(
+      (expected) => {
+        const active = document.querySelector(
+          '[data-testid="right-workspace"] [role="tabpanel"]:not([hidden]) .xterm-rows',
+        );
+        return Array.from(active?.children || []).some(
+          (row) => row.textContent.trim() === expected,
+        );
+      },
+      value,
+      { timeout: 8000 },
+    );
+  };
+  let unexpectedModals = 0;
+  app.on("window", () => {
+    unexpectedModals++;
+  });
+  const tabClose = async (number) => {
+    const action = right.getByRole("button", {
+      name: "关闭此标签页: 终端 " + number + "（会停止此终端内运行的程序）",
+      exact: true,
+    });
+    await action.click();
+    await terminalTab(number).waitFor({ state: "hidden" });
+    assert.equal(
+      unexpectedModals,
+      0,
+      "closing an open terminal must not open a confirmation",
+    );
   };
   const recordPath = (rel) =>
     win
@@ -138,12 +176,20 @@ try {
   // The launcher, not a renderer-provided cwd, creates the native PTY.
   await assert.rejects(
     page.evaluate((p) => window.cba.terminalOpen(p), f.repo),
-    /unknown_project/,
+    /unknown_project|invalid_text/,
   );
   await assert.rejects(
     page.evaluate(() => window.cba.terminalInput("x", "not-addressed")),
     /terminal_unavailable/,
   );
+  const out = process.env.CBA_TERMINAL_SCREENSHOT;
+  if (out) {
+    await right.getByRole("button", { name: "终端", exact: true }).waitFor();
+    await page.screenshot({
+      path: out.replace(/\.png$/i, ".launcher.png"),
+      scale: "css",
+    });
+  }
   await launchTerminal();
   await terminalTab(1).waitFor();
   await sendCommand(recordPath("cwd-a.txt"));
@@ -152,6 +198,107 @@ try {
   assert.ok(samePath(await waitFile("cwd-a.txt"), f.repo));
   await sendCommand(stamped("终端", "·明暗"));
   await textInOutput("终端·明暗");
+  await sendCommand(
+    win
+      ? "Write-Host ('Row1-'+'red') -ForegroundColor Red; Write-Output ('Row2-'+'中文'); Write-Output ('Row3-'+'gjpq')"
+      : "printf '\\033[31m%s%s\\033[0m\\n%s%s\\n%s%s\\n' 'Row1-' 'red' 'Row2-' '中文' 'Row3-' 'gjpq'",
+  );
+  await textInOutput("Row3-gjpq");
+  const metrics = () =>
+    termRows().evaluate((container) => {
+      const rows = [...container.children];
+      const style = getComputedStyle(container);
+      const font = style.fontFamily;
+      const sample = rows.find((row) => row.textContent.includes("终端·明暗"));
+      const span = sample.querySelector("span");
+      const canvas = document.createElement("canvas").getContext("2d");
+      canvas.font = style.fontSize + " " + font;
+      return {
+        font,
+        fontSize: parseFloat(style.fontSize),
+        whiteSpace: style.whiteSpace,
+        cell: sample.getBoundingClientRect().height,
+        span: span.getBoundingClientRect().height,
+        leading: parseFloat(getComputedStyle(sample).lineHeight),
+        narrow: canvas.measureText("iiiiiii").width,
+        wide: canvas.measureText("MMMMMMM").width,
+        dpr: devicePixelRatio,
+        lineSteps: ["Row1-red", "Row2-中文", "Row3-gjpq"].map((text) => {
+          const row = rows.find((node) => node.textContent.trim() === text);
+          return row.getBoundingClientRect().top;
+        }),
+        ansiColor: getComputedStyle(
+          rows
+            .find((node) => node.textContent.trim() === "Row1-red")
+            .querySelector("span"),
+        ).color,
+        textColor: style.color,
+      };
+    });
+  const policy = await page
+    .locator('meta[http-equiv="Content-Security-Policy"]')
+    .all();
+  assert.equal(policy.length, 1);
+  const csp = await policy[0].getAttribute("content");
+  assert.match(csp, /default-src 'none'; script-src 'self'; style-src 'self';/);
+  assert.match(csp, /style-src-elem 'self' 'unsafe-inline'; font-src 'self'/);
+  assert.match(csp, /connect-src 'none'; object-src 'none';/);
+  const { dpr } = await metrics();
+  for (const zoom of [1, 1.25, 1.5, 1]) {
+    await app.evaluate(
+      ({ BrowserWindow }, scale) =>
+        BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(scale),
+      zoom,
+    );
+    await page.waitForFunction(
+      (expected) => Math.abs(devicePixelRatio - expected) < 0.05,
+      zoom * dpr,
+    );
+    if (!win) {
+      await page.evaluate((z) => {
+        // Exercise Windows-shaped caption CSS without claiming native controls.
+        if (z !== 1)
+          document.documentElement.dataset.cbaWindowChrome = "inline";
+        else delete document.documentElement.dataset.cbaWindowChrome;
+      }, zoom);
+      if (zoom !== 1) assert.ok((await right.boundingBox()).y >= 36);
+    }
+    await termRows().getByText("终端·明暗", { exact: true }).waitFor();
+    const layout = await metrics();
+    console.log(
+      "TERMINAL_METRICS",
+      JSON.stringify({ zoom, ...layout }),
+      "CSP_STYLE_VIOLATIONS",
+      styleViolations.length,
+    );
+    assert.equal(
+      styleViolations.length,
+      0,
+      "xterm's local styles must not be rejected",
+    );
+    assert.match(
+      layout.font,
+      /mono|Consolas|Menlo/i,
+      "rows must actually use the measured monospace font",
+    );
+    assert.ok(
+      Math.abs(layout.narrow - layout.wide) < 0.5,
+      "ASCII cell widths agree",
+    );
+    assert.equal(layout.whiteSpace, "pre");
+    assert.notEqual(layout.ansiColor, layout.textColor);
+    for (let i = 1; i < layout.lineSteps.length; i++) {
+      assert.ok(
+        Math.abs(layout.lineSteps[i] - layout.lineSteps[i - 1] - layout.cell) <
+          0.2,
+      );
+    }
+    assert.ok(
+      layout.cell >= 20 &&
+        Math.abs(layout.leading - layout.cell) < 0.2 &&
+        layout.span <= layout.cell + 1,
+    );
+  }
   const cdp = await page.context().newCDPSession(page);
   await term().locator("textarea.xterm-helper-textarea").focus();
   await page.keyboard.insertText(
@@ -253,13 +400,12 @@ try {
     await termRows().getByText("CBA-hidden-same-PTY", { exact: true }).count(),
     0,
   );
-  const out = process.env.CBA_TERMINAL_SCREENSHOT;
   if (out) {
     await sendCommand(
       win ? "function prompt { 'fixture> ' }; Clear-Host" : "clear",
     );
-    await sendCommand(stamped("第二个", "本机终端"));
-    await textInOutput("第二个本机终端");
+    await sendCommand("echo 第一行; echo 第二行");
+    await textInOutput("第二行");
     await page.screenshot({ path: out, scale: "css" });
   }
   let foregroundPid;
@@ -272,15 +418,12 @@ try {
     foregroundPid = Number(await waitFile("foreground-pid.txt"));
     assert(Number.isSafeInteger(foregroundPid) && foregroundPid > 0);
   }
-  await tabClose(2, false);
-  await terminalTab(2).waitFor();
   process.kill(pidB, 0);
-  await tabClose(2, true);
-  await terminalTab(2).waitFor({ state: "hidden" });
+  await tabClose(2);
   await waitGone(foregroundPid ? [pidB, foregroundPid] : [pidB]);
   await textInOutput("CBA-hidden-same-PTY");
   console.log(
-    "PASS background output and draft promotion keep the original tab; second PTY isolated; cancel and confirm close",
+    "PASS background output and draft promotion keep the original tab; second PTY isolated; direct close stops its attached foreground process",
   );
 
   await by("new-thread").first().click();
@@ -333,10 +476,8 @@ try {
     .getByRole("tab", { selected: true })
     .textContent();
   const lastNumber = Number(lastTitle.match(/\d+$/)[0]);
-  await tabClose(lastNumber, false);
-  await right.waitFor();
   process.kill(pidLast, 0);
-  await tabClose(lastNumber, true);
+  await tabClose(lastNumber);
   await right.waitFor({ state: "hidden" });
   await waitGone([pidLast]);
   await toggle.click();
@@ -352,7 +493,7 @@ try {
   const pidA = Number(await waitFile("pid-a.txt"));
   assert(Number.isSafeInteger(pidA) && pidA > 0 && pidA !== pidC);
   console.log(
-    "PASS conversation and linked worktree scope; actual shell exit code shown and no confirmation for exited tab",
+    "PASS conversation and linked worktree scope; exit code shown, and direct last-tab closure with no prompt",
   );
 
   assert.equal(

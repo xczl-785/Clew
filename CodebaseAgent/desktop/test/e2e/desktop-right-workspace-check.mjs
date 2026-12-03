@@ -19,12 +19,7 @@ const active = (title) =>
   panel().getByRole("tab", { name: title, selected: true, exact: true });
 const closeTab = (title) =>
   panel().getByRole("button", { name: "关闭此标签页: " + title, exact: true });
-const plus = async () => {
-  await panel().getByTestId("workspace-add-tab").click();
-  await panel()
-    .getByRole("menuitem", { name: "新标签页", exact: true })
-    .click();
-};
+const plus = () => panel().getByTestId("workspace-add-tab").click();
 const composer = () => by("composer-input");
 const expand = () =>
   panel().getByRole("button", { name: "扩大工作区", exact: true });
@@ -133,7 +128,7 @@ try {
   );
   assert.deepEqual(
     await panel().locator(".right-workspace-launches button").allTextContents(),
-    ["更改"],
+    ["更改", "终端"],
   );
   await shot("01-wide-home");
   const split = await panel().evaluate((e) => e.offsetWidth);

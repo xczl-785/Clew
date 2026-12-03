@@ -26,7 +26,7 @@ npm run dev
 
 ### 本机终端
 
-打开项目后，从会话顶栏打开右侧工作区，再点右侧「＋ → 终端」。可同时开多个。窗口隐藏或切会话不关闭，关闭运行中的标签须确认。在终端里有焦点时，Esc 交给终端程序；退出全屏可点右上按钮。它与系统终端一样使用本机用户权限，但不是 Agent 工具；命令不会送给 Agent。Windows 使用系统 PowerShell/ConPTY，macOS/Linux 使用本机 shell。平台构建和复验入口见[本机终端](../docs/capabilities/evidence/desktop-local-terminal.md)。
+打开项目后，从会话顶栏打开右侧工作区，点击「新标签页」里的「终端」。它与「更改」并排；右侧 ＋ 只打开或切回新标签页，可从中另开一个终端。收起面板或切会话不关闭；点标签 × 会直接关闭该终端并停止里面运行的程序。在终端里有焦点时，Esc 交给终端程序；退出全屏可点右上按钮。它与系统终端一样使用本机用户权限，但不是 Agent 工具；命令不会送给 Agent。Windows 使用系统 PowerShell/ConPTY，macOS/Linux 使用本机 shell。平台构建和复验入口见[本机终端](../docs/capabilities/evidence/desktop-local-terminal.md)。
 
 [独立使用旅程与限制](../docs/capabilities/evidence/desktop-standalone.md) · [设置及模型接入](../docs/capabilities/desktop-local.md#设置与模型) · [能力与范围](../docs/capabilities/desktop-local.md) · [范围与取舍](../docs/practice/cba-desktop-gui.md) · [验收与平台限制](../docs/capabilities/evidence/desktop-acceptance.md)
 

@@ -368,7 +368,7 @@ export interface DesktopAPI {
   terminalConsumed(id: string, seq: number): Promise<void>;
   terminalInput(id: string, data: string): Promise<void>;
   terminalResize(id: string, cols: number, rows: number): Promise<void>;
-  terminalClose(id: string): Promise<boolean>;
+  terminalClose(id: string): Promise<void>;
   onTerminal(fn: (event: TerminalEvent) => void): () => void;
   desktopSources(): Promise<DesktopSources>;
   openWebLink(url: string): Promise<void>;

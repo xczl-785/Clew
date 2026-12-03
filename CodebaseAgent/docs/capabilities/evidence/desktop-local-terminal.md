@@ -9,10 +9,16 @@
 
 ## 实测
 
-- Mac ARM64、Electron 45.5、真实 PTY 与本机 shell：应用侧栏真实工作目录、linked worktree 隔离、图形输入以及 UTF-8 与 Chromium 受控 IME、PATH 上的 Git、Ctrl+C 中断真实运行命令、终端尺寸随分栏/全屏变化、关闭取消与确认、真实退出码、前台附着进程和退出应用回收。
-- 桌面会话切换与草稿提交不重绑终端；隐去工作区再恢复能看到期间输出（同窗口对话独立、超过回滚行数的输出仍传完）。另一个终端不显示前者的记录。关闭末枚终端标签后收起面板且不偷建首页；取消不会关闭；重新打开才创建一个普通新标签。分支不改 Agent、TUI、审批或存档格式。
-- `package:dir` 生成的 Mac ARM64 目录包检查 ASAR unpack 中 native addon 和可执行 helper，并启动真实 shell 验证，不是只 `require` 模块。系统应用未更新。[两个独立终端在 Mac 目录包内打开](desktop-local-terminal.png)。
+- Mac ARM64、Electron 45.5、真实 PTY 与本机 shell：应用侧栏真实工作目录、linked worktree 隔离、图形输入以及 UTF-8 与 Chromium 受控 IME、PATH 上的 Git、Ctrl+C 中断真实运行命令、终端尺寸随分栏/全屏变化、直接关闭空闲 shell 与运行中的前台附着进程（不弹窗）、真实退出码、退出应用回收。
+- 桌面会话切换与草稿提交不重绑终端；隐去工作区再恢复能看到期间输出（同窗口对话独立、超过回滚行数的输出仍传完）。另一个终端不显示前者的记录。＋只打开/聚焦首页，不启动 shell；首页的「终端」与「更改」同级。关闭末枚终端标签后收起面板，重新打开才创建一个普通新标签。分支不改 Agent、TUI、审批或存档格式。
+- `package:dir` 生成的 Mac ARM64 目录包检查 ASAR unpack 中 native addon 和可执行 helper，并启动真实 shell 验证，不是只 `require` 模块。系统应用未更新。[新标签页的两个同级入口](desktop-local-terminal-launcher.png) · [Mac 目录包实机终端](desktop-local-terminal.png)。
 - Windows ConPTY/实际 NSIS 安装器和系统级 IME、Linux 原生图形入口，尚无真机证据。Chromium 受控组合输入不等同操作系统 IME。
+
+## 行高与字体
+
+修前本机 Electron 的两条 CSP 同时生效，其中 `style-src 'self'` 拒绝 xterm 的 DOM 样式。实际 28 条样式拒绝，显示退化成比例 UI 字体，七个 i/M 宽 23.2/84.6 px，15 px 行盒不足以容纳 16.5 px 的字。xterm 6 当前未提供样式 nonce/CSSOM 钩子；按[上游问题](https://github.com/xtermjs/xterm.js/issues/4445)将应用本地页面的两个 CSP 合为一个，仅以 `style-src-elem` 允许动态样式元素，不放宽属性样式、脚本、连接、字体来源或其他资源限制。终端输出是文本和解析后的 ANSI 值，不作为原始 CSS 拼接。
+
+改后 xterm 自身以 14 px 等宽字和 1.4 倍行高绘制并计算 PTY 尺寸。Mac Electron 在 100/125/150% 网页缩放和受控 Windows 标题区时，逐行间距约 22.0/22.4/22.3 CSS px，七个 i/M 同宽 59.0 px；连续三行中有颜色和中文。模拟标题区与缩放不代表 Windows 真机、原生 DPI 和系统 IME。
 
 ## 依赖及决策
 

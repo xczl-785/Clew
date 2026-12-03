@@ -1,4 +1,11 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { Project, Review } from "../shared";
 import { useI18n } from "./i18n";
 import { IB, Icon } from "./parts";
@@ -167,40 +174,8 @@ export function RightWorkspace({
   const [pick, setPick] = useState<{ path: string }>();
   const [terminalProblem, setTerminalProblem] = useState("");
   const [creating, setCreating] = useState(false);
-  const [menu, setMenu] = useState(false);
-  const addMenu = useRef<HTMLDivElement>(null);
-  const addButton = useRef<HTMLButtonElement>(null);
   const closing = useRef(new Set<string>());
-  useEffect(() => {
-    if (!menu || !open) return;
-    const owner = addMenu.current;
-    const flyout = owner?.querySelector<HTMLElement>('[role="menu"]');
-    if (owner && flyout && container.current) {
-      const area = container.current.getBoundingClientRect();
-      const anchor = owner.getBoundingClientRect();
-      const x = Math.max(
-        area.left + 8,
-        Math.min(anchor.left, area.right - 8 - flyout.offsetWidth),
-      );
-      flyout.style.insetInlineStart = x - anchor.left + "px";
-    }
-    flyout?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-    const outside = (event: PointerEvent) => {
-      if (
-        event.target instanceof Node &&
-        !addMenu.current?.contains(event.target)
-      )
-        setMenu(false);
-    };
-    document.addEventListener("pointerdown", outside, true);
-    return () => document.removeEventListener("pointerdown", outside, true);
-  }, [menu, open]);
-  const dismissMenu = () => {
-    setMenu(false);
-    addButton.current?.focus();
-  };
   const addTerminal = async () => {
-    dismissMenu();
     if (creating) return;
     setCreating(true);
     setTerminalProblem("");
@@ -262,14 +237,14 @@ export function RightWorkspace({
     workspace.activation,
     workspace.expanded,
   ]);
-  // Still close only after the native confirmation and child exit succeed.
+  // Keep the tab until native close succeeds; an error leaves it visible.
   const closeTab = async (page: Page) => {
     if (page.kind === "terminal") {
       if (closing.current.has(page.id)) return;
       closing.current.add(page.id);
       setTerminalProblem("");
       try {
-        if (!(await closeTerminal(page.terminal))) return;
+        await closeTerminal(page.terminal);
       } catch (error) {
         setTerminalProblem(errText(error));
         return;
@@ -389,93 +364,32 @@ export function RightWorkspace({
                 />
                 <span>{title(p)}</span>
               </button>
-              <IB
-                n="close"
-                label={
-                  t("关闭此标签页", "Close this tab", "關閉此分頁") +
-                  ": " +
-                  title(p)
-                }
-                onClick={() => void closeTab(p)}
-              />
+              {p.kind === "terminal" ? (
+                <TerminalCloseButton
+                  terminal={p.terminal}
+                  label={title(p)}
+                  onClose={() => void closeTab(p)}
+                />
+              ) : (
+                <IB
+                  n="close"
+                  label={
+                    t("关闭此标签页", "Close this tab", "關閉此分頁") +
+                    ": " +
+                    title(p)
+                  }
+                  onClick={() => void closeTab(p)}
+                />
+              )}
             </div>
           ))}
         </div>
-        <div
-          className="right-workspace-add"
-          ref={addMenu}
-          onBlur={(e) => {
-            if (
-              e.relatedTarget instanceof Node &&
-              !e.currentTarget.contains(e.relatedTarget)
-            )
-              setMenu(false);
-          }}
-        >
-          <button
-            type="button"
-            className="ib"
-            ref={addButton}
-            data-testid="workspace-add-tab"
-            aria-haspopup="menu"
-            aria-expanded={menu && open}
-            aria-label={t("添加标签页", "Add workspace tab", "新增工作區分頁")}
-            title={t("添加标签页", "Add workspace tab", "新增工作區分頁")}
-            onClick={() => setMenu((current) => !current)}
-          >
-            <Icon n="plus" size={15} />
-          </button>
-          {menu && open && (
-            <div
-              role="menu"
-              className="right-workspace-add-menu"
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  dismissMenu();
-                } else if (["ArrowDown", "ArrowUp"].includes(e.key)) {
-                  e.preventDefault();
-                  const items = Array.from(
-                    e.currentTarget.querySelectorAll<HTMLButtonElement>(
-                      "button:not(:disabled)",
-                    ),
-                  );
-                  const current = items.indexOf(
-                    document.activeElement as HTMLButtonElement,
-                  );
-                  items[
-                    (current +
-                      (e.key === "ArrowDown" ? 1 : -1) +
-                      items.length) %
-                      items.length
-                  ]?.focus();
-                }
-              }}
-            >
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  dismissMenu();
-                  workspace.openHome();
-                }}
-              >
-                <Icon n="plus" size={15} />
-                {t("新标签页", "New tab", "新分頁")}
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                disabled={creating}
-                onClick={() => void addTerminal()}
-              >
-                <Icon n="terminal" size={15} />
-                {t("终端", "Terminal", "終端機")}
-              </button>
-            </div>
-          )}
-        </div>
+        <IB
+          n="plus"
+          test="workspace-add-tab"
+          label={t("新标签页", "New tab", "新分頁")}
+          onClick={workspace.openHome}
+        />
         <div className="right-workspace-actions">
           {workspace.expanded ? (
             <button
@@ -552,6 +466,8 @@ export function RightWorkspace({
             <WorkspaceHome
               project={project.id}
               active={open && workspace.active === p.id}
+              onTerminal={() => void addTerminal()}
+              creatingTerminal={creating}
               onChanges={(path) => {
                 if (path) setPick({ path });
                 workspace.openChanges();
@@ -580,14 +496,42 @@ export function RightWorkspace({
   );
 }
 
+function TerminalCloseButton({
+  terminal,
+  label,
+  onClose,
+}: {
+  terminal: TerminalTab;
+  label: string;
+  onClose: () => void;
+}) {
+  const t = useI18n();
+  const status = useSyncExternalStore(terminal.subscribe, terminal.snapshot);
+  const action =
+    t("关闭此标签页", "Close this tab", "關閉此分頁") + ": " + label;
+  const effect =
+    status.kind === "exited"
+      ? ""
+      : t(
+          "（会停止此终端内运行的程序）",
+          " (stops programs running in this terminal)",
+          "（會停止在此終端機執行的程式）",
+        );
+  return <IB n="close" label={action + effect} onClick={onClose} />;
+}
+
 function WorkspaceHome({
   project,
   active,
   onChanges,
+  onTerminal,
+  creatingTerminal,
 }: {
   project: string;
   active: boolean;
   onChanges: (path?: string) => void;
+  onTerminal: () => void;
+  creatingTerminal: boolean;
 }) {
   const t = useI18n();
   const [query, change] = useState("");
@@ -672,6 +616,14 @@ function WorkspaceHome({
           <button type="button" onClick={() => onChanges()}>
             <Icon n="diff" size={16} />
             {t("更改", "Changes", "變更")}
+          </button>
+          <button
+            type="button"
+            disabled={creatingTerminal}
+            onClick={onTerminal}
+          >
+            <Icon n="terminal" size={16} />
+            {t("终端", "Terminal", "終端機")}
           </button>
         </div>
       </div>

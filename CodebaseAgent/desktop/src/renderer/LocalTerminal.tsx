@@ -20,8 +20,11 @@ export class TerminalTab {
     scrollback: 3000,
     cursorBlink: false,
     fontFamily:
-      'ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace',
-    fontSize: 13,
+      '"Cascadia Mono", Consolas, Menlo, "DejaVu Sans Mono", "Liberation Mono", monospace',
+    fontSize: 14,
+    // Set leading in xterm, not CSS: FitAddon and the native PTY must use
+    // exactly the same cell height as the renderer and IME candidate.
+    lineHeight: 1.4,
   });
   private readonly fit = new FitAddon();
   private readonly box = document.createElement("div");
@@ -171,10 +174,9 @@ export async function openTerminal(project: string) {
 }
 
 export async function closeTerminal(tab: TerminalTab) {
-  if (!(await window.cba.terminalClose(tab.id))) return false;
+  await window.cba.terminalClose(tab.id);
   tabs.delete(tab.id);
   tab.dispose();
-  return true;
 }
 
 export function forgetTerminalsForProject(project: string) {

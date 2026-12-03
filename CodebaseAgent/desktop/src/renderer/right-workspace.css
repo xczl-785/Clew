@@ -317,35 +317,6 @@
   font: var(--code-size, 12px)/1.6 var(--mono, monospace);
 }
 
-.right-workspace-add {
-  position: relative;
-  flex: none;
-}
-.right-workspace-add-menu {
-  position: absolute;
-  z-index: 5;
-  inset-block-start: calc(100% + 5px);
-  inset-inline-start: 0;
-  display: grid;
-  width: max-content;
-  min-width: 132px;
-  border: 1px solid var(--workbench-rule);
-  padding: 4px;
-  border-radius: var(--desk-radius);
-  background: var(--workbench-conversation);
-  box-shadow: var(--shadow-float);
-}
-.right-workspace-add-menu button {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 10px;
-  text-align: start;
-  font-size: 12px;
-}
-.right-workspace-add-menu button:focus-visible {
-  outline-offset: -1px;
-}
 .right-workspace-terminal-problem {
   display: flex;
   align-items: center;

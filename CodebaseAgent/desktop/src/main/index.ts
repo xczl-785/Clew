@@ -1068,44 +1068,7 @@ function routes() {
       localTerminals.write(workbenchDocument, id, data),
     terminalResize: (id, cols, rows) =>
       localTerminals.resize(workbenchDocument, id, cols, rows),
-    terminalClose: async (id) => {
-      const owner = modelSettingsWindow(),
-        document = workbenchDocument;
-      if (localTerminals.running(document, id)) {
-        const lang = activeLanguage?.locale;
-        const copy =
-          lang === "en"
-            ? {
-                action: "Close terminal",
-                message: "Close this running terminal?",
-                detail:
-                  "Programs attached to it will stop. Other terminals and agent sessions are unaffected.",
-              }
-            : lang === "zh-Hant"
-              ? {
-                  action: "關閉終端機",
-                  message: "關閉此執行中的終端機？",
-                  detail:
-                    "將停止接在此終端機的程式，不影響其他終端機或代理工作階段。",
-                }
-              : {
-                  action: "关闭终端",
-                  message: "关闭这个运行中的终端？",
-                  detail:
-                    "将停止附着在此终端的程序，不影响其他终端或 Agent 会话。",
-                };
-        if (
-          !(await confirmAction(owner, {
-            warning: true,
-            locale: lang,
-            ...copy,
-          }))
-        )
-          return false;
-      }
-      await localTerminals.close(document, id);
-      return true;
-    },
+    terminalClose: (id) => localTerminals.close(workbenchDocument, id),
     reviewFiles: (k) => reviewFiles(project(k).path),
     reviewPatch: (k, file) => reviewPatch(project(k).path, text(file, 4096)),
     openReviewFile: (k, file) =>
