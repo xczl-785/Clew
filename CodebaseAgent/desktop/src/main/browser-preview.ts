@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { BrowserControl, type BrowserTarget } from "./browser-control.ts";
+import {
+  BrowserControl,
+  type BrowserTarget,
+  type TaskOpen,
+} from "./browser-control.ts";
 import { BlockList, isIP } from "node:net";
 import { networkInterfaces } from "node:os";
 import { session, WebContentsView, type BrowserWindow } from "electron";
@@ -10,6 +14,7 @@ import type {
 } from "../shared";
 import {
   allowedPreviewRequest,
+  agentReadingAddress,
   ordinaryPublicLink,
   previewAddress,
   publicPreviewIP,
@@ -22,6 +27,7 @@ type Guest = {
   direct: Promise<boolean>;
   navigationOrigin?: string;
   publicRead?: { origin: string };
+  initialAgentOpen?: { origin: string; signal: AbortSignal };
 };
 
 function publicPreviewResolver(profile: Electron.Session) {
@@ -70,10 +76,13 @@ type Preview = {
   guest?: Guest;
   navigation: number;
   documentRevision: number;
+  manualLocalOrigin?: string;
   state: BrowserPreviewState;
   bounds?: BrowserPreviewRect;
   escape: boolean;
 };
+
+type PageAddress = NonNullable<ReturnType<typeof agentReadingAddress>>;
 
 export class BrowserPreviews {
   private tabs = new Map<string, Preview>();
@@ -124,7 +133,9 @@ export class BrowserPreviews {
     profile.webRequest.onBeforeRequest((details, respond) => {
       if (
         details.resourceType === "mainFrame" &&
-        outsideControlOrigin(details.url)
+        (outsideControlOrigin(details.url) ||
+          ((guest.initialAgentOpen || guest.publicRead) &&
+            details.method !== "GET"))
       ) {
         respond({ cancel: true });
         return;
@@ -163,7 +174,12 @@ export class BrowserPreviews {
           respond({ cancel: true });
           return;
         }
-        if (result === "allowed") respond({});
+        if (
+          details.resourceType === "mainFrame" &&
+          outsideControlOrigin(details.url)
+        ) {
+          respond({ cancel: true });
+        } else if (result === "allowed") respond({});
         else reject(result);
       });
     });
@@ -227,10 +243,14 @@ export class BrowserPreviews {
     };
     const outsideControlOrigin = (url: string) => {
       const read = guest.publicRead;
-      const origin = read?.origin ?? captureControlOrigin();
+      const initial = guest.initialAgentOpen;
+      const origin = initial?.origin ?? read?.origin ?? captureControlOrigin();
+      if (!origin) return false;
+      if (initial?.signal.aborted) return true;
       if (
-        !origin ||
-        (hasOrigin(url, origin) && (!read || ordinaryPublicLink(url, origin)))
+        hasOrigin(url, origin) &&
+        (!read || ordinaryPublicLink(url, origin)) &&
+        (!initial || agentReadingAddress(url))
       )
         return false;
       this.control.closeTab(tab.id);
@@ -309,7 +329,7 @@ export class BrowserPreviews {
         const blocked = outsideControlOrigin(event.url);
         if (!guest.publicRead || blocked) {
           tab.documentRevision++;
-          this.control.closeTab(tab.id);
+          if (!guest.initialAgentOpen || blocked) this.control.closeTab(tab.id);
         }
         if (blocked) return;
       }
@@ -409,66 +429,169 @@ export class BrowserPreviews {
         tab.scope !== scope
       )
         continue;
-      const guest = tab.guest;
-      const address = previewAddress(tab.state.url);
-      if (
-        !guest ||
-        "problem" in address ||
-        address.zone !== guest.zone ||
-        tab.state.attempted !== tab.state.url ||
-        guest.view.webContents.isDestroyed() ||
-        guest.view.webContents.isCrashed() ||
-        guest.view.webContents.getURL() !== address.url.href
-      )
-        continue;
-      const revision = tab.documentRevision;
-      targets.push({
-        tab: tab.id,
-        scope,
-        project,
-        origin: address.url.origin,
-        label: address.url.origin,
-        zone: guest.zone,
-        contents: guest.view.webContents,
-        current: () =>
-          !tab.owner.isDestroyed() &&
-          this.tabs.get(tab.id) === tab &&
-          tab.guest === guest &&
-          tab.documentRevision === revision &&
-          !guest.view.webContents.isDestroyed() &&
-          !guest.view.webContents.isCrashed(),
-        visible: () => this.active === tab && guest.view.getVisible(),
-        navigatePublic: async (raw) => {
-          const url = ordinaryPublicLink(raw, address.url.origin);
-          if (
-            !url ||
-            guest.zone !== "public" ||
-            tab.guest !== guest ||
-            tab.documentRevision !== revision ||
-            guest.publicRead ||
-            tab.state.loading
-          )
-            return false;
-          const read = { origin: address.url.origin };
-          guest.publicRead = read;
-          try {
-            const wc = guest.view.webContents;
-            await wc.loadURL(url.href);
-            if (
-              !ordinaryPublicLink(wc.getURL(), read.origin) ||
-              tab.documentRevision !== revision
-            )
-              return false;
-            return true;
-          } catch {
-            return false;
-          } finally {
-            if (guest.publicRead === read) guest.publicRead = undefined;
-          }
-        },
-      });
+      const target = this.agentTarget(tab);
+      if (target) targets.push(target);
     }
     return targets;
+  }
+
+  private agentTarget(tab: Preview): BrowserTarget | undefined {
+    const guest = tab.guest;
+    const address = previewAddress(tab.state.url);
+    if (
+      !guest ||
+      "problem" in address ||
+      address.zone !== guest.zone ||
+      tab.state.attempted !== tab.state.url ||
+      guest.view.webContents.isDestroyed() ||
+      guest.view.webContents.isCrashed() ||
+      guest.view.webContents.getURL() !== address.url.href
+    )
+      return undefined;
+    const revision = tab.documentRevision;
+    return {
+      tab: tab.id,
+      scope: tab.scope,
+      project: tab.project,
+      origin: address.url.origin,
+      label: address.url.origin,
+      manualLocalOrigin: tab.manualLocalOrigin === address.url.origin,
+      zone: guest.zone,
+      contents: guest.view.webContents,
+      current: () =>
+        !tab.owner.isDestroyed() &&
+        this.tabs.get(tab.id) === tab &&
+        tab.guest === guest &&
+        tab.documentRevision === revision &&
+        !guest.view.webContents.isDestroyed() &&
+        !guest.view.webContents.isCrashed(),
+      visible: () => this.active === tab && guest.view.getVisible(),
+      navigatePublic: async (raw) => {
+        const url = ordinaryPublicLink(raw, address.url.origin);
+        if (
+          !url ||
+          guest.zone !== "public" ||
+          tab.guest !== guest ||
+          tab.documentRevision !== revision ||
+          guest.publicRead ||
+          tab.state.loading
+        )
+          return false;
+        const read = { origin: address.url.origin };
+        guest.publicRead = read;
+        try {
+          const wc = guest.view.webContents;
+          await wc.loadURL(url.href);
+          if (
+            !ordinaryPublicLink(wc.getURL(), read.origin) ||
+            tab.documentRevision !== revision
+          )
+            return false;
+          return true;
+        } catch {
+          return false;
+        } finally {
+          if (guest.publicRead === read) guest.publicRead = undefined;
+        }
+      },
+    };
+  }
+
+  async openForTask(
+    owner: BrowserWindow,
+    document: number,
+    address: PageAddress,
+    grant: TaskOpen,
+    current: () => boolean,
+  ) {
+    const authorized = () => grant.current() && current();
+    if (!authorized()) {
+      grant.release();
+      return null;
+    }
+    const url = address.url.href;
+    for (const tab of this.tabs.values()) {
+      if (
+        tab.document !== document ||
+        tab.owner !== owner ||
+        tab.project !== grant.project ||
+        tab.scope !== grant.scope ||
+        tab.state.problem ||
+        !(
+          (tab.state.url === url && tab.state.attempted === url) ||
+          (tab.state.loading && tab.state.attempted === url)
+        )
+      )
+        continue;
+      const target = this.agentTarget(tab);
+      if (target) grant.ready(target);
+      grant.release();
+      return { id: tab.id, state: tab.state, reused: true };
+    }
+
+    const { id } = this.open(owner, document, grant.project, grant.scope);
+    const tab = this.get(document, id);
+    grant.present(id);
+    this.patch(tab, { attempted: url, loading: true });
+    let dispatched = false;
+    try {
+      const guest = this.attach(tab, address.zone);
+      const wc = guest.view.webContents;
+      const prepared = await new Promise<boolean>((resolve) => {
+        const stopped = () => resolve(false);
+        grant.signal.addEventListener("abort", stopped, { once: true });
+        if (grant.signal.aborted) stopped();
+        void guest.direct.then((direct) => {
+          grant.signal.removeEventListener("abort", stopped);
+          resolve(direct);
+        });
+      });
+      if (
+        !prepared ||
+        this.tabs.get(id) !== tab ||
+        !authorized() ||
+        !grant.dispatch()
+      )
+        return null;
+      const pin = { origin: address.url.origin, signal: grant.signal };
+      guest.initialAgentOpen = pin;
+      const captured = guest;
+      const stop = () => {
+        if (
+          tab.guest !== captured ||
+          captured.initialAgentOpen !== pin ||
+          wc.isDestroyed()
+        )
+          return;
+        wc.stop();
+        this.patch(tab, { loading: false, problem: "stopped" });
+      };
+      grant.signal.addEventListener("abort", stop, { once: true });
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        wc.removeListener("did-stop-loading", finish);
+        grant.signal.removeEventListener("abort", stop);
+        if (captured.initialAgentOpen === pin)
+          captured.initialAgentOpen = undefined;
+        const target = this.agentTarget(tab);
+        if (!grant.signal.aborted && target && !tab.state.problem)
+          grant.ready(target);
+        grant.release();
+      };
+      // Hand back an honest start receipt without reading/waiting on page bytes.
+      wc.once("did-stop-loading", finish);
+      const completion = wc.loadURL(url);
+      dispatched = true;
+      void completion.then(finish, finish).catch(() => grant.release());
+      return { id: tab.id, state: tab.state, reused: false };
+    } finally {
+      if (!dispatched) {
+        grant.release();
+        this.dispose(tab);
+      }
+    }
   }
 
   async navigate(document: number, id: unknown, action: unknown, raw: unknown) {
@@ -484,6 +607,7 @@ export class BrowserPreviews {
       if (tab.guest) {
         tab.guest.navigationOrigin = undefined;
         tab.guest.publicRead = undefined;
+        tab.guest.initialAgentOpen = undefined;
       }
     }
     const wc = tab.guest?.view.webContents;
@@ -511,6 +635,10 @@ export class BrowserPreviews {
     if ("problem" in target) {
       this.patch(tab, { problem: target.problem });
       return;
+    }
+    if (action === "address") {
+      tab.manualLocalOrigin =
+        target.zone === "local" ? target.url.origin : undefined;
     }
     const navigation = ++tab.navigation;
     let guest = tab.guest;

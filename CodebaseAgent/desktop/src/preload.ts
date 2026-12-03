@@ -130,6 +130,8 @@ const api: DesktopAPI = {
   reviewFiles: (...a) => call("reviewFiles", ...a),
   reviewPatch: (...a) => call("reviewPatch", ...a),
   openReviewFile: (...a) => call("openReviewFile", ...a),
+  desktopDisplayOpenWeb: (connection, request) =>
+    call("desktopDisplayOpenWeb", connection, request),
   onDesktopDisplay: (listener) => {
     const handle = (
       _: Electron.IpcRendererEvent,

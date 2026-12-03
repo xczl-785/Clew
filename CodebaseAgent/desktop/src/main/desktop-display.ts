@@ -5,7 +5,7 @@ import type {
   DesktopDisplayTarget,
   PublicFrame,
 } from "../shared";
-import { previewAddress } from "./browser-preview-url.ts";
+import { agentReadingAddress } from "./browser-preview-url.ts";
 
 const scopeOf = (body: Body) => {
   const { thread, session, turn } = body;
@@ -39,9 +39,8 @@ function targetOf(raw: unknown): DesktopDisplayTarget | null {
     typeof raw.url === "string" &&
     raw.url.length <= 4096
   ) {
-    const parsed = previewAddress(raw.url);
-    // The final browser policy is applied again only after the user's click.
-    if ("url" in parsed) return { kind: "web", url: parsed.url.href };
+    const parsed = agentReadingAddress(raw.url);
+    if (parsed) return { kind: "web", url: parsed.url.href };
   }
   if (
     raw.kind === "turn_diff" &&
@@ -234,6 +233,30 @@ export class DesktopDisplayOwner {
     return true;
   }
 
+  takeWeb(id: unknown) {
+    const entry = typeof id === "number" ? this.active.get(id) : undefined;
+    const turn = this.scope;
+    if (
+      !entry ||
+      entry.target.kind !== "web" ||
+      !entry.claimed ||
+      !turn ||
+      entry.expiresAt <= Date.now() ||
+      !this.valid()
+    )
+      return null;
+    // Consuming the exact claimed offer makes repeated IPC and transcript
+    // replay inert. This closure remains tied to this actual active turn.
+    this.active.delete(entry.id);
+    return {
+      turn,
+      url: entry.target.url,
+      current: () =>
+        this.scope === turn && entry.expiresAt > Date.now() && this.valid(),
+      reply: (outcome: DesktopDisplayOutcome) => this.reply(entry.id, outcome),
+    };
+  }
+
   async acknowledge(id: unknown, outcome: unknown) {
     const current = typeof id === "number" ? this.active.get(id) : undefined;
     if (
@@ -245,10 +268,8 @@ export class DesktopDisplayOwner {
       !this.valid() ||
       (outcome !== "displayed" &&
         outcome !== "opened_in_workspace" &&
-        outcome !== "awaiting_user" &&
         outcome !== "client_unavailable") ||
-      ((outcome === "displayed" || outcome === "opened_in_workspace") &&
-        current.target.kind === "web")
+      (current.target.kind === "web" && outcome !== "client_unavailable")
     )
       return false;
     this.active.delete(current.id);

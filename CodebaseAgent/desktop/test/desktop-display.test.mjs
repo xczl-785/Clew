@@ -139,7 +139,16 @@ test("obvious invalid file, scope or network destinations never become suggestio
   assert.equal(f.notices[0].foreground, false);
   assert.equal(f.owner.claim(4), true);
   assert.equal(await f.owner.acknowledge(4, "displayed"), false);
-  assert.equal(await f.owner.acknowledge(4, "awaiting_user"), true);
+  assert.equal(
+    await f.owner.acknowledge(4, "browser_navigation_started"),
+    false,
+  );
+  const task = f.owner.takeWeb(4);
+  assert.equal(task.url, "https://example.org/");
+  assert.equal(task.current(), true);
+  assert.equal(f.owner.takeWeb(4), null);
+  f.owner.cancel(1);
+  assert.equal(task.current(), false);
 });
 
 test("expired offers are not delivered and concurrent validated requests each get one lease", async () => {

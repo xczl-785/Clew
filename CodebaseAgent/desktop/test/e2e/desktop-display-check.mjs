@@ -1,4 +1,4 @@
-// Real Desktop app, matching Rust sidecar, isolated Git and loopback-only fixtures.
+// Real Desktop app, matching Rust sidecar and isolated fixtures; optional anonymous public page.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
@@ -24,22 +24,51 @@ const second = "QA: another conversation B";
 const repeat = "QA: repeat open of review";
 const diff = "QA: request genuine recorded diff";
 const changes = "QA: show current linked worktree changes";
-const web = "QA: propose a site";
-const webAgain = "QA: re-propose exact site";
+const allowWeb = deferred();
+const slowRelease = deferred();
+const nextAfterStop = deferred();
+const tryPublic = "QA: read the public example";
+const deniedAuth = "QA: invalid address authority";
+const deniedLocal = "QA: another local service must not open";
 const bogus = "QA: inert tool-like text";
 const bad = "QA: outside-worktree request";
 const after = "Only in the recorded turn.";
 const later = "Later change must not replace the snapshot.";
 const requested = new Map();
 const mark = (s) => console.log("PASS", s);
-let visits = 0;
-const guest = createServer((req, res) => {
-  if (req.url === "/display") visits++;
+const hits = new Map();
+let outsideVisits = 0;
+const outsideGuest = createServer((_req, res) => {
+  outsideVisits++;
+  res.end("<title>Outside fixture</title>");
+});
+await new Promise((resolve) => outsideGuest.listen(0, "127.0.0.1", resolve));
+const other = `http://127.0.0.1:${outsideGuest.address().port}`;
+const guest = createServer(async (req, res) => {
+  hits.set(req.url, (hits.get(req.url) ?? 0) + 1);
+  if (req.url === "/slow") {
+    await slowRelease.wait;
+    if (res.destroyed) return;
+  }
+  if (req.url === "/slow" || req.url === "/cross") {
+    res.writeHead(302, { Location: other + "/should-not-open" });
+    res.end();
+    return;
+  }
   res.setHeader("Content-Type", "text/html; charset=utf-8");
-  res.end("<title>Display candidate</title><p>Only upon user approval.</p>");
+  res.end(
+    "<title>Display candidate</title><p>Opened through current task.</p>",
+  );
 });
 await new Promise((resolve) => guest.listen(0, "127.0.0.1", resolve));
-const address = `http://127.0.0.1:${guest.address().port}/display`;
+const origin = `http://127.0.0.1:${guest.address().port}`;
+const address = origin + "/display";
+const web = "QA: work from my preview at " + origin;
+const webAgain = "QA: open the same page again at " + origin;
+const webFromManual = "QA: use the local preview already open";
+const webSlow = "QA: use the slow preview from " + origin;
+const webCross = "QA: test safe navigation within " + origin;
+const webPreflight = "QA: use the next preview at " + origin;
 const emitTool = (emit, name, args, id = "qa-display-tool") =>
   emit(
     {
@@ -67,7 +96,24 @@ const f = await newFixture({
       );
       return true;
     }
-    if (![first, repeat, diff, web, webAgain, bad, changes].includes(user))
+    if (
+      ![
+        first,
+        repeat,
+        diff,
+        web,
+        webAgain,
+        webFromManual,
+        webSlow,
+        webCross,
+        webPreflight,
+        tryPublic,
+        deniedAuth,
+        deniedLocal,
+        bad,
+        changes,
+      ].includes(user)
+    )
       return false;
     assert((body.tools ?? []).some((t) => t.function?.name === "open_in_cba"));
     if (toolReply) {
@@ -81,6 +127,17 @@ const f = await newFixture({
           "open_in_cba",
           { kind: "turn_diff" },
           "qa-repeat-recorded",
+        );
+        return true;
+      }
+      if (user === webSlow && !requested.has("slow-first")) {
+        requested.set("slow-first", JSON.parse(msgs.at(-1).content));
+        await nextAfterStop.wait;
+        emitTool(
+          emit,
+          "open_in_cba",
+          { kind: "web", url: origin + "/after-stop" },
+          "after-stop",
         );
         return true;
       }
@@ -115,12 +172,26 @@ const f = await newFixture({
       emit({ role: "assistant", content: "Linked worktree request is live." });
       await allowChanges.wait;
     }
-    const target =
-      user === web || user === webAgain
-        ? { kind: "web", url: address }
-        : user === changes
-          ? { kind: "changes" }
-          : { kind: "file", path: user === bad ? "escape.txt" : "review.txt" };
+    if (user === web) {
+      emit({ role: "assistant", content: "The webpage task is live in A." });
+      await allowWeb.wait;
+    }
+    const urls = {
+      [web]: address,
+      [webAgain]: address,
+      [webFromManual]: origin + "/from-manual",
+      [tryPublic]: "https://example.com/",
+      [deniedAuth]: "https://user@127.0.0.1:" + guest.address().port + "/never",
+      [deniedLocal]: other + "/guess",
+      [webSlow]: origin + "/slow",
+      [webCross]: origin + "/cross",
+      [webPreflight]: origin + "/before-stop",
+    };
+    const target = urls[user]
+      ? { kind: "web", url: urls[user] }
+      : user === changes
+        ? { kind: "changes" }
+        : { kind: "file", path: user === bad ? "escape.txt" : "review.txt" };
     emitTool(emit, "open_in_cba", target);
     return true;
   },
@@ -146,6 +217,29 @@ const begin = async (s) => {
 };
 const finish = (s) =>
   page.getByText("Completed " + s, { exact: true }).waitFor();
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const waitFor = async (predicate, label) => {
+  for (let i = 0; i < 240; i++) {
+    if (await predicate()) return;
+    await delay(30);
+  }
+  throw Error("Timed out: " + label);
+};
+const nativeViews = () =>
+  app.evaluate(({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows().find(
+      (w) => w.getParentWindow() === null,
+    );
+    return window.contentView.children
+      .filter(
+        (view) => view.webContents && view.webContents !== window.webContents,
+      )
+      .map((view) => ({
+        id: view.webContents.id,
+        url: view.webContents.getURL(),
+        visible: view.getVisible(),
+      }));
+  });
 const hideWorkspace = () =>
   panel()
     .getByRole("button", { name: /^(关闭右侧工作区|关闭审阅)$/ })
@@ -286,44 +380,180 @@ try {
 
   await hideWorkspace();
   await begin(web);
-  await finish(web);
-  assert.equal(requested.get(web).status, "awaiting_user");
-  await by("desktop-display-link").waitFor();
-  assert.equal(visits, 0, "agent is not network permission");
-  assert.equal(
-    await panel()
-      .getByRole("tab", { name: /浏览器/ })
-      .count(),
-    0,
-  );
+  await page
+    .getByText("The webpage task is live in A.", { exact: true })
+    .waitFor();
   await side(second).click();
-  assert.equal(await by("desktop-display-link").count(), 0);
-  await side(first).click();
-  await by("desktop-display-link")
-    .getByRole("button", { name: "在浏览器中打开" })
-    .click();
-  const browserTab = panel().getByRole("tab", { name: /^浏览器/ });
-  await browserTab.waitFor();
-  await page.waitForFunction(() =>
-    document
-      .querySelector(".right-workspace [role=tab][aria-selected=true]")
-      ?.textContent.includes("浏览器"),
+  await by("right-workspace-toggle").click();
+  await tab("新标签页", { selected: true }).waitFor();
+  await compose().fill("Keep this B draft and focus.");
+  await compose().focus();
+  allowWeb.release();
+  await waitFor(() => requested.has(web), "initial open receipt");
+  await waitFor(
+    async () => (await nativeViews()).some(({ url }) => url === address),
+    "real local guest",
   );
-  for (let i = 0; i < 100 && visits === 0; i++)
-    await new Promise((r) => setTimeout(r, 25));
-  assert.equal(visits, 1);
-  await hideWorkspace();
+  assert.deepEqual(requested.get(web), {
+    status: "browser_navigation_started",
+    content_loaded: false,
+  });
+  assert.equal(await side(second).getAttribute("aria-current"), "page");
+  assert.equal(await compose().inputValue(), "Keep this B draft and focus.");
+  assert(await compose().evaluate((el) => el === document.activeElement));
+  const browserTab = panel().getByRole("tab", { name: /^浏览器/ });
+  assert.equal(await browserTab.count(), 0);
+  assert.equal(await by("desktop-display-link").count(), 0);
+  assert.equal(hits.get("/display"), 1);
+  await side(first).click();
+  await finish(web);
+  if (await by("right-workspace-toggle").isVisible())
+    await by("right-workspace-toggle").click();
+  await browserTab.first().waitFor();
   await begin(webAgain);
   await finish(webAgain);
-  await by("desktop-display-link")
-    .getByRole("button", { name: "在浏览器中打开" })
-    .click();
-  await browserTab.waitFor();
+  assert.deepEqual(requested.get(webAgain), {
+    status: "browser_reused",
+    content_loaded: false,
+  });
   assert.equal(await browserTab.count(), 1);
-  assert.equal(visits, 1, "same live same-source page reused");
-  mark(
-    "model URL creates a scoped user action with no browser guest/traffic before click; no cross-talk and exact page reused",
+  assert.equal(
+    hits.get("/display"),
+    1,
+    "exact same source URL did not request again",
   );
+  mark(
+    "direct local URL opened in A while B stayed selected and focused, no card click, same tab reused",
+  );
+
+  await browserTab.first().click();
+  const addressInput = by("browser-preview-address").filter({ visible: true });
+  await addressInput.fill(address);
+  await addressInput.press("Enter");
+  await waitFor(() => hits.get("/display") === 2, "manual source local origin");
+  await by("right-workspace")
+    .getByRole("status")
+    .filter({ hasText: "正在加载…" })
+    .waitFor({ state: "hidden" });
+  await begin(webFromManual);
+  await finish(webFromManual);
+  assert.equal(
+    requested.get(webFromManual).status,
+    "browser_navigation_started",
+  );
+  await waitFor(
+    () => hits.get("/from-manual") === 1,
+    "same user-opened local origin",
+  );
+  await waitFor(
+    async () =>
+      (await nativeViews()).some(({ url }) => url === origin + "/from-manual"),
+    "same-origin guest commit",
+  );
+  for (const request of [deniedAuth, deniedLocal]) {
+    await begin(request);
+    await finish(request);
+    assert.equal(requested.get(request).status, "not_displayed");
+  }
+  assert.equal(outsideVisits, 0);
+  assert(!hits.has("/never"));
+  await begin(webCross);
+  await finish(webCross);
+  assert.equal(requested.get(webCross).status, "browser_navigation_started");
+  await waitFor(() => hits.get("/cross") === 1, "initial redirect response");
+  await panel().getByRole("tab", { name: "浏览器 3", exact: true }).click();
+  await panel().getByRole("alert").filter({ hasText: "地址" }).waitFor();
+  assert.equal(outsideVisits, 0);
+  mark(
+    "manual source origin is accepted without naming it again; guessed local, credentials and redirects to another origin cannot fetch",
+  );
+
+  // Hold the tested guest's native setup before dispatch. The production
+  // permission path is unchanged; this makes the ordering deterministic.
+  await app.evaluate(({ session }) => {
+    const original = session.fromPartition;
+    session.fromPartition = function (...args) {
+      const profile = original.apply(this, args);
+      if (String(args[0]).startsWith("cba-preview-")) {
+        session.fromPartition = original;
+        const native = profile.setProxy.bind(profile);
+        profile.setProxy = (...policy) =>
+          new Promise((resolve, reject) => {
+            globalThis.__qaReleaseBrowserProxy = () =>
+              native(...policy).then(resolve, reject);
+          });
+      }
+      return profile;
+    };
+  });
+  const beforePending = (await nativeViews()).length;
+  await begin(webPreflight);
+  await by("browser-control-stop").waitFor();
+  await waitFor(
+    () => app.evaluate(() => !!globalThis.__qaReleaseBrowserProxy),
+    "held guest setup",
+  );
+  await by("browser-control-stop").click();
+  await finish(webPreflight);
+  assert.equal(requested.get(webPreflight).code, "browser_stopped");
+  assert.equal((await nativeViews()).length, beforePending);
+  await app.evaluate(() => {
+    globalThis.__qaReleaseBrowserProxy();
+    delete globalThis.__qaReleaseBrowserProxy;
+  });
+  assert(!hits.has("/before-stop"));
+  assert.equal(await browserTab.count(), beforePending);
+  mark(
+    "Stop before native navigation sends no HTTP request and leaves no late tab",
+  );
+
+  const beforeSlow = (await nativeViews()).length;
+  await begin(webSlow);
+  await waitFor(
+    () => requested.has("slow-first"),
+    "opening receipt for stop fixture",
+  );
+  assert.equal(
+    requested.get("slow-first").status,
+    "browser_navigation_started",
+    JSON.stringify(requested.get("slow-first")),
+  );
+  await waitFor(() => hits.get("/slow") === 1, "slow fixture reached");
+  await by("browser-control-stop").click();
+  await by("browser-control-bar").waitFor({ state: "hidden" });
+  slowRelease.release();
+  nextAfterStop.release();
+  await finish(webSlow);
+  assert.deepEqual(requested.get("slow-first"), {
+    status: "browser_navigation_started",
+    content_loaded: false,
+  });
+  assert.equal(requested.get(webSlow).code, "browser_stopped");
+  assert.equal(outsideVisits, 0);
+  assert(!hits.has("/after-stop"));
+  assert.equal((await nativeViews()).length, beforeSlow + 1);
+  assert((await nativeViews()).some(({ url }) => url === address));
+  mark(
+    "trusted Stop revokes direct navigation before any browser_control call and blocks next open without discarding unrelated tabs",
+  );
+
+  if (process.env.CBA_QA_PUBLIC_HTTPS === "1") {
+    await begin(tryPublic);
+    await finish(tryPublic);
+    assert.deepEqual(requested.get(tryPublic), {
+      status: "browser_navigation_started",
+      content_loaded: false,
+    });
+    await waitFor(
+      async () =>
+        (await nativeViews()).some(({ url }) => url === "https://example.com/"),
+      "legitimate anonymous public guest",
+    );
+    assert.equal(await by("desktop-display-link").count(), 0);
+    mark(
+      "ordinary public HTTPS opened without click or user naming URL; receipt does not claim to read a page",
+    );
+  }
   await writeFile(
     path.join(f.worktree, "linked-only.txt"),
     "Visible only in the linked tree.\n",
@@ -400,9 +630,14 @@ try {
 } finally {
   allowA.release();
   allowChanges.release();
+  allowWeb.release();
+  slowRelease.release();
+  nextAfterStop.release();
   if (app) await app.close().catch(() => {});
   guest.closeAllConnections();
   await new Promise((resolve) => guest.close(resolve));
+  outsideGuest.closeAllConnections();
+  await new Promise((resolve) => outsideGuest.close(resolve));
   await rm(outside, { recursive: true, force: true });
   await f.clean();
 }

@@ -28,16 +28,42 @@ export class BrowserTab {
 }
 
 const tabs = new Map<string, BrowserTab>();
+const early = new Map<string, BrowserPreviewState>();
 let observe: (() => void) | undefined;
 
-export async function openBrowser(project: string, scope: string) {
-  observe ??= window.cba.onBrowserPreview((event) =>
-    tabs.get(event.id)?.accept(event),
+export function watchBrowsers() {
+  observe ??= window.cba.onBrowserPreview((event) => {
+    const tab = tabs.get(event.id);
+    if (tab) tab.accept(event);
+    else if (event.kind === "state") {
+      early.set(event.id, event.state);
+      if (early.size > 32) early.delete(early.keys().next().value!);
+    }
+  });
+}
+
+export function adoptBrowser(
+  project: string,
+  result: { id: string; state: BrowserPreviewState },
+) {
+  const existing = tabs.get(result.id);
+  if (existing) return existing;
+  const tab = new BrowserTab(
+    result.id,
+    project,
+    early.get(result.id) ?? result.state,
   );
-  const { id, state } = await window.cba.browserPreviewOpen(project, scope);
-  const tab = new BrowserTab(id, project, state);
-  tabs.set(id, tab);
+  early.delete(result.id);
+  tabs.set(tab.id, tab);
   return tab;
+}
+
+export async function openBrowser(project: string, scope: string) {
+  watchBrowsers();
+  return adoptBrowser(
+    project,
+    await window.cba.browserPreviewOpen(project, scope),
+  );
 }
 
 export async function closeBrowser(tab: BrowserTab) {
@@ -60,23 +86,29 @@ export function BrowserControlBar({
 }) {
   const t = useI18n();
   const label =
-    status.phase === "observing"
+    status.phase === "opening"
       ? t(
-          "Agent 正在查看网页",
-          "Agent is viewing the page",
-          "Agent 正在查看網頁",
+          "Agent 正在打开网页",
+          "Agent is opening the page",
+          "Agent 正在開啟網頁",
         )
-      : status.phase === "acting"
+      : status.phase === "observing"
         ? t(
-            "Agent 正在操作网页",
-            "Agent is acting on the page",
-            "Agent 正在操作網頁",
+            "Agent 正在查看网页",
+            "Agent is viewing the page",
+            "Agent 正在查看網頁",
           )
-        : t(
-            "Agent 正在使用浏览器",
-            "Agent is using the browser",
-            "Agent 正在使用瀏覽器",
-          );
+        : status.phase === "acting"
+          ? t(
+              "Agent 正在操作网页",
+              "Agent is acting on the page",
+              "Agent 正在操作網頁",
+            )
+          : t(
+              "Agent 正在使用浏览器",
+              "Agent is using the browser",
+              "Agent 正在使用瀏覽器",
+            );
   return (
     <section
       className="browser-control-bar"
@@ -232,9 +264,14 @@ export function BrowserPreview({
       "此預覽不支援瀏覽器驗證。",
     ),
     controlBoundary: t(
-      "页面试图离开授权开发地址，已停止 Agent 网页操作。仍可手动输入地址。",
-      "The page tried to leave the allowed dev origin. Agent control stopped. You can still enter an address manually.",
-      "頁面試圖離開授權開發位址，已停止 Agent 網頁操作。仍可手動輸入位址。",
+      "页面试图离开允许的地址范围，已停止 Agent 网页操作。仍可手动输入地址。",
+      "The page tried to leave the allowed address range. Agent control stopped. You can still enter an address manually.",
+      "頁面試圖離開允許的位址範圍，已停止 Agent 網頁操作。仍可手動輸入位址。",
+    ),
+    stopped: t(
+      "已停止打开网页。可手动刷新。",
+      "Page opening stopped. You can reload it manually.",
+      "已停止開啟網頁。可手動重新整理。",
     ),
     unavailable: t(
       "网页已停止运行，可以刷新重试。",

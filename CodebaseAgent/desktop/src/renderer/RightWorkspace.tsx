@@ -233,44 +233,35 @@ export function useRightWorkspace(scope: string) {
           activation: old.activation + 1,
         };
       }),
-    async openAddress(
-      projectId: string,
-      address?: string,
-      fromCardStillCurrent?: () => boolean,
-    ) {
-      if (address && fromCardStillCurrent) {
-        const same = current.items.find((item) => {
-          if (item.kind !== "browser") return false;
-          const state = item.browser.snapshot();
-          return state.url === address && !state.loading;
-        });
-        if (same) {
-          open(same);
-          return true;
-        }
-      }
+    openAgentBrowser(owner: string, browser: BrowserTab) {
+      update((old) => {
+        if (old.items.some((item) => item.id === browser.id)) return old;
+        const number = old.browserNumber + 1;
+        return {
+          ...insert(
+            old,
+            { id: browser.id, kind: "browser", browser, number },
+            true,
+          ),
+          browserNumber: number,
+        };
+      }, owner);
+    },
+    async openAddress(projectId: string, address?: string) {
       const browser = await openBrowser(projectId, scope);
-      if (fromCardStillCurrent && !fromCardStillCurrent()) {
-        await closeBrowser(browser);
-        return false;
-      }
       update((old) => {
         const number = old.browserNumber + 1;
         return {
-          ...old,
-          browserNumber: number,
-          active: browser.id,
-          passive: false,
-          activation: old.activation + 1,
-          items: [
-            ...old.items,
+          ...insert(
+            old,
             { id: browser.id, kind: "browser", browser, number },
-          ],
+            false,
+          ),
+          browserNumber: number,
         };
       });
       if (address)
         await window.cba.browserPreviewNavigate(browser.id, "address", address);
-      return true;
     },
     select: (id: string) =>
       update((old) => ({ ...old, active: id, passive: false })),

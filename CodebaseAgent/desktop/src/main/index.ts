@@ -1,3 +1,4 @@
+import { agentReadingAddress } from "./browser-preview-url.ts";
 import type { DesktopAPI } from "../shared";
 import { applySkillPolicy } from "./skill-policy";
 import {
@@ -1094,6 +1095,7 @@ function routes() {
               id,
               targets,
               sessionThreads.get(p),
+              input,
             );
           }
         }
@@ -1242,6 +1244,48 @@ function routes() {
     terminalClose: (id) => localTerminals.close(workbenchDocument, id),
     reviewFiles: (k) => reviewFiles(project(k).path),
     reviewPatch: (k, file) => reviewPatch(project(k).path, text(file, 4096)),
+    desktopDisplayOpenWeb: async (connection, request) => {
+      const id = text(connection, 128);
+      const action = desktopDisplays.get(id)?.takeWeb(request);
+      if (!action) return null;
+      const address = agentReadingAddress(action.url);
+      if (!address) {
+        await action.reply("target_unavailable");
+        return null;
+      }
+      const grant = browserPreviews.control.reserveOpen(
+        id,
+        action.turn,
+        address.url,
+        address.zone,
+      );
+      if ("problem" in grant) {
+        await action.reply(grant.problem);
+        return null;
+      }
+      let result;
+      try {
+        result = await browserPreviews.openForTask(
+          modelSettingsWindow(),
+          workbenchDocument,
+          address,
+          grant,
+          action.current,
+        );
+      } catch {
+        grant.release();
+      }
+      await action.reply(
+        result
+          ? result.reused
+            ? "browser_reused"
+            : "browser_navigation_started"
+          : grant.signal.aborted
+            ? "browser_stopped"
+            : "client_unavailable",
+      );
+      return result ?? null;
+    },
     claimDesktopDisplay: (id, request) =>
       desktopDisplays.get(text(id, 128))?.claim(request) ?? false,
     acknowledgeDesktopDisplay: (id, request, outcome) =>

@@ -18,6 +18,7 @@ function scenario(run) {
     origin,
     zone: "local",
     label: origin,
+    manualLocalOrigin: true,
     navigatePublic: async () => false,
     scope: "view A",
     project: "p",
@@ -256,4 +257,71 @@ test("public links are confined to ordinary same-origin HTTPS navigation", () =>
     "file:///some-file.txt",
   ])
     assert.equal(ordinaryPublicLink(url, origin), null, url);
+});
+
+test("direct web opening is per manual task and Stop before dispatch also revokes this path", async () => {
+  const f = scenario();
+  const turn = { thread: "thread-a", session: "writer-a", turn: 1 };
+  const publicPage = new URL("https://example.com/docs");
+  const local = new URL("http://127.0.0.1:9999/preview");
+  assert.equal(
+    f.control.reserveOpen("a", turn, publicPage, "public").problem,
+    "browser_stopped",
+  );
+  assert(
+    f.control.beginTurn(
+      "p",
+      "view A",
+      "a",
+      [],
+      "thread-a",
+      "Use my preview at " + local.origin + " for the work.",
+    ),
+  );
+  f.send("turn_started");
+  assert.equal(
+    f.control.reserveOpen("b", turn, publicPage, "public").problem,
+    "browser_stopped",
+  );
+  assert.equal(
+    f.control.reserveOpen(
+      "a",
+      turn,
+      new URL("http://127.0.0.1:9998/preview"),
+      "local",
+    ).problem,
+    "target_unavailable",
+  );
+  const grant = f.control.reserveOpen("a", turn, local, "local");
+  assert.equal(grant.current(), true);
+  grant.present("exact-tab");
+  assert.equal(f.status.at(-1).phase, "opening");
+  f.control.stop();
+  assert.equal(grant.signal.aborted, true);
+  assert.equal(grant.dispatch(), false);
+  assert.equal(
+    f.control.reserveOpen("a", turn, publicPage, "public").problem,
+    "browser_stopped",
+  );
+});
+
+test("normal completion lets already-dispatched read navigation finish, unlike browser Stop", () => {
+  const f = scenario();
+  const turn = { thread: "thread-a", session: "writer-a", turn: 1 };
+  f.start();
+  const grant = f.control.reserveOpen(
+    "a",
+    turn,
+    new URL("https://example.com/"),
+    "public",
+  );
+  assert.equal(grant.dispatch(), true);
+  f.send("turn_finishing");
+  assert.equal(grant.signal.aborted, false);
+  assert.equal(grant.current(), false);
+  assert.equal(
+    f.control.reserveOpen("a", turn, new URL("https://example.com/"), "public")
+      .problem,
+    "browser_stopped",
+  );
 });

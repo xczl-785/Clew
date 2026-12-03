@@ -382,7 +382,8 @@ export type BrowserPreviewState = {
     | "load"
     | "authentication"
     | "controlBoundary"
-    | "unavailable";
+    | "unavailable"
+    | "stopped";
 };
 export type BrowserPreviewRect = {
   x: number;
@@ -397,7 +398,7 @@ export type BrowserPreviewEvent =
 export type BrowserControlStatus = {
   tab: string;
   origin: string;
-  phase: "running" | "observing" | "acting";
+  phase: "running" | "observing" | "acting" | "opening";
 };
 
 export type DesktopDisplayTarget =
@@ -413,7 +414,9 @@ export type DesktopDisplayTarget =
 export type DesktopDisplayOutcome =
   | "displayed"
   | "opened_in_workspace"
-  | "awaiting_user"
+  | "browser_navigation_started"
+  | "browser_reused"
+  | "browser_stopped"
   | "target_unavailable"
   | "client_unavailable";
 export type DesktopDisplayNotice = {
@@ -734,6 +737,14 @@ export interface DesktopAPI {
   reviewFiles(projectId: string): Promise<Review>;
   reviewPatch(projectId: string, path: string): Promise<Patch>;
   openReviewFile(projectId: string, path: string): Promise<void>;
+  desktopDisplayOpenWeb(
+    connection: string,
+    request: number,
+  ): Promise<{
+    id: string;
+    state: BrowserPreviewState;
+    reused: boolean;
+  } | null>;
   onDesktopDisplay(fn: (notice: DesktopDisplayNotice) => void): () => void;
   claimDesktopDisplay(connection: string, id: number): Promise<boolean>;
   acknowledgeDesktopDisplay(

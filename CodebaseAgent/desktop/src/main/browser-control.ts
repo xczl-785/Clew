@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { previewAddress } from "./browser-preview-url.ts";
 import type { BrowserControlStatus, PublicFrame } from "../shared";
 import {
   type BrowserControlAction,
@@ -12,16 +13,21 @@ export type BrowserTarget = {
   origin: string;
   zone: "local" | "public";
   label: string;
+  manualLocalOrigin: boolean;
   contents: Electron.WebContents;
   current: () => boolean;
   visible: () => boolean;
   navigatePublic: (raw: unknown) => Promise<boolean>;
 };
-type Turn = { thread: string; session: string; turn: number };
+export type BrowserTurn = { thread: string; session: string; turn: number };
 type Binding = {
   connection: string;
   expectedThread?: string;
-  turn?: Turn;
+  turn?: BrowserTurn;
+  project: string;
+  scope: string;
+  localOrigins: Set<string>;
+  opened: number;
   targets: BrowserTarget[];
   lastRequest: number;
   nextReference: number;
@@ -35,13 +41,32 @@ type Lease = {
   changed: number;
   busy: boolean;
 };
+export type TaskOpen = {
+  project: string;
+  scope: string;
+  signal: AbortSignal;
+  current: () => boolean;
+  present: (tab: string) => void;
+  dispatch: () => boolean;
+  ready: (target: BrowserTarget) => void;
+  release: () => void;
+};
+type OpenProblem =
+  "browser_stopped" | "target_unavailable" | "client_unavailable";
+
+type OpenState = {
+  binding: Binding;
+  controller: AbortController;
+  tab?: string;
+  dispatched: boolean;
+};
 type ReplyValue = { status: string; [key: string]: unknown };
 type Reply = (id: number, outcome: ReplyValue) => Promise<unknown>;
 
 const WINDOW_MS = 5 * 60 * 1000;
 const SAFE_STRING = (x: unknown): x is string =>
   typeof x === "string" && x.length > 0 && x.length <= 256;
-function turnOf(body: Record<string, unknown>): Turn | undefined {
+function turnOf(body: Record<string, unknown>): BrowserTurn | undefined {
   const { thread, session, turn } = body;
   if (
     SAFE_STRING(thread) &&
@@ -104,6 +129,7 @@ function originOf(url: string) {
 export class BrowserControl {
   private bindings = new Map<string, Binding>();
   private lease: Lease | undefined;
+  private opening: OpenState | undefined;
   private notify?: (state: BrowserControlStatus | null) => void;
   private revoke?: (connection: string, turn?: number) => void;
 
@@ -130,14 +156,31 @@ export class BrowserControl {
     connection: string,
     targets: BrowserTarget[],
     expectedThread?: string,
+    userInput = "",
   ) {
     if (this.bindings.has(connection)) return false;
+    const clipped = targets.filter(
+      (target) => target.project === project && target.scope === scope,
+    );
+    const localOrigins = new Set(
+      clipped
+        .filter((target) => target.zone === "local" && target.manualLocalOrigin)
+        .map((target) => target.origin),
+    );
+    for (const match of userInput.matchAll(/https?:\/\/[^\s<>"`，。；]+/gi)) {
+      const address = previewAddress(match[0].replace(/[),.;]+$/, ""));
+      if ("url" in address && address.zone === "local")
+        localOrigins.add(address.url.origin);
+      if (localOrigins.size >= 12) break;
+    }
     const binding: Binding = {
       connection,
       expectedThread,
-      targets: targets.filter(
-        (target) => target.project === project && target.scope === scope,
-      ),
+      project,
+      scope,
+      localOrigins,
+      opened: 0,
+      targets: clipped,
       lastRequest: 0,
       nextReference: 1,
       expires: Date.now() + WINDOW_MS,
@@ -145,6 +188,77 @@ export class BrowserControl {
     };
     this.bindings.set(connection, binding);
     return true;
+  }
+
+  reserveOpen(
+    connection: string,
+    turn: BrowserTurn,
+    address: URL,
+    zone: "local" | "public",
+  ): TaskOpen | { problem: OpenProblem } {
+    const binding = this.bindings.get(connection);
+    const running = binding?.turn;
+    if (
+      !binding ||
+      !running ||
+      running.thread !== turn.thread ||
+      running.session !== turn.session ||
+      running.turn !== turn.turn ||
+      binding.expires <= Date.now()
+    )
+      return { problem: "browser_stopped" } as const;
+    if (zone === "local" && !binding.localOrigins.has(address.origin))
+      return { problem: "target_unavailable" } as const;
+    if (
+      this.opening ||
+      (this.lease && (this.lease.binding !== binding || this.lease.busy))
+    )
+      return { problem: "client_unavailable" } as const;
+    if (binding.opened >= 4) return { problem: "client_unavailable" } as const;
+    binding.opened++;
+    const operation: OpenState = {
+      binding,
+      controller: new AbortController(),
+      dispatched: false,
+    };
+    this.opening = operation;
+    const current = () =>
+      this.opening === operation &&
+      this.bindings.get(connection) === binding &&
+      binding.expires > Date.now() &&
+      !operation.controller.signal.aborted;
+    return {
+      project: binding.project,
+      scope: binding.scope,
+      signal: operation.controller.signal,
+      current,
+      present: (tab: string) => {
+        if (current()) {
+          operation.tab = tab;
+          this.notify?.({ tab, origin: address.origin, phase: "opening" });
+        }
+      },
+      dispatch: () => {
+        if (!current()) return false;
+        operation.dispatched = true;
+        return true;
+      },
+      ready: (target: BrowserTarget) => {
+        if (
+          current() &&
+          target.project === binding.project &&
+          target.scope === binding.scope &&
+          !binding.targets.some((entry) => entry.tab === target.tab)
+        )
+          binding.targets.push(target);
+      },
+      release: () => {
+        if (this.opening !== operation) return;
+        this.opening = undefined;
+        if (this.lease) this.publish(this.lease, "running");
+        else this.notify?.(null);
+      },
+    };
   }
 
   private current(target: BrowserTarget) {
@@ -167,8 +281,8 @@ export class BrowserControl {
   }
 
   stop() {
-    const lease = this.lease;
-    if (lease) this.cancelConnection(lease.binding.connection);
+    const binding = this.lease?.binding ?? this.opening?.binding;
+    if (binding) this.cancelConnection(binding.connection);
   }
 
   reset() {
@@ -176,11 +290,19 @@ export class BrowserControl {
       this.cancelConnection(connection);
   }
 
-  cancelConnection(connection: string, turn?: number) {
+  cancelConnection(connection: string, turn?: number, finishing = false) {
     const binding = this.bindings.get(connection);
     if (!binding || (turn !== undefined && binding.turn?.turn !== turn)) return;
     this.bindings.delete(connection);
     clearTimeout(binding.timer);
+    const opening = this.opening;
+    if (opening?.binding === binding) {
+      this.opening = undefined;
+      // Normal task completion should not cancel a page already sent to the
+      // browser. Explicit Stop/cancellation still stops this same navigation.
+      if (!finishing || !opening.dispatched) opening.controller.abort();
+      if (!this.lease) this.notify?.(null);
+    }
     const lease = this.lease;
     if (lease?.binding === binding) {
       this.lease = undefined;
@@ -196,7 +318,9 @@ export class BrowserControl {
   }
 
   closeTab(tab: string) {
-    if (this.lease?.target.tab === tab) this.stop();
+    const active = this.opening;
+    if (active?.tab === tab) this.cancelConnection(active.binding.connection);
+    else if (this.lease?.target.tab === tab) this.stop();
   }
 
   beforePageNavigation(tab: string, url: string) {
@@ -254,7 +378,7 @@ export class BrowserControl {
       e.type === "turn_finishing" ||
       e.type === "turn_result"
     ) {
-      this.cancelConnection(connection);
+      this.cancelConnection(connection, undefined, e.type !== "turn_cancelled");
       return;
     }
     if (e.type !== "desktop_browser_request") return;
@@ -299,7 +423,7 @@ export class BrowserControl {
     if (action.action === "list") return reject("listed", { tabs: tabList() });
 
     let lease = this.lease;
-    if (lease && (lease.binding !== binding || lease.busy))
+    if (this.opening || (lease && (lease.binding !== binding || lease.busy)))
       return reject("busy");
     if (!lease || (action.tab && action.tab !== lease.target.tab)) {
       if (action.action !== "observe") return reject("observe_first");

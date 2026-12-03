@@ -87,14 +87,13 @@ export function previewAddress(
   return url.protocol === "https:" ? { url, zone } : { problem: "insecure" };
 }
 
-// A public link is read navigation, not an agent-specified network target.
-export function ordinaryPublicLink(raw: unknown, origin: string) {
+// Plain top-level reading, never a credential-bearing URL or a query API.
+export function agentReadingAddress(raw: unknown) {
   const target = previewAddress(raw);
   if (
     "problem" in target ||
-    target.zone !== "public" ||
-    target.url.origin !== origin ||
-    target.url.search
+    target.url.search ||
+    (target.url.hash && !/^#[a-z0-9_.:-]{1,120}$/i.test(target.url.hash))
   )
     return null;
   try {
@@ -102,10 +101,17 @@ export function ordinaryPublicLink(raw: unknown, origin: string) {
       decodeURIComponent(target.url.pathname),
     )
       ? null
-      : target.url;
+      : target;
   } catch {
     return null;
   }
+}
+
+export function ordinaryPublicLink(raw: unknown, origin: string) {
+  const target = agentReadingAddress(raw);
+  return target && target.zone === "public" && target.url.origin === origin
+    ? target.url
+    : null;
 }
 
 export function allowedPreviewRequest(raw: string, zone: PreviewZone) {

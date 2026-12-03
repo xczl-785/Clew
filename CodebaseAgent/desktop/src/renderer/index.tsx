@@ -64,7 +64,11 @@ import {
 } from "./SettingsPane";
 import { errText } from "./review";
 import { RightWorkspace, useRightWorkspace } from "./RightWorkspace";
-import { BrowserControlBar } from "./BrowserPreview";
+import {
+  adoptBrowser,
+  BrowserControlBar,
+  watchBrowsers,
+} from "./BrowserPreview";
 import type { TurnReview } from "./TurnReview";
 import { ConversationFindBar, useConversationFind } from "./conversation-find";
 import { UsagePanel } from "./UsagePanel";
@@ -124,11 +128,7 @@ const subscribeRightViewport = (notify: () => void) => {
   media.addEventListener("change", notify);
   return () => media.removeEventListener("change", notify);
 };
-type PendingDisplayLink = {
-  projectId: string;
-  thread: string;
-  url: string;
-};
+
 type DraftChange = { range?: DraftRange; caret?: number; skill?: DraftSkill };
 type QueuedDraft = {
   text: string;
@@ -306,10 +306,6 @@ function Conversation({
   workspaceOpen,
   openWorkspace,
   openTurnReview,
-  displayLinks,
-  openingDisplayLink,
-  openDisplayLink,
-  dismissDisplayLink,
   workspaceExpanded,
   drawerOpen,
   openUsage,
@@ -366,10 +362,6 @@ function Conversation({
   workspaceOpen: boolean;
   openWorkspace: () => void;
   openTurnReview?: (report: TurnReview) => void;
-  displayLinks: readonly PendingDisplayLink[];
-  openingDisplayLink: string | null;
-  openDisplayLink: (link: PendingDisplayLink) => void;
-  dismissDisplayLink: (link: PendingDisplayLink) => void;
   workspaceExpanded: boolean;
   drawerOpen: boolean;
   openUsage: () => void;
@@ -1055,36 +1047,6 @@ function Conversation({
                 }
                 render={(m, hideElapsed) => renderItem(m, m.id, hideElapsed)}
               />
-              {displayLinks.map((entry) => (
-                <div
-                  className="display-link fact"
-                  key={entry.url}
-                  data-testid="desktop-display-link"
-                >
-                  <bdi title={entry.url}>{entry.url}</bdi>
-                  <button
-                    type="button"
-                    className="link"
-                    disabled={openingDisplayLink === entry.url}
-                    onClick={() => openDisplayLink(entry)}
-                  >
-                    {translate(
-                      "在浏览器中打开",
-                      "Open in browser",
-                      "在瀏覽器中開啟",
-                    )}
-                  </button>
-                  <IB
-                    n="close"
-                    label={translate(
-                      "忽略网页建议",
-                      "Dismiss suggested site",
-                      "忽略網頁建議",
-                    )}
-                    onClick={() => dismissDisplayLink(entry)}
-                  />
-                </div>
-              ))}
               {s.activityHint && <RuntimeActivityHint hint={s.activityHint} />}
               {s.process && (
                 <article className="message process preview">
@@ -1784,10 +1746,8 @@ function App() {
   );
   const rightTrigger = useRef<HTMLElement | null>(null),
     presentDisplay = useRef<
-      (notice: DesktopDisplayNotice) => DesktopDisplayOutcome
-    >(() => "client_unavailable"),
-    openingLink = useRef<PendingDisplayLink | null>(null);
-  const [displayLinks, setDisplayLinks] = useState<PendingDisplayLink[]>([]);
+      (notice: DesktopDisplayNotice) => Promise<DesktopDisplayOutcome | null>
+    >(async () => "client_unavailable");
   const [browserControl, setBrowserControl] =
     useState<BrowserControlStatus | null>(null);
   useEffect(() => api.onBrowserControl?.(setBrowserControl), []);
@@ -1805,13 +1765,14 @@ function App() {
       );
   };
   useLayoutEffect(() => {
-    if (browserControl && (settingsRoute || dlg || archiveConfirmation))
+    if (
+      browserControl &&
+      browserControl.phase !== "opening" &&
+      (settingsRoute || dlg || archiveConfirmation)
+    )
       stopBrowserControl();
   }, [browserControl, settingsRoute, dlg, archiveConfirmation]);
 
-  const [openingDisplayLink, setOpeningDisplayLink] = useState<string | null>(
-    null,
-  );
   const restoreRightFocus = useCallback(
     (fromPanel: boolean) => {
       const from = rightTrigger.current;
@@ -1852,7 +1813,7 @@ function App() {
     setReviews(true);
   };
   const revealWorkspace = () => showWorkspace(false);
-  presentDisplay.current = (notice) => {
+  presentDisplay.current = async (notice) => {
     const running = live(notice.connection);
     const observed = running.observedModel;
     if (
@@ -1877,19 +1838,6 @@ function App() {
     )
       return "client_unavailable";
     const { target } = notice;
-    if (target.kind === "web") {
-      const entry = {
-        projectId: project.id,
-        thread: notice.thread,
-        url: target.url,
-      };
-      setDisplayLinks((old) =>
-        old.some((link) => sameDisplayLink(link, entry))
-          ? old
-          : [...old.slice(-23), entry],
-      );
-      return "awaiting_user";
-    }
     // A first-turn draft can keep its original view key when it receives a
     // thread ID. Reuse that live owner; a new thread-derived key loses its tabs.
     const owner = JSON.stringify([project.id, project.path, source.key]);
@@ -1904,57 +1852,32 @@ function App() {
       !dlg &&
       !drawerOpen &&
       running.asks.length === 0;
+    if (target.kind === "web") {
+      watchBrowsers();
+      const browser = await api.desktopDisplayOpenWeb(
+        notice.connection,
+        notice.id,
+      );
+      if (browser) {
+        workspace.openAgentBrowser(owner, adoptBrowser(project.id, browser));
+        const current = liveSelection.current;
+        if (
+          present &&
+          current.sel === source.key &&
+          current.pid === project.id &&
+          !current.settingsRoute &&
+          !current.dlg &&
+          !isRightNarrow() &&
+          document.hasFocus()
+        )
+          showWorkspace(true);
+      }
+      // Only the trusted host acknowledges whether it actually dispatched.
+      return null;
+    }
     workspace.openDisplay(owner, target, notice, present);
     if (present) showWorkspace(true);
     return present ? "displayed" : "opened_in_workspace";
-  };
-  function sameDisplayLink(a: PendingDisplayLink, b: PendingDisplayLink) {
-    return (
-      a.projectId === b.projectId && a.thread === b.thread && a.url === b.url
-    );
-  }
-  const dismissDisplayLink = (entry: PendingDisplayLink) =>
-    setDisplayLinks((old) =>
-      old.filter((link) => !sameDisplayLink(link, entry)),
-    );
-  const openDisplayLink = async (entry: PendingDisplayLink) => {
-    if (!p || !v || openingLink.current) return;
-    const stillSource = () => {
-      const selected = liveSelection.current;
-      const view = viewRefs.current[selected.sel];
-      return (
-        selected.pid === entry.projectId &&
-        selected.sel === v.key &&
-        !selected.settingsRoute &&
-        !selected.dlg &&
-        !!view &&
-        (view.tid ?? live(view.sid || "").thread) === entry.thread &&
-        (!view.archiveState || view.archiveState === "active")
-      );
-    };
-    if (!stillSource()) return;
-    openingLink.current = entry;
-    setOpeningDisplayLink(entry.url);
-    try {
-      if (
-        await workspace.openAddress(entry.projectId, entry.url, stillSource)
-      ) {
-        dismissDisplayLink(entry);
-        if (stillSource()) revealWorkspace();
-      }
-    } catch {
-      if (stillSource())
-        fail(
-          translate(
-            "无法打开建议的网页。可重试。",
-            "Could not open the suggested site. You can retry.",
-            "無法開啟建議的網頁。可重試。",
-          ),
-        );
-    } finally {
-      openingLink.current = null;
-      setOpeningDisplayLink(null);
-    }
   };
   const agentsOpen = dlg === "agents" && agentsFor === visibleView?.key;
   useEffect(() => {
@@ -2428,8 +2351,9 @@ function App() {
         )
           return;
         let outcome = mounted
-          ? presentDisplay.current(notice)
+          ? await presentDisplay.current(notice)
           : "client_unavailable";
+        if (outcome === null) return;
         if (outcome === "displayed") {
           // Foreground scheduling is not evidence that React actually opened
           // the pane. A navigation or OS blur can win before that frame.
@@ -3727,7 +3651,6 @@ function App() {
     try {
       const next = await api.removeProject(id);
       workspace.forgetProject(id);
-      setDisplayLinks((old) => old.filter((link) => link.projectId !== id));
       removedProjects.current.add(id);
       projectLifecycle.current.set(
         id,
@@ -4101,18 +4024,6 @@ function App() {
         reviewing={rightOpen && workspace.active === "changes"}
         workspaceOpen={rightOpen}
         openWorkspace={revealWorkspace}
-        displayLinks={
-          p && v && (!v.archiveState || v.archiveState === "active")
-            ? displayLinks.filter(
-                (link) =>
-                  link.projectId === p.id &&
-                  link.thread === (v.tid ?? live(v.sid || "").thread),
-              )
-            : []
-        }
-        openingDisplayLink={openingDisplayLink}
-        openDisplayLink={(entry) => void openDisplayLink(entry)}
-        dismissDisplayLink={dismissDisplayLink}
         openTurnReview={
           workspaceScope
             ? (report) => {

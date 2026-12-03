@@ -32,7 +32,9 @@ pub struct DesktopRequest {
 pub enum DisplayOutcome {
     Displayed,
     OpenedInWorkspace,
-    AwaitingUser,
+    BrowserNavigationStarted,
+    BrowserReused,
+    BrowserStopped,
     TargetUnavailable,
     ClientUnavailable,
 }
@@ -120,7 +122,7 @@ impl DesktopDisplay {
     pub fn spec(&self) -> Option<ToolSpec> {
         self.available().then(|| {
             ToolSpec::new(NAME,
-                "Ask the user's CBA Desktop to show a workspace-relative file, an explicit HTTP(S) page, the current Git worktree changes, or the current turn's already recorded exact diff. Use only when relevant to the user's request. A web page always waits for the user's click; files and diffs open in the source conversation without changing the user’s active conversation or taking focus. The receipt never returns file text or web content, confirms no page load, and grants no new permissions.",
+                "Ask the user's CBA Desktop to show a workspace-relative file, an explicit HTTP(S) page, the current Git worktree changes, or the current turn's already recorded exact diff. Use only when relevant to the user's request. Open relevant eligible pages directly in the source conversation's browser. Public HTTPS reading URLs are allowed; local development requires the exact origin to have been opened by the user in this conversation or named in their current input. Do not use it for credentials, sensitive pages or network operations beyond normal reading. The URL is not fetched by the model; a start receipt does not mean the page loaded. Files, diffs and browser tabs do not change the user's active conversation or take focus. The receipt never returns file text or web content, confirms no page load, and grants no new permissions.",
                 json!({"type":"object","properties":{"kind":{"type":"string","enum":["file","web","changes","turn_diff"]},"path":{"type":"string"},"url":{"type":"string"}},"required":["kind"],"additionalProperties":false}))
                 .with_execution_kind(crate::ToolExecutionKind::Coordination)
         })
@@ -323,9 +325,20 @@ impl DesktopDisplay {
                                 .to_string(),
                         )
                     }
-                    Ok(DesktopReply::Display(DisplayOutcome::AwaitingUser)) => ToolResult::success(
-                        json!({"status":"awaiting_user","content_loaded":false}).to_string(),
-                    ),
+                    Ok(DesktopReply::Display(DisplayOutcome::BrowserNavigationStarted)) => {
+                        ToolResult::success(
+                            json!({"status":"browser_navigation_started","content_loaded":false})
+                                .to_string(),
+                        )
+                    }
+                    Ok(DesktopReply::Display(DisplayOutcome::BrowserReused)) => {
+                        ToolResult::success(
+                            json!({"status":"browser_reused","content_loaded":false}).to_string(),
+                        )
+                    }
+                    Ok(DesktopReply::Display(DisplayOutcome::BrowserStopped)) => {
+                        failed("browser_stopped")
+                    }
                     Ok(DesktopReply::Display(DisplayOutcome::TargetUnavailable)) => {
                         failed("target_unavailable")
                     }
