@@ -236,14 +236,19 @@ export function RightWorkspace({
         wasExpanded.current !== workspace.expanded ||
         lastTab.current !== workspace.active ||
         lastActivation.current !== workspace.activation)
-    )
-      panel
-        .querySelector<HTMLElement>(
-          exiting
-            ? ".right-workspace-expand"
-            : '[role="tab"][aria-selected="true"]',
-        )
-        ?.focus({ preventScroll: true });
+    ) {
+      const selected = panel.querySelector<HTMLElement>(
+        exiting
+          ? ".right-workspace-expand"
+          : '[role="tab"][aria-selected="true"]',
+      );
+      selected?.focus({ preventScroll: true });
+      // Scroll the selected tab as a unit so its close button isn't clipped
+      // by the horizontal rail when a second terminal opens in split view.
+      selected
+        ?.closest(".right-workspace-tab")
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
     wasExpanded.current = workspace.expanded;
     lastTab.current = workspace.active;
     lastActivation.current = workspace.activation;
@@ -273,10 +278,12 @@ export function RightWorkspace({
       }
     }
     workspace.closePage(page.id);
-    // Last-tab closure stays on the workspace's normal return-to-chat path.
+    // Last-tab closure stays on the return-to-chat path. If the removed
+    // button lost focus, recover onto the selected tab, but don't steal
+    // focus somebody has since placed in an adjacent terminal.
     requestAnimationFrame(() => {
       const panel = container.current;
-      if (panel?.open)
+      if (panel?.open && document.activeElement === document.body)
         panel
           .querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
           ?.focus({ preventScroll: true });

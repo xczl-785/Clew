@@ -10,8 +10,8 @@
 ## 实测
 
 - Mac ARM64、Electron 45.5、真实 PTY 与本机 shell：应用侧栏真实工作目录、linked worktree 隔离、图形输入以及 UTF-8 与 Chromium 受控 IME、PATH 上的 Git、Ctrl+C 中断真实运行命令、终端尺寸随分栏/全屏变化、关闭取消与确认、真实退出码、前台附着进程和退出应用回收。
-- 桌面会话切换与草稿提交不重绑终端；隐去工作区再恢复能看到期间输出（同窗口对话独立、超过回滚行数的输出仍传完）。另一个终端不显示前者的记录。分支不改 Agent、TUI、审批或存档格式。
-- `package:dir` 生成的 Mac ARM64 目录包检查 ASAR unpack 中 native addon 和可执行 helper，并启动真实 shell 验证，不是只 `require` 模块。系统应用未更新。
+- 桌面会话切换与草稿提交不重绑终端；隐去工作区再恢复能看到期间输出（同窗口对话独立、超过回滚行数的输出仍传完）。另一个终端不显示前者的记录。关闭末枚终端标签后收起面板且不偷建首页；取消不会关闭；重新打开才创建一个普通新标签。分支不改 Agent、TUI、审批或存档格式。
+- `package:dir` 生成的 Mac ARM64 目录包检查 ASAR unpack 中 native addon 和可执行 helper，并启动真实 shell 验证，不是只 `require` 模块。系统应用未更新。[两个独立终端在 Mac 目录包内打开](desktop-local-terminal.png)。
 - Windows ConPTY/实际 NSIS 安装器和系统级 IME、Linux 原生图形入口，尚无真机证据。Chromium 受控组合输入不等同操作系统 IME。
 
 ## 依赖及决策

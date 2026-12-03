@@ -157,12 +157,20 @@ try {
   await page.keyboard.insertText(
     win ? "Write-Output ('IME-' + '" : "printf '%s%s\\n' 'IME-' '",
   );
+  await termRows().getByText(/IME-/).waitFor();
   await cdp.send("Input.imeSetComposition", {
     text: "输入",
     selectionStart: 2,
     selectionEnd: 2,
   });
+  await term()
+    .locator(".composition-view.active")
+    .getByText("输入", { exact: true })
+    .waitFor();
   await cdp.send("Input.insertText", { text: "输入" });
+  // xterm commits composition on its ensuing task; wait for the PTY's real
+  // echo before typing the closing syntax rather than racing that task.
+  await termRows().getByText(/输入/).waitFor();
   await page.keyboard.insertText(win ? "')" : "'");
   await page.keyboard.press("Enter");
   await textInOutput("IME-输入");
@@ -227,6 +235,17 @@ try {
 
   await launchTerminal();
   await terminalTab(2).waitFor();
+  assert.equal(
+    await terminalTab(2).evaluate((button) => {
+      const tab = button
+        .closest(".right-workspace-tab")
+        .getBoundingClientRect();
+      const rail = button.closest('[role="tablist"]').getBoundingClientRect();
+      return tab.right <= rail.right + 1 && tab.left >= rail.left - 1;
+    }),
+    true,
+    "the selected terminal tab and its close affordance must be visible",
+  );
   await sendCommand(recordPid("pid-b.txt"));
   const pidB = Number(await waitFile("pid-b.txt"));
   assert(Number.isSafeInteger(pidB) && pidB > 0);
