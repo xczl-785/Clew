@@ -390,6 +390,16 @@ export type BrowserPreviewEvent =
   | { id: string; kind: "state"; state: BrowserPreviewState }
   | { id: string; kind: "escape" };
 
+export type WorkspaceFileEntry = { path: string; kind: "directory" | "file" };
+export type WorkspaceFileList = {
+  items: WorkspaceFileEntry[];
+  limited: boolean;
+};
+export type WorkspaceFilePreview =
+  | { kind: "text" | "markdown"; text: string; size: number }
+  | { kind: "image"; data: string; size: number }
+  | { kind: "unsupported" | "large"; size: number };
+
 export interface DesktopAPI {
   browserPreviewOpen(
     project: string,
@@ -680,6 +690,19 @@ export interface DesktopAPI {
   reviewFiles(projectId: string): Promise<Review>;
   reviewPatch(projectId: string, path: string): Promise<Patch>;
   openReviewFile(projectId: string, path: string): Promise<void>;
+  workspaceFilesList(
+    projectId: string,
+    path: string,
+  ): Promise<WorkspaceFileList>;
+  workspaceFilesSearch(
+    projectId: string,
+    query: string,
+  ): Promise<WorkspaceFileList>;
+  workspaceFilesPreview(
+    projectId: string,
+    path: string,
+  ): Promise<WorkspaceFilePreview>;
+  workspaceFilesReveal(projectId: string, path: string): Promise<void>;
   readUI(): Promise<ShellUI>;
   saveUI(state: ShellUI): Promise<void>;
   setBackgroundNotifications(enabled: boolean): Promise<void>;

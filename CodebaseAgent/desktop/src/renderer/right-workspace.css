@@ -234,6 +234,9 @@
   font-size: 13px;
   outline: none;
 }
+.right-workspace-address input:focus-visible {
+  outline: none;
+}
 .right-workspace-launch h2 {
   margin: 32px 0 14px;
   font-weight: 500;
@@ -241,8 +244,8 @@
   color: var(--workbench-quiet);
 }
 .right-workspace-launches {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 .right-workspace-launches button {
@@ -250,12 +253,13 @@
   justify-items: start;
   align-content: start;
   gap: 14px;
-  padding: 18px 21px;
-  min-width: 132px;
+  padding: 16px clamp(8px, 3vw, 18px);
+  min-width: 0;
   min-height: 82px;
   border-radius: 15px;
   background: var(--workbench-hover);
   font-size: 13px;
+  overflow-wrap: anywhere;
 }
 .right-workspace-launches button:hover {
   background: var(--workbench-selected);

@@ -45,6 +45,12 @@ import {
   reviewPatch,
   openReviewFile,
 } from "./workspace-review.ts";
+import {
+  listWorkspaceFiles,
+  previewWorkspaceFile,
+  searchWorkspaceFiles,
+  workspaceRevealPath,
+} from "./workspace-files.ts";
 import type {
   Decision,
   DesktopSkillReference,
@@ -167,6 +173,22 @@ function peer(id: unknown) {
 }
 function project(id: unknown) {
   return store.get(text(id, 64));
+}
+let fileSearch: AbortController | undefined;
+async function withWorkspaceFiles<T>(
+  id: unknown,
+  run: (root: string) => Promise<T>,
+) {
+  const p = project(id),
+    document = workbenchDocument;
+  const result = await run(p.path);
+  if (
+    closing ||
+    document !== workbenchDocument ||
+    project(p.id).path !== p.path
+  )
+    throw Error("workspace_files_unavailable");
+  return result;
 }
 function threadId(id: unknown) {
   const s = text(id, 256);
@@ -1087,6 +1109,33 @@ function routes() {
     reviewPatch: (k, file) => reviewPatch(project(k).path, text(file, 4096)),
     openReviewFile: (k, file) =>
       openReviewFile(project(k).path, text(file, 4096)),
+    workspaceFilesList: (k, dir) =>
+      withWorkspaceFiles(k, (root) =>
+        listWorkspaceFiles(root, dir === "" ? dir : text(dir, 4096)),
+      ),
+    workspaceFilesSearch: async (k, q) => {
+      const query = text(q, 256);
+      fileSearch?.abort();
+      const current = new AbortController();
+      fileSearch = current;
+      try {
+        return await withWorkspaceFiles(k, (root) =>
+          searchWorkspaceFiles(root, query, current.signal),
+        );
+      } finally {
+        if (fileSearch === current) fileSearch = undefined;
+      }
+    },
+    workspaceFilesPreview: (k, file) =>
+      withWorkspaceFiles(k, (root) =>
+        previewWorkspaceFile(root, text(file, 4096)),
+      ),
+    workspaceFilesReveal: async (k, file) => {
+      const location = await withWorkspaceFiles(k, (root) =>
+        workspaceRevealPath(root, text(file, 4096)),
+      );
+      shell.showItemInFolder(location);
+    },
   };
   for (const [key, handler] of Object.entries(handlers))
     ipcMain.handle("cba:" + key, (e, ...args) => {

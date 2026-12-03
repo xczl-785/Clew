@@ -293,7 +293,7 @@ try {
     const cards = right
       .locator(".right-workspace-launches")
       .getByRole("button");
-    assert.deepEqual(await cards.allTextContents(), ["终端", "浏览器"]);
+    assert.deepEqual(await cards.allTextContents(), ["文件", "终端", "浏览器"]);
     await rb("浏览器").click();
     await address.waitFor();
     await tab(n, true).waitFor();
@@ -333,12 +333,11 @@ try {
   await toggle.click();
   await by("workspace-add-tab").click();
   const homeInput = right.getByRole("textbox", {
-    name: "输入网址",
+    name: "查找文件或输入网址",
     exact: true,
   });
   await homeInput.fill("untracked-large");
-  await homeInput.press("Enter");
-  await right.getByText(/请输入完整网址/).waitFor();
+  await right.locator('[data-file-result="untracked-large.txt"]').waitFor();
   await homeInput.fill(origin + "/one");
   await right.getByRole("button", { name: /打开网页/ }).waitFor();
   assert.deepEqual(requests, []);
@@ -382,7 +381,7 @@ try {
   await hostGeometry();
   await screenshot("split");
   mark(
-    "URL-only homepage, no Git/web request before valid submission, sandboxed page and guest input",
+    "combined homepage, no Git/web request before valid submission, sandboxed page and guest input",
   );
 
   await guestClick(a.id, "two");

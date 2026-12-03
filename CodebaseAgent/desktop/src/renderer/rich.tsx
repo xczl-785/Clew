@@ -193,12 +193,32 @@ const renderers: Components = {
   },
 };
 const plugins = [remarkGfm];
-export const Rich = memo(function Rich({ text }: { text: string }) {
+export const Rich = memo(function Rich({
+  text,
+  onLocalLink,
+}: {
+  text: string;
+  onLocalLink?: (
+    href: string | undefined,
+    children: React.ReactNode,
+  ) => React.ReactNode;
+}) {
   const [limit, show] = useState(16000);
   const page = useDeferredValue(text.slice(0, limit));
   return (
     <div className="rich">
-      <Markdown remarkPlugins={plugins} skipHtml components={renderers}>
+      <Markdown
+        remarkPlugins={plugins}
+        skipHtml
+        components={
+          onLocalLink
+            ? {
+                ...renderers,
+                a: ({ href, children }) => onLocalLink(href, children),
+              }
+            : renderers
+        }
+      >
         {page}
       </Markdown>
       {text.length > limit && (

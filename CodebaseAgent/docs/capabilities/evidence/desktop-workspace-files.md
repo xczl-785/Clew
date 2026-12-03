@@ -1,0 +1,17 @@
+# 只读文件工作区｜复验
+
+## 设计依据
+
+用户提供的 Codex Windows 文件目录、独立文件预览、预览＋右侧目录三种实图为布局依据。[Codex 命令公开参考](https://learn.chatgpt.com/docs/app/commands)支持工作台文件入口，[VS Code 导航参考](https://code.visualstudio.com/docs/editing/editingevolved)用可见路径区分同名文件。CBA 沿用自己的工作区标签轨和窄窗覆盖模型，不复制编辑或项目操作能力。主进程的系统定位只使用 [Electron `shell.showItemInFolder`](https://www.electronjs.org/docs/latest/api/shell)，没有通用文件关联入口。
+
+## 入口与边界
+
+- `desktop/src/main/workspace-files.ts` — `listWorkspaceFiles`、`searchWorkspaceFiles`、`previewWorkspaceFile`、`workspaceRevealPath`。现有工作台有类型的 IPC 按项目 ID 取实际目录，不能自行指定根。拒绝脱离根的路径、符号链接、Windows 流/保留设备名等；记录文件类型与文件句柄身份一致性检查。这是工作区路径边界，不是受对手并发重绑的通用文件系统隔离。
+- 逐层浏览每目录最多检查 400 项；搜索名称/相对路径最多检查 6,400 条、240 个目录，最多显示 24 个结果，忽略版本库内部目录，不递归扫描常见依赖目录。达到上限或目录不可读时明确标为结果不完整；不索引、不读正文、不查询 Git。
+- 预览限 UTF-8 文本/常见源文件 256 KiB，PNG/JPEG/GIF/WebP/BMP 5 MiB。Markdown 安全渲染、源码切换、本地相对链接复用相同文件读取边界；不会执行 HTML、加载远程图片或给外站链接开窗。PDF、Office、归档与其他不支持格式或超限文件只做身份／体积提示和显式系统定位，不打开文件关联。没有编辑、文件增删改、共享、自动监看或跨重启的标签持久化。
+
+## 复验
+
+从 `CodebaseAgent/desktop` 运行 `npm run typecheck && npm run build`。设隔离绝对目录 `CBA_QA_TMPDIR`；`node --test test/workspace-files.test.mjs` 覆盖边界、大小、格式与上限；`node test/e2e/desktop-workspace-files-check.mjs` 用真实 Electron、Rust 和新建无 Git 工作目录，测试入口、目录、同名/中英路径、预览／源码、窄宽切换与焦点、超限／失效回退、跨实际工作树。可设置 `CBA_RENDERER_OUTPUT` 收截图。测试将 Finder/Explorer 定位动作替换为精确参数验证，不干扰用户系统窗口；原生 Windows 未实测。
+
+Mac ARM64 实测：文件工作区 4 组、文件宿主 3 组；已有右侧工作区 6 组、公开 HTTPS／本机浏览器 6 组、真实终端 5 组通过。保留对应的宽窗双栏、暗色窄窗、同名搜索同态截图。未改打包与系统窗框，也未发布安装包。

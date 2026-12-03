@@ -25,11 +25,20 @@ import {
 } from "./BrowserPreview";
 import { StaticTurnDiff, type TurnReview } from "./TurnReview";
 import { workspaceHomeAddress } from "./workspace-home-address";
+import {
+  FileResult,
+  WorkspaceFileView,
+  WorkspaceTree,
+  fileName,
+  useWorkspaceFileSearch,
+} from "./WorkspaceFiles";
 import "./right-workspace.css";
 
 type Page =
   | { id: string; kind: "home" }
   | { id: string; kind: "changes" }
+  | { id: string; kind: "files" }
+  | { id: string; kind: "file"; path: string }
   | { id: string; kind: "terminal"; terminal: TerminalTab; number: number }
   | { id: string; kind: "browser"; browser: BrowserTab; number: number }
   | TurnReview;
@@ -40,15 +49,20 @@ type Tabs = {
   activation: number;
   terminalNumber: number;
   browserNumber: number;
+  expandedFolders: string[];
+  fileTreeOpen: boolean;
 };
 const home = { id: "home", kind: "home" } as const;
 const changes = { id: "changes", kind: "changes" } as const;
+const files = { id: "files", kind: "files" } as const;
 const initial: Tabs = {
   items: [],
   expanded: false,
   activation: 0,
   terminalNumber: 0,
   browserNumber: 0,
+  expandedFolders: [],
+  fileTreeOpen: true,
 };
 
 export function useRightWorkspace(scope: string) {
@@ -95,6 +109,8 @@ export function useRightWorkspace(scope: string) {
           ...initial,
           terminalNumber: old.terminalNumber,
           browserNumber: old.browserNumber,
+          expandedFolders: old.expandedFolders,
+          fileTreeOpen: old.fileTreeOpen,
         };
       return {
         ...old,
@@ -123,6 +139,34 @@ export function useRightWorkspace(scope: string) {
       ),
     openHome: () => open(home),
     openChanges: () => open(changes),
+    openFiles: () => open(files),
+    openFile: (path: string) => {
+      const id = "file:" + path;
+      update((old) => {
+        const ancestors = path
+          .split("/")
+          .slice(0, -1)
+          .map((_, i, parts) => parts.slice(0, i + 1).join("/"));
+        return {
+          ...old,
+          items: old.items.some((t) => t.id === id)
+            ? old.items
+            : [...old.items, { id, kind: "file", path }],
+          expandedFolders: [...new Set([...old.expandedFolders, ...ancestors])],
+          active: id,
+          activation: old.activation + 1,
+        };
+      });
+    },
+    toggleFolder: (path: string) =>
+      update((old) => ({
+        ...old,
+        expandedFolders: old.expandedFolders.includes(path)
+          ? old.expandedFolders.filter((p) => p !== path)
+          : [...old.expandedFolders, path],
+      })),
+    toggleFileTree: () =>
+      update((old) => ({ ...old, fileTreeOpen: !old.fileTreeOpen })),
     openTurn: (report: TurnReview) => open(report),
     openTerminal: (terminal: TerminalTab) =>
       update((old) => {
@@ -338,11 +382,15 @@ export function RightWorkspace({
       ? t("新标签页", "New tab", "新分頁")
       : p.kind === "changes"
         ? t("更改", "Changes", "變更")
-        : p.kind === "terminal"
-          ? t("终端", "Terminal", "終端機") + " " + p.number
-          : p.kind === "browser"
-            ? t("浏览器", "Browser", "瀏覽器") + " " + p.number
-            : t("本轮改动", "Turn changes", "本輪變更");
+        : p.kind === "files"
+          ? t("文件", "Files", "檔案")
+          : p.kind === "file"
+            ? fileName(p.path)
+            : p.kind === "terminal"
+              ? t("终端", "Terminal", "終端機") + " " + p.number
+              : p.kind === "browser"
+                ? t("浏览器", "Browser", "瀏覽器") + " " + p.number
+                : t("本轮改动", "Turn changes", "本輪變更");
   const handleSwitch = (
     e: React.KeyboardEvent<HTMLButtonElement>,
     current: number,
@@ -421,7 +469,7 @@ export function RightWorkspace({
                 tabIndex={workspace.active === p.id ? 0 : -1}
                 onClick={() => workspace.select(p.id)}
                 onKeyDown={(e) => handleSwitch(e, i)}
-                title={title(p)}
+                title={p.kind === "file" ? p.path : title(p)}
               >
                 <Icon
                   n={
@@ -431,7 +479,11 @@ export function RightWorkspace({
                         ? "terminal"
                         : p.kind === "browser"
                           ? "globe"
-                          : "diff"
+                          : p.kind === "files"
+                            ? "folder"
+                            : p.kind === "file"
+                              ? "file"
+                              : "diff"
                   }
                   size={14}
                 />
@@ -547,10 +599,39 @@ export function RightWorkspace({
         >
           {p.kind === "home" ? (
             <WorkspaceHome
+              searchProject={
+                open && workspace.active === p.id && !drawerOpen
+                  ? project.id
+                  : ""
+              }
+              onFiles={workspace.openFiles}
+              onFile={workspace.openFile}
               onTerminal={() => void addTerminal()}
               creatingTerminal={creating}
               onBrowser={(address) => void addBrowser(address)}
               creatingBrowser={creatingBrowser}
+            />
+          ) : p.kind === "files" ? (
+            open &&
+            open &&
+            workspace.active === p.id && (
+              <WorkspaceTree
+                project={project}
+                expanded={workspace.expandedFolders}
+                toggleFolder={workspace.toggleFolder}
+                openFile={workspace.openFile}
+              />
+            )
+          ) : p.kind === "file" ? (
+            <WorkspaceFileView
+              path={p.path}
+              project={project}
+              active={open && workspace.active === p.id && !drawerOpen}
+              expanded={workspace.expandedFolders}
+              toggleFolder={workspace.toggleFolder}
+              openFile={workspace.openFile}
+              wideTree={workspace.fileTreeOpen}
+              toggleWideTree={workspace.toggleFileTree}
             />
           ) : p.kind === "changes" ? (
             <ReviewPane
@@ -610,11 +691,17 @@ function TerminalCloseButton({
 }
 
 function WorkspaceHome({
+  searchProject,
+  onFiles,
+  onFile,
   onTerminal,
   creatingTerminal,
   onBrowser,
   creatingBrowser,
 }: {
+  searchProject: string;
+  onFiles: () => void;
+  onFile: (path: string) => void;
   onTerminal: () => void;
   creatingTerminal: boolean;
   onBrowser: (address?: string) => void;
@@ -622,66 +709,184 @@ function WorkspaceHome({
 }) {
   const t = useI18n();
   const [query, change] = useState("");
+  const [choice, setChoice] = useState<string>();
+  const results = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (choice)
+      results.current
+        ?.querySelector("[data-picked]")
+        ?.scrollIntoView({ block: "nearest" });
+  }, [choice]);
   const address = workspaceHomeAddress(query);
-  const label = t("输入网址", "Enter a URL", "輸入網址");
+  const explicit =
+    query.trim().toLowerCase().startsWith("https://") ||
+    query.trim().toLowerCase().startsWith("http://");
+  const search = useWorkspaceFileSearch(
+    searchProject,
+    searchProject && !explicit ? query : "",
+  );
+  const files = search?.list?.items ?? [];
+  const siteOption = address ? "web:" + address : undefined;
+  const options = files.map((item) => item.path);
+  if (siteOption) options.push(siteOption);
+  const label = t(
+    "查找文件或输入网址",
+    "Find files or enter a URL",
+    "尋找檔案或輸入網址",
+  );
   const openSite = () => {
     if (address && !creatingBrowser) onBrowser(address);
+  };
+  const submit = () => {
+    if (explicit) openSite();
+    else if (choice && choice === siteOption) openSite();
+    else if (choice && files.some((item) => item.path === choice))
+      onFile(choice);
+    else if (!choice && files.length) onFile(files[0].path);
   };
   return (
     <div className="right-workspace-home">
       <div className="right-workspace-launch">
         <form
-          className="right-workspace-address"
           onSubmit={(event) => {
             event.preventDefault();
-            openSite();
+            submit();
+          }}
+          onKeyDown={(e) => {
+            if (
+              e.key === "Escape" &&
+              query &&
+              !e.nativeEvent.isComposing &&
+              e.keyCode !== 229
+            ) {
+              e.preventDefault();
+              e.stopPropagation();
+              change("");
+              setChoice(undefined);
+            }
           }}
         >
-          <Icon n="globe" size={15} />
-          <input
-            type="text"
-            inputMode="url"
-            value={query}
-            aria-label={label}
-            placeholder={label}
-            spellCheck={false}
-            autoComplete="off"
-            onChange={(e) => change(e.target.value)}
-            onKeyDown={(e) => {
-              if (
-                e.key === "Enter" &&
-                (e.nativeEvent.isComposing || e.keyCode === 229)
-              )
-                e.preventDefault();
-            }}
-          />
-        </form>
-        {query.trim() &&
-          (address ? (
-            <button
-              type="button"
-              className="right-workspace-address-result"
-              disabled={creatingBrowser}
-              title={address}
-              onClick={openSite}
-            >
-              <Icon n="globe" size={15} />
-              <span>
-                {t("打开网页", "Open website", "開啟網頁")}
-                <bdi>{address}</bdi>
+          <label className="right-workspace-address">
+            <Icon n="search" size={15} />
+            <input
+              data-testid="workspace-home-input"
+              type="text"
+              value={query}
+              aria-label={label}
+              placeholder={label}
+              maxLength={8192}
+              spellCheck={false}
+              autoComplete="off"
+              onChange={(e) => {
+                change(e.target.value);
+                setChoice(undefined);
+              }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                  if (e.key === "Enter") e.preventDefault();
+                  return;
+                }
+                if (
+                  options.length &&
+                  (e.key === "ArrowDown" || e.key === "ArrowUp")
+                ) {
+                  e.preventDefault();
+                  const step = e.key === "ArrowDown" ? 1 : -1;
+                  const i = choice ? options.indexOf(choice) : -1;
+                  setChoice(
+                    options[
+                      i < 0
+                        ? step > 0
+                          ? 0
+                          : options.length - 1
+                        : (i + step + options.length) % options.length
+                    ],
+                  );
+                }
+              }}
+            />
+          </label>
+          {!!query.trim() && (
+            <div className="workspace-home-results" ref={results}>
+              <span role="status" className="workspace-file-announcer">
+                {choice && choice === siteOption
+                  ? t("打开网页", "Open website", "開啟網頁") + ": " + address
+                  : choice}
               </span>
-            </button>
-          ) : (
-            <small className="right-workspace-address-hint">
-              {t(
-                "请输入完整网址，例如 https://example.org。",
-                "Enter a complete address, such as https://example.org.",
-                "請輸入完整網址，例如 https://example.org。",
+              {files.map((item) => (
+                <FileResult
+                  key={item.path}
+                  path={item.path}
+                  open={onFile}
+                  picked={item.path === choice}
+                />
+              ))}
+              {address && (
+                <button
+                  type="button"
+                  className="right-workspace-address-result"
+                  data-picked={
+                    (!!siteOption && choice === siteOption) || undefined
+                  }
+                  disabled={creatingBrowser}
+                  title={address}
+                  onClick={openSite}
+                >
+                  <Icon n="globe" size={15} />
+                  <span>
+                    {t("打开网页", "Open website", "開啟網頁")}
+                    <bdi>{address}</bdi>
+                  </span>
+                </button>
               )}
-            </small>
-          ))}
+              {explicit ? (
+                !address && (
+                  <small role="status">
+                    {t(
+                      "请输入有效网址。",
+                      "Enter a valid address.",
+                      "請輸入有效網址。",
+                    )}
+                  </small>
+                )
+              ) : search?.error ? (
+                <small role="status">
+                  {t(
+                    "无法查找文件，可以打开文件目录。",
+                    "File search is unavailable. Open Files to browse.",
+                    "無法尋找檔案，可開啟檔案目錄。",
+                  )}
+                </small>
+              ) : !search && !address ? (
+                <small role="status">
+                  {t("正在查找文件…", "Finding files…", "正在尋找檔案…")}
+                </small>
+              ) : (
+                !address &&
+                !files.length && (
+                  <small role="status">
+                    {t("没有匹配的文件", "No matching files", "沒有符合的檔案")}
+                  </small>
+                )
+              )}
+              {search?.list?.limited && (
+                <small role="status">
+                  {t(
+                    "只显示部分结果。可缩小范围，或直接浏览目录。",
+                    "Partial results. Refine the search or browse the folders.",
+                    "只顯示部分結果。可縮小範圍，或直接瀏覽資料夾。",
+                  )}
+                </small>
+              )}
+            </div>
+          )}
+        </form>
         <h2>{t("打开", "Open", "開啟")}</h2>
         <div className="right-workspace-launches">
+          <button type="button" onClick={onFiles}>
+            <Icon n="folder" size={16} />
+            {t("文件", "Files", "檔案")}
+          </button>
           <button
             type="button"
             disabled={creatingTerminal}

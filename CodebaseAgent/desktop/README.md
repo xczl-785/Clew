@@ -26,11 +26,15 @@ npm run dev
 
 ### 网页预览
 
-打开项目，从会话顶栏打开右侧工作区，点击＋，直接在新标签输入网址，也可以点「浏览器」卡片。输入完整的公开 HTTPS 地址后回车或点「打开网页」；常见裸域名自动补 `https://`。首页地址栏不查文件；Git 改动从会话顶栏的「查看差异」图标进入。本机预览先启动开发服务，再输入 `http://localhost:5173/demo` 等本机地址。可在网页内直接操作，也可后退、前进、刷新。切换公网/本机需手动输入，切换后当前标签使用新的独立网页会话；若要把原页留着，另开浏览器标签。公网明文 HTTP、内网网址、无效证书、下载或弹出新窗均不放行；不沿用 Chrome 登录和浏览资料。收起或换会话不重置，× 关闭，退出应用不恢复。见[网页预览复验](../docs/capabilities/evidence/desktop-browser-preview.md)。
+打开项目，从会话顶栏打开右侧工作区，点击＋，直接在新标签输入网址，也可以点「浏览器」卡片。输入完整的公开 HTTPS 地址后回车或点「打开网页」；常见裸域名需显式选择「打开网页」，再补 `https://`，避免把同名文件当网站。首页同一输入框可按名称或路径找普通文件；Git 改动从会话顶栏的「查看差异」图标进入。本机预览先启动开发服务，再输入 `http://localhost:5173/demo` 等本机地址。可在网页内直接操作，也可后退、前进、刷新。切换公网/本机需手动输入，切换后当前标签使用新的独立网页会话；若要把原页留着，另开浏览器标签。公网明文 HTTP、内网网址、无效证书、下载或弹出新窗均不放行；不沿用 Chrome 登录和浏览资料。收起或换会话不重置，× 关闭，退出应用不恢复。见[网页预览复验](../docs/capabilities/evidence/desktop-browser-preview.md)。
 
-### 本机终端
+### 本地文件工作区
 
-打开项目后，从会话顶栏打开右侧工作区，点击「新标签页」里的「终端」。它与「浏览器」并排；右侧 ＋ 只打开或切回新标签页，可从中另开一个终端。收起面板或切会话不关闭；点标签 × 会直接关闭该终端并停止里面运行的程序。在终端里有焦点时，Esc 交给终端程序；退出全屏可点右上按钮。它与系统终端一样使用本机用户权限，但不是 Agent 工具；命令不会送给 Agent。Windows 使用系统 PowerShell/ConPTY，macOS/Linux 使用本机 shell。平台构建和复验入口见[本机终端](../docs/capabilities/evidence/desktop-local-terminal.md)。
+会话顶栏打开右侧工作区，点击「文件」，或在新标签输入文件名/相对路径。目录可逐层展开，文件打开独立只读标签；预览的目录图标在宽窗切换右侧文件树、在窄窗往返文件预览和目录。支持普通 UTF-8 文本、源码、Markdown 预览及源码、常见位图；不能预览的文件可在文件管理器定位。不要求 Git，不编辑或执行文件。见[只读文件复验](../docs/capabilities/evidence/desktop-workspace-files.md)。
+
+## 本机终端
+
+打开项目后，从会话顶栏打开右侧工作区，点击「新标签页」里的「终端」。它与「文件」「浏览器」并排；右侧 ＋ 只打开或切回新标签页，可从中另开一个终端。收起面板或切会话不关闭；点标签 × 会直接关闭该终端并停止里面运行的程序。在终端里有焦点时，Esc 交给终端程序；退出全屏可点右上按钮。它与系统终端一样使用本机用户权限，但不是 Agent 工具；命令不会送给 Agent。Windows 使用系统 PowerShell/ConPTY，macOS/Linux 使用本机 shell。平台构建和复验入口见[本机终端](../docs/capabilities/evidence/desktop-local-terminal.md)。
 
 [独立使用旅程与限制](../docs/capabilities/evidence/desktop-standalone.md) · [设置及模型接入](../docs/capabilities/desktop-local.md#设置与模型) · [能力与范围](../docs/capabilities/desktop-local.md) · [范围与取舍](../docs/practice/cba-desktop-gui.md) · [验收与平台限制](../docs/capabilities/evidence/desktop-acceptance.md)
 

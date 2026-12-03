@@ -1,0 +1,334 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { _electron } from "playwright-core";
+import { newFixture } from "./fixture.mjs";
+
+assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+const desktop = fileURLToPath(new URL("../..", import.meta.url));
+const out = process.env.CBA_RENDERER_OUTPUT;
+const f = await newFixture();
+const plain = path.join(f.root, "Plain workspace");
+const markdown =
+  "# Local handbook\n\n[Chinese document](notes/%E4%B8%AD%E6%96%87%20%E8%AF%B4%E6%98%8E.txt)\n\n[External reference](https://example.org/passive)\n\n[Outside file](../outside.txt)\n\n![test media](https://example.org/no-network)\n\n<div>raw HTML must not render</div>\n";
+const html = '<html><script>document.title="this must not run"</script></html>';
+let app, page;
+const errors = [];
+const by = (id) => page.getByTestId(id);
+const right = () => by("right-workspace");
+const active = () => right().getByRole("tabpanel").filter({ visible: true });
+const tabs = () => right().getByRole("tab");
+const tab = (label) => right().getByRole("tab", { name: label, exact: true });
+const rb = (label) => right().getByRole("button", { name: label, exact: true });
+const tree = () => active().getByTestId("workspace-tree");
+const row = (s) =>
+  tree()
+    .locator("[data-tree-path]")
+    .filter({
+      has: page.locator("bdi", { hasText: new RegExp("^" + s + "$", "u") }),
+    });
+const entry = (s) =>
+  active()
+    .locator("[data-file-result]")
+    .filter({ has: page.getByText(s, { exact: true }) });
+const openWorkspace = () => by("right-workspace-toggle").click();
+const home = () => by("workspace-add-tab").click();
+const lookup = () => by("workspace-home-input");
+const selectFiles = async () => {
+  await home();
+  await rb("文件").click();
+  await tree().waitFor();
+};
+const width = async (w, dark = false) => {
+  await app.evaluate(
+    ({ BrowserWindow }, w) =>
+      BrowserWindow.getAllWindows()[0].setContentSize(w, 820),
+    w,
+  );
+  await page.emulateMedia({ colorScheme: dark ? "dark" : "light" });
+  await page.waitForFunction((w) => innerWidth === w, w);
+};
+async function shot(name) {
+  if (!out) return;
+  await mkdir(out, { recursive: true });
+  await page.screenshot({
+    path: path.join(out, name + ".png"),
+    animations: "disabled",
+    scale: "css",
+  });
+}
+try {
+  await mkdir(path.join(plain, "notes"), { recursive: true });
+  await mkdir(path.join(plain, "second"));
+  await mkdir(path.join(plain, "empty"));
+  await mkdir(path.join(plain, ".svn"));
+  await writeFile(path.join(plain, "README.md"), markdown);
+  await writeFile(
+    path.join(plain, "notes", "中文 说明.txt"),
+    "普通纯文本，不依赖 Git。",
+  );
+  await writeFile(path.join(plain, "second", "中文 说明.txt"), "另一副本");
+  await writeFile(path.join(plain, "www.baidu.com"), "just a filename");
+  await writeFile(path.join(plain, "site.html"), html);
+  await writeFile(path.join(plain, "report.pdf"), "%PDF-1.0");
+  await writeFile(path.join(plain, "big.txt"), Buffer.alloc(280 * 1024, 0x61));
+  await writeFile(path.join(plain, "disappears.txt"), "disappears");
+  await writeFile(
+    path.join(plain, "image.png"),
+    Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jMioAAAAASUVORK5CYII=",
+      "base64",
+    ),
+  );
+  await writeFile(path.join(f.root, "outside.txt"), "outside the workspace");
+  if (process.platform !== "win32")
+    await symlink(
+      path.join(f.root, "outside.txt"),
+      path.join(plain, "link.txt"),
+    );
+
+  app = await _electron.launch({
+    executablePath: createRequire(import.meta.url)("electron"),
+    args: [
+      desktop,
+      "--user-data-dir=" + f.userData,
+      "--disable-background-timer-throttling",
+      "--disable-renderer-backgrounding",
+      "--disable-backgrounding-occluded-windows",
+    ],
+    env: f.env,
+    cwd: plain,
+  });
+  page = await app.firstWindow();
+  page.setDefaultTimeout(10000);
+  page.on("pageerror", (e) => errors.push(e.message));
+  const remote = [];
+  page.on("request", (r) => {
+    if (/^https?:/.test(r.url())) remote.push(r.url());
+  });
+  await app.evaluate(
+    ({ app, BrowserWindow, dialog, shell, ipcMain }, paths) => {
+      if (app.getPath("userData") !== paths[0]) throw Error("not isolated");
+      BrowserWindow.getAllWindows()[0].hide();
+      const choices = paths.slice(1);
+      dialog.showOpenDialog = async () => ({
+        filePaths: [choices.shift()],
+        canceled: false,
+      });
+      globalThis.revealedTestFile = "";
+      shell.showItemInFolder = (location) => {
+        globalThis.revealedTestFile = location;
+      };
+      globalThis.filesTestGitReads = 0;
+      ipcMain.removeHandler("cba:reviewFiles");
+      ipcMain.handle("cba:reviewFiles", () => {
+        globalThis.filesTestGitReads++;
+        throw Error("File browsing must not query Git");
+      });
+    },
+    [f.userData, plain, f.worktree],
+  );
+  await width(1440);
+  await by("project-open").click();
+  await by("composer-input").fill("independent file test draft");
+  await openWorkspace();
+  await rb("文件").click();
+  await tree().waitFor();
+  await row("notes").click();
+  await row("中文 说明.txt").waitFor();
+  assert.equal(await row("notes").getAttribute("aria-expanded"), "true");
+  assert.equal(await row("link.txt").count(), 0);
+  await row("empty").click();
+  await right().getByText("此文件夹为空", { exact: true }).waitFor();
+  await shot("01-tree-split");
+  await row("README.md").click();
+  await page
+    .getByRole("heading", { name: "Local handbook", exact: true })
+    .waitFor();
+  assert.equal(
+    await active()
+      .getByRole("button", { name: "Outside file", exact: true })
+      .count(),
+    0,
+  );
+  assert.equal(
+    await active()
+      .getByRole("button", { name: "External reference", exact: true })
+      .count(),
+    0,
+  );
+  assert.equal(await active().locator("img").count(), 0);
+  await rb("源码").click();
+  assert.equal(
+    await active().getByTestId("workspace-file-source").textContent(),
+    markdown,
+  );
+  await rb("渲染预览").click();
+  await rb("扩大工作区").click();
+  await tree().waitFor();
+  await shot("02-wide-preview-with-tree");
+  const previewBox = await active()
+    .locator(".workspace-file-scroll")
+    .boundingBox();
+  const treeBox = await tree().boundingBox();
+  assert(previewBox && treeBox && previewBox.x < treeBox.x);
+  await rb("隐藏文件目录").click();
+  assert.equal(await tree().count(), 0);
+  await rb("显示文件目录").click();
+  await tree().waitFor();
+  assert.equal(await row("notes").getAttribute("aria-expanded"), "true");
+  await rb("Chinese document").click();
+  await active()
+    .getByText("普通纯文本，不依赖 Git。", { exact: true })
+    .waitFor();
+  await row("中文 说明.txt").click();
+  assert.equal(await tab("中文 说明.txt").count(), 1);
+  await rb("退出全屏视图").click();
+  await page.waitForFunction(
+    () =>
+      !document.querySelector(
+        '[role="tabpanel"]:not([hidden]) .workspace-file-body.with-tree',
+      ),
+  );
+  await width(680, true);
+  await rb("显示文件目录").click();
+  await rb("返回预览").waitFor();
+  await tree().waitFor();
+  assert.equal(
+    await tree()
+      .getByRole("searchbox")
+      .evaluate((e) => e === document.activeElement),
+    true,
+  );
+  assert.equal(await row("notes").getAttribute("aria-expanded"), "true");
+  assert.equal(await row("中文 说明.txt").getAttribute("aria-current"), "true");
+  assert.equal(await active().getByTestId("workspace-file-source").count(), 0);
+  await shot("03-narrow-tree");
+  await page.keyboard.press("Escape");
+  await active().getByTestId("workspace-file-source").waitFor();
+  assert.equal(
+    await rb("显示文件目录").evaluate((e) => e === document.activeElement),
+    true,
+  );
+  await shot("04-narrow-preview");
+  await rb("关闭右侧工作区").click();
+  await right().waitFor({ state: "hidden" });
+  const closeSidebar = page.getByRole("button", {
+    name: "关闭侧栏",
+    exact: true,
+  });
+  if (await closeSidebar.isVisible()) await closeSidebar.click();
+  await openWorkspace();
+  await active()
+    .getByText("普通纯文本，不依赖 Git。", { exact: true })
+    .waitFor();
+  await width(1440);
+  await tab("文件").click();
+  assert.equal(await row("notes").getAttribute("aria-expanded"), "true");
+  console.log(
+    "PASS non-Git project tree; real Markdown/source/local link; independent wide tree, narrow single surface, focus, hide/scope state",
+  );
+
+  await home();
+  await lookup().fill("中文 说明");
+  await entry("notes/中文 说明.txt").waitFor();
+  await entry("second/中文 说明.txt").waitFor();
+  await shot("05-homonym-search");
+  await lookup().press("Escape");
+  assert.equal(await lookup().inputValue(), "");
+  await lookup().fill("www.baidu.com");
+  await entry("www.baidu.com").waitFor();
+  await right()
+    .getByRole("button", { name: /打开网页/ })
+    .waitFor();
+  await lookup().press("Enter");
+  await tab("www.baidu.com").waitFor();
+  assert.equal(
+    await right()
+      .getByRole("tab", { name: /浏览器 \d/ })
+      .count(),
+    0,
+  );
+  assert.equal(await app.evaluate(() => globalThis.filesTestGitReads), 0);
+  assert.deepEqual(remote, []);
+  console.log(
+    "PASS keyboard file search; exact homonyms have relative paths; explicit and ambiguous URL behave without Git or speculative networking",
+  );
+
+  await tab("文件").click();
+  await row("site\\.html").click();
+  assert.equal(
+    await active().getByTestId("workspace-file-source").textContent(),
+    html,
+  );
+  assert.notEqual(await page.title(), "this must not run");
+  await tab("文件").click();
+  await row("report\\.pdf").click();
+  await active().getByText("此文件无法在此预览", { exact: true }).waitFor();
+  await rb("在文件管理器中显示").click();
+  await app.evaluate(
+    ({ BrowserWindow }, p) => {
+      if (
+        BrowserWindow.getAllWindows().length !== 1 ||
+        globalThis.revealedTestFile !== p
+      )
+        throw Error("wrong reveal target");
+    },
+    path.join(plain, "report.pdf"),
+  );
+  await tab("文件").click();
+  await row("big\\.txt").click();
+  await active().getByText("文件太大，未加载预览", { exact: true }).waitFor();
+  await tab("文件").click();
+  await row("image\\.png").click();
+  await page.waitForFunction(
+    () => document.querySelector(".workspace-file-image")?.naturalWidth === 1,
+  );
+  await tab("文件").click();
+  await row("disappears\\.txt").waitFor();
+  await rm(path.join(plain, "disappears.txt"));
+  await row("disappears\\.txt").click();
+  await active().getByText("文件或文件夹已不存在。", { exact: true }).waitFor();
+  await writeFile(path.join(plain, "disappears.txt"), "Restored");
+  await rb("重试").click();
+  await active().getByText("Restored", { exact: true }).waitFor();
+  assert.equal(await readFile(path.join(plain, "README.md"), "utf8"), markdown);
+  const project = (await page.evaluate(() => window.cba.projects())).find(
+    (x) => x.name === "Plain workspace",
+  );
+  assert(project);
+  await assert.rejects(
+    page.evaluate(
+      (p) => window.cba.workspaceFilesPreview(p, "../outside.txt"),
+      project.id,
+    ),
+    /workspace_files_blocked/,
+  );
+  console.log(
+    "PASS HTML is only escaped source, raster, PDF fallback and scoped reveal, bounded large files, missing/retry and no writes",
+  );
+
+  if (!(await by("project-open").isVisible())) {
+    await page.getByRole("button", { name: "切换侧栏", exact: true }).click();
+  }
+  await by("project-open").click();
+  await right().waitFor({ state: "hidden" });
+  await openWorkspace();
+  await selectFiles();
+  await tree().getByText(path.basename(f.worktree), { exact: true }).waitFor();
+  assert.equal(await row("notes").count(), 0);
+  assert.equal(await tabs().count(), 2);
+  assert.deepEqual(errors, []);
+  assert.equal(f.seen.length, 0);
+  console.log(
+    "PASS actual linked worktree does not inherit another project's file paths, tabs or scope; no Agent call",
+  );
+} catch (error) {
+  if (page && out) await shot("failure").catch(() => {});
+  throw error;
+} finally {
+  await app?.close();
+  await f.clean();
+}

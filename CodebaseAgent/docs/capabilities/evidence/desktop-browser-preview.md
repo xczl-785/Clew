@@ -2,7 +2,7 @@
 
 ## 实现入口与取舍
 
-- `desktop/src/renderer/RightWorkspace.tsx` 的「浏览器」与「终端」并列，＋只打开新标签首页。新标签地址框回车或选择「打开网页」后才打开网址；`workspaceHomeAddress` 只识别界面输入，常见裸域名补 HTTPS。打字不联网、不查询 Git，不提供文件搜索。外框、标签、项目/实际路径/会话作用域、收起和切换沿用工作区。
+- `desktop/src/renderer/RightWorkspace.tsx` 的「浏览器」与「文件」「终端」并列，＋只打开新标签首页。新标签输入完整网址后回车或选择「打开网页」才导航；常见裸域名只添加显式「打开网页」候选。打字不联网、不查询 Git；[按名称查找本地文件](desktop-workspace-files.md)不使用网页预览。外框、标签、项目/实际路径/会话作用域、收起和切换沿用工作区。
 - `desktop/src/main/browser-preview.ts` — `BrowserPreviews` 以 [Electron WebContentsView](https://www.electronjs.org/docs/latest/api/web-contents-view) 承载网页。主进程持有每个网页的内存资料和生命周期；工作台只请求类型化操作、报告可见区域，遇上层 UI 隐藏原生子视图。禁用网页的 Node/特权桥接，不修改既有页面策略以放行访问。显式提交跨区地址会替换当前标签的 guest 和资料；需要保留原页应新开标签。
 - `previewAddress` / `allowedPreviewRequest` 按固定 guest 区域检查 URL 和请求。公网预览还查 Chromium 同一会话的 DNS 地址，拒绝非公开地址及本机接口；[Chromium 本地网络访问权限](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access) 另外禁用，并非代替主框架导航检查。DNS 预检与 Chromium 的实际 socket 建立不原子绑定；不宣称完整防重绑定或通用网络隔离，不限制本机预览服务自己联网。
 
