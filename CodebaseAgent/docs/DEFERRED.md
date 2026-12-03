@@ -319,7 +319,7 @@ write/flush/sync中途失败证据已于2026-10-22补齐，见[交付记录](arc
 
 ## 架构健康度扫描后续
 
-[原扫描](research/2026-12-03-architecture-health-scan.md)保留为当时的源码快照。A01、A05、A06、A07 已合入，不再列为待重开。A02、A03、A08 已做 Mac 隔离测量，**暂不改生产实现**；修订基线、数据量级和证据限制见[阶段结果](research/2026-12-03-architecture-health-followup.md)。
+[原扫描](research/2026-12-03-architecture-health-scan.md)保留为当时的源码快照。A02、A03、A08 已做 Mac 隔离测量，**暂不改生产实现**；修订基线、数据量级和证据限制见[阶段结果](research/2026-12-03-architecture-health-followup.md)。
 
 | 后续方向 | 何时重开 | 启动后的验收边界 |
 | --- | --- | --- |
