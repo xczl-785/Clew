@@ -26,3 +26,13 @@
 - 语言覆盖见能力页的精确残余，不是整个 GUI 已全部翻译；运行中服务错误/模型原文也不应自动翻译。
 - 搜索不建立全库正文索引，不无限读取首问；记录不完整明确提示。永久删除测试仅一次性记录，未删除用户内容。
 - 初始 Rust RED 曾被本机缺失依赖缓存阻断，不把该失败当作行为回归证明；之后离线锁定依赖来源完成测试。本轮未声称已有用户问题在所有平台重现。CLI 种子准备曾偶发将紧邻输入的 Enter 留在编辑器，尚未进入 GUI；隔离 PTY helper 增加仅测试可选的输入稳定间隔（默认不变，本用例 1.2 秒），最后完整两组 Electron 检查均通过，不把夹具失败当产品修复证据。
+
+## 当前会话归档离场回归（2026-12-03）
+
+基线 `f09a2c2`。在隔离 macOS `npm run dev`、真实 Electron/preload/Rust 和本机回环模型上复现：归档已成功、侧栏已移除，但主栏仍保留归档会话及禁用输入框。原因是 renderer 的 `archiveAction` 只刷新归档状态，没有退出当前选择；并非归档落盘失败。修复只调整成功后的导航，不改 Rust、CLI/TUI 或工作过程展示。
+
+- [原生回归脚本](../../../desktop/test/e2e/archive-current-dev.mjs)：修复前 `--expect-bug` 确认上述症状；修复后同入口确认返回同项目既有新对话草稿、输入框可编辑且获得焦点。重新打开归档仍保留原草稿与回复，恢复仍为同一 Thread ID；直接读取隔离 JSONL，归档/恢复前后字节一致，未触发额外发送。只拦截测试目录选择，未替代归档/恢复 IPC 或 Rust owner。
+- [renderer 目录回归](../../../desktop/src/renderer/thread-catalog-check.mjs)：13 组检查通过。其中定时桥接替身控制归档响应，分别验证非当前会话、等待时换会话/项目、打开设置（含键盘焦点）或审阅均不抢导航；真实写者拒绝不跳转、不丢草稿；运行中归档仍先确认再释放。延迟时序属于受控 renderer 证据，不冒称原生并发时序全部已验。
+- `npm run typecheck`、`npm run build`、`npm run test:shell`（34 项）通过；改动文件格式与 `git diff --check` 通过。
+
+从 `CodebaseAgent/desktop` 复跑原生测试：设置 `CBA_QA_DEV_ROOT` 为当前 `CodebaseAgent` 绝对路径、`CBA_QA_TMPDIR` 为一次性测试根、`CBA_QA_NPM` 为 npm 绝对路径，然后执行 `node test/e2e/archive-current-dev.mjs <截图与结果目录> <隔离 CARGO_HOME> <Rust toolchain/bin>`。脚本实际调用 `npm run dev`，需隔离 Cargo 缓存具有 lockfile 对应依赖；无网络或真实模型账户需求。当前证据未覆盖原生 Windows，也未改动或重启用户验收工作区。

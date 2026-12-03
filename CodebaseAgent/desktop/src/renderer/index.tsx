@@ -1616,14 +1616,14 @@ function App() {
     refreshingAt = useRef(new Map<string, number>()),
     archiveJobs = useRef(new Set<string>()),
     pageRefs = useRef<Record<string, Page>>({}),
-    liveSelection = useRef({ pid, sel }),
+    liveSelection = useRef({ pid, sel, settingsRoute, reviews, dlg }),
     observedCatalog = useRef<{
       catalog?: { value: string; confirmed: boolean };
       projects: Map<string, { value: string | null; confirmed: boolean }>;
     }>({ projects: new Map() }),
     synchronizeCatalog = useRef<() => Promise<void>>(async () => {}),
     pendingArchiveProbe = useRef<string | null>(null);
-  liveSelection.current = { pid, sel };
+  liveSelection.current = { pid, sel, settingsRoute, reviews, dlg };
   const archiveView = (id: string) => !!archiveTabs[id];
   const viewRefs = useRef(views);
   viewRefs.current = views;
@@ -3234,6 +3234,13 @@ function App() {
     const local =
       matching.find((v) => v.sid && live(v.sid).status !== "closed") ??
       matching[0];
+    const origin = liveSelection.current;
+    const archivingSelected =
+      archive &&
+      origin.pid === id &&
+      !origin.settingsRoute &&
+      !origin.dlg &&
+      matching.some((v) => v.key === origin.sel);
     const sid = local?.sid;
     if (
       matching.some((v) => locks.current.has(v.key)) ||
@@ -3291,6 +3298,26 @@ function App() {
           ]),
         ),
       );
+      // A successful archive exits only the view that initiated it. Keep its
+      // cached history/draft for restore, and never redirect later navigation.
+      if (
+        archivingSelected &&
+        liveSelection.current.pid === origin.pid &&
+        liveSelection.current.sel === origin.sel &&
+        liveSelection.current.settingsRoute === origin.settingsRoute &&
+        liveSelection.current.reviews === origin.reviews &&
+        liveSelection.current.dlg === origin.dlg
+      ) {
+        const project = projects.find((p) => p.id === id);
+        if (project) {
+          const key = navigateProject(project, true);
+          setFocusConversation((old) => ({
+            key,
+            revision: (old?.revision || 0) + 1,
+          }));
+          setReviews(false);
+        }
+      }
       invalidateLists(id);
       // Retain visible pagination while the genuine mutation moves this row
       // between lists, removing the old entry immediately.

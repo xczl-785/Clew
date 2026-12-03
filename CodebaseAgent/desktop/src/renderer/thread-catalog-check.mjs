@@ -27,6 +27,9 @@ try {
     };
     const fixture = {
       known: false,
+      otherKnown: false,
+      holdArchive: false,
+      finishArchive: null,
       removed: false,
       holdDiscovery: false,
       archived: false,
@@ -50,7 +53,18 @@ try {
       }),
       projects: async () => {
         fixture.refresh++;
-        const snapshot = fixture.known && !fixture.removed ? [project] : [];
+        const snapshot = [
+          ...(fixture.known && !fixture.removed ? [project] : []),
+          ...(fixture.otherKnown
+            ? [
+                {
+                  id: "q",
+                  name: "Other Project",
+                  path: "/isolated/other-project",
+                },
+              ]
+            : []),
+        ];
         if (fixture.holdDiscovery) {
           fixture.holdDiscovery = false;
           return new Promise((done) => {
@@ -64,21 +78,28 @@ try {
         fixture.removed = false;
         return project;
       },
-      removeProject: async () => {
+      removeProject: async (id) => {
+        if (id === "q") {
+          fixture.otherKnown = false;
+          return [project];
+        }
         if (fixture.desktopWriter) throw Error("project_has_open_sessions");
         fixture.removed = true;
         return [];
       },
       threads: async (_project, _offset, _limit, archive) => {
-        const ids = archive
-          ? fixture.archived
-            ? ["A"]
-            : []
-          : [
-              ...(fixture.archived ? [] : ["A"]),
-              "legacy-hidden",
-              ...(fixture.newSession ? ["B"] : []),
-            ];
+        const ids =
+          _project === "q"
+            ? ["Q"]
+            : archive
+              ? fixture.archived
+                ? ["A"]
+                : []
+              : [
+                  ...(fixture.archived ? [] : ["A"]),
+                  "legacy-hidden",
+                  ...(fixture.newSession ? ["B"] : []),
+                ];
         return {
           threads: ids.map((id) => ({
             id,
@@ -110,6 +131,13 @@ try {
         };
       },
       archiveThread: async () => {
+        if (fixture.holdArchive) {
+          fixture.holdArchive = false;
+          await new Promise((done) => {
+            fixture.finishArchive = done;
+          });
+          fixture.finishArchive = null;
+        }
         if (fixture.externalWriter || fixture.desktopWriter)
           throw Error("thread_active");
         fixture.archived = true;
@@ -181,6 +209,7 @@ try {
     "discovery does not change the active page",
   );
   await by("project-p").click();
+  await by("composer-input").fill("project draft");
   await by("thread-A").click();
   await page
     .getByText("Read-only genuine history A", { exact: true })
@@ -306,10 +335,19 @@ try {
   await page.getByRole("button", { name: "取消", exact: true }).click();
   await page.getByRole("button", { name: "整理当前会话", exact: true }).click();
   await menu("归档会话").click();
-  await by("archived-readonly").waitFor();
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-testid="composer-input"]')?.value ===
+      "project draft",
+  );
   await by("release-session").waitFor({ state: "detached" });
   assert.equal(await page.evaluate(() => window.fixture.releases), 1);
-  assert.equal(await by("composer-input").inputValue(), "saved independently");
+  assert.equal(await by("archived-readonly").count(), 0);
+  assert.equal(await by("composer-input").isEnabled(), true);
+  await page.waitForFunction(
+    () =>
+      document.activeElement?.getAttribute("data-testid") === "composer-input",
+  );
   await setArchivedList(true);
   await page
     .getByRole("button", {
@@ -319,7 +357,8 @@ try {
     .click();
   await menu("恢复会话").click();
   await setArchivedList(false);
-  await by("thread-A").waitFor();
+  await by("thread-A").click();
+  assert.equal(await by("composer-input").inputValue(), "saved independently");
   await send.click();
   await by("release-session").waitFor();
   await page.waitForFunction(
@@ -345,7 +384,12 @@ try {
   assert.equal(await page.evaluate(() => window.fixture.releases), 1);
   await sidebarArchive();
   await stopConfirm.getByRole("button", { name: "停止并归档" }).click();
-  await by("archived-readonly").waitFor();
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-testid="composer-input"]')?.value ===
+      "project draft",
+  );
+  assert.equal(await by("archived-readonly").count(), 0);
   assert.equal(await page.evaluate(() => window.fixture.releases), 2);
   await setArchivedList(true);
   await page
@@ -357,6 +401,111 @@ try {
   await menu("恢复会话").click();
   await setArchivedList(false);
   await by("thread-A").waitFor();
+  // Archive is asynchronous: completion owns metadata, not subsequent navigation.
+  const restoreA = async () => {
+    await setArchivedList(true);
+    await page
+      .getByRole("button", {
+        name: "整理会话 Original conversation",
+        exact: true,
+      })
+      .click();
+    await menu("恢复会话").click();
+    await setArchivedList(false);
+    await by("thread-A").waitFor();
+  };
+  const finishArchive = async () => {
+    await page.evaluate(() => window.fixture.finishArchive());
+    await by("thread-A").waitFor({ state: "hidden" });
+    await page.waitForFunction(() => window.fixture.archived);
+  };
+  await by("thread-B").click();
+  await by("composer-input").fill("B draft must remain selected");
+  await sidebarArchive();
+  await by("thread-A").waitFor({ state: "hidden" });
+  assert.equal(
+    await by("composer-input").inputValue(),
+    "B draft must remain selected",
+  );
+  await page
+    .getByText("Read-only genuine history B", { exact: true })
+    .waitFor();
+  await restoreA();
+  await by("thread-A").click();
+  await page.evaluate(() => {
+    window.fixture.holdArchive = true;
+  });
+  await sidebarArchive();
+  await page.waitForFunction(() => !!window.fixture.finishArchive);
+  await by("thread-B").click();
+  await by("composer-input").focus();
+  await finishArchive();
+  assert.equal(
+    await by("composer-input").inputValue(),
+    "B draft must remain selected",
+  );
+  assert.equal(
+    await by("composer-input").evaluate((el) => document.activeElement === el),
+    true,
+  );
+  await restoreA();
+  await by("thread-A").click();
+  await page.evaluate(() => {
+    window.fixture.otherKnown = true;
+    window.fixture.catalogTick++;
+    window.fixture.holdArchive = true;
+  });
+  await by("project-q").waitFor();
+  await sidebarArchive();
+  await page.waitForFunction(() => !!window.fixture.finishArchive);
+  await by("project-q").click();
+  await by("composer-input").fill("Other project draft");
+  await finishArchive();
+  assert.equal(await by("composer-input").inputValue(), "Other project draft");
+  assert.equal(await by("project-q").getAttribute("aria-current"), "true");
+  assert.equal(
+    await by("composer-input").evaluate((el) => document.activeElement === el),
+    true,
+  );
+  await by("project-p").click();
+  await restoreA();
+  await by("thread-A").click();
+  assert.equal(await by("composer-input").inputValue(), "saved independently");
+  await by("project-menu-q").click();
+  await menu("从桌面移除").click();
+  await by("project-remove-confirm").click();
+  await by("project-q").waitFor({ state: "hidden" });
+  await page.evaluate(() => {
+    window.fixture.holdArchive = true;
+  });
+  await sidebarArchive();
+  await page.waitForFunction(() => !!window.fixture.finishArchive);
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await by("settings-page").waitFor();
+  await by("settings-back").focus();
+  await finishArchive();
+  assert.equal(await by("settings-page").isVisible(), true);
+  assert.equal(
+    await by("settings-back").evaluate((el) => document.activeElement === el),
+    true,
+  );
+  await by("settings-back").click();
+  await by("archived-readonly").waitFor();
+  assert.equal(await by("composer-input").inputValue(), "saved independently");
+  await restoreA();
+  await by("thread-A").click();
+  await page.evaluate(() => {
+    window.fixture.holdArchive = true;
+  });
+  await sidebarArchive();
+  await page.waitForFunction(() => !!window.fixture.finishArchive);
+  await by("review-toggle").click();
+  await finishArchive();
+  assert.equal(await by("review-toggle").getAttribute("aria-pressed"), "true");
+  assert.equal(await by("composer-input").inputValue(), "saved independently");
+  await by("review-toggle").click();
+  await restoreA();
+  await by("thread-A").click();
   await page.evaluate(() => {
     window.fixture.holdDiscovery = true;
     window.fixture.catalogTick++;
@@ -395,7 +544,9 @@ try {
         "restore does not open",
         "natural single send on original thread and nonblocking archive refusal",
         "remove rejects owner without release",
-        "archive releases an idle desktop writer, retains its draft and restores the same thread",
+        "archive clears the current pane to the same project draft, retains history/draft and restores the same thread",
+        "inactive and delayed archive never hijack another thread/project or composer focus",
+        "late archive preserves newly opened Settings, its focus and review surface",
         "sidebar archive requires confirmation before releasing a running writer",
         "late discovery discarded",
         "reopen preserves draft and local hidden preference",
