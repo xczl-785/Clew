@@ -333,7 +333,7 @@ try {
   await toggle.click();
   await by("workspace-add-tab").click();
   const homeInput = right.getByRole("textbox", {
-    name: "查找文件或输入网址",
+    name: "查找文件、路径:行号或网址",
     exact: true,
   });
   await homeInput.fill("untracked-large");

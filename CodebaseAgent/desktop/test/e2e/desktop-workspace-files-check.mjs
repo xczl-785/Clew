@@ -13,6 +13,10 @@ const f = await newFixture();
 const plain = path.join(f.root, "Plain workspace");
 const markdown =
   "# Local handbook\n\n[Chinese document](notes/%E4%B8%AD%E6%96%87%20%E8%AF%B4%E6%98%8E.txt)\n\n[External reference](https://example.org/passive)\n\n[Outside file](../outside.txt)\n\n![test media](https://example.org/no-network)\n\n<div>raw HTML must not render</div>\n";
+const lineText =
+  Array.from({ length: 180 }, (_, i) =>
+    i === 141 ? "" : `# 源码第 ${i + 1} 行`,
+  ).join("\r\n") + "\r\n";
 const html = '<html><script>document.title="this must not run"</script></html>';
 let app, page;
 const errors = [];
@@ -72,6 +76,18 @@ try {
   await mkdir(path.join(plain, "empty"));
   await mkdir(path.join(plain, ".svn"));
   await writeFile(path.join(plain, "README.md"), markdown);
+  await writeFile(path.join(plain, "notes", "跳转 示例.md"), lineText);
+  await writeFile(path.join(plain, "second", "跳转 示例.md"), "# wrong file");
+  await mkdir(path.join(plain, "node_modules"));
+  await writeFile(
+    path.join(plain, "notes", "uncertain.txt"),
+    "visible candidate",
+  );
+  await writeFile(
+    path.join(plain, "node_modules", "uncertain.txt"),
+    "unscanned same name",
+  );
+
   await writeFile(
     path.join(plain, "notes", "中文 说明.txt"),
     "普通纯文本，不依赖 Git。",
@@ -90,11 +106,10 @@ try {
     ),
   );
   await writeFile(path.join(f.root, "outside.txt"), "outside the workspace");
-  if (process.platform !== "win32")
-    await symlink(
-      path.join(f.root, "outside.txt"),
-      path.join(plain, "link.txt"),
-    );
+  if (process.platform !== "win32") {
+    for (const link of ["link.txt", "notes/link.txt"])
+      await symlink(path.join(f.root, "outside.txt"), path.join(plain, link));
+  }
 
   app = await _electron.launch({
     executablePath: createRequire(import.meta.url)("electron"),
@@ -292,6 +307,102 @@ try {
   assert.deepEqual(remote, []);
   console.log(
     "PASS keyboard file search; exact homonyms have relative paths; explicit and ambiguous URL behave without Git or speculative networking",
+  );
+
+  const lineTab = tab("跳转 示例.md");
+  const targetLine = (line) => active().locator(`[data-source-line="${line}"]`);
+  const jump = async (input, name, useMouse = false) => {
+    await home();
+    await lookup().fill(input);
+    if (name) {
+      await entry(name).waitFor({ timeout: 3000 });
+      if (useMouse) {
+        await entry(name).click();
+        return;
+      }
+    }
+    await lookup().press("Enter");
+  };
+  const assertLineVisible = async (line, expected) => {
+    const target = targetLine(line);
+    await target.waitFor();
+    assert.equal(await target.textContent(), expected);
+    await page.waitForFunction((number) => {
+      const item = document.querySelector(
+        `[role="tabpanel"]:not([hidden]) [data-source-line="${number}"]`,
+      );
+      const scroller = item?.closest(".workspace-file-scroll");
+      if (!item || !scroller) return false;
+      const rect = item.getBoundingClientRect();
+      const viewport = scroller.getBoundingClientRect();
+      return (
+        rect.height > 0 &&
+        rect.top >= viewport.top &&
+        rect.bottom <= viewport.bottom + 1
+      );
+    }, line);
+  };
+  await jump("notes/跳转 示例.md:129", "notes/跳转 示例.md");
+  await assertLineVisible(129, "# 源码第 129 行");
+  assert.equal(
+    await active().getByTestId("workspace-file-source").textContent(),
+    lineText,
+  );
+  assert.equal(await lineTab.getAttribute("title"), "notes/跳转 示例.md");
+  await shot("06-line-jump");
+  await home();
+  await lookup().fill("跳转 示例.md:142");
+  await entry("notes/跳转 示例.md").waitFor();
+  await entry("second/跳转 示例.md").waitFor();
+  await lookup().press("Enter");
+  assert.equal(await active().getByTestId("workspace-home-input").count(), 1);
+  await entry("notes/跳转 示例.md").click();
+  await assertLineVisible(142, "");
+  assert.equal(await lineTab.count(), 1);
+  await jump("uncertain.txt:1", "notes/uncertain.txt");
+  assert.equal(
+    await active().getByTestId("workspace-home-input").count(),
+    1,
+    "one partial result is not verified unique",
+  );
+  await lookup().press("ArrowDown");
+  await lookup().press("Enter");
+  await assertLineVisible(1, "visible candidate");
+  await jump("notes/跳转 示例.md:181", "notes/跳转 示例.md");
+  await assertLineVisible(181, "");
+  await jump("notes/跳转 示例.md:182", "notes/跳转 示例.md");
+  await active().getByText("文件没有第 182 行。").waitFor();
+  assert.equal(await active().locator("[data-source-line]").count(), 0);
+  await jump("notes/跳转 示例.md:0");
+  await active().getByText("行号必须是从 1 开始的整数。").waitFor();
+  await jump("report.pdf:2", "report.pdf", true);
+  await active().getByText("此文件无法定位到指定行。").waitFor();
+  assert.equal(await active().locator("[data-source-line]").count(), 0);
+  await jump("notes/no-such.txt:2");
+  await active().getByText("文件或文件夹已不存在。", { exact: true }).waitFor();
+  if (process.platform !== "win32") {
+    await jump("notes/link.txt:1");
+    await active()
+      .getByText("此路径不在可读取范围内。", { exact: true })
+      .waitFor();
+    assert.equal(await active().getByText("outside the workspace").count(), 0);
+  }
+  await width(680, true);
+  await jump("notes/跳转 示例.md:30", "notes/跳转 示例.md");
+  await assertLineVisible(30, "# 源码第 30 行");
+  await shot("07-line-jump-narrow");
+  await width(1440);
+  assert.equal(
+    await by("composer-input").inputValue(),
+    "independent file test draft",
+  );
+  assert.deepEqual(remote, []);
+  assert.equal(
+    await readFile(path.join(plain, "notes", "跳转 示例.md"), "utf8"),
+    lineText,
+  );
+  console.log(
+    "PASS explicit file:line, disambiguation, CRLF/empty/last line, visible source, tab reuse, invalid/unsupported/missing, no requests or writes",
   );
 
   await tab("文件").click();

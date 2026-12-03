@@ -34,6 +34,7 @@ import {
   FileResult,
   WorkspaceFileView,
   WorkspaceTree,
+  type FileLineJump,
   fileName,
   useWorkspaceFileSearch,
 } from "./WorkspaceFiles";
@@ -43,7 +44,7 @@ type Page =
   | { id: string; kind: "home" }
   | { id: string; kind: "changes" }
   | { id: string; kind: "files" }
-  | { id: string; kind: "file"; path: string }
+  | { id: string; kind: "file"; path: string; jump?: FileLineJump }
   | { id: string; kind: "terminal"; terminal: TerminalTab; number: number }
   | { id: string; kind: "browser"; browser: BrowserTab; number: number }
   | TurnReview;
@@ -109,8 +110,8 @@ export function useRightWorkspace(scope: string) {
   function open(page: Page) {
     update((old) => insert(old, page, false));
   }
-  function filePage(path: string) {
-    return { id: "file:" + path, kind: "file", path } as const;
+  function filePage(path: string, jump?: FileLineJump) {
+    return { id: "file:" + path, kind: "file", path, jump } as const;
   }
   function withFileAncestors(state: Tabs, path: string): Tabs {
     const ancestors = path
@@ -166,10 +167,22 @@ export function useRightWorkspace(scope: string) {
     openHome: () => open(home),
     openChanges: () => open(changes),
     openFiles: () => open(files),
-    openFile: (path: string) =>
-      update((old) =>
-        withFileAncestors(insert(old, filePage(path), false), path),
-      ),
+    openFile: (path: string, line?: number) =>
+      update((old) => {
+        const page = filePage(
+          path,
+          line === undefined
+            ? undefined
+            : { line, request: old.activation + 1 },
+        );
+        const next = insert(old, page, false);
+        // An explicit line target updates the existing tab, not its identity.
+        if (page.jump)
+          next.items = next.items.map((item) =>
+            item.id === page.id ? page : item,
+          );
+        return withFileAncestors(next, path);
+      }),
     openDisplay(
       owner: string,
       target: Exclude<DesktopDisplayTarget, { kind: "web" }>,
@@ -703,6 +716,7 @@ export function RightWorkspace({
           ) : p.kind === "file" ? (
             <WorkspaceFileView
               path={p.path}
+              jump={p.jump}
               project={project}
               active={open && workspace.active === p.id && !drawerOpen}
               expanded={workspace.expandedFolders}
@@ -779,7 +793,7 @@ function WorkspaceHome({
 }: {
   searchProject: string;
   onFiles: () => void;
-  onFile: (path: string) => void;
+  onFile: (path: string, line?: number) => void;
   onTerminal: () => void;
   creatingTerminal: boolean;
   onBrowser: (address?: string) => void;
@@ -799,18 +813,51 @@ function WorkspaceHome({
   const explicit =
     query.trim().toLowerCase().startsWith("https://") ||
     query.trim().toLowerCase().startsWith("http://");
+  // A line suffix is only a file intent. Explicit URLs keep the existing
+  // address route (including local ports); Windows drives are not relative.
+  const fileLine = explicit
+    ? undefined
+    : /^([^:]+):([^:]*)$/.exec(query.trim());
+  const linePath = fileLine?.[1].replaceAll("\\", "/");
+  const lineValue = Number(fileLine?.[2]);
+  const line =
+    fileLine &&
+    /^\d+$/.test(fileLine[2]) &&
+    Number.isSafeInteger(lineValue) &&
+    lineValue > 0
+      ? lineValue
+      : undefined;
+  const invalidLine = !!fileLine && line === undefined;
   const search = useWorkspaceFileSearch(
     searchProject,
-    searchProject && !explicit ? query : "",
+    searchProject && !explicit && !invalidLine ? (linePath ?? query) : "",
   );
   const files = search?.list?.items ?? [];
   const siteOption = address ? "web:" + address : undefined;
+  const openFile = (path: string) => onFile(path, line);
+  const implicitLineFile =
+    linePath &&
+    files.find(
+      (item) => item.path.normalize("NFC") === linePath.normalize("NFC"),
+    );
+  const uniqueLineFile =
+    linePath &&
+    !search?.list?.limited &&
+    files.length === 1 &&
+    fileName(files[0].path).normalize("NFC") === linePath.normalize("NFC")
+      ? files[0]
+      : undefined;
+  const exactRelativePath =
+    linePath?.includes("/") &&
+    linePath.split("/").every((part) => part && part !== "." && part !== "..")
+      ? linePath
+      : undefined;
   const options = files.map((item) => item.path);
   if (siteOption) options.push(siteOption);
   const label = t(
-    "查找文件或输入网址",
-    "Find files or enter a URL",
-    "尋找檔案或輸入網址",
+    "查找文件、路径:行号或网址",
+    "Find files, path:line, or a URL",
+    "尋找檔案、路徑:行號或網址",
   );
   const openSite = () => {
     if (address && !creatingBrowser) onBrowser(address);
@@ -819,8 +866,12 @@ function WorkspaceHome({
     if (explicit) openSite();
     else if (choice && choice === siteOption) openSite();
     else if (choice && files.some((item) => item.path === choice))
-      onFile(choice);
-    else if (!choice && files.length) onFile(files[0].path);
+      openFile(choice);
+    else if (linePath && !invalidLine) {
+      if (implicitLineFile) openFile(implicitLineFile.path);
+      else if (exactRelativePath) openFile(exactRelativePath);
+      else if (uniqueLineFile) openFile(uniqueLineFile.path);
+    } else if (!invalidLine && !choice && files.length) openFile(files[0].path);
   };
   return (
     <div className="right-workspace-home">
@@ -895,7 +946,8 @@ function WorkspaceHome({
                 <FileResult
                   key={item.path}
                   path={item.path}
-                  open={onFile}
+                  open={openFile}
+                  line={line}
                   picked={item.path === choice}
                 />
               ))}
@@ -927,7 +979,15 @@ function WorkspaceHome({
                     )}
                   </small>
                 )
-              ) : search?.error ? (
+              ) : invalidLine ? (
+                <small role="status">
+                  {t(
+                    "行号必须是从 1 开始的整数。",
+                    "Enter a whole line number starting at 1.",
+                    "行號必須是從 1 開始的整數。",
+                  )}
+                </small>
+              ) : search?.error && !exactRelativePath ? (
                 <small role="status">
                   {t(
                     "无法查找文件，可以打开文件目录。",
@@ -935,6 +995,28 @@ function WorkspaceHome({
                     "無法尋找檔案，可開啟檔案目錄。",
                   )}
                 </small>
+              ) : linePath &&
+                !implicitLineFile &&
+                !uniqueLineFile &&
+                files.length > 0 &&
+                !exactRelativePath ? (
+                <small role="status">
+                  {t(
+                    "请选中要定位的文件。",
+                    "Choose which file to go to.",
+                    "請選取要定位的檔案。",
+                  )}
+                </small>
+              ) : exactRelativePath ? (
+                !files.length && (
+                  <small role="status">
+                    {t(
+                      "按 Enter 尝试打开此相对路径。",
+                      "Press Enter to open this relative path.",
+                      "按 Enter 嘗試開啟此相對路徑。",
+                    )}
+                  </small>
+                )
               ) : !search && !address ? (
                 <small role="status">
                   {t("正在查找文件…", "Finding files…", "正在尋找檔案…")}
