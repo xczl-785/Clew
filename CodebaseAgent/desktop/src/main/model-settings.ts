@@ -313,6 +313,9 @@ export function checkedSetup(raw: unknown): ModelSetup {
       "baseUrl",
       "protocols",
     ]),
+    ...(raw.serviceCleanupPending === true
+      ? { serviceCleanupPending: true }
+      : {}),
     ...(typeof raw.accountRemoteRevoked === "boolean"
       ? { accountRemoteRevoked: raw.accountRemoteRevoked }
       : {}),
@@ -630,9 +633,13 @@ export function createModelSetupHandlers(input: {
       const serviceId = modelSetupText(raw.serviceId, 512),
         action = raw.action;
       if (
-        !["refresh", "disconnect", "visibility", "delete"].includes(
-          action as string,
-        ) ||
+        ![
+          "refresh",
+          "disconnect",
+          "visibility",
+          "delete",
+          "forget_disconnected_sdk",
+        ].includes(action as string) ||
         (action === "visibility"
           ? typeof raw.visible !== "boolean"
           : raw.visible !== undefined)
@@ -643,6 +650,13 @@ export function createModelSetupHandlers(input: {
           service = setup.services.find((s) => s.id === serviceId);
         const account = service?.authKind === "account";
         if (!service || (account && action !== "disconnect"))
+          throw Error("invalid_model_setup");
+        if (
+          action === "forget_disconnected_sdk" &&
+          (service.backend === "custom" ||
+            service.authKind !== "none" ||
+            !setup.providers.some((p) => p.backend === service.backend))
+        )
           throw Error("invalid_model_setup");
         if (action === "refresh") {
           const endpoint = checkedModelEndpoint(service.baseUrl);
@@ -658,16 +672,40 @@ export function createModelSetupHandlers(input: {
             "断开此 ChatGPT 账号？",
             "会清除本地授权并尝试撤销远端授权。该账号下的模型配置和会话历史会保留。",
           );
-        } else if (action === "disconnect" || action === "delete") {
+        } else if (
+          action === "disconnect" ||
+          action === "delete" ||
+          action === "forget_disconnected_sdk"
+        ) {
           const profiles = setup.profiles.filter(
             (p) => p.service === serviceId,
           );
-          await confirm(
-            action === "delete" ? "移除此服务？" : "断开此服务？",
-            `${profiles.length} 项关联模型配置` +
-              (action === "delete" ? "将移除。" : "将暂时不可用。") +
-              "会话历史保留。不会修改系统环境变量或取消正在运行的轮。",
-          );
+          if (action === "forget_disconnected_sdk") {
+            const name =
+              service.displayName ||
+              setup.providers.find((p) => p.backend === service.backend)
+                ?.label ||
+              serviceId;
+            await confirm(
+              "移除此服务的本地配置？",
+              JSON.stringify(name) +
+                "（" +
+                JSON.stringify(serviceId) +
+                "）\n" +
+                `${profiles.length} 项关联模型配置将移除（含隐藏项）。` +
+                (profiles.some((p) => p.id === setup.defaultProfile)
+                  ? "当前启动默认会清空，不自动换模型。"
+                  : "当前启动默认不变。") +
+                "会话历史保留，不清理系统密钥或环境变量，也不停止正在运行的轮。该内置服务仍可重新连接。",
+            );
+          } else {
+            await confirm(
+              action === "delete" ? "移除此服务？" : "断开此服务？",
+              `${profiles.length} 项关联模型配置` +
+                (action === "delete" ? "将移除。" : "将暂时不可用。") +
+                "会话历史保留。不会修改系统环境变量或取消正在运行的轮。",
+            );
+          }
         }
         const result = checkedSetup(
           await query(

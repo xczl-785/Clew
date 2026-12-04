@@ -136,6 +136,7 @@ export type ModelServiceAuth = "none" | "environment" | "protected" | "account";
 export type ModelSetup = Omit<Settings, "profiles"> & {
   status: "empty" | "configured" | "invalid";
   accountRemoteRevoked?: boolean;
+  serviceCleanupPending?: true;
   canRestore: boolean;
   protectedStorage: boolean;
   providers: {
@@ -671,7 +672,12 @@ export interface DesktopAPI {
     version: string,
     action: {
       serviceId: string;
-      action: "refresh" | "disconnect" | "visibility" | "delete";
+      action:
+        | "refresh"
+        | "disconnect"
+        | "visibility"
+        | "delete"
+        | "forget_disconnected_sdk";
       visible?: boolean;
     },
   ): Promise<ModelSetup>;

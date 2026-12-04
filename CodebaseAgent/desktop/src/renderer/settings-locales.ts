@@ -297,6 +297,43 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "還沒有已連接的服務。",
   ],
   可连接: ["Available to connect", "可連接"],
+  可用服务: ["Available services", "可用服務"],
+  "还没有可用的服务。": ["No available services yet.", "還沒有可用的服務。"],
+  需要处理: ["Needs attention", "需要處理"],
+  无法验证: ["Unverified", "無法驗證"],
+  "已断开，可重新连接": ["Disconnected; can reconnect", "已中斷，可重新連接"],
+  当前进程缺少环境变量凭据: [
+    "Environment credential missing in this process",
+    "目前程序缺少環境變數憑據",
+  ],
+  "已检测到环境变量，未验证远端": [
+    "Environment credential detected; service not verified",
+    "已偵測到環境變數，未驗證遠端",
+  ],
+  "已配置本机凭据引用，未验证": [
+    "Local credential reference configured; not verified",
+    "已設定本機憑據參照，未驗證",
+  ],
+  无法确认接入状态: ["Connection status unknown", "無法確認連線狀態"],
+  环境变量接入: ["Environment connection", "環境變數連線"],
+  已配置凭据: ["Credential configured", "已設定憑據"],
+  移除本地配置: ["Remove local configuration", "移除本機設定"],
+  确认移除本地配置: [
+    "Confirm removal of local configuration",
+    "確認移除本機設定",
+  ],
+  "移除保存的服务及关联模型配置，保留对话历史。仍可重新连接此内置服务。": [
+    "Removes the saved service and its model settings. History remains, and this built-in provider can be reconnected.",
+    "移除儲存的服務及相關模型設定，保留對話歷史。仍可重新連接此內建服務。",
+  ],
+  "服务的本地配置已移除。": [
+    "Local service configuration removed.",
+    "服務的本機設定已移除。",
+  ],
+  "服务配置已移除，但相关缓存或偏好未能清理。": [
+    "Service configuration removed, but its cache or preferences could not be cleared.",
+    "服務設定已移除，但相關快取或偏好未能清理。",
+  ],
   模型与接入: ["Models and providers", "模型與接入"],
   "模型和凭据与此电脑的 CBA 终端共用。": [
     "Models and credentials are shared with CBA Terminal on this computer.",
