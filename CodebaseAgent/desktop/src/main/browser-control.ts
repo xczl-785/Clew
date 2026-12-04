@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { previewAddress } from "./browser-preview-url.ts";
 import {
   type DesktopTaskSource,
   type DesktopTaskTurn,
@@ -26,6 +25,7 @@ export type BrowserTarget = {
     current: () => boolean,
     started: () => void,
   ) => Promise<ReplyValue>;
+  captureSource: (task: DesktopTaskSource) => boolean;
   captureCurrent: () => boolean;
   captureViewport: (current: () => boolean) => Promise<ReplyValue>;
 };
@@ -33,7 +33,6 @@ type Binding = {
   task: DesktopTaskSource;
   stopToken: string;
   stopped: boolean;
-  userLocalOrigins: Set<string>;
   startedNavigations: number;
   targets: BrowserTarget[];
   lastTarget?: string;
@@ -48,6 +47,7 @@ type Lease = {
   busy: boolean;
 };
 export type TaskOpen = {
+  task: DesktopTaskSource;
   project: string;
   scope: string;
   signal: AbortSignal;
@@ -164,25 +164,16 @@ export class BrowserControl {
     });
   }
 
-  beginTurn(task: DesktopTaskSource, targets: BrowserTarget[], userInput = "") {
+  beginTurn(task: DesktopTaskSource, targets: BrowserTarget[]) {
     const { connection, project, workspaceScope: scope } = task;
     if (!task.active || this.bindings.has(connection)) return false;
     const clipped = targets.filter(
       (target) => target.project === project && target.scope === scope,
     );
-    // Original input is an additional privacy condition for capturing local pixels only.
-    const userLocalOrigins = new Set<string>();
-    for (const match of userInput.matchAll(/https?:\/\/[^\s<>"`，。；]+/gi)) {
-      const address = previewAddress(match[0].replace(/[),.;]+$/, ""));
-      if ("url" in address && address.zone === "local")
-        userLocalOrigins.add(address.url.origin);
-      if (userLocalOrigins.size >= 12) break;
-    }
     const binding: Binding = {
       task,
       stopToken: randomUUID(),
       stopped: false,
-      userLocalOrigins,
       startedNavigations: 0,
       targets: clipped,
       lastRequest: 0,
@@ -302,6 +293,7 @@ export class BrowserControl {
         return "browser_open_limit";
     };
     return {
+      task: binding.task,
       project: binding.task.project,
       scope: binding.task.workspaceScope,
       signal: operation.controller.signal,
@@ -601,12 +593,11 @@ export class BrowserControl {
       if (!live())
         return { status: binding.stopped ? "browser_stopped" : "page_changed" };
       if (action.action !== "observe") {
+        const captureSource = () =>
+          lease.target.zone === "public" ||
+          lease.target.captureSource(binding.task);
         if (action.action === "screenshot") {
-          if (
-            lease.target.zone === "local" &&
-            !binding.userLocalOrigins.has(lease.target.origin)
-          )
-            return { status: "capture_origin_not_named" };
+          if (!captureSource()) return { status: "capture_source_ineligible" };
           if (!lease.target.visible())
             return {
               status: "capture_not_presented",
@@ -630,7 +621,10 @@ export class BrowserControl {
         if (checked.status !== "ready") return { status: checked.status };
         if (action.action === "screenshot") {
           const safe = () =>
-            live() && lease.target.visible() && lease.target.captureCurrent();
+            live() &&
+            captureSource() &&
+            lease.target.visible() &&
+            lease.target.captureCurrent();
           let captured: ReplyValue;
           try {
             if (!safe()) return { status: "capture_ineligible" };
