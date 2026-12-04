@@ -536,15 +536,23 @@ where
             _ if !transport.initialized => {
                 transport.response(request.id, Err("handshake_required"))?
             }
-            Command::EnableDesktopDisplay => {
+            Command::EnableDesktopDisplay { manual_only } => {
                 let result = transport
                     .display
                     .as_ref()
-                    .map(|(display, _)| {
-                        display.enable();
-                        json!({"enabled":true})
-                    })
-                    .ok_or("display_unavailable");
+                    .ok_or("display_unavailable")
+                    .and_then(|(display, _)| {
+                        let enabled = if manual_only {
+                            display.enable_for_workbench()
+                        } else {
+                            display.enable()
+                        };
+                        if enabled {
+                            Ok(json!({"enabled":true}))
+                        } else {
+                            Err("display_client_already_bound")
+                        }
+                    });
                 transport.response(request.id, result)?;
             }
             Command::FileCandidates {

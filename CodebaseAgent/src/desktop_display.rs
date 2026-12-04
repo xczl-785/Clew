@@ -3,8 +3,8 @@
 mod external_file;
 mod local_page;
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{mpsc, oneshot};
 
@@ -15,12 +15,24 @@ use serde_json::{Value, json};
 pub const NAME: &str = "open_in_cba";
 pub const WORKSPACE_NAME: &str = "workspace_control";
 pub const BROWSER_NAME: &str = "browser_control";
+
+/// These names belong to the current desktop route, never a saved tool catalog.
+pub(crate) fn is_request_local_name(name: &str) -> bool {
+    matches!(name, NAME | WORKSPACE_NAME | BROWSER_NAME)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DisplayClient {
+    DirectStdio,
+    Workbench,
+}
+
 const REQUEST_LIMIT: usize = 8;
 const DEADLINE: Duration = Duration::from_secs(4);
 
 #[derive(Clone)]
 pub struct DesktopDisplay {
-    enabled: Arc<AtomicBool>,
+    client: Arc<OnceLock<DisplayClient>>,
     manual_input: Arc<Mutex<Option<ManualDesktopInput>>>,
     next: Arc<AtomicU64>,
     requests: mpsc::Sender<DesktopRequest>,
@@ -203,7 +215,7 @@ impl DesktopDisplay {
         let (requests, rx) = mpsc::channel(REQUEST_LIMIT);
         (
             Self {
-                enabled: Arc::new(AtomicBool::new(false)),
+                client: Arc::new(OnceLock::new()),
                 manual_input: Arc::new(Mutex::new(None)),
                 next: Arc::new(AtomicU64::new(0)),
                 requests,
@@ -211,14 +223,24 @@ impl DesktopDisplay {
             rx,
         )
     }
-    pub fn enable(&self) {
-        self.enabled.store(true, Ordering::Release);
+    /// A standalone stdio client accepts and acknowledges its own display
+    /// requests. The Workbench must have an actual manual task on this writer.
+    pub fn enable(&self) -> bool {
+        *self.client.get_or_init(|| DisplayClient::DirectStdio) == DisplayClient::DirectStdio
+    }
+    pub fn enable_for_workbench(&self) -> bool {
+        *self.client.get_or_init(|| DisplayClient::Workbench) == DisplayClient::Workbench
     }
     pub fn available(&self) -> bool {
-        self.enabled.load(Ordering::Acquire) && !self.requests.is_closed()
+        self.client.get().is_some() && !self.requests.is_closed()
+    }
+    fn can_display(&self) -> bool {
+        self.available()
+            && (self.client.get() == Some(&DisplayClient::DirectStdio)
+                || self.manual_input().is_some())
     }
     pub fn spec(&self) -> Option<ToolSpec> {
-        self.available().then(|| {
+        self.can_display().then(|| {
             let mut kinds = vec!["file", "web", "changes", "turn_diff"];
             let mut description = "Present content in the originating CBA Desktop conversation. Use file with a relative path (or an exact authorized absolute external path in a manual Desktop task) and an optional 1-based source line. HTML opened as file is source, not a page. Use web with an ordinary public HTTPS reading URL or an HTTP(S) loopback development URL, changes for the current worktree or turn_diff for the exact captured edit receipt. In a manual Desktop task, choose an eligible local development URL relevant to the task; the user does not have to name it or open it first. Background preserves the existing selection; show can select in the same visible and unobstructed workbench without taking input focus. The receipt reports the actual tab and display state, not contents or new permissions. See workspace_control for tab readback and browser_control for authorized web actions.".to_owned();
             if self.manual_input().is_some() {
@@ -387,7 +409,7 @@ impl DesktopDisplay {
         approval: Option<&crate::approvals::ApprovalSession>,
         cancel: TurnCancellation,
     ) -> ToolFuture {
-        if !self.available() {
+        if !self.can_display() {
             return failure("display_unavailable");
         }
         let Ok(target) = serde_json::from_str::<Target>(raw) else {
@@ -783,6 +805,7 @@ fn failed(code: &'static str) -> ToolResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicBool;
     #[test]
     fn capture_projection_reads_prepared_model_not_the_start_time_value() {
         let (desktop, _requests) = DesktopDisplay::channel();
@@ -997,6 +1020,21 @@ mod tests {
         host.enable();
         assert_eq!(host.spec().unwrap().name(), NAME);
         drop(rx);
+        assert!(host.spec().is_none());
+    }
+
+    #[test]
+    fn workbench_only_advertises_when_its_manual_start_is_active() {
+        let (host, _rx) = DesktopDisplay::channel();
+        assert!(host.enable_for_workbench());
+        assert!(
+            !host.enable(),
+            "an attached workbench cannot downgrade to raw stdio"
+        );
+        assert!(host.spec().is_none());
+        host.set_manual_input(Some("existing-manual-start".into()));
+        assert_eq!(host.spec().unwrap().name(), NAME);
+        host.set_manual_input(None);
         assert!(host.spec().is_none());
     }
 
