@@ -499,7 +499,11 @@ try {
   await by("thread-thread-a").click();
   await page.getByText("入口检查", { exact: true }).waitFor();
   await by("composer-input").fill("需要保留的草稿");
-  const disclose = (id) => by("project-disclosure-" + id);
+  const disclose = (id) => by("project-" + id);
+  const revealProject = async (id) => {
+    if ((await disclose(id).getAttribute("aria-expanded")) === "false")
+      await disclose(id).click();
+  };
   const nav = page.getByRole("navigation", { name: "项目与会话" });
   const orchardHeading = page.getByRole("heading", { name: "审阅应用入口" });
   assert.equal(await disclose("orchard").getAttribute("aria-expanded"), "true");
@@ -583,7 +587,8 @@ try {
     "an empty parent must not receive a late sibling result",
   );
   assert.equal(await page.getByText("此会话没有保存子代理记录。").count(), 0);
-  await by("project-orchard").click();
+  await revealProject("orchard");
+  await by("thread-thread-a").click();
   await page.getByRole("heading", { name: "审阅应用入口" }).waitFor();
   assert.equal(await by("composer-input").inputValue(), "需要保留的草稿");
   await by("thread-agents").click();
@@ -904,7 +909,7 @@ try {
   await page.evaluate(() => {
     window.fixture.failChildren = true;
   });
-  await by("project-tools").click();
+  await revealProject("tools");
   await by("thread-thread-b").click();
   await page.getByText("无法读取子代理记录。").waitFor();
   assert.equal(await by("thread-agents").count(), 0);
@@ -977,7 +982,7 @@ try {
   await by("stop").click();
   await by("stop").waitFor({ state: "detached" });
   await by("release-session").click();
-  await by("project-orchard").click();
+  await revealProject("orchard");
   await by("thread-thread-a").click();
   await by("new-thread").click();
   await page.getByText("从哪里开始？").waitFor();

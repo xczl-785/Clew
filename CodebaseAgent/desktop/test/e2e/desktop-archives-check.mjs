@@ -139,9 +139,9 @@ try {
     ),
   );
   await thread(keep.id).waitFor();
-  await by("project-disclosure-" + projectId).click();
+  await by("project-" + projectId).click();
   await thread(keep.id).waitFor({ state: "hidden" });
-  await by("project-disclosure-" + projectId).click();
+  await by("project-" + projectId).click();
   await thread(keep.id).waitFor();
   assert.equal(await thread(moved.id).count(), 0);
   await shot("01-active-sidebar");

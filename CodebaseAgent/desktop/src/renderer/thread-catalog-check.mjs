@@ -197,6 +197,10 @@ try {
   const by = (id) => page.getByTestId(id);
   const menu = (label) =>
     page.getByRole("menuitem", { name: label, exact: true });
+  const openProject = async (id) => {
+    await by("project-menu-" + id).click();
+    await menu("打开项目").click();
+  };
   const openArchives = async () => {
     await by("settings").click();
     await page.locator('[aria-controls="cba-settings-panel-archives"]').click();
@@ -226,7 +230,7 @@ try {
     0,
     "discovery does not change the active page",
   );
-  await by("project-p").click();
+  await openProject("p");
   await by("composer-input").fill("project draft");
   await by("thread-A").click();
   await page
@@ -464,7 +468,7 @@ try {
   await by("project-q").waitFor();
   await sidebarArchive();
   await page.waitForFunction(() => !!window.fixture.finishArchive);
-  await by("project-q").click();
+  await openProject("q");
   await by("composer-input").fill("Other project draft");
   await finishArchive();
   assert.equal(await by("composer-input").inputValue(), "Other project draft");
@@ -473,7 +477,7 @@ try {
     await by("composer-input").evaluate((el) => document.activeElement === el),
     true,
   );
-  await by("project-p").click();
+  await openProject("p");
   await restoreA();
   await by("thread-A").click();
   assert.equal(await by("composer-input").inputValue(), "saved independently");

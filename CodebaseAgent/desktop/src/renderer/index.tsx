@@ -4735,14 +4735,6 @@ function App() {
               };
             })}
             opening={isAdd || removeBusy}
-            onProject={(id) => {
-              const pr = projects.find((x) => x.id === id);
-              if (!pr) return;
-              if (id === pid) {
-                setProjectExpanded(id, true);
-                refreshProject(id, true);
-              } else navigateProject(pr);
-            }}
             onToggleProject={toggleProject}
             onThread={(id, key) => {
               const pr = projects.find((x) => x.id === id);
@@ -4759,7 +4751,14 @@ function App() {
               }
             }}
             onProjectAction={(id, action) => {
-              if (action === "refresh") {
+              if (action === "open") {
+                const pr = projects.find((x) => x.id === id);
+                if (!pr) return;
+                if (id === pid) {
+                  setProjectExpanded(id, true);
+                  refreshProject(id, true);
+                } else navigateProject(pr);
+              } else if (action === "refresh") {
                 void discoverProjects(true);
                 refreshProject(id, true);
               } else {

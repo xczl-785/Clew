@@ -16,13 +16,16 @@ const fixtures = get("--fixtures"),
   artifacts = get("--artifacts");
 assert.equal(process.platform, "darwin");
 assert(
-  [fixtures, appPath, bin, process.env.CBA_QA_TMPDIR].every(
-    (v) => v && path.isAbsolute(v),
-  ),
+  [
+    fixtures,
+    bin,
+    process.env.CBA_QA_TMPDIR,
+    ...(appPath ? [appPath] : []),
+  ].every((v) => v && path.isAbsolute(v)),
 );
-const { _electron } = createRequire(
-  path.resolve(fixtures, "../../package.json"),
-)("playwright-core");
+const desktop = path.resolve(fixtures, "../..");
+const require = createRequire(path.join(desktop, "package.json"));
+const { _electron } = require("playwright-core");
 const { newFixture } = await import(
   pathToFileURL(path.join(fixtures, "fixture.mjs"))
 );
@@ -59,12 +62,12 @@ async function book(repo) {
   });
   await b.waitFor();
   const id = (await b.getAttribute("data-testid")).slice("project-".length);
-  return { button: b, disclosure: by("project-disclosure-" + id) };
+  return { button: b, menu: by("project-menu-" + id) };
 }
 const expanded = (p) =>
-  p.disclosure.getAttribute("aria-expanded").then((x) => x === "true");
+  p.button.getAttribute("aria-expanded").then((x) => x === "true");
 async function ensureOpen(p) {
-  if (!(await expanded(p))) await p.disclosure.click();
+  if (!(await expanded(p))) await p.button.click();
 }
 const draft = () => composer().inputValue();
 async function shot(name) {
@@ -83,8 +86,8 @@ try {
   const a = await cli(f.repo, aInput),
     b = await cli(f.worktree, bInput);
   app = await _electron.launch({
-    executablePath: appPath,
-    args: ["--user-data-dir=" + f.userData],
+    executablePath: appPath || require("electron"),
+    args: [...(appPath ? [] : [desktop]), "--user-data-dir=" + f.userData],
     env: { ...f.env, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
     cwd: f.repo,
     timeout: 22000,
@@ -94,22 +97,21 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   const A = await book(f.repo),
     B = await book(f.worktree);
-  await A.button.click();
   await ensureOpen(A);
   await thread(a).click();
   await history().getByText(aInput, { exact: true }).waitFor();
   await composer().fill(aDraft);
   assert(await expanded(A));
   // An arrow operates only on the nearby section, including from keyboard.
-  if (await expanded(B)) await B.disclosure.click();
-  await B.disclosure.focus();
+  if (await expanded(B)) await B.button.click();
+  await B.button.focus();
   await page.keyboard.press("Space");
   await thread(b).waitFor();
   assert((await expanded(A)) && (await expanded(B)));
   assert.equal(await A.button.getAttribute("aria-current"), "true");
   assert.equal(await thread(a).getAttribute("aria-current"), "page");
   assert.equal(await draft(), aDraft);
-  await A.disclosure.click();
+  await A.button.click();
   await thread(a).waitFor({ state: "hidden" });
   assert(await expanded(B));
   assert(await history().getByText(aInput, { exact: true }).isVisible());
@@ -123,7 +125,8 @@ try {
   await thread(a).click();
   await history().getByText(aInput, { exact: true }).waitFor();
   assert.equal(await draft(), aDraft);
-  await thread(b).click();
+  await B.menu.click();
+  await page.getByRole("menuitem", { name: "打开项目", exact: true }).click();
   await history().getByText(bInput, { exact: true }).waitFor();
   assert.equal(await draft(), bDraft);
   assert((await expanded(A)) && (await expanded(B)));
@@ -147,9 +150,9 @@ try {
     f.repo,
     "QA external new thread in another expanded project",
   );
-  await A.disclosure.click();
+  await A.button.click();
   await thread(a).waitFor({ state: "hidden" });
-  await A.disclosure.click();
+  await A.button.click();
   await thread(later).waitFor();
   assert((await expanded(A)) && (await expanded(B)));
   assert.equal(await thread(b).getAttribute("aria-current"), "page");
@@ -160,7 +163,12 @@ try {
   await shot("01-two-projects-open-with-current-history");
   assert.deepEqual(errors, []);
   assert.deepEqual(f.errors, []);
-  console.log(JSON.stringify({ mode: "packaged-native", evidence }));
+  console.log(
+    JSON.stringify({
+      mode: appPath ? "packaged-native" : "source-native",
+      evidence,
+    }),
+  );
 } catch (e) {
   if (page) {
     console.error(

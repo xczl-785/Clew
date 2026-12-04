@@ -12,7 +12,7 @@ import { Dialog, Icon } from "./parts";
 import "./nav-polish.css";
 
 export type ThreadAction = "rename" | "favorite" | "archive" | "restore";
-type ProjectAction = "refresh" | "remove";
+type ProjectAction = "open" | "refresh" | "remove";
 export type NavThread = {
   key: string;
   id?: string;
@@ -36,7 +36,6 @@ type NavProps = {
   activeId: string;
   projects: NavProject[];
   opening?: boolean;
-  onProject: (id: string) => void;
   onToggleProject: (id: string) => void;
   onThread: (projectId: string, key: string) => void;
   onThreadAction: (
@@ -317,6 +316,7 @@ function ThreadActivity({
 }
 
 const projectItems = (): MenuItem<ProjectAction>[] => [
+  { action: "open", label: tr("打开项目"), mark: "↗" },
   { action: "refresh", label: tr("刷新会话"), mark: "↻" },
   { action: "remove", label: tr("从桌面移除"), mark: "−" },
 ];
@@ -325,7 +325,6 @@ export function WorkbenchNav({
   activeId,
   projects,
   opening,
-  onProject,
   onToggleProject,
   onThread,
   onThreadAction,
@@ -395,8 +394,6 @@ export function WorkbenchNav({
         {projects.map((p) => {
           const current = p.id === activeId;
           const panel = "project-sessions-" + p.id;
-          const disclosureLabel =
-            (p.expanded ? tr("折叠 ") : tr("展开 ")) + p.label;
           return (
             <section className="project-group" key={p.id}>
               <div className="nav-project-wrap">
@@ -407,34 +404,25 @@ export function WorkbenchNav({
                   items={projectItems()}
                   onAction={(action) => onProjectAction(p.id, action)}
                   content={(triggers) => (
-                    <>
-                      <button
-                        type="button"
-                        className="ib nav-project-disclosure"
-                        data-testid={"project-disclosure-" + p.id}
-                        aria-label={disclosureLabel}
-                        aria-controls={panel}
-                        aria-expanded={p.expanded}
-                        title={disclosureLabel}
-                        onClick={() => onToggleProject(p.id)}
-                      >
+                    <button
+                      type="button"
+                      className="project-row nav-project-row"
+                      data-testid={"project-" + p.id}
+                      aria-current={current ? "true" : undefined}
+                      aria-controls={panel}
+                      aria-expanded={p.expanded}
+                      title={p.label}
+                      onClick={() => onToggleProject(p.id)}
+                      {...triggers}
+                    >
+                      <span className="nav-project-icon" aria-hidden="true">
                         <Icon
                           n={p.expanded ? "folder-open" : "folder"}
                           size={15}
                         />
-                      </button>
-                      <button
-                        type="button"
-                        className="project-row nav-project-row"
-                        data-testid={"project-" + p.id}
-                        aria-current={current ? "true" : undefined}
-                        title={p.label}
-                        onClick={() => onProject(p.id)}
-                        {...triggers}
-                      >
-                        <span>{p.label}</span>
-                      </button>
-                    </>
+                      </span>
+                      <span>{p.label}</span>
+                    </button>
                   )}
                 />
               </div>

@@ -166,6 +166,7 @@ export const catalog: Record<string, [string, string]> = {
   "整理会话 ": ["Manage conversation ", "整理對話 "],
   待批: ["Approval", "待批"],
   运行中: ["Running", "執行中"],
+  打开项目: ["Open project", "開啟專案"],
   刷新会话: ["Refresh conversations", "重新整理對話"],
   从桌面移除: ["Remove from Desktop", "從桌面移除"],
   "折叠 ": ["Collapse ", "收合 "],

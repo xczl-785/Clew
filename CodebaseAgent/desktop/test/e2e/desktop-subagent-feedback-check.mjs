@@ -272,7 +272,7 @@ try {
     await by("project-" + project.id).waitFor();
   };
   await showSidebar();
-  const disclosure = by("project-disclosure-" + project.id);
+  const disclosure = by("project-" + project.id);
   if ((await disclosure.getAttribute("aria-expanded")) === "false")
     await disclosure.click();
   await by("thread-" + thread.id).click();

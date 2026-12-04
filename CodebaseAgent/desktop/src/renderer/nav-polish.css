@@ -101,15 +101,16 @@
   border-radius: var(--nav-row-radius);
 }
 .nav-workbench .nav-project-wrap {
-  grid-template-columns: var(--nav-icon-column) minmax(0, 1fr) var(
-      --nav-action-width
-    );
+  grid-template-columns: minmax(0, 1fr) var(--nav-action-width);
 }
 .nav-workbench .nav-project-wrap:is(:hover, :focus-within),
 .nav-workbench .nav-thread-wrap:not(.active):is(:hover, :focus-within) {
   background: var(--nav-hover);
 }
 .nav-workbench .nav-project-wrap > .project-row {
+  display: grid;
+  grid-template-columns: var(--nav-icon-column) minmax(0, 1fr);
+  gap: 0;
   min-width: 0;
   min-height: var(--nav-row-height);
   padding: 4px 2px 4px 0;
@@ -122,10 +123,11 @@
 .nav-workbench .nav-project-wrap:has(> .project-row[aria-current="true"]) {
   background: var(--nav-selected);
 }
-.nav-workbench .nav-project-disclosure.ib {
-  width: var(--nav-icon-column);
-  height: 26px;
-  padding: 0;
+.nav-workbench .nav-project-icon {
+  display: grid;
+  place-items: center;
+}
+.nav-workbench .nav-project-icon svg {
   color: var(--nav-secondary);
 }
 .nav-workbench .thread-list {
@@ -215,6 +217,9 @@
   width: 26px;
   height: 26px;
   justify-self: center;
+}
+.nav-workbench .nav-project-wrap > .nav-thread-more {
+  height: 100%;
 }
 .nav-workbench :is(.nav-thread-wrap, .nav-project-wrap) > .nav-thread-more {
   opacity: 0;
