@@ -337,8 +337,16 @@ async function openSession(
         sendFrame(id, f);
       desktopDisplays.get(id)?.observe(f);
       if (browserControlPeers.has(child))
-        browserPreviews.control.observe(id, f, (request_id, outcome) =>
-          child.ask({ method: "desktop_browser_reply", request_id, outcome }),
+        browserPreviews.control.observe(
+          id,
+          f,
+          (request_id, outcome, capture_png) =>
+            child.ask({
+              method: "desktop_browser_reply",
+              request_id,
+              outcome,
+              ...(capture_png ? { capture_png } : {}),
+            }),
         );
       // The side effect is best-effort and never controls protocol handling.
       try {

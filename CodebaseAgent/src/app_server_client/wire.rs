@@ -38,6 +38,8 @@ pub enum Command {
     DesktopBrowserReply {
         request_id: u64,
         outcome: Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        capture_png: Option<crate::desktop_display::DesktopCapturePng>,
     },
     /// GUI path suggestions only; exposes no file body or model/tool input.
     FileCandidates {

@@ -772,7 +772,10 @@ where
                 transport.files = crate::desktop_extensions::FileSuggestions::new(source);
                 transport.response(request.id, Ok(json!({"accepted":true})))?;
                 if let Some((display, _)) = transport.display.as_ref() {
-                    display.set_manual_input(manual_input);
+                    display.set_manual_input_with_images(
+                        manual_input,
+                        port.as_ref().is_some_and(SessionPort::supports_tool_images),
+                    );
                 }
                 let result = active(
                     &mut transport,
@@ -969,8 +972,8 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                         answer(approval.as_ref(), approvals, request_id, decision),
                     Command::DesktopDisplayReply {request_id, outcome} =>
                         answer_display(&mut display_pending, request_id, false, DesktopReply::Display(outcome)),
-                    Command::DesktopBrowserReply {request_id, outcome} =>
-                        answer_display(&mut display_pending, request_id, true, DesktopReply::Browser(outcome)),
+                    Command::DesktopBrowserReply {request_id, outcome, capture_png} =>
+                        answer_display(&mut display_pending, request_id, true, DesktopReply::Browser { outcome, png: capture_png }),
                     Command::Start { .. } | Command::StartImages { .. } | Command::SelectModel { .. } | Command::Compact => Err("turn_busy"),
                     _ => Err("invalid_active_command"),
                 };
@@ -1001,7 +1004,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                     display_pending.retain(|_, (_, reply)| !reply.is_closed());
                     if !request.reply.is_closed() && steer.active_turn_id().is_some_and(|turn| request.body["turn"] == turn.value()) {
                         if display_pending.len() >= 8 {
-                            let _ = request.reply.send(if request.browser {DesktopReply::Browser(json!({"status":"busy"}))} else {DesktopReply::Display(DisplayOutcome::ClientUnavailable)});
+                            let _ = request.reply.send(if request.browser {DesktopReply::Browser { outcome: json!({"status":"busy"}), png: None }} else {DesktopReply::Display(DisplayOutcome::ClientUnavailable)});
                         } else {
                             display_pending.insert(request.id, (request.browser, request.reply));
                             pending = Some((request.body, false));

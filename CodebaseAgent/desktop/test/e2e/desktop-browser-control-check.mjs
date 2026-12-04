@@ -755,6 +755,13 @@ try {
     BrowserWindow.getAllWindows()[0].setContentSize(695, 820),
   );
   await page.waitForFunction(() => innerWidth === 695);
+  await panel().waitFor({ state: "hidden" });
+  const sidebar = page.locator(".sidebar-toggle");
+  const narrowDrawerWasOpen = await page
+    .locator('[data-nav-drawer="true"]')
+    .count();
+  if (narrowDrawerWasOpen) await sidebar.click();
+  await openPane();
   assert(await panel().evaluate((e) => e.matches(":modal")));
   await panel().getByTestId("browser-control-stop").click();
   narrow.wait.release();
@@ -764,6 +771,8 @@ try {
     BrowserWindow.getAllWindows()[0].setContentSize(1150, 820),
   );
   await page.waitForFunction(() => innerWidth === 1150);
+  if (narrowDrawerWasOpen && !(await by("new-thread").first().isVisible()))
+    await sidebar.click();
   await startCase(closed);
   await panel()
     .getByRole("button", { name: "关闭此标签页: 浏览器 1", exact: true })

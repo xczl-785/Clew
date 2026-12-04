@@ -16,4 +16,6 @@ CLI/TUI 仍走原有入口，不依赖 Electron。单写锁与持久化由 Rust 
 
 外部文件预览把「一次性用户选择」与「Agent 展示」分离。Electron main 只接受系统选择器返回的文件路径，沿已有文件预览边界形成有界、验证过身份的内存快照。React 原有右侧工作区拥有来源会话及标签；匹配的 Rust 手动根任务只通过已有 `workspace_control` 路由获得状态并管理标签，正文不进入 sidecar、审批材料或历史。该快照不产生任何仓库读取或进程权限，现有 Broker 及 `open_in_cba` 的路径边界均不变。
 
+V3 的刷新和截图仍属于原主进程 浏览器 Guest / 手动源会话路由。刷新依赖宿主记录的主文档 HTTP 事实，不依赖模型参数；截图不把像素发送给 renderer 或通用日志，独立的一次性 STDIO 回复跟随原调用，Rust 复用已验证的 PNG 与同轮 CallId 媒体投影。持久结果和模型实际收到的媒体是两件事；支持性由实际模型配置与现有管道判断。
+
 [可观察契约](../contracts/DESKTOP_CONTRACT.md) · [能力和验证](../capabilities/desktop-local.md) · [项目范围](../practice/cba-desktop-gui.md)
