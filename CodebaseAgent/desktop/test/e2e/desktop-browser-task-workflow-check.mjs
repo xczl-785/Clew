@@ -50,12 +50,22 @@ function result(p, step, status) {
   assert.equal(value?.status, status, JSON.stringify(value));
   return value;
 }
+function backgroundOpen(p, step) {
+  const value = result(p, step, "opened");
+  assert.equal(value.panel_visible, false);
+  assert(typeof value.tab_id === "string" && value.tab_id);
+  assert(
+    value.tabs.some(
+      (tab) => tab.tab_id === value.tab_id && tab.kind === "browser",
+    ),
+  );
+  return value;
+}
 const localSteps = [
   () => patch("review.txt", beforeText.trim(), localText),
   () => open(localURL),
   async (ctx) => {
-    result(ctx, 1, "browser_navigation_started");
-    assert.equal(ctx.outcomes[1].content_loaded, false);
+    backgroundOpen(ctx, 1);
     await wait("local-page-launched");
     return browser("list");
   },
@@ -68,14 +78,14 @@ const localSteps = [
 const publicSteps = [
   () => open(docs[0]),
   async (ctx) => {
-    result(ctx, 0, "browser_navigation_started");
+    backgroundOpen(ctx, 0);
     await wait("public-0");
     return browser("list");
   },
   (ctx) => browser("observe", { tab: result(ctx, 1, "listed").tabs[0].tab }),
   () => open(docs[1]),
   async (ctx) => {
-    result(ctx, 3, "browser_navigation_started");
+    backgroundOpen(ctx, 3);
     await wait("public-1");
     return browser("list");
   },
@@ -160,13 +170,12 @@ const complete = (text) =>
 const pageLoaded = async (url, gate) => {
   await until(
     async () =>
-      app.evaluate(({ BrowserWindow }, wanted) => {
-        const win = BrowserWindow.getAllWindows()[0];
-        return win.contentView.children.some(
-          (child) =>
-            child.webContents?.getURL() === wanted &&
-            !child.webContents.isLoading(),
-        );
+      app.evaluate(({ webContents }, wanted) => {
+        // A background Guest renders but is deliberately not attached to
+        // the displayed workbench. The exact fixture URL identifies it.
+        return webContents
+          .getAllWebContents()
+          .some((guest) => guest.getURL() === wanted && !guest.isLoading());
       }, url),
     gate,
   );

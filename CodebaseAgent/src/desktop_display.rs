@@ -41,8 +41,7 @@ pub struct DesktopRequest {
 pub enum DisplayOutcome {
     Displayed,
     OpenedInWorkspace,
-    BrowserNavigationStarted,
-    BrowserReused,
+    BrowserOpenLimit,
     BrowserStopped,
     BrowserRouteUnmatched,
     BrowserTargetBlocked,
@@ -619,16 +618,8 @@ impl DesktopDisplay {
                                 .to_string(),
                         )
                     }
-                    Ok(DesktopReply::Display(DisplayOutcome::BrowserNavigationStarted)) => {
-                        ToolResult::success(
-                            json!({"status":"browser_navigation_started","content_loaded":false})
-                                .to_string(),
-                        )
-                    }
-                    Ok(DesktopReply::Display(DisplayOutcome::BrowserReused)) => {
-                        ToolResult::success(
-                            json!({"status":"browser_reused","content_loaded":false}).to_string(),
-                        )
+                    Ok(DesktopReply::Display(DisplayOutcome::BrowserOpenLimit)) => {
+                        failed("browser_open_limit")
                     }
                     Ok(DesktopReply::Display(DisplayOutcome::BrowserStopped)) => {
                         failed("browser_stopped")

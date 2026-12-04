@@ -10,7 +10,14 @@ import { newFixture } from "./fixture.mjs";
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
 assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+const networkOpens = [];
+let resumeFirst;
+const holdFirst = new Promise((resume) => {
+  resumeFirst = resume;
+});
 const guest = createServer(async (req, res) => {
+  if (req.url?.startsWith("/budget-")) networkOpens.push(req.url);
+  if (req.url === "/budget-0") await holdFirst;
   if (req.url === "/next") await delay(150);
   if (req.url === "/failed") {
     req.socket.destroy();
@@ -543,6 +550,79 @@ const last = add("QA V1 last close", [
     return control({ action: "close", tab_id: ctx.newId });
   },
 ]);
+const budgetPaths = Array.from({ length: 5 }, (_, i) => "/budget-" + i);
+const budgetOpen = (n) => open({ kind: "web", url: origin + budgetPaths[n] });
+async function waitBudgetReady(n) {
+  const url = origin + budgetPaths[n];
+  for (let retry = 0; retry < 150; retry++) {
+    const loaded = await app.evaluate(
+      ({ webContents }, url) =>
+        webContents
+          .getAllWebContents()
+          .some((guest) => guest.getURL() === url && !guest.isLoading()),
+      url,
+    );
+    if (loaded) return;
+    await delay(30);
+  }
+  throw Error("Budget Guest did not settle: " + n);
+}
+const budget = add(
+  "QA separate reused tabs from actual new requests " + origin,
+  [
+    () => budgetOpen(0),
+    (ctx) => {
+      const first = ctx.outcomes.at(-1);
+      assert.equal(first.status, "opened");
+      ctx.budgetId = first.tab_id;
+      ctx.selected = first.selected_tab_id;
+      return budgetOpen(0);
+    },
+    async (ctx) => {
+      const again = ctx.outcomes.at(-1);
+      assert.equal(again.status, "opened");
+      assert.equal(again.tab_id, ctx.budgetId);
+      assert.equal(again.reused, true);
+      assert.equal(
+        again.tabs.find((tab) => tab.tab_id === ctx.budgetId)?.content_state,
+        "loading",
+      );
+      resumeFirst();
+      await waitBudgetReady(0);
+      return budgetOpen(1);
+    },
+    async () => {
+      await waitBudgetReady(1);
+      return budgetOpen(2);
+    },
+    async () => {
+      await waitBudgetReady(2);
+      return budgetOpen(3);
+    },
+    async (ctx) => {
+      assert(ctx.outcomes.every((value) => value.status === "opened"));
+      await waitBudgetReady(3);
+      return budgetOpen(4);
+    },
+    (ctx) => {
+      assert.equal(ctx.outcomes.at(-1).code, "browser_open_limit");
+      assert(!ctx.outcomes.at(-1).tab_id);
+      return budgetOpen(0);
+    },
+    (ctx) => {
+      const again = ctx.outcomes.at(-1);
+      assert.equal(again.status, "opened");
+      assert.equal(again.tab_id, ctx.budgetId);
+      assert.equal(again.selected_tab_id, ctx.selected);
+      assert.equal(again.reused, true);
+      return control({ action: "query" });
+    },
+    (ctx) => {
+      assert.equal(ctx.outcomes.at(-1).status, "queried");
+      assert.deepEqual(networkOpens, budgetPaths.slice(0, 4));
+    },
+  ],
+);
 const f = await newFixture({
   async scriptTurn({ body, msgs, user, toolReply, emit }) {
     const ctx = cases.get(user);
@@ -568,6 +648,15 @@ const f = await newFixture({
       }
       const step = ctx.steps[ctx.index++];
       const cmd = await step(ctx);
+      if (!cmd) {
+        assert.equal(
+          ctx.index,
+          ctx.steps.length,
+          "only the final check can omit a tool",
+        );
+        emit({ content: "Completed " + user }, "stop");
+        return true;
+      }
       emit(
         {
           tool_calls: [
@@ -633,7 +722,11 @@ try {
     await delay(200);
     await composer().fill(name);
     await by("send").click();
-    await page.getByText("Completed " + name, { exact: true }).waitFor();
+    await page
+      .getByText("Completed " + name, { exact: true })
+      .or(page.getByText("FAILED " + name + " ", { exact: false }))
+      .first()
+      .waitFor();
     if (failure) throw failure;
     console.log("PASS", name);
   };
@@ -678,12 +771,14 @@ try {
   await run(absent);
   await page.locator(".thread-row").filter({ hasText: file }).first().click();
   await run(last);
+  await run(budget);
   assert.deepEqual(issues, []);
   if (failure) throw failure;
   console.log(
     "PASS V1 actual Electron/Rust lifecycle, navigation, focus and session isolation",
   );
 } finally {
+  resumeFirst();
   await writeFile(
     path.join(desktop, "../local/qa-right-workspace-v1/electron-receipts.json"),
     JSON.stringify(

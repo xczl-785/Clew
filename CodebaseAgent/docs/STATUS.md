@@ -7,10 +7,10 @@
 | 字段 | 当前值 |
 | --- | --- |
 | 主线 | `master` 是主线。 |
-| 下一动作 | 集中试用主线本批 4 项新功能（源码跳行、TUI 长历史布局、小窗口模型续接、桌面图片附件/历史查看），及已合主的右侧工作区 V1/V2/V3 与窄窗自动收起。HTML 执行、历史前后退、持续指针和暂停旧 fix 不自动启动。 [V1](capabilities/evidence/desktop-workspace-lifecycle.md) · [V2](capabilities/evidence/desktop-workspace-external-file.md) · [V3](capabilities/evidence/desktop-browser-v3.md) |
+| 下一动作 | 集中试用主线本批 4 项新功能（源码跳行、TUI 长历史布局、小窗口模型续接、桌面图片附件/历史查看），及已合主的右侧工作区 V1/V2/V3 与窄窗自动收起。工作区内容呈现专项按最新验收约定复验；浏览器历史前后退、持续指针和暂停旧 fix 不自动启动。 [V1](capabilities/evidence/desktop-workspace-lifecycle.md) · [V2](capabilities/evidence/desktop-workspace-external-file.md) · [V3](capabilities/evidence/desktop-browser-v3.md) |
 | 交付约束 | 桌面独立安装，使用同源 Rust 和共享配置/历史。不同会话可并行，同一 Thread 保持单写者。不因验证重启用户现有应用。 [桌面契约](contracts/DESKTOP_CONTRACT.md) |
 | 请求前缀专项 | 阶段 0–4：项目规则在新轮生效，规则正文不另写盘；Native/固定分派保留输入增量，旧直声明路由在真实 MCP schema 变化时更新顶层基线。Mac 五路回环及真实父子通过；Windows 与真实服务缓存指标待验。[证据](practice/request-prefix-integrity.md) |
-| 右侧内容呈现专项（独立 feature） | 已确认本机单文件真实网页展示、无需服务或重复选择，Agent 自由使用有权工具。第 1–2 段已在独立分支实现：应用验证源任务和真实标签状态；有既有读取权限的本机 HTML 可直接在右栏呈现，与同路径源码区分。Mac 同版 Electron/Rust 测真实内容、样式、图像、按钮、1.4 MB、拒读及隔离；Windows 未验，独立分支未合主。[渐进计划](practice/right-workspace-presentation-plan.md) · [验收约定](contracts/DESKTOP_CONTRACT.md#右侧工作区展现分段验收约定) |
+| 右侧内容呈现专项（独立 feature） | 已确认本机单文件真实网页展示、无需服务或重复选择，Agent 自由使用有权工具。第 1–3 段已完成：验证源任务和真实标签状态；既有读取权限的本机 HTML 在右栏呈现，与同路径源码分离；后台保当前页、显式重读仍沿原 ID。同地址纯复用不耗新导航额度，加载中也能回读同一实例。Mac 同版 Electron/Rust 实测网页、源码和真实差异、1.4 MB、拒读隔离、回执、网页刷新/截图/Stop；Windows 与用户实际文件待验。[渐进计划](practice/right-workspace-presentation-plan.md) · [验收约定](contracts/DESKTOP_CONTRACT.md#右侧工作区展现分段验收约定) |
 | 验证边界 | 构建、夹具、原生平台、真实模型和用户体验分别记证据。新主题由用户选定后进入实施。 |
 
 ## 待验收与复验

@@ -36,7 +36,7 @@ type Binding = {
   stopped: boolean;
   localOrigins: Set<string>;
   userLocalOrigins: Set<string>;
-  opened: number;
+  startedNavigations: number;
   targets: BrowserTarget[];
   lastTarget?: string;
   lastRequest: number;
@@ -55,18 +55,28 @@ export type TaskOpen = {
   signal: AbortSignal;
   current: () => boolean;
   present: (tab: string) => void;
+  newNavigationProblem: () => NewNavigationProblem | undefined;
   dispatch: () => boolean;
   ready: (target: BrowserTarget) => void;
   release: () => void;
 };
+export type LoadingTaskTab = Pick<
+  TaskOpen,
+  "project" | "scope" | "signal" | "current"
+> & { loadingTab: string };
+
 type OpenProblem =
   | "browser_route_unmatched"
   | "browser_stopped"
   | "browser_target_blocked"
   | "client_unavailable";
 
+type NewNavigationProblem = "client_unavailable" | "browser_open_limit";
+const MAX_TASK_NEW_NAVIGATIONS = 4;
+
 type OpenState = {
   binding: Binding;
+  url: string;
   controller: AbortController;
   tab?: string;
   dispatched: boolean;
@@ -185,7 +195,7 @@ export class BrowserControl {
       stopped: false,
       localOrigins,
       userLocalOrigins,
-      opened: 0,
+      startedNavigations: 0,
       targets: clipped,
       lastRequest: 0,
       nextReference: 1,
@@ -247,7 +257,7 @@ export class BrowserControl {
     turn: DesktopTaskTurn,
     address: URL,
     zone: "local" | "public",
-  ): TaskOpen | { problem: OpenProblem } {
+  ): TaskOpen | LoadingTaskTab | { problem: OpenProblem } {
     const binding = this.matchTurn(
       this.bindings.get(connection),
       inputId,
@@ -257,16 +267,38 @@ export class BrowserControl {
     if (binding.stopped) return { problem: "browser_stopped" };
     if (zone === "local" && !binding.localOrigins.has(address.origin))
       return { problem: "browser_target_blocked" };
+    const opening = this.opening;
+    const url = address.href;
     if (
-      this.opening ||
+      opening?.binding === binding &&
+      opening.dispatched &&
+      opening.url === url &&
+      opening.tab &&
+      !opening.controller.signal.aborted
+    ) {
+      // A second request for this exact in-flight tab can read back its
+      // existing loading instance. It cannot launch or release navigation.
+      return {
+        loadingTab: opening.tab,
+        project: binding.task.project,
+        scope: binding.task.workspaceScope,
+        signal: opening.controller.signal,
+        current: () =>
+          this.bindings.get(connection) === binding &&
+          binding.task.active &&
+          !binding.stopped &&
+          !opening.controller.signal.aborted,
+      };
+    }
+    if (
+      opening ||
       this.refreshing ||
       (this.lease && (this.lease.binding !== binding || this.lease.busy))
     )
       return { problem: "client_unavailable" } as const;
-    if (binding.opened >= 4) return { problem: "client_unavailable" } as const;
-    binding.opened++;
     const operation: OpenState = {
       binding,
+      url,
       controller: new AbortController(),
       dispatched: false,
     };
@@ -277,6 +309,13 @@ export class BrowserControl {
       binding.task.active &&
       !binding.stopped &&
       !operation.controller.signal.aborted;
+    // The same exclusive slot guards admission before native Guest allocation
+    // and the one actual navigation dispatch. Reuse never reaches either.
+    const newNavigationProblem = (): NewNavigationProblem | undefined => {
+      if (!current() || operation.dispatched) return "client_unavailable";
+      if (binding.startedNavigations >= MAX_TASK_NEW_NAVIGATIONS)
+        return "browser_open_limit";
+    };
     return {
       project: binding.task.project,
       scope: binding.task.workspaceScope,
@@ -295,9 +334,11 @@ export class BrowserControl {
           });
         }
       },
+      newNavigationProblem,
       dispatch: () => {
-        if (!current()) return false;
+        if (newNavigationProblem()) return false;
         operation.dispatched = true;
+        binding.startedNavigations++;
         return true;
       },
       ready: (target: BrowserTarget) => {

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   BrowserControl,
   type BrowserTarget,
+  type LoadingTaskTab,
   type TaskOpen,
 } from "./browser-control.ts";
 import { BlockList, isIP } from "node:net";
@@ -104,6 +105,10 @@ type Preview = {
 };
 
 type PageAddress = NonNullable<ReturnType<typeof agentReadingAddress>>;
+type TaskOpenResult =
+  | { id: string; state: BrowserPreviewState; reused: boolean }
+  | { problem: "browser_open_limit" }
+  | null;
 
 export class BrowserPreviews {
   private tabs = new Map<string, Preview>();
@@ -690,17 +695,19 @@ export class BrowserPreviews {
     owner: BrowserWindow,
     document: number,
     address: PageAddress,
-    grant: TaskOpen,
+    grant: TaskOpen | LoadingTaskTab,
     current: () => boolean,
-  ) {
+  ): Promise<TaskOpenResult> {
+    const loadingTab = "loadingTab" in grant ? grant.loadingTab : undefined;
     const authorized = () => grant.current() && current();
     if (!authorized()) {
-      grant.release();
+      if ("release" in grant) grant.release();
       return null;
     }
     const url = address.url.href;
     for (const tab of this.tabs.values()) {
       if (
+        (loadingTab !== undefined && tab.id !== loadingTab) ||
         tab.document !== document ||
         tab.owner !== owner ||
         tab.project !== grant.project ||
@@ -712,12 +719,22 @@ export class BrowserPreviews {
         )
       )
         continue;
-      const target = this.agentTarget(tab);
-      if (target) grant.ready(target);
-      grant.release();
+      if ("release" in grant) {
+        const target = this.agentTarget(tab);
+        if (target) grant.ready(target);
+        grant.release();
+      }
       return { id: tab.id, state: tab.state, reused: true };
     }
 
+    if ("loadingTab" in grant) return null;
+    // Only a new Guest can spend the per-task network-open budget. Exact
+    // reuse above never allocates a Guest or starts another navigation.
+    const problem = grant.newNavigationProblem();
+    if (problem) {
+      grant.release();
+      return problem === "browser_open_limit" ? { problem } : null;
+    }
     const { id } = this.open(owner, document, grant.project, grant.scope);
     const tab = this.get(document, id);
     grant.present(id);

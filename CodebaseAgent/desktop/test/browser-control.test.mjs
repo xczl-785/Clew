@@ -333,6 +333,98 @@ test("direct web opening is per manual task and Stop before dispatch also revoke
   );
 });
 
+test("direct open arbitration admits exact reuse even after four real navigations", () => {
+  const f = scenario();
+  const turn = { thread: "thread-a", session: "writer-a", turn: 1 };
+  const reserve = (path) =>
+    f.control.reserveOpen(
+      "a",
+      "manual-a",
+      turn,
+      new URL("https://example.com" + path),
+      "public",
+    );
+  f.start();
+  for (let n = 1; n <= 4; n++) {
+    const grant = reserve("/new-" + n);
+    assert(!("problem" in grant));
+    assert.equal(grant.dispatch(), true);
+    grant.release();
+  }
+  const reuse = reserve("/new-1");
+  assert(!("problem" in reuse), JSON.stringify(reuse));
+  assert.equal(reuse.current(), true);
+  reuse.release(); // BrowserPreviews doesn't dispatch for a reused native tab.
+});
+
+test("the exact dispatched loading tab may be read back without acquiring its navigation lease", () => {
+  const f = scenario();
+  const turn = { thread: "thread-a", session: "writer-a", turn: 1 };
+  const reserve = (path) =>
+    f.control.reserveOpen(
+      "a",
+      "manual-a",
+      turn,
+      new URL("https://example.com" + path),
+      "public",
+    );
+  f.start();
+  const first = reserve("/own");
+  first.present("native-tab");
+  assert.deepEqual(reserve("/own"), { problem: "client_unavailable" });
+  assert.equal(first.dispatch(), true);
+  const repeated = reserve("/own");
+  assert.equal(repeated.loadingTab, "native-tab");
+  assert.equal(repeated.current(), true);
+  assert(!("dispatch" in repeated));
+  assert(!("release" in repeated));
+  assert.deepEqual(reserve("/other"), { problem: "client_unavailable" });
+  f.control.stop(f.status.findLast(Boolean).stopToken);
+  assert.equal(repeated.current(), false);
+  assert.equal(repeated.signal.aborted, true);
+});
+
+test("new-network allowance is spent exactly once at live dispatch", () => {
+  const f = scenario();
+  const turn = { thread: "thread-a", session: "writer-a", turn: 1 };
+  const reserve = () =>
+    f.control.reserveOpen(
+      "a",
+      "manual-a",
+      turn,
+      new URL("https://example.com/new"),
+      "public",
+    );
+  f.start();
+
+  for (let n = 0; n < 6; n++) {
+    const unstarted = reserve();
+    assert.equal(unstarted.newNavigationProblem(), undefined);
+    assert.deepEqual(reserve(), { problem: "client_unavailable" });
+    unstarted.release();
+    assert.equal(unstarted.dispatch(), false);
+  }
+  for (let n = 0; n < 4; n++) {
+    const dispatching = reserve();
+    assert.equal(dispatching.newNavigationProblem(), undefined);
+    assert.equal(dispatching.dispatch(), true);
+    assert.equal(dispatching.dispatch(), false);
+    assert.deepEqual(reserve(), { problem: "client_unavailable" });
+    dispatching.release();
+  }
+
+  const capped = reserve();
+  assert.equal(capped.current(), true, "same-tab lookup is still admitted");
+  assert.equal(capped.newNavigationProblem(), "browser_open_limit");
+  assert.equal(capped.dispatch(), false);
+  capped.release();
+  f.send("turn_finishing");
+  f.start();
+  const subsequent = reserve();
+  assert.equal(subsequent.newNavigationProblem(), undefined);
+  subsequent.release();
+});
+
 test("normal completion lets already-dispatched read navigation finish, unlike browser Stop", () => {
   const f = scenario();
   const turn = { thread: "thread-a", session: "writer-a", turn: 1 };

@@ -483,6 +483,26 @@ try {
         .waitFor();
     },
   );
+  const reloadedTitle = title + "（磁盘新版本）";
+  const refresh = task(
+    "QA present the updated local document under the original tab",
+    local(report),
+    async (r) => {
+      opened(r);
+      assert.equal(r.tab_id, reportId);
+      assert.equal(r.reused, true);
+      assert.notEqual(r.snapshot_preserved, true);
+      presented(r, reportId);
+      const current = await visibleGuest(reloadedTitle);
+      assert.notEqual(current.id, nativeId);
+      assert.equal(current.counter, "计数 0");
+      assert.equal(await guestState(title), null);
+      return control("query");
+    },
+    (r) => {
+      ready(r, reportId, reloadedTitle);
+    },
+  );
   const big = task(
     "QA prepare and show an exact 1400000-byte local page",
     local(large, "background"),
@@ -490,7 +510,7 @@ try {
       opened(r);
       assert(r.tab_id && r.tab_id !== reportId);
       largeId = r.tab_id;
-      await selected("更改");
+      await selected(reloadedTitle);
       return control("activate", largeId);
     },
     async (r) => {
@@ -646,6 +666,7 @@ try {
   };
   await run(render);
   await run(representations);
+  await run(refresh);
   await run(big);
   await run(reject);
   await by("new-thread").first().click();

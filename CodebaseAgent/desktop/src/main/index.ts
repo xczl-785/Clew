@@ -1644,7 +1644,11 @@ function routes() {
           action.current,
         );
       } catch {
-        grant.release();
+        if ("release" in grant) grant.release();
+      }
+      if (result && "problem" in result) {
+        await action.reply(result.problem);
+        return null;
       }
       if (!result)
         await action.reply(

@@ -499,8 +499,7 @@ export type DesktopDisplayTarget = (
 export type DesktopDisplayOutcome =
   | "displayed"
   | "opened_in_workspace"
-  | "browser_navigation_started"
-  | "browser_reused"
+  | "browser_open_limit"
   | "browser_stopped"
   | "browser_route_unmatched"
   | "browser_target_blocked"
