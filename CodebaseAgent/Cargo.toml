@@ -19,15 +19,18 @@ base64 = "0.22"
 coding-patch = { path = "crates/coding-patch" }
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 crossterm = { version = "0.29", features = ["event-stream"] }
+cssparser = "=0.38.0"
 flate2 = "=1.1.10"
 futures = "0.3"
 genai = "0.6"
 hyper-util = { version = "0.1.20", default-features = false, features = ["client-proxy"] }
+html5ever = "=0.40.1"
 ignore = "0.4"
 # User-selected raster preparation; no other image formats or threaded codecs.
 image = { version = "=0.25.10", default-features = false, features = ["jpeg"] }
 notify = "=8.2.1"
 oauth2 = { version = "=5.0.0", default-features = false }
+percent-encoding = "=2.3.2"
 png = "=0.17.16"
 pulldown-cmark = { version = "0.13.4", default-features = false }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm_0_29"] }

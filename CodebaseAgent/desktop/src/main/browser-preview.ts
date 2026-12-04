@@ -897,6 +897,12 @@ export class BrowserPreviews {
     this.syncVisibility(tab);
   }
 
+  hidePresented(document: number) {
+    const active = this.active;
+    if (active?.document === document)
+      this.present(document, active.id, null, false);
+  }
+
   private syncVisibility(tab: Preview) {
     const { bounds, owner } = tab;
     const view = tab.guest?.view;

@@ -46,7 +46,7 @@ pub(super) fn to_genai_request_with_reasoning(
     let consumes_reasoning = preserves_reasoning
         || (reasoning.dialect.is_some()
             && reasoning.policy.may_reason()
-            && !request.tools().is_empty());
+            && request.top_level_tools().next().is_some());
     for entry in project_request(request, None)? {
         match entry {
             Entry::Summary(text) => compaction_summary = Some(text),
@@ -112,9 +112,7 @@ pub(super) fn to_genai_request_with_reasoning(
         }
     }
     let tools = request
-        .tools()
-        .iter()
-        .chain(request.request_local_tools())
+        .top_level_tools()
         .map(|spec| {
             Tool::new(spec.name())
                 .with_description(spec.description())

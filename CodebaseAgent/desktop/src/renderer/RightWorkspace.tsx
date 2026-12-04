@@ -1,4 +1,9 @@
 import {
+  LocalPagePreview,
+  closeLocalPage,
+  type LocalPageTab,
+} from "./LocalPagePreview";
+import {
   type ReactNode,
   useId,
   useLayoutEffect,
@@ -8,6 +13,7 @@ import {
 } from "react";
 import type {
   DesktopDisplayTarget,
+  LocalPagePreviewState,
   Project,
   WorkspaceReceipt,
   WorkspaceContentState,
@@ -59,6 +65,7 @@ type Page = (
     }
   | { id: string; kind: "terminal"; terminal: TerminalTab; number: number }
   | { id: string; kind: "browser"; browser: BrowserTab; number: number }
+  | { id: string; kind: "local_page"; localPage: LocalPageTab }
   | TurnReview
 ) & { tabId?: string };
 type Tabs = {
@@ -74,7 +81,14 @@ type Tabs = {
   content?: Record<string, { state: WorkspaceContentState; problem?: string }>;
 };
 const canManage = (page: Page) =>
-  ["file", "external_file", "changes", "turn", "browser"].includes(page.kind);
+  [
+    "file",
+    "external_file",
+    "changes",
+    "turn",
+    "browser",
+    "local_page",
+  ].includes(page.kind);
 const maxExternalSnapshots = 8;
 const home = { id: "home", kind: "home" } as const;
 const changes = { id: "changes", kind: "changes" } as const;
@@ -129,7 +143,9 @@ export function useRightWorkspace(scope: string) {
               ...page,
               tabId:
                 page.tabId ??
-                (page.kind === "browser" || page.kind === "terminal"
+                (page.kind === "browser" ||
+                page.kind === "local_page" ||
+                page.kind === "terminal"
                   ? page.id
                   : crypto.randomUUID()),
             },
@@ -341,21 +357,25 @@ export function useRightWorkspace(scope: string) {
                 ? p.path
                 : p.kind === "browser"
                   ? "Browser " + p.number
-                  : p.kind,
+                  : p.kind === "local_page"
+                    ? p.localPage.state.title
+                    : p.kind,
           can_close: canManage(p),
           content_state:
             p.kind === "browser"
               ? "unloaded"
-              : p.kind === "file" || p.kind === "changes"
-                ? (old.content?.[p.id]?.state ?? "unloaded")
-                : p.kind === "external_file"
-                  ? (old.content?.[p.id]?.state ??
-                    (p.snapshot.preview.kind === "image"
-                      ? "loading"
-                      : p.snapshot.preview.kind === "text"
-                        ? "ready"
-                        : "unsupported"))
-                  : "ready",
+              : p.kind === "local_page"
+                ? p.localPage.state.content
+                : p.kind === "file" || p.kind === "changes"
+                  ? (old.content?.[p.id]?.state ?? "unloaded")
+                  : p.kind === "external_file"
+                    ? (old.content?.[p.id]?.state ??
+                      (p.snapshot.preview.kind === "image"
+                        ? "loading"
+                        : p.snapshot.preview.kind === "text"
+                          ? "ready"
+                          : "unsupported"))
+                    : "ready",
           ...(old.content?.[p.id]?.problem
             ? { problem: old.content[p.id].problem }
             : {}),
@@ -391,7 +411,7 @@ export function useRightWorkspace(scope: string) {
       owner: string,
       target: Exclude<
         DesktopDisplayTarget,
-        { kind: "web" | "workspace" | "external_file" }
+        { kind: "web" | "workspace" | "external_file" | "local_page" }
       >,
       originalTurn: { session: string; turn: number },
       present: boolean,
@@ -487,6 +507,48 @@ export function useRightWorkspace(scope: string) {
           activation: old.activation + 1,
         };
       }),
+    reportLocalPage(id: string, state: LocalPagePreviewState) {
+      update((old) => ({
+        ...old,
+        items: old.items.map((page) =>
+          page.kind === "local_page" && page.id === id
+            ? { ...page, localPage: { ...page.localPage, state } }
+            : page,
+        ),
+      }));
+    },
+    openAgentLocalPage(
+      owner: string,
+      project: string,
+      result: { id: string; state: LocalPagePreviewState },
+      show: boolean,
+    ) {
+      const localPage = { ...result, project, scope: owner };
+      update((old) => {
+        if (old.items.some((item) => item.id === localPage.id)) {
+          return {
+            ...old,
+            items: old.items.map((item) =>
+              item.kind === "local_page" && item.id === localPage.id
+                ? { ...item, localPage }
+                : item,
+            ),
+            ...(show
+              ? {
+                  active: localPage.id,
+                  passive: true,
+                  activation: old.activation + 1,
+                }
+              : {}),
+          };
+        }
+        return insert(
+          show ? { ...old, active: undefined } : old,
+          { id: localPage.id, kind: "local_page", localPage },
+          true,
+        );
+      }, owner);
+    },
     openAgentBrowser(owner: string, browser: BrowserTab, show = false) {
       update((old) => {
         if (old.items.some((item) => item.id === browser.id))
@@ -738,12 +800,13 @@ export function RightWorkspace({
       } finally {
         closing.current.delete(page.id);
       }
-    } else if (page.kind === "browser") {
+    } else if (page.kind === "browser" || page.kind === "local_page") {
       if (closing.current.has(page.id)) return;
       closing.current.add(page.id);
       setBrowserProblem("");
       try {
-        await closeBrowser(page.browser);
+        if (page.kind === "browser") await closeBrowser(page.browser);
+        else await closeLocalPage(page.localPage);
       } catch {
         setBrowserProblem(
           t(
@@ -784,7 +847,9 @@ export function RightWorkspace({
                 ? t("终端", "Terminal", "終端機") + " " + p.number
                 : p.kind === "browser"
                   ? t("浏览器", "Browser", "瀏覽器") + " " + p.number
-                  : t("本轮改动", "Turn changes", "本輪變更");
+                  : p.kind === "local_page"
+                    ? p.localPage.state.title
+                    : t("本轮改动", "Turn changes", "本輪變更");
   const handleSwitch = (
     e: React.KeyboardEvent<HTMLButtonElement>,
     current: number,
@@ -872,7 +937,7 @@ export function RightWorkspace({
                       ? "plus"
                       : p.kind === "terminal"
                         ? "terminal"
-                        : p.kind === "browser"
+                        : p.kind === "browser" || p.kind === "local_page"
                           ? "globe"
                           : p.kind === "files"
                             ? "folder"
@@ -883,7 +948,7 @@ export function RightWorkspace({
                   size={14}
                 />
                 <span>
-                  {p.kind === "external_file" ? (
+                  {p.kind === "external_file" || p.kind === "local_page" ? (
                     <bdi>{title(p)}</bdi>
                   ) : (
                     title(p)
@@ -1075,6 +1140,12 @@ export function RightWorkspace({
             <TerminalPane
               terminal={p.terminal}
               active={open && workspace.active === p.id}
+            />
+          ) : p.kind === "local_page" ? (
+            <LocalPagePreview
+              page={p.localPage}
+              active={open && workspace.active === p.id && !drawerOpen}
+              onState={(state) => workspace.reportLocalPage(p.id, state)}
             />
           ) : p.kind === "browser" ? (
             <BrowserPreview

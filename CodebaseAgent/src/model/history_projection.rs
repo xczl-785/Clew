@@ -203,8 +203,20 @@ fn project_with_rules(
                     projected.push(Entry::Host(update.render()));
                 }
                 if let Some(delta) = &update.tool_catalog_delta {
+                    let mut delta = delta.clone();
+                    if let Some(request) = request {
+                        // An active host tool's current declaration is already
+                        // authoritative in top_level_tools. Do not also replay
+                        // an old native add/remove advertisement for that name.
+                        delta
+                            .added_or_changed
+                            .retain(|tool| request.request_local_tool(&tool.name).is_none());
+                        delta
+                            .removed
+                            .retain(|name| request.request_local_tool(name).is_none());
+                    }
                     projected.push(Entry::ToolCatalog {
-                        delta: delta.clone(),
+                        delta,
                         replacements_blocked: update.snapshot.tool_prefix_replacements_blocked,
                     });
                 }

@@ -421,6 +421,13 @@ export type BrowserPreviewRect = {
   width: number;
   height: number;
 };
+export type LocalPagePreviewState = {
+  content: "loading" | "ready" | "failed";
+  title: string;
+  visible: boolean;
+  notice?: "outside" | "other_page" | "popup" | "load";
+  omissions: { unavailable: number; unsupported: number; too_large: number };
+};
 export type BrowserPreviewEvent =
   | { id: string; kind: "state"; state: BrowserPreviewState }
   | { id: string; kind: "escape" };
@@ -478,6 +485,7 @@ export type DesktopDisplayTarget = (
       snapshot: WorkspaceFileSnapshot;
       line?: number;
     }
+  | { kind: "local_page" }
   | { kind: "web"; url: string }
   | { kind: "changes" }
   | {
@@ -557,6 +565,21 @@ export interface DesktopAPI {
     escape?: boolean,
   ): Promise<void>;
   browserPreviewClose(id: string): Promise<void>;
+  localPagePresent(
+    project: string,
+    scope: string,
+    id: string,
+    bounds: BrowserPreviewRect | null,
+  ): Promise<boolean>;
+  localPageClose(project: string, scope: string, id: string): Promise<boolean>;
+  localPageState(
+    project: string,
+    scope: string,
+    id: string,
+  ): Promise<LocalPagePreviewState | null>;
+  onLocalPage(
+    fn: (event: { id: string; state: LocalPagePreviewState }) => void,
+  ): () => void;
   browserControlStop(token: string): Promise<void>;
   onBrowserControl(
     fn: (status: BrowserControlStatus | null) => void,
@@ -851,6 +874,16 @@ export interface DesktopAPI {
   reviewFiles(projectId: string): Promise<Review>;
   reviewPatch(projectId: string, path: string): Promise<Patch>;
   openReviewFile(projectId: string, path: string): Promise<void>;
+  desktopDisplayOpenLocalPage(
+    connection: string,
+    request: number,
+    showing: boolean,
+  ): Promise<{
+    id: string;
+    state: LocalPagePreviewState;
+    reused: boolean;
+    snapshotPreserved?: boolean;
+  } | null>;
   desktopDisplayOpenWeb(
     connection: string,
     request: number,

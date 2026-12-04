@@ -470,6 +470,23 @@
   margin-block: 8px 4px;
 }
 
+.local-page-label {
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 32px;
+  color: var(--workbench-quiet);
+  font-size: 12px;
+}
+.local-page-label bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--workbench-ink);
+}
+.local-page-label span {
+  flex: none;
+}
+
 /* Trusted chrome sits outside the native Guest's measured viewport. The
    scoped fallback is compact and goes only into the currently usable chrome. */
 .browser-control-bar {

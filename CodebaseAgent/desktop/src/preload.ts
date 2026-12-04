@@ -21,6 +21,17 @@ const api: DesktopAPI = {
   browserPreviewNavigate: (...args) => call("browserPreviewNavigate", ...args),
   browserPreviewPresent: (...args) => call("browserPreviewPresent", ...args),
   browserPreviewClose: (id) => call("browserPreviewClose", id),
+  localPagePresent: (...args) => call("localPagePresent", ...args),
+  localPageClose: (...args) => call("localPageClose", ...args),
+  localPageState: (...args) => call("localPageState", ...args),
+  onLocalPage: (fn) => {
+    const listener = (
+      _: Electron.IpcRendererEvent,
+      value: Parameters<typeof fn>[0],
+    ) => fn(value);
+    ipcRenderer.on("cba:local-page", listener);
+    return () => ipcRenderer.removeListener("cba:local-page", listener);
+  },
   browserControlStop: (token) => call("browserControlStop", token),
   onBrowserControl: (fn) => {
     const listener = (
@@ -137,6 +148,8 @@ const api: DesktopAPI = {
   reviewFiles: (...a) => call("reviewFiles", ...a),
   reviewPatch: (...a) => call("reviewPatch", ...a),
   openReviewFile: (...a) => call("openReviewFile", ...a),
+  desktopDisplayOpenLocalPage: (...args) =>
+    call("desktopDisplayOpenLocalPage", ...args),
   desktopDisplayOpenWeb: (connection, request) =>
     call("desktopDisplayOpenWeb", connection, request),
   onDesktopDisplay: (listener) => {

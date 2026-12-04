@@ -1,3 +1,4 @@
+import { closeLocalPage } from "./LocalPagePreview";
 import {
   ImageDrafts,
   MAX_DRAFT_IMAGES,
@@ -2168,6 +2169,8 @@ function App() {
         } else {
           try {
             if (page.kind === "browser") await closeBrowser(page.browser);
+            if (page.kind === "local_page")
+              await closeLocalPage(page.localPage);
             workspace.closePage(page.id, owner, true);
             status = "closed";
           } catch {
@@ -2189,6 +2192,16 @@ function App() {
       );
       tab_id = browser.id;
       reused = browser.reused;
+    } else if (target.kind === "local_page") {
+      const prepared = await api.desktopDisplayOpenLocalPage(
+        notice.connection,
+        notice.id,
+        mayPresent(),
+      );
+      if (!prepared) return null; // Main process reported the failed dispatch.
+      workspace.openAgentLocalPage(owner, project.id, prepared, mayPresent());
+      ({ id: tab_id, reused } = prepared);
+      if (prepared.snapshotPreserved) snapshotPreserved = true;
     } else if (target.kind === "external_file") {
       const opened = workspace.openAgentExternal(owner, target, mayPresent());
       if (!opened) status = "snapshot_limit";

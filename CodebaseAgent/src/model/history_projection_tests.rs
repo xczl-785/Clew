@@ -288,6 +288,56 @@ fn per_request_host_tool_does_not_change_frozen_session_or_history() {
 }
 
 #[test]
+fn updated_request_local_display_contract_replaces_the_retired_legacy_slot() {
+    // Opening a saved Desktop conversation must discover the current schema
+    // without compaction or duplicate declarations by name.
+    let original = crate::ToolSpec::new(
+        "open_in_cba",
+        "legacy file source display",
+        json!({"type":"object","properties":{"kind":{"enum":["file","web"]}}}),
+    );
+    let current = crate::ToolSpec::new(
+        "open_in_cba",
+        "current view",
+        json!({"type":"object","properties":{"kind":{"enum":["file","web","local_page"]}}}),
+    );
+    let fixed = crate::ToolSpec::new("stable_neighbor", "another tool", json!({"type":"object"}));
+    let frozen = ModelRequest::new(
+        "fixture".into(),
+        vec![HistoryEntry::UserMessage("retained chat".into())],
+        vec![original.clone(), fixed.clone()],
+    )
+    .with_preserved_tool_prefix(true)
+    .with_request_local_tools(vec![current.clone()]);
+    for (body, array, _) in world_state_wire_bodies(&frozen) {
+        let tools = body["tools"].as_array().unwrap();
+        assert_eq!(
+            tools.len(),
+            2,
+            "only one declaration for the same stable name"
+        );
+        assert!(tools[0].to_string().contains("local_page"));
+        assert!(tools[1].to_string().contains("stable_neighbor"));
+        assert!(body[array].to_string().contains("retained chat"));
+    }
+
+    let mut historic = crate::world_state::WorldStateSnapshot::default();
+    historic.set_tool_catalog(&[original, fixed]);
+    let native = ModelRequest::new(
+        "fixture".into(),
+        vec![HistoryEntry::WorldState(historic.full_update())],
+        vec![],
+    )
+    .with_incremental_tool_declarations(true)
+    .with_request_local_tools(vec![current]);
+    let wire = crate::model::responses::request_body(&native, "fixture", 100, &json!({})).unwrap();
+    assert_eq!(wire["tools"].as_array().unwrap().len(), 1);
+    assert!(wire["tools"].to_string().contains("local_page"));
+    assert!(wire["input"].to_string().contains("stable_neighbor"));
+    assert!(!wire["input"].to_string().contains("open_in_cba"));
+}
+
+#[test]
 fn legacy_responses_keep_ordered_top_level_tools_when_appending_an_mcp_tool() {
     use crate::world_state::WorldStateToolDeclaration;
 

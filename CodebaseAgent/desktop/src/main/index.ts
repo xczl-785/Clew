@@ -1,3 +1,7 @@
+import {
+  LocalPagePreviews,
+  registerLocalPageScheme,
+} from "./local-page-preview.ts";
 import { agentReadingAddress } from "./browser-preview-url.ts";
 import type { DesktopAPI } from "../shared";
 import { applySkillPolicy } from "./skill-policy";
@@ -114,6 +118,33 @@ const localTerminals = new LocalTerminals();
 const userImageDrafts = new UserImageDrafts();
 const historyThumbnails = new HistoryThumbnails();
 const browserPreviews = new BrowserPreviews();
+registerLocalPageScheme();
+const localPages = new LocalPagePreviews((ref, state) => {
+  if (ref.document === workbenchDocument && readyWorkbenchWindow(ref.owner))
+    ref.owner.webContents.send("cba:local-page", { id: ref.id, state });
+});
+let activeLocalSurface:
+  | {
+      owner: BrowserWindow;
+      document: number;
+      project: string;
+      scope: string;
+      id: string;
+    }
+  | undefined;
+
+function hideLocalSurface() {
+  const current = activeLocalSurface;
+  activeLocalSurface = undefined;
+  if (current)
+    localPages.hide(
+      current.owner,
+      current.document,
+      current.project,
+      current.scope,
+      current.id,
+    );
+}
 let win: BrowserWindow | null = null,
   closing = false,
   canExit = false;
@@ -420,6 +451,26 @@ async function openSession(
           enrich: (receipt, scope, input, turn) => ({
             ...receipt,
             tabs: receipt.tabs.map((tab) => {
+              if (tab.kind === "local_page") {
+                const local = localPages.workspaceState(
+                  document,
+                  p.id,
+                  scope,
+                  tab.tab_id,
+                );
+                return {
+                  ...tab,
+                  label: local?.title ?? tab.label,
+                  content_state: local?.content ?? "failed",
+                  operable: false,
+                  problem: !local
+                    ? "unavailable"
+                    : (local.notice ??
+                      (Object.values(local.omissions).some(Boolean)
+                        ? "assets_omitted"
+                        : undefined)),
+                };
+              }
               if (tab.kind !== "browser") return tab;
               const state = browserPreviews.workspaceState(
                 document,
@@ -840,6 +891,7 @@ function routes() {
         cancelProjectFileQuery(p.id);
         localTerminals.removeProject(p.id);
         browserPreviews.removeProject(p.id);
+        if (win) localPages.closeScopes(win, undefined, p.id);
         userImageDrafts.removeProject(p.id);
         notifications.removeProject(p.id);
         void mcp.cancel(p.id);
@@ -1435,8 +1487,68 @@ function routes() {
     },
     browserPreviewNavigate: (id, action, address) =>
       browserPreviews.navigate(workbenchDocument, id, action, address),
-    browserPreviewPresent: (id, bounds, escape) =>
-      browserPreviews.present(workbenchDocument, id, bounds, escape),
+    browserPreviewPresent: (id, bounds, escape) => {
+      browserPreviews.present(workbenchDocument, id, bounds, escape);
+      if (bounds) hideLocalSurface();
+    },
+    localPagePresent: (projectId, scope, id, bounds) => {
+      const owner = modelSettingsWindow();
+      const registered = project(projectId);
+      const workspace = browserOwnerScope(registered, scope);
+      const document = workbenchDocument;
+      if (!readyWorkbenchWindow(owner)) return false;
+      if (!bounds) {
+        if (activeLocalSurface?.id === id) activeLocalSurface = undefined;
+        return localPages.hide(owner, document, registered.id, workspace, id);
+      }
+      if (!localPages.workspaceState(document, registered.id, workspace, id))
+        return false;
+      browserPreviews.hidePresented(document);
+      activeLocalSurface = {
+        owner,
+        document,
+        project: registered.id,
+        scope: workspace,
+        id,
+      };
+      return localPages.show(
+        owner,
+        document,
+        registered.id,
+        workspace,
+        id,
+        bounds,
+      );
+    },
+    localPageState: (projectId, scope, id) => {
+      const owner = modelSettingsWindow();
+      if (!readyWorkbenchWindow(owner)) return null;
+      const registered = project(projectId);
+      const workspace = browserOwnerScope(registered, scope);
+      return (
+        localPages.workspaceState(
+          workbenchDocument,
+          registered.id,
+          workspace,
+          id,
+        ) ?? null
+      );
+    },
+    localPageClose: (projectId, scope, id) => {
+      const owner = modelSettingsWindow();
+      const registered = project(projectId);
+      const workspace = browserOwnerScope(registered, scope);
+      const closed = localPages.close(
+        owner,
+        workbenchDocument,
+        registered.id,
+        workspace,
+        id,
+      );
+      if (closed && activeLocalSurface?.id === id)
+        activeLocalSurface = undefined;
+      return closed;
+    },
     browserPreviewClose: (id) => browserPreviews.close(workbenchDocument, id),
     terminalOpen: async (key) => {
       const owner = modelSettingsWindow(),
@@ -1478,6 +1590,30 @@ function routes() {
     terminalClose: (id) => localTerminals.close(workbenchDocument, id),
     reviewFiles: (k) => reviewFiles(project(k).path),
     reviewPatch: (k, file) => reviewPatch(project(k).path, text(file, 4096)),
+    desktopDisplayOpenLocalPage: async (connection, request, showing) => {
+      const action = desktopDisplays
+        .get(text(connection, 128))
+        ?.takeLocalPage(request);
+      if (!action) return null;
+      try {
+        const owner = modelSettingsWindow();
+        const registered = project(action.project);
+        const scope = browserOwnerScope(registered, action.scope);
+        if (!readyWorkbenchWindow(owner)) throw Error("local_page_unavailable");
+        return localPages.open({
+          owner,
+          document: workbenchDocument,
+          project: registered.id,
+          scope,
+          snapshotId: action.snapshotId,
+          snapshot: action.snapshot,
+          preserveVisible: action.presentation !== "show" || showing !== true,
+        });
+      } catch {
+        await action.reply("target_unavailable");
+        return null;
+      }
+    },
     desktopDisplayOpenWeb: async (connection, request) => {
       const id = text(connection, 128);
       const action = desktopDisplays.get(id)?.takeWeb(request);
@@ -1709,6 +1845,8 @@ function createWindow() {
       userImageDrafts.clear(departed);
       void localTerminals.drain(departed);
       browserPreviews.drain(departed);
+      hideLocalSurface();
+      localPages.closeScopes(w, departed);
       cancelProjectFileQuery();
       void mcpHandlers?.cancel();
       void accountHandlers?.cancel();
@@ -1762,7 +1900,9 @@ async function shutdown() {
   const accountClosed = waitMcpShutdown(accountHandlers?.cancel());
   notifications.setEnabled(false);
   browserPreviews.drain();
+  hideLocalSurface();
   const w = win;
+  if (w) localPages.closeScopes(w);
   // Persist the authoritative renderer draft once, before it or its bridge disappears.
   // Do not let a crashed or failed-to-load renderer hold shutdown forever.
   if (

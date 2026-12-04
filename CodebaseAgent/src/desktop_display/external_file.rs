@@ -47,47 +47,26 @@ pub(super) fn snapshot(
     if line.is_some() && format != Format::Text {
         return Err("line_unavailable");
     }
-    let (mut opened, _parents) = open_direct(path)?;
-    let before = stamp(&opened)?;
-    let canonical = canonical_path(&opened)?;
-    if permissions.contains_workspace_path(&canonical) {
-        return Err("workspace_file_use_relative_path");
-    }
-    if !permissions.can_read(&canonical) {
-        return Err(UNAVAILABLE);
-    }
     let limit = if format == Format::Text {
         TEXT_BYTES
     } else {
         IMAGE_SOURCE_BYTES
     };
-    if before.size > limit as u64 {
-        return Err("external_preview_too_large");
-    }
-    if !is_current() {
-        return Err("display_cancelled");
-    }
-    let mut bytes = Vec::new();
-    (&mut opened)
-        .take(limit as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| UNAVAILABLE)?;
-    if bytes.len() as u64 != before.size || stamp(&opened)? != before {
-        return Err(UNAVAILABLE);
-    }
-    // A selected name is not a durable grant. Reopen it without following
-    // links and check the exact object before passing along the frozen bytes.
-    if stamp(&open_direct(path)?.0)? != before || canonical_path(&opened)? != canonical {
-        return Err(UNAVAILABLE);
-    }
-
-    if !is_current() {
-        return Err("display_cancelled");
-    }
-    let hash = ring::digest::digest(
-        &ring::digest::SHA256,
-        canonical.as_os_str().as_encoded_bytes(),
-    );
+    let SnapshotBytes { canonical, bytes } = read_exact_local(
+        path,
+        permissions,
+        limit,
+        "external_preview_too_large",
+        &is_current,
+        |path| {
+            if permissions.contains_workspace_path(path) {
+                Err("workspace_file_use_relative_path")
+            } else {
+                Ok(())
+            }
+        },
+    )?;
+    let size = bytes.len();
     let preview = match format {
         Format::Text => {
             let text =
@@ -98,7 +77,7 @@ pub(super) fn snapshot(
             if line.is_some_and(|n| n == 0 || n as usize > source_line_count(&text)) {
                 return Err("line_unavailable");
             }
-            json!({"kind":"text","text":text,"size":before.size})
+            json!({"kind":"text","text":text,"size":size})
         }
         Format::Png | Format::Jpeg => {
             let expected = if format == Format::Png {
@@ -113,32 +92,99 @@ pub(super) fn snapshot(
             // raster output. This path does not create an attachment or send to a model.
             let image = crate::user_image::PreparedUserImage::prepare(&bytes)
                 .map_err(|error| error.code())?;
-            json!({"kind":"image","data":image.data_url(),"size":before.size})
+            json!({"kind":"image","data":image.data_url(),"size":size})
         }
     };
-    let name = path
-        .file_name()
-        .and_then(|v| v.to_str())
-        .ok_or(EXACT_PATH)?;
-    let name: String = name
-        .chars()
-        .map(|c| match c {
-            '\u{061c}'
-            | '\u{200e}'
-            | '\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2066}'..='\u{2069}' => '�',
-            _ => c,
-        })
-        .collect();
-    let key = hash
-        .as_ref()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let name = display_name(path).ok_or(EXACT_PATH)?;
+    let key = snapshot_id(&canonical);
     Ok(
         json!({"kind":"external_file","snapshot_id":key,"snapshot":{"name":name,"preview":preview},"line":line}),
     )
+}
+
+pub(super) struct SnapshotBytes {
+    pub(super) canonical: PathBuf,
+    pub(super) bytes: Vec<u8>,
+}
+
+/// Freeze a single named physical object under the existing two-point read
+/// check. A caller may narrow both the named and verified paths, never widen
+/// permissions. The check follows no links and leaves no reusable handle.
+pub(super) fn read_exact_local(
+    path: &Path,
+    permissions: &EffectivePermissions,
+    limit: usize,
+    too_large: &'static str,
+    is_current: &impl Fn() -> bool,
+    check_scope: impl Fn(&Path) -> Result<(), &'static str>,
+) -> Result<SnapshotBytes, &'static str> {
+    if !is_current() {
+        return Err("display_cancelled");
+    }
+    let path = exact_path(path.to_str().ok_or(EXACT_PATH)?).ok_or(EXACT_PATH)?;
+    if !permissions.can_read(path) {
+        return Err(UNAVAILABLE);
+    }
+    check_scope(path)?;
+    let (mut opened, _parents) = open_direct(path)?;
+    let before = stamp(&opened)?;
+    let canonical = canonical_path(&opened)?;
+    if !permissions.can_read(&canonical) {
+        return Err(UNAVAILABLE);
+    }
+    check_scope(&canonical)?;
+    if before.size > limit as u64 {
+        return Err(too_large);
+    }
+    if !is_current() {
+        return Err("display_cancelled");
+    }
+    let mut bytes = Vec::new();
+    (&mut opened)
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| UNAVAILABLE)?;
+    if bytes.len() as u64 != before.size || stamp(&opened)? != before {
+        return Err(UNAVAILABLE);
+    }
+    // Reopen the name without following links and check the exact object
+    // again before passing along these frozen bytes.
+    if stamp(&open_direct(path)?.0)? != before || canonical_path(&opened)? != canonical {
+        return Err(UNAVAILABLE);
+    }
+    if !is_current() {
+        return Err("display_cancelled");
+    }
+    Ok(SnapshotBytes { canonical, bytes })
+}
+
+pub(super) fn display_name(path: &Path) -> Option<String> {
+    Some(
+        path.file_name()?
+            .to_str()?
+            .chars()
+            .map(|c| match c {
+                '\u{061c}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2066}'..='\u{2069}' => '�',
+                _ => c,
+            })
+            .collect(),
+    )
+}
+
+/// A stable reuse key for the same file within one owner, not an authority.
+pub(super) fn snapshot_id(canonical: &Path) -> String {
+    let hash = ring::digest::digest(
+        &ring::digest::SHA256,
+        canonical.as_os_str().as_encoded_bytes(),
+    );
+    hash.as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn source_line_count(text: &str) -> usize {

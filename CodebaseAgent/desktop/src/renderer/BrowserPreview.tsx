@@ -1,3 +1,4 @@
+import { useNativeWorkspaceViewport } from "./native-workspace-viewport";
 import {
   type ReactNode,
   useLayoutEffect,
@@ -171,62 +172,21 @@ export function BrowserPreview({
   escape.current = onEscape;
   const handlesEscape = !!onEscape;
 
+  useNativeWorkspaceViewport(
+    viewport,
+    active,
+    browser.id + ":" + handlesEscape,
+    (bounds) =>
+      window.cba.browserPreviewPresent(browser.id, bounds, handlesEscape),
+    () => setBridgeProblem(true),
+  );
   useLayoutEffect(() => {
-    if (!active || !viewport.current) return;
-    const node = viewport.current;
-    const panel = node.closest(".right-workspace");
-    let last: string | undefined;
-    let raf = 0;
-    let subscribed = true;
-    const present = () => {
-      const r = node.getBoundingClientRect();
-      // An Electron guest is a native sibling, not a DOM stacking context.
-      // It must yield to workbench modals even if its React tab stays mounted.
-      const blocked =
-        !!node.closest("[inert]") ||
-        [...document.querySelectorAll("dialog[open]")].some((d) => d !== panel);
-      const bounds =
-        !blocked && r.width > 1 && r.height > 1
-          ? { x: r.x, y: r.y, width: r.width, height: r.height }
-          : null;
-      const key = JSON.stringify(bounds);
-      if (key === last) return;
-      last = key;
-      void window.cba
-        .browserPreviewPresent(browser.id, bounds, handlesEscape)
-        .catch(() => {
-          if (subscribed) setBridgeProblem(true);
-        });
-    };
-    const repaint = () => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(present);
-    };
-    const size = new ResizeObserver(present);
-    const changes = new MutationObserver(present);
-    size.observe(node);
-    changes.observe(document.body, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ["open", "hidden", "inert"],
-    });
-    window.addEventListener("resize", repaint);
-    const off = window.cba.onBrowserPreview((event) => {
+    if (!active) return;
+    return window.cba.onBrowserPreview((event) => {
       if (event.id === browser.id && event.kind === "escape")
         escape.current?.();
     });
-    present();
-    return () => {
-      subscribed = false;
-      off();
-      size.disconnect();
-      changes.disconnect();
-      window.removeEventListener("resize", repaint);
-      cancelAnimationFrame(raf);
-      void window.cba.browserPreviewPresent(browser.id, null).catch(() => {});
-    };
-  }, [active, browser, handlesEscape]);
+  }, [active, browser]);
 
   const addressHelp = t(
     "输入完整网址，例如 https://example.org 或 http://localhost:3000。",

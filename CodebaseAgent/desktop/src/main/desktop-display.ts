@@ -6,6 +6,10 @@ import type {
   WorkspaceReceipt,
 } from "../shared";
 import { agentReadingAddress } from "./browser-preview-url.ts";
+import {
+  checkedLocalPageSnapshot,
+  type LocalPageSnapshot,
+} from "./local-page-snapshot.ts";
 
 import {
   DesktopTaskSource,
@@ -13,7 +17,14 @@ import {
   desktopTaskTurnOf,
 } from "./desktop-task-source.ts";
 
-function targetOf(raw: unknown): DesktopDisplayTarget | null {
+type LocalPageOffer = Extract<DesktopDisplayTarget, { kind: "local_page" }> & {
+  snapshot_id: string;
+  snapshot: LocalPageSnapshot;
+};
+type OfferTarget =
+  Exclude<DesktopDisplayTarget, { kind: "local_page" }> | LocalPageOffer;
+
+function targetOf(raw: unknown): OfferTarget | null {
   if (!raw || typeof raw !== "object" || !("kind" in raw)) return null;
   const presentation = "presentation" in raw ? raw.presentation : "background";
   if (presentation !== "background" && presentation !== "show") return null;
@@ -57,6 +68,26 @@ function targetOf(raw: unknown): DesktopDisplayTarget | null {
     return null;
   }
 
+  if (raw.kind === "local_page") {
+    if (
+      !("snapshot_id" in raw) ||
+      typeof raw.snapshot_id !== "string" ||
+      !/^[a-f0-9]{64}$/.test(raw.snapshot_id) ||
+      !("snapshot" in raw) ||
+      "line" in raw ||
+      "url" in raw
+    )
+      return null;
+    const snapshot = checkedLocalPageSnapshot(raw.snapshot);
+    return snapshot
+      ? {
+          kind: "local_page",
+          snapshot_id: raw.snapshot_id,
+          presentation,
+          snapshot,
+        }
+      : null;
+  }
   if (raw.kind === "external_file") {
     if (
       !("snapshot_id" in raw) ||
@@ -191,11 +222,12 @@ function checkedExternalSnapshot(value: unknown) {
 
 type Offer = {
   id: number;
-  target: DesktopDisplayTarget;
+  target: OfferTarget;
   expiresAt: number;
   offered: boolean;
   claimed: boolean;
   webOpened?: boolean;
+  localPageTaken?: boolean;
 };
 
 export class DesktopDisplayOwner {
@@ -347,6 +379,13 @@ export class DesktopDisplayOwner {
       void this.reply(id, "client_unavailable");
       return;
     }
+    const noticeTarget: DesktopDisplayTarget =
+      target.kind === "local_page"
+        ? {
+            kind: "local_page",
+            presentation: target.presentation,
+          }
+        : target;
     const active = {
       id,
       target,
@@ -356,7 +395,7 @@ export class DesktopDisplayOwner {
     };
     this.active.set(id, active);
     void Promise.resolve()
-      .then(() => this.host.verify(target))
+      .then(() => this.host.verify(noticeTarget))
       .catch(() => false)
       .then((ok) => {
         if (this.active.get(id) !== active) return;
@@ -372,7 +411,7 @@ export class DesktopDisplayOwner {
           id,
           connection: this.host.connection,
           projectId: this.host.projectId,
-          target,
+          target: noticeTarget,
           expiresAt: active.expiresAt,
           windowVisible: this.host.windowVisible(),
           workspaceScope: task.workspaceScope,
@@ -435,6 +474,33 @@ export class DesktopDisplayOwner {
     };
   }
 
+  takeLocalPage(id: unknown) {
+    const entry = typeof id === "number" ? this.active.get(id) : undefined;
+    const task = this.task;
+    if (
+      !entry ||
+      entry.target.kind !== "local_page" ||
+      !entry.claimed ||
+      entry.localPageTaken ||
+      !task?.turn ||
+      entry.expiresAt <= Date.now() ||
+      !this.valid()
+    )
+      return null;
+    entry.localPageTaken = true;
+    return {
+      snapshotId: entry.target.snapshot_id,
+      snapshot: entry.target.snapshot,
+      scope: task.workspaceScope,
+      project: task.project,
+      presentation: entry.target.presentation,
+      reply: (outcome: DesktopDisplayOutcome) => {
+        this.active.delete(entry.id);
+        return this.reply(entry.id, outcome);
+      },
+    };
+  }
+
   async acknowledge(id: unknown, outcome: unknown) {
     const current = typeof id === "number" ? this.active.get(id) : undefined;
     const task = this.task;
@@ -451,7 +517,10 @@ export class DesktopDisplayOwner {
         outcome !== "client_unavailable") ||
       (current.target.kind === "web" &&
         outcome !== "client_unavailable" &&
-        !(current.webOpened && validReceipt(outcome)))
+        !(current.webOpened && validReceipt(outcome))) ||
+      (current.target.kind === "local_page" &&
+        outcome !== "client_unavailable" &&
+        !(current.localPageTaken && validReceipt(outcome)))
     )
       return false;
     this.active.delete(current.id);

@@ -356,3 +356,38 @@ test("a send cannot replace the source view already bound to its writer", async 
   await f.tick();
   assert.equal(f.notices[0].workspaceScope, "fixture-owned-pane");
 });
+
+test("local page bytes stay in the matching main-process offer until claimed once", async () => {
+  const f = fixture();
+  f.start();
+  const id = 7;
+  const snapshotId = "a".repeat(64);
+  const html = "<p>MODEL_MUST_NOT_GET_THIS_PAGE_BODY</p>";
+  f.request(id, {
+    kind: "local_page",
+    snapshot_id: snapshotId,
+    snapshot: {
+      name: "本机报告.html",
+      html,
+      assets: [],
+      omissions: { unavailable: 0, unsupported: 0, too_large: 0 },
+    },
+    presentation: "show",
+  });
+  await f.tick();
+  assert.equal(f.notices.length, 1);
+  assert.deepEqual(f.notices[0].target, {
+    kind: "local_page",
+    presentation: "show",
+  });
+  assert(!JSON.stringify(f.checks).includes("MODEL_MUST_NOT"));
+  assert.equal(f.owner.takeLocalPage(id), null);
+  assert.equal(f.owner.claim(id), true);
+  assert.equal(f.owner.takeLocalPage(id).snapshot.html, html);
+  assert.equal(f.owner.takeLocalPage(id), null);
+  f.emit({ type: "turn_finishing" });
+  await f.tick();
+  assert.deepEqual(f.receipts, [{ id, outcome: "client_unavailable" }]);
+  assert.equal(f.owner.takeLocalPage(id), null);
+  assert(!JSON.stringify(f.receipts).includes("MODEL_MUST_NOT"));
+});

@@ -3,7 +3,8 @@ import { Buffer } from "node:buffer";
 import type { PublicFrame, WorkingModel } from "../shared.ts";
 import { liveNotice } from "./live-notice.ts";
 
-export const FRAME_LIMIT = 4 * 1024 * 1024;
+import { FRAME_LIMIT } from "./transport-limits.ts";
+export { FRAME_LIMIT } from "./transport-limits.ts";
 type Obj = Record<string, unknown>;
 const object = (v: unknown): v is Obj =>
   !!v && typeof v === "object" && !Array.isArray(v);

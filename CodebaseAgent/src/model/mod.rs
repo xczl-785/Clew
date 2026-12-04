@@ -350,17 +350,28 @@ impl ModelRequest {
         self
     }
 
-    /// Wire appendix only: these declarations never alter the fixed prefix
-    /// or the historical native catalog used for replay.
-    pub(crate) fn request_local_tools(&self) -> &[ToolSpec] {
-        &self.request_local_tools
+    pub(crate) fn request_local_tool(&self, name: &str) -> Option<&ToolSpec> {
+        self.request_local_tools
+            .iter()
+            .find(|tool| tool.name() == name)
     }
 
     pub(crate) fn top_level_tools(&self) -> impl Iterator<Item = &ToolSpec> {
+        let fixed = self.uses_top_level_tools();
+        // Migrate a once-persisted host declaration at its original slot.
+        // The actual request-local contract wins, without modifying the
+        // stored legacy snapshot or offering two schemas with the same name.
         self.tools
             .iter()
-            .filter(|_| self.uses_top_level_tools())
-            .chain(self.request_local_tools.iter())
+            .filter(move |_| fixed)
+            .map(|tool| self.request_local_tool(tool.name()).unwrap_or(tool))
+            .chain(self.request_local_tools.iter().filter(move |candidate| {
+                !fixed
+                    || self
+                        .tools
+                        .iter()
+                        .all(|tool| tool.name() != candidate.name())
+            }))
     }
 
     pub(crate) fn with_incremental_tool_declarations(mut self, enabled: bool) -> Self {
