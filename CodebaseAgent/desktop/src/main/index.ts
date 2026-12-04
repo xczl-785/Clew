@@ -1381,7 +1381,7 @@ function routes() {
                 current() &&
                 project(projectId).path === registered.path;
             }
-            browserPreviews.control.beginTurn(task, targets, input);
+            browserPreviews.control.beginTurn(task, targets);
           }
         }
         await p.ask({
