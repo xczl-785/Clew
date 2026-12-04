@@ -13,6 +13,14 @@
 
 原行为基线：同源真 Rust/Electron 中，`run_command` 已启动随机本机端口，原始输入未写地址时 `open_in_cba` 回 `browser_target_blocked`，服务零请求；下一手动轮写入同地址才出现真实 GET 与观察。去掉旧地址点名门槛后，两个新会话只提交开发目标：一条访问已运行服务，另一条在隔离夹具中经既有命令权限实际启动服务。两条均验证真实 GET、点击和重读结果；第二个会话不能操作第一个的标签。各自通过真实工作台 Stop 后，观察和再打开分别明确拒绝。既有询问权限模式另走真实编辑审批，批准编辑后无须浏览器确认即打开并读到改动。命令夹具的 Full Access 只用于其启动路径，不是浏览器的额外要求。证据使用合成模型，不代替真实模型自主选择和 Windows 原生验收。
 
+## 首次在后台打开预览
+
+先放到后台再打开，和打开后再放到后台，原先走不同的布局路径：已有标签会保留已测量的视口，新标签在收到右侧工作区尺寸前，旧实现按父窗口当时的客户区尺寸给网页初始化。Windows 实机的最小化诊断中，已有标签仍读到 6 段文字和 4 个控件；另一轮在最小化后新开的同一测试页成功载入、但原生与 DOM 尺寸都落在最小的 64 像素分档，连续三次返回空。分档不是实测精确宽高；该轮恢复窗口后没有读回对照。
+
+Mac 真 Electron 与匹配的 Rust 夹具，在窗口真正最小化后才创建 Guest、首次读取前不触碰其 DOM。自然最小化的父客户区仍为 1320×840，旧、改后版都正常。另在同样真实最小化状态，仅替换客户区报告为 0×0：旧版真实 Guest 变成 1×1，观察两次均为零；改后未呈现 Guest 独立保持 640×720，首次及重复观察都有标题和按钮。恢复窗口并显式激活原标签后，同一个 Guest 使用右栏实测 395×718；前后各自只有一个 GET，不因恢复而刷新。真正隐藏（非最小化）也以相同办法复测；截图仍拒绝未呈现的 Guest，页面本身无内容仍可返回空。Mac 的尺寸替换只验证此机制，不代替改版 Windows 实机。
+
+另用实际对话切换复验：源会话已经打开的标签仍可在后台读与点击；源会话尚无页面、先切去另一对话，再由源任务打开，旧、改后版在 Mac 都得到隐藏的 640×720 Guest，能点并读到结果。当前对话的标签和输入焦点不变，源任务完成后，另一对话用该 Guest 的准确 ID 仍无法访问；切回来源后才呈现原 Guest。显式 Stop 超出这两个展示动作，仍按原规则撤销操作。没有据此推断 Windows 的切对话场景已实测。
+
 ## 接管条位置
 
 修复基线 `ffbfed4` 的普通宽窗全宽页脚：在同源 Rust 和 Mac Electron 的 1120×840 CSS px 流程，原条宽 1120，占窗口底部 32 px。改后同一流程条在右侧所选浏览器内（宽 359，y=89–122）；真实原生 Guest 的 y=122，测量的 DOM 视口与原生视口对齐，无需用 CSS 层级遮盖 Guest。工作台截图由可信 renderer 捕获，不含原生 Guest 像素；原生 bounds 与独立的 Guest 指针像素截图提供另一份证据。
@@ -28,6 +36,8 @@ npm run sidecar
 npm run build
 node --test test/browser-control.test.mjs
 CBA_QA_TMPDIR=/absolute/disposable/dir node test/e2e/desktop-browser-control-check.mjs
+CBA_QA_TMPDIR=/absolute/disposable/dir node test/e2e/desktop-browser-background-layout-check.mjs
+CBA_QA_TMPDIR=/absolute/disposable/dir node test/e2e/desktop-browser-background-layout-check.mjs --collapsed-client-size
 CBA_QA_TMPDIR=/absolute/disposable/dir node test/e2e/desktop-browser-task-workflow-check.mjs
 CBA_QA_TMPDIR=/absolute/disposable/dir node test/e2e/desktop-browser-implicit-loopback-check.mjs
 ```

@@ -170,6 +170,44 @@ const foreignThread = gated(
   "another conversation B remains active",
   click("Apply sample"),
 );
+const newBackgroundReady = deferred();
+const newBackgroundStart = deferred();
+const newBackgroundFinish = deferred();
+gate.push(newBackgroundStart, newBackgroundFinish);
+const newBackground = add("first target opened after switching conversations", [
+  async () => {
+    newBackgroundReady.release();
+    await newBackgroundStart.wait;
+    return { fixtureOpen: "/first-background" };
+  },
+  async (ctx) => {
+    const result = ctx.outcomes[0];
+    assert.equal(result.status, "opened");
+    assert.equal(result.reused, false);
+    assert.equal(result.panel_visible, false);
+    for (let i = 0; i < 250; i++) {
+      if ((await views()).some((g) => g.url === site + "/first-background"))
+        return { action: "observe", tab: result.tab_id };
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    throw Error("New background Guest did not load");
+  },
+  click("Apply sample"),
+  observe,
+  async (ctx) => {
+    await newBackgroundFinish.wait;
+    return { action: "observe", tab: ctx.outcomes[0].tab_id };
+  },
+]);
+const foreignTarget = add(
+  "cannot observe a different conversation's new Guest",
+  [
+    () => ({
+      action: "observe",
+      tab: cases.get(newBackground).outcomes[0].tab_id,
+    }),
+  ],
+);
 const obscuredByWorkbench = gated(
   "settings and minimize do not stop task",
   () => observe,
@@ -319,7 +357,9 @@ const f = await newFixture({
                   ? "apply_patch"
                   : args.fixtureWorkspace
                     ? "workspace_control"
-                    : "browser_control",
+                    : args.fixtureOpen
+                      ? "open_in_cba"
+                      : "browser_control",
                 arguments: JSON.stringify(
                   args.fixturePatch
                     ? {
@@ -330,7 +370,9 @@ const f = await newFixture({
                       }
                     : args.fixtureWorkspace
                       ? { action: "query" }
-                      : args,
+                      : args.fixtureOpen
+                        ? { kind: "web", url: site + args.fixtureOpen }
+                        : args,
                 ),
               },
             },
@@ -771,6 +813,76 @@ try {
   mark(
     "active writer A and distinct visible conversation B preserve draft, focus and isolated page",
   );
+
+  await by("new-thread").first().click();
+  await begin("Unopened source conversation");
+  await page.getByText(receipt, { exact: true }).waitFor();
+  const unopened = side("Unopened source conversation");
+  await begin(newBackground);
+  await until(
+    newBackgroundReady.wait,
+    "background model is running before opening",
+  );
+  await side("Dev conversation B").click();
+  if (await by("right-workspace-toggle").isVisible()) await openPane();
+  await waitPage("/b");
+  await input().fill("Preserve the other conversation draft");
+  await input().focus();
+  newBackgroundStart.release();
+  for (let i = 0; i < 250 && progress(newBackground).length < 4; i++)
+    await new Promise((r) => setTimeout(r, 25));
+  assert.deepEqual(progress(newBackground), [
+    "opened",
+    "observed",
+    "action_issued",
+    "observed",
+  ]);
+  assert(
+    cases
+      .get(newBackground)
+      .outcomes[3].visible.includes("/first-background applied 1"),
+  );
+  const newHidden = (await views()).find(
+    (g) => g.url === site + "/first-background",
+  );
+  assert(newHidden && !newHidden.visible);
+  assert.equal((await views()).find((g) => g.id === b.id).visible, true);
+  assert.equal(
+    await side("Dev conversation B").getAttribute("aria-current"),
+    "page",
+  );
+  assert(await held());
+  assert.equal(
+    await input().inputValue(),
+    "Preserve the other conversation draft",
+  );
+  await unopened.click();
+  newBackgroundFinish.release();
+  await finish(newBackground);
+  await revealA("/first-background");
+  assert.equal((await waitPage("/first-background")).id, newHidden.id);
+  assert.equal(
+    await probe(
+      newHidden.id,
+      "document.querySelector('#readback').textContent",
+    ),
+    "/first-background applied 1",
+  );
+  mark(
+    "new first target while another conversation is selected: hidden native " +
+      newHidden.bounds.width +
+      "x" +
+      newHidden.bounds.height +
+      ", actual click and readback, other conversation focus and scope preserved",
+  );
+  await side("Dev conversation B").click();
+  if (await by("right-workspace-toggle").isVisible()) await openPane();
+  await waitPage("/b");
+  await begin(foreignTarget);
+  await finish(foreignTarget);
+  assert.deepEqual(progress(foreignTarget), ["unknown_tab"]);
+  await aRow.click();
+  await revealA("/a");
 
   await startCase(obscuredByWorkbench);
   await by("settings").click();

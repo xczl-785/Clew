@@ -424,16 +424,10 @@ export class BrowserPreviews {
     const wc = view.webContents;
     wc.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
     view.setVisible(false);
-    // A task may open this guest before its tab is ever presented. Give it a
-    // bounded preview layout so DOM visibility/scrolling works while hidden.
-    // A shown tab will still take the renderer's actual measured bounds.
-    const [width, height] = tab.owner.getContentSize();
-    view.setBounds({
-      x: 0,
-      y: 0,
-      width: Math.max(1, Math.min(640, width)),
-      height: Math.max(1, Math.min(720, height)),
-    });
+    // A newly opened background guest needs its own bounded DOM layout.
+    // The owner's client area can collapse while minimized; that's not a
+    // measurement of this page. Only presentation applies renderer bounds.
+    view.setBounds({ x: 0, y: 0, width: 640, height: 720 });
     tab.owner.contentView.addChildView(view);
     this.recordSurface(tab, "guest_attached");
     profile.on("will-download", (event) => {
