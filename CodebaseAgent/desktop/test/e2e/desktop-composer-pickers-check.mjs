@@ -42,7 +42,8 @@ const f = await newFixture({
   },
 });
 const out = process.env.CBA_RENDERER_OUTPUT;
-let app, page;
+let app, page, inspector;
+const typeMismatches = [];
 const picker = () => page.locator(".ext-candidate-card");
 const paths = () => page.getByRole("listbox", { name: "项目路径候选" });
 const skills = () => page.getByRole("listbox", { name: "技能候选" });
@@ -73,6 +74,111 @@ async function shot(name) {
     animations: "disabled",
   });
 }
+// Compare actual rendered styles, not stylesheets that may lose the cascade.
+async function typography(name, panel, selectors) {
+  await placed(panel);
+  const box = await panel.evaluate((el, selectors) => {
+    const read = (el) => {
+      const style = getComputedStyle(el);
+      return {
+        size: style.fontSize,
+        weight: style.fontWeight,
+        line: style.lineHeight,
+        family: style.fontFamily,
+        color: style.color,
+        opacity: style.opacity,
+      };
+    };
+    const row = el.querySelector('[role="option"][aria-selected="true"]');
+    const list = el.querySelector('[role="listbox"]');
+    return {
+      viewport: [innerWidth, innerHeight],
+      scale: devicePixelRatio,
+      scheme: getComputedStyle(el).colorScheme,
+      locale: document.documentElement.lang,
+      background: getComputedStyle(el).backgroundColor,
+      selectedBackground: row && getComputedStyle(row).backgroundColor,
+      width: el.getBoundingClientRect().width,
+      height: el.getBoundingClientRect().height,
+      rowHeight: row?.getBoundingClientRect().height ?? null,
+      overflows:
+        el.scrollWidth > el.clientWidth ||
+        (!!list && list.scrollWidth > list.clientWidth),
+      text: Object.fromEntries(
+        Object.entries(selectors).map(([role, selector]) => {
+          const part = el.querySelector(selector);
+          if (!part?.textContent.trim())
+            throw Error("missing text part: " + selector);
+          return [role, read(part)];
+        }),
+      ),
+    };
+  }, selectors);
+  assert.equal(box.overflows, false, name + " must not scroll sideways");
+  if (box.selectedBackground)
+    assert.notEqual(
+      box.background,
+      box.selectedBackground,
+      "selection retains its visual surface",
+    );
+  const luminance = (color) =>
+    color
+      .match(/\d+/g)
+      .slice(0, 3)
+      .reduce((sum, channel, i) => {
+        const v = Number(channel) / 255;
+        return (
+          sum +
+          [0.2126, 0.7152, 0.0722][i] *
+            (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+        );
+      }, 0);
+  for (const [role, style] of Object.entries(box.text)) {
+    assert.equal(style.opacity, "1", name + ": no additional text fade");
+    for (const bg of [box.background, box.selectedBackground].filter(Boolean)) {
+      const [low, high] = [luminance(style.color), luminance(bg)].sort(
+        (a, b) => a - b,
+      );
+      assert((high + 0.05) / (low + 0.05) >= 4.5, name + ": readable " + role);
+    }
+  }
+  if (out) {
+    inspector ??= await page.context().newCDPSession(page);
+    await inspector.send("DOM.enable");
+    await inspector.send("CSS.enable");
+    const { root } = await inspector.send("DOM.getDocument");
+    const scope = await panel.getAttribute("data-testid");
+    box.fonts = {};
+    for (const [role, selector] of Object.entries(selectors)) {
+      const { nodeId } = await inspector.send("DOM.querySelector", {
+        nodeId: root.nodeId,
+        selector: '[data-testid="' + scope + '"] ' + selector,
+      });
+      box.fonts[role] = (
+        await inspector.send("CSS.getPlatformFontsForNode", { nodeId })
+      ).fonts;
+    }
+    console.log("PICKER_TYPOGRAPHY", name, JSON.stringify(box));
+    await shot(name);
+  }
+  for (const [role, actual] of Object.entries(box.text)) {
+    const values = [actual.size, actual.weight, actual.line];
+    const expected =
+      role === "primary"
+        ? ["13px", "500", "18px"]
+        : role === "heading"
+          ? ["12px", "500", "17px"]
+          : ["12px", "400", "17px"];
+    if (JSON.stringify(values) !== JSON.stringify(expected))
+      typeMismatches.push({ name, role, values, expected });
+  }
+}
+const textParts = {
+  primary: 'li[aria-selected="true"] strong',
+  secondary: 'li[aria-selected="true"] small',
+};
+const pickerTest = (name) => page.getByTestId(name);
+
 async function placed(surface = picker()) {
   const viewport = await page.evaluate(() => [innerWidth, innerHeight]);
   const [form] = await rects();
@@ -121,7 +227,7 @@ try {
       path.join(folder, "SKILL.md"),
       "---\nname: " +
         name +
-        "\ndescription: An additional synthetic result.\n---\nQA test only.\n",
+        "\ndescription: Inspect an intentionally long English skill description while keeping the title readable and the candidate panel inside the composer viewport.\n---\nQA test only.\n",
     );
   }
   // More matches than the 8-item limit; the nested exact folder must not be
@@ -160,6 +266,42 @@ try {
   await page.getByTestId("project-open").click();
 
   const slash = () => page.getByRole("listbox", { name: "本地命令" });
+  await chooseAt("/");
+  await slash().getByRole("option").first().waitFor();
+  await typography(
+    "type-slash-wide-light-zh",
+    pickerTest("slash-candidates"),
+    textParts,
+  );
+  await input().press("Escape");
+  await chooseAt("@");
+  await pickerTest("inline-references").getByRole("status").waitFor();
+  await typography("type-at-empty-light-zh", pickerTest("inline-references"), {
+    heading: ".ext-toolbar small",
+    secondary: '[role="status"]',
+  });
+  await input().press("Escape");
+  await chooseAt("@codebase-agent-integration");
+  await paths()
+    .getByRole("option", {
+      name: "docs/dev/codebase-agent-integration.md",
+      exact: true,
+    })
+    .waitFor();
+  await typography(
+    "type-at-file-light-zh",
+    pickerTest("inline-references"),
+    textParts,
+  );
+  await input().press("Escape");
+  await chooseAt("$qa-test-case");
+  await skills().getByRole("option").first().waitFor();
+  await typography(
+    "type-skill-light-zh",
+    pickerTest("inline-skills"),
+    textParts,
+  );
+  await input().press("Escape");
   await chooseAt("/c");
   await slash().getByRole("option").first().waitFor();
   await shot("00-slash-wide-light");
@@ -405,12 +547,46 @@ try {
     .getByRole("option", { name: /Compact the current conversation/ })
     .waitFor();
   await placed(english);
+  await typography(
+    "type-slash-narrow-dark-en",
+    pickerTest("slash-candidates"),
+    textParts,
+  );
   await input().press("Escape");
   await english.waitFor({ state: "hidden" });
   console.log(
     "PASS narrow slash list scrolls, yields to drawer, preserves real text delivery and translates to English",
   );
 
+  await chooseAt("@codebase-agent-integration");
+  await page
+    .getByRole("listbox", { name: "Project path suggestions" })
+    .getByRole("option")
+    .first()
+    .waitFor();
+  await typography(
+    "type-at-file-narrow-dark-en",
+    pickerTest("inline-references"),
+    textParts,
+  );
+  await input().press("Escape");
+  await chooseAt("$qa-test-case");
+  await page
+    .getByRole("listbox", { name: "Skill suggestions" })
+    .getByRole("option")
+    .first()
+    .waitFor();
+  await typography(
+    "type-skill-narrow-dark-en",
+    pickerTest("inline-skills"),
+    textParts,
+  );
+
+  assert.deepEqual(
+    typeMismatches,
+    [],
+    "working picker typography scale and hierarchy",
+  );
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(f.errors, []);
 } catch (error) {
