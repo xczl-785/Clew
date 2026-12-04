@@ -43,7 +43,6 @@ import { ConversationContextGauge } from "./ContextMeter";
 import "./composer-toolbar.css";
 
 type Popup = "add" | "project" | "model" | "reasoning" | "permission";
-type Profile = Settings["profiles"][number];
 type Props = {
   project: Project;
   projects: Project[];
@@ -92,19 +91,6 @@ function displayProjectPath(path: string) {
     .replace(/^\\\\\?\\(?=[a-z]:\\)/i, "");
 }
 
-function profileLabels(profiles: Profile[]) {
-  const counts = new Map<string, number>();
-  for (const p of profiles) {
-    const label = p.displayName || p.model;
-    counts.set(label, (counts.get(label) ?? 0) + 1);
-  }
-  return new Map(
-    profiles.map((p) => {
-      const label = p.displayName || p.model;
-      return [p.id, counts.get(label) === 1 ? label : label + " · " + p.id];
-    }),
-  );
-}
 function settingIssue(e: unknown, read: boolean) {
   const code = e instanceof Error ? e.message : String(e);
   if (/\b(?:stale_version|version_conflict)\b/.test(code))
@@ -388,10 +374,6 @@ export function ComposerToolbar({
     if (focus && anchor?.isConnected) anchor.focus({ preventScroll: true });
   };
   const profileEntries = useMemo(() => settings?.profiles || [], [settings]);
-  const modelLabels = useMemo(
-    () => profileLabels(profileEntries),
-    [profileEntries],
-  );
   const choice =
     workingModel ?? (connected ? undefined : settings?.workingModel);
   const sharedProfile = profileEntries.find((p) => p.id === choice?.profile);
@@ -838,7 +820,6 @@ export function ComposerToolbar({
                   feedback={panelSetup}
                   label={launchLabel}
                   profiles={profileEntries}
-                  labels={modelLabels}
                   selected={choice?.profile}
                   waiting={waiting || saving || reading}
                   onChoose={(id) => void applyChoice(id)}

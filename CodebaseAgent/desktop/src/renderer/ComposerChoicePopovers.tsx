@@ -14,6 +14,12 @@ import {
   launchableCredential,
 } from "../model-credential";
 import { Icon } from "./parts";
+import {
+  modelChoiceLabel,
+  modelPickerChoices,
+  normalizeModelSearch,
+  type ModelChoice,
+} from "./composer-model-choices";
 import { reasoningLabel } from "./composer-reasoning";
 import "./composer-choice-popovers.css";
 
@@ -38,7 +44,6 @@ const reason = (p: Profile) =>
   (p.credentialStatus === "env_missing"
     ? composerCopy("缺少所需的环境凭据")
     : composerCopy("桌面未能确认凭据"));
-const normalize = (s: string) => s.trim().toLocaleLowerCase();
 // The host focuses an empty shell while settings load; only replace that focus.
 function useFocusWhenReady<T extends HTMLElement>(ref: RefObject<T | null>) {
   useLayoutEffect(() => {
@@ -48,12 +53,9 @@ function useFocusWhenReady<T extends HTMLElement>(ref: RefObject<T | null>) {
   }, [ref]);
 }
 
-type Choice = { id: string; label: string; detail?: string };
-type ServiceGroup = { label: string; choices: Choice[] };
 export function LaunchModelChoices({
   label,
   profiles,
-  labels,
   selected,
   waiting,
   loaded,
@@ -62,7 +64,6 @@ export function LaunchModelChoices({
 }: {
   label: string;
   profiles: Profile[];
-  labels: Map<string, string>;
   selected?: string;
   waiting: boolean;
   loaded: boolean;
@@ -77,45 +78,23 @@ export function LaunchModelChoices({
   const composing = useRef(false);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState<string>();
-  const needle = normalize(query);
+  const needle = normalizeModelSearch(query);
   const locale = useLanguage().locale;
-  const match = useMemo(() => {
-    const services = new Map<string, ServiceGroup>();
-    for (const p of profiles) {
-      // Keep metadata for the current/historical identity, not as working choices.
-      if (!launchableCredential(p.credentialStatus)) continue;
-      const title = labels.get(p.id) || p.model;
-      const serviceLabel =
-        p.serviceLabel?.trim() ||
-        (p.backend === "custom"
-          ? composerCopy("自定义服务")
-          : p.backend?.replace(/ SDK$/, "")) ||
-        composerCopy("其他服务");
-      if (
-        needle &&
-        ![title, p.id, p.model, serviceLabel, p.service, p.backend].some(
-          (text) => text && normalize(text).includes(needle),
-        )
-      )
-        continue;
-      const choice = { id: p.id, label: title };
-      const key = p.service ?? serviceLabel;
-      let group = services.get(key);
-      if (!group) {
-        group = { label: serviceLabel, choices: [] };
-        services.set(key, group);
-      }
-      if (choice.id === selected) group.choices.unshift(choice);
-      else group.choices.push(choice);
-    }
-    const groups = [...services.entries()];
-    const selectedGroup = groups.findIndex(
-      ([, group]) => group.choices[0].id === selected,
-    );
-    if (selectedGroup > 0) groups.unshift(groups.splice(selectedGroup, 1)[0]);
-    const available = groups.flatMap(([, group]) => group.choices);
-    return { available, groups };
-  }, [profiles, labels, needle, selected, locale]);
+  const match = useMemo(
+    () =>
+      modelPickerChoices(
+        profiles,
+        (profile) =>
+          profile.serviceLabel?.trim() ||
+          (profile.backend === "custom"
+            ? composerCopy("自定义服务")
+            : profile.backend?.replace(/ SDK$/, "")) ||
+          composerCopy("其他服务"),
+        needle,
+        selected,
+      ),
+    [profiles, needle, selected, locale],
+  );
 
   const items = match.available;
   const itemIndices = new Map(items.map((choice, index) => [choice.id, index]));
@@ -183,7 +162,7 @@ export function LaunchModelChoices({
       ?.scrollIntoView({ block: "nearest" });
   };
 
-  const renderOption = (choice: Choice) => {
+  const renderOption = (choice: ModelChoice) => {
     const index = itemIndices.get(choice.id);
     const checked = (selected ?? "") === choice.id;
     return (
@@ -248,9 +227,7 @@ export function LaunchModelChoices({
         {loaded && stale && (
           <p className="compose-choice-stale" role="status">
             {composerCopy("原选项")}{" "}
-            {selectedProfile
-              ? labels.get(selectedProfile.id) || selectedProfile.model
-              : selected}{" "}
+            {selectedProfile && <>{modelChoiceLabel(selectedProfile)} </>}
             {composerCopy("已无法选择；可改选其他模型。")}
             {selectedProfile && <> {reason(selectedProfile)}</>}
           </p>
@@ -267,8 +244,8 @@ export function LaunchModelChoices({
           tabIndex={items.length ? 0 : -1}
           onKeyDown={(e) => keys(e, false)}
         >
-          {match.groups.map(([key, group]) => (
-            <div key={key} role="group" aria-label={group.label}>
+          {match.groups.map((group) => (
+            <div key={group.key} role="group" aria-label={group.label}>
               <div
                 className="compose-choice-service"
                 title={group.label}
