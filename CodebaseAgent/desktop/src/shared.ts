@@ -426,6 +426,8 @@ export type BrowserPreviewEvent =
   | { id: string; kind: "escape" };
 
 export type BrowserControlStatus = {
+  connection: string;
+  scope: string;
   tab: string;
   stopToken: string;
   origin: string;

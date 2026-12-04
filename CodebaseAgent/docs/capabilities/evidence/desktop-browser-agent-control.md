@@ -7,6 +7,12 @@
 - `browser-control-dom.ts`：固定隔离世界程序，根页面短引用和有界可见内容，不读字段现值、存储、Cookie、其他窗口或 iframe。指针是装饰；页面可能遮挡它；停止状态只信工作台。公开页不注入 click/input 事件，同页锚点滚到存在的目标；完整公开链接由主进程 `ordinaryPublicLink` 判定后原标签原生浏览，保留既有公／私网络限制和跨 origin 拒绝，不声称所有网站的 GET 或脚本无副作用。含查询参数和明确敏感路由的公开链接不自动访问。
 - `src/desktop_display.rs` 临时追加临场工具声明，保持固定模型前缀、持久工具目录与协议回执隔离。事实由 app-server 从同一个已接纳手动 Start 投影，撤销只由桌面宿主负责；没有第二份 Rust armed。任务中的工具仍可发现，停止后返回明确 stopped，不请求再次授权。已发请求不能撤回。直接打开 URL 由[显示目标](desktop-open-in-cba.md)接入同一真实任务与停止边界；打开本身不读取页面。
 
+## 接管条位置
+
+修复基线 `ffbfed4` 的普通宽窗全宽页脚：在同源 Rust 和 Mac Electron 的 1120×840 CSS px 流程，原条宽 1120，占窗口底部 32 px。改后同一流程条在右侧所选浏览器内（宽 359，y=89–122）；真实原生 Guest 的 y=122，测量的 DOM 视口与原生视口对齐，无需用 CSS 层级遮盖 Guest。工作台截图由可信 renderer 捕获，不含原生 Guest 像素；原生 bounds 与独立的 Guest 指针像素截图提供另一份证据。
+
+同一源会话切另一个同 origin 标签，界面显示原标签号和“后台”，切回恢复嵌入；显式收起后在对话顶栏停止。设置及窄窗抽屉的前台保留单个后台入口；另一会话无原状态或停止按钮。实际 Stop 回到原任务，后续工具报告 `browser_stopped`，不切会话、不结束会话任务；待审批的代码操作仍由用户另外决定。窄窗 680 CSS px 的 Windows 标题区模拟下，对话顶栏及重开的覆盖窗按钮都没有进入保留条，实际可点击；Windows 原生标题栏和显示缩放待验。截图、坐标及回执可借下述合成流程复现，未使用用户状态。
+
 ## 复验入口
 
 Mac 的隔离测试均使用本机合成模型、临时 Git、两个不含账号的 loopback 页面和真实 Electron，不使用用户历史。构建匹配的 sidecar 后，在 `CodebaseAgent/desktop` 运行：
@@ -19,7 +25,7 @@ CBA_QA_TMPDIR=/absolute/disposable/dir node test/e2e/desktop-browser-control-che
 CBA_QA_TMPDIR=/absolute/disposable/dir node test/e2e/desktop-browser-task-workflow-check.mjs
 ```
 
-先创建绝对临时目录。可设置 `CBA_RENDERER_OUTPUT` 保存实际 guest 合成的指针截图。工具接入、主进程作用域与网络生效以实际 E2E 为准；测试中的只读截图和受控夹具调整不是产品侧接口。
+先创建绝对临时目录。可设置 `CBA_RENDERER_OUTPUT` 保存可信工作台的接管状态以及独立原生 Guest 的指针截图。工具接入、主进程作用域与网络生效以实际 E2E 为准；测试中的只读截图和受控夹具调整不是产品侧接口。
 
 可选一次性公开 HTTPS 回归：给上面的 Electron 命令设置 `CBA_QA_PUBLIC_HTTPS=1`，使用匿名的示例页和 IANA 公开文档，不对它们发送账号、表单或模型内容。默认验证可离线复跑本机合成模型和假页面。原生 Windows/DPI、真模型自主挑选与服务端缓存命中须分别验证，不从合成模型或宿主检查外推。
 
