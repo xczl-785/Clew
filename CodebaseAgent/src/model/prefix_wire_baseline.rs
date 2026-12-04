@@ -634,7 +634,7 @@ fn catalog_item(items: &[Value], symbol: &str) -> bool {
 }
 
 #[tokio::test]
-async fn prefix_baseline_mcp_wire_uses_supported_native_dispatch_or_frozen_policy() {
+async fn prefix_baseline_mcp_wire_uses_native_dispatch_or_direct_rebase() {
     use crate::{Agent, AgentLimits, SessionIdentity};
     use std::sync::{
         Arc,
@@ -684,8 +684,8 @@ async fn prefix_baseline_mcp_wire_uses_supported_native_dispatch_or_frozen_polic
             let before = &wire[i];
             let after = &wire[i + 1];
             assert!(
-                before["tools"] == after["tools"],
-                "{route:?} {label}: existing declarations are never rewritten"
+                (before["tools"] == after["tools"]) == (native || dispatch),
+                "{route:?} {label}: direct declarations rebuild without rewriting trace; native and dispatch keep top-level declarations"
             );
             assert_eq!(
                 report(route, label, before, after),
@@ -695,14 +695,15 @@ async fn prefix_baseline_mcp_wire_uses_supported_native_dispatch_or_frozen_polic
         let add_tail = &item_slots(route, &wire[1])[item_slots(route, &wire[0]).len()..];
         let shape_tail = &item_slots(route, &wire[2])[item_slots(route, &wire[1]).len()..];
         let remove_tail = &item_slots(route, &wire[3])[item_slots(route, &wire[2]).len()..];
-        assert!(catalog_item(add_tail, NEW_TOOL));
         if native {
+            assert!(catalog_item(add_tail, NEW_TOOL));
             assert!(add_tail.iter().any(|v| v["type"] == "additional_tools"));
             assert!(shape_tail.iter().any(
                 |v| v["type"] == "additional_tools" && v.to_string().contains("changed_shape")
             ));
             assert!(catalog_item(remove_tail, "no longer available"));
         } else if dispatch {
+            assert!(catalog_item(add_tail, NEW_TOOL));
             assert!(wire[0]["tools"].to_string().contains("call_mcp_tool"));
             assert!(!wire[0]["tools"].to_string().contains(FIRST_TOOL));
             assert!(catalog_item(add_tail, "Host MCP catalog update"));
@@ -711,8 +712,13 @@ async fn prefix_baseline_mcp_wire_uses_supported_native_dispatch_or_frozen_polic
         } else {
             assert!(wire[0]["tools"].to_string().contains("original_shape"));
             assert!(!wire[0]["tools"].to_string().contains(NEW_TOOL));
-            assert!(catalog_item(add_tail, "unavailable in this model window"));
-            assert!(catalog_item(shape_tail, "unavailable in this model window"));
+            assert!(wire[1]["tools"].to_string().contains(NEW_TOOL));
+            assert!(wire[2]["tools"].to_string().contains("changed_shape"));
+            assert!(!wire[2]["tools"].to_string().contains("original_shape"));
+            assert!(!wire[3]["tools"].to_string().contains(FIRST_TOOL));
+            for request in &wire {
+                assert!(request["tools"].to_string().contains("fixture_builtin"));
+            }
             assert!(!catalog_item(shape_tail, "changed_shape"));
             assert!(
                 ![add_tail, shape_tail, remove_tail]

@@ -503,6 +503,7 @@ fn invalid_world_state_update_is_rejected_before_projection() {
         snapshot: world_snapshot("workspace"),
         changed: vec![],
         project_rules_changed: false,
+        tool_prefix_rebased: false,
         tool_catalog_delta: None,
     };
     assert!(project(&[HistoryEntry::WorldState(invalid)], None).is_err());

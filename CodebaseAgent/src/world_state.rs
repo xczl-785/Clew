@@ -42,6 +42,9 @@ pub struct WorldStateUpdate {
     pub changed: Vec<WorldStateSectionId>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub project_rules_changed: bool,
+    /// A direct top-level MCP schema changed without replacing conversation history.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tool_prefix_rebased: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_catalog_delta: Option<WorldStateToolDelta>,
 }
@@ -125,6 +128,44 @@ impl WorldStateSnapshot {
         self.tool_catalog = Some(catalog);
     }
 
+    fn direct_tool_prefix(&self) -> Option<&[WorldStateToolDeclaration]> {
+        self.tool_prefix.as_deref().filter(|_| {
+            self.tool_catalog.is_none()
+                && !self.tool_prefix_replacements_blocked
+                && !self.dispatches_mcp_tools()
+        })
+    }
+
+    /// Change only MCP declarations in an existing non-incremental top-level
+    /// layout. Existing slots and the order of other tools remain untouched.
+    pub(crate) fn refresh_direct_mcp_prefix(&mut self, tools: &[ToolSpec]) {
+        let Some(prefix) = self.direct_tool_prefix() else {
+            return;
+        };
+        let mcp = tools
+            .iter()
+            .filter(|tool| crate::tools::is_mcp_operation(tool.name()))
+            .map(WorldStateToolDeclaration::from_spec);
+        self.tool_prefix = Some(refreshed_direct_mcp_prefix(prefix, mcp));
+    }
+
+    fn rebases_direct_mcp_prefix_from(&self, previous: &Self) -> bool {
+        let (Some(before), Some(after)) =
+            (previous.direct_tool_prefix(), self.direct_tool_prefix())
+        else {
+            return false;
+        };
+        before != after
+            && after
+                == refreshed_direct_mcp_prefix(
+                    before,
+                    after
+                        .iter()
+                        .filter(|tool| crate::tools::is_mcp_operation(&tool.name))
+                        .cloned(),
+                )
+    }
+
     /// Compare against the state represented by retained context. `None` is an
     /// unknown baseline, distinct from a known snapshot with no sections.
     pub fn update_from(&self, previous: Option<&Self>) -> Option<WorldStateUpdate> {
@@ -151,6 +192,7 @@ impl WorldStateSnapshot {
                 snapshot: self.clone(),
                 changed,
                 project_rules_changed,
+                tool_prefix_rebased: self.rebases_direct_mcp_prefix_from(previous),
                 tool_catalog_delta,
             })
     }
@@ -160,6 +202,7 @@ impl WorldStateSnapshot {
             snapshot: self.clone(),
             changed: self.sections.keys().copied().collect(),
             project_rules_changed: self.project_rules.is_some(),
+            tool_prefix_rebased: false,
             tool_catalog_delta: self.tool_catalog_update(None),
         }
     }
@@ -197,6 +240,23 @@ impl WorldStateSnapshot {
                 .collect(),
         })
     }
+}
+
+fn refreshed_direct_mcp_prefix(
+    prefix: &[WorldStateToolDeclaration],
+    mcp: impl Iterator<Item = WorldStateToolDeclaration>,
+) -> Vec<WorldStateToolDeclaration> {
+    let mut mcp: BTreeMap<_, _> = mcp.map(|tool| (tool.name.clone(), tool)).collect();
+    let mut next = Vec::with_capacity(prefix.len().max(mcp.len()));
+    for previous in prefix {
+        if crate::tools::is_mcp_operation(&previous.name) {
+            next.extend(mcp.remove(&previous.name));
+        } else {
+            next.push(previous.clone());
+        }
+    }
+    next.extend(mcp.into_values());
+    next
 }
 
 fn find_tool<'a>(
@@ -260,6 +320,7 @@ impl WorldStateUpdate {
                 .project_rules
                 .as_ref()
                 .is_none_or(ProjectRuleVersion::is_valid)
+            && (!self.tool_prefix_rebased || self.snapshot.direct_tool_prefix().is_some())
             && self.changed.iter().copied().collect::<BTreeSet<_>>().len() == self.changed.len()
             && self.snapshot.tool_prefix.as_ref().is_none_or(|prefix| {
                 prefix.iter().all(|tool| !tool.name.is_empty())
@@ -346,6 +407,7 @@ mod tests {
                 snapshot: current.clone(),
                 changed: vec![],
                 project_rules_changed: false,
+                tool_prefix_rebased: false,
                 tool_catalog_delta: None,
             }
             .is_valid()
@@ -355,6 +417,7 @@ mod tests {
                 snapshot: current,
                 changed: vec![Environment, Environment],
                 project_rules_changed: false,
+                tool_prefix_rebased: false,
                 tool_catalog_delta: None,
             }
             .is_valid()

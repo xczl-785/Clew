@@ -1801,6 +1801,14 @@ where
             if let Some(previous) = previous {
                 // Keep an accepted native catalog available when switching back.
                 current.tool_catalog.clone_from(&previous.tool_catalog);
+                if !self.model.supports_incremental_tool_declarations()
+                    && !self.model.supports_mcp_tool_dispatch()
+                {
+                    // This route cannot express replacement declarations in
+                    // its input. Refresh the actual top-level MCP specs, not
+                    // the conversation or the independent execution allowlist.
+                    current.refresh_direct_mcp_prefix(tools);
+                }
             }
             if let Some(prefix) = &current.tool_prefix {
                 let unavailable: Vec<_> = tools
@@ -1851,15 +1859,21 @@ where
                     update: update.clone(),
                 },
             )?;
-            let previous_epoch = latest_world_state(self.history.entries())
-                .and_then(|state| state.project_rules.as_ref().map(|version| version.epoch));
-            let next_epoch = update
-                .snapshot
-                .project_rules
-                .as_ref()
-                .map(|version| version.epoch);
+            let rebased_rules =
+                project_rule_prefix_rebuilt(project_rule_epoch(self.history.entries()), &update);
+            let rebased_tools = update.tool_prefix_rebased;
             self.history.append_world_state(update);
-            if previous_epoch.is_some() && previous_epoch != next_epoch {
+            if rebased_tools || rebased_rules {
+                self.token_anchor = None;
+            }
+            if rebased_tools {
+                tracing::debug!(
+                    event = "request_baseline_rebuilt",
+                    reason = "direct_mcp_tool_prefix_changed",
+                    "top-level MCP tool declarations started a new request baseline"
+                );
+            }
+            if rebased_rules {
                 tracing::debug!(
                     event = "request_baseline_rebuilt",
                     reason = "project_rules_baseline_invalidated",
@@ -1888,18 +1902,25 @@ where
         pending_tool_prefix: Option<&[crate::world_state::WorldStateToolDeclaration]>,
     ) -> Result<(PreparedModelRequest, Option<u64>), TurnError> {
         self.validate_skill_request().map_err(TurnError::from)?;
+        let prior_rule_epoch = project_rule_epoch(&history);
         let (request, world_state) = self
             .project_model_request(history, pending_tool_prefix)
             .map_err(TurnError::from)?;
         let encoded_bytes = request.encoded_size_bytes();
         let estimate = self.model.estimate_request_tokens(&request);
-        let estimated_tokens = estimate.map(|estimate| {
+        let token_anchor = if world_state.as_ref().is_some_and(|update| {
+            update.tool_prefix_rebased || project_rule_prefix_rebuilt(prior_rule_epoch, update)
+        }) {
+            None
+        } else {
             self.token_anchor
-                .map_or(estimate, |(observed, baseline_estimate)| {
-                    observed
-                        .input_tokens()
-                        .saturating_add(estimate.saturating_sub(baseline_estimate))
-                })
+        };
+        let estimated_tokens = estimate.map(|estimate| {
+            token_anchor.map_or(estimate, |(observed, baseline_estimate)| {
+                observed
+                    .input_tokens()
+                    .saturating_add(estimate.saturating_sub(baseline_estimate))
+            })
         });
         Ok((
             PreparedModelRequest {
@@ -1915,7 +1936,14 @@ where
     fn record_prepared_context(&mut self, turn_id: TurnId, request: &PreparedModelRequest) {
         if let (Some(policy), Some(tokens)) = (self.limits.token_context, request.estimated_tokens)
         {
-            let source = if self.token_anchor.is_some() {
+            let rebuilt = request.world_state.as_ref().is_some_and(|update| {
+                update.tool_prefix_rebased
+                    || project_rule_prefix_rebuilt(
+                        project_rule_epoch(self.history.entries()),
+                        update,
+                    )
+            });
+            let source = if self.token_anchor.is_some() && !rebuilt {
                 ContextTokenSource::Hybrid
             } else {
                 ContextTokenSource::Estimated
@@ -2270,6 +2298,24 @@ fn first_request_input(entry: &HistoryEntry) -> bool {
     )
 }
 
+fn project_rule_epoch(history: &[HistoryEntry]) -> Option<u64> {
+    latest_world_state(history)
+        .and_then(|state| state.project_rules.as_ref().map(|version| version.epoch))
+}
+
+fn project_rule_prefix_rebuilt(
+    previous: Option<u64>,
+    update: &crate::world_state::WorldStateUpdate,
+) -> bool {
+    previous.is_some()
+        && previous
+            != update
+                .snapshot
+                .project_rules
+                .as_ref()
+                .map(|version| version.epoch)
+}
+
 fn latest_world_state(history: &[HistoryEntry]) -> Option<&crate::world_state::WorldStateSnapshot> {
     history.iter().rev().find_map(|entry| match entry {
         HistoryEntry::WorldState(update) => Some(&update.snapshot),
@@ -2507,6 +2553,60 @@ async fn sample_model<M: Model + Send>(
 #[cfg(test)]
 mod tests {
     mod persistence_faults;
+
+    #[test]
+    fn token_anchor_cannot_survive_rule_epoch_replacement() {
+        use crate::world_state::{ProjectRuleVersion, WorldStateSnapshot};
+        struct Metered;
+        impl crate::Model for Metered {
+            async fn sample(
+                &mut self,
+                _: crate::ModelRequest,
+            ) -> Result<crate::ModelResponse, crate::ModelError> {
+                unreachable!("preparing and accepting facts must not sample")
+            }
+            fn estimate_request_tokens(&self, _: &crate::ModelRequest) -> Option<u64> {
+                Some(20)
+            }
+        }
+        let mut agent = Agent::new(
+            Metered,
+            AgentLimits::new(1, 16 * 1024).unwrap(),
+            SessionIdentity::new("token-anchor", "fixture").unwrap(),
+        );
+        let rule_baseline = WorldStateSnapshot {
+            project_rules: Some(ProjectRuleVersion {
+                epoch: 1,
+                revision: Some("a".repeat(64)),
+                projection_scope: Some("b".repeat(64)),
+            }),
+            ..Default::default()
+        };
+        agent
+            .history
+            .append_world_state(rule_baseline.full_update());
+        agent.token_anchor = Some((crate::TokenUsage::with_cached(9_000, None, 1), 1_000));
+        let (mut candidate, _) = agent
+            .build_model_request(agent.history.entries().to_vec(), None)
+            .unwrap();
+        assert_eq!(
+            candidate.estimated_tokens,
+            Some(20),
+            "old body no longer in the new request"
+        );
+        assert!(
+            agent.token_anchor.is_some(),
+            "unadmitted candidate cannot mutate the accepted anchor"
+        );
+        agent
+            .accept_prepared_world_state(super::TurnId(1), candidate.world_state.take())
+            .unwrap();
+        assert!(
+            agent.token_anchor.is_none(),
+            "accepting the new baseline clears the old route estimate"
+        );
+    }
+
     use std::collections::VecDeque;
     use std::fs;
     use std::sync::atomic::{AtomicU64, Ordering};
