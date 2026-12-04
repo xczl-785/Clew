@@ -1,4 +1,5 @@
 import { closeLocalPage } from "./LocalPagePreview";
+import { ConversationTitle } from "./ConversationTitle";
 import { MAX_DRAFT_IMAGES, type ImageDraftRow } from "./image-drafts";
 import { useImageDraftOwner, type ImageDraftSource } from "./image-draft-owner";
 import { HistoryImages, ImageDraftStrip, imageError } from "./ImageAttachments";
@@ -918,7 +919,11 @@ function Conversation({
               <Icon n="folder" size={16} />
             </span>
           )}
-          <h1 title={title}>{project ? title : composerCopy("工作台")}</h1>
+          {project ? (
+            <ConversationTitle title={title} />
+          ) : (
+            <h1 title={title}>{composerCopy("工作台")}</h1>
+          )}
           {project && (
             <span className="active-project" title={project.name}>
               {project.name}

@@ -66,9 +66,33 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.conversation .title-block .conversation-title {
+  position: relative;
+  max-inline-size: 30em;
+}
+.conversation .title-block .conversation-title span {
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-overflow: clip;
+}
+.conversation-title-intrinsic,
+.conversation-title-probe {
+  display: block;
+  inline-size: max-content;
+  visibility: hidden;
+}
+.conversation-title-label {
+  position: absolute;
+  inset: 0;
+}
+.conversation-title-probe {
+  position: absolute;
+  inset: 0 auto auto 0;
+}
 .conversation .title-block .active-project {
   display: block;
-  flex: 0 3 auto;
+  flex: none;
   min-width: 0;
   max-width: min(33%, 20ch);
   padding-inline-start: var(--desk-8);
