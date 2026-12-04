@@ -21,6 +21,9 @@ pub enum WorldStateSectionId {
 #[serde(deny_unknown_fields)]
 pub struct WorldStateSnapshot {
     pub sections: BTreeMap<WorldStateSectionId, String>,
+    /// Project guidance has a versioned identity but no durable body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_rules: Option<ProjectRuleVersion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_catalog: Option<Vec<WorldStateToolDeclaration>>,
     /// Original ordered declarations for an existing top-level tools prefix.
@@ -37,8 +40,33 @@ pub struct WorldStateSnapshot {
 pub struct WorldStateUpdate {
     pub snapshot: WorldStateSnapshot,
     pub changed: Vec<WorldStateSectionId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub project_rules_changed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_catalog_delta: Option<WorldStateToolDelta>,
+}
+
+/// Only identities needed to verify rule replay. No path, account, or rule text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRuleVersion {
+    pub epoch: u64,
+    pub revision: Option<String>,
+    pub projection_scope: Option<String>,
+}
+
+impl ProjectRuleVersion {
+    fn is_valid(&self) -> bool {
+        let digest = |value: &str| {
+            value.len() == 64
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        };
+        self.epoch > 0
+            && self.revision.as_deref().is_none_or(digest)
+            && self.projection_scope.as_deref().is_none_or(digest)
+    }
 }
 
 /// The model-visible part of a tool definition. Local execution policy stays in ToolSpec.
@@ -113,13 +141,16 @@ impl WorldStateSnapshot {
             .filter(|key| self.sections.get(key) != previous.sections.get(key))
             .collect();
         let tool_catalog_delta = self.tool_catalog_update(previous.tool_catalog.as_deref());
+        let project_rules_changed = self.project_rules != previous.project_rules;
         (!changed.is_empty()
+            || project_rules_changed
             || tool_catalog_delta.is_some()
             || self.tool_prefix != previous.tool_prefix
             || self.tool_prefix_replacements_blocked != previous.tool_prefix_replacements_blocked)
             .then(|| WorldStateUpdate {
                 snapshot: self.clone(),
                 changed,
+                project_rules_changed,
                 tool_catalog_delta,
             })
     }
@@ -128,6 +159,7 @@ impl WorldStateSnapshot {
         WorldStateUpdate {
             snapshot: self.clone(),
             changed: self.sections.keys().copied().collect(),
+            project_rules_changed: self.project_rules.is_some(),
             tool_catalog_delta: self.tool_catalog_update(None),
         }
     }
@@ -189,7 +221,9 @@ fn valid_names<'a>(mut names: impl Iterator<Item = &'a str>) -> bool {
 impl WorldStateUpdate {
     pub(crate) fn has_text_projection(&self) -> bool {
         !self.changed.is_empty()
-            || (self.tool_catalog_delta.is_none() && self.snapshot.tool_prefix.is_none())
+            || (!self.project_rules_changed
+                && self.tool_catalog_delta.is_none()
+                && self.snapshot.tool_prefix.is_none())
     }
     pub fn render(&self) -> String {
         let updates: BTreeMap<_, _> = self
@@ -218,8 +252,14 @@ impl WorldStateUpdate {
         let catalog = self.snapshot.tool_catalog.as_deref().unwrap_or_default();
         ((self.snapshot.sections.is_empty() && self.snapshot.tool_catalog.is_none())
             || !self.changed.is_empty()
+            || self.project_rules_changed
             || self.tool_catalog_delta.is_some()
             || self.snapshot.tool_prefix.is_some())
+            && self
+                .snapshot
+                .project_rules
+                .as_ref()
+                .is_none_or(ProjectRuleVersion::is_valid)
             && self.changed.iter().copied().collect::<BTreeSet<_>>().len() == self.changed.len()
             && self.snapshot.tool_prefix.as_ref().is_none_or(|prefix| {
                 prefix.iter().all(|tool| !tool.name.is_empty())
@@ -305,6 +345,7 @@ mod tests {
             !WorldStateUpdate {
                 snapshot: current.clone(),
                 changed: vec![],
+                project_rules_changed: false,
                 tool_catalog_delta: None,
             }
             .is_valid()
@@ -313,6 +354,7 @@ mod tests {
             !WorldStateUpdate {
                 snapshot: current,
                 changed: vec![Environment, Environment],
+                project_rules_changed: false,
                 tool_catalog_delta: None,
             }
             .is_valid()

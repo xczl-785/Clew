@@ -139,16 +139,17 @@ impl<'a> StartupSession<'a> {
                 .map_err(|error| locale.text(&error.message()))?;
         }
         let turn_model = prepared.turn_model.clone();
+        // Reuse the root factory's authorized application source and exact
+        // repository permission baseline. Spawn inherits the active parent's
+        // frozen first-Task guidance; later Tasks reread the trusted source
+        // without needing to wait for a new parent Task.
         let child_factory = self
             .factory
             .clone()
             .with_parent_permissions(prepared.permissions.clone())
             .with_parent_instruction_discovery(prepared.instruction_discovery.clone())
             .with_parent_approval_broker(prepared.agent.approval_broker())
-            .with_cache_root_thread_id(prepared.thread_id.clone())
-            .with_global_instruction_source(GlobalInstructionSource::Inherited(
-                prepared.global_instructions.clone(),
-            ));
+            .with_cache_root_thread_id(prepared.thread_id.clone());
         let session = collaboration.attach(&prepared.thread_id, &child_factory, &self.catalog);
         let inbox = session.inbox();
         let (settings, accounts_root) = {

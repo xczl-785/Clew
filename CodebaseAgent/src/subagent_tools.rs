@@ -4,6 +4,9 @@ use crate::model_runtime::{ModelSnapshot, SessionFactory};
 use codebase_agent::collaboration_input::{
     CollaborationInbox, CollaborationKind, CollaborationMessage, CollaborationSource,
 };
+use codebase_agent::project_instructions::{
+    FrozenGlobalInstructions, InstructionLoadError, InstructionProvenance, InstructionSnapshot,
+};
 use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
 use codebase_agent::subagents::SubagentRuntime;
 use codebase_agent::{
@@ -77,8 +80,9 @@ impl CollaborationOwner {
                 parent,
                 "previous parent must be drained before attaching"
             );
-            // Existing children keep their Session snapshots; future children use
-            // the rebuilt parent's current global guidance and host settings.
+            // Active child Tasks keep their frozen rules. The same group-scoped
+            // global source is used by the rebuilt factory and existing children
+            // when they prepare their next Task.
             *session.factory.lock().unwrap() = factory.clone();
             return session.clone();
         }
@@ -418,10 +422,14 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
     fn permission_context(&self) -> Option<String> {
         self.repository_tools.permission_context()
     }
-    fn project_instructions(
-        &self,
-    ) -> Option<&codebase_agent::project_instructions::InstructionSnapshot> {
+    fn refresh_project_instructions(&mut self) -> Result<(), InstructionLoadError> {
+        self.repository_tools.refresh_project_instructions()
+    }
+    fn project_instructions(&self) -> Option<&InstructionSnapshot> {
         self.repository_tools.project_instructions()
+    }
+    fn project_instruction_provenance(&self) -> &[InstructionProvenance] {
+        self.repository_tools.project_instruction_provenance()
     }
     fn prepare_managed(
         &mut self,
@@ -734,6 +742,10 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         let model = self.model.clone();
         let previous_settings = self.settings.clone();
         let accounts_root = self.accounts_root.clone();
+        let initial_global_rules = FrozenGlobalInstructions::from_applied(
+            self.repository_tools.project_instructions(),
+            self.repository_tools.project_instruction_provenance(),
+        );
         Box::pin(async move {
             if cancellation.is_cancelled() {
                 return failed("CreationCancelled");
@@ -805,6 +817,8 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
                         .factory
                         .lock()
                         .unwrap()
+                        .clone()
+                        .with_initial_parent_global_rules(initial_global_rules)
                         .prepare_subagent(&session.catalog, identity, &model, origin)
                         .map(|prepared| {
                             prepared.agent.map_tool_executor(|repository_tools| {
@@ -896,10 +910,14 @@ impl ToolExecutor for ChildTools {
     fn permission_context(&self) -> Option<String> {
         self.repository_tools.permission_context()
     }
-    fn project_instructions(
-        &self,
-    ) -> Option<&codebase_agent::project_instructions::InstructionSnapshot> {
+    fn refresh_project_instructions(&mut self) -> Result<(), InstructionLoadError> {
+        self.repository_tools.refresh_project_instructions()
+    }
+    fn project_instructions(&self) -> Option<&InstructionSnapshot> {
         self.repository_tools.project_instructions()
+    }
+    fn project_instruction_provenance(&self) -> &[InstructionProvenance] {
+        self.repository_tools.project_instruction_provenance()
     }
     fn prepare_managed(
         &mut self,
@@ -979,6 +997,8 @@ mod support;
 #[cfg(test)]
 mod lifecycle_tests;
 
+#[cfg(test)]
+mod project_guidance_tests;
 #[cfg(test)]
 mod recovery_tests;
 
@@ -1060,7 +1080,7 @@ mod tests {
         std::fs::write(fixture.0.join("repo/AGENTS.md"), "CURRENT_PROJECT_RULE").unwrap();
         let (settings, snapshot, repository, _, session, _) =
             fixture.setup("127.0.0.1:9".parse().unwrap(), 1);
-        let parent = SubagentTools::new(
+        let mut parent = SubagentTools::new(
             ToolRegistry::new(repository.clone())
                 .with_project_instructions()
                 .unwrap(),
@@ -1069,7 +1089,7 @@ mod tests {
             settings,
             fixture.0.join("accounts"),
         );
-        let child = ChildTools {
+        let mut child = ChildTools {
             repository_tools: ToolRegistry::new(repository)
                 .with_project_instructions()
                 .unwrap(),
@@ -1098,11 +1118,26 @@ mod tests {
                 .unwrap()
                 .contains("CURRENT_PROJECT_RULE")
         );
+
+        let path = std::fs::canonicalize(fixture.0.join("repo/AGENTS.md")).unwrap();
+        std::fs::write(&path, "REVISED_PROJECT_RULE").unwrap();
+        parent.refresh_project_instructions().unwrap();
+        child.refresh_project_instructions().unwrap();
+        assert_eq!(
+            parent.project_instructions().unwrap().documents[0].content,
+            "REVISED_PROJECT_RULE"
+        );
+        assert_eq!(
+            child.project_instructions().unwrap().documents[0].content,
+            "REVISED_PROJECT_RULE"
+        );
+        assert_eq!(parent.project_instruction_provenance()[0].target, path);
+        assert_eq!(child.project_instruction_provenance()[0].target, path);
     }
 
     #[test]
-    fn instruction_sources_rebuilt_parent_updates_future_children_without_replacing_the_group() {
-        use codebase_agent::project_instructions::{GlobalInstructionSource, load_global};
+    fn children_refresh_the_authorized_global_source_without_waiting_for_parent() {
+        use codebase_agent::project_instructions::GlobalInstructionSource;
         let fixture = Fixture::new();
         let (settings, snapshot, repository, catalog, _, runtime) =
             fixture.setup("127.0.0.1:9".parse().unwrap(), 2);
@@ -1116,9 +1151,8 @@ mod tests {
             .resolve(repository.root(), &[])
             .unwrap();
         let factory = SessionFactory::new(repository, settings, runtime, false)
-            .with_global_instruction_source(GlobalInstructionSource::Inherited(
-                load_global(&application, &permissions).unwrap(),
-            ));
+            .with_global_instruction_source(GlobalInstructionSource::Directory(application))
+            .with_parent_permissions(Some(permissions));
         let mut owner = CollaborationOwner::default();
         let original = owner.attach("parent", &factory, &catalog);
         let child_tools = |session: &SubagentSession, name: &str| {
@@ -1137,20 +1171,42 @@ mod tests {
                 .unwrap();
             prepared.agent.into_parts().1
         };
-        let before = child_tools(&original, "before");
+        let mut before = child_tools(&original, "before");
         std::fs::write(path, "GLOBAL_V2").unwrap();
-        let rebuilt = factory.with_global_instruction_source(GlobalInstructionSource::Inherited(
-            load_global(&application, &permissions).unwrap(),
-        ));
-        let retained = owner.attach("parent", &rebuilt, &catalog);
-        let after = child_tools(&retained, "after");
-        assert!(Arc::ptr_eq(&original, &retained));
+        // A running Task has its previous body. Only the next Task refreshes.
         assert_eq!(
             before.project_instructions().unwrap().documents[0].content,
             "GLOBAL_V1"
         );
+        before.refresh_project_instructions().unwrap();
+        assert_eq!(
+            before.project_instructions().unwrap().documents[0].content,
+            "GLOBAL_V2"
+        );
+        let retained = owner.attach("parent", &factory, &catalog);
+        let after = child_tools(&retained, "after");
+        assert!(Arc::ptr_eq(&original, &retained));
         assert_eq!(
             after.project_instructions().unwrap().documents[0].content,
+            "GLOBAL_V2"
+        );
+        drop(before);
+        let reopened = retained
+            .factory
+            .lock()
+            .unwrap()
+            .reopen_subagent(
+                &catalog,
+                "parent",
+                SessionIdentity::new("before", "reopened").unwrap(),
+                &snapshot,
+            )
+            .unwrap()
+            .agent
+            .into_parts()
+            .1;
+        assert_eq!(
+            reopened.project_instructions().unwrap().documents[0].content,
             "GLOBAL_V2"
         );
     }

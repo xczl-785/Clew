@@ -4021,6 +4021,9 @@ fn user_error_message(
         ),
         TurnError::History(_) => messages::ui_history_error(),
         TurnError::Skills(error) => messages::skills_error(error.to_string()),
+        TurnError::ProjectInstructions(error) => {
+            messages::runtime_project_instructions(error.to_string())
+        }
         TurnError::ContextLimitExceeded {
             limit_bytes,
             actual_bytes,

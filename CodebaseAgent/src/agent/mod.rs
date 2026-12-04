@@ -19,6 +19,7 @@ mod context_limit;
 mod diagnostics;
 mod mcp_images;
 mod model_sampling;
+mod project_rule_state;
 mod turn_context;
 #[cfg(test)]
 mod user_image_tests;
@@ -416,6 +417,7 @@ impl EventSequence {
 pub enum TurnError {
     Cancelled,
     Skills(crate::skills::SkillError),
+    ProjectInstructions(crate::project_instructions::InstructionLoadError),
     Model {
         kind: ModelErrorKind,
         reason: Option<ModelErrorReason>,
@@ -465,6 +467,7 @@ pub enum HistoryOperation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TurnFailureKind {
     Skills,
+    ProjectInstructions,
     Model,
     History,
     ContextLimit,
@@ -477,6 +480,7 @@ impl TurnFailureKind {
     fn as_persisted_str(self) -> &'static str {
         match self {
             Self::Skills => "skills",
+            Self::ProjectInstructions => "project_instructions",
             Self::Model => "model",
             Self::History => "history",
             Self::ContextLimit => "context_limit",
@@ -845,6 +849,7 @@ pub struct Agent<M, T = NoTools, C = NoCompactor> {
     turn_preparation: Option<TurnPreparation<M, C>>,
     downshift_source: Option<DownshiftModels<M>>,
     token_anchor: Option<(TokenUsage, u64)>,
+    project_rules: project_rule_state::ProjectRuleState,
     persistence_failed: bool,
 }
 
@@ -883,6 +888,7 @@ where
             turn_preparation: None,
             downshift_source: None,
             token_anchor: None,
+            project_rules: project_rule_state::ProjectRuleState::default(),
             persistence_failed: false,
         }
     }
@@ -899,6 +905,15 @@ where
         limits: AgentLimits,
         identity: SessionIdentity,
     ) -> Self {
+        // The local pre-Turn estimate includes the already authorized
+        // assembly snapshot; actual sampling always refreshes at Task entry.
+        let mut project_rules = project_rule_state::ProjectRuleState::default();
+        project_rules.prepare(
+            tool_executor.project_instructions(),
+            tool_executor.project_instruction_provenance(),
+            model.project_rule_projection_scope(),
+            false,
+        );
         Self {
             model,
             collaboration_inbox: None,
@@ -922,6 +937,7 @@ where
             turn_preparation: None,
             downshift_source: None,
             token_anchor: None,
+            project_rules,
             persistence_failed: false,
         }
     }
@@ -957,6 +973,7 @@ where
             turn_preparation: self.turn_preparation,
             downshift_source: self.downshift_source,
             token_anchor: self.token_anchor,
+            project_rules: self.project_rules,
             persistence_failed: self.persistence_failed,
         }
     }
@@ -1045,6 +1062,7 @@ where
             turn_preparation: None,
             downshift_source: self.downshift_source,
             token_anchor: self.token_anchor,
+            project_rules: self.project_rules,
             persistence_failed: self.persistence_failed,
         })
     }
@@ -1695,11 +1713,15 @@ where
         let tools = prefix.map_or(tools, |prefix| {
             prefix.iter().map(|tool| tool.specification()).collect()
         });
+        let project_rules = self.project_rules.messages(
+            &history,
+            latest_world_state(&history).and_then(|state| state.project_rules.as_ref()),
+        );
         ModelRequest::new(self.model_instructions(), history, tools)
             .with_request_local_tools(self.tool_executor.request_local_specifications())
             .with_incremental_tool_declarations(incremental)
             .with_preserved_tool_prefix(preserve_prefix)
-            .with_instruction_context(self.tool_executor.project_instructions().cloned())
+            .with_project_rule_messages(project_rules)
             .with_cache_root_thread_id(Some(self.prompt_cache_root_thread_id().to_owned()))
             .with_conversation_thread_id(Some(self.identity.thread_id().as_str().to_owned()))
     }
@@ -1759,6 +1781,7 @@ where
     ) -> Result<Option<crate::world_state::WorldStateUpdate>, crate::skills::SkillError> {
         let mut current = self.current_world_state()?;
         let previous = latest_world_state(history);
+        current.project_rules = self.project_rules.version_for(history);
         current.tool_prefix = previous
             .and_then(|state| state.tool_prefix.clone())
             .or_else(|| pending_tool_prefix.map(<[_]>::to_vec));
@@ -1807,6 +1830,7 @@ where
         if current.sections.is_empty()
             && current.tool_catalog.is_none()
             && current.tool_prefix.is_none()
+            && current.project_rules.is_none()
             && previous.is_none()
         {
             return Ok(None);
@@ -1827,8 +1851,25 @@ where
                     update: update.clone(),
                 },
             )?;
+            let previous_epoch = latest_world_state(self.history.entries())
+                .and_then(|state| state.project_rules.as_ref().map(|version| version.epoch));
+            let next_epoch = update
+                .snapshot
+                .project_rules
+                .as_ref()
+                .map(|version| version.epoch);
             self.history.append_world_state(update);
+            if previous_epoch.is_some() && previous_epoch != next_epoch {
+                tracing::debug!(
+                    event = "request_baseline_rebuilt",
+                    reason = "project_rules_baseline_invalidated",
+                    "project guidance prefix started a new authorized baseline"
+                );
+            }
         }
+        let version = latest_world_state(self.history.entries())
+            .and_then(|state| state.project_rules.as_ref());
+        self.project_rules.install(version, false);
         Ok(())
     }
 
@@ -3502,6 +3543,7 @@ mod tests {
             turn_preparation: None,
             downshift_source: None,
             token_anchor: None,
+            project_rules: super::project_rule_state::ProjectRuleState::default(),
             persistence_failed: false,
         };
 
@@ -3569,6 +3611,7 @@ mod tests {
             turn_preparation: None,
             downshift_source: None,
             token_anchor: None,
+            project_rules: super::project_rule_state::ProjectRuleState::default(),
             persistence_failed: false,
         };
 

@@ -83,40 +83,57 @@ fn request_body_carries_root_prompt_cache_key() {
 }
 
 #[test]
-fn instruction_context_is_a_separate_user_message_for_native_responses() {
-    use crate::project_instructions::{InstructionDocument, InstructionScope, InstructionSnapshot};
+fn authorized_project_rules_are_a_separate_user_item_and_are_counted_by_siwc() {
+    use crate::model::ProjectRuleMessage;
+    use crate::world_state::{ProjectRuleVersion, WorldStateSnapshot};
+    use std::collections::BTreeMap;
+
     let case = Case::new();
+    let config = case.config();
+    let host = SiwcModel::new(config.clone());
+    let other_route = Case::new();
+    assert_eq!(
+        host.project_rule_projection_scope(),
+        SiwcModel::new(config.clone()).project_rule_projection_scope()
+    );
+    assert_ne!(
+        host.project_rule_projection_scope(),
+        SiwcModel::new(other_route.config()).project_rule_projection_scope()
+    );
+    let slot = WorldStateSnapshot {
+        project_rules: Some(ProjectRuleVersion {
+            epoch: 1,
+            revision: Some("a".repeat(64)),
+            projection_scope: host.project_rule_projection_scope(),
+        }),
+        ..WorldStateSnapshot::default()
+    };
     let base = ModelRequest::new(
         "host system".to_owned(),
-        vec![HistoryEntry::UserMessage("actual task".to_owned())],
+        vec![
+            HistoryEntry::UserMessage("earlier user input".to_owned()),
+            HistoryEntry::WorldState(slot.full_update()),
+            HistoryEntry::UserMessage("actual task".to_owned()),
+        ],
         vec![],
     );
+    let rules = "NATIVE_PROJECT_RULE";
     let request = base
         .clone()
-        .with_instruction_context(Some(InstructionSnapshot {
-            discovery: Default::default(),
-            documents: vec![InstructionDocument {
-                source: "/fixture/AGENTS.md".into(),
-                scope: InstructionScope::Directory("/fixture".into()),
-                content: "NATIVE_PROJECT_RULE".to_owned(),
-                truncated: false,
-            }],
-        }));
-    let body = request_body(&case.config(), &request).unwrap();
+        .with_project_rule_messages(BTreeMap::from([(1, ProjectRuleMessage::new(rules))]));
+    let body = request_body(&config, &request).unwrap();
     assert_eq!(body["instructions"], "host system");
-    assert_eq!(body["input"][0]["role"], "user");
-    assert!(
-        body["input"][0]["content"]
-            .as_str()
-            .unwrap()
-            .contains("NATIVE_PROJECT_RULE")
+    assert_eq!(
+        body["input"],
+        json!([
+            {"role":"user","content":"earlier user input"},
+            {"role":"user","content":rules},
+            {"role":"user","content":"actual task"},
+        ])
     );
-    assert_eq!(body["input"][1]["content"], "actual task");
-    let model = SiwcModel::new(case.config());
-    assert!(
-        model.estimate_request_tokens(&request).unwrap()
-            > model.estimate_request_tokens(&base).unwrap()
-    );
+    let estimated = host.estimate_request_tokens(&request).unwrap();
+    assert_eq!(estimated, serde_json::to_vec(&body).unwrap().len() as u64);
+    assert!(estimated > host.estimate_request_tokens(&base).unwrap());
 }
 fn sse(event: Value) -> String {
     format!("data: {event}\n\n")

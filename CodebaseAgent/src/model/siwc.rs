@@ -161,6 +161,16 @@ impl SiwcModel {
     }
 }
 impl Model for SiwcModel {
+    fn project_rule_projection_scope(&self) -> Option<String> {
+        Some(super::hash_project_rule_route(
+            "siwc",
+            super::ModelProtocol::Responses,
+            &self.endpoint,
+            self.config.model_name(),
+            self.config.connection.scope_id(),
+        ))
+    }
+
     fn supports_incremental_tool_declarations(&self) -> bool {
         matches!(
             self.config.model.as_str(),

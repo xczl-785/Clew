@@ -1,10 +1,10 @@
 # 请求前缀专项：可复跑基线与接纳边界
 
-仅 CodebaseAgent。对照基线 `5c7533b`，合成仓库、持久线程副本和本地回环服务；不接触真实账户、付费模型或真实对话。阶段 0/1 是 feature 证据，不代表规则迁移已发布。
+仅 CodebaseAgent。对照基线 `5c7533b`，合成仓库、持久线程副本和本地回环服务；不接触真实账户、付费模型或真实对话。以阶段 0/1 保留迁移前证据，阶段 2 记录替换后的配对结果。测试不代表真实远端能力或计费。
 
 ## 最终请求对照
 
-在 `CodebaseAgent/` 运行 `cargo test --locked --lib prefix_baseline -- --nocapture`。用例进入生产适配器，接收端读取实际 HTTP JSON；比较有序输入、顶层工具和固定部分，不比较 JSON 对象键顺序。测试仅输出首差位置、公共前缀长度、角色、计数/缺失。合成 SIWC 仅回环；官方 SDK 的原生增量资格单独无网络核对，不能由接管回环推定官方服务可用。
+在 `CodebaseAgent/` 运行 `cargo test --locked --lib prefix_baseline -- --nocapture`。表内是阶段 0/1 的固定基线，当前测试另核下方阶段 2。用例进入生产适配器，接收端读取实际 HTTP JSON；比较有序输入、顶层工具和固定部分，不比较 JSON 对象键顺序。测试仅输出首差位置、公共前缀长度、角色、计数/缺失。合成 SIWC 仅回环；官方 SDK 的原生增量资格单独无网络核对，不能由接管回环推定官方服务可用。
 
 | 控制场景 | 实测结果 |
 | --- | --- |
@@ -22,3 +22,19 @@
 - 冷恢复及父子各按当前保存的作用域装配。跨接入复用与降级仍以最终适配器的等价身份判断；不是给每次重建造一个管理器，也不是每次新 Session 都强制压缩。规则迁移前，不承诺恢复实际旧规则版本，不为比较前缀重新上传旧媒体。
 
 回归入口：`world_state`、`world_state_lifecycle`、`model_retry`、`manual_compaction`、`model_downshift`、`skills_runtime`、`skills_compaction`、`m3_4_auto_compaction` 及 `world_state_commit_failure_never_samples_or_installs_the_candidate`。只有回环与 Rust 测试证据，无真实缓存计费结论。
+
+
+## 阶段 2：规则轮次冻结和类型化替代
+
+用同一个生产回环夹具做 A/A 和单一改动 A/B。A/A 完整 JSON 等值，模型/URL/身份/固定指令/工具层不动；同一会话内只改一条项目规则：
+
+| 最终适配器 | 旧输入长度 → 新输入长度 | 首个差异 |
+| --- | --- | --- |
+| OpenAI SDK Responses、Custom Responses、DeepSeek Responses | 5 → 6 | index 5，新增独立 user 规则；原五项等值 |
+| SIWC Responses、Custom Chat | 6 → 7 | index 6，新增独立 user 规则；原六项等值 |
+
+- 同 Step 服务暂不可用而重试过程中改文件，实际请求完整相等；下一个真正轮才读新规则，不变不重复。Session 和普通 History 不被重建成另一段聊天。冷恢复若缺曾发送的合法旧版本，则不用伪造前缀；同身份/同单一版本可以续用，A→B→A 丢 B 冷重建时按新代次，仅当前 A，不重发 B。普通对话与原生回放身份仍在。
+- 真实 JSONL 只存版本身份、代次和投影作用域；不存规则正文。空覆盖、删除、拒读规范路径、坏编码分别处理；无权/坏编码均不向模型发送，旧正文不做兜底。规则不是授权，不能让真实工具读被拒文件。记录抓取基线阶段全部只用合成数据。
+- 真父子 Chat 回环走了同一父轮中的 spawn、等待、再 followup：首子轮继承父已冻结 A，独立子轮读同一授权来源的新 B，父仍保持同轮 A；子真实读取被拒绝的文件仍失败，两个子轮持久记录不存规则正文。
+- 真实模型摘要后首差变为 index 0：Responses 现在是从旧 user 首项进入新摘要（DeepSeek system，其余 developer），Chat 是新摘要入 system。规则冻结、摘要本身和恢复下一请求由既有容量与 checkpoint 准入，不是为了命中缓存放弃压缩。
+- 本轮 Rust 入口支持 `cargo test --locked --test project_rule_prefix_lifecycle --test project_instructions --test instruction_discovery`，模型适配器运行 `cargo test --locked --lib project_rule_projection_tests`。另有标准、自动、手动和旧模型降档摘要、显式 Skills、Thread 有界校验。只有 Mac 合成回环；Windows 和真实厂商缓存收益未验证。

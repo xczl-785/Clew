@@ -1568,6 +1568,7 @@ fn public_turn_failure(error: &TurnError) -> &'static str {
         },
         TurnError::History(_) => "history",
         TurnError::Skills(_) => "skills",
+        TurnError::ProjectInstructions(_) => "project_instructions",
         TurnError::ContextLimitExceeded { .. } | TurnError::ContextTokenLimitExceeded { .. } => {
             "context_limit"
         }
@@ -1890,6 +1891,17 @@ mod turn_failure_projection_tests {
 
     #[test]
     fn terminal_failure_projects_only_the_existing_public_class() {
+        assert_eq!(
+            completed(TurnCompletion::Regular(Err(
+                TurnError::ProjectInstructions(
+                    codebase_agent::project_instructions::InstructionLoadError {
+                        path: "/fixture/not-for-the-client/AGENTS.md".into(),
+                        cause: codebase_agent::RepositoryError::AccessDenied,
+                    }
+                )
+            ))),
+            json!({"type":"turn_result","outcome":"failed","failure_kind":"project_instructions"})
+        );
         let event = completed(TurnCompletion::Regular(Err(TurnError::Model {
             kind: ModelErrorKind::Authentication,
             reason: None,

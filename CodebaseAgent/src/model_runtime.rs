@@ -2432,7 +2432,6 @@ pub(crate) struct PreparedSession {
     pub recovery_events: Vec<codebase_agent::ThreadRecoveryEvent>,
     pub permissions: Option<codebase_agent::permissions::EffectivePermissions>,
     pub instruction_notice: Option<Text>,
-    pub global_instructions: Vec<codebase_agent::project_instructions::InstructionDocument>,
     pub instruction_discovery: codebase_agent::project_instructions::InstructionDiscovery,
 }
 
@@ -2670,6 +2669,17 @@ impl SessionFactory {
         source: codebase_agent::project_instructions::GlobalInstructionSource,
     ) -> Self {
         self.global_instruction_source = source;
+        self
+    }
+
+    pub(crate) fn with_initial_parent_global_rules(
+        mut self,
+        initial: codebase_agent::project_instructions::FrozenGlobalInstructions,
+    ) -> Self {
+        use codebase_agent::project_instructions::GlobalInstructionSource;
+        if let GlobalInstructionSource::Directory(root) = self.global_instruction_source {
+            self.global_instruction_source = GlobalInstructionSource::ChildStart { root, initial };
+        }
         self
     }
 
@@ -3132,10 +3142,6 @@ impl SessionFactory {
                 Text::from(messages::runtime_project_instructions(error.to_string()))
             })?;
         let instruction_notice = instruction_notice(tools.project_instructions());
-        let global_instructions = tools
-            .project_instructions()
-            .map(|snapshot| snapshot.global_documents())
-            .unwrap_or_default();
         let tools = self.install_approvals(
             tools,
             &identity,
@@ -3218,7 +3224,6 @@ impl SessionFactory {
             recovery_events,
             permissions: Some(permissions),
             instruction_notice,
-            global_instructions,
             instruction_discovery,
         })
     }

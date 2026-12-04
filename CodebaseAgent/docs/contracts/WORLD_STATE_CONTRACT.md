@@ -12,7 +12,7 @@ World State 描述宿主当前可核实的环境、限制和可用能力。宿�
 - skill_catalog由Agent组合当前SkillsSession的稳定目录视图；完整性、last-good、当前禁用、预算省略和刷新语义唯一见[Skills契约](SKILLS_CONTRACT.md#发现监控与刷新接纳)。目录是元信息，不自动携带或重注入方法正文。
 - 工具目录捕获模型可见的工具名、说明和参数 schema，按稳定名称比较。初始基线声明当前目录，后续只提交新增、同名声明变化和撤回。声明顺序与发来的目录顺序无关。一次提交同时保存当前完整目录及本次增量，重放以持久基线复核增量。
 
-固定编码instructions不再拼接这些动态说明。[项目规则](PROJECT_INSTRUCTIONS_CONTRACT.md)仍经instruction_context独立投影，尚未迁入World State。Skills来源监控仅使目录失效，不引入宿主权限配置热加载或权限切换。无有效权限但仍提供旧permission_context的库执行器将该说明作为permissions发布；完全没有状态来源且没有保留基线时不增加空bootstrap。
+固定编码instructions不再拼接这些动态说明。[项目规则](PROJECT_INSTRUCTIONS_CONTRACT.md)使用独立的类型化版本身份字段；正文只在运行期按经过验证的历史位置作为独立 user 投影，不是宿主 sections，不将正文写进记录。Skills来源监控仅使目录失效，不引入宿主权限配置热加载或权限切换。无有效权限但仍提供旧permission_context的库执行器将该说明作为permissions发布；完全没有状态来源且没有保留基线时不增加空bootstrap。
 
 ## 分区更新与保留基线
 
@@ -42,4 +42,4 @@ compactor可读取已准备请求中的候选状态；生成摘要后，Agent先
 
 父World State不进入子方祖先背景。子方使用自己的实际宿主装配与保留基线建立状态；背景all/none不改变权限。见[子方契约](SUBAGENT_CONTRACT.md#背景与模型)。新程序读取旧日志但不从旧自然语言猜测精确基线；新事件不承诺被旧二进制识别。
 
-字段级更新与持久快照存储优化分别由[Deferred](../DEFERRED.md#world-state字段级更新)管理；Skills目录按其契约消费通用机制，项目规则迁入及其他来源监控仍由各自专题决定，不随Skills接线而完成。
+字段级更新与持久快照存储优化分别由[Deferred](../DEFERRED.md#world-state字段级更新)管理；Skills目录按其契约消费通用机制，规则正文与权限/目录采用不同留存和投影策略，其他来源监控由各自专题决定，不随Skills接线而完成。

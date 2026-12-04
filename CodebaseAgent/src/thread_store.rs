@@ -2039,7 +2039,19 @@ fn ensure_world_state_update(
     previous: Option<&WorldStateSnapshot>,
     update: &WorldStateUpdate,
 ) -> Result<(), ThreadStoreError> {
-    if !update.is_valid()
+    let previous_rule = previous.and_then(|state| state.project_rules.as_ref());
+    let next_rule = update.snapshot.project_rules.as_ref();
+    let rule_order_valid = match (previous_rule, next_rule) {
+        (None, None) => true,
+        (None, Some(next)) => next.epoch == 1,
+        (Some(_), None) => false, // Withdrawals remain typed versions, not silent omission.
+        (Some(previous), Some(next)) => {
+            (next.epoch == previous.epoch && next.projection_scope == previous.projection_scope)
+                || previous.epoch.checked_add(1) == Some(next.epoch)
+        }
+    };
+    if !rule_order_valid
+        || !update.is_valid()
         || previous.is_some_and(|state| {
             state.tool_prefix.is_some() && state.tool_prefix != update.snapshot.tool_prefix
         })

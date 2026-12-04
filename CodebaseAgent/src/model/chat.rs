@@ -33,11 +33,8 @@ pub(super) fn to_genai_request_with_reasoning(
     request: &ModelRequest,
     reasoning: &super::ReasoningOptions,
 ) -> Result<ChatRequest, ModelError> {
-    use super::history_projection::{Entry, Part, project, reasoning_text};
+    use super::history_projection::{Entry, Part, project_request, reasoning_text};
     let mut messages = Vec::new();
-    if let Some(context) = request.instruction_context() {
-        messages.push(ChatMessage::user(context.render()));
-    }
     let mut compaction_summary = None;
     // GLM preserved thinking and MiniMax continuation retain factual thinking on
     // ordinary and tool-free turns too. Legacy dialects keep their existing
@@ -50,7 +47,7 @@ pub(super) fn to_genai_request_with_reasoning(
         || (reasoning.dialect.is_some()
             && reasoning.policy.may_reason()
             && !request.tools().is_empty());
-    for entry in project(request.history(), None)? {
+    for entry in project_request(request, None)? {
         match entry {
             Entry::Summary(text) => compaction_summary = Some(text),
             Entry::Host(text) => messages.push(ChatMessage::system(text)),
@@ -62,6 +59,7 @@ pub(super) fn to_genai_request_with_reasoning(
                 }
             }
             Entry::User(text) => messages.push(ChatMessage::user(text)),
+            Entry::ProjectRule(rule) => messages.push(ChatMessage::user(rule.text())),
             Entry::UserImages { text, count, .. } => messages.push(ChatMessage::user(
                 super::history_projection::unavailable_images_text(&text, count),
             )),

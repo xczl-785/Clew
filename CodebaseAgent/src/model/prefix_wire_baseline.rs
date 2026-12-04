@@ -1,4 +1,4 @@
-//! Phase 0: final runtime requests captured by existing IPv4 loopback SSE fixtures.
+//! Final runtime requests captured by the existing IPv4 loopback SSE fixtures.
 //! Only synthetic messages and tokens are used; emit structure and optional
 //! counts, not headers, JSON bodies, rules, arguments or account information.
 use super::super::configured::wire_tests::{mock_sse_sequence, sse};
@@ -335,120 +335,254 @@ fn read_capture(route: Route, peer: std::thread::JoinHandle<Vec<(String, Value)>
         .collect()
 }
 
+fn matching_items<'a>(items: &'a [Value], marker: &str) -> Vec<&'a Value> {
+    items
+        .iter()
+        .filter(|item| item.to_string().contains(marker))
+        .collect()
+}
+
+fn assert_single_user_item(route: Route, items: &[Value], marker: &str) {
+    let matches = matching_items(items, marker);
+    assert_eq!(matches.len(), 1, "{route:?} one expected marker item");
+    assert_eq!(
+        matches[0]["role"], "user",
+        "{route:?} project rules are not host guidance"
+    );
+}
+
 #[tokio::test]
-async fn prefix_baseline_rules_are_frozen_in_session_then_early_only_change_after_rebuild() {
+async fn prefix_baseline_rule_edit_adds_one_user_item_and_cold_or_blank_rebuilds() {
     use crate::{
         Agent, AgentLimits, JsonlThreadStore, RepositoryBinding, SessionIdentity, ToolRegistry,
     };
     use std::fs;
-    const BEFORE: &str = "Fixture_predecessor_rule";
-    const AFTER: &str = "Fixture_successor_rule";
+
+    const BEFORE: &str = "Fixture_predecessor_rule_22A3";
+    const AFTER: &str = "Fixture_successor_rule_725F";
+    const INITIAL_TASK: &str = "Synthetic initial task with preserved history.";
+    const NEXT_TASK: &str = "Identical task for rule edit and control.";
+    const UNCHANGED_TASK: &str = "Same revised instructions, another synthetic task.";
+    const COLD_TASK: &str = "Synthetic task after reopening.";
+    const BLANK_TASK: &str = "An explicit empty override replaces prior guidance.";
 
     for &route in ROUTES {
         let root = tempfile::tempdir().unwrap();
         let repo = root.path().join("repo");
         fs::create_dir(&repo).unwrap();
         let instructions = repo.join("AGENTS.md");
-        let log = root.path().join("before.jsonl");
+        let blank_override = repo.join("AGENTS.override.md");
         fs::write(&instructions, BEFORE).unwrap();
         let repo = RepositoryBinding::new(repo).unwrap();
-        let tools = || {
-            ToolRegistry::new(repo.clone())
-                .with_project_instructions()
-                .unwrap()
+        let control_log = root.path().join("control.jsonl");
+        let changed_log = root.path().join("changed.jsonl");
+        // Same model endpoint, identity, inputs and native assistant IDs. The
+        // two isolated durable histories differ only after the one file edit.
+        let replies = [0, 0, 1, 1, 2, 3, 4, 5]
+            .into_iter()
+            .map(|n| route.answer(n, false))
+            .collect();
+        let (base, peer) = mock_sse_sequence(replies);
+        let open = |store, runtime_id| {
+            Agent::with_tool_executor(
+                route.model(&base),
+                ToolRegistry::new(repo.clone())
+                    .with_instruction_discovery(
+                        serde_json::from_value(json!({"root_markers":[]})).unwrap(),
+                    )
+                    .with_project_instructions()
+                    .unwrap(),
+                AgentLimits::new(1, 1024 * 1024).unwrap(),
+                SessionIdentity::new(ROOT_THREAD, runtime_id).unwrap(),
+            )
+            .with_thread_store(store)
+            .unwrap()
         };
-        let limits = AgentLimits::new(1, 1024 * 1024).unwrap();
-        let (base, peer) = mock_sse_sequence((0..4).map(|n| route.answer(n, false)).collect());
-        let mut agent = Agent::with_tool_executor(
-            route.model(&base),
-            tools(),
-            limits,
-            SessionIdentity::new(ROOT_THREAD, "initial-local-writer").unwrap(),
-        )
-        .with_thread_store(JsonlThreadStore::create(&log, ROOT_THREAD, &repo).unwrap())
-        .unwrap();
-        agent.run_turn("Synthetic initial request.").await.unwrap();
+        let mut control = open(
+            JsonlThreadStore::create(&control_log, ROOT_THREAD, &repo).unwrap(),
+            "rule-wire-live",
+        );
+        let mut changed = open(
+            JsonlThreadStore::create(&changed_log, ROOT_THREAD, &repo).unwrap(),
+            "rule-wire-live",
+        );
+        control.run_turn(INITIAL_TASK).await.unwrap();
+        changed.run_turn(INITIAL_TASK).await.unwrap();
+        control.run_turn(NEXT_TASK).await.unwrap();
+        drop(control);
         fs::write(&instructions, AFTER).unwrap();
-        agent
-            .run_turn("Synthetic same-Session request.")
+        changed.run_turn(NEXT_TASK).await.unwrap();
+        changed.run_turn(UNCHANGED_TASK).await.unwrap();
+        drop(changed);
+
+        // Both historical revisions were valid live, but reopening can only
+        // read the current one. Rebuilding must not delete ordinary history.
+        let mut resumed = open(
+            JsonlThreadStore::open(&changed_log).unwrap(),
+            "rule-wire-cold",
+        );
+        resumed.run_turn(COLD_TASK).await.unwrap();
+        fs::write(&blank_override, " \n\t").unwrap();
+        resumed.run_turn(BLANK_TASK).await.unwrap();
+        resumed
+            .run_turn("Another task with the same empty override.")
             .await
             .unwrap();
-        drop(agent);
-        let persisted = fs::read_to_string(&log).unwrap();
-        assert!(
-            !persisted.contains(BEFORE) && !persisted.contains(AFTER),
-            "rules are not Thread facts"
-        );
+        drop(resumed);
 
-        // Both resurrections see the identical durable snapshot and same task.
-        // Only the chosen current rule file version differs.
-        for (label, text) in [("control", BEFORE), ("changed", AFTER)] {
-            let restored_file = root.path().join(format!("{label}.jsonl"));
-            fs::copy(&log, &restored_file).unwrap();
-            fs::write(&instructions, text).unwrap();
-            let mut resumed = Agent::with_tool_executor(
-                route.model(&base),
-                tools(),
-                limits,
-                SessionIdentity::new(ROOT_THREAD, "fixture-resumed-writer").unwrap(),
-            )
-            .with_thread_store(JsonlThreadStore::open(&restored_file).unwrap())
-            .unwrap();
-            resumed
-                .run_turn("Synthetic identical task after restore.")
-                .await
-                .unwrap();
-        }
         let wire = read_capture(route, peer);
-        let positions = usize::from(route.chat());
-        let base_items = item_slots(route, &wire[0]);
-        assert!(base_items[positions].to_string().contains(BEFORE));
-        let same_session = item_slots(route, &wire[1]);
-        assert!(same_session[positions].to_string().contains(BEFORE));
-        assert!(!same_session.iter().any(|v| v.to_string().contains(AFTER)));
+        assert!(wire[0] == wire[1], "{route:?} identical control requests");
         assert_eq!(
-            report(route, "same Session, rules file edited", &wire[0], &wire[1]),
-            base_items.len()
+            report(route, "same initial rule and task", &wire[0], &wire[1]),
+            item_slots(route, &wire[0]).len()
+        );
+        let control = item_slots(route, &wire[2]);
+        let n = control.len();
+        assert_eq!(
+            report(route, "same task / one rule edited", &wire[2], &wire[3]),
+            n
+        );
+        let updated = item_slots(route, &wire[3]);
+        assert_eq!(
+            updated.len(),
+            n + 1,
+            "{route:?} a new Turn appends exactly one serialized rule, not a second request authority"
+        );
+        assert_single_user_item(route, control, BEFORE);
+        assert!(matching_items(control, AFTER).is_empty());
+        assert_single_user_item(route, &updated[..n], BEFORE);
+        assert_single_user_item(route, &updated[n..], AFTER);
+        let mut just_appended = wire[2].clone();
+        just_appended[route.input_key()]
+            .as_array_mut()
+            .unwrap()
+            .push(updated[n].clone());
+        assert!(
+            just_appended == wire[3],
+            "{route:?} every earlier and top-level field must be identical"
         );
 
-        let control = item_slots(route, &wire[2]);
-        let changed = item_slots(route, &wire[3]);
+        let unchanged = item_slots(route, &wire[4]);
+        assert_eq!(
+            report(route, "unchanged rule / no delta", &wire[3], &wire[4]),
+            updated.len()
+        );
+        assert_single_user_item(route, unchanged, BEFORE);
+        assert_single_user_item(route, unchanged, AFTER);
+        assert!(!matching_items(unchanged, UNCHANGED_TASK).is_empty());
+
+        let cold = item_slots(route, &wire[5]);
+        assert!(
+            report(route, "cold / old body unavailable", &wire[4], &wire[5]) < unchanged.len(),
+            "{route:?} do not present an unavailable old rule as a preserved baseline"
+        );
+        assert!(matching_items(cold, BEFORE).is_empty());
+        assert_single_user_item(route, cold, AFTER);
+        for task in [INITIAL_TASK, NEXT_TASK, UNCHANGED_TASK, COLD_TASK] {
+            assert_eq!(matching_items(cold, task).len(), 1);
+        }
+
+        let blank = item_slots(route, &wire[6]);
+        assert!(report(route, "blank override / new baseline", &wire[5], &wire[6]) < cold.len());
+        for items in [blank, item_slots(route, &wire[7])] {
+            assert!(matching_items(items, BEFORE).is_empty());
+            assert!(matching_items(items, AFTER).is_empty());
+            // The generic system prompt can also list candidate filenames.
+            // Check the selected, empty document on the actual user-role item.
+            const GUIDANCE: &str =
+                "Current project guidance. This replaces previous project guidance in full.";
+            assert_single_user_item(route, items, GUIDANCE);
+            let content = matching_items(items, GUIDANCE)[0]["content"]
+                .as_str()
+                .expect("rule text item");
+            let documents: Vec<Value> = serde_json::from_str(
+                content
+                    .lines()
+                    .find(|line| line.starts_with('['))
+                    .expect("rule documents"),
+            )
+            .unwrap();
+            assert_eq!(documents.len(), 1);
+            assert!(
+                documents[0]["source"]
+                    .as_str()
+                    .is_some_and(|s| s.ends_with("AGENTS.override.md"))
+            );
+            assert!(
+                documents[0]["content"]
+                    .as_str()
+                    .is_some_and(|s| s.trim().is_empty())
+            );
+            assert_eq!(matching_items(items, INITIAL_TASK).len(), 1);
+            assert_eq!(matching_items(items, BLANK_TASK).len(), 1);
+        }
+        assert_eq!(
+            report(route, "unchanged blank / no delta", &wire[6], &wire[7]),
+            blank.len()
+        );
+
+        // Also count across the whole object so a second copy in top-level
+        // instructions, or a stale body outside the ordered list, cannot pass.
+        for (body, (before, after)) in wire.iter().zip([
+            (1, 0),
+            (1, 0),
+            (1, 0),
+            (1, 1),
+            (1, 1),
+            (0, 1),
+            (0, 0),
+            (0, 0),
+        ]) {
+            let body = body.to_string();
+            assert_eq!(body.matches(BEFORE).count(), before, "{route:?} old body");
+            assert_eq!(body.matches(AFTER).count(), after, "{route:?} current body");
+        }
+
         #[cfg(not(windows))]
         if matches!(route, Route::Siwc) {
-            // The same native SIWC replay scope restores the accepted original
-            // assistant item instead of formatting an anonymous text replacement.
-            for items in [control, changed] {
+            for items in [control, updated, cold, blank] {
                 assert!(items.iter().any(|item| item["type"] == "message"
                     && item["id"] == "fixture-item-0"
                     && item["role"] == "assistant"));
             }
-            println!(
-                "Siwc isolated native replay: original assistant item retained in both restored requests"
+            println!("Siwc isolated native replay: accepted assistant survives rule rebuilds");
+        }
+
+        let control_persisted = fs::read_to_string(control_log).unwrap();
+        let changed_persisted = fs::read_to_string(changed_log).unwrap();
+        for log in [&control_persisted, &changed_persisted] {
+            assert!(
+                !log.contains(BEFORE) && !log.contains(AFTER),
+                "{route:?} no rule body in the durable Thread"
             );
         }
-        assert!(control[positions].to_string().contains(BEFORE));
-        assert!(changed[positions].to_string().contains(AFTER));
-        assert_eq!(control[positions]["role"], "user");
-        assert_eq!(changed[positions]["role"], "user");
-        assert_eq!(
-            report(
-                route,
-                "same restored snapshot / rule file version only",
-                &wire[2],
-                &wire[3]
-            ),
-            positions
-        );
-        assert!(
-            control[positions + 1..] == changed[positions + 1..],
-            "{route:?} only the early rule item differs"
-        );
-        let mut without_rule_change = wire[2].clone();
-        without_rule_change[route.input_key()][positions] = changed[positions].clone();
-        assert!(
-            without_rule_change == wire[3],
-            "{route:?} every non-rule field/item is identical"
-        );
+        let accepted_rule_ids = |log: &str| {
+            log.lines()
+                .map(|line| serde_json::from_str::<Value>(line).unwrap())
+                .filter(|record| {
+                    record["event"] == "world_state"
+                        && record["update"]["project_rules_changed"] == true
+                })
+                .map(|record| record["update"]["snapshot"]["project_rules"].clone())
+                .collect::<Vec<_>>()
+        };
+        let history = accepted_rule_ids(&changed_persisted);
+        assert_eq!(accepted_rule_ids(&control_persisted).len(), 1);
+        assert_eq!(history.len(), 4, "{route:?} no event on unchanged turns");
+        let epoch = |record: &Value| record["epoch"].as_u64().expect("valid rule epoch");
+        assert_eq!(epoch(&history[0]), epoch(&history[1]));
+        assert!(epoch(&history[1]) < epoch(&history[2]));
+        assert!(epoch(&history[2]) < epoch(&history[3]));
+        assert_eq!(history[1]["revision"], history[2]["revision"]);
+        assert_ne!(history[2]["revision"], history[3]["revision"]);
+        assert!(history.iter().all(|record| {
+            record.as_object().is_some_and(|fields| {
+                fields.len() == 3
+                    && fields.contains_key("epoch")
+                    && fields.contains_key("revision")
+                    && fields.contains_key("projection_scope")
+            })
+        }));
     }
 }
 
@@ -697,13 +831,8 @@ async fn prefix_baseline_manual_checkpoint_intentionally_starts_a_new_input() {
                     .is_some_and(|s| s.ends_with("compaction_checkpoint")))
         );
         let wire = read_capture(route, peer);
-        let index = usize::from(route.chat());
         for body in &wire {
-            assert_eq!(item_slots(route, body)[index]["role"], "user");
-            assert!(
-                item_slots(route, body)[index].to_string().contains(RULE),
-                "rule authority survives checkpoint"
-            );
+            assert_single_user_item(route, item_slots(route, body), RULE);
         }
         assert!(catalog_item(item_slots(route, &wire[0]), PRUNED));
         assert!(
@@ -738,7 +867,9 @@ async fn prefix_baseline_manual_checkpoint_intentionally_starts_a_new_input() {
                     .ends_with("Synthetic answer.")
             );
         } else {
-            assert_eq!(common, index + 1);
+            assert_eq!(common, 0);
+            assert_eq!(item_slots(route, &wire[0])[0]["role"], "user");
+            assert_eq!(item_slots(route, &wire[2])[0]["role"], route.host_role());
         }
         assert!(wire[0].get("prompt_cache_key") == wire[1].get("prompt_cache_key"));
         assert!(wire[0].get("prompt_cache_key") == wire[2].get("prompt_cache_key"));

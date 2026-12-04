@@ -374,6 +374,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         if cancellation.is_cancelled() {
             return Err(TurnError::Cancelled);
         }
+        let mut model_replaced = false;
         if let Some(prepare) = &mut self.turn_preparation
             && let Some(prepared) = prepare().map_err(TurnError::from)?
         {
@@ -383,7 +384,20 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
             self.model_request_timing = prepared.model_request_timing;
             self.usage_model_identity = prepared.usage_model_identity;
             self.token_anchor = None;
+            model_replaced = true;
         }
+        // Freeze once at the Task boundary. Retry, tool follow-ups and compaction
+        // in the same Task cannot observe a mid-turn edit. A failed refresh
+        // rejects the pending input rather than sampling stale guidance.
+        self.tool_executor
+            .refresh_project_instructions()
+            .map_err(TurnError::ProjectInstructions)?;
+        self.project_rules.prepare(
+            self.tool_executor.project_instructions(),
+            self.tool_executor.project_instruction_provenance(),
+            self.model.project_rule_projection_scope(),
+            model_replaced,
+        );
         self.refresh_skills(cancellation).await?;
         task.prepare(self)?;
         self.trace_records.clear();
@@ -468,6 +482,7 @@ impl TurnError {
     fn failure_kind(&self) -> TurnFailureKind {
         match self {
             Self::Skills(_) => TurnFailureKind::Skills,
+            Self::ProjectInstructions(_) => TurnFailureKind::ProjectInstructions,
             Self::Model { .. } => TurnFailureKind::Model,
             Self::History(_) => TurnFailureKind::History,
             Self::ContextLimitExceeded { .. } | Self::ContextTokenLimitExceeded { .. } => {

@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::project_instructions::{
-    GlobalInstructionSource, InstructionDiscovery, InstructionLoadError, InstructionSnapshot,
-    load_global, load_project_with_discovery,
+    GlobalInstructionSource, InstructionDiscovery, InstructionLoadError, InstructionProvenance,
+    InstructionSnapshot, LoadedInstruction, load_global_sources, load_project_sources,
 };
 use crate::{RepositoryBinding, RepositoryEntryKind, RepositoryError};
 
@@ -329,9 +329,18 @@ pub trait ToolExecutor {
         }
         snapshot
     }
+    /// Recheck opted-in project guidance at the next Task boundary.
+    fn refresh_project_instructions(&mut self) -> Result<(), InstructionLoadError> {
+        Ok(())
+    }
     /// Current project guidance, separate from host-owned permission facts.
     fn project_instructions(&self) -> Option<&InstructionSnapshot> {
         None
+    }
+    /// Exact load-time paths, in the same order as the installed documents.
+    /// Executors providing no provenance cannot prove old guidance replayable.
+    fn project_instruction_provenance(&self) -> &[InstructionProvenance] {
+        &[]
     }
     /// Optional resource-owning job. Publishing a result does not release the
     /// runtime permit; return only after external resources are reclaimed.
@@ -436,6 +445,8 @@ pub struct ToolRegistry {
     approvals: Option<crate::approvals::ApprovalSession>,
     repository: crate::repository::RepositoryAccess,
     project_instructions: Option<InstructionSnapshot>,
+    // Some(empty) remembers explicit discovery even if no file is selected.
+    instruction_provenance: Option<Vec<InstructionProvenance>>,
     instruction_discovery: InstructionDiscovery,
     global_instruction_source: GlobalInstructionSource,
     skills: Option<crate::skills::SkillsSession>,
@@ -453,6 +464,7 @@ impl ToolRegistry {
             approvals: None,
             repository: crate::repository::RepositoryAccess::read_only(repository),
             project_instructions: None,
+            instruction_provenance: None,
             instruction_discovery: Default::default(),
             global_instruction_source: GlobalInstructionSource::Disabled,
             skills: None,
@@ -615,11 +627,8 @@ impl ToolRegistry {
             owner.revoke();
             self.mcp_source = None;
         }
-        if self.project_instructions.is_some() {
-            self = self
-                .with_project_instructions()
-                .map_err(|error| error.cause)?;
-        }
+        self.reload_instruction_sources(false)
+            .map_err(|error| error.cause)?;
         if self.editing.is_some() {
             self.editing = Some(editing::EditingTools::new(self.repository.clone()));
         }
@@ -654,34 +663,73 @@ impl ToolRegistry {
 
     /// Discover project guidance without changing the bound workspace or its permissions.
     pub fn with_project_instructions(mut self) -> Result<Self, InstructionLoadError> {
+        self.instruction_provenance = Some(Vec::new());
+        self.reload_instruction_sources(false)?;
+        Ok(self)
+    }
+
+    fn reload_instruction_sources(&mut self, task_entry: bool) -> Result<(), InstructionLoadError> {
+        if self.instruction_provenance.is_none() {
+            return Ok(());
+        }
+        // Match assembly: the repository baseline authorizes host rules. A
+        // per-action grant or the broker's dynamic FullAccess tool view does not.
         let permissions = self.repository.permissions();
         let mut documents = match &self.global_instruction_source {
             GlobalInstructionSource::Disabled => Vec::new(),
-            GlobalInstructionSource::Directory(root) => load_global(root, permissions)?,
-            GlobalInstructionSource::Inherited(documents) => {
-                for document in documents {
-                    if !permissions.can_read(&document.source) {
-                        return Err(InstructionLoadError {
-                            path: document.source.clone(),
-                            cause: RepositoryError::AccessDenied,
-                        });
-                    }
-                }
-                documents.clone()
-            }
+            GlobalInstructionSource::Directory(root) => load_global_sources(root, permissions)?,
+            GlobalInstructionSource::ChildStart { initial, .. } => initial.documents(),
+            GlobalInstructionSource::Inherited(documents) => documents
+                .iter()
+                .map(|document| LoadedInstruction {
+                    document: document.clone(),
+                    provenance: InstructionProvenance {
+                        logical: document.source.clone(),
+                        target: document.source.clone(),
+                    },
+                })
+                .collect(),
         };
-        documents.extend(load_project_with_discovery(
+        if matches!(
+            self.global_instruction_source,
+            GlobalInstructionSource::Inherited(_) | GlobalInstructionSource::ChildStart { .. }
+        ) {
+            for loaded in &documents {
+                // Verify the exact parent's previously approved target. Never
+                // reopen the alias or promote inherited text to FS authorization.
+                if !permissions.can_read(&loaded.provenance.logical)
+                    || !permissions.can_read(&loaded.provenance.target)
+                {
+                    return Err(InstructionLoadError {
+                        path: loaded.provenance.target.clone(),
+                        cause: RepositoryError::AccessDenied,
+                    });
+                }
+            }
+        }
+        documents.extend(load_project_sources(
             self.repository.root(),
             permissions,
             &self.instruction_discovery,
         )?);
+        let (documents, provenance): (Vec<_>, Vec<_>) = documents
+            .into_iter()
+            .map(|loaded| (loaded.document, loaded.provenance))
+            .unzip();
         self.project_instructions = (!documents.is_empty()
             || self.instruction_discovery != InstructionDiscovery::default())
         .then_some(InstructionSnapshot {
             documents,
             discovery: self.instruction_discovery.clone(),
         });
-        Ok(self)
+        self.instruction_provenance = Some(provenance);
+        if task_entry
+            && let GlobalInstructionSource::ChildStart { root, .. } =
+                &self.global_instruction_source
+        {
+            self.global_instruction_source = GlobalInstructionSource::Directory(root.clone());
+        }
+        Ok(())
     }
 
     #[cfg(any(windows, target_os = "macos"))]
@@ -1075,8 +1123,14 @@ impl ToolExecutor for ToolRegistry {
         }
     }
 
+    fn refresh_project_instructions(&mut self) -> Result<(), InstructionLoadError> {
+        self.reload_instruction_sources(true)
+    }
     fn project_instructions(&self) -> Option<&InstructionSnapshot> {
         self.project_instructions.as_ref()
+    }
+    fn project_instruction_provenance(&self) -> &[InstructionProvenance] {
+        self.instruction_provenance.as_deref().unwrap_or_default()
     }
     fn effective_permissions(&self) -> Option<&crate::permissions::EffectivePermissions> {
         Some(self.repository.permissions())

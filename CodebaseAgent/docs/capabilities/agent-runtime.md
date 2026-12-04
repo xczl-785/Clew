@@ -128,19 +128,19 @@ AgentLimits 接受正数并发上限；Shared 调用可以真实重叠，空位�
 
 ### AR-010: Model context is assembled separately from History
 
-Agent的`model_instructions`仅返回编译时嵌入的`src/prompts/coding.md`；宿主能力/权限说明改由[World State](world-state.md)历史事实承接。当前`InstructionSnapshot`仍经独立`ModelRequest.instruction_context`携带。模型适配器将规则投影为对话History之前的user角色消息，保留来源、作用域和截断状态，不拼入基础system正文。普通采样、Skills准备、压缩候选、压缩器及恢复容量投影使用同一完整请求来源，计量不能省略规则或实际宿主状态正文。
+Agent 的 `model_instructions` 只给固定编码指令；权限和能力仍来自 [World State](world-state.md)。项目规则每个新任务轮冻结，规范和适配器容量均计入真正投影的正文。只在有效规则版本的位置单列 user 消息，不再前置拼接。冷恢复不能验证或重建旧规则时重新基线，不持久化规则正文，也不伪造用户提交。
 
-应用在Session装配时加载CBA全局规则与项目祖先链，ToolRegistry持有固定快照，`ToolExecutor::project_instructions`与权限上下文分离，父子工具包装转发同一接口。用户级`project_instructions.root_markers`和`fallback_filenames`分别配置项目发现根与备用规则文件名，候选顺序随快照提供给模型；全局候选仍固定。子方继承父方全局快照及发现策略，项目部分按自己的环境重新读取；发现、候选、预算及生效时机只由[项目规则契约](../contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)定义。主会话截断经本地Session元数据提供启动提示，该提示不写入History或Thread。子方创建或从Unloaded恢复时，成功工具结果的可选`instruction_truncation`携带有界来源诊断，沿现有Output和工具详情展示，不额外保证独立UI通知；无截断或已加载子方的普通followup结果保持原样。
+应用装配时准备合法来源及启动提示，ToolRegistry 仍和权限上下文分离。子方首轮沿用正在委派的父轮之全局快照并复验，后续用原宿主授权的应用目录重读；项目发现与作用域仍遵守[项目规则契约](../contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)。普通采样、显式 Skills、摘要与申请容量共用有效规则。子方创建或恢复的有界截断提示依旧走工具结果，不新增规则正文事件。
 
-History不保存基础instructions、规则快照或渲染后的user规则消息；显式checkpoint摘要作为非对话型替代上下文进入投影，而不是伪装成用户或助手消息。默认编码行为以[行为契约](../contracts/BEHAVIOR_CONTRACT.md#default-coding-behavior)为准；投影及确定性测试不等于真实模型已经遵守项目规则或完成任务验收。
+压缩摘要是非对话替代上下文。投影正确与确定性覆盖不等于真实模型遵守规则或完成任务验收。
 
 **Evidence**:
 - implementation: `src/agent/mod.rs` — `Agent::run_turn`, `Agent::model_instructions`; `src/prompts/coding.md`; `src/agent/skills.rs`; `src/agent/turn_context.rs`; `src/compaction.rs` — `ModelCompactor::compact`
 - implementation: `src/project_instructions.rs` — `InstructionSnapshot`, `load_global`, `load_project`, `GlobalInstructionSource`; `src/tools/mod.rs` — `ToolRegistry::with_global_instruction_source`, `ToolRegistry::with_project_instructions`
-- contract: `src/model/mod.rs` — `ModelRequest::with_instruction_context`, `ModelRequest::encoded_size_bytes`; `src/model/chat.rs`; `src/model/history_projection.rs` — `responses_request_input`
+- contract: `src/model/mod.rs` — `ModelRequest::project_rule_guidance`, `ModelRequest::encoded_size_bytes`; `src/model/chat.rs`; `src/model/history_projection.rs` — `responses_request_input`
 - test: `tests/model_tool_specs.rs` — `agent_supplies_the_same_instructions_and_tool_view_to_each_model_step`
 - tests: `tests/run_command.rs` — `editing_and_command_instructions_are_both_visible`; `tests/skills_runtime.rs` — `explicit_skill_capacity_check_includes_tool_instructions`; `tests/skills_compaction.rs` — `repeated_actual_compaction_preserves_clues_and_rereads_latest_body`（各次容量估算包含工具上下文）
-- tests: `src/model/history_projection_tests.rs` — `instruction_context_is_a_user_message_before_history_in_custom_and_sdk_requests`, `instruction_context_precedes_native_history_without_rewriting_call_output_pairs`, `instruction_context_counts_toward_canonical_and_wire_capacity`; `src/model/siwc/tests.rs` — `instruction_context_is_a_separate_user_message_for_native_responses`; `src/compaction.rs` — `instruction_context_survives_tool_free_compactor_request`
+- tests: `model::project_rule_projection_tests`, `model::prefix_wire_baseline`, `tests/project_rule_prefix_lifecycle.rs`; `src/model/siwc/tests.rs` 的原生回环规则预算和重放; `src/compaction.rs` 的规则投影及标准摘要边界
 - tests: `tests/instruction_discovery.rs` — `project_chain_is_root_to_cwd_without_expanding_workspace_write_access`, `nearest_marker_stops_discovery_and_git_pointer_file_is_a_marker`, `no_project_marker_loads_only_cwd`, `project_override_wins_even_when_empty_and_directories_are_not_candidates`, `global_override_is_preferred_but_empty_override_falls_back`, `shared_project_budget_marks_truncated_and_unread_sources_without_invalid_utf8`, `read_denial_stops_loading_without_falling_back_or_changing_permissions`
 - tests: `tests/project_instructions.rs` — `root_rules_reach_each_request_without_becoming_history_or_permission_facts`, `restored_session_uses_current_rules_instead_of_persisting_the_old_snapshot`, `invalid_text_is_rejected_and_project_budget_truncation_is_explicit`, `project_rules_obey_read_permissions_including_after_permissions_are_replaced`, `global_rules_precede_project_rules_and_children_inherit_the_applied_global_snapshot`, `inherited_global_rules_check_original_target_permissions_without_rereading_the_file`, `project_rules_count_toward_capacity_before_sampling`, `compaction_keeps_project_rules_outside_the_replaced_history`
 - tests: `src/model_runtime.rs` — `instruction_sources_apply_to_parent_child_and_reopened_sessions`, `instruction_sources_truncation_has_a_localized_visible_notice`; `src/tui.rs` — `instruction_sources_notice_is_visible_without_becoming_conversation_history`; `src/subagent_tools.rs` — `project_rules_survive_parent_and_child_tool_wrappers`（应用装配、本地提示与父子转发）
