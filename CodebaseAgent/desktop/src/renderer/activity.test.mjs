@@ -90,12 +90,13 @@ test("turn patch projection uses confirmed paths, bounded output and explicit sc
 });
 test("wait/retry status is observed, clears on new accepted output and terminal", () => {
   let s = fromWire(initial(), event(1, "turn_started"));
+  s = fromWire(s, event(2, "model_requested"));
   s = fromWire(
     s,
-    event(2, "model_retry_scheduled", { failed_attempt: 1, delay_millis: 500 }),
+    event(3, "model_retry_scheduled", { failed_attempt: 1, delay_millis: 500 }),
   );
   assert.equal(s.activityHint.kind, "retry_wait");
-  s = fromWire(s, event(3, "assistant_committed", { content: "ok" }));
+  s = fromWire(s, event(4, "assistant_committed", { content: "ok" }));
   assert.equal(s.activityHint, null);
 });
 

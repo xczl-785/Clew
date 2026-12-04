@@ -16,6 +16,7 @@
 
 | 主题 | 已有证据与下一项检查 |
 | --- | --- |
+| 运行状态可见性 | 已按 Rust→stdio→GUI/TUI 核对生命周期并修复 GUI 压缩/尝试投影与当前状态单槽；待 Windows 用户体验。 [矩阵、证据和边界](capabilities/evidence/desktop-runtime-status.md) |
 | GUI/TUI 行为对齐 | 普通发送/Queue/本地命令、执行和协作、设置、会话管理与界面语言按本轮边界交付。桌面保持单层原生编辑框并直接显示粘贴全文；TUI 折叠不受影响。 [入口、证据和未验证项](capabilities/evidence/desktop-tui-parity.md) |
 | 桌面布局与权限 | 视觉提交 `8e6380e` 已在主线。Windows 已以 Electron、Rust 和隔离模型覆盖权限确认、各会话独立保存、运行中切档和释放后恢复。真实用户布局与权限体验仍待确认。 [视觉验收点](capabilities/evidence/desktop-workbench-layout.md) · [桌面能力](capabilities/desktop-local.md) |
 | MCP 同会话刷新 | 旧 Thread 恢复、Custom Chat Completions 固定入口、回环审批和撤回已有确定性证据。官方 `gpt-6.1-sol` 的新增工具样本命中 1,856 个输入 token。该端点接受旧顶层工具的同名追加请求，但实际调用仍用旧参数。Agent Board 原对话、桌面/TUI 真实模型体验和其他端点缓存仍待验。 [当前 MCP 规则](capabilities/mcp-client.md#mcp-009-根会话在下一轮刷新) · [Windows STDIO 证据](capabilities/evidence/mcp-stdio.md#agent-board-参数校验) |

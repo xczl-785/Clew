@@ -43,7 +43,20 @@ export function elapsedLabel(ms: number, t: Translate = chinese): string {
         );
 }
 export type ActivityHint = {
-  kind: "thinking" | "tools" | "wait" | "retry_wait" | "retry";
+  kind:
+    | "thinking"
+    | "tools"
+    | "wait"
+    | "retry_wait"
+    | "retry"
+    | "compacting"
+    | "compacted"
+    | "compaction_failed"
+    | "committing"
+    | "request_failed";
+  // Scope for ordinary model attempts; compaction events have no StepId.
+  step?: number;
+  compaction?: boolean;
   attempt?: number;
   delayMs?: number;
 };
@@ -51,25 +64,58 @@ export function activityHintLabel(
   h: ActivityHint,
   t: Translate = chinese,
 ): string {
+  const phases: Partial<
+    Record<ActivityHint["kind"], [string, string, string]>
+  > = {
+    compacting: ["正在压缩上下文", "Compacting context", "正在壓縮上下文"],
+    compacted: [
+      "压缩完成，继续处理",
+      "Context compacted, continuing",
+      "壓縮完成，繼續處理",
+    ],
+    compaction_failed: [
+      "压缩失败，正在收尾",
+      "Compaction failed, finishing",
+      "壓縮失敗，正在收尾",
+    ],
+    committing: ["正在保存回复", "Committing response", "正在儲存回覆"],
+    request_failed: [
+      "模型请求失败，正在收尾",
+      "Model request failed, finishing",
+      "模型請求失敗，正在收尾",
+    ],
+  };
+  const phase = phases[h.kind];
+  if (phase) return t(...phase);
+  const prefix = h.compaction ? t("压缩：", "Compaction: ", "壓縮：") : "";
   if (h.kind === "thinking") return t("正在思考", "Thinking", "正在思考");
   if (h.kind === "tools")
     return t("正在处理工具", "Working with tools", "正在處理工具");
   if (h.kind === "wait")
-    return t(
-      "模型响应较慢，仍在等待",
-      "The model is taking longer to respond",
-      "模型回應較慢，仍在等待",
+    return (
+      prefix +
+      t(
+        "模型响应较慢，仍在等待",
+        "The model is taking longer to respond",
+        "模型回應較慢，仍在等待",
+      )
     );
   if (h.kind === "retry_wait")
-    return t(
-      `暂时无法响应，准备重试${h.attempt ? "（已尝试 " + h.attempt + " 次）" : ""}`,
-      `Temporarily unavailable. Preparing retry${h.attempt ? " after " + h.attempt + " attempts" : ""}`,
-      `暫時無法回應，準備重試${h.attempt ? "（已嘗試 " + h.attempt + " 次）" : ""}`,
+    return (
+      prefix +
+      t(
+        `暂时无法响应，准备重试${h.attempt ? "（已尝试 " + h.attempt + " 次）" : ""}`,
+        `Temporarily unavailable. Preparing retry${h.attempt ? " after " + h.attempt + " attempts" : ""}`,
+        `暫時無法回應，準備重試${h.attempt ? "（已嘗試 " + h.attempt + " 次）" : ""}`,
+      )
     );
-  return t(
-    `正在重试${h.attempt ? "（第 " + h.attempt + " 次）" : ""}`,
-    `Retrying${h.attempt ? " (attempt " + h.attempt + ")" : ""}`,
-    `正在重試${h.attempt ? "（第 " + h.attempt + " 次）" : ""}`,
+  return (
+    prefix +
+    t(
+      `正在重试${h.attempt ? "（第 " + h.attempt + " 次）" : ""}`,
+      `Retrying${h.attempt ? " (attempt " + h.attempt + ")" : ""}`,
+      `正在重試${h.attempt ? "（第 " + h.attempt + " 次）" : ""}`,
+    )
   );
 }
 export function patchView(

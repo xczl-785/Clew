@@ -4,10 +4,16 @@ use serde_json::{Value, json};
 
 pub(super) fn enrich_trace(data: &mut Value, event: &TraceEvent) {
     match event {
-        TraceEvent::ModelWaitThresholdReached { threshold_millis } => {
+        TraceEvent::ModelWaitThresholdReached { threshold_millis }
+        | TraceEvent::CompactionWaitThresholdReached { threshold_millis } => {
             data["threshold_millis"] = json!(threshold_millis)
         }
         TraceEvent::ModelRetryScheduled {
+            failed_attempt,
+            delay_millis,
+            ..
+        }
+        | TraceEvent::CompactionRetryScheduled {
             failed_attempt,
             delay_millis,
             ..
@@ -15,7 +21,8 @@ pub(super) fn enrich_trace(data: &mut Value, event: &TraceEvent) {
             data["failed_attempt"] = json!(failed_attempt);
             data["delay_millis"] = json!(delay_millis);
         }
-        TraceEvent::ModelRetryStarted { attempt } => data["attempt"] = json!(attempt),
+        TraceEvent::ModelRetryStarted { attempt }
+        | TraceEvent::CompactionRetryStarted { attempt } => data["attempt"] = json!(attempt),
         TraceEvent::ToolFinished { outcome, .. } => {
             data["outcome"] = json!(if *outcome == ToolOutcome::Success {
                 "success"
@@ -212,6 +219,34 @@ mod tests {
         assert!(page[2].get("turnKey").is_none());
         assert_eq!(page[2]["elapsedMs"], 420);
     }
+    #[test]
+    fn compaction_attempt_projection_carries_numbers_without_error_payloads() {
+        for (event, expected) in [
+            (
+                TraceEvent::CompactionWaitThresholdReached {
+                    threshold_millis: 30000,
+                },
+                json!({"threshold_millis":30000}),
+            ),
+            (
+                TraceEvent::CompactionRetryScheduled {
+                    failed_attempt: 1,
+                    kind: codebase_agent::ModelErrorKind::Unavailable,
+                    delay_millis: 1000,
+                },
+                json!({"failed_attempt":1,"delay_millis":1000}),
+            ),
+            (
+                TraceEvent::CompactionRetryStarted { attempt: 2 },
+                json!({"attempt":2}),
+            ),
+        ] {
+            let mut data = json!({});
+            enrich_trace(&mut data, &event);
+            assert_eq!(data, expected);
+        }
+    }
+
     #[test]
     fn trace_projection_exposes_only_selected_numbers() {
         let mut value = json!({"type":"model_retry_scheduled"});

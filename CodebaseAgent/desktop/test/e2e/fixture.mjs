@@ -93,7 +93,7 @@ export async function seedSearchTranscript(f, shard, header) {
 export const beforeText = "Before independent review.\n";
 export const afterText = "After independent review.\n";
 
-export async function newFixture({ scriptTurn } = {}) {
+export async function newFixture({ scriptTurn, scriptCompact } = {}) {
   const root = await realpath(
     await mkdtemp(path.join(process.env.CBA_QA_TMPDIR || tmpdir(), "cba-qa-")),
   );
@@ -237,6 +237,7 @@ export async function newFixture({ scriptTurn } = {}) {
           toolReply,
           ...(user === modelProbeQuestion ? { model: body.model } : {}),
         });
+        if ((!body.tools || body.tools.length === 0) && await scriptCompact?.({ body, res })) return;
         if (body.stream === false) {
           res.writeHead(200, { "Content-Type": "application/json" });
           res.end(

@@ -46,11 +46,6 @@
 .message-elapsed {
   margin-top: 8px;
 }
-.activity-runtime-hint {
-  font-size: 12px;
-  color: var(--muted);
-  margin: 10px 0;
-}
 .steer-pending-status {
   color: var(--muted);
   font-size: 12px;

@@ -7,12 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import type { Item } from "./session";
-import {
-  projectTurnWork,
-  activityHintLabel,
-  elapsedLabel,
-  type ActivityHint,
-} from "./activity";
+import { projectTurnWork, elapsedLabel } from "./activity";
 import { useI18n } from "./i18n";
 import "./activity.css";
 
@@ -208,14 +203,5 @@ function WorkGroup({
         ),
       )}
     </div>
-  );
-}
-
-export function RuntimeActivityHint({ hint }: { hint: ActivityHint }) {
-  const t = useI18n();
-  return (
-    <p className="activity-runtime-hint" role="status">
-      {activityHintLabel(hint, t)}
-    </p>
   );
 }

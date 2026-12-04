@@ -308,7 +308,7 @@ try {
   if (!baseline) {
     await by("new-thread").first().click();
     await send(interruptedWork);
-    const phase = timeline().locator(".activity-runtime-hint");
+    const phase = by("runtime-status");
     await phase.getByText("正在思考", { exact: true }).waitFor();
     await phase.getByText("模型响应较慢，仍在等待", { exact: true }).waitFor();
 
@@ -350,7 +350,7 @@ try {
       await phase.getByText("模型响应较慢，仍在等待", { exact: true }).count(),
       0,
     );
-    await phase.getByText("正在处理工具", { exact: true }).waitFor();
+    await phase.getByText("等待审批", { exact: true }).waitFor();
     assert.equal(await summary().count(), 1);
     assert.equal(
       await summary().getByText("4 项操作", { exact: true }).count(),

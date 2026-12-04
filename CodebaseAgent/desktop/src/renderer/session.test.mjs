@@ -569,7 +569,7 @@ test("GUI phase follows actual sampling, handoff to tools, new sampling and term
     [6, "model_wait_threshold", "wait"],
     [7, "tool_started", "tools"],
     [8, "model_requested", "thinking"],
-    [9, "model_returned_final_answer", undefined],
+    [9, "model_returned_final_answer", "committing"],
     [10, "turn_finishing", undefined],
   ]) {
     s = fromWire(s, wire(n, type));

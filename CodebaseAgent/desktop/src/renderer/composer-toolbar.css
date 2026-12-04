@@ -244,3 +244,20 @@
     max-width: 50px;
   }
 }
+
+/* Current runtime status stays reachable while the transcript is scrolled. */
+.composer-toolbar .compose-phase {
+  overflow: hidden;
+}
+.composer-toolbar .compose-phase > span:first-child {
+  flex-shrink: 0;
+}
+.composer-toolbar .compose-phase > .compose-phase-text {
+  width: auto;
+  height: auto;
+  min-width: 0;
+  border-radius: 0;
+  background: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

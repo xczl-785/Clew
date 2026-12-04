@@ -1,6 +1,10 @@
 import type { Entry } from "../shared";
 import type { PatchDetails, ToolActivity } from "../transcript-facts";
-import type { ActivityHint } from "./activity.ts";
+import {
+  activityHintLabel,
+  type ActivityHint,
+  type Translate,
+} from "./activity.ts";
 // The renderer is an observer, not an execution/persistence authority.
 // A successful command response is not a new transcript entry.
 export type Item = {
@@ -51,6 +55,7 @@ type SteerPlacement = {
 export type Live = {
   thread: string;
   activityHint: ActivityHint | null;
+  stopping: boolean;
   answerId: string | null;
   turn: number | null;
   status: "idle" | "running" | "finishing" | "closed";
@@ -76,6 +81,7 @@ export type Live = {
 export const initial = (): Live => ({
   thread: "",
   activityHint: null,
+  stopping: false,
   answerId: null,
   turn: null,
   status: "idle",
@@ -261,6 +267,7 @@ export function fromWire(s: Live, input: unknown): Live {
     return {
       ...s,
       status: "closed",
+      stopping: false,
       steerPlacements: committedSteers(s),
       activityHint: null,
       turn: null,
@@ -330,6 +337,38 @@ export function fromWire(s: Live, input: unknown): Live {
     (e.session !== s.observedModel.session || turn !== s.observedModel.turn)
   )
     return seq > 0 ? { ...s, lastSeq: seq } : s;
+  // These Trace phase/terminal facts are scoped; delivery, preview, child and
+  // unscoped turn_result receipts keep their existing independent contracts.
+  const phaseEvent = [
+    "model_requested",
+    "model_wait_threshold",
+    "model_retry_scheduled",
+    "model_retry_started",
+    "model_returned_tool_calls",
+    "model_returned_final_answer",
+    "model_failed",
+    "compaction_started",
+    "compaction_wait_threshold",
+    "compaction_retry_scheduled",
+    "compaction_retry_started",
+    "compaction_succeeded",
+    "compaction_failed",
+  ].includes(t);
+  const terminalEvent = [
+    "turn_finishing",
+    "turn_completed",
+    "turn_cancelled",
+    "turn_failed",
+  ].includes(t);
+  if (
+    terminalEvent &&
+    s.observedModel &&
+    txt(e.session) &&
+    (e.session !== s.observedModel.session || turn !== s.observedModel.turn)
+  )
+    return seq > 0 ? { ...s, lastSeq: seq } : s;
+  if (phaseEvent && !matchingLiveTurn(s, e, seq))
+    return seq > 0 ? { ...s, lastSeq: seq } : s;
   let next = s;
   if (seq > 0) next = { ...s, lastSeq: seq, thread: txt(e.thread) || s.thread };
   const append = (it: Item): Live => ({
@@ -369,6 +408,7 @@ export function fromWire(s: Live, input: unknown): Live {
       return {
         ...next,
         status: "running",
+        stopping: false,
         steerPlacements: committedSteers(s),
         answerId: null,
         activityHint: null,
@@ -419,6 +459,15 @@ export function fromWire(s: Live, input: unknown): Live {
       return {
         ...next,
         contextCompaction: { ...scope, active: t === "compaction_started" },
+        activityHint: {
+          kind:
+            t === "compaction_started"
+              ? "compacting"
+              : t === "compaction_succeeded"
+                ? "compacted"
+                : "compaction_failed",
+          compaction: true,
+        },
         // The pre-compaction measurement describes an earlier assembled input.
         // Success and failure are phase signals, not replacement measurements.
         contextMeasurement: null,
@@ -459,44 +508,81 @@ export function fromWire(s: Live, input: unknown): Live {
             : null),
       };
     }
+    case "compaction_wait_threshold":
+    case "compaction_retry_scheduled":
+    case "compaction_retry_started":
     case "model_wait_threshold":
-      return { ...next, activityHint: { kind: "wait" } };
     case "model_retry_scheduled":
+    case "model_retry_started": {
+      const compaction = t.startsWith("compaction_");
+      const hint = s.activityHint;
+      if (
+        compaction
+          ? !s.contextCompaction?.active
+          : !hint ||
+            hint.compaction ||
+            hint.step !== (Number.isSafeInteger(e.step) ? e.step : undefined) ||
+            !["thinking", "wait", "retry_wait", "retry"].includes(hint.kind)
+      )
+        return next;
+      // The runtime emits the once-per-request threshold during backoff too.
+      // It is not a new attempt and must not replace the more specific phase.
+      if (t.endsWith("wait_threshold") && hint?.kind === "retry_wait")
+        return next;
       return {
         ...next,
         activityHint: {
-          kind: "retry_wait",
+          kind: t.endsWith("wait_threshold")
+            ? "wait"
+            : t.endsWith("retry_scheduled")
+              ? "retry_wait"
+              : "retry",
+          compaction,
+          step: compaction ? undefined : hint?.step,
           attempt: Number.isSafeInteger(e.failed_attempt)
             ? (e.failed_attempt as number)
-            : undefined,
+            : Number.isSafeInteger(e.attempt)
+              ? (e.attempt as number)
+              : undefined,
           delayMs: Number.isSafeInteger(e.delay_millis)
             ? (e.delay_millis as number)
             : undefined,
         },
       };
-    case "model_retry_started":
+    }
+    case "model_requested": {
+      const step = Number.isSafeInteger(e.step)
+        ? (e.step as number)
+        : undefined;
+      if (
+        s.contextCompaction?.active ||
+        (step !== undefined &&
+          s.activityHint?.step !== undefined &&
+          step < s.activityHint.step)
+      )
+        return next;
+      return { ...next, activityHint: { kind: "thinking", step } };
+    }
+    case "model_returned_tool_calls":
+    case "model_returned_final_answer":
+    case "model_failed":
+      if (
+        s.contextCompaction?.active ||
+        (s.activityHint?.step !== undefined && s.activityHint.step !== e.step)
+      )
+        return next;
       return {
         ...next,
         activityHint: {
-          kind: "retry",
-          attempt: Number.isSafeInteger(e.attempt)
-            ? (e.attempt as number)
-            : undefined,
+          kind:
+            t === "model_returned_tool_calls"
+              ? "tools"
+              : t === "model_returned_final_answer"
+                ? "committing"
+                : "request_failed",
+          step: Number.isSafeInteger(e.step) ? (e.step as number) : undefined,
         },
       };
-    case "model_requested":
-      return {
-        ...next,
-        activityHint: next.status === "running" ? { kind: "thinking" } : null,
-      };
-    case "model_returned_tool_calls":
-      return {
-        ...next,
-        activityHint: next.status === "running" ? { kind: "tools" } : null,
-      };
-    case "model_returned_final_answer":
-    case "model_failed":
-      return { ...next, activityHint: null };
     case "assistant_committed":
       return {
         ...append({ id: "e" + seq, kind: "assistant", text: txt(e.content) }),
@@ -556,8 +642,15 @@ export function fromWire(s: Live, input: unknown): Live {
       return {
         ...next,
         activityHint:
-          t === "tool_started" && next.status === "running"
-            ? { kind: "tools" }
+          t === "tool_started" &&
+          next.status === "running" &&
+          !next.contextCompaction?.active
+            ? {
+                kind: "tools",
+                step: Number.isSafeInteger(e.step)
+                  ? (e.step as number)
+                  : undefined,
+              }
             : next.activityHint,
         messages: next.messages.map((it) =>
           it.id === key && it.activity && it.detail === undefined
@@ -607,6 +700,7 @@ export function fromWire(s: Live, input: unknown): Live {
       return {
         ...next,
         status: "idle",
+        stopping: false,
         steerPlacements: committedSteers(s),
         activityHint: null,
         turn: null,
@@ -642,6 +736,7 @@ export function fromWire(s: Live, input: unknown): Live {
         ...next,
         messages,
         status: "idle",
+        stopping: false,
         steerPlacements: committedSteers(s),
         activityHint: null,
         turn: null,
@@ -731,6 +826,29 @@ export function forget(id: string) {
 export function frame(id: string, value: unknown) {
   put(id, fromWire(live(id), value));
 }
+// Called only after the exact interrupt RPC was accepted, never from model
+// text. A late acknowledgement cannot mark the next turn or an ended one.
+export function stopAccepted(s: Live, turn: number): Live {
+  return (s.status === "running" || s.status === "finishing") && s.turn === turn
+    ? { ...s, stopping: true }
+    : s;
+}
+
+/** One current, connection-owned status slot. Tool/child cards keep their own
+ * parallel facts; terminal outcomes remain in their existing result surfaces. */
+export function runtimeStatusLabel(
+  s: Live,
+  t: Translate = (zh) => zh,
+): string | null {
+  if (s.status !== "running" && s.status !== "finishing") return null;
+  if (s.asks.length) return t("等待审批", "Awaiting approval", "等待核准");
+  if (s.stopping) return t("正在停止", "Stopping", "正在停止");
+  if (s.status === "finishing") return t("正在收尾", "Finishing", "正在收尾");
+  return s.activityHint
+    ? activityHintLabel(s.activityHint, t)
+    : t("运行中", "Running", "執行中");
+}
+
 export function statusLabel(s: Live) {
   return s.asks.length
     ? "待审批"

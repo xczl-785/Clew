@@ -6,7 +6,7 @@ import {
 } from "./image-drafts";
 import { HistoryImages, ImageDraftStrip, imageError } from "./ImageAttachments";
 import { composerCopy } from "./composer-copy";
-import { ActivityRows, RuntimeActivityHint } from "./ActivityRows";
+import { ActivityRows } from "./ActivityRows";
 import { SessionSearch } from "./SessionSearch";
 import { applyLanguage, tr, translate, useLanguage } from "./i18n";
 import React, {
@@ -89,6 +89,8 @@ import {
 } from "./thread-catalog";
 import {
   frame,
+  runtimeStatusLabel,
+  stopAccepted,
   live,
   onBadge,
   put,
@@ -506,13 +508,7 @@ function Conversation({
         : s.outcome === "本轮失败"
           ? "failed"
           : "normal";
-  const activePhase = s.asks.length
-    ? composerCopy("等待审批")
-    : s.status === "finishing"
-      ? composerCopy("正在收尾")
-      : s.contextCompaction?.active
-        ? composerCopy("正在压缩上下文")
-        : undefined;
+  const activePhase = runtimeStatusLabel(s, translate);
   const permissionThread = v?.tid || s.thread || undefined;
   const permissionSession = hasOwner ? v?.sid : undefined;
   const permissionKey = lockedHistory
@@ -723,7 +719,12 @@ function Conversation({
     event?.preventDefault();
     if (drawerOpen || !canStop || !v?.sid || s.turn === null) return;
     pauseQueue(v.sid);
-    void api.interrupt(v.sid, s.turn).catch((e) => showErr(apiError(e)));
+    const sid = v.sid,
+      turn = s.turn;
+    void api
+      .interrupt(sid, turn)
+      .then(() => put(sid, stopAccepted(live(sid), turn)))
+      .catch((e) => showErr(apiError(e)));
   };
   const send = () => {
     if (drawerOpen) return;
@@ -1101,7 +1102,6 @@ function Conversation({
                 }
                 render={(m, hideElapsed) => renderItem(m, m.id, hideElapsed)}
               />
-              {s.activityHint && <RuntimeActivityHint hint={s.activityHint} />}
               {s.process && (
                 <article className="message process preview">
                   <Rich text={s.process} />
@@ -1627,9 +1627,11 @@ function Conversation({
                           className="compose-phase"
                           role="status"
                           data-state={state}
+                          data-testid="runtime-status"
+                          title={activePhase}
                         >
                           <span aria-hidden="true" />
-                          {activePhase}
+                          <span className="compose-phase-text">{activePhase}</span>
                         </span>
                       )}
                     </>
