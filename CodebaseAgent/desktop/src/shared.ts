@@ -456,6 +456,8 @@ export type WorkspaceTabInfo = {
   problem?: string;
   operable?: boolean;
 };
+export type WorkspaceLineStatus =
+  "presented" | "line_unavailable" | "not_presented";
 export type WorkspaceReceipt = {
   status:
     | "opened"
@@ -472,6 +474,7 @@ export type WorkspaceReceipt = {
   reused?: boolean;
   snapshot_preserved?: true;
   presentation_reason?: string;
+  line_status?: WorkspaceLineStatus;
   selected_tab_id: string | null;
   panel_visible: boolean;
   tabs: WorkspaceTabInfo[];

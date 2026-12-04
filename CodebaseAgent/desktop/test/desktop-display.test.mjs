@@ -223,7 +223,12 @@ test("a window hidden after presenting cannot acknowledge visible activation", a
     kind: "workspace",
     action: { action: "activate", tab_id: "selected-file" },
   });
-  f.request(2, { kind: "file", path: "README.md", presentation: "show" });
+  f.request(2, {
+    kind: "file",
+    path: "README.md",
+    line: 1,
+    presentation: "show",
+  });
   f.request(3, { kind: "changes" });
   await f.tick();
   const visible = {
@@ -240,7 +245,13 @@ test("a window hidden after presenting cannot acknowledge visible activation", a
     [3, "opened"],
   ])
     assert(
-      await f.owner.acknowledge(id, { workspace: { ...visible, status } }),
+      await f.owner.acknowledge(id, {
+        workspace: {
+          ...visible,
+          status,
+          ...(id === 2 ? { line_status: "presented" } : {}),
+        },
+      }),
     );
   assert.deepEqual(
     f.receipts.map(({ outcome }) => outcome.workspace),
@@ -256,6 +267,7 @@ test("a window hidden after presenting cannot acknowledge visible activation", a
         status: "opened",
         panel_visible: false,
         presentation_reason: "window_not_visible",
+        line_status: "not_presented",
       },
       { ...visible, status: "opened", panel_visible: false },
     ],

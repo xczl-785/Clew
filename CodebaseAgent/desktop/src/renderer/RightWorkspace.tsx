@@ -490,6 +490,7 @@ export function useRightWorkspace(scope: string) {
       return {
         tab_id: registered.tabId ?? registered.id,
         reused: reused || registered.id !== page.id,
+        sourceRequest: page.kind === "file" ? page.jump?.request : undefined,
       };
     },
     toggleFolder: (path: string) =>

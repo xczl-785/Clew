@@ -24,3 +24,5 @@ Mac ARM64 实测：文件工作区 4 组、文件宿主 3 组；已有右侧工�
 同一脚本在 macOS ARM64 用实际 Electron 与 Rust 侧车验证：非 Git 目录、同名中文路径选择、Markdown 指定行实际进入视窗并复用标签、CRLF/空行/末行、无效与越界、不能定位的格式、缺失与根外符号链接、窄宽窗及输入草稿保留。该组无网络请求、文件未改。未验证原生 Windows。
 
 `node test/e2e/workspace-source-line-receipt-check.mjs` 覆盖桌面 Agent 先开工作区内文件、读回 `ready`、再凭原标签 ID 调用 `workspace_control.activate` 定位。旧版在五行文件的第 5 行也回 `line_unavailable`；macOS ARM64 同源 Electron/Rust 红绿复验了 LF/CRLF、首行/末行、切回已有标签、Markdown 源码实际滚动、磁盘变化、无效行不换页，以及外部快照既有路径。已保留末行高亮和 Markdown 滚动截图；原生 Windows 待复验。
+
+同一受控 Mac Electron/Rust 路径也验证直接 `open_in_cba(file,line)` 的回执。新开首行与同 ID 复用末行实际高亮才回 `line_status:presented`；越界和图片正常打开但回 `line_unavailable`。后台待看文件仍未载入；合成隐藏行标记、暂缓原预览 IPC 时分别如实报告未呈现和仍在加载。释放夹具 IPC 后仍走原有一次真实读取和定位，未将异步后的结果补写到旧回执。Windows 原生、实际仓库和真实模型自主选用仍待验。
