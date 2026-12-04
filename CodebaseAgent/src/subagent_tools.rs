@@ -544,6 +544,7 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
                         arguments,
                         &context,
                         self.repository_tools.effective_permissions(),
+                        self.repository_tools.approval_session(),
                         cancellation,
                     )
                 },

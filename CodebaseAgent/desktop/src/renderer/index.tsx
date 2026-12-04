@@ -2144,6 +2144,7 @@ function App() {
     let status: WorkspaceReceipt["status"] = "opened";
     let tab_id: string | undefined;
     let reused: boolean | undefined;
+    let snapshotPreserved: true | undefined;
     if (target.kind === "workspace") {
       const action = target.action;
       status = "queried";
@@ -2189,6 +2190,12 @@ function App() {
       );
       tab_id = browser.id;
       reused = browser.reused;
+    } else if (target.kind === "external_file") {
+      if (!notice.workspaceScope || running.stopping)
+        return "client_unavailable";
+      const opened = workspace.openAgentExternal(owner, target, mayPresent());
+      if (!opened) status = "snapshot_limit";
+      else ({ tab_id, reused, snapshot_preserved: snapshotPreserved } = opened);
     } else {
       const opened = workspace.openDisplay(owner, target, notice, mayPresent());
       tab_id = opened.tab_id;
@@ -2234,6 +2241,7 @@ function App() {
         ...(reason ? { presentation_reason: reason } : {}),
         ...(tab_id ? { tab_id } : {}),
         ...(reused === undefined ? {} : { reused }),
+        ...(snapshotPreserved ? { snapshot_preserved: true } : {}),
         ...snapshot,
       },
     };

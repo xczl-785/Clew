@@ -249,3 +249,27 @@ test("a window hidden after presenting cannot acknowledge visible activation", a
     ],
   );
 });
+
+test("an external snapshot needs the live manual input and cannot be claimed after Stop", async () => {
+  const file = {
+    kind: "external_file",
+    snapshot_id: "a".repeat(64),
+    snapshot: {
+      name: "报告 记录.log",
+      preview: { kind: "text", text: "synthetic log", size: 13 },
+    },
+  };
+  const f = fixture();
+  f.emit({ type: "turn_started", task_input_id: "real-current-input" });
+  f.request(1, file, { task_input_id: "some-other-input" });
+  await f.tick();
+  assert.deepEqual(f.notices, []);
+  assert.equal(f.receipts.at(-1).outcome, "client_unavailable");
+  f.request(2, file, { task_input_id: "real-current-input" });
+  await f.tick();
+  assert.equal(f.notices.length, 1);
+  assert.equal(f.notices[0].target.snapshot.name, file.snapshot.name);
+  f.owner.cancel(1);
+  assert.equal(f.owner.claim(2), false);
+  assert.equal(f.receipts.at(-1).outcome, "client_unavailable");
+});

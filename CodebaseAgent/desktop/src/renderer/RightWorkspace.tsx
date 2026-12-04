@@ -54,6 +54,8 @@ type Page = (
       id: string;
       kind: "external_file";
       snapshot: WorkspaceFileSnapshot;
+      agentSnapshotId?: string;
+      snapshotRevision?: number;
       jump?: FileLineJump;
     }
   | { id: string; kind: "terminal"; terminal: TerminalTab; number: number }
@@ -218,6 +220,69 @@ export function useRightWorkspace(scope: string) {
       );
       return true;
     },
+    openAgentExternal(
+      owner: string,
+      target: Extract<DesktopDisplayTarget, { kind: "external_file" }>,
+      present: boolean,
+    ) {
+      const old = states.current[owner] ?? initial;
+      const existing = old.items.find(
+        (page): page is Extract<Page, { kind: "external_file" }> =>
+          page.kind === "external_file" &&
+          page.agentSnapshotId === target.snapshot_id,
+      );
+      if (!existing && !externalCapacity()) return;
+      const prior = existing?.snapshot.preview;
+      const nextPreview = target.snapshot.preview;
+      const changed =
+        !prior ||
+        existing?.snapshot.name !== target.snapshot.name ||
+        prior.size !== nextPreview.size ||
+        prior.kind !== nextPreview.kind ||
+        ("text" in prior &&
+          "text" in nextPreview &&
+          prior.text !== nextPreview.text) ||
+        ("data" in prior &&
+          "data" in nextPreview &&
+          prior.data !== nextPreview.data);
+      const preserve =
+        !!existing && !present && owner === scope && old.active === existing.id;
+      const page: Page = {
+        id: existing?.id ?? crypto.randomUUID(),
+        kind: "external_file",
+        snapshot: target.snapshot,
+        agentSnapshotId: target.snapshot_id,
+        snapshotRevision: (existing?.snapshotRevision ?? 0) + (changed ? 1 : 0),
+        ...(target.line && !preserve
+          ? { jump: { line: target.line, request: ++lineRequest.current } }
+          : {}),
+      };
+      update((old) => {
+        const next = insert(
+          present ? { ...old, active: undefined } : old,
+          page,
+          true,
+        );
+        if (existing && !preserve && (changed || page.jump)) {
+          next.items = next.items.map((item) =>
+            item.id === page.id ? { ...page, tabId: item.tabId } : item,
+          );
+          if (changed) {
+            next.content = { ...next.content };
+            delete next.content[page.id];
+          }
+        }
+        return next;
+      }, owner);
+      const tab = states.current[owner].items.find(
+        (item) => item.id === page.id,
+      )!;
+      return {
+        tab_id: tab.tabId ?? tab.id,
+        reused: !!existing,
+        ...(changed && preserve ? { snapshot_preserved: true as const } : {}),
+      };
+    },
     activate(owner: string, id: string, line?: number) {
       const old = states.current[owner];
       const page = old?.items.find((p) => (p.tabId ?? p.id) === id);
@@ -325,7 +390,10 @@ export function useRightWorkspace(scope: string) {
       }),
     openDisplay(
       owner: string,
-      target: Exclude<DesktopDisplayTarget, { kind: "web" | "workspace" }>,
+      target: Exclude<
+        DesktopDisplayTarget,
+        { kind: "web" | "workspace" | "external_file" }
+      >,
       originalTurn: { session: string; turn: number },
       present: boolean,
     ) {
@@ -988,6 +1056,7 @@ export function RightWorkspace({
             />
           ) : p.kind === "external_file" ? (
             <WorkspaceExternalFileView
+              key={p.id + ":" + (p.snapshotRevision ?? 0)}
               snapshot={p.snapshot}
               jump={p.jump}
               active={open && workspace.active === p.id && !drawerOpen}
