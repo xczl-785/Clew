@@ -11,9 +11,9 @@ import { newFixture } from "./fixture.mjs";
 assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
 const evidence = process.env.CBA_QA_EVIDENCE_DIR;
-const open = (path) => ({
+const open = (path, line, presentation = "show") => ({
   name: "open_in_cba",
-  args: { kind: "file", path, presentation: "show" },
+  args: { kind: "file", path, line, presentation },
 });
 const activate = (tab_id, line) => ({
   name: "workspace_control",
@@ -80,6 +80,9 @@ try {
     "五行 CRLF.txt",
     "阅读报告.md",
     "unsupported.pdf",
+    "picture.png",
+    "background only.txt",
+    "delayed source.txt",
   ];
   const external = path.join(f.root, "external-reference.txt");
   const marked = "Fixture source marker";
@@ -101,6 +104,15 @@ try {
     writeFile(path.join(f.repo, named[1]), crlf.join("\r\n") + "\r\n"),
     writeFile(path.join(f.repo, named[2]), markdown),
     writeFile(path.join(f.repo, named[3]), "Synthetic unsupported file."),
+    writeFile(
+      path.join(f.repo, named[4]),
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z1D/HwAF/gJ+XplHqgAAAABJRU5ErkJggg==",
+        "base64",
+      ),
+    ),
+    writeFile(path.join(f.repo, named[5]), marked + " background"),
+    writeFile(path.join(f.repo, named[6]), marked + " delayed"),
     writeFile(external, marked + " external"),
   ]);
   const cfgPath = path.join(f.home, ".cba", "config.json");
@@ -116,8 +128,8 @@ try {
     assert.equal(r.selected_tab_id, id);
     assert.equal(r.panel_visible, true);
   };
-  const applied = async (r, id, line, text) => {
-    shown(r, id);
+  const applied = async (r, id, line, text, status) => {
+    shown(r, id, status);
     const marker = source().locator('[data-source-line="' + line + '"]');
     await marker.waitFor();
     assert.equal(await marker.textContent(), text);
@@ -141,6 +153,75 @@ try {
     );
     return geometry;
   };
+  let directId, picture, cover;
+  const direct = add(
+    "QA open source lines directly and distinguish real position from opening",
+    open(named[0], 1),
+    async (r) => {
+      directId = r.tab_id;
+      assert.equal(r.line_status, "presented", JSON.stringify(r));
+      await applied(r, directId, 1, lf[0], "opened");
+      return open(named[0], 5);
+    },
+    async (r) => {
+      assert.equal(r.reused, true);
+      assert.equal(r.line_status, "presented");
+      await applied(r, directId, 5, lf[4], "opened");
+      if (evidence)
+        await page.screenshot({
+          path: path.join(evidence, "direct-last-line.png"),
+        });
+      return open(named[0], 999);
+    },
+    async (r) => {
+      shown(r, directId, "opened");
+      assert.equal(r.line_status, "line_unavailable");
+      await pane().locator(".workspace-file-line-status").waitFor();
+      return open(named[4], 1);
+    },
+    async (r) => {
+      picture = r.tab_id;
+      shown(r, picture, "opened");
+      assert.equal(r.line_status, "line_unavailable");
+      await pane().locator(".workspace-file-image:visible").waitFor();
+      return open(named[5], 1, "background");
+    },
+    async (r) => {
+      assert.equal(r.status, "opened");
+      assert.equal(r.line_status, "not_presented");
+      assert.equal(r.selected_tab_id, picture);
+      assert.equal(find(r, r.tab_id)?.content_state, "unloaded");
+      cover = await page.addStyleTag({
+        content: "[data-source-line] { display: none !important; }",
+      });
+      return open(named[0], 1);
+    },
+    async (r) => {
+      shown(r, directId, "opened");
+      assert.equal(
+        r.line_status,
+        "not_presented",
+        "a DOM marker that is not visible is not success",
+      );
+      await cover.evaluate((el) => el.remove());
+      return open(named[6], 1);
+    },
+    async (r) => {
+      shown(r, r.tab_id, "opened");
+      assert.equal(r.line_status, "not_presented");
+      assert.equal(find(r, r.tab_id)?.content_state, "loading");
+      // Release the original fixture IPC only after the real tool has replied.
+      // Reading/layout use the production handler once it receives control.
+      assert.equal(
+        await app.evaluate(() => globalThis.qaReleaseLinePreview()),
+        1,
+      );
+      await source()
+        .getByText(marked + " delayed")
+        .waitFor();
+      await source().locator('[data-source-line="1"]').waitFor();
+    },
+  );
   const openReady = add(
     "QA open the five-line worktree file before requesting a line",
     open(named[0]),
@@ -279,8 +360,27 @@ try {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await app.evaluate(
-    ({ app, BrowserWindow, dialog }, { userData, repo }) => {
+    ({ app, BrowserWindow, dialog, ipcMain }, { userData, repo, delayed }) => {
       if (app.getPath("userData") !== userData) throw Error("Not isolated");
+      const channel = "cba:workspaceFilesPreview";
+      const original = ipcMain._invokeHandlers.get(channel);
+      if (!original)
+        throw Error("Fixture could not find the actual preview route");
+      let release,
+        reads = 0;
+      const held = new Promise((done) => (release = done));
+      globalThis.qaReleaseLinePreview = () => {
+        release();
+        return reads;
+      };
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, async (event, project, source) => {
+        if (source === delayed) {
+          reads++;
+          await held;
+        }
+        return original(event, project, source);
+      });
       const win = BrowserWindow.getAllWindows()[0];
       win.setContentSize(1320, 810);
       win.show();
@@ -291,11 +391,17 @@ try {
         return { filePaths: [repo], canceled: false };
       };
     },
-    { userData: f.userData, repo: f.repo },
+    { userData: f.userData, repo: f.repo, delayed: named[6] },
   );
   await page.getByTestId("project-open").click();
   await page.locator(".nav-project-row[aria-current=true]").waitFor();
-  for (const name of [openReady, active, switchBack, negativeAndExternal]) {
+  for (const name of [
+    direct,
+    openReady,
+    active,
+    switchBack,
+    negativeAndExternal,
+  ]) {
     await page.getByTestId("composer-input").fill(name);
     await page.getByTestId("send").click();
     await page.getByTestId("composer-input").focus();

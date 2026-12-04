@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DesktopDisplayOwner } from "../src/main/desktop-display.ts";
+import {
+  agentReadingAddress,
+  allowedPreviewRequest,
+  ordinaryPublicLink,
+} from "../src/main/browser-preview-url.ts";
 
 function fixture(verify = async () => true) {
   let valid = true,
@@ -223,7 +228,12 @@ test("a window hidden after presenting cannot acknowledge visible activation", a
     kind: "workspace",
     action: { action: "activate", tab_id: "selected-file" },
   });
-  f.request(2, { kind: "file", path: "README.md", presentation: "show" });
+  f.request(2, {
+    kind: "file",
+    path: "README.md",
+    line: 1,
+    presentation: "show",
+  });
   f.request(3, { kind: "changes" });
   await f.tick();
   const visible = {
@@ -240,7 +250,13 @@ test("a window hidden after presenting cannot acknowledge visible activation", a
     [3, "opened"],
   ])
     assert(
-      await f.owner.acknowledge(id, { workspace: { ...visible, status } }),
+      await f.owner.acknowledge(id, {
+        workspace: {
+          ...visible,
+          status,
+          ...(id === 2 ? { line_status: "presented" } : {}),
+        },
+      }),
     );
   assert.deepEqual(
     f.receipts.map(({ outcome }) => outcome.workspace),
@@ -256,6 +272,7 @@ test("a window hidden after presenting cannot acknowledge visible activation", a
         status: "opened",
         panel_visible: false,
         presentation_reason: "window_not_visible",
+        line_status: "not_presented",
       },
       { ...visible, status: "opened", panel_visible: false },
     ],
@@ -390,4 +407,67 @@ test("local page bytes stay in the matching main-process offer until claimed onc
   assert.deepEqual(f.receipts, [{ id, outcome: "client_unavailable" }]);
   assert.equal(f.owner.takeLocalPage(id), null);
   assert(!JSON.stringify(f.receipts).includes("MODEL_MUST_NOT"));
+});
+
+test("ordinary presentation selectors and documentation settings are admitted without credential routes", async () => {
+  const f = fixture();
+  f.start();
+  const valid = [
+    "http://localhost:5163/preview?theme=dark",
+    "http://127.0.0.1:5163/components?layout=grid&locale=zh-CN&page=2",
+    "https://example.org/docs/settings",
+    "https://example.org/reference/editor/settings?lang=en",
+  ];
+  const denied = [
+    "http://localhost:5163/preview?token=fixture",
+    "http://localhost:5163/preview?next=https%3A%2F%2Fexample.org",
+    "http://localhost:5163/preview?theme=https%3A%2F%2Fexample.org",
+    "http://localhost:5163/preview?theme=light&theme=dark",
+    "http://localhost:5163/preview?theme=dark;token=fixture",
+    "https://example.org/account/settings",
+    "https://example.org/docs/settings/tokens",
+    "https://example.org/settings",
+    "https://192.168.1.6/docs/settings",
+  ];
+  [...valid, ...denied].forEach((url, i) =>
+    f.request(i + 1, { kind: "web", url }),
+  );
+  await f.tick();
+  assert.deepEqual(
+    f.checks.map(({ url }) => url),
+    valid,
+  );
+  for (const url of valid) {
+    assert.equal(
+      agentReadingAddress(url),
+      null,
+      "refresh and capture remain strict",
+    );
+    assert.equal(ordinaryPublicLink(url, "https://example.org"), null);
+  }
+  assert.equal(allowedPreviewRequest(valid[0], "public"), null);
+  assert.equal(f.receipts.length, denied.length);
+  assert(
+    f.receipts.every(({ outcome }) => outcome === "browser_target_blocked"),
+  );
+});
+
+test("opening does not narrow addresses that already pass the original strict rule", async () => {
+  const f = fixture();
+  f.start();
+  const formerlyEligible = [
+    "https://example.org/docs/permissions",
+    "https://example.org/docs/relative%2520paths",
+  ];
+  const stillDenied = "https://example.org/docs/permissions?lang=en";
+  for (const url of formerlyEligible) assert(agentReadingAddress(url));
+  [...formerlyEligible, stillDenied].forEach((url, i) =>
+    f.request(i + 1, { kind: "web", url }),
+  );
+  await f.tick();
+  assert.deepEqual(
+    f.checks.map(({ url }) => url),
+    formerlyEligible,
+  );
+  assert.deepEqual(f.receipts, [{ id: 3, outcome: "browser_target_blocked" }]);
 });

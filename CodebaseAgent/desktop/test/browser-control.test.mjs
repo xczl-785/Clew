@@ -73,16 +73,17 @@ function scenario(run) {
       connection,
     );
   }
-  const start = (targets = [target], input = "") => {
-    assert.equal(
-      control.beginTurn(
-        new DesktopTaskSource("a", "p", "view A", "manual-a", "thread-a"),
-        targets,
-        input,
-      ),
-      true,
+  const start = (targets = [target]) => {
+    const task = new DesktopTaskSource(
+      "a",
+      "p",
+      "view A",
+      "manual-a",
+      "thread-a",
     );
+    assert.equal(control.beginTurn(task, targets), true);
     send("turn_started");
+    return task;
   };
   return {
     start,
@@ -641,12 +642,8 @@ test("refresh uses the observed tab and reports dispatch separately from readbac
   assert.equal(f.replies.at(-1).outcome.status, "observe_first");
 });
 
-test("local screenshot requires original user's exact origin and keeps PNG off result metadata", async () => {
-  for (const userInput of [
-    "Inspect the page",
-    "Inspect http://127.0.0.1:3902/app",
-    "Inspect http://127.0.0.1:3901/app",
-  ]) {
+test("local screenshot uses the same active host task and keeps PNG off result metadata", async () => {
+  for (const freshGuest of [false, true]) {
     const f = scenario((args) =>
       ["check", "perform"].includes(args.kind) &&
       args.action.action === "screenshot"
@@ -658,18 +655,19 @@ test("local screenshot requires original user's exact origin and keeps PNG off r
       capturePng: "fixture-png",
     });
     f.target.captureCurrent = () => true;
-    f.start([f.target], userInput);
+    const task = f.start();
+    f.target.captureSource = (source) => freshGuest && source === task;
     f.request(1, { action: "observe", tab: "tab-a" });
     await tick();
     f.request(2, { action: "screenshot" });
     await tick();
     assert.equal(
       f.replies.at(-1).outcome.status,
-      userInput.includes(":3901/") ? "captured" : "capture_origin_not_named",
+      freshGuest ? "captured" : "capture_source_ineligible",
     );
     assert.equal(
       f.replies.at(-1).image,
-      userInput.includes(":3901/") ? "fixture-png" : undefined,
+      freshGuest ? "fixture-png" : undefined,
     );
     assert(!JSON.stringify(f.replies.at(-1).outcome).includes("fixture-png"));
   }
@@ -688,7 +686,8 @@ test("stop while capture is in flight discards native pixels", async () => {
       release = resolve;
     });
   f.target.captureCurrent = () => true;
-  f.start([f.target], "Check http://127.0.0.1:3901/app");
+  const task = f.start();
+  f.target.captureSource = (source) => source === task;
   f.request(1, { action: "observe", tab: "tab-a" });
   await tick();
   f.request(2, { action: "screenshot" });
@@ -699,4 +698,55 @@ test("stop while capture is in flight discards native pixels", async () => {
   await tick();
   assert.equal(f.replies.at(-1).outcome.status, "browser_stopped");
   assert.equal(f.replies.at(-1).image, undefined);
+});
+
+test("candidate 13 is reachable and truncation offers another bounded list page", async () => {
+  const f = scenario();
+  const targets = Array.from({ length: 40 }, (_, i) => ({
+    ...f.target,
+    tab: "tab-" + (i + 1),
+  }));
+  f.start([...targets, { ...f.target, tab: "foreign", scope: "view B" }]);
+  f.request(1, { action: "list" });
+  assert.deepEqual(f.replies.at(-1).outcome.tabs[12], {
+    tab: "tab-13",
+    label: f.target.label,
+    candidate_number: 13,
+  });
+  assert.equal(f.replies.at(-1).outcome.tabs.length, 32);
+  assert.equal(f.replies.at(-1).outcome.truncated, true);
+  assert.equal(f.replies.at(-1).outcome.next_offset, 32);
+  const longestOrigin =
+    "https://" +
+    ["a".repeat(63), "b".repeat(63), "c".repeat(63), "d".repeat(61)].join(".") +
+    ".:65535";
+  const worstCase = {
+    ...f.replies.at(-1).outcome,
+    next_offset: 0xffffffff,
+    tabs: f.replies.at(-1).outcome.tabs.map((t) => ({
+      ...t,
+      tab: "00000000-0000-4000-8000-000000000000",
+      label: longestOrigin,
+      candidate_number: 0xffffffff,
+    })),
+  };
+  assert(Buffer.byteLength(JSON.stringify(worstCase)) < 12 * 1024);
+  f.request(2, { action: "list", offset: 32 });
+  const second = f.replies.at(-1).outcome;
+  assert.equal(second.status, "listed");
+  assert.equal(second.tabs.length, 8);
+  assert.equal(second.tabs[0].candidate_number, 33);
+  assert.equal(second.tabs.at(-1).tab, "tab-40");
+  assert.equal(second.truncated, undefined);
+  f.request(6, { action: "list", offset: 40 });
+  assert.deepEqual(f.replies.at(-1).outcome, { status: "listed", tabs: [] });
+  f.request(7, { action: "observe", offset: 32 });
+  assert.equal(f.replies.at(-1).outcome.status, "invalid_action");
+  f.request(8, { action: "observe" });
+  assert.equal(f.replies.at(-1).outcome.status, "choose_tab");
+  assert.equal(f.replies.at(-1).outcome.next_offset, 32);
+  f.request(9, { action: "observe", tab: "tab-13" });
+  await tick();
+  assert.equal(f.replies.at(-1).outcome.status, "observed");
+  assert.equal(f.status.at(-1).tab, "tab-13");
 });

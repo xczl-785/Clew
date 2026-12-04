@@ -169,7 +169,7 @@ const main = add("QA V3 refresh " + origin, [
   },
   (_ctx, r) => assert.equal(r.status, "model_tool_images_unsupported"),
 ]);
-const anchored = add("QA V3 refresh after a real anchor click " + origin, [
+const anchored = add("QA 检查页内定位后刷新能否读取新内容", [
   open("/anchor", true),
   async (ctx, r) => {
     assert.equal(r.panel_visible, true, JSON.stringify(r));
@@ -217,7 +217,7 @@ const anchored = add("QA V3 refresh after a real anchor click " + origin, [
     assert(r.controls.some((element) => element.label === "Anchor button 2"));
   },
 ]);
-const disclosed = add("QA local native details disclosure " + origin, [
+const disclosed = add("QA 确认详细内容能展开与收起", [
   open("/disclosure", true),
   async (ctx, r) => {
     assert.equal(r.panel_visible, true, JSON.stringify(r));

@@ -77,6 +77,7 @@ import { RightWorkspace, useRightWorkspace } from "./RightWorkspace";
 import { useWorkbenchDisplay } from "./workbench-display";
 import {
   lineRange,
+  readSourceLineStatus,
   sourceJumpVisible,
   type SourcePreview,
 } from "./WorkspaceFiles";
@@ -2115,6 +2116,7 @@ function App() {
     let snapshotPreserved: true | undefined;
     let preparedSource: SourcePreview | undefined;
     let sourceRequest: number | undefined;
+    let directSourceRequest: number | undefined;
     if (target.kind === "workspace") {
       const action = target.action;
       status = "queried";
@@ -2213,6 +2215,7 @@ function App() {
       const opened = workspace.openDisplay(owner, target, notice, mayPresent());
       tab_id = opened.tab_id;
       reused = opened.reused;
+      directSourceRequest = opened.sourceRequest;
     }
     if (
       wantsShow &&
@@ -2222,6 +2225,7 @@ function App() {
     )
       showWorkspace(true);
     const lineRequest = sourceRequest;
+    const directLineRequest = directSourceRequest;
     const receipt = await display.readback({
       owner,
       notice,
@@ -2231,6 +2235,10 @@ function App() {
       tabId: tab_id,
       reused,
       snapshotPreserved,
+      sourceLine:
+        directLineRequest === undefined
+          ? undefined
+          : () => readSourceLineStatus(directLineRequest),
       contentProblem:
         lineRequest === undefined
           ? undefined

@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { previewAddress } from "./browser-preview-url.ts";
 import {
   type DesktopTaskSource,
   type DesktopTaskTurn,
@@ -22,10 +21,12 @@ export type BrowserTarget = {
   current: () => boolean;
   visible: () => boolean;
   navigatePublic: (raw: unknown) => Promise<boolean>;
+  ordinaryPublicDocument?: () => string | undefined;
   refreshDocument: (
     current: () => boolean,
     started: () => void,
   ) => Promise<ReplyValue>;
+  captureSource: (task: DesktopTaskSource) => boolean;
   captureCurrent: () => boolean;
   captureViewport: (current: () => boolean) => Promise<ReplyValue>;
 };
@@ -33,7 +34,6 @@ type Binding = {
   task: DesktopTaskSource;
   stopToken: string;
   stopped: boolean;
-  userLocalOrigins: Set<string>;
   startedNavigations: number;
   targets: BrowserTarget[];
   lastTarget?: string;
@@ -48,6 +48,7 @@ type Lease = {
   busy: boolean;
 };
 export type TaskOpen = {
+  task: DesktopTaskSource;
   project: string;
   scope: string;
   signal: AbortSignal;
@@ -68,6 +69,8 @@ type OpenProblem =
 
 type NewNavigationProblem = "client_unavailable" | "browser_open_limit";
 const MAX_TASK_NEW_NAVIGATIONS = 4;
+// UUIDs and origin-only labels stay within Rust's 12 KiB reply budget.
+const TAB_PAGE_SIZE = 32;
 
 type OpenState = {
   binding: Binding;
@@ -86,13 +89,26 @@ type Reply = (
 const SAFE_STRING = (x: unknown): x is string =>
   typeof x === "string" && x.length > 0 && x.length <= 256;
 type RequestedAction =
-  { action: "list" } | (BrowserControlAction & { tab?: string });
+  | { action: "list"; offset?: number }
+  | (BrowserControlAction & { tab?: string });
 function parsedAction(raw: unknown): RequestedAction | undefined {
   if (!raw || typeof raw !== "object" || !("action" in raw)) return;
   const keys = Object.keys(raw);
   const positiveRef = (x: unknown): x is number =>
     typeof x === "number" && Number.isSafeInteger(x) && x > 0;
-  if (raw.action === "list" && keys.length === 1) return { action: "list" };
+  if (raw.action === "list") {
+    if (keys.length === 1) return { action: "list" };
+    if (
+      keys.length === 2 &&
+      "offset" in raw &&
+      typeof raw.offset === "number" &&
+      Number.isInteger(raw.offset) &&
+      raw.offset >= 0 &&
+      raw.offset <= 0xffffffff
+    )
+      return { action: "list", offset: raw.offset };
+    return;
+  }
   if (
     (raw.action === "refresh" || raw.action === "screenshot") &&
     keys.length === 1
@@ -164,25 +180,16 @@ export class BrowserControl {
     });
   }
 
-  beginTurn(task: DesktopTaskSource, targets: BrowserTarget[], userInput = "") {
+  beginTurn(task: DesktopTaskSource, targets: BrowserTarget[]) {
     const { connection, project, workspaceScope: scope } = task;
     if (!task.active || this.bindings.has(connection)) return false;
     const clipped = targets.filter(
       (target) => target.project === project && target.scope === scope,
     );
-    // Original input is an additional privacy condition for capturing local pixels only.
-    const userLocalOrigins = new Set<string>();
-    for (const match of userInput.matchAll(/https?:\/\/[^\s<>"`，。；]+/gi)) {
-      const address = previewAddress(match[0].replace(/[),.;]+$/, ""));
-      if ("url" in address && address.zone === "local")
-        userLocalOrigins.add(address.url.origin);
-      if (userLocalOrigins.size >= 12) break;
-    }
     const binding: Binding = {
       task,
       stopToken: randomUUID(),
       stopped: false,
-      userLocalOrigins,
       startedNavigations: 0,
       targets: clipped,
       lastRequest: 0,
@@ -302,6 +309,7 @@ export class BrowserControl {
         return "browser_open_limit";
     };
     return {
+      task: binding.task,
       project: binding.task.project,
       scope: binding.task.workspaceScope,
       signal: operation.controller.signal,
@@ -536,13 +544,19 @@ export class BrowserControl {
       return respond("expired");
 
     const candidates = binding.targets.filter((target) => this.current(target));
-    const tabList = () =>
-      candidates.slice(0, 12).map((target, index) => ({
+    const tabPage = (offset = 0) => {
+      const end = offset + TAB_PAGE_SIZE;
+      const tabs = candidates.slice(offset, end).map((target, index) => ({
         tab: target.tab,
         label: target.label,
-        candidate_number: index + 1,
+        candidate_number: offset + index + 1,
       }));
-    if (action.action === "list") return respond("listed", { tabs: tabList() });
+      return end < candidates.length
+        ? { tabs, truncated: true, next_offset: end }
+        : { tabs };
+    };
+    if (action.action === "list")
+      return respond("listed", tabPage(action.offset));
 
     let lease = this.lease;
     if (
@@ -558,11 +572,11 @@ export class BrowserControl {
         !action.tab &&
         !candidates.some((target) => target.tab === binding.lastTarget)
       )
-        return respond("target_changed", { tabs: tabList() });
+        return respond("target_changed", tabPage());
       if (action.action !== "observe") return respond("observe_first");
       if (!candidates.length) return respond("no_eligible_tab");
       if (candidates.length > 1 && !action.tab)
-        return respond("choose_tab", { tabs: tabList() });
+        return respond("choose_tab", tabPage());
       const target = action.tab
         ? candidates.find((candidate) => candidate.tab === action.tab)
         : candidates[0];
@@ -591,8 +605,15 @@ export class BrowserControl {
     const live = () =>
       this.valid(lease) && lease.changed === revision && expires > Date.now();
     const request = async (): Promise<ReplyValue> => {
+      // Broaden only ordinary DOM access to the actual permitted document.
+      // The guest rechecks the exact URL; a later SPA route cannot inherit it.
+      const ordinaryDocument =
+        action.action === "refresh" || action.action === "screenshot"
+          ? undefined
+          : lease.target.ordinaryPublicDocument?.();
       const args = {
         token: lease.token,
+        ordinaryDocument,
         origin: lease.target.origin,
         zone: lease.target.zone,
         referenceStart,
@@ -601,12 +622,11 @@ export class BrowserControl {
       if (!live())
         return { status: binding.stopped ? "browser_stopped" : "page_changed" };
       if (action.action !== "observe") {
+        const captureSource = () =>
+          lease.target.zone === "public" ||
+          lease.target.captureSource(binding.task);
         if (action.action === "screenshot") {
-          if (
-            lease.target.zone === "local" &&
-            !binding.userLocalOrigins.has(lease.target.origin)
-          )
-            return { status: "capture_origin_not_named" };
+          if (!captureSource()) return { status: "capture_source_ineligible" };
           if (!lease.target.visible())
             return {
               status: "capture_not_presented",
@@ -630,7 +650,10 @@ export class BrowserControl {
         if (checked.status !== "ready") return { status: checked.status };
         if (action.action === "screenshot") {
           const safe = () =>
-            live() && lease.target.visible() && lease.target.captureCurrent();
+            live() &&
+            captureSource() &&
+            lease.target.visible() &&
+            lease.target.captureCurrent();
           let captured: ReplyValue;
           try {
             if (!safe()) return { status: "capture_ineligible" };

@@ -18,6 +18,7 @@ type ProgramCall =
       token: string;
       origin: string;
       zone: "local" | "public";
+      ordinaryDocument?: string;
       referenceStart: number;
       action: BrowserControlAction;
       visible: boolean;
@@ -189,7 +190,8 @@ function browserProgram(input: ProgramCall) {
   }
   if (
     publicPage &&
-    (!publicPath(new URL(location.href)) ||
+    ((!publicPath(new URL(location.href)) &&
+      input.ordinaryDocument !== location.href) ||
       document.querySelector(
         'input[type="password"],input[type="file"],input[autocomplete="one-time-code"],input[autocomplete^="cc-"]',
       ))
