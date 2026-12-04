@@ -2,13 +2,12 @@ import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { FRAME_LIMIT } from "./transport-limits.ts";
 
+type AssetMime = "text/css" | "image/png" | "image/jpeg" | "image/svg+xml";
+
 export type LocalPageSnapshot = {
   name: string;
   html: string;
-  assets: ReadonlyMap<
-    string,
-    { mime: "text/css" | "image/png" | "image/jpeg"; bytes: Buffer }
-  >;
+  assets: ReadonlyMap<string, { mime: AssetMime; bytes: Buffer }>;
   omissions: { unavailable: number; unsupported: number; too_large: number };
   revision: string;
 };
@@ -44,8 +43,13 @@ function keyOf(value: unknown): string | null {
   return value;
 }
 
-function assetMime(value: unknown) {
-  if (value === "text/css" || value === "image/png" || value === "image/jpeg")
+function assetMime(value: unknown): AssetMime | null {
+  if (
+    value === "text/css" ||
+    value === "image/png" ||
+    value === "image/jpeg" ||
+    value === "image/svg+xml"
+  )
     return value;
   return null;
 }
@@ -79,10 +83,7 @@ export function checkedLocalPageSnapshot(
   // Do not recopy an oversized payload or invent a separate source-file limit.
   let bytesUsed = Buffer.byteLength(html) + Buffer.byteLength(name);
   if (bytesUsed >= FRAME_LIMIT) return null;
-  const assets = new Map<
-    string,
-    { mime: "text/css" | "image/png" | "image/jpeg"; bytes: Buffer }
-  >();
+  const assets = new Map<string, { mime: AssetMime; bytes: Buffer }>();
   const revision = createHash("sha256");
   const mark = (text: string) => {
     revision.update(String(Buffer.byteLength(text)));

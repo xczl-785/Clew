@@ -52,7 +52,7 @@
 
 - 手动 Desktop 任务内两种表示按场景选择，不要求用户说切换词：`open_in_cba({kind:"local_page",path:"<实际可读 HTML>",presentation:"show"})` 展示真实网页；`kind:"file"` 加 `line` 展示同文件源码。普通用户可以切回原标签并在隔离页面中操作普通控件；已有手动选择外部文件入口仍为只读源码。未新增另一个任意路径的手工页面选择器。
 - Mac 同源 Electron/Rust 夹具 `desktop/test/e2e/workspace-local-page-check.mjs` 从真实聊天 Send 和模型工具声明走到原生右栏。旧版本相同输入返回 `invalid_display_target`。新版本实测 CSS、PNG 两种像素、可信单击改变计数、1,400,000 字节文件呈现、同资源源码独立标签与第 58 行、普通文件和实际 Git diff；未获准文件无标签，缺的相对素材明确提示，另一会话不见原标签。本机页没有送给 Agent 操作、文档正文没回模型。工作台壳和原生页面的画面分别截取，实际原生视口的位置和大小由同窗口读数核对。Windows 原生路径、外链及任意网页脚本兼容性不视为已验。
-- 普通本机页面无需服务；当前准入的相对资源是明确获准的 CSS 与 PNG/JPEG。网页受实际私有 IPC 帧和解析预算约束，不继承源码的 256 KiB；并非任意框架、音视频、外部脚本或远程依赖执行环境。当前在已有路径中没有获准的本机页面 BrowserControl 目标，不能凭展示自行授予。
+- 普通本机页面无需服务；当前准入的相对资源是明确获准的 CSS、PNG/JPEG 与 SVG 图片。网页受实际私有 IPC 帧和解析预算约束，不继承源码的 256 KiB；并非任意框架、音视频、外部脚本或远程依赖执行环境。当前在已有路径中没有获准的本机页面 BrowserControl 目标，不能凭展示自行授予。
 
 
 ## 第 3 段取舍与验证
@@ -65,3 +65,8 @@
 | 停止与依赖资格 | 保留当前 BrowserControl 源任务、Stop 与实际载入证据；本机页并不因显示自动取得 BrowserControl；帮助用户完成展示不需要新增确认。 |
 
 复验：`workspace-local-page-check.mjs` 验证磁盘变化后后台保留当前页，明确再次展示才用新内容、复用原标签 ID；`workspace-lifecycle-check.mjs` 验证整条工具链实际发出 4 个新 GET、拒第 5 个地址，再复用已存在的页面；`browser-open-budget-check.mjs` 独立验证真实 Guest 数、GET 次数与 Stop。三者接受 `CBA_QA_TMPDIR` 指向隔离测试目录，使用同版构建和合成资料。目标平台原生 Windows 与真实用户文件仍应独立验收。
+
+
+### 原用户场景中的 SVG 图表
+
+原样本引用相对的 `output_v2/proliferation_fit.svg`，PNG 的验收不能替代这条。以同类相对 `<img>` 路径核对：继续由原有任务读取策略授权，SVG 只从隔离页的图片通道载入，不当网页、不能导航进该文件、不会执行 SVG 内脚本或加载它引用的外部资源。这个选择复用 [SVG 图片的安全处理模式](https://www.w3.org/TR/SVG/latest/conform.html#processing-modes)，不给外部脚本、模块或新文件权限。原 FloQuant 文件与 Windows 尚未验证；合成样本不代替上面两项。

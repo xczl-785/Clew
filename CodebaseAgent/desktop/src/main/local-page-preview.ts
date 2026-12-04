@@ -11,7 +11,7 @@ import type { LocalPageSnapshot } from "./local-page-snapshot.ts";
 
 const scheme = "cba-local-page";
 
-// Standard URL resolution is needed for relative CSS and raster images. Do
+// Standard URL resolution is needed for relative CSS and pictures. Do
 // not opt in to secure-context APIs, Fetch, workers, or bypassing the CSP.
 export function registerLocalPageScheme() {
   protocol.registerSchemesAsPrivileged([
@@ -402,7 +402,10 @@ export class LocalPagePreviews {
         {
           headers: {
             "Content-Type": route.type,
-            "Content-Security-Policy": contentPolicy,
+            "Content-Security-Policy":
+              route.type === "image/svg+xml"
+                ? "sandbox; default-src 'none'; style-src 'unsafe-inline'"
+                : contentPolicy,
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
             "X-DNS-Prefetch-Control": "off",

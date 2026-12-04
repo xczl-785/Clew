@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import path from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -24,6 +25,8 @@ const control = (action, tab_id) => ({
 const title = "本机离线报告";
 const bigTitle = "约 1.4 MB 的离线原型";
 const partialTitle = "缺少一项获准资源";
+const svgTitle = "相对 SVG 图表";
+const svgLeaf = "output_v2/proliferation_fit.svg";
 const privateMarker = "LOCAL_PAGE_PRIVATE_SOURCE_CANARY";
 const deniedMarker = "LOCAL_PAGE_DENIED_SOURCE_CANARY";
 const sourceLine = "<!-- " + privateMarker + " -->";
@@ -123,8 +126,9 @@ const guestState = (heading, click = false) =>
       );
       if (!guest || !view) return null;
       if (click) {
+        const id = typeof click === "string" ? click : "advance";
         const point = await guest.executeJavaScript(
-          '(() => {const r = document.getElementById("advance").getBoundingClientRect(); return {x:Math.round(r.x+r.width/2), y:Math.round(r.y+r.height/2)};})()',
+          `(() => {const r = document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return {x:Math.round(r.x+r.width/2), y:Math.round(r.y+r.height/2)};})()`,
         );
         // Send real Chromium input to this isolated Guest, not element.click().
         // The page itself reports the observed event's isTrusted flag.
@@ -304,13 +308,41 @@ const f = await newFixture({
     return true;
   },
 });
+let svgOutboundRequests = 0;
+const svgNetworkGuard = createServer((_request, response) => {
+  ++svgOutboundRequests;
+  response.writeHead(200, { "Content-Type": "image/png" });
+  response.end(restrictedChart);
+});
 try {
+  await new Promise((resolve, reject) => {
+    svgNetworkGuard.once("error", reject);
+    svgNetworkGuard.listen(0, "127.0.0.1", resolve);
+  });
+  const svgNetworkOrigin = "http://127.0.0.1:" + svgNetworkGuard.address().port;
   const external = path.join(f.root, "验收本机文档");
   const assets = path.join(external, "assets");
   await mkdir(assets, { recursive: true });
   const report = path.join(external, "报告.html");
   const large = path.join(external, "离线原型.html");
   const omitted = path.join(external, "部分载入.html");
+  const svgReport = path.join(external, "图表.html");
+  const svgDir = path.join(assets, "output_v2");
+  await mkdir(svgDir, { recursive: true });
+  const svgAsset = path.join(assets, svgLeaf);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="186" height="66">
+    <style>#left { fill: rgb(${teal}); }</style>
+    <rect id="left" width="93" height="66" fill="rgb(${red})"/>
+    <rect x="93" width="93" height="66" fill="rgb(${amber})"/>
+    <script>document.getElementById("left").style.fill = "rgb(${red})";</script>
+    <image href="../nested.png" width="186" height="66" opacity="0.5"/>
+    <image href="${svgNetworkOrigin}/not-requested.png" width="186" height="66" opacity="0.5"/>
+  </svg>`;
+  const svgHtml = pageHtml(svgTitle, svgLeaf).replace(
+    "</main>",
+    `<img src="./assets/nested.png" style="display:none">
+      <a id="svg-link" href="./assets/${svgLeaf}">将 SVG 图片另作网页打开</a></main>`,
+  );
   const denied = path.join(external, "拒绝.html");
   const invalid = path.join(external, "无效编码.html");
   const privateImage = path.join(assets, "denied.png");
@@ -326,6 +358,9 @@ try {
     writeFile(report, pageHtml(title)),
     writeFile(large, largeBody),
     writeFile(omitted, pageHtml(partialTitle, "denied.png")),
+    writeFile(svgReport, svgHtml),
+    writeFile(svgAsset, svg),
+    writeFile(path.join(assets, "nested.png"), restrictedChart),
     writeFile(denied, "<title>" + deniedMarker + "</title>"),
     writeFile(invalid, Buffer.from([0xff, 0xfe, 0x81])),
     writeFile(path.join(assets, "report.css"), css),
@@ -569,6 +604,41 @@ try {
       assert.equal(r.tabs.filter((t) => t.kind === "external_file").length, 1);
     },
   );
+  let svgId;
+  const svgCase = task(
+    "QA authorized relative vector graphic stays an image",
+    local(svgReport),
+    async (r) => {
+      opened(r);
+      svgId = r.tab_id;
+      presented(r, svgId);
+      const state = await visibleGuest(svgTitle);
+      assert.equal(state.imageWidth, width, "SVG must be decoded as an image");
+      assert.equal(state.imageHeight, height);
+      await capture(svgTitle, "local-svg-chart", [teal, amber]);
+      return local(svgAsset);
+    },
+    async (r) => {
+      assert.equal(r.code, "local_page_format_unsupported");
+      await selected(svgTitle);
+      return control("query");
+    },
+    async (r) => {
+      assert.equal(ready(r, svgId, svgTitle).problem, undefined);
+      await guestState(svgTitle, "svg-link");
+      await by("local-page")
+        .filter({ visible: true })
+        .getByRole("status")
+        .getByText("本机预览没有跳到其他文件。")
+        .waitFor();
+      assert.equal((await visibleGuest(svgTitle)).imageWidth, width);
+      return control("close", svgId);
+    },
+    (r) => {
+      assert.equal(r.status, "closed");
+      assert(!r.tabs.some((tab) => tab.tab_id === svgId));
+    },
+  );
   const isolate = task(
     "QA the other conversation cannot see or activate the report",
     control("query"),
@@ -669,6 +739,8 @@ try {
   await run(refresh);
   await run(big);
   await run(reject);
+  await run(svgCase);
+  assert.equal(svgOutboundRequests, 0);
   await by("new-thread").first().click();
   await pane().waitFor({ state: "hidden" });
   assert.equal(await guestState(partialTitle), null);
@@ -720,6 +792,8 @@ try {
       );
   } finally {
     if (app) await app.close();
+    svgNetworkGuard.closeAllConnections();
+    await new Promise((resolve) => svgNetworkGuard.close(resolve));
     await f.clean();
   }
 }

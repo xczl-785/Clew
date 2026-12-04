@@ -26,7 +26,7 @@ const MAX_TARGET_JSON_BYTES: usize = crate::app_server_client::wire::MAX_FRAME -
 const MAX_ASSETS: usize = 24;
 const MAX_REFERENCES: usize = 96;
 const MAX_ASSET_READ_BYTES: usize = 16 * 1024 * 1024;
-const MAX_RASTER_SOURCE_BYTES: usize = 5 * 1024 * 1024;
+const MAX_IMAGE_SOURCE_BYTES: usize = 5 * 1024 * 1024;
 const MAX_CSS_IMPORT_DEPTH: u8 = 3;
 const MAX_CSS_BLOCK_DEPTH: usize = 64;
 const MAX_REFERENCE_BYTES: usize = 4096;
@@ -41,7 +41,7 @@ const VIRTUAL_BASE: &str = "https://local-page.invalid/snapshot/";
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Kind {
     Css,
-    Raster,
+    Image,
 }
 
 struct Reference {
@@ -180,7 +180,7 @@ pub(super) fn prepare(
             // The encoded stylesheet must fit in one envelope even by itself.
             MAX_TARGET_JSON_BYTES / 4 * 3
         } else {
-            MAX_RASTER_SOURCE_BYTES
+            MAX_IMAGE_SOURCE_BYTES
         };
         let path = join_components(root, &key);
         let bytes = match read_exact_local(
@@ -221,6 +221,14 @@ pub(super) fn prepare(
             let data = STANDARD.encode(css.as_bytes());
             stylesheet = Some(css);
             (mime.to_owned(), data)
+        } else if mime == "image/svg+xml" {
+            // Bytes are served only to the isolated Chromium image decoder;
+            // do not parse SVG as a page or follow references inside it.
+            let Ok(svg) = text(bytes) else {
+                omissions.unsupported += 1;
+                continue;
+            };
+            (mime.to_owned(), STANDARD.encode(svg.as_bytes()))
         } else {
             let header: &[u8] = if mime == "image/png" {
                 b"\x89PNG\r\n\x1a\n"
@@ -353,8 +361,9 @@ fn resource_mime(key: &str, kind: Kind) -> Option<&'static str> {
     let ext = Path::new(key).extension()?.to_str()?.to_ascii_lowercase();
     match (kind, ext.as_str()) {
         (Kind::Css, "css") => Some("text/css"),
-        (Kind::Raster, "png") => Some("image/png"),
-        (Kind::Raster, "jpg" | "jpeg") => Some("image/jpeg"),
+        (Kind::Image, "png") => Some("image/png"),
+        (Kind::Image, "jpg" | "jpeg") => Some("image/jpeg"),
+        (Kind::Image, "svg") => Some("image/svg+xml"),
         _ => None,
     }
 }
@@ -409,7 +418,7 @@ impl TokenSink for HtmlSink {
                         }
                         "img" => {
                             if let Some(src) = attribute(&tag, "src") {
-                                discovery.found.push(Kind::Raster, src);
+                                discovery.found.push(Kind::Image, src);
                             }
                             if attribute(&tag, "srcset").is_some() {
                                 discovery.found.omissions.unsupported += 1;
@@ -479,12 +488,12 @@ fn css_tokens(parser: &mut Parser<'_>, refs: &mut References, depth: usize) {
                     refs.push(Kind::Css, &url);
                 }
             }
-            CssToken::UnquotedUrl(url) => refs.push(Kind::Raster, &url),
+            CssToken::UnquotedUrl(url) => refs.push(Kind::Image, &url),
             CssToken::Function(name) if name.eq_ignore_ascii_case("url") => {
                 let url: Result<_, cssparser::ParseError<()>> =
                     parser.parse_nested_block(|block| Ok(block.expect_string_cloned()?));
                 if let Ok(url) = url {
-                    refs.push(Kind::Raster, &url);
+                    refs.push(Kind::Image, &url);
                 }
             }
             CssToken::Function(_)
