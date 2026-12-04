@@ -116,7 +116,12 @@ try {
   assert.equal(notice.turn, turn.turn);
   assert.equal(notice.thread, turn.thread);
   assert.equal(notice.session, turn.session);
-  assert.deepEqual(notice.target, { kind: "file", path: "review.txt" });
+  assert.deepEqual(notice.target, {
+    kind: "file",
+    path: "review.txt",
+    line: null,
+    presentation: "background",
+  });
   assert.equal(
     (
       await deadline(

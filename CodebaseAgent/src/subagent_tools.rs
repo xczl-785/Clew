@@ -382,7 +382,9 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         // invalid model fields as a request for additional privileges.
         if matches!(
             name,
-            codebase_agent::desktop_display::NAME | codebase_agent::desktop_display::BROWSER_NAME
+            codebase_agent::desktop_display::NAME
+                | codebase_agent::desktop_display::BROWSER_NAME
+                | codebase_agent::desktop_display::WORKSPACE_NAME
         ) {
             return None;
         }
@@ -435,8 +437,11 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
     fn execution_kind(&self, tool_name: &str) -> ToolExecutionKind {
         // A stale provider call after Stop still reaches the explicit
         // authorization rejection, never a repo Worker or a second approval.
-        if tool_name == codebase_agent::desktop_display::BROWSER_NAME
-            && self.desktop_display.is_some()
+        if matches!(
+            tool_name,
+            codebase_agent::desktop_display::BROWSER_NAME
+                | codebase_agent::desktop_display::WORKSPACE_NAME
+        ) && self.desktop_display.is_some()
         {
             return ToolExecutionKind::Coordination;
         }
@@ -450,9 +455,13 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
     fn request_local_specifications(&self) -> Vec<ToolSpec> {
         self.desktop_display
             .as_ref()
-            .and_then(|display| display.browser_spec())
-            .into_iter()
-            .collect()
+            .map(|display| {
+                [display.browser_spec(), display.workspace_spec()]
+                    .into_iter()
+                    .flatten()
+                    .collect()
+            })
+            .unwrap_or_default()
     }
     fn specifications(&self) -> Vec<ToolSpec> {
         let mut specs = self.repository_tools.specifications();
@@ -514,6 +523,12 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         }
         if self.session.closed.load(Ordering::SeqCst) {
             return ready(failed("SubagentSessionClosed"));
+        }
+        if name == codebase_agent::desktop_display::WORKSPACE_NAME {
+            return self.desktop_display.as_ref().map_or_else(
+                || ready(failed("DesktopWorkspaceUnavailable")),
+                |display| display.prepare_workspace(arguments, &context, cancellation),
+            );
         }
         if name == codebase_agent::desktop_display::BROWSER_NAME {
             return self.desktop_display.as_ref().map_or_else(

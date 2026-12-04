@@ -73,6 +73,7 @@ import { errText } from "./review";
 import { RightWorkspace, useRightWorkspace } from "./RightWorkspace";
 import {
   adoptBrowser,
+  closeBrowser,
   BrowserControlBar,
   watchBrowsers,
 } from "./BrowserPreview";
@@ -1938,6 +1939,19 @@ function App() {
     setReviews(true);
   };
   const revealWorkspace = () => showWorkspace(false);
+  const displaySnapshot = useRef((owner: string) =>
+    workspace.query(owner, false),
+  );
+  displaySnapshot.current = (owner) =>
+    workspace.query(
+      owner,
+      owner === workspaceScope &&
+        rightOpen &&
+        !settingsRoute &&
+        !dlg &&
+        !drawerOpen &&
+        !!document.querySelector('[data-testid="right-workspace"][open]'),
+    );
   presentDisplay.current = async (notice) => {
     const running = live(notice.connection);
     const observed = running.observedModel;
@@ -1963,46 +1977,111 @@ function App() {
     )
       return "client_unavailable";
     const { target } = notice;
-    // A first-turn draft can keep its original view key when it receives a
-    // thread ID. Reuse that live owner; a new thread-derived key loses its tabs.
     const owner = JSON.stringify([project.id, project.path, source.key]);
-    const present =
-      owner === workspaceScope &&
-      !rightOpen &&
-      !workspace.expanded &&
-      notice.foreground &&
-      document.hasFocus() &&
-      !narrowRight &&
-      !settingsRoute &&
-      !dlg &&
-      !drawerOpen &&
-      running.asks.length === 0;
-    if (target.kind === "web") {
+    if (notice.workspaceScope && notice.workspaceScope !== owner)
+      return "client_unavailable";
+    const wantsShow =
+      target.kind === "workspace"
+        ? target.action.action === "activate"
+        : target.presentation === "show";
+    const blockedPresentation = () => {
+      const current = liveSelection.current;
+      if (
+        owner !== workspaceScope ||
+        current.sel !== source.key ||
+        current.pid !== project.id
+      )
+        return "background_conversation";
+      if (!notice.foreground || !document.hasFocus()) return "window_unfocused";
+      if (isRightNarrow()) return "narrow_window";
+      if (
+        workspace.expanded ||
+        current.settingsRoute ||
+        current.dlg ||
+        drawerOpen ||
+        running.asks.length
+      )
+        return "workbench_obscured";
+      return undefined;
+    };
+    let status: import("../shared").WorkspaceReceipt["status"] = "opened";
+    let tab_id: string | undefined;
+    let reused: boolean | undefined;
+    if (target.kind === "workspace") {
+      const action = target.action;
+      status = "queried";
+      if (action.action !== "query") {
+        tab_id = action.tab_id;
+        const page = workspace.getPage(owner, tab_id);
+        if (!page) status = "unknown_tab";
+        else if (!["file", "changes", "turn", "browser"].includes(page.kind))
+          status = "unsupported_tab";
+        else if (action.action === "activate") {
+          if (blockedPresentation()) status = "not_presented";
+          else {
+            workspace.activate(owner, tab_id);
+            status = "activated";
+          }
+        } else {
+          try {
+            if (page.kind === "browser") await closeBrowser(page.browser);
+            workspace.closePage(page.id, owner, true);
+            status = "closed";
+          } catch {
+            status = "close_failed";
+          }
+        }
+      }
+    } else if (target.kind === "web") {
       watchBrowsers();
       const browser = await api.desktopDisplayOpenWeb(
         notice.connection,
         notice.id,
       );
-      if (browser) {
-        workspace.openAgentBrowser(owner, adoptBrowser(project.id, browser));
-        const current = liveSelection.current;
-        if (
-          present &&
-          current.sel === source.key &&
-          current.pid === project.id &&
-          !current.settingsRoute &&
-          !current.dlg &&
-          !isRightNarrow() &&
-          document.hasFocus()
-        )
-          showWorkspace(true);
-      }
-      // Only the trusted host acknowledges whether it actually dispatched.
-      return null;
+      if (!browser) return null; // Host reports failed dispatch; no fabricated tab.
+      workspace.openAgentBrowser(
+        owner,
+        adoptBrowser(project.id, browser),
+        wantsShow && !blockedPresentation(),
+      );
+      tab_id = browser.id;
+      reused = browser.reused;
+    } else {
+      const opened = workspace.openDisplay(
+        owner,
+        target,
+        notice,
+        wantsShow && !blockedPresentation(),
+      );
+      tab_id = opened.tab_id;
+      reused = opened.reused;
     }
-    workspace.openDisplay(owner, target, notice, present);
-    if (present) showWorkspace(true);
-    return present ? "displayed" : "opened_in_workspace";
+    if (
+      wantsShow &&
+      (status === "opened" || status === "activated") &&
+      !blockedPresentation()
+    )
+      showWorkspace(true);
+    // Let the existing UI owner commit the selected page/panel before reporting
+    // actual presentation. Background windows still get a bounded receipt.
+    await new Promise<void>((done) => {
+      const fallback = setTimeout(done, 80);
+      requestAnimationFrame(() => {
+        clearTimeout(fallback);
+        done();
+      });
+    });
+    return {
+      workspace: {
+        status,
+        ...(wantsShow && blockedPresentation()
+          ? { presentation_reason: blockedPresentation() }
+          : {}),
+        ...(tab_id ? { tab_id } : {}),
+        ...(reused === undefined ? {} : { reused }),
+        ...displaySnapshot.current(owner),
+      },
+    };
   };
   const agentsOpen = dlg === "agents" && agentsFor === visibleView?.key;
   useEffect(() => {

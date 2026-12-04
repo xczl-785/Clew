@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub const NAME: &str = "open_in_cba";
+pub const WORKSPACE_NAME: &str = "workspace_control";
 pub const BROWSER_NAME: &str = "browser_control";
 const REQUEST_LIMIT: usize = 8;
 const DEADLINE: Duration = Duration::from_secs(4);
@@ -39,6 +40,7 @@ pub enum DisplayOutcome {
     BrowserTargetBlocked,
     TargetUnavailable,
     ClientUnavailable,
+    Workspace(Value),
 }
 
 /// The transport mailbox is shared, but a display reply can never satisfy a
@@ -96,10 +98,53 @@ impl BrowserAction {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Target {
-    File { path: String },
-    Web { url: String },
-    Changes {},
-    TurnDiff {},
+    File {
+        path: String,
+        #[serde(default)]
+        line: Option<u32>,
+        #[serde(default)]
+        presentation: Presentation,
+    },
+    Web {
+        url: String,
+        #[serde(default)]
+        presentation: Presentation,
+    },
+    Changes {
+        #[serde(default)]
+        presentation: Presentation,
+    },
+    TurnDiff {
+        #[serde(default)]
+        presentation: Presentation,
+    },
+    Workspace {
+        action: WorkspaceAction,
+    },
+}
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Presentation {
+    #[default]
+    Background,
+    Show,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum WorkspaceAction {
+    Query {},
+    Activate { tab_id: String },
+    Close { tab_id: String },
+}
+impl WorkspaceAction {
+    fn valid(&self) -> bool {
+        match self {
+            Self::Query {} => true,
+            Self::Activate { tab_id } | Self::Close { tab_id } => {
+                !tab_id.is_empty() && tab_id.len() <= 4096 && !tab_id.chars().any(char::is_control)
+            }
+        }
+    }
 }
 
 impl DesktopDisplay {
@@ -124,8 +169,8 @@ impl DesktopDisplay {
     pub fn spec(&self) -> Option<ToolSpec> {
         self.available().then(|| {
             ToolSpec::new(NAME,
-                "Ask the user's CBA Desktop to show a workspace-relative file, an explicit HTTP(S) page, the current Git worktree changes, or the current turn's already recorded exact diff. Use only when relevant to the user's request. Open relevant eligible pages directly in the source conversation's browser. Public HTTPS reading URLs are allowed; local development requires the exact origin to have been opened by the user in this conversation or named in their current input. Do not use it for credentials, sensitive pages or network operations beyond normal reading. The URL is not fetched by the model; a start receipt does not mean the page loaded. Files, diffs and browser tabs do not change the user's active conversation or take focus. The receipt never returns file text or web content, confirms no page load, and grants no new permissions.",
-                json!({"type":"object","properties":{"kind":{"type":"string","enum":["file","web","changes","turn_diff"]},"path":{"type":"string"},"url":{"type":"string"}},"required":["kind"],"additionalProperties":false}))
+                "Ask the user's CBA Desktop to show a workspace-relative file, an explicit HTTP(S) page, the current Git worktree changes, or the current turn's already recorded exact diff. Use only when relevant to the user's request. Open relevant eligible pages directly in the source conversation's browser. Public HTTPS reading URLs are allowed; local development requires the exact origin to have been opened by the user in this conversation or named in their current input. Do not use it for credentials, sensitive pages or network operations beyond normal reading. The URL is not fetched by the model; a start receipt does not mean the page loaded. Use presentation=show to select and reveal the target in the foreground conversation without keyboard focus; background is the default and preserves the user’s selection. Never changes the active conversation. File line is an optional 1-based source line. Returns tab_id and actual workspace state, not content. The receipt never returns file text or web content and grants no new permissions. Opened alone does not prove loading; inspect the returned content_state or query workspace_control, then use browser_control separately to read a page.",
+                json!({"type":"object","properties":{"kind":{"type":"string","enum":["file","web","changes","turn_diff"]},"path":{"type":"string"},"url":{"type":"string"},"line":{"type":"integer","minimum":1},"presentation":{"type":"string","enum":["background","show"],"default":"background"}},"required":["kind"],"additionalProperties":false}))
                 .with_execution_kind(crate::ToolExecutionKind::Coordination)
         })
     }
@@ -152,6 +197,30 @@ impl DesktopDisplay {
                 },"required":["action"],"additionalProperties":false}),
             ).with_execution_kind(crate::ToolExecutionKind::Coordination)
         })
+    }
+
+    pub fn workspace_spec(&self) -> Option<ToolSpec> {
+        (self.available() && self.manual_input().is_some()).then(|| ToolSpec::new(WORKSPACE_NAME,
+            "Query, activate or close tabs in the originating Desktop conversation. Query lists all tab types, including browser tabs that are not currently operable. Use exact tab_id from query or open_in_cba, never infer IDs from paths. Activate selects that tab and requests presentation only when this conversation is foreground and unobstructed; never changes conversation or keyboard focus. Close supports file/diff/browser tabs only, not terminals. Inspect panel_visible, selected_tab_id and content_state separately; opened is not loaded and listed is not permission to operate web content. browser_control still owns web actions. No cross-session control or content is returned.",
+            json!({"type":"object","properties":{"action":{"type":"string","enum":["query","activate","close"]},"tab_id":{"type":"string"}},"required":["action"],"additionalProperties":false}))
+            .with_execution_kind(crate::ToolExecutionKind::Coordination))
+    }
+    pub fn prepare_workspace(
+        &self,
+        raw: &str,
+        context: &ToolCallContext<'_>,
+        cancel: TurnCancellation,
+    ) -> ToolFuture {
+        if !self.available() || self.manual_input().is_none() {
+            return failure("workspace_unavailable");
+        }
+        let Ok(action) = serde_json::from_str::<WorkspaceAction>(raw) else {
+            return failure("invalid_workspace_action");
+        };
+        if !action.valid() {
+            return failure("invalid_workspace_action");
+        }
+        self.prepare_target(Target::Workspace { action }, context, None, cancel)
     }
 
     pub fn prepare_browser(
@@ -237,6 +306,18 @@ impl DesktopDisplay {
         let Ok(target) = serde_json::from_str::<Target>(raw) else {
             return failure("invalid_display_target");
         };
+        if matches!(target, Target::Workspace { .. }) {
+            return failure("invalid_display_target");
+        }
+        self.prepare_target(target, context, permissions, cancel)
+    }
+    fn prepare_target(
+        &self,
+        target: Target,
+        context: &ToolCallContext<'_>,
+        permissions: Option<&crate::permissions::EffectivePermissions>,
+        cancel: TurnCancellation,
+    ) -> ToolFuture {
         let context_identity = json!({
             "thread": context.identity.thread_id().as_str(),
             "session": context.identity.session_id().as_str(),
@@ -244,8 +325,12 @@ impl DesktopDisplay {
             "call": context.call_id.value(),
         });
         let (target, file) = match target {
-            Target::File { path } => {
-                if !safe_path(&path) {
+            Target::File {
+                path,
+                line,
+                presentation,
+            } => {
+                if !safe_path(&path) || line == Some(0) {
                     return failure("invalid_display_target");
                 }
                 let Some(permissions) = permissions else {
@@ -253,19 +338,25 @@ impl DesktopDisplay {
                 };
                 let permissions = permissions.clone();
                 (
-                    json!({"kind":"file", "path":path.clone()}),
+                    json!({"kind":"file", "path":path.clone(), "line":line, "presentation":presentation}),
                     Some((permissions, path)),
                 )
             }
-            Target::Web { url } => {
+            Target::Web { url, presentation } => {
                 if !safe_url(&url) {
                     return failure("invalid_display_target");
                 }
-                (json!({"kind":"web", "url":url}), None)
+                (
+                    json!({"kind":"web", "url":url, "presentation":presentation}),
+                    None,
+                )
             }
-            Target::Changes {} => (json!({"kind":"changes"}), None),
-            Target::TurnDiff {} => {
-                let Some(receipt) = recorded_diff(
+            Target::Changes { presentation } => {
+                (json!({"kind":"changes", "presentation":presentation}), None)
+            }
+            Target::Workspace { action } => (json!({"kind":"workspace", "action":action}), None),
+            Target::TurnDiff { presentation } => {
+                let Some(mut receipt) = recorded_diff(
                     context.history,
                     context.identity.thread_id().as_str(),
                     context.identity.session_id().as_str(),
@@ -273,6 +364,7 @@ impl DesktopDisplay {
                 ) else {
                     return failure("no_recorded_turn_diff");
                 };
+                receipt["presentation"] = json!(presentation);
                 (receipt, None)
             }
         };
@@ -321,6 +413,18 @@ impl DesktopDisplay {
                     return failed("display_busy_or_unavailable");
                 }
                 match result.await {
+                    Ok(DesktopReply::Display(DisplayOutcome::Workspace(body)))
+                        if body.is_object() && body.to_string().len() <= 64 * 1024 =>
+                    {
+                        if matches!(
+                            body["status"].as_str(),
+                            Some("opened" | "queried" | "activated" | "closed")
+                        ) {
+                            ToolResult::success(body.to_string())
+                        } else {
+                            ToolResult::failure(body.to_string())
+                        }
+                    }
                     Ok(DesktopReply::Display(DisplayOutcome::Displayed)) => ToolResult::success(
                         json!({"status":"view_presented","content_loaded":false}).to_string(),
                     ),
@@ -478,8 +582,10 @@ mod tests {
         assert!(display.browser_spec().is_none());
         display.enable();
         assert!(display.browser_spec().is_some());
+        assert!(display.workspace_spec().is_some());
         display.set_manual_input(None);
         assert!(display.browser_spec().is_none());
+        assert!(display.workspace_spec().is_none());
         assert!(display.spec().is_some());
         for invalid in [
             r#"{"action":"observe","address":"http://localhost:1234"}"#,
@@ -511,6 +617,33 @@ mod tests {
         assert!(!safe_url("https://u:p@example.org"));
         assert!(safe_url("https://example.org/"));
     }
+    #[test]
+    fn workspace_actions_are_typed_and_open_cannot_override_scope() {
+        for raw in [
+            r#"{"action":"query","tab_id":"other"}"#,
+            r#"{"action":"close","tab_id":"file:x","thread":"other"}"#,
+            r#"{"action":"terminal","command":"pwd"}"#,
+        ] {
+            assert!(serde_json::from_str::<WorkspaceAction>(raw).is_err());
+        }
+        let action: WorkspaceAction =
+            serde_json::from_str(r#"{"action":"activate","tab_id":""}"#).unwrap();
+        assert!(!action.valid());
+        assert!(
+            serde_json::from_str::<Target>(
+                r#"{"kind":"file","path":"x","line":1,"presentation":"show"}"#
+            )
+            .is_ok()
+        );
+        assert!(serde_json::from_str::<Target>(r#"{"kind":"file","path":"x","line":-1}"#).is_err());
+        assert!(
+            serde_json::from_str::<Target>(
+                r#"{"kind":"file","path":"x","presentation":"foreground_and_focus"}"#
+            )
+            .is_err()
+        );
+    }
+
     #[test]
     fn only_explicit_live_channel_can_advertise() {
         let (host, rx) = DesktopDisplay::channel();

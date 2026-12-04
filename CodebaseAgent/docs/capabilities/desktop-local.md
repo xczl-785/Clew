@@ -70,9 +70,9 @@ Mac 阶段对照包括[项目和会话表单](evidence/codex-main-visual-stage3a
 
 - 「浏览器」在新标签中提供用户手动操作的公开 HTTPS 预览和本机开发预览。地址显示实际载入的网页，可点击、键入、滚动、后退、前进与刷新。公网和本机开发地址须手动切换，当前页与其记录会由新网页会话替换；网站链接、重定向或资源不能替用户跨区。浏览资料独立于 Chrome、CBA 设置和其他标签；收起、切标签/项目/会话、打开设置/弹窗只隐藏，回来保留原页；关闭/退出释放，不跨重启恢复。手动浏览不启动 Agent；没有下载、弹窗或默认浏览器跳转。详细边界见[桌面契约](../contracts/DESKTOP_CONTRACT.md)与[网页预览复验](evidence/desktop-browser-preview.md)。
 
-- 桌面会话 Agent 用 `open_in_cba` 在原会话打开和复用文件、真实工作树或精确轮差异；手动发起的桌面根任务还可直接打开合规公开 HTTPS 及原会话已手动打开或当轮由用户明确给出 origin 的本机开发页，不需点击提示卡。不切用户当前会话或焦点。首次导航与旧标签复用回执分开，不代表网页加载或读取。网络与 Stop 规则见[桌面契约](../contracts/DESKTOP_CONTRACT.md)；复验见[显示请求实测](evidence/desktop-open-in-cba.md)。
+- 桌面根 Agent 的 `open_in_cba` 在来源会话打开/复用文件（支持源码行）、工作树/精确轮差异和合规网页，回稳定 `tab_id`。默认后台准备；`presentation: "show"` 在前台宽窗无阻挡时选中目标并展开，不移走聊天输入焦点。`workspace_control` 查询全类型标签，或按 ID 激活/关闭文件、差异、网页；终端仅标签元数据，不可激活/关闭。回执分开选中项、面板实际显隐、内容加载/失败与网页可操作性；后台会话、窄窗、设置/审批阻挡保留用户界面并说明原因。真实读取与权限边界不扩张。见[桌面契约](../contracts/DESKTOP_CONTRACT.md)与[V1 证据](evidence/desktop-workspace-lifecycle.md)。
 
-- 用户在桌面手动发起普通任务后，Agent 默认可列出来源会话的合规浏览器、选择目标并读取或操作，无关键词或额外授权。收起、切换、设置和最小化只改变显示；关闭或重载只使当页失效，不能把旧操作悄悄转到另一页。公开 HTTPS 只读浏览，本机开发页支持受限点填；地址、账号、敏感动作和浏览器隔离不变。空列表、来源不匹配、安全限制和明确停止分开反馈。「停止网页操作」及任务结束收回整轮操作，不能改用另一个标签或 `open_in_cba` 绕行。详见[桌面契约](../contracts/DESKTOP_CONTRACT.md)和[浏览器 Agent 复验](evidence/desktop-browser-agent-control.md)。
+- 用户在桌面手动发起普通任务后，Agent 默认可列出来源会话的合规浏览器、选择目标并读取或操作，无关键词或额外授权。收起、切换、设置和最小化只改变显示；关闭撤当页；同 origin 文档导航/刷新只使旧引用失效，页面稳定后可按原标签重新观察。动作超时不把还在的标签从候选中永久删除，未知结果仍保持未知。公开 HTTPS 只读浏览，本机开发页支持受限点填；地址、账号、敏感动作和浏览器隔离不变。空列表、来源不匹配、安全限制和明确停止分开反馈。「停止网页操作」及任务结束收回整轮操作，不能改用另一个标签或 `open_in_cba` 绕行。详见[桌面契约](../contracts/DESKTOP_CONTRACT.md)和[浏览器 Agent 复验](evidence/desktop-browser-agent-control.md)。
 
 **证据：** [右侧工作区](evidence/desktop-right-workspace.md)、[此前工作树审阅](evidence/codex-main-visual-stage4.md)、[读取只读边界](../../desktop/test/workspace-review.test.mjs)。
 

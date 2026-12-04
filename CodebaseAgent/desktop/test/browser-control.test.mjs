@@ -423,3 +423,69 @@ test("long thinking does not expire the task; closing a tab only invalidates tha
   assert.equal(f.replies.find((r) => r.id === 5).outcome.status, "observed");
   f.control.reset();
 });
+
+test("an uncertain action expires its lease, not the existing tab identity", async () => {
+  let act;
+  const f = scenario((args) => {
+    if (args.kind === "check") return { status: "ready" };
+    if (args.kind === "perform" && args.action.action === "click")
+      return new Promise((resolve) => {
+        act = resolve;
+      });
+    return { status: "observed", controls: [], visible: [] };
+  });
+  f.start();
+  f.request(1, { action: "observe", tab: "tab-a" });
+  await tick();
+  f.request(
+    2,
+    { action: "click", reference: 1 },
+    { expires_at_ms: Date.now() + 30 },
+  );
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(
+    f.replies.find((r) => r.id === 2)?.outcome.status,
+    "action_outcome_unknown",
+  );
+  f.request(3, { action: "list" });
+  await tick();
+  assert.deepEqual(
+    f.replies.at(-1).outcome.tabs.map((t) => t.tab),
+    ["tab-a"],
+  );
+  f.request(4, { action: "click", reference: 1 });
+  await tick();
+  assert.equal(f.replies.at(-1).outcome.status, "observe_first");
+  act?.({ status: "action_issued" });
+  await tick();
+  assert.equal(f.replies.filter((r) => r.id === 2).length, 1);
+});
+
+test("replacing a document retains only the same admitted tab and origin", async () => {
+  const f = scenario();
+  f.start();
+  f.request(1, { action: "observe" });
+  await tick();
+  f.control.documentChanged("tab-a");
+  f.control.replaceDocument({ ...f.target, origin: "http://127.0.0.1:9999" });
+  assert.equal(
+    f.control.canOperate(
+      "a",
+      "manual-a",
+      { thread: "thread-a", session: "writer-a", turn: 1 },
+      "tab-a",
+    ),
+    true,
+  );
+  f.control.replaceDocument({ ...f.target, current: () => false });
+  f.request(2, { action: "list" });
+  await tick();
+  assert.deepEqual(f.replies.at(-1).outcome.tabs, []);
+  f.control.replaceDocument(f.target);
+  f.request(3, { action: "list" });
+  await tick();
+  assert.deepEqual(
+    f.replies.at(-1).outcome.tabs.map((t) => t.tab),
+    ["tab-a"],
+  );
+});

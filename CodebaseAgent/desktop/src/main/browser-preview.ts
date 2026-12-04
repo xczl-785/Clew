@@ -337,10 +337,9 @@ export class BrowserPreviews {
     wc.on("did-start-navigation", (event) => {
       if (current() && event.isMainFrame && !event.isSameDocument) {
         const blocked = outsideControlOrigin(event.url);
-        if (!guest.publicRead || blocked) {
-          tab.documentRevision++;
-          if (!guest.initialAgentOpen || blocked) this.control.closeTab(tab.id);
-        }
+        tab.documentRevision++;
+        if (blocked) this.control.closeTab(tab.id);
+        else if (!guest.initialAgentOpen) this.control.documentChanged(tab.id);
         if (blocked) return;
       }
       if (
@@ -389,7 +388,11 @@ export class BrowserPreviews {
     });
     wc.on("did-stop-loading", () => {
       guest.navigationOrigin = undefined;
-      if (current()) this.patch(tab, { loading: false });
+      if (current()) {
+        this.patch(tab, { loading: false });
+        const target = this.agentTarget(tab);
+        if (target && !tab.state.problem) this.control.replaceDocument(target);
+      }
     });
     wc.on("render-process-gone", () => {
       if (current()) {
@@ -428,6 +431,18 @@ export class BrowserPreviews {
     if (!tab || tab.document !== document)
       throw Error("unknown_browser_preview");
     return tab;
+  }
+
+  workspaceState(document: number, project: string, scope: string, id: string) {
+    const tab = this.tabs.get(id);
+    if (
+      !tab ||
+      tab.document !== document ||
+      tab.project !== project ||
+      tab.scope !== scope
+    )
+      return undefined;
+    return tab.state;
   }
 
   agentTargets(document: number, project: string, scope: string) {
@@ -497,7 +512,7 @@ export class BrowserPreviews {
           await wc.loadURL(url.href);
           if (
             !ordinaryPublicLink(wc.getURL(), read.origin) ||
-            tab.documentRevision !== revision
+            tab.guest !== guest
           )
             return false;
           return true;
@@ -616,7 +631,8 @@ export class BrowserPreviews {
       action === "forward"
     ) {
       tab.documentRevision++;
-      this.control.closeTab(tab.id);
+      if (action === "reload") this.control.documentChanged(tab.id);
+      else this.control.closeTab(tab.id);
       if (tab.guest) {
         tab.guest.navigationOrigin = undefined;
         tab.guest.publicRead = undefined;

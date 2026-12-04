@@ -190,7 +190,7 @@ const f = await newFixture({
     const target = urls[user]
       ? { kind: "web", url: urls[user] }
       : user === changes
-        ? { kind: "changes" }
+        ? { kind: "changes", presentation: "show" }
         : { kind: "file", path: user === bad ? "escape.txt" : "review.txt" };
     emitTool(emit, "open_in_cba", target);
     return true;
@@ -317,8 +317,8 @@ try {
       resolve();
     }, 30);
   });
-  assert.equal(requested.get(first).status, "opened_in_workspace");
-  assert.equal(requested.get(first).content_loaded, false);
+  assert.equal(requested.get(first).status, "opened");
+  assert(requested.get(first).tab_id);
   assert.equal(await side(second).getAttribute("aria-current"), "page");
   assert.equal(await compose().inputValue(), "Progress on B must not change.");
   assert.equal(
@@ -343,7 +343,7 @@ try {
   await tab("新标签页", { selected: true }).waitFor();
   await begin(repeat);
   await finish(repeat);
-  assert.equal(requested.get(repeat).status, "opened_in_workspace");
+  assert.equal(requested.get(repeat).status, "opened");
   await tab("新标签页", { selected: true }).waitFor();
   assert.equal(await tab("review.txt").count(), 1);
   mark(
@@ -366,7 +366,7 @@ try {
   await begin(diff);
   await by("approve-once").click();
   await finish(diff);
-  assert.equal(requested.get(diff).status, "opened_in_workspace");
+  assert.equal(requested.get(diff).status, "opened");
   assert.equal(await tab("本轮改动").count(), 1);
   await tab("本轮改动").click();
   const recorded = panel().getByLabel("本轮差异文本", { exact: true });
@@ -394,10 +394,8 @@ try {
     async () => (await nativeViews()).some(({ url }) => url === address),
     "real local guest",
   );
-  assert.deepEqual(requested.get(web), {
-    status: "browser_navigation_started",
-    content_loaded: false,
-  });
+  assert.equal(requested.get(web).status, "opened");
+  assert.equal(requested.get(web).reused, false);
   assert.equal(await side(second).getAttribute("aria-current"), "page");
   assert.equal(await compose().inputValue(), "Keep this B draft and focus.");
   assert(await compose().evaluate((el) => el === document.activeElement));
@@ -412,10 +410,8 @@ try {
   await browserTab.first().waitFor();
   await begin(webAgain);
   await finish(webAgain);
-  assert.deepEqual(requested.get(webAgain), {
-    status: "browser_reused",
-    content_loaded: false,
-  });
+  assert.equal(requested.get(webAgain).status, "opened");
+  assert.equal(requested.get(webAgain).reused, true);
   assert.equal(await browserTab.count(), 1);
   assert.equal(
     hits.get("/display"),
@@ -437,10 +433,7 @@ try {
     .waitFor({ state: "hidden" });
   await begin(webFromManual);
   await finish(webFromManual);
-  assert.equal(
-    requested.get(webFromManual).status,
-    "browser_navigation_started",
-  );
+  assert.equal(requested.get(webFromManual).status, "opened");
   await waitFor(
     () => hits.get("/from-manual") === 1,
     "same user-opened local origin",
@@ -465,7 +458,7 @@ try {
   assert(!hits.has("/never"));
   await begin(webCross);
   await finish(webCross);
-  assert.equal(requested.get(webCross).status, "browser_navigation_started");
+  assert.equal(requested.get(webCross).status, "opened");
   await waitFor(() => hits.get("/cross") === 1, "initial redirect response");
   await panel().getByRole("tab", { name: "浏览器 3", exact: true }).click();
   await panel().getByRole("alert").filter({ hasText: "地址" }).waitFor();
@@ -521,7 +514,7 @@ try {
   );
   assert.equal(
     requested.get("slow-first").status,
-    "browser_navigation_started",
+    "opened",
     JSON.stringify(requested.get("slow-first")),
   );
   await waitFor(() => hits.get("/slow") === 1, "slow fixture reached");
@@ -530,10 +523,8 @@ try {
   slowRelease.release();
   nextAfterStop.release();
   await finish(webSlow);
-  assert.deepEqual(requested.get("slow-first"), {
-    status: "browser_navigation_started",
-    content_loaded: false,
-  });
+  assert.equal(requested.get("slow-first").status, "opened");
+  assert.equal(requested.get("slow-first").reused, false);
   assert.equal(requested.get(webSlow).code, "browser_stopped");
   assert.equal(outsideVisits, 0);
   assert(!hits.has("/after-stop"));
@@ -546,10 +537,8 @@ try {
   if (process.env.CBA_QA_PUBLIC_HTTPS === "1") {
     await begin(tryPublic);
     await finish(tryPublic);
-    assert.deepEqual(requested.get(tryPublic), {
-      status: "browser_navigation_started",
-      content_loaded: false,
-    });
+    assert.equal(requested.get(tryPublic).status, "opened");
+    assert.equal(requested.get(tryPublic).reused, false);
     await waitFor(
       async () =>
         (await nativeViews()).some(({ url }) => url === "https://example.com/"),
@@ -594,13 +583,10 @@ try {
     true,
   );
 
-  assert(
-    ["view_presented", "opened_in_workspace"].includes(
-      requested.get(changes).status,
-    ),
-  );
+  assert.equal(requested.get(changes).status, "opened");
   if (foreground) {
-    assert.equal(requested.get(changes).status, "view_presented");
+    assert.equal(requested.get(changes).status, "opened");
+    assert.equal(requested.get(changes).panel_visible, true);
     assert(await panel().isVisible());
     mark(
       (process.env.CBA_QA_CONTROL_FOREGROUND === "1"

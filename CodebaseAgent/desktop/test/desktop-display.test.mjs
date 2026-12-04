@@ -74,7 +74,9 @@ test("only typed requests from a live matching source can be offered or acknowle
   f.request(3, { kind: "file", path: "README.md" }, { turn: 2 });
   f.request(4, { kind: "file", path: "README.md" });
   await f.tick();
-  assert.deepEqual(f.checks, [{ kind: "file", path: "README.md" }]);
+  assert.deepEqual(f.checks, [
+    { kind: "file", path: "README.md", presentation: "background" },
+  ]);
   assert.equal(f.notices.length, 1);
   assert.equal(f.notices[0].connection, "desktop-writer");
   assert.equal(f.notices[0].call, 12);

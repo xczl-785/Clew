@@ -391,6 +391,46 @@ async function openSession(
           projectId: p.id,
           valid,
           focused: () => owner.isFocused() && !owner.isMinimized(),
+          route: (input, turn) =>
+            browserPreviews.control.taskScope(id, input, turn),
+          enrich: (receipt, scope, input, turn) => ({
+            ...receipt,
+            panel_visible:
+              receipt.panel_visible &&
+              !owner.isMinimized() &&
+              owner.isVisible(),
+            tabs: receipt.tabs.map((tab) => {
+              if (tab.kind !== "browser") return tab;
+              const state = browserPreviews.workspaceState(
+                document,
+                p.id,
+                scope,
+                tab.tab_id,
+              );
+              return {
+                ...tab,
+                content_state:
+                  !state || state.problem
+                    ? "failed"
+                    : state.loading
+                      ? "loading"
+                      : state.url
+                        ? "ready"
+                        : "unloaded",
+                problem: state?.problem ?? (!state ? "unavailable" : undefined),
+                operable:
+                  !!state &&
+                  !state.loading &&
+                  !state.problem &&
+                  browserPreviews.control.canOperate(
+                    id,
+                    input,
+                    turn,
+                    tab.tab_id,
+                  ),
+              };
+            }),
+          }),
           verify: async (target) => {
             if (target.kind === "file")
               return canPreviewWorkspaceFile(p.path, target.path);
@@ -1418,15 +1458,10 @@ function routes() {
       } catch {
         grant.release();
       }
-      await action.reply(
-        result
-          ? result.reused
-            ? "browser_reused"
-            : "browser_navigation_started"
-          : grant.signal.aborted
-            ? "browser_stopped"
-            : "client_unavailable",
-      );
+      if (!result)
+        await action.reply(
+          grant.signal.aborted ? "browser_stopped" : "client_unavailable",
+        );
       return result ?? null;
     },
     claimDesktopDisplay: (id, request) =>

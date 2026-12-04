@@ -4,6 +4,7 @@ import type {
   DesktopDisplayOutcome,
   DesktopDisplayTarget,
   PublicFrame,
+  WorkspaceReceipt,
 } from "../shared";
 import { agentReadingAddress } from "./browser-preview-url.ts";
 
@@ -24,15 +25,57 @@ const scopeOf = (body: Body) => {
 
 function targetOf(raw: unknown): DesktopDisplayTarget | null {
   if (!raw || typeof raw !== "object" || !("kind" in raw)) return null;
-  if (raw.kind === "changes") return { kind: "changes" };
+  const presentation = "presentation" in raw ? raw.presentation : "background";
+  if (presentation !== "background" && presentation !== "show") return null;
+  if (
+    raw.kind === "workspace" &&
+    "action" in raw &&
+    raw.action &&
+    typeof raw.action === "object" &&
+    "action" in raw.action
+  ) {
+    const a = raw.action;
+    if (a.action === "query" && Object.keys(a).length === 1)
+      return { kind: "workspace", action: { action: "query" } };
+    if (
+      (a.action === "activate" || a.action === "close") &&
+      Object.keys(a).length === 2 &&
+      "tab_id" in a &&
+      typeof a.tab_id === "string" &&
+      a.tab_id.length > 0 &&
+      a.tab_id.length <= 4096 &&
+      !/\p{Cc}/u.test(a.tab_id)
+    )
+      return {
+        kind: "workspace",
+        action: { action: a.action, tab_id: a.tab_id },
+      };
+    return null;
+  }
+  if (raw.kind === "changes") return { kind: "changes", presentation };
   if (
     raw.kind === "file" &&
     "path" in raw &&
     typeof raw.path === "string" &&
     raw.path.length <= 4096 &&
     raw.path.split("/").every((p) => !!p && !/^[.]{1,2}$|[:\\\p{Cc}]/u.test(p))
-  )
-    return { kind: "file", path: raw.path };
+  ) {
+    const line = "line" in raw ? raw.line : undefined;
+    if (
+      line != null &&
+      (typeof line !== "number" ||
+        !Number.isSafeInteger(line) ||
+        line < 1 ||
+        line > 4294967295)
+    )
+      return null;
+    return {
+      kind: "file",
+      path: raw.path,
+      ...(typeof line === "number" ? { line } : {}),
+      presentation,
+    };
+  }
   if (
     raw.kind === "web" &&
     "url" in raw &&
@@ -40,7 +83,7 @@ function targetOf(raw: unknown): DesktopDisplayTarget | null {
     raw.url.length <= 4096
   ) {
     const parsed = agentReadingAddress(raw.url);
-    if (parsed) return { kind: "web", url: parsed.url.href };
+    if (parsed) return { kind: "web", url: parsed.url.href, presentation };
   }
   if (
     raw.kind === "turn_diff" &&
@@ -54,6 +97,7 @@ function targetOf(raw: unknown): DesktopDisplayTarget | null {
   )
     return {
       kind: "turn_diff",
+      presentation,
       diff: raw.diff,
       receipt_call: raw.receipt_call,
       truncated: "truncated" in raw && raw.truncated === true,
@@ -68,6 +112,8 @@ type Offer = {
   offered: boolean;
   claimed: boolean;
   inputId?: string;
+  workspaceScope?: string;
+  webOpened?: boolean;
 };
 
 export class DesktopDisplayOwner {
@@ -87,6 +133,16 @@ export class DesktopDisplayOwner {
     verify: (target: DesktopDisplayTarget) => Promise<boolean>;
     offer: (notice: DesktopDisplayNotice) => void;
     reply: (id: number, outcome: DesktopDisplayOutcome) => Promise<unknown>;
+    route?: (
+      input: unknown,
+      turn: NonNullable<ReturnType<typeof scopeOf>>,
+    ) => string | undefined;
+    enrich?: (
+      receipt: WorkspaceReceipt,
+      scope: string,
+      input: unknown,
+      turn: NonNullable<ReturnType<typeof scopeOf>>,
+    ) => WorkspaceReceipt;
   };
 
   constructor(host: DesktopDisplayOwner["host"]) {
@@ -189,6 +245,11 @@ export class DesktopDisplayOwner {
       );
       return;
     }
+    const workspaceScope = this.host.route?.(event.task_input_id, scope);
+    if (target.kind === "workspace" && !workspaceScope) {
+      void this.reply(id, "client_unavailable");
+      return;
+    }
     const now = Date.now();
     for (const [id, entry] of this.active)
       if (entry.expiresAt <= now) this.active.delete(id);
@@ -205,6 +266,7 @@ export class DesktopDisplayOwner {
     const active = {
       id,
       target,
+      workspaceScope,
       expiresAt: Math.min(wireExpiry, now + 2400),
       offered: false,
       claimed: false,
@@ -233,6 +295,7 @@ export class DesktopDisplayOwner {
           target,
           expiresAt: active.expiresAt,
           foreground: this.host.focused(),
+          workspaceScope,
         });
       })
       .catch(() => {
@@ -266,6 +329,7 @@ export class DesktopDisplayOwner {
       !entry ||
       entry.target.kind !== "web" ||
       !entry.claimed ||
+      entry.webOpened ||
       !turn ||
       entry.expiresAt <= Date.now() ||
       !this.valid()
@@ -273,14 +337,17 @@ export class DesktopDisplayOwner {
       return null;
     // Consuming the exact claimed offer makes repeated IPC and transcript
     // replay inert. This closure remains tied to this actual active turn.
-    this.active.delete(entry.id);
+    entry.webOpened = true;
     return {
       turn,
       inputId: entry.inputId,
       url: entry.target.url,
       current: () =>
         this.scope === turn && entry.expiresAt > Date.now() && this.valid(),
-      reply: (outcome: DesktopDisplayOutcome) => this.reply(entry.id, outcome),
+      reply: (outcome: DesktopDisplayOutcome) => {
+        this.active.delete(entry.id);
+        return this.reply(entry.id, outcome);
+      },
     };
   }
 
@@ -293,14 +360,29 @@ export class DesktopDisplayOwner {
       !this.scope ||
       current.expiresAt <= Date.now() ||
       !this.valid() ||
-      (outcome !== "displayed" &&
+      (!validReceipt(outcome) &&
+        outcome !== "displayed" &&
         outcome !== "opened_in_workspace" &&
         outcome !== "client_unavailable") ||
-      (current.target.kind === "web" && outcome !== "client_unavailable")
+      (current.target.kind === "web" &&
+        outcome !== "client_unavailable" &&
+        !(current.webOpened && validReceipt(outcome)))
     )
       return false;
     this.active.delete(current.id);
-    return this.reply(current.id, outcome);
+    if (validReceipt(outcome)) {
+      const receipt =
+        current.workspaceScope && this.host.enrich
+          ? this.host.enrich(
+              outcome.workspace,
+              current.workspaceScope,
+              current.inputId,
+              this.scope,
+            )
+          : outcome.workspace;
+      return this.reply(current.id, { workspace: receipt });
+    }
+    return this.reply(current.id, outcome as DesktopDisplayOutcome);
   }
 
   private async reply(id: number, outcome: DesktopDisplayOutcome) {
@@ -311,4 +393,43 @@ export class DesktopDisplayOwner {
       return false;
     }
   }
+}
+
+function validReceipt(
+  value: unknown,
+): value is { workspace: WorkspaceReceipt } {
+  if (!value || typeof value !== "object" || !("workspace" in value))
+    return false;
+  const r = value.workspace as WorkspaceReceipt;
+  return (
+    !!r &&
+    typeof r === "object" &&
+    [
+      "opened",
+      "queried",
+      "activated",
+      "closed",
+      "unknown_tab",
+      "unsupported_tab",
+      "close_failed",
+      "not_presented",
+    ].includes(r.status) &&
+    typeof r.panel_visible === "boolean" &&
+    (r.selected_tab_id === null || typeof r.selected_tab_id === "string") &&
+    Array.isArray(r.tabs) &&
+    r.tabs.length <= 64 &&
+    JSON.stringify(r).length <= 60000 &&
+    r.tabs.every(
+      (t) =>
+        !!t &&
+        typeof t === "object" &&
+        typeof t.tab_id === "string" &&
+        typeof t.kind === "string" &&
+        typeof t.label === "string" &&
+        typeof t.can_close === "boolean" &&
+        ["unloaded", "loading", "ready", "failed", "unsupported"].includes(
+          t.content_state,
+        ),
+    )
+  );
 }

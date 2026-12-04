@@ -418,8 +418,39 @@ export type BrowserControlStatus = {
   phase: "running" | "observing" | "acting" | "opening";
 };
 
-export type DesktopDisplayTarget =
-  | { kind: "file"; path: string }
+export type WorkspaceAction =
+  { action: "query" } | { action: "activate" | "close"; tab_id: string };
+export type WorkspaceContentState =
+  "unloaded" | "loading" | "ready" | "failed" | "unsupported";
+export type WorkspaceTabInfo = {
+  tab_id: string;
+  kind: string;
+  label: string;
+  content_state: WorkspaceContentState;
+  can_close: boolean;
+  problem?: string;
+  operable?: boolean;
+};
+export type WorkspaceReceipt = {
+  status:
+    | "opened"
+    | "queried"
+    | "activated"
+    | "closed"
+    | "unknown_tab"
+    | "unsupported_tab"
+    | "close_failed"
+    | "not_presented";
+  tab_id?: string;
+  reused?: boolean;
+  presentation_reason?: string;
+  selected_tab_id: string | null;
+  panel_visible: boolean;
+  tabs: WorkspaceTabInfo[];
+  truncated?: boolean;
+};
+export type DesktopDisplayTarget = (
+  | { kind: "file"; path: string; line?: number }
   | { kind: "web"; url: string }
   | { kind: "changes" }
   | {
@@ -427,7 +458,9 @@ export type DesktopDisplayTarget =
       diff: string;
       receipt_call: number;
       truncated: boolean;
-    };
+    }
+  | { kind: "workspace"; action: WorkspaceAction }
+) & { presentation?: "background" | "show" };
 export type DesktopDisplayOutcome =
   | "displayed"
   | "opened_in_workspace"
@@ -437,7 +470,8 @@ export type DesktopDisplayOutcome =
   | "browser_route_unmatched"
   | "browser_target_blocked"
   | "target_unavailable"
-  | "client_unavailable";
+  | "client_unavailable"
+  | { workspace: WorkspaceReceipt };
 export type DesktopDisplayNotice = {
   id: number;
   connection: string;
@@ -449,6 +483,7 @@ export type DesktopDisplayNotice = {
   target: DesktopDisplayTarget;
   expiresAt: number;
   foreground: boolean;
+  workspaceScope?: string;
 };
 export type WorkspaceFileEntry = { path: string; kind: "directory" | "file" };
 export type WorkspaceFileList = {

@@ -184,7 +184,14 @@ cases
 
 const stale = gated("reject stale reference", click("Apply sample"));
 const obscured = gated("reject overlay", click("Apply sample"));
-const reloaded = gated("reload removes grant", click("Apply sample"));
+const reloaded = gated(
+  "reload invalidates DOM refs, not tab",
+  click("Apply sample"),
+);
+cases.get(reloaded.name).steps[2] = (ctx) => ({
+  action: "observe",
+  tab: ctx.choices[0][0].tab,
+});
 const closed = gated("close removes grant", click("Apply sample"));
 const cross = add("cross origin revoked", [
   observe,
@@ -705,9 +712,11 @@ try {
   await startCase(reloaded);
   await button("刷新网页").click();
   await status().waitFor({ state: "hidden" });
+  await waitPage("/a");
   reloaded.wait.release();
   await finish(reloaded.name);
-  assert.equal(progress(reloaded)[1], "target_changed");
+  assert.equal(progress(reloaded)[1], "observe_first");
+  assert.equal(progress(reloaded)[2], "observed");
   await waitPage("/a");
   mark(
     "overlay, replacement and manual reload do not convert stale references into unintended clicks",

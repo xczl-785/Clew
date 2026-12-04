@@ -9,6 +9,8 @@ import type {
   BrowserControlStatus,
   DesktopDisplayTarget,
   Project,
+  WorkspaceReceipt,
+  WorkspaceContentState,
 } from "../shared";
 import { useI18n } from "./i18n";
 import { IB, Icon } from "./parts";
@@ -40,14 +42,15 @@ import {
 } from "./WorkspaceFiles";
 import "./right-workspace.css";
 
-type Page =
+type Page = (
   | { id: string; kind: "home" }
   | { id: string; kind: "changes" }
   | { id: string; kind: "files" }
   | { id: string; kind: "file"; path: string; jump?: FileLineJump }
   | { id: string; kind: "terminal"; terminal: TerminalTab; number: number }
   | { id: string; kind: "browser"; browser: BrowserTab; number: number }
-  | TurnReview;
+  | TurnReview
+) & { tabId?: string };
 type Tabs = {
   items: Page[];
   active?: string;
@@ -58,6 +61,7 @@ type Tabs = {
   browserNumber: number;
   expandedFolders: string[];
   fileTreeOpen: boolean;
+  content?: Record<string, { state: WorkspaceContentState; problem?: string }>;
 };
 const home = { id: "home", kind: "home" } as const;
 const changes = { id: "changes", kind: "changes" } as const;
@@ -74,14 +78,17 @@ const initial: Tabs = {
 
 export function useRightWorkspace(scope: string) {
   const [all, setAll] = useState<Record<string, Tabs>>({});
+  const states = useRef(all);
   const current = all[scope] ?? initial;
   const memories = useRef(new Map<string, ReviewPosition>());
+  const lineRequest = useRef(0);
   function update(fn: (old: Tabs) => Tabs, owner = scope) {
-    if (owner)
-      setAll((states) => ({
-        ...states,
-        [owner]: fn(states[owner] ?? initial),
-      }));
+    if (!owner) return;
+    const old = states.current[owner] ?? initial;
+    const next = fn(old);
+    if (next === old) return;
+    states.current = { ...states.current, [owner]: next };
+    setAll(states.current);
   }
   function insert(old: Tabs, page: Page, passive: boolean): Tabs {
     // The same durable receipt can receive a different display row ID when
@@ -101,7 +108,19 @@ export function useRightWorkspace(scope: string) {
     const preserve = passive && !!old.active;
     return {
       ...old,
-      items: same ? old.items : [...old.items, page],
+      items: same
+        ? old.items
+        : [
+            ...old.items,
+            {
+              ...page,
+              tabId:
+                page.tabId ??
+                (page.kind === "browser" || page.kind === "terminal"
+                  ? page.id
+                  : crypto.randomUUID()),
+            },
+          ],
       active: preserve ? old.active : (same?.id ?? page.id),
       passive: preserve ? old.passive : passive,
       activation: preserve ? old.activation : old.activation + 1,
@@ -124,10 +143,12 @@ export function useRightWorkspace(scope: string) {
     };
   }
 
-  function closePage(id: string) {
+  function closePage(id: string, owner = scope, passive = false) {
     update((old) => {
       const i = old.items.findIndex((t) => t.id === id);
       const items = old.items.filter((t) => t.id !== id);
+      const content = { ...old.content };
+      delete content[id];
       if (!items.length)
         return {
           ...initial,
@@ -139,13 +160,14 @@ export function useRightWorkspace(scope: string) {
       return {
         ...old,
         items,
+        content,
         active:
           old.active === id
             ? items[Math.min(i, items.length - 1)].id
             : old.active,
-        passive: false,
+        passive,
       };
-    });
+    }, owner);
   }
   const memory = scope
     ? (memories.current.get(scope) ??
@@ -158,6 +180,68 @@ export function useRightWorkspace(scope: string) {
   return {
     ...current,
     memory,
+    getPage: (owner: string, id: string) =>
+      states.current[owner]?.items.find((p) => (p.tabId ?? p.id) === id),
+    activate(owner: string, id: string) {
+      const old = states.current[owner];
+      const page = old?.items.find((p) => (p.tabId ?? p.id) === id);
+      if (!page) return false;
+      update(
+        (old) => ({
+          ...old,
+          active: page.id,
+          passive: true,
+          activation: old.activation + 1,
+        }),
+        owner,
+      );
+      return true;
+    },
+    reportContent(id: string, state: WorkspaceContentState, problem?: string) {
+      update((old) => {
+        if (!old.items.some((p) => p.id === id)) return old;
+        const prior = old.content?.[id];
+        if (prior?.state === state && prior?.problem === problem) return old;
+        return {
+          ...old,
+          content: { ...old.content, [id]: { state, problem } },
+        };
+      });
+    },
+    query(
+      owner: string,
+      panelVisible: boolean,
+    ): Omit<WorkspaceReceipt, "status"> {
+      const old = states.current[owner] ?? initial;
+      return {
+        selected_tab_id:
+          old.items.find((p) => p.id === old.active)?.tabId ??
+          old.active ??
+          null,
+        panel_visible: panelVisible && old.items.length > 0,
+        truncated: old.items.length > 64,
+        tabs: old.items.slice(0, 64).map((p) => ({
+          tab_id: p.tabId ?? p.id,
+          kind: p.kind,
+          label:
+            p.kind === "file"
+              ? p.path
+              : p.kind === "browser"
+                ? "Browser " + p.number
+                : p.kind,
+          can_close: ["file", "changes", "turn", "browser"].includes(p.kind),
+          content_state:
+            p.kind === "browser"
+              ? "unloaded"
+              : p.kind === "file" || p.kind === "changes"
+                ? (old.content?.[p.id]?.state ?? "unloaded")
+                : "ready",
+          ...(old.content?.[p.id]?.problem
+            ? { problem: old.content[p.id].problem }
+            : {}),
+        })),
+      };
+    },
     ensureHome: (passive = false) =>
       update((old) =>
         old.items.length
@@ -173,25 +257,33 @@ export function useRightWorkspace(scope: string) {
           path,
           line === undefined
             ? undefined
-            : { line, request: old.activation + 1 },
+            : { line, request: ++lineRequest.current },
         );
         const next = insert(old, page, false);
         // An explicit line target updates the existing tab, not its identity.
         if (page.jump)
           next.items = next.items.map((item) =>
-            item.id === page.id ? page : item,
+            item.id === page.id ? { ...page, tabId: item.tabId } : item,
           );
         return withFileAncestors(next, path);
       }),
     openDisplay(
       owner: string,
-      target: Exclude<DesktopDisplayTarget, { kind: "web" }>,
+      target: Exclude<DesktopDisplayTarget, { kind: "web" | "workspace" }>,
       originalTurn: { session: string; turn: number },
       present: boolean,
     ) {
       const page =
         target.kind === "file"
-          ? filePage(target.path)
+          ? filePage(
+              target.path,
+              target.line
+                ? {
+                    line: target.line,
+                    request: ++lineRequest.current,
+                  }
+                : undefined,
+            )
           : target.kind === "changes"
             ? changes
             : {
@@ -211,15 +303,36 @@ export function useRightWorkspace(scope: string) {
                 paths: [],
                 truncated: target.truncated,
               };
+      const old = states.current[owner] ?? initial;
+      const reused = old.items.some((t) => t.id === page.id);
       update((old) => {
         // Opening never depends on what the person is reading. Keep existing
         // foreground content; only choose a target for an empty/just-revealed pane.
         const state = present ? { ...old, active: undefined } : old;
         const next = insert(state, page, true);
+        if (page.kind === "file" && page.jump)
+          next.items = next.items.map((item) =>
+            item.id === page.id ? { ...page, tabId: item.tabId } : item,
+          );
         return target.kind === "file"
           ? withFileAncestors(next, target.path)
           : next;
       }, owner);
+      const registered = states.current[owner].items.find(
+        (t) =>
+          t.id === page.id ||
+          (t.kind === "turn" &&
+            page.kind === "turn" &&
+            t.turnKey === page.turnKey &&
+            t.diff === page.diff &&
+            t.truncated === page.truncated &&
+            t.paths.length === page.paths.length &&
+            t.paths.every((name, i) => name === page.paths[i])),
+      )!;
+      return {
+        tab_id: registered.tabId ?? registered.id,
+        reused: reused || registered.id !== page.id,
+      };
     },
     toggleFolder: (path: string) =>
       update((old) => ({
@@ -246,13 +359,21 @@ export function useRightWorkspace(scope: string) {
           activation: old.activation + 1,
         };
       }),
-    openAgentBrowser(owner: string, browser: BrowserTab) {
+    openAgentBrowser(owner: string, browser: BrowserTab, show = false) {
       update((old) => {
-        if (old.items.some((item) => item.id === browser.id)) return old;
+        if (old.items.some((item) => item.id === browser.id))
+          return show
+            ? {
+                ...old,
+                active: browser.id,
+                passive: true,
+                activation: old.activation + 1,
+              }
+            : old;
         const number = old.browserNumber + 1;
         return {
           ...insert(
-            old,
+            show ? { ...old, active: undefined } : old,
             { id: browser.id, kind: "browser", browser, number },
             true,
           ),
@@ -282,11 +403,12 @@ export function useRightWorkspace(scope: string) {
       forgetTerminalsForProject(id);
       forgetBrowsersForProject(id);
       const prefix = JSON.stringify([id]).slice(0, -1) + ",";
-      setAll((states) =>
-        Object.fromEntries(
-          Object.entries(states).filter(([key]) => !key.startsWith(prefix)),
+      states.current = Object.fromEntries(
+        Object.entries(states.current).filter(
+          ([key]) => !key.startsWith(prefix),
         ),
       );
+      setAll(states.current);
       for (const key of memories.current.keys())
         if (key.startsWith(prefix)) memories.current.delete(key);
     },
@@ -716,6 +838,9 @@ export function RightWorkspace({
           ) : p.kind === "file" ? (
             <WorkspaceFileView
               path={p.path}
+              onContent={(state, problem) =>
+                workspace.reportContent(p.id, state, problem)
+              }
               jump={p.jump}
               project={project}
               active={open && workspace.active === p.id && !drawerOpen}
@@ -730,6 +855,9 @@ export function RightWorkspace({
               project={project}
               active={open && workspace.active === p.id}
               position={workspace.memory!}
+              onContent={(state, problem) =>
+                workspace.reportContent(p.id, state, problem)
+              }
               onNote={feedback}
             />
           ) : p.kind === "terminal" ? (

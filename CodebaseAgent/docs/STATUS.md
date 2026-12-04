@@ -7,7 +7,7 @@
 | 字段 | 当前值 |
 | --- | --- |
 | 主线 | `master` 是主线。桌面视觉、会话权限、MCP 同会话刷新和内置 `cba-docs` 已合主；本轮 GUI/TUI 行为对齐的交付分支和工作区留至用户复验。 |
-| 下一动作 | 在 Windows 真机复验输入与取消恢复、工作树/模型/MCP 页面切语种、正式 ChatGPT 登录和系统控件。其他桌面差别按实际使用再开题，不自动承接其他 Deferred。 [本轮证据](capabilities/evidence/desktop-tui-parity.md) · [视觉验收点](capabilities/evidence/desktop-workbench-layout.md) |
+| 下一动作 | 右侧工作区 V1 文件/差异/网页标签闭环已在 `feature/cba-right-workspace-tab-lifecycle` 完成开发及 Mac 受控验证；待协调合主，并按 Windows 约定复验原现场。V2/V3、持续指针和暂停旧 fix 不自动启动。 [V1 证据](capabilities/evidence/desktop-workspace-lifecycle.md) |
 | 交付约束 | 桌面独立安装，使用同源 Rust 和共享配置/历史。不同会话可并行，同一 Thread 保持单写者。不因验证重启用户现有应用。 [桌面契约](contracts/DESKTOP_CONTRACT.md) |
 | 验证边界 | 构建、夹具、原生平台、真实模型和用户体验分别记证据。新主题由用户选定后进入实施。 |
 

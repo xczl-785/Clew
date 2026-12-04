@@ -218,6 +218,48 @@ export class BrowserControl {
     return binding;
   }
 
+  taskScope(connection: string, inputId: unknown, turn: BrowserTurn) {
+    return this.matchTurn(this.bindings.get(connection), inputId, turn)?.scope;
+  }
+  canOperate(
+    connection: string,
+    inputId: unknown,
+    turn: BrowserTurn,
+    tab: string,
+  ) {
+    const binding = this.matchTurn(
+      this.bindings.get(connection),
+      inputId,
+      turn,
+    );
+    return (
+      !!binding &&
+      !binding.stopped &&
+      binding.targets.some((t) => t.tab === tab && this.current(t))
+    );
+  }
+  documentChanged(tab: string) {
+    const lease = this.lease;
+    if (lease?.target.tab === tab) {
+      this.lease = undefined;
+      this.clear(lease, "invalidate");
+      if (!this.opening) this.notify?.(null);
+    }
+  }
+  replaceDocument(target: BrowserTarget) {
+    for (const binding of this.bindings.values()) {
+      const at = binding.targets.findIndex(
+        (t) =>
+          t.tab === target.tab &&
+          t.origin === target.origin &&
+          t.contents === target.contents &&
+          t.project === target.project &&
+          t.scope === target.scope,
+      );
+      if (at >= 0) binding.targets[at] = target;
+    }
+  }
+
   reserveOpen(
     connection: string,
     inputId: unknown,
@@ -578,7 +620,9 @@ export class BrowserControl {
           };
         issued = true;
         const arrived = await lease.target.navigatePublic(outcome.url);
-        return live()
+        return this.bindings.get(binding.connection) === binding &&
+          !binding.stopped &&
+          expires > Date.now()
           ? arrived
             ? { status: "action_issued", observation_required: true }
             : { status: "navigation_unavailable" }
@@ -605,7 +649,7 @@ export class BrowserControl {
     const deadline = new Promise<ReplyValue>((resolve) => {
       timeout = setTimeout(
         () => {
-          if (this.lease === lease) this.closeTab(lease.target.tab);
+          if (this.lease === lease) this.documentChanged(lease.target.tab);
           resolve({ status: issued ? "action_outcome_unknown" : "expired" });
         },
         Math.max(1, Math.min(2600, expires - Date.now())),

@@ -11,6 +11,7 @@ import type {
   Project,
   WorkspaceFileList,
   WorkspaceFilePreview,
+  WorkspaceContentState,
 } from "../shared";
 import { useI18n, translate } from "./i18n";
 import { IB, Icon } from "./parts";
@@ -394,6 +395,7 @@ function lineRange(text: string, line: number) {
 }
 
 export function WorkspaceFileView({
+  onContent,
   path,
   jump,
   active,
@@ -402,6 +404,7 @@ export function WorkspaceFileView({
   ...tree
 }: Omit<TreeProps, "selected" | "focusSearch"> & {
   path: string;
+  onContent?: (state: WorkspaceContentState, problem?: string) => void;
   jump?: FileLineJump;
   active: boolean;
   wideTree: boolean;
@@ -429,6 +432,20 @@ export function WorkspaceFileView({
   const sourceVisible = source || !!pendingJump;
   const inFolder = compact && folderOnly && !pendingJump;
   const showTree = compact ? inFolder : wideTree;
+  useEffect(() => {
+    onContent?.(
+      !active
+        ? "unloaded"
+        : issue || badImage
+          ? "failed"
+          : !entry
+            ? "loading"
+            : entry.kind === "unsupported" || entry.kind === "large"
+              ? "unsupported"
+              : "ready",
+      issue ? "preview_failed" : badImage ? "image_failed" : undefined,
+    );
+  }, [active, issue, badImage, entry, onContent]);
   useLayoutEffect(() => {
     if (!active || !area.current) return;
     const fit = () => {

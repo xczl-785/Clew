@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { Patch, Project, Review } from "../shared";
+import type { Patch, Project, Review, WorkspaceContentState } from "../shared";
 import { Icon, IB } from "./parts";
 import "./review-polish.css";
 import { useExecutionText } from "./execution-copy";
@@ -134,11 +134,13 @@ export function ReviewPane({
   active,
   position,
   onNote,
+  onContent,
 }: {
   project: Project;
   active: boolean;
   position: ReviewPosition;
   onNote?: (s: string) => boolean;
+  onContent?: (state: WorkspaceContentState, problem?: string) => void;
 }) {
   const tx = useExecutionText();
   const t = useI18n();
@@ -160,6 +162,16 @@ export function ReviewPane({
   const noteInput = useRef<HTMLTextAreaElement | null>(null);
   const editorSequence = useRef(0);
 
+  useEffect(() => {
+    onContent?.(
+      listProblem || patchProblem
+        ? "failed"
+        : !review || (file && !patch)
+          ? "loading"
+          : "ready",
+      listProblem || patchProblem ? "review_failed" : undefined,
+    );
+  }, [review, file, patch, listProblem, patchProblem, onContent]);
   useEffect(() => {
     let ok = true;
     void window.cba
