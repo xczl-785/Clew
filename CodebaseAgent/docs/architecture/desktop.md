@@ -14,6 +14,9 @@ CLI/TUI 仍走原有入口，不依赖 Electron。单写锁与持久化由 Rust 
 
 跨进程历史使用 `desktop/src/shared.ts` 的记录与 `transcript-facts.ts` 的活动、审批回执和补丁事实，不引用 renderer。实时工具结果和恢复的历史分别由 renderer 的 `patchView`、`historyItem` 投影成界面；折叠、标签和工作区展现仍由 renderer 负责，不成为记录或审批的权威。`npm run test:shell` 检查共享模块、main 与 preload 的 TypeScript 依赖图。
 
+
+Renderer 装配仍按窗口拥有一次事件订阅、原会话/写端映射、ShellUI 的持久顺序与当前布局意图，不按选中会话重新创建投递所有者。 `image-draft-owner` 在同一个窗口挂载下管理图片准备顺序、暂存键回收与按真实输入回执移除；`ImageDrafts` 仍是图片草稿的唯一内存事实，历史查看器独立，草稿不变成 ShellUI 持久数据。`workbench-display` 只从最新布局、遮挡与实际 DOM 投影是否已展示，并读回现有工作区的真标签；来源会话/任务校验和展示动作仍由既有入口安排，宿主继续判授权，`RightWorkspace` 仍独占标签与选中状态。两个切面不复制运行态或新增状态库。
+
 外部文件预览把「一次性用户选择」与「Agent 展示」分离。Electron main 只接受系统选择器返回的文件路径，沿已有文件预览边界形成有界、验证过身份的内存快照。React 原有右侧工作区拥有来源会话及标签；匹配的 Rust 手动根任务只通过已有 `workspace_control` 路由获得状态并管理标签，正文不进入 sidecar、审批材料或历史。该快照不产生任何仓库读取或进程权限，现有 Broker 及 `open_in_cba` 的路径边界均不变。
 
 V3 的刷新和截图仍属于原主进程 浏览器 Guest / 手动源会话路由。刷新依赖宿主记录的主文档 HTTP 事实，不依赖模型参数；截图不把像素发送给 renderer 或通用日志，独立的一次性 STDIO 回复跟随原调用，Rust 复用已验证的 PNG 与同轮 CallId 媒体投影。持久结果和模型实际收到的媒体是两件事；支持性由实际模型配置与现有管道判断。

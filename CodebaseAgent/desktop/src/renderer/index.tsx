@@ -1,10 +1,6 @@
 import { closeLocalPage } from "./LocalPagePreview";
-import {
-  ImageDrafts,
-  MAX_DRAFT_IMAGES,
-  MAX_IMAGE_SOURCE_BYTES,
-  type ImageDraftRow,
-} from "./image-drafts";
+import { MAX_DRAFT_IMAGES, type ImageDraftRow } from "./image-drafts";
+import { useImageDraftOwner, type ImageDraftSource } from "./image-draft-owner";
 import { HistoryImages, ImageDraftStrip, imageError } from "./ImageAttachments";
 import {
   toastNotice,
@@ -78,6 +74,7 @@ import {
 } from "./SettingsPane";
 import { errText } from "./review";
 import { RightWorkspace, useRightWorkspace } from "./RightWorkspace";
+import { useWorkbenchDisplay } from "./workbench-display";
 import {
   adoptBrowser,
   closeBrowser,
@@ -1800,14 +1797,7 @@ function Conversation({
   );
 }
 function App() {
-  const [, imageRevision] = useState(0);
-  const imagePreparationTail = useRef<Promise<void>>(Promise.resolve());
-  const [imageDrafts] = useState(
-    () => new ImageDrafts(() => imageRevision((n) => n + 1)),
-  );
-  const releaseImageKeys = (keys: string[]) => {
-    if (keys.length) void api.releaseImages(keys).catch(() => {});
-  };
+  const imageDrafts = useImageDraftOwner(api, imageError);
   // Like the live TUI process, later view launches can inherit the last accepted
   // choice. On cold startup only the shared Rust model resolver supplies it.
   const [workbenchModel, setWorkbenchModel] = useState<WorkingModel>();
@@ -2066,45 +2056,15 @@ function App() {
     setReviews(true);
   };
   const revealWorkspace = () => showWorkspace(false);
-  const displayPanelVisible = useRef<(_owner: string) => boolean>(() => false);
-  displayPanelVisible.current = (owner) =>
-    owner === workspaceScope &&
-    rightOpen &&
-    !settingsRoute &&
-    !dlg &&
-    !drawerOpen &&
-    document.visibilityState === "visible" &&
-    !!document.querySelector('[data-testid="right-workspace"][open]');
-  const displaySnapshot = useRef((owner: string) =>
-    workspace.query(owner, false),
-  );
-  displaySnapshot.current = (owner) =>
-    workspace.query(owner, displayPanelVisible.current(owner));
-  // Use the latest rendered selection and obstructions when a Guest opens
-  // asynchronously or when the presenting frame races a view change.
-  const displayObstruction = useRef(
-    (_owner: string, _notice: DesktopDisplayNotice): string | undefined =>
-      undefined,
-  );
-  displayObstruction.current = (owner, notice) => {
-    if (owner !== workspaceScope) return "background_conversation";
-    if (!notice.windowVisible || document.visibilityState !== "visible")
-      return "window_not_visible";
-    if (
-      settingsRoute ||
-      dlg ||
-      drawerOpen ||
-      live(notice.connection).asks.length
-    )
-      return "workbench_obscured";
-    // A user-opened narrow overlay or expanded pane already owns this area.
-    // Switching its tab is not permission to open a new occluding container.
-    if (!displayPanelVisible.current(owner)) {
-      if (isRightNarrow()) return "narrow_window";
-      if (workspace.expanded) return "workbench_obscured";
-    }
-    return undefined;
-  };
+  const display = useWorkbenchDisplay({
+    scope: workspaceScope,
+    open: rightOpen,
+    covered: !!settingsRoute || !!dlg || drawerOpen,
+    expanded: workspace.expanded,
+    narrow: isRightNarrow,
+    hasApproval: (connection) => live(connection).asks.length > 0,
+    query: workspace.query,
+  });
   presentDisplay.current = async (notice) => {
     const running = live(notice.connection);
     const observed = running.observedModel;
@@ -2137,7 +2097,7 @@ function App() {
       target.kind === "workspace"
         ? target.action.action === "activate"
         : target.presentation === "show";
-    const blockedPresentation = () => displayObstruction.current(owner, notice);
+    const blockedPresentation = () => display.obstruction(owner, notice);
     let obstruction: string | undefined;
     const mayPresent = () =>
       wantsShow && !(obstruction = blockedPresentation());
@@ -2215,47 +2175,19 @@ function App() {
       wantsShow &&
       (status === "opened" || status === "activated") &&
       !obstruction &&
-      !displayPanelVisible.current(owner)
+      !display.visible(owner)
     )
       showWorkspace(true);
-    // Let the existing UI owner commit the selected page/panel before reporting
-    // actual presentation. Background windows still get a bounded receipt.
-    await new Promise<void>((done) => {
-      const fallback = setTimeout(done, 80);
-      requestAnimationFrame(() => {
-        clearTimeout(fallback);
-        done();
-      });
+    return display.readback({
+      owner,
+      notice,
+      status,
+      wantsShow,
+      blocked: obstruction,
+      tabId: tab_id,
+      reused,
+      snapshotPreserved,
     });
-    const snapshot = displaySnapshot.current(owner);
-    const requestedPresentation =
-      wantsShow &&
-      (status === "opened" ||
-        status === "activated" ||
-        status === "not_presented");
-    const presented =
-      snapshot.panel_visible &&
-      snapshot.selected_tab_id === tab_id &&
-      document
-        .querySelector(
-          '[data-testid="right-workspace"][open] [role="tab"][aria-selected="true"]',
-        )
-        ?.getAttribute("data-workspace-tab-id") === tab_id;
-    const reason = requestedPresentation
-      ? (obstruction ??
-        blockedPresentation() ??
-        (presented ? undefined : "workbench_not_presented"))
-      : undefined;
-    return {
-      workspace: {
-        status: status === "activated" && reason ? "not_presented" : status,
-        ...(reason ? { presentation_reason: reason } : {}),
-        ...(tab_id ? { tab_id } : {}),
-        ...(reused === undefined ? {} : { reused }),
-        ...(snapshotPreserved ? { snapshot_preserved: true } : {}),
-        ...snapshot,
-      },
-    };
   };
   const agentsOpen = dlg === "agents" && agentsFor === visibleView?.key;
   useEffect(() => {
@@ -2694,7 +2626,7 @@ function App() {
               ...(steeredSkills.current.get(id) ?? []),
               recorded,
             ]);
-          releaseImageKeys(imageDrafts.record(id, f.event.input_id!));
+          imageDrafts.record(id, f.event.input_id!);
           setLocal((state) => recordInput(state, id, f.event.input_id!));
           void persistDelivery().catch((error) => fail(apiError(error)));
         }
@@ -3451,9 +3383,7 @@ function App() {
       locks.current.delete(origin.key);
     }
   };
-  const prepareDraftImages = async (
-    source: "picker" | File[] | { ref: string },
-  ) => {
+  const prepareDraftImages = async (source: ImageDraftSource) => {
     if (
       !v ||
       !p ||
@@ -3466,60 +3396,15 @@ function App() {
     if (state && (state.status === "running" || state.status === "finishing"))
       return;
     const key = v.key;
-    if (
-      Array.isArray(source) &&
-      source.length + imageDrafts.rows(key).length > 4
-    ) {
-      patchView(key, (view) => ({
-        ...view,
-        error: imageError(Error("image_count")),
-      }));
-      return;
-    }
-    const scope = {
-      projectId: v.pid,
-      threadId: v.tid || (state && state.thread) || undefined,
-    };
-    const jobs = Array.isArray(source)
-      ? source.map((file) => ({
-          name: file.name,
-          run: async () => {
-            if (
-              !/^(image\/(png|jpeg))$/i.test(file.type) &&
-              !/\.(png|jpe?g)$/i.test(file.name)
-            )
-              throw Error("image_format_unsupported");
-            if (file.size > MAX_IMAGE_SOURCE_BYTES)
-              throw Error("image_source_too_large");
-            return [await api.prepareImage(scope, await file.arrayBuffer())];
-          },
-        }))
-      : [
-          {
-            name: "",
-            run: async () =>
-              source === "picker"
-                ? await api.pickImages(scope)
-                : [await api.reattachImage(scope, source.ref)],
-          },
-        ];
-    // Reserve all tokens before awaiting; each result remains in its originating View.
-    const reserved = jobs.flatMap((job) => {
-      const id = imageDrafts.begin(key, job.name);
-      return id ? [{ ...job, id }] : [];
-    });
-    for (const job of reserved) {
-      const run = imagePreparationTail.current.then(async () => {
-        if (!imageDrafts.rows(key).some((row) => row.id === job.id)) return;
-        try {
-          releaseImageKeys(imageDrafts.complete(key, job.id, await job.run()));
-        } catch (error) {
-          imageDrafts.failedPreparation(key, job.id, imageError(error));
-        }
-      });
-      imagePreparationTail.current = run.catch(() => {});
-    }
-    await imagePreparationTail.current;
+    await imageDrafts.prepare(
+      key,
+      {
+        projectId: v.pid,
+        threadId: v.tid || (state && state.thread) || undefined,
+      },
+      source,
+      (error) => patchView(key, (view) => ({ ...view, error })),
+    );
   };
   const execute = async (text?: string) => {
     if (
@@ -4350,7 +4235,7 @@ function App() {
           .filter((v) => v.pid === id)
           .map((v) => v.key),
       );
-      for (const key of deletedKeys) releaseImageKeys(imageDrafts.discard(key));
+      for (const key of deletedKeys) imageDrafts.discard(key);
       setViews((old) =>
         Object.fromEntries(Object.entries(old).filter(([, v]) => v.pid !== id)),
       );
@@ -4844,8 +4729,7 @@ function App() {
         pickImages={() => prepareDraftImages("picker")}
         addImages={(files) => prepareDraftImages(files)}
         removeImage={(id) => {
-          if (visibleView)
-            releaseImageKeys(imageDrafts.remove(visibleView.key, id));
+          if (visibleView) imageDrafts.remove(visibleView.key, id);
         }}
         reattachImage={async (ref) => {
           const origin = visibleView?.key;
@@ -5259,7 +5143,7 @@ function App() {
               onDeleted={(projectId, threadId) => {
                 for (const view of Object.values(viewRefs.current))
                   if (view.pid === projectId && view.tid === threadId)
-                    releaseImageKeys(imageDrafts.discard(view.key));
+                    imageDrafts.discard(view.key);
                 setViews((old) =>
                   Object.fromEntries(
                     Object.entries(old).filter(

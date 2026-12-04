@@ -8,6 +8,7 @@ import {
 } from "../src/renderer/image-viewer-state";
 
 import { ImageDrafts } from "../src/renderer/image-drafts";
+import { createImageDraftOwner } from "../src/renderer/image-draft-owner";
 const image = (key: string, id = key) => ({
   key,
   preview: "data:image/png;base64,AA==",
@@ -77,6 +78,65 @@ test("removed view releases prepared keys and discards late results without affe
   assert.deepEqual(drafts.rows("removed"), []);
   assert.equal(drafts.rows("kept")[0].image?.key, "kept");
 });
+test("workbench image owner releases an abandoned picker result without touching the next view", async () => {
+  let finishPicker!: (items: ReturnType<typeof image>[]) => void;
+  const picked = new Promise<ReturnType<typeof image>[]>((resolve) => {
+    finishPicker = resolve;
+  });
+  const traces: string[] = [];
+  const owner = createImageDraftOwner(
+    {
+      async pickImages(scope) {
+        traces.push("picker:" + scope.projectId);
+        return picked;
+      },
+      async prepareImage() {
+        throw Error("not used");
+      },
+      async reattachImage(scope, ref) {
+        traces.push("reattach:" + scope.projectId + ":" + scope.threadId);
+        return image("prepared-b", ref);
+      },
+      async releaseImages(keys) {
+        traces.push("release:" + keys.join(","));
+      },
+    },
+    () => {},
+    String,
+  );
+  const first = owner.prepare(
+    "view-a",
+    { projectId: "a" },
+    "picker",
+    assert.fail,
+  );
+  await Promise.resolve();
+  const second = owner.prepare(
+    "view-b",
+    { projectId: "b", threadId: "thread-b" },
+    { ref: "historical-b" },
+    assert.fail,
+  );
+  assert.deepEqual(traces, ["picker:a"]);
+  owner.discard("view-a");
+  finishPicker([image("abandoned-a")]);
+  await Promise.all([first, second]);
+  assert.deepEqual(traces, [
+    "picker:a",
+    "release:abandoned-a",
+    "reattach:b:thread-b",
+  ]);
+  assert.equal(owner.rows("view-a").length, 0);
+  assert.deepEqual(owner.reserve("view-b", "writer-b", "input-b"), [
+    "prepared-b",
+  ]);
+  owner.record("writer-a", "input-b");
+  assert.equal(owner.rows("view-b")[0].status, "sending");
+  owner.record("writer-b", "input-b");
+  assert.equal(owner.rows("view-b").length, 0);
+  assert.equal(traces.at(-1), "release:prepared-b");
+});
+
 test("trusted request-too-large failure gives an actionable image/input hint", async () => {
   const { failureHint } = await import("../src/renderer/session");
   assert.equal(
