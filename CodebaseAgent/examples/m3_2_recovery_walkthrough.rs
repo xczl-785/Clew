@@ -227,6 +227,14 @@ fn history_entry_json(entry: &HistoryEntry) -> Value {
         HistoryEntry::UserMessage(content) => {
             json!({ "kind": "user_message", "content": content })
         }
+        HistoryEntry::UserMessageWithImages {
+            content,
+            attachments,
+        } => json!({
+            "kind": "user_message_with_images",
+            "content": content,
+            "image_count": attachments.len()
+        }),
         HistoryEntry::FunctionCallBatch(batch) => json!({
             "kind": "function_call_batch",
             "calls": batch.calls().iter().map(|call| json!({

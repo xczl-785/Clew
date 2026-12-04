@@ -160,6 +160,7 @@ async fn desktop_selected_skill_rejects_stale_choice_and_loads_exact_same_named_
         .unwrap();
     assert_eq!(
         bounded(client.request(Command::Start {
+            desktop_user: false,
             skills: vec![SkillReference {
                 id: "0".repeat(64),
                 name: "matched".into()
@@ -173,6 +174,7 @@ async fn desktop_selected_skill_rejects_stale_choice_and_loads_exact_same_named_
     );
     assert_eq!(
         bounded(client.request(Command::Start {
+            desktop_user: false,
             skills: vec![reference("first choice")],
             input_id: "missing-visible-reference".into(),
             text: "Use `$matched` only as an example".into(),
@@ -221,6 +223,7 @@ async fn desktop_selected_skill_rejects_stale_choice_and_loads_exact_same_named_
         answer(write).await;
     });
     let response = bounded(client.request(Command::Start {
+        desktop_user: false,
         skills: vec![reference("first choice")],
         input_id: "valid".into(),
         text: "Use $matched".into(),
@@ -334,6 +337,7 @@ async fn subprocess_request_correlation_and_stale_commands_without_a_model() {
     );
     assert!(
         bounded(client.request(Command::Start {
+            desktop_user: false,
             skills: vec![],
             input_id: "synthetic".into(),
             text: "not sent".into()
@@ -423,6 +427,7 @@ async fn slow_presentation_over_real_subprocess_preserves_replies_and_committed_
     .await
     .unwrap();
     bounded(client.request(Command::Start {
+        desktop_user: false,
         skills: vec![],
         input_id: "fixture-id".into(),
         text: "fixture question".into(),
@@ -460,6 +465,7 @@ async fn slow_presentation_over_real_subprocess_preserves_replies_and_committed_
     );
     assert!(
         bounded(client.request(Command::Start {
+            desktop_user: false,
             skills: vec![],
             input_id: "other".into(),
             text: "must not start".into()
@@ -705,6 +711,7 @@ async fn archived_managed_id_is_hidden_and_never_resumes_until_explicit_restore(
         .await
         .unwrap();
     bounded(client.request(Command::Start {
+        desktop_user: false,
         skills: vec![],
         input_id: "first".into(),
         text: "first question".into(),
@@ -829,6 +836,7 @@ async fn archived_managed_id_is_hidden_and_never_resumes_until_explicit_restore(
     let history = hello["restored"]["conversation"].as_array().unwrap();
     assert!(history.iter().any(|entry| entry["text"] == "first answer"));
     bounded(resumed.request(Command::Start {
+        desktop_user: false,
         skills: vec![],
         input_id: "second".into(),
         text: "after restore".into(),
@@ -1073,6 +1081,7 @@ async fn desktop_reasoning_cas_is_loaded_only_at_the_next_turn_on_the_same_conne
     let (ok, base) = desktop(&f, json!({"op":"settings","repo":repo})).await;
     assert!(ok);
     bounded(client.request(Command::Start {
+        desktop_user: false,
         skills: vec![],
         input_id: "one".into(),
         text: "first fixture question".into(),
@@ -1098,6 +1107,7 @@ async fn desktop_reasoning_cas_is_loaded_only_at_the_next_turn_on_the_same_conne
     release.send(()).unwrap();
     terminal(&mut client).await;
     bounded(client.request(Command::Start {
+        desktop_user: false,
         skills: vec![],
         input_id: "two".into(),
         text: "second fixture question".into(),
@@ -1226,6 +1236,7 @@ async fn context_projection_follows_real_preflight_compaction_and_usage_stays_se
     assert!(hello["restored"].is_null() && hello.get("context").is_none());
     let mut facts = Vec::new();
     bounded(client.request(Command::Start {
+        desktop_user: false,
         skills: vec![],
         input_id: "first".into(),
         text: "First question".into(),
@@ -1237,6 +1248,7 @@ async fn context_projection_follows_real_preflight_compaction_and_usage_stays_se
     let first_turn_end = facts.len();
 
     bounded(client.request(Command::Start {
+        desktop_user: false,
         skills: vec![],
         input_id: "second".into(),
         text: "SYNTHETIC_CONTEXT_SECOND".into(),
@@ -1405,6 +1417,7 @@ async fn manual_compact_is_a_distinct_task_without_a_synthetic_user_message() {
         .await
         .unwrap();
     bounded(client.request(Command::Start {
+        desktop_user: false,
         input_id: "only-user-input".into(),
         text: "Keep this context for manual compaction.".into(),
         skills: vec![],

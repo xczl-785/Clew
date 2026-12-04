@@ -185,6 +185,14 @@ fn history_entry_json(entry: &HistoryEntry) -> Value {
         HistoryEntry::UserMessage(content) => {
             json!({ "kind": "user_message", "content": content })
         }
+        HistoryEntry::UserMessageWithImages {
+            content,
+            attachments,
+        } => json!({
+            "kind": "user_message_with_images",
+            "content": content,
+            "image_count": attachments.len()
+        }),
         HistoryEntry::AssistantMessage(content)
         | HistoryEntry::AssistantMessageWithState { content, .. } => {
             json!({ "kind": "assistant_message", "content": content })

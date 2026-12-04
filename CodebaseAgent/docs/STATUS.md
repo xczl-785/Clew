@@ -6,7 +6,7 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| 主线 | `master` 是主线。桌面视觉、会话权限、MCP 同会话刷新和内置 `cba-docs` 已合主；本轮 GUI/TUI 行为对齐的交付分支和工作区留至用户复验。 |
+| 主线 | `master` 是主线。桌面视觉、会话权限、MCP 同会话刷新、内置 `cba-docs` 和本轮 GUI/TUI 行为对齐已合主。 |
 | 下一动作 | 在 Windows 真机复验输入与取消恢复、工作树/模型/MCP 页面切语种、正式 ChatGPT 登录和系统控件。其他桌面差别按实际使用再开题，不自动承接其他 Deferred。 [本轮证据](capabilities/evidence/desktop-tui-parity.md) · [视觉验收点](capabilities/evidence/desktop-workbench-layout.md) |
 | 交付约束 | 桌面独立安装，使用同源 Rust 和共享配置/历史。不同会话可并行，同一 Thread 保持单写者。不因验证重启用户现有应用。 [桌面契约](contracts/DESKTOP_CONTRACT.md) |
 | 验证边界 | 构建、夹具、原生平台、真实模型和用户体验分别记证据。新主题由用户选定后进入实施。 |
@@ -20,7 +20,7 @@
 | MCP 同会话刷新 | 旧 Thread 恢复、Custom Chat Completions 固定入口、回环审批和撤回已有确定性证据。官方 `gpt-6.1-sol` 的新增工具样本命中 1,856 个输入 token。该端点接受旧顶层工具的同名追加请求，但实际调用仍用旧参数。Agent Board 原对话、桌面/TUI 真实模型体验和其他端点缓存仍待验。 [当前 MCP 规则](capabilities/mcp-client.md#mcp-009-根会话在下一轮刷新) · [Windows STDIO 证据](capabilities/evidence/mcp-stdio.md#agent-board-参数校验) |
 | 内置 Skills | PR #1 的合入提交为 `501c4cd`，含系统来源与首版 `cba-docs`。证据分别覆盖架子阶段的 Rust 回归、首版内容检查及平台限制。真实模型自主选用、Windows 实机和分发体验仍待确认。 [系统 Skill 证据](capabilities/evidence/system-skills.md) |
 | TUI 终端体验 | 标题栏三帧动效和输入溢出间距已交付。实际标签页、任务栏预览、退出恢复和多行编辑体验待复核。早期 P10 实际终端验收仍由独立任务维护。 [标题动效](capabilities/evidence/tui-conversation.md#标题动效) · [底部间距](capabilities/evidence/tui-conversation.md#底部间距) · [P10 状态](../interaction-redesign/STATUS.md) |
-| 切换到更小窗口的首轮压缩 | 独立验收分支，未合主线。Mac 真实 stdio 加受控请求验证；待用户使用桌面模型选择或 TUI `/model`，先在此版本以原大模型成功完成至少一个普通轮，再在原长对话切小并发送下一条。 [边界和复验](capabilities/model-services.md#切换到更小窗口的首轮压缩) |
+| 切换到更小窗口的首轮压缩 | 已由 `1ce0a10` 合入主线。Mac 真实 stdio 加受控请求验证；待用户使用桌面模型选择或 TUI `/model`，先在此版本以原大模型成功完成至少一个普通轮，再在原长对话切小并发送下一条。 [边界和复验](capabilities/model-services.md#切换到更小窗口的首轮压缩) |
 | 本批主线待试 | 桌面按明确行号跳源码、TUI 长历史布局、小窗口模型续接、桌面图片附件/历史查看供集中试用。逐项证据：[源码跳行](capabilities/evidence/desktop-workspace-files.md)、[长历史](guides/tui-performance.md)、[模型续接](capabilities/evidence/model-services.md)、[图片](capabilities/evidence/desktop-user-images.md)。未把本机合成回归替代用户体验、真实模型或其他平台验收。 |
 | 手动压缩 | 已技术交付并安装，待用户用原 Thread 核对独立压缩任务、输入接续和恢复。 [原交付](archive/2026-11-10-manual-compaction-delivery.md) |
 | 模型资料、预算和原生思考 | 选择器与 F6 预算采用、SDK 扩展已有测试及安装证据。真实账号、网关和各模型的质量仍待验证；偶发 SIWC 未知事件按独立现场证据处理。 [模型扩展交付](archive/2026-11-09-provider-expansion-delivery.md) · [SIWC 待核](DEFERRED.md#gpt账号偶发responses未知事件拒绝) |
