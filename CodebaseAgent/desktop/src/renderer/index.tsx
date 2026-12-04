@@ -2065,20 +2065,20 @@ function App() {
     setReviews(true);
   };
   const revealWorkspace = () => showWorkspace(false);
+  const displayPanelVisible = useRef<(_owner: string) => boolean>(() => false);
+  displayPanelVisible.current = (owner) =>
+    owner === workspaceScope &&
+    rightOpen &&
+    !settingsRoute &&
+    !dlg &&
+    !drawerOpen &&
+    document.visibilityState === "visible" &&
+    !!document.querySelector('[data-testid="right-workspace"][open]');
   const displaySnapshot = useRef((owner: string) =>
     workspace.query(owner, false),
   );
   displaySnapshot.current = (owner) =>
-    workspace.query(
-      owner,
-      owner === workspaceScope &&
-        rightOpen &&
-        !settingsRoute &&
-        !dlg &&
-        !drawerOpen &&
-        document.visibilityState === "visible" &&
-        !!document.querySelector('[data-testid="right-workspace"][open]'),
-    );
+    workspace.query(owner, displayPanelVisible.current(owner));
   // Use the latest rendered selection and obstructions when a Guest opens
   // asynchronously or when the presenting frame races a view change.
   const displayObstruction = useRef(
@@ -2089,15 +2089,19 @@ function App() {
     if (owner !== workspaceScope) return "background_conversation";
     if (!notice.windowVisible || document.visibilityState !== "visible")
       return "window_not_visible";
-    if (isRightNarrow()) return "narrow_window";
     if (
-      workspace.expanded ||
       settingsRoute ||
       dlg ||
       drawerOpen ||
       live(notice.connection).asks.length
     )
       return "workbench_obscured";
+    // A user-opened narrow overlay or expanded pane already owns this area.
+    // Switching its tab is not permission to open a new occluding container.
+    if (!displayPanelVisible.current(owner)) {
+      if (isRightNarrow()) return "narrow_window";
+      if (workspace.expanded) return "workbench_obscured";
+    }
     return undefined;
   };
   presentDisplay.current = async (notice) => {
@@ -2105,6 +2109,7 @@ function App() {
     const observed = running.observedModel;
     if (
       Date.now() >= notice.expiresAt ||
+      running.stopping ||
       running.status !== "running" ||
       observed?.thread !== notice.thread ||
       observed.session !== notice.session ||
@@ -2126,8 +2131,7 @@ function App() {
       return "client_unavailable";
     const { target } = notice;
     const owner = JSON.stringify([project.id, project.path, source.key]);
-    if (notice.workspaceScope && notice.workspaceScope !== owner)
-      return "client_unavailable";
+    if (notice.workspaceScope !== owner) return "client_unavailable";
     const wantsShow =
       target.kind === "workspace"
         ? target.action.action === "activate"
@@ -2186,8 +2190,6 @@ function App() {
       tab_id = browser.id;
       reused = browser.reused;
     } else if (target.kind === "external_file") {
-      if (!notice.workspaceScope || running.stopping)
-        return "client_unavailable";
       const opened = workspace.openAgentExternal(owner, target, mayPresent());
       if (!opened) status = "snapshot_limit";
       else ({ tab_id, reused, snapshot_preserved: snapshotPreserved } = opened);
@@ -2199,7 +2201,8 @@ function App() {
     if (
       wantsShow &&
       (status === "opened" || status === "activated") &&
-      !obstruction
+      !obstruction &&
+      !displayPanelVisible.current(owner)
     )
       showWorkspace(true);
     // Let the existing UI owner commit the selected page/panel before reporting
@@ -3309,6 +3312,7 @@ function App() {
             tid,
             profile,
             tid ? undefined : (origin.draftPermission ?? workbenchPermission),
+            origin.key,
           )
         ).id);
       const result = await api.selectModel(sid, profile, revision, reasoning);
@@ -3398,6 +3402,8 @@ function App() {
           origin.pid,
           tid,
           workbenchModel?.profile,
+          undefined,
+          origin.key,
         );
         sid = openedId = reopened.id;
       }
@@ -3547,6 +3553,7 @@ function App() {
           tid,
           workbenchModel?.profile,
           draftPermission,
+          origin.key,
         );
         sid = opened.id;
         submissionModel = opened.workingModel;

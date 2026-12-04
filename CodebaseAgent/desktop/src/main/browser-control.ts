@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { previewAddress } from "./browser-preview-url.ts";
+import {
+  type DesktopTaskSource,
+  type DesktopTaskTurn,
+  desktopTaskTurnOf,
+} from "./desktop-task-source.ts";
 import type { BrowserControlStatus, PublicFrame } from "../shared";
 import {
   type BrowserControlAction,
@@ -25,16 +30,10 @@ export type BrowserTarget = {
   captureCurrent: () => boolean;
   captureViewport: (current: () => boolean) => Promise<ReplyValue>;
 };
-export type BrowserTurn = { thread: string; session: string; turn: number };
 type Binding = {
-  connection: string;
-  expectedThread?: string;
-  inputId: string;
+  task: DesktopTaskSource;
   stopToken: string;
-  turn?: BrowserTurn;
   stopped: boolean;
-  project: string;
-  scope: string;
   localOrigins: Set<string>;
   userLocalOrigins: Set<string>;
   opened: number;
@@ -81,24 +80,6 @@ type Reply = (
 
 const SAFE_STRING = (x: unknown): x is string =>
   typeof x === "string" && x.length > 0 && x.length <= 256;
-function turnOf(body: Record<string, unknown>): BrowserTurn | undefined {
-  const { thread, session, turn } = body;
-  if (
-    SAFE_STRING(thread) &&
-    SAFE_STRING(session) &&
-    typeof turn === "number" &&
-    Number.isSafeInteger(turn) &&
-    turn > 0
-  )
-    return { thread, session, turn };
-}
-function sameTurn(left: BrowserTurn, right: BrowserTurn) {
-  return (
-    left.thread === right.thread &&
-    left.session === right.session &&
-    left.turn === right.turn
-  );
-}
 type RequestedAction =
   { action: "list" } | (BrowserControlAction & { tab?: string });
 function parsedAction(raw: unknown): RequestedAction | undefined {
@@ -169,8 +150,8 @@ export class BrowserControl {
   private publish(lease: Lease, phase: BrowserControlStatus["phase"]) {
     if (this.lease !== lease) return;
     this.notify?.({
-      connection: lease.binding.connection,
-      scope: lease.binding.scope,
+      connection: lease.binding.task.connection,
+      scope: lease.binding.task.workspaceScope,
       tab: lease.target.tab,
       stopToken: lease.binding.stopToken,
       origin: lease.target.origin,
@@ -178,16 +159,9 @@ export class BrowserControl {
     });
   }
 
-  beginTurn(
-    project: string,
-    scope: string,
-    connection: string,
-    targets: BrowserTarget[],
-    inputId: string,
-    expectedThread?: string,
-    userInput = "",
-  ) {
-    if (!SAFE_STRING(inputId) || this.bindings.has(connection)) return false;
+  beginTurn(task: DesktopTaskSource, targets: BrowserTarget[], userInput = "") {
+    const { connection, project, workspaceScope: scope } = task;
+    if (!task.active || this.bindings.has(connection)) return false;
     const clipped = targets.filter(
       (target) => target.project === project && target.scope === scope,
     );
@@ -206,13 +180,9 @@ export class BrowserControl {
       if (userLocalOrigins.size >= 12) break;
     }
     const binding: Binding = {
-      connection,
-      expectedThread,
-      inputId,
+      task,
       stopToken: randomUUID(),
       stopped: false,
-      project,
-      scope,
       localOrigins,
       userLocalOrigins,
       opened: 0,
@@ -227,29 +197,15 @@ export class BrowserControl {
   private matchTurn(
     binding: Binding | undefined,
     inputId: unknown,
-    turn: BrowserTurn | undefined,
+    turn: DesktopTaskTurn | undefined,
   ) {
-    if (
-      !binding ||
-      inputId !== binding.inputId ||
-      !turn ||
-      (binding.expectedThread && binding.expectedThread !== turn.thread) ||
-      (binding.turn && !sameTurn(binding.turn, turn))
-    )
-      return undefined;
-    // An authenticated host event can carry the identity before a separately
-    // projected turn-start event arrives. A duplicate never changes it.
-    binding.turn ??= turn;
-    return binding;
+    return binding?.task.accept(inputId, turn) ? binding : undefined;
   }
 
-  taskScope(connection: string, inputId: unknown, turn: BrowserTurn) {
-    return this.matchTurn(this.bindings.get(connection), inputId, turn)?.scope;
-  }
   canOperate(
     connection: string,
     inputId: unknown,
-    turn: BrowserTurn,
+    turn: DesktopTaskTurn,
     tab: string,
   ) {
     const binding = this.matchTurn(
@@ -288,7 +244,7 @@ export class BrowserControl {
   reserveOpen(
     connection: string,
     inputId: unknown,
-    turn: BrowserTurn,
+    turn: DesktopTaskTurn,
     address: URL,
     zone: "local" | "public",
   ): TaskOpen | { problem: OpenProblem } {
@@ -318,19 +274,20 @@ export class BrowserControl {
     const current = () =>
       this.opening === operation &&
       this.bindings.get(connection) === binding &&
+      binding.task.active &&
       !binding.stopped &&
       !operation.controller.signal.aborted;
     return {
-      project: binding.project,
-      scope: binding.scope,
+      project: binding.task.project,
+      scope: binding.task.workspaceScope,
       signal: operation.controller.signal,
       current,
       present: (tab: string) => {
         if (current()) {
           operation.tab = tab;
           this.notify?.({
-            connection: binding.connection,
-            scope: binding.scope,
+            connection: binding.task.connection,
+            scope: binding.task.workspaceScope,
             tab,
             stopToken: binding.stopToken,
             origin: address.origin,
@@ -346,8 +303,8 @@ export class BrowserControl {
       ready: (target: BrowserTarget) => {
         if (
           current() &&
-          target.project === binding.project &&
-          target.scope === binding.scope &&
+          target.project === binding.task.project &&
+          target.scope === binding.task.workspaceScope &&
           !binding.targets.some((entry) => entry.tab === target.tab)
         )
           binding.targets.push(target);
@@ -374,7 +331,8 @@ export class BrowserControl {
   private valid(lease: Lease) {
     return (
       this.lease === lease &&
-      this.bindings.get(lease.binding.connection) === lease.binding &&
+      this.bindings.get(lease.binding.task.connection) === lease.binding &&
+      lease.binding.task.active &&
       !lease.binding.stopped &&
       this.current(lease.target)
     );
@@ -394,14 +352,15 @@ export class BrowserControl {
       this.cancelConnection(connection);
   }
 
-  cancelStart(connection: string, inputId: string) {
-    const binding = this.bindings.get(connection);
-    if (binding?.inputId === inputId) this.cancelConnection(connection);
+  cancelStart(task: DesktopTaskSource) {
+    if (this.bindings.get(task.connection)?.task === task)
+      this.cancelConnection(task.connection);
   }
 
   cancelConnection(connection: string, turn?: number) {
     const binding = this.bindings.get(connection);
-    if (!binding || (turn !== undefined && binding.turn?.turn !== turn)) return;
+    if (!binding || (turn !== undefined && binding.task.turn?.turn !== turn))
+      return;
     if (turn !== undefined) {
       binding.stopped = true;
       this.releaseActions(binding);
@@ -409,8 +368,8 @@ export class BrowserControl {
   }
 
   private endBinding(binding: Binding, finishing: boolean) {
-    if (this.bindings.get(binding.connection) !== binding) return;
-    this.bindings.delete(binding.connection);
+    if (this.bindings.get(binding.task.connection) !== binding) return;
+    this.bindings.delete(binding.task.connection);
     this.releaseActions(binding, finishing);
   }
 
@@ -500,7 +459,7 @@ export class BrowserControl {
     const e = frame.event;
     if (e.type === "turn_started") {
       if (e.task_kind !== "compact")
-        this.matchTurn(registered, e.task_input_id, turnOf(e));
+        this.matchTurn(registered, e.task_input_id, desktopTaskTurnOf(e));
       return;
     }
     if (
@@ -508,18 +467,16 @@ export class BrowserControl {
       e.type === "turn_finishing" ||
       e.type === "turn_result"
     ) {
-      if (registered && e.task_input_id === registered.inputId) {
-        const actual = turnOf(e);
-        if (
-          (e.type === "turn_result" && !actual) ||
-          (actual && this.matchTurn(registered, e.task_input_id, actual))
-        )
-          this.endBinding(
-            registered,
-            e.type === "turn_finishing" ||
-              (e.type === "turn_result" && e.outcome === "completed"),
-          );
-      }
+      const actual = desktopTaskTurnOf(e);
+      if (
+        (actual || e.type === "turn_result") &&
+        registered?.task.terminal(e.task_input_id, actual)
+      )
+        this.endBinding(
+          registered,
+          e.type === "turn_finishing" ||
+            (e.type === "turn_result" && e.outcome === "completed"),
+        );
       return;
     }
     if (e.type !== "desktop_browser_request") return;
@@ -533,7 +490,11 @@ export class BrowserControl {
       e.call < 1
     )
       return respond("invalid_action");
-    const binding = this.matchTurn(registered, e.task_input_id, turnOf(e));
+    const binding = this.matchTurn(
+      registered,
+      e.task_input_id,
+      desktopTaskTurnOf(e),
+    );
     if (!binding) return respond("browser_route_unmatched");
     if (binding.stopped) return respond("browser_stopped");
     if (id <= binding.lastRequest) return;
@@ -667,7 +628,7 @@ export class BrowserControl {
           this.refreshing = lease;
           const current = () =>
             this.refreshing === lease &&
-            this.bindings.get(binding.connection) === binding &&
+            this.bindings.get(binding.task.connection) === binding &&
             !binding.stopped &&
             expires > Date.now();
           const outcome = await lease.target.refreshDocument(current, () => {
@@ -716,7 +677,7 @@ export class BrowserControl {
           };
         issued = true;
         const arrived = await lease.target.navigatePublic(outcome.url);
-        return this.bindings.get(binding.connection) === binding &&
+        return this.bindings.get(binding.task.connection) === binding &&
           !binding.stopped &&
           expires > Date.now()
           ? arrived

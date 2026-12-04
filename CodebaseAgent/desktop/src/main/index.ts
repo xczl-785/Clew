@@ -294,6 +294,7 @@ async function openSession(
   thread?: unknown,
   requestedProfile?: unknown,
   permission?: DraftPermission,
+  workbenchView?: unknown,
   ...extra: unknown[]
 ): Promise<Session> {
   if (extra.length) throw Error("invalid_session_request");
@@ -301,6 +302,13 @@ async function openSession(
   const owner = win;
   const document = workbenchDocument;
   const tid = thread === undefined ? undefined : threadId(thread);
+  // An open view's position is pinned to this writer at construction.
+  // Identity still comes from the actual peer and accepted Rust Start, not
+  // this renderer key or a tab selected after opening.
+  const workspaceScope =
+    workbenchView === undefined
+      ? undefined
+      : JSON.stringify([p.id, p.path, text(workbenchView, 1024)]);
   if (tid && permission !== undefined) throw Error("invalid_session_request");
   const mode =
     permission === undefined ? undefined : validatedDraftPermission(permission);
@@ -406,10 +414,9 @@ async function openSession(
         const display = new DesktopDisplayOwner({
           connection: id,
           projectId: p.id,
+          workspaceScope,
           valid,
           windowVisible: () => owner.isVisible() && !owner.isMinimized(),
-          route: (input, turn) =>
-            browserPreviews.control.taskScope(id, input, turn),
           enrich: (receipt, scope, input, turn) => ({
             ...receipt,
             tabs: receipt.tabs.map((tab) => {
@@ -1252,14 +1259,16 @@ function routes() {
           : text(s, 260000);
       const originInputId =
         inputId === undefined ? randomUUID() : text(inputId, 160);
-      const desktopUser =
-        browserScope !== undefined && browserControlPeers.has(p);
+      // An explicit send from the trusted workbench is independent of
+      // whether this writer also has a usable browser-control binding.
+      const display = desktopDisplays.get(id);
+      const desktopUser = browserScope !== undefined && display !== undefined;
       const skills = skillReferences(selectedSkills);
       if (draftPermission !== undefined && !unstarted)
         throw Error("invalid_session_request");
       if (unstarted) startingSessions.add(p);
       let rejected = () => {};
-      let taskRegistered = false;
+      let task: ReturnType<DesktopDisplayOwner["beginStart"]>;
       try {
         if (draftPermission !== undefined) {
           // Model selection may have prepared this writer before a later
@@ -1294,14 +1303,20 @@ function routes() {
           try {
             scoped = browserOwnerScope(registered, browserScope);
           } catch {
-            // Do not fail a regular chat because its optional browser route
-            // is stale. A browser call returns browser_route_unmatched.
+            // A stale view does not fail ordinary chat, but cannot grant
+            // workspace placement or browser access to another view.
           }
-          if (scoped && readyWorkbenchWindow(owner)) {
+          if (scoped && readyWorkbenchWindow(owner))
+            task = display.beginStart(
+              originInputId,
+              scoped,
+              sessionThreads.get(p),
+            );
+          if (task && browserControlPeers.has(p)) {
             const targets = browserPreviews.agentTargets(
               document,
               projectId,
-              scoped,
+              task.workspaceScope,
             );
             for (const target of targets) {
               const current = target.current;
@@ -1311,15 +1326,7 @@ function routes() {
                 current() &&
                 project(projectId).path === registered.path;
             }
-            taskRegistered = browserPreviews.control.beginTurn(
-              projectId,
-              scoped,
-              id,
-              targets,
-              originInputId,
-              sessionThreads.get(p),
-              input,
-            );
+            browserPreviews.control.beginTurn(task, targets, input);
           }
         }
         await p.ask({
@@ -1333,8 +1340,10 @@ function routes() {
         unstartedSessions.delete(p);
       } catch (error) {
         rejected();
-        if (taskRegistered)
-          browserPreviews.control.cancelStart(id, originInputId);
+        if (task) {
+          display?.rejectStart(task);
+          browserPreviews.control.cancelStart(task);
+        }
         throw error;
       } finally {
         startingSessions.delete(p);

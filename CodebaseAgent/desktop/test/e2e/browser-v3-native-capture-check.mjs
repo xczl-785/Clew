@@ -24,6 +24,7 @@ import { app, BrowserWindow, nativeImage } from "electron";
 import { createServer } from "node:http";
 import assert from "node:assert/strict";
 import { BrowserPreviews } from "./src/main/browser-preview.ts";
+import { DesktopTaskSource } from "./src/main/desktop-task-source.ts";
 
 const hits = [];
 const server = createServer((req,res)=>{
@@ -69,7 +70,7 @@ let owner;
   async function task(tab:string, named:boolean, action:string) {
     const connection="task-"+(++number), input="input-"+number;
     const base={thread:"t",session:"s",turn:number,task_input_id:input};
-    assert(p.control.beginTurn(project,scope,connection,p.agentTargets(doc,project,scope),input,"t", named ? "Check "+origin : "Check the app"));
+    assert(p.control.beginTurn(new DesktopTaskSource(connection,project,scope,input,"t"),p.agentTargets(doc,project,scope), named ? "Check "+origin : "Check the app"));
     const request = async (args:Record<string,unknown>) => {
       const current=++id;
       const timeout = setTimeout(()=>{throw Error("No native reply: "+JSON.stringify(args));},4500);

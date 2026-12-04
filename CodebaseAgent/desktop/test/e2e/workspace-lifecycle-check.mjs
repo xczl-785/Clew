@@ -243,8 +243,28 @@ const web = add("QA V1 browser " + origin, [
     assert(ctx.outcomes.at(-1).tabs.some((t) => t.tab === ctx.web));
     return browser({ action: "observe", tab: ctx.web });
   },
-  (ctx) => {
+  async (ctx) => {
     assert.equal(ctx.outcomes.at(-1).status, "observed");
+    await by("browser-control-stop").filter({ visible: true }).click();
+    return browser({ action: "list" });
+  },
+  (ctx) => {
+    assert.equal(ctx.outcomes.at(-1).status, "browser_stopped");
+    return open({ kind: "web", url: origin + "/next", presentation: "show" });
+  },
+  (ctx) => {
+    assert.equal(ctx.outcomes.at(-1).code, "browser_stopped");
+    return control({ action: "query" });
+  },
+  (ctx) => {
+    const tab = ctx.outcomes.at(-1).tabs.find((tab) => tab.tab_id === ctx.web);
+    assert.equal(tab.content_state, "ready");
+    assert.equal(tab.operable, false);
+    return control({ action: "activate", tab_id: cases.get(file).file });
+  },
+  (ctx) => {
+    assert.equal(ctx.outcomes.at(-1).status, "activated");
+    assert.equal(ctx.outcomes.at(-1).selected_tab_id, cases.get(file).file);
     return control({ action: "close", tab_id: ctx.web });
   },
 ]);
@@ -424,6 +444,73 @@ const narrow = add("QA V1 narrow show", [
     return control({ action: "query" });
   },
 ]);
+function switchInVisiblePanel(layout) {
+  return add("QA existing " + layout + " workspace switch", [
+    () => open({ kind: "file", path: "review.txt", presentation: "show" }),
+    (ctx) => {
+      assert.equal(ctx.outcomes.at(-1).panel_visible, true);
+      return open({ kind: "changes" });
+    },
+    async (ctx) => {
+      const prepared = ctx.outcomes.at(-1);
+      assert.notEqual(prepared.selected_tab_id, prepared.tab_id);
+      ctx.expected = prepared.tab_id;
+      if (layout === "narrow") {
+        await app.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0].setContentSize(720, 840),
+        );
+        await by("right-workspace").waitFor({ state: "hidden" });
+        await by("right-workspace-toggle").click();
+      } else {
+        await by("right-workspace")
+          .getByRole("button", { name: "扩大工作区" })
+          .click();
+      }
+      await by("right-workspace").waitFor({ state: "visible" });
+      await by("workspace-add-tab").focus();
+      return control({ action: "activate", tab_id: ctx.expected });
+    },
+    async (ctx) => {
+      const result = ctx.outcomes.at(-1);
+      assert.equal(result.status, "activated", JSON.stringify(result));
+      assert.equal(result.panel_visible, true);
+      assert.equal(result.selected_tab_id, ctx.expected);
+      assert.equal(
+        await by("right-workspace")
+          .getByRole("tab", { name: "更改", exact: true })
+          .getAttribute("aria-selected"),
+        "true",
+      );
+      assert(
+        await by("workspace-add-tab").evaluate(
+          (el) => el === document.activeElement,
+        ),
+      );
+      await by("right-workspace")
+        .getByRole("tabpanel")
+        .getByText("review.txt", { exact: true })
+        .waitFor();
+      await page.screenshot({
+        path: path.join(evidence, layout + "-same-pane-switch.png"),
+      });
+      if (layout === "narrow") {
+        await by("right-workspace")
+          .getByRole("button", { name: "关闭审阅" })
+          .click();
+        await app.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0].setContentSize(1320, 840),
+        );
+      } else {
+        await by("right-workspace")
+          .getByRole("button", { name: "退出全屏视图" })
+          .click();
+      }
+      return control({ action: "close", tab_id: ctx.expected });
+    },
+  ]);
+}
+const alreadyExpanded = switchInVisiblePanel("expanded");
+const alreadyNarrow = switchInVisiblePanel("narrow");
 const absent = add("QA V1 other conversation", [
   () => control({ action: "query" }),
   (ctx) => {
@@ -583,6 +670,8 @@ try {
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0].setContentSize(1320, 840),
   );
+  await run(alreadyExpanded);
+  await run(alreadyNarrow);
   if (!(await by("new-thread").count()))
     await page.locator(".sidebar-toggle").click();
   await by("new-thread").first().click();

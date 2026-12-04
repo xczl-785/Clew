@@ -700,7 +700,7 @@ export function RightWorkspace({
           ? ".right-workspace-expand"
           : '[role="tab"][aria-selected="true"]',
       );
-      if (!restoring && (!workspace.passive || modal || exiting))
+      if (!restoring && (!workspace.passive || exiting))
         selected?.focus({ preventScroll: true });
       // Scroll the selected tab as a unit so its close button isn't clipped
       // by the horizontal rail when a second terminal opens in split view.

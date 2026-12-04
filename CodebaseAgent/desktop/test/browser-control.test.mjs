@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { DesktopTaskSource } from "../src/main/desktop-task-source.ts";
 import { BrowserControl } from "../src/main/browser-control.ts";
 import { ordinaryPublicLink } from "../src/main/browser-preview-url.ts";
 
@@ -72,12 +73,8 @@ function scenario(run) {
   const start = (targets = [target], input = "") => {
     assert.equal(
       control.beginTurn(
-        "p",
-        "view A",
-        "a",
+        new DesktopTaskSource("a", "p", "view A", "manual-a", "thread-a"),
         targets,
-        "manual-a",
-        "thread-a",
         input,
       ),
       true,
@@ -156,7 +153,10 @@ test("only the root originating turn can select a live in-scope tab, hidden or v
     ],
   );
   assert.equal(
-    f.control.beginTurn("p", "view B", "b", [], "manual-b", "thread-b"),
+    f.control.beginTurn(
+      new DesktopTaskSource("b", "p", "view B", "manual-b", "thread-b"),
+      [],
+    ),
     true,
   );
   f.send("turn_started", { thread: "thread-b" }, "b");
@@ -290,12 +290,8 @@ test("direct web opening is per manual task and Stop before dispatch also revoke
   );
   assert(
     f.control.beginTurn(
-      "p",
-      "view A",
-      "a",
+      new DesktopTaskSource("a", "p", "view A", "manual-a", "thread-a"),
       [],
-      "manual-a",
-      "thread-a",
       "Use my preview at " + local.origin + " for the work.",
     ),
   );
@@ -373,12 +369,8 @@ test("stale, unscoped, and repeated terminal facts do not detach a later Desktop
   f.send("turn_finishing");
   assert(
     f.control.beginTurn(
-      "p",
-      "view A",
-      "a",
+      new DesktopTaskSource("a", "p", "view A", "fresh-input", "thread-a"),
       [f.target],
-      "fresh-input",
-      "thread-a",
     ),
   );
   f.send("turn_result");

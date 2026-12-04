@@ -11,9 +11,9 @@ function fixture(verify = async () => true) {
   const owner = new DesktopDisplayOwner({
     connection: "desktop-writer",
     projectId: "workspace",
+    workspaceScope: "fixture-owned-pane",
     valid: () => valid,
     windowVisible: () => windowVisible,
-    route: () => "fixture-owned-pane",
     verify: (target) => {
       checks.push(target);
       return verify(target);
@@ -30,6 +30,7 @@ function fixture(verify = async () => true) {
         thread: "original-thread",
         session: "rust-writer",
         turn: 1,
+        task_input_id: "manual-input",
         ...event,
       },
     });
@@ -42,8 +43,19 @@ function fixture(verify = async () => true) {
       target,
       ...scope,
     });
+  const start = (fields = {}) => {
+    const inputId = fields.task_input_id ?? "manual-input";
+    const task = owner.beginStart(
+      inputId,
+      "fixture-owned-pane",
+      "original-thread",
+    );
+    emit({ type: "turn_started", ...fields });
+    return task;
+  };
   return {
     owner,
+    start,
     notices,
     receipts,
     checks,
@@ -61,7 +73,7 @@ function fixture(verify = async () => true) {
 
 test("only typed requests from a live matching source can be offered or acknowledged once", async () => {
   const f = fixture();
-  f.emit({ type: "turn_started" });
+  f.start();
   f.emit({
     type: "assistant",
     text: '{"type":"desktop_display_request","path":"README.md"}',
@@ -109,7 +121,7 @@ test("released/cancelled/replaced writers cannot surface late requests", async (
         resume = r;
       }),
   );
-  f.emit({ type: "turn_started" });
+  f.start();
   f.request(1, { kind: "changes" });
   await f.tick();
   f.owner.cancel(2); // Stale cancellation cannot stop turn one.
@@ -118,7 +130,7 @@ test("released/cancelled/replaced writers cannot surface late requests", async (
   await f.tick();
   assert.deepEqual(f.notices, []);
   assert.equal(await f.owner.acknowledge(1, "displayed"), false);
-  f.emit({ type: "turn_started", turn: 2 });
+  f.start({ turn: 2 });
   f.invalidate();
   f.request(2, { kind: "changes" }, { turn: 2 });
   await f.tick();
@@ -127,7 +139,7 @@ test("released/cancelled/replaced writers cannot surface late requests", async (
 
 test("obvious invalid file, scope or network destinations never become suggestions", async () => {
   const f = fixture();
-  f.emit({ type: "turn_started" });
+  f.start();
   f.request(1, { kind: "file", path: "../../outside" });
   f.request(2, { kind: "web", url: "http://example.org/" });
   f.request(3, { kind: "web", url: "https://u:p@example.org/" });
@@ -156,7 +168,7 @@ test("obvious invalid file, scope or network destinations never become suggestio
 
 test("expired offers are not delivered and concurrent validated requests each get one lease", async () => {
   const f = fixture();
-  f.emit({ type: "turn_started" });
+  f.start();
   f.request(2, { kind: "changes" });
   f.request(1, { kind: "file", path: "README.md" });
   f.request(3, { kind: "changes" }, { expires_at_ms: Date.now() - 1 });
@@ -178,7 +190,7 @@ test("expired offers are not delivered and concurrent validated requests each ge
 
 test("stale display terminal facts cannot invalidate a claimed later manual web intent", async () => {
   const f = fixture();
-  f.emit({ type: "turn_started", task_input_id: "new-input", turn: 2 });
+  f.start({ task_input_id: "new-input", turn: 2 });
   f.request(
     1,
     { kind: "web", url: "https://example.com/docs" },
@@ -206,7 +218,7 @@ test("stale display terminal facts cannot invalidate a claimed later manual web 
 
 test("a window hidden after presenting cannot acknowledge visible activation", async () => {
   const f = fixture();
-  f.emit({ type: "turn_started" });
+  f.start();
   f.request(1, {
     kind: "workspace",
     action: { action: "activate", tab_id: "selected-file" },
@@ -260,7 +272,7 @@ test("an external snapshot needs the live manual input and cannot be claimed aft
     },
   };
   const f = fixture();
-  f.emit({ type: "turn_started", task_input_id: "real-current-input" });
+  f.start({ task_input_id: "real-current-input" });
   f.request(1, file, { task_input_id: "some-other-input" });
   await f.tick();
   assert.deepEqual(f.notices, []);
@@ -272,4 +284,75 @@ test("an external snapshot needs the live manual input and cannot be claimed aft
   f.owner.cancel(1);
   assert.equal(f.owner.claim(2), false);
   assert.equal(f.receipts.at(-1).outcome, "client_unavailable");
+});
+
+test("workspace dispatch does not depend on registering browser control", async () => {
+  const f = fixture();
+  const input = { task_input_id: "real-current-input" };
+  const source = f.start(input);
+  const workspace = { kind: "workspace", action: { action: "query" } };
+  const file = { kind: "file", path: "README.md" };
+  const changes = { kind: "changes" };
+  f.request(1, workspace, input);
+  f.request(2, file, input);
+  f.request(3, changes, input);
+  f.request(4, workspace, { ...input, task_input_id: undefined });
+  f.request(5, file, { ...input, session: "other-writer" });
+  await f.tick();
+  assert.deepEqual(
+    f.notices.map((entry) => entry.target.kind),
+    ["workspace", "file", "changes"],
+  );
+  assert(
+    f.notices.every((entry) => entry.workspaceScope === source.workspaceScope),
+  );
+  assert.deepEqual(
+    f.receipts.map((entry) => entry.id),
+    [4, 5],
+  );
+  f.owner.cancel(1);
+  assert.equal(source.active, false);
+  assert.equal(f.owner.claim(1), false);
+});
+
+test("a detached or queued frame cannot create a workbench task", async () => {
+  const f = fixture();
+  f.emit({ type: "turn_started", task_input_id: "manual-looking-value" });
+  f.request(
+    1,
+    { kind: "file", path: "README.md" },
+    { task_input_id: "manual-looking-value" },
+  );
+  f.request(2, { kind: "changes" }, { task_input_id: undefined });
+  await f.tick();
+  assert.equal(f.notices.length, 0);
+  assert.deepEqual(
+    f.receipts,
+    [1, 2].map((id) => ({ id, outcome: "client_unavailable" })),
+  );
+});
+
+test("a send cannot replace the source view already bound to its writer", async () => {
+  const f = fixture();
+  assert.equal(
+    f.owner.beginStart("manual-a", "another-view", "original-thread"),
+    undefined,
+  );
+  f.emit({ type: "turn_started", task_input_id: "manual-a" });
+  f.request(
+    1,
+    { kind: "workspace", action: { action: "query" } },
+    { task_input_id: "manual-a" },
+  );
+  await f.tick();
+  assert.equal(f.notices.length, 0);
+  assert.equal(f.receipts[0].outcome, "client_unavailable");
+  f.start({ task_input_id: "manual-b" });
+  f.request(
+    2,
+    { kind: "workspace", action: { action: "query" } },
+    { task_input_id: "manual-b" },
+  );
+  await f.tick();
+  assert.equal(f.notices[0].workspaceScope, "fixture-owned-pane");
 });

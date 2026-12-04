@@ -510,7 +510,7 @@ export type DesktopDisplayNotice = {
   target: DesktopDisplayTarget;
   expiresAt: number;
   windowVisible: boolean;
-  workspaceScope?: string;
+  workspaceScope: string;
 };
 export type WorkspaceFileEntry = { path: string; kind: "directory" | "file" };
 export type WorkspaceFileList = {
@@ -807,6 +807,7 @@ export interface DesktopAPI {
     threadId?: string,
     profile?: string,
     permission?: DraftPermission,
+    workbenchView?: string,
   ): Promise<Session>;
   threadPermission(
     projectId: string,

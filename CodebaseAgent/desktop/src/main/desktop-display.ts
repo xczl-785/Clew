@@ -1,5 +1,4 @@
 import type {
-  Body,
   DesktopDisplayNotice,
   DesktopDisplayOutcome,
   DesktopDisplayTarget,
@@ -8,20 +7,11 @@ import type {
 } from "../shared";
 import { agentReadingAddress } from "./browser-preview-url.ts";
 
-const scopeOf = (body: Body) => {
-  const { thread, session, turn } = body;
-  return typeof thread === "string" &&
-    !!thread &&
-    thread.length <= 256 &&
-    typeof session === "string" &&
-    !!session &&
-    session.length <= 256 &&
-    typeof turn === "number" &&
-    Number.isSafeInteger(turn) &&
-    turn > 0
-    ? { thread, session, turn }
-    : null;
-};
+import {
+  DesktopTaskSource,
+  type DesktopTaskTurn,
+  desktopTaskTurnOf,
+} from "./desktop-task-source.ts";
 
 function targetOf(raw: unknown): DesktopDisplayTarget | null {
   if (!raw || typeof raw !== "object" || !("kind" in raw)) return null;
@@ -205,14 +195,11 @@ type Offer = {
   expiresAt: number;
   offered: boolean;
   claimed: boolean;
-  inputId?: string;
-  workspaceScope?: string;
   webOpened?: boolean;
 };
 
 export class DesktopDisplayOwner {
-  private scope: ReturnType<typeof scopeOf> = null;
-  private inputId?: string;
+  private task?: DesktopTaskSource;
   private active = new Map<number, Offer>();
   // The app-server only offers eight at a time. Retain a finite set of seen
   // IDs, including overlapping calls whose metadata checks finish out of order.
@@ -222,20 +209,17 @@ export class DesktopDisplayOwner {
   private readonly host: {
     connection: string;
     projectId: string;
+    workspaceScope?: string;
     valid: () => boolean;
     windowVisible: () => boolean;
     verify: (target: DesktopDisplayTarget) => Promise<boolean>;
     offer: (notice: DesktopDisplayNotice) => void;
     reply: (id: number, outcome: DesktopDisplayOutcome) => Promise<unknown>;
-    route?: (
-      input: unknown,
-      turn: NonNullable<ReturnType<typeof scopeOf>>,
-    ) => string | undefined;
     enrich?: (
       receipt: WorkspaceReceipt,
       scope: string,
       input: unknown,
-      turn: NonNullable<ReturnType<typeof scopeOf>>,
+      turn: DesktopTaskTurn,
     ) => WorkspaceReceipt;
   };
 
@@ -243,8 +227,29 @@ export class DesktopDisplayOwner {
     this.host = host;
   }
 
+  beginStart(inputId: string, workspaceScope: string, expectedThread?: string) {
+    if (
+      this.task ||
+      workspaceScope !== this.host.workspaceScope ||
+      !this.valid()
+    )
+      return;
+    const { connection, projectId } = this.host;
+    return (this.task = new DesktopTaskSource(
+      connection,
+      projectId,
+      workspaceScope,
+      inputId,
+      expectedThread,
+    ));
+  }
+
+  rejectStart(task: DesktopTaskSource) {
+    if (this.task === task) this.stop();
+  }
+
   cancel(turn: number) {
-    if (this.scope?.turn === turn) this.stop();
+    if (this.task?.turn?.turn === turn) this.stop();
   }
 
   private valid() {
@@ -256,8 +261,8 @@ export class DesktopDisplayOwner {
   }
 
   stop() {
-    this.scope = null;
-    this.inputId = undefined;
+    this.task?.end();
+    this.task = undefined;
     for (const active of this.active.values())
       void this.reply(active.id, "client_unavailable");
     this.active.clear();
@@ -270,14 +275,10 @@ export class DesktopDisplayOwner {
     }
     if (frame.kind !== "event" || !frame.seq) return;
     const event = frame.event;
+    const task = this.task;
     if (event.type === "turn_started") {
-      const started = event.task_kind === "compact" ? null : scopeOf(event);
-      if (this.scope || !started) return;
-      this.scope = started;
-      this.inputId =
-        typeof event.task_input_id === "string"
-          ? event.task_input_id
-          : undefined;
+      if (event.task_kind !== "compact")
+        task?.accept(event.task_input_id, desktopTaskTurnOf(event));
       return;
     }
     if (
@@ -285,14 +286,10 @@ export class DesktopDisplayOwner {
       event.type === "turn_finishing" ||
       event.type === "turn_cancelled"
     ) {
-      const observed = scopeOf(event);
+      const turn = desktopTaskTurnOf(event);
       if (
-        this.scope &&
-        this.inputId === event.task_input_id &&
-        (!observed ||
-          (this.scope.thread === observed.thread &&
-            this.scope.session === observed.session &&
-            this.scope.turn === observed.turn))
+        (turn || event.type === "turn_result") &&
+        task?.terminal(event.task_input_id, turn)
       )
         this.stop();
       return;
@@ -312,14 +309,12 @@ export class DesktopDisplayOwner {
       this.seen.delete(oldest);
       this.retired = Math.max(this.retired, oldest);
     }
-    const scope = scopeOf(event),
+    const scope = desktopTaskTurnOf(event),
       call = event.call;
     if (
       !scope ||
-      !this.scope ||
-      scope.thread !== this.scope.thread ||
-      scope.session !== this.scope.session ||
-      scope.turn !== this.scope.turn ||
+      !task?.turn ||
+      !task.accept(event.task_input_id, scope) ||
       typeof call !== "number" ||
       !Number.isSafeInteger(call) ||
       call <= 0 ||
@@ -339,15 +334,6 @@ export class DesktopDisplayOwner {
       );
       return;
     }
-    const workspaceScope = this.host.route?.(event.task_input_id, scope);
-    if (
-      (target.kind === "workspace" && !workspaceScope) ||
-      (target.kind === "external_file" &&
-        (!workspaceScope || this.inputId !== event.task_input_id))
-    ) {
-      void this.reply(id, "client_unavailable");
-      return;
-    }
     const now = Date.now();
     for (const [id, entry] of this.active)
       if (entry.expiresAt <= now) this.active.delete(id);
@@ -364,13 +350,9 @@ export class DesktopDisplayOwner {
     const active = {
       id,
       target,
-      workspaceScope,
       expiresAt: Math.min(wireExpiry, now + 2400),
       offered: false,
       claimed: false,
-      ...(typeof event.task_input_id === "string"
-        ? { inputId: event.task_input_id }
-        : {}),
     };
     this.active.set(id, active);
     void Promise.resolve()
@@ -393,7 +375,7 @@ export class DesktopDisplayOwner {
           target,
           expiresAt: active.expiresAt,
           windowVisible: this.host.windowVisible(),
-          workspaceScope,
+          workspaceScope: task.workspaceScope,
         });
       })
       .catch(() => {
@@ -411,12 +393,9 @@ export class DesktopDisplayOwner {
       id !== current.id ||
       !current.offered ||
       current.claimed ||
-      !this.scope ||
+      !this.task?.turn ||
       current.expiresAt <= Date.now() ||
-      !this.valid() ||
-      (current.target.kind === "external_file" &&
-        this.host.route?.(current.inputId, this.scope) !==
-          current.workspaceScope)
+      !this.valid()
     )
       return false;
     current.claimed = true;
@@ -425,7 +404,8 @@ export class DesktopDisplayOwner {
 
   takeWeb(id: unknown) {
     const entry = typeof id === "number" ? this.active.get(id) : undefined;
-    const turn = this.scope;
+    const task = this.task;
+    const turn = task?.turn;
     if (
       !entry ||
       entry.target.kind !== "web" ||
@@ -441,10 +421,13 @@ export class DesktopDisplayOwner {
     entry.webOpened = true;
     return {
       turn,
-      inputId: entry.inputId,
+      inputId: task.inputId,
       url: entry.target.url,
       current: () =>
-        this.scope === turn && entry.expiresAt > Date.now() && this.valid(),
+        this.task === task &&
+        task.active &&
+        entry.expiresAt > Date.now() &&
+        this.valid(),
       reply: (outcome: DesktopDisplayOutcome) => {
         this.active.delete(entry.id);
         return this.reply(entry.id, outcome);
@@ -454,11 +437,12 @@ export class DesktopDisplayOwner {
 
   async acknowledge(id: unknown, outcome: unknown) {
     const current = typeof id === "number" ? this.active.get(id) : undefined;
+    const task = this.task;
     if (
       !current ||
       id !== current.id ||
       !current.claimed ||
-      !this.scope ||
+      !task?.turn ||
       current.expiresAt <= Date.now() ||
       !this.valid() ||
       (!validReceipt(outcome) &&
@@ -472,15 +456,14 @@ export class DesktopDisplayOwner {
       return false;
     this.active.delete(current.id);
     if (validReceipt(outcome)) {
-      const receipt =
-        current.workspaceScope && this.host.enrich
-          ? this.host.enrich(
-              outcome.workspace,
-              current.workspaceScope,
-              current.inputId,
-              this.scope,
-            )
-          : outcome.workspace;
+      const receipt = this.host.enrich
+        ? this.host.enrich(
+            outcome.workspace,
+            task.workspaceScope,
+            task.inputId,
+            task.turn,
+          )
+        : outcome.workspace;
       // The workbench can be minimized or hidden after the renderer sampled
       // its frame. Native visibility, not keyboard focus, is authoritative.
       if (!this.host.windowVisible()) {
