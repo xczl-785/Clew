@@ -415,6 +415,9 @@ fn complete_native(response: &serde_json::Value) -> Result<super::ModelSample, s
 }
 
 #[cfg(test)]
+#[path = "prefix_wire_baseline.rs"]
+mod prefix_wire_baseline;
+#[cfg(test)]
 #[path = "siwc/tests.rs"]
 mod wire_tests;
 #[cfg(test)]
