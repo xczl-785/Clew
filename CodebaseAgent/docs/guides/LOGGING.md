@@ -28,24 +28,3 @@ INFO/WARN/ERROR 默认开启；DEBUG 不由错误自动触发，与 `--debug-com
 普通命令运行中不向终端刷日志；初始化失败会在启动前提示，运行期间问题在退出后摘要。队列排空最多 2 秒，后台结束最多等待 3 秒，超时会提示尾部及健康摘要可能不可用。主流程继续，诊断可能不完整。目录落入绑定仓库时拒绝写入；不会回退当前目录。详细规则见[日志契约](../contracts/LOGGING_CONTRACT.md)。
 
 若reason为`completed output changed finalized native item: <固定字段标识>`，表示已观察到的output_item.done与response.completed输出项不一致；例如encrypted_content或content.text只说明哪个字段不同，不含字段值。phase_presence表示字段存在性不同，other_fields表示非白名单差异。该诊断不会使不一致响应被接受。
-
-## 桌面浏览器收起后观察为空（按需）
-
-只在复现时给 Electron 增加 `--cba-browser-preview-diagnostics`。它与 Rust 日志和 `CODEBASE_AGENT_LOG` 无关。关闭当前桌面应用后，在这次要测试的同版 `CodebaseAgent\desktop` 开 PowerShell：
-
-```powershell
-npm.cmd run sidecar
-npm.cmd run build
-$log = Join-Path $env:TEMP 'cba-browser-preview-diagnostics.log'
-npm.cmd run start -- --cba-browser-preview-diagnostics |
-    Where-Object { $_ -cmatch '^CBA_BROWSER_PREVIEW ' } |
-    Tee-Object -FilePath $log
-```
-
-在**同一个浏览器标签**对照正常、收起、恢复三次观察，不刷新也不切标签。若复现的是系统最小化，不需要在最小化后打字：先在正常窗口发一条任务，例如「隔数秒观察同一测试页三次，每次说明有无文字和控件，不刷新或切标签」，在这轮仍运行时收起、等下一次观察，再恢复复测。完成后关闭本次应用；需要排查时只提供这份专用记录，不用发送普通日志或会话。平常启动不加参数即可关闭；临时文件由命令主动创建，按需手动删。应用不自动建文件、发送记录或补录开关前的事件。
-
-- `window` 记录 Electron 实际发出的显示、隐藏、最小化和恢复事件；平台不发某个事件时仍可看 `observe` 上的宿主可见/最小化快照。`surface.presented` 只是该浏览器表面是否正在被工作台请求呈现，关右栏、切标签、其他画面遮挡都可能撤回呈现，不靠此字段猜用户操作。它与 `attached`（已挂进宿主）和 `viewVisible`（原生 View 的可见属性）不同；View 属性为真不代表最小化时屏幕上仍看得到。
-- 同一进程用匿名序号关联标签/Guest；`document` 是标签内主文档修订，另有 `same_document` 事件。尺寸是以 64 像素分档的上界，`2048` 也包含更大尺寸；renderer 与 Guest DOM 的单位为 CSS 像素，Electron View 为 DIP。不记录坐标、显示缩放或原始标识。
-- `observe` 给固定状态、宿主派发时快照、本次固定 DOM 程序的就绪/可见性与已扫描、返回项数量。没有到该阶段时相关字段缺失，不等于零；`observed` 且数量为 0 是工具真实返回的空结果。状态不是额外授权或成功证明。
-
-每次进程最多 256 行，到限写 `capture_limit` 并停止；管道写入受阻可丢行。没有页面地址、端口、标题、正文、输入、路径、凭据、会话真实标识或截图。记录只用于诊断，不影响展示、执行、权限、Stop 或工具回执。

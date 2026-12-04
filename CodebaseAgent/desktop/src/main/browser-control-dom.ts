@@ -22,7 +22,6 @@ type ProgramCall =
       referenceStart: number;
       action: BrowserControlAction;
       visible: boolean;
-      diagnostic?: true;
     };
 type Position = { x: number; y: number };
 type Ref = { element: Element; role: string; label: string; href?: string };
@@ -372,21 +371,8 @@ function browserProgram(input: ProgramCall) {
   }
 
   if (action.action === "observe") {
-    const sample = (visited?: number) =>
-      input.diagnostic
-        ? {
-            diagnostic: {
-              width: innerWidth,
-              height: innerHeight,
-              visibility: document.visibilityState,
-              ready: document.readyState,
-              body: !!document.body,
-              visited,
-            },
-          }
-        : {};
     if (!document.body || document.readyState === "loading")
-      return { status: "page_loading", ...sample() };
+      return { status: "page_loading" };
     current.refs.clear();
     const walker = document.createTreeWalker(
       document.body,
@@ -435,7 +421,6 @@ function browserProgram(input: ProgramCall) {
       controls,
       visible,
       limited: visited === 1200 || controls.length === 24,
-      ...sample(visited),
     };
   }
   if (action.action === "scroll") {

@@ -1,8 +1,4 @@
 import { randomUUID } from "node:crypto";
-import type {
-  BrowserPreviewDiagnostics,
-  PreviewSurfaceFacts,
-} from "./browser-preview-diagnostics.ts";
 import {
   type DesktopTaskSource,
   type DesktopTaskTurn,
@@ -24,7 +20,6 @@ export type BrowserTarget = {
   contents: Electron.WebContents;
   current: () => boolean;
   visible: () => boolean;
-  diagnosticSnapshot?: () => PreviewSurfaceFacts | undefined;
   navigatePublic: (raw: unknown) => Promise<boolean>;
   ordinaryPublicDocument?: () => string | undefined;
   refreshDocument: (
@@ -168,12 +163,6 @@ export class BrowserControl {
   private opening: OpenState | undefined;
   private refreshing: Lease | undefined;
   private notify?: (state: BrowserControlStatus | null) => void;
-
-  private readonly diagnostics?: BrowserPreviewDiagnostics;
-
-  constructor(diagnostics?: BrowserPreviewDiagnostics) {
-    this.diagnostics = diagnostics;
-  }
 
   setStatusListener(listener: (state: BrowserControlStatus | null) => void) {
     this.notify = listener;
@@ -527,13 +516,8 @@ export class BrowserControl {
     if (e.type !== "desktop_browser_request") return;
     const id = e.request_id;
     if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) return;
-    const diagnostics = this.diagnostics?.active ? this.diagnostics : undefined;
-    const diagnosticAction = diagnostics && parsedAction(e.action);
-    const observed = diagnosticAction?.action === "observe";
-    const respond = (status: string, detail = {}) => {
-      if (observed) diagnostics?.observe(status);
+    const respond = (status: string, detail = {}) =>
       void reply(id, { status, ...detail }).catch(() => {});
-    };
     if (
       typeof e.call !== "number" ||
       !Number.isSafeInteger(e.call) ||
@@ -550,7 +534,7 @@ export class BrowserControl {
     if (id <= binding.lastRequest) return;
     binding.lastRequest = id;
     const expires = e.expires_at_ms;
-    const action = diagnosticAction ?? parsedAction(e.action);
+    const action = parsedAction(e.action);
     if (!action) return respond("invalid_action");
     if (
       typeof expires !== "number" ||
@@ -618,8 +602,6 @@ export class BrowserControl {
     // before input: Stop/navigation/teardown can cancel any not-yet-dispatched
     // action. An action already dispatched to the page is not rolled back.
     let issued = false;
-    const surface = observed ? lease.target.diagnosticSnapshot?.() : undefined;
-    let domSample: unknown;
     const live = () =>
       this.valid(lease) && lease.changed === revision && expires > Date.now();
     const request = async (): Promise<ReplyValue> => {
@@ -720,9 +702,7 @@ export class BrowserControl {
         ...args,
         kind: "perform",
         visible: lease.target.visible(),
-        ...(observed && { diagnostic: true }),
       });
-      if (observed) domSample = outcome.diagnostic;
       if (
         lease.target.zone === "public" &&
         action.action === "click" &&
@@ -802,8 +782,6 @@ export class BrowserControl {
           if (this.lease !== lease && !this.opening) this.notify?.(null);
         }
         if (this.lease === lease) this.publish(lease, "running");
-        if (observed)
-          diagnostics?.observe(outcome.status, surface, outcome, domSample);
         const { capturePng, ...receipt } = outcome;
         return reply(
           id,
