@@ -42,12 +42,23 @@ impl Case {
     fn call(&self, req: Value, success: bool) -> Value {
         self.call_with_env(req, success, &[])
     }
-    fn call_with_env(&self, req: Value, success: bool, extra: &[(&str, &str)]) -> Value {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
-            .arg("desktop-data")
-            .env_clear()
+    fn command(&self) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_codebase-agent"));
+        c.env_clear()
             .env("HOME", self.dir.join("home"))
             .env("USERPROFILE", self.dir.join("home"))
+            .env("NO_PROXY", "127.0.0.1")
+            .env("no_proxy", "127.0.0.1");
+        #[cfg(windows)]
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            c.env("SystemRoot", root);
+        }
+        c
+    }
+    fn call_with_env(&self, req: Value, success: bool, extra: &[(&str, &str)]) -> Value {
+        let mut c = self
+            .command()
+            .arg("desktop-data")
             .envs(extra.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1628,9 +1639,9 @@ fn custom_draft_probe_uses_only_ephemeral_key_and_never_creates_configuration() 
 #[test]
 fn catalog_refresh_discards_result_after_external_configuration_change() {
     use std::{
-        io::{BufRead, BufReader},
+        io::{BufRead, BufReader, ErrorKind},
         net::TcpListener,
-        time::Duration,
+        time::{Duration, Instant},
     };
     let c = Case::new();
     let remote = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1645,8 +1656,23 @@ fn catalog_refresh_discards_result_after_external_configuration_change() {
     doc["models"]["services"][id]["display_name"] = json!("Changed while fetching");
     let changed = doc.to_string();
     let config = c.root.config_path();
+    remote.set_nonblocking(true).unwrap();
     let worker = std::thread::spawn(move || {
-        let (mut stream, _) = remote.accept().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut stream = loop {
+            match remote.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    assert!(
+                        Instant::now() < deadline,
+                        "catalog request never reached the fixture"
+                    );
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("catalog fixture accept failed: {error}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
@@ -1806,13 +1832,8 @@ async fn private_desktop_mcp_probe_eof_is_cooperative_cancellation() {
     }}), true);
     assert_eq!(peer.accepted(), 0);
     let config = fs::read(c.root.config_path()).unwrap();
-    let mut process = AsyncCommand::new(env!("CARGO_BIN_EXE_codebase-agent"))
+    let mut process = AsyncCommand::from(c.command())
         .args(["desktop-data", "--mcp-probe"])
-        .env_clear()
-        .env("HOME", c.dir.join("home"))
-        .env("USERPROFILE", c.dir.join("home"))
-        .env("NO_PROXY", "127.0.0.1")
-        .env("no_proxy", "127.0.0.1")
         .current_dir(&c.repo)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1888,16 +1909,11 @@ async fn mcp_resources_config_cli_and_probe_only_report_confirmed_declarations()
     async fn cli(c: &Case, args: &[&str], success: bool) -> Vec<u8> {
         let out = timeout(
             Duration::from_secs(16),
-            AsyncCommand::new(env!("CARGO_BIN_EXE_codebase-agent"))
+            AsyncCommand::from(c.command())
                 .arg("mcp")
                 .args(args)
                 .arg("--repo")
                 .arg(&c.repo)
-                .env_clear()
-                .env("HOME", c.dir.join("home"))
-                .env("USERPROFILE", c.dir.join("home"))
-                .env("NO_PROXY", "127.0.0.1")
-                .env("no_proxy", "127.0.0.1")
                 .env("CODEBASE_AGENT_LANG", "en")
                 .current_dir(&c.repo)
                 .stdin(Stdio::null())
