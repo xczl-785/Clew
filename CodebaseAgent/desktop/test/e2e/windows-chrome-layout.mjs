@@ -37,7 +37,7 @@ try {
       <nav class="sidebar nav-workbench"><div class="nav-chrome">CBA</div></nav>
       <main class="conversation"><div class="thread-head">
         <div class="title-block"><span class="thread-title-icon">□</span><h1>当前会话</h1><span class="active-project">Project</span></div>
-        <div class="thread-actions"><button class="ib">查找</button><button class="review-entry">更改</button><div class="thread-owner-actions"><button class="nav-thread-more ib">⋯</button></div></div>
+        <div class="thread-actions"><button class="ib">查找</button><button class="ib" aria-label="查看差异">◇</button><div class="thread-owner-actions"><button class="nav-thread-more ib">⋯</button></div></div>
       </div></main>
       <aside class="review-panel review-polish"><header class="pane-head review-bar">
         <h2 class="review-tab">更改</h2><div class="review-actions" role="group">
@@ -136,6 +136,7 @@ try {
     assert.equal(gap, "4px");
     assert(
       sizes.every(([w, h, cy]) => w >= 32 && h === 32 && cy === sizes[0][2]),
+      JSON.stringify({ selector, gap, sizes }),
     );
   };
   const constrain = async (selector, width, reserve) => {
@@ -319,8 +320,39 @@ try {
       } else assert.equal(work.x, 0);
     }
   }
+  // A manual narrow open is a top-layer modal, so #root padding alone
+  // cannot protect the native caption. Exercise both normal and fallback modes.
+  await page.locator(".app").evaluate((app) => {
+    app.removeAttribute("data-right-expanded");
+    const panel = app.querySelector(".right-workspace");
+    panel.close();
+    panel.removeAttribute("data-expanded");
+    panel.showModal();
+  });
+  for (const width of [690, 420]) {
+    await page.setViewportSize({ width, height: 913 });
+    for (const mode of ["inline", "inset"]) {
+      await setOverlay({ offsetX: mode === "inset" ? 68 : 0 });
+      for (const height of [36, 48]) {
+        await page
+          .locator("html")
+          .evaluate(
+            (root, h) =>
+              root.style.setProperty("--cba-caption-bottom", h + "px"),
+            height,
+          );
+        const safe = mode === "inset" ? Math.max(48, height) : height;
+        const header = await box(".right-workspace-bar");
+        const work = await box(".right-workspace");
+        const exit = await box(".right-workspace-exit");
+        assert.equal(header.y, safe);
+        assert.equal(work.y + work.height, 913);
+        assert(exit.y >= safe && exit.x + exit.width <= width);
+      }
+    }
+  }
   console.log(
-    "PASS: Windows chrome DOM geometry, compact review, drawer/dialog, native-mode fallback, and expanded workspace below caption",
+    "PASS: Windows chrome DOM geometry, compact review, drawer/dialog, native-mode fallback, and explicit narrow/expanded workspace below caption",
   );
 } finally {
   await browser.close();

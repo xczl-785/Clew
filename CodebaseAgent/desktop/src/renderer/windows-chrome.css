@@ -58,3 +58,16 @@
 :root[data-cba-window-chrome="inline"] .nav-workbench .nav-chrome {
   padding-inline-start: var(--desk-16);
 }
+
+/* A deliberately opened narrow workspace is in the top layer, outside #root's
+ * padding. Give the dialog the same safe strip instead of covering the caption. */
+:root[data-cba-window-chrome="inline"] .right-workspace:modal {
+  inset-block-start: var(--cba-caption-strip);
+  height: calc(100% - var(--cba-caption-strip));
+  max-height: calc(100% - var(--cba-caption-strip));
+}
+:root[data-cba-window-chrome="inset"] .right-workspace:modal {
+  inset-block-start: max(48px, var(--cba-caption-bottom));
+  height: calc(100% - max(48px, var(--cba-caption-bottom)));
+  max-height: calc(100% - max(48px, var(--cba-caption-bottom)));
+}
