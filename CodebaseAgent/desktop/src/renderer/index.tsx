@@ -580,6 +580,7 @@ function Conversation({
   const usageCommand =
     !!project && !lockedHistory && command.kind === "command";
   const [slashDismissed, dismissSlash] = useState("");
+  const [editorFocused, setEditorFocused] = useState(false);
   const candidates = slashDismissed === draft ? [] : commandCandidates(draft);
   const find = useConversationFind(
     sc,
@@ -1434,7 +1435,9 @@ function Conversation({
                   onCompositionEnd={() => {
                     composing.current = false;
                   }}
+                  onFocus={() => setEditorFocused(true)}
                   onBlur={() => {
+                    setEditorFocused(false);
                     composing.current = false;
                   }}
                   onKeyDown={(e) => {
@@ -1488,18 +1491,24 @@ function Conversation({
                     }
                   }}
                 />
-                {project && !lockedHistory && !!candidates.length && (
-                  <SlashCandidates
-                    commands={candidates}
-                    inputRef={input}
-                    onPick={(name) => {
-                      change(name);
-                      dismissSlash(name);
-                      input.current?.focus();
-                    }}
-                    onDismiss={() => dismissSlash(draft)}
-                  />
-                )}
+                {project &&
+                  !lockedHistory &&
+                  editorFocused &&
+                  !drawerOpen &&
+                  !workspaceExpanded &&
+                  !!candidates.length && (
+                    <SlashCandidates
+                      commands={candidates}
+                      inputRef={input}
+                      composing={composing}
+                      onPick={(name) => {
+                        change(name);
+                        dismissSlash(name);
+                        input.current?.focus();
+                      }}
+                      onDismiss={() => dismissSlash(draft)}
+                    />
+                  )}
                 {project && !lockedHistory && (
                   <InlineReferences
                     key={"files:" + (v?.key || project.id)}

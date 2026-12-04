@@ -1,25 +1,45 @@
 import { composerCopy } from "./composer-copy";
-import { useEffect, useState, type RefObject } from "react";
-import "./slash-candidates.css";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
+import { ComposerCandidatePopup } from "./ComposerCandidatePopup";
 import { localCommand } from "./local-commands";
 export function SlashCandidates({
   commands,
   inputRef,
+  composing,
   onPick,
   onDismiss,
 }: {
   commands: { name: string; label: string }[];
   inputRef: RefObject<HTMLTextAreaElement | null>;
+  composing: RefObject<boolean>;
   onPick: (name: string) => void;
   onDismiss: () => void;
 }) {
   const [active, setActive] = useState(0);
+  const list = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    list.current?.children[active]?.scrollIntoView({ block: "nearest" });
+  }, [active]);
   useEffect(() => setActive(0), [commands.map((c) => c.name).join("|")]);
   useEffect(() => {
     const input = inputRef.current;
     if (!input) return;
     const key = (event: KeyboardEvent) => {
-      if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey)
+      if (
+        event.defaultPrevented ||
+        composing.current ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey
+      )
         return;
       if (event.key === "Escape") {
         event.preventDefault();
@@ -48,26 +68,27 @@ export function SlashCandidates({
     };
     input.addEventListener("keydown", key, true);
     return () => input.removeEventListener("keydown", key, true);
-  }, [commands, active, inputRef, onPick, onDismiss]);
+  }, [commands, active, inputRef, composing, onPick, onDismiss]);
   return (
-    <div
-      className="slash-candidates"
-      role="listbox"
-      aria-label={composerCopy("本地命令")}
-    >
-      {commands.map((c, i) => (
-        <button
-          type="button"
-          role="option"
-          aria-selected={i === active}
-          key={c.name}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => onPick(c.name)}
-        >
-          <strong>{c.name}</strong>
-          <span>{composerCopy(c.label)}</span>
-        </button>
-      ))}
-    </div>
+    <ComposerCandidatePopup inputRef={inputRef} test="slash-candidates">
+      <ul ref={list} role="listbox" aria-label={composerCopy("本地命令")}>
+        {commands.map((c, i) => (
+          <li
+            role="option"
+            aria-selected={i === active}
+            key={c.name}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              if (!composing.current) onPick(c.name);
+            }}
+          >
+            <span className="ext-candidate-path">
+              <strong>{c.name}</strong>
+              <small>{composerCopy(c.label)}</small>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </ComposerCandidatePopup>
   );
 }
