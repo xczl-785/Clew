@@ -1,5 +1,6 @@
 import { tr } from "./i18n";
 import {
+  type ReactNode,
   type KeyboardEvent as ReactKeyEvent,
   type MouseEvent as ReactMouseEvent,
   useEffect,
@@ -31,6 +32,7 @@ export type NavProject = {
   rows: NavThread[];
 };
 type NavProps = {
+  browserActivity?: ReactNode;
   activeId: string;
   projects: NavProject[];
   opening?: boolean;
@@ -319,6 +321,7 @@ const projectItems = (): MenuItem<ProjectAction>[] => [
   { action: "remove", label: tr("从桌面移除"), mark: "−" },
 ];
 export function WorkbenchNav({
+  browserActivity,
   activeId,
   projects,
   opening,
@@ -340,6 +343,7 @@ export function WorkbenchNav({
       <div className="nav-chrome" aria-hidden="true">
         CBA
       </div>
+      {browserActivity}
       <div className="nav-primary">
         <button
           type="button"

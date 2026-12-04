@@ -148,6 +148,13 @@ test("only the root originating turn can select a live in-scope tab, hidden or v
     f.replies[4].outcome.tabs.map((entry) => entry.tab),
     ["tab-a", "tab-also-in-view-A"],
   );
+  assert.deepEqual(
+    f.status.map(({ connection, scope, tab }) => ({ connection, scope, tab })),
+    [
+      { connection: "a", scope: "view A", tab: "tab-a" },
+      { connection: "a", scope: "view A", tab: "tab-a" },
+    ],
+  );
   assert.equal(
     f.control.beginTurn("p", "view B", "b", [], "manual-b", "thread-b"),
     true,
@@ -310,7 +317,17 @@ test("direct web opening is per manual task and Stop before dispatch also revoke
   const grant = f.control.reserveOpen("a", "manual-a", turn, local, "local");
   assert.equal(grant.current(), true);
   grant.present("exact-tab");
-  assert.equal(f.status.at(-1).phase, "opening");
+  assert.deepEqual(
+    { ...f.status.at(-1), stopToken: "<opaque>" },
+    {
+      connection: "a",
+      scope: "view A",
+      tab: "exact-tab",
+      stopToken: "<opaque>",
+      origin: local.origin,
+      phase: "opening",
+    },
+  );
   f.control.stop(f.status.findLast(Boolean)?.stopToken);
   assert.equal(grant.signal.aborted, true);
   assert.equal(grant.dispatch(), false);

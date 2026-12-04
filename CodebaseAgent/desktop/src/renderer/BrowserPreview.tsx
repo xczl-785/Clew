@@ -1,4 +1,10 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type ReactNode,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type {
   BrowserControlStatus,
   BrowserPreviewEvent,
@@ -79,39 +85,31 @@ export function forgetBrowsersForProject(project: string) {
 /* This toolbar is in the trusted workbench, not the guest's DOM. */
 export function BrowserControlBar({
   status,
+  target,
+  background,
   stop,
 }: {
   status: BrowserControlStatus;
+  target?: string;
+  background: boolean;
   stop: () => void;
 }) {
   const t = useI18n();
   const label =
     status.phase === "opening"
-      ? t(
-          "Agent 正在打开网页",
-          "Agent is opening the page",
-          "Agent 正在開啟網頁",
-        )
+      ? t("Agent 打开中", "Agent opening", "Agent 開啟中")
       : status.phase === "observing"
-        ? t(
-            "Agent 正在查看网页",
-            "Agent is viewing the page",
-            "Agent 正在查看網頁",
-          )
+        ? t("Agent 查看中", "Agent viewing", "Agent 查看中")
         : status.phase === "acting"
-          ? t(
-              "Agent 正在操作网页",
-              "Agent is acting on the page",
-              "Agent 正在操作網頁",
-            )
-          : t(
-              "Agent 正在使用浏览器",
-              "Agent is using the browser",
-              "Agent 正在使用瀏覽器",
-            );
+          ? t("Agent 操作中", "Agent acting", "Agent 操作中")
+          : t("Agent 接管", "Agent active", "Agent 接管");
+  const stopLabel = t("停止网页操作", "Stop page control", "停止網頁操作");
+  const backgroundLabel = t("后台", "Background", "背景");
+  const identity = target ? target + " · " + status.origin : status.origin;
   return (
     <section
       className="browser-control-bar"
+      data-placement={background ? "background" : "preview"}
       aria-label={t(
         "浏览器 Agent 控制",
         "Browser agent control",
@@ -129,12 +127,24 @@ export function BrowserControlBar({
           "Agent 查看網頁時，有限的可見內容會進入目前模型和會話。",
         )}
       >
-        {label}
+        {background ? backgroundLabel : label}
       </span>
-      <bdi title={status.origin}>{status.origin}</bdi>
-      <button type="button" data-testid="browser-control-stop" onClick={stop}>
+      <bdi title={identity}>
+        {target && <span>{target}</span>}
+        <span className="browser-control-origin">
+          {target && "· "}
+          {status.origin}
+        </span>
+      </bdi>
+      <button
+        type="button"
+        data-testid="browser-control-stop"
+        aria-label={stopLabel}
+        title={stopLabel}
+        onClick={stop}
+      >
         <Icon n="stop" size={13} />
-        {t("停止网页操作", "Stop page control", "停止網頁操作")}
+        {background ? t("停止", "Stop", "停止") : stopLabel}
       </button>
     </section>
   );
@@ -142,10 +152,12 @@ export function BrowserControlBar({
 export function BrowserPreview({
   browser,
   active,
+  activity,
   onEscape,
 }: {
   browser: BrowserTab;
   active: boolean;
+  activity?: ReactNode;
   onEscape?: () => void;
 }) {
   const t = useI18n();
@@ -354,6 +366,7 @@ export function BrowserPreview({
           />
         </form>
       </div>
+      {activity}
       {problem && (
         <div className="browser-preview-status" role="alert">
           {problem}

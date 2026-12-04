@@ -343,6 +343,7 @@ function Conversation({
   review,
   reviewing,
   workspaceOpen,
+  backgroundBrowserActivity,
   openWorkspace,
   openTurnReview,
   workspaceExpanded,
@@ -408,6 +409,7 @@ function Conversation({
   review: () => void;
   reviewing: boolean;
   workspaceOpen: boolean;
+  backgroundBrowserActivity?: React.ReactNode;
   openWorkspace: () => void;
   openTurnReview?: (report: TurnReview) => void;
   workspaceExpanded: boolean;
@@ -984,6 +986,7 @@ function Conversation({
             disabled={!project}
             onClick={review}
           />
+          {backgroundBrowserActivity}
           {project && !workspaceOpen && (
             <IB
               n="right-side"
@@ -2014,10 +2017,9 @@ function App() {
   const [browserControl, setBrowserControl] =
     useState<BrowserControlStatus | null>(null);
   useEffect(() => api.onBrowserControl?.(setBrowserControl), []);
-  const stopBrowserControl = () => {
-    if (!browserControl) return;
+  const stopBrowserControl = (token: string) => {
     void api
-      .browserControlStop?.(browserControl.stopToken)
+      .browserControlStop?.(token)
       .catch(() =>
         fail(
           translate(
@@ -4543,6 +4545,41 @@ function App() {
         {tr("正在打开本地工作区…")}
       </main>
     );
+  // Keep the carrier on the trusted, interactive surface of the originating
+  // conversation. A different selected tab cannot inherit the active state.
+  const control =
+    browserControl?.connection === v?.sid &&
+    browserControl?.scope === workspaceScope
+      ? browserControl
+      : undefined;
+  const controlTab = control
+    ? workspace.items.find(
+        (page) => page.kind === "browser" && page.id === control.tab,
+      )
+    : undefined;
+  const controlSurface = !control
+    ? undefined
+    : settingsRoute
+      ? "settings"
+      : drawerOpen
+        ? "drawer"
+        : rightOpen && !dlg && controlTab && controlTab.id === workspace.active
+          ? "preview"
+          : rightOpen
+            ? "right"
+            : "conversation";
+  const controlBar = control && (
+    <BrowserControlBar
+      status={control}
+      target={
+        controlTab?.kind === "browser"
+          ? translate("浏览器", "Browser", "瀏覽器") + " " + controlTab.number
+          : undefined
+      }
+      background={controlSurface !== "preview"}
+      stop={() => stopBrowserControl(control.stopToken)}
+    />
+  );
   const workbench = (
     <div
       className={
@@ -4591,6 +4628,9 @@ function App() {
             onClick={() => openNav(false)}
           />
           <WorkbenchNav
+            browserActivity={
+              controlSurface === "drawer" ? controlBar : undefined
+            }
             activeId={pid}
             projects={projects.map((pr) => {
               const key = pr.id;
@@ -4689,6 +4729,9 @@ function App() {
         consumeComposeFocus={() => setFocusConversation(null)}
         reviewing={rightOpen && workspace.active === "changes"}
         workspaceOpen={rightOpen}
+        backgroundBrowserActivity={
+          controlSurface === "conversation" ? controlBar : undefined
+        }
         openWorkspace={revealWorkspace}
         openTurnReview={
           workspaceScope
@@ -4932,8 +4975,12 @@ function App() {
             live(v.sid || "").title,
           )}
           awaitingApproval={!!v.sid && live(v.sid).asks.length > 0}
-          browserControl={browserControl}
-          stopBrowserControl={stopBrowserControl}
+          browserPreviewActivity={
+            controlSurface === "preview" ? controlBar : undefined
+          }
+          backgroundBrowserActivity={
+            controlSurface === "right" ? controlBar : undefined
+          }
           close={() => setReviews(false)}
           returnTo={restoreRightFocus}
           feedback={
@@ -5137,24 +5184,12 @@ function App() {
     : [];
   return (
     <>
-      <div
-        className={
-          "workbench-root" +
-          (browserControl && !(rightOpen && rightModal)
-            ? " browser-control-shell"
-            : "")
-        }
-      >
-        {workbench}
-        {browserControl && !(rightOpen && rightModal) && (
-          <BrowserControlBar
-            status={browserControl}
-            stop={stopBrowserControl}
-          />
-        )}
-      </div>
+      <div className="workbench-root">{workbench}</div>
       {settingsRoute && (
         <SettingsPane
+          browserActivity={
+            controlSurface === "settings" ? controlBar : undefined
+          }
           section={settingsRoute.section}
           onSection={(section) =>
             setSettingsRoute((route) =>

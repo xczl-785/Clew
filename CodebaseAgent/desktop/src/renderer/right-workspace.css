@@ -469,3 +469,87 @@
   font-size: 15px;
   margin-block: 8px 4px;
 }
+
+/* Trusted chrome sits outside the native Guest's measured viewport. The
+   scoped fallback is compact and goes only into the currently usable chrome. */
+.browser-control-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-width: 0;
+  min-height: 32px;
+  padding: 3px 9px;
+  color: var(--workbench-quiet);
+  background: var(--workbench-shell);
+  font-size: 12px;
+}
+.browser-control-bar[data-placement="preview"] {
+  border-block-end: 1px solid var(--workbench-rule);
+}
+.browser-control-bar[data-placement="background"] {
+  align-self: flex-start;
+  width: min(100%, 290px);
+  border: 1px solid var(--workbench-rule);
+  border-radius: var(--desk-radius);
+}
+.thread-actions > .browser-control-bar {
+  align-self: center;
+  width: min(32vw, 235px);
+  padding-inline: 5px;
+}
+:is(.nav-workbench, .right-workspace)
+  > .browser-control-bar[data-placement="background"] {
+  margin: 6px 8px;
+  width: min(calc(100% - 16px), 290px);
+}
+.browser-control-state {
+  flex: none;
+  white-space: nowrap;
+}
+.browser-control-origin {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-control-bar > svg {
+  flex: none;
+}
+.browser-control-bar > bdi {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+  flex: 1 1 auto;
+}
+.nav-workbench > .browser-control-bar[data-placement="background"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1px 5px;
+}
+.nav-workbench > .browser-control-bar > svg {
+  display: none;
+}
+.nav-workbench > .browser-control-bar > bdi {
+  grid-row: 2;
+}
+.nav-workbench > .browser-control-bar > button {
+  grid-area: 1 / 2 / span 2;
+}
+.browser-control-bar > button {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  min-height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--workbench-ink);
+  background: var(--workbench-selected);
+  white-space: nowrap;
+  app-region: no-drag;
+}
+.browser-control-bar > button:hover {
+  background: var(--workbench-hover);
+}

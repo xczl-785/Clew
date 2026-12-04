@@ -1,4 +1,5 @@
 import {
+  type ReactNode,
   useId,
   useLayoutEffect,
   useRef,
@@ -6,7 +7,6 @@ import {
   useSyncExternalStore,
 } from "react";
 import type {
-  BrowserControlStatus,
   DesktopDisplayTarget,
   Project,
   WorkspaceReceipt,
@@ -24,7 +24,6 @@ import {
   type TerminalTab,
 } from "./LocalTerminal";
 import {
-  BrowserControlBar,
   BrowserPreview,
   closeBrowser,
   forgetBrowsersForProject,
@@ -493,8 +492,8 @@ export function RightWorkspace({
   returnTo,
   feedback,
   awaitingApproval,
-  browserControl,
-  stopBrowserControl,
+  browserPreviewActivity,
+  backgroundBrowserActivity,
 }: {
   workspace: ReturnType<typeof useRightWorkspace>;
   project: Project;
@@ -509,8 +508,8 @@ export function RightWorkspace({
   returnTo: (fromPanel: boolean) => void;
   feedback?: (text: string) => boolean;
   awaitingApproval: boolean;
-  browserControl: BrowserControlStatus | null;
-  stopBrowserControl: () => void;
+  browserPreviewActivity?: ReactNode;
+  backgroundBrowserActivity?: ReactNode;
 }) {
   const t = useI18n();
   const container = useRef<HTMLDialogElement>(null);
@@ -764,9 +763,6 @@ export function RightWorkspace({
           close();
       }}
     >
-      {open && modal && browserControl && (
-        <BrowserControlBar status={browserControl} stop={stopBrowserControl} />
-      )}
       <header className="right-workspace-bar">
         {workspace.expanded && (
           <div className="right-workspace-breadcrumb">
@@ -891,6 +887,7 @@ export function RightWorkspace({
           )}
         </div>
       </header>
+      {backgroundBrowserActivity}
       {terminalProblem && (
         <div className="right-workspace-terminal-problem" role="alert">
           {t("终端操作失败", "Terminal action failed", "終端機操作失敗")} ·{" "}
@@ -1014,6 +1011,9 @@ export function RightWorkspace({
             <BrowserPreview
               browser={p.browser}
               active={open && workspace.active === p.id && !drawerOpen}
+              activity={
+                workspace.active === p.id ? browserPreviewActivity : undefined
+              }
               onEscape={
                 workspace.expanded
                   ? () => workspace.setExpanded(false)
