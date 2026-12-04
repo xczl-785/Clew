@@ -366,7 +366,12 @@ export function useRightWorkspace(scope: string) {
         // foreground content; only choose a target for an empty/just-revealed pane.
         const state = present ? { ...old, active: undefined } : old;
         const next = insert(state, page, true);
-        if (page.kind === "file" && page.jump)
+        // Preparing an already selected file must not scroll the user's view.
+        if (
+          page.kind === "file" &&
+          page.jump &&
+          (present || old.active !== page.id)
+        )
           next.items = next.items.map((item) =>
             item.id === page.id ? { ...page, tabId: item.tabId } : item,
           );
@@ -788,6 +793,7 @@ export function RightWorkspace({
               <button
                 type="button"
                 role="tab"
+                data-workspace-tab-id={p.tabId ?? p.id}
                 id={id + "-tab-" + i}
                 aria-controls={id + "-panel-" + i}
                 aria-selected={workspace.active === p.id}

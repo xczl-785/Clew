@@ -9,7 +9,7 @@ test("workspace requests use original manual scope and return typed tab receipts
     connection: "c",
     projectId: "p",
     valid: () => true,
-    focused: () => true,
+    windowVisible: () => true,
     route: (input) => (input === "manual" ? "scope-a" : undefined),
     verify: async () => true,
     offer: (n) => notices.push(n),

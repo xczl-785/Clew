@@ -8,7 +8,7 @@
 - `workspace_control`：`query`，或 `activate/close` + `tab_id`。只控制文件、差异、浏览器；终端/首页/文件树只列不控。来源会话由真实手动输入绑定，不由模型提供。
 - 原 `RightWorkspace` 保有唯一标签表和选择；其同步状态写入与 React 渲染分离，使回执拿到实际注册 ID。文件/差异视图只报告自身加载状态；隐藏未读文件为 `unloaded`。主进程以实际浏览器状态覆盖网页就绪/失败和操作资格。Rust 仍负责来源、文件权限与有界请求，不复制标签表。
 - 既有浏览器 lease 是单次动作/DOM 引用，不是标签本身。导航使文档引用失效；同 Guest 同 origin 新文档可替换已有候选，不能加入另一个来源。超时撤 lease 而不丢标签，未知动作不改成成功。
-- 展示阻挡时不更换已有选中页。打开仍可成功；激活回 `not_presented` 和原因。不会绕过窄窗、设置、审批或 OS 失焦。
+- 展示阻挡时不更换已有选中页。打开仍可成功；激活回 `not_presented` 和原因。不会绕过窄窗、设置、审批、隐藏或最小化；当前选中且可见的工作台不要求系统或 DOM 键盘焦点。
 
 不做外部文件、HTML执行、新浏览器动作、指针、终端控制、重启恢复或跨会话控制。用户可以关闭终端，但 Agent 的通用关闭不能代为停止进程。
 
@@ -24,7 +24,13 @@ Mac 原生 Electron + 匹配 Rust，隔离仓库、配置/历史和本地受控�
 - `test/e2e/desktop-display-check.mjs`：原 10 组展示回归通过，包括来源 A/前台 B、真实审批后的精确差异、后续修改不污染既有差异、symlink 拒绝、真实 Stop、重定向 origin 边界和 linked worktree。
 - `test/e2e/desktop-browser-control-check.mjs`：不启用公网的完整 12 组回归通过，包括双标签操作、会话隔离、设置/最小化、Stop、DOM 替换、刷新、关闭、跨 origin、首轮 draft、受控重定向取消和窄屏。原刷新测试更新为新契约：旧动作 `observe_first`，同原 ID 重新 `observed`，而非移除标签。
 
-上述 Node/Electron 测试用独立 `CBA_QA_TMPDIR`。需要走前台展示分支的脚本使用已有 QA 开关 `CBA_QA_CONTROL_FOREGROUND=1`，只覆盖隔离进程的前台信号：初轮原生窗口报告未聚焦而 DOM 有焦点，生产 guard 正确阻止展示。这些结果不证明远程 Mac 的真实系统前台激活、Windows 原生表现或真实付费模型的自主工具选择。
+上述 Node/Electron 测试用独立 `CBA_QA_TMPDIR`。需要走前台展示分支的脚本使用已有 QA 开关 `CBA_QA_CONTROL_FOREGROUND=1`，只覆盖隔离进程的前台信号：初轮原生窗口报告未聚焦而 DOM 有焦点，被当时的焦点门禁阻断。后续已按下文把焦点与呈现资格分开。这些结果不证明远程 Mac 的真实系统前台激活、Windows 原生表现或真实付费模型的自主工具选择。
+
+## 显式展示与窗口焦点
+
+基线 `efc682e` 的原生 Mac 回执复现：工作台可见且未最小化，DOM 编辑框仍有焦点，但 `BrowserWindow.isFocused()` 为 false，显式激活回 `not_presented / window_unfocused`。现在 main 只使用同一存活窗口/工作台文档的可见性，renderer 仍须确认当前来源会话、未遮挡、实际面板和目标页，回执前 main 再确认原生窗口未隐藏/最小化。不改变通知前后台、网页权限或真实焦点。
+
+复验使用 `test/e2e/workspace-lifecycle-check.mjs`，不替换原生或 DOM 焦点信号；有界合成会话、同源 Rust 和 Electron。文件后台准备不展开；显式激活和复用同一标签、定位第 10 行保留编辑框；后台复用带行号不滚当前文件；同 ID 浏览器展示、设置/窄窗/跨会话阻挡、原生隐藏不唤醒。远程 Mac 未接受测试窗口的最小化请求；最小化仅通过受控 `isMinimized` 状态验证，未修改焦点信号。早于原生隐藏的 renderer 回执由 `desktop-display.test.mjs` 定向覆盖。截图只含合成数据，保存在独立开发区的 `local/qa-right-workspace-v1/`。不将 DOM 键盘焦点等同于系统焦点，Windows 原生待验。
 
 ## 两个用户案例与证据边界
 

@@ -4,7 +4,7 @@ import { DesktopDisplayOwner } from "../src/main/desktop-display.ts";
 
 function fixture(verify = async () => true) {
   let valid = true,
-    focused = true;
+    windowVisible = true;
   const notices = [],
     receipts = [],
     checks = [];
@@ -12,7 +12,8 @@ function fixture(verify = async () => true) {
     connection: "desktop-writer",
     projectId: "workspace",
     valid: () => valid,
-    focused: () => focused,
+    windowVisible: () => windowVisible,
+    route: () => "fixture-owned-pane",
     verify: (target) => {
       checks.push(target);
       return verify(target);
@@ -51,8 +52,8 @@ function fixture(verify = async () => true) {
     invalidate: () => {
       valid = false;
     },
-    blur: () => {
-      focused = false;
+    hideWindow: () => {
+      windowVisible = false;
     },
     tick: () => new Promise(setImmediate),
   };
@@ -131,14 +132,14 @@ test("obvious invalid file, scope or network destinations never become suggestio
   f.request(2, { kind: "web", url: "http://example.org/" });
   f.request(3, { kind: "web", url: "https://u:p@example.org/" });
   f.request(4, { kind: "web", url: "https://example.org/" });
-  f.blur();
+  f.hideWindow();
   await f.tick();
   assert.deepEqual(
     f.receipts.map((x) => x.outcome),
     ["target_unavailable", "browser_target_blocked", "browser_target_blocked"],
   );
   assert.equal(f.notices.length, 1);
-  assert.equal(f.notices[0].foreground, false);
+  assert.equal(f.notices[0].windowVisible, false);
   assert.equal(f.owner.claim(4), true);
   assert.equal(await f.owner.acknowledge(4, "displayed"), false);
   assert.equal(
@@ -201,4 +202,50 @@ test("stale display terminal facts cannot invalidate a claimed later manual web 
   assert(web.current());
   f.emit({ type: "turn_finishing", task_input_id: "new-input", turn: 2 });
   assert.equal(web.current(), false);
+});
+
+test("a window hidden after presenting cannot acknowledge visible activation", async () => {
+  const f = fixture();
+  f.emit({ type: "turn_started" });
+  f.request(1, {
+    kind: "workspace",
+    action: { action: "activate", tab_id: "selected-file" },
+  });
+  f.request(2, { kind: "file", path: "README.md", presentation: "show" });
+  f.request(3, { kind: "changes" });
+  await f.tick();
+  const visible = {
+    tab_id: "selected-file",
+    selected_tab_id: "selected-file",
+    panel_visible: true,
+    tabs: [],
+  };
+  for (const id of [1, 2, 3]) assert(f.owner.claim(id));
+  f.hideWindow(); // Renderer saw the panel before the native transition.
+  for (const [id, status] of [
+    [1, "activated"],
+    [2, "opened"],
+    [3, "opened"],
+  ])
+    assert(
+      await f.owner.acknowledge(id, { workspace: { ...visible, status } }),
+    );
+  assert.deepEqual(
+    f.receipts.map(({ outcome }) => outcome.workspace),
+    [
+      {
+        ...visible,
+        status: "not_presented",
+        panel_visible: false,
+        presentation_reason: "window_not_visible",
+      },
+      {
+        ...visible,
+        status: "opened",
+        panel_visible: false,
+        presentation_reason: "window_not_visible",
+      },
+      { ...visible, status: "opened", panel_visible: false },
+    ],
+  );
 });

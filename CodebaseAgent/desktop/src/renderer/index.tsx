@@ -40,7 +40,7 @@ import type {
   WorkingReasoning,
   BrowserControlStatus,
   DesktopDisplayNotice,
-  DesktopDisplayOutcome,
+  WorkspaceReceipt,
 } from "../shared";
 import { Ask, Dialog, IB, Icon, Mark, Message, Rich } from "./parts";
 import { Divider } from "./resize";
@@ -2005,7 +2005,11 @@ function App() {
   );
   const rightTrigger = useRef<HTMLElement | null>(null),
     presentDisplay = useRef<
-      (notice: DesktopDisplayNotice) => Promise<DesktopDisplayOutcome | null>
+      (
+        notice: DesktopDisplayNotice,
+      ) => Promise<
+        { workspace: WorkspaceReceipt } | "client_unavailable" | null
+      >
     >(async () => "client_unavailable");
   const [browserControl, setBrowserControl] =
     useState<BrowserControlStatus | null>(null);
@@ -2077,8 +2081,30 @@ function App() {
         !settingsRoute &&
         !dlg &&
         !drawerOpen &&
+        document.visibilityState === "visible" &&
         !!document.querySelector('[data-testid="right-workspace"][open]'),
     );
+  // Use the latest rendered selection and obstructions when a Guest opens
+  // asynchronously or when the presenting frame races a view change.
+  const displayObstruction = useRef(
+    (_owner: string, _notice: DesktopDisplayNotice): string | undefined =>
+      undefined,
+  );
+  displayObstruction.current = (owner, notice) => {
+    if (owner !== workspaceScope) return "background_conversation";
+    if (!notice.windowVisible || document.visibilityState !== "visible")
+      return "window_not_visible";
+    if (isRightNarrow()) return "narrow_window";
+    if (
+      workspace.expanded ||
+      settingsRoute ||
+      dlg ||
+      drawerOpen ||
+      live(notice.connection).asks.length
+    )
+      return "workbench_obscured";
+    return undefined;
+  };
   presentDisplay.current = async (notice) => {
     const running = live(notice.connection);
     const observed = running.observedModel;
@@ -2111,27 +2137,11 @@ function App() {
       target.kind === "workspace"
         ? target.action.action === "activate"
         : target.presentation === "show";
-    const blockedPresentation = () => {
-      const current = liveSelection.current;
-      if (
-        owner !== workspaceScope ||
-        current.sel !== source.key ||
-        current.pid !== project.id
-      )
-        return "background_conversation";
-      if (!notice.foreground || !document.hasFocus()) return "window_unfocused";
-      if (isRightNarrow()) return "narrow_window";
-      if (
-        workspace.expanded ||
-        current.settingsRoute ||
-        current.dlg ||
-        drawerOpen ||
-        running.asks.length
-      )
-        return "workbench_obscured";
-      return undefined;
-    };
-    let status: import("../shared").WorkspaceReceipt["status"] = "opened";
+    const blockedPresentation = () => displayObstruction.current(owner, notice);
+    let obstruction: string | undefined;
+    const mayPresent = () =>
+      wantsShow && !(obstruction = blockedPresentation());
+    let status: WorkspaceReceipt["status"] = "opened";
     let tab_id: string | undefined;
     let reused: boolean | undefined;
     if (target.kind === "workspace") {
@@ -2150,7 +2160,7 @@ function App() {
             !workspace.canActivateLine(page, action.line)
           )
             status = "line_unavailable";
-          else if (blockedPresentation()) status = "not_presented";
+          else if (!mayPresent()) status = "not_presented";
           else {
             workspace.activate(owner, tab_id, action.line);
             status = "activated";
@@ -2175,24 +2185,19 @@ function App() {
       workspace.openAgentBrowser(
         owner,
         adoptBrowser(project.id, browser),
-        wantsShow && !blockedPresentation(),
+        mayPresent(),
       );
       tab_id = browser.id;
       reused = browser.reused;
     } else {
-      const opened = workspace.openDisplay(
-        owner,
-        target,
-        notice,
-        wantsShow && !blockedPresentation(),
-      );
+      const opened = workspace.openDisplay(owner, target, notice, mayPresent());
       tab_id = opened.tab_id;
       reused = opened.reused;
     }
     if (
       wantsShow &&
       (status === "opened" || status === "activated") &&
-      !blockedPresentation()
+      !obstruction
     )
       showWorkspace(true);
     // Let the existing UI owner commit the selected page/panel before reporting
@@ -2204,15 +2209,32 @@ function App() {
         done();
       });
     });
+    const snapshot = displaySnapshot.current(owner);
+    const requestedPresentation =
+      wantsShow &&
+      (status === "opened" ||
+        status === "activated" ||
+        status === "not_presented");
+    const presented =
+      snapshot.panel_visible &&
+      snapshot.selected_tab_id === tab_id &&
+      document
+        .querySelector(
+          '[data-testid="right-workspace"][open] [role="tab"][aria-selected="true"]',
+        )
+        ?.getAttribute("data-workspace-tab-id") === tab_id;
+    const reason = requestedPresentation
+      ? (obstruction ??
+        blockedPresentation() ??
+        (presented ? undefined : "workbench_not_presented"))
+      : undefined;
     return {
       workspace: {
-        status,
-        ...(wantsShow && blockedPresentation()
-          ? { presentation_reason: blockedPresentation() }
-          : {}),
+        status: status === "activated" && reason ? "not_presented" : status,
+        ...(reason ? { presentation_reason: reason } : {}),
         ...(tab_id ? { tab_id } : {}),
         ...(reused === undefined ? {} : { reused }),
-        ...displaySnapshot.current(owner),
+        ...snapshot,
       },
     };
   };
@@ -2744,29 +2766,10 @@ function App() {
           !(await api.claimDesktopDisplay(notice.connection, notice.id))
         )
           return;
-        let outcome = mounted
+        const outcome = mounted
           ? await presentDisplay.current(notice)
           : "client_unavailable";
         if (outcome === null) return;
-        if (outcome === "displayed") {
-          // Foreground scheduling is not evidence that React actually opened
-          // the pane. A navigation or OS blur can win before that frame.
-          await new Promise<void>((done) => {
-            const fallback = setTimeout(done, 100);
-            requestAnimationFrame(() => {
-              clearTimeout(fallback);
-              done();
-            });
-          });
-          if (
-            !mounted ||
-            !document.hasFocus() ||
-            viewRefs.current[liveSelection.current.sel]?.sid !==
-              notice.connection ||
-            !document.querySelector('[data-testid="right-workspace"][open]')
-          )
-            outcome = "opened_in_workspace";
-        }
         await api.acknowledgeDesktopDisplay(
           notice.connection,
           notice.id,

@@ -143,7 +143,7 @@ export class DesktopDisplayOwner {
     connection: string;
     projectId: string;
     valid: () => boolean;
-    focused: () => boolean;
+    windowVisible: () => boolean;
     verify: (target: DesktopDisplayTarget) => Promise<boolean>;
     offer: (notice: DesktopDisplayNotice) => void;
     reply: (id: number, outcome: DesktopDisplayOutcome) => Promise<unknown>;
@@ -308,7 +308,7 @@ export class DesktopDisplayOwner {
           projectId: this.host.projectId,
           target,
           expiresAt: active.expiresAt,
-          foreground: this.host.focused(),
+          windowVisible: this.host.windowVisible(),
           workspaceScope,
         });
       })
@@ -394,6 +394,23 @@ export class DesktopDisplayOwner {
               this.scope,
             )
           : outcome.workspace;
+      // The workbench can be minimized or hidden after the renderer sampled
+      // its frame. Native visibility, not keyboard focus, is authoritative.
+      if (!this.host.windowVisible()) {
+        const activation = receipt.status === "activated";
+        const show = current.target.presentation === "show";
+        return this.reply(current.id, {
+          workspace: {
+            ...receipt,
+            panel_visible: false,
+            status: activation ? "not_presented" : receipt.status,
+            ...((activation || (show && receipt.status === "opened")) &&
+            !receipt.presentation_reason
+              ? { presentation_reason: "window_not_visible" }
+              : {}),
+          },
+        });
+      }
       return this.reply(current.id, { workspace: receipt });
     }
     return this.reply(current.id, outcome as DesktopDisplayOutcome);

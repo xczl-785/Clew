@@ -33,6 +33,32 @@ const control = (args) => ({ name: "workspace_control", args });
 const browser = (args) => ({ name: "browser_control", args });
 const by = (id) => page.getByTestId(id);
 const composer = () => by("composer-input");
+const evidence = path.join(desktop, "../local/qa-right-workspace-v1");
+const windowState = () =>
+  app.evaluate(({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows()[0];
+    return {
+      nativeFocused: window.isFocused(),
+      visible: window.isVisible(),
+      minimized: window.isMinimized(),
+    };
+  });
+const logVisibility = async (step) => {
+  console.log(
+    "NATIVE",
+    step,
+    JSON.stringify({
+      ...(await windowState()),
+      ...(await page.evaluate(() => ({
+        domFocused: document.hasFocus(),
+        visibility: document.visibilityState,
+        composerFocused:
+          document.activeElement?.getAttribute("data-testid") ===
+          "composer-input",
+      }))),
+    }),
+  );
+};
 function add(name, steps) {
   cases.set(name, { steps, outcomes: [], index: 0 });
   return name;
@@ -42,18 +68,21 @@ const file = add("QA V1 files and diff", [
     await composer().focus();
     return open({ kind: "file", path: "review.txt", line: 1 });
   },
-  (ctx) => {
+  async (ctx) => {
     const r = ctx.outcomes.at(-1);
     assert.equal(r.status, "opened");
     assert.equal(r.panel_visible, false);
     assert(r.tab_id);
+    assert.equal(await by("right-workspace").isVisible(), false);
     ctx.file = r.tab_id;
     return control({ action: "activate", tab_id: r.tab_id });
   },
   async (ctx) => {
     const r = ctx.outcomes.at(-1);
-    assert.equal(r.status, "activated");
+    await logVisibility("first explicit activate");
+    assert.equal(r.status, "activated", JSON.stringify(r));
     assert.equal(r.panel_visible, true);
+    assert.equal(await by("right-workspace").isVisible(), true);
     assert.equal(r.selected_tab_id, ctx.file);
     assert(await composer().evaluate((el) => el === document.activeElement));
     await delay(150);
@@ -66,14 +95,21 @@ const file = add("QA V1 files and diff", [
     );
     return open({ kind: "changes" });
   },
-  (ctx) => {
+  async (ctx) => {
     const r = ctx.outcomes.at(-1);
     assert.equal(r.selected_tab_id, ctx.file);
     ctx.diff = r.tab_id;
+    // Start out of view of line 10; a painted marker alone is not a jump.
+    const viewport = by("right-workspace").locator(".workspace-file-scroll");
+    const scrolled = await viewport.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+      return el.scrollTop;
+    });
+    assert(scrolled > 0);
     return open({
       kind: "file",
       path: "review.txt",
-      line: 2,
+      line: 10,
       presentation: "show",
     });
   },
@@ -81,11 +117,35 @@ const file = add("QA V1 files and diff", [
     const r = ctx.outcomes.at(-1);
     assert.equal(r.reused, true);
     assert.equal(r.tab_id, ctx.file);
-    await page.locator('[data-source-line="2"]').waitFor();
-    assert.equal(
-      await page.locator('[data-source-line="2"]').textContent(),
-      "Second source line.",
+    assert.equal(r.panel_visible, true);
+    assert.equal(r.selected_tab_id, ctx.file);
+    const marker = page.locator('[data-source-line="10"]');
+    await marker.waitFor();
+    assert.equal(await marker.textContent(), "Source line 10.");
+    assert(
+      await marker.evaluate((el) => {
+        const frame = el.closest(".workspace-file-scroll");
+        if (!frame) throw Error("Missing file viewport");
+        const line = el.getBoundingClientRect();
+        const visible = frame.getBoundingClientRect();
+        return line.top >= visible.top && line.bottom <= visible.bottom;
+      }),
     );
+    assert(await composer().evaluate((el) => el === document.activeElement));
+    await logVisibility("reused file, line 10");
+    await page.screenshot({
+      path: path.join(evidence, "explicit-show-line10.png"),
+    });
+    return open({ kind: "file", path: "review.txt", line: 12 });
+  },
+  async (ctx) => {
+    const r = ctx.outcomes.at(-1);
+    assert.equal(r.status, "opened");
+    assert.equal(r.tab_id, ctx.file);
+    assert.equal(r.selected_tab_id, ctx.file);
+    assert.equal(r.panel_visible, true);
+    assert.equal(await page.locator('[data-source-line="10"]').count(), 1);
+    assert.equal(await page.locator('[data-source-line="12"]').count(), 0);
     return control({ action: "close", tab_id: ctx.diff });
   },
   (ctx) => {
@@ -152,10 +212,11 @@ const web = add("QA V1 browser " + origin, [
       presentation: "background",
     });
   },
-  (ctx) => {
+  async (ctx) => {
     const r = ctx.outcomes.at(-1);
     assert.equal(r.reused, true);
     assert.equal(r.selected_tab_id, cases.get(file).file);
+    await composer().focus();
     return open({ kind: "web", url: origin + "/next", presentation: "show" });
   },
   (ctx) => {
@@ -167,6 +228,11 @@ const web = add("QA V1 browser " + origin, [
   },
   async (ctx) => {
     assert.equal(ctx.outcomes.at(-1).status, "observed");
+    assert(await composer().evaluate((el) => el === document.activeElement));
+    await logVisibility("reused web");
+    await page.screenshot({
+      path: path.join(evidence, "explicit-show-browser.png"),
+    });
     await by("right-workspace")
       .getByRole("button", { name: "刷新网页", exact: true })
       .click();
@@ -264,6 +330,92 @@ const background = add("QA V1 background source", [
     return control({ action: "query" });
   },
 ]);
+function windowUnavailable(transition) {
+  const remainsUnavailable = async () => {
+    const state = await windowState();
+    if (transition === "hidden") assert.equal(state.visible, false);
+    else assert.equal(state.minimized, true);
+  };
+  return add("QA V1 " + transition + " workbench", [
+    () => open({ kind: "changes" }),
+    async (ctx) => {
+      ctx.diff = ctx.outcomes.at(-1).tab_id;
+      assert.equal(ctx.outcomes.at(-1).selected_tab_id, cases.get(file).file);
+      const minimizedNatively = await app.evaluate(
+        async ({ BrowserWindow }, transition) => {
+          const window = BrowserWindow.getAllWindows()[0];
+          if (transition === "hidden") {
+            window.hide();
+            return false;
+          }
+          if (window.isMinimized()) throw Error("Fixture already minimized");
+          await new Promise((resolve) => {
+            const done = () => {
+              clearTimeout(timer);
+              window.off("minimize", done);
+              resolve();
+            };
+            const timer = setTimeout(done, 2000);
+            window.once("minimize", done);
+            window.minimize();
+          });
+          if (window.isMinimized()) return true;
+          // Remote macOS can decline native minimization of our unfocused
+          // fixture. Exercise that separate host input without mocking focus.
+          window.isMinimized = () => true;
+          return false;
+        },
+        transition,
+      );
+      if (transition === "minimized")
+        console.log(
+          "MINIMIZE",
+          minimizedNatively
+            ? "native"
+            : "native request declined; controlled isMinimized only",
+        );
+      await remainsUnavailable();
+      return control({ action: "activate", tab_id: ctx.diff });
+    },
+    async (ctx) => {
+      const r = ctx.outcomes.at(-1);
+      assert.equal(r.status, "not_presented");
+      assert.equal(r.presentation_reason, "window_not_visible");
+      assert.equal(r.panel_visible, false);
+      assert.equal(r.selected_tab_id, cases.get(file).file);
+      await remainsUnavailable();
+      return open({ kind: "changes", presentation: "show" });
+    },
+    async (ctx) => {
+      const r = ctx.outcomes.at(-1);
+      assert.equal(r.status, "opened");
+      assert.equal(r.tab_id, ctx.diff);
+      assert.equal(r.reused, true);
+      assert.equal(r.presentation_reason, "window_not_visible");
+      assert.equal(r.panel_visible, false);
+      assert.equal(r.selected_tab_id, cases.get(file).file);
+      await remainsUnavailable();
+      return control({ action: "query" });
+    },
+    async (ctx) => {
+      const r = ctx.outcomes.at(-1);
+      assert.equal(r.panel_visible, false);
+      assert.equal(r.selected_tab_id, cases.get(file).file);
+      await logVisibility(transition + " after activate, show and query");
+      await remainsUnavailable();
+      // Restoration here is a separate fixture/user action, not by a tool.
+      await app.evaluate(({ BrowserWindow }) => {
+        const window = BrowserWindow.getAllWindows()[0];
+        if (Object.hasOwn(window, "isMinimized")) delete window.isMinimized;
+        if (window.isMinimized()) window.restore();
+        if (!window.isVisible()) window.showInactive();
+      });
+      return control({ action: "close", tab_id: ctx.diff });
+    },
+  ]);
+}
+const minimized = windowUnavailable("minimized");
+const hidden = windowUnavailable("hidden");
 const narrow = add("QA V1 narrow show", [
   () => open({ kind: "file", path: "review.txt", presentation: "show" }),
   (ctx) => {
@@ -353,7 +505,7 @@ const f = await newFixture({
 try {
   await writeFile(
     path.join(f.repo, "review.txt"),
-    "First source line.\nSecond source line.\n",
+    Array.from({ length: 60 }, (_, i) => `Source line ${i + 1}.\n`).join(""),
   );
   app = await _electron.launch({
     executablePath: createRequire(import.meta.url)("electron"),
@@ -387,17 +539,6 @@ try {
     },
     { userData: f.userData, repo: f.repo },
   );
-  if (process.env.CBA_QA_CONTROL_FOREGROUND === "1") {
-    await app.evaluate(({ BrowserWindow }) => {
-      BrowserWindow.getAllWindows()[0].isFocused = () => true;
-    });
-    await page.evaluate(() =>
-      Object.defineProperty(document, "hasFocus", { value: () => true }),
-    );
-    console.log(
-      "QA controlled foreground signal; native OS activation not claimed",
-    );
-  }
   await page.bringToFront();
   await by("project-open").click();
   await page.locator(".nav-project-row[aria-current=true]").waitFor();
@@ -413,6 +554,8 @@ try {
   await run(web);
   await run(failed);
   await run(settingsCase);
+  await run(minimized);
+  await run(hidden);
   await by("workspace-add-tab").click();
   await by("right-workspace")
     .getByRole("button", { name: "终端", exact: true })

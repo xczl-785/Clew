@@ -499,7 +499,7 @@ export type DesktopDisplayNotice = {
   call: number;
   target: DesktopDisplayTarget;
   expiresAt: number;
-  foreground: boolean;
+  windowVisible: boolean;
   workspaceScope?: string;
 };
 export type WorkspaceFileEntry = { path: string; kind: "directory" | "file" };

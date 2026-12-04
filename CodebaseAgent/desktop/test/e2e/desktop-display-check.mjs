@@ -560,22 +560,6 @@ try {
     .getByText("Linked worktree request is live.", { exact: true })
     .waitFor();
   await compose().focus();
-  if (process.env.CBA_QA_CONTROL_FOREGROUND === "1") {
-    // Only in the isolated test process. A remote/headless login session may
-    // not give the test window OS foreground; exercise the real DOM focus
-    // and passive opening branch without activating somebody's desktop.
-    await app.evaluate(({ BrowserWindow }) => {
-      BrowserWindow.getAllWindows()[0].isFocused = () => true;
-    });
-    await page.evaluate(() => {
-      Object.defineProperty(document, "hasFocus", { value: () => true });
-    });
-  }
-  const foreground =
-    (await page.evaluate(() => document.hasFocus())) &&
-    (await app.evaluate(({ BrowserWindow }) =>
-      BrowserWindow.getAllWindows()[0].isFocused(),
-    ));
   allowChanges.release();
   await finish(changes);
   assert.equal(
@@ -584,17 +568,9 @@ try {
   );
 
   assert.equal(requested.get(changes).status, "opened");
-  if (foreground) {
-    assert.equal(requested.get(changes).status, "opened");
-    assert.equal(requested.get(changes).panel_visible, true);
-    assert(await panel().isVisible());
-    mark(
-      (process.env.CBA_QA_CONTROL_FOREGROUND === "1"
-        ? "[controlled foreground signal] "
-        : "") +
-        "active wide window can show a closed workbench without taking composer focus",
-    );
-  }
+  assert.equal(requested.get(changes).panel_visible, true);
+  assert(await panel().isVisible());
+  mark("active visible workbench shows changes without taking composer focus");
   if (await by("right-workspace-toggle").isVisible())
     await by("right-workspace-toggle").click();
   await tab("更改", { selected: true }).waitFor();

@@ -401,15 +401,11 @@ async function openSession(
           connection: id,
           projectId: p.id,
           valid,
-          focused: () => owner.isFocused() && !owner.isMinimized(),
+          windowVisible: () => owner.isVisible() && !owner.isMinimized(),
           route: (input, turn) =>
             browserPreviews.control.taskScope(id, input, turn),
           enrich: (receipt, scope, input, turn) => ({
             ...receipt,
-            panel_visible:
-              receipt.panel_visible &&
-              !owner.isMinimized() &&
-              owner.isVisible(),
             tabs: receipt.tabs.map((tab) => {
               if (tab.kind !== "browser") return tab;
               const state = browserPreviews.workspaceState(
