@@ -86,13 +86,24 @@ async function ready(suffix) {
 const main = add("QA V3 refresh " + origin, [
   open("/first", true),
   async (ctx, r) => {
+    assert.equal(r.panel_visible, true);
     await ready("/first");
     ctx.tab = r.tab_id;
     return control({ action: "observe", tab: ctx.tab });
   },
-  (ctx, r) => {
+  async (ctx, r) => {
     assert(r.visible.includes("Generation 1"));
     ctx.ref = r.controls[0].reference;
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].setContentSize(715, 840),
+    );
+    await by("right-workspace").waitFor({ state: "hidden" });
+    return query;
+  },
+  (ctx, r) => {
+    assert.equal(r.panel_visible, false);
+    assert.equal(r.selected_tab_id, ctx.tab);
+    assert.equal(r.tabs.find((t) => t.tab_id === ctx.tab).operable, true);
     return control({ action: "refresh" });
   },
   (ctx, r) => {
@@ -112,9 +123,15 @@ const main = add("QA V3 refresh " + origin, [
     assert(r.tabs.some((t) => t.tab === ctx.tab));
     return control({ action: "observe", tab: ctx.tab });
   },
-  (ctx, r) => {
+  async (ctx, r) => {
     assert(r.visible.includes("Generation 2"));
     assert.notEqual(r.controls[0].reference, ctx.ref);
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].setContentSize(1320, 840),
+    );
+    await by("right-workspace")
+      .getByRole("tab", { name: "浏览器 1", exact: true, selected: true })
+      .waitFor();
     return control({ action: "click", reference: ctx.ref });
   },
   (_ctx, r) => {
