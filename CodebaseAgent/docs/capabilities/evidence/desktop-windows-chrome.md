@@ -9,7 +9,7 @@ Windows 普通主题默认使用 Electron 的原生 Window Controls Overlay：�
 - 系统按钮在正常模式按当前应用主题设置前景；已运行的 Overlay 切换系统高对比时用系统背景和文字颜色。若启动时已有系统高对比、Overlay 创建报错或显式带 `--cba-native-titlebar`，则用标准 Windows 标题栏，菜单行仍由 Alt 调出。回退需完全退出重启，不修改配置或草稿。
 - 参考 [Electron 45.5.0 原生按钮例程](https://github.com/electron/electron/tree/v45.5.0/docs/fiddles/features/window-customization/custom-title-bar/native-window-controls)、[隐藏菜单参数](https://github.com/electron/electron/blob/v45.5.0/docs/api/structures/base-window-options.md)、[菜单快捷键注册](https://github.com/electron/electron/blob/v45.5.0/shell/browser/ui/views/root_view.cc#L38-L61) 与 [OpenCode 的对比主题处理](https://github.com/anomalyco/opencode/blob/dev/packages/desktop/src/main/windows/defaults.ts#L49-L81)。沿用 Electron 例程的标准 frame 选项，不照抄 OpenCode 的 frame=false。
 
-**状态：代码候选，Windows 原生待验。** Mac 的类型、构建和宿主测试，以及 Chromium 的合成几何（宽/窄、右/上审阅、暗/亮、抽屉/模态与几何退让），不能证实 Windows 原生菜单、系统按钮、缩放或 Snap。Windows 图形验收请按下列短流程及完整矩阵。若有异常，退出后可立即用标准标题回退，不必重编或删除数据。
+**状态：2026-12-04 Windows 真机已确认普通布局、窗控与基本体验通过；用户明确跳过并不再需要 Windows Overlay 模式下的 `Alt` 应用菜单栏项。** Mac 的类型、构建和宿主测试，以及 Chromium 的合成几何（宽/窄、右/上审阅、暗/亮、抽屉/模态与几何退让），不能证实 Windows 全部缩放或高对比组合。若有异常，退出后可立即用标准标题回退，不必重编或删除数据。
 
 ### Windows 快速试用与回退（PowerShell）
 

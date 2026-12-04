@@ -902,7 +902,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                 Some(Some(event)) => pending = project(transport, event, turn_model.as_ref()),
                 _ => {
                     publish_approvals(transport, approval.as_ref(), approvals)?;
-                    pending = Some((completed(completion.take().unwrap()), true));
+                    pending = Some((completed_with_model_preparation(completion.take().unwrap(), turn_model.as_ref()), true));
                 }
             }
             if pending.is_none() {
@@ -951,7 +951,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                                 }
                             }
                             if let Some(result) = completion.take() {
-                                transport.enqueue_required(tagged(completed(result))).await?;
+                                transport.enqueue_required(tagged(completed_with_model_preparation(result, turn_model.as_ref()))).await?;
                             }
                             transport.close_fence(request.id).await
                         }).await?;
@@ -1492,6 +1492,30 @@ fn event_data(
     }
 }
 
+fn completed_with_model_preparation(
+    completion: TurnCompletion,
+    turn_model: Option<&crate::turn_model::TurnModelState>,
+) -> Value {
+    // prepare() sets this on failed local resolution and clears it on every
+    // successful preparation, before any provider request. Do not serialize
+    // the diagnostic, or relabel cancellation/manual compaction/remote errors.
+    let preparation_failed = matches!(
+        &completion,
+        TurnCompletion::Regular(Err(TurnError::Model {
+            kind: ModelErrorKind::RequestRejected,
+            reason: None,
+            facts: None,
+            ..
+        }))
+    ) && turn_model
+        .is_some_and(|state| state.error.lock().unwrap().is_some());
+    let mut event = completed(completion);
+    if preparation_failed {
+        event["failure_kind"] = json!("model_configuration_unavailable");
+    }
+    event
+}
+
 fn completed(completion: TurnCompletion) -> Value {
     match completion {
         TurnCompletion::Regular(Ok(answer)) => {
@@ -1818,6 +1842,47 @@ mod context_projection_tests {
 #[cfg(test)]
 mod turn_failure_projection_tests {
     use super::*;
+
+    #[test]
+    fn local_preparation_failure_is_distinct_from_a_provider_rejection() {
+        let config = crate::app_config::AppConfig::parse_text(
+            r#"{"models":{"default_profile":"qa","services":{"qa":{"base_url":"http://127.0.0.1:9/v1","auth":{"type":"none"}}},"profiles":{"qa":{"service":"qa","model":"qa","context_window_tokens":65536,"max_output_tokens":1024,"output_reserve_tokens":1024,"compact_threshold_tokens":49152}}}}"#,
+        ).unwrap();
+        let state = crate::turn_model::TurnModelState::new(
+            crate::model_runtime::ModelSnapshot::prepare(config.resolve_model(Some("qa")).unwrap())
+                .unwrap(),
+        );
+        let rejected = || {
+            TurnCompletion::Regular(Err(TurnError::Model {
+                kind: ModelErrorKind::RequestRejected,
+                reason: None,
+                facts: None,
+                diagnostic: "private error data".into(),
+            }))
+        };
+        *state.error.lock().unwrap() = Some("private local configuration detail".into());
+        assert_eq!(
+            completed_with_model_preparation(rejected(), Some(&state)),
+            json!({"type":"turn_result","outcome":"failed","failure_kind":"model_configuration_unavailable"})
+        );
+        assert_eq!(
+            completed_with_model_preparation(
+                TurnCompletion::Regular(Err(TurnError::Cancelled)),
+                Some(&state)
+            )["outcome"],
+            "cancelled"
+        );
+        // Successful preparation clears the previous failure before HTTP.
+        *state.error.lock().unwrap() = None;
+        assert_eq!(
+            completed_with_model_preparation(rejected(), Some(&state))["failure_kind"],
+            "model_rejected"
+        );
+        assert_eq!(
+            completed_with_model_preparation(rejected(), None)["failure_kind"],
+            "model_rejected"
+        );
+    }
 
     #[test]
     fn terminal_failure_projects_only_the_existing_public_class() {

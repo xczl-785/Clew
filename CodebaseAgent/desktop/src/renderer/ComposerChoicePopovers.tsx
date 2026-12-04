@@ -1,5 +1,5 @@
 import { composerCopy } from "./composer-copy";
-import { tr, translate, useLanguage } from "./i18n";
+import { tr, useLanguage } from "./i18n";
 import React, {
   useId,
   useLayoutEffect,
@@ -77,13 +77,13 @@ export function LaunchModelChoices({
   const composing = useRef(false);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState<string>();
-  const [expanded, setExpanded] = useState(false);
   const needle = normalize(query);
   const locale = useLanguage().locale;
   const match = useMemo(() => {
     const services = new Map<string, ServiceGroup>();
-    const unavailable: Choice[] = [];
     for (const p of profiles) {
+      // Keep metadata for the current/historical identity, not as working choices.
+      if (!launchableCredential(p.credentialStatus)) continue;
       const title = labels.get(p.id) || p.model;
       const serviceLabel =
         p.serviceLabel?.trim() ||
@@ -99,10 +99,6 @@ export function LaunchModelChoices({
       )
         continue;
       const choice = { id: p.id, label: title };
-      if (!launchableCredential(p.credentialStatus)) {
-        unavailable.push({ ...choice, detail: reason(p) });
-        continue;
-      }
       const key = p.service ?? serviceLabel;
       let group = services.get(key);
       if (!group) {
@@ -118,7 +114,7 @@ export function LaunchModelChoices({
     );
     if (selectedGroup > 0) groups.unshift(groups.splice(selectedGroup, 1)[0]);
     const available = groups.flatMap(([, group]) => group.choices);
-    return { available, unavailable, groups };
+    return { available, groups };
   }, [profiles, labels, needle, selected, locale]);
 
   const items = match.available;
@@ -234,7 +230,6 @@ export function LaunchModelChoices({
           onChange={(e) => {
             const next = e.currentTarget.value;
             setQuery(next);
-            setExpanded(!!normalize(next));
             setCursor(undefined);
             if (results.current) results.current.scrollTop = 0;
           }}
@@ -253,8 +248,11 @@ export function LaunchModelChoices({
         {loaded && stale && (
           <p className="compose-choice-stale" role="status">
             {composerCopy("原选项")}{" "}
-            {selectedProfile ? labels.get(selectedProfile.id) : selected}{" "}
+            {selectedProfile
+              ? labels.get(selectedProfile.id) || selectedProfile.model
+              : selected}{" "}
             {composerCopy("已无法选择；可改选其他模型。")}
+            {selectedProfile && <> {reason(selectedProfile)}</>}
           </p>
         )}
         <div
@@ -284,58 +282,11 @@ export function LaunchModelChoices({
         </div>
         {loaded && !items.length && (
           <p className="compose-choice-empty" role="status">
-            {composerCopy("没有匹配的可选模型。")}
-          </p>
-        )}
-        {!!match.unavailable.length && (
-          <div
-            className="compose-choice-unavailable"
-            data-testid="composer-unavailable-profiles"
-            data-expanded={expanded}
-          >
-            <button
-              type="button"
-              className="compose-choice-unavailable-trigger"
-              data-testid="composer-unavailable-trigger"
-              aria-expanded={expanded}
-              aria-controls={id + "-pending"}
-              onClick={() => setExpanded((previous) => !previous)}
-            >
-              <Icon n="right" size={13} />
-              {translate(
-                `凭据待确认（${match.unavailable.length}）`,
-                `Unverified credentials (${match.unavailable.length})`,
-                `憑證待確認（${match.unavailable.length}）`,
-              )}
-            </button>
-            <div
-              id={id + "-pending"}
-              role="list"
-              aria-label={composerCopy("凭据待确认的模型")}
-              hidden={!expanded}
-              className="compose-choice-unavailable-list"
-            >
-              {expanded &&
-                match.unavailable.map((c) => (
-                  <div
-                    className="compose-choice-row"
-                    role="listitem"
-                    key={c.id}
-                    data-testid="composer-unavailable-profile"
-                    data-value={c.id}
-                  >
-                    <span className="compose-choice-copy">
-                      <b title={c.label}>{c.label}</b>
-                      <small title={c.detail}>{c.detail}</small>
-                    </span>
-                  </div>
-                ))}
-            </div>
-          </div>
-        )}
-        {loaded && !profiles.length && (
-          <p className="compose-choice-empty">
-            {composerCopy("未找到可选模型。可在下方「管理模型与接入」里添加。")}
+            {needle
+              ? composerCopy("没有匹配的可选模型。")
+              : composerCopy(
+                  "未找到可选模型。可在下方「管理模型与接入」里添加。",
+                )}
           </p>
         )}
       </div>

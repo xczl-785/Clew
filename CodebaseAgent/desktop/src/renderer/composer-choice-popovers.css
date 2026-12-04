@@ -165,8 +165,7 @@
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-.compose-choice-list .compose-choice-copy small,
-.compose-choice-unavailable .compose-choice-copy small {
+.compose-choice-list .compose-choice-copy small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -191,13 +190,6 @@
   font-size: 11px;
   text-align: end;
 }
-.compose-choice-unavailable-list .compose-choice-row {
-  grid-template-columns: minmax(0, 1fr);
-}
-.compose-choice-unavailable-list .compose-choice-copy small {
-  flex: none;
-  max-width: 100%;
-}
 .compose-popup-form .compose-choice-stale {
   padding: 5px 8px;
   border-radius: var(--desk-radius);
@@ -207,32 +199,6 @@
 .compose-popup-form .compose-choice-empty {
   color: var(--text-muted);
   padding: 3px 8px;
-}
-.compose-choice-unavailable-trigger {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  min-height: 27px;
-  gap: 4px;
-  border-radius: var(--desk-radius);
-  padding-inline: 5px;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-.compose-choice-unavailable-trigger:hover {
-  background: var(--surface-hover);
-}
-.compose-choice-unavailable-trigger[aria-expanded="true"] svg {
-  rotate: 90deg;
-}
-.compose-choice-unavailable-list {
-  border-left: 1px solid var(--border-subtle);
-  margin-left: 5px;
-}
-.compose-choice-unavailable-list .compose-choice-row {
-  color: var(--text-muted);
 }
 .compose-permission-options {
   display: grid;

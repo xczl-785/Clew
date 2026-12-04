@@ -73,10 +73,10 @@ async function shot(name) {
     animations: "disabled",
   });
 }
-async function placed() {
+async function placed(surface = picker()) {
   const viewport = await page.evaluate(() => [innerWidth, innerHeight]);
   const [form] = await rects();
-  const r = await picker().boundingBox();
+  const r = await surface.boundingBox();
   const header = await page.locator(".conversation .thread-head").boundingBox();
   assert(
     r && r.y >= (header ? header.y + header.height : 0) && r.x >= 0,
@@ -85,7 +85,8 @@ async function placed() {
   assert(r.x + r.width <= viewport[0], "popup overflows horizontally");
   assert(
     r.y + r.height <= form.top - 4,
-    "popup must be above, never inside the composer",
+    "popup must be above, never inside the composer: " +
+      JSON.stringify({ popup: r, composer: form }),
   );
   return rects();
 }
@@ -157,6 +158,66 @@ try {
   );
   await size(1320, 840, "light");
   await page.getByTestId("project-open").click();
+
+  const slash = () => page.getByRole("listbox", { name: "本地命令" });
+  await chooseAt("/c");
+  await slash().getByRole("option").first().waitFor();
+  await shot("00-slash-wide-light");
+  const slashGeometry = await placed(slash());
+  await input().press("Escape");
+  await slash().waitFor({ state: "hidden" });
+  assert.deepEqual(await rects(), slashGeometry);
+  assert.equal(await input().inputValue(), "/c");
+  assert.equal(f.seen.length, 0);
+
+  await chooseAt("/co");
+  await slash()
+    .getByRole("option", { name: /\/configure/ })
+    .waitFor();
+  await input().press("ArrowDown");
+  await slash()
+    .getByRole("option", { name: /\/configure/, selected: true })
+    .waitFor();
+  await input().press("ArrowDown");
+  await slash()
+    .getByRole("option", { name: /\/compact/, selected: true })
+    .waitFor();
+  await input().evaluate((el) => {
+    // The native layer may signal IME via 229 or composition lifecycle.
+    const pressed = (extra) =>
+      el.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+          ...extra,
+        }),
+      );
+    if (!pressed({ keyCode: 229 })) throw Error("IME key was consumed");
+    el.dispatchEvent(
+      new CompositionEvent("compositionstart", { bubbles: true }),
+    );
+    if (!pressed({})) throw Error("composition Enter was consumed");
+    el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+  });
+  assert.equal(await input().inputValue(), "/co");
+  await input().press("Enter");
+  assert.equal(await input().inputValue(), "/compact");
+  await slash().waitFor({ state: "hidden" });
+  await chooseAt("/cl");
+  await slash().getByRole("option", { name: /\/new/ }).waitFor();
+  await input().press("Tab");
+  assert.equal(await input().inputValue(), "/new");
+  await chooseAt("/us");
+  await slash()
+    .getByRole("option", { name: /\/usage/ })
+    .click();
+  assert.equal(await input().inputValue(), "/usage");
+  assert(await input().evaluate((el) => el === document.activeElement));
+  assert.equal(f.seen.length, 0);
+  console.log(
+    "PASS slash above form without reflow; Escape, keyboard aliases, click and IME do not submit",
+  );
 
   await chooseAt("@codebaseagent");
   await paths()
@@ -290,6 +351,66 @@ try {
   console.log(
     "PASS picker is outside composer; no reflow, scope or keyboard regression",
   );
+  await chooseAt("/");
+  await slash().getByRole("option").first().waitFor();
+  await placed(slash());
+  assert(await slash().evaluate((box) => box.scrollHeight > box.clientHeight));
+  await input().press("ArrowUp");
+  await slash()
+    .getByRole("option", { name: /\/compact/, selected: true })
+    .waitFor();
+  assert(await slash().evaluate((box) => box.scrollTop > 0));
+  await shot("03-slash-narrow-dark");
+  await page.getByRole("button", { name: "切换侧栏", exact: true }).click();
+  await navMask.waitFor();
+  await slash().waitFor({ state: "hidden" });
+  await navMask.click();
+  await chooseAt("/local/path");
+  assert.equal(await slash().count(), 0);
+  await chooseAt(" /c");
+  assert.equal(await slash().count(), 0);
+  await chooseAt("/co");
+  await slash().getByRole("option").first().waitFor();
+  const oneLine = (await rects())[1];
+  const normal =
+    "/c\nOrdinary composer body\n" + "Multiline remains editable.\n".repeat(6);
+  await chooseAt(normal);
+  await slash().waitFor({ state: "hidden" });
+  assert.equal(await input().inputValue(), normal);
+  const manyLines = (await rects())[1];
+  assert(
+    manyLines.height > oneLine.height ||
+      (await input().evaluate((e) => e.scrollHeight > e.clientHeight)),
+  );
+  assert.equal(f.seen.length, seen);
+  await page.getByTestId("send").click();
+  await page.getByText("QA: request complete.", { exact: true }).waitFor();
+  assert(
+    f.seen.some(({ user }) => user === normal),
+    "literal multiline slash draft delivered as ordinary text: " +
+      JSON.stringify(f.seen.at(-1)?.user),
+  );
+
+  // Type the real local language command, then verify both translated label
+  // and option copy inside the same portal, rather than faking renderer state.
+  await chooseAt("/language");
+  await page.getByTestId("send").click();
+  await page.getByTestId("settings-language").selectOption("en");
+  await page.waitForFunction(() => document.documentElement.lang === "en");
+  await page.keyboard.press("Escape");
+  await page.getByTestId("settings-page").waitFor({ state: "hidden" });
+  await chooseAt("/co");
+  const english = page.getByRole("listbox", { name: "Local commands" });
+  await english
+    .getByRole("option", { name: /Compact the current conversation/ })
+    .waitFor();
+  await placed(english);
+  await input().press("Escape");
+  await english.waitFor({ state: "hidden" });
+  console.log(
+    "PASS narrow slash list scrolls, yields to drawer, preserves real text delivery and translates to English",
+  );
+
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(f.errors, []);
 } catch (error) {
