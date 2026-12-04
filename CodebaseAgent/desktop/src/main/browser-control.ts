@@ -169,6 +169,8 @@ export class BrowserControl {
   private publish(lease: Lease, phase: BrowserControlStatus["phase"]) {
     if (this.lease !== lease) return;
     this.notify?.({
+      connection: lease.binding.connection,
+      scope: lease.binding.scope,
       tab: lease.target.tab,
       stopToken: lease.binding.stopToken,
       origin: lease.target.origin,
@@ -327,6 +329,8 @@ export class BrowserControl {
         if (current()) {
           operation.tab = tab;
           this.notify?.({
+            connection: binding.connection,
+            scope: binding.scope,
             tab,
             stopToken: binding.stopToken,
             origin: address.origin,

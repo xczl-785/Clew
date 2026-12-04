@@ -343,6 +343,7 @@ function Conversation({
   review,
   reviewing,
   workspaceOpen,
+  backgroundBrowserActivity,
   openWorkspace,
   openTurnReview,
   workspaceExpanded,
@@ -408,6 +409,7 @@ function Conversation({
   review: () => void;
   reviewing: boolean;
   workspaceOpen: boolean;
+  backgroundBrowserActivity?: React.ReactNode;
   openWorkspace: () => void;
   openTurnReview?: (report: TurnReview) => void;
   workspaceExpanded: boolean;
@@ -984,6 +986,7 @@ function Conversation({
             disabled={!project}
             onClick={review}
           />
+          {backgroundBrowserActivity}
           {project && !workspaceOpen && (
             <IB
               n="right-side"
@@ -2007,10 +2010,9 @@ function App() {
   const [browserControl, setBrowserControl] =
     useState<BrowserControlStatus | null>(null);
   useEffect(() => api.onBrowserControl?.(setBrowserControl), []);
-  const stopBrowserControl = () => {
-    if (!browserControl) return;
+  const stopBrowserControl = (token: string) => {
     void api
-      .browserControlStop?.(browserControl.stopToken)
+      .browserControlStop?.(token)
       .catch(() =>
         fail(
           translate(
@@ -2137,6 +2139,7 @@ function App() {
     let status: WorkspaceReceipt["status"] = "opened";
     let tab_id: string | undefined;
     let reused: boolean | undefined;
+    let snapshotPreserved: true | undefined;
     if (target.kind === "workspace") {
       const action = target.action;
       status = "queried";
@@ -2182,6 +2185,12 @@ function App() {
       );
       tab_id = browser.id;
       reused = browser.reused;
+    } else if (target.kind === "external_file") {
+      if (!notice.workspaceScope || running.stopping)
+        return "client_unavailable";
+      const opened = workspace.openAgentExternal(owner, target, mayPresent());
+      if (!opened) status = "snapshot_limit";
+      else ({ tab_id, reused, snapshot_preserved: snapshotPreserved } = opened);
     } else {
       const opened = workspace.openDisplay(owner, target, notice, mayPresent());
       tab_id = opened.tab_id;
@@ -2227,6 +2236,7 @@ function App() {
         ...(reason ? { presentation_reason: reason } : {}),
         ...(tab_id ? { tab_id } : {}),
         ...(reused === undefined ? {} : { reused }),
+        ...(snapshotPreserved ? { snapshot_preserved: true } : {}),
         ...snapshot,
       },
     };
@@ -4536,6 +4546,41 @@ function App() {
         {tr("正在打开本地工作区…")}
       </main>
     );
+  // Keep the carrier on the trusted, interactive surface of the originating
+  // conversation. A different selected tab cannot inherit the active state.
+  const control =
+    browserControl?.connection === v?.sid &&
+    browserControl?.scope === workspaceScope
+      ? browserControl
+      : undefined;
+  const controlTab = control
+    ? workspace.items.find(
+        (page) => page.kind === "browser" && page.id === control.tab,
+      )
+    : undefined;
+  const controlSurface = !control
+    ? undefined
+    : settingsRoute
+      ? "settings"
+      : drawerOpen
+        ? "drawer"
+        : rightOpen && !dlg && controlTab && controlTab.id === workspace.active
+          ? "preview"
+          : rightOpen
+            ? "right"
+            : "conversation";
+  const controlBar = control && (
+    <BrowserControlBar
+      status={control}
+      target={
+        controlTab?.kind === "browser"
+          ? translate("浏览器", "Browser", "瀏覽器") + " " + controlTab.number
+          : undefined
+      }
+      background={controlSurface !== "preview"}
+      stop={() => stopBrowserControl(control.stopToken)}
+    />
+  );
   const workbench = (
     <div
       className={
@@ -4584,6 +4629,9 @@ function App() {
             onClick={() => openNav(false)}
           />
           <WorkbenchNav
+            browserActivity={
+              controlSurface === "drawer" ? controlBar : undefined
+            }
             activeId={pid}
             projects={projects.map((pr) => {
               const key = pr.id;
@@ -4682,6 +4730,9 @@ function App() {
         consumeComposeFocus={() => setFocusConversation(null)}
         reviewing={rightOpen && workspace.active === "changes"}
         workspaceOpen={rightOpen}
+        backgroundBrowserActivity={
+          controlSurface === "conversation" ? controlBar : undefined
+        }
         openWorkspace={revealWorkspace}
         openTurnReview={
           workspaceScope
@@ -4925,8 +4976,12 @@ function App() {
             live(v.sid || "").title,
           )}
           awaitingApproval={!!v.sid && live(v.sid).asks.length > 0}
-          browserControl={browserControl}
-          stopBrowserControl={stopBrowserControl}
+          browserPreviewActivity={
+            controlSurface === "preview" ? controlBar : undefined
+          }
+          backgroundBrowserActivity={
+            controlSurface === "right" ? controlBar : undefined
+          }
           close={() => setReviews(false)}
           returnTo={restoreRightFocus}
           feedback={
@@ -5130,24 +5185,12 @@ function App() {
     : [];
   return (
     <>
-      <div
-        className={
-          "workbench-root" +
-          (browserControl && !(rightOpen && rightModal)
-            ? " browser-control-shell"
-            : "")
-        }
-      >
-        {workbench}
-        {browserControl && !(rightOpen && rightModal) && (
-          <BrowserControlBar
-            status={browserControl}
-            stop={stopBrowserControl}
-          />
-        )}
-      </div>
+      <div className="workbench-root">{workbench}</div>
       {settingsRoute && (
         <SettingsPane
+          browserActivity={
+            controlSurface === "settings" ? controlBar : undefined
+          }
           section={settingsRoute.section}
           onSection={(section) =>
             setSettingsRoute((route) =>

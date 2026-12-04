@@ -372,6 +372,9 @@ impl EffectivePermissions {
     pub fn workspace(&self) -> &Path {
         &self.workspace
     }
+    pub(crate) fn contains_workspace_path(&self, path: &Path) -> bool {
+        restriction_contains(path, &self.workspace)
+    }
     pub fn readonly(&self) -> &[PathBuf] {
         &self.readonly
     }

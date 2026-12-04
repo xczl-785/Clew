@@ -7,7 +7,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
-import { newFixture, receipt } from "./fixture.mjs";
+import { beforeText, newFixture, receipt } from "./fixture.mjs";
 assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
 const appPath = fileURLToPath(new URL("../..", import.meta.url));
 const deferred = () => {
@@ -182,6 +182,12 @@ cases
   .get(stopped.name)
   .steps.push((ctx) => ({ action: "observe", tab: ctx.choices[0][1].tab }));
 
+const waitingForApproval = add("browser stop does not answer code approval", [
+  observe,
+  { fixturePatch: true },
+  observe,
+]);
+
 const stale = gated("reject stale reference", click("Apply sample"));
 const obscured = gated("reject overlay", click("Apply sample"));
 const reloaded = gated(
@@ -291,8 +297,17 @@ const f = await newFixture({
               id: "qa-browser-control-" + ctx.calls++,
               type: "function",
               function: {
-                name: "browser_control",
-                arguments: JSON.stringify(args),
+                name: args.fixturePatch ? "apply_patch" : "browser_control",
+                arguments: JSON.stringify(
+                  args.fixturePatch
+                    ? {
+                        patch:
+                          "*** Begin Patch\n*** Update File: review.txt\n@@\n-" +
+                          beforeText.trim() +
+                          "\n+synthetic approval holder\n*** End Patch",
+                      }
+                    : args,
+                ),
               },
             },
           ],
@@ -340,6 +355,7 @@ const views = () =>
         url: v.webContents.getURL(),
         id: v.webContents.id,
         visible: v.getVisible(),
+        bounds: v.getBounds(),
       }));
   });
 const browserURL = (suffix) =>
@@ -373,6 +389,91 @@ const revealA = async (route) => {
   await waitPage(route);
 };
 const held = () => input().evaluate((e) => document.activeElement === e);
+const takeoverPlacement = async (label, guest) => {
+  await status().waitFor();
+  const dom = await status().evaluate((bar) => {
+    const box = (e) => {
+      if (!e) return null;
+      const { x, y, width, height } = e.getBoundingClientRect();
+      return { x, y, width, height };
+    };
+    const stop = bar.querySelector("button");
+    const state = bar.querySelector(".browser-control-state");
+    const target = bar.querySelector("bdi > span:first-child");
+    const stopRect = box(stop);
+    const point =
+      stopRect &&
+      document.elementFromPoint(
+        stopRect.x + stopRect.width / 2,
+        stopRect.y + stopRect.height / 2,
+      );
+    return {
+      count: document.querySelectorAll('[data-testid="browser-control-bar"]')
+        .length,
+      bar: box(bar),
+      stop: stopRect,
+      stopHit: !!point && stop.contains(point),
+      stateClipped: state.scrollWidth > state.clientWidth + 1,
+      targetOverflowsIdentity:
+        target.getBoundingClientRect().right >
+        target.parentElement.getBoundingClientRect().right + 1,
+      pane: box(document.querySelector(".right-workspace[open]")),
+      viewport: box(
+        document.querySelector(
+          '.right-workspace[open] [role="tabpanel"]:not([hidden]) [data-testid="browser-preview-viewport"]',
+        ),
+      ),
+      placement: bar.getAttribute("data-placement"),
+      inPreview: !!bar.closest(".browser-preview"),
+      inPane: !!bar.closest(".right-workspace"),
+      inThreadHeader: !!bar.closest(".thread-head"),
+      inDrawer: !!bar.closest(".nav-workbench"),
+      inSettings: !!bar.closest('[data-testid="settings-page"]'),
+      text: bar.textContent,
+      width: innerWidth,
+    };
+  });
+  const native = guest
+    ? (await views()).find(({ id }) => id === guest.id)
+    : null;
+  console.log("TAKEOVER", label, JSON.stringify({ dom, native }));
+  if (process.env.CBA_RENDERER_OUTPUT) {
+    const out = process.env.CBA_RENDERER_OUTPUT;
+    await mkdir(out, { recursive: true });
+    await page.screenshot({
+      path: path.join(out, "takeover-" + label + ".png"),
+    });
+  }
+  assert.equal(dom.count, 1, "exactly one live stop carrier");
+  assert(dom.stopHit, "live stop is inside the reachable front surface");
+  assert.equal(dom.stateClipped, false, "only origin may be abbreviated");
+  assert.equal(
+    dom.targetOverflowsIdentity,
+    false,
+    "source tab name stays readable",
+  );
+  return { dom, native };
+};
+const assertInPreview = async (label, guest) => {
+  const { dom, native } = await takeoverPlacement(label, guest);
+  assert(
+    dom.inPreview,
+    "trusted controls must belong to the selected browser preview",
+  );
+  assert.equal(dom.placement, "preview");
+  assert(
+    dom.bar.x >= dom.pane.x &&
+      dom.bar.x + dom.bar.width <= dom.pane.x + dom.pane.width + 1,
+  );
+  assert(dom.bar.width < dom.width, "must not be a full-workbench footer");
+  assert.match(dom.text, /浏览器 1/);
+  assert(native?.visible, "real native Guest is visible");
+  assert(
+    native.bounds.y >= dom.bar.y + dom.bar.height - 1,
+    "native Guest cannot cover Stop",
+  );
+  assert(Math.abs(native.bounds.y - dom.viewport.y) <= 1);
+};
 const samplePointer = async (guest) => {
   const actual = await app.evaluate(async ({ webContents }, id) => {
     const wc = webContents.fromId(id);
@@ -491,6 +592,7 @@ try {
   }, a.id);
   await begin(visible);
   await until(pendingVisible.wait, "visible action");
+  await assertInPreview("wide", a);
   await samplePointer(a);
   holdVisible.release();
   await finish(visible);
@@ -526,6 +628,19 @@ try {
   await revealA("/a");
   await startCase(same);
   assert.equal(cases.get(same.name).choices[0].length, 2);
+  await tab(2).click();
+  await waitPage("/b-same");
+  const background = await takeoverPlacement("different-tab", bSame);
+  assert.equal(background.dom.placement, "background");
+  assert.equal(background.dom.inPreview, false);
+  assert.equal(background.dom.inPane, true);
+  assert.match(background.dom.text, /后台.*浏览器 1/);
+  assert(
+    background.native.bounds.y >=
+      background.dom.bar.y + background.dom.bar.height,
+  );
+  await revealA("/a");
+  await assertInPreview("returned-to-controlled-tab", a);
   await tab(2).click();
   await waitPage("/b-same");
   await input().fill("B selected, preserve caret");
@@ -597,6 +712,11 @@ try {
   await side("Dev conversation B").click();
   await openPane();
   await waitPage("/b");
+  assert.equal(
+    await status().count(),
+    0,
+    "another conversation has no origin or stop carrier",
+  );
   await input().fill("Original B draft");
   await input().focus();
   foreignThread.wait.release();
@@ -637,6 +757,10 @@ try {
     !(await views()).some((g) => g.visible),
     "untrusted browser is hidden behind settings",
   );
+  const settings = await takeoverPlacement("settings", a);
+  assert.equal(settings.dom.inSettings, true);
+  assert.equal(settings.dom.placement, "background");
+  assert.equal(settings.native.visible, false);
   await app.evaluate(({ BrowserWindow }) => {
     // Exercise the isolated window's minimize handler even if the host OS
     // declines to minimize a background test window.
@@ -658,7 +782,26 @@ try {
     "settings hides the guest, and a controlled minimize event does not revoke the live task",
   );
 
+  await begin(waitingForApproval);
+  await by("approve-deny").waitFor();
+  await assertInPreview("while-awaiting-code-approval", a);
+  await by("browser-control-stop").click();
+  await status().waitFor({ state: "hidden" });
+  await by("approve-deny").click();
+  await finish(waitingForApproval);
+  assert.equal(progress(waitingForApproval)[0], "observed");
+  assert.equal(progress(waitingForApproval)[2], "browser_stopped");
+  mark(
+    "trusted browser Stop stays usable and does not answer the separate code approval",
+  );
+
   await startCase(stopped);
+  await button("关闭右侧工作区").click();
+  await panel().waitFor({ state: "hidden" });
+  const collapsed = await takeoverPlacement("manually-collapsed", a);
+  assert.equal(collapsed.dom.inThreadHeader, true);
+  assert.equal(collapsed.dom.placement, "background");
+  assert.equal(collapsed.dom.pane, null);
   await by("browser-control-stop").click();
   await status().waitFor({ state: "hidden" });
   stopped.wait.release();
@@ -669,6 +812,7 @@ try {
     "browser_stopped",
     "browser_stopped",
   ]);
+  await revealA("/a");
   assert(
     cases
       .get(stopped.name)
@@ -752,18 +896,53 @@ try {
   await probe(a.id, "window.scrollTo(0,0)");
   await startCase(narrow);
   await app.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0].setContentSize(695, 820),
+    BrowserWindow.getAllWindows()[0].setContentSize(680, 820),
   );
-  await page.waitForFunction(() => innerWidth === 695);
+  await page.waitForFunction(() => innerWidth === 680);
   await panel().waitFor({ state: "hidden" });
   const sidebar = page.locator(".sidebar-toggle");
   const narrowDrawerWasOpen = await page
     .locator('[data-nav-drawer="true"]')
     .count();
-  if (narrowDrawerWasOpen) await sidebar.click();
+  const suspended = await takeoverPlacement("auto-suspended", a);
+  assert.equal(suspended.dom.placement, "background");
+  assert.equal(suspended.dom.pane, null);
+  if (narrowDrawerWasOpen) {
+    assert(suspended.dom.inDrawer);
+    await sidebar.click();
+  } else assert(suspended.dom.inThreadHeader);
+  const caption = await page.evaluate(() => {
+    const value = document.documentElement.getAttribute(
+      "data-cba-window-chrome",
+    );
+    document.documentElement.dataset.cbaWindowChrome = "inline";
+    return value;
+  });
+  const header = await takeoverPlacement("narrow-header-caption-simulation", a);
+  assert(header.dom.inThreadHeader);
+  assert.equal(header.dom.placement, "background");
+  assert.equal(header.dom.width, 680);
+  assert(header.dom.bar.y >= 36);
+  assert(header.dom.bar.x + header.dom.bar.width <= header.dom.width);
+  await by("usage-open").waitFor();
+  await page
+    .getByRole("button", { name: "整理当前会话", exact: true })
+    .waitFor();
+  await by("right-workspace-toggle").waitFor();
   await openPane();
   assert(await panel().evaluate((e) => e.matches(":modal")));
+  await waitPage("/a#updated");
+  await assertInPreview("narrow-modal-caption-simulation", a);
+  const layout = await takeoverPlacement("narrow-final", a);
+  assert(
+    layout.dom.pane.y >= 36,
+    "overlay stays below the simulated Windows native caption",
+  );
   await panel().getByTestId("browser-control-stop").click();
+  await page.evaluate((value) => {
+    if (value === null) delete document.documentElement.dataset.cbaWindowChrome;
+    else document.documentElement.dataset.cbaWindowChrome = value;
+  }, caption);
   narrow.wait.release();
   await finish(narrow.name);
   assert.equal(progress(narrow)[1], "browser_stopped");

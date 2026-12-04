@@ -96,10 +96,16 @@ try {
     query,
     (r) => {
       assert.deepEqual(ext(r), []);
-      return display({ kind: "file", path: report, presentation: "show" });
+      // Manual picker remains separate; trying a missing Agent target cannot
+      // create a tab before the native selection test below.
+      return display({
+        kind: "file",
+        path: path.join(external, "missing.log"),
+        presentation: "show",
+      });
     },
     (r) => {
-      assert.equal(r.code, "invalid_display_target");
+      assert.equal(r.code, "target_unavailable");
       return control({ action: "activate", tab_id: report });
     },
     (r) => assert.equal(r.status, "unknown_tab"),

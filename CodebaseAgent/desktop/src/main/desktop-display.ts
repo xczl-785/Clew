@@ -66,6 +66,35 @@ function targetOf(raw: unknown): DesktopDisplayTarget | null {
     }
     return null;
   }
+
+  if (raw.kind === "external_file") {
+    if (
+      !("snapshot_id" in raw) ||
+      typeof raw.snapshot_id !== "string" ||
+      !/^[a-f0-9]{64}$/.test(raw.snapshot_id) ||
+      !("snapshot" in raw)
+    )
+      return null;
+    const snapshot = checkedExternalSnapshot(raw.snapshot);
+    const line = "line" in raw ? raw.line : undefined;
+    if (
+      !snapshot ||
+      (line != null &&
+        (snapshot.preview.kind !== "text" ||
+          typeof line !== "number" ||
+          !Number.isSafeInteger(line) ||
+          line < 1 ||
+          line > 4294967295))
+    )
+      return null;
+    return {
+      kind: "external_file",
+      snapshot_id: raw.snapshot_id,
+      snapshot,
+      ...(typeof line === "number" ? { line } : {}),
+      presentation,
+    };
+  }
   if (raw.kind === "changes") return { kind: "changes", presentation };
   if (
     raw.kind === "file" &&
@@ -115,6 +144,57 @@ function targetOf(raw: unknown): DesktopDisplayTarget | null {
       diff: raw.diff,
       receipt_call: raw.receipt_call,
       truncated: "truncated" in raw && raw.truncated === true,
+    };
+  return null;
+}
+
+function checkedExternalSnapshot(value: unknown) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !("name" in value) ||
+    typeof value.name !== "string" ||
+    !value.name ||
+    value.name.length > 4096 ||
+    /[\/\\\p{Cc}]/u.test(value.name) ||
+    !("preview" in value)
+  )
+    return null;
+  const { name, preview } = value;
+  if (
+    !preview ||
+    typeof preview !== "object" ||
+    !("kind" in preview) ||
+    !("size" in preview) ||
+    typeof preview.size !== "number" ||
+    !Number.isSafeInteger(preview.size) ||
+    preview.size < 0
+  )
+    return null;
+  const { size } = preview;
+  if (
+    preview.kind === "text" &&
+    "text" in preview &&
+    typeof preview.text === "string" &&
+    size <= 256 * 1024 &&
+    Buffer.byteLength(preview.text) === size &&
+    !preview.text.includes("\0")
+  )
+    return {
+      name,
+      preview: { kind: "text" as const, text: preview.text, size },
+    };
+  if (
+    preview.kind === "image" &&
+    "data" in preview &&
+    typeof preview.data === "string" &&
+    size <= 5 * 1024 * 1024 &&
+    preview.data.length <= 32 + Math.ceil((512 * 1024) / 3) * 4 &&
+    /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(preview.data)
+  )
+    return {
+      name,
+      preview: { kind: "image" as const, data: preview.data, size },
     };
   return null;
 }
@@ -260,7 +340,11 @@ export class DesktopDisplayOwner {
       return;
     }
     const workspaceScope = this.host.route?.(event.task_input_id, scope);
-    if (target.kind === "workspace" && !workspaceScope) {
+    if (
+      (target.kind === "workspace" && !workspaceScope) ||
+      (target.kind === "external_file" &&
+        (!workspaceScope || this.inputId !== event.task_input_id))
+    ) {
       void this.reply(id, "client_unavailable");
       return;
     }
@@ -329,7 +413,10 @@ export class DesktopDisplayOwner {
       current.claimed ||
       !this.scope ||
       current.expiresAt <= Date.now() ||
-      !this.valid()
+      !this.valid() ||
+      (current.target.kind === "external_file" &&
+        this.host.route?.(current.inputId, this.scope) !==
+          current.workspaceScope)
     )
       return false;
     current.claimed = true;
@@ -445,7 +532,9 @@ function validReceipt(
       "close_failed",
       "not_presented",
       "line_unavailable",
+      "snapshot_limit",
     ].includes(r.status) &&
+    (r.snapshot_preserved === undefined || r.snapshot_preserved === true) &&
     typeof r.panel_visible === "boolean" &&
     (r.selected_tab_id === null || typeof r.selected_tab_id === "string") &&
     Array.isArray(r.tabs) &&

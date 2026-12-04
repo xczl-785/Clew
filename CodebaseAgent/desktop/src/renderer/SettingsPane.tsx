@@ -317,6 +317,7 @@ function PermissionFacts({
 }
 
 export function SettingsPane({
+  browserActivity,
   section,
   onSection,
   close,
@@ -344,6 +345,7 @@ export function SettingsPane({
   configMissing,
   hasSession,
 }: {
+  browserActivity?: ReactNode;
   section: SettingsSection;
   onSection: (section: SettingsSection) => void;
   close: () => void;
@@ -467,6 +469,7 @@ export function SettingsPane({
           <Icon n="back" size={16} />
           {tr("返回 CBA Desktop")}
         </button>
+        {browserActivity}
         <h1
           id="cba-settings-title"
           className="cba-settings-sr"

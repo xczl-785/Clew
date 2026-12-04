@@ -426,6 +426,8 @@ export type BrowserPreviewEvent =
   | { id: string; kind: "escape" };
 
 export type BrowserControlStatus = {
+  connection: string;
+  scope: string;
   tab: string;
   stopToken: string;
   origin: string;
@@ -457,9 +459,11 @@ export type WorkspaceReceipt = {
     | "unsupported_tab"
     | "close_failed"
     | "not_presented"
-    | "line_unavailable";
+    | "line_unavailable"
+    | "snapshot_limit";
   tab_id?: string;
   reused?: boolean;
+  snapshot_preserved?: true;
   presentation_reason?: string;
   selected_tab_id: string | null;
   panel_visible: boolean;
@@ -468,6 +472,12 @@ export type WorkspaceReceipt = {
 };
 export type DesktopDisplayTarget = (
   | { kind: "file"; path: string; line?: number }
+  | {
+      kind: "external_file";
+      snapshot_id: string;
+      snapshot: WorkspaceFileSnapshot;
+      line?: number;
+    }
   | { kind: "web"; url: string }
   | { kind: "changes" }
   | {

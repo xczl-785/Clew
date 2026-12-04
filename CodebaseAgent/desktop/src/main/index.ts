@@ -333,6 +333,12 @@ async function openSession(
           userImageDrafts.bindThread(id, f.event.thread);
         }
       }
+      if (f.kind === "event" && f.event.type === "desktop_display_request") {
+        // Display snapshots are local private payloads. Never copy them into
+        // ordinary event delivery, subscriptions or conversation projection.
+        desktopDisplays.get(id)?.observe(f);
+        return;
+      }
       if (f.kind !== "event" || f.event.type !== "desktop_browser_request")
         sendFrame(id, f);
       desktopDisplays.get(id)?.observe(f);

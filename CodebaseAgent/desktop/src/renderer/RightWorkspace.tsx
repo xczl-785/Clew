@@ -1,4 +1,5 @@
 import {
+  type ReactNode,
   useId,
   useLayoutEffect,
   useRef,
@@ -6,7 +7,6 @@ import {
   useSyncExternalStore,
 } from "react";
 import type {
-  BrowserControlStatus,
   DesktopDisplayTarget,
   Project,
   WorkspaceReceipt,
@@ -24,7 +24,6 @@ import {
   type TerminalTab,
 } from "./LocalTerminal";
 import {
-  BrowserControlBar,
   BrowserPreview,
   closeBrowser,
   forgetBrowsersForProject,
@@ -54,6 +53,8 @@ type Page = (
       id: string;
       kind: "external_file";
       snapshot: WorkspaceFileSnapshot;
+      agentSnapshotId?: string;
+      snapshotRevision?: number;
       jump?: FileLineJump;
     }
   | { id: string; kind: "terminal"; terminal: TerminalTab; number: number }
@@ -218,6 +219,69 @@ export function useRightWorkspace(scope: string) {
       );
       return true;
     },
+    openAgentExternal(
+      owner: string,
+      target: Extract<DesktopDisplayTarget, { kind: "external_file" }>,
+      present: boolean,
+    ) {
+      const old = states.current[owner] ?? initial;
+      const existing = old.items.find(
+        (page): page is Extract<Page, { kind: "external_file" }> =>
+          page.kind === "external_file" &&
+          page.agentSnapshotId === target.snapshot_id,
+      );
+      if (!existing && !externalCapacity()) return;
+      const prior = existing?.snapshot.preview;
+      const nextPreview = target.snapshot.preview;
+      const changed =
+        !prior ||
+        existing?.snapshot.name !== target.snapshot.name ||
+        prior.size !== nextPreview.size ||
+        prior.kind !== nextPreview.kind ||
+        ("text" in prior &&
+          "text" in nextPreview &&
+          prior.text !== nextPreview.text) ||
+        ("data" in prior &&
+          "data" in nextPreview &&
+          prior.data !== nextPreview.data);
+      const preserve =
+        !!existing && !present && owner === scope && old.active === existing.id;
+      const page: Page = {
+        id: existing?.id ?? crypto.randomUUID(),
+        kind: "external_file",
+        snapshot: target.snapshot,
+        agentSnapshotId: target.snapshot_id,
+        snapshotRevision: (existing?.snapshotRevision ?? 0) + (changed ? 1 : 0),
+        ...(target.line && !preserve
+          ? { jump: { line: target.line, request: ++lineRequest.current } }
+          : {}),
+      };
+      update((old) => {
+        const next = insert(
+          present ? { ...old, active: undefined } : old,
+          page,
+          true,
+        );
+        if (existing && !preserve && (changed || page.jump)) {
+          next.items = next.items.map((item) =>
+            item.id === page.id ? { ...page, tabId: item.tabId } : item,
+          );
+          if (changed) {
+            next.content = { ...next.content };
+            delete next.content[page.id];
+          }
+        }
+        return next;
+      }, owner);
+      const tab = states.current[owner].items.find(
+        (item) => item.id === page.id,
+      )!;
+      return {
+        tab_id: tab.tabId ?? tab.id,
+        reused: !!existing,
+        ...(changed && preserve ? { snapshot_preserved: true as const } : {}),
+      };
+    },
     activate(owner: string, id: string, line?: number) {
       const old = states.current[owner];
       const page = old?.items.find((p) => (p.tabId ?? p.id) === id);
@@ -325,7 +389,10 @@ export function useRightWorkspace(scope: string) {
       }),
     openDisplay(
       owner: string,
-      target: Exclude<DesktopDisplayTarget, { kind: "web" | "workspace" }>,
+      target: Exclude<
+        DesktopDisplayTarget,
+        { kind: "web" | "workspace" | "external_file" }
+      >,
       originalTurn: { session: string; turn: number },
       present: boolean,
     ) {
@@ -493,8 +560,8 @@ export function RightWorkspace({
   returnTo,
   feedback,
   awaitingApproval,
-  browserControl,
-  stopBrowserControl,
+  browserPreviewActivity,
+  backgroundBrowserActivity,
 }: {
   workspace: ReturnType<typeof useRightWorkspace>;
   project: Project;
@@ -509,8 +576,8 @@ export function RightWorkspace({
   returnTo: (fromPanel: boolean) => void;
   feedback?: (text: string) => boolean;
   awaitingApproval: boolean;
-  browserControl: BrowserControlStatus | null;
-  stopBrowserControl: () => void;
+  browserPreviewActivity?: ReactNode;
+  backgroundBrowserActivity?: ReactNode;
 }) {
   const t = useI18n();
   const container = useRef<HTMLDialogElement>(null);
@@ -764,9 +831,6 @@ export function RightWorkspace({
           close();
       }}
     >
-      {open && modal && browserControl && (
-        <BrowserControlBar status={browserControl} stop={stopBrowserControl} />
-      )}
       <header className="right-workspace-bar">
         {workspace.expanded && (
           <div className="right-workspace-breadcrumb">
@@ -891,6 +955,7 @@ export function RightWorkspace({
           )}
         </div>
       </header>
+      {backgroundBrowserActivity}
       {terminalProblem && (
         <div className="right-workspace-terminal-problem" role="alert">
           {t("终端操作失败", "Terminal action failed", "終端機操作失敗")} ·{" "}
@@ -988,6 +1053,7 @@ export function RightWorkspace({
             />
           ) : p.kind === "external_file" ? (
             <WorkspaceExternalFileView
+              key={p.id + ":" + (p.snapshotRevision ?? 0)}
               snapshot={p.snapshot}
               jump={p.jump}
               active={open && workspace.active === p.id && !drawerOpen}
@@ -1014,6 +1080,9 @@ export function RightWorkspace({
             <BrowserPreview
               browser={p.browser}
               active={open && workspace.active === p.id && !drawerOpen}
+              activity={
+                workspace.active === p.id ? browserPreviewActivity : undefined
+              }
               onEscape={
                 workspace.expanded
                   ? () => workspace.setExpanded(false)

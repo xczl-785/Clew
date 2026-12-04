@@ -21,6 +21,7 @@
 | 工作模型选择器 | 独立 `fix/cba-model-picker-disconnected`：不可用候选不再出现在下拉；保留原选中失效提示和历史。本地准备失败与真实服务拒绝分开。Mac 隔离 Electron/Rust 已验，Windows账号实机仍待验。[来源与验证](capabilities/evidence/desktop-model-picker-availability.md) |
 | 运行状态可见性 | 思考、等待、重试、压缩等移到对话末尾，滚读时不抢滚动；仅真实压缩检查点随历史保留，工具/审批不另画重复提示。Mac 同源 Electron/Rust 已验，Windows 待试。[可见与恢复证据](capabilities/evidence/desktop-runtime-status.md#后续实时阶段回到会话末尾) · [普通通知超时](capabilities/evidence/desktop-toast-lifetime.md) |
 | 本批主线待试 | 桌面按明确行号跳源码、TUI 长历史布局、小窗口模型续接（需先以原大模型完成至少一个普通轮再切小）、桌面图片附件/历史查看供集中试用。逐项证据：[源码跳行](capabilities/evidence/desktop-workspace-files.md)、[长历史](guides/tui-performance.md)、[模型续接](capabilities/evidence/model-services.md)（[边界](capabilities/model-services.md#切换到更小窗口的首轮压缩)）、[图片](capabilities/evidence/desktop-user-images.md)。未把本机合成回归替代用户体验、真实模型或其他平台验收。 |
+| 外部文件授权直开 | 桌面手动任务可按既有读取权限直接展示工作区外精确文件；Mac 原生 HTML/日志/PNG、拒读及隔离已验，Windows 原生待验。[入口与证据](capabilities/evidence/desktop-workspace-external-file.md) |
 | 右侧工作区 V1/V2/V3 | 标签闭环、外部只读文件预览、浏览器刷新与 Guest 可视区截图及窄窗自动收起已合主，Windows 待集中复验。 [V1](capabilities/evidence/desktop-workspace-lifecycle.md) · [V2](capabilities/evidence/desktop-workspace-external-file.md) · [V3](capabilities/evidence/desktop-browser-v3.md) |
 
 ## 延期和历史入口
