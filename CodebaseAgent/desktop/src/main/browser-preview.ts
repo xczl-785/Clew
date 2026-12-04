@@ -5,6 +5,7 @@ import {
   type LoadingTaskTab,
   type TaskOpen,
 } from "./browser-control.ts";
+import { restoreBrowserFragment } from "./browser-control-dom.ts";
 import { BlockList, isIP } from "node:net";
 import { networkInterfaces } from "node:os";
 import { session, WebContentsView, type BrowserWindow } from "electron";
@@ -545,8 +546,10 @@ export class BrowserPreviews {
       return undefined;
     const revision = tab.documentRevision;
     const ordinaryDocument = () => {
+      // A fragment change keeps the response evidence and document revision
+      // but updates the committed address of this already-observed Guest.
       const eligible = readAddress(
-        address.url.href,
+        tab.state.url,
         guest.zone,
         address.url.origin,
       );
@@ -560,6 +563,7 @@ export class BrowserPreviews {
         !guest.readNavigation &&
         !tab.state.loading &&
         !tab.state.problem &&
+        tab.state.attempted === eligible.href &&
         tab.guest === guest &&
         tab.documentRevision === revision &&
         guest.view.webContents.getURL() === eligible.href
@@ -588,25 +592,70 @@ export class BrowserPreviews {
         guest.view.getVisible(),
       refreshDocument: async (current, started) => {
         const eligible = ordinaryDocument();
-        if (!eligible || !current()) return { status: "refresh_ineligible" };
+        const documentHref = eligible && documentURL(eligible.href);
+        if (!documentHref || !eligible || !current())
+          return { status: "refresh_ineligible" };
         const read = { origin: address.url.origin, current };
         guest.readNavigation = read;
+        const wc = guest.view.webContents;
         try {
           started();
           // Do not use reload(): Chromium may repeat the original POST. The model
           // cannot choose a new address, method, referrer, body or parameters.
-          await guest.view.webContents.loadURL(eligible.href);
+          // Loading the same fragment can be an in-page navigation, not a GET.
+          await wc.loadURL(documentHref);
           const next = guest.mainDocument;
+          const committed = readAddress(tab.state.url, guest.zone, read.origin);
           const ready =
             tab.guest === guest &&
             tab.documentRevision !== revision &&
-            !!readAddress(tab.state.url, guest.zone, read.origin) &&
+            !!committed &&
+            wc.getURL() === committed.href &&
             !tab.state.problem &&
             next?.revision === tab.documentRevision &&
+            next.url === documentURL(committed.href) &&
             next.method === "GET" &&
             next.html &&
             !guest.privateTraffic;
-          return { status: ready ? "refresh_ready" : "refresh_failed" };
+          if (!ready) return { status: "refresh_failed" };
+          // Only restore an anchor on the exact new document, never follow
+          // it to the previous page or onto a different redirect destination.
+          if (eligible.hash && committed.href === documentHref && current()) {
+            const loadedRevision = tab.documentRevision;
+            let arrive!: (restored: boolean) => void;
+            const arrival = new Promise<boolean>((done) => {
+              arrive = done;
+            });
+            const inPage = (
+              _event: Electron.Event,
+              url: string,
+              main: boolean,
+            ) => {
+              if (main && url === eligible.href) arrive(true);
+            };
+            wc.on("did-navigate-in-page", inPage);
+            const expiry = setTimeout(() => arrive(false), 350);
+            try {
+              if (
+                !(await restoreBrowserFragment(
+                  wc,
+                  documentHref,
+                  eligible.hash,
+                )) ||
+                !(await arrival) ||
+                !current() ||
+                tab.guest !== guest ||
+                tab.documentRevision !== loadedRevision ||
+                wc.getURL() !== eligible.href ||
+                tab.state.url !== eligible.href
+              )
+                return { status: "refresh_failed" };
+            } finally {
+              clearTimeout(expiry);
+              wc.removeListener("did-navigate-in-page", inPage);
+            }
+          }
+          return { status: "refresh_ready" };
         } catch {
           return { status: "refresh_failed" };
         } finally {

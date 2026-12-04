@@ -43,6 +43,15 @@ const guest = createServer(async (req, res) => {
     return;
   }
   res.setHeader("Content-Type", "text/html; charset=utf-8");
+  if (req.url === "/anchor") {
+    res.setHeader("Cache-Control", "no-store");
+    res.end(
+      `<title>Anchor fixture</title><main><a href="#part">Jump to part</a>
+      <div style="height:1200px"></div><section id="part" style="min-height:100vh">
+      <h2>At anchor generation ${n}</h2><button>Anchor button ${n}</button></section></main>`,
+    );
+    return;
+  }
   res.end(
     `<title>Test page</title><main><h1>Generation ${n}</h1><button>Button generation ${n}</button></main>`,
   );
@@ -83,6 +92,15 @@ async function ready(suffix) {
   }
   throw Error("Guest not ready: " + suffix);
 }
+const anchorHistorySize = () =>
+  app.evaluate(
+    ({ webContents }, url) =>
+      webContents
+        .getAllWebContents()
+        .find((w) => w.getURL() === url)
+        ?.navigationHistory.getAllEntries().length,
+    origin + "/anchor#part",
+  );
 const main = add("QA V3 refresh " + origin, [
   open("/first", true),
   async (ctx, r) => {
@@ -139,6 +157,54 @@ const main = add("QA V3 refresh " + origin, [
     return control({ action: "screenshot" });
   },
   (_ctx, r) => assert.equal(r.status, "model_tool_images_unsupported"),
+]);
+const anchored = add("QA V3 refresh after a real anchor click " + origin, [
+  open("/anchor", true),
+  async (ctx, r) => {
+    assert.equal(r.panel_visible, true, JSON.stringify(r));
+    ctx.tab = r.tab_id;
+    await ready("/anchor");
+    return control({ action: "observe", tab: ctx.tab });
+  },
+  (_ctx, r) => {
+    const jump = r.controls.find((element) => element.label === "Jump to part");
+    assert(jump);
+    return control({ action: "click", reference: jump.reference });
+  },
+  async (ctx) => {
+    await ready("/anchor#part");
+    assert.equal(
+      hits.get("GET /anchor"),
+      1,
+      "anchor unexpectedly loaded a document",
+    );
+    ctx.historySize = await anchorHistorySize();
+    assert(ctx.historySize > 0);
+    return control({ action: "observe", tab: ctx.tab });
+  },
+  (_ctx, r) => {
+    assert(r.visible.includes("At anchor generation 1"), JSON.stringify(r));
+    return control({ action: "refresh" });
+  },
+  async (ctx, r) => {
+    assert.deepEqual(r, {
+      status: "refresh_ready",
+      tab: ctx.tab,
+      started: true,
+      observation_required: true,
+    });
+    assert.equal(hits.get("GET /anchor"), 2, "refresh must cause one real GET");
+    await ready("/anchor#part");
+    assert(
+      (await anchorHistorySize()) <= ctx.historySize + 1,
+      "restoring the anchor must not add a second history entry",
+    );
+    return control({ action: "observe", tab: ctx.tab });
+  },
+  (_ctx, r) => {
+    assert(r.visible.includes("At anchor generation 2"), JSON.stringify(r));
+    assert(r.controls.some((element) => element.label === "Anchor button 2"));
+  },
 ]);
 const failed = add("QA V3 fail " + origin, [
   open("/failed"),
@@ -270,8 +336,7 @@ try {
       if (app.getPath("userData") !== f.userData) throw Error("Not isolated");
       const win = BrowserWindow.getAllWindows()[0];
       win.setContentSize(1320, 840);
-      win.show();
-      win.focus();
+      win.showInactive();
       if (f.foreground) win.isFocused = () => true;
       dialog.showOpenDialog = async () => ({
         filePaths: [f.repo],
@@ -303,6 +368,8 @@ try {
   await begin(main);
   await finish(main);
   assert.equal(hits.get("GET /first"), 2);
+  await begin(anchored);
+  await finish(anchored);
   await begin(failed);
   await finish(failed);
   await begin(redirected);

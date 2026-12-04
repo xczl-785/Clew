@@ -495,6 +495,27 @@ function browserProgram(input: ProgramCall) {
 }
 
 const browserCode = "(" + browserProgram.toString() + ")";
+const browserWorld = 847;
+
+// The host supplies the verified response URL and its prior ordinary anchor.
+// Exact absolute href avoids a document's <base>; replace the fragment
+// in place instead of adding a second history entry after the document GET.
+export function restoreBrowserFragment(
+  contents: Pick<Electron.WebContents, "executeJavaScriptInIsolatedWorld">,
+  documentHref: string,
+  fragment: string,
+): Promise<boolean> {
+  const code = `(() => {
+      if (location.href !== ${JSON.stringify(documentHref)}) return false;
+      location.replace(${JSON.stringify(documentHref + fragment)});
+      return true;
+    })()`;
+  return contents.executeJavaScriptInIsolatedWorld(
+    browserWorld,
+    [{ code }],
+    false,
+  );
+}
 
 export function runBrowserProgram(
   contents: Pick<Electron.WebContents, "executeJavaScriptInIsolatedWorld">,
@@ -507,5 +528,9 @@ export function runBrowserProgram(
       .replace(/\u2028/g, "\\u2028")
       .replace(/\u2029/g, "\\u2029") +
     ")";
-  return contents.executeJavaScriptInIsolatedWorld(847, [{ code }], false);
+  return contents.executeJavaScriptInIsolatedWorld(
+    browserWorld,
+    [{ code }],
+    false,
+  );
 }
