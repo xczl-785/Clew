@@ -530,6 +530,14 @@ kbd {
 .compose-bar {
   min-height: 30px;
 }
+.compose-receipt {
+  padding: 6px 10px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.compose-receipt .link {
+  margin-inline-start: 10px;
+}
 .local-chip,
 .compose-foot span {
   display: inline-flex;
