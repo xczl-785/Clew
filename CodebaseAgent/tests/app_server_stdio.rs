@@ -1457,3 +1457,340 @@ async fn manual_compact_is_a_distinct_task_without_a_synthetic_user_message() {
     bounded(client.request(Command::Close)).await.unwrap();
     drop(client);
 }
+
+#[tokio::test]
+async fn desktop_titles_use_only_the_first_successful_turn_without_blocking_live_work() {
+    use tokio::net::tcp::OwnedWriteHalf;
+    async fn request(listener: &TcpListener) -> (Value, OwnedWriteHalf) {
+        bounded(async {
+            let (socket, _) = listener.accept().await.unwrap();
+            let (read, write) = socket.into_split();
+            let mut read = BufReader::new(read);
+            let mut size = None;
+            loop {
+                let mut line = String::new();
+                assert_ne!(read.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(length) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    size = Some(length.trim().parse().unwrap());
+                }
+            }
+            let mut bytes = vec![0; size.unwrap()];
+            read.read_exact(&mut bytes).await.unwrap();
+            (serde_json::from_slice(&bytes).unwrap(), write)
+        })
+        .await
+    }
+    async fn answer(mut write: OwnedWriteHalf, content: &str) {
+        let data = json!({"id":"title-fixture","object":"chat.completion.chunk","created":1,"model":"fixture-model","choices":[{"index":0,"delta":{"role":"assistant","content":content},"finish_reason":"stop"}]});
+        let body = format!("data: {data}\n\ndata: [DONE]\n\n");
+        write.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
+    }
+    async fn start(client: &Client, id: &str, text: &str, desktop_user: bool) {
+        assert_eq!(
+            bounded(client.request(Command::Start {
+                desktop_user,
+                skills: vec![],
+                input_id: id.into(),
+                text: text.into()
+            }))
+            .await
+            .unwrap()["accepted"],
+            true
+        );
+    }
+    async fn event(client: &mut Client, kind: &str) -> Value {
+        bounded(async {
+            while let Some(frame) = client.next_event().await {
+                if let Frame::Event { event, .. } = frame
+                    && event["type"] == kind
+                {
+                    return event;
+                }
+            }
+            panic!("missing desktop event {kind}");
+        })
+        .await
+    }
+    fn catalog_path(
+        root: &codebase_agent::local_data_root::LocalDataRoot,
+        binding: &codebase_agent::RepositoryBinding,
+        thread: &str,
+    ) -> PathBuf {
+        codebase_agent::ConversationCatalog::with_data_root(root, binding.clone())
+            .unwrap()
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.thread_id() == Some(thread))
+            .unwrap()
+            .path()
+            .to_owned()
+    }
+    async fn desktop(f: &Fixture, input: Value) -> Value {
+        let mut child = f
+            .command()
+            .arg("desktop-data")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.to_string().as_bytes())
+            .await
+            .unwrap();
+        let result = bounded(child.wait_with_output()).await.unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stdout)
+        );
+        serde_json::from_slice(&result.stdout).unwrap()
+    }
+    async fn open(f: &Fixture, thread: Option<&str>, workbench: bool) -> Client {
+        let client = Client::spawn(f.process_for(thread), 16).unwrap();
+        let hello = bounded(client.request(Command::HelloIdentity { version: VERSION }))
+            .await
+            .unwrap();
+        if let Some(id) = thread {
+            assert_eq!(hello["thread"], id);
+        }
+        bounded(client.request(Command::EnableDesktopDisplay {
+            manual_only: workbench,
+        }))
+        .await
+        .unwrap();
+        client
+    }
+    async fn close(client: Client) {
+        bounded(client.request(Command::Close)).await.unwrap();
+        bounded(client.close()).await.unwrap();
+    }
+    let f = Fixture::new();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    fs::write(
+        f.0.join("config.json"),
+        json!({"models":{"default_profile":"fixture","services":{"fixture":{"base_url":format!("http://{address}/v1"),"auth":{"type":"none"}}},"profiles":{"fixture":{"service":"fixture","model":"fixture-model","protocol":"chat_completions","context_window_tokens":65536,"max_output_tokens":1024,"output_reserve_tokens":1024,"compact_threshold_tokens":40960,"connect_timeout_seconds":2,"wait_notice_seconds":1,"read_timeout_seconds":8,"request_deadline_seconds":12}}}}).to_string(),
+    ).unwrap();
+    fs::write(
+        f.0.join("repo/AGENTS.md"),
+        "PRIVATE_PROJECT_INSTRUCTION_CANARY",
+    )
+    .unwrap();
+    let mut client = open(&f, None, true).await;
+    start(&client, "cancel-1", "CANCELLED_PRIOR_QUESTION", true).await;
+    let (ordinary_cancelled, held) = request(&listener).await;
+    assert!(
+        ordinary_cancelled
+            .to_string()
+            .contains("CANCELLED_PRIOR_QUESTION")
+    );
+    assert!(
+        ordinary_cancelled
+            .to_string()
+            .contains("PRIVATE_PROJECT_INSTRUCTION_CANARY"),
+        "the auxiliary request must exclude real rules present on the ordinary route"
+    );
+    let started = event(&mut client, "turn_started").await;
+    let first_thread = started["thread"].as_str().unwrap();
+    bounded(client.request(Command::Interrupt {
+        turn: started["turn"].as_u64().unwrap(),
+    }))
+    .await
+    .unwrap();
+    assert_eq!(
+        event(&mut client, "turn_result").await["outcome"],
+        "cancelled"
+    );
+    drop(held);
+
+    // A real permanent HTTP failure does not consume the first success either.
+    start(&client, "fail-1", "FAILED_PRIOR_QUESTION", true).await;
+    let (failed, mut error_reply) = request(&listener).await;
+    assert!(failed.to_string().contains("FAILED_PRIOR_QUESTION"));
+    error_reply.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").await.unwrap();
+    drop(error_reply);
+    assert_eq!(event(&mut client, "turn_result").await["outcome"], "failed");
+
+    start(
+        &client,
+        "first-success",
+        "Isolated successful question",
+        true,
+    )
+    .await;
+    let (ordinary, reply) = request(&listener).await;
+    assert!(
+        ordinary
+            .to_string()
+            .contains("Isolated successful question")
+    );
+    answer(reply, "Only the final answer").await;
+    assert_eq!(
+        event(&mut client, "turn_result").await["outcome"],
+        "completed"
+    );
+
+    let (title_request, held) = timeout(Duration::from_secs(2), request(&listener))
+        .await
+        .expect("first successfully completed Desktop turn did not start a title request");
+    assert_eq!(title_request["model"], "fixture-model");
+    assert!(
+        title_request
+            .get("tools")
+            .is_none_or(|v| v.as_array().unwrap().is_empty())
+    );
+    let serial = title_request.to_string();
+    assert!(!serial.contains("CANCELLED_PRIOR_QUESTION"));
+    assert!(!serial.contains("FAILED_PRIOR_QUESTION"));
+    assert!(!serial.contains("PRIVATE_PROJECT_INSTRUCTION_CANARY"));
+    let messages = title_request["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(
+        serde_json::from_str::<Value>(messages.last().unwrap()["content"].as_str().unwrap())
+            .unwrap(),
+        json!({"user":"Isolated successful question","assistant":"Only the final answer"}),
+    );
+
+    // Hold the auxiliary completion while a subsequent ordinary round fully completes.
+    start(
+        &client,
+        "next-cycle",
+        "Next user task must not wait for title",
+        true,
+    )
+    .await;
+    let (next, reply) = request(&listener).await;
+    assert!(
+        next.to_string()
+            .contains("Next user task must not wait for title")
+    );
+    answer(reply, "Next task completed").await;
+    assert_eq!(
+        event(&mut client, "turn_result").await["outcome"],
+        "completed"
+    );
+    // A different writer's title request proceeds while A is still held.
+    let mut other = open(&f, None, true).await;
+    start(&other, "second-thread", "Question for second thread", true).await;
+    let (_, reply) = request(&listener).await;
+    answer(reply, "Second thread answer").await;
+    let other_started = event(&mut other, "turn_started").await;
+    let second_thread = other_started["thread"].as_str().unwrap();
+    assert_ne!(first_thread, second_thread);
+    assert_eq!(
+        event(&mut other, "turn_result").await["outcome"],
+        "completed"
+    );
+    let (request_b, held_b) = request(&listener).await;
+    let second_serial = request_b.to_string();
+    assert!(second_serial.contains("Question for second thread"));
+    assert!(!second_serial.contains("Isolated successful question"));
+
+    let repo = f.0.join("repo");
+    let root = codebase_agent::local_data_root::LocalDataRoot::new(f.0.join("home/.cba"));
+    let binding = codebase_agent::RepositoryBinding::new(&repo).unwrap();
+    let record_a = catalog_path(&root, &binding, first_thread);
+    let record_b = catalog_path(&root, &binding, second_thread);
+    let a_before = fs::read(&record_a).unwrap();
+    let b_before = fs::read(&record_b).unwrap();
+    // Manual clearing is a durable tombstone, not permission to regenerate.
+    assert_eq!(
+        desktop(
+            &f,
+            json!({"op":"rename","repo":repo,"id":second_thread,"title":""})
+        )
+        .await["title"],
+        "Question for second thread"
+    );
+    let before = desktop(&f, json!({"op":"catalogRevision","repo":repo})).await;
+    answer(held_b, r#"{"title":"Must not replace manual reset"}"#).await;
+    answer(held, r#"{"title":"Isolated fixture title"}"#).await;
+    let title_path = record_a.with_extension("title.json");
+    bounded(async {
+        while fs::read_to_string(&title_path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .is_none_or(|value| value["title"] != "Isolated fixture title")
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert_eq!(fs::read(&record_a).unwrap(), a_before);
+    assert_eq!(fs::read(&record_b).unwrap(), b_before);
+    close(client).await;
+    close(other).await;
+
+    // Existing desktop-data readback maps the committed title to the exact
+    // conversation without opening its writer or modifying user history.
+    let listed = desktop(&f, json!({"op":"list","repo":repo})).await;
+    let titles = listed["threads"].as_array().unwrap();
+    assert!(
+        titles
+            .iter()
+            .any(|row| row["id"] == first_thread && row["title"] == "Isolated fixture title")
+    );
+    assert!(
+        titles
+            .iter()
+            .any(|row| row["id"] == second_thread && row["title"] == "Question for second thread")
+    );
+    assert_ne!(
+        desktop(&f, json!({"op":"catalogRevision","repo":repo})).await["project"],
+        before["project"]
+    );
+
+    // Generic stdio can elect DirectStdio display for itself. That still
+    // cannot start a Desktop title even if a Start carries a manual bit.
+    // The first successful regular turn nevertheless fixes eligibility for
+    // the same conversation when reopened later as a real Desktop writer.
+    let mut direct = open(&f, None, false).await;
+    start(&direct, "external", "Direct stdio first success", true).await;
+    let (body, reply) = request(&listener).await;
+    assert!(body.to_string().contains("Direct stdio first success"));
+    answer(reply, "Direct stdio answer").await;
+    let direct_started = event(&mut direct, "turn_started").await;
+    let direct_thread = direct_started["thread"].as_str().unwrap();
+    assert_eq!(
+        event(&mut direct, "turn_result").await["outcome"],
+        "completed"
+    );
+    close(direct).await;
+    let mut resumed = open(&f, Some(direct_thread), true).await;
+    start(
+        &resumed,
+        "resumed",
+        "This existing history is not a first success",
+        true,
+    )
+    .await;
+    let (body, reply) = request(&listener).await;
+    assert!(
+        body.to_string()
+            .contains("This existing history is not a first success")
+    );
+    answer(reply, "Same history answer").await;
+    assert_eq!(
+        event(&mut resumed, "turn_result").await["outcome"],
+        "completed"
+    );
+    assert!(
+        timeout(Duration::from_millis(300), listener.accept())
+            .await
+            .is_err(),
+        "a follow-up or resumed later success started auxiliary sampling"
+    );
+    let direct_path = catalog_path(&root, &binding, direct_thread);
+    assert!(
+        !direct_path.with_extension("title.json").exists(),
+        "neither DirectStdio nor a later manual turn should claim a title"
+    );
+    close(resumed).await;
+}

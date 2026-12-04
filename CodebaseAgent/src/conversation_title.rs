@@ -24,7 +24,7 @@ pub(crate) fn eligible(view: Option<&codebase_agent::RestoredSessionView>) -> bo
     })
 }
 
-fn bounded(text: &str) -> &str {
+pub(crate) fn bounded(text: &str) -> &str {
     let mut end = text.len().min(2048);
     while !text.is_char_boundary(end) {
         end -= 1;
@@ -105,7 +105,6 @@ impl TitleTasks {
         question: &str,
         answer: &str,
     ) {
-        self.poll();
         let Some(config) = self
             .turn_model
             .as_ref()
@@ -114,6 +113,20 @@ impl TitleTasks {
         else {
             return;
         };
+        self.start_with_config(config, catalog, path, thread_id, question, answer);
+    }
+
+    /// The source turn supplies the exact prepared provider configuration.
+    pub fn start_with_config(
+        &mut self,
+        config: ProductionModelConfig,
+        catalog: ConversationCatalog,
+        path: PathBuf,
+        thread_id: &str,
+        question: &str,
+        answer: &str,
+    ) {
+        self.poll();
         // Bounded across rapidly created conversations. Skipping auxiliary work
         // never prevents submission of the user's next task.
         if self.pending.len() >= 4 {

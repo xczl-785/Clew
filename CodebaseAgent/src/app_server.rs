@@ -31,6 +31,7 @@ struct Host<'app, 'data> {
     owners: &'app mut CollaborationOwner,
     locale: &'app LocaleSnapshot,
     draft_permission_version: u64,
+    titles: crate::conversation_title::TitleTasks,
 }
 impl Host<'_, '_> {
     fn draft_permission(&self) -> Result<(ApprovalMode, u64, bool), &'static str> {
@@ -90,6 +91,25 @@ impl
             .runtime
             .current()
             .map(crate::model_management::desktop_working_model)
+    }
+
+    fn start_title(&mut self, port: &LivePort, question: &str, answer: &str) {
+        let (Some(path), Some(thread), Some(turn_model)) = (
+            self.app.runtime.thread_path.clone(),
+            self.app.runtime.thread_id.as_deref(),
+            port.turn_model(),
+        ) else {
+            return;
+        };
+        let config = turn_model.snapshot.lock().unwrap().config.clone();
+        self.titles.start_with_config(
+            config,
+            self.app.catalog.clone(),
+            path,
+            thread,
+            question,
+            answer,
+        );
     }
 
     fn draft_permission_state(&self) -> Result<Value, &'static str> {
@@ -294,6 +314,7 @@ pub(crate) async fn run(
                 owners: &mut owners,
                 locale,
                 draft_permission_version: DRAFT_PERMISSION_VERSION,
+                titles: Default::default(),
             },
         )
         .await

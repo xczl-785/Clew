@@ -93,7 +93,11 @@ export async function seedSearchTranscript(f, shard, header) {
 export const beforeText = "Before independent review.\n";
 export const afterText = "After independent review.\n";
 
-export async function newFixture({ scriptTurn, scriptCompact } = {}) {
+export async function newFixture({
+  scriptTurn,
+  scriptCompact,
+  scriptTitle,
+} = {}) {
   const root = await realpath(
     await mkdtemp(path.join(process.env.CBA_QA_TMPDIR || tmpdir(), "cba-qa-")),
   );
@@ -114,6 +118,7 @@ export async function newFixture({ scriptTurn, scriptCompact } = {}) {
     finishTranscript = resolve;
   });
   const seen = [],
+    titleSeen = [],
     errors = [],
     metrics = { streamBytes: 0 };
   let server;
@@ -232,12 +237,25 @@ export async function newFixture({ scriptTurn, scriptCompact } = {}) {
         const msgs = body.messages;
         const user = msgs.findLast((x) => x.role === "user")?.content || "";
         const toolReply = msgs.at(-1)?.role === "tool";
-        seen.push({
-          user,
-          toolReply,
-          ...(user === modelProbeQuestion ? { model: body.model } : {}),
-        });
-        if ((!body.tools || body.tools.length === 0) && await scriptCompact?.({ body, res })) return;
+        const titleRequest = msgs.some(
+          (m) =>
+            (m.role === "system" || m.role === "developer") &&
+            typeof m.content === "string" &&
+            m.content.startsWith("Name this code research conversation."),
+        );
+        if (titleRequest) titleSeen.push({ body, user });
+        else
+          seen.push({
+            user,
+            toolReply,
+            ...(user === modelProbeQuestion ? { model: body.model } : {}),
+          });
+        if (
+          !titleRequest &&
+          (!body.tools || body.tools.length === 0) &&
+          (await scriptCompact?.({ body, res }))
+        )
+          return;
         if (body.stream === false) {
           res.writeHead(200, { "Content-Type": "application/json" });
           res.end(
@@ -277,6 +295,22 @@ export async function newFixture({ scriptTurn, scriptCompact } = {}) {
               }) +
               "\n\n",
           );
+        if (titleRequest) {
+          // Deliberately leave existing fixtures' fallback titles alone unless
+          // they explicitly provide a valid auxiliary result. Account for the
+          // call separately from regular synthesis, compaction and tools.
+          if (!(await scriptTitle?.({ body, msgs, user, emit })))
+            emit(
+              {
+                role: "assistant",
+                content: "No title returned by this fixture.",
+              },
+              "stop",
+            );
+          res.write("data: [DONE]\n\n");
+          res.end();
+          return;
+        }
         if (await scriptTurn?.({ body, msgs, user, toolReply, emit })) {
           res.write("data: [DONE]\n\n");
           res.end();
@@ -465,6 +499,7 @@ export async function newFixture({ scriptTurn, scriptCompact } = {}) {
       env,
       git,
       seen,
+      titleSeen,
       errors,
       metrics,
       releaseStream: permit,

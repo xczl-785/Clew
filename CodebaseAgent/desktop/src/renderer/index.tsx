@@ -1959,13 +1959,19 @@ function App() {
     onTerminal = useRef<
       (sid: string, success: boolean, cancelled?: boolean) => void
     >(() => {});
+  const titleInCatalog = (projectId: string, threadId?: string) =>
+    threadId
+      ? pages[projectId]?.threads.find((thread) => thread.id === threadId)?.title
+      : undefined;
   const v = views[sel],
     p = projects.find((p) => p.id === pid),
-    catalogTitle = v?.tid
-      ? pages[v.pid]?.threads.find((thread) => thread.id === v.tid)?.title
+    catalogTitle = v
+      ? titleInCatalog(v.pid, v.tid || live(v.sid || "").thread)
       : undefined,
     visibleView =
-      v && !v.label && catalogTitle ? { ...v, label: catalogTitle } : v;
+      v && catalogTitle && catalogTitle !== v.label
+        ? { ...v, label: catalogTitle }
+        : v;
   const workspaceScope = p && v ? JSON.stringify([p.id, p.path, v.key]) : "";
   const workspace = useRightWorkspace(workspaceScope);
   const rightRequested =
@@ -4227,6 +4233,9 @@ function App() {
     try {
       const { projectId, id: tid } = mg,
         r = await api.renameThread(projectId, tid, label);
+      // A pre-rename directory page must not restore the previous title after
+      // the committed rename has updated the current view and its row.
+      invalidateList(projectId);
       setViews((vs) =>
         Object.fromEntries(
           Object.entries(vs).map(([key, v]) => [
@@ -4515,7 +4524,11 @@ function App() {
       ...owned.map((v) => ({
         key: v.key,
         id: v.tid || live(v.sid!).thread,
-        title: v.label || live(v.sid!).title || "新对话",
+        title:
+          titleInCatalog(proj.id, v.tid || live(v.sid!).thread) ||
+          v.label ||
+          live(v.sid!).title ||
+          "新对话",
         live: v.sid,
       })),
       ...(pages[proj.id]?.threads || [])

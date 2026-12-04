@@ -6,9 +6,9 @@ use codebase_agent::desktop_display::{
 };
 use codebase_agent::skills::{SkillRefreshOutcome, SkillSelection, SkillsSession, skill_mentions};
 use codebase_agent::{
-    Compactor, ContextTokenSource, Model, ModelErrorKind, ModelErrorReason, ModelFailureFacts,
-    RunObservation, ToolExecutionRuntime, ToolExecutor, TraceEvent, TurnCancellation, TurnError,
-    TurnInput,
+    Compactor, ContextTokenSource, FinalAnswer, Model, ModelErrorKind, ModelErrorReason,
+    ModelFailureFacts, RunObservation, ToolExecutionRuntime, ToolExecutor, TraceEvent,
+    TurnCancellation, TurnError, TurnInput,
 };
 use futures::{FutureExt, StreamExt};
 use serde_json::{Value, json};
@@ -412,6 +412,7 @@ pub(super) trait SessionLifecycle<M, T, C> {
     fn working_model(&self) -> Option<Value> {
         None
     }
+    fn start_title(&mut self, _port: &SessionPort<M, T, C>, _question: &str, _answer: &str) {}
     fn draft_permission_state(&self) -> Result<Value, &'static str> {
         Err("permission_unavailable")
     }
@@ -492,6 +493,10 @@ where
     L: SessionLifecycle<M, T, C>,
 {
     let mut approvals = BTreeMap::new();
+    // Eligibility belongs to the original conversation, not to whichever
+    // client happens to issue the next Start.
+    let mut title_eligible = false;
+    let mut workbench = false;
     let mut check = tokio::time::interval(Duration::from_millis(15));
     check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
@@ -512,7 +517,9 @@ where
             {
                 let metadata_only = matches!(request.command, Command::HelloIdentity { .. });
                 transport.initialized = true;
-                let restored = port.as_mut().and_then(SessionPort::take_initial_view).filter(|_| !metadata_only).map(|view| {
+                let restored = port.as_mut().and_then(SessionPort::take_initial_view);
+                title_eligible = crate::conversation_title::eligible(restored.as_ref());
+                let restored = restored.filter(|_| !metadata_only).map(|view| {
                     json!({"history_entries":view.history_entries,
                         "conversation":view.conversation.into_iter().map(snapshot_item).collect::<Vec<_>>()})
                 });
@@ -548,6 +555,7 @@ where
                             display.enable()
                         };
                         if enabled {
+                            workbench = manual_only;
                             Ok(json!({"enabled":true}))
                         } else {
                             Err("display_client_already_bound")
@@ -671,15 +679,17 @@ where
                 };
                 transport.files.quiesce().await;
                 transport.response(request.id, Ok(json!({"accepted":true})))?;
-                if !active(
-                    &mut transport,
-                    current,
-                    TurnRequest::Compact,
-                    &mut approvals,
-                    lifecycle.collaboration_view(),
-                )
-                .await?
-                {
+                if matches!(
+                    active(
+                        &mut transport,
+                        current,
+                        TurnRequest::Compact,
+                        &mut approvals,
+                        lifecycle.collaboration_view(),
+                    )
+                    .await?,
+                    ActiveEnd::Closed
+                ) {
                     return Ok(());
                 }
             }
@@ -785,6 +795,13 @@ where
                         port.as_ref().unwrap().tool_image_capability(),
                     );
                 }
+                // Retain only the bounded text actually admitted for this
+                // Start. No attachments, injected rules or later inputs.
+                let question = (title_eligible
+                    && workbench
+                    && desktop_user
+                    && !input.content().trim().is_empty())
+                .then(|| crate::conversation_title::bounded(input.content()).to_owned());
                 let result = active(
                     &mut transport,
                     port.as_mut().unwrap(),
@@ -796,8 +813,21 @@ where
                 if let Some((display, _)) = transport.display.as_ref() {
                     display.set_manual_input(None);
                 }
-                if !result? {
-                    return Ok(());
+                match result? {
+                    ActiveEnd::Closed => return Ok(()),
+                    ActiveEnd::Finished(Some(answer)) if title_eligible => {
+                        // Even an ineligible source consumes the first
+                        // successful regular turn. Never title a later turn.
+                        title_eligible = false;
+                        if let Some(question) = question {
+                            lifecycle.start_title(
+                                port.as_ref().unwrap(),
+                                &question,
+                                answer.content(),
+                            );
+                        }
+                    }
+                    ActiveEnd::Finished(_) => {}
                 }
             }
             _ => transport.response(request.id, Err("invalid_idle_command"))?,
@@ -855,13 +885,19 @@ async fn prepare_skill_input(
     attach_skill_choices(input, choices, Some(&session))
 }
 
+enum ActiveEnd {
+    Closed,
+    // Only a successful regular turn has an answer to pass to the host.
+    Finished(Option<FinalAnswer>),
+}
+
 async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
     transport: &mut Transport,
     port: &mut SessionPort<M, T, C>,
     request: TurnRequest,
     approvals: &mut BTreeMap<u64, PendingApproval>,
     collaboration: Option<(String, crate::subagent_tools::view::CollaborationView)>,
-) -> io::Result<bool> {
+) -> io::Result<ActiveEnd> {
     let approval = port.approvals();
     let turn_model = port.turn_model();
     let escape = port.cancel_route();
@@ -874,6 +910,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
     check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let writer = transport.events.clone();
     let mut completion = None;
+    let mut finished_answer = None;
     let mut reviews = std::collections::BTreeMap::new();
     let mut display_pending = BTreeMap::<u64, (bool, oneshot::Sender<DesktopReply>)>::new();
     // Only this turn consumes display requests. Temporarily move the receiver
@@ -910,7 +947,11 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                 Some(Some(event)) => pending = project(transport, event, turn_model.as_ref()),
                 _ => {
                     publish_approvals(transport, approval.as_ref(), approvals)?;
-                    pending = Some((completed_with_model_preparation(completion.take().unwrap(), turn_model.as_ref()), true));
+                    let complete = completion.take().unwrap();
+                    pending = Some((completed_with_model_preparation(&complete, turn_model.as_ref()), true));
+                    if let TurnCompletion::Regular(Ok(completed_answer)) = complete {
+                        finished_answer = Some(completed_answer);
+                    }
                 }
             }
             if pending.is_none() {
@@ -923,7 +964,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                 Ok(slot) => {
                     transport.commit_fact(slot, tagged(body))?;
                     if terminal {
-                        return Ok(true);
+                        return Ok(ActiveEnd::Finished(finished_answer));
                     }
                 }
                 Err(mpsc::error::TrySendError::Full(_)) => {
@@ -940,7 +981,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
             // Even at capacity, keep checking cancellation, approvals and
             // transport health. Never wait with an owned response/Ask slot.
             request = transport.command() => {
-                let Some(request) = request? else { return Ok(false); };
+                let Some(request) = request? else { return Ok(ActiveEnd::Closed); };
                 let result = match request.command {
                     Command::FileCandidates {query,..} => Ok(json!({"items":[],"status":if query.is_empty(){"empty"}else{"deferred"}})),
                     Command::Ping => Ok(json!({"busy":true})),
@@ -959,11 +1000,11 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                                 }
                             }
                             if let Some(result) = completion.take() {
-                                transport.enqueue_required(tagged(completed_with_model_preparation(result, turn_model.as_ref()))).await?;
+                                transport.enqueue_required(tagged(completed_with_model_preparation(&result, turn_model.as_ref()))).await?;
                             }
                             transport.close_fence(request.id).await
                         }).await?;
-                        return Ok(false);
+                        return Ok(ActiveEnd::Closed);
                     }
                     Command::Steer {turn,input_id,text,skills} => input_for_turn(&steer, turn, input_id, text, &skills, skills_session.as_ref()),
                     Command::Interrupt {turn} =>
@@ -1501,14 +1542,14 @@ fn event_data(
 }
 
 fn completed_with_model_preparation(
-    completion: TurnCompletion,
+    completion: &TurnCompletion,
     turn_model: Option<&crate::turn_model::TurnModelState>,
 ) -> Value {
     // prepare() sets this on failed local resolution and clears it on every
     // successful preparation, before any provider request. Do not serialize
     // the diagnostic, or relabel cancellation/manual compaction/remote errors.
     let preparation_failed = matches!(
-        &completion,
+        completion,
         TurnCompletion::Regular(Err(TurnError::Model {
             kind: ModelErrorKind::RequestRejected,
             reason: None,
@@ -1524,7 +1565,7 @@ fn completed_with_model_preparation(
     event
 }
 
-fn completed(completion: TurnCompletion) -> Value {
+fn completed(completion: &TurnCompletion) -> Value {
     match completion {
         TurnCompletion::Regular(Ok(answer)) => {
             json!({"type":"turn_result","outcome":"completed","content":answer.content(),"elapsed_ms":answer.elapsed_ms()})
@@ -1533,7 +1574,7 @@ fn completed(completion: TurnCompletion) -> Value {
             json!({"type":"turn_result","outcome":"cancelled"})
         }
         TurnCompletion::Regular(Err(error)) => {
-            json!({"type":"turn_result","outcome":"failed","failure_kind":public_turn_failure(&error)})
+            json!({"type":"turn_result","outcome":"failed","failure_kind":public_turn_failure(error)})
         }
         TurnCompletion::Compact(Ok(outcome)) => {
             json!({"type":"turn_result","outcome":"completed","task_kind":"compact","compacted":matches!(outcome, codebase_agent::CompactionOutcome::Compacted(_))})
@@ -1542,7 +1583,7 @@ fn completed(completion: TurnCompletion) -> Value {
             json!({"type":"turn_result","outcome":"cancelled","task_kind":"compact"})
         }
         TurnCompletion::Compact(Err(error)) => {
-            json!({"type":"turn_result","outcome":"failed","task_kind":"compact","failure_kind":public_turn_failure(&error)})
+            json!({"type":"turn_result","outcome":"failed","task_kind":"compact","failure_kind":public_turn_failure(error)})
         }
     }
 }
@@ -1875,12 +1916,12 @@ mod turn_failure_projection_tests {
         };
         *state.error.lock().unwrap() = Some("private local configuration detail".into());
         assert_eq!(
-            completed_with_model_preparation(rejected(), Some(&state)),
+            completed_with_model_preparation(&rejected(), Some(&state)),
             json!({"type":"turn_result","outcome":"failed","failure_kind":"model_configuration_unavailable"})
         );
         assert_eq!(
             completed_with_model_preparation(
-                TurnCompletion::Regular(Err(TurnError::Cancelled)),
+                &TurnCompletion::Regular(Err(TurnError::Cancelled)),
                 Some(&state)
             )["outcome"],
             "cancelled"
@@ -1888,11 +1929,11 @@ mod turn_failure_projection_tests {
         // Successful preparation clears the previous failure before HTTP.
         *state.error.lock().unwrap() = None;
         assert_eq!(
-            completed_with_model_preparation(rejected(), Some(&state))["failure_kind"],
+            completed_with_model_preparation(&rejected(), Some(&state))["failure_kind"],
             "model_rejected"
         );
         assert_eq!(
-            completed_with_model_preparation(rejected(), None)["failure_kind"],
+            completed_with_model_preparation(&rejected(), None)["failure_kind"],
             "model_rejected"
         );
     }
@@ -1900,7 +1941,7 @@ mod turn_failure_projection_tests {
     #[test]
     fn terminal_failure_projects_only_the_existing_public_class() {
         assert_eq!(
-            completed(TurnCompletion::Regular(Err(
+            completed(&TurnCompletion::Regular(Err(
                 TurnError::ProjectInstructions(
                     codebase_agent::project_instructions::InstructionLoadError {
                         path: "/fixture/not-for-the-client/AGENTS.md".into(),
@@ -1910,7 +1951,7 @@ mod turn_failure_projection_tests {
             ))),
             json!({"type":"turn_result","outcome":"failed","failure_kind":"project_instructions"})
         );
-        let event = completed(TurnCompletion::Regular(Err(TurnError::Model {
+        let event = completed(&TurnCompletion::Regular(Err(TurnError::Model {
             kind: ModelErrorKind::Authentication,
             reason: None,
             diagnostic: "Bearer private provider response and path".into(),
@@ -1921,7 +1962,7 @@ mod turn_failure_projection_tests {
             json!({"type":"turn_result","outcome":"failed","failure_kind":"model_auth"})
         );
         assert_eq!(
-            completed(TurnCompletion::Regular(Err(TurnError::Model {
+            completed(&TurnCompletion::Regular(Err(TurnError::Model {
                 kind: ModelErrorKind::RequestRejected,
                 reason: None,
                 diagnostic: "synthetic private provider diagnostic".into(),
@@ -1930,7 +1971,7 @@ mod turn_failure_projection_tests {
             json!({"type":"turn_result","outcome":"failed","failure_kind":"siwc_usage_limit"})
         );
         assert_eq!(
-            completed(TurnCompletion::Regular(Err(TurnError::Model {
+            completed(&TurnCompletion::Regular(Err(TurnError::Model {
                 kind: ModelErrorKind::RequestRejected,
                 reason: None,
                 diagnostic: "provider text is not a user-facing error".into(),
@@ -1939,13 +1980,13 @@ mod turn_failure_projection_tests {
             json!({"type":"turn_result","outcome":"failed","failure_kind":"model_request_too_large"})
         );
         assert_eq!(
-            completed(TurnCompletion::Regular(Err(
+            completed(&TurnCompletion::Regular(Err(
                 TurnError::SessionUnavailableAfterPersistenceFailure
             )))["failure_kind"],
             "persistence"
         );
         assert_eq!(
-            completed(TurnCompletion::Regular(Err(TurnError::Cancelled))),
+            completed(&TurnCompletion::Regular(Err(TurnError::Cancelled))),
             json!({"type":"turn_result","outcome":"cancelled"})
         );
     }
