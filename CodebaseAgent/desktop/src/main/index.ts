@@ -40,6 +40,7 @@ import { sessionArgs, sessionProfile } from "./session-profile.ts";
 import { readCatalogRevision } from "./catalog-revision.ts";
 import { ProjectSessionGate } from "./project-session-gate.ts";
 import { BrowserPreviews } from "./browser-preview";
+import { BrowserPreviewDiagnostics } from "./browser-preview-diagnostics";
 import { DesktopDisplayOwner } from "./desktop-display";
 import { LocalTerminals } from "./local-terminal.ts";
 import {
@@ -117,7 +118,22 @@ const projectSessions = new ProjectSessionGate();
 const localTerminals = new LocalTerminals();
 const userImageDrafts = new UserImageDrafts();
 const historyThumbnails = new HistoryThumbnails();
-const browserPreviews = new BrowserPreviews();
+function browserPreviewDiagnostics() {
+  if (!app.commandLine.hasSwitch("cba-browser-preview-diagnostics")) return;
+  let writable = true;
+  process.stdout.on("error", () => {
+    writable = false;
+  });
+  return new BrowserPreviewDiagnostics((line) => {
+    if (writable && !process.stdout.write(line)) {
+      writable = false;
+      process.stdout.once("drain", () => {
+        writable = true;
+      });
+    }
+  });
+}
+const browserPreviews = new BrowserPreviews(browserPreviewDiagnostics());
 registerLocalPageScheme();
 const localPages = new LocalPagePreviews((ref, state) => {
   if (ref.document === workbenchDocument && readyWorkbenchWindow(ref.owner))
@@ -1812,6 +1828,7 @@ function createWindow() {
       w.webContents.send("cba:browser-control", status);
   });
   w.on("minimize", () => browserPreviews.hideActiveMarker());
+  browserPreviews.observeWindow(w);
   const overlay = !!candidate;
   const url = pathToFileURL(html);
   if (overlay) url.searchParams.set("cba-window", "overlay");

@@ -62,3 +62,7 @@ subscriber 不格式化 Debug/Display 字段，不接收第三方 target（包�
 tracing-appender 的后台队列与时间轮转可用，但不能直接表达这里的大小+时间、共享容量拒写、活跃文件保护和独立写失败计数。其他按大小轮转库仍需相同应用协调，额外组合层不能替代此政策。因此本版用标准库 sync_channel/专用后台 Store，保留有限可解释结构。参考：[Layer](https://docs.rs/tracing-subscriber/0.3.23/tracing_subscriber/layer/trait.Layer.html)、[tracing-appender](https://docs.rs/tracing-appender/latest/tracing_appender/non_blocking/index.html)。
 
 [flexi_logger Criterion](https://docs.rs/flexi_logger/latest/flexi_logger/enum.Criterion.html) 已提供 AgeOrSize，[Cleanup](https://docs.rs/flexi_logger/latest/flexi_logger/enum.Cleanup.html) 提供按天/文件数保留，但仍需外部共享总字节预算与活跃锁协调。[file-rotate](https://docs.rs/file-rotate/latest/file_rotate/) 的 Bytes 模式会拆分一次写入，BytesSurpassed 可避免该行为但仍缺上述应用政策。这是组合复杂度取舍，并非这些库绝对不能满足需求。
+
+## Electron 浏览器表面定向诊断
+
+[按需启动和字段解释](../guides/LOGGING.md#桌面浏览器收起后观察为空按需)独立于上面的 Rust 轮转日志。默认关闭；仅显式启动开关开启固定前缀的有界本地输出。只保留原生窗口、工作台呈现请求、Guest 挂载与尺寸分档、匿名标签/Guest 与文档变化、单次真实观察的状态和计数；字段不携带页面、用户输入、真实运行身份或环境标识，不持久化、上传或进入模型回执。无观测结果的字段不伪造零，输出失败不改变业务结果。

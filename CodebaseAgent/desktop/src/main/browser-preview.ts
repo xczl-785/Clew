@@ -5,6 +5,12 @@ import {
   type LoadingTaskTab,
   type TaskOpen,
 } from "./browser-control.ts";
+import {
+  type BrowserPreviewDiagnostics,
+  type PreviewSurfaceFacts,
+  type WindowTransition,
+  sizeBucket,
+} from "./browser-preview-diagnostics";
 import { BlockList, isIP } from "node:net";
 import { networkInterfaces } from "node:os";
 import { session, WebContentsView, type BrowserWindow } from "electron";
@@ -112,7 +118,78 @@ type TaskOpenResult =
 export class BrowserPreviews {
   private tabs = new Map<string, Preview>();
   private active?: Preview;
-  readonly control = new BrowserControl();
+  readonly control: BrowserControl;
+
+  private readonly diagnostics?: BrowserPreviewDiagnostics;
+
+  constructor(diagnostics?: BrowserPreviewDiagnostics) {
+    this.diagnostics = diagnostics;
+    this.control = new BrowserControl(diagnostics);
+  }
+
+  private surface(
+    tab: Preview,
+    guest = tab.guest,
+  ): PreviewSurfaceFacts | undefined {
+    const diagnostics = this.diagnostics;
+    if (!diagnostics?.active) return;
+    try {
+      const { owner, state } = tab;
+      const live = !owner.isDestroyed();
+      const bounds = this.active === tab ? tab.bounds : undefined;
+      const view = guest?.view;
+      const actual = view?.getBounds();
+      return {
+        tab: diagnostics.identity(tab),
+        guest: guest && diagnostics.identity(guest),
+        document: tab.documentRevision,
+        windowVisible: live && owner.isVisible(),
+        minimized: live && owner.isMinimized(),
+        presented: !!bounds,
+        rendererWidth: sizeBucket(bounds?.width),
+        rendererHeight: sizeBucket(bounds?.height),
+        attached: live && !!view && owner.contentView.children.includes(view),
+        viewVisible: view?.getVisible() ?? false,
+        viewWidth: sizeBucket(actual?.width),
+        viewHeight: sizeBucket(actual?.height),
+        load: state.problem
+          ? "failed"
+          : state.loading
+            ? "loading"
+            : state.url
+              ? "ready"
+              : "empty",
+      };
+    } catch {
+      // An already destroyed native view has no reliable sample.
+      return;
+    }
+  }
+
+  private recordSurface(
+    tab: Preview,
+    transition: Parameters<BrowserPreviewDiagnostics["tab"]>[0],
+    guest?: Guest,
+  ) {
+    const facts = this.surface(tab, guest);
+    if (facts) this.diagnostics?.tab(transition, tab, facts);
+  }
+
+  observeWindow(owner: BrowserWindow) {
+    if (!this.diagnostics) return;
+    const record = (transition: WindowTransition) => {
+      if (this.diagnostics?.active && !owner.isDestroyed())
+        this.diagnostics.window(
+          transition,
+          owner.isVisible(),
+          owner.isMinimized(),
+        );
+    };
+    owner.on("show", () => record("show"));
+    owner.on("hide", () => record("hide"));
+    owner.on("minimize", () => record("minimize"));
+    owner.on("restore", () => record("restore"));
+  }
 
   open(owner: BrowserWindow, document: number, project: string, scope: string) {
     const id = randomUUID();
@@ -134,6 +211,7 @@ export class BrowserPreviews {
       },
     };
     this.tabs.set(id, tab);
+    this.recordSurface(tab, "tab_opened");
     return { id, state: tab.state };
   }
 
@@ -343,6 +421,7 @@ export class BrowserPreviews {
       height: Math.max(1, Math.min(720, height)),
     });
     tab.owner.contentView.addChildView(view);
+    this.recordSurface(tab, "guest_attached");
     profile.on("will-download", (event) => {
       event.preventDefault();
       if (current()) this.patch(tab, { problem: "download", loading: false });
@@ -408,6 +487,7 @@ export class BrowserPreviews {
       if (current() && event.isMainFrame && !event.isSameDocument) {
         const blocked = outsideControlOrigin(event.url);
         tab.documentRevision++;
+        this.recordSurface(tab, "document_started");
         if (blocked) this.control.closeTab(tab.id);
         else if (!guest.initialAgentOpen) this.control.documentChanged(tab.id);
         if (blocked) return;
@@ -438,6 +518,7 @@ export class BrowserPreviews {
         if (!this.control.beforePageNavigation(tab.id, url)) return;
         this.control.sameDocumentChange(tab.id);
         committed(url);
+        this.recordSurface(tab, "same_document");
       }
     });
     wc.on("did-fail-load", (_event, code, _description, requested, main) => {
@@ -574,6 +655,9 @@ export class BrowserPreviews {
       label: address.url.origin,
       zone: guest.zone,
       contents: guest.view.webContents,
+      diagnosticSnapshot: this.diagnostics
+        ? () => this.surface(tab)
+        : undefined,
       current: () =>
         !tab.owner.isDestroyed() &&
         this.tabs.get(tab.id) === tab &&
@@ -917,7 +1001,10 @@ export class BrowserPreviews {
   private syncVisibility(tab: Preview) {
     const { bounds, owner } = tab;
     const view = tab.guest?.view;
-    if (!view) return;
+    if (!view) {
+      this.recordSurface(tab, "surface");
+      return;
+    }
     if (
       this.active !== tab ||
       !tab.state.url ||
@@ -926,6 +1013,7 @@ export class BrowserPreviews {
     ) {
       if (view.getVisible()) this.control.hidden(tab.id);
       view.setVisible(false);
+      this.recordSurface(tab, "surface");
       return;
     }
     const [width, height] = owner.getContentSize();
@@ -939,10 +1027,12 @@ export class BrowserPreviews {
     if (w <= 0 || h <= 0) {
       if (view.getVisible()) this.control.hidden(tab.id);
       view.setVisible(false);
+      this.recordSurface(tab, "surface");
       return;
     }
     view.setBounds({ x, y, width: w, height: h });
     view.setVisible(true);
+    this.recordSurface(tab, "surface");
   }
 
   hideActiveMarker() {
@@ -970,6 +1060,7 @@ export class BrowserPreviews {
     this.tabs.delete(tab.id);
     if (this.active === tab) this.active = undefined;
     this.detach(tab);
+    this.recordSurface(tab, "tab_closed");
   }
 
   private detach(tab: Preview) {
@@ -978,6 +1069,7 @@ export class BrowserPreviews {
     tab.guest = undefined;
     if (!tab.owner.isDestroyed())
       tab.owner.contentView.removeChildView(guest.view);
+    this.recordSurface(tab, "guest_detached", guest);
     const wc = guest.view.webContents;
     if (wc.isDestroyed()) return;
     const profile = wc.session;
