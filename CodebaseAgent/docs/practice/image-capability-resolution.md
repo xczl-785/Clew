@@ -17,7 +17,7 @@ OpenCode 已发布 **v2.4.4 / `5b84793faccfc258d866080ae3d9bdc3586c6ae9`**：
 
 对照 dev `793fe4fd055ba94834be98f276d6cc2d8810a6f6`，上述模态判断及不支持媒体处理相同，route/api API 名称/导入及 hook baseURL 等发生变化，不把 dev 专属实现冒充发布版。当前 [attachments](https://opencode.ai/docs/attachments/) / [models](https://opencode.ai/docs/models/) 是 V2 文档，不与旧 V1 Desktop 设置行为混用。
 
-[OpenAI Models list](https://developers.openai.com/api/reference/resources/models/methods/list) 没有正式 modalities 字段，不能从现有标准 `/models` 自动获得视觉能力。[Responses create](https://developers.openai.com/api/reference/resources/responses/methods/create) 的用户 content 与 `function_call_output.output` 可含 `input_image`，只证明具体传输角色，不证明所有型号/账号。模型目录依赖选择为已批准的离线 models.dev 官方 OpenAI API 切片，详见[可重现来源](../../third_party/models-dev/README.md)。
+[OpenAI Models list](https://developers.openai.com/api/reference/resources/models/methods/list) 没有正式 modalities 字段，不能从现有标准 `/models` 自动获得视觉能力。[Responses create](https://developers.openai.com/api/reference/resources/responses/methods/create) 的用户 content 与 `function_call_output.output` 可含 `input_image`，只证明具体传输角色，不证明所有型号/账号。模型目录依赖选择为已批准的离线 models.dev 的 OpenAI API 服务相关字段切片，详见[可重现来源](../../third_party/models-dev/README.md)。
 
 ## 本地职责与边界
 
@@ -37,3 +37,7 @@ OpenCode 已发布 **v2.4.4 / `5b84793faccfc258d866080ae3d9bdc3586c6ae9`**：
 Mac Electron 用户图和历史完整合成场景在旧三款之外的 `gpt-4.1` 配置走同一生产 Responses 编码；原生 Guest 截图在原 `function_call_output` 收到真实有界 PNG。受控模型断言不是模型真实理解：解码截图与目标 Guest bounds 比例一致，中央为目标红色面，不是工作台；色彩管理会改变 CSS RGB 精确字节，未改产品去迎合夹具。前台信号采用隔离窗的 `isFocused` 替身，不等于真实 OS 焦点实测。截图角色不伪造为用户图，也没有把图放进持久日志。
 
 隔离 Unix installer fixture通过，检查 MIT 原文和 provenance 随 CLI/sidecar 安装；Desktop dist notice 有 MIT。Windows installer fixture补齐相同来源/比对，但本机无 PowerShell，未执行 Windows 原生安装、截图/剪贴板/IME；真实供应商请求和图片识别质量亦未验。
+
+整合主线 `5c5f00b` 后复验：模型管理 71、actor/STDIO 24、desktop-data 30、桌面 shell 55 项通过；typecheck、Desktop 构建、匹配生产 sidecar、离线快照重现及原生无网络生产入口通过。服务管理真实 Mac 回归 3 段通过，保留断开/忘记事务和历史；匹配整合 Rust 的图片/历史/真实 Guest 工具图完整 15 段再次通过。仅 scratch 源码副本将 SDK HTTP 目标替换为回环，守卫拒绝非该夹具；未给生产程序增加测试网络开关。
+
+“无效目录”分层：目录中的显式 `input_modalities` 无效/null/空/纯文本是已观察否定，不被发布快照盖过；目录缓存整体损坏、不可读或 scope 不匹配时没有可信实际声明，依原缓存语义忽略，退回已审核发布事实，不解释为新联网成功，也不开放发布快照未知的模型。
