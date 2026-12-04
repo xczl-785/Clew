@@ -101,6 +101,17 @@ impl WebRetrieval for Service {
     }
 }
 
+async fn next_web_approval(
+    broker: &codebase_agent::approvals::ApprovalBroker,
+) -> codebase_agent::approvals::ApprovalRequest {
+    loop {
+        if let Some(request) = broker.pending().into_iter().next() {
+            return request;
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
 #[tokio::test]
 async fn denied_network_is_not_used_until_the_exact_search_is_approved() {
     use codebase_agent::approvals::{ApprovalBroker, ApprovalMode, Decision};
@@ -111,30 +122,143 @@ async fn denied_network_is_not_used_until_the_exact_search_is_approved() {
         .registry(service.clone(), NetworkPermission::Deny)
         .with_approvals(broker.session("web-approval", "session"));
     let model = ScriptedModel::from_responses([
-        call("web_search", json!({"query":"public documentation"})),
+        call("web_search", json!({"query":"first source"})),
+        call("web_search", json!({"query":"second source"})),
         ModelResponse::final_text("done"),
     ]);
     let mut agent = Agent::with_tool_executor(
         model,
         tools,
-        AgentLimits::new(1, 65536).unwrap(),
+        AgentLimits::new(4, 65_536).unwrap(),
         SessionIdentity::new("web-approval", "session").unwrap(),
     );
-    let run = agent.run_turn("search public documentation");
-    tokio::pin!(run);
-    let wait = async {
-        loop {
-            if let Some(request) = broker.pending().first() {
-                break request.request_id;
-            }
-            tokio::task::yield_now().await;
-        }
+    let decisions = async {
+        let denied = next_web_approval(&broker).await;
+        assert_eq!(denied.action.tool_name(), "web_search");
+        assert_eq!(denied.action.arguments()["query"], "first source");
+        assert!(denied.action.permission_scope().unwrap().network);
+        assert_eq!(service.searches.load(Ordering::Relaxed), 0);
+        broker.respond(denied.request_id, Decision::Denied).unwrap();
+        let allowed = next_web_approval(&broker).await;
+        assert_ne!(allowed.request_id, denied.request_id);
+        assert_eq!(allowed.action.arguments()["query"], "second source");
+        assert!(allowed.action.permission_scope().unwrap().network);
+        assert_eq!(service.searches.load(Ordering::Relaxed), 0);
+        broker
+            .respond(allowed.request_id, Decision::Approved)
+            .unwrap();
+        let repeated = next_web_approval(&broker).await;
+        panic!(
+            "unexpected extra approval for {}",
+            repeated.action.tool_name()
+        );
     };
-    let id = tokio::select! { _=&mut run=>panic!("unapproved search ran"),id=tokio::time::timeout(std::time::Duration::from_secs(3),wait)=>id.unwrap() };
-    assert_eq!(service.searches.load(Ordering::Relaxed), 0);
-    broker.respond(id, Decision::Approved).unwrap();
-    run.await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::select! {
+            _ = decisions => unreachable!(),
+            result = agent.run_turn("Check two public references") => result.unwrap(),
+        }
+    })
+    .await
+    .expect("both identified network decisions must complete");
+    let (model, _, history) = agent.into_parts();
+    assert_eq!(
+        last_output(&model.received_requests()[1])["error"]["code"],
+        "ApprovalRejected"
+    );
+    assert_eq!(
+        last_output(&model.received_requests()[2])["sources"][0]["url"],
+        URL
+    );
     assert_eq!(service.searches.load(Ordering::Relaxed), 1);
+    assert_eq!(service.fetches.load(Ordering::Relaxed), 0);
+    assert!(broker.pending().is_empty());
+    assert_causal(history.entries());
+}
+
+#[tokio::test]
+async fn malformed_web_calls_return_argument_errors_without_enqueuing_approval() {
+    use codebase_agent::approvals::{ApprovalBroker, ApprovalMode};
+    let fixture = Fixture::new();
+    let service = Arc::new(Service::default());
+    let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+    let tools = fixture
+        .registry(service.clone(), NetworkPermission::Deny)
+        .with_approvals(broker.session("web-validation", "session"));
+    let model = ScriptedModel::from_responses([
+        call("web_open", json!({"url":URL,"doc_ref":"also-supplied"})),
+        call("web_search", json!({"query":" \t "})),
+        call("web_open", json!({"url":"file:///not-a-web-page"})),
+        call("web_open", json!({"url":URL,"limit":0})),
+        ModelResponse::final_text("Corrected malformed arguments"),
+    ]);
+    let mut agent = Agent::with_tool_executor(
+        model,
+        tools,
+        AgentLimits::new(6, 65_536).unwrap(),
+        SessionIdentity::new("web-validation", "session").unwrap(),
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::select! {
+            unexpected = next_web_approval(&broker) => panic!("invalid input enqueued an approval: {}", unexpected.action.tool_name()),
+            result = agent.run_turn("Check a public note") => result.unwrap(),
+        }
+    })
+    .await
+    .expect("invalid calls must resolve without external work");
+    let (model, _, history) = agent.into_parts();
+    assert!(broker.pending().is_empty());
+    assert_eq!(model.received_requests().len(), 5);
+    for followup in &model.received_requests()[1..] {
+        assert_eq!(last_output(followup)["error"]["code"], "InvalidArguments");
+    }
+    assert_eq!(service.fetches.load(Ordering::Relaxed), 0);
+    assert_eq!(service.searches.load(Ordering::Relaxed), 0);
+    assert_causal(history.entries());
+}
+
+#[tokio::test]
+async fn cached_read_rejects_irrelevant_resource_requests_without_enqueuing_approval() {
+    use codebase_agent::approvals::{ApprovalBroker, ApprovalMode};
+    let fixture = Fixture::new();
+    let service = Arc::new(Service::default());
+    let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+    let tools = fixture
+        .registry(service.clone(), NetworkPermission::Deny)
+        .with_approvals(broker.session("cached-escalation", "session"));
+    let model = ScriptedModel::from_responses([
+        call(
+            "web_open",
+            json!({
+                "doc_ref": "previous-reference",
+                "sandbox_permissions": "use_additional",
+                "additional_permissions": {"network": true},
+            }),
+        ),
+        ModelResponse::final_text("No network is needed for ref"),
+    ]);
+    let mut agent = Agent::with_tool_executor(
+        model,
+        tools,
+        AgentLimits::new(2, 65_536).unwrap(),
+        SessionIdentity::new("cached-escalation", "session").unwrap(),
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::select! {
+            unexpected = next_web_approval(&broker) => panic!("local ref enqueued an approval: {}", unexpected.action.tool_name()),
+            result = agent.run_turn("Continue reading the page already acquired") => result.unwrap(),
+        }
+    })
+    .await
+    .expect("inapplicable resource request must resolve without approval");
+    let (model, _, history) = agent.into_parts();
+    let rejected = last_output(&model.received_requests()[1]);
+    assert_eq!(rejected["error"]["code"], "ApprovalRejected");
+    assert_eq!(rejected["started"], false);
+    assert!(broker.pending().is_empty());
+    assert_eq!(service.fetches.load(Ordering::Relaxed), 0);
+    assert_eq!(service.searches.load(Ordering::Relaxed), 0);
+    assert_causal(history.entries());
 }
 
 fn call(name: &str, arguments: Value) -> ModelResponse {
@@ -223,6 +347,52 @@ impl Model for Reader {
         self.step += 1;
         Ok(response)
     }
+}
+
+#[tokio::test]
+async fn approved_url_fetch_does_not_request_network_for_cached_continuation() {
+    use codebase_agent::approvals::{ApprovalBroker, ApprovalMode, Decision};
+    let fixture = Fixture::new();
+    let service = Arc::new(Service::default());
+    let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+    let registry = fixture
+        .registry(service.clone(), NetworkPermission::Deny)
+        .with_approvals(broker.session("cache-approval", "session"));
+    let mut agent = Agent::with_tool_executor(
+        Reader::default(),
+        registry,
+        AgentLimits::new(5, 1_048_576).unwrap(),
+        SessionIdentity::new("cache-approval", "session").unwrap(),
+    );
+    let decisions = async {
+        let approved = next_web_approval(&broker).await;
+        assert_eq!(approved.action.tool_name(), "web_open");
+        assert_eq!(approved.action.arguments()["url"], URL);
+        assert!(approved.action.permission_scope().unwrap().network);
+        assert_eq!(service.fetches.load(Ordering::Relaxed), 0);
+        broker
+            .respond(approved.request_id, Decision::Approved)
+            .unwrap();
+        let repeated = next_web_approval(&broker).await;
+        panic!(
+            "cached text enqueued an approval: {}",
+            repeated.action.tool_name()
+        );
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::select! {
+            _ = decisions => unreachable!(),
+            result = agent.run_turn("Read the last part of a public page") => result.unwrap(),
+        }
+    })
+    .await
+    .expect("URL fetch and both cached calls must complete");
+    let (reader, _, history) = agent.into_parts();
+    assert_eq!(reader.step, 4);
+    assert_causal(history.entries());
+    assert!(broker.pending().is_empty());
+    assert_eq!(service.fetches.load(Ordering::Relaxed), 1);
+    assert_eq!(service.searches.load(Ordering::Relaxed), 0);
 }
 
 #[tokio::test]

@@ -34,6 +34,15 @@ struct Request {
     reason: Option<String>,
 }
 
+impl Request {
+    fn web_network(&self, name: &str) -> Option<Result<bool, &'static str>> {
+        if !web::is_tool(name) {
+            return None;
+        }
+        web::requires_network(name, &self.clean.to_string())
+    }
+}
+
 fn request(arguments: &str) -> Result<Request, ApprovalError> {
     let original: Value = serde_json::from_str(arguments).map_err(|_| ApprovalError::Denied)?;
     let mut clean = original.clone();
@@ -177,10 +186,15 @@ fn resources(
                 needs_approval = true;
             }
         }
-    } else if name == "web_search" || name == "web_open" && request.clean.get("url").is_some() {
-        if base.network() != NetworkPermission::Allow {
-            network = true;
-            needs_approval = true;
+    } else if let Some(requires_network) = request.web_network(name) {
+        if requires_network.map_err(|_| ApprovalError::Denied)? {
+            if base.network() != NetworkPermission::Allow {
+                network = true;
+                needs_approval = true;
+            }
+        } else if needs_approval || !writable.is_empty() || network {
+            // A local snapshot read cannot use an additional grant.
+            return Err(ApprovalError::Denied);
         }
     }
     let additional =
@@ -573,6 +587,17 @@ impl ToolRegistry {
         }
     }
 
+    pub(super) fn invalid_web_arguments(
+        &self,
+        name: &str,
+        arguments: &str,
+    ) -> Option<&'static str> {
+        if self.web.is_none() || !web::is_tool(name) {
+            return None;
+        }
+        request(arguments).ok()?.web_network(name)?.err()
+    }
+
     pub(super) fn authorize_call(
         &mut self,
         name: &str,
@@ -581,6 +606,11 @@ impl ToolRegistry {
         cancellation: TurnCancellation,
     ) -> Option<ToolAuthorizationFuture> {
         let session = self.approvals.clone()?;
+        // Web syntax errors are local ToolResults, not requests for authority.
+        // The matching unapproved worker can only return InvalidArguments.
+        if self.invalid_web_arguments(name, arguments).is_some() {
+            return None;
+        }
         let (mode, version) = session.broker().mode_snapshot();
         let identity = Identity {
             thread_id: context.identity.thread_id().as_str().to_owned(),
