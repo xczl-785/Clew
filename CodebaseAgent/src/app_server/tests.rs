@@ -676,3 +676,139 @@ async fn saturated_close_delivers_preexisting_facts_before_success() {
 
 #[path = "activity_tests.rs"]
 mod activity_tests;
+
+#[tokio::test]
+async fn image_pending_is_local_admission_not_send_permission_and_turn_rechecks() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use codebase_agent::{JsonlThreadStore, NoCompactor, PreparedTurn, RepositoryBinding};
+    struct ImagesModel {
+        supported: bool,
+        samples: Arc<AtomicUsize>,
+    }
+    impl Model for ImagesModel {
+        fn supports_user_images(&self) -> bool {
+            self.supported
+        }
+        async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
+            assert!(self.supported && !request.history().is_empty());
+            self.samples.fetch_add(1, Ordering::SeqCst);
+            Ok(ModelResponse::final_text("synthetic image received"))
+        }
+    }
+    struct Lifecycle {
+        port: Option<SessionPort<ImagesModel, NoTools, NoCompactor>>,
+        prepared: Arc<AtomicUsize>,
+    }
+    impl server::SessionLifecycle<ImagesModel, NoTools, NoCompactor> for Lifecycle {
+        fn working_model(&self) -> Option<Value> {
+            Some(json!({"userImagesPending":true}))
+        }
+        async fn prepare(
+            &mut self,
+        ) -> Result<SessionPort<ImagesModel, NoTools, NoCompactor>, &'static str> {
+            self.prepared.fetch_add(1, Ordering::SeqCst);
+            Ok(self.port.take().unwrap())
+        }
+    }
+    let mut png = vec![];
+    {
+        let mut encoder = png::Encoder::new(&mut png, 1, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&[200, 20, 10])
+            .unwrap();
+    }
+    let image = format!("data:image/png;base64,{}", STANDARD.encode(png));
+    for (ready, turn_ready) in [(false, false), (false, true), (true, false), (true, true)] {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("repo")).unwrap();
+        let samples = Arc::new(AtomicUsize::new(0));
+        let prepared = Arc::new(AtomicUsize::new(0));
+        let store = JsonlThreadStore::create(
+            root.path().join("thread.jsonl"),
+            "image-fixture",
+            &RepositoryBinding::new(root.path().join("repo")).unwrap(),
+        )
+        .unwrap();
+        let calls = samples.clone();
+        let agent = Agent::new(
+            ImagesModel {
+                supported: ready,
+                samples: samples.clone(),
+            },
+            AgentLimits::new(1, 1_000_000).unwrap(),
+            SessionIdentity::new("image-fixture", "session").unwrap(),
+        )
+        .with_thread_store(store)
+        .unwrap()
+        .with_turn_preparation(move || {
+            Ok(Some(PreparedTurn {
+                model: ImagesModel {
+                    supported: turn_ready,
+                    samples: calls.clone(),
+                },
+                compactor: NoCompactor,
+                limits: AgentLimits::new(1, 1_000_000).unwrap(),
+                model_request_timing: None,
+                usage_model_identity: None,
+            }))
+        });
+        let (transport, mut client) = Peer::pair();
+        let host = tokio::spawn(server::serve_with_lifecycle(
+            transport,
+            None,
+            Lifecycle {
+                port: Some(SessionPort::new(agent)),
+                prepared: prepared.clone(),
+            },
+        ));
+        client
+            .ask(Command::Hello { version: VERSION })
+            .await
+            .unwrap();
+        let reply = client
+            .ask(Command::StartImages {
+                input_id: "image-input".into(),
+                text: "fixture".into(),
+                skills: vec![],
+                desktop_user: true,
+                images: vec![wire::WireUserImage(image.clone())],
+            })
+            .await;
+        assert_eq!(
+            prepared.load(Ordering::SeqCst),
+            1,
+            "Pending uses only the normal preparation"
+        );
+        if !ready {
+            assert_eq!(reply.unwrap_err(), "model_images_unsupported");
+        } else {
+            assert_eq!(reply.unwrap()["accepted"], true);
+            loop {
+                if let Frame::Event { event, .. } = client.next().await {
+                    if event["type"] == "turn_result" {
+                        if !turn_ready {
+                            assert_eq!(event["failure_kind"], "model_images_unsupported");
+                        } else {
+                            assert_eq!(event["outcome"], "completed");
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            samples.load(Ordering::SeqCst),
+            usize::from(ready && turn_ready)
+        );
+        let history = std::fs::read_to_string(root.path().join("thread.jsonl")).unwrap();
+        assert_eq!(
+            history.contains("image_user_message_submitted"),
+            ready && turn_ready
+        );
+        client.ask(Command::Close).await.unwrap();
+        time(host).await.unwrap().unwrap();
+    }
+}

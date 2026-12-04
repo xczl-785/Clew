@@ -310,8 +310,16 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
         self.agent.approval_broker().map(ApprovalPort)
     }
 
-    pub(crate) fn supports_tool_images(&self) -> bool {
-        self.agent.supports_tool_images()
+    pub(crate) fn tool_image_capability(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
+        match self.turn_model.clone() {
+            Some(state) => {
+                Arc::new(move || state.snapshot.lock().unwrap().config.supports_tool_images())
+            }
+            None => {
+                let supported = self.agent.supports_tool_images();
+                Arc::new(move || supported)
+            }
+        }
     }
 
     pub(crate) fn supports_user_images(&self) -> bool {

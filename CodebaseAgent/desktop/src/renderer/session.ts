@@ -246,6 +246,10 @@ const failureHints = new Map([
   ["model_auth", "模型服务未接受当前认证。请检查模型接入。"],
   ["model_rate_limited", "模型服务限制了本次请求。请稍后再试。"],
   ["model_reasoning", "模型服务未接受当前思考等级。请检查配置。"],
+  [
+    "model_images_unsupported",
+    "当前模型不支持这些图片，本次未发送到模型服务；图片仍保留在草稿。",
+  ],
   ["model_rejected", "模型服务拒绝了本次请求。请检查模型配置或调整输入。"],
   [
     "model_request_too_large",

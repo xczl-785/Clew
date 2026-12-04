@@ -2419,6 +2419,7 @@ impl ModelSnapshot {
         credentials: &impl crate::credentials::CredentialStore,
     ) -> Result<Self, Text> {
         let config = model.model_config_with_credentials_text(credentials)?;
+        let model = model.with_prepared_image_input(config.image_input());
         Ok(Self { model, config })
     }
 }
@@ -2533,6 +2534,12 @@ enum ThreadPermissionSource {
 }
 
 impl SessionFactory {
+    pub(crate) fn bind_model_source(&self, model: ResolvedModel) -> ResolvedModel {
+        match &self.skill_environment {
+            Some(environment) => model.with_config_source(&environment.config_path),
+            None => model,
+        }
+    }
     pub(crate) fn current_settings(&self) -> Result<AppConfig, Text> {
         match &self.skill_environment {
             Some(environment) => crate::turn_model::read_settings(&environment.config_path),

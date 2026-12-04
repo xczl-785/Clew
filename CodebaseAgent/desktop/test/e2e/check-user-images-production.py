@@ -51,7 +51,7 @@ with tempfile.TemporaryDirectory(prefix="cba-production-image-", dir=args.scratc
     assert prepare(b"GIF89a" + bytes(100))["error"]["code"] == "image_unsupported_format"
     assert prepare(bytes(16 * 1024 * 1024 + 1))["error"]["code"] == "image_source_too_large"
 
-    def exchange(backend, url=None):
+    def exchange(backend, url=None, model="gpt-4.1"):
         service = {
             "backend": backend,
             "auth": {"type": "bearer_env", "variable": "CBA_QA_OPENAI_KEY"},
@@ -65,7 +65,7 @@ with tempfile.TemporaryDirectory(prefix="cba-production-image-", dir=args.scratc
                 "services": {"fixture": service},
                 "profiles": {"fixture": {
                     "service": "fixture",
-                    "model": "gpt-5.4",
+                    "model": model,
                     "protocol": "responses",
                     "context_window_tokens": 65536,
                     "max_output_tokens": 1024,
@@ -102,7 +102,13 @@ with tempfile.TemporaryDirectory(prefix="cba-production-image-", dir=args.scratc
 
     # Official service is exercised by the read-only hello, never an accepted Start.
     official = exchange("openai_sdk")
-    assert official[0]["Ok"]["workingModel"]["userImages"] is True
+    assert official[0]["Ok"]["workingModel"]["userImagesPending"] is True
+    assert "userImages" not in official[0]["Ok"]["workingModel"]
+    for model in ("gpt-5.4", "gpt-6.2-sol", "gpt-6.2-astra"):
+        assert exchange("openai_sdk", model=model)[0]["Ok"]["workingModel"]["userImagesPending"] is True
+    for model in ("future-unknown-model", "gpt-3.5-turbo", "gpt-image-1"):
+        item=exchange("openai_sdk", model=model)[0]["Ok"]["workingModel"]
+        assert "userImages" not in item and "userImagesPending" not in item
     # A failing assertion still never sends to an unrelated local service.
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sink:
         sink.bind(("127.0.0.1", 0))

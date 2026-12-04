@@ -144,7 +144,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
         {
             return Err(TurnError::Model {
                 kind: ModelErrorKind::RequestRejected,
-                reason: None,
+                reason: Some(crate::ModelErrorReason::UnsupportedUserImages),
                 diagnostic: "selected model or thread cannot accept user image attachments".into(),
                 facts: None,
             });

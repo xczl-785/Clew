@@ -1347,6 +1347,13 @@ impl SdkModelConfig {
         } else {
             transport.reasoning.validate()?;
         }
+        transport.image_capabilities = super::ImageCapabilities::resolve(
+            Some(provider),
+            transport.protocol,
+            &transport.base_url,
+            &transport.model_name,
+            transport.image_input,
+        );
         Ok(Self {
             provider,
             transport,
@@ -1366,19 +1373,20 @@ impl ProductionModelConfig {
         endpoint: &str,
         model: &str,
     ) -> bool {
-        let Ok(mut url) = reqwest::Url::parse(endpoint) else {
-            return false;
-        };
-        if !url.path().ends_with('/') {
-            url.set_path(&format!("{}/", url.path()));
+        super::ImageCapabilities::resolve(Some(provider), protocol, endpoint, model, None).user()
+    }
+    /// The exact catalog declaration frozen together with this transport's auth/route.
+    pub fn image_input(&self) -> Option<super::ImageInputFormats> {
+        match self {
+            Self::Sdk(config) => config.transport.image_input,
+            _ => None,
         }
-        provider == SdkProvider::OpenAI
-            && protocol == ModelProtocol::Responses
-            && url.as_str() == "https://api.openai.com/v1/"
-            && matches!(model, "gpt-6.2-astra" | "gpt-6.2-sol" | "gpt-5.4")
+    }
+    pub fn supports_tool_images(&self) -> bool {
+        matches!(self, Self::Sdk(config) if config.transport.image_capabilities.tool())
     }
     pub fn supports_user_images(&self) -> bool {
-        matches!(self, Self::Sdk(config) if Self::supports_user_image_route(config.provider, config.transport.protocol, &config.transport.base_url, &config.transport.model_name))
+        matches!(self, Self::Sdk(config) if config.transport.image_capabilities.user())
     }
 
     pub fn catalog_target(&self) -> (&str, &ModelAuth) {

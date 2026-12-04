@@ -696,9 +696,9 @@ where
                 if images.is_some()
                     && !port.as_ref().map_or_else(
                         || {
-                            lifecycle
-                                .working_model()
-                                .is_some_and(|model| model["userImages"] == true)
+                            lifecycle.working_model().is_some_and(|model| {
+                                model["userImages"] == true || model["userImagesPending"] == true
+                            })
                         },
                         SessionPort::supports_user_images,
                     )
@@ -772,9 +772,9 @@ where
                 transport.files = crate::desktop_extensions::FileSuggestions::new(source);
                 transport.response(request.id, Ok(json!({"accepted":true})))?;
                 if let Some((display, _)) = transport.display.as_ref() {
-                    display.set_manual_input_with_images(
+                    display.set_manual_input_with_image_capability(
                         manual_input,
-                        port.as_ref().is_some_and(SessionPort::supports_tool_images),
+                        port.as_ref().unwrap().tool_image_capability(),
                     );
                 }
                 let result = active(
@@ -1551,6 +1551,10 @@ fn public_turn_failure(error: &TurnError) -> &'static str {
             facts: Some(ModelFailureFacts::HttpStatus(413)),
             ..
         } => "model_request_too_large",
+        TurnError::Model {
+            reason: Some(ModelErrorReason::UnsupportedUserImages),
+            ..
+        } => "model_images_unsupported",
         TurnError::Model {
             reason: Some(ModelErrorReason::UnsupportedReasoningEffort),
             ..

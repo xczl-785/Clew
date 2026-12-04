@@ -64,6 +64,8 @@ try {
         [IO.Directory]::CreateDirectory($licenseDir) | Out-Null
         [IO.File]::WriteAllText((Join-Path $licenseDir 'LICENSE'), "$dependency license")
     }
+    [IO.Directory]::CreateDirectory((Join-Path $source 'third_party')) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../../third_party/models-dev') -Destination (Join-Path $source 'third_party') -Recurse
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../dev-install.ps1') -Destination $scriptDir
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../installer-language.ps1') -Destination $scriptDir
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../generated') -Destination $scriptDir -Recurse
@@ -84,6 +86,9 @@ try {
         Assert-True ([IO.File]::ReadAllText($destination) -eq 'first version') 'First installation failed.'
         Assert-True ([IO.File]::ReadAllText($helperDestination) -eq 'first version') 'Helper installation failed.'
         Assert-True ([IO.File]::ReadAllText((Join-Path $installRoot 'bin/licenses/user-images/LICENSE')) -eq 'user-images license') 'Image codec license was not installed.'
+        foreach ($notice in @('LICENSE', 'provenance.json')) {
+            Assert-True ([IO.File]::ReadAllText((Join-Path $installRoot ('bin/licenses/models-dev/' + $notice))) -eq [IO.File]::ReadAllText((Join-Path $source ('third_party/models-dev/' + $notice)))) "Model facts $notice differs."
+        }
         Assert-True ([IO.File]::ReadAllText((Join-Path (Split-Path $helperDestination) 'licenses/dependencies/test-license.txt')) -eq 'fixture licenses/dependencies/test-license.txt') 'Nested license tree was not installed.'
         Assert-True (Test-Path -LiteralPath (Join-Path (Split-Path $helperDestination) 'docs/SOURCES.md')) 'Source inventory was not installed.'
         foreach ($notice in @('LICENSE', 'NOTICE', 'UPSTREAM.md')) {
@@ -151,3 +156,5 @@ try {
     if (-not $resolvedRoot.StartsWith($tempPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe temporary cleanup path.' }
     if (Test-Path -LiteralPath $resolvedRoot) { Remove-Item -LiteralPath $resolvedRoot -Recurse -Force }
 }
+
+# License/provenance installation is included in the same isolated source fixture.

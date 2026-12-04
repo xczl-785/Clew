@@ -1,0 +1,982 @@
+{
+  "models": {
+    "chat-latest": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-4.1": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-4.1-mini": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-4o": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-4o-2024-08-06": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-4o-2024-11-20": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-4o-mini": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-4o-mini-transcribe": {
+      "input": [
+        "text",
+        "audio/flac",
+        "audio/mpeg",
+        "audio/mp4",
+        "audio/ogg",
+        "audio/wav",
+        "audio/webm",
+        "audio/pcm",
+        "audio/pcmu",
+        "audio/pcma"
+      ],
+      "responses_endpoint": null,
+      "text_output": true,
+      "tools": false,
+      "type": "transcription"
+    },
+    "gpt-4o-mini-tts": {
+      "input": [
+        "text"
+      ],
+      "responses_endpoint": null,
+      "text_output": false,
+      "tools": false,
+      "type": "speech"
+    },
+    "gpt-4o-transcribe": {
+      "input": [
+        "text",
+        "audio/flac",
+        "audio/mpeg",
+        "audio/mp4",
+        "audio/ogg",
+        "audio/wav",
+        "audio/webm",
+        "audio/pcm",
+        "audio/pcmu",
+        "audio/pcma"
+      ],
+      "responses_endpoint": null,
+      "text_output": true,
+      "tools": false,
+      "type": "transcription"
+    },
+    "gpt-4o-transcribe-diarize": {
+      "input": [
+        "text",
+        "audio/flac",
+        "audio/mpeg",
+        "audio/mp4",
+        "audio/ogg",
+        "audio/wav",
+        "audio/webm"
+      ],
+      "responses_endpoint": null,
+      "text_output": true,
+      "tools": false,
+      "type": "transcription"
+    },
+    "gpt-5": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-5-mini": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-5-nano": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-5-pro": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-5-search-api": {
+      "input": [
+        "text"
+      ],
+      "responses_endpoint": null,
+      "text_output": true,
+      "tools": false,
+      "type": "chat"
+    },
+    "gpt-5.1": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-5.2": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-5.2-pro": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-5.3-codex": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-5.4": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-5.4-mini": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-5.4-nano": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-5.4-pro": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-5.5": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-5.5-pro": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-5.6": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-5.6-cyber": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-5.6-luna": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-5.6-sol": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-5.6-terra": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-6-astra": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-6-astra-healthcare": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-6-cyber": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-6-luna": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-6-sol": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-6.1-sol": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-6.1-sol-healthcare": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-6.1-terra": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-6.2-astra": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-6.2-astra-healthcare": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-6.2-sol": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-6.2-sol-healthcare": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-audio": {
+      "input": [
+        "text",
+        "audio/wav",
+        "audio/mpeg"
+      ],
+      "responses_endpoint": null,
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-audio-1.5": {
+      "input": [
+        "text",
+        "audio/wav",
+        "audio/mpeg"
+      ],
+      "responses_endpoint": null,
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-audio-mini": {
+      "input": [
+        "text",
+        "audio/wav",
+        "audio/mpeg"
+      ],
+      "responses_endpoint": null,
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-daybreak-blue-latest": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-daybreak-red-latest": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "gpt-image-2": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/webp"
+      ],
+      "responses_endpoint": null,
+      "text_output": false,
+      "tools": false,
+      "type": "image"
+    },
+    "gpt-image-2.5-flare": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/webp"
+      ],
+      "responses_endpoint": null,
+      "text_output": false,
+      "tools": false,
+      "type": "image"
+    },
+    "gpt-image-2.5-sunburst": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/webp"
+      ],
+      "responses_endpoint": null,
+      "text_output": false,
+      "tools": false,
+      "type": "image"
+    },
+    "gpt-image-2.6-flare": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/webp"
+      ],
+      "responses_endpoint": null,
+      "text_output": false,
+      "tools": false,
+      "type": "image"
+    },
+    "gpt-image-2.6-sunburst": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/webp"
+      ],
+      "responses_endpoint": null,
+      "text_output": false,
+      "tools": false,
+      "type": "image"
+    },
+    "gpt-live-1": {
+      "input": [
+        "text",
+        "audio/pcm",
+        "audio/pcmu",
+        "audio/pcma"
+      ],
+      "responses_endpoint": null,
+      "text_output": true,
+      "tools": true,
+      "type": "realtime"
+    },
+    "gpt-live-1.1": {
+      "input": [
+        "text",
+        "audio/pcm",
+        "audio/pcmu",
+        "audio/pcma"
+      ],
+      "responses_endpoint": null,
+      "text_output": true,
+      "tools": true,
+      "type": "realtime"
+    },
+    "gpt-live-transcribe": {
+      "input": [
+        "text",
+        "audio/pcm",
+        "audio/pcmu",
+        "audio/pcma"
+      ],
+      "responses_endpoint": null,
+      "text_output": true,
+      "tools": false,
+      "type": "transcription"
+    },
+    "gpt-realtime": {
+      "input": [
+        "text",
+        "audio/pcm",
+        "audio/pcmu",
+        "audio/pcma",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp"
+      ],
+      "responses_endpoint": null,
+      "text_output": true,
+      "tools": true,
+      "type": "realtime"
+    },
+    "gpt-realtime-1.5": {
+      "input": [
+        "text",
+        "audio/pcm",
+        "audio/pcmu",
+        "audio/pcma",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp"
+      ],
+      "responses_endpoint": null,
+      "text_output": true,
+      "tools": true,
+      "type": "realtime"
+    },
+    "gpt-realtime-2": {
+      "input": [
+        "text",
+        "audio/pcm",
+        "audio/pcmu",
+        "audio/pcma",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp"
+      ],
+      "responses_endpoint": null,
+      "text_output": true,
+      "tools": true,
+      "type": "realtime"
+    },
+    "gpt-realtime-2.1": {
+      "input": [
+        "text",
+        "audio/pcm",
+        "audio/pcmu",
+        "audio/pcma",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp"
+      ],
+      "responses_endpoint": null,
+      "text_output": true,
+      "tools": true,
+      "type": "realtime"
+    },
+    "gpt-realtime-2.1-mini": {
+      "input": [
+        "text",
+        "audio/pcm",
+        "audio/pcmu",
+        "audio/pcma",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp"
+      ],
+      "responses_endpoint": null,
+      "text_output": true,
+      "tools": true,
+      "type": "realtime"
+    },
+    "gpt-realtime-mini": {
+      "input": [
+        "text",
+        "audio/pcm",
+        "audio/pcmu",
+        "audio/pcma",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp"
+      ],
+      "responses_endpoint": null,
+      "text_output": true,
+      "tools": true,
+      "type": "realtime"
+    },
+    "gpt-realtime-translate": {
+      "input": [
+        "audio/pcm"
+      ],
+      "responses_endpoint": null,
+      "text_output": true,
+      "tools": false,
+      "type": "realtime"
+    },
+    "gpt-realtime-whisper": {
+      "input": [
+        "audio/pcm",
+        "audio/pcmu",
+        "audio/pcma"
+      ],
+      "responses_endpoint": null,
+      "text_output": true,
+      "tools": false,
+      "type": "transcription"
+    },
+    "gpt-transcribe": {
+      "input": [
+        "text",
+        "audio/flac",
+        "audio/mpeg",
+        "audio/mp4",
+        "audio/ogg",
+        "audio/wav",
+        "audio/webm",
+        "audio/pcm",
+        "audio/pcmu",
+        "audio/pcma"
+      ],
+      "responses_endpoint": null,
+      "text_output": true,
+      "tools": false,
+      "type": "transcription"
+    },
+    "o3": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/pdf"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "o3-pro": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp"
+      ],
+      "responses_endpoint": "https://api.openai.com/v1",
+      "text_output": true,
+      "tools": true,
+      "type": "chat"
+    },
+    "omni-moderation-latest": {
+      "input": [
+        "text",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp"
+      ],
+      "responses_endpoint": null,
+      "text_output": true,
+      "tools": false,
+      "type": "chat"
+    },
+    "text-embedding-3-large": {
+      "input": [
+        "text"
+      ],
+      "responses_endpoint": null,
+      "text_output": true,
+      "tools": false,
+      "type": "embedding"
+    },
+    "text-embedding-3-small": {
+      "input": [
+        "text"
+      ],
+      "responses_endpoint": null,
+      "text_output": true,
+      "tools": false,
+      "type": "embedding"
+    },
+    "text-embedding-ada-002": {
+      "input": [
+        "text"
+      ],
+      "responses_endpoint": null,
+      "text_output": true,
+      "tools": false,
+      "type": "embedding"
+    },
+    "tts-1": {
+      "input": [
+        "text"
+      ],
+      "responses_endpoint": null,
+      "text_output": false,
+      "tools": false,
+      "type": "speech"
+    },
+    "tts-1-hd": {
+      "input": [
+        "text"
+      ],
+      "responses_endpoint": null,
+      "text_output": false,
+      "tools": false,
+      "type": "speech"
+    },
+    "whisper-1": {
+      "input": [
+        "audio/flac",
+        "audio/mpeg",
+        "audio/mp4",
+        "audio/ogg",
+        "audio/wav",
+        "audio/webm"
+      ],
+      "responses_endpoint": null,
+      "text_output": true,
+      "tools": false,
+      "type": "transcription"
+    }
+  },
+  "provider": "openai",
+  "version": 1
+}

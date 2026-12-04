@@ -36,6 +36,8 @@ pub struct ConfiguredModelConfig {
     pub(super) extra_body: Value,
     pub(super) protocol: ModelProtocol,
     pub(super) reasoning: super::ReasoningOptions,
+    pub(super) image_input: Option<super::ImageInputFormats>,
+    pub(super) image_capabilities: super::ImageCapabilities,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,7 +132,14 @@ impl ConfiguredModelConfig {
             extra_body,
             protocol: ModelProtocol::ChatCompletions,
             reasoning: Default::default(),
+            image_input: None,
+            image_capabilities: Default::default(),
         })
+    }
+
+    pub fn with_image_input(mut self, actual: Option<super::ImageInputFormats>) -> Self {
+        self.image_input = actual;
+        self
     }
 
     pub fn with_reasoning(

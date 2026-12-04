@@ -129,6 +129,9 @@ pub(crate) fn parse(body: &Value) -> Result<Vec<CatalogModel>, Text> {
             output_source,
             metadata: crate::model_facts::ModelMetadata {
                 text_input,
+                image_input: item
+                    .get("input_modalities")
+                    .map(codebase_agent::ImageInputFormats::from_modalities),
                 text_output,
                 ..Default::default()
             },
@@ -232,6 +235,9 @@ pub(crate) fn parse_go(body: &Value) -> Result<Vec<CatalogModel>, Text> {
                 FieldIssueKind::InsufficientCapacity,
             );
         }
+        model.metadata.image_input = item
+            .pointer("/modalities/input")
+            .map(codebase_agent::ImageInputFormats::from_modalities);
         model.metadata.text_input = go_modality(
             item,
             "/modalities/input",

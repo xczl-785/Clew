@@ -15,6 +15,7 @@
 
 | 主题 | 已有证据与下一项检查 |
 | --- | --- |
+| 图片能力解析 | 独立 feature 以完整离线官方 OpenAI API 能力切片取代用户图/MCP 图的三型号条件；Pending 与真实已准备 snapshot 分离，未知/代理/SIWC 不开放。Mac 合成图片、历史和原生 Guest 真实 typed PNG 路径已核，Windows/真实模型待验。[来源、规则与验证](practice/image-capability-resolution.md) |
 | 工作模型选择器 | 独立 `fix/cba-model-picker-disconnected`：不可用候选不再出现在下拉；保留原选中失效提示和历史。本地准备失败与真实服务拒绝分开。Mac 隔离 Electron/Rust 已验，Windows账号实机仍待验。[来源与验证](capabilities/evidence/desktop-model-picker-availability.md) |
 | 运行状态可见性 | 已按 Rust→stdio→GUI/TUI 核对生命周期并修复 GUI 压缩/尝试投影与当前状态单槽；普通成功提示另补 5 秒自动退场，必要动作/错误保留；待 Windows 用户体验。[通知证据](capabilities/evidence/desktop-toast-lifetime.md) · [矩阵、证据和边界](capabilities/evidence/desktop-runtime-status.md) |
 | 本批主线待试 | 桌面按明确行号跳源码、TUI 长历史布局、小窗口模型续接（需先以原大模型完成至少一个普通轮再切小）、桌面图片附件/历史查看供集中试用。逐项证据：[源码跳行](capabilities/evidence/desktop-workspace-files.md)、[长历史](guides/tui-performance.md)、[模型续接](capabilities/evidence/model-services.md)（[边界](capabilities/model-services.md#切换到更小窗口的首轮压缩)）、[图片](capabilities/evidence/desktop-user-images.md)。未把本机合成回归替代用户体验、真实模型或其他平台验收。 |

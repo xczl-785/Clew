@@ -129,6 +129,42 @@ impl ModelMemory {
         }
         serde_json::to_vec(self).map_err(|_| "模型记忆无法编码".to_owned())
     }
+    #[cfg(test)]
+    pub(crate) fn image_input_for(
+        &self,
+        source: &Path,
+        model: &ResolvedModel,
+        credentials: &impl crate::credentials::CredentialStore,
+    ) -> Option<codebase_agent::ImageInputFormats> {
+        // This release only implements the official OpenAI API image transport.
+        if model.backend() != crate::app_config::ServiceBackend::OpenaiSdk {
+            return None;
+        }
+        let (service, _) = model.access_settings();
+        let scope = CatalogScope::of(service, credentials).ok()?;
+        self.image_input_for_scope(source, model, &scope)
+    }
+    pub(crate) fn image_input_for_scope(
+        &self,
+        source: &Path,
+        model: &ResolvedModel,
+        scope: &CatalogScope,
+    ) -> Option<codebase_agent::ImageInputFormats> {
+        if model.backend() != crate::app_config::ServiceBackend::OpenaiSdk {
+            return None;
+        }
+        let record = self.catalogs.get(&model.service_id)?;
+        if record.scope != self.catalog_scope(source, &model.service_id, &scope) {
+            return None;
+        }
+        record
+            .models
+            .iter()
+            .find(|entry| entry.id == model.model)?
+            .metadata
+            .image_input
+    }
+
     pub fn catalog_scope(&self, source: &Path, service: &str, scope: &CatalogScope) -> String {
         let mut context = digest::Context::new(&digest::SHA256);
         for bytes in [
@@ -253,5 +289,135 @@ mod field_issue_tests {
                     .is_err()
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod image_capability_tests {
+    use super::*;
+    use crate::{app_config::AppConfig, config_store::ConfigStore, model_runtime::ModelSnapshot};
+    use codebase_agent::Model;
+    use serde_json::json;
+    struct Key(&'static str);
+    impl crate::credentials::CredentialStore for Key {
+        fn read(&self, _: &str) -> Result<Option<String>, String> {
+            Ok(Some(self.0.into()))
+        }
+        fn create(&self, _: &str) -> Result<String, String> {
+            panic!("read-only")
+        }
+        fn delete(&self, _: &str) -> Result<(), String> {
+            panic!("read-only")
+        }
+    }
+    #[test]
+    fn image_facts_share_exact_scope_and_one_frozen_runtime_projection() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let document = json!({"models":{"default_profile":"p","services":{"s":{
+            "backend":"openai_sdk", "auth":{"type":"local_credential","reference":"fixture"}}},
+            "profiles":{"p":{"service":"s","model":"gpt-4.1","protocol":"responses", "context_window_tokens":65536,"max_output_tokens":1024,"output_reserve_tokens":1024,"compact_threshold_tokens":49152}}}});
+        std::fs::write(&path, document.to_string()).unwrap();
+        let settings = AppConfig::parse_text(&document.to_string()).unwrap();
+        let model = settings
+            .resolve_model(Some("p"))
+            .unwrap()
+            .with_config_source(&path);
+        // Metadata projection has no vault argument and does not prepare credentials.
+        let pending = crate::model_management::desktop_working_model(&model);
+        assert_eq!(pending["userImagesPending"], true);
+        assert_ne!(pending["userImages"], true);
+        let keys = Key("synthetic-never-sent");
+        let scope = CatalogScope::of(model.access_settings().0, &keys).unwrap();
+        let mut memory = ModelMemory::empty().unwrap();
+        memory.catalogs.insert(
+            "s".into(),
+            Catalog {
+                scope: memory.catalog_scope(&path, "s", &scope),
+                updated_at_unix_seconds: Some(123),
+                models: crate::model_catalog::parse(
+                    &json!({"data":[{"id":"gpt-4.1","input_modalities":["text"]}]}),
+                )
+                .unwrap(),
+            },
+        );
+        let denied = codebase_agent::ImageInputFormats::default();
+        assert_eq!(memory.image_input_for(&path, &model, &keys), Some(denied));
+        assert_eq!(memory.image_input_for(&path, &model, &Key("rotated")), None);
+        assert_eq!(
+            memory.image_input_for(&dir.path().join("other.json"), &model, &keys),
+            None
+        );
+        let mut other_service = model.clone();
+        other_service.service_id = "other".into();
+        assert_eq!(memory.image_input_for(&path, &other_service, &keys), None);
+        let mut proxy = document.clone();
+        proxy["models"]["services"]["s"]["base_url"] = json!("https://proxy.example/v1");
+        let proxy = AppConfig::parse_text(&proxy.to_string())
+            .unwrap()
+            .resolve_model(Some("p"))
+            .unwrap();
+        assert_eq!(memory.image_input_for(&path, &proxy, &keys), None);
+        let store = ConfigStore::new(&path, None).unwrap();
+        let base = store.load().unwrap();
+        store
+            .save_model_state(&base, None, &memory.encode().unwrap())
+            .unwrap();
+        let original_cache = memory.encode_cache().unwrap();
+        store
+            .save_model_cache(&base, None, &original_cache)
+            .unwrap();
+        struct CountKey(std::cell::Cell<usize>);
+        impl crate::credentials::CredentialStore for CountKey {
+            fn read(&self, _: &str) -> Result<Option<String>, String> {
+                self.0.set(self.0.get() + 1);
+                Ok(Some("synthetic-never-sent".into()))
+            }
+            fn create(&self, _: &str) -> Result<String, String> {
+                unreachable!()
+            }
+            fn delete(&self, _: &str) -> Result<(), String> {
+                unreachable!()
+            }
+        }
+        let one_key = CountKey(std::cell::Cell::new(0));
+        let snapshot = ModelSnapshot::prepare_with_credentials(model.clone(), &one_key).unwrap();
+        assert_eq!(
+            one_key.0.get(),
+            1,
+            "same existing auth resolution feeds transport and catalog scope"
+        );
+        let projection = crate::model_management::desktop_working_model(&snapshot.model);
+        assert_ne!(projection["userImages"], true);
+        assert!(!snapshot.config.supports_user_images());
+        assert!(!snapshot.config.supports_tool_images());
+        assert!(
+            !codebase_agent::ProductionModel::new(snapshot.config.clone()).supports_tool_images()
+        );
+        // The last successful scoped declaration stays authoritative without a new fetch.
+        let restored = store.desktop_model_memory().unwrap();
+        assert_eq!(restored.catalogs["s"].updated_at_unix_seconds, Some(123));
+        assert_eq!(restored.image_input_for(&path, &model, &keys), Some(denied));
+        // Missing metadata (including old cache) uses the shipped provider facts.
+        memory.catalogs.get_mut("s").unwrap().models[0]
+            .metadata
+            .image_input = None;
+        store
+            .save_model_cache(
+                &base,
+                Some(&original_cache),
+                &memory.encode_cache().unwrap(),
+            )
+            .unwrap();
+        let next = ModelSnapshot::prepare_with_credentials(model, &keys).unwrap();
+        assert!(next.config.supports_user_images() && next.config.supports_tool_images());
+        assert_eq!(
+            crate::model_management::desktop_working_model(&next.model)["userImages"],
+            true
+        );
+        assert!(
+            !snapshot.config.supports_user_images(),
+            "previous prepared turn stays frozen"
+        );
     }
 }

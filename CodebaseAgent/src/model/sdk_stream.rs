@@ -35,25 +35,11 @@ pub(super) fn request_body(
     Ok(body)
 }
 
-pub(super) fn supports_user_images(config: &ConfiguredModelConfig, provider: SdkProvider) -> bool {
-    super::ProductionModelConfig::supports_user_image_route(
-        provider,
-        config.protocol,
-        &config.base_url,
-        &config.model_name,
-    )
+pub(super) fn supports_user_images(config: &ConfiguredModelConfig, _provider: SdkProvider) -> bool {
+    config.image_capabilities.user()
 }
-
-/// A fixed provider, exact normalized route and known model are all required.
-/// Neither a compatible endpoint nor an arbitrary model family prefix is proof.
-pub(super) fn supports_mcp_images(config: &ConfiguredModelConfig, provider: SdkProvider) -> bool {
-    provider == SdkProvider::OpenAI
-        && config.protocol == ModelProtocol::Responses
-        && config.base_url == "https://api.openai.com/v1/"
-        && matches!(
-            config.model_name.as_str(),
-            "gpt-6.2-astra" | "gpt-6.2-sol" | "gpt-5.4"
-        )
+pub(super) fn supports_mcp_images(config: &ConfiguredModelConfig, _provider: SdkProvider) -> bool {
+    config.image_capabilities.tool()
 }
 
 pub(super) fn estimate_request_tokens(

@@ -37,6 +37,10 @@ const copy: Record<string, readonly [string, string]> = {
     "The model service rejected the selected reasoning level. Check the settings.",
     "模型服務未接受目前的思考等級，請檢查設定。",
   ],
+  "当前模型不支持这些图片，本次未发送到模型服务；图片仍保留在草稿。": [
+    "The current model cannot accept these images. Nothing was sent to the model service; the images remain in the draft.",
+    "目前模型不支援這些圖片，本次未傳送至模型服務；圖片仍保留在草稿。",
+  ],
   "模型服务拒绝了本次请求。请检查模型配置或调整输入。": [
     "The model service rejected this request. Check the model settings or adjust the input.",
     "模型服務拒絕了這次請求，請檢查模型設定或調整輸入。",

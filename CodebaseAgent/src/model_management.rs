@@ -287,15 +287,13 @@ pub(crate) fn desktop_working_model(model: &ResolvedModel) -> serde_json::Value 
         "name": model.display_name,
         "reasoning": model.reasoning,
     });
-    if model.backend().provider().is_some_and(|provider| {
-        codebase_agent::ProductionModelConfig::supports_user_image_route(
-            provider,
-            model.access_settings().1,
-            model.endpoint(),
-            &model.model,
-        )
-    }) {
-        value["userImages"] = serde_json::Value::Bool(true);
+    if model.image_capabilities().user() {
+        let field = if model.image_capability_prepared() {
+            "userImages"
+        } else {
+            "userImagesPending"
+        };
+        value[field] = serde_json::Value::Bool(true);
     }
     value
 }
@@ -449,9 +447,7 @@ impl ModelManagement {
         self.config()?
             .resolve_model_text(Some(id))
             .map_err(Text::from)
-            .map(|model| {
-                model.with_accounts_root(crate::siwc_management::accounts_root(self.store.path()))
-            })
+            .map(|model| model.with_config_source(self.store.path()))
             .map(|model| apply_debug_model(model, self.debug_compact))
     }
 
@@ -568,9 +564,7 @@ impl ModelManagement {
                 self.guard_account_access(&model).map_err(|error| error)?;
                 Ok(model)
             })
-            .map(|model| {
-                model.with_accounts_root(crate::siwc_management::accounts_root(self.store.path()))
-            })
+            .map(|model| model.with_config_source(self.store.path()))
             .map(|model| apply_debug_model(model, self.debug_compact))
     }
     fn remembered_policy(
@@ -1163,11 +1157,7 @@ impl ModelManagement {
                         )
                     })?
                     .resolve_model_text(Some(&profile_id))
-                    .map(|model| {
-                        model.with_accounts_root(crate::siwc_management::accounts_root(
-                            self.store.path(),
-                        ))
-                    })
+                    .map(|model| model.with_config_source(self.store.path()))
                     .map_err(|_| {
                         ManagementError::failure(
                             ManagementErrorKind::InvalidConfiguration,

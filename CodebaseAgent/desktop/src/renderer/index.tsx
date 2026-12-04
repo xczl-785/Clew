@@ -565,7 +565,9 @@ function Conversation({
     imageRows.length > 0 &&
     (running ||
       imageRows.some((row) => row.status !== "ready") ||
-      (!!imageModel && imageModel.userImages !== true));
+      (!!imageModel &&
+        imageModel.userImages !== true &&
+        imageModel.userImagesPending !== true));
   const [imageDrag, setImageDrag] = useState(false);
   const imageInputDisabled =
     !project || lockedHistory || running || waiting || historyBusy;
@@ -1375,7 +1377,10 @@ function Conversation({
                   disabled={waiting}
                 />
                 {imageRows.length > 0 &&
-                  (running || (!!imageModel && !imageModel.userImages)) && (
+                  (running ||
+                    (!!imageModel &&
+                      !imageModel.userImages &&
+                      !imageModel.userImagesPending)) && (
                     <p className="image-note" role="status">
                       {running
                         ? translate(
@@ -1646,7 +1651,9 @@ function Conversation({
                           title={activePhase}
                         >
                           <span aria-hidden="true" />
-                          <span className="compose-phase-text">{activePhase}</span>
+                          <span className="compose-phase-text">
+                            {activePhase}
+                          </span>
                         </span>
                       )}
                     </>
@@ -1758,8 +1765,7 @@ function App() {
   const setCatalogNotice = (
     text: string,
     lifetime: ToastNotice["lifetime"] = "transient",
-  ) =>
-    updateCatalogNotice(text ? toastNotice(text, lifetime) : null);
+  ) => updateCatalogNotice(text ? toastNotice(text, lifetime) : null);
   const [notificationOpen, setNotificationOpen] =
     useState<NotificationTarget | null>(null);
   const lastNotificationOpen = useRef<NotificationTarget | null>(null),
@@ -3412,7 +3418,11 @@ function App() {
         }
       }
       if (text !== undefined) {
-        if (hasImages && submissionModel?.userImages !== true)
+        if (
+          hasImages &&
+          submissionModel?.userImages !== true &&
+          submissionModel?.userImagesPending !== true
+        )
           throw Error(
             translate(
               "此模型尚未支持用户图片。请切换模型，或移除图片后发送文字。",

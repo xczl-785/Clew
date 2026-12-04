@@ -88,6 +88,8 @@ bin_dir=$(cd -- "$install_root/bin" && pwd -P)
 destination="$bin_dir/codebase-agent"
 if [[ -d "$destination" ]]; then installer_text destination-directory "path=$destination" >&2; printf '\n' >&2; exit 1; fi
 # Ship bundled patch attribution before replacing the application binary.
+mkdir -p -- "$bin_dir/licenses/models-dev"
+cp -- "$source_root/third_party/models-dev/LICENSE" "$source_root/third_party/models-dev/provenance.json" "$bin_dir/licenses/models-dev/"
 patch_notice_destination="$bin_dir/licenses/coding-patch"
 mkdir -p -- "$patch_notice_destination"
 for notice in "${patch_notices[@]}"; do

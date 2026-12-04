@@ -294,9 +294,57 @@ pub(crate) struct ResolvedModel {
     wait_notice_seconds: u64,
     request_deadline_seconds: u64,
     accounts_root: Option<std::path::PathBuf>,
+    image_source: Option<std::path::PathBuf>,
+    image_prepared: bool,
+    image_input: Option<codebase_agent::ImageInputFormats>,
 }
 
 impl ResolvedModel {
+    pub(crate) fn with_config_source(mut self, source: &std::path::Path) -> Self {
+        self.accounts_root = Some(crate::siwc_management::accounts_root(source));
+        self.image_source = Some(source.to_owned());
+        self
+    }
+    fn image_input_with_auth(
+        &self,
+        auth: &codebase_agent::ModelAuth,
+    ) -> Option<codebase_agent::ImageInputFormats> {
+        if self.backend() != ServiceBackend::OpenaiSdk {
+            return None;
+        }
+        let source = self.image_source.as_ref()?;
+        let memory = crate::config_store::ConfigStore::new(source, None)
+            .ok()?
+            .desktop_model_memory()?;
+        let scope = crate::model_catalog::CatalogScope {
+            backend: self.backend(),
+            endpoint: self.endpoint().into(),
+            auth_source: self.service.auth.clone(),
+            auth: auth.clone(),
+            accounts_root: None,
+        };
+        memory.image_input_for_scope(source, self, &scope)
+    }
+    pub(crate) fn with_prepared_image_input(
+        mut self,
+        input: Option<codebase_agent::ImageInputFormats>,
+    ) -> Self {
+        self.image_input = input;
+        self.image_prepared = true;
+        self
+    }
+    pub(crate) fn image_capability_prepared(&self) -> bool {
+        self.image_prepared
+    }
+    pub(crate) fn image_capabilities(&self) -> codebase_agent::ImageCapabilities {
+        codebase_agent::ImageCapabilities::resolve(
+            self.backend().provider(),
+            self.protocol,
+            self.endpoint(),
+            &self.model,
+            self.image_input,
+        )
+    }
     pub(crate) fn with_accounts_root(mut self, root: std::path::PathBuf) -> Self {
         self.accounts_root = Some(root);
         self
@@ -350,6 +398,7 @@ impl ResolvedModel {
             && self.service.effective_url() == other.service.effective_url()
             && self.service.auth == other.service.auth
             && self.accounts_root == other.accounts_root
+            && self.image_input == other.image_input
             && self.service.extra_body == other.service.extra_body
             && self.context_window_tokens == other.context_window_tokens
             && self.max_output_tokens == other.max_output_tokens
@@ -448,6 +497,7 @@ impl ResolvedModel {
             .map_err(|error| Text::from(messages::config_model_invalid(error)));
         }
         let auth = self.resolve_auth_text(credentials)?;
+        let image_input = self.image_input_with_auth(&auth);
         codebase_agent::ConfiguredModelConfig::new(
             self.model.clone(),
             self.service.effective_url().to_owned(),
@@ -457,7 +507,11 @@ impl ResolvedModel {
             self.max_output_tokens,
             self.service.extra_body.clone(),
         )
-        .map(|config| config.with_protocol(self.protocol))
+        .map(|config| {
+            config
+                .with_protocol(self.protocol)
+                .with_image_input(image_input)
+        })
         .map_err(|error| Text::from(messages::config_model_invalid(format!("{error:?}"))))
         .and_then(|config| {
             config
@@ -940,6 +994,9 @@ impl AppConfig {
                 wait_notice_seconds: profile.wait_notice_seconds,
                 request_deadline_seconds: profile.request_deadline_seconds,
                 accounts_root: None,
+                image_source: None,
+                image_input: None,
+                image_prepared: false,
             });
         }
         Err(messages::config_no_default().into())

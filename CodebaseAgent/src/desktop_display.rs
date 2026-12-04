@@ -23,7 +23,7 @@ pub struct DesktopDisplay {
 }
 struct ManualDesktopInput {
     id: String,
-    supports_tool_images: bool,
+    supports_tool_images: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 pub struct DesktopRequest {
     pub id: u64,
@@ -213,6 +213,18 @@ impl DesktopDisplay {
         input_id: Option<String>,
         supports_tool_images: bool,
     ) {
+        self.set_manual_input_with_image_capability(
+            input_id,
+            Arc::new(move || supports_tool_images),
+        );
+    }
+    /// Read the already prepared turn snapshot, not a Start-time cached bool or
+    /// fresh directory data. This projection never authorizes a browser target.
+    pub fn set_manual_input_with_image_capability(
+        &self,
+        input_id: Option<String>,
+        supports_tool_images: Arc<dyn Fn() -> bool + Send + Sync>,
+    ) {
         *self.manual_input.lock().unwrap() = input_id.map(|id| ManualDesktopInput {
             id,
             supports_tool_images,
@@ -230,7 +242,7 @@ impl DesktopDisplay {
             .lock()
             .unwrap()
             .as_ref()
-            .is_some_and(|input| input.supports_tool_images)
+            .is_some_and(|input| (input.supports_tool_images)())
     }
     pub fn browser_spec(&self) -> Option<ToolSpec> {
         (self.available() && self.manual_input().is_some()).then(|| {
@@ -653,6 +665,28 @@ fn failed(code: &'static str) -> ToolResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn capture_projection_reads_prepared_model_not_the_start_time_value() {
+        let (desktop, _requests) = DesktopDisplay::channel();
+        desktop.enable();
+        let prepared = Arc::new(AtomicBool::new(false));
+        let current = prepared.clone();
+        desktop.set_manual_input_with_image_capability(
+            Some("manual".into()),
+            Arc::new(move || current.load(Ordering::Acquire)),
+        );
+        assert!(!desktop.can_capture());
+        prepared.store(true, Ordering::Release);
+        assert!(desktop.can_capture());
+        assert!(format!("{:?}", desktop.browser_spec()).contains("\"screenshot\""));
+        prepared.store(false, Ordering::Release);
+        assert!(!desktop.can_capture());
+        assert!(!format!("{:?}", desktop.browser_spec()).contains("\"screenshot\""));
+        desktop.set_manual_input(None);
+        prepared.store(true, Ordering::Release);
+        assert!(!desktop.can_capture());
+        assert!(desktop.browser_spec().is_none());
+    }
     #[test]
     fn browser_capture_requires_a_compatible_manual_turn_and_private_valid_png() {
         let (desktop, _requests) = DesktopDisplay::channel();

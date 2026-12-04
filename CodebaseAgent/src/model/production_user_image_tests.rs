@@ -269,13 +269,16 @@ fn actual_serialized_user_image_request_has_a_wire_byte_cap() {
 }
 
 #[test]
-fn user_image_transport_does_not_grant_mcp_image_capability() {
-    // A normalized user route may have a redirect-safe client without satisfying
-    // the legacy, exact MCP predicate. Capabilities are not inferred from a client.
-    let mut cfg = config();
-    cfg.transport.base_url = "https://API.OPENAI.COM:443/v1".into();
-    assert!(ProductionModelConfig::Sdk(cfg.clone()).supports_user_images());
-    assert!(!sdk_stream::supports_mcp_images(
+fn format_evidence_is_shared_but_user_and_tool_roles_are_distinct() {
+    let mut transport = config().transport;
+    transport.base_url = "https://API.OPENAI.COM:443/v1".into();
+    transport = transport.with_image_input(Some(super::super::ImageInputFormats {
+        png: true,
+        jpeg: false,
+    }));
+    let cfg = SdkModelConfig::new(SdkProvider::OpenAI, transport).unwrap();
+    assert!(!ProductionModelConfig::Sdk(cfg.clone()).supports_user_images());
+    assert!(sdk_stream::supports_mcp_images(
         &cfg.transport,
         cfg.provider
     ));
@@ -285,8 +288,8 @@ fn user_image_transport_does_not_grant_mcp_image_capability() {
         false,
         reqwest::Url::parse("http://127.0.0.1:1/").unwrap(),
     ));
-    assert!(model.supports_user_images());
-    assert!(!model.supports_tool_images());
+    assert!(!model.supports_user_images());
+    assert!(model.supports_tool_images());
 }
 
 #[tokio::test]
@@ -337,4 +340,22 @@ async fn redirect_cannot_forward_user_image_body() {
     );
     assert!(!error.is_retryable());
     assert!(!format!("{error:?}").contains("data:image"));
+}
+
+#[test]
+fn image_capability_comes_from_exact_provider_metadata_not_three_model_names() {
+    assert!(ProductionModelConfig::supports_user_image_route(
+        SdkProvider::OpenAI,
+        ModelProtocol::Responses,
+        "https://api.openai.com/v1",
+        "gpt-4.1"
+    ));
+    for model in ["not-in-catalog", "gpt-3.5-turbo", "gpt-4.1-proxy"] {
+        assert!(!ProductionModelConfig::supports_user_image_route(
+            SdkProvider::OpenAI,
+            ModelProtocol::Responses,
+            "https://api.openai.com/v1",
+            model
+        ));
+    }
 }

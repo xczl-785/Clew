@@ -97,7 +97,12 @@ impl SubagentSession {
         // Keep the child's explicit working policy while resolving its current service.
         let model = settings
             .resolve_model_with_reasoning(&saved.profile_name, &saved.reasoning)
-            .map(|model| model.with_accounts_root(accounts_root))
+            .map(|model| {
+                self.factory
+                    .lock()
+                    .unwrap()
+                    .bind_model_source(model.with_accounts_root(accounts_root))
+            })
             .and_then(|model| {
                 ModelSnapshot::prepare(model).map_err(|text| {
                     codebase_agent::i18n::LocaleSnapshot::new("en")

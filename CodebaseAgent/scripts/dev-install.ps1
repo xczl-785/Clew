@@ -44,7 +44,6 @@ $mxcNotices = @('LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md', 'licenses', 'docs
 $patchRoot = Join-Path $sourceRoot 'crates/coding-patch'
 $patchNotices = @('LICENSE', 'NOTICE', 'UPSTREAM.md')
 $patchNoticeDestination = Join-Path $binDir 'licenses/coding-patch'
-
 function Remove-InstallerDirectory([string]$Path) {
     # Only delete this installer's generated staging/backup directories.
     $resolved = [IO.Path]::GetFullPath($Path)
@@ -108,6 +107,11 @@ try {
             Get-ChildItem -LiteralPath (Join-Path $sourceRoot ('licenses/' + $webDependency)) -File | ForEach-Object {
                 [IO.File]::Copy($_.FullName, (Join-Path $webNoticeDestination $_.Name), $true)
             }
+        }
+        $modelFactsNoticeDestination = Join-Path $binDir 'licenses/models-dev'
+        [IO.Directory]::CreateDirectory($modelFactsNoticeDestination) | Out-Null
+        foreach ($name in @('LICENSE', 'provenance.json')) {
+            [IO.File]::Copy((Join-Path $sourceRoot ('third_party/models-dev/' + $name)), (Join-Path $modelFactsNoticeDestination $name), $true)
         }
         [IO.File]::Copy($artifact, $staged, $false)
         [IO.Directory]::CreateDirectory($mxcStaged) | Out-Null

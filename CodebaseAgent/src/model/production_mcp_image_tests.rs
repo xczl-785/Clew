@@ -83,14 +83,15 @@ fn history() -> ModelRequest {
 }
 
 #[test]
-fn model_capability_requires_normalized_fixed_openai_responses_and_exact_alias() {
+fn model_capability_requires_normalized_fixed_openai_responses_and_exact_catalog_id() {
     use super::super::ReasoningPolicy;
     let official = SdkProvider::OpenAI.endpoint();
     for (model, base, expected) in [
         ("gpt-6.2-astra", official, true),
         ("gpt-6.2-sol", official, true),
         ("gpt-5.4", "https://API.OPENAI.COM:443/v1", true),
-        ("gpt-5.4-2026-03-05", official, false),
+        ("gpt-4.1", official, true),
+        ("future-unknown-model", official, false),
         ("openai::gpt-5.4", official, false),
         ("gpt-5.4", "https://api.openai.com.evil.invalid/v1/", false),
         ("gpt-5.4", "https://api.openai.com:8443/v1/", false),
@@ -99,7 +100,12 @@ fn model_capability_requires_normalized_fixed_openai_responses_and_exact_alias()
     ] {
         assert_eq!(
             sdk_stream::supports_mcp_images(
-                &transport(model, base, ReasoningPolicy::ServiceDefault),
+                &SdkModelConfig::new(
+                    SdkProvider::OpenAI,
+                    transport(model, base, ReasoningPolicy::ServiceDefault)
+                )
+                .unwrap()
+                .transport,
                 SdkProvider::OpenAI
             ),
             expected,

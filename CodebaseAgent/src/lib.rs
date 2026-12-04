@@ -63,13 +63,13 @@ pub use history::{
     ResponsesReplayScope, ResponsesReplyState,
 };
 pub use model::{
-    ConfiguredModel, ConfiguredModelConfig, ConfiguredModelConfigError, Model, ModelAuth,
-    ModelContentObserver, ModelContentUpdate, ModelError, ModelErrorKind, ModelErrorReason,
-    ModelFailureFacts, ModelProcessMessage, ModelProtocol, ModelRequest, ModelResponse,
-    ModelSample, ModelTransportKind, ProductionModel, ProductionModelConfig, ReasoningDeclaration,
-    ReasoningOptions, ReasoningPolicy, SdkModelConfig, SdkProvider, SiwcModel, SiwcModelConfig,
-    TokenUsage, ToolCallBatch, ToolCallBatchError, ToolCallIntent, accept_responses_reply,
-    replay_responses_history,
+    ConfiguredModel, ConfiguredModelConfig, ConfiguredModelConfigError, ImageCapabilities,
+    ImageInputFormats, Model, ModelAuth, ModelContentObserver, ModelContentUpdate, ModelError,
+    ModelErrorKind, ModelErrorReason, ModelFailureFacts, ModelProcessMessage, ModelProtocol,
+    ModelRequest, ModelResponse, ModelSample, ModelTransportKind, ProductionModel,
+    ProductionModelConfig, ReasoningDeclaration, ReasoningOptions, ReasoningPolicy, SdkModelConfig,
+    SdkProvider, SiwcModel, SiwcModelConfig, TokenUsage, ToolCallBatch, ToolCallBatchError,
+    ToolCallIntent, accept_responses_reply, replay_responses_history,
 };
 pub use repository::{
     RepositoryBinding, RepositoryEntry, RepositoryEntryKind, RepositoryError, RepositoryFile,

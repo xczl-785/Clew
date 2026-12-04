@@ -759,7 +759,13 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
                     }
                 });
             let model = match resolved
-                .map(|model| model.with_accounts_root(accounts_root))
+                .map(|model| {
+                    session
+                        .factory
+                        .lock()
+                        .unwrap()
+                        .bind_model_source(model.with_accounts_root(accounts_root))
+                })
                 .and_then(ModelSnapshot::prepare)
             {
                 Ok(model) => model,

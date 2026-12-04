@@ -63,7 +63,7 @@ impl TurnModelSource {
         };
         let model = settings
             .resolve_model_with_reasoning_text(&self.profile, &reasoning)?
-            .with_accounts_root(crate::siwc_management::accounts_root(&self.path));
+            .with_config_source(&self.path);
         let model = crate::apply_debug_model(model, self.debug_compact);
         let snapshot = ModelSnapshot::prepare_with_credentials(model, credentials)?;
         self.file_reasoning = Some(file_reasoning);
@@ -135,7 +135,7 @@ pub(crate) fn resolve_downshift_source(
     let model = settings
         .resolve_model_with_reasoning_text(&old.model.profile_name, &old.model.reasoning)
         .ok()?
-        .with_accounts_root(crate::siwc_management::accounts_root(path));
+        .with_config_source(path);
     let model = crate::apply_debug_model(model, debug_compact);
     // SIWC may need to refresh/renew a protected account session. That is
     // deliberately not part of the automatic, single-call API-key path.

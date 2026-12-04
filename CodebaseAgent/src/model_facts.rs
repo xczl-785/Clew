@@ -66,6 +66,9 @@ impl Evidence {
 #[serde(default)]
 pub(crate) struct ModelMetadata {
     pub text_input: Evidence,
+    /// Only an actual input-modalities field, not inferred from the model name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_input: Option<codebase_agent::ImageInputFormats>,
     pub text_output: Evidence,
     pub tools: Evidence,
     pub thinking: Evidence,

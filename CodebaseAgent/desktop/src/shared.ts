@@ -81,6 +81,8 @@ export type WorkingModel = {
   name: string;
   reasoning: WorkingReasoning;
   userImages?: true;
+  /** Offline candidate only. Never permission to send before openSession preparation. */
+  userImagesPending?: true;
 };
 export type ImageDraftScope = { projectId: string; threadId?: string };
 export type ImageAttachmentRef = {

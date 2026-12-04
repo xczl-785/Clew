@@ -114,5 +114,9 @@ for (const root of [...roots].sort()) {
         (await readFile(path.join(root, n), "utf8")),
     );
 }
+notices.push(
+  "=== models.dev (offline official OpenAI model facts) ===\n" +
+    (await readFile("../third_party/models-dev/LICENSE", "utf8")),
+);
 await writeFile("dist/THIRD-PARTY-NOTICES.txt", notices.join("\n\n"));
 await writeFile("dist/renderer/index.html", html);

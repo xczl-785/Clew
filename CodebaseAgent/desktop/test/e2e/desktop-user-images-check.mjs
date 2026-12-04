@@ -24,6 +24,7 @@ const option = (name) => {
   return at < 0 ? undefined : process.argv[at + 1];
 };
 const fixtureBin = option("--fixture-sidecar");
+const fixtureModel = option("--model") ?? "gpt-5.4";
 assert(
   path.isAbsolute(fixtureBin ?? ""),
   "explicit --fixture-sidecar required",
@@ -77,6 +78,117 @@ const observations = [],
   results = [],
   errors = [];
 let failure = null;
+// Same production tool-image path, but only a synthetic ordinary local preview.
+const guest = createServer((_req, res) => {
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.end(
+    "<title>Image capability fixture</title><style>html,body{margin:0;background:rgb(220,10,0)}</style><main>Anonymous local preview</main>",
+  );
+});
+await new Promise((r) => guest.listen(0, "127.0.0.1", r));
+const guestOrigin = `http://127.0.0.1:${guest.address().port}`;
+const captureQuestion = "QA capture this ordinary preview " + guestOrigin;
+let captureStep = 0,
+  captureTab,
+  receivedCapture = false;
+async function captureOutput(body) {
+  const spec = body.tools.find((t) => t.name === "browser_control");
+  assert(spec.parameters.properties.action.enum.includes("screenshot"));
+  const outputs = body.input.filter((x) => x.type === "function_call_output");
+  const last = outputs.at(-1);
+  const receipt =
+    last &&
+    (typeof last.output === "string"
+      ? JSON.parse(last.output)
+      : JSON.parse(last.output.find((x) => x.type === "input_text").text));
+  let name, args;
+  if (captureStep === 0) {
+    name = "open_in_cba";
+    args = { kind: "web", url: guestOrigin + "/", presentation: "show" };
+  } else if (captureStep === 1) {
+    assert.equal(receipt.panel_visible, true);
+    captureTab = receipt.tab_id;
+    await until(
+      () =>
+        app.evaluate(
+          ({ webContents }, url) =>
+            webContents
+              .getAllWebContents()
+              .some((w) => w.getURL() === url && !w.isLoading()),
+          guestOrigin + "/",
+        ),
+      "real Guest ready",
+    );
+    name = "browser_control";
+    args = { action: "observe", tab: captureTab };
+  } else if (captureStep === 2) {
+    assert.equal(receipt.status, "observed");
+    name = "browser_control";
+    args = { action: "screenshot" };
+  } else {
+    assert.equal(receipt.status, "captured");
+    const images = last.output.filter((x) => x.type === "input_image");
+    assert.equal(images.length, 1);
+    assert.match(images[0].image_url, /^data:image\/png;base64,/);
+    const pixels = await app.evaluate(({ nativeImage }, url) => {
+      const image = nativeImage.createFromDataURL(url),
+        bytes = image.toBitmap();
+      return {
+        size: image.getSize(),
+        center: [
+          ...bytes.subarray(
+            Math.floor(image.getSize().height / 2) * image.getSize().width * 4 +
+              Math.floor(image.getSize().width / 2) * 4,
+            Math.floor(image.getSize().height / 2) * image.getSize().width * 4 +
+              Math.floor(image.getSize().width / 2) * 4 +
+              4,
+          ),
+        ],
+      };
+    }, images[0].image_url);
+    assert(pixels.size.width > 0 && pixels.size.height > 0);
+    // Native capture color management is not an exact CSS-byte round trip.
+    assert(
+      pixels.center[2] > pixels.center[0] + 100 &&
+        pixels.center[2] > pixels.center[1] + 100,
+    );
+    assert.equal(pixels.center[3], 255);
+    const viewport = await app.evaluate(({ BrowserWindow }, url) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      return win.contentView.children
+        .find((v) => v.webContents?.getURL() === url)
+        .getBounds();
+    }, guestOrigin + "/");
+    assert(
+      Math.abs(
+        pixels.size.width / pixels.size.height -
+          viewport.width / viewport.height,
+      ) < 0.02,
+    );
+    assert(pixels.size.width <= 1024 && pixels.size.height <= 1024);
+    assert(
+      !body.input.some(
+        (x) =>
+          x.role === "user" &&
+          Array.isArray(x.content) &&
+          x.content.some((p) => p.type === "input_image"),
+      ),
+    );
+    receivedCapture = true;
+    return null;
+  }
+  captureStep++;
+  return [
+    {
+      type: "function_call",
+      id: "fc-capture-" + captureStep,
+      call_id: "capture-" + captureStep,
+      status: "completed",
+      name,
+      arguments: JSON.stringify(args),
+    },
+  ];
+}
 const response = createServer(async (req, res) => {
   try {
     assert.equal(req.socket.remoteAddress, "127.0.0.1");
@@ -94,7 +206,7 @@ const response = createServer(async (req, res) => {
       chunks.push(chunk);
     }
     const body = JSON.parse(Buffer.concat(chunks).toString());
-    assert.equal(body.model, "gpt-5.4");
+    assert.equal(body.model, fixtureModel);
     const parts = (body.input ?? []).flatMap((item) =>
       Array.isArray(item.content) ? item.content : [],
     );
@@ -142,7 +254,7 @@ const response = createServer(async (req, res) => {
     const answer = compact
       ? "Checkpoint: synthetic image test completed. Preserve future user instructions."
       : `Image fixture response ${observations.length}.`;
-    const output = [
+    let output = [
       {
         id: "message-" + observations.length,
         type: "message",
@@ -151,18 +263,22 @@ const response = createServer(async (req, res) => {
         content: [{ type: "output_text", text: answer, annotations: [] }],
       },
     ];
+    const capture =
+      texts.at(-1) === captureQuestion ? await captureOutput(body) : null;
+    if (capture) output = capture;
     res.writeHead(200, { "Content-Type": "text/event-stream" });
-    res.write(
-      "data: " +
-        JSON.stringify({
-          type: "response.output_text.delta",
-          output_index: 0,
-          content_index: 0,
-          item_id: output[0].id,
-          delta: answer,
-        }) +
-        "\n\n",
-    );
+    if (!capture)
+      res.write(
+        "data: " +
+          JSON.stringify({
+            type: "response.output_text.delta",
+            output_index: 0,
+            content_index: 0,
+            item_id: output[0].id,
+            delta: answer,
+          }) +
+          "\n\n",
+      );
     res.end(
       "data: " +
         JSON.stringify({
@@ -170,7 +286,7 @@ const response = createServer(async (req, res) => {
           response: {
             id: "response-" + observations.length,
             status: "completed",
-            model: "gpt-5.4",
+            model: fixtureModel,
             output,
             usage: { input_tokens: 100, output_tokens: 20, total_tokens: 120 },
           },
@@ -179,6 +295,7 @@ const response = createServer(async (req, res) => {
     );
   } catch (e) {
     errors.push(e.message);
+    console.error("fixture request failed", e);
     if (!res.headersSent) res.writeHead(500);
     res.end();
   }
@@ -198,7 +315,7 @@ const cfg = {
     profiles: {
       fixture: {
         service: "openai",
-        model: "gpt-5.4",
+        model: fixtureModel,
         protocol: "responses",
         context_window_tokens: 65536,
         max_output_tokens: 1024,
@@ -255,6 +372,7 @@ const launch = async () => {
       ...f.env,
       CBA_QA_OPENAI_KEY: "cba-image-fixture-not-a-secret",
       CBA_IMAGES_QA_LOOPBACK_BASE: sdkBase,
+      CBA_QA_CONTROL_FOREGROUND: "1",
     },
     cwd: f.repo,
     timeout: 25000,
@@ -864,6 +982,18 @@ try {
   mark(
     "cold reopen with one missing blob retains text/draft and unaffected image; all viewing and failures send zero model requests",
   );
+  await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    win.setContentSize(1320, 840);
+    win.isFocused = () => true;
+  });
+  await input().fill("");
+  await sendText(captureQuestion);
+  await until(() => receivedCapture, "received actual tool PNG");
+  await endTurn(observations.length);
+  mark(
+    "same resolved model accepts real Guest PNG in original function_call_output, not user-image content",
+  );
   assert.deepEqual(errors, []);
   await writeFile(
     path.join(artifacts, "results.json"),
@@ -888,6 +1018,8 @@ try {
   if (app) {
     await app.close().catch(() => {});
   }
+  guest.closeAllConnections?.();
+  await new Promise((resolve) => guest.close(resolve));
   response.closeAllConnections?.();
   await new Promise((resolve) => response.close(resolve));
   // Only this synthetic fixture remains for evidence review; no user paths were read.

@@ -30,6 +30,9 @@ const workingModel = (raw: unknown): WorkingModel | undefined => {
     model: raw.model,
     name: raw.name,
     ...(raw.userImages === true ? { userImages: true as const } : {}),
+    ...(raw.userImagesPending === true && raw.userImages !== true
+      ? { userImagesPending: true as const }
+      : {}),
     reasoning: { mode, ...(effort ? { effort } : {}) },
   };
 };

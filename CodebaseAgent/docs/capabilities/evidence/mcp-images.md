@@ -1,3 +1,5 @@
+> 更新：图片 gate 已改为[共享能力解析](../../practice/image-capability-resolution.md)，以下为原 MCP 管道交付证据；原三型号边界不再是现行完整支持范围。
+
 # 通用 MCP：类型化 PNG 结果证据
 
 现行行为见 [MCP-008](../mcp-client.md#mcp-008-将-mcp-图片作为原工具结果送给已知模型)。与 [W4b 文本资源](mcp-resources.md) 为同一用户许可、会话及原 Call；没有另起图片读取入口。

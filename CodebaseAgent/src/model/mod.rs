@@ -10,6 +10,8 @@ use crate::tools::ToolSpec;
 mod chat;
 mod chat_wire;
 mod configured;
+mod image_capabilities;
+pub use image_capabilities::{ImageCapabilities, ImageInputFormats};
 mod failure_facts;
 pub(crate) mod history_projection;
 pub use failure_facts::{ModelFailureFacts, ModelTransportKind};
@@ -52,6 +54,7 @@ pub enum ModelErrorReason {
     ProviderResponseParse,
     HistoryProjectionInvalid,
     UnsupportedReasoningEffort,
+    UnsupportedUserImages,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -835,6 +838,7 @@ impl ModelErrorReason {
             Self::ProviderResponseParse => "provider_response_parse",
             Self::HistoryProjectionInvalid => "history_projection_invalid",
             Self::UnsupportedReasoningEffort => "unsupported_reasoning_effort",
+            Self::UnsupportedUserImages => "unsupported_user_images",
         }
     }
 }
