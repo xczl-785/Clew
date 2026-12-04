@@ -44,6 +44,7 @@ import {
   WorkspaceFileView,
   WorkspaceTree,
   type FileLineJump,
+  type SourcePreview,
   fileName,
   lineRange,
   useWorkspaceFileSearch,
@@ -219,7 +220,7 @@ export function useRightWorkspace(scope: string) {
     getPage: (owner: string, id: string) =>
       states.current[owner]?.items.find((p) => (p.tabId ?? p.id) === id),
     canManage,
-    canActivateLine: (page: Page, line: number) =>
+    canActivateSnapshotLine: (page: Page, line: number) =>
       page.kind === "external_file" &&
       page.snapshot.preview.kind === "text" &&
       !!lineRange(page.snapshot.preview.text, line),
@@ -298,31 +299,40 @@ export function useRightWorkspace(scope: string) {
         ...(changed && preserve ? { snapshot_preserved: true as const } : {}),
       };
     },
-    activate(owner: string, id: string, line?: number) {
+    activate(
+      owner: string,
+      id: string,
+      line?: number,
+      preparedPreview?: FileLineJump["preparedPreview"],
+    ) {
       const old = states.current[owner];
       const page = old?.items.find((p) => (p.tabId ?? p.id) === id);
       if (!page) return false;
+      const jump: FileLineJump | undefined =
+        line !== undefined &&
+        (page.kind === "file" || page.kind === "external_file")
+          ? { line, request: ++lineRequest.current, preparedPreview }
+          : undefined;
       update(
         (old) => ({
           ...old,
           active: page.id,
-          items:
-            line !== undefined && page.kind === "external_file"
-              ? old.items.map((item) =>
-                  item.id === page.id
-                    ? {
-                        ...page,
-                        jump: { line, request: ++lineRequest.current },
-                      }
-                    : item,
-                )
-              : old.items,
+          items: jump
+            ? old.items.map((item) =>
+                item.id === page.id
+                  ? {
+                      ...page,
+                      jump,
+                    }
+                  : item,
+              )
+            : old.items,
           passive: true,
           activation: old.activation + 1,
         }),
         owner,
       );
-      return true;
+      return jump ?? true;
     },
     reportContent(id: string, state: WorkspaceContentState, problem?: string) {
       update((old) => {
