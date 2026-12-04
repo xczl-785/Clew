@@ -293,7 +293,12 @@ try {
     const cards = right
       .locator(".right-workspace-launches")
       .getByRole("button");
-    assert.deepEqual(await cards.allTextContents(), ["文件", "终端", "浏览器"]);
+    assert.deepEqual(await cards.allTextContents(), [
+      "文件",
+      "终端",
+      "浏览器",
+      "外部文件…",
+    ]);
     await rb("浏览器").click();
     await address.waitFor();
     await tab(n, true).waitFor();
@@ -571,9 +576,17 @@ try {
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0].setContentSize(690, 820),
   );
+  await right.waitFor({ state: "hidden" });
+  await until(async () => !(await visible()), "resize auto-hides native guest");
+  const closeDrawer = page.getByRole("button", {
+    name: "关闭侧栏",
+    exact: true,
+  });
+  if (await closeDrawer.isVisible()) await closeDrawer.click();
+  await toggle.click();
   await until(
     () => right.evaluate((d) => d.matches(":modal")),
-    "native narrow modal",
+    "explicit native narrow modal",
   );
   await hostGeometry();
   await guestKey(a.id, "Escape");
@@ -615,6 +628,8 @@ try {
   assert.equal(await js(b.id, "typeof window.marker"), "undefined");
   await tab(1).click();
   assert.equal((await urlShows(origin + "/one")).id, a.id);
+  if (!(await by("new-thread").first().isVisible()))
+    await page.getByRole("button", { name: "切换侧栏", exact: true }).click();
   await by("new-thread").first().click();
   await right.waitFor({ state: "hidden" });
   await until(

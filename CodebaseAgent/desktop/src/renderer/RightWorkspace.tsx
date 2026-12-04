@@ -479,6 +479,8 @@ export function RightWorkspace({
   project,
   scope,
   open,
+  suspended,
+  narrow,
   modal,
   drawerOpen,
   conversationTitle,
@@ -493,6 +495,8 @@ export function RightWorkspace({
   project: Project;
   scope: string;
   open: boolean;
+  suspended: boolean;
+  narrow: boolean;
   modal: boolean;
   drawerOpen: boolean;
   conversationTitle: string;
@@ -506,6 +510,7 @@ export function RightWorkspace({
   const t = useI18n();
   const container = useRef<HTMLDialogElement>(null);
   const wasVisible = useRef(false);
+  const wasSuspended = useRef(false);
   const lastTab = useRef<string | undefined>(undefined);
   const wasExpanded = useRef(false);
   const lastActivation = useRef(-1);
@@ -589,6 +594,7 @@ export function RightWorkspace({
     const panel = container.current;
     if (!panel) return;
     if (!open) {
+      wasSuspended.current = suspended;
       const fromPanel = panel.contains(document.activeElement);
       if (panel.open) panel.close();
       if (wasVisible.current) returnTo(fromPanel);
@@ -596,13 +602,17 @@ export function RightWorkspace({
       wasExpanded.current = false;
       return;
     }
+    // Automatic width restoration is not a new user activation. Keep focus
+    // in the composer/settings/approval the user chose while this was hidden.
+    const restoring = wasSuspended.current && !narrow;
+    wasSuspended.current = false;
     const change = !panel.open || panel.matches(":modal") !== modal;
     if (change) {
       if (panel.open) panel.close();
       if (modal) panel.showModal();
       // Nonmodal split is already owned by the workbench. Do not invoke the
       // dialog's automatic focus algorithm while a tool preserves the composer.
-      else if (workspace.passive) panel.open = true;
+      else if (workspace.passive || restoring) panel.open = true;
       else panel.show();
     }
     const exiting = wasExpanded.current && !workspace.expanded;
@@ -618,7 +628,7 @@ export function RightWorkspace({
           ? ".right-workspace-expand"
           : '[role="tab"][aria-selected="true"]',
       );
-      if (!workspace.passive || modal || exiting)
+      if (!restoring && (!workspace.passive || modal || exiting))
         selected?.focus({ preventScroll: true });
       // Scroll the selected tab as a unit so its close button isn't clipped
       // by the horizontal rail when a second terminal opens in split view.
@@ -632,6 +642,8 @@ export function RightWorkspace({
     wasVisible.current = true;
   }, [
     open,
+    suspended,
+    narrow,
     modal,
     drawerOpen,
     returnTo,

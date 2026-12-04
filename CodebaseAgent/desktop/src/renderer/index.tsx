@@ -1758,6 +1758,7 @@ function App() {
     saveTail = useRef(Promise.resolve()),
     [reviews, setReviews] = useState(false),
     [rightScope, setRightScope] = useState(""),
+    [rightNarrowExplicit, setRightNarrowExplicit] = useState(false),
     [nav, openNav] = useState(() => window.innerWidth > 750),
     [dlg, dialog] = useState<
       | ""
@@ -1855,18 +1856,25 @@ function App() {
       v && !v.label && catalogTitle ? { ...v, label: catalogTitle } : v;
   const workspaceScope = p && v ? JSON.stringify([p.id, p.path, v.key]) : "";
   const workspace = useRightWorkspace(workspaceScope);
-  const rightOpen =
+  const rightRequested =
     reviews &&
     !!workspaceScope &&
     rightScope === workspaceScope &&
     workspace.items.length > 0;
   useEffect(() => {
-    if (reviews && !rightOpen) setReviews(false);
-  }, [reviews, rightOpen]);
+    if (reviews && !rightRequested) setReviews(false);
+  }, [reviews, rightRequested]);
   const narrowRight = useSyncExternalStore(
     subscribeRightViewport,
     isRightNarrow,
   );
+  // Resizing changes presentation, not the user's scoped open intent. A
+  // deliberate narrow-window open is allowed until the next wide→narrow cycle.
+  useLayoutEffect(() => {
+    if (!narrowRight) setRightNarrowExplicit(false);
+  }, [narrowRight]);
+  const rightSuspended = rightRequested && narrowRight && !rightNarrowExplicit;
+  const rightOpen = rightRequested && !rightSuspended;
   const rightExpanded = rightOpen && workspace.expanded;
   const rightModal = narrowRight && !rightExpanded;
   const rightReplacesChat = rightOpen && (rightModal || rightExpanded);
@@ -1936,6 +1944,7 @@ function App() {
           ? document.activeElement
           : null;
     setRightScope(workspaceScope);
+    setRightNarrowExplicit(isRightNarrow());
     setReviews(true);
   };
   const revealWorkspace = () => showWorkspace(false);
@@ -4553,6 +4562,8 @@ function App() {
           project={p}
           scope={workspaceScope}
           open={rightOpen}
+          suspended={rightSuspended}
+          narrow={narrowRight}
           modal={rightModal}
           drawerOpen={drawerOpen}
           conversationTitle={conversationTitle(

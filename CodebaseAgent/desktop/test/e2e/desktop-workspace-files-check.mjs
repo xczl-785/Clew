@@ -244,6 +244,13 @@ try {
       ),
   );
   await width(680, true);
+  await right().waitFor({ state: "hidden" });
+  const narrowDrawer = page.getByRole("button", {
+    name: "关闭侧栏",
+    exact: true,
+  });
+  if (await narrowDrawer.isVisible()) await narrowDrawer.click();
+  await openWorkspace();
   await rb("显示文件目录").click();
   await rb("返回预览").waitFor();
   assert.notEqual(await iconShape(rb("返回预览")), shape);
@@ -388,6 +395,13 @@ try {
     assert.equal(await active().getByText("outside the workspace").count(), 0);
   }
   await width(680, true);
+  await right().waitFor({ state: "hidden" });
+  const lineDrawer = page.getByRole("button", {
+    name: "关闭侧栏",
+    exact: true,
+  });
+  if (await lineDrawer.isVisible()) await lineDrawer.click();
+  await openWorkspace();
   await jump("notes/跳转 示例.md:30", "notes/跳转 示例.md");
   await assertLineVisible(30, "# 源码第 30 行");
   await shot("07-line-jump-narrow");
