@@ -383,7 +383,12 @@ export function workspaceMarkdownTarget(
   return components.join("/") || undefined;
 }
 
-export type FileLineJump = { line: number; request: number };
+export type SourcePreview = Extract<WorkspaceFilePreview, { text: string }>;
+export type FileLineJump = {
+  line: number;
+  request: number;
+  preparedPreview?: () => SourcePreview | undefined;
+};
 
 export function lineRange(text: string, line: number) {
   let start = 0;
@@ -403,16 +408,29 @@ function sourceLineScroll(viewport: HTMLDivElement, marker: HTMLSpanElement) {
     line.top - frame.top - Math.max(0, (frame.height - line.height) / 2);
 }
 
+export function sourceJumpVisible(request: number) {
+  const marker = document.querySelector(
+    `[data-testid="right-workspace"][open] [data-source-line-request="${request}"]`,
+  );
+  const viewport = marker?.closest(".workspace-file-scroll");
+  if (!marker || !viewport) return false;
+  const line = marker.getBoundingClientRect();
+  const frame = viewport.getBoundingClientRect();
+  return line.height > 0 && line.top < frame.bottom && line.bottom > frame.top;
+}
+
 function WorkspaceSourceText({
   text,
   line,
   range,
   marker,
+  request,
 }: {
   text: string;
   line?: number;
   range?: ReturnType<typeof lineRange>;
   marker: Ref<HTMLSpanElement>;
+  request?: number;
 }) {
   return (
     <pre
@@ -422,7 +440,11 @@ function WorkspaceSourceText({
       {line && range ? (
         <>
           {text.slice(0, range.start)}
-          <span ref={marker} data-source-line={line}>
+          <span
+            ref={marker}
+            data-source-line={line}
+            data-source-line-request={request}
+          >
             {text.slice(range.start, range.end)}
           </span>
           {text.slice(range.end)}
@@ -565,10 +587,19 @@ export function WorkspaceFileView({
   const t = useI18n();
   const id = useId();
   const { project, openFile } = tree;
-  const [entry, setEntry] = useState<WorkspaceFilePreview>();
-  const [issue, setIssue] = useState<unknown>();
+  const [loadedEntry, setEntry] = useState<WorkspaceFilePreview>();
+  const [loadIssue, setIssue] = useState<unknown>();
   const [revealProblem, setRevealProblem] = useState("");
   const [epoch, refresh] = useState(0);
+  // A verified tool jump carries the very preview it checked, not a second
+  // read of a file that may have changed in between. The request releases
+  // its reference after receipt; the active file owns the displayed copy.
+  const prepared = useMemo(
+    () => (active ? jump?.preparedPreview?.() : undefined),
+    [active, jump, epoch],
+  );
+  const entry = prepared ?? loadedEntry;
+  const issue = prepared ? undefined : loadIssue;
   const [source, setSource] = useState(false);
   const [compact, setCompact] = useState(true);
   const [folderOnly, setFolderOnly] = useState(false);
@@ -616,6 +647,12 @@ export function WorkspaceFileView({
       setIssue(undefined);
       return;
     }
+    if (prepared) {
+      setEntry(prepared);
+      setIssue(undefined);
+      setBadImage(false);
+      return;
+    }
     let valid = true;
     void window.cba.workspaceFilesPreview(project.id, path).then(
       (value) => {
@@ -628,7 +665,7 @@ export function WorkspaceFileView({
     return () => {
       valid = false;
     };
-  }, [active, project.id, path, epoch]);
+  }, [active, project.id, path, epoch, prepared]);
   useLayoutEffect(() => {
     if (entry && scroll.current) scroll.current.scrollTop = priorScroll.current;
   }, [entry, inFolder]);
@@ -836,6 +873,7 @@ export function WorkspaceFileView({
                   line={jump?.line}
                   range={target}
                   marker={lineMarker}
+                  request={jump?.request}
                 />
               )
             ) : (

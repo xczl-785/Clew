@@ -58,6 +58,7 @@ export function useWorkbenchDisplay(projection: Projection) {
       tabId,
       reused,
       snapshotPreserved,
+      contentProblem,
     }: {
       owner: string;
       notice: DesktopDisplayNotice;
@@ -67,6 +68,8 @@ export function useWorkbenchDisplay(projection: Projection) {
       tabId?: string;
       reused?: boolean;
       snapshotPreserved?: true;
+      // Only consulted once the intended tab really occupies this panel.
+      contentProblem?: () => string | undefined;
     }): Promise<{ workspace: WorkspaceReceipt }> {
       // Let the existing UI owner commit selection/presentation before reading
       // its real state. Hidden workbenches still have a bounded receipt.
@@ -95,7 +98,7 @@ export function useWorkbenchDisplay(projection: Projection) {
       const reason = requestedPresentation
         ? (blocked ??
           obstruction(owner, notice) ??
-          (presented ? undefined : "workbench_not_presented"))
+          (presented ? contentProblem?.() : "workbench_not_presented"))
         : undefined;
       return {
         workspace: {
