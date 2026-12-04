@@ -21,6 +21,10 @@ const copy: Record<string, readonly [string, string]> = {
     "ChatGPT shared usage is at its limit.",
     "ChatGPT 共用用量已達上限。",
   ],
+  "当前模型配置或凭据不可用。本次未发送到模型服务，请核对模型和接入。": [
+    "The current model configuration or credentials are unavailable. This request was not sent to the model service. Check the model and connection.",
+    "目前模型設定或憑證無法使用。本次未傳送至模型服務，請核對模型和接入。",
+  ],
   "模型服务未接受当前认证。请检查模型接入。": [
     "The model service did not accept the credentials. Check the connection settings.",
     "模型服務未接受目前的認證，請檢查模型接入。",

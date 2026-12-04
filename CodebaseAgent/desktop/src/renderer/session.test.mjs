@@ -376,6 +376,17 @@ test("failure recovery is scoped to the first accepted input and a safe terminal
   );
   assert.equal(quota.failureKind, "siwc_usage_limit");
   assert.match(failureHint(quota.failureKind), /共享用量已达上限/);
+  const local = fromWire(
+    trace,
+    ev(6, "turn_result", {
+      outcome: "failed",
+      failure_kind: "model_configuration_unavailable",
+      diagnostic: "private configuration detail",
+    }),
+  );
+  assert.equal(local.failureKind, "model_configuration_unavailable");
+  assert.match(failureHint(local.failureKind), /本次未发送到模型服务/);
+  assert(!JSON.stringify(local).includes("private configuration detail"));
   const reset = fromWire(
     ended,
     ev(7, "turn_started", { session: "main", turn: 1 }),
