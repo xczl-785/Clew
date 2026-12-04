@@ -14,11 +14,10 @@ const compiled = await build({
   platform: "node",
   format: "esm",
 });
-const { filterArchiveTitles, filterSettingsShortcuts, settingsShortcuts } =
-  await import(
-    "data:text/javascript;base64," +
-      Buffer.from(compiled.outputFiles[0].text).toString("base64")
-  );
+const { filterSettingsShortcuts, settingsShortcuts } = await import(
+  "data:text/javascript;base64," +
+    Buffer.from(compiled.outputFiles[0].text).toString("base64")
+);
 const shortcutNames = (query, mac = true, mode = "enter") =>
   filterSettingsShortcuts(settingsShortcuts(mac, mode), query).map(
     (row) => row.command,
@@ -49,19 +48,4 @@ test("recognizes the actual composer binding in each current send mode", () => {
     "输入框换行",
   ]);
   assert.deepEqual(shortcutNames("Enter", true, "modifier"), ["输入框换行"]);
-});
-
-test("archive search matches loaded titles only, retaining their identity and order", () => {
-  const loaded = [
-    { id: "1", title: "更新 README" },
-    { id: "secret-needle", title: "" },
-    { id: "2", title: "README 归档" },
-  ];
-  assert.strictEqual(filterArchiveTitles(loaded, " "), loaded);
-  const matched = filterArchiveTitles(loaded, " ｒｅａｄＭＥ ");
-  assert.deepEqual(matched, [loaded[0], loaded[2]]);
-  assert.strictEqual(matched[1], loaded[2]);
-  assert.deepEqual(filterArchiveTitles(loaded, "secret-needle"), []);
-  assert.deepEqual(filterArchiveTitles([loaded[0]], "归档"), []);
-  assert.deepEqual(filterArchiveTitles(loaded, "归档"), [loaded[2]]);
 });

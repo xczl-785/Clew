@@ -38,6 +38,7 @@ import { DesktopStore } from "./store.ts";
 import { BackgroundNotifications } from "./background-notifications.ts";
 import { sessionArgs, sessionProfile } from "./session-profile.ts";
 import { readCatalogRevision } from "./catalog-revision.ts";
+import { readArchiveCatalog } from "./archive-catalog.ts";
 import { ProjectSessionGate } from "./project-session-gate.ts";
 import { BrowserPreviews } from "./browser-preview";
 import { DesktopDisplayOwner } from "./desktop-display";
@@ -70,6 +71,7 @@ import {
 } from "./workspace-files.ts";
 import type {
   Decision,
+  Page,
   DesktopSkillReference,
   DraftPermission,
   DraftImage,
@@ -226,6 +228,7 @@ function project(id: unknown) {
 }
 const desktopDisplays = new Map<string, DesktopDisplayOwner>();
 let fileSearch: AbortController | undefined;
+let archiveSearch: AbortController | undefined;
 async function withWorkspaceFiles<T>(
   id: unknown,
   run: (root: string) => Promise<T>,
@@ -902,6 +905,60 @@ function routes() {
     },
     archiveState: (k, id) =>
       observeArchiveState(() => ownsThread(project(k).path, threadId(id))),
+    archiveCatalog: async (ids, rawQuery, rawCursor) => {
+      if (!Array.isArray(ids)) throw Error("invalid_archive_scope");
+      const projectIds = ids.map((id) => text(id, 64));
+      if (
+        typeof rawQuery !== "string" ||
+        rawQuery.length > 256 ||
+        rawQuery.includes("\0")
+      )
+        throw Error("invalid_archive_query");
+      const after = rawCursor && {
+        projectId: text(rawCursor.projectId, 64),
+        id: text(rawCursor.id, 240),
+        updatedAt: integer(rawCursor.updatedAt),
+      };
+      if (after && !projectIds.includes(after.projectId))
+        throw Error("invalid_archive_cursor");
+      archiveSearch?.abort();
+      const controller = new AbortController();
+      archiveSearch = controller;
+      const document = workbenchDocument;
+      try {
+        const page = await readArchiveCatalog(
+          projectIds,
+          after,
+          async (id, cursor, limit) => {
+            const p = project(id);
+            const reply = (await query(
+              bin,
+              {
+                op: "archivedTitles",
+                repo: p.path,
+                query: rawQuery.trim(),
+                after: cursor,
+                limit,
+              },
+              { signal: controller.signal },
+            )) as { threads: Page["threads"]; hasMore: boolean };
+            if (project(id).path !== p.path) throw Error("unknown_project");
+            return reply;
+          },
+          controller.signal,
+        );
+        if (document !== workbenchDocument) throw Error("stale_workbench");
+        const stillKnown = new Set(store.projects().map((p) => p.id));
+        const rows = page.rows.filter((row) => stillKnown.has(row.projectId));
+        return {
+          ...page,
+          rows,
+          incomplete: page.incomplete || rows.length !== page.rows.length,
+        };
+      } finally {
+        if (archiveSearch === controller) archiveSearch = undefined;
+      }
+    },
     searchThreads: (k, q, offset) =>
       query(bin, {
         op: "search",

@@ -123,6 +123,21 @@ try {
         }
         return result;
       },
+      archiveCatalog: async (ids) => ({
+        rows:
+          ids.includes("p") && fixture.archived
+            ? [
+                {
+                  projectId: "p",
+                  id: "A",
+                  title: "Original conversation",
+                  updatedAt: 0,
+                },
+              ]
+            : [],
+        next: null,
+        incomplete: false,
+      }),
       archiveState: async (_project, id) =>
         id === "A" && fixture.archived ? "archived" : "active",
       history: async (_project, id) => {

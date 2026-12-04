@@ -469,40 +469,40 @@ async function run() {
     await section("archives");
     const picker = by("settings-archive-project");
     assert.equal(await picker.inputValue(), "");
-    await picker.selectOption(A);
+    assert(await archiveSearch().isEnabled());
     await awaitIt(
       async () => (await loadedCount()) === 45,
-      "first page 45 archived rows",
-    );
-    await settings().locator("#settings-archive-scope").waitFor();
-    assert.match(
-      await settings().locator("#settings-archive-scope").innerText(),
-      /此工作区已加载的标题.*不自动读取更多/,
-    );
-    await archiveSearch().fill("late-needle");
-    await awaitIt(
-      async () => (await loadedCount()) === 0,
-      "hidden second page does not become search scope",
+      "all archives first page",
     );
     await by("settings-archive-next").click();
+    await awaitIt(
+      async () => (await loadedCount()) === 50,
+      "all archives second page",
+    );
+    await archiveList().getByText(Brows[0].title, { exact: true }).waitFor();
+    await archiveSearch().fill("late-needle");
     await archiveList().getByText(Arows[46].title, { exact: true }).waitFor();
     assert.equal(await loadedCount(), 1);
+    assert.equal(await by("settings-archive-next").count(), 0);
+    await picker.selectOption(B);
     assert.equal(await archiveSearch().inputValue(), "late-needle");
+    await by("settings-archive-match").waitFor();
     await by("settings-archive-clear").click();
+    await archiveList().getByText(Brows[0].title, { exact: true }).waitFor();
     await awaitIt(
-      async () => (await loadedCount()) === 48,
-      "clear retains both loaded Rust pages",
+      async () => (await loadedCount()) === 2,
+      "only linked project",
     );
+    await picker.selectOption(A);
     await archiveSearch().fill("RESTORE TITLE");
     await archiveList().getByText(Arows[0].title, { exact: true }).waitFor();
     await by("settings-archive-restore").click();
     await awaitIt(
-      async () =>
-        !(await archived(f.repo).threads.some((r) => r.id === Arows[0].id)),
+      async () => !archived(f.repo).threads.some((r) => r.id === Arows[0].id),
       "restored ID no longer archived",
     );
     assert(
-      await rust({
+      rust({
         op: "list",
         repo: f.repo,
         archived: false,
@@ -513,24 +513,20 @@ async function run() {
     assert.equal(await archiveSearch().inputValue(), "RESTORE TITLE");
     await by("settings-archive-clear").click();
     await awaitIt(
+      async () => (await loadedCount()) === 45,
+      "first project page",
+    );
+    await by("settings-archive-next").click();
+    await awaitIt(
       async () => (await loadedCount()) === 47,
-      "restore retains loaded paging depth instead of page-one collapse",
+      "remaining Rust archives",
     );
-    await archiveSearch().fill("late-needle");
-    await archiveList().getByText(Arows[46].title, { exact: true }).waitFor();
     await picker.selectOption(B);
-    assert.equal(await archiveSearch().inputValue(), "");
-    await archiveList().getByText(Brows[0].title, { exact: true }).waitFor();
-    assert.equal(await loadedCount(), 2);
-    assert.equal(
-      await archiveList().getByText(Arows[46].title, { exact: true }).count(),
-      0,
-    );
     await archiveSearch().fill("worktree-marker");
     await archiveList().getByText(Brows[0].title, { exact: true }).waitFor();
     await capture("03-wide-light-archive-project-filter");
     check(
-      "Archive loaded titles only, explicit pagination, restore preserves filter and loaded depth, exact Rust ID, linked-project switch does not leak prior data",
+      "archive starts with all workspaces, searches across pages, filters without losing query, and restores the exact Rust ID",
       { archivedBefore: 48, archivedAfter: 47, restored: Arows[0].id },
     );
 

@@ -192,15 +192,14 @@ export const catalog: Record<string, [string, string]> = {
   "正在保存…": ["Saving…", "正在儲存…"],
   保存名称: ["Save name", "儲存名稱"],
   "正在移除…": ["Removing…", "正在移除…"],
-  "已加载的归档中没有匹配标题。": [
-    "No matching titles in loaded archives.",
-    "已載入封存中沒有符合的標題。",
+  "没有匹配的归档标题。": [
+    "No matching archived titles.",
+    "沒有符合的封存標題。",
   ],
-  "只筛选此工作区已加载的标题，不自动读取更多归档。可只读打开、恢复；永久删除需要再次确认，且不能删除正在使用的会话。":
-    [
-      "Filters loaded titles in this workspace only; more archives are not read automatically. Open read-only or restore. Permanent deletion requires confirmation and refuses conversations in use.",
-      "僅篩選此工作區已載入的標題，不會自動讀取更多封存。可唯讀開啟或還原；永久刪除需要再次確認，且不能刪除使用中的對話。",
-    ],
+  "可只读打开或恢复。永久删除需要再次确认，且不能删除正在使用的会话。": [
+    "Open read-only or restore. Permanent deletion requires confirmation and refuses conversations in use.",
+    "可唯讀開啟或還原。永久刪除需要再次確認，且不能刪除使用中的對話。",
+  ],
   插入指示: ["Steer turn", "插入指示"],
   打开用量: ["Open usage", "開啟用量"],
   已保存的会话: ["Saved conversation", "已儲存的對話"],
@@ -237,9 +236,13 @@ export const catalog: Record<string, [string, string]> = {
       "Could not delete. The conversation may have been restored, be in use by another client, or have an unknown archive state. Reload and retry.",
       "無法刪除。對話可能已還原、正在由另一個客戶端使用，或無法確認封存狀態。請重新讀取。",
     ],
-  "未能读取所选工作区的归档，请重试。": [
-    "Could not read archives for this workspace. Retry.",
-    "無法讀取所選工作區的封存，請重試。",
+  "未能读取归档，请重试。": [
+    "Could not load archives. Retry.",
+    "無法讀取封存，請重試。",
+  ],
+  "部分归档无法读取，结果可能不完整。": [
+    "Some archives could not be read. Results may be incomplete.",
+    "部分封存無法讀取，結果可能不完整。",
   ],
   "会话已恢复到项目列表。": [
     "Conversation restored to the project list.",
@@ -264,19 +267,17 @@ export const catalog: Record<string, [string, string]> = {
   加载更多: ["Load more", "載入更多"],
   "永久删除…": ["Delete permanently…", "永久刪除…"],
   归档管理: ["Archived conversations", "封存管理"],
-  筛选归档标题: ["Filter archived titles", "篩選封存標題"],
   搜索归档标题: ["Search archived titles", "搜尋封存標題"],
-  选择工作区后可搜索: ["Select a workspace to search", "選擇工作區後可搜尋"],
+  筛选工作区: ["Filter by workspace", "依工作區篩選"],
+  所有工作区: ["All workspaces", "所有工作區"],
+  最近更新: ["Last updated", "最近更新"],
+  "没有已归档会话。": ["No archived conversations.", "沒有已封存對話。"],
   工作区: ["Workspace", "工作區"],
   "选择工作区…": ["Select a workspace…", "選擇工作區…"],
   "正在读取归档…": ["Loading archives…", "正在讀取封存…"],
   "此工作区没有已归档会话。": [
     "This workspace has no archived conversations.",
     "此工作區沒有已封存對話。",
-  ],
-  "选择工作区后查看归档。": [
-    "Select a workspace to view archives.",
-    "選擇工作區後查看封存。",
   ],
   "未登记本机工作区。": [
     "No registered local workspaces.",

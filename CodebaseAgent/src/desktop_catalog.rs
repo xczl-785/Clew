@@ -2,14 +2,17 @@
 //! resumes a thread, or requests a credential. Execution remains with the CLI.
 use super::{ConversationCatalogError as Error, archive, valid_thread_id, workspace_key};
 use crate::{JsonlThreadStore, RepositoryBinding, local_data_root::LocalDataRoot};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
+    cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::{self, BufRead, BufReader, Read},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
+
+use unicode_normalization::UnicodeNormalization;
 
 const TITLE_BYTES: usize = 16 * 1024;
 const PREVIEW_BYTES: u64 = 24 * 1024;
@@ -403,6 +406,127 @@ pub fn list(
             .collect(),
         next,
     ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ArchivedTitleCursor {
+    pub updated_at: u64,
+    pub id: String,
+    pub include_equal: bool,
+}
+
+impl ArchivedTitleCursor {
+    pub fn valid(&self) -> bool {
+        // Same full ID as selected_path. The timestamp crosses a JS number.
+        self.id.len() <= 240
+            && valid_thread_id(&self.id)
+            && self.updated_at <= 9_007_199_254_740_991
+    }
+
+    fn contains(&self, time: Reverse<u64>, id: &str) -> bool {
+        let mark = (Reverse(self.updated_at), self.id.as_str());
+        let key = (time, id);
+        key > mark || (self.include_equal && key == mark)
+    }
+}
+
+fn archive_title_key(value: &str) -> String {
+    // Match the Settings filter: NFKC, ECMAScript trim, then lowercase.
+    value
+        .nfkc()
+        .collect::<String>()
+        .trim_matches(|ch: char| ch == '\u{feff}' || (ch != '\u{85}' && ch.is_whitespace()))
+        .to_lowercase()
+}
+
+/// Page the displayed archive titles of one authorized repository. Metadata
+/// orders candidates first; transcript reads are limited to the verified
+/// header and the existing bounded display-title projection.
+pub fn archived_titles(
+    root: &LocalDataRoot,
+    repo: &RepositoryBinding,
+    query: &str,
+    after: Option<&ArchivedTitleCursor>,
+    limit: usize,
+) -> Result<(Vec<Summary>, bool), Error> {
+    let Some(part) = partition(root, repo)? else {
+        return Ok((vec![], false));
+    };
+    let entries = match fs::read_dir(&part) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((vec![], false)),
+        Err(e) => return Err(ioe(e)),
+    };
+    let mut candidates = Vec::new();
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(ioe(e)),
+        };
+        let path = entry.path();
+        let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if path.extension().and_then(|s| s.to_str()) != Some("jsonl")
+            || id.len() > 240
+            || !valid_thread_id(id)
+        {
+            continue;
+        }
+        // Check only for a possible marker before doing any thread reads.
+        // The shared decoder below determines the actual archive lifecycle.
+        if !fs::symlink_metadata(archive::path(&path)).is_ok_and(|m| m.is_file()) {
+            continue;
+        }
+        let metadata = match entry.metadata() {
+            Ok(m) if m.is_file() => m,
+            Ok(_) => continue,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(ioe(e)),
+        };
+        // Exactly the same millisecond key as the ordinary catalog list.
+        let time = Reverse(
+            metadata
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0),
+        );
+        if after.is_none_or(|cursor| cursor.contains(time, id)) {
+            candidates.push((time, id.to_owned(), path));
+        }
+    }
+    candidates.sort_unstable();
+    let needle = archive_title_key(query);
+    let mut rows = Vec::new();
+    for (time, id, path) in candidates {
+        if !root_header(&path, &part).is_some_and(|(_, bound)| bound == repo.root())
+            || archive::read(&path) != Ok(true)
+        {
+            continue;
+        }
+        // For an unfiltered page, proving an extra candidate is enough; do
+        // not parse its title unless its row will be returned.
+        if rows.len() == limit && needle.is_empty() {
+            return Ok((rows, true));
+        }
+        let name = title(&path, &part, &id);
+        if !needle.is_empty() && !archive_title_key(&name).contains(&needle) {
+            continue;
+        }
+        if rows.len() == limit {
+            return Ok((rows, true));
+        }
+        rows.push(Summary {
+            id,
+            title: name,
+            updated_at: time.0,
+        });
+    }
+    Ok((rows, false))
 }
 
 #[derive(Serialize)]

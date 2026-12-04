@@ -3,7 +3,14 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
-import { mkdir } from "node:fs/promises";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
@@ -23,6 +30,7 @@ const thread = (id) => by("thread-" + id);
 const menu = (name) => page.getByRole("menuitem", { name, exact: true });
 const notice = (text) => page.getByText(text, { exact: true });
 let page, app, confirmations;
+let acceptDelete = false;
 
 function data(op, more = {}) {
   return JSON.parse(
@@ -62,6 +70,32 @@ async function start() {
     const call = ipcMain._invokeHandlers.get(channel);
     if (!call) throw Error("real threads handler missing");
     globalThis.qaReads = [];
+    const archiveChannel = "cba:archiveCatalog";
+    const archive = ipcMain._invokeHandlers.get(archiveChannel);
+    const historyChannel = "cba:history";
+    const history = ipcMain._invokeHandlers.get(historyChannel);
+    if (!archive || !history)
+      throw Error("real archive/history handler missing");
+    globalThis.qaArchiveReads = [];
+    globalThis.qaHistoryReads = [];
+    ipcMain.removeHandler(archiveChannel);
+    ipcMain.handle(archiveChannel, async (event, ...args) => {
+      const [projects, query, after] = args;
+      const response = await archive(event, ...args);
+      globalThis.qaArchiveReads.push({ projects, query, after });
+      if (globalThis.qaHoldArchive === projects[0] && projects.length === 1) {
+        globalThis.qaHoldArchive = null;
+        await new Promise((resolve) => {
+          globalThis.qaArchiveRelease = resolve;
+        });
+      }
+      return response;
+    });
+    ipcMain.removeHandler(historyChannel);
+    ipcMain.handle(historyChannel, (event, ...args) => {
+      globalThis.qaHistoryReads.push(args.slice(0, 2));
+      return history(event, ...args);
+    });
     ipcMain.removeHandler(channel);
     ipcMain.handle(channel, async (event, ...args) => {
       const [projectId, offset, , archived] = args;
@@ -69,15 +103,81 @@ async function start() {
       return call(event, ...args);
     });
   }, f.repo);
-  confirmations = await observeConfirmations(app, { accept: () => false });
+  confirmations = await observeConfirmations(app, {
+    accept: () => acceptDelete,
+  });
 }
 
 async function archives(projectId) {
   await by("settings").click();
   await page.locator('[aria-controls="cba-settings-panel-archives"]').click();
-  await by("settings-archive-project").selectOption(projectId);
+  if (projectId) await by("settings-archive-project").selectOption(projectId);
 }
 
+async function register(folder) {
+  await app.evaluate((_, value) => (globalThis.qaFolder = value), folder);
+  await by("project-open").click();
+  const button = page.getByRole("button", {
+    name: path.basename(folder),
+    exact: true,
+  });
+  await button.waitFor();
+  return (await button.getAttribute("data-testid")).slice("project-".length);
+}
+async function saveReleased(text) {
+  await by("composer-input").fill(text);
+  await by("send").click();
+  await page
+    .getByLabel("会话记录", { exact: true })
+    .getByText(receipt, { exact: true })
+    .waitFor();
+  await by("release-session").click();
+  await by("release-session").waitFor({ state: "hidden" });
+}
+// Take the shape of a real synthetic Rust transcript, not anyone's history.
+// New files are isolated; archive state itself is written by production Rust.
+async function seedArchives(repo, baseId, prefix, names, newer) {
+  const threads = path.join(f.home, ".cba", "threads");
+  let source;
+  for (const part of await readdir(threads)) {
+    const file = path.join(threads, part, baseId + ".jsonl");
+    try {
+      source = {
+        file,
+        lines: (await readFile(file, "utf8"))
+          .trimEnd()
+          .split("\n")
+          .map(JSON.parse),
+      };
+      break;
+    } catch (e) {
+      if (e.code !== "ENOENT") throw e;
+    }
+  }
+  assert(source, "recorded Rust transcript not found");
+  const input = source.lines.find((line) =>
+    ["user_message", "user_message_submitted"].includes(line.event),
+  );
+  assert(input, "recorded synthetic input not found");
+  const written = [];
+  for (let i = 0; i < names.length; i++) {
+    const id = prefix + "-" + String(i).padStart(3, "0");
+    const file = path.join(path.dirname(source.file), id + ".jsonl");
+    const copy = source.lines
+      .map((line) =>
+        JSON.stringify(
+          line === input ? { ...line, content: names[i] } : line,
+        ).replaceAll(baseId, id),
+      )
+      .join("\n");
+    await writeFile(file, copy + "\n", { flag: "wx" });
+    const date = new Date(Date.UTC(2025, 0, 1, 12, newer - i));
+    await utimes(file, date, date);
+    assert.deepEqual(data("archive", { repo, id }), { id, archived: true });
+    written.push({ id, date: date.toISOString(), file, title: names[i] });
+  }
+  return written;
+}
 const closeArchives = () => page.keyboard.press("Escape");
 const trace = () => app.evaluate(() => globalThis.qaReads);
 const shot = (name) => page.screenshot({ path: path.join(out, name + ".png") });
@@ -153,7 +253,12 @@ try {
     "PASS favorite removed immediately without hiding another active row",
   );
 
-  await archives(projectId);
+  await archives();
+  assert.equal(
+    await by("settings-archive-search").isEnabled(),
+    true,
+    "archive search must work before selecting a workspace",
+  );
   const archive = () =>
     by("settings-archive-list")
       .getByRole("listitem")
@@ -245,6 +350,185 @@ try {
   await shot("05-narrow-settings-return");
   console.log(
     "PASS narrow archive settings return preserves original draft and restores composer focus",
+  );
+
+  // Two independent projects, including an ordinary non-Git directory.
+  const other = path.join(f.root, "standalone-reports");
+  const unavailable = path.join(f.root, "unavailable-archive-fixture");
+  await mkdir(other);
+  await mkdir(unavailable);
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].setContentSize(1180, 800),
+  );
+  await page.waitForFunction(() => innerWidth === 1180);
+  if (!(await nav().isVisible()))
+    await page.getByRole("button", { name: "切换侧栏", exact: true }).click();
+  await register(unavailable);
+  const otherId = await register(other);
+  const otherBase = "QA non-Git archive project base";
+  await saveReleased(otherBase);
+  const otherThread = data("list", { repo: other }).threads.find(
+    (row) => row.title === otherBase,
+  );
+  assert(otherThread);
+  const bulk = await seedArchives(
+    f.repo,
+    keep.id,
+    "qa-archive-alpha",
+    Array.from({ length: 48 }, (_, i) =>
+      i === 46
+        ? "Cross-page QALATE results"
+        : "Archive alpha " + String(i).padStart(2, "0"),
+    ),
+    50,
+  );
+  const peer = await seedArchives(
+    other,
+    otherThread.id,
+    "qa-archive-beta",
+    ["Newest peer archive", "Older peer archive"],
+    60,
+  );
+  await app.evaluate(() => (globalThis.qaHistoryReads = []));
+  await archives();
+  const list = by("settings-archive-list");
+  const filter = by("settings-archive-project");
+  const search = by("settings-archive-search");
+  const count = (n) =>
+    page.waitForFunction(
+      (size) =>
+        document.querySelectorAll('[data-testid="settings-archive-open"]')
+          .length === size,
+      n,
+    );
+  assert.equal(await filter.inputValue(), "");
+  await count(45);
+  assert.deepEqual(await list.getByRole("heading").allTextContents(), [
+    path.basename(other),
+    path.basename(f.repo),
+  ]);
+  assert.equal(
+    await list
+      .getByRole("listitem")
+      .first()
+      .locator("time")
+      .getAttribute("datetime"),
+    peer[0].date,
+  );
+  assert.equal(
+    await list.getByText(bulk[46].title, { exact: true }).count(),
+    0,
+  );
+  await shot("06-archive-all-grouped");
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].setContentSize(680, 720),
+  );
+  await page.waitForFunction(() => innerWidth === 680);
+  const archiveFits = await by("settings-page").evaluate((settings) => {
+    const pane = settings.querySelector("[data-testid=settings-scroll]");
+    const list = pane.querySelector("[data-testid=settings-archive-list]");
+    return (
+      pane.scrollWidth <= pane.clientWidth + 1 &&
+      list.querySelector("button").getBoundingClientRect().right <= innerWidth
+    );
+  });
+  assert.equal(archiveFits, true);
+  await shot("08-archive-narrow");
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].setContentSize(1180, 800),
+  );
+  await by("settings-archive-next").click();
+  await count(50);
+  assert.equal(await by("settings-archive-next").count(), 0);
+  const groups = await list.locator("section").evaluateAll((elements) =>
+    elements.map((group) =>
+      [...group.querySelectorAll("li")].map((row) => ({
+        title: row.querySelector("strong").textContent,
+        date: row.querySelector("time").dateTime,
+      })),
+    ),
+  );
+  assert.equal(new Set(groups.flat().map((row) => row.title)).size, 50);
+  for (const rows of groups) {
+    assert.deepEqual(
+      rows.map((row) => row.date),
+      rows
+        .map((row) => row.date)
+        .sort()
+        .reverse(),
+    );
+  }
+  assert.deepEqual(await app.evaluate(() => globalThis.qaHistoryReads), []);
+  console.log(
+    "PASS default projects grouped by recent conversation time, stable pages, no history reads",
+  );
+
+  // Fresh search starts at the backend, not at the already-rendered page.
+  await closeArchives();
+  await by("settings-page").waitFor({ state: "hidden" });
+  await archives();
+  await search.fill("ｑａｌａｔｅ");
+  await list.getByText(bulk[46].title, { exact: true }).waitFor();
+  await count(1);
+  await filter.selectOption(otherId);
+  await notice("没有匹配的归档标题。").waitFor();
+  assert.equal(await search.inputValue(), "ｑａｌａｔｅ");
+  await filter.selectOption("");
+  await list.getByText(bulk[46].title, { exact: true }).waitFor();
+  await search.fill("");
+  await count(45);
+
+  // A legitimately returned old page must not overwrite another filter,
+  // even when IPC completion is deliberately reordered after the Rust read.
+  await app.evaluate((_, id) => (globalThis.qaHoldArchive = id), projectId);
+  await filter.selectOption(projectId);
+  for (let i = 0; i < 100; i++) {
+    if (await app.evaluate(() => !!globalThis.qaArchiveRelease)) break;
+    await page.waitForTimeout(30);
+  }
+  assert(await app.evaluate(() => !!globalThis.qaArchiveRelease));
+  await filter.selectOption(otherId);
+  await list.getByText(peer[0].title, { exact: true }).waitFor();
+  await app.evaluate(() => {
+    globalThis.qaArchiveRelease();
+    globalThis.qaArchiveRelease = null;
+  });
+  await count(2);
+  assert.equal(await list.getByText(bulk[0].title, { exact: true }).count(), 0);
+  assert.deepEqual(await app.evaluate(() => globalThis.qaHistoryReads), []);
+  console.log(
+    "PASS search beyond the first page, filters preserve the query, late results ignored",
+  );
+
+  // A broken directory is not interpreted as all repositories being empty.
+  // It was registered above; invalidate only the disposable fixture.
+  await rename(unavailable, unavailable + "-moved");
+  await filter.selectOption("");
+  await notice("部分归档无法读取，结果可能不完整。").waitFor();
+  await list.getByText(peer[0].title, { exact: true }).waitFor();
+  await shot("07-archive-partial");
+  await filter.selectOption(otherId);
+  await count(2);
+  await search.fill(peer[1].title);
+  const toDelete = list
+    .getByRole("listitem")
+    .filter({ hasText: peer[1].title });
+  acceptDelete = true;
+  await toDelete.getByTestId("settings-archive-delete").click();
+  await notice("会话已永久删除。").waitFor();
+  await notice("没有匹配的归档标题。").waitFor();
+  assert.deepEqual(
+    data("list", { repo: other, archived: true }).threads.map((row) => row.id),
+    [peer[0].id],
+  );
+  assert.equal(
+    data("list", { repo: f.repo, archived: true, limit: 60 }).threads.length,
+    48,
+  );
+  assert(confirmations.records().at(-1).detail.includes(peer[1].id));
+  assert.deepEqual(await app.evaluate(() => globalThis.qaHistoryReads), []);
+  console.log(
+    "PASS unavailable project does not mask healthy results, confirmed delete only removes exact peer ID",
   );
 } catch (e) {
   await shot("failure").catch(() => {});

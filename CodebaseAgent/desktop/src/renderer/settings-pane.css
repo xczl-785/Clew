@@ -600,6 +600,18 @@ body:has(#root > .cba-settings-page) > .compose-popup {
   color: var(--settings-row-muted);
   font-size: 13px;
 }
+.cba-settings-page .cba-settings-archive-groups {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.cba-settings-page .cba-settings-archive-groups h4 {
+  margin: 2px 0 8px;
+  color: var(--settings-ink);
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
 .cba-settings-page .cba-settings-archive-list {
   display: grid;
   gap: 8px;
@@ -648,8 +660,12 @@ body:has(#root > .cba-settings-page) > .compose-popup {
   background: var(--settings-control-fill);
 }
 @container cba-settings-archives (max-width: 405px) {
-  .cba-settings-page .cba-settings-archive-toolbar {
+  .cba-settings-page .cba-settings-archive-toolbar,
+  .cba-settings-page .cba-settings-archive-list li {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .cba-settings-page .cba-settings-archive-actions {
+    flex-wrap: wrap;
   }
 }
 :root[data-desktop-ui-scaled]

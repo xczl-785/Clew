@@ -78,7 +78,7 @@ const readTrace = async () =>
     .split("\n")
     .filter(Boolean)
     .map((line) => JSON.parse(line));
-const archiveQuery = (q) => q.op === "list" && q.archived === true;
+const archiveQuery = (q) => q.op === "archivedTitles";
 const archiveQueries = async () => (await readTrace()).filter(archiveQuery);
 const screenshot = async (name) => {
   if (artifacts)
@@ -762,26 +762,26 @@ try {
   assert.equal(
     await selector.inputValue(),
     "",
-    "archive picker must be explicit",
+    "all registered workspaces by default",
   );
-  await sleep(4200);
-  assert.equal(
-    (await archiveQueries()).length,
-    0,
-    "central Archive enumerated projects on open/before explicit selection",
+  const list = by("settings-archive-list");
+  await list.getByTestId("settings-archive-open").first().waitFor();
+  await eventually(
+    async () => new Set((await archiveQueries()).map((q) => q.repo)).size === 2,
+    "opening Archives immediately reads metadata from both known workspaces",
   );
   const projectId = (await readState()).projects.find(
     (p) => p.path === f.repo,
   )?.id;
   assert(projectId, "expected primary project is known to Desktop registry");
+  const startFilter = (await archiveQueries()).length;
   await selector.selectOption(projectId);
-  const list = by("settings-archive-list");
-  await list.waitFor();
   await list.getByTestId("settings-archive-open").first().waitFor();
-  let scoped = await archiveQueries();
-  assert.equal(scoped.length, 1);
-  assert.equal(scoped[0].repo, f.repo);
-  assert(scoped[0].limit >= 1 && scoped[0].limit <= 100);
+  let scoped = (await archiveQueries()).slice(startFilter);
+  assert(scoped.length > 0);
+  assert(
+    scoped.every((q) => q.repo === f.repo && q.limit >= 1 && q.limit <= 60),
+  );
   const visibleArchives = await list.innerText();
   await screenshot("archives-selected-project");
   await list.getByTestId("settings-archive-open").first().click();
@@ -805,9 +805,9 @@ try {
     .first()
     .waitFor({ state: "hidden" });
   scoped = await archiveQueries();
-  assert(scoped.every((q) => q.repo === f.repo));
+  assert(scoped.every((q) => q.repo === f.repo || q.repo === f.worktree));
   mark(
-    "central Archives waited for explicit selection, read only one known repo, opened read-only, restored exact Rust thread",
+    "central Archives loads known-workspace metadata, filters one workspace, opens read-only and restores the exact Rust thread",
     { visibleArchives, scopedArchiveQueries: scoped.length },
   );
   assert.deepEqual(f.errors, []);

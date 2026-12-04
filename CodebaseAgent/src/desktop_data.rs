@@ -53,6 +53,12 @@ enum Query {
         offset: Option<usize>,
         limit: Option<usize>,
     },
+    ArchivedTitles {
+        repo: PathBuf,
+        query: String,
+        after: Option<catalog::ArchivedTitleCursor>,
+        limit: Option<usize>,
+    },
     Search {
         repo: PathBuf,
         query: String,
@@ -581,6 +587,20 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             )
             .map_err(error)?;
             Ok(json!({"threads":threads,"nextOffset":next}))
+        }
+        Query::ArchivedTitles {
+            repo,
+            query,
+            after,
+            limit: n,
+        } => {
+            if query.len() > 1024 || after.as_ref().is_some_and(|cursor| !cursor.valid()) {
+                return Err("invalid_request");
+            }
+            let (threads, has_more) =
+                catalog::archived_titles(root, &binding(&repo)?, &query, after.as_ref(), limit(n)?)
+                    .map_err(error)?;
+            Ok(json!({"threads":threads,"hasMore":has_more}))
         }
         Query::Search {
             repo,
@@ -2198,5 +2218,296 @@ mod queued_steer_receipt_tests {
             }
             assert_eq!(fs::read(&f.path).unwrap(), bytes);
         }
+    }
+}
+
+#[cfg(test)]
+mod archived_title_tests {
+    use super::*;
+    use std::{
+        fs::FileTimes,
+        time::{Duration, UNIX_EPOCH},
+    };
+
+    struct Fixture {
+        _home: tempfile::TempDir,
+        root: LocalDataRoot,
+        repo: RepositoryBinding,
+        catalog: ConversationCatalog,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let home = tempfile::tempdir().unwrap();
+            let path = home.path().join("repository");
+            fs::create_dir(&path).unwrap();
+            let repo = RepositoryBinding::new(path).unwrap();
+            let root = LocalDataRoot::new(home.path().join("store"));
+            let catalog = ConversationCatalog::with_data_root(&root, repo.clone()).unwrap();
+            Self {
+                _home: home,
+                root,
+                repo,
+                catalog,
+            }
+        }
+
+        fn thread(
+            &self,
+            id: &str,
+            title: Option<&str>,
+            prefix: Option<&str>,
+            archived: bool,
+            ms: u64,
+        ) -> PathBuf {
+            let thread = self.catalog.create(id).unwrap();
+            let path = thread.path().to_path_buf();
+            drop(thread);
+            if let Some(prefix) = prefix {
+                let mut f = fs::OpenOptions::new().append(true).open(&path).unwrap();
+                f.write_all(prefix.as_bytes()).unwrap();
+            }
+            if let Some(title) = title {
+                self.catalog.rename(&path, title).unwrap();
+            }
+            if archived {
+                self.catalog.archive(&path).unwrap();
+            }
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_times(FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_millis(ms)))
+                .unwrap();
+            path
+        }
+
+        async fn page(&self, needle: &str, size: usize, after: Option<Value>) -> Value {
+            let request = json!({
+                "op":"archivedTitles",
+                "repo":self.repo.root(),
+                "query":needle,
+                "limit":size,
+                "after":after
+            });
+            execute(
+                &self.root,
+                serde_json::from_value(request).expect("archived title operation"),
+            )
+            .await
+            .unwrap()
+        }
+    }
+
+    fn ids(value: &Value) -> Vec<&str> {
+        value["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["id"].as_str().unwrap())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn streams_archive_titles_and_uses_an_exact_total_order_cursor() {
+        let f = Fixture::new();
+        for (id, ms) in [
+            ("new", 5000),
+            ("same-c", 4000),
+            ("same-a", 4000),
+            ("same-b", 4000),
+            ("old", 3000),
+        ] {
+            f.thread(id, None, None, true, ms);
+        }
+        f.thread("active", Some("same-a"), None, false, 6000);
+        let first = f.page("", 2, None).await;
+        assert_eq!(ids(&first), ["new", "same-a"]);
+        assert_eq!(first["threads"][1]["updatedAt"], 4000);
+        assert_eq!(first["hasMore"], true);
+        let after = |include_equal| {
+            Some(json!({"updatedAt":4000, "id":"same-b", "includeEqual":include_equal}))
+        };
+        let include = f.page("", 2, after(true)).await;
+        assert_eq!(ids(&include), ["same-b", "same-c"]);
+        let exclude = f.page("", 2, after(false)).await;
+        assert_eq!(ids(&exclude), ["same-c", "old"]);
+        assert_eq!(exclude["hasMore"], false);
+        fs::remove_file(catalog::selected_path(&f.root, &f.repo, "same-b").unwrap()).unwrap();
+        let removed = f.page("", 2, after(true)).await;
+        assert_eq!(
+            ids(&removed),
+            ["same-c", "old"],
+            "a removed cursor still orders the survivors"
+        );
+    }
+
+    #[tokio::test]
+    async fn filters_the_display_title_before_paging_without_searching_full_prompts() {
+        let f = Fixture::new();
+        for i in 0..65 {
+            f.thread(
+                &format!("newer-{i:02}"),
+                Some("Not relevant"),
+                None,
+                true,
+                6000 + i,
+            );
+        }
+        f.thread("matched", Some("ＦＯＯ Ｂａｒ"), None, true, 5000);
+        f.thread("older-match", Some("foo bar again"), None, true, 4500);
+        let record = |body: &str| format!("{}\n", json!({"event":"user_message","content":body}));
+        f.thread(
+            "display-cap",
+            None,
+            Some(&record(&format!("{}hidden only here", "x".repeat(112)))),
+            true,
+            4900,
+        );
+        let deep = format!(
+            "{}{}",
+            record(&" ".repeat(25 * 1024)),
+            record("beyond title budget")
+        );
+        f.thread("read-cap", None, Some(&deep), true, 4800);
+        f.thread("active-hit", Some("foo bar"), None, false, 5100);
+        let found = f.page("\u{feff}fOo bar\u{3000}", 1, None).await;
+        assert_eq!(ids(&found), ["matched"]);
+        assert_eq!(found["threads"][0]["title"], "ＦＯＯ Ｂａｒ");
+        assert_eq!(found["hasMore"], true);
+        let next = f
+            .page(
+                "foo bar",
+                1,
+                Some(json!({
+                    "updatedAt":5000, "id":"matched", "includeEqual":false
+                })),
+            )
+            .await;
+        assert_eq!(ids(&next), ["older-match"]);
+        assert_eq!(next["hasMore"], false);
+        assert!(ids(&f.page("hidden only here", 12, None).await).is_empty());
+        assert!(ids(&f.page("beyond title budget", 12, None).await).is_empty());
+        let fallback = f.page("read-cap", 1, None).await;
+        assert_eq!(ids(&fallback), ["read-cap"]);
+        assert_eq!(fallback["threads"][0]["title"], "read-cap");
+    }
+
+    #[tokio::test]
+    async fn unknown_or_unreadable_archives_and_other_roots_do_not_become_rows() {
+        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        let f = Fixture::new();
+        let known = f.thread("known", Some("Known display title"), None, true, 2500);
+        let part = known.parent().unwrap();
+        let invalid = f.thread("future-marker", None, None, true, 7100);
+        let marker = |id: &str, version| {
+            json!({"version":version,"thread_id":id,"archived":true}).to_string()
+        };
+        fs::write(
+            invalid.with_extension("archive.json"),
+            marker("future-marker", 2),
+        )
+        .unwrap();
+        let other_root = f.repo.root().parent().unwrap().join("different-project");
+        fs::create_dir(&other_root).unwrap();
+        let other_repo = RepositoryBinding::new(other_root).unwrap();
+        let other_catalog =
+            ConversationCatalog::with_data_root(&f.root, other_repo.clone()).unwrap();
+        let other = other_catalog.create("foreign").unwrap();
+        let other_path = other.path().to_path_buf();
+        drop(other);
+        other_catalog.archive(&other_path).unwrap();
+        // A valid-looking header in the wrong partition does not belong here.
+        let misplaced = part.join("foreign.jsonl");
+        fs::copy(&other_path, &misplaced).unwrap();
+        fs::write(
+            misplaced.with_extension("archive.json"),
+            marker("foreign", 1),
+        )
+        .unwrap();
+
+        let child = part.join("child.jsonl");
+        drop(
+            JsonlThreadStore::create_subagent(
+                &child,
+                "child",
+                &f.repo,
+                SubagentOrigin::from_history("known", "Synthetic child", ForkHistory::None, &[])
+                    .unwrap(),
+            )
+            .unwrap(),
+        );
+        fs::write(child.with_extension("archive.json"), marker("child", 1)).unwrap();
+        let damaged = part.join("damaged.jsonl");
+        fs::write(&damaged, b"incomplete header").unwrap();
+        fs::write(damaged.with_extension("archive.json"), marker("damaged", 1)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{PermissionsExt, symlink};
+            let symlink_path = part.join("shortcut.jsonl");
+            symlink(&other_path, &symlink_path).unwrap();
+            fs::write(
+                symlink_path.with_extension("archive.json"),
+                marker("shortcut", 1),
+            )
+            .unwrap();
+            let no_read = f.thread("unreadable", None, None, true, 1900);
+            fs::set_permissions(&no_read, fs::Permissions::from_mode(0)).unwrap();
+            // A privileged test runner can still read mode 000; keep its
+            // other invalid-record checks independent of that OS privilege.
+            if fs::File::open(&no_read).is_ok() {
+                fs::remove_file(&no_read).unwrap();
+            }
+        }
+
+        let result = f.page("", 1, None).await;
+        assert_eq!(ids(&result), ["known"]);
+        assert_eq!(
+            result["hasMore"], false,
+            "invalid candidates don't count as a next result"
+        );
+        assert_eq!(result["threads"][0]["title"], "Known display title");
+        let other = execute(
+            &f.root,
+            serde_json::from_value(json!({
+                "op":"archivedTitles","repo":other_repo.root(),"query":""
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(ids(&other), ["foreign"]);
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_requests_without_scanning_a_project() {
+        let f = Fixture::new();
+        for (fields, expected) in [
+            (json!({"query":"界".repeat(342)}), "invalid_request"),
+            (json!({"limit":61}), "invalid_limit"),
+            (json!({"limit":0}), "invalid_limit"),
+            (json!({"repo":"relative"}), "invalid_project"),
+            (
+                json!({"after":{"updatedAt":4,"id":"../outside","includeEqual":true}}),
+                "invalid_request",
+            ),
+        ] {
+            let mut request = json!({"op":"archivedTitles","repo":f.repo.root(),"query":""});
+            request
+                .as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            assert_eq!(
+                execute(&f.root, serde_json::from_value(request).unwrap()).await,
+                Err(expected),
+            );
+        }
+        assert!(
+            serde_json::from_value::<Query>(json!({
+                "op":"archivedTitles","repo":f.repo.root(),"query":"",
+                "after":{"updatedAt":4,"id":"unknown","includeEqual":true,"repo":"other"}
+            }))
+            .is_err()
+        );
     }
 }

@@ -2,12 +2,13 @@ import { tr } from "./i18n";
 import { type RefObject, useRef } from "react";
 import { Icon } from "./parts";
 
-/** A local presentation filter: no shortcut registration or backend query. */
+/** Shared search input; the caller owns how and where results are queried. */
 export function SettingsFilter({
   id,
   label,
   placeholder,
   value,
+  maxLength,
   disabled = false,
   onChange,
   describedBy,
@@ -17,6 +18,7 @@ export function SettingsFilter({
   label: string;
   placeholder: string;
   value: string;
+  maxLength?: number;
   disabled?: boolean;
   onChange: (value: string) => void;
   describedBy?: string;
@@ -41,6 +43,7 @@ export function SettingsFilter({
         aria-describedby={describedBy}
         placeholder={placeholder}
         value={value}
+        maxLength={maxLength}
         disabled={disabled}
         autoComplete="off"
         spellCheck={false}

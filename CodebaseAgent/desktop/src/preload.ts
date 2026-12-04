@@ -70,6 +70,7 @@ const api: DesktopAPI = {
   removeProject: (...a) => call("removeProject", ...a),
   threads: (...a) => call("threads", ...a),
   archiveState: (...a) => call("archiveState", ...a),
+  archiveCatalog: (...a) => call("archiveCatalog", ...a),
   archiveThread: (...a) => call("archiveThread", ...a),
   searchThreads: (...a) => call("searchThreads", ...a),
   deleteArchivedThread: (...a) => call("deleteArchivedThread", ...a),

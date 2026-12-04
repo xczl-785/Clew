@@ -4,16 +4,6 @@ export function settingsQuery(text: string) {
   return text.normalize("NFKC").trim().toLowerCase();
 }
 
-export function filterArchiveTitles<T extends { title: string }>(
-  rows: readonly T[],
-  query: string,
-): readonly T[] {
-  const needle = settingsQuery(query);
-  return needle
-    ? rows.filter(({ title }) => settingsQuery(title).includes(needle))
-    : rows;
-}
-
 type Shortcut = {
   command: string;
   explanation: string;

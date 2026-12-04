@@ -8,6 +8,17 @@ export type Page = {
   threads: { id: string; title: string; updatedAt: number }[];
   nextOffset: number | null;
 };
+export type ArchiveCursor = {
+  projectId: string;
+  id: string;
+  updatedAt: number;
+};
+export type ArchiveRow = Page["threads"][number] & { projectId: string };
+export type ArchivePage = {
+  rows: ArchiveRow[];
+  next: ArchiveCursor | null;
+  incomplete: boolean;
+};
 export type SearchPage = {
   threads: (Page["threads"][number] & {
     archived: boolean;
@@ -608,6 +619,11 @@ export interface DesktopAPI {
     limit?: number,
     archived?: boolean,
   ): Promise<Page>;
+  archiveCatalog(
+    projectIds: string[],
+    query: string,
+    after: ArchiveCursor | null,
+  ): Promise<ArchivePage>;
   searchThreads(
     projectId: string,
     query: string,

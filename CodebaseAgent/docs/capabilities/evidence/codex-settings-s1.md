@@ -1,5 +1,7 @@
 # 桌面日常设置 S1：工作区、快捷键、已归档会话
 
+归档条目记录的是 S1 当时行为；当前默认列表、跨页搜索与筛选见[归档能力与复验](desktop-settings-archives.md#默认可见项目筛选和有界翻页)。
+
 在已认可的[设置版式](codex-settings-visual.md)内补充三处日常能力，实施边界见[设置计划](../../practice/cba-desktop-codex-settings-plan.md)。没有新增或修改主进程/IPC/Rust 写接口，没有调整权限、模型接入、外观或输入逻辑。
 
 | 路径 | 当前表现 | 真源与边界 |
