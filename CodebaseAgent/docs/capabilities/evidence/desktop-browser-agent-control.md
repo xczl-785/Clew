@@ -7,6 +7,12 @@
 - `browser-control-dom.ts`：固定隔离世界程序，根页面短引用和有界可见内容，不读字段现值、存储、Cookie、其他窗口或 iframe。指针是装饰；页面可能遮挡它；停止状态只信工作台。公开页不注入 click/input 事件，同页锚点滚到存在的目标；完整公开链接由主进程 `ordinaryPublicLink` 判定后原标签原生浏览，保留既有公／私网络限制和跨 origin 拒绝，不声称所有网站的 GET 或脚本无副作用。含查询参数和明确敏感路由的公开链接不自动访问。
 - `src/desktop_display.rs` 临时追加临场工具声明，保持固定模型前缀、持久工具目录与协议回执隔离。事实由 app-server 从同一个已接纳手动 Start 投影，撤销只由桌面宿主负责；没有第二份 Rust armed。任务中的工具仍可发现，停止后返回明确 stopped，不请求再次授权。已发请求不能撤回。直接打开 URL 由[显示目标](desktop-open-in-cba.md)接入同一真实任务与停止边界；打开本身不读取页面。
 
+## 普通开发任务使用本机预览
+
+手动 Desktop 根任务可按需打开已经运行的本机回环预览，也可用原有命令权限启动开发服务再打开；原消息无需提浏览器、网址或端口，用户不必先打开标签。地址仍须通过预览校验，标签、点击后的读回和 Stop 都属于原任务。直接打开仍钉住初始 origin；不接 LAN、凭据 URL、查询参数或明确敏感路由，不改变公开页转向本机的限制。普通动作没有产生可转用的授权，且不满足 V3 本机截图额外要求的「本轮用户明确给出精确 origin」。
+
+原行为基线：同源真 Rust/Electron 中，`run_command` 已启动随机本机端口，原始输入未写地址时 `open_in_cba` 回 `browser_target_blocked`，服务零请求；下一手动轮写入同地址才出现真实 GET 与观察。去掉旧地址点名门槛后，两个新会话只提交开发目标：一条访问已运行服务，另一条在隔离夹具中经既有命令权限实际启动服务。两条均验证真实 GET、点击和重读结果；第二个会话不能操作第一个的标签。各自通过真实工作台 Stop 后，观察和再打开分别明确拒绝。既有询问权限模式另走真实编辑审批，批准编辑后无须浏览器确认即打开并读到改动。命令夹具的 Full Access 只用于其启动路径，不是浏览器的额外要求。证据使用合成模型，不代替真实模型自主选择和 Windows 原生验收。
+
 ## 接管条位置
 
 修复基线 `ffbfed4` 的普通宽窗全宽页脚：在同源 Rust 和 Mac Electron 的 1120×840 CSS px 流程，原条宽 1120，占窗口底部 32 px。改后同一流程条在右侧所选浏览器内（宽 359，y=89–122）；真实原生 Guest 的 y=122，测量的 DOM 视口与原生视口对齐，无需用 CSS 层级遮盖 Guest。工作台截图由可信 renderer 捕获，不含原生 Guest 像素；原生 bounds 与独立的 Guest 指针像素截图提供另一份证据。
@@ -23,6 +29,7 @@ npm run build
 node --test test/browser-control.test.mjs
 CBA_QA_TMPDIR=/absolute/disposable/dir node test/e2e/desktop-browser-control-check.mjs
 CBA_QA_TMPDIR=/absolute/disposable/dir node test/e2e/desktop-browser-task-workflow-check.mjs
+CBA_QA_TMPDIR=/absolute/disposable/dir node test/e2e/desktop-browser-implicit-loopback-check.mjs
 ```
 
 先创建绝对临时目录。可设置 `CBA_RENDERER_OUTPUT` 保存可信工作台的接管状态以及独立原生 Guest 的指针截图。工具接入、主进程作用域与网络生效以实际 E2E 为准；测试中的只读截图和受控夹具调整不是产品侧接口。

@@ -47,7 +47,7 @@ let owner: BrowserWindow | undefined;
   assert(p.control.beginTurn(new DesktopTaskSource(connection,project,scope,input,turn.thread), [], "Check " + origin));
   const open = async (n: number) => {
     const address = agentReadingAddress(origin + "/page-" + n)!;
-    const grant = p.control.reserveOpen(connection,input,turn,address.url,address.zone);
+    const grant = p.control.reserveOpen(connection,input,turn,address.url);
     if ("problem" in grant) return grant;
     return p.openForTask(owner!, document, address, grant, () => true);
   };

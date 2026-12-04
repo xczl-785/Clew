@@ -18,7 +18,6 @@ export type BrowserTarget = {
   origin: string;
   zone: "local" | "public";
   label: string;
-  manualLocalOrigin: boolean;
   contents: Electron.WebContents;
   current: () => boolean;
   visible: () => boolean;
@@ -34,7 +33,6 @@ type Binding = {
   task: DesktopTaskSource;
   stopToken: string;
   stopped: boolean;
-  localOrigins: Set<string>;
   userLocalOrigins: Set<string>;
   startedNavigations: number;
   targets: BrowserTarget[];
@@ -66,10 +64,7 @@ export type LoadingTaskTab = Pick<
 > & { loadingTab: string };
 
 type OpenProblem =
-  | "browser_route_unmatched"
-  | "browser_stopped"
-  | "browser_target_blocked"
-  | "client_unavailable";
+  "browser_route_unmatched" | "browser_stopped" | "client_unavailable";
 
 type NewNavigationProblem = "client_unavailable" | "browser_open_limit";
 const MAX_TASK_NEW_NAVIGATIONS = 4;
@@ -175,25 +170,18 @@ export class BrowserControl {
     const clipped = targets.filter(
       (target) => target.project === project && target.scope === scope,
     );
-    const localOrigins = new Set(
-      clipped
-        .filter((target) => target.zone === "local" && target.manualLocalOrigin)
-        .map((target) => target.origin),
-    );
+    // Original input is an additional privacy condition for capturing local pixels only.
     const userLocalOrigins = new Set<string>();
     for (const match of userInput.matchAll(/https?:\/\/[^\s<>"`，。；]+/gi)) {
       const address = previewAddress(match[0].replace(/[),.;]+$/, ""));
-      if ("url" in address && address.zone === "local") {
+      if ("url" in address && address.zone === "local")
         userLocalOrigins.add(address.url.origin);
-        if (localOrigins.size < 12) localOrigins.add(address.url.origin);
-      }
       if (userLocalOrigins.size >= 12) break;
     }
     const binding: Binding = {
       task,
       stopToken: randomUUID(),
       stopped: false,
-      localOrigins,
       userLocalOrigins,
       startedNavigations: 0,
       targets: clipped,
@@ -256,7 +244,6 @@ export class BrowserControl {
     inputId: unknown,
     turn: DesktopTaskTurn,
     address: URL,
-    zone: "local" | "public",
   ): TaskOpen | LoadingTaskTab | { problem: OpenProblem } {
     const binding = this.matchTurn(
       this.bindings.get(connection),
@@ -265,8 +252,6 @@ export class BrowserControl {
     );
     if (!binding) return { problem: "browser_route_unmatched" };
     if (binding.stopped) return { problem: "browser_stopped" };
-    if (zone === "local" && !binding.localOrigins.has(address.origin))
-      return { problem: "browser_target_blocked" };
     const opening = this.opening;
     const url = address.href;
     if (

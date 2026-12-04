@@ -103,7 +103,7 @@ let localURL;
 const fixture = await newFixture({
   async scriptTurn({ body, msgs, user, toolReply, emit }) {
     const steps =
-      user === local + " at " + localURL
+      user === local
         ? localSteps
         : user === research
           ? publicSteps
@@ -158,7 +158,7 @@ const localServer = createServer(async (_req, res) => {
 });
 await new Promise((res) => localServer.listen(0, "127.0.0.1", res));
 localURL = "http://127.0.0.1:" + localServer.address().port + "/preview";
-const question = local + " at " + localURL;
+const question = local;
 let app, view;
 const by = (label) => view.getByTestId(label);
 const begin = async (text) => {
@@ -220,7 +220,7 @@ try {
   );
   assert.equal((await readFile(fixtureFile, "utf8")).trim(), localText);
   console.log(
-    "PASS real edit -> native local browser opens -> browser_control reads changed content without browser approval",
+    "PASS real approved edit -> native local browser opens without the user giving a URL -> browser_control reads changed content without browser approval",
   );
 
   if (process.env.CBA_QA_PUBLIC_HTTPS === "1") {

@@ -1628,7 +1628,6 @@ function routes() {
         action.inputId,
         action.turn,
         address.url,
-        address.zone,
       );
       if ("problem" in grant) {
         await action.reply(grant.problem);

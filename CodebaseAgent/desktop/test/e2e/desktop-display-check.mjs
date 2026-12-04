@@ -29,7 +29,7 @@ const slowRelease = deferred();
 const nextAfterStop = deferred();
 const tryPublic = "QA: read the public example";
 const deniedAuth = "QA: invalid address authority";
-const deniedLocal = "QA: another local service must not open";
+const deniedSensitive = "QA: credential-like local route must not open";
 const bogus = "QA: inert tool-like text";
 const bad = "QA: outside-worktree request";
 const after = "Only in the recorded turn.";
@@ -109,7 +109,7 @@ const f = await newFixture({
         webPreflight,
         tryPublic,
         deniedAuth,
-        deniedLocal,
+        deniedSensitive,
         bad,
         changes,
       ].includes(user)
@@ -182,7 +182,7 @@ const f = await newFixture({
       [webFromManual]: origin + "/from-manual",
       [tryPublic]: "https://example.com/",
       [deniedAuth]: "https://user@127.0.0.1:" + guest.address().port + "/never",
-      [deniedLocal]: other + "/guess",
+      [deniedSensitive]: other + "/login",
       [webSlow]: origin + "/slow",
       [webCross]: origin + "/cross",
       [webPreflight]: origin + "/before-stop",
@@ -443,7 +443,7 @@ try {
       (await nativeViews()).some(({ url }) => url === origin + "/from-manual"),
     "same-origin guest commit",
   );
-  for (const request of [deniedAuth, deniedLocal]) {
+  for (const request of [deniedAuth, deniedSensitive]) {
     await begin(request);
     await finish(request);
     assert.equal(requested.get(request).status, "not_displayed");
@@ -464,7 +464,7 @@ try {
   await panel().getByRole("alert").filter({ hasText: "地址" }).waitFor();
   assert.equal(outsideVisits, 0);
   mark(
-    "manual source origin is accepted without naming it again; guessed local, credentials and redirects to another origin cannot fetch",
+    "manual source origin can be used; credential URLs, sensitive routes and redirects to another origin cannot fetch",
   );
 
   // Hold the tested guest's native setup before dispatch. The production

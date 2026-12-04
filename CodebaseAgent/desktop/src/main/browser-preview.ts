@@ -98,7 +98,6 @@ type Preview = {
   guest?: Guest;
   navigation: number;
   documentRevision: number;
-  manualLocalOrigin?: string;
   state: BrowserPreviewState;
   bounds?: BrowserPreviewRect;
   escape: boolean;
@@ -573,7 +572,6 @@ export class BrowserPreviews {
       project: tab.project,
       origin: address.url.origin,
       label: address.url.origin,
-      manualLocalOrigin: tab.manualLocalOrigin === address.url.origin,
       zone: guest.zone,
       contents: guest.view.webContents,
       current: () =>
@@ -842,10 +840,6 @@ export class BrowserPreviews {
     if ("problem" in target) {
       this.patch(tab, { problem: target.problem });
       return;
-    }
-    if (action === "address") {
-      tab.manualLocalOrigin =
-        target.zone === "local" ? target.url.origin : undefined;
     }
     const navigation = ++tab.navigation;
     let guest = tab.guest;

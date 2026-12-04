@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DesktopTaskSource } from "../src/main/desktop-task-source.ts";
 import { BrowserControl } from "../src/main/browser-control.ts";
-import { ordinaryPublicLink } from "../src/main/browser-preview-url.ts";
+import {
+  agentReadingAddress,
+  allowedPreviewRequest,
+  ordinaryPublicLink,
+} from "../src/main/browser-preview-url.ts";
 
 const tick = () => new Promise(setImmediate);
 function scenario(run) {
@@ -19,7 +23,6 @@ function scenario(run) {
     origin,
     zone: "local",
     label: origin,
-    manualLocalOrigin: true,
     navigatePublic: async () => false,
     scope: "view A",
     project: "p",
@@ -279,38 +282,49 @@ test("public links are confined to ordinary same-origin HTTPS navigation", () =>
     assert.equal(ordinaryPublicLink(url, origin), null, url);
 });
 
-test("direct web opening is per manual task and Stop before dispatch also revokes this path", async () => {
+test("ordinary dev URLs stay loopback and cannot be taken up by a public guest", () => {
+  for (const raw of [
+    "http://localhost:5163/preview",
+    "http://127.0.0.1:5163/preview",
+    "https://[::1]:5163/preview",
+  ]) {
+    assert.equal(agentReadingAddress(raw)?.zone, "local");
+    assert.equal(allowedPreviewRequest(raw, "public"), null);
+  }
+  for (const raw of [
+    "http://192.168.1.6:5163/preview",
+    "https://192.168.1.6:5163/preview",
+    "https://service.internal/preview",
+    "http://localhost:5163/login",
+    "http://localhost:5163/preview?token=fixture",
+    "http://fixture@localhost:5163/preview",
+  ])
+    assert.equal(agentReadingAddress(raw), null, raw);
+});
+
+test("a manual task can open an unnamed loopback preview and Stop before dispatch revokes it", async () => {
   const f = scenario();
   const turn = { thread: "thread-a", session: "writer-a", turn: 1 };
   const publicPage = new URL("https://example.com/docs");
   const local = new URL("http://127.0.0.1:9999/preview");
   assert.equal(
-    f.control.reserveOpen("a", "manual-a", turn, publicPage, "public").problem,
+    f.control.reserveOpen("a", "manual-a", turn, publicPage).problem,
     "browser_route_unmatched",
   );
   assert(
     f.control.beginTurn(
       new DesktopTaskSource("a", "p", "view A", "manual-a", "thread-a"),
       [],
-      "Use my preview at " + local.origin + " for the work.",
+      "Verify the project page interaction.",
     ),
   );
   f.send("turn_started");
   assert.equal(
-    f.control.reserveOpen("b", "manual-b", turn, publicPage, "public").problem,
+    f.control.reserveOpen("b", "manual-b", turn, publicPage).problem,
     "browser_route_unmatched",
   );
-  assert.equal(
-    f.control.reserveOpen(
-      "a",
-      "manual-a",
-      turn,
-      new URL("http://127.0.0.1:9998/preview"),
-      "local",
-    ).problem,
-    "browser_target_blocked",
-  );
-  const grant = f.control.reserveOpen("a", "manual-a", turn, local, "local");
+  const grant = f.control.reserveOpen("a", "manual-a", turn, local);
+  assert(!("problem" in grant));
   assert.equal(grant.current(), true);
   grant.present("exact-tab");
   assert.deepEqual(
@@ -328,7 +342,7 @@ test("direct web opening is per manual task and Stop before dispatch also revoke
   assert.equal(grant.signal.aborted, true);
   assert.equal(grant.dispatch(), false);
   assert.equal(
-    f.control.reserveOpen("a", "manual-a", turn, publicPage, "public").problem,
+    f.control.reserveOpen("a", "manual-a", turn, publicPage).problem,
     "browser_stopped",
   );
 });
@@ -342,7 +356,6 @@ test("direct open arbitration admits exact reuse even after four real navigation
       "manual-a",
       turn,
       new URL("https://example.com" + path),
-      "public",
     );
   f.start();
   for (let n = 1; n <= 4; n++) {
@@ -366,7 +379,6 @@ test("the exact dispatched loading tab may be read back without acquiring its na
       "manual-a",
       turn,
       new URL("https://example.com" + path),
-      "public",
     );
   f.start();
   const first = reserve("/own");
@@ -393,7 +405,6 @@ test("new-network allowance is spent exactly once at live dispatch", () => {
       "manual-a",
       turn,
       new URL("https://example.com/new"),
-      "public",
     );
   f.start();
 
@@ -434,7 +445,6 @@ test("normal completion lets already-dispatched read navigation finish, unlike b
     "manual-a",
     turn,
     new URL("https://example.com/"),
-    "public",
   );
   assert.equal(grant.dispatch(), true);
   f.send("turn_finishing");
@@ -446,7 +456,6 @@ test("normal completion lets already-dispatched read navigation finish, unlike b
       "manual-a",
       turn,
       new URL("https://example.com/"),
-      "public",
     ).problem,
     "browser_route_unmatched",
   );
@@ -635,6 +644,7 @@ test("refresh uses the observed tab and reports dispatch separately from readbac
 test("local screenshot requires original user's exact origin and keeps PNG off result metadata", async () => {
   for (const userInput of [
     "Inspect the page",
+    "Inspect http://127.0.0.1:3902/app",
     "Inspect http://127.0.0.1:3901/app",
   ]) {
     const f = scenario((args) =>
@@ -655,11 +665,11 @@ test("local screenshot requires original user's exact origin and keeps PNG off r
     await tick();
     assert.equal(
       f.replies.at(-1).outcome.status,
-      userInput.includes("http") ? "captured" : "capture_origin_not_named",
+      userInput.includes(":3901/") ? "captured" : "capture_origin_not_named",
     );
     assert.equal(
       f.replies.at(-1).image,
-      userInput.includes("http") ? "fixture-png" : undefined,
+      userInput.includes(":3901/") ? "fixture-png" : undefined,
     );
     assert(!JSON.stringify(f.replies.at(-1).outcome).includes("fixture-png"));
   }
