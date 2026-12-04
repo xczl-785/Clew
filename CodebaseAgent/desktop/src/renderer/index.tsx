@@ -462,7 +462,7 @@ function Conversation({
   favorite: boolean;
   pauseQueue: (id: string) => void;
   pendingCount: number;
-  recoverPending: () => void;
+  recoverPending?: () => void;
 }) {
   const s = useLive(v?.sid),
     [visible, setVisible] = useState(64),
@@ -1286,6 +1286,7 @@ function Conversation({
                       <button
                         type="button"
                         className="link"
+                        disabled={!recoverPending}
                         onClick={recoverPending}
                       >
                         {composerCopy("取回未确认输入")}
@@ -1739,7 +1740,7 @@ function Conversation({
                     input.current?.focus({ preventScroll: true })
                   }
                   phase={
-                    waiting && !running ? (
+                    waiting && !hasOwner && !running ? (
                       <span className="compose-phase" role="status">
                         {tr("正在准备会话")}
                       </span>
@@ -2317,6 +2318,21 @@ function App() {
   const compactQueued = useRef(new Map<string, string>());
   const ackCompact = useRef<(sid: string) => void>(() => {});
   const deliveryWaiting = useRef(new Set<string>());
+  // The recovery copy for an active manual Start is not an abandoned input.
+  // A command ACK still does not settle it; only input_recorded does.
+  // Keep the display exclusion local to this window and exact input/writer.
+  const manualStarts = useRef(new Map<string, string>());
+  const isManualStart = (item: { id: string; sessionId: string }) =>
+    manualStarts.current.get(item.id) === item.sessionId;
+  const clearManualStarts = (sid: string) => {
+    let cleared = false;
+    for (const [id, source] of manualStarts.current) {
+      if (source !== sid) continue;
+      manualStarts.current.delete(id);
+      cleared = true;
+    }
+    if (cleared) revision((value) => value + 1);
+  };
   const deliveryTerminal = useRef(
     new Map<string, { success: boolean; cancelled: boolean }>(),
   );
@@ -2694,6 +2710,8 @@ function App() {
               ...(steeredSkills.current.get(id) ?? []),
               recorded,
             ]);
+          if (manualStarts.current.get(f.event.input_id) === id)
+            manualStarts.current.delete(f.event.input_id);
           releaseImageKeys(imageDrafts.record(id, f.event.input_id!));
           setLocal((state) => recordInput(state, id, f.event.input_id!));
           void persistDelivery().catch((error) => fail(apiError(error)));
@@ -3632,6 +3650,7 @@ function App() {
         if (input.isSteer)
           put(sid, previewSteer(live(sid), l.turn!, inputId, text));
         const imageKeys = hasImages ? imageDrafts.reserve(k, sid, inputId) : [];
+        if (!input.isSteer) manualStarts.current.set(inputId, sid);
         deliveryWaiting.current.add(sid);
         try {
           await persistDelivery();
@@ -3656,6 +3675,7 @@ function App() {
           if (skills?.length && !input.isSteer)
             submittedSkills.current.set(sid, { text, skills });
         } catch (error) {
+          if (!input.isSteer) manualStarts.current.delete(inputId);
           imageDrafts.failed(sid, inputId);
           if (input.isSteer) put(sid, removePendingSteer(live(sid), inputId));
           setLocal((state) => recoverDelivery(state, sid, undefined, inputId));
@@ -3705,6 +3725,7 @@ function App() {
     armed.current.delete(sid);
     queueDue.current.delete(sid);
     await api.release(sid);
+    clearManualStarts(sid);
     const draftKey = sourceDraftKey({ ...origin, sid });
     const claim = uiCurrent.current.queuedSteers?.[draftKey];
     if (claim?.connection === sid) {
@@ -3850,6 +3871,7 @@ function App() {
       deliveryTerminal.current.set(sid, { success, cancelled });
       return;
     }
+    clearManualStarts(sid);
     imageDrafts.failed(sid); // Only still-unrecorded image input is retained for a deliberate retry.
     if (live(sid).failureKind !== "skills") steeredSkills.current.delete(sid);
     const owner = Object.values(viewRefs.current).find(
@@ -4939,15 +4961,24 @@ function App() {
         choosePermission={changeComposerPermission}
         prev={() => void previous()}
         historyBusy={!!historyBusy[sel]}
-        pendingCount={ui.pendingInputs?.[dk]?.length ?? 0}
-        recoverPending={() =>
-          setLocal((state) => {
-            for (const sid of new Set(
-              (state.pendingInputs?.[dk] ?? []).map((input) => input.sessionId),
-            ))
-              state = recoverDelivery(state, sid);
-            return state;
-          })
+        pendingCount={
+          (ui.pendingInputs?.[dk] ?? []).filter(
+            (input) => !isManualStart(input),
+          ).length
+        }
+        recoverPending={
+          ui.pendingInputs?.[dk]?.some(isManualStart)
+            ? undefined
+            : () =>
+                setLocal((state) => {
+                  const pending = state.pendingInputs?.[dk] ?? [];
+                  if (pending.some(isManualStart)) return state;
+                  for (const sid of new Set(
+                    pending.map((input) => input.sessionId),
+                  ))
+                    state = recoverDelivery(state, sid);
+                  return state;
+                })
         }
         queue={queueItems(ui, dk)}
         queueClaim={ui.queuedSteers?.[dk]}
