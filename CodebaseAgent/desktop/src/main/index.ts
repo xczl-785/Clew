@@ -59,6 +59,8 @@ import {
 } from "./workspace-review.ts";
 import {
   canPreviewWorkspaceFile,
+  externalPreviewExtensions,
+  previewPickedExternalFile,
   listWorkspaceFiles,
   previewWorkspaceFile,
   searchWorkspaceFiles,
@@ -195,6 +197,7 @@ function project(id: unknown) {
 }
 const desktopDisplays = new Map<string, DesktopDisplayOwner>();
 let fileSearch: AbortController | undefined;
+let pickingExternalWorkspaceFile = false;
 async function withWorkspaceFiles<T>(
   id: unknown,
   run: (root: string) => Promise<T>,
@@ -1471,6 +1474,52 @@ function routes() {
       false,
     openReviewFile: (k, file) =>
       openReviewFile(project(k).path, text(file, 4096)),
+    pickExternalWorkspaceFile: async (id, scope, ...extra: unknown[]) => {
+      const owner = win,
+        registered = project(id),
+        document = workbenchDocument;
+      if (
+        extra.length ||
+        pickingExternalWorkspaceFile ||
+        !owner ||
+        !readyWorkbenchWindow(owner)
+      )
+        throw Error("workspace_files_unavailable");
+      browserOwnerScope(registered, scope);
+      const assertCurrent = () => {
+        if (
+          document !== workbenchDocument ||
+          !readyWorkbenchWindow(owner) ||
+          project(registered.id).path !== registered.path
+        )
+          throw Error("workspace_files_unavailable");
+      };
+      pickingExternalWorkspaceFile = true;
+      try {
+        const choice = await dialog.showOpenDialog(owner, {
+          title: "External file preview / 预览外部文件",
+          properties: ["openFile", "noResolveAliases", "dontAddToRecent"],
+          filters: [
+            {
+              name: "Text and raster images",
+              extensions: externalPreviewExtensions,
+            },
+          ],
+        });
+        if (choice.canceled) return null;
+        if (choice.filePaths.length !== 1)
+          throw Error("workspace_files_blocked");
+        assertCurrent();
+        const snapshot = await previewPickedExternalFile(
+          registered.path,
+          choice.filePaths[0],
+        );
+        assertCurrent();
+        return snapshot;
+      } finally {
+        pickingExternalWorkspaceFile = false;
+      }
+    },
     workspaceFilesList: (k, dir) =>
       withWorkspaceFiles(k, (root) =>
         listWorkspaceFiles(root, dir === "" ? dir : text(dir, 4096)),

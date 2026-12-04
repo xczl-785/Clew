@@ -2013,13 +2013,22 @@ function App() {
       if (action.action !== "query") {
         tab_id = action.tab_id;
         const page = workspace.getPage(owner, tab_id);
-        if (!page) status = "unknown_tab";
-        else if (!["file", "changes", "turn", "browser"].includes(page.kind))
-          status = "unsupported_tab";
+        if (!page) {
+          status = "unknown_tab";
+          tab_id = undefined; // Untrusted identifiers are not workspace metadata.
+        } else if (!workspace.canManage(page)) status = "unsupported_tab";
         else if (action.action === "activate") {
-          if (blockedPresentation()) status = "not_presented";
+          if (
+            action.line !== undefined &&
+            !(
+              page.kind === "external_file" &&
+              page.snapshot.preview.kind === "text"
+            )
+          )
+            status = "line_unavailable";
+          else if (blockedPresentation()) status = "not_presented";
           else {
-            workspace.activate(owner, tab_id);
+            workspace.activate(owner, tab_id, action.line);
             status = "activated";
           }
         } else {
@@ -4545,6 +4554,7 @@ function App() {
           key={workspaceScope}
           workspace={workspace}
           project={p}
+          scope={workspaceScope}
           open={rightOpen}
           modal={rightModal}
           drawerOpen={drawerOpen}

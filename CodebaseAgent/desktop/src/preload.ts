@@ -152,6 +152,7 @@ const api: DesktopAPI = {
   workspaceFilesSearch: (...a) => call("workspaceFilesSearch", ...a),
   workspaceFilesPreview: (...a) => call("workspaceFilesPreview", ...a),
   workspaceFilesReveal: (...a) => call("workspaceFilesReveal", ...a),
+  pickExternalWorkspaceFile: (...a) => call("pickExternalWorkspaceFile", ...a),
   desktopSources: () => call("desktopSources"),
   readUI: () => call("readUI"),
   saveUI: (s) => call("saveUI", s),

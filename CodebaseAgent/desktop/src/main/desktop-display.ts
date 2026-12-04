@@ -39,17 +39,31 @@ function targetOf(raw: unknown): DesktopDisplayTarget | null {
       return { kind: "workspace", action: { action: "query" } };
     if (
       (a.action === "activate" || a.action === "close") &&
-      Object.keys(a).length === 2 &&
       "tab_id" in a &&
       typeof a.tab_id === "string" &&
       a.tab_id.length > 0 &&
       a.tab_id.length <= 4096 &&
       !/\p{Cc}/u.test(a.tab_id)
-    )
-      return {
-        kind: "workspace",
-        action: { action: a.action, tab_id: a.tab_id },
-      };
+    ) {
+      if (Object.keys(a).length === 2)
+        return {
+          kind: "workspace",
+          action: { action: a.action, tab_id: a.tab_id },
+        };
+      if (
+        a.action === "activate" &&
+        Object.keys(a).length === 3 &&
+        "line" in a &&
+        typeof a.line === "number" &&
+        Number.isSafeInteger(a.line) &&
+        a.line >= 1 &&
+        a.line <= 4294967295
+      )
+        return {
+          kind: "workspace",
+          action: { action: "activate", tab_id: a.tab_id, line: a.line },
+        };
+    }
     return null;
   }
   if (raw.kind === "changes") return { kind: "changes", presentation };
@@ -413,6 +427,7 @@ function validReceipt(
       "unsupported_tab",
       "close_failed",
       "not_presented",
+      "line_unavailable",
     ].includes(r.status) &&
     typeof r.panel_visible === "boolean" &&
     (r.selected_tab_id === null || typeof r.selected_tab_id === "string") &&

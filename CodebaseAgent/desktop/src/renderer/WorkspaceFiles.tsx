@@ -6,11 +6,13 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type Ref,
 } from "react";
 import type {
   Project,
   WorkspaceFileList,
   WorkspaceFilePreview,
+  WorkspaceFileSnapshot,
   WorkspaceContentState,
 } from "../shared";
 import { useI18n, translate } from "./i18n";
@@ -394,6 +396,156 @@ function lineRange(text: string, line: number) {
   if (current === line) return { start, end: text.length };
 }
 
+function sourceLineScroll(viewport: HTMLDivElement, marker: HTMLSpanElement) {
+  const line = marker.getBoundingClientRect();
+  const frame = viewport.getBoundingClientRect();
+  viewport.scrollTop +=
+    line.top - frame.top - Math.max(0, (frame.height - line.height) / 2);
+}
+
+function WorkspaceSourceText({
+  text,
+  line,
+  range,
+  marker,
+}: {
+  text: string;
+  line?: number;
+  range?: ReturnType<typeof lineRange>;
+  marker: Ref<HTMLSpanElement>;
+}) {
+  return (
+    <pre
+      className="workspace-file-source-text"
+      data-testid="workspace-file-source"
+    >
+      {line && range ? (
+        <>
+          {text.slice(0, range.start)}
+          <span ref={marker} data-source-line={line}>
+            {text.slice(range.start, range.end)}
+          </span>
+          {text.slice(range.end)}
+        </>
+      ) : (
+        text
+      )}
+    </pre>
+  );
+}
+
+export function WorkspaceExternalFileView({
+  snapshot,
+  jump,
+  active,
+  onContent,
+}: {
+  snapshot: WorkspaceFileSnapshot;
+  jump?: FileLineJump;
+  active: boolean;
+  onContent: (state: WorkspaceContentState, problem?: string) => void;
+}) {
+  const t = useI18n();
+  const { name, preview } = snapshot;
+  const viewport = useRef<HTMLDivElement>(null);
+  const marker = useRef<HTMLSpanElement>(null);
+  const handled = useRef<number | undefined>(undefined);
+  const [imageState, setImageState] =
+    useState<WorkspaceContentState>("loading");
+  const text = "text" in preview ? preview.text : undefined;
+  const range = useMemo(
+    () => (jump && text !== undefined ? lineRange(text, jump.line) : undefined),
+    [jump, text],
+  );
+  useLayoutEffect(() => {
+    if (
+      !active ||
+      !jump ||
+      jump.request === handled.current ||
+      !viewport.current ||
+      !marker.current
+    )
+      return;
+    handled.current = jump.request;
+    sourceLineScroll(viewport.current, marker.current);
+  }, [active, jump]);
+  useEffect(() => {
+    if (preview.kind === "image")
+      onContent(
+        imageState,
+        imageState === "failed" ? "image_failed" : undefined,
+      );
+  }, [imageState, onContent, preview.kind]);
+  return (
+    <div
+      className="workspace-file-view"
+      data-testid="workspace-external-file-view"
+    >
+      <header className="workspace-file-toolbar">
+        <span className="workspace-file-identity">
+          <bdi>{name}</bdi>
+        </span>
+        <small>
+          {t(
+            "外部文件 · 只读快照",
+            "External file · Read-only snapshot",
+            "外部檔案 · 唯讀快照",
+          )}
+        </small>
+      </header>
+      <div ref={viewport} className="workspace-file-scroll">
+        {text !== undefined ? (
+          <>
+            {jump && !range && (
+              <p className="workspace-file-line-status" role="status">
+                {t(
+                  `文件没有第 ${jump.line} 行。`,
+                  `This file has no line ${jump.line}.`,
+                  `檔案沒有第 ${jump.line} 行。`,
+                )}
+              </p>
+            )}
+            <WorkspaceSourceText
+              text={text}
+              line={jump?.line}
+              range={range}
+              marker={marker}
+            />
+          </>
+        ) : preview.kind === "image" && imageState !== "failed" ? (
+          <img
+            className="workspace-file-image"
+            src={preview.data}
+            alt={name}
+            onLoad={() => setImageState("ready")}
+            onError={() => setImageState("failed")}
+          />
+        ) : (
+          <div className="workspace-file-empty" role="status">
+            {preview.kind === "large"
+              ? t(
+                  "文件过大，无法预览。",
+                  "This file is too large to preview.",
+                  "檔案過大，無法預覽。",
+                )
+              : preview.kind === "image"
+                ? t(
+                    "无法解码此图片。",
+                    "This image could not be decoded.",
+                    "無法解碼此圖片。",
+                  )
+                : t(
+                    "不支持预览此文件。",
+                    "This file cannot be previewed.",
+                    "不支援預覽此檔案。",
+                  )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function WorkspaceFileView({
   onContent,
   path,
@@ -500,10 +652,7 @@ export function WorkspaceFileView({
     const marker = lineMarker.current;
     const viewport = scroll.current;
     if (!marker || !viewport) return;
-    const line = marker.getBoundingClientRect();
-    const frame = viewport.getBoundingClientRect();
-    viewport.scrollTop +=
-      line.top - frame.top - Math.max(0, (frame.height - line.height) / 2);
+    sourceLineScroll(viewport, marker);
     priorScroll.current = viewport.scrollTop;
   }, [active, entry, issue, jump]);
   const toggle = () => {
@@ -682,22 +831,12 @@ export function WorkspaceFileView({
                   />
                 </article>
               ) : (
-                <pre
-                  className="workspace-file-source-text"
-                  data-testid="workspace-file-source"
-                >
-                  {jump && target ? (
-                    <>
-                      {text.slice(0, target.start)}
-                      <span ref={lineMarker} data-source-line={jump.line}>
-                        {text.slice(target.start, target.end)}
-                      </span>
-                      {text.slice(target.end)}
-                    </>
-                  ) : (
-                    text
-                  )}
-                </pre>
+                <WorkspaceSourceText
+                  text={text}
+                  line={jump?.line}
+                  range={target}
+                  marker={lineMarker}
+                />
               )
             ) : (
               <div className="workspace-file-empty">

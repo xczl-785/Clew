@@ -11,6 +11,7 @@ import type {
   Project,
   WorkspaceReceipt,
   WorkspaceContentState,
+  WorkspaceFileSnapshot,
 } from "../shared";
 import { useI18n } from "./i18n";
 import { IB, Icon } from "./parts";
@@ -34,6 +35,7 @@ import { StaticTurnDiff, type TurnReview } from "./TurnReview";
 import { workspaceHomeAddress } from "./workspace-home-address";
 import {
   FileResult,
+  WorkspaceExternalFileView,
   WorkspaceFileView,
   WorkspaceTree,
   type FileLineJump,
@@ -47,6 +49,12 @@ type Page = (
   | { id: string; kind: "changes" }
   | { id: string; kind: "files" }
   | { id: string; kind: "file"; path: string; jump?: FileLineJump }
+  | {
+      id: string;
+      kind: "external_file";
+      snapshot: WorkspaceFileSnapshot;
+      jump?: FileLineJump;
+    }
   | { id: string; kind: "terminal"; terminal: TerminalTab; number: number }
   | { id: string; kind: "browser"; browser: BrowserTab; number: number }
   | TurnReview
@@ -63,6 +71,9 @@ type Tabs = {
   fileTreeOpen: boolean;
   content?: Record<string, { state: WorkspaceContentState; problem?: string }>;
 };
+const canManage = (page: Page) =>
+  ["file", "external_file", "changes", "turn", "browser"].includes(page.kind);
+const maxExternalSnapshots = 8;
 const home = { id: "home", kind: "home" } as const;
 const changes = { id: "changes", kind: "changes" } as const;
 const files = { id: "files", kind: "files" } as const;
@@ -126,6 +137,13 @@ export function useRightWorkspace(scope: string) {
       activation: preserve ? old.activation : old.activation + 1,
     };
   }
+  const externalCapacity = () =>
+    Object.values(states.current).reduce(
+      (count, tabs) =>
+        count +
+        tabs.items.filter((page) => page.kind === "external_file").length,
+      0,
+    ) < maxExternalSnapshots;
   function open(page: Page) {
     update((old) => insert(old, page, false));
   }
@@ -182,7 +200,20 @@ export function useRightWorkspace(scope: string) {
     memory,
     getPage: (owner: string, id: string) =>
       states.current[owner]?.items.find((p) => (p.tabId ?? p.id) === id),
-    activate(owner: string, id: string) {
+    canManage,
+    externalCapacity,
+    insertExternal(snapshot: WorkspaceFileSnapshot, present: boolean) {
+      if (!externalCapacity()) return false;
+      update((old) =>
+        insert(
+          old,
+          { id: crypto.randomUUID(), kind: "external_file", snapshot },
+          !present,
+        ),
+      );
+      return true;
+    },
+    activate(owner: string, id: string, line?: number) {
       const old = states.current[owner];
       const page = old?.items.find((p) => (p.tabId ?? p.id) === id);
       if (!page) return false;
@@ -190,6 +221,17 @@ export function useRightWorkspace(scope: string) {
         (old) => ({
           ...old,
           active: page.id,
+          items:
+            line !== undefined && page.kind === "external_file"
+              ? old.items.map((item) =>
+                  item.id === page.id
+                    ? {
+                        ...page,
+                        jump: { line, request: ++lineRequest.current },
+                      }
+                    : item,
+                )
+              : old.items,
           passive: true,
           activation: old.activation + 1,
         }),
@@ -224,18 +266,27 @@ export function useRightWorkspace(scope: string) {
           tab_id: p.tabId ?? p.id,
           kind: p.kind,
           label:
-            p.kind === "file"
-              ? p.path
-              : p.kind === "browser"
-                ? "Browser " + p.number
-                : p.kind,
-          can_close: ["file", "changes", "turn", "browser"].includes(p.kind),
+            p.kind === "external_file"
+              ? p.snapshot.name
+              : p.kind === "file"
+                ? p.path
+                : p.kind === "browser"
+                  ? "Browser " + p.number
+                  : p.kind,
+          can_close: canManage(p),
           content_state:
             p.kind === "browser"
               ? "unloaded"
               : p.kind === "file" || p.kind === "changes"
                 ? (old.content?.[p.id]?.state ?? "unloaded")
-                : "ready",
+                : p.kind === "external_file"
+                  ? (old.content?.[p.id]?.state ??
+                    (p.snapshot.preview.kind === "image"
+                      ? "loading"
+                      : p.snapshot.preview.kind === "text"
+                        ? "ready"
+                        : "unsupported"))
+                  : "ready",
           ...(old.content?.[p.id]?.problem
             ? { problem: old.content[p.id].problem }
             : {}),
@@ -421,6 +472,7 @@ export function useRightWorkspace(scope: string) {
 export function RightWorkspace({
   workspace,
   project,
+  scope,
   open,
   modal,
   drawerOpen,
@@ -434,6 +486,7 @@ export function RightWorkspace({
 }: {
   workspace: ReturnType<typeof useRightWorkspace>;
   project: Project;
+  scope: string;
   open: boolean;
   modal: boolean;
   drawerOpen: boolean;
@@ -456,6 +509,46 @@ export function RightWorkspace({
   const [creating, setCreating] = useState(false);
   const [browserProblem, setBrowserProblem] = useState("");
   const [creatingBrowser, setCreatingBrowser] = useState(false);
+  const [pickingExternal, setPickingExternal] = useState(false);
+  const [externalProblem, setExternalProblem] = useState("");
+  const limitProblem = t(
+    "外部文件预览已达上限。请先关闭一个标签。",
+    "Close an external file tab before selecting another.",
+    "外部檔案預覽已達上限。請先關閉一個分頁。",
+  );
+  const addExternal = async () => {
+    if (pickingExternal) return;
+    if (!workspace.externalCapacity()) {
+      setExternalProblem(limitProblem);
+      return;
+    }
+    setPickingExternal(true);
+    setExternalProblem("");
+    try {
+      const snapshot = await window.cba.pickExternalWorkspaceFile(
+        project.id,
+        scope,
+      );
+      if (
+        snapshot &&
+        !workspace.insertExternal(
+          snapshot,
+          !!container.current?.open && !container.current?.inert,
+        )
+      )
+        setExternalProblem(limitProblem);
+    } catch {
+      setExternalProblem(
+        t(
+          "无法预览所选外部文件。请选工作区外可读的普通本机文件，不支持链接。",
+          "Select a readable regular local file outside this workspace. Links cannot be previewed.",
+          "無法預覽所選外部檔案。請選工作區外可讀的普通本機檔案，不支援連結。",
+        ),
+      );
+    } finally {
+      setPickingExternal(false);
+    }
+  };
   const closing = useRef(new Set<string>());
   const addTerminal = async () => {
     if (creating) return;
@@ -596,11 +689,13 @@ export function RightWorkspace({
           ? t("文件", "Files", "檔案")
           : p.kind === "file"
             ? fileName(p.path)
-            : p.kind === "terminal"
-              ? t("终端", "Terminal", "終端機") + " " + p.number
-              : p.kind === "browser"
-                ? t("浏览器", "Browser", "瀏覽器") + " " + p.number
-                : t("本轮改动", "Turn changes", "本輪變更");
+            : p.kind === "external_file"
+              ? p.snapshot.name
+              : p.kind === "terminal"
+                ? t("终端", "Terminal", "終端機") + " " + p.number
+                : p.kind === "browser"
+                  ? t("浏览器", "Browser", "瀏覽器") + " " + p.number
+                  : t("本轮改动", "Turn changes", "本輪變更");
   const handleSwitch = (
     e: React.KeyboardEvent<HTMLButtonElement>,
     current: number,
@@ -694,13 +789,19 @@ export function RightWorkspace({
                           ? "globe"
                           : p.kind === "files"
                             ? "folder"
-                            : p.kind === "file"
+                            : p.kind === "file" || p.kind === "external_file"
                               ? "file"
                               : "diff"
                   }
                   size={14}
                 />
-                <span>{title(p)}</span>
+                <span>
+                  {p.kind === "external_file" ? (
+                    <bdi>{title(p)}</bdi>
+                  ) : (
+                    title(p)
+                  )}
+                </span>
               </button>
               {p.kind === "terminal" ? (
                 <TerminalCloseButton
@@ -788,6 +889,16 @@ export function RightWorkspace({
           />
         </div>
       )}
+      {externalProblem && (
+        <div className="right-workspace-terminal-problem" role="alert">
+          {externalProblem}
+          <IB
+            n="close"
+            label={t("关闭提示", "Dismiss error", "關閉提示")}
+            onClick={() => setExternalProblem("")}
+          />
+        </div>
+      )}
       {(modal || workspace.expanded) && awaitingApproval && (
         <button
           type="button"
@@ -818,6 +929,8 @@ export function RightWorkspace({
                   : ""
               }
               onFiles={workspace.openFiles}
+              onExternal={() => void addExternal()}
+              pickingExternal={pickingExternal}
               onFile={workspace.openFile}
               onTerminal={() => void addTerminal()}
               creatingTerminal={creating}
@@ -849,6 +962,15 @@ export function RightWorkspace({
               openFile={workspace.openFile}
               wideTree={workspace.fileTreeOpen}
               toggleWideTree={workspace.toggleFileTree}
+            />
+          ) : p.kind === "external_file" ? (
+            <WorkspaceExternalFileView
+              snapshot={p.snapshot}
+              jump={p.jump}
+              active={open && workspace.active === p.id && !drawerOpen}
+              onContent={(state, problem) =>
+                workspace.reportContent(p.id, state, problem)
+              }
             />
           ) : p.kind === "changes" ? (
             <ReviewPane
@@ -913,6 +1035,8 @@ function TerminalCloseButton({
 function WorkspaceHome({
   searchProject,
   onFiles,
+  onExternal,
+  pickingExternal,
   onFile,
   onTerminal,
   creatingTerminal,
@@ -921,6 +1045,8 @@ function WorkspaceHome({
 }: {
   searchProject: string;
   onFiles: () => void;
+  onExternal: () => void;
+  pickingExternal: boolean;
   onFile: (path: string, line?: number) => void;
   onTerminal: () => void;
   creatingTerminal: boolean;
@@ -1190,6 +1316,22 @@ function WorkspaceHome({
           >
             <Icon n="globe" size={16} />
             {t("浏览器", "Browser", "瀏覽器")}
+          </button>
+          <button
+            type="button"
+            disabled={pickingExternal}
+            data-testid="workspace-open-external"
+            title={t(
+              "选一个本机文件，仅在此会话只读预览，不作为附件发送",
+              "Preview one local file in this conversation without attaching it",
+              "選一個本機檔案，只在此會話唯讀預覽，不作為附件傳送",
+            )}
+            onClick={(event) => {
+              if (event.nativeEvent.isTrusted) onExternal();
+            }}
+          >
+            <Icon n="file" size={16} />
+            {t("外部文件…", "External file…", "外部檔案…")}
           </button>
         </div>
       </div>

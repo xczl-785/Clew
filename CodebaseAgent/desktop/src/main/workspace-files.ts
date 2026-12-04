@@ -1,5 +1,5 @@
 import path from "node:path";
-import { constants } from "node:fs";
+import { constants, type Stats } from "node:fs";
 import { lstat, open, opendir, realpath } from "node:fs/promises";
 import type {
   WorkspaceFileEntry,
@@ -245,76 +245,171 @@ export async function canPreviewWorkspaceFile(raw: string, relative: string) {
   return true;
 }
 
+function sameRevision(left: Stats, right: Stats) {
+  return (
+    right.isFile() &&
+    right.nlink === 1 &&
+    left.dev === right.dev &&
+    left.ino === right.ino &&
+    left.size === right.size &&
+    left.mtimeMs === right.mtimeMs &&
+    left.ctimeMs === right.ctimeMs
+  );
+}
+
+async function readPreview(
+  target: string,
+  metadata: Stats,
+  verify: () => Promise<Stats>,
+  snapshot = false,
+): Promise<WorkspaceFilePreview> {
+  const name = path.basename(target);
+  const ext = (
+    name.startsWith(".") && !name.slice(1).includes(".")
+      ? name
+      : path.extname(name)
+  )
+    .slice(1)
+    .toLowerCase();
+  const image = imageSuffix.test(ext);
+  if (!(image || textSuffix.test(ext) || textName.test(name)))
+    return { kind: "unsupported", size: metadata.size };
+  const limit = image ? maxImage : maxText;
+  if (metadata.size > limit) return { kind: "large", size: metadata.size };
+  const fd = await open(
+    target,
+    constants.O_RDONLY |
+      (constants.O_NOFOLLOW ?? 0) |
+      (constants.O_NONBLOCK ?? 0),
+  );
+  try {
+    // Confirm that the opened descriptor still identifies the checked pathname.
+    const actual = await fd.stat();
+    const current = await verify();
+    if (
+      !actual.isFile() ||
+      !current.isFile() ||
+      actual.nlink > 1 ||
+      current.nlink > 1 ||
+      metadata.ino !== actual.ino ||
+      metadata.dev !== actual.dev ||
+      current.ino !== actual.ino ||
+      current.dev !== actual.dev ||
+      (snapshot &&
+        (actual.ino <= 0 ||
+          !Number.isSafeInteger(actual.ino) ||
+          !sameRevision(metadata, actual) ||
+          !sameRevision(current, actual)))
+    )
+      throw error("blocked");
+    if (actual.size > limit) return { kind: "large", size: actual.size };
+    const buffer = Buffer.alloc(Math.min(actual.size + 1, limit + 1));
+    const { bytesRead } = await fd.read(buffer, 0, buffer.length, 0);
+    if (snapshot) {
+      const latest = await verify();
+      if (
+        bytesRead !== actual.size ||
+        !sameRevision(actual, await fd.stat()) ||
+        !sameRevision(actual, latest)
+      )
+        throw error("blocked");
+    }
+    if (bytesRead > actual.size) return { kind: "large", size: bytesRead };
+    const data = buffer.subarray(0, bytesRead);
+    if (image) {
+      const mime = media(data, ext);
+      return mime
+        ? {
+            kind: "image",
+            size: bytesRead,
+            data: "data:" + mime + ";base64," + data.toString("base64"),
+          }
+        : { kind: "unsupported", size: bytesRead };
+    }
+    try {
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(data);
+      if (/[\u0000-\u0008\u000e-\u001f]/.test(text))
+        return { kind: "unsupported", size: bytesRead };
+      return {
+        kind:
+          !snapshot && /^(?:md|markdown|mdx)$/.test(ext) ? "markdown" : "text",
+        size: bytesRead,
+        text,
+      };
+    } catch {
+      return { kind: "unsupported", size: bytesRead };
+    }
+  } finally {
+    await fd.close();
+  }
+}
+
 export function previewWorkspaceFile(
   raw: string,
   relative: string,
 ): Promise<WorkspaceFilePreview> {
   return sanitized(async () => {
     const { root, target, metadata } = await checkedFile(raw, relative);
-    const name = path.basename(target);
-    const ext = (
-      name.startsWith(".") && !name.slice(1).includes(".")
-        ? name
-        : path.extname(name)
-    )
-      .slice(1)
-      .toLowerCase();
-    const image = imageSuffix.test(ext);
-    if (!(image || textSuffix.test(ext) || textName.test(name)))
-      return { kind: "unsupported", size: metadata.size };
-    const limit = image ? maxImage : maxText;
-    if (metadata.size > limit) return { kind: "large", size: metadata.size };
-    const fd = await open(
-      target,
-      constants.O_RDONLY |
-        (constants.O_NOFOLLOW ?? 0) |
-        (constants.O_NONBLOCK ?? 0),
+    return readPreview(target, metadata, async () =>
+      lstat(await checkedPath(root, relative)),
     );
-    try {
-      // Confirm that the opened descriptor still identifies the checked pathname.
-      const actual = await fd.stat();
-      const current = await lstat(await checkedPath(root, relative));
-      if (
-        !actual.isFile() ||
-        !current.isFile() ||
-        actual.nlink > 1 ||
-        current.nlink > 1 ||
-        metadata.ino !== actual.ino ||
-        metadata.dev !== actual.dev ||
-        current.ino !== actual.ino ||
-        current.dev !== actual.dev
-      )
-        throw error("blocked");
-      if (actual.size > limit) return { kind: "large", size: actual.size };
-      const buffer = Buffer.alloc(Math.min(actual.size + 1, limit + 1));
-      const { bytesRead } = await fd.read(buffer, 0, buffer.length, 0);
-      if (bytesRead > actual.size) return { kind: "large", size: bytesRead };
-      const data = buffer.subarray(0, bytesRead);
-      if (image) {
-        const mime = media(data, ext);
-        return mime
-          ? {
-              kind: "image",
-              size: bytesRead,
-              data: "data:" + mime + ";base64," + data.toString("base64"),
-            }
-          : { kind: "unsupported", size: bytesRead };
-      }
-      try {
-        const text = new TextDecoder("utf-8", { fatal: true }).decode(data);
-        if (/[\u0000-\u0008\u000e-\u001f]/.test(text))
-          return { kind: "unsupported", size: bytesRead };
-        return {
-          kind: /^(?:md|markdown|mdx)$/.test(ext) ? "markdown" : "text",
-          size: bytesRead,
-          text,
-        };
-      } catch {
-        return { kind: "unsupported", size: bytesRead };
-      }
-    } finally {
-      await fd.close();
-    }
+  });
+}
+
+export const externalPreviewExtensions = [
+  "txt",
+  "log",
+  "md",
+  "markdown",
+  "rst",
+  "adoc",
+  "csv",
+  "tsv",
+  "json",
+  "jsonl",
+  "html",
+  "htm",
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "webp",
+  "bmp",
+];
+
+// Only the native picker supplies this path. There is no renderer or model
+// path-to-external-preview API; the caller receives bounded snapshot data.
+export function previewPickedExternalFile(projectRoot: string, picked: string) {
+  return sanitized(async () => {
+    const { root, ext, base } = path.parse(picked);
+    if (
+      !path.isAbsolute(picked) ||
+      (process.platform === "win32" && !/^[a-z]:\\$/i.test(root))
+    )
+      throw error("blocked");
+    const relative = picked.slice(root.length).split(path.sep).join("/");
+    const project = await checkedRoot(projectRoot);
+    const fromProject = path.relative(project, picked);
+    if (
+      !path.isAbsolute(fromProject) &&
+      fromProject !== ".." &&
+      !fromProject.startsWith(".." + path.sep)
+    )
+      throw error("blocked");
+    const { target, metadata } = await checkedFile(root, relative);
+    const name = base.replace(/\p{Cf}/gu, "�");
+    if (!externalPreviewExtensions.includes(ext.slice(1).toLowerCase()))
+      return {
+        name,
+        preview: { kind: "unsupported", size: metadata.size } as const,
+      };
+    const preview = await readPreview(
+      target,
+      metadata,
+      async () => lstat(await checkedPath(root, relative)),
+      true,
+    );
+    return { name, preview };
   });
 }
 

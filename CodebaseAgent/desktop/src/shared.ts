@@ -419,7 +419,9 @@ export type BrowserControlStatus = {
 };
 
 export type WorkspaceAction =
-  { action: "query" } | { action: "activate" | "close"; tab_id: string };
+  | { action: "query" }
+  | { action: "activate"; tab_id: string; line?: number }
+  | { action: "close"; tab_id: string };
 export type WorkspaceContentState =
   "unloaded" | "loading" | "ready" | "failed" | "unsupported";
 export type WorkspaceTabInfo = {
@@ -440,7 +442,8 @@ export type WorkspaceReceipt = {
     | "unknown_tab"
     | "unsupported_tab"
     | "close_failed"
-    | "not_presented";
+    | "not_presented"
+    | "line_unavailable";
   tab_id?: string;
   reused?: boolean;
   presentation_reason?: string;
@@ -494,6 +497,11 @@ export type WorkspaceFilePreview =
   | { kind: "text" | "markdown"; text: string; size: number }
   | { kind: "image"; data: string; size: number }
   | { kind: "unsupported" | "large"; size: number };
+
+export type WorkspaceFileSnapshot = Readonly<{
+  name: string;
+  preview: WorkspaceFilePreview;
+}>;
 
 export interface DesktopAPI {
   pickImages(scope: ImageDraftScope): Promise<DraftImage[]>;
@@ -834,6 +842,10 @@ export interface DesktopAPI {
     path: string,
   ): Promise<WorkspaceFilePreview>;
   workspaceFilesReveal(projectId: string, path: string): Promise<void>;
+  pickExternalWorkspaceFile(
+    projectId: string,
+    scope: string,
+  ): Promise<WorkspaceFileSnapshot | null>;
   readUI(): Promise<ShellUI>;
   saveUI(state: ShellUI): Promise<void>;
   setBackgroundNotifications(enabled: boolean): Promise<void>;
