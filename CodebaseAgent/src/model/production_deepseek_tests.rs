@@ -106,6 +106,7 @@ async fn deepseek_responses_tools_replay_exact_plaintext_state_and_host_roles() 
         tool_catalog: None,
         tool_prefix: None,
         tool_prefix_replacements_blocked: false,
+        project_rules: None,
     }
     .full_update();
     let host_update = update.render();

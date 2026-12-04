@@ -95,6 +95,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         }
         Some(PreparedModelRequest {
             request,
+            world_state: plain.world_state.clone(),
             encoded_bytes,
             estimated_tokens,
         })

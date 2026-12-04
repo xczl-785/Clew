@@ -390,6 +390,18 @@ test("failure recovery is scoped to the first accepted input and a safe terminal
   assert.equal(local.failureKind, "model_configuration_unavailable");
   assert.match(failureHint(local.failureKind), /本次未发送到模型服务/);
   assert(!JSON.stringify(local).includes("private configuration detail"));
+  const rules = fromWire(
+    initial(),
+    ev(1, "turn_result", {
+      outcome: "failed",
+      failure_kind: "project_instructions",
+      diagnostic: "private rule path",
+    }),
+  );
+  assert.equal(rules.initialInput, null);
+  assert.equal(rules.failureKind, "project_instructions");
+  assert.match(failureHint(rules.failureKind), /未发送到模型/);
+  assert(!JSON.stringify(rules).includes("private rule path"));
   const reset = fromWire(
     ended,
     ev(7, "turn_started", { session: "main", turn: 1 }),

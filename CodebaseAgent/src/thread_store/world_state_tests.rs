@@ -28,6 +28,7 @@ fn snapshot(text: &str) -> WorldStateSnapshot {
         tool_catalog: None,
         tool_prefix: None,
         tool_prefix_replacements_blocked: false,
+        project_rules: None,
     }
 }
 fn latest(history: &InMemoryHistory) -> Option<&WorldStateSnapshot> {
@@ -478,6 +479,7 @@ fn world_state_cannot_advance_an_unannounced_section_in_memory_or_recovery() {
         tool_catalog: None,
         tool_prefix: None,
         tool_prefix_replacements_blocked: false,
+        project_rules: None,
     };
     store
         .append(
@@ -702,4 +704,31 @@ fn tool_catalog_delta_replays_and_rejects_unreported_changes() {
         JsonlThreadStore::open(&path),
         Err(ThreadStoreError::InvalidRecord)
     ));
+}
+
+#[test]
+fn project_rule_versions_cannot_move_back_or_switch_routes_without_a_new_epoch() {
+    use crate::world_state::ProjectRuleVersion;
+    let make = |epoch, revision, route| WorldStateSnapshot {
+        project_rules: Some(ProjectRuleVersion {
+            epoch,
+            revision,
+            projection_scope: route,
+        }),
+        ..Default::default()
+    };
+    let a = make(1, Some("a".repeat(64)), Some("0".repeat(64)));
+    let b = make(1, Some("b".repeat(64)), Some("0".repeat(64)));
+    let other = make(1, Some("b".repeat(64)), Some("1".repeat(64)));
+    let withdrawn = make(2, None, Some("0".repeat(64)));
+    let jump = make(3, Some("a".repeat(64)), Some("0".repeat(64)));
+    assert!(ensure_world_state_update(None, &a.full_update()).is_ok());
+    assert!(ensure_world_state_update(None, &jump.full_update()).is_err());
+    assert!(ensure_world_state_update(Some(&a), &b.update_from(Some(&a)).unwrap()).is_ok());
+    assert!(ensure_world_state_update(Some(&a), &other.update_from(Some(&a)).unwrap()).is_err());
+    assert!(ensure_world_state_update(Some(&b), &withdrawn.update_from(Some(&b)).unwrap()).is_ok());
+    assert!(
+        ensure_world_state_update(Some(&withdrawn), &b.update_from(Some(&withdrawn)).unwrap())
+            .is_err()
+    );
 }

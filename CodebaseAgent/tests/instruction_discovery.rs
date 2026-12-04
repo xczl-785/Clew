@@ -62,6 +62,202 @@ fn fallback_selection_preserves_standard_precedence_empty_shadowing_and_global_r
     );
 }
 
+#[test]
+fn opted_in_registry_refreshes_an_initially_empty_snapshot_without_treating_errors_as_deletion() {
+    use codebase_agent::{RepositoryBinding, ToolExecutor, ToolRegistry};
+    let f = Fixture::new();
+    let cwd = f.path("repo");
+    let mut undiscovering = ToolRegistry::new(RepositoryBinding::new(&cwd).unwrap());
+    let mut rules = ToolRegistry::new(RepositoryBinding::new(&cwd).unwrap())
+        .with_permissions(f.permissions(&cwd))
+        .unwrap()
+        .with_project_instructions()
+        .unwrap();
+    assert!(rules.project_instructions().is_none());
+    f.write("repo/AGENTS.md", "first version");
+    assert!(rules.project_instructions().is_none());
+    rules.refresh_project_instructions().unwrap();
+    assert_eq!(
+        rules.project_instructions().unwrap().documents[0].content,
+        "first version"
+    );
+    undiscovering.refresh_project_instructions().unwrap();
+    assert!(undiscovering.project_instructions().is_none());
+
+    f.write("repo/AGENTS.override.md", "changed version");
+    assert_eq!(
+        rules.project_instructions().unwrap().documents[0].content,
+        "first version"
+    );
+    rules.refresh_project_instructions().unwrap();
+    assert_eq!(
+        rules.project_instructions().unwrap().documents[0].content,
+        "changed version"
+    );
+    fs::write(f.path("repo/AGENTS.override.md"), [0xff]).unwrap();
+    assert_eq!(
+        rules.refresh_project_instructions().unwrap_err().cause,
+        RepositoryError::BinaryFile
+    );
+    assert_eq!(
+        rules.project_instructions().unwrap().documents[0].content,
+        "changed version"
+    );
+    f.write("repo/AGENTS.override.md", " ");
+    rules.refresh_project_instructions().unwrap();
+    assert_eq!(
+        rules.project_instructions().unwrap().documents[0].content,
+        " "
+    );
+    fs::remove_file(f.path("repo/AGENTS.override.md")).unwrap();
+    rules.refresh_project_instructions().unwrap();
+    assert_eq!(
+        rules.project_instructions().unwrap().documents[0].content,
+        "first version"
+    );
+    fs::remove_file(f.path("repo/AGENTS.md")).unwrap();
+    rules.refresh_project_instructions().unwrap();
+    assert!(rules.project_instructions().is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn provenance_records_the_selected_alias_and_exact_authorized_target_without_changing_rendering() {
+    use codebase_agent::project_instructions::GlobalInstructionSource;
+    use codebase_agent::{RepositoryBinding, ToolExecutor, ToolRegistry};
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new();
+    let cwd = f.path("repo");
+    let project_alias = f.path("repo/AGENTS.md");
+    let project_first = f.path("repo/first-guidance.txt");
+    let project_second = f.path("repo/second-guidance.txt");
+    let global_alias = f.path("application/AGENTS.md");
+    let global_target = f.path("application/global-guidance.txt");
+    f.write("repo/first-guidance.txt", "first direction");
+    f.write("repo/second-guidance.txt", "second direction");
+    f.write("application/global-guidance.txt", "global direction");
+    symlink(&project_first, &project_alias).unwrap();
+    symlink(&global_target, &global_alias).unwrap();
+    let mut tools = ToolRegistry::new(RepositoryBinding::new(&cwd).unwrap())
+        .with_permissions(f.permissions(&cwd))
+        .unwrap()
+        .with_global_instruction_source(GlobalInstructionSource::Directory(f.path("application")))
+        .unwrap();
+    let documents = &tools.project_instructions().unwrap().documents;
+    let provenance = tools.project_instruction_provenance();
+    assert_eq!(documents.len(), 2);
+    assert_eq!(provenance.len(), documents.len());
+    assert_eq!(documents[0].source, global_target);
+    assert_eq!(provenance[0].logical, global_alias);
+    assert_eq!(provenance[0].target, global_target);
+    assert_eq!(documents[1].source, project_alias);
+    assert_eq!(provenance[1].logical, project_alias);
+    assert_eq!(provenance[1].target, project_first);
+
+    fs::remove_file(&project_alias).unwrap();
+    symlink(&project_second, &project_alias).unwrap();
+    assert_eq!(
+        tools.project_instruction_provenance()[1].target,
+        project_first
+    );
+    tools.refresh_project_instructions().unwrap();
+    let snapshot = tools.project_instructions().unwrap();
+    assert_eq!(snapshot.documents[1].content, "second direction");
+    assert_eq!(
+        tools.project_instruction_provenance()[1].target,
+        project_second
+    );
+    assert!(!snapshot.render().contains("second-guidance.txt"));
+}
+
+#[test]
+fn children_use_frozen_first_task_then_check_the_live_host_source_on_followup() {
+    use codebase_agent::project_instructions::{FrozenGlobalInstructions, GlobalInstructionSource};
+    use codebase_agent::{RepositoryBinding, ToolExecutor, ToolRegistry};
+    let f = Fixture::new();
+    let parent_root = f.path("repo");
+    let child_root = f.path("repo/src");
+    let override_path = f.path("application/AGENTS.override.md");
+    f.write("application/AGENTS.md", "inherited first");
+    f.write("repo/AGENTS.md", "parent-only project");
+    f.write("repo/src/AGENTS.md", "child-only project");
+    let mut parent = ToolRegistry::new(RepositoryBinding::new(&parent_root).unwrap())
+        .with_permissions(f.permissions(&parent_root))
+        .unwrap()
+        .with_global_instruction_source(GlobalInstructionSource::Directory(f.path("application")))
+        .unwrap();
+    let inherited = FrozenGlobalInstructions::from_applied(
+        parent.project_instructions(),
+        parent.project_instruction_provenance(),
+    );
+    let child = |permissions| {
+        ToolRegistry::new(RepositoryBinding::new(&child_root).unwrap())
+            .with_permissions(permissions)
+            .unwrap()
+            .with_global_instruction_source(GlobalInstructionSource::ChildStart {
+                root: f.path("application"),
+                initial: inherited.clone(),
+            })
+            .unwrap()
+    };
+    let mut loaded = child(f.permissions(&child_root));
+    let mut denied = child(
+        PermissionSettings {
+            denied: vec![override_path.clone()],
+            include_temp: false,
+            ..Default::default()
+        }
+        .resolve(&child_root, &[])
+        .unwrap(),
+    );
+    let contents = |registry: &ToolRegistry| {
+        registry
+            .project_instructions()
+            .unwrap()
+            .documents
+            .iter()
+            .map(|doc| doc.content.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(contents(&loaded), ["inherited first", "child-only project"]);
+
+    f.write("application/AGENTS.override.md", "inherited next");
+    loaded.refresh_project_instructions().unwrap();
+    assert_eq!(contents(&loaded), ["inherited first", "child-only project"]);
+    // A parent's separate project error cannot inject its text into the child.
+    fs::write(f.path("repo/AGENTS.md"), [0xff]).unwrap();
+    assert_eq!(
+        parent.refresh_project_instructions().unwrap_err().cause,
+        RepositoryError::BinaryFile
+    );
+    assert_eq!(
+        contents(&child(f.permissions(&child_root))),
+        ["inherited first", "child-only project"]
+    );
+
+    // Independently started followup reloads the same authorized global source
+    // without requiring a new parent task.
+
+    assert_eq!(contents(&loaded), ["inherited first", "child-only project"]);
+    loaded.refresh_project_instructions().unwrap();
+    assert_eq!(contents(&loaded), ["inherited next", "child-only project"]);
+    assert_eq!(
+        contents(&child(f.permissions(&child_root))),
+        ["inherited first", "child-only project"]
+    );
+    denied.refresh_project_instructions().unwrap(); // frozen old target is still allowed
+    let error = denied.refresh_project_instructions().unwrap_err();
+    assert_eq!(
+        (error.path, error.cause),
+        (override_path.clone(), RepositoryError::AccessDenied)
+    );
+
+    fs::remove_file(override_path).unwrap();
+    fs::remove_file(f.path("application/AGENTS.md")).unwrap();
+    loaded.refresh_project_instructions().unwrap();
+    assert_eq!(contents(&loaded), ["child-only project"]);
+}
+
 struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {

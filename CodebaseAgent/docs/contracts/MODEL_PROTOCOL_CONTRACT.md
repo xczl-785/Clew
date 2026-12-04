@@ -4,9 +4,11 @@
 
 ## 独立规则上下文投影
 
-`ModelRequest.instructions`只承载固定基础编码指令；宿主能力/权限说明由History中的[World State](WORLD_STATE_CONTRACT.md)承载，全局与项目规则使用独立`instruction_context`快照。规则在Chat、Responses及SIWC目标中投影为对话History之前的user角色消息，保留来源、作用域和截断状态，不拼入system正文，不伪造成用户实际提交的消息，也不写回History或Thread。
+`ModelRequest.instructions` 只承载固定基础编码指令。宿主能力与权限说明继续由 [World State](WORLD_STATE_CONTRACT.md) 按原角色投影。全局与项目规则的版本及位置可随 World State 记录，正文只由当前请求临时携带。自定义 Chat、固定厂商 SDK Chat、自定义及固定厂商 Responses、ChatGPT 登录（SIWC）都在同一合法规则变更位置编码独立的 `user` 项，不把规则追加到基础 `system` 指令、提升为 `developer`，或伪造成用户提交。DeepSeek Responses 的宿主项仍为 `system`，规则项仍为 `user`。投影不跨未收口的 Call/Output 批次，不改动已有工具、原生状态或真实消息的顺序。只有版本元数据或没有获准正文时，不补造规则项。
 
-规则投影与真实历史转换共同参与目标请求构造、token估算和规范字节门禁。压缩器及生产模型内部重建请求时仍携带当前快照，不因清除工具或替换History而丢弃规则。没有规则上下文时保持原请求语义；工具Call/Output顺序、原生状态回放及接收侧验证不因加入规则消息而放宽。规则来源、预算及Session生命周期的唯一约定见[项目规则契约](PROJECT_INSTRUCTIONS_CONTRACT.md)。
+旧规则正文能否续用由 Agent 判断。生产模型的连接作用域是由接入类型、协议、实际配置端点、精确模型名及现有凭据或账号连接身份构成的版本化摘要。作用域不匹配或冷恢复时无法证明同目标，不复用旧正文；当前仍获准的规则可在新基线按目标投影。这不是权限授予或缓存亲和标记，也不保证供应商缓存命中。
+
+各发送路线的本地估算使用同一目标投影，规范字节门禁也计入实际挂入规则位置的正文。摘要只使用当前获准规则，具体重置、来源及预算见[项目规则契约](PROJECT_INSTRUCTIONS_CONTRACT.md)。自定义 `Model` / `Compactor` 可用 `ModelRequest::project_rule_guidance()` 只读获取 `(请求 History 下标, 正文)`；下标不是服务请求数组的位置，不能以此写入规则或重建授权。规则临时载体的调试输出只记录字节数，协议日志不记录正文；不将临时正文作为 History、Thread 或 Trace 的规则事实持久化。
 
 ## OpenAI API 接入范围
 

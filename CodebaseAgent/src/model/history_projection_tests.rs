@@ -58,19 +58,6 @@ fn thinking() -> ReasoningOptions {
     }
 }
 
-fn instruction_snapshot() -> crate::project_instructions::InstructionSnapshot {
-    use crate::project_instructions::{InstructionDocument, InstructionScope, InstructionSnapshot};
-    InstructionSnapshot {
-        discovery: Default::default(),
-        documents: vec![InstructionDocument {
-            source: "/fixture/AGENTS.md".into(),
-            scope: InstructionScope::Directory("/fixture".into()),
-            content: "PROJECT_RULE: preserve user work".to_owned(),
-            truncated: false,
-        }],
-    }
-}
-
 fn world_snapshot(environment: &str) -> crate::world_state::WorldStateSnapshot {
     crate::world_state::WorldStateSnapshot {
         sections: std::collections::BTreeMap::from([
@@ -86,6 +73,7 @@ fn world_snapshot(environment: &str) -> crate::world_state::WorldStateSnapshot {
         tool_catalog: None,
         tool_prefix: None,
         tool_prefix_replacements_blocked: false,
+        project_rules: None,
     }
 }
 
@@ -514,6 +502,8 @@ fn invalid_world_state_update_is_rejected_before_projection() {
     let invalid = crate::world_state::WorldStateUpdate {
         snapshot: world_snapshot("workspace"),
         changed: vec![],
+        project_rules_changed: false,
+        tool_prefix_rebased: false,
         tool_catalog_delta: None,
     };
     assert!(project(&[HistoryEntry::WorldState(invalid)], None).is_err());
@@ -553,98 +543,38 @@ fn world_state_append_preserves_native_responses_items_and_call_output_pair() {
 }
 
 #[test]
-fn instruction_context_is_a_user_message_before_history_in_custom_and_sdk_requests() {
-    let history = vec![HistoryEntry::UserMessage("actual user task".to_owned())];
-    let req = request(history.clone()).with_instruction_context(Some(instruction_snapshot()));
-    for protocol in [ModelProtocol::ChatCompletions, ModelProtocol::Responses] {
-        let config = ConfiguredModelConfig::new(
-            "fixture-model",
-            "https://fixture.invalid/v1/",
-            ModelAuth::None,
-            std::time::Duration::from_secs(1),
-            std::time::Duration::from_secs(1),
-            100,
-            json!({}),
-        )
-        .unwrap()
-        .with_protocol(protocol);
-        let custom = match protocol {
-            ModelProtocol::ChatCompletions => crate::model::chat_wire::request_body(
-                &req,
-                "fixture-model",
-                100,
-                &json!({}),
-                &ReasoningOptions::default(),
-            ),
-            ModelProtocol::Responses => {
-                crate::model::responses::request_body(&req, "fixture-model", 100, &json!({}))
-            }
-        }
-        .unwrap();
-        let sdk = crate::model::sdk_stream::request_body(&req, &config, crate::SdkProvider::OpenAI)
-            .unwrap();
-        for body in [custom, sdk] {
-            let (messages, offset) = match protocol {
-                ModelProtocol::ChatCompletions => {
-                    assert!(
-                        !body["messages"][0]["content"]
-                            .as_str()
-                            .unwrap()
-                            .contains("PROJECT_RULE")
-                    );
-                    (body["messages"].as_array().unwrap(), 1)
-                }
-                ModelProtocol::Responses => {
-                    assert!(
-                        !body["instructions"]
-                            .as_str()
-                            .unwrap()
-                            .contains("PROJECT_RULE")
-                    );
-                    (body["input"].as_array().unwrap(), 0)
-                }
-            };
-            assert_eq!(messages[offset]["role"], "user");
-            assert!(
-                messages[offset]["content"]
-                    .as_str()
-                    .unwrap()
-                    .contains("PROJECT_RULE")
-            );
-            assert_eq!(messages[offset + 1]["content"], "actual user task");
-        }
-    }
-    assert_eq!(req.history(), history);
-}
+fn project_rule_slot_is_appended_after_native_call_output_pairs() {
+    use crate::world_state::{ProjectRuleVersion, WorldStateSnapshot};
+    use std::collections::BTreeMap;
 
-#[test]
-fn instruction_context_counts_toward_canonical_and_wire_capacity() {
-    let base = request(vec![HistoryEntry::UserMessage("task".to_owned())]);
-    let context = instruction_snapshot();
-    let rendered_bytes = context.render().len();
-    let with_rules = base.clone().with_instruction_context(Some(context));
-    assert!(with_rules.encoded_size_bytes() >= base.encoded_size_bytes() + rendered_bytes);
-    assert!(
-        crate::model::chat::estimate_request_tokens(&with_rules)
-            > crate::model::chat::estimate_request_tokens(&base)
-    );
-}
-
-#[test]
-fn instruction_context_precedes_native_history_without_rewriting_call_output_pairs() {
     let mut history = vec![HistoryEntry::UserMessage("task".to_owned())];
     history.extend(native_batch(1, "a", "wire-a"));
     let original = responses_input(&history, Some(&scope())).unwrap();
-    let req = request(history.clone()).with_instruction_context(Some(instruction_snapshot()));
+
+    let index = history.len();
+    let state = WorldStateSnapshot {
+        project_rules: Some(ProjectRuleVersion {
+            epoch: 1,
+            revision: Some("a".repeat(64)),
+            projection_scope: None,
+        }),
+        ..WorldStateSnapshot::default()
+    };
+    history.push(HistoryEntry::WorldState(state.full_update()));
+    history.push(HistoryEntry::UserMessage("next task".to_owned()));
+    let rules = "PROJECT_RULE: preserve user work";
+    let req = request(history.clone())
+        .with_project_rule_messages(BTreeMap::from([(index, ProjectRuleMessage::new(rules))]));
     let projected = responses_request_input(&req, Some(&scope())).unwrap();
-    assert_eq!(projected[0]["role"], "user");
-    assert!(
-        projected[0]["content"]
-            .as_str()
-            .unwrap()
-            .contains("PROJECT_RULE")
+
+    assert_eq!(&projected[..original.len()], original);
+    assert_eq!(
+        &projected[original.len()..],
+        [
+            json!({"role":"user","content":rules}),
+            json!({"role":"user","content":"next task"}),
+        ]
     );
-    assert_eq!(&projected[1..], original);
     assert_eq!(req.history(), history);
 }
 

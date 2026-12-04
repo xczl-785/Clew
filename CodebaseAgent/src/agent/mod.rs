@@ -19,6 +19,7 @@ mod context_limit;
 mod diagnostics;
 mod mcp_images;
 mod model_sampling;
+mod project_rule_state;
 mod turn_context;
 #[cfg(test)]
 mod user_image_tests;
@@ -416,6 +417,7 @@ impl EventSequence {
 pub enum TurnError {
     Cancelled,
     Skills(crate::skills::SkillError),
+    ProjectInstructions(crate::project_instructions::InstructionLoadError),
     Model {
         kind: ModelErrorKind,
         reason: Option<ModelErrorReason>,
@@ -465,6 +467,7 @@ pub enum HistoryOperation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TurnFailureKind {
     Skills,
+    ProjectInstructions,
     Model,
     History,
     ContextLimit,
@@ -477,6 +480,7 @@ impl TurnFailureKind {
     fn as_persisted_str(self) -> &'static str {
         match self {
             Self::Skills => "skills",
+            Self::ProjectInstructions => "project_instructions",
             Self::Model => "model",
             Self::History => "history",
             Self::ContextLimit => "context_limit",
@@ -845,12 +849,13 @@ pub struct Agent<M, T = NoTools, C = NoCompactor> {
     turn_preparation: Option<TurnPreparation<M, C>>,
     downshift_source: Option<DownshiftModels<M>>,
     token_anchor: Option<(TokenUsage, u64)>,
-    pending_tool_prefix: Option<Vec<crate::world_state::WorldStateToolDeclaration>>,
+    project_rules: project_rule_state::ProjectRuleState,
     persistence_failed: bool,
 }
 
 struct PreparedModelRequest {
     request: ModelRequest,
+    world_state: Option<crate::world_state::WorldStateUpdate>,
     encoded_bytes: usize,
     estimated_tokens: Option<u64>,
 }
@@ -883,7 +888,7 @@ where
             turn_preparation: None,
             downshift_source: None,
             token_anchor: None,
-            pending_tool_prefix: None,
+            project_rules: project_rule_state::ProjectRuleState::default(),
             persistence_failed: false,
         }
     }
@@ -900,6 +905,15 @@ where
         limits: AgentLimits,
         identity: SessionIdentity,
     ) -> Self {
+        // The local pre-Turn estimate includes the already authorized
+        // assembly snapshot; actual sampling always refreshes at Task entry.
+        let mut project_rules = project_rule_state::ProjectRuleState::default();
+        project_rules.prepare(
+            tool_executor.project_instructions(),
+            tool_executor.project_instruction_provenance(),
+            model.project_rule_projection_scope(),
+            false,
+        );
         Self {
             model,
             collaboration_inbox: None,
@@ -923,7 +937,7 @@ where
             turn_preparation: None,
             downshift_source: None,
             token_anchor: None,
-            pending_tool_prefix: None,
+            project_rules,
             persistence_failed: false,
         }
     }
@@ -959,7 +973,7 @@ where
             turn_preparation: self.turn_preparation,
             downshift_source: self.downshift_source,
             token_anchor: self.token_anchor,
-            pending_tool_prefix: self.pending_tool_prefix,
+            project_rules: self.project_rules,
             persistence_failed: self.persistence_failed,
         }
     }
@@ -1048,7 +1062,7 @@ where
             turn_preparation: None,
             downshift_source: self.downshift_source,
             token_anchor: self.token_anchor,
-            pending_tool_prefix: self.pending_tool_prefix,
+            project_rules: self.project_rules,
             persistence_failed: self.persistence_failed,
         })
     }
@@ -1382,11 +1396,13 @@ where
             (task.turn_id, task.cancellation, task.active, task.steerable);
         let history = self.history.entries();
         let capture_tool_prefix = self.tool_executor.mcp_runtime_view().is_some()
-            && self.pending_tool_prefix.is_none()
-            && !self.incremental_tool_window(history)
+            && !self.incremental_tool_window(history, false)
             && latest_world_state(history)
                 .is_none_or(|state| state.tool_prefix.is_none() && state.tool_catalog.is_none());
         let existing_tool_window = !history.iter().all(first_request_input);
+        // Discovery before admission is transient. Only the accepted World State
+        // can supply this prefix to a later Step or Turn.
+        let mut pending_tool_prefix = None;
         if capture_tool_prefix && existing_tool_window && !cancellation.is_cancelled() {
             if let Some(bootstrap) = self
                 .tool_executor
@@ -1395,7 +1411,7 @@ where
                 bootstrap.await;
             }
             if !cancellation.is_cancelled() {
-                self.pending_tool_prefix = Some(self.tool_prefix(false));
+                pending_tool_prefix = Some(self.tool_prefix(false));
             }
         }
         if !cancellation.is_cancelled()
@@ -1408,8 +1424,7 @@ where
             discovery.await;
         }
         if capture_tool_prefix && !existing_tool_window && !cancellation.is_cancelled() {
-            self.pending_tool_prefix =
-                Some(self.tool_prefix(self.model.supports_mcp_tool_dispatch()));
+            pending_tool_prefix = Some(self.tool_prefix(self.model.supports_mcp_tool_dispatch()));
         }
         let mut use_compacted_request_once = false;
 
@@ -1439,7 +1454,10 @@ where
                 self.refresh_authorized_skills(cancellation).await?;
             }
             self.record_collaboration_input(turn_id)?;
-            let (plain, plain_estimate) = self.build_model_request()?;
+            let (plain, plain_estimate) = self.build_model_request(
+                self.history.entries().to_vec(),
+                pending_tool_prefix.as_deref(),
+            )?;
             let plain = self.user_image_request(plain, plain_estimate, user_images)?;
             let plain_estimate = if plain.request.has_user_images() {
                 self.model.estimate_request_tokens(&plain.request)
@@ -1459,6 +1477,7 @@ where
                     )
                     .await?
             {
+                pending_tool_prefix = None;
                 use_compacted_request_once = true;
                 continue;
             }
@@ -1474,10 +1493,11 @@ where
                 mcp_images.discard_attachments();
                 self.compact_context(turn_id, &plain, cancellation, user_images)
                     .await?;
+                pending_tool_prefix = None;
                 use_compacted_request_once = true;
                 continue;
             }
-            let prepared = self
+            let mut prepared = self
                 .mcp_image_request(
                     &plain,
                     plain_estimate,
@@ -1492,7 +1512,8 @@ where
             if cancellation.is_cancelled() {
                 return Err(TurnError::Cancelled);
             }
-            self.accept_prepared_world_state(turn_id, &prepared)?;
+            self.accept_prepared_world_state(turn_id, prepared.world_state.take())?;
+            pending_tool_prefix = None;
             *step_sequence += 1;
             let step_id = StepId(*step_sequence);
             task.receipt.model_request_prepared = true;
@@ -1655,11 +1676,26 @@ where
 
     fn model_request(
         &self,
-        mut history: Vec<HistoryEntry>,
+        history: Vec<HistoryEntry>,
     ) -> Result<ModelRequest, crate::skills::SkillError> {
+        self.project_model_request(history, None)
+            .map(|(request, _)| request)
+    }
+
+    fn project_model_request(
+        &self,
+        mut history: Vec<HistoryEntry>,
+        pending_tool_prefix: Option<&[crate::world_state::WorldStateToolDeclaration]>,
+    ) -> Result<
+        (ModelRequest, Option<crate::world_state::WorldStateUpdate>),
+        crate::skills::SkillError,
+    > {
         let tools = self.tool_executor.specifications();
-        self.project_world_state(&mut history, &tools)?;
-        Ok(self.model_request_from_parts(history, tools))
+        let world_state = self.world_state_update(&history, &tools, pending_tool_prefix)?;
+        if let Some(update) = &world_state {
+            history.push(HistoryEntry::WorldState(update.clone()));
+        }
+        Ok((self.model_request_from_parts(history, tools), world_state))
     }
 
     fn model_request_from_history(&self, history: Vec<HistoryEntry>) -> ModelRequest {
@@ -1672,21 +1708,29 @@ where
         tools: Vec<crate::ToolSpec>,
     ) -> ModelRequest {
         let prefix = latest_world_state(&history).and_then(|state| state.tool_prefix.as_ref());
-        let incremental = self.incremental_tool_window(&history);
+        let incremental = self.incremental_tool_window(&history, false);
         let preserve_prefix = prefix.is_some();
         let tools = prefix.map_or(tools, |prefix| {
             prefix.iter().map(|tool| tool.specification()).collect()
         });
+        let project_rules = self.project_rules.messages(
+            &history,
+            latest_world_state(&history).and_then(|state| state.project_rules.as_ref()),
+        );
         ModelRequest::new(self.model_instructions(), history, tools)
             .with_request_local_tools(self.tool_executor.request_local_specifications())
             .with_incremental_tool_declarations(incremental)
             .with_preserved_tool_prefix(preserve_prefix)
-            .with_instruction_context(self.tool_executor.project_instructions().cloned())
+            .with_project_rule_messages(project_rules)
             .with_cache_root_thread_id(Some(self.prompt_cache_root_thread_id().to_owned()))
             .with_conversation_thread_id(Some(self.identity.thread_id().as_str().to_owned()))
     }
 
-    fn incremental_tool_window(&self, history: &[HistoryEntry]) -> bool {
+    fn incremental_tool_window(
+        &self,
+        history: &[HistoryEntry],
+        has_pending_tool_prefix: bool,
+    ) -> bool {
         if !self.model.supports_incremental_tool_declarations() {
             return false;
         }
@@ -1694,11 +1738,11 @@ where
             return !snapshot.dispatches_mcp_tools()
                 && (snapshot.tool_catalog.is_some()
                     || snapshot.tool_prefix.is_some()
-                    || self.pending_tool_prefix.is_some());
+                    || has_pending_tool_prefix);
         }
         // The first input and any explicit Skills may be durable before sampling.
         // Older windows containing a model exchange keep their original projection.
-        self.pending_tool_prefix.is_some() || history.iter().all(first_request_input)
+        has_pending_tool_prefix || history.iter().all(first_request_input)
     }
 
     fn tool_prefix(
@@ -1729,16 +1773,18 @@ where
         Ok(current)
     }
 
-    fn project_world_state(
+    fn world_state_update(
         &self,
-        history: &mut Vec<HistoryEntry>,
+        history: &[HistoryEntry],
         tools: &[crate::ToolSpec],
-    ) -> Result<(), crate::skills::SkillError> {
+        pending_tool_prefix: Option<&[crate::world_state::WorldStateToolDeclaration]>,
+    ) -> Result<Option<crate::world_state::WorldStateUpdate>, crate::skills::SkillError> {
         let mut current = self.current_world_state()?;
         let previous = latest_world_state(history);
+        current.project_rules = self.project_rules.version_for(history);
         current.tool_prefix = previous
             .and_then(|state| state.tool_prefix.clone())
-            .or_else(|| self.pending_tool_prefix.clone());
+            .or_else(|| pending_tool_prefix.map(<[_]>::to_vec));
         current.tool_prefix_replacements_blocked =
             previous.is_some_and(|state| state.tool_prefix_replacements_blocked);
         if current.dispatches_mcp_tools() {
@@ -1748,13 +1794,21 @@ where
                 .cloned()
                 .collect();
             current.set_tool_catalog(&mcp_tools);
-        } else if self.incremental_tool_window(history) {
+        } else if self.incremental_tool_window(history, pending_tool_prefix.is_some()) {
             current.tool_prefix_replacements_blocked = current.tool_prefix.is_some();
             current.set_tool_catalog(tools);
         } else {
             if let Some(previous) = previous {
                 // Keep an accepted native catalog available when switching back.
                 current.tool_catalog.clone_from(&previous.tool_catalog);
+                if !self.model.supports_incremental_tool_declarations()
+                    && !self.model.supports_mcp_tool_dispatch()
+                {
+                    // This route cannot express replacement declarations in
+                    // its input. Refresh the actual top-level MCP specs, not
+                    // the conversation or the independent execution allowlist.
+                    current.refresh_direct_mcp_prefix(tools);
+                }
             }
             if let Some(prefix) = &current.tool_prefix {
                 let unavailable: Vec<_> = tools
@@ -1784,43 +1838,20 @@ where
         if current.sections.is_empty()
             && current.tool_catalog.is_none()
             && current.tool_prefix.is_none()
+            && current.project_rules.is_none()
             && previous.is_none()
         {
-            return Ok(());
+            return Ok(None);
         }
-        if let Some(update) = current.update_from(previous) {
-            history.push(HistoryEntry::WorldState(update));
-        }
-        Ok(())
+        Ok(current.update_from(previous))
     }
 
     fn accept_prepared_world_state(
         &mut self,
         turn_id: TurnId,
-        prepared: &PreparedModelRequest,
+        candidate: Option<crate::world_state::WorldStateUpdate>,
     ) -> Result<(), TurnError> {
-        let candidate = prepared
-            .request
-            .history()
-            .iter()
-            .rev()
-            .find_map(|entry| match entry {
-                HistoryEntry::WorldState(update) => Some(update),
-                _ => None,
-            });
-        let accepted = self
-            .history
-            .entries()
-            .iter()
-            .rev()
-            .find_map(|entry| match entry {
-                HistoryEntry::WorldState(update) => Some(update),
-                _ => None,
-            });
-        if let Some(update) = candidate
-            .filter(|update| Some(*update) != accepted)
-            .cloned()
-        {
+        if let Some(update) = candidate {
             self.persist_event(
                 turn_id,
                 None,
@@ -1828,9 +1859,31 @@ where
                     update: update.clone(),
                 },
             )?;
+            let rebased_rules =
+                project_rule_prefix_rebuilt(project_rule_epoch(self.history.entries()), &update);
+            let rebased_tools = update.tool_prefix_rebased;
             self.history.append_world_state(update);
-            self.pending_tool_prefix = None;
+            if rebased_tools || rebased_rules {
+                self.token_anchor = None;
+            }
+            if rebased_tools {
+                tracing::debug!(
+                    event = "request_baseline_rebuilt",
+                    reason = "direct_mcp_tool_prefix_changed",
+                    "top-level MCP tool declarations started a new request baseline"
+                );
+            }
+            if rebased_rules {
+                tracing::debug!(
+                    event = "request_baseline_rebuilt",
+                    reason = "project_rules_baseline_invalidated",
+                    "project guidance prefix started a new authorized baseline"
+                );
+            }
         }
+        let version = latest_world_state(self.history.entries())
+            .and_then(|state| state.project_rules.as_ref());
+        self.project_rules.install(version, false);
         Ok(())
     }
 
@@ -1838,28 +1891,41 @@ where
         &mut self,
         turn_id: TurnId,
     ) -> Result<PreparedModelRequest, TurnError> {
-        let (prepared, _) = self.build_model_request()?;
+        let (prepared, _) = self.build_model_request(self.history.entries().to_vec(), None)?;
         self.record_prepared_context(turn_id, &prepared);
         Ok(prepared)
     }
 
-    fn build_model_request(&mut self) -> Result<(PreparedModelRequest, Option<u64>), TurnError> {
-        let history = self.history.entries().to_vec();
+    fn build_model_request(
+        &self,
+        history: Vec<HistoryEntry>,
+        pending_tool_prefix: Option<&[crate::world_state::WorldStateToolDeclaration]>,
+    ) -> Result<(PreparedModelRequest, Option<u64>), TurnError> {
         self.validate_skill_request().map_err(TurnError::from)?;
-        let request = self.model_request(history).map_err(TurnError::from)?;
+        let prior_rule_epoch = project_rule_epoch(&history);
+        let (request, world_state) = self
+            .project_model_request(history, pending_tool_prefix)
+            .map_err(TurnError::from)?;
         let encoded_bytes = request.encoded_size_bytes();
         let estimate = self.model.estimate_request_tokens(&request);
-        let estimated_tokens = estimate.map(|estimate| {
+        let token_anchor = if world_state.as_ref().is_some_and(|update| {
+            update.tool_prefix_rebased || project_rule_prefix_rebuilt(prior_rule_epoch, update)
+        }) {
+            None
+        } else {
             self.token_anchor
-                .map_or(estimate, |(observed, baseline_estimate)| {
-                    observed
-                        .input_tokens()
-                        .saturating_add(estimate.saturating_sub(baseline_estimate))
-                })
+        };
+        let estimated_tokens = estimate.map(|estimate| {
+            token_anchor.map_or(estimate, |(observed, baseline_estimate)| {
+                observed
+                    .input_tokens()
+                    .saturating_add(estimate.saturating_sub(baseline_estimate))
+            })
         });
         Ok((
             PreparedModelRequest {
                 request,
+                world_state,
                 encoded_bytes,
                 estimated_tokens,
             },
@@ -1870,7 +1936,14 @@ where
     fn record_prepared_context(&mut self, turn_id: TurnId, request: &PreparedModelRequest) {
         if let (Some(policy), Some(tokens)) = (self.limits.token_context, request.estimated_tokens)
         {
-            let source = if self.token_anchor.is_some() {
+            let rebuilt = request.world_state.as_ref().is_some_and(|update| {
+                update.tool_prefix_rebased
+                    || project_rule_prefix_rebuilt(
+                        project_rule_epoch(self.history.entries()),
+                        update,
+                    )
+            });
+            let source = if self.token_anchor.is_some() && !rebuilt {
                 ContextTokenSource::Hybrid
             } else {
                 ContextTokenSource::Estimated
@@ -2225,6 +2298,24 @@ fn first_request_input(entry: &HistoryEntry) -> bool {
     )
 }
 
+fn project_rule_epoch(history: &[HistoryEntry]) -> Option<u64> {
+    latest_world_state(history)
+        .and_then(|state| state.project_rules.as_ref().map(|version| version.epoch))
+}
+
+fn project_rule_prefix_rebuilt(
+    previous: Option<u64>,
+    update: &crate::world_state::WorldStateUpdate,
+) -> bool {
+    previous.is_some()
+        && previous
+            != update
+                .snapshot
+                .project_rules
+                .as_ref()
+                .map(|version| version.epoch)
+}
+
 fn latest_world_state(history: &[HistoryEntry]) -> Option<&crate::world_state::WorldStateSnapshot> {
     history.iter().rev().find_map(|entry| match entry {
         HistoryEntry::WorldState(update) => Some(&update.snapshot),
@@ -2462,6 +2553,60 @@ async fn sample_model<M: Model + Send>(
 #[cfg(test)]
 mod tests {
     mod persistence_faults;
+
+    #[test]
+    fn token_anchor_cannot_survive_rule_epoch_replacement() {
+        use crate::world_state::{ProjectRuleVersion, WorldStateSnapshot};
+        struct Metered;
+        impl crate::Model for Metered {
+            async fn sample(
+                &mut self,
+                _: crate::ModelRequest,
+            ) -> Result<crate::ModelResponse, crate::ModelError> {
+                unreachable!("preparing and accepting facts must not sample")
+            }
+            fn estimate_request_tokens(&self, _: &crate::ModelRequest) -> Option<u64> {
+                Some(20)
+            }
+        }
+        let mut agent = Agent::new(
+            Metered,
+            AgentLimits::new(1, 16 * 1024).unwrap(),
+            SessionIdentity::new("token-anchor", "fixture").unwrap(),
+        );
+        let rule_baseline = WorldStateSnapshot {
+            project_rules: Some(ProjectRuleVersion {
+                epoch: 1,
+                revision: Some("a".repeat(64)),
+                projection_scope: Some("b".repeat(64)),
+            }),
+            ..Default::default()
+        };
+        agent
+            .history
+            .append_world_state(rule_baseline.full_update());
+        agent.token_anchor = Some((crate::TokenUsage::with_cached(9_000, None, 1), 1_000));
+        let (mut candidate, _) = agent
+            .build_model_request(agent.history.entries().to_vec(), None)
+            .unwrap();
+        assert_eq!(
+            candidate.estimated_tokens,
+            Some(20),
+            "old body no longer in the new request"
+        );
+        assert!(
+            agent.token_anchor.is_some(),
+            "unadmitted candidate cannot mutate the accepted anchor"
+        );
+        agent
+            .accept_prepared_world_state(super::TurnId(1), candidate.world_state.take())
+            .unwrap();
+        assert!(
+            agent.token_anchor.is_none(),
+            "accepting the new baseline clears the old route estimate"
+        );
+    }
+
     use std::collections::VecDeque;
     use std::fs;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -3498,7 +3643,7 @@ mod tests {
             turn_preparation: None,
             downshift_source: None,
             token_anchor: None,
-            pending_tool_prefix: None,
+            project_rules: super::project_rule_state::ProjectRuleState::default(),
             persistence_failed: false,
         };
 
@@ -3566,7 +3711,7 @@ mod tests {
             turn_preparation: None,
             downshift_source: None,
             token_anchor: None,
-            pending_tool_prefix: None,
+            project_rules: super::project_rule_state::ProjectRuleState::default(),
             persistence_failed: false,
         };
 

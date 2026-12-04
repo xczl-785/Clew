@@ -121,11 +121,17 @@ async fn root_rules_reach_each_request_without_becoming_history_or_permission_fa
     agent.run_turn("continue").await.unwrap();
     let (model, _, history) = agent.into_parts();
     assert_eq!(model.received_requests().len(), 2);
-    for request in model.received_requests() {
+    for (index, request) in model.received_requests().iter().enumerate() {
         assert!(!request.instructions().contains("ROOT_RULE"));
-        let instructions = request.instruction_context().unwrap().render();
-        assert!(instructions.contains("ROOT_RULE"));
-        assert!(!instructions.contains("UPDATED_RULE"));
+        assert!(!request.instructions().contains("UPDATED_RULE"));
+        let guidance: Vec<_> = request
+            .project_rule_guidance()
+            .map(|(_, body)| body)
+            .collect();
+        assert_eq!(guidance.len(), index + 1);
+        assert!(guidance[0].contains("ROOT_RULE"));
+        assert_eq!(guidance[index].contains("UPDATED_RULE"), index == 1);
+        let instructions = guidance.join("\n");
         assert!(!instructions.contains("OUTSIDE_RULE"));
         assert!(!instructions.contains("NESTED_RULE"));
         assert!(request.history().iter().all(|entry| matches!(
@@ -188,10 +194,11 @@ async fn restored_session_uses_current_rules_instead_of_persisting_the_old_snaps
             .instructions()
             .contains("CURRENT_RULE")
     );
-    let instructions = model.received_requests()[0]
-        .instruction_context()
-        .unwrap()
-        .render();
+    let guidance: Vec<_> = model.received_requests()[0]
+        .project_rule_guidance()
+        .collect();
+    assert_eq!(guidance.len(), 1);
+    let (_, instructions) = guidance[0];
     assert!(instructions.contains("CURRENT_RULE"));
     assert!(!instructions.contains("OLD_RULE"));
 }
@@ -329,10 +336,8 @@ impl Compactor for Summary {
         assert!(!request.instructions().contains("ROOT_RULE"));
         assert!(
             request
-                .instruction_context()
-                .unwrap()
-                .render()
-                .contains("ROOT_RULE")
+                .project_rule_guidance()
+                .any(|(_, body)| body.contains("ROOT_RULE"))
         );
         Ok("Small task summary".to_owned())
     }
@@ -368,10 +373,8 @@ async fn compaction_keeps_project_rules_outside_the_replaced_history() {
     assert_eq!(model.received_requests().len(), 2);
     assert!(
         model.received_requests()[1]
-            .instruction_context()
-            .unwrap()
-            .render()
-            .contains("ROOT_RULE")
+            .project_rule_guidance()
+            .any(|(_, body)| body.contains("ROOT_RULE"))
     );
     assert!(matches!(
         model.received_requests()[1].history()[0],

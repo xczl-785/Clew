@@ -1,5 +1,6 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 
@@ -218,10 +219,33 @@ impl ToolCallBatch {
     }
 }
 
+/// Already-authorized project rule text for a single, exact World State
+/// occurrence. This input is ephemeral, not a History or persistence fact.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct ProjectRuleMessage(Arc<str>);
+
+impl ProjectRuleMessage {
+    pub(crate) fn new(text: impl Into<Arc<str>>) -> Self {
+        Self(text.into())
+    }
+
+    pub(crate) fn text(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for ProjectRuleMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProjectRuleMessage")
+            .field("bytes", &self.0.len())
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelRequest {
     instructions: String,
-    instruction_context: Option<crate::project_instructions::InstructionSnapshot>,
+    project_rule_messages: BTreeMap<usize, ProjectRuleMessage>,
     history: Vec<HistoryEntry>,
     tools: Vec<ToolSpec>,
     request_local_tools: Vec<ToolSpec>,
@@ -239,7 +263,7 @@ impl ModelRequest {
     pub fn new(instructions: String, history: Vec<HistoryEntry>, tools: Vec<ToolSpec>) -> Self {
         Self {
             instructions,
-            instruction_context: None,
+            project_rule_messages: BTreeMap::new(),
             history,
             tools,
             request_local_tools: Vec::new(),
@@ -276,16 +300,41 @@ impl ModelRequest {
         self.conversation_thread_id.as_deref()
     }
 
-    pub fn with_instruction_context(
+    /// Keys are positions in this request's final History, not in the Thread
+    /// or in a provider's wire array.
+    pub(crate) fn with_project_rule_messages(
         mut self,
-        context: Option<crate::project_instructions::InstructionSnapshot>,
+        messages: BTreeMap<usize, ProjectRuleMessage>,
     ) -> Self {
-        self.instruction_context = context;
+        self.project_rule_messages = messages;
         self
     }
 
-    pub fn instruction_context(&self) -> Option<&crate::project_instructions::InstructionSnapshot> {
-        self.instruction_context.as_ref()
+    pub(crate) fn project_rule_messages(&self) -> &BTreeMap<usize, ProjectRuleMessage> {
+        &self.project_rule_messages
+    }
+
+    /// Read-only project guidance associated with this request's World State
+    /// entries. The index addresses [Self::history], not the provider's wire
+    /// array. These values are not user submissions or durable history.
+    pub fn project_rule_guidance(&self) -> impl Iterator<Item = (usize, &str)> + '_ {
+        self.project_rule_messages()
+            .keys()
+            .filter_map(move |&index| {
+                self.project_rule_message_at(index)
+                    .map(|message| (index, message.text()))
+            })
+    }
+
+    fn project_rule_message_at(&self, index: usize) -> Option<&ProjectRuleMessage> {
+        let message = self.project_rule_messages().get(&index)?;
+        let HistoryEntry::WorldState(update) = self.history.get(index)? else {
+            return None;
+        };
+        (update.project_rules_changed
+            && update.snapshot.project_rules.is_some()
+            && update.is_valid())
+        .then_some(message)
     }
 
     pub fn history(&self) -> &[HistoryEntry] {
@@ -452,7 +501,8 @@ impl ModelRequest {
         let history = self
             .history
             .iter()
-            .map(|entry| match entry {
+            .enumerate()
+            .map(|(index, entry)| match entry {
                 HistoryEntry::WorldState(update) => {
                     let mut state = json!({"kind":"world_state","role":"host"});
                     if update.has_text_projection() {
@@ -465,6 +515,9 @@ impl ModelRequest {
                             let prefix = update.snapshot.tool_prefix_replacements_blocked.then_some(self.tools.as_slice());
                             state["tool_items"] = json!(history_projection::tool_catalog_items(delta, Some("functions"), prefix));
                         }
+                    }
+                    if let Some(rule) = self.project_rule_message_at(index) {
+                        state["project_rule"] = json!({"role":"user","content":rule.text()});
                     }
                     state
                 }
@@ -511,14 +564,11 @@ impl ModelRequest {
                 })
             })
             .collect::<Vec<_>>();
-        let mut projection = json!({
+        let projection = json!({
             "instructions": self.instructions,
             "history": history,
             "tools": tools
         });
-        if let Some(context) = &self.instruction_context {
-            projection["instruction_context"] = json!({"role":"user","content":context.render()});
-        }
         serde_json::to_vec(&projection)
             .expect("the provider-neutral ModelRequest projection must serialize")
             .len()
@@ -760,7 +810,40 @@ impl ModelContentObserver for IgnoreModelContent {
     fn observe(&mut self, _: ModelContentUpdate) {}
 }
 
+/// Only the versioned digest is returned. Credentials are represented by an
+/// existing opaque connection identity, never by the bearer/access token.
+fn hash_project_rule_route(
+    backend: &str,
+    protocol: ModelProtocol,
+    endpoint: &str,
+    model: &str,
+    credential_identity: &str,
+) -> String {
+    let protocol = match protocol {
+        ModelProtocol::ChatCompletions => "chat_completions",
+        ModelProtocol::Responses => "responses",
+    };
+    let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
+    digest.update(b"CBA project rule projection route v1\0");
+    for field in [backend, protocol, endpoint, model, credential_identity] {
+        digest.update(&(field.len() as u64).to_le_bytes());
+        digest.update(field.as_bytes());
+    }
+    digest
+        .finish()
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 pub trait Model {
+    /// Opaque identity of the selected request route. Absence is not evidence
+    /// that a rule projection from a previous session is reusable.
+    fn project_rule_projection_scope(&self) -> Option<String> {
+        None
+    }
+
     /// Explicit user image input is independent of optional MCP image outputs.
     fn supports_user_images(&self) -> bool {
         false
@@ -945,6 +1028,9 @@ mod tests {
 
 #[cfg(test)]
 mod responses_wire_tests;
+
+#[cfg(test)]
+mod project_rule_projection_tests;
 
 #[cfg(test)]
 mod process_projection_tests {

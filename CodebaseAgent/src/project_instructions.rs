@@ -98,12 +98,65 @@ pub struct InstructionDocument {
     pub truncated: bool,
 }
 
+/// Source paths checked in the same bounded load as the corresponding document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstructionProvenance {
+    pub logical: PathBuf,
+    pub target: PathBuf,
+}
+
+#[derive(Clone)]
+pub(crate) struct LoadedInstruction {
+    pub(crate) document: InstructionDocument,
+    pub(crate) provenance: InstructionProvenance,
+}
+
+/// A direct child's first Task inherits its parent's applied global rules, not a
+/// second read of a file that may have changed partway through the parent Task.
+#[derive(Clone)]
+pub struct FrozenGlobalInstructions(Vec<LoadedInstruction>);
+
+impl FrozenGlobalInstructions {
+    pub fn from_applied(
+        snapshot: Option<&InstructionSnapshot>,
+        provenance: &[InstructionProvenance],
+    ) -> Self {
+        Self(
+            snapshot
+                .into_iter()
+                .flat_map(|snapshot| &snapshot.documents)
+                .zip(provenance)
+                .filter(|(document, _)| document.scope == InstructionScope::Global)
+                .map(|(document, provenance)| LoadedInstruction {
+                    document: document.clone(),
+                    provenance: provenance.clone(),
+                })
+                .collect(),
+        )
+    }
+
+    pub(crate) fn documents(&self) -> Vec<LoadedInstruction> {
+        self.0.clone()
+    }
+}
+
+impl std::fmt::Debug for FrozenGlobalInstructions {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("FrozenGlobalInstructions { .. }")
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub enum GlobalInstructionSource {
     #[default]
     Disabled,
     Directory(PathBuf),
     Inherited(Vec<InstructionDocument>),
+    /// After the initial Task, the same host-authorized source is read afresh.
+    ChildStart {
+        root: PathBuf,
+        initial: FrozenGlobalInstructions,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -163,6 +216,17 @@ pub fn load_project_with_discovery(
     permissions: &crate::permissions::EffectivePermissions,
     discovery: &InstructionDiscovery,
 ) -> Result<Vec<InstructionDocument>, InstructionLoadError> {
+    Ok(load_project_sources(cwd, permissions, discovery)?
+        .into_iter()
+        .map(|loaded| loaded.document)
+        .collect())
+}
+
+pub(crate) fn load_project_sources(
+    cwd: &Path,
+    permissions: &crate::permissions::EffectivePermissions,
+    discovery: &InstructionDiscovery,
+) -> Result<Vec<LoadedInstruction>, InstructionLoadError> {
     let Some((_, metadata)) = checked_metadata(cwd, permissions)? else {
         return Err(load_error(cwd, RepositoryError::RootNotFound));
     };
@@ -203,11 +267,17 @@ pub fn load_project_with_discovery(
             remaining -= bytes.len();
             (decode(&source, &bytes, truncated)?, truncated)
         };
-        documents.push(InstructionDocument {
-            source,
-            scope: InstructionScope::Directory(directory.to_path_buf()),
-            content,
-            truncated,
+        documents.push(LoadedInstruction {
+            document: InstructionDocument {
+                source: source.clone(),
+                scope: InstructionScope::Directory(directory.to_path_buf()),
+                content,
+                truncated,
+            },
+            provenance: InstructionProvenance {
+                logical: source,
+                target,
+            },
         });
     }
     Ok(documents)
@@ -217,6 +287,16 @@ pub fn load_global(
     root: &Path,
     permissions: &crate::permissions::EffectivePermissions,
 ) -> Result<Vec<InstructionDocument>, InstructionLoadError> {
+    Ok(load_global_sources(root, permissions)?
+        .into_iter()
+        .map(|loaded| loaded.document)
+        .collect())
+}
+
+pub(crate) fn load_global_sources(
+    root: &Path,
+    permissions: &crate::permissions::EffectivePermissions,
+) -> Result<Vec<LoadedInstruction>, InstructionLoadError> {
     for filename in FILENAMES {
         let source = root.join(filename);
         let Some((target, metadata)) = checked_metadata(&source, permissions)? else {
@@ -236,13 +316,19 @@ pub fn load_global(
         if content.trim().is_empty() {
             continue;
         }
-        return Ok(vec![InstructionDocument {
-            // Inherited global snapshots can check the originally authorized target
-            // without re-reading or re-resolving a possibly changed source alias.
-            source: target,
-            scope: InstructionScope::Global,
-            content,
-            truncated: false,
+        return Ok(vec![LoadedInstruction {
+            document: InstructionDocument {
+                // Keep the original global model projection and independently
+                // retain the exact logical and authorized paths for policy.
+                source: target.clone(),
+                scope: InstructionScope::Global,
+                content,
+                truncated: false,
+            },
+            provenance: InstructionProvenance {
+                logical: source,
+                target,
+            },
         }]);
     }
     Ok(Vec::new())

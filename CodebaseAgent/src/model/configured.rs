@@ -153,9 +153,9 @@ impl ConfiguredModelConfig {
         self.reasoning = reasoning;
         Ok(self)
     }
-    pub(super) fn responses_scope(&self) -> crate::ResponsesReplayScope {
-        // A key change is a different replay connection. Persist only its digest,
-        // never authentication itself; protocol/endpoint/model remain scoped too.
+    pub(super) fn credential_scope(&self) -> String {
+        // A key change is a different replay connection. Persist only a digest,
+        // never authentication itself.
         let key = match &self.auth {
             ModelAuth::None => "",
             ModelAuth::Bearer(key) => key,
@@ -166,8 +166,12 @@ impl ConfiguredModelConfig {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
+        format!("api:{identity}")
+    }
+
+    pub(super) fn responses_scope(&self) -> crate::ResponsesReplayScope {
         crate::ResponsesReplayScope {
-            connection: format!("api:{identity}"),
+            connection: self.credential_scope(),
             endpoint: reqwest::Url::parse(&self.base_url)
                 .expect("validated URL")
                 .join("responses")
@@ -241,6 +245,16 @@ impl ConfiguredModel {
 }
 
 impl Model for ConfiguredModel {
+    fn project_rule_projection_scope(&self) -> Option<String> {
+        Some(super::hash_project_rule_route(
+            "custom",
+            self.config.protocol,
+            &self.endpoint,
+            &self.config.model_name,
+            &self.config.credential_scope(),
+        ))
+    }
+
     fn supports_mcp_tool_dispatch(&self) -> bool {
         self.config.protocol == ModelProtocol::ChatCompletions
     }

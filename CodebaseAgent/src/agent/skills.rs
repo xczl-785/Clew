@@ -132,20 +132,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
     ) -> Result<PreparedModelRequest, TurnError> {
         let mut history = self.history.entries().to_vec();
         history.extend(contexts.iter().cloned().map(HistoryEntry::SkillContext));
-        self.validate_skill_request().map_err(TurnError::from)?;
-        let request = self.model_request(history).map_err(TurnError::from)?;
-        let estimate = self.model.estimate_request_tokens(&request);
-        let prepared = PreparedModelRequest {
-            encoded_bytes: request.encoded_size_bytes(),
-            estimated_tokens: estimate.map(|estimate| {
-                self.token_anchor.map_or(estimate, |(observed, baseline)| {
-                    observed
-                        .input_tokens()
-                        .saturating_add(estimate.saturating_sub(baseline))
-                })
-            }),
-            request,
-        };
+        let (prepared, estimate) = self.build_model_request(history, None)?;
         self.user_image_request(prepared, estimate, user_images)
     }
 

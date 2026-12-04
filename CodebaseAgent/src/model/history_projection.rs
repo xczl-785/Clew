@@ -1,4 +1,5 @@
 //! Read-only request views. Source records and their native state are never rewritten.
+use super::{ModelRequest, ProjectRuleMessage};
 use crate::{
     CallId, HistoryEntry, ModelError, ModelErrorKind, ModelErrorReason, ResponsesReplayScope,
 };
@@ -23,6 +24,7 @@ pub(super) enum Entry {
         replacements_blocked: bool,
     },
     User(String),
+    ProjectRule(ProjectRuleMessage),
     UserImages {
         index: usize,
         text: String,
@@ -43,6 +45,21 @@ pub(super) enum Entry {
 pub(super) fn project(
     history: &[HistoryEntry],
     native_scope: Option<&ResponsesReplayScope>,
+) -> Result<Vec<Entry>, ModelError> {
+    project_with_rules(history, native_scope, None)
+}
+
+pub(super) fn project_request(
+    request: &ModelRequest,
+    native_scope: Option<&ResponsesReplayScope>,
+) -> Result<Vec<Entry>, ModelError> {
+    project_with_rules(request.history(), native_scope, Some(request))
+}
+
+fn project_with_rules(
+    history: &[HistoryEntry],
+    native_scope: Option<&ResponsesReplayScope>,
+    request: Option<&ModelRequest>,
 ) -> Result<Vec<Entry>, ModelError> {
     let mut wire_counts = HashMap::<String, usize>::new();
     let mut item_counts = HashMap::<String, usize>::new();
@@ -190,6 +207,13 @@ pub(super) fn project(
                         delta: delta.clone(),
                         replacements_blocked: update.snapshot.tool_prefix_replacements_blocked,
                     });
+                }
+                // The validated history supplies the position; body availability
+                // and authority come only from this request's ephemeral overlay.
+                if let Some(rule) =
+                    request.and_then(|request| request.project_rule_message_at(index))
+                {
+                    projected.push(Entry::ProjectRule(rule.clone()));
                 }
             }
             HistoryEntry::SkillContext(context) => {
@@ -342,32 +366,34 @@ fn responses_request_input_with_options(
     include_user_images: bool,
     namespace: Option<&str>,
 ) -> Result<Vec<Value>, ModelError> {
-    let mut input = responses_input_projected(
-        request.history(),
-        scope,
+    responses_input_projected(
+        project_request(request, scope)?,
         include_mcp_images.then(|| request.mcp_images()),
         include_user_images.then_some(request),
         request.incremental_tool_declarations(),
         request.dispatches_mcp_tools(),
         namespace,
         request.tools(),
-    )?;
-    if let Some(context) = request.instruction_context() {
-        input.insert(0, json!({"role":"user","content":context.render()}));
-    }
-    Ok(input)
+    )
 }
 
 pub(super) fn responses_input(
     history: &[HistoryEntry],
     scope: Option<&ResponsesReplayScope>,
 ) -> Result<Vec<Value>, ModelError> {
-    responses_input_projected(history, scope, None, None, false, false, None, &[])
+    responses_input_projected(
+        project(history, scope)?,
+        None,
+        None,
+        false,
+        false,
+        None,
+        &[],
+    )
 }
 
 fn responses_input_projected(
-    history: &[HistoryEntry],
-    scope: Option<&ResponsesReplayScope>,
+    projected: Vec<Entry>,
     mcp_images: Option<&HashMap<CallId, Vec<crate::mcp::image::VerifiedMcpImage>>>,
     user_images: Option<&super::ModelRequest>,
     incremental_tools: bool,
@@ -376,7 +402,7 @@ fn responses_input_projected(
     tools: &[crate::ToolSpec],
 ) -> Result<Vec<Value>, ModelError> {
     let mut input = Vec::new();
-    for entry in project(history, scope)? {
+    for entry in projected {
         match entry {
             Entry::Summary(text) => input.push(json!({"role":"developer","content":text})),
             Entry::Host(text) => input.push(json!({"role":"developer","content":text})),
@@ -397,6 +423,7 @@ fn responses_input_projected(
                 }
             }
             Entry::User(text) => input.push(json!({"role":"user","content":text})),
+            Entry::ProjectRule(rule) => input.push(json!({"role":"user","content":rule.text()})),
             Entry::UserImages { index, text, count } => {
                 let content = if let Some(images) =
                     user_images.and_then(|request| request.user_images_at(index))

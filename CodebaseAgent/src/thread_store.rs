@@ -2039,15 +2039,133 @@ fn ensure_world_state_update(
     previous: Option<&WorldStateSnapshot>,
     update: &WorldStateUpdate,
 ) -> Result<(), ThreadStoreError> {
-    if !update.is_valid()
-        || previous.is_some_and(|state| {
-            state.tool_prefix.is_some() && state.tool_prefix != update.snapshot.tool_prefix
-        })
+    let previous_rule = previous.and_then(|state| state.project_rules.as_ref());
+    let next_rule = update.snapshot.project_rules.as_ref();
+    let rule_order_valid = match (previous_rule, next_rule) {
+        (None, None) => true,
+        (None, Some(next)) => next.epoch == 1,
+        (Some(_), None) => false, // Withdrawals remain typed versions, not silent omission.
+        (Some(previous), Some(next)) => {
+            (next.epoch == previous.epoch && next.projection_scope == previous.projection_scope)
+                || previous.epoch.checked_add(1) == Some(next.epoch)
+        }
+    };
+    let existing_tool_prefix_changed = previous.is_some_and(|state| {
+        state.tool_prefix.is_some() && state.tool_prefix != update.snapshot.tool_prefix
+    });
+    if !rule_order_valid
+        || !update.is_valid()
+        || existing_tool_prefix_changed != update.tool_prefix_rebased
         || update.snapshot.update_from(previous).as_ref() != Some(update)
     {
         return Err(ThreadStoreError::InvalidRecord);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod direct_mcp_prefix_tests {
+    use super::*;
+    use crate::world_state::WorldStateToolDeclaration;
+
+    fn spec(name: &str, description: &str) -> crate::ToolSpec {
+        crate::ToolSpec::new(name, description, serde_json::json!({"type":"object"}))
+    }
+
+    #[test]
+    fn direct_mcp_rebase_keeps_order_and_requires_exact_ledger_marker() {
+        let base = WorldStateSnapshot {
+            tool_prefix: Some(
+                [
+                    spec("read_file", "read"),
+                    spec("mcp__fixture__existing", "old schema"),
+                    spec("apply_patch", "write"),
+                    spec("mcp__fixture__retired", "retired"),
+                ]
+                .iter()
+                .map(WorldStateToolDeclaration::from_spec)
+                .collect(),
+            ),
+            ..Default::default()
+        };
+        let mut next = base.clone();
+        next.refresh_direct_mcp_prefix(&[
+            spec(
+                "apply_patch",
+                "changed non-MCP must not enter this baseline",
+            ),
+            spec("mcp__fixture__added", "new tool"),
+            spec("mcp__fixture__existing", "new schema"),
+        ]);
+        let prefix = next.tool_prefix.as_ref().unwrap();
+        let projected: Vec<_> = prefix
+            .iter()
+            .map(|tool| (tool.name.as_str(), tool.description.as_str()))
+            .collect();
+        assert_eq!(
+            projected,
+            [
+                ("read_file", "read"),
+                ("mcp__fixture__existing", "new schema"),
+                ("apply_patch", "write"),
+                ("mcp__fixture__added", "new tool"),
+            ]
+        );
+
+        let update = next.update_from(Some(&base)).unwrap();
+        assert!(update.tool_prefix_rebased);
+        assert!(ensure_world_state_update(Some(&base), &update).is_ok());
+        assert_eq!(next.update_from(Some(&next)), None);
+        let wire = serde_json::to_value(&update).unwrap();
+        assert_eq!(wire["tool_prefix_rebased"], true);
+        assert!(
+            serde_json::to_value(base.full_update())
+                .unwrap()
+                .get("tool_prefix_rebased")
+                .is_none()
+        );
+
+        let mut missing = update.clone();
+        missing.tool_prefix_rebased = false;
+        assert!(ensure_world_state_update(Some(&base), &missing).is_err());
+
+        let mut fabricated = next.full_update();
+        fabricated.tool_prefix_rebased = true;
+        assert!(ensure_world_state_update(None, &fabricated).is_err());
+        assert!(ensure_world_state_update(Some(&next), &fabricated).is_err());
+
+        let mut changed_static = update.clone();
+        changed_static
+            .snapshot
+            .tool_prefix
+            .as_mut()
+            .unwrap()
+            .swap(0, 2);
+        assert!(ensure_world_state_update(Some(&base), &changed_static).is_err());
+
+        let mut changed_placement = update.clone();
+        changed_placement
+            .snapshot
+            .tool_prefix
+            .as_mut()
+            .unwrap()
+            .swap(1, 3);
+        assert!(ensure_world_state_update(Some(&base), &changed_placement).is_err());
+
+        let mut native = update.clone();
+        native.snapshot.tool_catalog = Some(vec![]);
+        assert!(ensure_world_state_update(Some(&base), &native).is_err());
+
+        let mut hybrid = update.clone();
+        hybrid.snapshot.tool_prefix_replacements_blocked = true;
+        assert!(ensure_world_state_update(Some(&base), &hybrid).is_err());
+
+        let mut dispatcher = update;
+        dispatcher.snapshot.tool_prefix.as_mut().unwrap().push(
+            WorldStateToolDeclaration::from_spec(&crate::tools::mcp_dispatch_specification()),
+        );
+        assert!(ensure_world_state_update(Some(&base), &dispatcher).is_err());
+    }
 }
 
 #[cfg(test)]

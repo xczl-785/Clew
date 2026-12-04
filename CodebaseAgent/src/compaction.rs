@@ -68,7 +68,7 @@ impl<M: Model + Send> ModelCompactor<M> {
         ));
         Ok(
             ModelRequest::new(request.instructions().to_owned(), history, Vec::new())
-                .with_instruction_context(request.instruction_context().cloned())
+                .with_project_rule_messages(request.project_rule_messages().clone())
                 .with_cache_root_thread_id(request.cache_root_thread_id().map(str::to_owned))
                 .with_conversation_thread_id(request.conversation_thread_id().map(str::to_owned)),
         )
@@ -136,7 +136,7 @@ fn summary_text(response: ModelResponse) -> Result<String, CompactionError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::project_instructions::{InstructionDocument, InstructionScope, InstructionSnapshot};
+    use crate::world_state::{ProjectRuleVersion, WorldStateSnapshot};
 
     struct CaptureModel(Option<ModelRequest>);
     impl Model for CaptureModel {
@@ -213,31 +213,39 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn instruction_context_survives_tool_free_compactor_request() {
-        let snapshot = InstructionSnapshot {
-            discovery: Default::default(),
-            documents: vec![InstructionDocument {
-                source: "/fixture/AGENTS.md".into(),
-                scope: InstructionScope::Directory("/fixture".into()),
-                content: "PRESERVED_PROJECT_RULE".to_owned(),
-                truncated: false,
-            }],
+    async fn authorized_rule_projection_survives_tool_free_compactor_request() {
+        let marker = WorldStateSnapshot {
+            project_rules: Some(ProjectRuleVersion {
+                epoch: 1,
+                revision: Some("0".repeat(64)),
+                projection_scope: None,
+            }),
+            ..Default::default()
         };
         let request = ModelRequest::new(
             "host system".to_owned(),
-            vec![HistoryEntry::UserMessage("task".to_owned())],
+            vec![
+                HistoryEntry::UserMessage("task".to_owned()),
+                HistoryEntry::WorldState(marker.full_update()),
+            ],
             vec![],
         )
-        .with_instruction_context(Some(snapshot.clone()))
+        .with_project_rule_messages(std::collections::BTreeMap::from([(
+            1,
+            crate::model::ProjectRuleMessage::new("PRESERVED_PROJECT_RULE"),
+        )]))
         .with_cache_root_thread_id(Some("root".into()))
         .with_conversation_thread_id(Some("child".into()));
         let mut compactor = ModelCompactor::new(CaptureModel(None));
         assert_eq!(compactor.compact(&request).await.unwrap(), "summary");
         let sent = compactor.into_model().0.unwrap();
-        assert_eq!(sent.instruction_context(), Some(&snapshot));
+        assert_eq!(
+            sent.project_rule_messages()[&1].text(),
+            "PRESERVED_PROJECT_RULE"
+        );
         assert_eq!(sent.cache_root_thread_id(), Some("root"));
         assert_eq!(sent.conversation_thread_id(), Some("child"));
-        assert_eq!(sent.history().len(), 2);
+        assert_eq!(sent.history().len(), 3);
         assert!(sent.tools().is_empty());
     }
 }

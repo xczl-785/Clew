@@ -80,16 +80,20 @@ where
         // The current explicit visual input is retained verbatim. The compactor
         // must neither pretend to see its pixels nor replace its unsummarized intent.
         let preserved_image = user_images.preserved(request);
-        let summarized_history = request.history().iter().enumerate().filter(|(index, entry)| {
+        let mut summarized_history = request.history().iter().enumerate().filter(|(index, entry)| {
             preserved_image.as_ref().is_none_or(|(preserved, _)| preserved != index)
                 && !matches!(entry, crate::history::HistoryEntry::UserMessage(content) if preserved_content.contains(content))
         }).map(|(_, entry)| entry.clone()).collect();
+        let project_rules = self.project_rules.append_current(
+            &mut summarized_history,
+            latest_world_state(request.history()).and_then(|state| state.project_rules.as_ref()),
+        );
         let compaction_source = ModelRequest::new(
             request.instructions().to_owned(),
             summarized_history,
             self.tool_executor.specifications(),
         )
-        .with_instruction_context(request.instruction_context().cloned())
+        .with_project_rule_messages(project_rules)
         .with_cache_root_thread_id(request.cache_root_thread_id().map(str::to_owned))
         .with_conversation_thread_id(request.conversation_thread_id().map(str::to_owned));
         let identity = &self.identity;
@@ -189,25 +193,29 @@ where
             .collect::<Vec<_>>();
         let retained = &history[initial_input_range.clone()];
         // If the new input itself cannot fit, do not spend an old model request.
-        let only_current = self.model_request_from_history(
-            retained
-                .iter()
-                .cloned()
-                .chain(pending_collaboration.iter().map(
-                    |message: &crate::collaboration_input::CollaborationMessage| {
-                        HistoryEntry::UserMessage(message.model_content())
-                    },
-                ))
-                .chain(
-                    staged_skill_contexts
-                        .iter()
-                        .cloned()
-                        .map(HistoryEntry::SkillContext),
-                )
-                .collect(),
+        let mut only_current_history = retained
+            .iter()
+            .cloned()
+            .chain(pending_collaboration.iter().map(
+                |message: &crate::collaboration_input::CollaborationMessage| {
+                    HistoryEntry::UserMessage(message.model_content())
+                },
+            ))
+            .chain(
+                staged_skill_contexts
+                    .iter()
+                    .cloned()
+                    .map(HistoryEntry::SkillContext),
+            )
+            .collect();
+        let project_rules = self.project_rules.append_current(
+            &mut only_current_history,
+            latest_world_state(prepared.request.history())
+                .and_then(|state| state.project_rules.as_ref()),
         );
         let only_current = reproject_images(
-            only_current,
+            self.model_request_from_history(only_current_history)
+                .with_project_rule_messages(project_rules),
             &prepared.request,
             user_images
                 .preserved(&prepared.request)
@@ -416,6 +424,8 @@ where
         // Discovery may change while the summary is generated. Capture once after
         // its final refresh for replacement capacity, checkpoint and installation.
         let mut current = self.current_world_state().map_err(TurnError::from)?;
+        current.project_rules =
+            latest_world_state(request.history()).and_then(|state| state.project_rules.clone());
         if self.model.supports_mcp_tool_dispatch()
             && self.tool_executor.mcp_runtime_view().is_some()
         {
@@ -437,6 +447,7 @@ where
         let world_state = (!current.sections.is_empty()
             || current.tool_catalog.is_some()
             || current.tool_prefix.is_some()
+            || current.project_rules.is_some()
             || request
                 .history()
                 .iter()
@@ -580,6 +591,13 @@ where
                 ),
             });
         };
+        let baseline_reason = if retained_initial_input.is_some() {
+            "smaller_model_compaction"
+        } else if establishes_new_context {
+            "native_context_compaction"
+        } else {
+            "summary_compaction"
+        };
         let commit = match &retained_initial_input {
             Some(input) => thread_store.compact_downshift(
                 summary.clone(),
@@ -617,6 +635,12 @@ where
         };
         self.history
             .replace_with_compaction_summary_and_skills(summary, skill_usage);
+        self.project_rules.install(
+            world_state
+                .as_ref()
+                .and_then(|state| state.project_rules.as_ref()),
+            true,
+        );
         if let Some(snapshot) = world_state {
             self.history.append_world_state(snapshot.full_update());
         }
@@ -639,7 +663,11 @@ where
             user_images.rebase(new_index);
         }
         self.token_anchor = None;
-        self.pending_tool_prefix = None;
+        tracing::debug!(
+            event = "request_baseline_rebuilt",
+            reason = baseline_reason,
+            checkpoint_sequence = receipt.checkpoint_sequence(),
+        );
         self.record_trace(
             turn_id,
             None,

@@ -12,7 +12,7 @@ World State 描述宿主当前可核实的环境、限制和可用能力。宿�
 - skill_catalog由Agent组合当前SkillsSession的稳定目录视图；完整性、last-good、当前禁用、预算省略和刷新语义唯一见[Skills契约](SKILLS_CONTRACT.md#发现监控与刷新接纳)。目录是元信息，不自动携带或重注入方法正文。
 - 工具目录捕获模型可见的工具名、说明和参数 schema，按稳定名称比较。初始基线声明当前目录，后续只提交新增、同名声明变化和撤回。声明顺序与发来的目录顺序无关。一次提交同时保存当前完整目录及本次增量，重放以持久基线复核增量。
 
-固定编码instructions不再拼接这些动态说明。[项目规则](PROJECT_INSTRUCTIONS_CONTRACT.md)仍经instruction_context独立投影，尚未迁入World State。Skills来源监控仅使目录失效，不引入宿主权限配置热加载或权限切换。无有效权限但仍提供旧permission_context的库执行器将该说明作为permissions发布；完全没有状态来源且没有保留基线时不增加空bootstrap。
+固定编码instructions不再拼接这些动态说明。[项目规则](PROJECT_INSTRUCTIONS_CONTRACT.md)使用独立的类型化版本身份字段；正文只在运行期按经过验证的历史位置作为独立 user 投影，不是宿主 sections，不将正文写进记录。Skills来源监控仅使目录失效，不引入宿主权限配置热加载或权限切换。无有效权限但仍提供旧permission_context的库执行器将该说明作为permissions发布；完全没有状态来源且没有保留基线时不增加空bootstrap。
 
 ## 分区更新与保留基线
 
@@ -24,17 +24,17 @@ World State 描述宿主当前可核实的环境、限制和可用能力。宿�
 
 ## 请求准备与接纳
 
-新Step在准备完整ModelRequest时采集来源，将候选追加到请求历史末尾，保留先前状态、固定instructions、既有工具声明和已记录Call/Output。候选参加完整请求的token估算和规范字节门禁，模型计量包含实际渲染正文与工具增量。
+新Step在准备完整ModelRequest时采集来源，将候选追加到请求历史末尾，保留先前状态、固定instructions、既有工具声明（除下述明示工具基线替换）和已记录Call/Output。候选参加完整请求的token估算和规范字节门禁，模型计量包含实际渲染正文与工具增量。
 
 容量检查通过且接纳前取消检查通过后，先持久化同一候选，再追加运行态History。无持久store的库入口直接安装运行态事实。容量拒绝、接纳前取消或写入失败不推进基线；写入失败沿用Session fail-stop。已成功接纳的状态在随后请求失败、取消或中断中保留，不回滚成“未发送”。同一Step普通重试复用冻结请求，不重新采集；见[重试契约](TURN_CONTROL_CONTRACT.md#model-request-retry)。
 
 ## 模型身份与派生上下文
 
-History使用专用WorldState条目，不能伪造UserMessage、工具Call/Output或助手回答，也不展示为用户发言。Responses映射为developer消息，Chat按现有兼容映射为system消息，均保持在其历史位置。原生Responses项及工具因果对保持原顺序，不能把状态插入未完成的工具调用批次中间。
+History使用专用WorldState条目，不能伪造UserMessage、工具Call/Output或助手回答，也不展示为用户发言。Responses映射为developer消息，Chat按现有兼容映射为system消息，均保持在其历史位置；项目规则版本独立按 user 角色投影，不提升权限。原生Responses项及工具因果对保持原顺序，不能把状态插入未完成的工具调用批次中间。
 
 Responses 增量窗口把工具定义作为 `additional_tools` 输入项，撤回用宿主追加通知。重复采样保留这些项目的原位置。旧窗口保留已知的顶层工具基线，新工具继续追加。该基线中的工具发生同名声明变化时，追加撤回并拒绝该工具的调用。原定义恢复时追加重新可用的通知，更新后的定义在新窗口声明。已保存的历史更新按各自接纳时的格式回放。
 
-采用固定 MCP 入口的窗口保留 `call_mcp_tool` 顶层声明，将当前 MCP 目录的新增、同名变更和撤回作为宿主消息投影。每次调用须匹配当前请求已发布的工具和运行时目录，并沿用原审批与执行路径。没有原生追加能力或固定入口的已有窗口保留有序基线，通过宿主提示说明新增或变化工具须在新模型窗口声明。自动压缩建立新模型窗口时，按当前目录重建基线。 [MCP 运行时约束](MCP_CONTRACT.md)
+采用固定 MCP 入口的窗口保留 `call_mcp_tool` 顶层声明，将当前 MCP 目录的新增、同名变更和撤回作为宿主消息投影。每次调用须匹配当前请求已发布的工具和运行时目录，并沿用原审批与执行路径。在没有原生追加能力/固定入口的已接纳直声明窗口，实际发布的 MCP 新增、撤回或同名变更为顶层工具建立新基线，保留非 MCP 声明和既有 Call/Output 的顺序，不要求用户先压缩。更新必须由同一候选明确标记并通过持久层的单一布局重算。由其他路由继承的混合增量窗口仍沿其历史编码与已知冲突规则；自动压缩则按当前目录建立完整窗口。 [MCP 运行时约束](MCP_CONTRACT.md)
 
 compactor可读取已准备请求中的候选状态；生成摘要后，Agent先完成最终Skills使用清单的刷新/核对，再单次捕获当前World State并重建全量状态。该同一快照用于replacement计量、checkpoint和运行态安装，不继续采用压缩前候选，也不在这三个提交步骤之间再次采集。状态置于摘要及已有Skills清单之后，待采样协作输入之前，并与它们共同校验容量。持久checkpoint原子接受这些部分，成功后再替换运行态。管理式显式compact只保留已接纳状态，不采集现场宿主；恢复后下一真实Step再比较当前来源。详见[持久恢复契约](PERSISTENCE_CONTRACT.md#宿主状态与checkpoint)。
 
@@ -42,4 +42,4 @@ compactor可读取已准备请求中的候选状态；生成摘要后，Agent先
 
 父World State不进入子方祖先背景。子方使用自己的实际宿主装配与保留基线建立状态；背景all/none不改变权限。见[子方契约](SUBAGENT_CONTRACT.md#背景与模型)。新程序读取旧日志但不从旧自然语言猜测精确基线；新事件不承诺被旧二进制识别。
 
-字段级更新与持久快照存储优化分别由[Deferred](../DEFERRED.md#world-state字段级更新)管理；Skills目录按其契约消费通用机制，项目规则迁入及其他来源监控仍由各自专题决定，不随Skills接线而完成。
+字段级更新与持久快照存储优化分别由[Deferred](../DEFERRED.md#world-state字段级更新)管理；Skills目录按其契约消费通用机制，规则正文与权限/目录采用不同留存和投影策略，其他来源监控由各自专题决定，不随Skills接线而完成。

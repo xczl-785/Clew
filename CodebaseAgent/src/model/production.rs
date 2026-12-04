@@ -1471,6 +1471,32 @@ impl ProductionModel {
     }
 }
 impl Model for ProductionModel {
+    fn project_rule_projection_scope(&self) -> Option<String> {
+        match self {
+            Self::Custom(model) => model.project_rule_projection_scope(),
+            Self::Siwc(model) => model.project_rule_projection_scope(),
+            Self::Sdk(model) => {
+                let backend = match model.provider {
+                    SdkProvider::OpenAI => "sdk:openai",
+                    SdkProvider::DeepSeek => "sdk:deepseek",
+                    SdkProvider::MimoApi => "sdk:mimo-api",
+                    SdkProvider::MimoTokenPlan => "sdk:mimo-token-plan",
+                    SdkProvider::OpenCodeGo => "sdk:opencode-go",
+                    SdkProvider::Kimi => "sdk:kimi",
+                    SdkProvider::Glm => "sdk:glm",
+                    SdkProvider::MiniMax => "sdk:minimax",
+                };
+                Some(super::hash_project_rule_route(
+                    backend,
+                    model.config.protocol,
+                    &model.endpoint,
+                    &model.config.model_name,
+                    &model.config.credential_scope(),
+                ))
+            }
+        }
+    }
+
     fn supports_user_images(&self) -> bool {
         matches!(self, Self::Sdk(model) if super::sdk_stream::supports_user_images(&model.config, model.provider))
     }
