@@ -364,7 +364,11 @@ impl ModelRequest {
         self.tools
             .iter()
             .filter(move |_| fixed)
-            .map(|tool| self.request_local_tool(tool.name()).unwrap_or(tool))
+            .filter_map(|tool| {
+                self.request_local_tool(tool.name()).or_else(|| {
+                    (!crate::desktop_display::is_request_local_name(tool.name())).then_some(tool)
+                })
+            })
             .chain(self.request_local_tools.iter().filter(move |candidate| {
                 !fixed
                     || self

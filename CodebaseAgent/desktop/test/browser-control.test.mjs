@@ -738,12 +738,14 @@ test("candidate 13 is reachable and truncation offers another bounded list page"
   assert.equal(second.tabs[0].candidate_number, 33);
   assert.equal(second.tabs.at(-1).tab, "tab-40");
   assert.equal(second.truncated, undefined);
-  f.request(3, { action: "observe", offset: 32 });
+  f.request(6, { action: "list", offset: 40 });
+  assert.deepEqual(f.replies.at(-1).outcome, { status: "listed", tabs: [] });
+  f.request(7, { action: "observe", offset: 32 });
   assert.equal(f.replies.at(-1).outcome.status, "invalid_action");
-  f.request(4, { action: "observe" });
+  f.request(8, { action: "observe" });
   assert.equal(f.replies.at(-1).outcome.status, "choose_tab");
   assert.equal(f.replies.at(-1).outcome.next_offset, 32);
-  f.request(5, { action: "observe", tab: "tab-13" });
+  f.request(9, { action: "observe", tab: "tab-13" });
   await tick();
   assert.equal(f.replies.at(-1).outcome.status, "observed");
   assert.equal(f.status.at(-1).tab, "tab-13");

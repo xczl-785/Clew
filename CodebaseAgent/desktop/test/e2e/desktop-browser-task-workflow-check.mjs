@@ -19,6 +19,7 @@ const researchText =
   "The namespace overview and the protocol registry are distinct.";
 const docs = ["https://www.iana.org/domains", "https://www.iana.org/protocols"];
 const prefix = "Finished workflow: ";
+let lostRouteChecked = false;
 const states = new Map();
 const delayed = new Map();
 const wait = (key) => new Promise((res) => delayed.set(key, res));
@@ -119,12 +120,24 @@ const publicSteps = [
 let localURL, settingsURL;
 const fixture = await newFixture({
   async scriptTurn({ body, msgs, user, toolReply, emit }) {
+    if (user === lostRoute) {
+      const names = (body.tools ?? []).map((t) => t.function?.name);
+      assert(names.includes("read_file"));
+      assert(
+        !["browser_control", "workspace_control", "open_in_cba"].some((tool) =>
+          names.includes(tool),
+        ),
+      );
+      lostRouteChecked = true;
+      emit({ content: prefix + user }, "stop");
+      return true;
+    }
     const steps =
       user === local
         ? localSteps
         : user === research
           ? publicSteps
-          : user === retry || user === lostRoute
+          : user === retry
             ? [() => browser("list")]
             : undefined;
     if (!steps) return false;
@@ -379,11 +392,9 @@ try {
       await api.release(writer.id);
     }
   }, lostRoute);
-  assert.deepEqual(states.get(lostRoute).outcomes[0], {
-    status: "browser_route_unmatched",
-  });
+  assert(lostRouteChecked, "real model request inspected, not default fixture");
   console.log(
-    "PASS lost optional browser scope reports a routing error while the real root chat still completes",
+    "PASS malformed workspace scope has no Desktop tool origin, ordinary chat still completes",
   );
   assert.deepEqual(fixture.errors, []);
 } finally {

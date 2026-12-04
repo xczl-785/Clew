@@ -14,6 +14,7 @@ import type {
   WorkspaceFilePreview,
   WorkspaceFileSnapshot,
   WorkspaceContentState,
+  WorkspaceLineStatus,
 } from "../shared";
 import { useI18n, translate } from "./i18n";
 import { IB, Icon } from "./parts";
@@ -419,6 +420,22 @@ export function sourceJumpVisible(request: number) {
   return line.height > 0 && line.top < frame.bottom && line.bottom > frame.top;
 }
 
+export function readSourceLineStatus(
+  request: number,
+): WorkspaceLineStatus | "loading" {
+  const view = document.querySelector(
+    `[data-testid="right-workspace"][open] [data-workspace-source-request="${request}"]`,
+  );
+  switch (view?.getAttribute("data-workspace-source-state")) {
+    case "line_unavailable":
+      return "line_unavailable";
+    case "ready":
+      return sourceJumpVisible(request) ? "presented" : "not_presented";
+    default:
+      return "loading";
+  }
+}
+
 function WorkspaceSourceText({
   text,
   line,
@@ -720,6 +737,16 @@ export function WorkspaceFileView({
     <div
       className="workspace-file-view"
       data-testid="workspace-file-view"
+      data-workspace-source-request={active ? jump?.request : undefined}
+      data-workspace-source-state={
+        active && jump
+          ? issue || (entry && !target)
+            ? "line_unavailable"
+            : target
+              ? "ready"
+              : "loading"
+          : undefined
+      }
       ref={area}
       onKeyDown={(e) => {
         if (

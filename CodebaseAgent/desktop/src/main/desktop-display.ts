@@ -504,6 +504,7 @@ export class DesktopDisplayOwner {
   async acknowledge(id: unknown, outcome: unknown) {
     const current = typeof id === "number" ? this.active.get(id) : undefined;
     const task = this.task;
+    const workspace = validReceipt(outcome) ? outcome.workspace : undefined;
     if (
       !current ||
       id !== current.id ||
@@ -511,28 +512,32 @@ export class DesktopDisplayOwner {
       !task?.turn ||
       current.expiresAt <= Date.now() ||
       !this.valid() ||
-      (!validReceipt(outcome) &&
+      (workspace?.line_status !== undefined &&
+        !(
+          current.target.kind === "file" && current.target.line !== undefined
+        )) ||
+      (!workspace &&
         outcome !== "displayed" &&
         outcome !== "opened_in_workspace" &&
         outcome !== "client_unavailable") ||
       (current.target.kind === "web" &&
         outcome !== "client_unavailable" &&
-        !(current.webOpened && validReceipt(outcome))) ||
+        !(current.webOpened && workspace)) ||
       (current.target.kind === "local_page" &&
         outcome !== "client_unavailable" &&
-        !(current.localPageTaken && validReceipt(outcome)))
+        !(current.localPageTaken && workspace))
     )
       return false;
     this.active.delete(current.id);
-    if (validReceipt(outcome)) {
+    if (workspace) {
       const receipt = this.host.enrich
         ? this.host.enrich(
-            outcome.workspace,
+            workspace,
             task.workspaceScope,
             task.inputId,
             task.turn,
           )
-        : outcome.workspace;
+        : workspace;
       // The workbench can be minimized or hidden after the renderer sampled
       // its frame. Native visibility, not keyboard focus, is authoritative.
       if (!this.host.windowVisible()) {
@@ -543,6 +548,9 @@ export class DesktopDisplayOwner {
             ...receipt,
             panel_visible: false,
             status: activation ? "not_presented" : receipt.status,
+            ...(receipt.line_status === "presented"
+              ? { line_status: "not_presented" }
+              : {}),
             ...((activation || (show && receipt.status === "opened")) &&
             !receipt.presentation_reason
               ? { presentation_reason: "window_not_visible" }
@@ -587,6 +595,13 @@ function validReceipt(
       "snapshot_limit",
     ].includes(r.status) &&
     (r.snapshot_preserved === undefined || r.snapshot_preserved === true) &&
+    (r.line_status === undefined ||
+      r.line_status === "line_unavailable" ||
+      r.line_status === "not_presented" ||
+      (r.line_status === "presented" &&
+        r.panel_visible === true &&
+        !!r.tab_id &&
+        r.selected_tab_id === r.tab_id)) &&
     typeof r.panel_visible === "boolean" &&
     (r.selected_tab_id === null || typeof r.selected_tab_id === "string") &&
     Array.isArray(r.tabs) &&

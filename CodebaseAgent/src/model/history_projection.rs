@@ -205,15 +205,14 @@ fn project_with_rules(
                 if let Some(delta) = &update.tool_catalog_delta {
                     let mut delta = delta.clone();
                     if let Some(request) = request {
-                        // An active host tool's current declaration is already
-                        // authoritative in top_level_tools. Do not also replay
-                        // an old native add/remove advertisement for that name.
-                        delta
-                            .added_or_changed
-                            .retain(|tool| request.request_local_tool(&tool.name).is_none());
-                        delta
-                            .removed
-                            .retain(|name| request.request_local_tool(name).is_none());
+                        // A saved Desktop advertisement cannot grant a new
+                        // task. Only top_level_tools projects its live route.
+                        let persisted = |name: &str| {
+                            !crate::desktop_display::is_request_local_name(name)
+                                && request.request_local_tool(name).is_none()
+                        };
+                        delta.added_or_changed.retain(|tool| persisted(&tool.name));
+                        delta.removed.retain(|name| persisted(name));
                     }
                     projected.push(Entry::ToolCatalog {
                         delta,
