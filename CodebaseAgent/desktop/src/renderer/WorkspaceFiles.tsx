@@ -385,7 +385,7 @@ export function workspaceMarkdownTarget(
 
 export type FileLineJump = { line: number; request: number };
 
-function lineRange(text: string, line: number) {
+export function lineRange(text: string, line: number) {
   let start = 0;
   let current = 1;
   for (const eol of text.matchAll(/\r\n|[\r\n]/g)) {

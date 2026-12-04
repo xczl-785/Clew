@@ -33,7 +33,7 @@ Mac 原生 Electron + 匹配 Rust，隔离仓库、配置/历史和本地受控�
 
 这证明并修正了可复现的身份/文档生命周期混用，不等于复现了用户 Windows 上的每个现象。可选公网回归本轮尝试失败在 `https://example.com/` 首次加载（未获得就绪 Guest），未进入 IANA 段；不能声称真实 IANA 同一路径已通过。
 
-Windows/真实 IANA 手动复验：拉取含本波的 `master`，在 `CodebaseAgent/desktop` 重新构建匹配 sidecar 后启动。保留 Browser 1，另开 Browser 2 到 `https://www.iana.org/domains`；在同一正常手动任务让 Agent 先 query/list 明确 Browser 2 ID，再 observe 并点到真实 `Domains` 同 origin 链接。无论该次回 `action_issued` 还是 `action_outcome_unknown`，后续 query 应仍列 Browser 2；若加载成功，list/observe 应能按原 ID 重读，旧文档 reference 不应继续有效。如未载入/失败，query 应报告其状态而非抹掉标签。不要通过额外“授权”按钮、重开任务或新建重复页规避原问题。
+Windows/真实 IANA 手动复验：拉取含本波的 `master`，在 `CodebaseAgent/desktop` 重新构建匹配 sidecar 后启动。保留 Browser 1，另开 Browser 2 到 `https://www.iana.org/domains`；在同一正常手动任务让 Agent 先 query/list 明确 Browser 2 ID，再 observe 并点击页面正文的 `The DNS Root Zone`，它应在同 origin 进入 `/domains/root`（标题 `Root Zone Management`）。无论该次回 `action_issued` 还是 `action_outcome_unknown`，后续 query 应仍列 Browser 2；若加载成功，list/observe 应能按原 ID 重读新页，旧文档 reference 不应继续有效。顶栏 `Domains` 指回 `/domains`，只用于复核用户原现场，不作为跨文档通过判据。如未载入/失败，query 应报告其状态而非抹掉标签。不要通过额外“授权”按钮、重开任务或新建重复页规避原问题。
 
 ## 交付边界
 

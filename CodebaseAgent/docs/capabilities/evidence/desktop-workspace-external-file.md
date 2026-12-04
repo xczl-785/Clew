@@ -14,7 +14,7 @@ Rust 仓库访问工具保持仓库根范围。`EffectivePermissions.can_read` �
 
 - Rust `desktop_display::tests` 5/5；TS typecheck、sidecar、打包前 Electron 构建、格式与 diff 检查通过。
 - Electron main 定向测试 22/22，新增验证纯文本、HTML 作为文本、PNG 签名、伪图片、超限、仓库内拒绝、符号链接/目录别名/硬链接与 POSIX FIFO 拒绝。
-- `desktop/test/e2e/workspace-external-file-check.mjs`：Mac 真 Electron + 同构建 Rust、隔离项目与模型。原生选择器在测试中只替换返回值，其余 UI、IPC、文件、sidecar 工具和回执均走真实代码。验过取消和 symlink 拒绝；绝对路径不能作为 V1 open 或 ID；文本/源码行、原路径被替换后内容仍是原快照；PNG 实际解码；HTML 无脚本、图片节点或链接；查询不含正文、图片或绝对路径；同来源原 ID 重复激活、切会话不带过去；选择器晚返回只入原对话；关闭后旧 ID 失效。
-- V1 完整九组 Electron 生命周期及桌面展示 STDIO 在同构建环境回归。前台信号使用 `CBA_QA_CONTROL_FOREGROUND=1` 覆盖远程 Mac 的系统前台信号，不覆盖 DOM 焦点或原业务逻辑；真实系统原生对话框和 Windows 未人工验，付费模型选工具未验。
+- `desktop/test/e2e/workspace-external-file-check.mjs`：Mac 真 Electron + 同构建 Rust、隔离项目与模型。原生选择器在测试中只替换返回值，其余 UI、IPC、文件、sidecar 工具和回执均走真实代码。验过取消和 symlink 拒绝；绝对路径不能作为 V1 open 或 ID；文本/源码行、越界不冒充跳转、原路径被替换后内容仍是原快照；PNG 实际解码；HTML 无脚本、图片节点或链接；查询不含正文、图片或绝对路径；同来源原 ID 重复激活、切会话不带过去；选择器晚返回只入原对话；关闭后旧 ID 失效。
+- 合并主线 `88a4175` 后，V1 完整九组 Electron 生命周期及桌面展示 STDIO 在同构建环境回归；受影响的 desktop-data 28/28、Seatbelt policy 14/14、ConfigStore 串行 16/16。ConfigStore 初次并行有两个测试夹具创建了相同时间戳临时目录，串行隔离复跑通过，不改该夹具。前台信号使用 `CBA_QA_CONTROL_FOREGROUND=1` 覆盖远程 Mac 的系统前台信号，不覆盖 DOM 焦点或原业务逻辑；真实系统原生对话框和 Windows 未人工验，付费模型选工具未验。Windows UNC/设备路径在入口拒绝，映射盘未实测，不宣称为通用网络隔离。
 
 Windows 建议一起验：重新构建匹配 sidecar，在一个干净对话先选工作区外 `.log` 及 `.png`；确认独立标签、快照提示和图片；手动任务请 Agent 展示日志第 2 行（不发送文件内容），切对话后旧 ID 不可用；回原对话关闭再验证无法重新打开。报告和日志使用无敏感信息的测试文件。

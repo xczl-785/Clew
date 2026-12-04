@@ -40,6 +40,7 @@ import {
   WorkspaceTree,
   type FileLineJump,
   fileName,
+  lineRange,
   useWorkspaceFileSearch,
 } from "./WorkspaceFiles";
 import "./right-workspace.css";
@@ -201,6 +202,10 @@ export function useRightWorkspace(scope: string) {
     getPage: (owner: string, id: string) =>
       states.current[owner]?.items.find((p) => (p.tabId ?? p.id) === id),
     canManage,
+    canActivateLine: (page: Page, line: number) =>
+      page.kind === "external_file" &&
+      page.snapshot.preview.kind === "text" &&
+      !!lineRange(page.snapshot.preview.text, line),
     externalCapacity,
     insertExternal(snapshot: WorkspaceFileSnapshot, present: boolean) {
       if (!externalCapacity()) return false;

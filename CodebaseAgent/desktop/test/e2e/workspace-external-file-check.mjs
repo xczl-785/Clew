@@ -111,6 +111,11 @@ try {
       assert.equal(tab.content_state, "ready");
       textId = tab.tab_id;
       await composer().focus();
+      return control({ action: "activate", tab_id: textId, line: 999 });
+    },
+    (r) => {
+      assert.equal(r.status, "line_unavailable");
+      assert.notEqual(r.selected_tab_id, textId);
       return control({ action: "activate", tab_id: textId, line: 2 });
     },
     async (r) => {
@@ -231,6 +236,7 @@ try {
       controlled: process.env.CBA_QA_CONTROL_FOREGROUND === "1",
     },
   );
+  await by("project-open").waitFor();
   if (process.env.CBA_QA_CONTROL_FOREGROUND === "1") {
     await page.evaluate(() =>
       Object.defineProperty(document, "hasFocus", { value: () => true }),
@@ -242,6 +248,8 @@ try {
   await by("project-open").click();
   await page.locator(".nav-project-row[aria-current=true]").waitFor();
   const run = async (name) => {
+    // Fresh/returning conversation draft projection settles after selection.
+    await new Promise((resolve) => setTimeout(resolve, 200));
     await composer().fill(name);
     await by("send").click();
     await page.getByText(`Completed ${name}`, { exact: true }).waitFor();
@@ -317,6 +325,11 @@ try {
   await run(image);
   await choose(late, true);
   await by("new-thread").first().click();
+  await pane().waitFor({ state: "hidden" });
+  await page
+    .locator('.thread-row[aria-current="page"]')
+    .filter({ hasText: source })
+    .waitFor({ state: "hidden" });
   await app.evaluate(() => {
     if (!globalThis.qaExternal.release)
       throw Error("picker did not reach the held boundary");

@@ -2020,10 +2020,7 @@ function App() {
         else if (action.action === "activate") {
           if (
             action.line !== undefined &&
-            !(
-              page.kind === "external_file" &&
-              page.snapshot.preview.kind === "text"
-            )
+            !workspace.canActivateLine(page, action.line)
           )
             status = "line_unavailable";
           else if (blockedPresentation()) status = "not_presented";
