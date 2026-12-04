@@ -338,6 +338,42 @@ fn updated_request_local_display_contract_replaces_the_retired_legacy_slot() {
 }
 
 #[test]
+fn dormant_desktop_tools_do_not_return_from_a_saved_advertisement() {
+    let open = crate::ToolSpec::new(
+        "open_in_cba",
+        "retired host declaration",
+        json!({"type":"object"}),
+    );
+    let fixed = crate::ToolSpec::new(
+        "stable_neighbor",
+        "normal repository tool",
+        json!({"type":"object"}),
+    );
+    let frozen = ModelRequest::new(
+        "fixture".into(),
+        vec![HistoryEntry::UserMessage("retained chat".into())],
+        vec![open.clone(), fixed.clone()],
+    )
+    .with_preserved_tool_prefix(true);
+    for (wire, _, _) in world_state_wire_bodies(&frozen) {
+        assert!(!wire["tools"].to_string().contains("open_in_cba"));
+        assert!(wire["tools"].to_string().contains("stable_neighbor"));
+    }
+
+    let mut historic = crate::world_state::WorldStateSnapshot::default();
+    historic.set_tool_catalog(&[open, fixed]);
+    let native = ModelRequest::new(
+        "fixture".into(),
+        vec![HistoryEntry::WorldState(historic.full_update())],
+        vec![],
+    )
+    .with_incremental_tool_declarations(true);
+    let wire = crate::model::responses::request_body(&native, "fixture", 100, &json!({})).unwrap();
+    assert!(!wire["input"].to_string().contains("open_in_cba"));
+    assert!(wire["input"].to_string().contains("stable_neighbor"));
+}
+
+#[test]
 fn legacy_responses_keep_ordered_top_level_tools_when_appending_an_mcp_tool() {
     use crate::world_state::WorldStateToolDeclaration;
 

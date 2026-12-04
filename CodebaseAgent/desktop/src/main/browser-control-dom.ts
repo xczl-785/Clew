@@ -18,6 +18,7 @@ type ProgramCall =
       token: string;
       origin: string;
       zone: "local" | "public";
+      ordinaryDocument?: string;
       referenceStart: number;
       action: BrowserControlAction;
       visible: boolean;
@@ -190,7 +191,8 @@ function browserProgram(input: ProgramCall) {
   }
   if (
     publicPage &&
-    (!publicPath(new URL(location.href)) ||
+    ((!publicPath(new URL(location.href)) &&
+      input.ordinaryDocument !== location.href) ||
       document.querySelector(
         'input[type="password"],input[type="file"],input[autocomplete="one-time-code"],input[autocomplete^="cc-"]',
       ))
@@ -273,6 +275,15 @@ function browserProgram(input: ProgramCall) {
     } else if (el instanceof HTMLButtonElement) {
       // Do not treat submitting/resetting a form as an ordinary widget action.
       if (el.form && el.type !== "button") return null;
+      role = "button";
+    } else if (
+      // Native toggle only. Other elements can still qualify through the
+      // existing explicit ARIA button branch below.
+      el instanceof HTMLElement &&
+      el.localName === "summary" &&
+      el.parentElement instanceof HTMLDetailsElement &&
+      el.parentElement.querySelector(":scope > summary") === el
+    ) {
       role = "button";
     } else if (el instanceof HTMLAnchorElement && el.hasAttribute("href")) {
       if (!linkDestination(el)) return null;
@@ -391,7 +402,7 @@ function browserProgram(input: ProgramCall) {
       if (!(next instanceof Element)) continue;
       if (
         controls.length < 24 &&
-        next.matches("button,a[href],input,[role=button]")
+        next.matches("button,a[href],input,summary,[role=button]")
       ) {
         const found = control(next, true);
         if (found) {
@@ -510,6 +521,27 @@ function browserProgram(input: ProgramCall) {
 }
 
 const browserCode = "(" + browserProgram.toString() + ")";
+const browserWorld = 847;
+
+// The host supplies the verified response URL and its prior ordinary anchor.
+// Exact absolute href avoids a document's <base>; replace the fragment
+// in place instead of adding a second history entry after the document GET.
+export function restoreBrowserFragment(
+  contents: Pick<Electron.WebContents, "executeJavaScriptInIsolatedWorld">,
+  documentHref: string,
+  fragment: string,
+): Promise<boolean> {
+  const code = `(() => {
+      if (location.href !== ${JSON.stringify(documentHref)}) return false;
+      location.replace(${JSON.stringify(documentHref + fragment)});
+      return true;
+    })()`;
+  return contents.executeJavaScriptInIsolatedWorld(
+    browserWorld,
+    [{ code }],
+    false,
+  );
+}
 
 export function runBrowserProgram(
   contents: Pick<Electron.WebContents, "executeJavaScriptInIsolatedWorld">,
@@ -522,5 +554,9 @@ export function runBrowserProgram(
       .replace(/\u2028/g, "\\u2028")
       .replace(/\u2029/g, "\\u2029") +
     ")";
-  return contents.executeJavaScriptInIsolatedWorld(847, [{ code }], false);
+  return contents.executeJavaScriptInIsolatedWorld(
+    browserWorld,
+    [{ code }],
+    false,
+  );
 }

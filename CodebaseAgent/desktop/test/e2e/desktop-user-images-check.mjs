@@ -87,7 +87,7 @@ const guest = createServer((_req, res) => {
 });
 await new Promise((r) => guest.listen(0, "127.0.0.1", r));
 const guestOrigin = `http://127.0.0.1:${guest.address().port}`;
-const captureQuestion = "QA capture this ordinary preview " + guestOrigin;
+const captureQuestion = "检查项目页面的排版和视觉效果。";
 let captureStep = 0,
   captureTab,
   receivedCapture = false;

@@ -30,7 +30,12 @@ pub enum Command {
     HelloIdentity {
         version: u64,
     },
-    EnableDesktopDisplay,
+    EnableDesktopDisplay {
+        /// The Electron workbench supplies a real matching task for each
+        /// manual Start; autonomous delivery has no presentation owner.
+        #[serde(default, skip_serializing_if = "is_false")]
+        manual_only: bool,
+    },
     DesktopDisplayReply {
         request_id: u64,
         outcome: crate::desktop_display::DisplayOutcome,

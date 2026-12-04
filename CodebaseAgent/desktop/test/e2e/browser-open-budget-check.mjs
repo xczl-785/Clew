@@ -44,7 +44,7 @@ let owner: BrowserWindow | undefined;
   const turn = { thread: "thread", session: "writer", turn: 1 };
   const status: Array<{stopToken:string} | null> = [];
   p.control.setStatusListener((state) => status.push(state));
-  assert(p.control.beginTurn(new DesktopTaskSource(connection,project,scope,input,turn.thread), [], "Check " + origin));
+  assert(p.control.beginTurn(new DesktopTaskSource(connection,project,scope,input,turn.thread), []));
   const open = async (n: number) => {
     const address = agentReadingAddress(origin + "/page-" + n)!;
     const grant = p.control.reserveOpen(connection,input,turn,address.url);

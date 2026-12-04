@@ -5,12 +5,14 @@ import {
   type LoadingTaskTab,
   type TaskOpen,
 } from "./browser-control.ts";
+import { restoreBrowserFragment } from "./browser-control-dom.ts";
 import {
   type BrowserPreviewDiagnostics,
   type PreviewSurfaceFacts,
   type WindowTransition,
   sizeBucket,
 } from "./browser-preview-diagnostics";
+import type { DesktopTaskSource } from "./desktop-task-source.ts";
 import { BlockList, isIP } from "node:net";
 import { networkInterfaces } from "node:os";
 import { session, WebContentsView, type BrowserWindow } from "electron";
@@ -21,6 +23,7 @@ import type {
 } from "../shared";
 import {
   allowedPreviewRequest,
+  agentOpenAddress,
   agentReadingAddress,
   ordinaryPublicLink,
   previewAddress,
@@ -56,6 +59,7 @@ type Guest = {
   mainDocument?: DocumentLoad;
   privateTraffic?: boolean;
   initialAgentOpen?: { origin: string; signal: AbortSignal };
+  captureSource?: { task: DesktopTaskSource; origin: string };
 };
 
 function publicPreviewResolver(profile: Electron.Session) {
@@ -109,7 +113,7 @@ type Preview = {
   escape: boolean;
 };
 
-type PageAddress = NonNullable<ReturnType<typeof agentReadingAddress>>;
+type PageAddress = NonNullable<ReturnType<typeof agentOpenAddress>>;
 type TaskOpenResult =
   | { id: string; state: BrowserPreviewState; reused: boolean }
   | { problem: "browser_open_limit" }
@@ -264,6 +268,11 @@ export class BrowserPreviews {
         );
         return;
       }
+      if (details.resourceType === "mainFrame") {
+        // This also checks redirect destinations when there is no active
+        // browser-control lease to pin an unrelated native navigation.
+        retireCaptureOutside(details.url);
+      }
       if (zone === "local") {
         respond({});
         return;
@@ -377,6 +386,11 @@ export class BrowserPreviews {
     });
     const guest: Guest = { view, zone, direct };
     const current = () => tab.guest === guest && this.tabs.get(tab.id) === tab;
+    function retireCaptureOutside(url: string) {
+      const source = guest.captureSource;
+      if (source && !readAddress(url, zone, source.origin))
+        guest.captureSource = undefined;
+    }
     function hasOrigin(url: string, origin: string) {
       return URL.parse(url)?.origin === origin;
     }
@@ -397,7 +411,7 @@ export class BrowserPreviews {
       if (
         hasOrigin(url, origin) &&
         (!read || readAddress(url, guest.zone, origin)) &&
-        (!initial || agentReadingAddress(url))
+        (!initial || agentOpenAddress(url))
       )
         return false;
       this.control.closeTab(tab.id);
@@ -486,6 +500,10 @@ export class BrowserPreviews {
     wc.on("did-start-navigation", (event) => {
       if (current() && event.isMainFrame && !event.isSameDocument) {
         const blocked = outsideControlOrigin(event.url);
+        // Ordinary same-origin navigation stays in the fresh task guest;
+        // leaving its strictly capturable document scope retires that proof.
+        if (blocked) guest.captureSource = undefined;
+        else retireCaptureOutside(event.url);
         tab.documentRevision++;
         this.recordSurface(tab, "document_started");
         if (blocked) this.control.closeTab(tab.id);
@@ -506,7 +524,9 @@ export class BrowserPreviews {
       });
     });
     const committed = (url: string) => {
-      if (!current() || !allowedPreviewRequest(url, zone)) return;
+      if (!current()) return;
+      retireCaptureOutside(url);
+      if (!allowedPreviewRequest(url, zone)) return;
       this.patch(tab, { url, attempted: url });
     };
     wc.on("did-navigate", (_event, url) => {
@@ -626,8 +646,10 @@ export class BrowserPreviews {
       return undefined;
     const revision = tab.documentRevision;
     const ordinaryDocument = () => {
+      // A fragment change keeps the response evidence and document revision
+      // but updates the committed address of this already-observed Guest.
       const eligible = readAddress(
-        address.url.href,
+        tab.state.url,
         guest.zone,
         address.url.origin,
       );
@@ -641,6 +663,7 @@ export class BrowserPreviews {
         !guest.readNavigation &&
         !tab.state.loading &&
         !tab.state.problem &&
+        tab.state.attempted === eligible.href &&
         tab.guest === guest &&
         tab.documentRevision === revision &&
         guest.view.webContents.getURL() === eligible.href
@@ -672,31 +695,95 @@ export class BrowserPreviews {
         guest.view.getVisible(),
       refreshDocument: async (current, started) => {
         const eligible = ordinaryDocument();
-        if (!eligible || !current()) return { status: "refresh_ineligible" };
+        const documentHref = eligible && documentURL(eligible.href);
+        if (!documentHref || !eligible || !current())
+          return { status: "refresh_ineligible" };
         const read = { origin: address.url.origin, current };
         guest.readNavigation = read;
+        const wc = guest.view.webContents;
         try {
           started();
           // Do not use reload(): Chromium may repeat the original POST. The model
           // cannot choose a new address, method, referrer, body or parameters.
-          await guest.view.webContents.loadURL(eligible.href);
+          // Loading the same fragment can be an in-page navigation, not a GET.
+          await wc.loadURL(documentHref);
           const next = guest.mainDocument;
+          const committed = readAddress(tab.state.url, guest.zone, read.origin);
           const ready =
             tab.guest === guest &&
             tab.documentRevision !== revision &&
-            !!readAddress(tab.state.url, guest.zone, read.origin) &&
+            !!committed &&
+            wc.getURL() === committed.href &&
             !tab.state.problem &&
             next?.revision === tab.documentRevision &&
+            next.url === documentURL(committed.href) &&
             next.method === "GET" &&
             next.html &&
             !guest.privateTraffic;
-          return { status: ready ? "refresh_ready" : "refresh_failed" };
+          if (!ready) return { status: "refresh_failed" };
+          // Only restore an anchor on the exact new document, never follow
+          // it to the previous page or onto a different redirect destination.
+          if (eligible.hash && committed.href === documentHref && current()) {
+            const loadedRevision = tab.documentRevision;
+            let arrive!: (restored: boolean) => void;
+            const arrival = new Promise<boolean>((done) => {
+              arrive = done;
+            });
+            const inPage = (
+              _event: Electron.Event,
+              url: string,
+              main: boolean,
+            ) => {
+              if (main && url === eligible.href) arrive(true);
+            };
+            wc.on("did-navigate-in-page", inPage);
+            const expiry = setTimeout(() => arrive(false), 350);
+            try {
+              if (
+                !(await restoreBrowserFragment(
+                  wc,
+                  documentHref,
+                  eligible.hash,
+                )) ||
+                !(await arrival) ||
+                !current() ||
+                tab.guest !== guest ||
+                tab.documentRevision !== loadedRevision ||
+                wc.getURL() !== eligible.href ||
+                tab.state.url !== eligible.href
+              )
+                return { status: "refresh_failed" };
+            } finally {
+              clearTimeout(expiry);
+              wc.removeListener("did-navigate-in-page", inPage);
+            }
+          }
+          return { status: "refresh_ready" };
         } catch {
           return { status: "refresh_failed" };
         } finally {
           if (guest.readNavigation === read) guest.readNavigation = undefined;
         }
       },
+      ordinaryPublicDocument: () => {
+        // A newly readable documentation route needs its own observed
+        // ordinary public HTML GET. Do not widen access to old signed-in
+        // documents, non-HTML responses, or a later SPA route.
+        if (guest.zone !== "public" || guest.privateTraffic) return;
+        const target = agentOpenAddress(guest.view.webContents.getURL());
+        const fact = guest.mainDocument;
+        if (
+          target?.zone === "public" &&
+          fact?.method === "GET" &&
+          fact.html &&
+          fact.revision === revision &&
+          fact.url === documentURL(target.url.href)
+        )
+          return target.url.href;
+      },
+      captureSource: (task) =>
+        guest.captureSource?.task === task &&
+        guest.captureSource.origin === address.url.origin,
       captureCurrent: () => !!ordinaryDocument(),
       captureViewport: async (current) => {
         const wc = guest.view.webContents;
@@ -843,6 +930,11 @@ export class BrowserPreviews {
         return null;
       const pin = { origin: address.url.origin, signal: grant.signal };
       guest.initialAgentOpen = pin;
+      // Native capture provenance is issued only for a newly allocated,
+      // isolated guest dispatched by this task. Exact URL/tab reuse does not
+      // adopt the existing document or any user-owned browsing state.
+      if (address.zone === "local")
+        guest.captureSource = { task: grant.task, origin: pin.origin };
       const captured = guest;
       const stop = () => {
         if (
@@ -897,6 +989,7 @@ export class BrowserPreviews {
         tab.guest.navigationOrigin = undefined;
         tab.guest.readNavigation = undefined;
         tab.guest.initialAgentOpen = undefined;
+        tab.guest.captureSource = undefined;
       }
     }
     const wc = tab.guest?.view.webContents;

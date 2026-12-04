@@ -1,5 +1,43 @@
 import { useRef } from "react";
-import type { DesktopDisplayNotice, WorkspaceReceipt } from "../shared";
+import type {
+  DesktopDisplayNotice,
+  WorkspaceLineStatus,
+  WorkspaceReceipt,
+} from "../shared";
+
+const panelSelector = '[data-testid="right-workspace"][open]';
+
+function selectedDomTab() {
+  return document
+    .querySelector(panelSelector + ' [role="tab"][aria-selected="true"]')
+    ?.getAttribute("data-workspace-tab-id");
+}
+
+function waitForSourceState(settled: () => boolean) {
+  const panel = document.querySelector(panelSelector);
+  if (!panel || settled()) return;
+  return new Promise<void>((done) => {
+    const finish = () => {
+      observer.disconnect();
+      clearTimeout(timeout);
+      done();
+    };
+    const observer = new MutationObserver(() => {
+      if (settled()) finish();
+    });
+    // A slow preview keeps its ordinary loading state. It does not hold the
+    // tool reply or acquire a preview that the user cannot currently see.
+    const timeout = setTimeout(finish, 160);
+    observer.observe(panel, {
+      childList: true,
+      subtree: true,
+      attributeFilter: [
+        "data-workspace-source-state",
+        "data-workspace-source-request",
+      ],
+    });
+  });
+}
 
 type Projection = {
   scope: string;
@@ -28,7 +66,7 @@ export function useWorkbenchDisplay(projection: Projection) {
       layout.open &&
       !layout.covered &&
       document.visibilityState === "visible" &&
-      !!document.querySelector('[data-testid="right-workspace"][open]')
+      !!document.querySelector(panelSelector)
     );
   };
   const obstruction = (owner: string, notice: DesktopDisplayNotice) => {
@@ -59,6 +97,7 @@ export function useWorkbenchDisplay(projection: Projection) {
       reused,
       snapshotPreserved,
       contentProblem,
+      sourceLine,
     }: {
       owner: string;
       notice: DesktopDisplayNotice;
@@ -70,6 +109,8 @@ export function useWorkbenchDisplay(projection: Projection) {
       snapshotPreserved?: true;
       // Only consulted once the intended tab really occupies this panel.
       contentProblem?: () => string | undefined;
+      /** Only a direct worktree-file open with a line; no read here. */
+      sourceLine?: () => WorkspaceLineStatus | "loading";
     }): Promise<{ workspace: WorkspaceReceipt }> {
       // Let the existing UI owner commit selection/presentation before reading
       // its real state. Hidden workbenches still have a bounded receipt.
@@ -80,26 +121,34 @@ export function useWorkbenchDisplay(projection: Projection) {
           done();
         });
       });
-      const layout = latest.current;
-      const snapshot = layout.query(owner, visible(owner));
       const requestedPresentation =
         wantsShow &&
         (status === "opened" ||
           status === "activated" ||
           status === "not_presented");
+      if (sourceLine && requestedPresentation && !blocked) {
+        await waitForSourceState(
+          () =>
+            !visible(owner) ||
+            !!obstruction(owner, notice) ||
+            selectedDomTab() !== tabId ||
+            sourceLine() !== "loading",
+        );
+      }
+      const snapshot = latest.current.query(owner, visible(owner));
       const presented =
         snapshot.panel_visible &&
         snapshot.selected_tab_id === tabId &&
-        document
-          .querySelector(
-            '[data-testid="right-workspace"][open] [role="tab"][aria-selected="true"]',
-          )
-          ?.getAttribute("data-workspace-tab-id") === tabId;
+        selectedDomTab() === tabId;
       const reason = requestedPresentation
         ? (blocked ??
           obstruction(owner, notice) ??
           (presented ? contentProblem?.() : "workbench_not_presented"))
         : undefined;
+      const lineStatus =
+        sourceLine && requestedPresentation && !reason && presented
+          ? sourceLine()
+          : "not_presented";
       return {
         workspace: {
           status: status === "activated" && reason ? "not_presented" : status,
@@ -107,6 +156,12 @@ export function useWorkbenchDisplay(projection: Projection) {
           ...(tabId ? { tab_id: tabId } : {}),
           ...(reused === undefined ? {} : { reused }),
           ...(snapshotPreserved ? { snapshot_preserved: true } : {}),
+          ...(sourceLine
+            ? {
+                line_status:
+                  lineStatus === "loading" ? "not_presented" : lineStatus,
+              }
+            : {}),
           ...snapshot,
         },
       };

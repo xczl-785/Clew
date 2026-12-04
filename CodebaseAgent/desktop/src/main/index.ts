@@ -2,7 +2,7 @@ import {
   LocalPagePreviews,
   registerLocalPageScheme,
 } from "./local-page-preview.ts";
-import { agentReadingAddress } from "./browser-preview-url.ts";
+import { agentOpenAddress } from "./browser-preview-url.ts";
 import type { DesktopAPI } from "../shared";
 import { applySkillPolicy } from "./skill-policy";
 import {
@@ -530,7 +530,10 @@ async function openSession(
             child.ask({ method: "desktop_display_reply", request_id, outcome }),
         });
         desktopDisplays.set(id, display);
-        await child.ask({ method: "enable_desktop_display" });
+        await child.ask({
+          method: "enable_desktop_display",
+          manual_only: true,
+        });
         if (h.desktopBrowserControl) browserControlPeers.add(child);
       }
       return {
@@ -1330,7 +1333,7 @@ function routes() {
       // An explicit send from the trusted workbench is independent of
       // whether this writer also has a usable browser-control binding.
       const display = desktopDisplays.get(id);
-      const desktopUser = browserScope !== undefined && display !== undefined;
+      const fromWorkbench = browserScope !== undefined && display !== undefined;
       const skills = skillReferences(selectedSkills);
       if (draftPermission !== undefined && !unstarted)
         throw Error("invalid_session_request");
@@ -1363,7 +1366,7 @@ function routes() {
         }
         rejected = notifications.expectStart(p);
         const projectId = sessionProjects.get(p);
-        if (desktopUser && projectId) {
+        if (fromWorkbench && projectId) {
           const owner = modelSettingsWindow();
           const document = workbenchDocument;
           const registered = project(projectId);
@@ -1394,13 +1397,13 @@ function routes() {
                 current() &&
                 project(projectId).path === registered.path;
             }
-            browserPreviews.control.beginTurn(task, targets, input);
+            browserPreviews.control.beginTurn(task, targets);
           }
         }
         await p.ask({
           method: staged.length ? "start_images" : "start",
           ...(staged.length ? { images: staged } : {}),
-          ...(desktopUser ? { desktop_user: true } : {}),
+          ...(task ? { desktop_user: true } : {}),
           input_id: originInputId,
           text: input,
           ...(skills.length ? { skills } : {}),
@@ -1634,7 +1637,7 @@ function routes() {
       const id = text(connection, 128);
       const action = desktopDisplays.get(id)?.takeWeb(request);
       if (!action) return null;
-      const address = agentReadingAddress(action.url);
+      const address = agentOpenAddress(action.url);
       if (!address) {
         await action.reply("browser_target_blocked");
         return null;
