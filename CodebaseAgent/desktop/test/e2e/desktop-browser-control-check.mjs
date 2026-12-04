@@ -1061,9 +1061,11 @@ try {
   assert(header.dom.bar.y >= 36);
   assert(header.dom.bar.x + header.dom.bar.width <= header.dom.width);
   await by("usage-open").waitFor();
-  await page
-    .getByRole("button", { name: "整理当前会话", exact: true })
-    .waitFor();
+  assert.equal(
+    await page.locator(".thread-head .nav-thread-more").count(),
+    0,
+    "this narrow header does not duplicate the sidebar conversation menu",
+  );
   await by("right-workspace-toggle").waitFor();
   await openPane();
   assert(await panel().evaluate((e) => e.matches(":modal")));

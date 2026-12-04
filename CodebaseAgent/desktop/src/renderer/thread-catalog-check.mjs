@@ -1,4 +1,5 @@
 // Synthetic desktop UI to exercise list/state ordering, no actual local files.
+import { openThreadMenu, releaseState } from "../../test/e2e/thread-menu.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 const browser = await chromium.launch({
@@ -261,7 +262,7 @@ try {
   assert.equal(await by("project-refresh").count(), 0);
   assert.equal(await by("project-thread-active").count(), 0);
   assert.equal(await by("project-thread-archived").count(), 0);
-  await page.getByRole("button", { name: "整理当前会话", exact: true }).click();
+  await openThreadMenu(page);
   assert.equal(await menu("从桌面侧栏隐藏").count(), 0);
   await page.keyboard.press("Escape");
   const reads = await page.evaluate(() => window.fixture.historyRead);
@@ -301,7 +302,7 @@ try {
   await page.evaluate(() => {
     window.fixture.externalWriter = true;
   });
-  await page.getByRole("button", { name: "整理当前会话", exact: true }).click();
+  await openThreadMenu(page);
   await menu("归档会话").click();
   await by("archive-lock-conflict").waitFor();
   const send = by("send");
@@ -327,7 +328,7 @@ try {
     0,
     "denied resume never sends or makes a replacement",
   );
-  await page.getByRole("button", { name: "整理当前会话", exact: true }).click();
+  await openThreadMenu(page);
   await menu("归档会话").click();
   await by("archive-lock-conflict").waitFor();
   await page.evaluate(() => {
@@ -338,7 +339,7 @@ try {
     "ordinary pointer resumes after real release",
   );
   await send.click();
-  await by("release-session").waitFor();
+  await releaseState(page).waitFor();
   await page.waitForFunction(
     () =>
       document.querySelector('[data-testid="composer-input"]')?.value === "",
@@ -356,7 +357,7 @@ try {
   await page
     .getByRole("dialog", { name: "从桌面移除项目" })
     .getByRole("alert")
-    .filter({ hasText: /从顶栏释放/ })
+    .filter({ hasText: /左侧该会话.*菜单释放/ })
     .waitFor();
   assert.equal(
     await page.evaluate(() => window.fixture.releases),
@@ -364,14 +365,14 @@ try {
     "failed removal must not detach owner",
   );
   await page.getByRole("button", { name: "取消", exact: true }).click();
-  await page.getByRole("button", { name: "整理当前会话", exact: true }).click();
+  await openThreadMenu(page);
   await menu("归档会话").click();
   await page.waitForFunction(
     () =>
       document.querySelector('[data-testid="composer-input"]')?.value ===
       "project draft",
   );
-  await by("release-session").waitFor({ state: "detached" });
+  await releaseState(page).waitFor({ state: "detached" });
   assert.equal(await page.evaluate(() => window.fixture.releases), 1);
   assert.equal(await by("archived-readonly").count(), 0);
   assert.equal(await by("composer-input").isEnabled(), true);
@@ -383,7 +384,7 @@ try {
   await by("thread-A").click();
   assert.equal(await by("composer-input").inputValue(), "saved independently");
   await send.click();
-  await by("release-session").waitFor();
+  await releaseState(page).waitFor();
   await page.waitForFunction(
     () =>
       document.querySelector('[data-testid="composer-input"]')?.value === "",

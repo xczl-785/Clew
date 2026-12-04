@@ -1,3 +1,8 @@
+import {
+  openThreadMenu,
+  releaseSession,
+  releaseState,
+} from "./thread-menu.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { execFile, spawn } from "node:child_process";
@@ -406,9 +411,9 @@ async function sameThreadTurn(id, text, useExistingDraft = false) {
     await by("send").click();
   } else await send(text);
   await timeline().getByText(text, { exact: true }).waitFor();
-  await by("release-session").waitFor();
+  await releaseState(page).waitFor();
   await waitUntil(
-    () => by("release-session").isEnabled(),
+    () => releaseState(page, "ready").isVisible(),
     "normal completed turn in Desktop",
   );
   await waitUntil(async () => {
@@ -419,8 +424,8 @@ async function sameThreadTurn(id, text, useExistingDraft = false) {
       s.lastIndexOf('"event":"turn_completed"') > s.lastIndexOf(text)
     );
   }, "completed turn in the same durable ID");
-  await by("release-session").click();
-  await by("release-session").waitFor({ state: "hidden" });
+  await releaseSession(page);
+  await releaseState(page).waitFor({ state: "hidden" });
 }
 async function neutralContinuation() {
   await composer().waitFor();
@@ -490,7 +495,7 @@ async function checkCompactCatalog(id) {
   await page.keyboard.press("Escape");
   await menu().waitFor({ state: "hidden" });
 
-  await page.getByRole("button", { name: "整理当前会话", exact: true }).click();
+  await openThreadMenu(page);
   assert.equal(
     await menu().getByRole("menuitem", { name: absentHide }).count(),
     0,
@@ -615,7 +620,7 @@ try {
     "retry attempt must leave ordinary TUI writer intact",
   );
   assert(
-    !(await by("release-session").isVisible()),
+    !(await releaseState(page).isVisible()),
     "Desktop took an active CLI writer",
   );
   await shot("06-actual-active-cli-conflict");
@@ -664,15 +669,15 @@ try {
   const beforeDesktop = await threadIds();
   await send(freshDesktop);
   await timeline().getByText(freshDesktop, { exact: true }).waitFor();
-  await by("release-session").waitFor();
+  await releaseState(page).waitFor();
   await waitUntil(
-    () => by("release-session").isEnabled(),
+    () => releaseState(page, "ready").isVisible(),
     "Desktop-created turn completed",
   );
   const created = (await threadIds()).filter((x) => !beforeDesktop.includes(x));
   assert.equal(created.length, 1);
   const desktopId = created[0].slice(0, -".jsonl".length);
-  await by("release-session").click();
+  await releaseSession(page);
   await selectThread(desktopId, freshDesktop);
   assert.equal(await neutralContinuation(), cliPreviewAction);
   await shot("05b-desktop-history-neutral-preview");
@@ -814,7 +819,7 @@ try {
   assert.equal(await thread(extra).getAttribute("aria-current"), "page");
   assert.equal(await composer().inputValue(), preserved);
   assert(
-    !(await by("release-session").isVisible()),
+    !(await releaseState(page).isVisible()),
     "no automatic writer acquisition",
   );
   const afterExternalRestore = await record(extra);
@@ -932,11 +937,11 @@ try {
   f.releaseStream();
   // The streaming body need not be expanded. The same live writer reaches completion.
   await waitUntil(
-    () => by("release-session").isEnabled(),
+    () => releaseState(page, "ready").isVisible(),
     "running writer reaches terminal completion",
   );
-  await by("release-session").click();
-  await by("release-session").waitFor({ state: "hidden" });
+  await releaseSession(page);
+  await releaseState(page).waitFor({ state: "hidden" });
   await selectThread(current, passThread);
   await composer().fill(keptDraft);
   await waitUntil(

@@ -39,3 +39,9 @@ CBA_QA_TMPDIR="$QA" node test/e2e/desktop-lifecycle-check.mjs \
   --packaged "$PWD/release/lifecycle-v2/mac-arm64/CBA Desktop.app/Contents/MacOS/CBA Desktop" \
   --cli "$QA/standalone-cli/bin/codebase-agent" --artifacts "$QA/lifecycle"
 ~~~
+
+## 会话操作入口
+
+左侧会话行的「…」是唯一会话管理菜单，包含重命名、收藏和归档。仅当前、由本窗口持有写连接的会话提供「释放会话」；忙碌时不可用。释放不改变原会话 ID、历史、草稿或待发文本，不停止运行中的轮，也不转移其他会话写权。窄窗先打开左侧栏再用同一入口；释放完成后原焦点消失时落回同一行，不抢其他焦点。归档会话仍不在活动树；只读归档在原提示内提供同一「恢复会话」动作，从设置的归档列表也可恢复。
+
+`desktop-release-menu-check.mjs` 在 Mac 真 Electron/Rust、合成项目及独立终端验证宽/窄、键盘/右键、忙时拒绝和释放前后实际 TUI 写锁接续、相邻会话不受影响，以及归档就地恢复原 ID。未验 Windows。

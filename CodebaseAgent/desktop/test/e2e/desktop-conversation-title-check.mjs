@@ -1,4 +1,5 @@
 // Native Electron against a loopback model and synthetic conversation only.
+import { openThreadMenu } from "./thread-menu.mjs";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -59,7 +60,7 @@ try {
     );
   };
   const rename = async (name) => {
-    await header.getByRole("button", { name: "整理当前会话" }).click();
+    await openThreadMenu(page);
     await page.getByRole("menuitem", { name: "重命名" }).click();
     const dialog = page.getByRole("dialog", { name: "重命名会话" });
     await dialog.getByRole("textbox").fill(name);
@@ -185,10 +186,12 @@ try {
   await drawer.waitFor({ state: "detached" });
   const narrow = await snapshot("long-narrow", long);
   assertMiddle(narrow);
-  assert(narrow.display.length < wide.display.length);
-  await resize(822, 1.25);
+  // The slim toolbar may leave room for the ordinary title cap even here.
+  assert(narrow.display.length <= wide.display.length);
+  await resize(744, 1.25);
   const zoomed = await snapshot("long-125-percent", long);
   assertMiddle(zoomed);
+  assert(zoomed.display.length < wide.display.length);
   assert(zoomed.pixelRatio > normal.pixelRatio);
 
   await resize(1320);

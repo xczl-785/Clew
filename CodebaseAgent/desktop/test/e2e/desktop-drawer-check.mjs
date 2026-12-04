@@ -1,5 +1,6 @@
 // Deterministic native keyboard behavior. Only the native folder selection
 // result is prefilled; all focus/input/keyboard/resize goes to the real app.
+import { releaseSession, releaseState } from "./thread-menu.mjs";
 import assert from "node:assert/strict";
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -111,12 +112,7 @@ async function submit(input) {
   await page.keyboard.press("Enter");
   await timeline().getByText(input, { exact: true }).waitFor();
   await timeline().getByText(receipt, { exact: true }).last().waitFor();
-  const release = by("release-session");
-  await release.waitFor();
-  await page.waitForFunction(() => {
-    const el = document.querySelector('[data-testid="release-session"]');
-    return el && !el.disabled;
-  });
+  await releaseState(page, "ready").waitFor();
 }
 async function durableId(input) {
   const threads = path.join(f.home, ".cba", "threads");
@@ -179,12 +175,12 @@ try {
   const currentInput = "QA composer thread before opening drawer.";
   await submit(firstInput);
   const firstId = await durableId(firstInput);
-  await by("release-session").click();
+  await releaseSession(page);
   await by("new-thread").first().click();
   await submit(currentInput);
   const currentId = await durableId(currentInput);
   assert.notEqual(currentId, firstId);
-  await by("release-session").click();
+  await releaseSession(page);
   await contentSize(710);
   if ((await toggle().getAttribute("aria-expanded")) === "true")
     await toggle().click();
@@ -277,11 +273,7 @@ try {
   await page.keyboard.press("Enter");
   await timeline().getByText(kept, { exact: true }).waitFor();
   await composer().evaluate((el) => el.blur());
-  await by("release-session").waitFor();
-  await page.waitForFunction(() => {
-    const el = document.querySelector('[data-testid="release-session"]');
-    return el && !el.disabled;
-  });
+  await releaseState(page, "ready").waitFor();
   assert.equal(
     seen(kept),
     1,
@@ -290,7 +282,7 @@ try {
   report(
     "Escape closes only the Drawer, restores usable focus and retains a draft that submits once",
   );
-  await by("release-session").click();
+  await releaseSession(page);
 
   await openNarrowFromComposer();
   await by("thread-" + firstId).click();

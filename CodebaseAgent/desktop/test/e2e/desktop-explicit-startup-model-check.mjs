@@ -1,5 +1,6 @@
 // Actual isolated Electron and Rust; fresh setup, never use real credentials.
 // CBA_QA_TMPDIR=/absolute/disposable node test/e2e/desktop-explicit-startup-model-check.mjs
+import { releaseSession, releaseState } from "./thread-menu.mjs";
 import assert from "node:assert/strict";
 import { observeConfirmations } from "./confirmation.mjs";
 import { readFile, readdir, writeFile } from "node:fs/promises";
@@ -110,8 +111,8 @@ try {
   console.log(
     "PASS first-save no-default, selection prompt and real model turn",
   );
-  await by("release-session").click();
-  await by("release-session").waitFor({ state: "hidden" });
+  await releaseSession(page);
+  await releaseState(page).waitFor({ state: "hidden" });
   await by("composer-model").click();
   await by("composer-manage-models").click();
   await sections().getByRole("button", { name: "模型", exact: true }).click();

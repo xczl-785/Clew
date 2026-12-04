@@ -1,4 +1,5 @@
 // Real Electron + matching stdio + controlled model. No user files/accounts.
+import { releaseSession, releaseState } from "./thread-menu.mjs";
 import assert from "node:assert/strict";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
@@ -363,8 +364,8 @@ try {
     1,
     "cancelled compact must not invent another checkpoint",
   );
-  await by("release-session").click();
-  await by("release-session").waitFor({ state: "hidden" });
+  await releaseSession(page);
+  await releaseState(page).waitFor({ state: "hidden" });
   await checkpoint().getByText("上下文已压缩", { exact: true }).waitFor();
   assert.equal(
     await checkpoint().count(),

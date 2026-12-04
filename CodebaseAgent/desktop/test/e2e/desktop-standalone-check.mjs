@@ -1,3 +1,4 @@
+import { releaseSession, releaseState } from "./thread-menu.mjs";
 import assert from "node:assert/strict";
 import { observeConfirmations } from "./confirmation.mjs";
 import { spawnSync } from "node:child_process";
@@ -747,9 +748,8 @@ try {
   mark(
     "Full-page settings keeps the live writer, draft, transcript and review on return; shortcuts cannot operate the background.",
   );
-  const release = by("release-session");
-  await release.click();
-  await release.waitFor({ state: "hidden" });
+  await releaseSession(page);
+  await releaseState(page).waitFor({ state: "hidden" });
   const nav = () => page.getByRole("navigation", { name: "项目与会话" });
   const project = async () =>
     page.evaluate(async () => {

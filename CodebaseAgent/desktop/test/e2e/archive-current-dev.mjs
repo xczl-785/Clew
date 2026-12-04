@@ -3,6 +3,7 @@
 // CBA_QA_NPM=/absolute/npm node desktop/test/e2e/archive-current-dev.mjs \
 //   /absolute/artifacts /absolute/isolated-cargo-home /absolute/toolchain/bin
 // Add --expect-bug only when reproducing the unchanged pre-fix renderer.
+import { openThreadMenu, releaseState } from "./thread-menu.mjs";
 import assert from "node:assert/strict";
 import { chmod, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -111,9 +112,7 @@ try {
     .getByLabel("会话记录", { exact: true })
     .getByText(receipt, { exact: true })
     .waitFor();
-  await page.waitForFunction(
-    () => !document.querySelector('[data-testid="release-session"]')?.disabled,
-  );
+  await releaseState(page, "ready").waitFor();
   const thread = data({ op: "list", repo: f.repo }).threads[0];
   assert(thread?.id);
   const projects = await page.evaluate(() => window.cba.projects());
@@ -127,7 +126,7 @@ try {
   await by("composer-input").fill("QA archived thread unsent draft");
   await page.screenshot({ path: path.join(out, "before-archive.png") });
   const before = await history(thread.id);
-  await page.getByRole("button", { name: "整理当前会话", exact: true }).click();
+  await openThreadMenu(page);
   await menu("归档会话").click();
   await by("thread-" + thread.id).waitFor({ state: "hidden" });
   await page
@@ -188,10 +187,9 @@ try {
       .getByLabel("会话记录", { exact: true })
       .getByText(receipt, { exact: true })
       .waitFor();
-    await page
-      .getByRole("button", { name: "整理当前会话", exact: true })
+    await by("archived-readonly")
+      .getByRole("button", { name: "恢复会话", exact: true })
       .click();
-    await menu("恢复会话").click();
     await page.waitForFunction(
       () => !document.querySelector('[data-testid="composer-input"]')?.disabled,
     );

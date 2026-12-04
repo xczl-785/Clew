@@ -1,4 +1,5 @@
 // Synthetic real Electron/catalog/broker. Timer durations are the behavior under test.
+import { openThreadMenu } from "./thread-menu.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -37,7 +38,7 @@ async function archive() {
   const previousId = (await by("catalog-notice").count())
     ? await by("catalog-notice").getAttribute("data-notice-id")
     : null;
-  await page.getByRole("button", { name: "整理当前会话", exact: true }).click();
+  await openThreadMenu(page);
   await page.getByRole("menuitem", { name: "归档会话", exact: true }).click();
   await by("catalog-notice").waitFor();
   if (previousId)

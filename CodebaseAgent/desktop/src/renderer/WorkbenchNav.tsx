@@ -21,6 +21,7 @@ export type NavThread = {
   favorite: boolean;
   selected: boolean;
   activity?: "busy" | "approval";
+  release?: "ready" | "busy";
 };
 export type NavProject = {
   id: string;
@@ -43,6 +44,7 @@ type NavProps = {
     key: string,
     action: ThreadAction,
   ) => void;
+  onReleaseThread: (projectId: string, key: string, sid: string) => void;
   onMore: (id: string) => void;
   onProjectAction: (id: string, action: ProjectAction) => void;
   onNew: () => void;
@@ -58,7 +60,8 @@ type RowTriggers = {
 type MenuItem<Action extends string> = {
   action: Action;
   label: string;
-  mark: string;
+  mark: ReactNode;
+  disabled?: boolean;
 };
 type PopupProps<Action extends string> = {
   label: string;
@@ -202,13 +205,15 @@ function RowMenu<Action extends string>({
             }
           }}
         >
-          {items.map(({ action, label, mark }) => (
+          {items.map(({ action, label, mark, disabled }) => (
             <button
               key={action}
               role="menuitem"
               tabIndex={-1}
               type="button"
+              aria-disabled={disabled || undefined}
               onClick={() => {
+                if (disabled) return;
                 close(true);
                 onAction(action);
                 if (action === "archive" || action === "restore")
@@ -237,27 +242,24 @@ function RowMenu<Action extends string>({
 
 type ThreadMenuProps = {
   title: string;
-  ariaLabel?: string;
-  align?: "start" | "end";
   favorite: boolean;
-  archived?: boolean;
+  durable: boolean;
+  release?: { disabled: boolean; select: () => void };
   onAction: (action: ThreadAction) => void;
   content?: (triggers: RowTriggers) => React.ReactNode;
 };
 
 /** Desktop uses the shared conversation archive, not a second hide action. */
-export function ThreadMenu({
+function ThreadMenu({
   title,
-  ariaLabel,
-  align,
   favorite,
-  archived,
+  durable,
+  release,
   onAction,
   content,
 }: ThreadMenuProps) {
-  const items: MenuItem<ThreadAction>[] = archived
-    ? [{ action: "restore", label: tr("恢复会话"), mark: "↶" }]
-    : [
+  const items: MenuItem<ThreadAction | "release">[] = durable
+    ? [
         { action: "rename", label: "重命名", mark: "✎" },
         {
           action: "favorite",
@@ -265,14 +267,23 @@ export function ThreadMenu({
           mark: favorite ? "★" : "☆",
         },
         { action: "archive", label: tr("归档会话"), mark: "⇩" },
-      ];
+      ]
+    : [];
+  if (release)
+    items.push({
+      action: "release",
+      label: "释放会话",
+      mark: <Icon n="release" size={15} />,
+      disabled: release.disabled,
+    });
   return (
     <RowMenu
-      label={ariaLabel || tr("整理会话 ") + title}
+      label={tr("整理会话 ") + title}
       menuLabel={tr("会话操作")}
-      align={align}
       items={items}
-      onAction={onAction}
+      onAction={(action) =>
+        action === "release" ? release?.select() : onAction(action)
+      }
       content={content}
     />
   );
@@ -328,6 +339,7 @@ export function WorkbenchNav({
   onToggleProject,
   onThread,
   onThreadAction,
+  onReleaseThread,
   onMore,
   onProjectAction,
   onNew,
@@ -435,6 +447,7 @@ export function WorkbenchNav({
                       aria-busy={p.loading || undefined}
                     >
                       {p.rows.map((t) => {
+                        const sid = t.live;
                         const row = (
                           triggers?: Parameters<
                             NonNullable<ThreadMenuProps["content"]>
@@ -474,12 +487,22 @@ export function WorkbenchNav({
                             className={
                               "nav-thread-wrap" + (t.selected ? " active" : "")
                             }
-                            key={t.key}
+                            key={t.id || t.key}
                           >
-                            {t.id ? (
+                            {t.id || t.release ? (
                               <ThreadMenu
                                 title={t.title}
                                 favorite={t.favorite}
+                                durable={!!t.id}
+                                release={
+                                  sid && t.release
+                                    ? {
+                                        disabled: t.release === "busy",
+                                        select: () =>
+                                          onReleaseThread(p.id, t.key, sid),
+                                      }
+                                    : undefined
+                                }
                                 content={row}
                                 onAction={(action) =>
                                   onThreadAction(p.id, t.key, action)

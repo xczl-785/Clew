@@ -2,6 +2,7 @@
 // No credential store, real configuration, workspace, service, or user process.
 // CBA_QA_DEV_ROOT=$PWD CBA_QA_TMPDIR=... CBA_QA_NPM="$(command -v npm)" \
 //   node desktop/test/e2e/mcp-settings-dev.mjs ARTIFACTS ISOLATED_CARGO_HOME TOOLCHAIN_BIN
+import { releaseSession, releaseState } from "./thread-menu.mjs";
 import assert from "node:assert/strict";
 import { observeConfirmations } from "./confirmation.mjs";
 import { spawnSync } from "node:child_process";
@@ -332,11 +333,11 @@ try {
   await record.getByText(rejectedResult, { exact: true }).waitFor();
   assert.equal(f.counts.call, 1);
   await eventually(
-    () => by("release-session").isEnabled(),
+    () => releaseState(page, "ready").isVisible(),
     "turn did not finish",
   );
-  await by("release-session").click();
-  await by("release-session").waitFor({ state: "hidden" });
+  await releaseSession(page);
+  await releaseState(page).waitFor({ state: "hidden" });
   await eventually(
     () => f.counts.delete === 3,
     "real application session did not finish MCP cleanup",

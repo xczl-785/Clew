@@ -1,6 +1,11 @@
 // Real isolated Electron + production Rust sidecar + loopback model fixture.
 // CBA_QA_TMPDIR=/absolute/disposable node test/e2e/settings-preferences-dev.mjs \\
 //   --cli /absolute/current/codebase-agent [--artifacts /absolute/disposable/screenshots]
+import {
+  openThreadMenu,
+  releaseSession,
+  releaseState,
+} from "./thread-menu.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -177,7 +182,10 @@ async function expectSent(text, key) {
         .then((raw) => raw === ""),
     "sent draft clears",
   );
-  await eventually(() => by("release-session").isEnabled(), "turn closed");
+  await eventually(
+    () => releaseState(page, "ready").isVisible(),
+    "turn closed",
+  );
 }
 async function expectUnsent(text, key, next) {
   const count = f.seen.length;
@@ -399,7 +407,7 @@ try {
     "steer and queued body reached distinct loopback requests",
   );
   await eventually(
-    () => by("release-session").isEnabled(),
+    () => releaseState(page, "ready").isVisible(),
     "queued follow-up fulfilled",
   );
   const records = (await durable(longQuestion)).entries;
@@ -494,7 +502,7 @@ try {
     "one replacement start for unrecorded ordinary steer",
   );
   await eventually(
-    () => by("release-session").isEnabled(),
+    () => releaseState(page, "ready").isVisible(),
     "replacement completed",
   );
   assert.equal(await input().inputValue(), laterDraft);
@@ -531,7 +539,7 @@ try {
   );
   await by("stop").waitFor({ state: "hidden" });
   await eventually(
-    () => by("release-session").isEnabled(),
+    () => releaseState(page, "ready").isVisible(),
     "manual compact terminal",
   );
   const compactRecords = (await durable(navStreamQuestion)).entries;
@@ -583,7 +591,7 @@ try {
   );
   await by("stop").waitFor({ state: "hidden" });
   await eventually(
-    () => by("release-session").isEnabled(),
+    () => releaseState(page, "ready").isVisible(),
     "ordered queue finished",
   );
   const ordered = (await durable(navStreamQuestion)).entries;
@@ -690,8 +698,8 @@ try {
   }
   await screenshot("desktop-preferences");
   await closeSettings();
-  await by("release-session").click();
-  await by("release-session").waitFor({ state: "hidden" });
+  await releaseSession(page);
+  await releaseState(page).waitFor({ state: "hidden" });
   // Release first stops the live peer, then reloads its read-only timeline.
   // Wait until the existing UI has completed that handoff before archiving.
   await input().fill("QA unsent archive handoff sentinel");
@@ -700,7 +708,7 @@ try {
     "released writer and history handoff settled",
   );
   await input().fill("");
-  await page.getByRole("button", { name: "整理当前会话", exact: true }).click();
+  await openThreadMenu(page);
   await page.getByRole("menuitem", { name: "归档会话", exact: true }).click();
   await eventually(
     async () =>

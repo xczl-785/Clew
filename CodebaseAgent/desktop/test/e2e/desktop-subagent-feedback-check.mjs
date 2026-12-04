@@ -1,4 +1,5 @@
 // Production Electron and Rust, with an actual child using a synthetic loopback model.
+import { openThreadMenu, releaseSession } from "./thread-menu.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir } from "node:fs/promises";
@@ -174,7 +175,7 @@ try {
   );
   assert(thread?.id);
   // After releasing the real writer, use the unchanged durable history route.
-  await by("release-session").click();
+  await releaseSession(page);
   const entries = readHistory(thread.id).entries;
   assert.deepEqual(
     entries
@@ -278,7 +279,7 @@ try {
   await by("thread-" + thread.id).click();
   await summary().waitFor();
   assert.equal(await card().getAttribute("open"), null);
-  await page.getByRole("button", { name: "整理当前会话", exact: true }).click();
+  await openThreadMenu(page);
   await page.getByRole("menuitem", { name: "归档会话", exact: true }).click();
   await page
     .getByText("会话已归档，可在「设置 → 已归档会话」中恢复。", { exact: true })

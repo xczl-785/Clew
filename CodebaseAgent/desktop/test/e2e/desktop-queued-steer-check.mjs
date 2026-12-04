@@ -1,5 +1,6 @@
 // Actual Electron + Rust sidecar, isolated desktop state and loopback provider.
 // CBA_QA_BASELINE_DESKTOP optionally points to a pre-feature dev app (expected red).
+import { releaseSession, releaseState } from "./thread-menu.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -384,8 +385,8 @@ try {
   console.log(
     "PASS: selecting the second same-text item steers only that ID; remaining IDs keep order and run separately",
   );
-  await by("release-session").click();
-  await by("release-session").waitFor({ state: "hidden" });
+  await releaseSession(page);
+  await releaseState(page).waitFor({ state: "hidden" });
 
   const stopping = await newTurn(stopTurn);
   for (const text of [same, stopped, tail]) await enqueue(text);
@@ -422,8 +423,8 @@ try {
   console.log(
     "PASS: Stop after attempted conversion retains the exact original row, adjacent rows and independent draft; no resend",
   );
-  await by("release-session").click();
-  await by("release-session").waitFor({ state: "hidden" });
+  await releaseSession(page);
+  await releaseState(page).waitFor({ state: "hidden" });
 
   if (process.platform === "darwin") {
     const interrupted = await newTurn(disconnectTurn);

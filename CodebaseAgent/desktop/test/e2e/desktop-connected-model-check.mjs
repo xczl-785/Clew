@@ -1,5 +1,6 @@
 // Actual compiled Electron + Rust sidecar with a disposable loopback provider.
 // CBA_QA_TMPDIR=/absolute/disposable node test/e2e/desktop-connected-model-check.mjs
+import { releaseSession, releaseState } from "./thread-menu.mjs";
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -110,8 +111,8 @@ try {
     .getByText("最近采用：服务默认（未指定档位）", { exact: true })
     .waitFor();
   await page.keyboard.press("Escape");
-  await by("release-session").click();
-  await by("release-session").waitFor({ state: "hidden" });
+  await releaseSession(page);
+  await releaseState(page).waitFor({ state: "hidden" });
   assert.doesNotMatch(await model.getAttribute("title"), /最近采用/);
   await model.click();
   await page.getByRole("listbox", { name: "选择模型" }).waitFor();

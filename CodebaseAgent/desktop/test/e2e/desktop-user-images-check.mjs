@@ -1,5 +1,6 @@
 // Real renderer/main and Rust, with a scratch-only SDK loopback transport.
 // Refuses a normal production sidecar before supplying the fake credential.
+import { releaseSession, releaseState } from "./thread-menu.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
@@ -390,9 +391,7 @@ const launch = async () => {
 const endTurn = async (count) => {
   await until(() => observations.length >= count, "local wire request");
   await until(
-    async () =>
-      (await by("release-session").isVisible()) &&
-      (await by("release-session").isEnabled()),
+    () => releaseState(page, "ready").isVisible(),
     "real terminal event",
   );
 };
@@ -601,7 +600,7 @@ try {
   mark(
     "historical tiny image above bubble; exact single gallery, zoom/Esc, same focus/scroll, actual backdrop only, explicit reuse and image-only Enter",
   );
-  await by("release-session").click();
+  await releaseSession(page);
   await app.close();
   app = undefined;
   await launch();
@@ -935,7 +934,7 @@ try {
   }
   assert(selected);
   const held = selected + ".qa-held";
-  await by("release-session").click();
+  await releaseSession(page);
   await app.close();
   app = undefined;
   await rename(selected, held);

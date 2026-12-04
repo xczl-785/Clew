@@ -6,6 +6,7 @@
 //   CBA_QA_RUST_BIN=/absolute/native/toolchain/bin \
 //   node test/e2e/desktop-notifications-check.mjs [--artifacts /absolute/scratch/results]
 // Cargo cache must already contain the locked registry and Git dependencies.
+import { releaseSession, releaseState } from "./thread-menu.mjs";
 import assert from "node:assert/strict";
 import { chmod, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { createServer, request } from "node:http";
@@ -597,11 +598,11 @@ try {
   await remain(1);
   await activate(0, second, secondId, backgroundPrompt);
   await until(
-    () => by("release-session").isEnabled(),
+    () => releaseState(page, "ready").isVisible(),
     "successful native turn can release writer",
   );
-  await by("release-session").click();
-  await by("release-session").waitFor({ state: "hidden" });
+  await releaseSession(page);
+  await releaseState(page).waitFor({ state: "hidden" });
   await go(first, firstId, initialPrompt);
   await go(second, secondId, backgroundPrompt);
   await remain(1);

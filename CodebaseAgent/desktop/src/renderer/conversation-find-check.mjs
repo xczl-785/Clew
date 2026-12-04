@@ -1,4 +1,5 @@
 // Isolated Chromium UI: no actual project, token, model requests or clipboard.
+import { releaseState } from "../../test/e2e/thread-menu.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 const browser = await chromium.launch({
@@ -221,7 +222,7 @@ try {
     "Continue this thread with one ordinary send",
   );
   await by("send").click();
-  await by("release-session").waitFor();
+  await releaseState(page).waitFor();
   await page.evaluate(() => {
     window.synthetic.emit({ type: "turn_started" });
     window.synthetic.emit({

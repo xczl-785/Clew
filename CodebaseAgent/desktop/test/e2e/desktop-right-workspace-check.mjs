@@ -1,4 +1,5 @@
 // Real Electron and shared Rust, disposable Git worktrees + loopback fixture.
+import { openThreadMenu } from "./thread-menu.mjs";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -494,7 +495,7 @@ try {
     "true",
   );
 
-  await page.getByRole("button", { name: "整理当前会话", exact: true }).click();
+  await openThreadMenu(page);
   await page.getByRole("menuitem", { name: "归档会话", exact: true }).click();
   await page.getByRole("heading", { name: "新对话", exact: true }).waitFor();
   await by("settings").click();

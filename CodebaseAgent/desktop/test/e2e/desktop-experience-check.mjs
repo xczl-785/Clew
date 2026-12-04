@@ -1,4 +1,5 @@
 // Isolated real Electron + Rust + loopback model. No browser bridge replacement.
+import { releaseState } from "./thread-menu.mjs";
 import assert from "node:assert/strict";
 import { mkdir, readFile, readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -186,7 +187,7 @@ try {
   await page
     .getByText("QA metered response complete.", { exact: true })
     .waitFor();
-  await by("release-session").waitFor();
+  await releaseState(page).waitFor();
   await by("usage-open").click();
   await recordedUsage();
   await by("usage-panel").getByRole("button", { name: "刷新" }).click();

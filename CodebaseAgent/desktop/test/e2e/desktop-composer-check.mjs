@@ -1,3 +1,4 @@
+import { releaseSession, releaseState } from "./thread-menu.mjs";
 import assert from "node:assert/strict";
 import { observeConfirmations } from "./confirmation.mjs";
 import { spawn } from "node:child_process";
@@ -135,8 +136,11 @@ async function openProject(repo) {
 async function finishUser(user) {
   await timeline().getByText(user, { exact: true }).waitFor();
   await timeline().getByText(receipt, { exact: true }).last().waitFor();
-  await by("release-session").waitFor();
-  await wait(() => by("release-session").isEnabled(), "closed normal turn");
+  await releaseState(page).waitFor();
+  await wait(
+    () => releaseState(page, "ready").isVisible(),
+    "closed normal turn",
+  );
 }
 async function durable(input) {
   const root = path.join(f.home, ".cba", "threads");
@@ -444,8 +448,8 @@ try {
     await by("composer-permission").getAttribute("aria-label"),
     /^会话权限/,
   );
-  await by("release-session").click();
-  await by("release-session").waitFor({ state: "hidden" });
+  await releaseSession(page);
+  await releaseState(page).waitFor({ state: "hidden" });
   await nav()
     .getByRole("button", { name: path.basename(f.repo), exact: true })
     .click();
@@ -480,8 +484,8 @@ try {
   await page.getByText(/不会立刻替换该连接/).waitFor();
   assert.equal(await model.count(), 0);
   await page.keyboard.press("Escape");
-  await by("release-session").click();
-  await by("release-session").waitFor({ state: "hidden" });
+  await releaseSession(page);
+  await releaseState(page).waitFor({ state: "hidden" });
   output(
     "synthetic IME composing Enter or 229 never submits; real subsequent Enter sends once to beta, independent project previously used default alpha; connected model is not replaced",
   );
@@ -508,8 +512,8 @@ try {
   assert.equal(primary(resumed).length, 0);
   assert.equal((await durable(resumed)).id, first.id);
   assert.equal((await config()).models.default_profile, "qa");
-  await by("release-session").click();
-  await by("release-session").waitFor({ state: "hidden" });
+  await releaseSession(page);
+  await releaseState(page).waitFor({ state: "hidden" });
   output(
     "actual CLI writer is not taken; retained immutable text retries once with chosen beta and original durable history ID without changing shared default",
   );

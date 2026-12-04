@@ -47,7 +47,6 @@ import { useDrawerFocus } from "./drawer-focus";
 import {
   ProjectRemoveDialog,
   RenameDialog,
-  ThreadMenu,
   WorkbenchNav,
   type ThreadAction,
 } from "./WorkbenchNav";
@@ -240,7 +239,7 @@ const apiError = (e: unknown) => {
       "此專案仍有執行中的終端機。請先關閉相關終端機，再移除專案。",
     );
   if (/project_has_open_sessions?/.test(s))
-    return "该项目有已打开或正在连接的会话。请先切回相关会话，从顶栏释放会话后再移除。";
+    return "该项目有已打开或正在连接的会话。请先切回相关会话，在左侧该会话的「…」菜单释放后再移除。";
   if (/project_removal_in_progress/.test(s)) return "正在移除项目，请稍候。";
   if (/\b(?:skill_selection_unavailable|invalid_skill_selection)\b/.test(s))
     return composerCopy("所选技能已不可用。草稿仍在，请删除原引用后重新选择。");
@@ -249,12 +248,21 @@ const apiError = (e: unknown) => {
   if (/\b(?:invalid_model_profile|model_profile_unavailable)\b/.test(s))
     return "选择的模型配置已无法打开。草稿仍在，请在「模型配置」里重新选择或使用共享默认。";
   if (isWriterConflict(s))
-    return "本次未能执行：另一个客户端当时在使用。若在此桌面，请从顶栏释放；若在 TUI 或另一客户端，请在那边结束或释放后重试。";
+    return "本次未能执行：另一个客户端当时在使用。若在此桌面，请在左侧该会话的「…」菜单释放；若在 TUI 或另一客户端，请在那边结束或释放后重试。";
   return s;
 };
 function useLive(sid?: string) {
   const sub = useCallback((fn: () => void) => subscribe(sid || "", fn), [sid]);
   return useSyncExternalStore(sub, () => live(sid || ""));
+}
+function sessionReleaseState(
+  view: View | undefined,
+  status = live(view?.sid || "").status,
+) {
+  if (!view?.sid || status === "closed") return;
+  return view.busy || status === "running" || status === "finishing"
+    ? "busy"
+    : "ready";
 }
 const byThread = (p: string, t: string) => p + ":" + t;
 // Some interaction surfaces are local to a child or portal. A native click
@@ -345,7 +353,7 @@ function Conversation({
   act,
   archiveFailure,
   dismissArchiveFailure,
-  release,
+  restoreArchive,
   review,
   reviewing,
   workspaceOpen,
@@ -390,8 +398,6 @@ function Conversation({
   canPromoteQueued,
   promoteQueued,
   reconcileQueued,
-  manage,
-  favorite,
   pauseQueue,
   pendingCount,
   recoverPending,
@@ -411,7 +417,7 @@ function Conversation({
   act: (text: string) => Promise<unknown>;
   archiveFailure?: ArchiveFailure;
   dismissArchiveFailure: () => void;
-  release: () => void;
+  restoreArchive?: () => void;
   review: () => void;
   reviewing: boolean;
   workspaceOpen: boolean;
@@ -463,8 +469,6 @@ function Conversation({
   reconcileQueued: () => void;
   startQueue: () => void;
   queueBusy: boolean;
-  manage: (action: ThreadAction) => void;
-  favorite: boolean;
   pauseQueue: (id: string) => void;
   pendingCount: number;
   recoverPending?: () => void;
@@ -897,6 +901,7 @@ function Conversation({
       inert={drawerOpen || workspaceExpanded}
       hidden={workspaceExpanded}
       data-find-open={find.open ? "true" : undefined}
+      data-session-release={sessionReleaseState(v, s.status)}
       onKeyDown={(event) => {
         if (
           find.open &&
@@ -979,15 +984,6 @@ function Conversation({
               onClick={openUsage}
             />
           )}
-          {hasOwner && (
-            <IB
-              n="release"
-              label={tr("释放会话")}
-              test="release-session"
-              disabled={running || waiting}
-              onClick={release}
-            />
-          )}
           <IB
             n="diff"
             test="review-toggle"
@@ -1008,17 +1004,6 @@ function Conversation({
               )}
               onClick={openWorkspace}
             />
-          )}
-          {!archiveUnavailable && (v?.tid || s.thread) && (
-            <div className="thread-owner-actions">
-              <ThreadMenu
-                title={title}
-                ariaLabel={tr("整理当前会话")}
-                favorite={favorite}
-                archived={archived}
-                onAction={manage}
-              />
-            </div>
           )}
         </div>
       </header>
@@ -1261,6 +1246,15 @@ function Conversation({
                         ? "已归档 · 只读。草稿仍保留，恢复会话后才能继续。"
                         : "归档状态不可用 · 只读。草稿仍保留，请刷新或检查会话状态。"}
                     </span>
+                    {archived && restoreArchive && (
+                      <button
+                        type="button"
+                        className="link"
+                        onClick={restoreArchive}
+                      >
+                        {tr("恢复会话")}
+                      </button>
+                    )}
                   </div>
                 )}
                 {readOnly && !lockedHistory && v?.writerConflict && (
@@ -3790,14 +3784,43 @@ function App() {
     } else patchView(key, (o) => ({ ...o, sid: undefined }));
     forget(sid);
   };
-  const release = async () => {
-    if (!v?.sid || locks.current.has(v.key)) return;
-    const { key, sid } = v;
+  const release = async (projectId: string, key: string, sid: string) => {
+    const selected = liveSelection.current;
+    const owner = viewRefs.current[key];
+    if (
+      selected.pid !== projectId ||
+      selected.sel !== key ||
+      owner?.pid !== projectId ||
+      owner.sid !== sid ||
+      sessionReleaseState(owner) !== "ready" ||
+      locks.current.has(key)
+    )
+      return;
+    const focus = document.activeElement;
+    const focusSelector = focus?.matches(".nav-thread-wrap > .nav-thread-more")
+      ? ".nav-thread-wrap.active > .nav-thread-more"
+      : focus?.matches(".nav-thread-wrap > .thread-row")
+        ? ".nav-thread-wrap.active > .thread-row"
+        : undefined;
     locks.current.add(key);
     patchView(key, (o) => ({ ...o, busy: true, error: "" }));
     try {
-      await releaseView(v, sid);
-      void page(v.pid, 0, false);
+      await releaseView(owner, sid);
+      void page(projectId, 0, false).then(() => {
+        if (!focusSelector) return;
+        requestAnimationFrame(() => {
+          const current = liveSelection.current;
+          if (
+            !focus?.isConnected &&
+            document.activeElement === document.body &&
+            current.pid === projectId &&
+            current.sel === key
+          )
+            shell.current
+              ?.querySelector<HTMLElement>(focusSelector)
+              ?.focus({ preventScroll: true });
+        });
+      });
     } catch (e) {
       patchView(key, (o) => ({ ...o, error: apiError(e) }));
     } finally {
@@ -4722,6 +4745,10 @@ function App() {
                     const state = r.live ? live(r.live) : null;
                     return {
                       ...r,
+                      release:
+                        v?.pid === pr.id && v?.key === r.key && v.sid === r.live
+                          ? sessionReleaseState(v)
+                          : undefined,
                       selected:
                         v?.key === r.key ||
                         (!!r.id &&
@@ -4755,6 +4782,7 @@ function App() {
                 if (row) threadAction(id, row.id, row.title, action);
               }
             }}
+            onReleaseThread={(id, key, sid) => void release(id, key, sid)}
             onProjectAction={(id, action) => {
               if (action === "open") {
                 const pr = projects.find((x) => x.id === id);
@@ -4882,7 +4910,6 @@ function App() {
         prepareFind={() => {
           if (window.innerWidth <= 750) openNav(false);
         }}
-        favorite={!!ui.favoriteThreads?.includes(dk)}
         projectOpening={isAdd}
         composerSettings={
           composerSettings?.projectId === p?.id
@@ -4963,7 +4990,13 @@ function App() {
               inlineArchiveFailure.threadId,
             );
         }}
-        release={() => void release()}
+        restoreArchive={
+          v?.tid && v.archiveState === "archived"
+            ? () => {
+                if (v.tid) void archiveAction(v.pid, v.tid, false);
+              }
+            : undefined
+        }
         review={() => {
           revealWorkspace();
           workspace.openChanges();
@@ -5028,18 +5061,6 @@ function App() {
           armed.current.delete(sid);
           queueDue.current.delete(sid);
           revision((x) => x + 1);
-        }}
-        manage={(action) => {
-          if (v && p) {
-            const tid = v.tid || (v.sid && live(v.sid).thread);
-            if (tid)
-              threadAction(
-                p.id,
-                tid,
-                visibleView?.label || (v.sid && live(v.sid).title) || "会话",
-                action,
-              );
-          }
         }}
       />
       {workspaceScope && p && v && (

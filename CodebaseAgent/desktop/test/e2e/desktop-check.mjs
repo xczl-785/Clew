@@ -1,4 +1,5 @@
 // Run from the desktop package after build + sidecar. --packaged is the actual app executable.
+import { openThreadMenu, releaseSession } from "./thread-menu.mjs";
 import { settingsSection, settingsSurface } from "./settings-navigation.mjs";
 import assert from "node:assert/strict";
 import { observeConfirmations } from "./confirmation.mjs";
@@ -231,12 +232,7 @@ try {
   await shot("turn-and-diff");
   await visualShot("05-completed-review-wide-light");
   if (visualBaseline) {
-    const manageTrigger = verifyPolish
-      ? page
-          .locator(".thread-head")
-          .getByRole("button", { name: /整理.*会话|会话.*操作/ })
-      : page.getByRole("button", { name: "整理当前会话" });
-    await manageTrigger.click();
+    const manageTrigger = await openThreadMenu(page);
     if (verifyPolish) {
       const menu = page.getByRole("menu", { name: "会话操作" });
       const rename = menu.getByRole("menuitem", { name: "重命名" });
@@ -250,9 +246,11 @@ try {
       await page.keyboard.press("ArrowUp");
       await requireFocus(rename, "conversation menu Up");
       await page.keyboard.press("Enter");
+    } else {
+      await page.getByRole("menuitem", { name: "重命名" }).click();
     }
     const manage = page.getByRole("dialog", {
-      name: verifyPolish ? "重命名会话" : "整理会话",
+      name: "重命名会话",
     });
     await manage.waitFor();
     await visualShot("06-manage-conversation-wide-light");
@@ -395,7 +393,7 @@ try {
       "standalone CLI must not be the embedded sidecar",
     );
   if (verifyTerminal) await cli(terminal, f, id, true);
-  await by("release-session").click();
+  await releaseSession(page);
   if (verifyTerminal) {
     const held = cli(terminal, f, id, false, true);
     held.catch(() => {});

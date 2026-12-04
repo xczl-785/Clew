@@ -1,5 +1,10 @@
 // Native Electron from npm run build, staged Rust sidecar and an isolated HOME.
 // From desktop: CBA_QA_TMPDIR=/absolute/disposable node test/e2e/desktop-archives-check.mjs
+import {
+  openThreadMenu,
+  releaseSession,
+  releaseState,
+} from "./thread-menu.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
@@ -131,8 +136,8 @@ async function saveReleased(text) {
     .getByLabel("会话记录", { exact: true })
     .getByText(receipt, { exact: true })
     .waitFor();
-  await by("release-session").click();
-  await by("release-session").waitFor({ state: "hidden" });
+  await releaseSession(page);
+  await releaseState(page).waitFor({ state: "hidden" });
 }
 // Take the shape of a real synthetic Rust transcript, not anyone's history.
 // New files are isolated; archive state itself is written by production Rust.
@@ -200,12 +205,7 @@ try {
       .getByLabel("会话记录", { exact: true })
       .getByText(receipt, { exact: true })
       .waitFor();
-    await by("release-session").waitFor();
-    await page.waitForFunction(
-      () =>
-        document.querySelector('[data-testid="release-session"]')?.disabled ===
-        false,
-    );
+    await releaseState(page, "ready").waitFor();
   }
   const items = data("list").threads;
   const keep = items.find((row) => row.title === activeText);
@@ -213,11 +213,7 @@ try {
   assert(keep && moved);
   const nav = () => page.getByRole("navigation", { name: "项目与会话" });
   await by("composer-input").fill("QA unsent original");
-  const titleMenu = page.getByRole("button", {
-    name: "整理当前会话",
-    exact: true,
-  });
-  await titleMenu.click();
+  await openThreadMenu(page);
   await menu("收藏会话").click();
   await thread(moved.id).getByLabel("已收藏").waitFor();
 
@@ -229,7 +225,7 @@ try {
   );
   await page.keyboard.press("Escape");
 
-  await titleMenu.click();
+  await openThreadMenu(page);
   await menu("归档会话").click();
   await notice("会话已归档，可在「设置 → 已归档会话」中恢复。").waitFor();
   assert.equal(await thread(moved.id).count(), 0);

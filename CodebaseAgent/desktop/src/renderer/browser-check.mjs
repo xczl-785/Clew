@@ -1,5 +1,10 @@
 // Isolated presentation integration acceptance. Does not bootstrap the real agent, read user data,
 // install Chromium, or open a port. Cross-client evidence lives in desktop/test/e2e.
+import {
+  openThreadMenu,
+  releaseSession,
+  releaseState,
+} from "../../test/e2e/thread-menu.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { posix as path } from "node:path";
@@ -691,8 +696,7 @@ try {
   );
   await by("review-toggle").click();
   await page.setViewportSize({ width: 1180, height: 800 });
-  const menu = page.getByRole("button", { name: "整理当前会话" });
-  await menu.click();
+  await openThreadMenu(page);
   await page.getByRole("menuitem", { name: "重命名" }).click();
   const rename = page.getByRole("dialog", { name: "重命名会话" });
   await rename.waitFor();
@@ -902,8 +906,8 @@ try {
     () => document.documentElement.dataset.theme === "dark",
   );
   await snap("03-review-dark");
-  await by("release-session").click();
-  await by("release-session").waitFor({ state: "detached" });
+  await releaseSession(page);
+  await releaseState(page).waitFor({ state: "detached" });
   // An initial error must be retriable without a pretend empty or a read-only
   // entry for unconfirmed children. The selected saved parent owns its result.
   await page.evaluate(() => {
@@ -981,7 +985,7 @@ try {
   await page.keyboard.press("Escape");
   await by("stop").click();
   await by("stop").waitFor({ state: "detached" });
-  await by("release-session").click();
+  await releaseSession(page);
   await revealProject("orchard");
   await by("thread-thread-a").click();
   await by("new-thread").click();

@@ -1,4 +1,5 @@
 // Uses actual Electron, Rust and persisted Thread permissions with an isolated model fixture.
+import { releaseSession, releaseState } from "./thread-menu.mjs";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
@@ -125,8 +126,8 @@ try {
   );
   fixture.releaseStream();
   await by("stop").waitFor({ state: "hidden" });
-  await by("release-session").click();
-  await by("release-session").waitFor({ state: "hidden" });
+  await releaseSession(page);
+  await releaseState(page).waitFor({ state: "hidden" });
   await label("需要时询问");
   assert.deepEqual(
     await savedModes(),

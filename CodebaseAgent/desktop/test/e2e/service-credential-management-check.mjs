@@ -1,4 +1,5 @@
 // Real desktop and Rust with exclusively disposable local configuration.
+import { releaseSession, releaseState } from "./thread-menu.mjs";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { readFile, writeFile, readdir, mkdir } from "node:fs/promises";
@@ -285,8 +286,8 @@ try {
   await page
     .getByRole("button", { name: "返回 CBA Desktop", exact: true })
     .click();
-  await by("release-session").click();
-  await by("release-session").waitFor({ state: "hidden" });
+  await releaseSession(page);
+  await releaseState(page).waitFor({ state: "hidden" });
 } finally {
   try {
     // The fixture exercises modal confirmations, not native shutdown. Close

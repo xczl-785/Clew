@@ -1,3 +1,4 @@
+import { releaseSession, releaseState } from "./thread-menu.mjs";
 import { settingsSection, settingsSurface } from "./settings-navigation.mjs";
 import assert from "node:assert/strict";
 import { observeConfirmations } from "./confirmation.mjs";
@@ -204,12 +205,15 @@ async function seedHistory() {
   await page.keyboard.press("Enter");
   await inbox().getByText(oldFeature, { exact: true }).waitFor();
   await inbox().getByText(receipt, { exact: true }).waitFor();
-  await poll(() => by("release-session").isEnabled(), "actual completed turn");
+  await poll(
+    () => releaseState(page, "ready").isVisible(),
+    "actual completed turn",
+  );
   assert.equal(f.seen.filter((v) => v.user === oldFeature).length, 0);
   assert.equal(betaCalls.filter((v) => v === oldFeature).length, 1);
   assert.equal((await config()).models.default_profile, a);
-  await by("release-session").click();
-  await by("release-session").waitFor({ state: "hidden" });
+  await releaseSession(page);
+  await releaseState(page).waitFor({ state: "hidden" });
   const root = path.join(f.home, ".cba", "threads");
   for (const part of await readdir(root)) {
     for (const file of await readdir(path.join(root, part))) {
@@ -292,7 +296,7 @@ async function testCandidateLock(id) {
   await by("send").click();
   await inbox().getByText(retry, { exact: true }).waitFor();
   await poll(
-    () => by("release-session").isEnabled(),
+    () => releaseState(page, "ready").isVisible(),
     "one genuine completed retry",
   );
   assert.equal(betaCalls.filter((v) => v === retry).length, 1);
@@ -300,8 +304,8 @@ async function testCandidateLock(id) {
   assert.equal((await threadFile(id)).file, snapshot.file);
   assert((await threadFile(id)).raw.toString().includes(retry));
   assert.equal((await config()).models.default_profile, a);
-  await by("release-session").click();
-  await by("release-session").waitFor({ state: "hidden" });
+  await releaseSession(page);
+  await releaseState(page).waitFor({ state: "hidden" });
   emit(
     "true independent TUI owns same ID: zero requests on contention, retained draft, once to selected Beta after release, no global model change",
   );

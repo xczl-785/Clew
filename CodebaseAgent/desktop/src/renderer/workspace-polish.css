@@ -101,10 +101,6 @@
   font-size: 12px;
   line-height: 18px;
 }
-.thread-owner-actions {
-  display: flex;
-  flex: none;
-}
 .thread-actions {
   display: flex;
   align-items: center;

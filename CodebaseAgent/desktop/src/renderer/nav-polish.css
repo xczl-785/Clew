@@ -275,6 +275,10 @@
 .nav-thread-menu button:focus {
   background: var(--surface-active);
 }
+.nav-thread-menu button[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
 .archived-badge {
   border-inline-start: 2px solid var(--edge);
 }

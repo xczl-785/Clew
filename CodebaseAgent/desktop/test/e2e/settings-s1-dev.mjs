@@ -6,6 +6,7 @@
 //   /absolute/scratch/artifacts /absolute/scratch/cargo-home /absolute/toolchain/bin
 // The native picker and clipboard destinations are intercepted in this fixture
 // only; no real Pasteboard, model credentials, account, or project is touched.
+import { releaseSession, releaseState } from "./thread-menu.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -166,9 +167,9 @@ async function sendAndRelease(text) {
     .getByText(receipt, { exact: true })
     .last()
     .waitFor();
-  await awaitIt(() => by("release-session").isEnabled(), "turn ended");
-  await by("release-session").click();
-  await by("release-session").waitFor({ state: "hidden" });
+  await awaitIt(() => releaseState(page, "ready").isVisible(), "turn ended");
+  await releaseSession(page);
+  await releaseState(page).waitFor({ state: "hidden" });
   await by("composer-input").fill("QA unsent handoff sentinel");
   await awaitIt(
     () => by("send").isEnabled(),
