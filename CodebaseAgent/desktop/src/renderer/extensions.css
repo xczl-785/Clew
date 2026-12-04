@@ -98,8 +98,6 @@
 .ext-completion .ext-toolbar small,
 .ext-completion .ext-notice {
   margin: 0.15rem 0;
-  opacity: 0.74;
-  font-size: 0.8rem;
 }
 .ext-completion .ext-toolbar button {
   padding: 0.1rem 0.35rem;
@@ -130,14 +128,6 @@
   gap: 1px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-.ext-candidate-copy > strong {
-  font-weight: 550;
-}
-.ext-candidate-copy > small {
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1.35;
 }
 .ext-completion li:hover,
 .ext-completion li[aria-selected="true"] {

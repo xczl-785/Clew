@@ -172,6 +172,9 @@ pub(crate) enum Command {
     DeleteCustom {
         service: String,
     },
+    ForgetDisconnectedSdk {
+        service: String,
+    },
     SetServiceVisibility {
         service: String,
         visible: bool,
@@ -1036,6 +1039,7 @@ impl ModelManagement {
             Command::UseAutomaticBudget(_) => "use_automatic_budget",
             Command::DisconnectSdk { .. } => "disconnect_sdk",
             Command::DeleteCustom { .. } => "delete_custom",
+            Command::ForgetDisconnectedSdk { .. } => "forget_disconnected_sdk",
             Command::SetServiceVisibility { .. } => "set_service_visibility",
             Command::CancelActivity => "cancel_activity",
             Command::Reload => "reload",
@@ -1069,7 +1073,13 @@ impl ModelManagement {
     ) -> Result<Effect, ManagementError> {
         match command {
             Command::DisconnectSdk { service } => self.disconnect_sdk(&service),
-            Command::DeleteCustom { service } => self.delete_custom(&service),
+            Command::DeleteCustom { service } => {
+                self.remove_service_configuration(&service, |target| target.backend.is_custom())
+            }
+            Command::ForgetDisconnectedSdk { service } => self
+                .remove_service_configuration(&service, |target| {
+                    target.backend.provider().is_some() && target.auth == Authentication::None
+                }),
             Command::SetServiceVisibility { service, visible } => {
                 let mut document = self.lifecycle_document()?;
                 let target = document.models.services.get_mut(&service).ok_or_else(|| {
@@ -1444,14 +1454,13 @@ impl ModelManagement {
         Ok(Effect::Saved)
     }
 
-    fn delete_custom(&mut self, service: &str) -> Result<Effect, ManagementError> {
+    fn remove_service_configuration(
+        &mut self,
+        service: &str,
+        eligible: impl FnOnce(&ServiceSettings) -> bool,
+    ) -> Result<Effect, ManagementError> {
         let mut document = self.lifecycle_document()?;
-        if !document
-            .models
-            .services
-            .get(service)
-            .is_some_and(|target| target.backend.is_custom())
-        {
+        if !document.models.services.get(service).is_some_and(eligible) {
             return Err(ManagementError::failure(
                 ManagementErrorKind::InvalidConfiguration,
                 messages::management_service_removed(),
@@ -1484,6 +1493,10 @@ impl ModelManagement {
             .insert(service.to_owned(), profiles);
         self.retry_memory_cleanup();
         Ok(Effect::Saved)
+    }
+
+    pub(crate) fn service_cleanup_pending(&self) -> bool {
+        !self.pending_memory_cleanup.is_empty()
     }
 
     fn retry_memory_cleanup(&mut self) {

@@ -66,6 +66,7 @@ pub(super) enum ServiceAction {
     Disconnect,
     Visibility,
     Delete,
+    ForgetDisconnectedSdk,
 }
 
 // Borrow both setup forms through one validation path without duplicating a key.
@@ -763,6 +764,9 @@ pub(super) async fn service_action(
         ServiceAction::Delete => Command::DeleteCustom {
             service: id.to_owned(),
         },
+        ServiceAction::ForgetDisconnectedSdk => Command::ForgetDisconnectedSdk {
+            service: id.to_owned(),
+        },
         ServiceAction::Visibility => Command::SetServiceVisibility {
             service: id.to_owned(),
             visible: visible.ok_or("invalid_model_setup")?,
@@ -814,6 +818,13 @@ pub(super) async fn service_action(
     // Re-read through the non-observing projection, never the manager's full
     // view (which resolves unrelated credentials and inspects account state).
     let mut reply = inspect(root, repo)?;
+    if matches!(
+        action,
+        ServiceAction::Delete | ServiceAction::ForgetDisconnectedSdk
+    ) && manager.service_cleanup_pending()
+    {
+        reply["serviceCleanupPending"] = json!(true);
+    }
     if matches!(action, ServiceAction::Refresh)
         && let Some(service) = reply["services"]
             .as_array_mut()

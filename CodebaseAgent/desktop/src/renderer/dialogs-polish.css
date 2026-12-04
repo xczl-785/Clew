@@ -583,8 +583,8 @@
 }
 .ext-candidate-card > .ext-toolbar > small {
   opacity: 1;
-  color: var(--muted);
-  font-size: 11px;
+  color: var(--workbench-quiet);
+  font-weight: 500;
 }
 .ext-candidate-card > .ext-toolbar > button {
   white-space: nowrap;
@@ -597,7 +597,6 @@
 .ext-candidate-card > [role="status"] {
   padding: 3px 7px 5px;
   opacity: 1;
-  color: var(--muted);
 }
 .ext-candidate-card > ul {
   min-height: 0;
@@ -612,6 +611,23 @@
   padding: 3px 6px;
   border-radius: 4px;
   color: var(--fg);
+}
+/* Match the text hierarchy across /, @ and $ without changing their layout. */
+.ext-candidate-card > ul > li strong {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+}
+.ext-candidate-card > ul > li small,
+.ext-candidate-card > [role="status"] {
+  color: var(--muted);
+  font-weight: 400;
+}
+.ext-candidate-card > ul > li small,
+.ext-candidate-card > .ext-toolbar > small,
+.ext-candidate-card > [role="status"] {
+  font-size: 12px;
+  line-height: 17px;
 }
 .ext-candidate-card > ul > li[aria-selected="true"] {
   background: var(--workbench-selected);

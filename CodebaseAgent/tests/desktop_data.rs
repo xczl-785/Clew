@@ -1466,6 +1466,81 @@ fn service_lifecycle_and_profile_visibility_preserve_hidden_models_until_explici
 }
 
 #[test]
+fn forget_saved_configuration_requires_a_disconnected_sdk_and_current_version() {
+    let c = Case::new();
+    let empty = c.call(json!({"op":"modelSettings"}), true);
+    let custom = c.call(json!({"op":"saveModelSetup","version":empty["version"],"draft":{
+        "backend":"custom","baseUrl":"http://127.0.0.1:49123/v1","model":"unrelated","protocol":"chat_completions","auth":{"kind":"none"},"makeDefault":true
+    }}), true);
+    let sdk = c.call(json!({"op":"saveModelService","version":custom["version"],"draft":{
+        "backend":"openai_sdk","auth":{"kind":"environment","variable":"CBA_QA_UNSET_MODEL_SERVICE_REFERENCE"}
+    }}), true);
+    let id = sdk["savedServiceId"].as_str().unwrap();
+    let action = |version: &Value, target: &Value| {
+        json!({
+            "op":"modelServiceAction","version":version,"serviceId":target,
+            "action":"forget_disconnected_sdk"
+        })
+    };
+    for target in [
+        json!(id),
+        custom["savedServiceId"].clone(),
+        json!("deepseek_sdk"),
+    ] {
+        assert_eq!(
+            c.call(action(&sdk["version"], &target), false)["error"]["code"],
+            "invalid_model_setup"
+        );
+    }
+    let disconnected = c.call(json!({"op":"modelServiceAction","version":sdk["version"],"serviceId":id,"action":"disconnect"}), true);
+    assert_eq!(
+        c.call(action(&sdk["version"], &json!(id)), false)["error"]["code"],
+        "version_conflict"
+    );
+    let removed = c.call(action(&disconnected["version"], &json!(id)), true);
+    assert_eq!(removed["defaultProfile"], custom["savedProfileId"]);
+    assert_eq!(removed["services"].as_array().unwrap().len(), 1);
+    assert_eq!(removed["services"][0]["id"], custom["savedServiceId"]);
+    assert!(
+        removed["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["backend"] == "openai_sdk")
+    );
+    assert_eq!(removed["profiles"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn service_forget_reports_incomplete_cache_cleanup_after_committing_configuration() {
+    let c = Case::new();
+    let empty = c.call(json!({"op":"modelSettings"}), true);
+    let sdk = c.call(json!({"op":"saveModelService","version":empty["version"],"draft":{
+        "backend":"openai_sdk","auth":{"kind":"environment","variable":"CBA_QA_UNSET_MODEL_SERVICE_REFERENCE"}
+    }}), true);
+    let id = &sdk["savedServiceId"];
+    let disconnected = c.call(json!({"op":"modelServiceAction","version":sdk["version"],"serviceId":id,"action":"disconnect"}), true);
+    let config = c.root.config_path();
+    let cache_path = config.with_file_name("config.json.model-cache.json");
+    // A directory at the precise cache location makes it unreadable as a file.
+    fs::create_dir(&cache_path).unwrap();
+    let result = c.call(
+        json!({
+            "op":"modelServiceAction","version":disconnected["version"],"serviceId":id,
+            "action":"forget_disconnected_sdk"
+        }),
+        true,
+    );
+    assert_eq!(result["services"], json!([]));
+    assert_eq!(result["serviceCleanupPending"], true);
+    assert!(cache_path.is_dir());
+    assert_eq!(
+        c.call(json!({"op":"modelSettings"}), true)["services"],
+        json!([])
+    );
+}
+
+#[test]
 fn explicit_sdk_catalog_populates_real_profiles_and_keeps_them_on_empty_failure_and_redirect() {
     use std::{
         io::{BufRead, BufReader},

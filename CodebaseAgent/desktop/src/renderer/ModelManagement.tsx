@@ -19,6 +19,7 @@ import { ProtectedKeyField } from "./ProtectedKeyField";
 import { ManageSiwcUsage } from "./rich";
 import "./model-management.css";
 import { ChatgptAccountPanel } from "./ChatgptAccountPanel";
+import { serviceCondition } from "./model-service-condition";
 
 // Source: the user's Ariadne ModelServices / ModelSettings components. Desktop
 // adapts IPC and protected input; saving never implicitly starts network work.
@@ -1272,17 +1273,19 @@ export function ModelManagement({
   }
   async function action(
     service: Service,
-    type: "refresh" | "disconnect" | "visibility" | "delete",
+    type: Parameters<typeof window.cba.modelServiceAction>[2]["action"],
     visible?: boolean,
   ) {
     if (!snapshot || !canManage || active.current) return;
     const disconnectingAccount =
       type === "disconnect" && service.authKind === "account";
     let accountRemoteRevoked: boolean | undefined;
+    let serviceCleanupPending = false;
     const messages = {
       disconnect: st("服务已断开。"),
       visibility: st("接入可见性已更新。"),
       delete: st("服务已移除。"),
+      forget_disconnected_sdk: st("服务的本地配置已移除。"),
     };
     let refreshed: Service | undefined;
     if (type === "refresh") {
@@ -1305,6 +1308,7 @@ export function ModelManagement({
           refreshed = value.services.find((item) => item.id === service.id);
         if (disconnectingAccount)
           accountRemoteRevoked = value.accountRemoteRevoked;
+        serviceCleanupPending = value.serviceCleanupPending === true;
         return value;
       },
       type === "refresh" || disconnectingAccount ? undefined : messages[type],
@@ -1322,6 +1326,11 @@ export function ModelManagement({
     );
     if (!alive.current) return;
     if (result.ok && type !== "refresh") setExpanded(undefined);
+    if (serviceCleanupPending)
+      setNotice({
+        kind: "error",
+        text: st("服务配置已移除，但相关缓存或偏好未能清理。"),
+      });
     if (result.ok && disconnectingAccount) {
       setNotice(
         accountRemoteRevoked === true
@@ -1336,15 +1345,20 @@ export function ModelManagement({
     if (type === "refresh") {
       if (result.ok && refreshed && !refreshed.catalogError)
         setNotice({ kind: "info", text: st("模型列表已刷新。") });
-      else if (!result.ok && errorCode(result.error) === "version_conflict")
-        await reload();
     }
+    if (!result.ok && errorCode(result.error) === "version_conflict")
+      await reload();
   }
   function row(service?: Service, provider?: Provider) {
     const id = service?.id ?? `provider:${provider!.backend}`;
     const custom = service?.backend === "custom",
       ready = !!service && connected(service),
       account = service?.authKind === "account";
+    const condition = service && serviceCondition(service);
+    const canForget =
+      service?.authKind === "none" &&
+      !custom &&
+      snapshot?.providers.some((p) => p.backend === service.backend);
     const accountCanDisconnect =
       account &&
       [
@@ -1364,6 +1378,8 @@ export function ModelManagement({
       service?.credentialStatus,
       tr,
     );
+    const connectionLabel =
+      accountProblem || (condition?.label && st(condition.label));
     return (
       <ServiceRow
         key={id}
@@ -1373,10 +1389,12 @@ export function ModelManagement({
         status={
           <>
             <span className="model-badge">
-              {service ? authLabel()[service.authKind] : "API Key"}
+              {service && (service.authKind !== "none" || custom)
+                ? authLabel()[service.authKind]
+                : "API Key"}
             </span>
-            {account && accountProblem ? (
-              <span className="model-badge">{accountProblem}</span>
+            {connectionLabel ? (
+              <span className="model-badge">{connectionLabel}</span>
             ) : null}
             {service?.visible === false ? (
               <span className="model-badge">{st("已隐藏")}</span>
@@ -1448,8 +1466,8 @@ export function ModelManagement({
           <div className="model-service-note">
             <span className="model-error" role="status" title={catalogError}>
               {service.authKind === "environment"
-                ? st("环境变量已接入")
-                : st("密钥已保存")}{" "}
+                ? st("环境变量接入")
+                : st("已配置凭据")}{" "}
               {st("· 模型列表读取失败")}
             </span>
             {!custom && !account ? (
@@ -1537,6 +1555,22 @@ export function ModelManagement({
             ) : null}
           </div>
         ) : null}
+        {service && canForget && !isOpen(id, "key") ? (
+          <details className="model-danger">
+            <summary>{st("移除本地配置")}</summary>
+            <p>
+              {st(
+                "移除保存的服务及关联模型配置，保留对话历史。仍可重新连接此内置服务。",
+              )}
+            </p>
+            <button
+              type="button"
+              onClick={() => void action(service, "forget_disconnected_sdk")}
+            >
+              {st("确认移除本地配置")}
+            </button>
+          </details>
+        ) : null}
         {service && isOpen(id, "disconnect") ? (
           <div className="model-service-detail">
             <p>
@@ -1563,6 +1597,17 @@ export function ModelManagement({
     );
   }
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const serviceGroups = {
+    available: (snapshot?.services ?? []).filter(
+      (s) => serviceCondition(s).group === "available",
+    ),
+    attention: (snapshot?.services ?? []).filter(
+      (s) => serviceCondition(s).group === "attention",
+    ),
+    unverified: (snapshot?.services ?? []).filter(
+      (s) => serviceCondition(s).group === "unverified",
+    ),
+  };
   const visibleServices = (snapshot?.services ?? []).filter(
     (service) => service.visible !== false && connected(service),
   );
@@ -1764,18 +1809,38 @@ export function ModelManagement({
                   accepted(state);
                 }}
               />
-              <div className="model-service-list">
-                <h3>{st("已连接")}</h3>
-                {snapshot.services.filter(connected).map((s) => row(s))}
-                {!snapshot.services.some(connected) ? (
+              <section
+                className="model-service-list"
+                aria-label={st("可用服务")}
+              >
+                <h3>{st("可用服务")}</h3>
+                {serviceGroups.available.map((s) => row(s))}
+                {!serviceGroups.available.length && (
                   <p className="model-service-empty">
-                    {st("还没有已连接的服务。")}
+                    {st("还没有可用的服务。")}
                   </p>
-                ) : null}
+                )}
+              </section>
+              {serviceGroups.attention.length > 0 && (
+                <section
+                  className="model-service-list"
+                  aria-label={st("需要处理")}
+                >
+                  <h3>{st("需要处理")}</h3>
+                  {serviceGroups.attention.map((s) => row(s))}
+                </section>
+              )}
+              {serviceGroups.unverified.length > 0 && (
+                <section
+                  className="model-service-list"
+                  aria-label={st("无法验证")}
+                >
+                  <h3>{st("无法验证")}</h3>
+                  {serviceGroups.unverified.map((s) => row(s))}
+                </section>
+              )}
+              <section className="model-service-list" aria-label={st("可连接")}>
                 <h3>{st("可连接")}</h3>
-                {snapshot.services
-                  .filter((s) => !connected(s))
-                  .map((s) => row(s))}
                 {snapshot.providers
                   .filter(
                     (p) =>
@@ -1784,7 +1849,7 @@ export function ModelManagement({
                       !snapshot.services.some((s) => s.backend === p.backend),
                   )
                   .map((p) => row(undefined, p))}
-              </div>
+              </section>
               <div className="model-service-custom">
                 <button
                   className="secondary"
