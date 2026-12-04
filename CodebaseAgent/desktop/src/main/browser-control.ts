@@ -22,6 +22,7 @@ export type BrowserTarget = {
   current: () => boolean;
   visible: () => boolean;
   navigatePublic: (raw: unknown) => Promise<boolean>;
+  ordinaryPublicDocument?: () => string | undefined;
   refreshDocument: (
     current: () => boolean,
     started: () => void,
@@ -612,8 +613,15 @@ export class BrowserControl {
     const live = () =>
       this.valid(lease) && lease.changed === revision && expires > Date.now();
     const request = async (): Promise<ReplyValue> => {
+      // Broaden only ordinary DOM access to the actual permitted document.
+      // The guest rechecks the exact URL; a later SPA route cannot inherit it.
+      const ordinaryDocument =
+        action.action === "refresh" || action.action === "screenshot"
+          ? undefined
+          : lease.target.ordinaryPublicDocument?.();
       const args = {
         token: lease.token,
+        ordinaryDocument,
         origin: lease.target.origin,
         zone: lease.target.zone,
         referenceStart,

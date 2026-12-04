@@ -15,6 +15,7 @@ import type {
 } from "../shared";
 import {
   allowedPreviewRequest,
+  agentOpenAddress,
   agentReadingAddress,
   ordinaryPublicLink,
   previewAddress,
@@ -103,7 +104,7 @@ type Preview = {
   escape: boolean;
 };
 
-type PageAddress = NonNullable<ReturnType<typeof agentReadingAddress>>;
+type PageAddress = NonNullable<ReturnType<typeof agentOpenAddress>>;
 type TaskOpenResult =
   | { id: string; state: BrowserPreviewState; reused: boolean }
   | { problem: "browser_open_limit" }
@@ -319,7 +320,7 @@ export class BrowserPreviews {
       if (
         hasOrigin(url, origin) &&
         (!read || readAddress(url, guest.zone, origin)) &&
-        (!initial || agentReadingAddress(url))
+        (!initial || agentOpenAddress(url))
       )
         return false;
       this.control.closeTab(tab.id);
@@ -612,6 +613,22 @@ export class BrowserPreviews {
         } finally {
           if (guest.readNavigation === read) guest.readNavigation = undefined;
         }
+      },
+      ordinaryPublicDocument: () => {
+        // A newly readable documentation route needs its own observed
+        // ordinary public HTML GET. Do not widen access to old signed-in
+        // documents, non-HTML responses, or a later SPA route.
+        if (guest.zone !== "public" || guest.privateTraffic) return;
+        const target = agentOpenAddress(guest.view.webContents.getURL());
+        const fact = guest.mainDocument;
+        if (
+          target?.zone === "public" &&
+          fact?.method === "GET" &&
+          fact.html &&
+          fact.revision === revision &&
+          fact.url === documentURL(target.url.href)
+        )
+          return target.url.href;
       },
       captureCurrent: () => !!ordinaryDocument(),
       captureViewport: async (current) => {

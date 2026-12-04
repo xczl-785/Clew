@@ -2,7 +2,7 @@ import {
   LocalPagePreviews,
   registerLocalPageScheme,
 } from "./local-page-preview.ts";
-import { agentReadingAddress } from "./browser-preview-url.ts";
+import { agentOpenAddress } from "./browser-preview-url.ts";
 import type { DesktopAPI } from "../shared";
 import { applySkillPolicy } from "./skill-policy";
 import {
@@ -1618,7 +1618,7 @@ function routes() {
       const id = text(connection, 128);
       const action = desktopDisplays.get(id)?.takeWeb(request);
       if (!action) return null;
-      const address = agentReadingAddress(action.url);
+      const address = agentOpenAddress(action.url);
       if (!address) {
         await action.reply("browser_target_blocked");
         return null;

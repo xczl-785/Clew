@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DesktopDisplayOwner } from "../src/main/desktop-display.ts";
+import {
+  agentReadingAddress,
+  allowedPreviewRequest,
+  ordinaryPublicLink,
+} from "../src/main/browser-preview-url.ts";
 
 function fixture(verify = async () => true) {
   let valid = true,
@@ -390,4 +395,47 @@ test("local page bytes stay in the matching main-process offer until claimed onc
   assert.deepEqual(f.receipts, [{ id, outcome: "client_unavailable" }]);
   assert.equal(f.owner.takeLocalPage(id), null);
   assert(!JSON.stringify(f.receipts).includes("MODEL_MUST_NOT"));
+});
+
+test("ordinary presentation selectors and documentation settings are admitted without credential routes", async () => {
+  const f = fixture();
+  f.start();
+  const valid = [
+    "http://localhost:5163/preview?theme=dark",
+    "http://127.0.0.1:5163/components?layout=grid&locale=zh-CN&page=2",
+    "https://example.org/docs/settings",
+    "https://example.org/reference/editor/settings?lang=en",
+  ];
+  const denied = [
+    "http://localhost:5163/preview?token=fixture",
+    "http://localhost:5163/preview?next=https%3A%2F%2Fexample.org",
+    "http://localhost:5163/preview?theme=https%3A%2F%2Fexample.org",
+    "http://localhost:5163/preview?theme=light&theme=dark",
+    "http://localhost:5163/preview?theme=dark;token=fixture",
+    "https://example.org/account/settings",
+    "https://example.org/docs/settings/tokens",
+    "https://example.org/settings",
+    "https://192.168.1.6/docs/settings",
+  ];
+  [...valid, ...denied].forEach((url, i) =>
+    f.request(i + 1, { kind: "web", url }),
+  );
+  await f.tick();
+  assert.deepEqual(
+    f.checks.map(({ url }) => url),
+    valid,
+  );
+  for (const url of valid) {
+    assert.equal(
+      agentReadingAddress(url),
+      null,
+      "refresh and capture remain strict",
+    );
+    assert.equal(ordinaryPublicLink(url, "https://example.org"), null);
+  }
+  assert.equal(allowedPreviewRequest(valid[0], "public"), null);
+  assert.equal(f.receipts.length, denied.length);
+  assert(
+    f.receipts.every(({ outcome }) => outcome === "browser_target_blocked"),
+  );
 });

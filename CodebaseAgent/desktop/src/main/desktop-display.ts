@@ -5,7 +5,7 @@ import type {
   PublicFrame,
   WorkspaceReceipt,
 } from "../shared";
-import { agentReadingAddress } from "./browser-preview-url.ts";
+import { agentOpenAddress } from "./browser-preview-url.ts";
 import {
   checkedLocalPageSnapshot,
   type LocalPageSnapshot,
@@ -146,7 +146,7 @@ function targetOf(raw: unknown): OfferTarget | null {
     typeof raw.url === "string" &&
     raw.url.length <= 4096
   ) {
-    const parsed = agentReadingAddress(raw.url);
+    const parsed = agentOpenAddress(raw.url);
     if (parsed) return { kind: "web", url: parsed.url.href, presentation };
   }
   if (

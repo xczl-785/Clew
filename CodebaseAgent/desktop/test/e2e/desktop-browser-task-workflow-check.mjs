@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
@@ -61,19 +61,36 @@ function backgroundOpen(p, step) {
   );
   return value;
 }
+const readTab = (ctx, step) =>
+  browser("observe", { tab: result(ctx, step, "opened").tab_id });
+const applySample = (ctx, step) => {
+  const button = result(ctx, step, "observed").controls.find(
+    ({ label }) => label === "Apply sample",
+  );
+  assert(button);
+  return browser("click", { reference: button.reference });
+};
 const localSteps = [
   () => patch("review.txt", beforeText.trim(), localText),
   () => open(localURL),
   async (ctx) => {
     backgroundOpen(ctx, 1);
     await wait("local-page-launched");
-    return browser("list");
+    return readTab(ctx, 1);
   },
-  (ctx) => {
-    const { tabs } = result(ctx, 2, "listed");
-    assert.equal(tabs.length, 1);
-    return browser("observe", { tab: tabs[0].tab });
+  (ctx) => applySample(ctx, 2),
+  (ctx) => readTab(ctx, 1),
+  () => browser("refresh"),
+  () => open(settingsURL),
+  async (ctx) => {
+    backgroundOpen(ctx, 6);
+    await wait("docs-settings-launched");
+    return readTab(ctx, 6);
   },
+  (ctx) => applySample(ctx, 7),
+  (ctx) => readTab(ctx, 6),
+  () => open(localURL + "&token=fixture"),
+  () => open("https://192.168.1.6/docs/settings"),
 ];
 const publicSteps = [
   () => open(docs[0]),
@@ -99,7 +116,7 @@ const publicSteps = [
   },
   () => patch("review.txt", localText, researchText),
 ];
-let localURL;
+let localURL, settingsURL;
 const fixture = await newFixture({
   async scriptTurn({ body, msgs, user, toolReply, emit }) {
     const steps =
@@ -149,15 +166,22 @@ const fixture = await newFixture({
   },
 });
 const fixtureFile = path.join(fixture.repo, "review.txt");
-const localServer = createServer(async (_req, res) => {
+const localHits = [];
+const localServer = createServer(async (req, res) => {
+  localHits.push(req.url);
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   const value = await readFile(fixtureFile, "utf8");
   res.end(
-    `<!doctype html><title>Local development preview</title><main><h1>Current test page</h1><p>${value.trim()}</p></main>`,
+    `<!doctype html><meta charset="utf-8"><title>Local development preview</title>
+      <main><h1>Current test page</h1><p>${value.trim()}</p><p>${req.url}</p>
+      <button type="button" onclick="document.querySelector('output').textContent='Changes applied'">Apply sample</button>
+      <output>Awaiting input</output></main>`,
   );
 });
 await new Promise((res) => localServer.listen(0, "127.0.0.1", res));
-localURL = "http://127.0.0.1:" + localServer.address().port + "/preview";
+const localOrigin = "http://127.0.0.1:" + localServer.address().port;
+localURL = localOrigin + "/preview?theme=dark";
+settingsURL = localOrigin + "/docs/settings";
 const question = local;
 let app, view;
 const by = (label) => view.getByTestId(label);
@@ -212,16 +236,85 @@ try {
   await begin(question);
   await by("approve-once").click(); // Existing code-edit approval; not a browser permission.
   await pageLoaded(localURL, "local-page-launched");
+  await pageLoaded(settingsURL, "docs-settings-launched");
   await complete(question);
-  const localRead = result(states.get(question), 3, "observed");
-  assert(
-    JSON.stringify(localRead).includes(localText),
-    JSON.stringify(localRead),
-  );
+  const ctx = states.get(question);
+  for (const [before, click, after, route] of [
+    [2, 3, 4, "/preview?theme=dark"],
+    [7, 8, 9, "/docs/settings"],
+  ]) {
+    const prior = result(ctx, before, "observed");
+    assert(prior.visible.includes(localText) && prior.visible.includes(route));
+    result(ctx, click, "action_issued");
+    assert(result(ctx, after, "observed").visible.includes("Changes applied"));
+    assert.equal(localHits.filter((hit) => hit === route).length, 1);
+  }
+  assert.equal(result(ctx, 5, "refresh_ineligible").started, false);
+  for (const index of [10, 11]) {
+    const rejected = result(ctx, index, "not_displayed");
+    assert.equal(rejected.code, "browser_target_blocked");
+    assert.equal(rejected.reason, "address_policy");
+  }
+  assert(!localHits.some((hit) => hit.includes("token=")));
   assert.equal((await readFile(fixtureFile, "utf8")).trim(), localText);
   console.log(
-    "PASS real approved edit -> native local browser opens without the user giving a URL -> browser_control reads changed content without browser approval",
+    "PASS real approved edit -> both ordinary URL shapes open and accept ordinary clicks without user naming them; unsupported refresh, sensitive query and LAN refuse",
   );
+
+  if (process.env.CBA_RENDERER_OUTPUT) {
+    // UX evidence is captured from the actual selected native child, not
+    // the renderer's placeholder. This is QA-only and doesn't call the
+    // Agent screenshot action.
+    const out = process.env.CBA_RENDERER_OUTPUT;
+    assert(path.isAbsolute(out));
+    await mkdir(out, { recursive: true });
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].showInactive(),
+    );
+    try {
+      if (await by("right-workspace-toggle").isVisible())
+        await by("right-workspace-toggle").click();
+      for (const [index, url, name] of [
+        [1, localURL, "local-query"],
+        [2, settingsURL, "local-docs-settings"],
+      ]) {
+        await by("right-workspace")
+          .getByRole("tab", {
+            name: "浏览器 " + index,
+            exact: true,
+          })
+          .click();
+        let png;
+        await until(async () => {
+          png = await app.evaluate(async ({ BrowserWindow }, target) => {
+            const w = BrowserWindow.getAllWindows()[0];
+            if (!w.isVisible() || w.isMinimized()) return;
+            const guest = w.contentView.children.find(
+              (v) => v.webContents?.getURL() === target && v.getVisible(),
+            );
+            if (!guest || guest.webContents.isLoading()) return;
+            const image = await guest.webContents
+              .capturePage()
+              .catch(() => null);
+            if (image && !image.isEmpty())
+              return image.toPNG().toString("base64");
+          }, url);
+          return !!png;
+        }, "presented native preview " + name);
+        await writeFile(
+          path.join(out, name + ".png"),
+          Buffer.from(png, "base64"),
+        );
+      }
+      console.log(
+        "PASS both pages are actually presented in the right workspace; native UX images saved",
+      );
+    } finally {
+      await app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()[0].hide(),
+      );
+    }
+  }
 
   if (process.env.CBA_QA_PUBLIC_HTTPS === "1") {
     await by("new-thread").first().click();

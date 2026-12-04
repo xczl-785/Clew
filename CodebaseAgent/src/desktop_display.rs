@@ -225,7 +225,7 @@ impl DesktopDisplay {
     pub fn spec(&self) -> Option<ToolSpec> {
         self.available().then(|| {
             let mut kinds = vec!["file", "web", "changes", "turn_diff"];
-            let mut description = "Present content in the originating CBA Desktop conversation. Use file with a relative path (or an exact authorized absolute external path in a manual Desktop task) and an optional 1-based source line. HTML opened as file is source, not a page. Use web with an ordinary public HTTPS reading URL or an HTTP(S) loopback development URL, changes for the current worktree or turn_diff for the exact captured edit receipt. In a manual Desktop task, choose an eligible local development URL relevant to the task; the user does not have to name it or open it first. Background preserves the existing selection; show can select in the same visible and unobstructed workbench without taking input focus. The receipt reports the actual tab and display state, not contents or new permissions. See workspace_control for tab readback and browser_control for authorized web actions.".to_owned();
+            let mut description = "Present content in the originating CBA Desktop conversation. Use file with a relative path (or an exact authorized absolute external path in a manual Desktop task) and an optional 1-based source line. HTML opened as file is source, not a page. Use web with an ordinary public HTTPS reading URL or an HTTP(S) loopback development URL, changes for the current worktree or turn_diff for the exact captured edit receipt. Address policy allows common presentation and pagination selectors, not arbitrary query, credential or destination arguments. Some ordinary pages can be opened and observed but are not eligible for refresh or capture. In a manual Desktop task, choose an eligible local development URL relevant to the task; the user does not have to name it or open it first. Background preserves the existing selection; show can select in the same visible and unobstructed workbench without taking input focus. The receipt reports the actual tab and display state, not contents or new permissions. See workspace_control for tab readback and browser_control for authorized web actions.".to_owned();
             if self.manual_input().is_some() {
                 kinds.push("local_page");
                 description.push_str(" Use local_page with a managed local HTML path to show the actual page without a server or file picker. It is distinct from file and does not take a source line or URL. Actual read permission is checked by the host. A page can be visible without Agent browser control eligibility; use the authorized actions independently.");
@@ -633,9 +633,9 @@ impl DesktopDisplay {
                     Ok(DesktopReply::Display(DisplayOutcome::BrowserRouteUnmatched)) => {
                         failed("browser_route_unmatched")
                     }
-                    Ok(DesktopReply::Display(DisplayOutcome::BrowserTargetBlocked)) => {
-                        failed("browser_target_blocked")
-                    }
+                    Ok(DesktopReply::Display(DisplayOutcome::BrowserTargetBlocked)) => ToolResult::failure(
+                        json!({"status":"not_displayed","code":"browser_target_blocked","reason":"address_policy","detail":"Use an eligible public HTTPS or loopback URL with a supported route and any ordinary presentation parameters. Confirmation does not override an address restriction."}).to_string()
+                    ),
                     Ok(DesktopReply::Display(DisplayOutcome::TargetUnavailable)) => {
                         failed("target_unavailable")
                     }

@@ -87,19 +87,74 @@ export function previewAddress(
   return url.protocol === "https:" ? { url, zone } : { problem: "insecure" };
 }
 
-// Plain top-level reading, never a credential-bearing URL or a query API.
-export function agentReadingAddress(raw: unknown) {
+const sensitiveReadPath =
+  /(?:^|[^\p{L}\p{N}])(?:account|admin|api|auth|billing|checkout|credential|delete|download|login|logout|oauth|password|payment|remove|session|settings|sign[-_]?in|sign[-_]?out|token|upload)(?:[^\p{L}\p{N}]|$)/iu;
+
+function agentWebAddress(raw: unknown) {
   const target = previewAddress(raw);
   if (
     "problem" in target ||
-    target.url.search ||
     (target.url.hash && !/^#[a-z0-9_.:-]{1,120}$/i.test(target.url.hash))
   )
     return null;
+  return target;
+}
+
+// Keep the existing address qualification for fresh GET refresh, capture,
+// and automatic opening of a publicly observed link.
+export function agentReadingAddress(raw: unknown) {
+  const target = agentWebAddress(raw);
+  if (!target || target.url.search) return null;
   try {
-    return /(?:^|[^\p{L}\p{N}])(?:account|admin|api|auth|billing|checkout|credential|delete|download|login|logout|oauth|password|payment|remove|session|settings|sign[-_]?in|sign[-_]?out|token|upload)(?:[^\p{L}\p{N}]|$)/iu.test(
-      decodeURIComponent(target.url.pathname),
+    return sensitiveReadPath.test(decodeURIComponent(target.url.pathname))
+      ? null
+      : target;
+  } catch {
+    return null;
+  }
+}
+
+function ordinaryQuery(url: URL) {
+  // Bounded presentation/navigation selectors, not arbitrary search, action,
+  // credential, or destination arguments. Keep the actual URL unchanged.
+  const appearance =
+    /^(?:theme|color[-_]scheme|lang|language|locale|layout|view|sort|order)$/;
+  const pages = /^(?:page|per[-_]page)$/;
+  const seen = new Set<string>();
+  for (const [name, value] of url.searchParams) {
+    if (seen.size >= 8 || seen.has(name)) return false;
+    if (pages.test(name)) {
+      if (!/^\d{1,4}$/.test(value)) return false;
+    } else if (
+      !appearance.test(name) ||
+      !/^[a-z\d][a-z\d_-]{0,31}$/i.test(value) ||
+      sensitiveReadPath.test(value)
+    ) {
+      return false;
+    }
+    seen.add(name);
+  }
+  return !url.search || seen.size > 0;
+}
+
+export function agentOpenAddress(raw: unknown) {
+  const target = agentWebAddress(raw);
+  if (!target || !ordinaryQuery(target.url)) return null;
+  try {
+    let pathname = decodeURIComponent(target.url.pathname);
+    if (/[\\\p{Cc}]|%[a-f\d]{2}/iu.test(pathname)) return null;
+    // A settings chapter in a documentation namespace is not account
+    // settings. All other path tokens still go through the sensitive gate.
+    if (
+      /^\/(?:docs?|documentation|guides?|help|manual|reference|tutorials?)\//i.test(
+        pathname,
+      )
     )
+      pathname = pathname.replace(/\/settings(?=\/|$)/gi, "/");
+    return sensitiveReadPath.test(pathname) ||
+      /(?:^|[^\p{L}\p{N}])(?:accounts|credentials|permissions|passwords|secrets?|sessions|tokens)(?:[^\p{L}\p{N}]|$)/iu.test(
+        pathname,
+      )
       ? null
       : target;
   } catch {
