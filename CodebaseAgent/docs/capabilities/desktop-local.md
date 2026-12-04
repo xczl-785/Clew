@@ -75,6 +75,8 @@ Mac 阶段对照包括[项目和会话表单](evidence/codex-main-visual-stage3a
 
 - 用户在桌面手动发起普通任务后，Agent 默认可列出来源会话的合规浏览器、选择目标并读取或操作，无关键词或额外授权。收起、切换、设置和最小化只改变显示；关闭撤当页；同 origin 文档导航/刷新只使旧引用失效，页面稳定后可按原标签重新观察。动作超时不把还在的标签从候选中永久删除，未知结果仍保持未知。公开 HTTPS 只读浏览，本机开发页支持受限点填；地址、账号、敏感动作和浏览器隔离不变。空列表、来源不匹配、安全限制和明确停止分开反馈。「停止网页操作」及任务结束收回整轮操作，不能改用另一个标签或 `open_in_cba` 绕行。详见[桌面契约](../contracts/DESKTOP_CONTRACT.md)和[浏览器 Agent 复验](evidence/desktop-browser-agent-control.md)。
 
+- `browser_control` 支持刷新当前已观察的合规 GET 页面，同 ID 重新观察，不重交表单；兼容 Responses 模型还可对已经可见的合规 Guest 可视区截图。隐藏页仅可刷新/观察，截图不自动切页。原任务明确写出实际 loopback 地址才允许该开发页截图；已观察认证或不可检查的表面会拒绝。截图只作为受限临时工具图，不回普通文本图片、不落盘、不复用窗口截图。详见 [V3 证据与限制](evidence/desktop-browser-v3.md)。
+
 **证据：** [右侧工作区](evidence/desktop-right-workspace.md)、[此前工作树审阅](evidence/codex-main-visual-stage4.md)、[读取只读边界](../../desktop/test/workspace-review.test.mjs)。
 
 ## 平台、证据与回归

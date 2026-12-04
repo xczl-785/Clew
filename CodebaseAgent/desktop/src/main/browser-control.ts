@@ -18,6 +18,12 @@ export type BrowserTarget = {
   current: () => boolean;
   visible: () => boolean;
   navigatePublic: (raw: unknown) => Promise<boolean>;
+  refreshDocument: (
+    current: () => boolean,
+    started: () => void,
+  ) => Promise<ReplyValue>;
+  captureCurrent: () => boolean;
+  captureViewport: (current: () => boolean) => Promise<ReplyValue>;
 };
 export type BrowserTurn = { thread: string; session: string; turn: number };
 type Binding = {
@@ -30,6 +36,7 @@ type Binding = {
   project: string;
   scope: string;
   localOrigins: Set<string>;
+  userLocalOrigins: Set<string>;
   opened: number;
   targets: BrowserTarget[];
   lastTarget?: string;
@@ -66,7 +73,11 @@ type OpenState = {
   dispatched: boolean;
 };
 type ReplyValue = { status: string; [key: string]: unknown };
-type Reply = (id: number, outcome: ReplyValue) => Promise<unknown>;
+type Reply = (
+  id: number,
+  outcome: ReplyValue,
+  capturePng?: string,
+) => Promise<unknown>;
 
 const SAFE_STRING = (x: unknown): x is string =>
   typeof x === "string" && x.length > 0 && x.length <= 256;
@@ -96,6 +107,13 @@ function parsedAction(raw: unknown): RequestedAction | undefined {
   const positiveRef = (x: unknown): x is number =>
     typeof x === "number" && Number.isSafeInteger(x) && x > 0;
   if (raw.action === "list" && keys.length === 1) return { action: "list" };
+  if (
+    (raw.action === "refresh" || raw.action === "screenshot") &&
+    keys.length === 1
+  )
+    return raw.action === "refresh"
+      ? { action: "refresh" }
+      : { action: "screenshot" };
   if (raw.action === "observe") {
     if (keys.length === 1) return { action: "observe" };
     if (keys.length === 2 && "tab" in raw && SAFE_STRING(raw.tab))
@@ -141,6 +159,7 @@ export class BrowserControl {
   private bindings = new Map<string, Binding>();
   private lease: Lease | undefined;
   private opening: OpenState | undefined;
+  private refreshing: Lease | undefined;
   private notify?: (state: BrowserControlStatus | null) => void;
 
   setStatusListener(listener: (state: BrowserControlStatus | null) => void) {
@@ -175,11 +194,14 @@ export class BrowserControl {
         .filter((target) => target.zone === "local" && target.manualLocalOrigin)
         .map((target) => target.origin),
     );
+    const userLocalOrigins = new Set<string>();
     for (const match of userInput.matchAll(/https?:\/\/[^\s<>"`，。；]+/gi)) {
       const address = previewAddress(match[0].replace(/[),.;]+$/, ""));
-      if ("url" in address && address.zone === "local")
-        localOrigins.add(address.url.origin);
-      if (localOrigins.size >= 12) break;
+      if ("url" in address && address.zone === "local") {
+        userLocalOrigins.add(address.url.origin);
+        if (localOrigins.size < 12) localOrigins.add(address.url.origin);
+      }
+      if (userLocalOrigins.size >= 12) break;
     }
     const binding: Binding = {
       connection,
@@ -190,6 +212,7 @@ export class BrowserControl {
       project,
       scope,
       localOrigins,
+      userLocalOrigins,
       opened: 0,
       targets: clipped,
       lastRequest: 0,
@@ -243,7 +266,7 @@ export class BrowserControl {
     if (lease?.target.tab === tab) {
       this.lease = undefined;
       this.clear(lease, "invalidate");
-      if (!this.opening) this.notify?.(null);
+      if (!this.opening && !this.refreshing) this.notify?.(null);
     }
   }
   replaceDocument(target: BrowserTarget) {
@@ -278,6 +301,7 @@ export class BrowserControl {
       return { problem: "browser_target_blocked" };
     if (
       this.opening ||
+      this.refreshing ||
       (this.lease && (this.lease.binding !== binding || this.lease.busy))
     )
       return { problem: "client_unavailable" } as const;
@@ -392,6 +416,10 @@ export class BrowserControl {
     if (opening?.binding === binding) {
       this.opening = undefined;
       if (!finishing || !opening.dispatched) opening.controller.abort();
+      changed = true;
+    }
+    if (this.refreshing?.binding === binding) {
+      this.refreshing = undefined;
       changed = true;
     }
     const lease = this.lease;
@@ -526,7 +554,11 @@ export class BrowserControl {
     if (action.action === "list") return respond("listed", { tabs: tabList() });
 
     let lease = this.lease;
-    if (this.opening || (lease && (lease.binding !== binding || lease.busy)))
+    if (
+      this.opening ||
+      this.refreshing ||
+      (lease && (lease.binding !== binding || lease.busy))
+    )
       return respond("busy");
     if (!lease || (action.tab && action.tab !== lease.target.tab)) {
       if (
@@ -578,6 +610,21 @@ export class BrowserControl {
       if (!live())
         return { status: binding.stopped ? "browser_stopped" : "page_changed" };
       if (action.action !== "observe") {
+        if (action.action === "screenshot") {
+          if (
+            lease.target.zone === "local" &&
+            !binding.userLocalOrigins.has(lease.target.origin)
+          )
+            return { status: "capture_origin_not_named" };
+          if (!lease.target.visible())
+            return {
+              status: "capture_not_presented",
+              tab: lease.target.tab,
+              next: "workspace_control.activate",
+            };
+          if (!lease.target.captureCurrent())
+            return { status: "capture_ineligible" };
+        }
         const checked = await runBrowserProgram(lease.target.contents, {
           ...args,
           kind: "check",
@@ -590,6 +637,51 @@ export class BrowserControl {
               : "revoked_before_dispatch",
           };
         if (checked.status !== "ready") return { status: checked.status };
+        if (action.action === "screenshot") {
+          const safe = () =>
+            live() && lease.target.visible() && lease.target.captureCurrent();
+          let captured: ReplyValue;
+          try {
+            if (!safe()) return { status: "capture_ineligible" };
+            captured = await lease.target.captureViewport(safe);
+          } finally {
+            const same = await runBrowserProgram(lease.target.contents, {
+              ...args,
+              kind: "perform",
+              visible: false,
+            }).catch(() => ({ status: "capture_unavailable" }));
+            if (!safe() || same.status !== "ready")
+              captured = {
+                status: binding.stopped
+                  ? "browser_stopped"
+                  : "capture_page_changed",
+              };
+          }
+          return captured;
+        }
+        if (action.action === "refresh") {
+          this.refreshing = lease;
+          const current = () =>
+            this.refreshing === lease &&
+            this.bindings.get(binding.connection) === binding &&
+            !binding.stopped &&
+            expires > Date.now();
+          const outcome = await lease.target.refreshDocument(current, () => {
+            issued = true;
+          });
+          if (issued && !current())
+            return {
+              status: "action_outcome_unknown",
+              tab: lease.target.tab,
+              started: true,
+            };
+          return {
+            ...outcome,
+            tab: lease.target.tab,
+            started: issued,
+            ...(issued ? { observation_required: true } : {}),
+          };
+        }
         issued = lease.target.zone === "local" || action.action !== "click";
       }
       const outcome = await runBrowserProgram(lease.target.contents, {
@@ -650,20 +742,38 @@ export class BrowserControl {
       timeout = setTimeout(
         () => {
           if (this.lease === lease) this.documentChanged(lease.target.tab);
-          resolve({ status: issued ? "action_outcome_unknown" : "expired" });
+          resolve({
+            status: issued ? "action_outcome_unknown" : "expired",
+            ...(issued && action.action === "refresh"
+              ? {
+                  tab: lease.target.tab,
+                  started: true,
+                  observation_required: true,
+                }
+              : {}),
+          });
         },
         Math.max(1, Math.min(2600, expires - Date.now())),
       );
     });
     void Promise.race([request(), deadline])
-      .catch(() => ({
+      .catch((): ReplyValue => ({
         status: issued ? "action_outcome_unknown" : "unavailable",
       }))
       .then((outcome) => {
         clearTimeout(timeout);
         lease.busy = false;
+        if (this.refreshing === lease) {
+          this.refreshing = undefined;
+          if (this.lease !== lease && !this.opening) this.notify?.(null);
+        }
         if (this.lease === lease) this.publish(lease, "running");
-        return reply(id, outcome);
+        const { capturePng, ...receipt } = outcome;
+        return reply(
+          id,
+          receipt,
+          typeof capturePng === "string" ? capturePng : undefined,
+        );
       })
       .catch(() => {});
   }

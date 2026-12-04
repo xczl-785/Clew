@@ -51,6 +51,10 @@ impl McpTurnImages {
 }
 
 impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
+    pub fn supports_tool_images(&self) -> bool {
+        self.model.supports_tool_images()
+    }
+
     /// Optional media cannot make an otherwise usable text request hit a hard
     /// limit or enter compaction. Fall back to the durable portable text.
     pub(super) fn mcp_image_request(

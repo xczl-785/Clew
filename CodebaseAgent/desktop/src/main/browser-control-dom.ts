@@ -5,6 +5,8 @@
  */
 export type BrowserControlAction =
   | { action: "observe" }
+  | { action: "refresh" }
+  | { action: "screenshot" }
   | { action: "click"; reference: number }
   | { action: "type"; reference: number; text: string }
   | { action: "scroll"; direction: "up" | "down" };
@@ -27,6 +29,11 @@ type GuestState = {
   page: string;
   refs: Map<number, Ref>;
   marker?: AbortController;
+  capture?: {
+    observer: MutationObserver;
+    changed: () => boolean;
+    viewport: string;
+  };
 };
 
 function browserProgram(input: ProgramCall) {
@@ -39,6 +46,10 @@ function browserProgram(input: ProgramCall) {
     if (state?.owner === input.token) {
       state.marker?.abort();
       if (input.kind === "clear") delete realm.__cba_browser_actions_v1;
+      if (input.kind !== "marker") {
+        state.capture?.observer.disconnect();
+        state.capture = undefined;
+      }
       if (input.kind === "invalidate") state.refs.clear();
     }
     return { status: "cleared" };
@@ -47,6 +58,7 @@ function browserProgram(input: ProgramCall) {
     return { status: "page_changed" };
   if (state?.owner !== input.token) {
     state?.marker?.abort();
+    state?.capture?.observer.disconnect();
     state = realm.__cba_browser_actions_v1 = {
       owner: input.token,
       page: location.href,
@@ -183,6 +195,63 @@ function browserProgram(input: ProgramCall) {
       ))
   )
     return { status: "restricted_page" };
+  if (action.action === "screenshot") {
+    const previous = current.capture;
+    const changed =
+      previous &&
+      (previous.changed() || previous.observer.takeRecords().length > 0);
+    previous?.observer.disconnect();
+    current.capture = undefined;
+    const viewport = [
+      location.href,
+      innerWidth,
+      innerHeight,
+      scrollX,
+      scrollY,
+    ].join("\n");
+    // Source/credential checks are made by the host. Exclude surfaces whose
+    // visible input, embedded document or media pixels this gate can't inspect.
+    if (
+      document.readyState !== "complete" ||
+      !publicPath(new URL(location.href)) ||
+      document.querySelector(
+        "iframe,frame,object,embed,form,input,textarea,select,canvas,video,dialog[open],[contenteditable]",
+      )
+    )
+      return { status: "restricted_page" };
+    if (input.kind === "perform")
+      return {
+        status:
+          previous && !changed && previous.viewport === viewport
+            ? "ready"
+            : "page_changed",
+      };
+    let mutated = false;
+    const observer = new MutationObserver(() => {
+      mutated = true;
+    });
+    observer.observe(document, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      characterData: true,
+    });
+    current.capture = { observer, changed: () => mutated, viewport };
+    return { status: "ready" };
+  }
+  if (action.action === "refresh") {
+    if (document.readyState === "loading") return { status: "page_loading" };
+    if (
+      document.querySelector(
+        'input[type="password"],input[type="file"],input[autocomplete="one-time-code"],input[autocomplete^="cc-"]',
+      ) ||
+      Array.from(
+        document.querySelectorAll("input,textarea,[contenteditable]"),
+      ).some(secretField)
+    )
+      return { status: "restricted_page" };
+    return { status: "ready" };
+  }
   if (publicPage && action.action === "type")
     return { status: "public_read_only" };
 

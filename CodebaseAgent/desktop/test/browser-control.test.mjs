@@ -52,7 +52,8 @@ function scenario(run) {
           ...fields,
         },
       },
-      async (id, outcome) => replies.push({ id, outcome }),
+      async (id, outcome, image) =>
+        replies.push({ id, outcome, ...(image ? { image } : {}) }),
     );
   }
   function request(id, action, fields = {}, connection = "a") {
@@ -68,9 +69,17 @@ function scenario(run) {
       connection,
     );
   }
-  const start = (targets = [target]) => {
+  const start = (targets = [target], input = "") => {
     assert.equal(
-      control.beginTurn("p", "view A", "a", targets, "manual-a", "thread-a"),
+      control.beginTurn(
+        "p",
+        "view A",
+        "a",
+        targets,
+        "manual-a",
+        "thread-a",
+        input,
+      ),
       true,
     );
     send("turn_started");
@@ -488,4 +497,95 @@ test("replacing a document retains only the same admitted tab and origin", async
     f.replies.at(-1).outcome.tabs.map((t) => t.tab),
     ["tab-a"],
   );
+});
+
+test("refresh uses the observed tab and reports dispatch separately from readback", async () => {
+  const f = scenario((args) =>
+    args.kind === "check" ? { status: "ready" } : undefined,
+  );
+  let issued = 0;
+  f.target.refreshDocument = async (current, started) => {
+    assert(current());
+    started();
+    issued++;
+    f.control.documentChanged("tab-a");
+    return { status: "refresh_ready" };
+  };
+  f.start();
+  f.request(1, { action: "refresh" });
+  await tick();
+  assert.equal(f.replies.at(-1).outcome.status, "observe_first");
+  f.request(2, { action: "observe", tab: "tab-a" });
+  await tick();
+  f.request(3, { action: "refresh" });
+  await tick();
+  assert.deepEqual(f.replies.at(-1).outcome, {
+    status: "refresh_ready",
+    tab: "tab-a",
+    started: true,
+    observation_required: true,
+  });
+  assert.equal(issued, 1);
+  f.request(4, { action: "click", reference: 1 });
+  await tick();
+  assert.equal(f.replies.at(-1).outcome.status, "observe_first");
+});
+
+test("local screenshot requires original user's exact origin and keeps PNG off result metadata", async () => {
+  for (const userInput of [
+    "Inspect the page",
+    "Inspect http://127.0.0.1:3901/app",
+  ]) {
+    const f = scenario((args) =>
+      ["check", "perform"].includes(args.kind) &&
+      args.action.action === "screenshot"
+        ? { status: "ready" }
+        : undefined,
+    );
+    f.target.captureViewport = async () => ({
+      status: "captured",
+      capturePng: "fixture-png",
+    });
+    f.target.captureCurrent = () => true;
+    f.start([f.target], userInput);
+    f.request(1, { action: "observe", tab: "tab-a" });
+    await tick();
+    f.request(2, { action: "screenshot" });
+    await tick();
+    assert.equal(
+      f.replies.at(-1).outcome.status,
+      userInput.includes("http") ? "captured" : "capture_origin_not_named",
+    );
+    assert.equal(
+      f.replies.at(-1).image,
+      userInput.includes("http") ? "fixture-png" : undefined,
+    );
+    assert(!JSON.stringify(f.replies.at(-1).outcome).includes("fixture-png"));
+  }
+});
+
+test("stop while capture is in flight discards native pixels", async () => {
+  let release;
+  const f = scenario((args) =>
+    ["check", "perform"].includes(args.kind) &&
+    args.action.action === "screenshot"
+      ? { status: "ready" }
+      : undefined,
+  );
+  f.target.captureViewport = () =>
+    new Promise((resolve) => {
+      release = resolve;
+    });
+  f.target.captureCurrent = () => true;
+  f.start([f.target], "Check http://127.0.0.1:3901/app");
+  f.request(1, { action: "observe", tab: "tab-a" });
+  await tick();
+  f.request(2, { action: "screenshot" });
+  await tick();
+  assert(release);
+  f.control.stop(f.status.at(-1).stopToken);
+  release({ status: "captured", capturePng: "discard-me" });
+  await tick();
+  assert.equal(f.replies.at(-1).outcome.status, "browser_stopped");
+  assert.equal(f.replies.at(-1).image, undefined);
 });

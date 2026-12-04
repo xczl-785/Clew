@@ -21,12 +21,33 @@ import {
   type PreviewZone,
 } from "./browser-preview-url";
 
+type DocumentLoad = {
+  url: string;
+  method: string;
+  revision: number;
+  html: boolean;
+};
+function documentURL(raw: string) {
+  const url = URL.parse(raw);
+  if (!url) return;
+  url.hash = "";
+  return url.href;
+}
+function readAddress(raw: unknown, zone: PreviewZone, origin: string) {
+  const address = agentReadingAddress(raw);
+  return address?.zone === zone && address.url.origin === origin
+    ? address.url
+    : null;
+}
+
 type Guest = {
   view: WebContentsView;
   zone: PreviewZone;
   direct: Promise<boolean>;
   navigationOrigin?: string;
-  publicRead?: { origin: string };
+  readNavigation?: { origin: string; current?: () => boolean };
+  mainDocument?: DocumentLoad;
+  privateTraffic?: boolean;
   initialAgentOpen?: { origin: string; signal: AbortSignal };
 };
 
@@ -134,7 +155,7 @@ export class BrowserPreviews {
       if (
         details.resourceType === "mainFrame" &&
         (outsideControlOrigin(details.url) ||
-          ((guest.initialAgentOpen || guest.publicRead) &&
+          ((guest.initialAgentOpen || guest.readNavigation) &&
             details.method !== "GET"))
       ) {
         respond({ cancel: true });
@@ -183,7 +204,50 @@ export class BrowserPreviews {
         else reject(result);
       });
     });
+    profile.webRequest.onBeforeSendHeaders((details, respond) => {
+      const privateHeader = Object.keys(details.requestHeaders).some((name) =>
+        /^(?:authorization|proxy-authorization|cookie|x-api-key)$/i.test(name),
+      );
+      if (privateHeader) guest.privateTraffic = true;
+      if (
+        guest.readNavigation?.current &&
+        details.resourceType === "mainFrame" &&
+        (privateHeader || outsideControlOrigin(details.url))
+      ) {
+        respond({ cancel: true });
+        return;
+      }
+      respond({});
+    });
     profile.webRequest.onHeadersReceived((details, respond) => {
+      const headersIn = details.responseHeaders ?? {};
+      if (
+        Object.keys(headersIn).some((name) =>
+          /^(?:set-cookie|www-authenticate|proxy-authenticate)$/i.test(name),
+        )
+      )
+        guest.privateTraffic = true;
+      if (
+        details.resourceType === "mainFrame" &&
+        current() &&
+        details.statusCode >= 200 &&
+        details.statusCode < 300
+      ) {
+        const contentType = Object.entries(headersIn).find(
+          ([name]) => name.toLowerCase() === "content-type",
+        )?.[1]?.[0];
+        const url = documentURL(details.url);
+        if (url)
+          guest.mainDocument = {
+            url,
+            method: details.method,
+            revision: tab.documentRevision,
+            html: /^(?:text\/html|application\/xhtml\+xml)(?:;|$)/i.test(
+              contentType ?? "",
+            ),
+          };
+      }
+
       if (
         details.resourceType !== "mainFrame" &&
         details.resourceType !== "subFrame"
@@ -242,14 +306,15 @@ export class BrowserPreviews {
       return guest.navigationOrigin;
     };
     const outsideControlOrigin = (url: string) => {
-      const read = guest.publicRead;
+      const read = guest.readNavigation;
       const initial = guest.initialAgentOpen;
       const origin = initial?.origin ?? read?.origin ?? captureControlOrigin();
       if (!origin) return false;
-      if (initial?.signal.aborted) return true;
+      if (initial?.signal.aborted || (read?.current && !read.current()))
+        return true;
       if (
         hasOrigin(url, origin) &&
-        (!read || ordinaryPublicLink(url, origin)) &&
+        (!read || readAddress(url, guest.zone, origin)) &&
         (!initial || agentReadingAddress(url))
       )
         return false;
@@ -306,6 +371,7 @@ export class BrowserPreviews {
     });
     wc.on("will-attach-webview", (event) => event.preventDefault());
     wc.on("login", (event, _details, _auth, respond) => {
+      guest.privateTraffic = true;
       event.preventDefault();
       respond();
       if (current())
@@ -474,6 +540,28 @@ export class BrowserPreviews {
     )
       return undefined;
     const revision = tab.documentRevision;
+    const ordinaryDocument = () => {
+      const eligible = readAddress(
+        address.url.href,
+        guest.zone,
+        address.url.origin,
+      );
+      const fact = guest.mainDocument;
+      return eligible &&
+        fact?.method === "GET" &&
+        fact.html &&
+        fact.revision === revision &&
+        fact.url === documentURL(eligible.href) &&
+        !guest.privateTraffic &&
+        !guest.readNavigation &&
+        !tab.state.loading &&
+        !tab.state.problem &&
+        tab.guest === guest &&
+        tab.documentRevision === revision &&
+        guest.view.webContents.getURL() === eligible.href
+        ? eligible
+        : null;
+    };
     return {
       tab: tab.id,
       scope: tab.scope,
@@ -492,8 +580,81 @@ export class BrowserPreviews {
         !guest.view.webContents.isCrashed(),
       visible: () =>
         this.active === tab &&
+        tab.owner.isVisible() &&
         !tab.owner.isMinimized() &&
         guest.view.getVisible(),
+      refreshDocument: async (current, started) => {
+        const eligible = ordinaryDocument();
+        if (!eligible || !current()) return { status: "refresh_ineligible" };
+        const read = { origin: address.url.origin, current };
+        guest.readNavigation = read;
+        try {
+          started();
+          // Do not use reload(): Chromium may repeat the original POST. The model
+          // cannot choose a new address, method, referrer, body or parameters.
+          await guest.view.webContents.loadURL(eligible.href);
+          const next = guest.mainDocument;
+          const ready =
+            tab.guest === guest &&
+            tab.documentRevision !== revision &&
+            !!readAddress(tab.state.url, guest.zone, read.origin) &&
+            !tab.state.problem &&
+            next?.revision === tab.documentRevision &&
+            next.method === "GET" &&
+            next.html &&
+            !guest.privateTraffic;
+          return { status: ready ? "refresh_ready" : "refresh_failed" };
+        } catch {
+          return { status: "refresh_failed" };
+        } finally {
+          if (guest.readNavigation === read) guest.readNavigation = undefined;
+        }
+      },
+      captureCurrent: () => !!ordinaryDocument(),
+      captureViewport: async (current) => {
+        const wc = guest.view.webContents;
+        const bounds = guest.view.getBounds();
+        if (
+          !current() ||
+          bounds.width < 1 ||
+          bounds.height < 1 ||
+          bounds.width * bounds.height > 1_500_000
+        )
+          return { status: "capture_ineligible" };
+        // Native pixels of this already presented WebContentsView alone.
+        // Do not reveal, resize, scroll or focus a different/hidden guest.
+        const image = await wc
+          .capturePage(undefined, { stayHidden: true })
+          .catch(() => undefined);
+        if (!image) return { status: "capture_unavailable" };
+        if (
+          !current() ||
+          guest.view.getBounds().width !== bounds.width ||
+          guest.view.getBounds().height !== bounds.height
+        )
+          return { status: "capture_page_changed" };
+        if (image.isEmpty()) return { status: "capture_unavailable" };
+        const { width, height } = image.getSize();
+        if (width < 1 || height < 1 || width * height > 6_000_000)
+          return { status: "capture_too_large" };
+        // Frame the whole viewport each time, without scrolling, cropping or
+        // enlarging. Match the existing Rust private PNG decoder budget.
+        for (const edge of [1024, 768, 512, 384]) {
+          const scale = Math.min(1, edge / Math.max(width, height));
+          const snapshot =
+            scale < 1
+              ? image.resize({
+                  width: Math.max(1, Math.floor(width * scale)),
+                  height: Math.max(1, Math.floor(height * scale)),
+                  quality: "good",
+                })
+              : image;
+          const png = snapshot.toPNG({ scaleFactor: 1 });
+          if (png.length > 0 && png.length <= 88 * 1024)
+            return { status: "captured", capturePng: png.toString("base64") };
+        }
+        return { status: "capture_too_large" };
+      },
       navigatePublic: async (raw) => {
         const url = ordinaryPublicLink(raw, address.url.origin);
         if (
@@ -501,12 +662,12 @@ export class BrowserPreviews {
           guest.zone !== "public" ||
           tab.guest !== guest ||
           tab.documentRevision !== revision ||
-          guest.publicRead ||
+          guest.readNavigation ||
           tab.state.loading
         )
           return false;
         const read = { origin: address.url.origin };
-        guest.publicRead = read;
+        guest.readNavigation = read;
         try {
           const wc = guest.view.webContents;
           await wc.loadURL(url.href);
@@ -519,7 +680,7 @@ export class BrowserPreviews {
         } catch {
           return false;
         } finally {
-          if (guest.publicRead === read) guest.publicRead = undefined;
+          if (guest.readNavigation === read) guest.readNavigation = undefined;
         }
       },
     };
@@ -635,7 +796,7 @@ export class BrowserPreviews {
       else this.control.closeTab(tab.id);
       if (tab.guest) {
         tab.guest.navigationOrigin = undefined;
-        tab.guest.publicRead = undefined;
+        tab.guest.readNavigation = undefined;
         tab.guest.initialAgentOpen = undefined;
       }
     }
