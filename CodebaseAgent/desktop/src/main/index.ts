@@ -1674,6 +1674,14 @@ function routes() {
         );
       return result ?? null;
     },
+    workbenchWindowPresentation: () => {
+      const owner = modelSettingsWindow();
+      return owner.isMinimized()
+        ? "minimized"
+        : owner.isVisible()
+          ? "visible"
+          : "hidden";
+    },
     claimDesktopDisplay: (id, request) =>
       desktopDisplays.get(text(id, 128))?.claim(request) ?? false,
     acknowledgeDesktopDisplay: (id, request, outcome) =>
@@ -1831,6 +1839,9 @@ function createWindow() {
       w.webContents.send("cba:browser-control", status);
   });
   w.on("minimize", () => browserPreviews.hideActiveMarker());
+  w.on("restore", () => {
+    if (readyWorkbenchWindow(w)) w.webContents.send("cba:workbench-restored");
+  });
   browserPreviews.observeWindow(w);
   const overlay = !!candidate;
   const url = pathToFileURL(html);

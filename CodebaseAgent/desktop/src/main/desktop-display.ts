@@ -512,6 +512,12 @@ export class DesktopDisplayOwner {
       !task?.turn ||
       current.expiresAt <= Date.now() ||
       !this.valid() ||
+      (workspace?.presentation_pending === true &&
+        current.target.presentation !== "show" &&
+        !(
+          current.target.kind === "workspace" &&
+          current.target.action.action === "activate"
+        )) ||
       (workspace?.line_status !== undefined &&
         !(
           current.target.kind === "file" && current.target.line !== undefined
@@ -595,6 +601,13 @@ function validReceipt(
       "snapshot_limit",
     ].includes(r.status) &&
     (r.snapshot_preserved === undefined || r.snapshot_preserved === true) &&
+    (r.presentation_pending === undefined ||
+      (r.presentation_pending === true &&
+        (r.status === "opened" || r.status === "not_presented") &&
+        r.presentation_reason === "window_not_visible" &&
+        r.panel_visible === false &&
+        typeof r.tab_id === "string" &&
+        r.tab_id.length > 0)) &&
     (r.line_status === undefined ||
       r.line_status === "line_unavailable" ||
       r.line_status === "not_presented" ||

@@ -471,3 +471,38 @@ test("opening does not narrow addresses that already pass the original strict ru
   );
   assert.deepEqual(f.receipts, [{ id: 3, outcome: "browser_target_blocked" }]);
 });
+
+test("restoration intent is not an actual presentation or a query side effect", async () => {
+  const f = fixture();
+  f.start();
+  f.hideWindow();
+  const pending = {
+    status: "not_presented",
+    presentation_reason: "window_not_visible",
+    presentation_pending: true,
+    panel_visible: false,
+    tab_id: "original-tab",
+    selected_tab_id: null,
+    tabs: [],
+  };
+  f.request(1, { kind: "workspace", action: { action: "query" } });
+  f.request(2, {
+    kind: "workspace",
+    action: { action: "activate", tab_id: pending.tab_id },
+  });
+  await f.tick();
+  assert(f.owner.claim(1));
+  assert(f.owner.claim(2));
+  assert.equal(await f.owner.acknowledge(1, { workspace: pending }), false);
+  assert.equal(
+    await f.owner.acknowledge(2, {
+      workspace: { ...pending, panel_visible: true },
+    }),
+    false,
+  );
+  assert(await f.owner.acknowledge(2, { workspace: pending }));
+  assert.deepEqual(f.receipts.at(-1), {
+    id: 2,
+    outcome: { workspace: pending },
+  });
+});

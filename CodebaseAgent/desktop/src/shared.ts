@@ -474,6 +474,7 @@ export type WorkspaceReceipt = {
   reused?: boolean;
   snapshot_preserved?: true;
   presentation_reason?: string;
+  presentation_pending?: true;
   line_status?: WorkspaceLineStatus;
   selected_tab_id: string | null;
   panel_visible: boolean;
@@ -509,6 +510,7 @@ export type DesktopDisplayOutcome =
   | "target_unavailable"
   | "client_unavailable"
   | { workspace: WorkspaceReceipt };
+export type WorkbenchWindowPresentation = "visible" | "minimized" | "hidden";
 export type DesktopDisplayNotice = {
   id: number;
   connection: string;
@@ -895,6 +897,8 @@ export interface DesktopAPI {
     reused: boolean;
   } | null>;
   onDesktopDisplay(fn: (notice: DesktopDisplayNotice) => void): () => void;
+  workbenchWindowPresentation(): Promise<WorkbenchWindowPresentation>;
+  onWorkbenchRestored(fn: () => void): () => void;
   claimDesktopDisplay(connection: string, id: number): Promise<boolean>;
   acknowledgeDesktopDisplay(
     connection: string,

@@ -160,6 +160,12 @@ const api: DesktopAPI = {
     ipcRenderer.on("cba:desktop-display", handle);
     return () => ipcRenderer.off("cba:desktop-display", handle);
   },
+  workbenchWindowPresentation: () => call("workbenchWindowPresentation"),
+  onWorkbenchRestored: (listener) => {
+    const handle = () => listener();
+    ipcRenderer.on("cba:workbench-restored", handle);
+    return () => ipcRenderer.off("cba:workbench-restored", handle);
+  },
   claimDesktopDisplay: (...a) => call("claimDesktopDisplay", ...a),
   acknowledgeDesktopDisplay: (...a) => call("acknowledgeDesktopDisplay", ...a),
   workspaceFilesList: (...a) => call("workspaceFilesList", ...a),

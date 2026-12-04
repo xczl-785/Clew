@@ -38,6 +38,7 @@ import type {
   BrowserControlStatus,
   DesktopDisplayNotice,
   WorkspaceReceipt,
+  WorkbenchWindowPresentation,
 } from "../shared";
 import { Ask, Dialog, IB, Icon, Mark, Message, Rich } from "./parts";
 import { Divider } from "./resize";
@@ -2008,20 +2009,6 @@ function App() {
   const [browserControl, setBrowserControl] =
     useState<BrowserControlStatus | null>(null);
   useEffect(() => api.onBrowserControl?.(setBrowserControl), []);
-  const stopBrowserControl = (token: string) => {
-    void api
-      .browserControlStop?.(token)
-      .catch(() =>
-        fail(
-          translate(
-            "无法确认网页操作已停止。可关闭该浏览器标签页。",
-            "Could not confirm page control stopped. You can close that browser tab.",
-            "無法確認網頁操作已停止。可關閉該瀏覽器分頁。",
-          ),
-        ),
-      );
-  };
-
   const restoreRightFocus = useCallback(
     (fromPanel: boolean) => {
       const from = rightTrigger.current;
@@ -2062,7 +2049,6 @@ function App() {
     setRightNarrowExplicit(isRightNarrow());
     setReviews(true);
   };
-  const revealWorkspace = () => showWorkspace(false);
   const display = useWorkbenchDisplay({
     scope: workspaceScope,
     open: rightOpen,
@@ -2071,7 +2057,43 @@ function App() {
     narrow: isRightNarrow,
     hasApproval: (connection) => live(connection).asks.length > 0,
     query: workspace.query,
+    reveal: ({ owner, tabId, line }) => {
+      const page = workspace.getPage(owner, tabId);
+      if (!page || !workspace.canManage(page)) return;
+      if (
+        line !== undefined &&
+        page.kind !== "file" &&
+        !workspace.canActivateSnapshotLine(page, line)
+      )
+        return;
+      workspace.activate(owner, tabId, line);
+      if (!rightOpen) showWorkspace(true);
+    },
   });
+  const revealWorkspace = () => {
+    display.cancel();
+    showWorkspace(false);
+  };
+  const closeWorkspace = () => {
+    display.cancel();
+    setReviews(false);
+  };
+  const stopBrowserControl = (token: string) => {
+    if (browserControl?.stopToken === token)
+      display.cancel(browserControl.connection);
+    void api
+      .browserControlStop?.(token)
+      .catch(() =>
+        fail(
+          translate(
+            "无法确认网页操作已停止。可关闭该浏览器标签页。",
+            "Could not confirm page control stopped. You can close that browser tab.",
+            "無法確認網頁操作已停止。可關閉該瀏覽器分頁。",
+          ),
+        ),
+      );
+  };
+
   presentDisplay.current = async (notice) => {
     const taskCurrent = () => {
       const running = live(notice.connection);
@@ -2106,10 +2128,26 @@ function App() {
       target.kind === "workspace"
         ? target.action.action === "activate"
         : target.presentation === "show";
-    const blockedPresentation = () => display.obstruction(owner, notice);
+    const interaction = display.revision();
     let obstruction: string | undefined;
-    const mayPresent = () =>
-      wantsShow && !(obstruction = blockedPresentation());
+    let minimizedPending = false;
+    let nativePresentation: WorkbenchWindowPresentation = notice.windowVisible
+      ? "visible"
+      : "hidden";
+    const mayPresent = async () => {
+      if (!wantsShow) return false;
+      nativePresentation = await display.appearance(notice);
+      obstruction = display.obstruction(
+        owner,
+        notice.connection,
+        nativePresentation,
+      );
+      minimizedPending =
+        nativePresentation === "minimized" &&
+        interaction === display.revision() &&
+        display.canDefer(owner, notice.connection);
+      return !obstruction;
+    };
     let status: WorkspaceReceipt["status"] = "opened";
     let tab_id: string | undefined;
     let reused: boolean | undefined;
@@ -2134,7 +2172,8 @@ function App() {
             !workspace.canActivateSnapshotLine(page, action.line)
           )
             status = "line_unavailable";
-          else if (!mayPresent()) status = "not_presented";
+          else if (!(await mayPresent()) && !minimizedPending)
+            status = "not_presented";
           else {
             if (page.kind === "file" && action.line !== undefined) {
               const preview = await api
@@ -2150,7 +2189,8 @@ function App() {
                 current.path !== page.path
               ) {
                 return "client_unavailable";
-              } else if (!mayPresent()) status = "not_presented";
+              } else if (!(await mayPresent()) && !minimizedPending)
+                status = "not_presented";
               else if (
                 preview &&
                 "text" in preview &&
@@ -2159,6 +2199,8 @@ function App() {
                 preparedSource = preview;
               else status = "line_unavailable";
             }
+            if (status === "queried" && minimizedPending)
+              status = "not_presented";
             if (status === "queried") {
               const jump = workspace.activate(
                 owner,
@@ -2193,7 +2235,7 @@ function App() {
       workspace.openAgentBrowser(
         owner,
         adoptBrowser(project.id, browser),
-        mayPresent(),
+        await mayPresent(),
       );
       tab_id = browser.id;
       reused = browser.reused;
@@ -2201,29 +2243,63 @@ function App() {
       const prepared = await api.desktopDisplayOpenLocalPage(
         notice.connection,
         notice.id,
-        mayPresent(),
+        await mayPresent(),
       );
       if (!prepared) return null; // Main process reported the failed dispatch.
-      workspace.openAgentLocalPage(owner, project.id, prepared, mayPresent());
+      workspace.openAgentLocalPage(
+        owner,
+        project.id,
+        prepared,
+        await mayPresent(),
+      );
       ({ id: tab_id, reused } = prepared);
       if (prepared.snapshotPreserved) snapshotPreserved = true;
     } else if (target.kind === "external_file") {
-      const opened = workspace.openAgentExternal(owner, target, mayPresent());
+      const opened = workspace.openAgentExternal(
+        owner,
+        target,
+        await mayPresent(),
+      );
       if (!opened) status = "snapshot_limit";
       else ({ tab_id, reused, snapshot_preserved: snapshotPreserved } = opened);
     } else {
-      const opened = workspace.openDisplay(owner, target, notice, mayPresent());
+      const opened = workspace.openDisplay(
+        owner,
+        target,
+        notice,
+        await mayPresent(),
+      );
       tab_id = opened.tab_id;
       reused = opened.reused;
       directSourceRequest = opened.sourceRequest;
     }
-    if (
+    const pendingPresentation =
+      !!tab_id &&
+      minimizedPending &&
+      (status === "opened" || status === "not_presented") &&
+      interaction === display.revision() &&
+      taskCurrent() &&
+      display.canDefer(owner, notice.connection);
+    if (pendingPresentation && tab_id) {
+      display.defer({
+        owner,
+        connection: notice.connection,
+        tabId: tab_id,
+        line:
+          target.kind === "workspace" && target.action.action === "activate"
+            ? target.action.line
+            : target.kind === "file"
+              ? target.line
+              : undefined,
+      });
+    } else if (
       wantsShow &&
       (status === "opened" || status === "activated") &&
-      !obstruction &&
-      !display.visible(owner)
-    )
-      showWorkspace(true);
+      !obstruction
+    ) {
+      display.cancel();
+      if (!display.visible(owner)) showWorkspace(true);
+    }
     const lineRequest = sourceRequest;
     const directLineRequest = directSourceRequest;
     const receipt = await display.readback({
@@ -2232,6 +2308,8 @@ function App() {
       status,
       wantsShow,
       blocked: obstruction,
+      nativePresentation,
+      pendingPresentation,
       tabId: tab_id,
       reused,
       snapshotPreserved,
@@ -2250,6 +2328,8 @@ function App() {
     // The rendered file view owns the checked preview after presentation;
     // the tab's one-off jump must not retain another copy.
     preparedSource = undefined;
+    // Restore might have arrived before the async page acquisition finished.
+    if (pendingPresentation) void display.resume();
     return receipt;
   };
   const agentsOpen = dlg === "agents" && agentsFor === visibleView?.key;
@@ -3070,7 +3150,7 @@ function App() {
         if (rightExpanded) {
           e.preventDefault();
           workspace.setExpanded(false);
-        } else if (rightOpen) setReviews(false);
+        } else if (rightOpen) closeWorkspace();
         else if (window.innerWidth <= 750) openNav(false);
       }
     };
@@ -3814,6 +3894,7 @@ function App() {
   };
   dispatch.current = (sid) => void submitQueued(sid);
   onTerminal.current = (sid, success, cancelled = false) => {
+    if (cancelled) display.cancel(sid);
     if (deliveryWaiting.current.has(sid)) {
       deliveryTerminal.current.set(sid, { success, cancelled });
       return;
@@ -4979,7 +5060,7 @@ function App() {
           backgroundBrowserActivity={
             controlSurface === "right" ? controlBar : undefined
           }
-          close={() => setReviews(false)}
+          close={closeWorkspace}
           returnTo={restoreRightFocus}
           feedback={
             (!v.archiveState || v.archiveState === "active") && dk
@@ -5008,7 +5089,7 @@ function App() {
                     );
                   if (rightReplacesChat) {
                     rightTrigger.current = editor ?? null;
-                    setReviews(false);
+                    closeWorkspace();
                   } else editor?.focus();
                   return true;
                 }

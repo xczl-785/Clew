@@ -1,8 +1,9 @@
-import { useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import type {
   DesktopDisplayNotice,
   WorkspaceLineStatus,
   WorkspaceReceipt,
+  WorkbenchWindowPresentation,
 } from "../shared";
 
 const panelSelector = '[data-testid="right-workspace"][open]';
@@ -39,6 +40,14 @@ function waitForSourceState(settled: () => boolean) {
   });
 }
 
+type PendingPresentation = {
+  owner: string;
+  connection: string;
+  tabId: string;
+  line?: number;
+  selected: string | null;
+};
+
 type Projection = {
   scope: string;
   open: boolean;
@@ -46,6 +55,7 @@ type Projection = {
   expanded: boolean;
   narrow: () => boolean;
   hasApproval: (connection: string) => boolean;
+  reveal: (target: PendingPresentation) => void;
   query: (
     owner: string,
     panelVisible: boolean,
@@ -69,30 +79,98 @@ export function useWorkbenchDisplay(projection: Projection) {
       !!document.querySelector(panelSelector)
     );
   };
-  const obstruction = (owner: string, notice: DesktopDisplayNotice) => {
+  // One current workbench intent, not a task queue. Page lifetime and
+  // tool authority do not transfer to this visual-only completion.
+  const pending = useRef<PendingPresentation | undefined>(undefined);
+  const revision = useRef(0);
+  const appearance = async (
+    notice?: DesktopDisplayNotice,
+  ): Promise<WorkbenchWindowPresentation> =>
+    window.cba.workbenchWindowPresentation
+      ? window.cba.workbenchWindowPresentation().catch(() => "hidden")
+      : notice?.windowVisible
+        ? "visible"
+        : "hidden";
+  const cancel = (connection?: string) => {
+    if (connection && pending.current?.connection !== connection) return;
+    ++revision.current;
+    pending.current = undefined;
+  };
+  useLayoutEffect(() => {
+    if (pending.current && pending.current.owner !== projection.scope) cancel();
+  }, [projection.scope]);
+
+  const scopedBlocker = (owner: string, connection: string) => {
     const layout = latest.current;
     if (owner !== layout.scope) return "background_conversation";
-    if (!notice.windowVisible || document.visibilityState !== "visible")
-      return "window_not_visible";
-    if (layout.covered || layout.hasApproval(notice.connection))
+    if (layout.covered || layout.hasApproval(connection))
       return "workbench_obscured";
-    // Existing overlays may switch contents. Display requests may not open
-    // an occluding narrow/expanded container that is not already visible.
+    return undefined;
+  };
+  const obstruction = (
+    owner: string,
+    connection: string,
+    window: WorkbenchWindowPresentation,
+  ) => {
+    const layout = latest.current;
+    const blocked = scopedBlocker(owner, connection);
+    if (blocked) return blocked;
+    if (window !== "visible" || document.visibilityState !== "visible")
+      return "window_not_visible";
+    // Existing overlays can switch contents; don't open a new obscuring
+    // overlay merely because a host window was restored.
     if (!visible(owner)) {
       if (layout.narrow()) return "narrow_window";
       if (layout.expanded) return "workbench_obscured";
     }
     return undefined;
   };
+  const resume = async () => {
+    const intent = pending.current;
+    if (!intent || document.visibilityState !== "visible") return;
+    const window = await appearance();
+    if (pending.current !== intent || window === "minimized") return;
+    if (window === "visible" && document.visibilityState !== "visible") return;
+    pending.current = undefined;
+    if (obstruction(intent.owner, intent.connection, window)) return;
+    const selected = latest.current.query(intent.owner, false).selected_tab_id;
+    if (selected !== intent.selected && selected !== intent.tabId) return;
+    latest.current.reveal(intent);
+  };
+  useEffect(() => {
+    // Native restore is authoritative even when document.visibilityState
+    // does not change. A later visible document can finish that handoff.
+    const attempt = () => void resume();
+    const off = window.cba.onWorkbenchRestored?.(attempt);
+    document.addEventListener("visibilitychange", attempt);
+    return () => {
+      off?.();
+      document.removeEventListener("visibilitychange", attempt);
+    };
+  }, []);
   return {
     visible,
+    appearance,
     obstruction,
+    cancel,
+    revision: () => revision.current,
+    canDefer: (owner: string, connection: string) =>
+      !scopedBlocker(owner, connection),
+    defer(target: Omit<PendingPresentation, "selected">) {
+      pending.current = {
+        ...target,
+        selected: latest.current.query(target.owner, false).selected_tab_id,
+      };
+    },
+    resume,
     async readback({
       owner,
       notice,
       status,
       wantsShow,
       blocked,
+      pendingPresentation,
+      nativePresentation,
       tabId,
       reused,
       snapshotPreserved,
@@ -104,6 +182,8 @@ export function useWorkbenchDisplay(projection: Projection) {
       status: WorkspaceReceipt["status"];
       wantsShow: boolean;
       blocked?: string;
+      pendingPresentation: boolean;
+      nativePresentation: WorkbenchWindowPresentation;
       tabId?: string;
       reused?: boolean;
       snapshotPreserved?: true;
@@ -130,19 +210,22 @@ export function useWorkbenchDisplay(projection: Projection) {
         await waitForSourceState(
           () =>
             !visible(owner) ||
-            !!obstruction(owner, notice) ||
+            !!obstruction(owner, notice.connection, nativePresentation) ||
             selectedDomTab() !== tabId ||
             sourceLine() !== "loading",
         );
       }
-      const snapshot = latest.current.query(owner, visible(owner));
+      const snapshot = latest.current.query(
+        owner,
+        !pendingPresentation && visible(owner),
+      );
       const presented =
         snapshot.panel_visible &&
         snapshot.selected_tab_id === tabId &&
         selectedDomTab() === tabId;
       const reason = requestedPresentation
         ? (blocked ??
-          obstruction(owner, notice) ??
+          obstruction(owner, notice.connection, nativePresentation) ??
           (presented ? contentProblem?.() : "workbench_not_presented"))
         : undefined;
       const lineStatus =
@@ -153,6 +236,7 @@ export function useWorkbenchDisplay(projection: Projection) {
         workspace: {
           status: status === "activated" && reason ? "not_presented" : status,
           ...(reason ? { presentation_reason: reason } : {}),
+          ...(pendingPresentation ? { presentation_pending: true } : {}),
           ...(tabId ? { tab_id: tabId } : {}),
           ...(reused === undefined ? {} : { reused }),
           ...(snapshotPreserved ? { snapshot_preserved: true } : {}),
