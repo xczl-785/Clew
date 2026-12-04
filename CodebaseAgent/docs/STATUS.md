@@ -9,6 +9,7 @@
 | 主线 | `master` 是主线。 |
 | 下一动作 | 集中试用主线本批 4 项新功能（源码跳行、TUI 长历史布局、小窗口模型续接、桌面图片附件/历史查看），及已合主的右侧工作区 V1/V2/V3 与窄窗自动收起。HTML 执行、历史前后退、持续指针和暂停旧 fix 不自动启动。 [V1](capabilities/evidence/desktop-workspace-lifecycle.md) · [V2](capabilities/evidence/desktop-workspace-external-file.md) · [V3](capabilities/evidence/desktop-browser-v3.md) |
 | 交付约束 | 桌面独立安装，使用同源 Rust 和共享配置/历史。不同会话可并行，同一 Thread 保持单写者。不因验证重启用户现有应用。 [桌面契约](contracts/DESKTOP_CONTRACT.md) |
+| 请求前缀专项（feature） | 阶段 0/1：已把五条生产出站链路的回环基线、失败前候选边界与同候选接纳固化；继续迁移规则和退役旧前置载体，不扩域、不将规则正文写入 Thread。[证据](practice/request-prefix-integrity.md) |
 | 验证边界 | 构建、夹具、原生平台、真实模型和用户体验分别记证据。新主题由用户选定后进入实施。 |
 
 ## 待验收与复验
