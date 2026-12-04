@@ -5,6 +5,12 @@ import {
   type ImageDraftRow,
 } from "./image-drafts";
 import { HistoryImages, ImageDraftStrip, imageError } from "./ImageAttachments";
+import {
+  toastNotice,
+  dismissToastNotice,
+  scheduleToastDismissal,
+  type ToastNotice,
+} from "./toast-notice";
 import { composerCopy } from "./composer-copy";
 import { ActivityRows } from "./ActivityRows";
 import { SessionSearch } from "./SessionSearch";
@@ -1738,8 +1744,13 @@ function App() {
       sid: string;
       turn: number | null;
     } | null>(null),
-    [catalogNotice, setCatalogNotice] = useState(""),
+    [catalogNotice, updateCatalogNotice] = useState<ToastNotice | null>(null),
     [archiveFailure, setArchiveFailure] = useState<ArchiveFailure | null>(null);
+  const setCatalogNotice = (
+    text: string,
+    lifetime: ToastNotice["lifetime"] = "transient",
+  ) =>
+    updateCatalogNotice(text ? toastNotice(text, lifetime) : null);
   const [notificationOpen, setNotificationOpen] =
     useState<NotificationTarget | null>(null);
   const lastNotificationOpen = useRef<NotificationTarget | null>(null),
@@ -2131,6 +2142,13 @@ function App() {
     archiveFailure.threadId === selectedThreadId
       ? archiveFailure
       : undefined;
+  const catalogNoticeVisible = !(archiveFailure && !inlineArchiveFailure);
+  useEffect(() => {
+    if (catalogNoticeVisible)
+      return scheduleToastDismissal(catalogNotice, (id) =>
+        updateCatalogNotice((current) => dismissToastNotice(current, id)),
+      );
+  }, [catalogNotice, catalogNoticeVisible]);
   const clearArchiveFailure = (
     projectId: string,
     threadId: string,
@@ -2652,6 +2670,7 @@ function App() {
           if (!mounted || restored) return;
           setCatalogNotice(
             "未能打开上次的会话。原记录和草稿未改动，可从项目的会话列表重试。",
+            "persistent",
           );
         }
         navigateProject(project, true, last?.draftKey);
@@ -4622,10 +4641,17 @@ function App() {
         <div
           className={
             "toast catalog-feedback" +
-            (archiveFailure && !inlineArchiveFailure ? "" : " catalog-success")
+            (catalogNoticeVisible && catalogNotice?.lifetime === "transient"
+              ? " catalog-success"
+              : "")
           }
-          role={archiveFailure && !inlineArchiveFailure ? "alert" : "status"}
+          role={
+            !catalogNoticeVisible || catalogNotice?.lifetime === "persistent"
+              ? "alert"
+              : "status"
+          }
           inert={drawerOpen}
+          data-notice-id={catalogNoticeVisible ? catalogNotice?.id : undefined}
           data-testid={
             archiveFailure && !inlineArchiveFailure
               ? "archive-lock-conflict"
@@ -4634,7 +4660,7 @@ function App() {
         >
           {archiveFailure && !inlineArchiveFailure
             ? archiveFailure.text
-            : tr(catalogNotice)}
+            : tr(catalogNotice?.text ?? "")}
           <IB
             n="close"
             label={
@@ -4648,7 +4674,10 @@ function App() {
                   archiveFailure.projectId,
                   archiveFailure.threadId,
                 );
-              else setCatalogNotice("");
+              else if (catalogNotice)
+                updateCatalogNotice((current) =>
+                  dismissToastNotice(current, catalogNotice.id),
+                );
             }}
           />
         </div>
