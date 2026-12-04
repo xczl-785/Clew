@@ -156,7 +156,7 @@ try {
   );
   assert.deepEqual(
     await panel().locator(".right-workspace-launches button").allTextContents(),
-    ["文件", "终端", "浏览器", "外部文件…"],
+    ["文件", "终端", "浏览器"],
   );
   const split = await panel().evaluate((e) => e.offsetWidth);
   const nav = page.getByRole("navigation", { name: "项目与会话" });

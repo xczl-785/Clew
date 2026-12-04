@@ -348,6 +348,25 @@ try {
     console.log("PASS", prompt);
   };
   await run(source);
+  const sourceName = "验收 页面.html";
+  const imageName = "预览 截图.png";
+  const externalTab = (name) => pane().getByRole("tab", { name, exact: true });
+  assert.equal(
+    await page.evaluate(() => "pickExternalWorkspaceFile" in window.cba),
+    false,
+    "the Agent result must not expose the retired picker bridge",
+  );
+  await externalTab(sourceName).click();
+  await visibleSource().getByText("Changed report snapshot.").waitFor();
+  await externalTab(imageName).click();
+  await pane().getByRole("img", { name: imageName, exact: true }).waitFor();
+  await pane()
+    .getByRole("button", { name: "关闭此标签页: " + imageName, exact: true })
+    .click();
+  await externalTab(imageName).waitFor({ state: "detached" });
+  await externalTab(sourceName).click();
+  await visibleSource().getByText("Changed report snapshot.").waitFor();
+  console.log("PASS user switches and closes an Agent-opened external result");
   // Actual task writes on the explicitly writable fixture path via the
   // preexisting Mac sandbox. Never simulate a picker or a permission answer.
   if (process.platform === "darwin") await run(produce);

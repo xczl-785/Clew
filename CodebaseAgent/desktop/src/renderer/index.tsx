@@ -5043,7 +5043,6 @@ function App() {
           key={workspaceScope}
           workspace={workspace}
           project={p}
-          scope={workspaceScope}
           open={rightOpen}
           suspended={rightSuspended}
           narrow={narrowRight}

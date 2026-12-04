@@ -918,10 +918,6 @@ export interface DesktopAPI {
     path: string,
   ): Promise<WorkspaceFilePreview>;
   workspaceFilesReveal(projectId: string, path: string): Promise<void>;
-  pickExternalWorkspaceFile(
-    projectId: string,
-    scope: string,
-  ): Promise<WorkspaceFileSnapshot | null>;
   readUI(): Promise<ShellUI>;
   saveUI(state: ShellUI): Promise<void>;
   setBackgroundNotifications(enabled: boolean): Promise<void>;

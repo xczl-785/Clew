@@ -224,18 +224,6 @@ export function useRightWorkspace(scope: string) {
       page.kind === "external_file" &&
       page.snapshot.preview.kind === "text" &&
       !!lineRange(page.snapshot.preview.text, line),
-    externalCapacity,
-    insertExternal(snapshot: WorkspaceFileSnapshot, present: boolean) {
-      if (!externalCapacity()) return false;
-      update((old) =>
-        insert(
-          old,
-          { id: crypto.randomUUID(), kind: "external_file", snapshot },
-          !present,
-        ),
-      );
-      return true;
-    },
     openAgentExternal(
       owner: string,
       target: Extract<DesktopDisplayTarget, { kind: "external_file" }>,
@@ -622,7 +610,6 @@ export function useRightWorkspace(scope: string) {
 export function RightWorkspace({
   workspace,
   project,
-  scope,
   open,
   suspended,
   narrow,
@@ -638,7 +625,6 @@ export function RightWorkspace({
 }: {
   workspace: ReturnType<typeof useRightWorkspace>;
   project: Project;
-  scope: string;
   open: boolean;
   suspended: boolean;
   narrow: boolean;
@@ -664,46 +650,6 @@ export function RightWorkspace({
   const [creating, setCreating] = useState(false);
   const [browserProblem, setBrowserProblem] = useState("");
   const [creatingBrowser, setCreatingBrowser] = useState(false);
-  const [pickingExternal, setPickingExternal] = useState(false);
-  const [externalProblem, setExternalProblem] = useState("");
-  const limitProblem = t(
-    "外部文件预览已达上限。请先关闭一个标签。",
-    "Close an external file tab before selecting another.",
-    "外部檔案預覽已達上限。請先關閉一個分頁。",
-  );
-  const addExternal = async () => {
-    if (pickingExternal) return;
-    if (!workspace.externalCapacity()) {
-      setExternalProblem(limitProblem);
-      return;
-    }
-    setPickingExternal(true);
-    setExternalProblem("");
-    try {
-      const snapshot = await window.cba.pickExternalWorkspaceFile(
-        project.id,
-        scope,
-      );
-      if (
-        snapshot &&
-        !workspace.insertExternal(
-          snapshot,
-          !!container.current?.open && !container.current?.inert,
-        )
-      )
-        setExternalProblem(limitProblem);
-    } catch {
-      setExternalProblem(
-        t(
-          "无法预览所选外部文件。请选工作区外可读的普通本机文件，不支持链接。",
-          "Select a readable regular local file outside this workspace. Links cannot be previewed.",
-          "無法預覽所選外部檔案。請選工作區外可讀的普通本機檔案，不支援連結。",
-        ),
-      );
-    } finally {
-      setPickingExternal(false);
-    }
-  };
   const closing = useRef(new Set<string>());
   const addTerminal = async () => {
     if (creating) return;
@@ -1053,16 +999,6 @@ export function RightWorkspace({
           />
         </div>
       )}
-      {externalProblem && (
-        <div className="right-workspace-terminal-problem" role="alert">
-          {externalProblem}
-          <IB
-            n="close"
-            label={t("关闭提示", "Dismiss error", "關閉提示")}
-            onClick={() => setExternalProblem("")}
-          />
-        </div>
-      )}
       {(modal || workspace.expanded) && awaitingApproval && (
         <button
           type="button"
@@ -1093,8 +1029,6 @@ export function RightWorkspace({
                   : ""
               }
               onFiles={workspace.openFiles}
-              onExternal={() => void addExternal()}
-              pickingExternal={pickingExternal}
               onFile={workspace.openFile}
               onTerminal={() => void addTerminal()}
               creatingTerminal={creating}
@@ -1209,8 +1143,6 @@ function TerminalCloseButton({
 function WorkspaceHome({
   searchProject,
   onFiles,
-  onExternal,
-  pickingExternal,
   onFile,
   onTerminal,
   creatingTerminal,
@@ -1219,8 +1151,6 @@ function WorkspaceHome({
 }: {
   searchProject: string;
   onFiles: () => void;
-  onExternal: () => void;
-  pickingExternal: boolean;
   onFile: (path: string, line?: number) => void;
   onTerminal: () => void;
   creatingTerminal: boolean;
@@ -1490,22 +1420,6 @@ function WorkspaceHome({
           >
             <Icon n="globe" size={16} />
             {t("浏览器", "Browser", "瀏覽器")}
-          </button>
-          <button
-            type="button"
-            disabled={pickingExternal}
-            data-testid="workspace-open-external"
-            title={t(
-              "选一个本机文件，仅在此会话只读预览，不作为附件发送",
-              "Preview one local file in this conversation without attaching it",
-              "選一個本機檔案，只在此會話唯讀預覽，不作為附件傳送",
-            )}
-            onClick={(event) => {
-              if (event.nativeEvent.isTrusted) onExternal();
-            }}
-          >
-            <Icon n="file" size={16} />
-            {t("外部文件…", "External file…", "外部檔案…")}
           </button>
         </div>
       </div>
