@@ -83,6 +83,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         Ok(PreparedModelRequest {
             encoded_bytes: request.encoded_size_bytes(),
             request,
+            world_state: plain.world_state,
             estimated_tokens,
         })
     }

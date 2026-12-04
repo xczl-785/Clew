@@ -850,6 +850,7 @@ pub struct Agent<M, T = NoTools, C = NoCompactor> {
 
 struct PreparedModelRequest {
     request: ModelRequest,
+    world_state: Option<crate::world_state::WorldStateUpdate>,
     encoded_bytes: usize,
     estimated_tokens: Option<u64>,
 }
@@ -1435,8 +1436,10 @@ where
                 self.refresh_authorized_skills(cancellation).await?;
             }
             self.record_collaboration_input(turn_id)?;
-            let (plain, plain_estimate) =
-                self.build_model_request(pending_tool_prefix.as_deref())?;
+            let (plain, plain_estimate) = self.build_model_request(
+                self.history.entries().to_vec(),
+                pending_tool_prefix.as_deref(),
+            )?;
             let plain = self.user_image_request(plain, plain_estimate, user_images)?;
             let plain_estimate = if plain.request.has_user_images() {
                 self.model.estimate_request_tokens(&plain.request)
@@ -1476,7 +1479,7 @@ where
                 use_compacted_request_once = true;
                 continue;
             }
-            let prepared = self
+            let mut prepared = self
                 .mcp_image_request(
                     &plain,
                     plain_estimate,
@@ -1491,7 +1494,7 @@ where
             if cancellation.is_cancelled() {
                 return Err(TurnError::Cancelled);
             }
-            self.accept_prepared_world_state(turn_id, &prepared)?;
+            self.accept_prepared_world_state(turn_id, prepared.world_state.take())?;
             pending_tool_prefix = None;
             *step_sequence += 1;
             let step_id = StepId(*step_sequence);
@@ -1657,17 +1660,24 @@ where
         &self,
         history: Vec<HistoryEntry>,
     ) -> Result<ModelRequest, crate::skills::SkillError> {
-        self.model_request_with_prefix(history, None)
+        self.project_model_request(history, None)
+            .map(|(request, _)| request)
     }
 
-    fn model_request_with_prefix(
+    fn project_model_request(
         &self,
         mut history: Vec<HistoryEntry>,
         pending_tool_prefix: Option<&[crate::world_state::WorldStateToolDeclaration]>,
-    ) -> Result<ModelRequest, crate::skills::SkillError> {
+    ) -> Result<
+        (ModelRequest, Option<crate::world_state::WorldStateUpdate>),
+        crate::skills::SkillError,
+    > {
         let tools = self.tool_executor.specifications();
-        self.project_world_state(&mut history, &tools, pending_tool_prefix)?;
-        Ok(self.model_request_from_parts(history, tools))
+        let world_state = self.world_state_update(&history, &tools, pending_tool_prefix)?;
+        if let Some(update) = &world_state {
+            history.push(HistoryEntry::WorldState(update.clone()));
+        }
+        Ok((self.model_request_from_parts(history, tools), world_state))
     }
 
     fn model_request_from_history(&self, history: Vec<HistoryEntry>) -> ModelRequest {
@@ -1741,12 +1751,12 @@ where
         Ok(current)
     }
 
-    fn project_world_state(
+    fn world_state_update(
         &self,
-        history: &mut Vec<HistoryEntry>,
+        history: &[HistoryEntry],
         tools: &[crate::ToolSpec],
         pending_tool_prefix: Option<&[crate::world_state::WorldStateToolDeclaration]>,
-    ) -> Result<(), crate::skills::SkillError> {
+    ) -> Result<Option<crate::world_state::WorldStateUpdate>, crate::skills::SkillError> {
         let mut current = self.current_world_state()?;
         let previous = latest_world_state(history);
         current.tool_prefix = previous
@@ -1799,41 +1809,17 @@ where
             && current.tool_prefix.is_none()
             && previous.is_none()
         {
-            return Ok(());
+            return Ok(None);
         }
-        if let Some(update) = current.update_from(previous) {
-            history.push(HistoryEntry::WorldState(update));
-        }
-        Ok(())
+        Ok(current.update_from(previous))
     }
 
     fn accept_prepared_world_state(
         &mut self,
         turn_id: TurnId,
-        prepared: &PreparedModelRequest,
+        candidate: Option<crate::world_state::WorldStateUpdate>,
     ) -> Result<(), TurnError> {
-        let candidate = prepared
-            .request
-            .history()
-            .iter()
-            .rev()
-            .find_map(|entry| match entry {
-                HistoryEntry::WorldState(update) => Some(update),
-                _ => None,
-            });
-        let accepted = self
-            .history
-            .entries()
-            .iter()
-            .rev()
-            .find_map(|entry| match entry {
-                HistoryEntry::WorldState(update) => Some(update),
-                _ => None,
-            });
-        if let Some(update) = candidate
-            .filter(|update| Some(*update) != accepted)
-            .cloned()
-        {
+        if let Some(update) = candidate {
             self.persist_event(
                 turn_id,
                 None,
@@ -1850,19 +1836,19 @@ where
         &mut self,
         turn_id: TurnId,
     ) -> Result<PreparedModelRequest, TurnError> {
-        let (prepared, _) = self.build_model_request(None)?;
+        let (prepared, _) = self.build_model_request(self.history.entries().to_vec(), None)?;
         self.record_prepared_context(turn_id, &prepared);
         Ok(prepared)
     }
 
     fn build_model_request(
-        &mut self,
+        &self,
+        history: Vec<HistoryEntry>,
         pending_tool_prefix: Option<&[crate::world_state::WorldStateToolDeclaration]>,
     ) -> Result<(PreparedModelRequest, Option<u64>), TurnError> {
-        let history = self.history.entries().to_vec();
         self.validate_skill_request().map_err(TurnError::from)?;
-        let request = self
-            .model_request_with_prefix(history, pending_tool_prefix)
+        let (request, world_state) = self
+            .project_model_request(history, pending_tool_prefix)
             .map_err(TurnError::from)?;
         let encoded_bytes = request.encoded_size_bytes();
         let estimate = self.model.estimate_request_tokens(&request);
@@ -1877,6 +1863,7 @@ where
         Ok((
             PreparedModelRequest {
                 request,
+                world_state,
                 encoded_bytes,
                 estimated_tokens,
             },

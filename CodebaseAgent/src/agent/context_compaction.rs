@@ -580,6 +580,13 @@ where
                 ),
             });
         };
+        let baseline_reason = if retained_initial_input.is_some() {
+            "smaller_model_compaction"
+        } else if establishes_new_context {
+            "native_context_compaction"
+        } else {
+            "summary_compaction"
+        };
         let commit = match &retained_initial_input {
             Some(input) => thread_store.compact_downshift(
                 summary.clone(),
@@ -639,6 +646,11 @@ where
             user_images.rebase(new_index);
         }
         self.token_anchor = None;
+        tracing::debug!(
+            event = "request_baseline_rebuilt",
+            reason = baseline_reason,
+            checkpoint_sequence = receipt.checkpoint_sequence(),
+        );
         self.record_trace(
             turn_id,
             None,
