@@ -639,7 +639,6 @@ where
             user_images.rebase(new_index);
         }
         self.token_anchor = None;
-        self.pending_tool_prefix = None;
         self.record_trace(
             turn_id,
             None,

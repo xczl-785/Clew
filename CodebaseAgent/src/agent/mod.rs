@@ -845,7 +845,6 @@ pub struct Agent<M, T = NoTools, C = NoCompactor> {
     turn_preparation: Option<TurnPreparation<M, C>>,
     downshift_source: Option<DownshiftModels<M>>,
     token_anchor: Option<(TokenUsage, u64)>,
-    pending_tool_prefix: Option<Vec<crate::world_state::WorldStateToolDeclaration>>,
     persistence_failed: bool,
 }
 
@@ -883,7 +882,6 @@ where
             turn_preparation: None,
             downshift_source: None,
             token_anchor: None,
-            pending_tool_prefix: None,
             persistence_failed: false,
         }
     }
@@ -923,7 +921,6 @@ where
             turn_preparation: None,
             downshift_source: None,
             token_anchor: None,
-            pending_tool_prefix: None,
             persistence_failed: false,
         }
     }
@@ -959,7 +956,6 @@ where
             turn_preparation: self.turn_preparation,
             downshift_source: self.downshift_source,
             token_anchor: self.token_anchor,
-            pending_tool_prefix: self.pending_tool_prefix,
             persistence_failed: self.persistence_failed,
         }
     }
@@ -1048,7 +1044,6 @@ where
             turn_preparation: None,
             downshift_source: self.downshift_source,
             token_anchor: self.token_anchor,
-            pending_tool_prefix: self.pending_tool_prefix,
             persistence_failed: self.persistence_failed,
         })
     }
@@ -1382,11 +1377,13 @@ where
             (task.turn_id, task.cancellation, task.active, task.steerable);
         let history = self.history.entries();
         let capture_tool_prefix = self.tool_executor.mcp_runtime_view().is_some()
-            && self.pending_tool_prefix.is_none()
-            && !self.incremental_tool_window(history)
+            && !self.incremental_tool_window(history, false)
             && latest_world_state(history)
                 .is_none_or(|state| state.tool_prefix.is_none() && state.tool_catalog.is_none());
         let existing_tool_window = !history.iter().all(first_request_input);
+        // Discovery before admission is transient. Only the accepted World State
+        // can supply this prefix to a later Step or Turn.
+        let mut pending_tool_prefix = None;
         if capture_tool_prefix && existing_tool_window && !cancellation.is_cancelled() {
             if let Some(bootstrap) = self
                 .tool_executor
@@ -1395,7 +1392,7 @@ where
                 bootstrap.await;
             }
             if !cancellation.is_cancelled() {
-                self.pending_tool_prefix = Some(self.tool_prefix(false));
+                pending_tool_prefix = Some(self.tool_prefix(false));
             }
         }
         if !cancellation.is_cancelled()
@@ -1408,8 +1405,7 @@ where
             discovery.await;
         }
         if capture_tool_prefix && !existing_tool_window && !cancellation.is_cancelled() {
-            self.pending_tool_prefix =
-                Some(self.tool_prefix(self.model.supports_mcp_tool_dispatch()));
+            pending_tool_prefix = Some(self.tool_prefix(self.model.supports_mcp_tool_dispatch()));
         }
         let mut use_compacted_request_once = false;
 
@@ -1439,7 +1435,8 @@ where
                 self.refresh_authorized_skills(cancellation).await?;
             }
             self.record_collaboration_input(turn_id)?;
-            let (plain, plain_estimate) = self.build_model_request()?;
+            let (plain, plain_estimate) =
+                self.build_model_request(pending_tool_prefix.as_deref())?;
             let plain = self.user_image_request(plain, plain_estimate, user_images)?;
             let plain_estimate = if plain.request.has_user_images() {
                 self.model.estimate_request_tokens(&plain.request)
@@ -1459,6 +1456,7 @@ where
                     )
                     .await?
             {
+                pending_tool_prefix = None;
                 use_compacted_request_once = true;
                 continue;
             }
@@ -1474,6 +1472,7 @@ where
                 mcp_images.discard_attachments();
                 self.compact_context(turn_id, &plain, cancellation, user_images)
                     .await?;
+                pending_tool_prefix = None;
                 use_compacted_request_once = true;
                 continue;
             }
@@ -1493,6 +1492,7 @@ where
                 return Err(TurnError::Cancelled);
             }
             self.accept_prepared_world_state(turn_id, &prepared)?;
+            pending_tool_prefix = None;
             *step_sequence += 1;
             let step_id = StepId(*step_sequence);
             task.receipt.model_request_prepared = true;
@@ -1655,10 +1655,18 @@ where
 
     fn model_request(
         &self,
+        history: Vec<HistoryEntry>,
+    ) -> Result<ModelRequest, crate::skills::SkillError> {
+        self.model_request_with_prefix(history, None)
+    }
+
+    fn model_request_with_prefix(
+        &self,
         mut history: Vec<HistoryEntry>,
+        pending_tool_prefix: Option<&[crate::world_state::WorldStateToolDeclaration]>,
     ) -> Result<ModelRequest, crate::skills::SkillError> {
         let tools = self.tool_executor.specifications();
-        self.project_world_state(&mut history, &tools)?;
+        self.project_world_state(&mut history, &tools, pending_tool_prefix)?;
         Ok(self.model_request_from_parts(history, tools))
     }
 
@@ -1672,7 +1680,7 @@ where
         tools: Vec<crate::ToolSpec>,
     ) -> ModelRequest {
         let prefix = latest_world_state(&history).and_then(|state| state.tool_prefix.as_ref());
-        let incremental = self.incremental_tool_window(&history);
+        let incremental = self.incremental_tool_window(&history, false);
         let preserve_prefix = prefix.is_some();
         let tools = prefix.map_or(tools, |prefix| {
             prefix.iter().map(|tool| tool.specification()).collect()
@@ -1686,7 +1694,11 @@ where
             .with_conversation_thread_id(Some(self.identity.thread_id().as_str().to_owned()))
     }
 
-    fn incremental_tool_window(&self, history: &[HistoryEntry]) -> bool {
+    fn incremental_tool_window(
+        &self,
+        history: &[HistoryEntry],
+        has_pending_tool_prefix: bool,
+    ) -> bool {
         if !self.model.supports_incremental_tool_declarations() {
             return false;
         }
@@ -1694,11 +1706,11 @@ where
             return !snapshot.dispatches_mcp_tools()
                 && (snapshot.tool_catalog.is_some()
                     || snapshot.tool_prefix.is_some()
-                    || self.pending_tool_prefix.is_some());
+                    || has_pending_tool_prefix);
         }
         // The first input and any explicit Skills may be durable before sampling.
         // Older windows containing a model exchange keep their original projection.
-        self.pending_tool_prefix.is_some() || history.iter().all(first_request_input)
+        has_pending_tool_prefix || history.iter().all(first_request_input)
     }
 
     fn tool_prefix(
@@ -1733,12 +1745,13 @@ where
         &self,
         history: &mut Vec<HistoryEntry>,
         tools: &[crate::ToolSpec],
+        pending_tool_prefix: Option<&[crate::world_state::WorldStateToolDeclaration]>,
     ) -> Result<(), crate::skills::SkillError> {
         let mut current = self.current_world_state()?;
         let previous = latest_world_state(history);
         current.tool_prefix = previous
             .and_then(|state| state.tool_prefix.clone())
-            .or_else(|| self.pending_tool_prefix.clone());
+            .or_else(|| pending_tool_prefix.map(<[_]>::to_vec));
         current.tool_prefix_replacements_blocked =
             previous.is_some_and(|state| state.tool_prefix_replacements_blocked);
         if current.dispatches_mcp_tools() {
@@ -1748,7 +1761,7 @@ where
                 .cloned()
                 .collect();
             current.set_tool_catalog(&mcp_tools);
-        } else if self.incremental_tool_window(history) {
+        } else if self.incremental_tool_window(history, pending_tool_prefix.is_some()) {
             current.tool_prefix_replacements_blocked = current.tool_prefix.is_some();
             current.set_tool_catalog(tools);
         } else {
@@ -1829,7 +1842,6 @@ where
                 },
             )?;
             self.history.append_world_state(update);
-            self.pending_tool_prefix = None;
         }
         Ok(())
     }
@@ -1838,15 +1850,20 @@ where
         &mut self,
         turn_id: TurnId,
     ) -> Result<PreparedModelRequest, TurnError> {
-        let (prepared, _) = self.build_model_request()?;
+        let (prepared, _) = self.build_model_request(None)?;
         self.record_prepared_context(turn_id, &prepared);
         Ok(prepared)
     }
 
-    fn build_model_request(&mut self) -> Result<(PreparedModelRequest, Option<u64>), TurnError> {
+    fn build_model_request(
+        &mut self,
+        pending_tool_prefix: Option<&[crate::world_state::WorldStateToolDeclaration]>,
+    ) -> Result<(PreparedModelRequest, Option<u64>), TurnError> {
         let history = self.history.entries().to_vec();
         self.validate_skill_request().map_err(TurnError::from)?;
-        let request = self.model_request(history).map_err(TurnError::from)?;
+        let request = self
+            .model_request_with_prefix(history, pending_tool_prefix)
+            .map_err(TurnError::from)?;
         let encoded_bytes = request.encoded_size_bytes();
         let estimate = self.model.estimate_request_tokens(&request);
         let estimated_tokens = estimate.map(|estimate| {
@@ -3498,7 +3515,6 @@ mod tests {
             turn_preparation: None,
             downshift_source: None,
             token_anchor: None,
-            pending_tool_prefix: None,
             persistence_failed: false,
         };
 
@@ -3566,7 +3582,6 @@ mod tests {
             turn_preparation: None,
             downshift_source: None,
             token_anchor: None,
-            pending_tool_prefix: None,
             persistence_failed: false,
         };
 

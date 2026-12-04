@@ -220,3 +220,67 @@ async fn administrative_compaction_preserves_state_and_reopen_appends_current_se
     );
     assert!(!request.instructions().contains("PERMISSION"));
 }
+
+#[tokio::test]
+async fn cancelled_first_preparation_does_not_freeze_next_turn_tool_prefix() {
+    use codebase_agent::{ToolSpec, TurnCancellation, TurnError};
+    use std::sync::{Arc, Mutex};
+
+    struct MutableToolCatalog {
+        definition: Arc<Mutex<&'static str>>,
+        cancel_once: Mutex<Option<TurnCancellation>>,
+    }
+
+    impl ToolExecutor for MutableToolCatalog {
+        fn specifications(&self) -> Vec<ToolSpec> {
+            vec![ToolSpec::new(
+                "local_inspect",
+                *self.definition.lock().unwrap(),
+                serde_json::json!({"type": "object", "properties": {}}),
+            )]
+        }
+
+        fn mcp_runtime_view(&self) -> Option<codebase_agent::mcp::McpRuntimeView> {
+            Some(Arc::new(|| codebase_agent::mcp::McpRuntimeStatus::Ready))
+        }
+
+        fn permission_context(&self) -> Option<String> {
+            // The legacy prefix has been selected, but sampling is not yet admitted.
+            if let Some(cancel) = self.cancel_once.lock().unwrap().take() {
+                cancel.cancel();
+            }
+            Some("synthetic permissions".to_owned())
+        }
+
+        fn prepare(&mut self, _: &str, _: &str) -> ToolJob {
+            panic!("no tools may execute")
+        }
+    }
+
+    let cancelled = TurnCancellation::new();
+    let definition = Arc::new(Mutex::new("obsolete declaration"));
+    let mut agent = Agent::with_tool_executor(
+        ScriptedModel::respond_with("second turn"),
+        MutableToolCatalog {
+            definition: definition.clone(),
+            cancel_once: Mutex::new(Some(cancelled.clone())),
+        },
+        AgentLimits::new(1, 1_000_000).unwrap(),
+        SessionIdentity::new("prefix-scope", "runtime").unwrap(),
+    );
+    assert!(matches!(
+        agent.run_turn_with_cancellation("first", &cancelled).await,
+        Err(TurnError::Cancelled)
+    ));
+
+    *definition.lock().unwrap() = "current declaration";
+    agent.run_turn("second").await.unwrap();
+    let (model, _, history) = agent.into_parts();
+    assert_eq!(model.received_requests().len(), 1);
+    assert_eq!(states(history.entries()).len(), 1);
+    assert_eq!(
+        model.received_requests()[0].tools()[0].description(),
+        "current declaration",
+        "an unadmitted turn cannot set the declared prefix of a future request"
+    );
+}
