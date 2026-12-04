@@ -52,6 +52,17 @@ const guest = createServer(async (req, res) => {
     );
     return;
   }
+  if (req.url === "/disclosure") {
+    res.end(`<!doctype html><title>Disclosure fixture</title>
+      <details id="report"><summary>Show report details</summary>
+        <p>Details body is now visible</p><summary>Second summary</summary></details>
+      <summary>Orphan summary</summary>
+      <summary role="button">Existing ARIA button</summary>
+      <div role="summary">Non-native summary</div>
+      <details><summary aria-disabled="true">Disabled summary</summary><p>Disabled content</p></details>
+      <details><summary>Delete all records</summary><p>Sensitive content</p></details>`);
+    return;
+  }
   res.end(
     `<title>Test page</title><main><h1>Generation ${n}</h1><button>Button generation ${n}</button></main>`,
   );
@@ -204,6 +215,70 @@ const anchored = add("QA V3 refresh after a real anchor click " + origin, [
   (_ctx, r) => {
     assert(r.visible.includes("At anchor generation 2"), JSON.stringify(r));
     assert(r.controls.some((element) => element.label === "Anchor button 2"));
+  },
+]);
+const disclosed = add("QA local native details disclosure " + origin, [
+  open("/disclosure", true),
+  async (ctx, r) => {
+    assert.equal(r.panel_visible, true, JSON.stringify(r));
+    ctx.tab = r.tab_id;
+    await ready("/disclosure");
+    return control({ action: "observe", tab: ctx.tab });
+  },
+  (ctx, r) => {
+    assert.equal(r.status, "observed");
+    const summary = r.controls.find(
+      (entry) => entry.label === "Show report details",
+    );
+    assert(summary, JSON.stringify(r));
+    assert.equal(summary.role, "button");
+    assert.equal(
+      r.controls.find((entry) => entry.label === "Existing ARIA button")?.role,
+      "button",
+    );
+    assert(!r.visible.includes("Details body is now visible"));
+    assert(
+      !r.controls.some((entry) =>
+        [
+          "Orphan summary",
+          "Non-native summary",
+          "Disabled summary",
+          "Delete all records",
+        ].includes(entry.label),
+      ),
+    );
+    ctx.firstReference = summary.reference;
+    return control({ action: "click", reference: summary.reference });
+  },
+  (ctx, r) => {
+    assert.equal(r.status, "action_issued");
+    return control({ action: "observe", tab: ctx.tab });
+  },
+  (ctx, r) => {
+    assert(
+      r.visible.includes("Details body is now visible"),
+      JSON.stringify(r),
+    );
+    const summary = r.controls.find(
+      (entry) => entry.label === "Show report details",
+    );
+    assert(summary);
+    assert.notEqual(summary.reference, ctx.firstReference);
+    assert(!r.controls.some((entry) => entry.label === "Second summary"));
+    ctx.secondReference = summary.reference;
+    return control({ action: "click", reference: ctx.firstReference });
+  },
+  (ctx, r) => {
+    assert.equal(r.status, "stale_reference");
+    return control({ action: "click", reference: ctx.secondReference });
+  },
+  (ctx, r) => {
+    assert.equal(r.status, "action_issued");
+    return control({ action: "observe", tab: ctx.tab });
+  },
+  (_ctx, r) => {
+    assert(r.controls.some((entry) => entry.label === "Show report details"));
+    assert(!r.visible.includes("Details body is now visible"));
   },
 ]);
 const failed = add("QA V3 fail " + origin, [
@@ -370,6 +445,8 @@ try {
   assert.equal(hits.get("GET /first"), 2);
   await begin(anchored);
   await finish(anchored);
+  await begin(disclosed);
+  await finish(disclosed);
   await begin(failed);
   await finish(failed);
   await begin(redirected);

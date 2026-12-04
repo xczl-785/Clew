@@ -273,6 +273,15 @@ function browserProgram(input: ProgramCall) {
       // Do not treat submitting/resetting a form as an ordinary widget action.
       if (el.form && el.type !== "button") return null;
       role = "button";
+    } else if (
+      // Native toggle only. Other elements can still qualify through the
+      // existing explicit ARIA button branch below.
+      el instanceof HTMLElement &&
+      el.localName === "summary" &&
+      el.parentElement instanceof HTMLDetailsElement &&
+      el.parentElement.querySelector(":scope > summary") === el
+    ) {
+      role = "button";
     } else if (el instanceof HTMLAnchorElement && el.hasAttribute("href")) {
       if (!linkDestination(el)) return null;
       role = "link";
@@ -377,7 +386,7 @@ function browserProgram(input: ProgramCall) {
       if (!(next instanceof Element)) continue;
       if (
         controls.length < 24 &&
-        next.matches("button,a[href],input,[role=button]")
+        next.matches("button,a[href],input,summary,[role=button]")
       ) {
         const found = control(next, true);
         if (found) {
