@@ -138,6 +138,10 @@ function ordinaryQuery(url: URL) {
 }
 
 export function agentOpenAddress(raw: unknown) {
+  // The new presentation cases are additive. They must not narrow an
+  // address already permitted by the existing ordinary-GET policy.
+  const alreadyEligible = agentReadingAddress(raw);
+  if (alreadyEligible) return alreadyEligible;
   const target = agentWebAddress(raw);
   if (!target || !ordinaryQuery(target.url)) return null;
   try {

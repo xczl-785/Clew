@@ -5,6 +5,7 @@ import {
   type LoadingTaskTab,
   type TaskOpen,
 } from "./browser-control.ts";
+import type { DesktopTaskSource } from "./desktop-task-source.ts";
 import { BlockList, isIP } from "node:net";
 import { networkInterfaces } from "node:os";
 import { session, WebContentsView, type BrowserWindow } from "electron";
@@ -51,6 +52,7 @@ type Guest = {
   mainDocument?: DocumentLoad;
   privateTraffic?: boolean;
   initialAgentOpen?: { origin: string; signal: AbortSignal };
+  captureSource?: { task: DesktopTaskSource; origin: string };
 };
 
 function publicPreviewResolver(profile: Electron.Session) {
@@ -187,6 +189,11 @@ export class BrowserPreviews {
         );
         return;
       }
+      if (details.resourceType === "mainFrame") {
+        // This also checks redirect destinations when there is no active
+        // browser-control lease to pin an unrelated native navigation.
+        retireCaptureOutside(details.url);
+      }
       if (zone === "local") {
         respond({});
         return;
@@ -300,6 +307,11 @@ export class BrowserPreviews {
     });
     const guest: Guest = { view, zone, direct };
     const current = () => tab.guest === guest && this.tabs.get(tab.id) === tab;
+    function retireCaptureOutside(url: string) {
+      const source = guest.captureSource;
+      if (source && !readAddress(url, zone, source.origin))
+        guest.captureSource = undefined;
+    }
     function hasOrigin(url: string, origin: string) {
       return URL.parse(url)?.origin === origin;
     }
@@ -408,6 +420,10 @@ export class BrowserPreviews {
     wc.on("did-start-navigation", (event) => {
       if (current() && event.isMainFrame && !event.isSameDocument) {
         const blocked = outsideControlOrigin(event.url);
+        // Ordinary same-origin navigation stays in the fresh task guest;
+        // leaving its strictly capturable document scope retires that proof.
+        if (blocked) guest.captureSource = undefined;
+        else retireCaptureOutside(event.url);
         tab.documentRevision++;
         if (blocked) this.control.closeTab(tab.id);
         else if (!guest.initialAgentOpen) this.control.documentChanged(tab.id);
@@ -427,7 +443,9 @@ export class BrowserPreviews {
       });
     });
     const committed = (url: string) => {
-      if (!current() || !allowedPreviewRequest(url, zone)) return;
+      if (!current()) return;
+      retireCaptureOutside(url);
+      if (!allowedPreviewRequest(url, zone)) return;
       this.patch(tab, { url, attempted: url });
     };
     wc.on("did-navigate", (_event, url) => {
@@ -630,6 +648,9 @@ export class BrowserPreviews {
         )
           return target.url.href;
       },
+      captureSource: (task) =>
+        guest.captureSource?.task === task &&
+        guest.captureSource.origin === address.url.origin,
       captureCurrent: () => !!ordinaryDocument(),
       captureViewport: async (current) => {
         const wc = guest.view.webContents;
@@ -776,6 +797,11 @@ export class BrowserPreviews {
         return null;
       const pin = { origin: address.url.origin, signal: grant.signal };
       guest.initialAgentOpen = pin;
+      // Native capture provenance is issued only for a newly allocated,
+      // isolated guest dispatched by this task. Exact URL/tab reuse does not
+      // adopt the existing document or any user-owned browsing state.
+      if (address.zone === "local")
+        guest.captureSource = { task: grant.task, origin: pin.origin };
       const captured = guest;
       const stop = () => {
         if (
@@ -830,6 +856,7 @@ export class BrowserPreviews {
         tab.guest.navigationOrigin = undefined;
         tab.guest.readNavigation = undefined;
         tab.guest.initialAgentOpen = undefined;
+        tab.guest.captureSource = undefined;
       }
     }
     const wc = tab.guest?.view.webContents;

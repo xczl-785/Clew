@@ -439,3 +439,23 @@ test("ordinary presentation selectors and documentation settings are admitted wi
     f.receipts.every(({ outcome }) => outcome === "browser_target_blocked"),
   );
 });
+
+test("opening does not narrow addresses that already pass the original strict rule", async () => {
+  const f = fixture();
+  f.start();
+  const formerlyEligible = [
+    "https://example.org/docs/permissions",
+    "https://example.org/docs/relative%2520paths",
+  ];
+  const stillDenied = "https://example.org/docs/permissions?lang=en";
+  for (const url of formerlyEligible) assert(agentReadingAddress(url));
+  [...formerlyEligible, stillDenied].forEach((url, i) =>
+    f.request(i + 1, { kind: "web", url }),
+  );
+  await f.tick();
+  assert.deepEqual(
+    f.checks.map(({ url }) => url),
+    formerlyEligible,
+  );
+  assert.deepEqual(f.receipts, [{ id: 3, outcome: "browser_target_blocked" }]);
+});

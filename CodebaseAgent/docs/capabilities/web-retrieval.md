@@ -4,7 +4,7 @@
 
 ## 使用
 
-宿主permissions.network=allow才允许搜索和URL读取。应用惰性连接匿名Parallel MCP，不把模型API key用于搜索；匿名限额和服务可用性独立于模型服务，失败明确返回，不自动换服务/申请凭据。
+Agent 可直接调用搜索或 URL 读取，不必让用户先开启全局网络权限。若当前有效策略未授予联网，宿主会为这次有效调用发起原审批；未获准不发送请求。按引用续读和查找不联网。应用惰性连接匿名Parallel MCP，不把模型API key用于搜索；匿名限额和服务可用性独立于模型服务，失败明确返回，不自动换服务/申请凭据。
 
 web_search得到来源URL，web_open(url)获得正文窗口及doc_ref，web_find定位后用web_open(doc_ref,offset)续读。跟随next_offset可读完长单行。offset按Unicode字符计，最终引用原URL。
 

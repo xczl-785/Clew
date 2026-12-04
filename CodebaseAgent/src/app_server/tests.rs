@@ -338,6 +338,132 @@ async fn oversized_approval_is_not_silently_approved_and_does_not_strand_turn() 
     assert!(broker.pending().is_empty());
 }
 
+#[tokio::test]
+async fn only_valid_live_web_request_reaches_stdio_approval() {
+    use codebase_agent::permissions::{NetworkPermission, PermissionSettings};
+    use codebase_agent::web::{PageInput, SearchResult, WebError, WebRetrieval};
+    use codebase_agent::{RepositoryBinding, ToolRegistry};
+
+    #[derive(Default)]
+    struct FixtureWeb(AtomicUsize);
+    impl WebRetrieval for FixtureWeb {
+        fn search(&self, query: &str, _: &TurnCancellation) -> Result<SearchResult, WebError> {
+            assert_eq!(query, "public documentation");
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(SearchResult {
+                sources: vec![],
+                warnings: vec![],
+            })
+        }
+        fn fetch(&self, _: &str, _: &TurnCancellation) -> Result<PageInput, WebError> {
+            panic!("invalid or cache-only web_open must not fetch")
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let repository = RepositoryBinding::new(root.path()).unwrap();
+    let permissions = PermissionSettings {
+        network: NetworkPermission::Deny,
+        ..Default::default()
+    }
+    .resolve(repository.root(), &[])
+    .unwrap();
+    let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+    let web = Arc::new(FixtureWeb::default());
+    let tools = ToolRegistry::new(repository)
+        .with_permissions(permissions)
+        .unwrap()
+        .with_web_retrieval("wire-web", web.clone())
+        .with_approvals(broker.session("thread", "session"));
+    let call = |name, args: Value| {
+        ModelResponse::tool_call(ToolCallIntent::new(
+            ProviderCallId::new("synthetic"),
+            name,
+            args.to_string(),
+        ))
+    };
+    let agent = Agent::with_tool_executor(
+        ModelFixture(VecDeque::from([
+            call(
+                "web_open",
+                json!({"url":"https://example.test/docs","doc_ref":"not-a-url"}),
+            ),
+            call("web_search", json!({"query":" \t "})),
+            call(
+                "web_open",
+                json!({"doc_ref":"earlier","sandbox_permissions":"use_additional","additional_permissions":{"network":true}}),
+            ),
+            call("web_search", json!({"query":"public documentation"})),
+            ModelResponse::final_text("done"),
+        ])),
+        tools,
+        AgentLimits::new(6, 1_000_000).unwrap(),
+        SessionIdentity::new("thread", "session").unwrap(),
+    );
+    let (transport, mut client) = Peer::pair();
+    let host = tokio::spawn(server::serve(
+        transport,
+        Some(SessionPort::new(agent)),
+        || async { Err("unexpected") },
+    ));
+    client
+        .ask(Command::Hello { version: VERSION })
+        .await
+        .unwrap();
+    client
+        .ask(Command::Start {
+            desktop_user: false,
+            skills: vec![],
+            input_id: "input".into(),
+            text: "Check public documentation".into(),
+        })
+        .await
+        .unwrap();
+    let mut approvals = 0;
+    let mut results = Vec::new();
+    loop {
+        match client.next().await {
+            Frame::Approval { request } => {
+                assert_eq!(request["tool"], "web_search");
+                assert_eq!(request["arguments"]["query"], "public documentation");
+                assert_eq!(request["scope"]["network"], true);
+                assert_eq!(web.0.load(Ordering::SeqCst), 0);
+                approvals += 1;
+                client
+                    .ask(Command::Approval {
+                        request_id: request["request_id"].as_u64().unwrap(),
+                        decision: wire::HumanDecision::Once,
+                    })
+                    .await
+                    .unwrap();
+            }
+            Frame::Event { event, .. } if event["type"] == "tool_output" => {
+                let body: Value = serde_json::from_str(event["content"].as_str().unwrap()).unwrap();
+                results.push(body["error"]["code"].as_str().map(str::to_owned));
+            }
+            Frame::Event { event, .. } if event["type"] == "turn_result" => {
+                assert_eq!(event["outcome"], "completed");
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(approvals, 1);
+    assert_eq!(
+        results,
+        [
+            Some("InvalidArguments".into()),
+            Some("InvalidArguments".into()),
+            Some("ApprovalRejected".into()),
+            None,
+        ]
+    );
+    assert_eq!(web.0.load(Ordering::SeqCst), 1);
+    client.ask(Command::Close).await.unwrap();
+    time(host).await.unwrap().unwrap();
+    assert!(broker.pending().is_empty());
+}
+
 struct RawPipes {
     requests: AsyncSocket,
     output: BufReader<AsyncSocket>,

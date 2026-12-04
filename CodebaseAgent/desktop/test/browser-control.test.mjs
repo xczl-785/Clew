@@ -73,16 +73,17 @@ function scenario(run) {
       connection,
     );
   }
-  const start = (targets = [target], input = "") => {
-    assert.equal(
-      control.beginTurn(
-        new DesktopTaskSource("a", "p", "view A", "manual-a", "thread-a"),
-        targets,
-        input,
-      ),
-      true,
+  const start = (targets = [target]) => {
+    const task = new DesktopTaskSource(
+      "a",
+      "p",
+      "view A",
+      "manual-a",
+      "thread-a",
     );
+    assert.equal(control.beginTurn(task, targets), true);
     send("turn_started");
+    return task;
   };
   return {
     start,
@@ -641,12 +642,8 @@ test("refresh uses the observed tab and reports dispatch separately from readbac
   assert.equal(f.replies.at(-1).outcome.status, "observe_first");
 });
 
-test("local screenshot requires original user's exact origin and keeps PNG off result metadata", async () => {
-  for (const userInput of [
-    "Inspect the page",
-    "Inspect http://127.0.0.1:3902/app",
-    "Inspect http://127.0.0.1:3901/app",
-  ]) {
+test("local screenshot uses the same active host task and keeps PNG off result metadata", async () => {
+  for (const freshGuest of [false, true]) {
     const f = scenario((args) =>
       ["check", "perform"].includes(args.kind) &&
       args.action.action === "screenshot"
@@ -658,18 +655,19 @@ test("local screenshot requires original user's exact origin and keeps PNG off r
       capturePng: "fixture-png",
     });
     f.target.captureCurrent = () => true;
-    f.start([f.target], userInput);
+    const task = f.start();
+    f.target.captureSource = (source) => freshGuest && source === task;
     f.request(1, { action: "observe", tab: "tab-a" });
     await tick();
     f.request(2, { action: "screenshot" });
     await tick();
     assert.equal(
       f.replies.at(-1).outcome.status,
-      userInput.includes(":3901/") ? "captured" : "capture_origin_not_named",
+      freshGuest ? "captured" : "capture_source_ineligible",
     );
     assert.equal(
       f.replies.at(-1).image,
-      userInput.includes(":3901/") ? "fixture-png" : undefined,
+      freshGuest ? "fixture-png" : undefined,
     );
     assert(!JSON.stringify(f.replies.at(-1).outcome).includes("fixture-png"));
   }
@@ -688,7 +686,8 @@ test("stop while capture is in flight discards native pixels", async () => {
       release = resolve;
     });
   f.target.captureCurrent = () => true;
-  f.start([f.target], "Check http://127.0.0.1:3901/app");
+  const task = f.start();
+  f.target.captureSource = (source) => source === task;
   f.request(1, { action: "observe", tab: "tab-a" });
   await tick();
   f.request(2, { action: "screenshot" });
