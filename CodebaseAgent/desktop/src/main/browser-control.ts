@@ -68,6 +68,8 @@ type OpenProblem =
 
 type NewNavigationProblem = "client_unavailable" | "browser_open_limit";
 const MAX_TASK_NEW_NAVIGATIONS = 4;
+// UUIDs and origin-only labels stay within Rust's 12 KiB reply budget.
+const TAB_PAGE_SIZE = 32;
 
 type OpenState = {
   binding: Binding;
@@ -86,13 +88,26 @@ type Reply = (
 const SAFE_STRING = (x: unknown): x is string =>
   typeof x === "string" && x.length > 0 && x.length <= 256;
 type RequestedAction =
-  { action: "list" } | (BrowserControlAction & { tab?: string });
+  | { action: "list"; offset?: number }
+  | (BrowserControlAction & { tab?: string });
 function parsedAction(raw: unknown): RequestedAction | undefined {
   if (!raw || typeof raw !== "object" || !("action" in raw)) return;
   const keys = Object.keys(raw);
   const positiveRef = (x: unknown): x is number =>
     typeof x === "number" && Number.isSafeInteger(x) && x > 0;
-  if (raw.action === "list" && keys.length === 1) return { action: "list" };
+  if (raw.action === "list") {
+    if (keys.length === 1) return { action: "list" };
+    if (
+      keys.length === 2 &&
+      "offset" in raw &&
+      typeof raw.offset === "number" &&
+      Number.isInteger(raw.offset) &&
+      raw.offset >= 0 &&
+      raw.offset <= 0xffffffff
+    )
+      return { action: "list", offset: raw.offset };
+    return;
+  }
   if (
     (raw.action === "refresh" || raw.action === "screenshot") &&
     keys.length === 1
@@ -536,13 +551,19 @@ export class BrowserControl {
       return respond("expired");
 
     const candidates = binding.targets.filter((target) => this.current(target));
-    const tabList = () =>
-      candidates.slice(0, 12).map((target, index) => ({
+    const tabPage = (offset = 0) => {
+      const end = offset + TAB_PAGE_SIZE;
+      const tabs = candidates.slice(offset, end).map((target, index) => ({
         tab: target.tab,
         label: target.label,
-        candidate_number: index + 1,
+        candidate_number: offset + index + 1,
       }));
-    if (action.action === "list") return respond("listed", { tabs: tabList() });
+      return end < candidates.length
+        ? { tabs, truncated: true, next_offset: end }
+        : { tabs };
+    };
+    if (action.action === "list")
+      return respond("listed", tabPage(action.offset));
 
     let lease = this.lease;
     if (
@@ -558,11 +579,11 @@ export class BrowserControl {
         !action.tab &&
         !candidates.some((target) => target.tab === binding.lastTarget)
       )
-        return respond("target_changed", { tabs: tabList() });
+        return respond("target_changed", tabPage());
       if (action.action !== "observe") return respond("observe_first");
       if (!candidates.length) return respond("no_eligible_tab");
       if (candidates.length > 1 && !action.tab)
-        return respond("choose_tab", { tabs: tabList() });
+        return respond("choose_tab", tabPage());
       const target = action.tab
         ? candidates.find((candidate) => candidate.tab === action.tab)
         : candidates[0];

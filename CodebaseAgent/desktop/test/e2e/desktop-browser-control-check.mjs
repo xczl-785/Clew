@@ -215,6 +215,24 @@ const redirect = add("cancel while same-origin redirect is pending", [
     return observe;
   },
 ]);
+const manyTabs = add("核对已打开的第十三项验收样例", [
+  { fixtureWorkspace: true },
+  { action: "list" },
+  (ctx) => {
+    const tabs = ctx.outcomes[1].tabs;
+    assert.equal(tabs.length, 13);
+    const expected = ctx.outcomes[0].tabs.find((t) => t.label === "Browser 13");
+    assert(expected?.operable, JSON.stringify(ctx.outcomes[0]));
+    assert.equal(tabs[12].tab, expected.tab_id);
+    assert.equal(tabs[12].candidate_number, 13);
+    return { action: "observe", tab: expected.tab_id };
+  },
+  (ctx) => {
+    assert(JSON.stringify(ctx.outcomes[2]).includes("Initial /candidate-13"));
+    return click("Apply sample")(ctx);
+  },
+  observe,
+]);
 const firstDraft = add("authorize a fresh draft on its first turn", [
   observe,
   click("Apply sample"),
@@ -297,7 +315,11 @@ const f = await newFixture({
               id: "qa-browser-control-" + ctx.calls++,
               type: "function",
               function: {
-                name: args.fixturePatch ? "apply_patch" : "browser_control",
+                name: args.fixturePatch
+                  ? "apply_patch"
+                  : args.fixtureWorkspace
+                    ? "workspace_control"
+                    : "browser_control",
                 arguments: JSON.stringify(
                   args.fixturePatch
                     ? {
@@ -306,7 +328,9 @@ const f = await newFixture({
                           beforeText.trim() +
                           "\n+synthetic approval holder\n*** End Patch",
                       }
-                    : args,
+                    : args.fixtureWorkspace
+                      ? { action: "query" }
+                      : args,
                 ),
               },
             },
@@ -1107,6 +1131,28 @@ try {
       "example.com observation and neutral public same-origin docs navigation without site click/typing; sensitive controls and cross-zone link not disclosed",
     );
   }
+
+  await by("new-thread").first().click();
+  await begin("Prepare an independent validation session");
+  await page.getByText(receipt, { exact: true }).waitFor();
+  for (let i = 1; i <= 13; ++i) await browser("/candidate-" + i);
+  await begin(manyTabs);
+  await finish(manyTabs);
+  assert.deepEqual(progress(manyTabs), [
+    "queried",
+    "listed",
+    "observed",
+    "action_issued",
+    "observed",
+  ]);
+  assert(
+    JSON.stringify(cases.get(manyTabs).outcomes.at(-1)).includes(
+      "/candidate-13 applied 1",
+    ),
+  );
+  mark(
+    "13 real guests: browser discovery and workspace select the same stable tab ID; observation and click hit the thirteenth page",
+  );
 
   assert.deepEqual(err, []);
   assert.deepEqual(f.errors, []);

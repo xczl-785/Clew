@@ -700,3 +700,52 @@ test("stop while capture is in flight discards native pixels", async () => {
   assert.equal(f.replies.at(-1).outcome.status, "browser_stopped");
   assert.equal(f.replies.at(-1).image, undefined);
 });
+
+test("candidate 13 is reachable and truncation offers another bounded list page", async () => {
+  const f = scenario();
+  const targets = Array.from({ length: 40 }, (_, i) => ({
+    ...f.target,
+    tab: "tab-" + (i + 1),
+  }));
+  f.start([...targets, { ...f.target, tab: "foreign", scope: "view B" }]);
+  f.request(1, { action: "list" });
+  assert.deepEqual(f.replies.at(-1).outcome.tabs[12], {
+    tab: "tab-13",
+    label: f.target.label,
+    candidate_number: 13,
+  });
+  assert.equal(f.replies.at(-1).outcome.tabs.length, 32);
+  assert.equal(f.replies.at(-1).outcome.truncated, true);
+  assert.equal(f.replies.at(-1).outcome.next_offset, 32);
+  const longestOrigin =
+    "https://" +
+    ["a".repeat(63), "b".repeat(63), "c".repeat(63), "d".repeat(61)].join(".") +
+    ".:65535";
+  const worstCase = {
+    ...f.replies.at(-1).outcome,
+    next_offset: 0xffffffff,
+    tabs: f.replies.at(-1).outcome.tabs.map((t) => ({
+      ...t,
+      tab: "00000000-0000-4000-8000-000000000000",
+      label: longestOrigin,
+      candidate_number: 0xffffffff,
+    })),
+  };
+  assert(Buffer.byteLength(JSON.stringify(worstCase)) < 12 * 1024);
+  f.request(2, { action: "list", offset: 32 });
+  const second = f.replies.at(-1).outcome;
+  assert.equal(second.status, "listed");
+  assert.equal(second.tabs.length, 8);
+  assert.equal(second.tabs[0].candidate_number, 33);
+  assert.equal(second.tabs.at(-1).tab, "tab-40");
+  assert.equal(second.truncated, undefined);
+  f.request(3, { action: "observe", offset: 32 });
+  assert.equal(f.replies.at(-1).outcome.status, "invalid_action");
+  f.request(4, { action: "observe" });
+  assert.equal(f.replies.at(-1).outcome.status, "choose_tab");
+  assert.equal(f.replies.at(-1).outcome.next_offset, 32);
+  f.request(5, { action: "observe", tab: "tab-13" });
+  await tick();
+  assert.equal(f.replies.at(-1).outcome.status, "observed");
+  assert.equal(f.status.at(-1).tab, "tab-13");
+});
