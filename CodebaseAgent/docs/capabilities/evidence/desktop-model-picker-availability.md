@@ -22,6 +22,7 @@
 - Mac 原生 Electron + 同源 Rust + 独立 HOME/userData + loopback：健康自定义可选；旧SIWC/无凭据SDK/缺环境不列入，搜索也不暴露；设置服务资料保留。实际选择后完成一轮，再令该选择缺凭据：名称/原因保留，没有其它项被自动勾选；点发送零模型请求、草稿保留、持久历史逐字节不变。
 - 同一会话恢复本地配置后，受控服务真实HTTP 400仍显示服务拒绝，未被前次本地错误覆盖；显式选择健康模型后才正常发送。既有历史答案及原模型标签保留。覆盖合成IME、方向键/Enter、680宽度全不可用空态与管理入口。
 - Rust `turn_failure_projection_tests` 2/2、`turn_model::tests` 2/2（含失败→成功清旧错误）；renderer session 15/15；shell 55/55；typecheck、build、同源sidecar。
+- 与主线 `329d979`（含 Slash 修复 `e1f2fdb` 及已验收项文档清理）正常合并后，重新通过 typecheck/build/同源sidecar、Slash/@/$ 真Electron四组、上述模型E2E、STDIO preflight、组件+session 20/20、shell 55/55、Rust投影/prepare/账号资料作用域共5项。STATUS只新增本项，不恢复主线已关闭事项。
 - 证据保存在开发区忽略目录 `local/qa-model-picker-disconnected/`；不提交fixture HOME或账号数据。旧包的不可用组/共享默认布局脚本属于历史对照，本次现行回归由下列入口承接。
 
 ```sh
