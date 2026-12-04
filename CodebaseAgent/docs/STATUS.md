@@ -10,6 +10,7 @@
 | 下一动作 | 集中试用主线本批 4 项新功能（源码跳行、TUI 长历史布局、小窗口模型续接、桌面图片附件/历史查看），及已合主的右侧工作区 V1/V2/V3 与窄窗自动收起。HTML 执行、历史前后退、持续指针和暂停旧 fix 不自动启动。 [V1](capabilities/evidence/desktop-workspace-lifecycle.md) · [V2](capabilities/evidence/desktop-workspace-external-file.md) · [V3](capabilities/evidence/desktop-browser-v3.md) |
 | 交付约束 | 桌面独立安装，使用同源 Rust 和共享配置/历史。不同会话可并行，同一 Thread 保持单写者。不因验证重启用户现有应用。 [桌面契约](contracts/DESKTOP_CONTRACT.md) |
 | 请求前缀专项 | 阶段 0–4：项目规则在新轮生效，规则正文不另写盘；Native/固定分派保留输入增量，旧直声明路由在真实 MCP schema 变化时更新顶层基线。Mac 五路回环及真实父子通过；Windows 与真实服务缓存指标待验。[证据](practice/request-prefix-integrity.md) |
+| 右侧内容呈现专项（独立 feature） | 已确认本机单文件真实网页展示、无需服务或重复选择，Agent 自由使用有权工具。先实施第 1 段可信来源及既有内容表现闭环；本地资源桥和隔离网页载体并行核证，尚未交付。[渐进计划](practice/right-workspace-presentation-plan.md) · [验收约定](contracts/DESKTOP_CONTRACT.md#右侧工作区展现分段验收约定) |
 | 验证边界 | 构建、夹具、原生平台、真实模型和用户体验分别记证据。新主题由用户选定后进入实施。 |
 
 ## 待验收与复验
