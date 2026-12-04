@@ -79,6 +79,11 @@ import {
 import { errText } from "./review";
 import { RightWorkspace, useRightWorkspace } from "./RightWorkspace";
 import {
+  lineRange,
+  sourceJumpVisible,
+  type SourcePreview,
+} from "./WorkspaceFiles";
+import {
   adoptBrowser,
   closeBrowser,
   BrowserControlBar,
@@ -2106,17 +2111,19 @@ function App() {
     return undefined;
   };
   presentDisplay.current = async (notice) => {
-    const running = live(notice.connection);
-    const observed = running.observedModel;
-    if (
-      Date.now() >= notice.expiresAt ||
-      running.stopping ||
-      running.status !== "running" ||
-      observed?.thread !== notice.thread ||
-      observed.session !== notice.session ||
-      observed.turn !== notice.turn
-    )
-      return "client_unavailable";
+    const taskCurrent = () => {
+      const running = live(notice.connection);
+      const observed = running.observedModel;
+      return (
+        Date.now() < notice.expiresAt &&
+        !running.stopping &&
+        running.status === "running" &&
+        observed?.thread === notice.thread &&
+        observed.session === notice.session &&
+        observed.turn === notice.turn
+      );
+    };
+    if (!taskCurrent()) return "client_unavailable";
     const source = Object.values(viewRefs.current).find(
       (entry) =>
         entry.sid === notice.connection && entry.pid === notice.projectId,
@@ -2145,6 +2152,8 @@ function App() {
     let tab_id: string | undefined;
     let reused: boolean | undefined;
     let snapshotPreserved: true | undefined;
+    let preparedSource: SourcePreview | undefined;
+    let sourceRequest: number | undefined;
     if (target.kind === "workspace") {
       const action = target.action;
       status = "queried";
@@ -2158,13 +2167,46 @@ function App() {
         else if (action.action === "activate") {
           if (
             action.line !== undefined &&
-            !workspace.canActivateLine(page, action.line)
+            page.kind !== "file" &&
+            !workspace.canActivateSnapshotLine(page, action.line)
           )
             status = "line_unavailable";
           else if (!mayPresent()) status = "not_presented";
           else {
-            workspace.activate(owner, tab_id, action.line);
-            status = "activated";
+            if (page.kind === "file" && action.line !== undefined) {
+              const preview = await api
+                .workspaceFilesPreview(project.id, page.path)
+                .catch(() => undefined);
+              if (!taskCurrent()) return "client_unavailable";
+              const current = workspace.getPage(owner, tab_id);
+              if (!current) {
+                status = "unknown_tab";
+                tab_id = undefined;
+              } else if (
+                current.kind !== "file" ||
+                current.path !== page.path
+              ) {
+                return "client_unavailable";
+              } else if (!mayPresent()) status = "not_presented";
+              else if (
+                preview &&
+                "text" in preview &&
+                lineRange(preview.text, action.line)
+              )
+                preparedSource = preview;
+              else status = "line_unavailable";
+            }
+            if (status === "queried") {
+              const jump = workspace.activate(
+                owner,
+                action.tab_id,
+                action.line,
+                preparedSource ? () => preparedSource : undefined,
+              );
+              status = "activated";
+              if (preparedSource && typeof jump === "object")
+                sourceRequest = jump.request;
+            }
           }
         } else {
           try {
@@ -2227,6 +2269,7 @@ function App() {
         done();
       });
     });
+    preparedSource = undefined;
     const snapshot = displaySnapshot.current(owner);
     const requestedPresentation =
       wantsShow &&
@@ -2244,7 +2287,11 @@ function App() {
     const reason = requestedPresentation
       ? (obstruction ??
         blockedPresentation() ??
-        (presented ? undefined : "workbench_not_presented"))
+        (!presented
+          ? "workbench_not_presented"
+          : sourceRequest !== undefined && !sourceJumpVisible(sourceRequest)
+            ? "source_line_not_presented"
+            : undefined))
       : undefined;
     return {
       workspace: {
