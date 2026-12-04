@@ -13,6 +13,7 @@
 | 右侧内容呈现专项（独立 feature） | 已确认本机单文件真实网页展示、无需服务或重复选择，Agent 自由使用有权工具。第 1–3 段已完成：验证源任务和真实标签状态；既有读取权限的本机 HTML 在右栏呈现，与同路径源码分离；后台保当前页、显式重读仍沿原 ID。同地址纯复用不耗新导航额度，加载中也能回读同一实例。Mac 同版 Electron/Rust 实测网页、源码和真实差异、1.4 MB、拒读隔离、回执、网页刷新/截图/Stop；Windows 与用户实际文件待验。[渐进计划](practice/right-workspace-presentation-plan.md) · [验收约定](contracts/DESKTOP_CONTRACT.md#右侧工作区展现分段验收约定) |
 | 桌面渲染职责收束 | 集中图片准备与回收、右栏展示结果读回；保留原窗口级会话、投递顺序、标签及权限所有者。不改变用户入口。Mac 基线/改后同版实测图片草稿和历史、窄/宽右栏及设置遮挡、会话切换、排队插话与运行；Windows 未测。[归属](architecture/desktop.md) |
 | 验证边界 | 构建、夹具、原生平台、真实模型和用户体验分别记证据。新主题由用户选定后进入实施。 |
+| Windows 打包（2026-12-04） | 修正公共代码使用的 `unicode-normalization` 被限定在 macOS 的依赖声明。根目录打包脚本保留已有 HTTP(S) 代理，缺省使用本机 7890；配置及缓存说明见[桌面源码入口](../desktop/README.md#从源码运行)。Windows x64 实跑根脚本，`npm ci`、Electron 缓存复用、Rust/前端构建及 NSIS 安装包生成通过；`cargo check --locked -p codebase-agent --all-targets`、桌面 typecheck 通过。尚未运行安装向导或验收新包 GUI。 |
 
 ## 待验收与复验
 

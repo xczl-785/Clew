@@ -17,6 +17,10 @@ npm run dev
 
 `npm ci` 安装 Electron 的 npm 包。两个打包命令都会在编译前准备锁定版本的 Electron 运行时，优先复用已安装的运行时或下载缓存。首次没有对应缓存时需要访问 Electron 的下载源。
 
+Windows 可双击工作区根目录的 `package-codebaseagent.cmd`，依次安装依赖和生成安装包。脚本启用 Electron 下载代理，优先使用已有的 `HTTP_PROXY` / `HTTPS_PROXY`；只设置其中一个时复用于另一个，均未设置时默认使用 `http://127.0.0.1:7890`，运行前需启动代理。配置仅在脚本及其子进程内生效，不读取 Windows 系统代理。直接运行 npm 命令时，需自行设置这些变量以及 `ELECTRON_GET_USE_PROXY=1`。
+
+`npm ci` 会清理 `node_modules` 内的 Electron 运行时，但不会清理默认位于 `%LOCALAPPDATA%\electron\Cache` 的下载压缩包；打包时会校验并从缓存重新解压相同版本，无需重复下载。若自行设置 `electron_config_cache`，应指定 `node_modules` 外的持久目录。
+
 ## 第一次打开
 
 1. 从工作台打开「设置」或「配置模型」，两者都直达「模型与接入」页面。切到「服务」，可连接已支持的接入或「添加自定义服务」并填写首个模型。也可以先打开项目、写草稿，完成后返回原对话再主动发送，不会自动重发。已配置的模型沿用 CBA 的用户级配置；可在「模型」切共享默认，不改变已连接会话。

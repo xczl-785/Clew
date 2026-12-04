@@ -1,6 +1,12 @@
 @echo off
 setlocal DisableDelayedExpansion
 
+rem Keep explicit proxies; otherwise use the local proxy normally used for packaging.
+if not defined HTTP_PROXY if defined HTTPS_PROXY set "HTTP_PROXY=%HTTPS_PROXY%"
+if not defined HTTP_PROXY set "HTTP_PROXY=http://127.0.0.1:7890"
+if not defined HTTPS_PROXY set "HTTPS_PROXY=%HTTP_PROXY%"
+set "ELECTRON_GET_USE_PROXY=1"
+
 pushd "%~dp0CodebaseAgent\desktop"
 if errorlevel 1 (
     echo Could not open the CodebaseAgent desktop directory. 1>&2

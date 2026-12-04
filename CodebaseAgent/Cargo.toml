@@ -53,6 +53,7 @@ tree-sitter-powershell = "=0.26.4"
 url = "2.5"
 unicode-width = "0.2"
 unicode-segmentation = "1.12"
+unicode-normalization = "0.1"
 fluent-bundle = "0.16"
 unic-langid = "0.9"
 jsonschema = { version = "0.64", default-features = false }
@@ -65,7 +66,6 @@ libc = "0.2"
 restricted-execution-seatbelt = { path = "crates/restricted-execution-seatbelt" }
 security-framework = "3.7"
 security-framework-sys = "2.17"
-unicode-normalization = "0.1"
 
 [target.'cfg(windows)'.dependencies]
 dunce = "1.0.5"
