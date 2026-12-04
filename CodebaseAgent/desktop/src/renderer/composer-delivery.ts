@@ -1,6 +1,109 @@
-import type { ShellUI, PendingDesktopInput } from "../shared";
+import type { ShellUI, PendingDesktopInput, QueuedSteerClaim } from "../shared";
 import type { DraftSkill } from "../draft-skills";
 export type ComposerDraft = { text: string; skills?: DraftSkill[] };
+
+export type DesktopQueueItem = ComposerDraft & {
+  id: string;
+  kind: "text" | "compact";
+};
+type QueueSteerScope = Omit<QueuedSteerClaim, "id" | "uncertain">;
+
+/** Upgrade old persisted queues at hydration, before any row can be operated on. */
+export function assignQueueIds(state: ShellUI, create: () => string): ShellUI {
+  const queuedIds = { ...state.queuedIds };
+  for (const [key, rows] of Object.entries(state.queuedDrafts ?? {}))
+    if (!queuedIds[key]) queuedIds[key] = rows.map(create);
+  return { ...state, queuedIds };
+}
+
+export function queueItems(state: ShellUI, key: string): DesktopQueueItem[] {
+  return (state.queuedDrafts?.[key] ?? []).map((text, i) => ({
+    id: state.queuedIds![key][i],
+    text,
+    skills: state.queuedSkills?.[key]?.[i],
+    kind: state.queuedKinds?.[key]?.[i] ?? "text",
+  }));
+}
+
+export function withQueue(
+  state: ShellUI,
+  key: string,
+  rows: DesktopQueueItem[],
+): ShellUI {
+  const queuedDrafts = { ...state.queuedDrafts };
+  const queuedSkills = { ...state.queuedSkills };
+  const queuedKinds = { ...state.queuedKinds };
+  const queuedIds = { ...state.queuedIds };
+  if (rows.length) {
+    queuedDrafts[key] = rows.map((row) => row.text);
+    if (rows.some((row) => row.skills?.length))
+      queuedSkills[key] = rows.map((row) => row.skills ?? []);
+    else delete queuedSkills[key];
+    queuedKinds[key] = rows.map((row) => row.kind);
+    queuedIds[key] = rows.map((row) => row.id);
+  } else {
+    delete queuedDrafts[key];
+    delete queuedSkills[key];
+    delete queuedKinds[key];
+    delete queuedIds[key];
+  }
+  return { ...state, queuedDrafts, queuedSkills, queuedKinds, queuedIds };
+}
+
+export function claimQueueSteer(
+  state: ShellUI,
+  key: string,
+  id: string,
+  scope: QueueSteerScope,
+): ShellUI {
+  if (
+    state.queuedSteers?.[key] ||
+    !queueItems(state, key).some((row) => row.id === id && row.kind === "text")
+  )
+    return state;
+  return {
+    ...state,
+    queuedSteers: { ...state.queuedSteers, [key]: { ...scope, id } },
+  };
+}
+
+export function sameQueueSteer(a: QueuedSteerClaim, b: QueuedSteerClaim) {
+  return (
+    a.id === b.id &&
+    a.connection === b.connection &&
+    a.thread === b.thread &&
+    a.session === b.session &&
+    a.turn === b.turn
+  );
+}
+
+export function settleQueueSteer(
+  state: ShellUI,
+  key: string,
+  expected: QueuedSteerClaim,
+  outcome: "recorded" | "not_recorded" | "uncertain",
+): ShellUI {
+  const claim = state.queuedSteers?.[key];
+  if (!claim || !sameQueueSteer(claim, expected)) return state;
+  const queuedSteers = { ...state.queuedSteers };
+  if (outcome === "uncertain")
+    queuedSteers[key] = { ...claim, uncertain: true };
+  else delete queuedSteers[key];
+  const next = { ...state, queuedSteers };
+  return outcome === "recorded"
+    ? withQueue(
+        next,
+        key,
+        queueItems(next, key).filter((row) => row.id !== claim.id),
+      )
+    : next;
+}
+
+export function queueSteerAfterRestart(state: ShellUI): ShellUI {
+  for (const [key, claim] of Object.entries(state.queuedSteers ?? {}))
+    state = settleQueueSteer(state, key, claim, "uncertain");
+  return state;
+}
 
 /** Keep byte-for-byte text (including whitespace) and token identity when joining drafts. */
 export function joinDrafts(parts: ComposerDraft[]): ComposerDraft {
@@ -65,7 +168,8 @@ export function recoverDelivery(
     draftSkills = { ...state.draftSkills },
     queuedDrafts = { ...state.queuedDrafts },
     queuedSkills = { ...state.queuedSkills },
-    queuedKinds = { ...state.queuedKinds };
+    queuedKinds = { ...state.queuedKinds },
+    queuedIds = { ...state.queuedIds };
   const keys = new Set(Object.keys(pendingInputs));
   if (queueKey) keys.add(queueKey);
   for (const key of keys) {
@@ -74,7 +178,7 @@ export function recoverDelivery(
       (x) => x.sessionId === sessionId && (!onlyId || x.id === onlyId),
     );
     const queued =
-      key === queueKey
+      key === queueKey && !state.queuedSteers?.[key]
         ? (queuedDrafts[key] ?? []).flatMap((text, i) =>
             queuedKinds[key]?.[i] === "compact"
               ? []
@@ -106,12 +210,14 @@ export function recoverDelivery(
     drafts[key] = combined.text;
     if (combined.skills) draftSkills[key] = combined.skills;
     else delete draftSkills[key];
-    if (key === queueKey) {
+    if (key === queueKey && !state.queuedSteers?.[key]) {
       const removed = new Set(queued.slice(0, queueCount).map((q) => q.index));
       const texts = state.queuedDrafts?.[key] ?? [];
       const indices = texts.map((_, i) => i).filter((i) => !removed.has(i));
       if (indices.length) {
         queuedDrafts[key] = indices.map((i) => texts[i]);
+        if (queuedIds[key])
+          queuedIds[key] = indices.map((i) => queuedIds[key][i]);
         queuedKinds[key] = indices.map(
           (i) => state.queuedKinds?.[key]?.[i] ?? "text",
         );
@@ -122,6 +228,7 @@ export function recoverDelivery(
         delete queuedDrafts[key];
         delete queuedKinds[key];
         delete queuedSkills[key];
+        delete queuedIds[key];
       }
     }
   }
@@ -133,6 +240,7 @@ export function recoverDelivery(
     queuedDrafts,
     queuedSkills,
     queuedKinds,
+    queuedIds,
   };
 }
 export function recoverAfterRestart(state: ShellUI): ShellUI {

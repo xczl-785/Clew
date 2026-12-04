@@ -538,6 +538,15 @@
 .conversation .queued ol {
   margin: 0;
 }
+.conversation .queued ol.queued-expanded {
+  max-height: min(174px, 30vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.conversation .queued > .queued-preview-toggle {
+  margin: 2px 4px;
+  font-size: 12px;
+}
 .conversation .queued li {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;

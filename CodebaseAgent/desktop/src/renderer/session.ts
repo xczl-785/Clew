@@ -56,6 +56,7 @@ export type Live = {
   thread: string;
   activityHint: ActivityHint | null;
   stopping: boolean;
+  taskKind?: "regular" | "compact";
   answerId: string | null;
   turn: number | null;
   status: "idle" | "running" | "finishing" | "closed";
@@ -417,6 +418,10 @@ export function fromWire(s: Live, input: unknown): Live {
         ...next,
         status: "running",
         stopping: false,
+        taskKind:
+          e.task_kind === "compact" || e.task_kind === "regular"
+            ? e.task_kind
+            : undefined,
         steerPlacements: committedSteers(s),
         answerId: null,
         activityHint: null,

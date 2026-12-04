@@ -123,6 +123,14 @@ import {
 } from "../draft-skills";
 import { InlineSkills } from "./InlineSkills";
 import {
+  assignQueueIds,
+  claimQueueSteer,
+  queueItems,
+  queueSteerAfterRestart,
+  sameQueueSteer,
+  settleQueueSteer,
+  withQueue,
+  type DesktopQueueItem,
   reserveInput,
   recordInput,
   recoverDelivery,
@@ -371,6 +379,10 @@ function Conversation({
   unqueue,
   startQueue,
   queueBusy,
+  queueClaim,
+  canPromoteQueued,
+  promoteQueued,
+  reconcileQueued,
   manage,
   favorite,
   pauseQueue,
@@ -434,9 +446,13 @@ function Conversation({
   ) => Promise<void>;
   prev: () => void;
   historyBusy: boolean;
-  queue: string[];
+  queue: DesktopQueueItem[];
   queueItem: (s: string) => void;
-  unqueue: (n: number) => void;
+  unqueue: (id: string) => void;
+  queueClaim?: { id: string; uncertain?: true };
+  canPromoteQueued: boolean;
+  promoteQueued: (id: string) => void;
+  reconcileQueued: () => void;
   startQueue: () => void;
   queueBusy: boolean;
   manage: (action: ThreadAction) => void;
@@ -449,6 +465,7 @@ function Conversation({
     [visible, setVisible] = useState(64),
     [approving, setApproving] = useState<number[]>([]),
     [localErr, showErr] = useState(""),
+    [showAllQueued, setShowAllQueued] = useState(false),
     [setupNeeded, setSetupNeeded] = useState<"first" | "credential" | null>(
       null,
     );
@@ -1265,48 +1282,121 @@ function Conversation({
                 )}
                 {!lockedHistory && !!queue.length && (
                   <section aria-label={tr("待发消息")} className="queued">
-                    <ol>
-                      {queue.slice(0, 3).map((q, i) => (
-                        <li key={i}>
-                          <span className="queued-label">{tr("待发")}</span>
-                          <span className="queued-text" title={q}>
-                            {q}
-                          </span>
-                          <div className="queued-actions">
-                            {i === 0 && !running && (
-                              <button
-                                type="button"
-                                className="link queued-next"
-                                data-testid="queue-next"
-                                disabled={
-                                  queueBusy || waiting || (!s.thread && !v?.tid)
-                                }
-                                onClick={startQueue}
-                              >
-                                {tr("发送下一条")}
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              disabled={queueBusy}
-                              aria-label={removeQueuedLabel(i + 1)}
-                              title={removeQueuedLabel(i + 1)}
-                              onClick={() => unqueue(i)}
-                            >
-                              <Icon n="close" size={14} />
-                            </button>
-                          </div>
-                        </li>
-                      ))}
+                    <ol
+                      className={showAllQueued ? "queued-expanded" : undefined}
+                    >
+                      {queue
+                        .filter(
+                          (q, i) =>
+                            showAllQueued || i < 3 || q.id === queueClaim?.id,
+                        )
+                        .map((q) => {
+                          const i = queue.indexOf(q);
+                          const claimed = q.id === queueClaim?.id;
+                          return (
+                            <li key={q.id} data-testid="queued-item">
+                              <span className="queued-label">
+                                {claimed
+                                  ? queueClaim?.uncertain
+                                    ? translate(
+                                        "投递待核对",
+                                        "Delivery unconfirmed",
+                                        "投遞待核對",
+                                      )
+                                    : translate(
+                                        "等待插话回执",
+                                        "Awaiting steer receipt",
+                                        "等待插話回執",
+                                      )
+                                  : tr("待发")}
+                              </span>
+                              <span className="queued-text" title={q.text}>
+                                {q.text}
+                              </span>
+                              <div className="queued-actions">
+                                {claimed && queueClaim?.uncertain && (
+                                  <button
+                                    type="button"
+                                    className="link queued-next"
+                                    data-testid="queue-reconcile"
+                                    disabled={queueBusy || waiting}
+                                    onClick={reconcileQueued}
+                                  >
+                                    {translate(
+                                      "核对投递",
+                                      "Check delivery",
+                                      "核對投遞",
+                                    )}
+                                  </button>
+                                )}
+                                {!queueClaim &&
+                                  canPromoteQueued &&
+                                  s.status === "running" &&
+                                  s.taskKind === "regular" &&
+                                  !s.stopping &&
+                                  q.kind === "text" && (
+                                    <button
+                                      type="button"
+                                      className="link queued-next"
+                                      data-testid="queue-promote"
+                                      disabled={queueBusy || waiting}
+                                      onClick={() => promoteQueued(q.id)}
+                                    >
+                                      {translate(
+                                        "转为插话",
+                                        "Steer this turn",
+                                        "轉為插話",
+                                      )}
+                                    </button>
+                                  )}
+                                {i === 0 && !running && !queueClaim && (
+                                  <button
+                                    type="button"
+                                    className="link queued-next"
+                                    data-testid="queue-next"
+                                    disabled={
+                                      queueBusy ||
+                                      waiting ||
+                                      (!s.thread && !v?.tid)
+                                    }
+                                    onClick={startQueue}
+                                  >
+                                    {tr("发送下一条")}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={queueBusy || claimed}
+                                  aria-label={removeQueuedLabel(i + 1)}
+                                  title={removeQueuedLabel(i + 1)}
+                                  onClick={() => unqueue(q.id)}
+                                >
+                                  <Icon n="close" size={14} />
+                                </button>
+                              </div>
+                            </li>
+                          );
+                        })}
                     </ol>
                     {queue.length > 3 && (
-                      <small>
-                        {translate(
-                          `另有 ${queue.length - 3} 条待发消息`,
-                          `${queue.length - 3} more queued`,
-                          `另有 ${queue.length - 3} 則待傳送訊息`,
-                        )}
-                      </small>
+                      <button
+                        type="button"
+                        className="link queued-preview-toggle"
+                        aria-expanded={showAllQueued}
+                        onClick={() => setShowAllQueued((old) => !old)}
+                      >
+                        {showAllQueued
+                          ? translate(
+                              "收起待发消息",
+                              "Show fewer queued messages",
+                              "收起待傳送訊息",
+                            )
+                          : translate(
+                              "显示全部待发消息",
+                              "Show all queued messages",
+                              "顯示所有待傳送訊息",
+                            )}
+                      </button>
                     )}
                   </section>
                 )}
@@ -2179,6 +2269,9 @@ function App() {
   const patchView = (key: string, fn: (x: View) => View) =>
     setViews((vs) => (vs[key] ? { ...vs, [key]: fn(vs[key]) } : vs));
   const cancelRequested = useRef(new Set<string>());
+  // Keep the unrelated queue in place when a promotion settles without a receipt.
+  const holdQueueOnTerminal = useRef(new Set<string>());
+  const receiptChecks = useRef(new Set<string>());
   const compactInFlight = useRef(new Set<string>());
   const compactQueued = useRef(new Map<string, string>());
   const ackCompact = useRef<(sid: string) => void>(() => {});
@@ -2564,6 +2657,52 @@ function App() {
           setLocal((state) => recordInput(state, id, f.event.input_id!));
           void persistDelivery().catch((error) => fail(apiError(error)));
         }
+        if (f.kind === "event" && f.seq > prev) {
+          const event = f.event;
+          const matched = Object.entries(
+            uiCurrent.current.queuedSteers ?? {},
+          ).find(
+            ([, claim]) =>
+              claim.connection === id &&
+              claim.thread === event.thread &&
+              claim.session === event.session &&
+              claim.turn === event.turn,
+          );
+          if (matched) {
+            const [key, claim] = matched;
+            if (
+              event.type === "input_recorded" &&
+              event.input_id === claim.id
+            ) {
+              const queued = queueItems(uiCurrent.current, key).find(
+                (item) => item.id === claim.id,
+              );
+              if (queued?.skills?.length)
+                steeredSkills.current.set(id, [
+                  ...(steeredSkills.current.get(id) ?? []),
+                  queued,
+                ]);
+              setLocal((state) =>
+                settleQueueSteer(state, key, claim, "recorded"),
+              );
+              void persistDelivery().catch((error) => fail(apiError(error)));
+            } else if (
+              ["turn_completed", "turn_cancelled", "turn_failed"].includes(
+                event.type,
+              )
+            ) {
+              // This scoped durable terminal is ordered after all input receipts.
+              // No receipt for this claim is now a definite non-delivery.
+              armed.current.delete(id);
+              queueDue.current.delete(id);
+              holdQueueOnTerminal.current.add(id);
+              setLocal((state) =>
+                settleQueueSteer(state, key, claim, "not_recorded"),
+              );
+              void persistDelivery().catch((error) => fail(apiError(error)));
+            }
+          }
+        }
         if (!old.thread && next.thread) {
           const v = Object.values(viewRefs.current).find((v) => v.sid === id);
           if (v && !v.tid) {
@@ -2642,7 +2781,11 @@ function App() {
           const unreconciled = Object.values(saved.pendingInputs ?? {}).some(
             (items) => items.length,
           );
-          const recovered = recoverAfterRestart(saved);
+          const recovered = queueSteerAfterRestart(
+            recoverAfterRestart(
+              assignQueueIds(saved, () => crypto.randomUUID()),
+            ),
+          );
           uiCurrent.current = recovered;
           setUi(recovered);
           if (unreconciled)
@@ -3536,6 +3679,15 @@ function App() {
     armed.current.delete(sid);
     queueDue.current.delete(sid);
     await api.release(sid);
+    const draftKey = sourceDraftKey({ ...origin, sid });
+    const claim = uiCurrent.current.queuedSteers?.[draftKey];
+    if (claim?.connection === sid) {
+      setLocal((state) =>
+        settleQueueSteer(state, draftKey, claim, "uncertain"),
+      );
+      void persistDelivery().catch((error) => fail(apiError(error)));
+    }
+    holdQueueOnTerminal.current.delete(sid);
     submittedSkills.current.delete(sid);
     steeredSkills.current.delete(sid);
     if (t) {
@@ -3574,46 +3726,22 @@ function App() {
       patchView(key, (o) => ({ ...o, busy: false }));
     }
   };
-  const queuedDrafts = (state: ShellUI, key: string): QueuedDraft[] =>
-    (state.queuedDrafts?.[key] ?? []).map((text, i) => {
-      const skills = state.queuedSkills?.[key]?.[i];
-      return {
-        text,
-        skills: skills?.length ? skills : undefined,
-        kind: state.queuedKinds?.[key]?.[i] ?? "text",
-      };
-    });
-  const queueFor = (key: string) => queuedDrafts(uiCurrent.current, key);
+  const queueFor = (key: string) => queueItems(uiCurrent.current, key);
   const setQueue = (
     key: string,
-    fn: (items: QueuedDraft[]) => QueuedDraft[],
+    fn: (items: DesktopQueueItem[]) => DesktopQueueItem[],
     clearDraft = false,
   ) =>
-    setLocal((o) => {
-      const q = { ...o.queuedDrafts },
-        skills = { ...o.queuedSkills },
-        next = fn(queuedDrafts(o, key));
-      if (next.length) q[key] = next.map(({ text }) => text);
-      else delete q[key];
-      if (next.some((draft) => draft.skills?.length))
-        skills[key] = next.map((draft) => draft.skills ?? []);
-      else delete skills[key];
-      const kinds = { ...o.queuedKinds };
-      if (next.length) kinds[key] = next.map((item) => item.kind ?? "text");
-      else delete kinds[key];
-      const state = {
-        ...o,
-        queuedDrafts: q,
-        queuedSkills: skills,
-        queuedKinds: kinds,
-      };
-      return clearDraft ? withDraft(state, key, "") : state;
+    setLocal((state) => {
+      const next = withQueue(state, key, fn(queueItems(state, key)));
+      return clearDraft ? withDraft(next, key, "") : next;
     });
   // Dispatch is bound to an explicitly armed live session, never to the currently selected project.
   // Restart, failed/cancelled turns, or losing the writer disarm; persisted items remain drafts.
   const submitQueued = async (sid: string) => {
     const key = armed.current.get(sid);
-    if (!key || !queueFor(key).length) return;
+    if (!key || uiCurrent.current.queuedSteers?.[key] || !queueFor(key).length)
+      return;
     if (queueLocks.current.has(sid)) {
       queueDue.current.add(sid);
       return;
@@ -3630,7 +3758,7 @@ function App() {
     const first = queueFor(key)[0];
     queueLocks.current.add(sid);
     revision((x) => x + 1);
-    const inputId = crypto.randomUUID();
+    const inputId = first.id;
     deliveryWaiting.current.add(sid);
     try {
       if (first.kind !== "compact")
@@ -3701,8 +3829,23 @@ function App() {
     const owner = Object.values(viewRefs.current).find(
       (view) => view.sid === sid,
     );
-    const key =
+    const queueKey =
       armed.current.get(sid) ?? (owner && sourceDraftKey({ ...owner, sid }));
+    const interruptedClaim = queueKey
+      ? uiCurrent.current.queuedSteers?.[queueKey]
+      : undefined;
+    const hold =
+      holdQueueOnTerminal.current.delete(sid) ||
+      interruptedClaim?.connection === sid;
+    const key = hold ? undefined : queueKey;
+    if (interruptedClaim?.connection === sid && queueKey) {
+      armed.current.delete(sid);
+      queueDue.current.delete(sid);
+      setLocal((state) =>
+        settleQueueSteer(state, queueKey, interruptedClaim, "uncertain"),
+      );
+      void persistDelivery().catch((error) => fail(apiError(error)));
+    }
     const wasCancelled = cancelRequested.current.delete(sid);
     const wasCompact = compactInFlight.current.delete(sid);
     if (!success || wasCancelled) {
@@ -3748,26 +3891,193 @@ function App() {
       fail(composerCopy("此会话已有 32 条待发消息。"));
       return;
     }
-    armed.current.set(sid, dk);
+    if (!uiCurrent.current.queuedSteers?.[dk]) armed.current.set(sid, dk);
     const skills = uiCurrent.current.draftSkills?.[dk];
     setQueue(
       dk,
       (q) => [
         ...q,
-        { text, skills: kind === "compact" ? undefined : skills, kind },
+        {
+          id: crypto.randomUUID(),
+          text,
+          skills: kind === "compact" ? undefined : skills,
+          kind,
+        },
       ],
       true,
     );
   };
-  const unqueue = (i: number) => {
-    if (!dk || (v?.sid && queueLocks.current.has(v.sid))) return;
-    setQueue(dk, (q) => q.filter((_, n) => n !== i));
+  const unqueue = (id: string) => {
+    if (
+      !dk ||
+      uiCurrent.current.queuedSteers?.[dk]?.id === id ||
+      (v?.sid && queueLocks.current.has(v.sid))
+    )
+      return;
+    setQueue(dk, (q) => q.filter((item) => item.id !== id));
+  };
+  const activeSteerScope = (connection: string) => {
+    const state = live(connection);
+    const owner = state.observedModel;
+    if (
+      !owner ||
+      state.status !== "running" ||
+      state.taskKind !== "regular" ||
+      state.stopping ||
+      state.turn !== owner.turn ||
+      cancelRequested.current.has(connection) ||
+      compactInFlight.current.has(connection)
+    )
+      return;
+    return {
+      connection,
+      session: owner.session,
+      thread: owner.thread,
+      turn: owner.turn,
+    };
+  };
+  const promoteQueued = async (id: string) => {
+    const origin = v,
+      key = dk,
+      sid = origin?.sid;
+    if (
+      !origin ||
+      !key ||
+      !sid ||
+      locks.current.has(origin.key) ||
+      queueLocks.current.has(sid) ||
+      uiCurrent.current.queuedSteers?.[key]
+    )
+      return;
+    const target = queueFor(key).find(
+      (item) => item.id === id && item.kind === "text",
+    );
+    const scope = activeSteerScope(sid);
+    if (!target || !scope || key !== byThread(origin.pid, scope.thread)) return;
+    const claim = { ...scope, id };
+    queueLocks.current.add(sid);
+    setLocal((state) => claimQueueSteer(state, key, id, scope));
+    let attempted = false;
+    try {
+      await persistDelivery();
+      const currentClaim = uiCurrent.current.queuedSteers?.[key];
+      const currentScope = activeSteerScope(sid);
+      if (!currentClaim || !sameQueueSteer(currentClaim, claim)) return;
+      if (
+        !currentScope ||
+        !sameQueueSteer({ ...currentScope, id }, claim) ||
+        viewRefs.current[origin.key]?.sid !== sid ||
+        locks.current.has(origin.key)
+      ) {
+        throw Error("queued_steer_not_started");
+      }
+      put(sid, previewSteer(live(sid), claim.turn, id, target.text));
+      attempted = true;
+      await api.steer(
+        sid,
+        claim.turn,
+        target.text,
+        draftSkillReferences(target.skills),
+        id,
+      );
+      // ACK only means the input was admitted. The row remains until the scoped fact.
+    } catch (error) {
+      const current = uiCurrent.current.queuedSteers?.[key];
+      if (!current || !sameQueueSteer(current, claim)) return;
+      const rejected =
+        !attempted ||
+        [
+          "turn_mismatch",
+          "invalid_idle_command",
+          "invalid_input",
+          "skill_catalog_unavailable",
+          "invalid_skill_selection",
+          "skill_selection_unavailable",
+          "input_too_large",
+          "requests_in_flight",
+        ].includes(errText(error));
+      if (rejected) put(sid, removePendingSteer(live(sid), id));
+      else if (live(sid).status === "closed")
+        put(sid, removePendingSteer(live(sid), id));
+      armed.current.delete(sid);
+      queueDue.current.delete(sid);
+      if (live(sid).status !== "closed") holdQueueOnTerminal.current.add(sid);
+      setLocal((state) =>
+        settleQueueSteer(
+          state,
+          key,
+          claim,
+          rejected ? "not_recorded" : "uncertain",
+        ),
+      );
+      void persistDelivery().catch((e) => fail(apiError(e)));
+      fail(
+        rejected
+          ? translate(
+              "未插入本轮，消息仍在原队列位置。",
+              "Not inserted. The message is still in its original queue position.",
+              "未插入本輪，訊息仍在原佇列位置。",
+            )
+          : translate(
+              "无法确认插话是否已记录，消息已保留，核对前不会重发。",
+              "Steer delivery is unconfirmed. The message is kept and will not resend before a check.",
+              "無法確認插話是否已記錄，訊息已保留，核對前不會重送。",
+            ),
+      );
+    } finally {
+      queueLocks.current.delete(sid);
+      revision((x) => x + 1);
+      if (queueDue.current.delete(sid))
+        queueMicrotask(() => dispatch.current(sid));
+    }
+  };
+  const reconcileQueued = async () => {
+    const origin = v,
+      key = dk;
+    const claim = uiCurrent.current.queuedSteers?.[key];
+    if (
+      !origin ||
+      !claim?.uncertain ||
+      key !== byThread(origin.pid, claim.thread) ||
+      receiptChecks.current.has(key)
+    )
+      return;
+    receiptChecks.current.add(key);
+    revision((x) => x + 1);
+    try {
+      const receipt = await api.queuedSteerReceipt(
+        origin.pid,
+        claim.thread,
+        claim.session,
+        claim.turn,
+        claim.id,
+      );
+      if (receipt.status === "recorded" || receipt.status === "not_recorded") {
+        setLocal((state) =>
+          settleQueueSteer(state, key, claim, receipt.status),
+        );
+        await persistDelivery();
+      } else
+        fail(
+          translate(
+            "仍无法确认投递。若原会话仍在运行，请结束或交回后再核对。",
+            "Delivery is still unconfirmed. If the original session is still running, finish or release it before checking again.",
+            "仍無法確認投遞。若原工作階段仍在執行，請結束或交回後再核對。",
+          ),
+        );
+    } catch (e) {
+      fail(apiError(e));
+    } finally {
+      receiptChecks.current.delete(key);
+      revision((x) => x + 1);
+    }
   };
   const manualQueue = async () => {
     if (
       !v ||
       !dk ||
       !queueFor(dk).length ||
+      uiCurrent.current.queuedSteers?.[dk] ||
       (v.archiveState && v.archiveState !== "active")
     )
       return;
@@ -4572,15 +4882,23 @@ function App() {
             return state;
           })
         }
-        queue={ui.queuedDrafts?.[dk] || []}
+        queue={queueItems(ui, dk)}
+        queueClaim={ui.queuedSteers?.[dk]}
+        canPromoteQueued={!!(v?.sid && activeSteerScope(v.sid))}
+        promoteQueued={(id) => void promoteQueued(id)}
+        reconcileQueued={() => void reconcileQueued()}
         queueItem={enqueue}
         unqueue={unqueue}
         startQueue={() => void manualQueue()}
-        queueBusy={!!v?.sid && queueLocks.current.has(v.sid)}
+        queueBusy={
+          receiptChecks.current.has(dk) ||
+          (!!v?.sid && queueLocks.current.has(v.sid))
+        }
         pauseQueue={(sid) => {
           cancelRequested.current.add(sid);
           armed.current.delete(sid);
           queueDue.current.delete(sid);
+          revision((x) => x + 1);
         }}
         manage={(action) => {
           if (v && p) {

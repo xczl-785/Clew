@@ -102,6 +102,57 @@ export function checkedUI(v: unknown, includeNotifications = true): ShellUI {
       out.queuedKinds![key] = kinds.slice();
     }
   }
+  const identity = (value: unknown): value is string =>
+    typeof value === "string" && /^[A-Za-z0-9_.:-]{1,160}$/.test(value);
+  if (o.queuedIds !== undefined) {
+    const value = o.queuedIds;
+    if (!value || typeof value !== "object" || Array.isArray(value))
+      throw Error("invalid_queue_ids");
+    out.queuedIds = Object.create(null);
+    for (const [key, ids] of Object.entries(value)) {
+      if (
+        !safeKey(key) ||
+        !Array.isArray(ids) ||
+        ids.length !== out.queuedDrafts?.[key]?.length ||
+        !ids.every(identity) ||
+        new Set(ids).size !== ids.length
+      )
+        throw Error("invalid_queue_ids");
+      out.queuedIds![key] = ids.slice();
+    }
+  }
+  if (o.queuedSteers !== undefined) {
+    const value = o.queuedSteers;
+    if (!value || typeof value !== "object" || Array.isArray(value))
+      throw Error("invalid_queue_steers");
+    out.queuedSteers = Object.create(null);
+    for (const [key, claim] of Object.entries(value)) {
+      if (
+        !safeKey(key) ||
+        !claim ||
+        typeof claim !== "object" ||
+        !identity(claim.id) ||
+        !identity(claim.connection) ||
+        !identity(claim.thread) ||
+        !identity(claim.session) ||
+        !key.endsWith(":" + claim.thread) ||
+        !Number.isSafeInteger(claim.turn) ||
+        claim.turn <= 0
+      )
+        throw Error("invalid_queue_steer");
+      const at = out.queuedIds?.[key]?.indexOf(claim.id) ?? -1;
+      if (at < 0 || out.queuedKinds?.[key]?.[at] === "compact")
+        throw Error("invalid_queue_steer");
+      out.queuedSteers![key] = {
+        id: claim.id,
+        connection: claim.connection,
+        thread: claim.thread,
+        session: claim.session,
+        turn: claim.turn,
+        ...(claim.uncertain === true ? { uncertain: true as const } : {}),
+      };
+    }
+  }
   if (o.pendingInputs !== undefined) {
     const value = o.pendingInputs;
     if (

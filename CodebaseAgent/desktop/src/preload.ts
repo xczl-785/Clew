@@ -66,6 +66,7 @@ const api: DesktopAPI = {
   setLanguage: (...a) => call("setLanguage", ...a),
   restoreThread: (...a) => call("restoreThread", ...a),
   history: (...a) => call("history", ...a),
+  queuedSteerReceipt: (...a) => call("queuedSteerReceipt", ...a),
   usage: (...a) => call("usage", ...a),
   skills: (...a) => call("skills", ...a),
   collaborationView: (...a) => call("collaborationView", ...a),

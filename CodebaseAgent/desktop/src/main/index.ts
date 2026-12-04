@@ -895,6 +895,36 @@ function routes() {
         before: opt(before),
         limit: opt(limit, 1, 100),
       }),
+    queuedSteerReceipt: async (k, id, runtimeSessionId, turn, inputId) => {
+      const uncertain = { status: "uncertain" } as const;
+      try {
+        const p = project(k),
+          document = workbenchDocument;
+        const reply = await query(bin, {
+          op: "queuedSteerReceipt",
+          repo: p.path,
+          id: threadId(id),
+          runtimeSessionId: text(runtimeSessionId, 256),
+          turn: integer(turn, 1),
+          inputId: text(inputId, 160),
+        });
+        if (
+          closing ||
+          document !== workbenchDocument ||
+          project(k).path !== p.path ||
+          !reply ||
+          typeof reply !== "object" ||
+          !("status" in reply)
+        )
+          return uncertain;
+        const { status } = reply;
+        return status === "recorded" || status === "not_recorded"
+          ? { status }
+          : uncertain;
+      } catch {
+        return uncertain;
+      }
+    },
     usage: (k, id) =>
       query(bin, {
         op: "usage",

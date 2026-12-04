@@ -240,7 +240,18 @@ export type PendingDesktopInput = {
   isSteer?: boolean;
   skills?: import("./draft-skills").DraftSkill[];
 };
+/** The original queue row remains the only recoverable copy until settlement. */
+export type QueuedSteerClaim = {
+  id: string;
+  connection: string;
+  thread: string;
+  session: string;
+  turn: number;
+  uncertain?: true;
+};
 export type ShellUI = {
+  queuedIds?: Record<string, string[]>;
+  queuedSteers?: Record<string, QueuedSteerClaim>;
   pendingInputs?: Record<string, PendingDesktopInput[]>;
   queuedKinds?: Record<string, ("text" | "compact")[]>;
   /** Navigation only: never a running session, permission, or execution request. */
@@ -580,6 +591,13 @@ export interface DesktopAPI {
     before?: number,
     limit?: number,
   ): Promise<History>;
+  queuedSteerReceipt(
+    projectId: string,
+    threadId: string,
+    runtimeSessionId: string,
+    turn: number,
+    inputId: string,
+  ): Promise<{ status: "recorded" | "not_recorded" | "uncertain" }>;
   usage(projectId: string, threadId: string): Promise<Usage>;
   skills(projectId: string): Promise<{
     items: {

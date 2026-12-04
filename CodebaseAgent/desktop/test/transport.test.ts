@@ -54,6 +54,47 @@ test("desktop state keeps skill choices on their matching draft and queue text",
   assert.deepEqual(ui.queuedSkills?.origin, [[], [skill]]);
   assert.throws(() => checkedUI({ ...state, drafts: { origin: "$other" } }));
 });
+test("desktop state roundtrips the exact queued steer claim with its original row", () => {
+  const key = "project:thread";
+  const claim = {
+    id: "second",
+    connection: "connection",
+    thread: "thread",
+    session: "runtime",
+    turn: 2,
+    uncertain: true,
+  };
+  const state = {
+    drafts: {},
+    queuedDrafts: { [key]: ["same", "same"] },
+    queuedIds: { [key]: ["first", "second"] },
+    queuedSteers: { [key]: claim },
+  };
+  assert.deepEqual(
+    checkedUI(JSON.parse(JSON.stringify(state))).queuedSteers?.[key],
+    claim,
+  );
+  assert.throws(
+    () => checkedUI({ ...state, queuedIds: { [key]: ["first", "first"] } }),
+    /invalid_queue_ids/,
+  );
+  assert.throws(
+    () => checkedUI({ ...state, queuedIds: { [key]: ["first", "unrelated"] } }),
+    /invalid_queue_steer/,
+  );
+  assert.throws(
+    () => checkedUI({ ...state, queuedKinds: { [key]: ["text", "compact"] } }),
+    /invalid_queue_steer/,
+  );
+  assert.throws(
+    () =>
+      checkedUI({
+        ...state,
+        queuedSteers: { [key]: { ...claim, thread: "other" } },
+      }),
+    /invalid_queue_steer/,
+  );
+});
 test("editing equal skill names keeps the identity of the untouched occurrence", () => {
   const first = { id: "a".repeat(64), name: "review", start: 0, end: 7 };
   const second = { ...first, id: "b".repeat(64), start: 8, end: 15 };

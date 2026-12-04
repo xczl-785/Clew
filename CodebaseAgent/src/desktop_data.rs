@@ -69,6 +69,15 @@ enum Query {
         before: Option<usize>,
         limit: Option<usize>,
     },
+    QueuedSteerReceipt {
+        repo: PathBuf,
+        id: String,
+        #[serde(rename = "runtimeSessionId")]
+        runtime_session_id: String,
+        turn: u64,
+        #[serde(rename = "inputId")]
+        input_id: String,
+    },
     ImageAttachment {
         repo: PathBuf,
         id: String,
@@ -617,6 +626,45 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
                 "authority":"read_only_snapshot","sequence":s.sequence,
                 "archiveState":catalog::observed_archive_state(&path)}),
             )
+        }
+        Query::QueuedSteerReceipt {
+            repo,
+            id,
+            runtime_session_id,
+            turn,
+            input_id,
+        } => {
+            let read = || {
+                let valid_identity = |value: &str, limit| {
+                    !value.trim().is_empty()
+                        && !value.contains('\0')
+                        && value.encode_utf16().count() <= limit
+                };
+                if turn == 0
+                    || !valid_identity(&runtime_session_id, 256)
+                    || !valid_identity(&input_id, 160)
+                {
+                    return None;
+                }
+                let repo = binding(&repo).ok()?;
+                let path = catalog::selected_path(root, &repo, &id).ok()?;
+                JsonlThreadStore::offline_user_input_recorded(
+                    &path,
+                    &repo,
+                    &id,
+                    &runtime_session_id,
+                    turn,
+                    &input_id,
+                    MAX_SNAPSHOT_BYTES,
+                )
+                .ok()
+            };
+            let status = match read() {
+                Some(true) => "recorded",
+                Some(false) => "not_recorded",
+                None => "uncertain",
+            };
+            Ok(json!({"status":status}))
         }
         Query::ImageAttachment {
             repo,
@@ -1972,5 +2020,183 @@ mod user_image_metadata_tests {
         assert!(serde_json::from_value::<Query>(json!({"op":"imageAttachment","repo":"/fixture","id":"thread","refId":"a".repeat(64)})).is_ok());
         assert!(serde_json::from_value::<Query>(json!({"op":"imageAttachment","repo":"/fixture","id":"thread","path":"/private/data"})).is_err());
         assert!(serde_json::from_value::<Query>(json!({"op":"imageAttachment","repo":"/fixture","id":"thread","refId":"a".repeat(64),"url":"file:///private/data"})).is_err());
+    }
+}
+
+#[cfg(test)]
+mod queued_steer_receipt_tests {
+    use super::*;
+
+    struct Fixture {
+        _temp: tempfile::TempDir,
+        root: LocalDataRoot,
+        repo: RepositoryBinding,
+        other_repo: RepositoryBinding,
+        path: PathBuf,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let temp = tempfile::tempdir().unwrap();
+            let repo = temp.path().join("project");
+            let other_repo = temp.path().join("other");
+            fs::create_dir(&repo).unwrap();
+            fs::create_dir(&other_repo).unwrap();
+            let repo = RepositoryBinding::new(repo).unwrap();
+            let other_repo = RepositoryBinding::new(other_repo).unwrap();
+            let root = LocalDataRoot::new(temp.path().join("state"));
+            let catalog = ConversationCatalog::with_data_root(&root, repo.clone()).unwrap();
+            let thread = catalog.create("queue-thread").unwrap();
+            let path = thread.path().to_path_buf();
+            drop(thread);
+            Self {
+                _temp: temp,
+                root,
+                repo,
+                other_repo,
+                path,
+            }
+        }
+
+        fn append(&self, bytes: &[u8]) {
+            fs::OpenOptions::new()
+                .append(true)
+                .open(&self.path)
+                .unwrap()
+                .write_all(bytes)
+                .unwrap();
+        }
+
+        fn record(&self, sequence: u64, event: Value) {
+            let mut scope = json!({
+                "schema_version":1,
+                "thread_id":"queue-thread",
+                "session_id":"original-runtime",
+                "turn_id":4,
+                "sequence":sequence,
+            });
+            scope
+                .as_object_mut()
+                .unwrap()
+                .extend(event.as_object().unwrap().clone());
+            self.append(format!("{scope}\n").as_bytes());
+        }
+
+        fn start(&self) {
+            self.record(2, json!({"event":"turn_started"}));
+            self.record(
+                3,
+                json!({"event":"user_message_submitted","input_id":"first-input","content":"same text"}),
+            );
+        }
+
+        fn lock_path(&self) -> PathBuf {
+            let mut path = self.path.as_os_str().to_os_string();
+            path.push(".lock");
+            path.into()
+        }
+
+        async fn status(
+            &self,
+            repo: &RepositoryBinding,
+            session: &str,
+            turn: u64,
+            input: &str,
+        ) -> Value {
+            let query: Query = serde_json::from_value(json!({
+                "op":"queuedSteerReceipt",
+                "repo":repo.root(),
+                "id":"queue-thread",
+                "runtimeSessionId":session,
+                "turn":turn,
+                "inputId":input,
+            }))
+            .unwrap();
+            execute(&self.root, query).await.unwrap()
+        }
+    }
+
+    #[tokio::test]
+    async fn exact_thread_session_turn_and_input_includes_skill_submissions() {
+        let f = Fixture::new();
+        f.start();
+        f.record(4, json!({
+            "event":"skill_user_message_submitted","input_id":"steer-id","content":"same text",
+            "selections":[{"id":"synthetic/SKILL.md","name":"synthetic","description":"fixture","allow_implicit_invocation":false}],
+        }));
+        f.record(5, json!({"event":"turn_completed"}));
+        assert_eq!(
+            f.status(&f.repo, "original-runtime", 4, "steer-id").await,
+            json!({"status":"recorded"}),
+        );
+        assert_eq!(
+            f.status(&f.repo, "original-runtime", 4, "first-input")
+                .await,
+            json!({"status":"recorded"}),
+        );
+        for (session, turn, input) in [
+            ("new-runtime", 4, "steer-id"),
+            ("original-runtime", 5, "steer-id"),
+            ("original-runtime", 4, "same text"),
+        ] {
+            assert_eq!(
+                f.status(&f.repo, session, turn, input).await,
+                json!({"status":"not_recorded"}),
+            );
+        }
+        assert_eq!(
+            f.status(&f.other_repo, "original-runtime", 4, "steer-id")
+                .await,
+            json!({"status":"uncertain"}),
+        );
+    }
+
+    #[tokio::test]
+    async fn settled_file_with_interrupted_scope_proves_absence_only_after_writer_releases() {
+        let f = Fixture::new();
+        f.start();
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(f.lock_path())
+            .unwrap();
+        lock.try_lock().unwrap();
+        for input in ["steer-id", "first-input"] {
+            assert_eq!(
+                f.status(&f.repo, "original-runtime", 4, input).await,
+                json!({"status":"uncertain"}),
+            );
+        }
+        drop(lock);
+        let bytes = fs::read(&f.path).unwrap();
+        assert_eq!(
+            f.status(&f.repo, "original-runtime", 4, "steer-id").await,
+            json!({"status":"not_recorded"}),
+        );
+        assert_eq!(fs::read(&f.path).unwrap(), bytes);
+        fs::remove_file(f.lock_path()).unwrap();
+        assert_eq!(
+            f.status(&f.repo, "original-runtime", 4, "first-input")
+                .await,
+            json!({"status":"uncertain"}),
+        );
+        assert!(!f.lock_path().exists());
+    }
+
+    #[tokio::test]
+    async fn partial_or_invalid_tail_is_not_proof() {
+        for tail in [b"{partial".as_slice(), b"{invalid}\n"] {
+            let f = Fixture::new();
+            f.start();
+            f.append(tail);
+            let bytes = fs::read(&f.path).unwrap();
+            for input in ["first-input", "steer-id"] {
+                assert_eq!(
+                    f.status(&f.repo, "original-runtime", 4, input).await,
+                    json!({"status":"uncertain"}),
+                );
+            }
+            assert_eq!(fs::read(&f.path).unwrap(), bytes);
+        }
     }
 }

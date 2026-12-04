@@ -15,6 +15,7 @@
 
 | 主题 | 已有证据与下一项检查 |
 | --- | --- |
+| 待发消息转为插话 | 单条明确转换、原队列身份与回执、未知对账；Mac 同源 Electron/Rust 已分开核对真实用户路径与投递事实，Windows 待验。[入口与证据](capabilities/evidence/desktop-queued-steer.md) |
 | 图片能力解析 | 独立 feature 以Models.dev OpenAI API 服务条目的全量相关字段离线快照取代用户图/MCP 图的三型号条件；Pending 与真实已准备 snapshot 分离，未知/代理/SIWC 不开放。Mac 合成图片、历史和原生 Guest 真实 typed PNG 路径已核，Windows/真实模型待验。[来源、规则与验证](practice/image-capability-resolution.md) |
 | 输入候选字体 | `/`、`@`、`$` 共享排版局部统一；同态 Mac Electron 前后复验通过，Windows 字体与显示缩放待实机。[测量与入口](capabilities/evidence/desktop-composer-pickers.md#候选字号字重与说明层级) |
 | 工作模型选择器 | 独立 `fix/cba-model-picker-disconnected`：不可用候选不再出现在下拉；保留原选中失效提示和历史。本地准备失败与真实服务拒绝分开。Mac 隔离 Electron/Rust 已验，Windows账号实机仍待验。[来源与验证](capabilities/evidence/desktop-model-picker-availability.md) |

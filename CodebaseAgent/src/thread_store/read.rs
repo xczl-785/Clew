@@ -121,6 +121,74 @@ impl JsonlThreadStore {
         let bytes = fs::read(path).map_err(read_error)?;
         display_snapshot(path, &bytes)
     }
+
+    /// Inspect one submitted input after the original writer has released its
+    /// lock. A live writer's bytes are not proof without its commit watermark.
+    /// This never creates the lock file or resumes/repairs the thread.
+    pub fn offline_user_input_recorded(
+        path: &Path,
+        repository: &RepositoryBinding,
+        thread_id: &str,
+        runtime_session_id: &str,
+        turn: u64,
+        input_id: &str,
+        max_bytes: u64,
+    ) -> Result<bool, ThreadStoreError> {
+        let bytes = {
+            let lock_path = thread_lock_path(path);
+            if !fs::symlink_metadata(&lock_path)
+                .map_err(read_error)?
+                .is_file()
+            {
+                return Err(ThreadStoreError::InvalidRecord);
+            }
+            let lock = File::open(lock_path).map_err(read_error)?;
+            lock.try_lock_shared().map_err(|error| match error {
+                TryLockError::WouldBlock => ThreadStoreError::ThreadAlreadyActive,
+                TryLockError::Error(error) => read_error(error),
+            })?;
+            let metadata = fs::symlink_metadata(path).map_err(read_error)?;
+            if !metadata.is_file() || metadata.len() > max_bytes {
+                return Err(ThreadStoreError::InvalidRecord);
+            }
+            let mut bytes = Vec::new();
+            File::open(path)
+                .map_err(read_error)?
+                .take(max_bytes.saturating_add(1))
+                .read_to_end(&mut bytes)
+                .map_err(read_error)?;
+            if bytes.len() as u64 != metadata.len() {
+                return Err(ThreadStoreError::InvalidRecord);
+            }
+            // Hold the shared lock only while capturing bytes, not decoding.
+            // A later resume gets a different runtime-session identity.
+            bytes
+        };
+        let (records, length) = parse_records(&bytes)?;
+        if length != bytes.len() {
+            return Err(ThreadStoreError::InvalidRecord);
+        }
+        let (saved_id, saved_repository) = validate_thread_header(&records, path)?;
+        if saved_id != thread_id || header_origin(&records).is_some() {
+            return Err(ThreadStoreError::ThreadMismatch);
+        }
+        if &saved_repository != repository {
+            return Err(ThreadStoreError::RepositoryMismatch);
+        }
+        validate_display_body(&records, thread_id, None)?;
+
+        Ok(records.iter().any(|record| {
+            record.session_id.as_deref() == Some(runtime_session_id)
+                && record.turn_id == Some(turn)
+                && matches!(
+                    &record.event,
+                    ThreadEvent::UserMessageSubmitted { input_id: id, .. }
+                        | ThreadEvent::SkillUserMessageSubmitted { input_id: id, .. }
+                        | ThreadEvent::ImageUserMessageSubmitted { input_id: id, .. }
+                        if id == input_id
+                )
+        }))
+    }
 }
 
 fn read_error(error: std::io::Error) -> ThreadStoreError {
@@ -135,16 +203,8 @@ fn display_snapshot(path: &Path, bytes: &[u8]) -> Result<ThreadDisplaySnapshot, 
     let (records, length) = parse_records(bytes)?;
     let (thread_id, repository) = validate_thread_header(&records, path)?;
     let subagent_origin = header_origin(&records).cloned();
-    let repair = find_incomplete_turn(&records[1..])?;
-    let active_turn = repair.is_some();
-    // Existing recovery validation checks causality without changing disk. The
-    // synthetic suffix is never projected as display facts.
-    let mut validation = records.clone();
-    if let Some(repair) = repair {
-        extend_with_repair_records(&mut validation, &thread_id, &repair);
-    }
-    restore_history(&validation[1..], subagent_origin.as_ref())?;
-    let (usage, _) = restore_usage(&validation)?;
+    let (active_turn, usage) =
+        validate_display_body(&records, &thread_id, subagent_origin.as_ref())?;
     let initial_task = records.iter().find_map(|record| match &record.event {
         ThreadEvent::UserMessage { content }
         | ThreadEvent::UserMessageSubmitted { content, .. }
@@ -163,4 +223,29 @@ fn display_snapshot(path: &Path, bytes: &[u8]) -> Result<ThreadDisplaySnapshot, 
         partial_tail: length < bytes.len(),
         initial_task,
     })
+}
+
+fn validate_display_body(
+    records: &[ThreadRecord],
+    thread_id: &str,
+    origin: Option<&SubagentOrigin>,
+) -> Result<(bool, UsageSnapshot), ThreadStoreError> {
+    // Existing recovery validation checks causality without changing disk.
+    // Synthetic suffixes are never read as the user's submitted input.
+    let repair = find_incomplete_turn(&records[1..])?;
+    let active_turn = repair.is_some();
+    let repaired;
+    let validation = if let Some(repair) = repair {
+        repaired = {
+            let mut suffix = records.to_vec();
+            extend_with_repair_records(&mut suffix, thread_id, &repair);
+            suffix
+        };
+        repaired.as_slice()
+    } else {
+        records
+    };
+    restore_history(&validation[1..], origin)?;
+    let (usage, _) = restore_usage(validation)?;
+    Ok((active_turn, usage))
 }
