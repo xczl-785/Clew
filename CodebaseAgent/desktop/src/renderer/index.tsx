@@ -531,7 +531,7 @@ function Conversation({
         : s.outcome === "本轮失败"
           ? "failed"
           : "normal";
-  const activePhase = runtimeStatusLabel(s, translate);
+  const activePhase = lockedHistory ? null : runtimeStatusLabel(s, translate);
   const permissionThread = v?.tid || s.thread || undefined;
   const permissionSession = hasOwner ? v?.sid : undefined;
   const permissionKey = lockedHistory
@@ -696,7 +696,7 @@ function Conversation({
     } else if (near.current && !transcriptSelection(box)) {
       box.scrollTop = box.scrollHeight;
     }
-  }, [count, s.preview, s.process, visible, historyBusy, v?.key]);
+  }, [count, s.preview, s.process, activePhase, visible, historyBusy, v?.key]);
   useEffect(() => {
     const box = content.current;
     const timeline = sc.current;
@@ -1145,6 +1145,15 @@ function Conversation({
                     <Rich text={s.preview} />
                   </article>
                 </div>
+              )}
+              {activePhase && (
+                <p
+                  className="fact runtime-phase"
+                  role="status"
+                  data-testid="runtime-status"
+                >
+                  <span>{activePhase}</span>
+                </p>
               )}
               {state === "failed" && !error && (
                 <div className="fact turn-status" data-state="failed">
@@ -1726,27 +1735,11 @@ function Conversation({
                     input.current?.focus({ preventScroll: true })
                   }
                   phase={
-                    <>
-                      {waiting && !running && (
-                        <span className="compose-phase" role="status">
-                          {tr("正在准备会话")}
-                        </span>
-                      )}
-                      {running && activePhase && (
-                        <span
-                          className="compose-phase"
-                          role="status"
-                          data-state={state}
-                          data-testid="runtime-status"
-                          title={activePhase}
-                        >
-                          <span aria-hidden="true" />
-                          <span className="compose-phase-text">
-                            {activePhase}
-                          </span>
-                        </span>
-                      )}
-                    </>
+                    waiting && !running ? (
+                      <span className="compose-phase" role="status">
+                        {tr("正在准备会话")}
+                      </span>
+                    ) : null
                   }
                   actions={
                     <>

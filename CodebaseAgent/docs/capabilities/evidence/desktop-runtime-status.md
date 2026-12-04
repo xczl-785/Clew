@@ -23,7 +23,7 @@
 
 `app_server/server.rs::event_data` 已投影全部压缩事件名，但 `app_server/activity.rs::enrich_trace` 仅保留普通模型请求的 attempt/delay/threshold。`renderer/session.ts` 仅用压缩事件改上下文圆环，不替换 activityHint。最小反例：model_requested → compaction_started 后仍是 thinking；tools → compaction_started 后仍是 tools；compaction_retry_* 被直接忽略。
 
-现有 `compose-phase` 承接唯一当前状态，移除时间线重复 hint；不会改写/删除任何工作过程或消息历史。读旧记录时也能看见当前阶段。工具卡、审批、子方保留各自事实与身份。长状态在小容器省略并有完整 title，三语同一字段，不从模型正文猜测。
+首次修复由 `compose-phase` 承接唯一当前状态，移除时间线重复 hint；不会改写/删除任何工作过程或消息历史。读旧记录时也能看见当前阶段。工具卡、审批、子方保留各自事实与身份。长状态在小容器省略并有完整 title，三语同一字段，不从模型正文猜测。
 
 新 guard 仅作用于列明的阶段 Trace 和带源身份的终态。预览、输入回执、协作事件、未带 session 的 `turn_result` 仍遵守原 transport 协议，不借此扩张全事件过滤。普通请求按已有 StepId，压缩事件无 StepId/独立尝试 ID，不声称比权威顺序更精细的区分。停止状态只来自本连接准确 Turn 的已接纳 RPC，不代表底层工作已物理终止。
 
@@ -40,3 +40,21 @@ TUI 的 `request_retry_compaction_and_cancel_keep_authoritative_phase` 明确要
 - 测试脚本和矩阵随代码提交。实施日志/截图在任务独立 QA 目录；过程中修正过新测试的 compaction streaming 识别、窄窗抽屉及等待真实终态，未借测试时序问题改生产控制逻辑。
 
 Windows 原生、真实厂商账号/长对话、手动/自动以外的小模型 downshift 真实端到端与用户体验未实测。downshift 经代码事实确认走同压缩开始/终结事件，但没有额外 retry/wait，不能据本矩阵称该链本次已实跑。
+
+
+## 后续：实时阶段回到会话末尾
+
+在 ffbfed4 基线的真实 Mac Electron 和同一源码 Rust 中，受控模型等待时收到了真实 `model_requested`，但唯一“正在思考”仍在 composer。对话时间线无该阶段，不是 Rust 漏发。把同一投影移回可滚动尾部；最新视图可见，向上阅读、选择文字、会话内查找时不抢滚动。待工具/审批使用已有卡片；输入栏只保留未建连的“正在准备会话”。不重排用户输入、助手中间/最终回复或工作过程折叠。
+
+### 哪些能出现在恢复历史
+
+- `CompactionSucceeded` 在 `context_compaction.rs` 成功提交持久 checkpoint 后发出。带作用域的可靠 `compaction_succeeded` 新增一处实时“上下文已压缩”事实，不再并列显示短暂的“压缩完成，继续处理”。历史读到既有 `ThreadDisplayEntry::CompactionCheckpoint`，两者显示同一三语标签。已加载历史是发起运行前的基线；向前分页只读更早部分。释放/冷开时用历史替换 live，既不按文案去重，也不再记录一次。保持收到的顺序：常规任务先持久记录用户输入；小模型预采样压缩是**首次模型请求之前**，不是把 checkpoint 移到首条用户输入之前。
+- “正在思考/等待/重试/正在压缩”等现场标签到终态全消失，不从历史重建。压缩失败或未实际压缩不产生成功 checkpoint；取消通常没有新 checkpoint，但不抹掉取消前已提交的 checkpoint。原持久工作过程、失败/取消与最终回答维持原展示，不扩大存储或猜测旧来没有的状态。
+- TUI 同样消费真实的 `CompactionSucceeded`，带检查点编号形成工作过程节点（`tui.rs::observe_context`），恢复由 `CompactionBoundary` 重建。Desktop 用普通事实行，不显示调试序号。TUI 的 `RunActivity::transient_status` 在预览正文、实际工具执行或终态时撤下，等待阈值不覆盖当前思考/退避；Desktop 在还没有正文或工作预览时保留已投影的慢请求说明；一旦出现真实流式内容即收掉该普通请求提示。压缩、提交、收尾及停止不由普通预览改写。工具/审批仍用本身的卡片。布局与细节不强行一致，TUI 不改。
+
+### 验证与边界
+
+- Mac 真 Electron + 同源码 Rust，隔离 synthetic HOME/userData/回环 provider：思考与切离/切回、真实首段流式输出撤去等待提示、真实手动压缩、慢等待、真实 503 后退避和第二次尝试、继续读历史时不拉回、回到末尾时可见、1180/680、成功 checkpoint 只一条、释放并重开历史仍一条、后一次取消不追加。首次 RED 由真实思考出现在 composer 而非对话尾触发。
+- 现有 transcript/自动压缩回归覆盖审批、工作过程折叠、真实两条同文插话、切会话/重启和自动压缩计量；定向 renderer 锁同轮中间回复、用户追问、检查点与最终回复保持顺序且不进工作折叠、旧作用域和迟到状态不复活。Rust 对手动压缩 no-op 和小模型续跑还有受控测试。
+- 通用 Chromium 样机的窄窗审阅 Escape 断言在未改的同基线和候选均失败，早于运行阶段测试。此项未动；同源真实 Electron 的对话滚动和终态用例独立执行。
+- Windows 原生、真实厂商账号、小模型换档的实际桌面视窗未实测。测试入口 `desktop/test/e2e/desktop-runtime-status-check.mjs`。未新增 Rust 调度、协议字段或持久事件。

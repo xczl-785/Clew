@@ -79,3 +79,28 @@
   max-height: 240px;
   overflow: auto;
 }
+
+/* The current phase is last in the scrolling transcript, not an overlay. */
+.runtime-phase {
+  display: flex;
+  align-items: baseline;
+  gap: var(--desk-8);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.runtime-phase::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-text);
+  flex: none;
+  align-self: start;
+  margin-block-start: 6px;
+}
+@media (forced-colors: active) {
+  .runtime-phase::before {
+    background: CanvasText;
+  }
+}

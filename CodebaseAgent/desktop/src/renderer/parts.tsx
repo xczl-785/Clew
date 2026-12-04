@@ -438,7 +438,13 @@ export const Message = memo(function Message({
       </div>
     </details>
   ) : item.kind === "status" ? (
-    <p className="fact">{item.text}</p>
+    item.statusFact === "context-compacted" ? (
+      <p className="fact" data-testid="context-compacted">
+        {t("上下文已压缩", "Context compacted", "上下文已壓縮")}
+      </p>
+    ) : (
+      <p className="fact">{item.text}</p>
+    )
   ) : (
     <>
       {transcript && !hideElapsed && item.elapsedMs !== undefined && (

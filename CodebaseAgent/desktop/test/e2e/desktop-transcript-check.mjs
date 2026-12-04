@@ -350,7 +350,7 @@ try {
       await phase.getByText("模型响应较慢，仍在等待", { exact: true }).count(),
       0,
     );
-    await phase.getByText("等待审批", { exact: true }).waitFor();
+    await phase.waitFor({ state: "hidden" }); // The approval card is the one visible owner.
     assert.equal(await summary().count(), 1);
     assert.equal(
       await summary().getByText("4 项操作", { exact: true }).count(),

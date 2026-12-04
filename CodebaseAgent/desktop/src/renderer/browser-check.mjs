@@ -1200,7 +1200,7 @@ try {
     const t = document.querySelector(".timeline");
     return t.scrollHeight - t.scrollTop - t.clientHeight < 3;
   });
-  const phase = page.locator(".compose-phase");
+  const phase = reading.getByTestId("runtime-status");
   await page.evaluate(() =>
     window.fixture.emit("live-thread-a", {
       type: "compaction_started",
@@ -1214,11 +1214,16 @@ try {
   );
   await phase.getByText("正在压缩上下文", { exact: true }).waitFor();
   await page.evaluate(() => window.fixture.approval("live-thread-a", 9));
-  await phase.getByText("等待审批", { exact: true }).waitFor();
+  await by("approve-once").waitFor();
+  await phase.waitFor({ state: "hidden" });
   await page.evaluate(() =>
     window.fixture.emit("live-thread-a", { type: "turn_finishing" }),
   );
-  assert.equal(await phase.innerText(), "等待审批");
+  assert.equal(
+    await phase.count(),
+    0,
+    "the pending approval card is not duplicated",
+  );
   await by("approve-once").click();
   await phase.getByText("正在收尾", { exact: true }).waitFor();
   assert.equal(

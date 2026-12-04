@@ -14,12 +14,19 @@ const gate = () => {
   const promise = new Promise((r) => (release = r));
   return { promise, release };
 };
-const first = gate(),
+const thinking = gate(),
+  streamFinish = gate(),
+  first = gate(),
   second = gate(),
   stopped = gate();
 let attempts = 0;
 const f = await newFixture({
-  async scriptTurn({ emit }) {
+  async scriptTurn({ user, emit }) {
+    if (user === "STATUS seed") {
+      await thinking.promise;
+      emit({ role: "assistant", content: "STATUS first streamed content." });
+      await streamFinish.promise;
+    }
     emit(
       {
         role: "assistant",
@@ -93,6 +100,41 @@ const errors = [],
   marks = [];
 const by = (id) => page.getByTestId(id);
 const phase = () => by("runtime-status");
+const timeline = () => page.locator(".timeline");
+const checkpoint = () => by("context-compacted");
+const navThread = (name) =>
+  page
+    .getByRole("navigation", { name: "项目与会话" })
+    .getByText(name, { exact: true });
+const phaseInTimeline = async () => {
+  assert.equal(await phase().count(), 1);
+  assert.equal(
+    await phase().evaluate(
+      (node) =>
+        node.parentElement.matches(".transcript") &&
+        !node.closest(".composer-wrap"),
+    ),
+    true,
+    "live phase belongs to the conversation tail, not the composer toolbar",
+  );
+};
+const withinTimeline = async (item) => {
+  const [slot, viewport] = await Promise.all([
+    item.boundingBox(),
+    timeline().boundingBox(),
+  ]);
+  return (
+    !!slot &&
+    !!viewport &&
+    slot.y >= viewport.y - 1 &&
+    slot.y + slot.height <= viewport.y + viewport.height + 1
+  );
+};
+const waitTail = () =>
+  page.waitForFunction(() => {
+    const t = document.querySelector(".timeline");
+    return t.scrollHeight - t.scrollTop - t.clientHeight < 3;
+  });
 async function send(text) {
   await by("composer-input").fill(text);
   await by("send").click();
@@ -135,6 +177,46 @@ try {
   await page.locator(".nav-project-row[aria-current=true]").waitFor();
   await by("new-thread").first().click();
   await send("STATUS seed");
+  await phase().getByText("正在思考", { exact: true }).waitFor();
+  await phaseInTimeline();
+  await navThread("STATUS seed").waitFor();
+  await by("new-thread").first().click();
+  await phase().waitFor({ state: "hidden" });
+  await navThread("STATUS seed").click();
+  await phase()
+    .getByText(/正在思考|仍在等待/)
+    .waitFor();
+  await waitTail();
+  if (out)
+    await page.screenshot({
+      path: path.join(out, "thinking-current-tail.png"),
+    });
+  await phase()
+    .getByText(/仍在等待/)
+    .waitFor();
+  thinking.release();
+  await timeline()
+    .getByText("STATUS first streamed content.", { exact: true })
+    .waitFor();
+  await phase().waitFor({ state: "hidden" });
+  assert(
+    await page.evaluate(() =>
+      window.qaFrames.some(
+        (f) =>
+          f.frame.event?.type === "preview" &&
+          f.frame.event.text === "STATUS first streamed content.",
+      ),
+    ),
+    "visible output came from real provider streaming, not a committed reply",
+  );
+  if (out)
+    await page.screenshot({
+      path: path.join(out, "streaming-without-stale-wait.png"),
+    });
+  streamFinish.release();
+  marks.push(
+    "real thinking / same-source switch / flowing output withdraws ordinary wait",
+  );
   await page.waitForFunction(() =>
     window.qaFrames.some((f) => f.frame.event?.type === "turn_result"),
   );
@@ -162,19 +244,44 @@ try {
     facts.find((e) => e.type === "compaction_wait_threshold").threshold_millis,
     1000,
   );
-  // Scrolling old text does not remove the single current status.
-  await page.locator(".timeline").evaluate((el) => (el.scrollTop = 0));
-  const box = await phase().boundingBox();
-  assert(box && box.y >= 0 && box.y + box.height <= 800);
+  await phaseInTimeline();
+  await waitTail();
+
+  assert(
+    await withinTimeline(phase()),
+    "following displays the phase inside the viewport",
+  );
   if (out)
     await page.screenshot({
       path: path.join(out, "manual-compaction-wait.png"),
     });
-  marks.push("manual compaction / slow threshold / fixed visible status");
+  await timeline().evaluate((el) => (el.scrollTop = 45));
+  await page.waitForFunction(() => {
+    const t = document.querySelector(".timeline");
+    return (
+      t.scrollTop === 45 && t.scrollHeight - t.clientHeight - t.scrollTop > 120
+    );
+  });
+  assert.equal(
+    await withinTimeline(phase()),
+    false,
+    "reading old text does not pin the runtime status to the viewport",
+  );
   first.release();
   await phase()
     .getByText(/压缩：.*准备重试.*1/)
     .waitFor();
+  assert.equal(await timeline().evaluate((el) => el.scrollTop), 45);
+  assert.equal(await withinTimeline(phase()), false);
+  await by("thread-find-toggle").click();
+  await by("thread-jump-latest").click();
+  await waitTail();
+  assert(
+    await withinTimeline(phase()),
+    "returning to latest reveals the current phase",
+  );
+  await page.keyboard.press("Escape");
+  marks.push("manual compaction / slow threshold / reading anchor and follow");
   await phase()
     .getByText(/压缩：正在重试.*2/)
     .waitFor();
@@ -210,6 +317,19 @@ try {
   );
   await phase().waitFor({ state: "hidden" });
   assert((await frames()).some((e) => e.type === "compaction_succeeded"));
+  await checkpoint().getByText("上下文已压缩", { exact: true }).waitFor();
+  assert.equal(
+    await checkpoint().count(),
+    1,
+    "durable checkpoint is shown once before reopen",
+  );
+  await checkpoint().scrollIntoViewIfNeeded();
+  assert(
+    await withinTimeline(checkpoint()),
+    "live checkpoint is visibly inside the conversation",
+  );
+  if (out)
+    await page.screenshot({ path: path.join(out, "live-checkpoint.png") });
   await send("STATUS seed again");
   await page.waitForFunction(
     () =>
@@ -220,6 +340,14 @@ try {
   await send("/compact");
   await phase().getByText("正在压缩上下文", { exact: true }).waitFor();
   await by("stop").click();
+  await page.waitForFunction(() =>
+    window.qaFrames.some(
+      (f) =>
+        f.frame.event?.type === "turn_result" &&
+        f.frame.event.task_kind === "compact" &&
+        f.frame.event.outcome === "cancelled",
+    ),
+  );
   await phase().waitFor({ state: "hidden" });
   assert(
     (await frames()).some(
@@ -230,7 +358,37 @@ try {
     ),
   );
   stopped.release();
-  marks.push("successful compact exits / next compact cancellation truthful");
+  assert.equal(
+    await checkpoint().count(),
+    1,
+    "cancelled compact must not invent another checkpoint",
+  );
+  await by("release-session").click();
+  await by("release-session").waitFor({ state: "hidden" });
+  await checkpoint().getByText("上下文已压缩", { exact: true }).waitFor();
+  assert.equal(
+    await checkpoint().count(),
+    1,
+    "reopening saved history replaces instead of duplicating the live fact",
+  );
+  assert.equal(await phase().count(), 0);
+  const scope = await checkpoint().evaluate(
+    (node) =>
+      node.closest("[data-transcript-entry]")?.parentElement?.textContent,
+  );
+  assert.equal(scope, "上下文已压缩");
+  await checkpoint().scrollIntoViewIfNeeded();
+  assert(
+    await withinTimeline(checkpoint()),
+    "reopened checkpoint is visibly inside the conversation",
+  );
+  if (out)
+    await page.screenshot({
+      path: path.join(out, "saved-checkpoint-no-live-phase.png"),
+    });
+  marks.push(
+    "successful compact once live and reopened / next compact cancellation truthful",
+  );
   assert.deepEqual(errors, []);
   assert.deepEqual(f.errors, []);
   if (out)
@@ -252,6 +410,8 @@ try {
   );
   throw error;
 } finally {
+  thinking.release();
+  streamFinish.release();
   first.release();
   second.release();
   stopped.release();

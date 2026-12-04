@@ -19,6 +19,7 @@ export type Item = {
   elapsedMs?: number;
   turnKey?: string;
   pendingSteer?: boolean;
+  statusFact?: "context-compacted";
   patch?: PatchDetails;
 };
 export type Approval = {
@@ -469,8 +470,17 @@ export function fromWire(s: Live, input: unknown): Live {
     case "compaction_failed": {
       const scope = matchingLiveTurn(s, e, seq);
       if (!scope) return seq > 0 ? { ...s, lastSeq: seq } : s;
+      // This required success observation follows the same durable checkpoint
+      // that read-only history projects after detaching from the live writer.
       return {
-        ...next,
+        ...(t === "compaction_succeeded"
+          ? append({
+              id: "e" + seq,
+              kind: "status",
+              text: "上下文已压缩",
+              statusFact: "context-compacted",
+            })
+          : next),
         contextCompaction: { ...scope, active: t === "compaction_started" },
         activityHint: {
           kind:
@@ -847,19 +857,32 @@ export function stopAccepted(s: Live, turn: number): Live {
     : s;
 }
 
-/** One current, connection-owned status slot. Tool/child cards keep their own
- * parallel facts; terminal outcomes remain in their existing result surfaces. */
+/** One current phase at the active transcript tail. Existing tool/approval
+ * cards and committed checkpoint rows already own those facts. */
 export function runtimeStatusLabel(
   s: Live,
   t: Translate = (zh) => zh,
 ): string | null {
   if (s.status !== "running" && s.status !== "finishing") return null;
-  if (s.asks.length) return t("等待审批", "Awaiting approval", "等待核准");
+  if (s.asks.length) return null;
   if (s.stopping) return t("正在停止", "Stopping", "正在停止");
   if (s.status === "finishing") return t("正在收尾", "Finishing", "正在收尾");
-  return s.activityHint
-    ? activityHintLabel(s.activityHint, t)
-    : t("运行中", "Running", "執行中");
+  const phase = s.activityHint;
+  if (!phase || phase.kind === "tools" || phase.kind === "compacted")
+    return null;
+  // Once the current model has actually begun producing visible content, a
+  // waiting/thinking label would describe an earlier part of the same request.
+  // Keep the underlying attempt observation, and never suppress another phase.
+  if (
+    !phase.compaction &&
+    (phase.kind === "thinking" ||
+      phase.kind === "wait" ||
+      phase.kind === "retry_wait" ||
+      phase.kind === "retry") &&
+    (s.preview.trim() || s.process.trim())
+  )
+    return null;
+  return activityHintLabel(phase, t);
 }
 
 export function statusLabel(s: Live) {
@@ -895,11 +918,12 @@ export function historyItem(item: Entry): Item | null {
   if (item.kind !== "status") return item;
   if (["Session opened", "Turn started", "Turn completed"].includes(item.text))
     return null;
+  if (item.text === "Context compacted")
+    return { ...item, text: "上下文已压缩", statusFact: "context-compacted" };
   const named: Record<string, string> = {
     "Turn cancelled": "本轮已停止",
     Interrupted: "连接中断",
     "Tool outcome unknown": "工具结果未知",
-    "Context compacted": "上下文已压缩",
   };
   if (named[item.text]) return { ...item, text: named[item.text] };
   if (item.text.startsWith("Turn failed: "))

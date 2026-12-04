@@ -472,15 +472,6 @@
   font-size: 12px;
   line-height: 18px;
 }
-.compose-phase > span {
-  border-radius: 50%;
-  width: 6px;
-  height: 6px;
-  background: var(--accent-text);
-}
-.compose-phase[data-state="approval"] > span {
-  background: var(--intent-warn);
-}
 .conversation .read-badge {
   min-height: 30px;
   margin-bottom: var(--desk-8);
@@ -670,9 +661,6 @@
   :is(.thread-actions, .review-actions, .review-diff-identity)
     .ib:is([aria-pressed="true"], [aria-expanded="true"]) {
     border-color: Highlight;
-  }
-  .compose-phase > span {
-    background: CanvasText;
   }
 }
 

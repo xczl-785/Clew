@@ -139,7 +139,10 @@ test("live context phase requires the matching reliable thread/session/turn", ()
     const finished = fromWire(compacting, ev(3, type, identity));
     assert.equal(finished.contextCompaction.active, false);
     assert.equal(finished.status, "running");
-    assert.deepEqual(finished.messages, []);
+    assert.deepEqual(
+      finished.messages.map((item) => item.statusFact),
+      type === "compaction_succeeded" ? ["context-compacted"] : [],
+    );
   }
   assert.equal(
     fromWire(compacting, ev(3, "compaction_retry_started", identity))
