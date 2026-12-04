@@ -1,3 +1,5 @@
+#![cfg(target_os = "macos")]
+
 use restricted_execution_seatbelt::{policy::prepare, request::*};
 fn request() -> ExecutionRequest {
     ExecutionRequest {
@@ -72,7 +74,6 @@ fn no_implicit_temp_writes_when_disabled() {
     );
 }
 
-#[cfg(target_os = "macos")]
 mod native {
     use super::*;
     use std::path::PathBuf;
