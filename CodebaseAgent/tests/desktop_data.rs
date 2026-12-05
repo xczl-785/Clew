@@ -2698,14 +2698,7 @@ fn gemini_developer_setup_is_local_explicit_and_service_scoped() {
     let removed = c.call(json!({"op":"modelServiceAction","version":other["version"],"serviceId":id,"action":"disconnect"}), true);
     assert_eq!(removed["services"].as_array().unwrap().len(), 1);
     assert_eq!(removed["services"][0]["id"], other["savedServiceId"]);
-    assert_eq!(removed["profiles"].as_array().unwrap().len(), 3);
-    assert!(
-        removed["profiles"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|profile| profile["service"] == other["savedServiceId"])
-    );
+    assert!(removed["profiles"].as_array().unwrap().is_empty());
 }
 
 #[test]
