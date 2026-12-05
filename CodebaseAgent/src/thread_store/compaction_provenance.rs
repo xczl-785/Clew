@@ -41,8 +41,14 @@ fn excerpt(text: &str, remaining: usize) -> Option<(usize, usize)> {
     if text.len() <= remaining {
         return None;
     }
-    let start = text.floor_char_boundary(remaining / 2);
-    let end = text.ceil_char_boundary(text.len() - (remaining - start));
+    let mut start = remaining / 2;
+    while !text.is_char_boundary(start) {
+        start -= 1;
+    }
+    let mut end = text.len() - (remaining - start);
+    while !text.is_char_boundary(end) {
+        end += 1;
+    }
     Some((start, end))
 }
 
@@ -76,6 +82,10 @@ pub(super) fn select(
             recent_budget = recent_budget.saturating_sub(content.len());
             clip
         };
+        if clip == Some((0, content.len())) {
+            // The remaining byte budget may be narrower than a single scalar.
+            break;
+        }
         references.push(CompactionInputRef {
             sequence: record.sequence,
             input_id: input_id.map(str::to_owned),

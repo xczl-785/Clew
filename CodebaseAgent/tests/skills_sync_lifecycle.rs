@@ -189,7 +189,7 @@ async fn compaction_mutations_use_one_current_snapshot_for_checkpoint_and_first_
             .collect();
         let checkpoints: Vec<_> = records
             .iter()
-            .filter(|record| record["event"] == "world_state_compaction_checkpoint")
+            .filter(|record| record["event"] == "input_compaction_checkpoint")
             .collect();
         assert_eq!(checkpoints.len(), 1);
         assert_eq!(

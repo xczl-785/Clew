@@ -226,7 +226,7 @@ async fn repeated_actual_compaction_preserves_clues_and_rereads_latest_body() {
         .collect::<Vec<_>>();
     let checkpoints = records
         .iter()
-        .filter(|record| record["event"] == "world_state_compaction_checkpoint")
+        .filter(|record| record["event"] == "input_compaction_checkpoint")
         .collect::<Vec<_>>();
     assert_eq!(checkpoints.len(), 2);
     for checkpoint in checkpoints {
