@@ -1,0 +1,185 @@
+{
+  "scope": "New resolved packages for native Vertex AI standard ADC authentication. Existing Rust dependencies are not repeated.",
+  "licenses": [
+    {
+      "crate": "async-trait",
+      "version": "0.1.92",
+      "selectedLicense": "MIT",
+      "registry": "https://crates.io/crates/async-trait/0.1.92",
+      "registryChecksum": "82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667",
+      "sourceCommit": "82e7e9edd60f622294373a23c0ce9c0077ad0263",
+      "sourcePath": "",
+      "upstreamLicenseFile": "LICENSE-MIT",
+      "licenseSha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "crate": "block-buffer",
+      "version": "0.12.1",
+      "selectedLicense": "MIT",
+      "registry": "https://crates.io/crates/block-buffer/0.12.1",
+      "registryChecksum": "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa",
+      "sourceCommit": "cbd0963c685df025c42bed31f78c50d1bada3805",
+      "sourcePath": "block-buffer",
+      "upstreamLicenseFile": "LICENSE-MIT",
+      "licenseSha256": "98181e7249d0c01737645ec982499ce99a0f07eb8f7d625b8840d799d10dbc01"
+    },
+    {
+      "crate": "cmov",
+      "version": "0.5.4",
+      "selectedLicense": "MIT",
+      "registry": "https://crates.io/crates/cmov/0.5.4",
+      "registryChecksum": "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a",
+      "sourceCommit": "5c7e4f9bb31af81bf766360e836b6d633b84dbff",
+      "sourcePath": "cmov",
+      "upstreamLicenseFile": "LICENSE-MIT",
+      "licenseSha256": "70c9d40f1f9545c3f133b8a67206e89da850f6468eed072281bb3701514114a9"
+    },
+    {
+      "crate": "crypto-common",
+      "version": "0.2.2",
+      "selectedLicense": "MIT",
+      "registry": "https://crates.io/crates/crypto-common/0.2.2",
+      "registryChecksum": "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453",
+      "sourceCommit": "93dee26c6bde3741a197f1c5f6b7baac277705f3",
+      "sourcePath": "crypto-common",
+      "upstreamLicenseFile": "LICENSE-MIT",
+      "licenseSha256": "d2e7ec5355c96eeade56b09187ceb48a6a30299da3ce7531a66d3d11405ab963"
+    },
+    {
+      "crate": "ctutils",
+      "version": "0.4.8",
+      "selectedLicense": "MIT",
+      "registry": "https://crates.io/crates/ctutils/0.4.8",
+      "registryChecksum": "261af4dc7a06ea8a527a8717d8cbba3417530d6ea14e1edb3de6b67806be474f",
+      "sourceCommit": "ddefdcacb3414980b5105a967a1413eaaf385541",
+      "sourcePath": "ctutils",
+      "upstreamLicenseFile": "LICENSE-MIT",
+      "licenseSha256": "91585c36e4fb9ab4ca0d3dfac5d66d3c0c62cc51f640a0e1196542daf2267eae"
+    },
+    {
+      "crate": "digest",
+      "version": "0.11.3",
+      "selectedLicense": "MIT",
+      "registry": "https://crates.io/crates/digest/0.11.3",
+      "registryChecksum": "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2",
+      "sourceCommit": "2fb9ed8922e244117040bb037a7d141a6a2b8228",
+      "sourcePath": "digest",
+      "upstreamLicenseFile": "LICENSE-MIT",
+      "licenseSha256": "af59cea35d7f5e2777a713b8d155d65efa2c339eb43f3c14e868c6ac8506edad"
+    },
+    {
+      "crate": "google-cloud-auth",
+      "version": "1.19.0",
+      "selectedLicense": "Apache-2.0",
+      "registry": "https://crates.io/crates/google-cloud-auth/1.19.0",
+      "registryChecksum": "76c32ec5fc751fadaad12f9d135ac1e2672d28fa84190319d654c99075699b22",
+      "sourceCommit": "e24ad834c5625ad15769f16f47c2f8a148848366",
+      "sourcePath": "src/auth",
+      "upstreamLicenseFile": "LICENSE",
+      "licenseSha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "upstreamLicenseURL": "https://raw.githubusercontent.com/googleapis/google-cloud-rust/e24ad834c5625ad15769f16f47c2f8a148848366/LICENSE"
+    },
+    {
+      "crate": "google-cloud-gax",
+      "version": "1.15.0",
+      "selectedLicense": "Apache-2.0",
+      "registry": "https://crates.io/crates/google-cloud-gax/1.15.0",
+      "registryChecksum": "fc64ee071c0d22cb68662b454f1bea5424506cafeaddc51260fbc585bac1d29d",
+      "sourceCommit": "373bb9cc698f45e1f63e41beef090924af2ac2a4",
+      "sourcePath": "src/gax",
+      "upstreamLicenseFile": "LICENSE",
+      "licenseSha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "upstreamLicenseURL": "https://raw.githubusercontent.com/googleapis/google-cloud-rust/373bb9cc698f45e1f63e41beef090924af2ac2a4/LICENSE"
+    },
+    {
+      "crate": "google-cloud-rpc",
+      "version": "1.6.0",
+      "selectedLicense": "Apache-2.0",
+      "registry": "https://crates.io/crates/google-cloud-rpc/1.6.0",
+      "registryChecksum": "e2162c08a89118130979ba261080e960e44cdcb2d6e2ab8ca9b1da245285d353",
+      "sourceCommit": "544a5d8f29117f2611aeadc4b3d30843710371e2",
+      "sourcePath": "src/generated/rpc/types",
+      "upstreamLicenseFile": "LICENSE",
+      "licenseSha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "upstreamLicenseURL": "https://raw.githubusercontent.com/googleapis/google-cloud-rust/544a5d8f29117f2611aeadc4b3d30843710371e2/LICENSE"
+    },
+    {
+      "crate": "google-cloud-wkt",
+      "version": "1.11.0",
+      "selectedLicense": "Apache-2.0",
+      "registry": "https://crates.io/crates/google-cloud-wkt/1.11.0",
+      "registryChecksum": "75d00ec306dbc2cf7adf222409ec22515c39308124e3d357ecb163ffa61172ba",
+      "sourceCommit": "e24ad834c5625ad15769f16f47c2f8a148848366",
+      "sourcePath": "src/wkt",
+      "upstreamLicenseFile": "LICENSE",
+      "licenseSha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "upstreamLicenseURL": "https://raw.githubusercontent.com/googleapis/google-cloud-rust/e24ad834c5625ad15769f16f47c2f8a148848366/LICENSE"
+    },
+    {
+      "crate": "hmac",
+      "version": "0.13.0",
+      "selectedLicense": "MIT",
+      "registry": "https://crates.io/crates/hmac/0.13.0",
+      "registryChecksum": "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f",
+      "sourceCommit": "0236c8eb50098dd7f277a71ab89caaeb1e7314df",
+      "sourcePath": "hmac",
+      "upstreamLicenseFile": "LICENSE-MIT",
+      "licenseSha256": "9e0dfd2dd4173a530e238cb6adb37aa78c34c6bc7444e0e10c1ab5d8881f63ba"
+    },
+    {
+      "crate": "hybrid-array",
+      "version": "0.4.15",
+      "selectedLicense": "MIT",
+      "registry": "https://crates.io/crates/hybrid-array/0.4.15",
+      "registryChecksum": "27f864f10dfb56725ce5ce5472bc52252c8f93a4ab86327122cebf62c5f59a17",
+      "sourceCommit": "09310c55b75e2cd408951c7e2e86dba16c63fc68",
+      "sourcePath": "",
+      "upstreamLicenseFile": "LICENSE-MIT",
+      "licenseSha256": "70c9d40f1f9545c3f133b8a67206e89da850f6468eed072281bb3701514114a9"
+    },
+    {
+      "crate": "pin-project",
+      "version": "1.2.0",
+      "selectedLicense": "MIT",
+      "registry": "https://crates.io/crates/pin-project/1.2.0",
+      "registryChecksum": "a6c2123f4708bbd422630a6dae7c03f678b1ce1f1c99e4c4b3beac69c8174cc9",
+      "sourceCommit": "f49edb9596fdf8bb09d48091755e522bb4a119be",
+      "sourcePath": "",
+      "upstreamLicenseFile": "LICENSE-MIT",
+      "licenseSha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "crate": "pin-project-internal",
+      "version": "1.2.0",
+      "selectedLicense": "MIT",
+      "registry": "https://crates.io/crates/pin-project-internal/1.2.0",
+      "registryChecksum": "358938fd6df944c1e44bb328b60fb275f13c804aac47ba26a1165d45a3f87756",
+      "sourceCommit": "f49edb9596fdf8bb09d48091755e522bb4a119be",
+      "sourcePath": "pin-project-internal",
+      "upstreamLicenseFile": "LICENSE-MIT",
+      "licenseSha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "crate": "serde_urlencoded",
+      "version": "0.7.1",
+      "selectedLicense": "MIT",
+      "registry": "https://crates.io/crates/serde_urlencoded/0.7.1",
+      "registryChecksum": "d3491c14715ca2294c4d6a88f15e84739788c1d030eed8c110436aafdaa2f3fd",
+      "sourceCommit": "d8bc15d16adf6b3ba6ae46d199d7109cf5079efa",
+      "sourcePath": "",
+      "upstreamLicenseFile": "LICENSE-MIT",
+      "licenseSha256": "b9eb266294324f672cbe945fe8f2e32f85024f0d61a1a7d14382cdde0ac44769"
+    },
+    {
+      "crate": "sha2",
+      "version": "0.11.3",
+      "selectedLicense": "MIT",
+      "registry": "https://crates.io/crates/sha2/0.11.3",
+      "registryChecksum": "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c",
+      "sourceCommit": "9efc7ca3478f4618751e7ad3391f86e774d753f1",
+      "sourcePath": "sha2",
+      "upstreamLicenseFile": "LICENSE-MIT",
+      "licenseSha256": "831e0f43ad0bf014c1c4fec5767aae470434c1d66d6e671be2d823e729063e25"
+    }
+  ]
+}

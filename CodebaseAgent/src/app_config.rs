@@ -648,7 +648,22 @@ impl ResolvedModel {
             .map_err(|error| Text::from(messages::config_model_invalid(error)));
         }
         if self.backend() == ServiceBackend::GoogleVertex {
-            return Err("Google Vertex request support is not available in this stage".into());
+            let location = self.service.vertex.as_ref().ok_or_else(|| {
+                Text::from(messages::config_model_invalid(
+                    "missing Vertex project or location",
+                ))
+            })?;
+            return codebase_agent::GeminiProviderConfig::vertex(
+                &self.service_id,
+                &self.model,
+                &location.project,
+                &location.location,
+                Duration::from_secs(self.connect_timeout_seconds),
+                Duration::from_secs(self.read_timeout_seconds),
+                self.max_output_tokens,
+            )
+            .map(codebase_agent::ProductionModelConfig::Gemini)
+            .map_err(|error| Text::from(messages::config_model_invalid(error)));
         }
         let auth = self.resolve_auth_text(credentials)?;
         let image_input = self.image_input_with_auth(&auth);
@@ -836,8 +851,10 @@ impl AppConfig {
                     ServiceBackend::GoogleVertex
                         if service.auth == Authentication::GoogleAdc
                             && service.vertex.as_ref().is_some_and(|v| {
-                                valid_google_resource(&v.project)
-                                    && valid_google_resource(&v.location)
+                                codebase_agent::GeminiProviderConfig::validate_vertex_route(
+                                    &v.project,
+                                    &v.location,
+                                )
                             }) => {}
                     _ => {
                         return Err(

@@ -1,6 +1,15 @@
 // Authored settings UI only. Never translate provider data, names, paths or diagnostics.
 import { translate } from "./i18n";
 export const settingsCatalog: Record<string, [string, string]> = {
+  保存接入: ["Save connection", "儲存接入"],
+  "Vertex AI 接入已保存。首次请求时使用标准 ADC。": [
+    "Vertex AI connection saved. Standard ADC is used on the first request.",
+    "Vertex AI 接入已儲存。首次請求時使用標準 ADC。",
+  ],
+  "本机需要先配置应用默认凭据。如果使用 gcloud，可在终端运行：": [
+    "Set up Application Default Credentials on this computer first. If you use gcloud, run in your terminal:",
+    "本機需要先設定應用程式預設憑據。若使用 gcloud，可在終端機執行：",
+  ],
   "Google 模型目录暂不可用。已保存的模型仍保留，可稍后重试或手动添加模型 ID。":
     [
       "Google’s model directory is unavailable. Saved models are retained; retry later or add a model ID manually.",

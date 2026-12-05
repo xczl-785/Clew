@@ -87,6 +87,74 @@ async fn preparation_runs_once_per_turn_and_keeps_internal_steps_frozen() {
     );
 }
 
+// A credential worker must not survive a terminal or dropped Task just
+// because the Agent retains its model while the session is idle.
+#[tokio::test]
+async fn model_sampling_scope_follows_task_lifetime_not_agent_lifetime() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Scope(Arc<AtomicUsize>);
+    impl Drop for Scope {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    struct ScopedModel {
+        active: Arc<AtomicUsize>,
+        samples: usize,
+    }
+    impl Model for ScopedModel {
+        fn sampling_scope(&self) -> Option<Box<dyn Send>> {
+            assert_eq!(self.active.fetch_add(1, Ordering::SeqCst), 0);
+            Some(Box::new(Scope(self.active.clone())))
+        }
+        async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
+            assert_eq!(self.active.load(Ordering::SeqCst), 1);
+            self.samples += 1;
+            match self.samples {
+                1 => Ok(ModelResponse::tool_call(crate::ToolCallIntent::new(
+                    ProviderCallId::new("step-call"),
+                    "echo",
+                    "{}",
+                ))),
+                2 => Ok(ModelResponse::final_text("done")),
+                3 => Err(ModelError::new(ModelErrorKind::RequestRejected, "fixture")),
+                _ => std::future::pending().await,
+            }
+        }
+    }
+    let active = Arc::new(AtomicUsize::new(0));
+    let mut agent = Agent::with_tool_executor(
+        ScopedModel {
+            active: active.clone(),
+            samples: 0,
+        },
+        crate::ScriptedTool::respond_with(crate::ToolResult::success("worked")),
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
+        SessionIdentity::new("scope-thread", "scope-session").unwrap(),
+    );
+    assert_eq!(agent.run_turn("steps").await.unwrap().content(), "done");
+    assert_eq!(active.load(Ordering::SeqCst), 0);
+    assert!(agent.run_turn("failure").await.is_err());
+    assert_eq!(active.load(Ordering::SeqCst), 0);
+    let cancellation = TurnCancellation::new();
+    let stop = cancellation.clone();
+    let exercise = agent.run_turn_with_cancellation("cancel", &cancellation);
+    let (result, ()) = tokio::join!(exercise, async {
+        while active.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        stop.cancel();
+    });
+    assert!(matches!(result, Err(TurnError::Cancelled)));
+    assert_eq!(active.load(Ordering::SeqCst), 0);
+
+    let mut abandoned = Box::pin(agent.run_turn("abandon future"));
+    assert!(futures::poll!(abandoned.as_mut()).is_pending());
+    assert_eq!(active.load(Ordering::SeqCst), 1);
+    drop(abandoned);
+    assert_eq!(active.load(Ordering::SeqCst), 0);
+}
+
 #[tokio::test]
 async fn mapped_tools_preserve_the_preparation_and_unchanged_result_reuses_model() {
     let calls = Arc::new(Mutex::new(Vec::new()));

@@ -189,6 +189,7 @@ fn providers() -> Vec<Value> {
         GlmSdk,
         MinimaxSdk,
         GeminiDeveloper,
+        GoogleVertex,
     ]
     .into_iter()
     .map(|backend| {
@@ -202,7 +203,11 @@ fn providers() -> Vec<Value> {
         };
         json!({
             "backend":backend,"label":backend.label(),
-            "baseUrl":if backend == GeminiDeveloper { "https://generativelanguage.googleapis.com/v1beta/" } else { backend.provider().map_or("", |provider| provider.endpoint()) },
+            "baseUrl":match backend {
+                GeminiDeveloper => "https://generativelanguage.googleapis.com/v1beta/",
+                GoogleVertex => "https://aiplatform.googleapis.com/v1/",
+                _ => backend.provider().map_or("", |provider| provider.endpoint()),
+            },
             "authKind":if backend == GoogleVertex { "google_adc" } else { "key" },
             "catalogAvailable":backend != GoogleVertex,
             "protocols":protocols,
@@ -223,6 +228,9 @@ fn snapshot(store: &ConfigStore, state: &ConfigSnapshot) -> Reply {
             let connected = match service.auth {
                 Authentication::SiwcAccount { .. } => credential_status == CredentialStatus::SiwcReady,
                 Authentication::None => service.backend == ServiceBackend::Custom && safe_endpoint,
+                // Compatibility field: this permits selecting the local configuration.
+                // ADC existence and authorization are not observed by settings.
+                Authentication::GoogleAdc => credential_status == CredentialStatus::AdcConfigured,
                 _ => true,
             };
             json!({
@@ -766,8 +774,13 @@ pub(super) async fn service_action(
         return Err("invalid_model_setup");
     }
     let custom = service.backend.is_custom();
-    if matches!(action, ServiceAction::Refresh) && !eligible_destination(service.effective_url()) {
-        return Err("probe_destination");
+    if matches!(action, ServiceAction::Refresh) {
+        if service.backend == ServiceBackend::GoogleVertex {
+            return Err(crate::model_catalog::vertex_catalog_unavailable().code);
+        }
+        if !eligible_destination(service.effective_url()) {
+            return Err("probe_destination");
+        }
     }
     let command = match action {
         ServiceAction::Refresh => Command::DiscoverService(id.to_owned()),

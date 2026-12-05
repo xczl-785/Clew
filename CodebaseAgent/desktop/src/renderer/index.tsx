@@ -1388,14 +1388,7 @@ function Conversation({
                       : ""}
                   </p>
                   {s.failureKind === "siwc_usage_limit" && <ManageSiwcUsage />}
-                  {s.failureService &&
-                  [
-                    "google_authentication",
-                    "google_permission",
-                    "google_api_disabled",
-                    "google_project_or_billing",
-                    "google_model_or_location",
-                  ].includes(s.failureKind ?? "") ? (
+                  {s.failureService ? (
                     <button
                       className="link"
                       type="button"

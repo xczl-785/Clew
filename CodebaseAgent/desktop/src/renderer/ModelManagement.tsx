@@ -180,7 +180,7 @@ function ServiceEditor({
     service?.vertex?.location ?? "global",
   );
   const needsKey = !isVertex && simple && (!service || !connected(service));
-  const showKey = needsKey || credential === "key";
+  const showKey = !isVertex && (needsKey || credential === "key");
   const duplicateName =
     simple &&
     !!name.trim() &&
@@ -227,7 +227,9 @@ function ServiceEditor({
     };
     const result = await run(
       () => window.cba.saveModelService(projectId, version, draft),
-      st(service ? "服务配置已保存。" : "服务已接入。"),
+      isVertex
+        ? st("Vertex AI 接入已保存。首次请求时使用标准 ADC。")
+        : st(service ? "服务配置已保存。" : "服务已接入。"),
       (error) => {
         if (errorCode(error) === "version_conflict") setConflict(true);
         setFeedback(issue(error));
@@ -287,6 +289,7 @@ function ServiceEditor({
               {st("资源项目 ID")}
               <input
                 required
+                maxLength={128}
                 value={vertexProject}
                 onChange={(e) => setVertexProject(e.target.value)}
                 autoComplete="off"
@@ -296,6 +299,7 @@ function ServiceEditor({
               {st("位置")}
               <input
                 required
+                maxLength={128}
                 value={vertexLocation}
                 onChange={(e) => setVertexLocation(e.target.value)}
                 autoComplete="off"
@@ -305,6 +309,12 @@ function ServiceEditor({
               {st(
                 "使用标准 Google ADC。保存仅保存项目与位置，不验证远端权限；不会修改本机 ADC。",
               )}
+            </p>
+            <p className="model-help">
+              {st(
+                "本机需要先配置应用默认凭据。如果使用 gcloud，可在终端运行：",
+              )}{" "}
+              <code>gcloud auth application-default login</code>
             </p>
           </>
         ) : null}
@@ -382,9 +392,11 @@ function ServiceEditor({
           >
             {busy
               ? st("处理中…")
-              : service
-                ? st("保存连接设置")
-                : st("连接服务")}
+              : isVertex
+                ? st("保存接入")
+                : service
+                  ? st("保存连接设置")
+                  : st("连接服务")}
           </button>
         </div>
       </fieldset>
@@ -1699,6 +1711,12 @@ export function ModelManagement({
           </>
         }
       >
+        {service?.vertex ? (
+          <p className="model-service-note">
+            {st("资源项目 ID")}: {service.vertex.project} · {st("位置")}:{" "}
+            {service.vertex.location}
+          </p>
+        ) : null}
         {service?.catalogLoading ? (
           <p className="model-service-note" role="status">
             {st("正在读取模型列表…")}

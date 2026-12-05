@@ -71,3 +71,11 @@ diagnostics-google-request = Google 拒绝了请求格式或参数
 diagnostics-google-blocked = Google 拦截了本次响应，对话轮未完成
 
 diagnostics-google-incomplete = Google 没有返回完整响应
+
+diagnostics-vertex-adc-missing = 未找到标准 Google ADC 来源，请为 Vertex AI 配置应用默认凭据
+
+diagnostics-vertex-adc-invalid = 标准 Google 凭据来源无效或不受支持，请检查应用默认凭据
+
+diagnostics-vertex-adc-token = Google ADC 未能提供访问令牌，请检查应用默认凭据
+
+diagnostics-vertex-adc-retry = Google ADC 暂时无法刷新令牌，认证服务恢复后可重试

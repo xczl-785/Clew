@@ -71,3 +71,11 @@ diagnostics-google-request = Google 拒絕了請求格式或參數
 diagnostics-google-blocked = Google 封鎖了這次回應，對話輪未完成
 
 diagnostics-google-incomplete = Google 沒有傳回完整回應
+
+diagnostics-vertex-adc-missing = 找不到標準 Google ADC 來源，請為 Vertex AI 設定應用程式預設憑據
+
+diagnostics-vertex-adc-invalid = 標準 Google 憑據來源無效或不支援，請檢查應用程式預設憑據
+
+diagnostics-vertex-adc-token = Google ADC 無法提供存取權杖，請檢查應用程式預設憑據
+
+diagnostics-vertex-adc-retry = Google ADC 暫時無法更新權杖，驗證服務恢復後可重試

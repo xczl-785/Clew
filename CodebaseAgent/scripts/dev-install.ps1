@@ -101,7 +101,7 @@ try {
         foreach ($notice in $patchNotices) {
             [IO.File]::Copy((Join-Path $patchRoot $notice), (Join-Path $patchNoticeDestination $notice), $true)
         }
-        foreach ($webDependency in @('rmcp', 'sse-stream', 'notify', 'png', 'user-images')) {
+        foreach ($webDependency in @('rmcp', 'sse-stream', 'notify', 'png', 'user-images', 'google-cloud-auth')) {
             $webNoticeDestination = Join-Path $binDir ('licenses/' + $webDependency)
             [IO.Directory]::CreateDirectory($webNoticeDestination) | Out-Null
             Get-ChildItem -LiteralPath (Join-Path $sourceRoot ('licenses/' + $webDependency)) -File | ForEach-Object {

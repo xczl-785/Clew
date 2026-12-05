@@ -198,3 +198,6 @@ provider-google-model = Model ID (optional; can be added after saving)
 provider-google-local-save = Save is local only. Enter an official model ID to register it; no default is selected.
 provider-google-reference = Official reference: { $model } · { $url } · not an access guarantee
 provider-google-hint = Tab fields · Enter save locally · F5 explicitly read Developer models · Esc back
+provider-vertex-hint = Tab fields · Enter save locally · Esc back
+provider-vertex-local-save = Standard Google ADC; saving does not test access or modify credentials.
+provider-vertex-disconnect = This does not remove local Google ADC.

@@ -203,6 +203,7 @@ impl Configuration {
         for backend in [
             ServiceBackend::ChatgptSiwc,
             ServiceBackend::GeminiDeveloper,
+            ServiceBackend::GoogleVertex,
             ServiceBackend::OpenaiSdk,
             ServiceBackend::DeepseekSdk,
             ServiceBackend::MimoApiSdk,
@@ -372,7 +373,7 @@ impl Configuration {
             });
         }
         let profiles = self.profiles(&id);
-        self.status = messages::provider_delete_confirm(
+        let confirmation = messages::provider_delete_confirm(
             profiles
                 .iter()
                 .map(|(_, name)| name.as_str())
@@ -381,6 +382,14 @@ impl Configuration {
             profiles.len() as u64,
         )
         .into();
+        self.status = if row.backend == ServiceBackend::GoogleVertex {
+            Text::Lines(vec![
+                confirmation,
+                messages::provider_vertex_disconnect().into(),
+            ])
+        } else {
+            confirmation
+        };
         self.feedback_scroll = 0;
         self.page = Page::DisconnectService {
             service: id,
@@ -786,6 +795,7 @@ impl Configuration {
             Page::Form(form) if form.custom() => {
                 (locale.format(&messages::provider_custom_title()), 88, 28)
             }
+            Page::Form(form) if form.google() => (form.service.backend.label().to_owned(), 88, 18),
             Page::Form(_) => ("API key".to_owned(), 68, 10),
         }
     }
@@ -885,6 +895,11 @@ impl Configuration {
                                         self.view.document.as_ref()?.models.services.get(id)
                                     });
                                     match service {
+                                        Some(service)
+                                            if service.backend == ServiceBackend::GoogleVertex =>
+                                        {
+                                            String::new()
+                                        }
                                         Some(service)
                                             if service.backend != ServiceBackend::Custom
                                                 && matches!(service.auth, Authentication::None) =>
@@ -1018,6 +1033,7 @@ impl Configuration {
                 locale.format(&messages::management_custom_edit_hint())
             }
             Page::Form(form) if form.custom() => locale.format(&messages::provider_custom_hint()),
+            Page::Form(form) if form.vertex() => locale.format(&messages::provider_vertex_hint()),
             Page::Form(form) if form.google() => locale.format(&messages::provider_google_hint()),
             Page::Form(_) => locale.format(&messages::provider_submit_hint()),
             _ => locale.format(&messages::provider_edit_hint()),
@@ -1549,8 +1565,12 @@ impl Form {
             let line = fields.len() * 2;
             if line >= offset && line - offset < area.height as usize {
                 frame.render_widget(
-                    Paragraph::new(locale.format(&messages::provider_google_local_save()))
-                        .style(Style::default().fg(theme::MUTED)),
+                    Paragraph::new(locale.format(&if self.vertex() {
+                        messages::provider_vertex_local_save()
+                    } else {
+                        messages::provider_google_local_save()
+                    }))
+                    .style(Style::default().fg(theme::MUTED)),
                     Rect::new(area.x, area.y + (line - offset) as u16, area.width, 1),
                 );
             }
@@ -1857,6 +1877,18 @@ mod tests {
     }
     #[test]
     fn google_vertex_form_uses_project_location_and_never_a_key() {
+        let mut config = Configuration::new(view());
+        config.paste("Vertex");
+        assert_eq!(config.providers().len(), 1);
+        assert!(config.providers()[0].backend == ServiceBackend::GoogleVertex);
+        config.open();
+        let screen = text(&draw(&mut config, 120, 24));
+        let (title, _, height) = config.presentation();
+        assert_eq!(title, ServiceBackend::GoogleVertex.label());
+        assert!(height >= 18);
+        assert!(screen.contains("标准 Google ADC"));
+        assert!(!screen.contains("F5"));
+        assert!(matches!(config.key(key(KeyCode::F(5))), Action::Continue));
         let mut form = Form::new(
             &view(),
             None,

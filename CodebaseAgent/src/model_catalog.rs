@@ -21,6 +21,9 @@ pub(crate) struct CatalogScope {
 }
 impl CatalogScope {
     pub fn of(service: &ServiceSettings, credentials: &impl CredentialStore) -> Result<Self, Text> {
+        if service.backend == ServiceBackend::GoogleVertex {
+            return Err(vertex_catalog_unavailable().text);
+        }
         Ok(Self {
             backend: service.backend,
             endpoint: service.effective_url().to_owned(),
@@ -45,6 +48,13 @@ impl CatalogScope {
         Ok(scope)
     }
 }
+pub(crate) fn vertex_catalog_unavailable() -> RequestFailure {
+    RequestFailure::new(
+        "Vertex uses official model references or an exact model ID; no project-entitlement catalog is queried",
+        "catalog_not_available",
+    )
+}
+
 /// Offline references are suggestions, not discovery, entitlement or default selection.
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -551,10 +561,7 @@ async fn fetch_inner(
 ) -> Result<Vec<CatalogModel>, RequestFailure> {
     let context = AccessContext::new(scope.backend, &scope.endpoint);
     if scope.backend == ServiceBackend::GoogleVertex {
-        return Err(RequestFailure::new(
-            "Vertex uses official model references or an exact model ID; no project-entitlement catalog is queried",
-            "catalog_not_available",
-        ));
+        return Err(vertex_catalog_unavailable());
     }
     if scope.backend == ServiceBackend::GeminiDeveloper {
         if scope.endpoint != "https://generativelanguage.googleapis.com/v1beta/" {

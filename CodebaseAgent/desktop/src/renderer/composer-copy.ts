@@ -2,6 +2,36 @@
 import { tr, translate } from "./i18n";
 
 const copy: Record<string, readonly [string, string]> = {
+  "找不到或无法读取标准 Google ADC。请先配置应用默认凭据；仅登录 gcloud 账号不等于设置 ADC。":
+    [
+      "Standard Google ADC could not be found or read. Set up Application Default Credentials first; signing in to gcloud alone does not set up ADC.",
+      "找不到或無法讀取標準 Google ADC。請先設定應用程式預設憑據；只登入 gcloud 帳號不等於設定 ADC。",
+    ],
+  "标准 Google ADC 的格式或必需信息无效。请修复或重建标准 ADC 后再发送。": [
+    "Standard Google ADC has an invalid format or missing required information. Repair or recreate ADC before sending again.",
+    "標準 Google ADC 的格式或必要資訊無效。請修復或重建標準 ADC 後再傳送。",
+  ],
+  "当前 ADC 凭据类型不受支持。请按 Google 指南配置支持的标准 ADC。": [
+    "This ADC credential type is not supported. Set up a supported standard ADC source using Google’s guide.",
+    "目前的 ADC 憑據類型不受支援。請依 Google 指南設定受支援的標準 ADC。",
+  ],
+  "无法用标准 Google ADC 获取访问令牌。请检查 ADC 授权或重新配置标准 ADC。": [
+    "Could not get an access token using standard Google ADC. Check or renew standard ADC authorization.",
+    "無法以標準 Google ADC 取得存取權杖。請檢查 ADC 授權或重新設定標準 ADC。",
+  ],
+  "暂时无法取得 Google ADC 令牌。请检查网络，稍后再发送；这不等于凭据失效。": [
+    "A Google ADC token was temporarily unavailable. Check the network and try later; this does not mean the credentials are invalid.",
+    "暫時無法取得 Google ADC 權杖。請檢查網路，稍後再傳送；這不等於憑據失效。",
+  ],
+  "未能准备 Vertex AI 请求凭据，本次生成请求未发送。": [
+    "Could not prepare Vertex AI request credentials. The generation request was not sent.",
+    "未能準備 Vertex AI 請求憑據，本次生成請求未傳送。",
+  ],
+  "未能取得本轮认证状态。请检查本轮已有结果后再继续。": [
+    "Authentication state for this turn was unavailable. Check this turn’s existing results before continuing.",
+    "未能取得本輪認證狀態。請檢查本輪既有結果後再繼續。",
+  ],
+
   "Google 未接受当前凭据。请检查此接入的密钥或标准 ADC，再重新发送。": [
     "Google did not accept these credentials. Check this connection’s key or standard ADC before sending again.",
     "Google 未接受目前憑據。請檢查此接入的金鑰或標準 ADC，再重新傳送。",

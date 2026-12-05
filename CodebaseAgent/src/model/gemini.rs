@@ -47,6 +47,10 @@ pub enum GeminiFailureReason {
 /// renew, but the owner must not reselect identity during a running Turn.
 pub trait GeminiHeaders: Send + Sync {
     fn headers(&self) -> BoxFuture<'_, Result<HeaderMap, ModelError>>;
+
+    fn sampling_scope(&self) -> Option<Box<dyn Send>> {
+        None
+    }
 }
 
 pub struct GeminiModel {
@@ -68,11 +72,7 @@ impl GeminiModelConfig {
             return Err(rejected("invalid Gemini model configuration"));
         }
         if let GeminiRoute::Vertex { project, location } = &self.route
-            && (!route_segment(project)
-                || location.is_empty()
-                || !location
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+            && !valid_vertex_route(project, location)
         {
             return Err(rejected("invalid Vertex project or location"));
         }
@@ -139,6 +139,17 @@ impl GeminiModelConfig {
             }
         })
     }
+}
+
+pub(super) fn valid_vertex_route(project: &str, location: &str) -> bool {
+    route_segment(project)
+        && !location.is_empty()
+        && location.len() + "-aiplatform".len() <= 63
+        && !location.starts_with('-')
+        && !location.ends_with('-')
+        && location
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 fn route_segment(value: &str) -> bool {
@@ -247,6 +258,10 @@ impl GeminiModel {
 }
 
 impl Model for GeminiModel {
+    fn sampling_scope(&self) -> Option<Box<dyn Send>> {
+        self.headers.sampling_scope()
+    }
+
     fn project_rule_projection_scope(&self) -> Option<String> {
         Some(self.config.replay_scope.clone())
     }

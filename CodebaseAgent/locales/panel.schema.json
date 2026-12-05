@@ -904,5 +904,20 @@
     },
     "context": "Official model suggestion not entitlement",
     "max_columns": null
+  },
+  "provider-vertex-hint": {
+    "args": {},
+    "context": "Vertex configuration",
+    "max_columns": null
+  },
+  "provider-vertex-local-save": {
+    "args": {},
+    "context": "Vertex configuration",
+    "max_columns": null
+  },
+  "provider-vertex-disconnect": {
+    "args": {},
+    "context": "Vertex configuration",
+    "max_columns": null
   }
 }

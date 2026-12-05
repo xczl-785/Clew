@@ -13,11 +13,13 @@ mod chat_wire;
 mod configured;
 mod gemini;
 mod gemini_provider;
+mod vertex_adc;
 pub use gemini::{
     GeminiFailureReason, GeminiHeaders, GeminiModel, GeminiModelConfig, GeminiRoute,
     gemini_request_error,
 };
 pub use gemini_provider::GeminiProviderConfig;
+pub use vertex_adc::{VertexAdcCredentials, VertexAdcError};
 mod image_capabilities;
 pub use image_capabilities::{ImageCapabilities, ImageInputFormats};
 mod failure_facts;
@@ -861,6 +863,12 @@ fn hash_project_rule_route(
 }
 
 pub trait Model {
+    /// Optional owned lifetime for resources usable only during an active Task
+    /// (including its retries and tool follow-ups). Dropped on every exit.
+    fn sampling_scope(&self) -> Option<Box<dyn Send>> {
+        None
+    }
+
     /// Opaque identity of the selected request route. Absence is not evidence
     /// that a rule projection from a previous session is reusable.
     fn project_rule_projection_scope(&self) -> Option<String> {
@@ -963,6 +971,11 @@ impl ModelError {
                 event = "model_transport_failure",
                 stage = "http",
                 status_code = status
+            ),
+            Some(ModelFailureFacts::VertexAdc(reason)) => tracing::warn!(
+                event = "model_transport_failure",
+                stage = "vertex_adc",
+                reason = reason.code()
             ),
             Some(ModelFailureFacts::Gemini { status, reason }) => tracing::warn!(
                 event = "model_transport_failure",

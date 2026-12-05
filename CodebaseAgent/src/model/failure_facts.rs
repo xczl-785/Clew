@@ -6,6 +6,7 @@ pub enum ModelFailureFacts {
     SiwcUsageUnavailable,
     SiwcServiceError,
     HttpStatus(u16),
+    VertexAdc(super::VertexAdcError),
     Gemini {
         status: Option<u16>,
         reason: super::GeminiFailureReason,

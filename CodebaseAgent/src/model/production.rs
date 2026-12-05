@@ -1423,6 +1423,15 @@ impl ProductionModelConfig {
         }
     }
 
+    /// Auxiliary samples must not rediscover another identity after the
+    /// completed Task releases a standard ADC lease.
+    pub fn can_reopen_captured_identity(&self) -> bool {
+        match self {
+            Self::Gemini(config) => config.can_reopen_captured_identity(),
+            _ => true,
+        }
+    }
+
     pub fn model_name(&self) -> &str {
         match self {
             Self::Custom(config) => config.model_name(),
@@ -1481,6 +1490,13 @@ impl ProductionModel {
     }
 }
 impl Model for ProductionModel {
+    fn sampling_scope(&self) -> Option<Box<dyn Send>> {
+        match self {
+            Self::Gemini(Ok(model)) => model.sampling_scope(),
+            _ => None,
+        }
+    }
+
     fn project_rule_projection_scope(&self) -> Option<String> {
         match self {
             Self::Custom(model) => model.project_rule_projection_scope(),

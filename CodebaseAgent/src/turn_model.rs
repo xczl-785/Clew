@@ -137,9 +137,12 @@ pub(crate) fn resolve_downshift_source(
         .ok()?
         .with_config_source(path);
     let model = crate::apply_debug_model(model, debug_compact);
-    // SIWC may need to refresh/renew a protected account session. That is
-    // deliberately not part of the automatic, single-call API-key path.
-    if model.backend() == crate::app_config::ServiceBackend::ChatgptSiwc {
+    // This automatic old-route path has no durable credential, project, or
+    // location identity. Do not repurpose a Google connection for a background
+    // summary on the strength of a restored profile ID.
+    if model.backend() == crate::app_config::ServiceBackend::ChatgptSiwc
+        || model.backend().is_google()
+    {
         return None;
     }
     let validated = ModelSnapshot::prepare_with_credentials(model, credentials).ok()?;
@@ -251,6 +254,54 @@ mod tests {
             resolve(None).is_none(),
             "missing prior profile cannot fall back to the default"
         );
+    }
+
+    #[test]
+    fn native_google_is_not_an_implicit_previous_model_for_downshift() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.json");
+        let keys = Keys(Mutex::new("synthetic-key".to_owned()));
+        let mut doc = json!({"models":{"services":{
+            "native":{"backend":"gemini_developer","auth":{"type":"local_credential","reference":"test-key"}},
+            "selected":{"base_url":"http://127.0.0.1:9/v1","auth":{"type":"none"}}
+        },"profiles":{
+            "old":{"service":"native","model":"fixture","protocol":"gemini_generate_content",
+                "reasoning":{"mode":"service_default"},"context_window_tokens":65536,
+                "max_output_tokens":1024,"output_reserve_tokens":1024,"compact_threshold_tokens":49152},
+            "new":{"service":"selected","model":"fixture","context_window_tokens":8192,
+                "max_output_tokens":1024,"output_reserve_tokens":1024,"compact_threshold_tokens":4096}
+        }}});
+        for service in [
+            doc["models"]["services"]["native"].clone(),
+            json!({"backend":"google_vertex","auth":{"type":"google_adc"},
+                "vertex":{"project":"different-project","location":"us-central1"}}),
+        ] {
+            doc["models"]["services"]["native"] = service;
+            std::fs::write(&path, doc.to_string()).unwrap();
+            let settings = read_settings(&path).unwrap();
+            let old = settings.resolve_model(Some("old")).unwrap();
+            let selected = ModelSnapshot::prepare_with_credentials(
+                settings.resolve_model(Some("new")).unwrap(),
+                &keys,
+            )
+            .unwrap();
+            let previous = codebase_agent::SampledModelContext {
+                model: codebase_agent::subagent_catalog::SavedModelIdentity {
+                    profile_name: old.profile_name,
+                    service_id: old.service_id,
+                    model: old.model,
+                    protocol: codebase_agent::ModelProtocol::GeminiGenerateContent,
+                    reasoning: old.reasoning,
+                },
+                input_capacity: 64512,
+            };
+            assert!(
+                resolve_downshift_source(
+                    &path, &previous, &selected, None, &settings, false, &keys
+                )
+                .is_none()
+            );
+        }
     }
 
     #[test]

@@ -1,6 +1,8 @@
 //! Application-owned explanations from bounded facts and explicit access context.
 use crate::app_config::{ResolvedModel, ServiceBackend};
-use codebase_agent::{GeminiFailureReason, ModelErrorKind, ModelFailureFacts, ModelTransportKind};
+use codebase_agent::{
+    GeminiFailureReason, ModelErrorKind, ModelFailureFacts, ModelTransportKind, VertexAdcError,
+};
 
 /// Bounded application feedback. Desktop receives only this fixed code, never
 /// the localized message or any remote error payload. TUI keeps its rich text.
@@ -22,6 +24,7 @@ impl RequestFailure {
         facts: Option<ModelFailureFacts>,
     ) -> Self {
         let code = match facts {
+            Some(ModelFailureFacts::VertexAdc(reason)) => reason.code(),
             Some(ModelFailureFacts::Gemini { reason, .. }) => {
                 google_failure_code(reason).unwrap_or("model_access_failed")
             }
@@ -170,6 +173,17 @@ pub(crate) fn failure_message(
         Some(ModelFailureFacts::SiwcUsageLimitExceeded) => messages::diagnostics_usage_limit(),
         Some(ModelFailureFacts::SiwcUsageUnavailable) => messages::diagnostics_usage_unavailable(),
         Some(ModelFailureFacts::SiwcServiceError) => messages::diagnostics_service_error(),
+        Some(ModelFailureFacts::VertexAdc(reason)) => match reason {
+            VertexAdcError::SourceUnavailable => messages::diagnostics_vertex_adc_missing(),
+            VertexAdcError::InvalidSource | VertexAdcError::UnsupportedSource => {
+                messages::diagnostics_vertex_adc_invalid()
+            }
+            VertexAdcError::TokenUnavailable => messages::diagnostics_vertex_adc_token(),
+            VertexAdcError::TokenTemporarilyUnavailable => messages::diagnostics_vertex_adc_retry(),
+            VertexAdcError::InvalidHeaders | VertexAdcError::LeaseUnavailable => {
+                messages::diagnostics_invalid_response()
+            }
+        },
         Some(ModelFailureFacts::Gemini { status, reason }) => {
             use GeminiFailureReason::*;
             let explanation = match reason {

@@ -460,6 +460,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
             self.token_anchor = None;
             model_replaced = true;
         }
+        let _sampling_scope = self.model.sampling_scope();
         // Freeze once at the Task boundary. Retry, tool follow-ups and compaction
         // in the same Task cannot observe a mid-turn edit. A failed refresh
         // rejects the pending input rather than sampling stale guidance.

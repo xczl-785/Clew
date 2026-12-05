@@ -106,7 +106,9 @@ try {
           baseUrl: p.baseUrl,
           authKind: backend === "google_vertex" ? "google_adc" : "protected",
           credentialStatus:
-            backend === "google_vertex" ? "unverified" : "protected_configured",
+            backend === "google_vertex"
+              ? "adc_configured"
+              : "protected_configured",
           connected: true,
           visible: true,
           probeAvailable: false,
@@ -136,7 +138,8 @@ try {
           displayName: d.displayName,
           backend: services.find((s) => s.id === d.serviceId).backend,
           protocol: d.protocol,
-          credentialStatus: "protected_configured",
+          credentialStatus: services.find((s) => s.id === d.serviceId)
+            .credentialStatus,
           visible: true,
           contextWindowTokens: 64000,
           maxOutputTokens: 8192,
@@ -237,6 +240,31 @@ try {
     await vertex.locator('[data-testid="protected-key-field"]').count(),
     0,
   );
+  assert.equal(
+    await vertex
+      .getByText("gcloud auth application-default login", { exact: true })
+      .count(),
+    1,
+  );
+  assert.equal(
+    await vertex.getByRole("textbox").count(),
+    3,
+    "name, resource project, and location only",
+  );
+  const beforeVertex = await page.evaluate(() => window.fixture.calls.length);
+  await vertex.getByTestId("model-service-save").click();
+  assert.equal(
+    await page.evaluate(() => window.fixture.calls.length),
+    beforeVertex,
+    "resource project is required",
+  );
+  if (output) {
+    await fs.mkdir(output, { recursive: true });
+    await page.screenshot({
+      path: path.join(output, "vertex-adc-form.png"),
+      fullPage: true,
+    });
+  }
   await vertex.getByLabel("接入名称").fill("Vertex fixture");
   await vertex.getByLabel("资源项目 ID").fill("fixture-project");
   await vertex.getByTestId("model-service-save").click();
@@ -248,6 +276,15 @@ try {
     location: "global",
   });
   assert.equal(vs.d.auth.kind, "google_adc");
+  assert.equal(
+    await page.evaluate(() => window.fixture.calls.length),
+    beforeVertex + 1,
+    "save does not read discovery or invoke generation",
+  );
+  const savedVertex = page.locator('[data-service="service-1"]');
+  await savedVertex
+    .getByText("资源项目 ID: fixture-project · 位置: global")
+    .waitFor();
   await page
     .locator('[data-service="service-1"]')
     .getByRole("button", { name: "查看模型" })
@@ -278,6 +315,47 @@ try {
       fullPage: true,
     });
   }
+  await vg
+    .getByRole("button", { name: "添加模型", exact: true })
+    .first()
+    .click();
+  await dialog
+    .getByLabel("模型 ID", { exact: true })
+    .fill("exact-vertex-model-id");
+  await dialog.getByRole("button", { name: "保存模型", exact: true }).click();
+  await vg.getByText("exact-vertex-model-id", { exact: true }).waitFor();
+  const va = (await page.evaluate(() => window.fixture.calls))
+    .filter((c) => c.op === "add")
+    .at(-1);
+  assert.equal(va.d.serviceId, "service-1");
+  assert.equal(va.d.model, "exact-vertex-model-id");
+  assert.equal(va.d.makeDefault, false);
+  await page.evaluate(() => window.renderFixture("service-1"));
+  await savedVertex.getByLabel("资源项目 ID").waitFor();
+  assert.equal(
+    await savedVertex.getByLabel("位置", { exact: true }).inputValue(),
+    "global",
+  );
+  assert.equal(
+    await page
+      .locator('[data-service="service-0"] [data-testid="model-service-form"]')
+      .count(),
+    0,
+  );
+  await savedVertex.getByLabel("位置", { exact: true }).fill("us-central1");
+  await savedVertex.getByTestId("model-service-save").click();
+  await savedVertex
+    .getByText("资源项目 ID: fixture-project · 位置: us-central1")
+    .waitFor();
+  await savedVertex.getByRole("button", { name: "断开", exact: true }).click();
+  await savedVertex.waitFor({ state: "detached" });
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.fixture.snapshot().profiles.map((p) => p.service),
+    ),
+    ["service-0"],
+    "disconnect preserves Developer profiles",
+  );
   await page.evaluate(() => window.renderFixture("service-0"));
   await page
     .locator('[data-service="service-0"]')

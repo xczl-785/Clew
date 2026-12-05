@@ -1896,15 +1896,18 @@ fn completed_with_model_preparation(
     let mut event = completed(completion);
     if preparation_failed {
         event["failure_kind"] = json!("model_configuration_unavailable");
-    } else if event["failure_kind"]
-        .as_str()
-        .is_some_and(|kind| kind.starts_with("google_"))
+    } else if let Some(kind) = event["failure_kind"].as_str()
+        && (kind.starts_with("google_") || kind.starts_with("vertex_adc_"))
         && let Some(turn_model) = turn_model
     {
         // Only the actual attempted service can be reopened for repair. A
         // picker change or a different pane must not rebind this turn failure.
         let snapshot = turn_model.snapshot.lock().unwrap();
-        if snapshot.model.backend().is_google() {
+        let backend = snapshot.model.backend();
+        if (kind.starts_with("google_") && backend.is_google())
+            || (kind.starts_with("vertex_adc_")
+                && backend == crate::app_config::ServiceBackend::GoogleVertex)
+        {
             event["failure_service"] = json!(snapshot.model.service_id);
         }
     }
@@ -1946,6 +1949,10 @@ fn public_turn_failure(error: &TurnError) -> &'static str {
         return code;
     }
     match error {
+        TurnError::Model {
+            facts: Some(ModelFailureFacts::VertexAdc(reason)),
+            ..
+        } => reason.code(),
         TurnError::Model {
             facts: Some(ModelFailureFacts::SiwcUsageLimitExceeded),
             ..
@@ -2335,6 +2342,30 @@ mod turn_failure_projection_tests {
         assert_eq!(
             completed_with_model_preparation(&failure, None),
             json!({"type":"turn_result","outcome":"failed","failure_kind":"google_api_disabled"}),
+        );
+
+        let adc_failure = TurnCompletion::Regular(Err(TurnError::Model {
+            kind: ModelErrorKind::Authentication,
+            reason: None,
+            facts: Some(ModelFailureFacts::VertexAdc(
+                codebase_agent::VertexAdcError::SourceUnavailable,
+            )),
+            diagnostic: "private SDK credential details".into(),
+        }));
+        assert_eq!(
+            completed_with_model_preparation(&adc_failure, Some(&state)),
+            json!({"type":"turn_result","outcome":"failed","failure_kind":"vertex_adc_source_unavailable"}),
+        );
+        // Terminal feedback uses the frozen identity only, not a live
+        // credential read. This synthetic identity deliberately has no ADC.
+        let vertex = crate::app_config::AppConfig::parse_text(
+            r#"{"models":{"services":{"vertex-fixture":{"backend":"google_vertex","auth":{"type":"google_adc"},"vertex":{"project":"fixture-project","location":"global"}}},"profiles":{"p":{"service":"vertex-fixture","model":"fixture-text","protocol":"gemini_generate_content","reasoning":{"mode":"service_default"},"context_window_tokens":65536,"max_output_tokens":1024,"output_reserve_tokens":1024,"compact_threshold_tokens":49152}}}}"#,
+        ).unwrap();
+        state.snapshot.lock().unwrap().model = vertex.resolve_model(Some("p")).unwrap();
+        assert_eq!(
+            completed_with_model_preparation(&adc_failure, Some(&state)),
+            json!({"type":"turn_result","outcome":"failed","failure_kind":"vertex_adc_source_unavailable",
+                   "failure_service":"vertex-fixture"}),
         );
     }
 

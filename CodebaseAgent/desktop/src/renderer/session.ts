@@ -247,7 +247,49 @@ export function detail(v: unknown): string {
     return "";
   }
 }
+// Only explicit, actionable failures get a repair target from the host's
+// terminal receipt. The currently selected model is not evidence of origin.
+const serviceRepairKinds = new Set([
+  "google_authentication",
+  "google_permission",
+  "google_api_disabled",
+  "google_project_or_billing",
+  "google_model_or_location",
+  "vertex_adc_source_unavailable",
+  "vertex_adc_source_invalid",
+  "vertex_adc_source_unsupported",
+  "vertex_adc_token_unavailable",
+]);
 const failureHints = new Map([
+  [
+    "vertex_adc_source_unavailable",
+    "找不到或无法读取标准 Google ADC。请先配置应用默认凭据；仅登录 gcloud 账号不等于设置 ADC。",
+  ],
+  [
+    "vertex_adc_source_invalid",
+    "标准 Google ADC 的格式或必需信息无效。请修复或重建标准 ADC 后再发送。",
+  ],
+  [
+    "vertex_adc_source_unsupported",
+    "当前 ADC 凭据类型不受支持。请按 Google 指南配置支持的标准 ADC。",
+  ],
+  [
+    "vertex_adc_token_unavailable",
+    "无法用标准 Google ADC 获取访问令牌。请检查 ADC 授权或重新配置标准 ADC。",
+  ],
+  [
+    "vertex_adc_token_temporarily_unavailable",
+    "暂时无法取得 Google ADC 令牌。请检查网络，稍后再发送；这不等于凭据失效。",
+  ],
+  [
+    "vertex_adc_headers_invalid",
+    "未能准备 Vertex AI 请求凭据，本次生成请求未发送。",
+  ],
+  [
+    "vertex_adc_lease_unavailable",
+    "未能取得本轮认证状态。请检查本轮已有结果后再继续。",
+  ],
+
   [
     "google_authentication",
     "Google 未接受当前凭据。请检查此接入的密钥或标准 ADC，再重新发送。",
@@ -852,7 +894,7 @@ export function fromWire(s: Live, input: unknown): Live {
         initialInput: e.outcome === "failed" ? s.initialInput : null,
         failureService:
           e.outcome === "failed" &&
-          txt(e.failure_kind).startsWith("google_") &&
+          serviceRepairKinds.has(txt(e.failure_kind)) &&
           txt(e.failure_service).length <= 512
             ? txt(e.failure_service) || null
             : null,

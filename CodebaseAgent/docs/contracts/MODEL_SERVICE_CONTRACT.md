@@ -123,6 +123,7 @@ Kimi/MiniMax使用已文档化的动态目录；GLM官方标准地址采用三�
 ## Google Gemini 接入
 
 - `gemini_developer` 是独立固定接入，使用官方 Gemini Developer API 与原生 `gemini_generate_content`，不通过 Custom 或其他 SDK 地址发送 Key。Key 使用既有受保护凭据或明确的环境来源；不把地址和协议留给表单覆盖。
+- `google_vertex` 使用 `google_adc` 和同一个 `gemini_generate_content`，仅配置精确项目及位置，SDK 取标准 ADC，不使用 Developer Key 或 Custom 端点。配置或模型选择不取令牌；开始采样才初始化，轮内固定已选身份，SDK 可续期，空闲不保活。项目路由与标准 ADC quota header 分离，不在断开时删除操作系统 ADC 或撤销云账号。
 - 保存、重开设置、选择模型不发探测；明确选择「刷新」才查 Developer 模型目录。可通过有来源的参考建议或手填实际模型 ID 注册，不自动选择工作模型或默认。目录中的 GenerateContent 仅表示端点声明的方法，不代表项目权限、图片或完整函数工具能力；失败保留已保存模型。
 - 第一次普通提问才验证实际可用性；拒绝只投影已知结构原因，不用上游正文解释给用户。断开沿稳定接入 ID 删除本地绑定及其模型和偏好，不清其他接入、历史或共享云凭据。
 

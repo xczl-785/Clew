@@ -298,6 +298,21 @@ pub(crate) fn desktop_working_model(model: &ResolvedModel) -> serde_json::Value 
     value
 }
 
+// A configuration preference must not prepare an ADC session or read tokens.
+// Dynamic identities are scoped by their explicit service settings instead.
+fn preference_auth(
+    model: &ResolvedModel,
+    credentials: &impl CredentialStore,
+) -> Result<codebase_agent::ModelAuth, Text> {
+    let service = model.access_settings().0;
+    match service.auth {
+        Authentication::SiwcAccount { .. } | Authentication::GoogleAdc => {
+            Ok(codebase_agent::ModelAuth::None)
+        }
+        _ => service.resolve_auth_text(credentials),
+    }
+}
+
 impl ModelManagement {
     pub fn new(store: ConfigStore, snapshot: ConfigSnapshot) -> Self {
         Self::with_desktop(store, snapshot, false)
@@ -414,17 +429,8 @@ impl ModelManagement {
         let Ok(model) = self.resolve(&last.profile) else {
             return Ok(None);
         };
-        let auth = if model.backend() == crate::app_config::ServiceBackend::ChatgptSiwc {
-            codebase_agent::ModelAuth::None
-        } else {
-            let Ok(auth) = model
-                .access_settings()
-                .0
-                .resolve_auth_text(&SystemCredentials)
-            else {
-                return Ok(None);
-            };
-            auth
+        let Ok(auth) = preference_auth(&model, &SystemCredentials) else {
+            return Ok(None);
         };
         if last.scope
             != self
@@ -577,15 +583,7 @@ impl ModelManagement {
     ) -> Option<codebase_agent::ReasoningPolicy> {
         let stored = self.memory.preferences.get(id)?;
         let model = self.resolve(id).ok()?;
-        let auth = if model.backend() == crate::app_config::ServiceBackend::ChatgptSiwc {
-            codebase_agent::ModelAuth::None
-        } else {
-            model
-                .access_settings()
-                .0
-                .resolve_auth_text(credentials)
-                .ok()?
-        };
+        let auth = preference_auth(&model, credentials).ok()?;
         if stored.scope
             != self
                 .memory
@@ -1337,6 +1335,12 @@ impl ModelManagement {
                         messages::management_service_removed(),
                     )
                 })?;
+                if service.backend == crate::app_config::ServiceBackend::GoogleVertex {
+                    return Err(ManagementError::failure(
+                        ManagementErrorKind::InvalidConfiguration,
+                        crate::model_catalog::vertex_catalog_unavailable().text,
+                    ));
+                }
                 if service.backend == crate::app_config::ServiceBackend::ChatgptSiwc {
                     self.store.ensure_writable()?;
                 }
@@ -2796,6 +2800,91 @@ mod tests {
         let cold = fixture.management();
         assert_eq!(cold.document().unwrap().models.services.len(), 1);
     }
+    #[test]
+    fn vertex_form_and_remembered_choice_stay_local_and_scope_to_project_location() {
+        let fixture = Fixture::new(Some("{}"));
+        let mut manager = fixture.management();
+        let credentials = FakeCredentials::default();
+        let service = ServiceSettings {
+            display_name: Some("Vertex fixture".into()),
+            visible: true,
+            backend: crate::app_config::ServiceBackend::GoogleVertex,
+            base_url: String::new(),
+            auth: Authentication::GoogleAdc,
+            extra_body: serde_json::json!({}),
+            reasoning: None,
+            vertex: Some(crate::app_config::VertexSettings {
+                project: "fixture-project".into(),
+                location: "global".into(),
+            }),
+        };
+        let template: ConfigFile =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        let mut profile = template.models.profiles["strata"].clone();
+        profile.model = "fixture-vertex".into();
+        profile.protocol = "gemini_generate_content".into();
+        profile.reasoning = codebase_agent::ReasoningPolicy::ServiceDefault;
+        manager
+            .execute_with_credentials(
+                Command::SaveProvider(Box::new(ProviderEdit {
+                    service: ServiceEdit {
+                        expected_version: manager.snapshot.version(),
+                        id: None,
+                        service,
+                        secret: None,
+                        confirm_shared: false,
+                    },
+                    model: Some((None, profile)),
+                })),
+                &credentials,
+            )
+            .unwrap();
+        assert!(manager.selection(None).unwrap().is_none());
+        let mut document = manager.document().unwrap();
+        assert!(document.models.default_profile.is_none());
+        let (profile_id, profile) = document.models.profiles.iter().next().unwrap();
+        let id = profile.service.clone();
+        assert!(
+            manager
+                .execute_with_credentials(Command::DiscoverService(id.clone()), &credentials)
+                .is_err()
+        );
+        assert!(manager.catalog_job.is_none() && manager.background_catalogs.is_empty());
+        assert!(manager.draft_probe.is_none());
+        assert!(credentials.0.borrow().is_empty());
+
+        // Model-choice metadata is allowed to restore a previously explicit
+        // selection, without preparing a token or claiming request health.
+        let model = manager.selection(Some(profile_id)).unwrap().unwrap();
+        let auth = preference_auth(&model, &credentials).unwrap();
+        assert_eq!(auth, codebase_agent::ModelAuth::None);
+        let scope =
+            manager
+                .memory
+                .preference_scope(manager.store.path(), &model, &auth, &model.reasoning);
+        manager.memory.last_selection = Some(crate::model_memory::LastSelection {
+            profile: profile_id.clone(),
+            scope,
+        });
+        manager.persist_memory();
+        let mut restarted = fixture.management();
+        assert_eq!(
+            restarted.selection(None).unwrap().unwrap().profile_name,
+            *profile_id
+        );
+        document
+            .models
+            .services
+            .get_mut(&id)
+            .unwrap()
+            .vertex
+            .as_mut()
+            .unwrap()
+            .location = "us-central1".into();
+        restarted.save_document(&document).unwrap();
+        assert!(restarted.selection(None).unwrap().is_none());
+    }
+
     #[test]
     fn local_sdk_detach_removes_only_target_profiles_and_preserves_shared_credential() {
         let mut document: ConfigFile =

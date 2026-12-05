@@ -71,3 +71,11 @@ diagnostics-google-request = Google rejected the request format or arguments
 diagnostics-google-blocked = Google blocked this response; this turn did not complete
 
 diagnostics-google-incomplete = Google did not return a complete response
+
+diagnostics-vertex-adc-missing = No standard Google ADC source was found; set up Application Default Credentials for Vertex AI
+
+diagnostics-vertex-adc-invalid = The standard Google credential source is invalid or unsupported; check your Application Default Credentials
+
+diagnostics-vertex-adc-token = Google ADC did not supply an access token; check your Application Default Credentials
+
+diagnostics-vertex-adc-retry = Google ADC could not refresh the token right now; retry when the authentication service is reachable

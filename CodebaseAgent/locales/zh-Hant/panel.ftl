@@ -191,3 +191,6 @@ provider-google-model = 模型 ID（可選；儲存後也可新增）
 provider-google-local-save = 僅本機儲存。填寫官方模型 ID 可註冊，不自動選為預設。
 provider-google-reference = 官方參考：{ $model } · { $url } · 不代表存取權限
 provider-google-hint = Tab 切欄位 · Enter 本機儲存 · F5 明確讀取 Developer 目錄 · Esc 返回
+provider-vertex-hint = Tab 切欄位 · Enter 本機儲存 · Esc 返回
+provider-vertex-local-save = 使用標準 Google ADC；儲存不會驗證存取權限，也不會變更憑據。
+provider-vertex-disconnect = 不會刪除本機 Google ADC。

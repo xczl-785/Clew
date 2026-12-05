@@ -356,3 +356,48 @@ test("Google setup projection strips secrets and keeps only typed Google metadat
   assert.equal(result.providers[0].authKind, "google_adc");
   assert.equal(result.services[0].catalogAvailable, false);
 });
+
+test("Vertex service rejects refresh and protected key prompting; disconnect names local ADC boundary", async () => {
+  const vertex = {
+    ...service,
+    id: "vertex-connection",
+    backend: "google_vertex",
+    baseUrl: "https://aiplatform.googleapis.com/v1/",
+    authKind: "google_adc",
+    catalogAvailable: false,
+  };
+  const starting = {
+    ...empty,
+    services: [vertex],
+    providers: [
+      ...empty.providers,
+      { backend: "google_vertex", baseUrl: vertex.baseUrl },
+    ],
+  };
+  const f = fixture({ starting });
+  await assert.rejects(
+    f.handlers.modelServiceAction(undefined, "v1", {
+      serviceId: vertex.id,
+      action: "refresh",
+    }),
+    /invalid_model_setup/,
+  );
+  assert.throws(
+    () => protectedKeyScope(undefined, starting, { serviceId: vertex.id }),
+    /invalid_model_setup/,
+  );
+  assert.deepEqual(f.dialogs, []);
+  assert.equal(
+    f.calls.some((c) => c.op === "modelServiceAction"),
+    false,
+  );
+  await f.handlers.modelServiceAction(undefined, "v1", {
+    serviceId: vertex.id,
+    action: "disconnect",
+  });
+  assert.match(f.dialogs[0][1], /不会删除或修改本机 Google ADC/);
+  assert.equal(
+    f.calls.find((c) => c.op === "modelServiceAction").serviceId,
+    vertex.id,
+  );
+});

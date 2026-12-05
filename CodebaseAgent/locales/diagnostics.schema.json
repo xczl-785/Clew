@@ -337,5 +337,25 @@
     "args": {},
     "context": "Fixed Google model access fact or protocol label",
     "max_columns": null
+  },
+  "diagnostics-vertex-adc-missing": {
+    "args": {},
+    "context": "Fixed Vertex authentication fact, never provider body",
+    "max_columns": null
+  },
+  "diagnostics-vertex-adc-invalid": {
+    "args": {},
+    "context": "Fixed Vertex authentication fact, never provider body",
+    "max_columns": null
+  },
+  "diagnostics-vertex-adc-token": {
+    "args": {},
+    "context": "Fixed Vertex authentication fact, never provider body",
+    "max_columns": null
+  },
+  "diagnostics-vertex-adc-retry": {
+    "args": {},
+    "context": "Fixed Vertex authentication fact, never provider body",
+    "max_columns": null
   }
 }
