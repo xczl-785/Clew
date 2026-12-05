@@ -294,6 +294,7 @@ export function checkedSetup(raw: unknown): ModelSetup {
       "id",
       "backend",
       "displayName",
+      "label",
       "baseUrl",
       "authKind",
       "probeAvailable",

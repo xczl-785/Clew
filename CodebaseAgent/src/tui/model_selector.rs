@@ -902,17 +902,8 @@ impl Selector {
                 let mut selected = None;
                 for row in rows {
                     if group.as_ref() != Some(&row.service_id) {
-                        let same_name = self.view.rows.iter().any(|other| {
-                            other.service_label == row.service_label
-                                && other.service_id != row.service_id
-                        });
-                        let title = if same_name {
-                            format!("{} [{}]", row.service_label, row.service_id)
-                        } else {
-                            row.service_label.clone()
-                        };
                         items.push(
-                            ListItem::new(format!("── {title} ──"))
+                            ListItem::new(format!("── {} ──", row.service_label))
                                 .style(Style::default().fg(theme::ACCENT)),
                         );
                         targets.push(None);
@@ -2565,8 +2556,13 @@ mod tests {
     #[test]
     fn same_named_connections_render_separate_stable_service_groups() {
         let mut view = view();
+        let document = view.document.as_mut().unwrap();
+        for service in document.models.services.values_mut() {
+            service.display_name = Some("same-connection".to_owned());
+        }
+        let labels = document.models.service_labels();
         for row in &mut view.rows {
-            row.service_label = "same-connection".to_owned();
+            row.service_label = labels[row.service_id.as_str()].clone();
         }
         let mut selector = Selector::new(view);
         let mut terminal =
@@ -2582,7 +2578,9 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
         assert_eq!(text.matches("── same-connection").count(), 2);
-        assert!(text.contains("[deepseek]") && text.contains("[strata]"));
+        assert!(text.contains("same-connection · api.deepseek.com"));
+        assert!(text.contains("same-connection · 127.0.0.1:8081"));
+        assert!(!text.contains("[deepseek]") && !text.contains("[strata]"));
     }
     #[test]
     fn selection_then_thinking_uses_once_without_confirmation_and_escape_does_not_publish() {

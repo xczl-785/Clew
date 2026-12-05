@@ -840,6 +840,7 @@ impl ModelManagement {
             }
         }
         if let Some(document) = &self.accepted {
+            let service_labels = document.models.service_labels();
             for (id, profile) in &document.models.profiles {
                 let service = &document.models.services[&profile.service];
                 let (service_error, record) = &access[&profile.service];
@@ -883,11 +884,8 @@ impl ModelManagement {
                     capacity: crate::model_budget::capacity(service, &profile.model, actual),
                     id: id.clone(),
                     visible: profile.visible && service.visible,
-                    label: profile.display_name.clone().unwrap_or_else(|| id.clone()),
-                    service_label: service
-                        .display_name
-                        .clone()
-                        .unwrap_or_else(|| profile.service.clone()),
+                    label: profile.label(id).to_owned(),
+                    service_label: service_labels[profile.service.as_str()].clone(),
                     service_id: profile.service.clone(),
                     uses_chatgpt_plan: service.backend
                         == crate::app_config::ServiceBackend::ChatgptSiwc,

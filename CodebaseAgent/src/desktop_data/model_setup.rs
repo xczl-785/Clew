@@ -205,6 +205,7 @@ fn snapshot(store: &ConfigStore, state: &ConfigSnapshot) -> Reply {
     let configured = state.document.as_ref().ok();
     let credentials = credential_statuses(state, store);
     let services = configured.map(|doc| {
+        let labels = doc.models.service_labels();
         doc.models.services.iter().map(|(id,service)|{
             let endpoint = service.effective_url();
             let safe_endpoint = eligible_destination(endpoint);
@@ -216,6 +217,7 @@ fn snapshot(store: &ConfigStore, state: &ConfigSnapshot) -> Reply {
             };
             json!({
                 "id":id,"backend":service.backend,"displayName":service.display_name,
+                "label":labels[id.as_str()],
                 // Older hand-written configurations can contain private URL
                 // components. Do not project any part of an unsafe endpoint;
                 // the user must explicitly provide a replacement to repair it.
@@ -1013,4 +1015,86 @@ pub(super) async fn probe(
     checked(&store, version)?;
     result.map_err(|_| "probe_failed")?;
     Ok(json!({"status":"passed","profileId":id}))
+}
+
+#[cfg(test)]
+mod intake_tests {
+    use super::*;
+
+    #[test]
+    fn intake_labels_are_readable_without_changing_instance_or_profile_identity() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = LocalDataRoot::new(temp.path());
+        let store = config_store(&root, None).unwrap();
+        let mut document: crate::app_config::ConfigFile =
+            serde_json::from_str(include_str!("../../config.example.json")).unwrap();
+        let model_id = "model-987654-12345678987654-0";
+        let first = "service-987654-12345678987654-1";
+        let second = "service-987654-12345678987654-2";
+        let third = "service-987654-12345678987654-3";
+        let mut service = document.models.services["strata"].clone();
+        service.display_name = Some("Coding".into());
+        service.base_url = "https://one.example/v1".into();
+        document
+            .models
+            .services
+            .insert(first.into(), service.clone());
+        document
+            .models
+            .services
+            .insert(second.into(), service.clone());
+        service.base_url = "https://two.example/v1".into();
+        document.models.services.insert(third.into(), service);
+        let original_model = "example-coding";
+        let mut profile = document.models.profiles["strata-responses"].clone();
+        profile.service = second.into();
+        profile.model = original_model.into();
+        document.models.profiles.insert(model_id.into(), profile);
+        document.models.default_profile = Some(model_id.into());
+        std::fs::write(store.path(), serde_json::to_vec(&document).unwrap()).unwrap();
+        let config_before = std::fs::read(store.path()).unwrap();
+        let result = inspect(&root, None).unwrap();
+        let find = |id: &str| {
+            result["services"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == id)
+                .unwrap()
+        };
+        let first_label = find(first)["label"]
+            .as_str()
+            .expect("readable instance label");
+        let second_label = find(second)["label"].as_str().unwrap();
+        let third_label = find(third)["label"].as_str().unwrap();
+        assert!(first_label.starts_with("Coding · one.example"));
+        assert!(second_label.starts_with("Coding · one.example"));
+        assert_ne!(first_label, second_label);
+        assert_eq!(third_label, "Coding · two.example");
+        assert!(!first_label.contains(first));
+        assert!(!second_label.contains(second));
+        assert_eq!(find(second)["displayName"], "Coding");
+
+        let work = super::super::settings(&root, None, None).unwrap();
+        assert_eq!(work["defaultProfile"], model_id);
+        assert_eq!(work["workingModel"]["profile"], model_id);
+        assert_eq!(work["workingModel"]["name"], original_model);
+        let visible_profile = work["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == model_id)
+            .unwrap();
+        assert_eq!(visible_profile["service"], second);
+        assert_eq!(visible_profile["serviceLabel"], second_label);
+
+        let prepared = read(&store).unwrap();
+        let manager = ModelManagement::new_desktop(store, prepared);
+        let view = manager.view();
+        let row = view.rows.iter().find(|r| r.id == model_id).unwrap();
+        assert_eq!(row.service_id, second);
+        assert_eq!(row.label, original_model);
+        assert_eq!(row.service_label, second_label);
+        assert_eq!(std::fs::read(root.config_path()).unwrap(), config_before);
+    }
 }

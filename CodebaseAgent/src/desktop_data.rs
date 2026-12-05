@@ -1584,6 +1584,7 @@ fn view_profiles(
         .as_ref()
         .map_err(|_| "settings_unavailable")?;
     let mut catalogs = BTreeMap::new();
+    let service_labels = doc.models.service_labels();
     let profiles = doc
         .models
         .profiles
@@ -1611,7 +1612,7 @@ fn view_profiles(
             json!({
                 "id": id, "model": p.model, "displayName": p.display_name, "visible":p.visible,
                 "service": p.service, "backend": service.backend.label(),
-                "serviceLabel": service.display_name,
+                "serviceLabel": service_labels[p.service.as_str()],
                 "reasoning": p.reasoning, "reasoningLevels": levels,
                 "reasoningChoices": choices, "reasoningSource": reasoning_source,
                 "protocol": p.protocol, "credentialStatus": credentials[p.service.as_str()],

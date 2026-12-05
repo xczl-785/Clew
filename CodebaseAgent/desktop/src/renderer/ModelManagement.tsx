@@ -115,6 +115,7 @@ function keyEndpointReady(value: string) {
 }
 function serviceName(service: Service, providers: Provider[]) {
   return (
+    service.label ||
     service.displayName ||
     providers.find((p) => p.backend === service.backend)?.label ||
     (service.authKind === "account" ? "ChatGPT" : service.id)

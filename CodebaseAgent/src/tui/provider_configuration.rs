@@ -188,6 +188,12 @@ impl Configuration {
     }
     fn providers(&self) -> Vec<Provider> {
         let mut rows = Vec::new();
+        let labels = self
+            .view
+            .document
+            .as_ref()
+            .map(|doc| doc.models.service_labels())
+            .unwrap_or_default();
         for backend in [
             ServiceBackend::ChatgptSiwc,
             ServiceBackend::OpenaiSdk,
@@ -218,13 +224,10 @@ impl Configuration {
                     backend,
                 });
             } else {
-                for (id, s) in existing {
+                for (id, _) in existing {
                     rows.push(Provider {
                         id: Some(id.clone()),
-                        label: s
-                            .display_name
-                            .clone()
-                            .unwrap_or_else(|| backend.label().to_owned()),
+                        label: labels[id.as_str()].clone(),
                         backend,
                     });
                 }
@@ -240,7 +243,7 @@ impl Configuration {
                 if s.backend == ServiceBackend::Custom {
                     rows.push(Provider {
                         id: Some(id.clone()),
-                        label: s.display_name.clone().unwrap_or_else(|| id.clone()),
+                        label: labels[id.as_str()].clone(),
                         backend: s.backend,
                     });
                 }

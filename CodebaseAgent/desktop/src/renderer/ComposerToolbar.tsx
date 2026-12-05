@@ -503,9 +503,9 @@ export function ComposerToolbar({
         if (name === "permission" && (permissionLive || permissionThread))
           retryPermission();
         if (
-          name === "model" ||
-          name === "reasoning" ||
-          (name === "permission" && !settings)
+          !settings &&
+          !reading &&
+          (name === "model" || name === "reasoning" || name === "permission")
         )
           void readSettings();
       }

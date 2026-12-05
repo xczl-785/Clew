@@ -71,6 +71,96 @@ pub(crate) struct ModelSettings {
     pub profiles: BTreeMap<String, ProfileSettings>,
 }
 
+impl ModelSettings {
+    /// Presentation only: an endpoint hint is not access permission, and
+    /// neither a name nor its disambiguator is accepted as a service ID.
+    pub(crate) fn service_labels(&self) -> BTreeMap<&str, String> {
+        let mut groups: BTreeMap<String, Vec<(&str, Option<String>)>> = BTreeMap::new();
+        for (id, service) in &self.services {
+            let host = endpoint_label(service.effective_url());
+            let label = service
+                .display_name
+                .clone()
+                .unwrap_or_else(|| match service.backend {
+                    ServiceBackend::Custom => legacy_label(id, "service")
+                        .map(str::to_owned)
+                        .or_else(|| host.clone())
+                        .unwrap_or_else(|| "Custom".to_owned()),
+                    ServiceBackend::ChatgptSiwc => "ChatGPT".to_owned(),
+                    backend => backend.label().trim_end_matches(" SDK").to_owned(),
+                });
+            groups.entry(label).or_default().push((id.as_str(), host));
+        }
+        let mut labels = BTreeMap::new();
+        for (name, group) in groups {
+            let mut counts = BTreeMap::new();
+            for (_, host) in &group {
+                *counts.entry(host.as_deref()).or_insert(0) += 1;
+            }
+            for (id, host) in &group {
+                let mut label = name.clone();
+                if group.len() > 1
+                    && let Some(host) = host
+                    && host != &name
+                {
+                    label.push_str(" · ");
+                    label.push_str(host);
+                }
+                if counts[&host.as_deref()] > 1 {
+                    let hash = ring::digest::digest(&ring::digest::SHA256, id.as_bytes());
+                    let mark = &hash.as_ref()[..4];
+                    label.push_str(&format!(
+                        " · {:02x}{:02x}{:02x}{:02x}",
+                        mark[0], mark[1], mark[2], mark[3]
+                    ));
+                }
+                labels.insert(*id, label);
+            }
+        }
+        labels
+    }
+}
+
+/// Older hand-written configurations can use a short name as the map key.
+fn legacy_label<'a>(id: &'a str, prefix: &str) -> Option<&'a str> {
+    let generated = id
+        .strip_prefix(prefix)
+        .and_then(|tail| tail.strip_prefix('-'))
+        .is_some_and(|parts| {
+            let mut numeric = parts.split('-');
+            numeric.clone().count() == 3
+                && numeric.all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+        });
+    (!generated && id.chars().count() <= 32).then_some(id)
+}
+
+impl ProfileSettings {
+    pub(crate) fn label<'a>(&'a self, id: &'a str) -> &'a str {
+        self.display_name
+            .as_deref()
+            .or_else(|| legacy_label(id, "model"))
+            .unwrap_or(&self.model)
+    }
+}
+
+fn endpoint_label(endpoint: &str) -> Option<String> {
+    let url = url::Url::parse(endpoint).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || endpoint.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let host = url.host_str()?;
+    Some(
+        url.port()
+            .map_or_else(|| host.to_owned(), |port| format!("{host}:{port}")),
+    )
+}
+
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ServiceSettings {
@@ -971,10 +1061,7 @@ impl AppConfig {
                 .ok_or_else(|| Text::from(messages::config_profile_unknown(name)))?;
             return Ok(ResolvedModel {
                 profile_name: name.to_owned(),
-                display_name: profile
-                    .display_name
-                    .clone()
-                    .unwrap_or_else(|| name.to_owned()),
+                display_name: profile.label(name).to_owned(),
                 service_id: profile.service.clone(),
                 model: profile.model.clone(),
                 protocol: match profile.protocol.as_str() {

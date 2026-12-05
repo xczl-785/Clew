@@ -169,6 +169,7 @@ export type ModelSetup = Omit<Settings, "profiles"> & {
     id: string;
     backend: string;
     displayName: string | null;
+    label?: string;
     baseUrl: string | null;
     authKind: ModelServiceAuth;
     probeAvailable: boolean;
