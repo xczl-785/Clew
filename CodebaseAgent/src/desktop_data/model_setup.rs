@@ -458,6 +458,9 @@ fn configure_service_input(
             }
         }
     };
+    if old.is_some_and(|previous| previous.changes_vertex_auth_method(&target)) {
+        return Err("invalid_model_setup");
+    }
     if backend != Custom && matches!(target.auth, Authentication::None) {
         return Err("invalid_model_setup");
     }

@@ -173,14 +173,21 @@ function ServiceEditor({
   const [feedback, setFeedback] = useState<Notice>();
   const [version, setVersion] = useState(snapshot.version);
   const isVertex = (service?.backend ?? provider?.backend) === "google_vertex";
+  const [vertexAuth, setVertexAuth] = useState<"google_adc" | "protected">(
+    "google_adc",
+  );
+  // Existing connections retain their credential identity; only creation chooses a mode.
+  const isVertexAdc =
+    isVertex &&
+    (service ? service.authKind === "google_adc" : vertexAuth === "google_adc");
   const [vertexProject, setVertexProject] = useState(
     service?.vertex?.project ?? "",
   );
   const [vertexLocation, setVertexLocation] = useState(
     service?.vertex?.location ?? "global",
   );
-  const needsKey = !isVertex && simple && (!service || !connected(service));
-  const showKey = !isVertex && (needsKey || credential === "key");
+  const needsKey = !isVertexAdc && simple && (!service || !connected(service));
+  const showKey = !isVertexAdc && (needsKey || credential === "key");
   const duplicateName =
     simple &&
     !!name.trim() &&
@@ -215,7 +222,7 @@ function ServiceEditor({
       ...(service ? { serviceId: service.id } : { backend: provider!.backend }),
       ...(!simple ? { baseUrl } : {}),
       ...(simple && name.trim() ? { serviceName: name.trim() } : {}),
-      ...(isVertex
+      ...(isVertexAdc
         ? {
             vertex: {
               project: vertexProject.trim(),
@@ -223,11 +230,13 @@ function ServiceEditor({
             },
           }
         : {}),
-      auth: { kind: isVertex ? "google_adc" : showKey ? "protected" : "keep" },
+      auth: {
+        kind: isVertexAdc ? "google_adc" : showKey ? "protected" : "keep",
+      },
     };
     const result = await run(
       () => window.cba.saveModelService(projectId, version, draft),
-      isVertex
+      isVertexAdc
         ? st("Vertex AI 接入已保存。首次请求时使用标准 ADC。")
         : st(service ? "服务配置已保存。" : "服务已接入。"),
       (error) => {
@@ -265,7 +274,7 @@ function ServiceEditor({
                 {st("已有同名接入，保存不会覆盖它。")}
               </p>
             )}
-            {!isVertex && !needsKey && !showKey && (
+            {!isVertexAdc && !needsKey && !showKey && (
               <button
                 type="button"
                 className="plain"
@@ -283,7 +292,29 @@ function ServiceEditor({
             {serviceName(service!, snapshot.providers)}
           </p>
         )}
-        {isVertex ? (
+        {isVertex && !service ? (
+          <label className="model-field">
+            {st("认证方式")}
+            <select
+              value={vertexAuth}
+              onChange={(e) => {
+                setVertexAuth(e.target.value as typeof vertexAuth);
+                setKeyReady(false);
+              }}
+            >
+              <option value="google_adc">Google ADC</option>
+              <option value="protected">API Key</option>
+            </select>
+          </label>
+        ) : null}
+        {isVertex && !isVertexAdc ? (
+          <p className="model-help">
+            {st(
+              "使用 Google Cloud Console 中绑定服务账号的 API Key，不是 Gemini Developer API Key。此方式无需填写项目或位置；保存不会发送网络请求。",
+            )}
+          </p>
+        ) : null}
+        {isVertexAdc ? (
           <>
             <label className="model-field">
               {st("资源项目 ID")}
@@ -1676,7 +1707,7 @@ export function ModelManagement({
               {service && (service.authKind !== "none" || custom)
                 ? authLabel()[service.authKind]
                 : provider?.authKind === "google_adc"
-                  ? "Google ADC"
+                  ? "Google ADC / API Key"
                   : "API Key"}
             </span>
             {connectionLabel ? (

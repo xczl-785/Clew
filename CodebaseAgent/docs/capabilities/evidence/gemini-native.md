@@ -1,11 +1,11 @@
 # Gemini 原生接入
 
-CBA 有两个独立 Google 接入：Gemini Developer API（Key）和 Google Vertex AI（标准 Application Default Credentials，简称 ADC）。两个接入共用原生无状态 GenerateContent REST／SSE，不使用 OpenAI 兼容路由、额外语言运行时或服务端对话指针。在 Google 推荐新项目使用 [Interactions](https://aistudio.google.com/docs/interactions-overview) 的当下，首版沿用仍支持的 GenerateContent，是为了让 CBA 继续持有历史、工具和恢复。保留原有工具权限、发送和取消；首版只承诺文本与函数工具，不宣布图像、服务内置工具或独立思考档位已支持。
+CBA 有两个独立 Google 接入：Gemini Developer API（Key）和 Google Vertex AI（标准 ADC 或 Cloud Console 授权 Key）。两个接入共用原生无状态 GenerateContent REST／SSE，不使用 OpenAI 兼容路由、额外语言运行时或服务端对话指针。在 Google 推荐新项目使用 [Interactions](https://aistudio.google.com/docs/interactions-overview) 的当下，首版沿用仍支持的 GenerateContent，是为了让 CBA 继续持有历史、工具和恢复。保留原有工具权限、发送和取消；首版只承诺文本与函数工具，不宣布图像、服务内置工具或独立思考档位已支持。
 
 ## 接入与验收步骤
 
 - Gemini API：现有「模型与接入 → 服务」或 TUI `/configure` 选择 Gemini Developer API，使用 AI Studio 管理的 Key。Key 经现有本机保护引用保存；受支持的显式环境引用沿用本机配置规则。推理及显式目录使用固定 Google API 端点；保存／重开设置／选模型不发生成探测。
-- Google Vertex AI：在同一设置页或 TUI `/configure` 选择 Google Vertex AI，填写实际资源项目 ID 和位置（默认展示 `global`，可改为模型支持的实际位置）。个人开发先在操作系统的标准位置配置 [`gcloud auth application-default login`](https://docs.cloud.google.com/docs/authentication/set-up-adc-local-dev-environment)，不是只运行 `gcloud auth login`；应用也沿用其进程继承的官方 ADC 查找链。不要求 Key，不替用户执行登录，不改 Google CLI、不搜 shell 配置。GUI 点图标能访问标准位置的本机 ADC，不承诺继承终端里临时的环境变量。资源项目/位置和 ADC 的 quota project 是两件事；显示已配置不是已经取得令牌、获项目授权或验证计费。
+- Google Vertex AI 的 ADC 方式：在同一设置页或 TUI `/configure` 选择 Google Vertex AI，填写实际资源项目 ID 和位置（默认展示 `global`，可改为模型支持的实际位置）。个人开发先在操作系统的标准位置配置 [`gcloud auth application-default login`](https://docs.cloud.google.com/docs/authentication/set-up-adc-local-dev-environment)，不是只运行 `gcloud auth login`；应用也沿用其进程继承的官方 ADC 查找链。不要求 Key，不替用户执行登录，不改 Google CLI、不搜 shell 配置。GUI 点图标能访问标准位置的本机 ADC，不承诺继承终端里临时的环境变量。资源项目/位置和 ADC 的 quota project 是两件事；显示已配置不是已经取得令牌、获项目授权或验证计费。
 - 保存后从该接入选择有来源的参考模型，或手填 Google 的实际模型 ID，再用现有模型选择器明确选用。Developer 的目录由明确操作读取；是否出现在目录不保证当前账号/项目能生成。目录读取失败不移除原模型。Vertex 首版使用有来源的参考或手填 ID，不通过目录推断项目可用性。选用和保存不改变另一个实例或默认选择。
 - 直接送普通任务。文本流、工具执行和停止使用普通对话路径；可操作的 Google 错误指向发生故障的原接入，不猜测凭据或剩余额度。修好再继续原对话，CBA 不从头自动重做已经落盘的工具。真实失败回执不是账户健康探测。
 - 断开移除该接入与它的模型和相关默认引用，历史不删，其他接入不动。不会删除或撤销 Google 共享凭据；重加同名接入是新 ID。
@@ -13,6 +13,14 @@ CBA 有两个独立 Google 接入：Gemini Developer API（Key）和 Google Vert
 普通 Vertex 轮内冻结 ADC 来源，续期或自动重试不重新选择身份。标准本地个人 ADC 变更由下一轮重新读取；不为其他来源伪造跨轮可比较身份。没有运行中的采样作用域时，保留配置或空闲会话不会一直续期。其他标准 ADC 仍可处理普通请求，但无法确认原身份时沿用本地标题，不另发自动拟题请求。本批次不让两种 Google 接入被隐式当成切到小模型时的旧端压缩来源。停止的是本地等待与后续采样，不声称已经发出的请求在 Google 服务端立即撤销。
 
 成批工具与其有序 Google Parts 在接受后同行持久化。签名原样保留在对应 Part，不用于展示／日志，也不从另一个服务、模型或凭据套用。CBA 本地 Call 身份和 Google 可选的 functionCall.id 各司其职：后者仅在有值时用于原生 functionResponse；工具结果依原调用顺序投影，不按完成时间或工具名称猜配对。跨来源走已有的可移植正文与真实工具事实，不伪造签名或把隐藏推理转给另一服务。
+
+## Vertex API Key
+
+在同一 Google Vertex AI 新增入口选择 API Key。使用 Google Cloud Console 标准项目中，已勾选通过服务账号认证并绑定服务账号的授权 Key；不是 Gemini Developer Key，也不承诺任意未绑定的普通 API Key 可用。无需填写项目或区域。可先仅保存连接，再手填实际模型 ID 或使用有来源的参考；在对话中自行选模型。编辑该接入可替换 Key，不改认证方式；实发请求失败后可回原接入修复，不自动换 ADC、不探测模型目录、不另开 Express 配置。
+
+官方[标准项目配置](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/start/api-keys?usertype=standard#make-your-first-api-request)直接引向[Key quickstart](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/start?usertype=apikey#rest)，REST 示例使用不含 project/location 的全球 publisher 路径。官方[认证说明](https://docs.cloud.google.com/gemini-enterprise-agent-platform/machine-learning/authentication#api-keys)同时列出流式方法；采用 Google 推荐的[请求头](https://docs.cloud.google.com/docs/authentication/api-keys-use)，不把 Key 写入 URL。固定版 [google-cloud-auth 1.19.0](https://github.com/googleapis/google-cloud-rust/blob/e24ad834c5625ad15769f16f47c2f8a148848366/src/auth/src/credentials/api_key_credentials.rs#L101-L109) 的 Key builder 给出相同的敏感头，现有原生 transport 已可承载，不加 SDK 或 runtime。
+
+本机替代验收：Rust 真实配置进程用合成 Key 和回环代理探针，保存、重开、加模型、触发明确拒绝的探测及断开均没有外部请求；共享管理层通过可替换的凭据存储夹具验证保护 Key 新建、同接入替换与旧 ADC 隔离。实际 Rust Agent 经原生适配器向回环发流式请求，区分被拒的旧 Key 与明确替换后可用的新 Key，错误不回显上游内容，重定向不带 Key 跟随。桌面真实 renderer 的无窗口 Chromium 验证 Key、ADC 两条入口和替换/断开，保护输入及主进程回执使用合成夹具。Mac 真 TUI PTY 验证 Key 模式输入遮罩、取消及选模型，未写真实系统 Keychain。实际 Console Key、云项目权限及 Windows 仍待实机验收。
 
 ## 来源与验证边界
 

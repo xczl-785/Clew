@@ -5,7 +5,7 @@ use super::{
 };
 use std::time::Duration;
 
-use super::VertexAdcCredentials;
+use super::{VertexAdcCredentials, gemini::VERTEX_BASE_URL};
 use std::sync::Arc;
 
 pub const DEVELOPER_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta/";
@@ -20,7 +20,7 @@ pub struct GeminiProviderConfig {
 enum GeminiProviderAuth {
     // The existing controller stores protected strings as ModelAuth::Bearer.
     // Only the native sender chooses x-goog-api-key as the wire header.
-    Developer(ModelAuth),
+    ApiKey(ModelAuth),
     Vertex(VertexAdcCredentials),
 }
 
@@ -33,12 +33,55 @@ impl GeminiProviderConfig {
         read_timeout: Duration,
         max_output_tokens: u64,
     ) -> Result<Self, &'static str> {
+        Self::with_key(
+            GeminiRoute::Developer,
+            service_id.as_ref(),
+            model.as_ref(),
+            key,
+            connect_timeout,
+            read_timeout,
+            max_output_tokens,
+        )
+    }
+
+    pub fn vertex_api_key(
+        service_id: impl AsRef<str>,
+        model: impl AsRef<str>,
+        key: String,
+        connect_timeout: Duration,
+        read_timeout: Duration,
+        max_output_tokens: u64,
+    ) -> Result<Self, &'static str> {
+        Self::with_key(
+            GeminiRoute::VertexApiKey,
+            service_id.as_ref(),
+            model.as_ref(),
+            key,
+            connect_timeout,
+            read_timeout,
+            max_output_tokens,
+        )
+    }
+
+    fn with_key(
+        route: GeminiRoute,
+        service_id: &str,
+        model: &str,
+        key: String,
+        connect_timeout: Duration,
+        read_timeout: Duration,
+        max_output_tokens: u64,
+    ) -> Result<Self, &'static str> {
+        let (route_identity, key_error) = match route {
+            GeminiRoute::Developer => (DEVELOPER_BASE_URL, "Gemini API Key is missing or invalid"),
+            GeminiRoute::VertexApiKey => (VERTEX_BASE_URL, "Vertex API Key is missing or invalid"),
+            GeminiRoute::Vertex { .. } => unreachable!("ADC has its own constructor"),
+        };
         if key.trim().is_empty() || reqwest::header::HeaderValue::from_str(&key).is_err() {
-            return Err("Gemini API Key is missing or invalid");
+            return Err(key_error);
         }
-        let model = model.as_ref();
         let wire = GeminiModelConfig {
-            route: GeminiRoute::Developer,
+            route,
             model_name: model.to_owned(),
             max_output_tokens: max_output_tokens
                 .try_into()
@@ -46,9 +89,9 @@ impl GeminiProviderConfig {
             connect_timeout,
             read_timeout,
             replay_scope: super::hash_project_rule_route(
-                service_id.as_ref(),
+                service_id,
                 ModelProtocol::GeminiGenerateContent,
-                DEVELOPER_BASE_URL,
+                route_identity,
                 model,
                 &key,
             ),
@@ -57,7 +100,7 @@ impl GeminiProviderConfig {
             .map_err(|_| "invalid Gemini model or request settings")?;
         Ok(Self {
             wire,
-            auth: GeminiProviderAuth::Developer(ModelAuth::Bearer(key)),
+            auth: GeminiProviderAuth::ApiKey(ModelAuth::Bearer(key)),
         })
     }
 
@@ -114,28 +157,27 @@ impl GeminiProviderConfig {
 
     pub(super) fn can_reopen_captured_identity(&self) -> bool {
         match &self.auth {
-            GeminiProviderAuth::Developer(_) => true,
+            GeminiProviderAuth::ApiKey(_) => true,
             GeminiProviderAuth::Vertex(adc) => adc.can_reopen_captured_identity(),
         }
     }
 
     pub(super) fn catalog_target(&self) -> (&str, &ModelAuth) {
-        match &self.auth {
-            GeminiProviderAuth::Developer(auth) => (DEVELOPER_BASE_URL, auth),
-            // Vertex may use an existing CBA profile without a catalog. Never
-            // fabricate a static key/permission by asking ADC for a token here.
-            GeminiProviderAuth::Vertex(_) => {
-                ("https://aiplatform.googleapis.com/v1/", &ModelAuth::None)
+        match (&self.wire.route, &self.auth) {
+            (GeminiRoute::Developer, GeminiProviderAuth::ApiKey(auth)) => {
+                (DEVELOPER_BASE_URL, auth)
             }
+            // Vertex routes have no catalog access, regardless of credential.
+            _ => (VERTEX_BASE_URL, &ModelAuth::None),
         }
     }
 
     pub(super) fn connect(self) -> Result<GeminiModel, ModelError> {
         match self.auth {
-            GeminiProviderAuth::Developer(ModelAuth::Bearer(key)) => {
-                GeminiModel::developer(self.wire, key)
+            GeminiProviderAuth::ApiKey(ModelAuth::Bearer(key)) => {
+                GeminiModel::api_key(self.wire, key)
             }
-            GeminiProviderAuth::Developer(ModelAuth::None) => Err(ModelError::new(
+            GeminiProviderAuth::ApiKey(ModelAuth::None) => Err(ModelError::new(
                 ModelErrorKind::Authentication,
                 "Gemini API Key is missing",
             )),

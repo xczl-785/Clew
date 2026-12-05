@@ -647,3 +647,111 @@ async fn real_agent_runs_one_declared_tool_then_reads_second_native_http_reply()
     assert!(contents.iter().any(|entry| entry["parts"] == parts));
     assert!(contents.iter().flat_map(|entry|entry["parts"].as_array().unwrap()).any(|part|part==&json!({"functionResponse":{"name":"inspect_fixture","id":"native-inspect","response":{"output":"fixture verified once"}}})));
 }
+
+#[tokio::test]
+async fn vertex_key_uses_global_publisher_stream_no_oauth_or_fallback() {
+    use super::super::{GeminiProviderConfig, ModelFailureFacts};
+    let configure = |key: &str| {
+        GeminiProviderConfig::vertex_api_key(
+            "vertex-fixture",
+            "gemini-2.5-flash",
+            key.into(),
+            Duration::from_secs(1),
+            Duration::from_secs(2),
+            8192,
+        )
+        .unwrap()
+    };
+    let previous = configure("fixture-old-key");
+    let renewed = configure("fixture-new-key");
+    let developer = GeminiProviderConfig::developer(
+        "vertex-fixture",
+        "gemini-2.5-flash",
+        "fixture-new-key".into(),
+        Duration::from_secs(1),
+        Duration::from_secs(2),
+        8192,
+    )
+    .unwrap();
+    assert_ne!(previous.wire.replay_scope, renewed.wire.replay_scope);
+    assert_ne!(developer.wire.replay_scope, renewed.wire.replay_scope);
+    assert!(!format!("{renewed:?}").contains("fixture-new-key"));
+    assert!(matches!(
+        renewed.catalog_target().1,
+        super::super::ModelAuth::None
+    ));
+
+    let fixed = renewed.wire.endpoint().unwrap();
+    assert_eq!(
+        fixed,
+        "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+    );
+    let suffix = fixed
+        .strip_prefix("https://aiplatform.googleapis.com")
+        .unwrap();
+    let redirect = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (loopback, worker) = fixture(vec![
+        (400, String::new(), json!({"error":{
+            "message":"fixture-old-key private provider blob",
+            "details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"API_KEY_INVALID"}]
+        }}).to_string()),
+        (200, String::new(), sse(vec![event(json!([{"text":"Vertex key fixture received"}]), Some("STOP"))])),
+        (307, format!("Location: http://{}/different\r\n", redirect.local_addr().unwrap()), String::new()),
+    ]).await;
+    let endpoint = format!("{}{suffix}", loopback.strip_suffix("/generate").unwrap());
+    let mut old_model = previous
+        .connect()
+        .unwrap()
+        .with_test_endpoint(endpoint.clone());
+    let failure = old_model.sample(request()).await.unwrap_err();
+    assert_eq!(
+        failure.facts(),
+        Some(ModelFailureFacts::Gemini {
+            status: Some(400),
+            reason: GeminiFailureReason::InvalidCredential
+        })
+    );
+    assert!(!format!("{failure:?}").contains("fixture-old-key"));
+    assert!(!format!("{failure:?}").contains("private provider blob"));
+    let mut agent = crate::Agent::new(
+        renewed.connect().unwrap().with_test_endpoint(endpoint),
+        crate::AgentLimits::new(1, 1024 * 1024).unwrap(),
+        crate::SessionIdentity::new("vertex-key-fixture-thread", "vertex-key-fixture-session")
+            .unwrap(),
+    );
+    assert_eq!(
+        agent
+            .run_turn("Inspect this fixture")
+            .await
+            .unwrap()
+            .content(),
+        "Vertex key fixture received"
+    );
+    assert!(agent.into_model().sample(request()).await.is_err());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(75), redirect.accept())
+            .await
+            .is_err()
+    );
+    let recorded = worker.await.unwrap();
+    assert_eq!(recorded.len(), 3);
+    for ((request, body), key) in
+        recorded
+            .iter()
+            .zip(["fixture-old-key", "fixture-new-key", "fixture-new-key"])
+    {
+        assert!(request.starts_with(&format!("POST {suffix} HTTP/1.1\r\n")));
+        let header = request.to_ascii_lowercase();
+        assert!(header.contains(&format!("x-goog-api-key: {key}\r\n")));
+        assert!(!header.contains("authorization:") && !header.contains("x-goog-user-project:"));
+        assert!(
+            body["contents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|content| content["role"] == "user"
+                    && content["parts"][0]["text"] == "Inspect this fixture")
+        );
+        assert!(!body.to_string().contains(key));
+    }
+}

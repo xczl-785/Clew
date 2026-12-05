@@ -244,6 +244,15 @@ impl ServiceBackend {
     }
 }
 impl ServiceSettings {
+    // A key can be rotated (or changed to an explicit environment source)
+    // within its service. ADC is a different sign-in method with its own ID.
+    pub fn changes_vertex_auth_method(&self, proposed: &Self) -> bool {
+        self.backend == ServiceBackend::GoogleVertex
+            && proposed.backend == ServiceBackend::GoogleVertex
+            && (matches!(self.auth, Authentication::GoogleAdc)
+                != matches!(proposed.auth, Authentication::GoogleAdc))
+    }
+
     pub fn resolve_auth_text(
         &self,
         credentials: &impl crate::credentials::CredentialStore,
@@ -648,6 +657,25 @@ impl ResolvedModel {
             .map_err(|error| Text::from(messages::config_model_invalid(error)));
         }
         if self.backend() == ServiceBackend::GoogleVertex {
+            if matches!(
+                self.service.auth,
+                Authentication::LocalCredential { .. } | Authentication::BearerEnv { .. }
+            ) {
+                let codebase_agent::ModelAuth::Bearer(key) = self.resolve_auth_text(credentials)?
+                else {
+                    return Err(messages::config_sdk_key(&self.service_id).into());
+                };
+                return codebase_agent::GeminiProviderConfig::vertex_api_key(
+                    &self.service_id,
+                    &self.model,
+                    key,
+                    Duration::from_secs(self.connect_timeout_seconds),
+                    Duration::from_secs(self.read_timeout_seconds),
+                    self.max_output_tokens,
+                )
+                .map(codebase_agent::ProductionModelConfig::Gemini)
+                .map_err(|error| Text::from(messages::config_model_invalid(error)));
+            }
             let location = self.service.vertex.as_ref().ok_or_else(|| {
                 Text::from(messages::config_model_invalid(
                     "missing Vertex project or location",
@@ -856,6 +884,13 @@ impl AppConfig {
                                     &v.location,
                                 )
                             }) => {}
+                    ServiceBackend::GoogleVertex
+                        if service.vertex.is_none()
+                            && matches!(
+                                service.auth,
+                                Authentication::LocalCredential { .. }
+                                    | Authentication::BearerEnv { .. }
+                            ) => {}
                     _ => {
                         return Err(
                             "Google service authentication or project/location is invalid".into(),

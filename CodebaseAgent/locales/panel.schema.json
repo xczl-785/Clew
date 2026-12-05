@@ -919,5 +919,25 @@
     "args": {},
     "context": "Vertex configuration",
     "max_columns": null
+  },
+  "provider-vertex-auth": {
+    "args": {},
+    "context": "Vertex authentication choice and local save; no network check",
+    "max_columns": null
+  },
+  "provider-vertex-auth-adc": {
+    "args": {},
+    "context": "Vertex authentication choice and local save; no network check",
+    "max_columns": null
+  },
+  "provider-vertex-auth-key": {
+    "args": {},
+    "context": "Vertex authentication choice and local save; no network check",
+    "max_columns": null
+  },
+  "provider-vertex-key-local-save": {
+    "args": {},
+    "context": "Vertex authentication choice and local save; no network check",
+    "max_columns": null
   }
 }

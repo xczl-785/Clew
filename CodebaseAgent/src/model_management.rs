@@ -2356,14 +2356,22 @@ impl ModelManagement {
                     messages::management_file_invalid(),
                 )
             })?;
-            if let Some(old) = document.models.services.get(id)
-                && (old.backend.is_google() || edit.service.service.backend.is_google())
-                && old.backend != edit.service.service.backend
-            {
-                return Err(ManagementError::failure(
-                    ManagementErrorKind::InvalidConfiguration,
-                    "A Google native service cannot be changed to another provider; create a separate service",
-                ));
+            if let Some(old) = document.models.services.get(id) {
+                let proposed = &edit.service.service;
+                if (old.backend.is_google() || proposed.backend.is_google())
+                    && old.backend != proposed.backend
+                {
+                    return Err(ManagementError::failure(
+                        ManagementErrorKind::InvalidConfiguration,
+                        "A Google native service cannot be changed to another provider; create a separate service",
+                    ));
+                }
+                if old.changes_vertex_auth_method(proposed) {
+                    return Err(ManagementError::failure(
+                        ManagementErrorKind::InvalidConfiguration,
+                        "Use a separate Vertex service to change authentication method",
+                    ));
+                }
             }
         }
         if let Some((Some(profile_id), _)) = &edit.model {
@@ -2883,6 +2891,164 @@ mod tests {
             .location = "us-central1".into();
         restarted.save_document(&document).unwrap();
         assert!(restarted.selection(None).unwrap().is_none());
+    }
+
+    #[test]
+    fn vertex_key_settings_rotate_only_the_exact_protected_instance() {
+        let fixture = Fixture::new(Some("{}"));
+        let mut manager = fixture.management();
+        let credentials = FakeCredentials::default();
+        let base = ServiceSettings {
+            display_name: Some("Vertex fixtures".into()),
+            visible: true,
+            backend: crate::app_config::ServiceBackend::GoogleVertex,
+            base_url: String::new(),
+            auth: Authentication::LocalCredential {
+                reference: "draft".into(),
+            },
+            extra_body: serde_json::json!({}),
+            reasoning: None,
+            vertex: None,
+        };
+        let mut adc = base.clone();
+        adc.auth = Authentication::GoogleAdc;
+        adc.vertex = Some(crate::app_config::VertexSettings {
+            project: "fixture-project".into(),
+            location: "global".into(),
+        });
+        let save = |manager: &mut ModelManagement,
+                    id,
+                    service,
+                    secret: Option<&str>,
+                    model,
+                    confirm_shared| {
+            manager.execute_with_credentials(
+                Command::SaveProvider(Box::new(ProviderEdit {
+                    service: ServiceEdit {
+                        expected_version: manager.snapshot.version(),
+                        id,
+                        service,
+                        secret: secret.map(str::to_owned),
+                        confirm_shared,
+                    },
+                    model,
+                })),
+                &credentials,
+            )
+        };
+        let template: ConfigFile =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        let mut profile = template.models.profiles["strata"].clone();
+        profile.model = "gemini-fixture".into();
+        profile.protocol = "gemini_generate_content".into();
+        profile.reasoning = codebase_agent::ReasoningPolicy::ServiceDefault;
+        save(&mut manager, None, adc.clone(), None, None, false).unwrap();
+        save(
+            &mut manager,
+            None,
+            base.clone(),
+            Some("fake-key-old"),
+            Some((None, profile)),
+            false,
+        )
+        .unwrap();
+        let doc = manager.document().unwrap();
+        assert!(doc.models.default_profile.is_none());
+        let model_id = doc.models.profiles.keys().next().unwrap().clone();
+        let id = doc.models.profiles[&model_id].service.clone();
+        let adc_id = doc
+            .models
+            .services
+            .keys()
+            .find(|k| **k != id)
+            .unwrap()
+            .clone();
+        let old = doc.models.services[&id].clone();
+        assert!(matches!(old.auth, Authentication::LocalCredential { .. }));
+        assert_eq!(credentials.0.borrow().len(), 1);
+        let selected = manager.selection(Some(&model_id)).unwrap().unwrap();
+        let first = selected
+            .model_config_with_credentials(&credentials)
+            .unwrap();
+        assert!(!format!("{first:?}").contains("fake-key-old"));
+        assert!(
+            save(
+                &mut manager,
+                Some(id.clone()),
+                adc.clone(),
+                None,
+                None,
+                true
+            )
+            .is_err()
+        );
+        assert!(
+            save(
+                &mut manager,
+                Some(adc_id.clone()),
+                base.clone(),
+                Some("must-not-write"),
+                None,
+                true
+            )
+            .is_err()
+        );
+        assert!(
+            save(
+                &mut manager,
+                Some(id.clone()),
+                old.clone(),
+                Some("must-not-write"),
+                None,
+                false
+            )
+            .is_err()
+        );
+        assert_eq!(credentials.0.borrow().len(), 1);
+        save(
+            &mut manager,
+            Some(id.clone()),
+            old,
+            Some("fake-key-new"),
+            None,
+            true,
+        )
+        .unwrap();
+        let next_doc = manager.document().unwrap();
+        assert!(next_doc.models.services[&adc_id] == adc);
+        assert_eq!(next_doc.models.profiles[&model_id].service, id);
+        let selected = manager.selection(Some(&model_id)).unwrap().unwrap();
+        let next = selected
+            .model_config_with_credentials(&credentials)
+            .unwrap();
+        assert_ne!(next, first);
+        let stored = serde_json::to_string(&next_doc).unwrap();
+        assert!(!stored.contains("fake-key") && !stored.contains("must-not-write"));
+        let Authentication::LocalCredential { reference } = &next_doc.models.services[&id].auth
+        else {
+            panic!("protected reference")
+        };
+        assert_eq!(
+            credentials.read(reference).unwrap().as_deref(),
+            Some("fake-key-new")
+        );
+        assert!(
+            manager.catalog_job.is_none()
+                && manager.background_catalogs.is_empty()
+                && manager.draft_probe.is_none()
+        );
+        manager
+            .execute_with_credentials(
+                Command::DisconnectService {
+                    service: id.clone(),
+                },
+                &credentials,
+            )
+            .unwrap();
+        let after = manager.document().unwrap();
+        assert!(!after.models.services.contains_key(&id));
+        assert!(!after.models.profiles.contains_key(&model_id));
+        assert!(after.models.services[&adc_id] == adc);
     }
 
     #[test]

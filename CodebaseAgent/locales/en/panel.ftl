@@ -201,3 +201,8 @@ provider-google-hint = Tab fields · Enter save locally · F5 explicitly read De
 provider-vertex-hint = Tab fields · Enter save locally · Esc back
 provider-vertex-local-save = Standard Google ADC; saving does not test access or modify credentials.
 provider-vertex-disconnect = This does not remove local Google ADC.
+
+provider-vertex-auth = Authentication (←/→ change; fixed after saving)
+provider-vertex-auth-adc = Google ADC
+provider-vertex-auth-key = API Key
+provider-vertex-key-local-save = Service-account-bound Console Key. Save locally; /models selects a model.

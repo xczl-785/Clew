@@ -1,6 +1,11 @@
 // Authored settings UI only. Never translate provider data, names, paths or diagnostics.
 import { translate } from "./i18n";
 export const settingsCatalog: Record<string, [string, string]> = {
+  "使用 Google Cloud Console 中绑定服务账号的 API Key，不是 Gemini Developer API Key。此方式无需填写项目或位置；保存不会发送网络请求。":
+    [
+      "Use a Google Cloud Console API key bound to a service account, not a Gemini Developer API key. This method needs no project or location; saving makes no network request.",
+      "使用 Google Cloud Console 中綁定服務帳號的 API Key，不是 Gemini Developer API Key。此方式無需填寫專案或位置；儲存不會傳送網路請求。",
+    ],
   保存接入: ["Save connection", "儲存接入"],
   "Vertex AI 接入已保存。首次请求时使用标准 ADC。": [
     "Vertex AI connection saved. Standard ADC is used on the first request.",

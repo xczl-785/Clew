@@ -194,3 +194,8 @@ provider-google-hint = Tab 切字段 · Enter 本地保存 · F5 显式读取 De
 provider-vertex-hint = Tab 切字段 · Enter 本地保存 · Esc 返回
 provider-vertex-local-save = 使用标准 Google ADC；保存不会验证访问权限，也不会改动凭据。
 provider-vertex-disconnect = 不会删除本机 Google ADC。
+
+provider-vertex-auth = 认证方式（←/→ 切换；保存后固定）
+provider-vertex-auth-adc = Google ADC
+provider-vertex-auth-key = API Key
+provider-vertex-key-local-save = 使用 Console 中绑定服务账号的 Key；仅本地保存，/models 选择模型。

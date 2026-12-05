@@ -218,7 +218,7 @@ export function validateModelServiceDraft(raw: unknown): ModelServiceDraft {
   return draft;
 }
 
-export function protectedKeyScope(
+function serviceScope(
   repo: string | undefined,
   setup: ModelSetup,
   target: ModelKeyTarget,
@@ -229,12 +229,20 @@ export function protectedKeyScope(
   if (target.serviceId && !previous) throw Error("invalid_model_setup");
   const backend = target.backend ?? previous?.backend ?? "custom";
   const provider = setup.providers.find((entry) => entry.backend === backend);
-  if (!provider || backend === "chatgpt_siwc" || backend === "google_vertex")
+  if (!provider || backend === "chatgpt_siwc")
     throw Error("invalid_model_setup");
   const endpoint = checkedModelEndpoint(
     target.baseUrl ??
       (previous?.backend === backend ? previous.baseUrl : provider.baseUrl),
   );
+  if (backend === "google_vertex" || previous?.backend === "google_vertex") {
+    // Vertex is a fixed provider, not a renderer-supplied credential destination.
+    if (
+      (previous && backend !== previous.backend) ||
+      endpoint.href !== checkedModelEndpoint(provider.baseUrl).href
+    )
+      throw Error("credential_scope_changed");
+  }
   return JSON.stringify([
     repo ?? null,
     setup.version,
@@ -242,6 +250,37 @@ export function protectedKeyScope(
     backend,
     endpoint.href.replace(/\/+$/, ""),
   ]);
+}
+
+export function protectedKeyScope(
+  repo: string | undefined,
+  setup: ModelSetup,
+  target: ModelKeyTarget,
+): string {
+  if (
+    setup.services.find((service) => service.id === target.serviceId)
+      ?.authKind === "google_adc"
+  )
+    throw Error("invalid_model_setup");
+  return serviceScope(repo, setup, target);
+}
+
+function validateVertexAuth(
+  setup: ModelSetup,
+  draft: ModelServiceDraft | ModelSetupDraft,
+) {
+  const previous = setup.services.find(
+    (service) => service.id === draft.serviceId,
+  );
+  if ((draft.backend ?? previous?.backend) !== "google_vertex") return;
+  const auth =
+    draft.auth.kind === "keep" ? previous?.authKind : draft.auth.kind;
+  if (
+    (previous &&
+      (auth === "google_adc") !== (previous.authKind === "google_adc")) ||
+    (auth !== "google_adc" && draft.vertex)
+  )
+    throw Error("invalid_model_setup");
 }
 
 function keyTarget(draft: ModelKeyTarget): ModelKeyTarget {
@@ -487,6 +526,7 @@ export function createModelSetupHandlers(input: {
       return exclusive(async () => {
         const setup = await versioned(repo, version);
         if (setup.status === "invalid") throw Error("settings_unavailable");
+        validateVertexAuth(setup, draft);
         const previous = setup.services.find(
           (service) => service.id === draft.serviceId,
         );
@@ -510,6 +550,11 @@ export function createModelSetupHandlers(input: {
           (backend === previous?.backend
             ? previous?.baseUrl
             : provider?.baseUrl);
+        if (
+          backend === "google_vertex" ||
+          previous?.backend === "google_vertex"
+        )
+          serviceScope(repo, setup, keyTarget(draft));
         const effectiveAuth =
           draft.auth.kind === "keep" ? previous!.authKind : draft.auth.kind;
         const endpoint = checkedModelEndpoint(baseUrl);
@@ -581,6 +626,7 @@ export function createModelSetupHandlers(input: {
       return exclusive(async () => {
         const setup = await versioned(repo, version);
         if (setup.status === "invalid") throw Error("settings_unavailable");
+        validateVertexAuth(setup, draft);
         const previous = setup.services.find(
           (service) => service.id === draft.serviceId,
         );
@@ -594,7 +640,10 @@ export function createModelSetupHandlers(input: {
           (!input.protectedSupported || !setup.protectedStorage)
         )
           throw Error("protected_credential_unsupported");
-        const scope = protectedKeyScope(repo, setup, keyTarget(draft));
+        const scope =
+          draft.auth.kind === "protected"
+            ? protectedKeyScope(repo, setup, keyTarget(draft))
+            : serviceScope(repo, setup, keyTarget(draft));
         const endpoint = JSON.parse(scope)[4] as string;
         if (
           draft.auth.kind === "keep" &&
@@ -811,8 +860,16 @@ export function createModelSetupHandlers(input: {
       const repo = resolveRepo(k),
         draft = validateModelSetupDraft(raw);
       return exclusive(async () => {
-        const setup = await versioned(repo, version),
-          scope = protectedKeyScope(repo, setup, keyTarget(draft));
+        const setup = await versioned(repo, version);
+        const previous = setup.services.find(
+          (service) => service.id === draft.serviceId,
+        );
+        if (
+          draft.backend === "google_vertex" ||
+          previous?.backend === "google_vertex"
+        )
+          throw Error("probe_destination");
+        const scope = protectedKeyScope(repo, setup, keyTarget(draft));
         const endpoint = JSON.parse(scope)[4] as string;
         if (
           draft.auth.kind === "protected" &&

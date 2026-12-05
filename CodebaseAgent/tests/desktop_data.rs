@@ -2909,3 +2909,82 @@ fn google_vertex_setup_rejects_incompatible_auth_protocol_and_unsafe_route_witho
     }
     assert!(!c.root.config_path().exists());
 }
+
+#[test]
+fn vertex_api_key_saves_and_reopens_without_project_location_probe_or_network() {
+    let c = Case::new();
+    let trap = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let proxy = format!("http://{}", trap.local_addr().unwrap());
+    let env = [
+        (
+            "CBA_VERTEX_TEST_AUTHORIZATION_KEY",
+            "fixture-vertex-not-a-real-key",
+        ),
+        ("HTTPS_PROXY", proxy.as_str()),
+        ("https_proxy", proxy.as_str()),
+        ("GCE_METADATA_HOST", "127.0.0.1:9"),
+    ];
+    let call = |request, success| c.call_with_env(request, success, &env);
+    let before = call(json!({"op":"modelSettings"}), true);
+    let saved = call(
+        json!({"op":"saveModelService","version":before["version"],"draft":{
+            "backend":"google_vertex","serviceName":"Vertex Key fixture",
+            "auth":{"kind":"environment","variable":"CBA_VERTEX_TEST_AUTHORIZATION_KEY"}
+        }}),
+        true,
+    );
+    let id = saved["savedServiceId"].as_str().unwrap();
+    assert!(saved["profiles"].as_array().unwrap().is_empty());
+    assert!(saved["defaultProfile"].is_null());
+    let service = &saved["services"][0];
+    assert_eq!(service["authKind"], "environment");
+    assert!(service["vertex"].is_null());
+    assert_eq!(service["catalogAvailable"], false);
+    assert_eq!(service["probeAvailable"], false);
+    assert!(!service["modelSuggestions"].as_array().unwrap().is_empty());
+    let model = call(
+        json!({"op":"saveModelSetup","version":saved["version"],"draft":{
+            "serviceId":id,"model":"gemini-fixture","protocol":"gemini_generate_content",
+            "auth":{"kind":"keep"}
+        }}),
+        true,
+    );
+    assert_eq!(model["profiles"][0]["service"], id);
+    assert!(model["defaultProfile"].is_null());
+    let reopened = call(json!({"op":"modelSettings"}), true);
+    assert_eq!(reopened["profiles"], model["profiles"]);
+    let serialized = fs::read(c.root.config_path()).unwrap();
+    assert!(!String::from_utf8_lossy(&serialized).contains("fixture-vertex-not-a-real-key"));
+    let rejected = call(
+        json!({"op":"saveModelService","version":reopened["version"],"draft":{
+            "serviceId":id, "auth":{"kind":"google_adc"},
+            "vertex":{"project":"fixture-project","location":"global"},"confirmShared":true
+        }}),
+        false,
+    );
+    assert_eq!(rejected["error"]["code"], "invalid_model_setup");
+    assert_eq!(fs::read(c.root.config_path()).unwrap(), serialized);
+    let refreshed = call(
+        json!({"op":"modelServiceAction","version":reopened["version"],"serviceId":id,
+        "action":"refresh"}),
+        false,
+    );
+    assert_eq!(refreshed["error"]["code"], "catalog_not_available");
+    let probed = call(
+        json!({"op":"probeModel","version":reopened["version"],"profileId":model["savedProfileId"]}),
+        false,
+    );
+    assert_eq!(probed["error"]["code"], "probe_destination");
+    let detached = call(
+        json!({"op":"modelServiceAction","version":reopened["version"],"serviceId":id,
+        "action":"disconnect"}),
+        true,
+    );
+    assert!(detached["services"].as_array().unwrap().is_empty());
+    assert!(detached["profiles"].as_array().unwrap().is_empty());
+    trap.set_nonblocking(true).unwrap();
+    assert_eq!(
+        trap.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}

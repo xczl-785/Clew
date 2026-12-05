@@ -15,7 +15,10 @@ use crate::{GeminiReplyState, HistoryEntry, ProviderCallId};
 pub enum GeminiRoute {
     Developer,
     Vertex { project: String, location: String },
+    VertexApiKey,
 }
+
+pub(super) const VERTEX_BASE_URL: &str = "https://aiplatform.googleapis.com/v1/";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GeminiModelConfig {
@@ -126,6 +129,10 @@ impl GeminiModelConfig {
                 "https://generativelanguage.googleapis.com/v1beta/models/{}:streamGenerateContent?alt=sse",
                 self.model_name
             ),
+            GeminiRoute::VertexApiKey => format!(
+                "{VERTEX_BASE_URL}publishers/google/models/{}:streamGenerateContent?alt=sse",
+                self.model_name
+            ),
             GeminiRoute::Vertex { project, location } => {
                 let host = if location == "global" {
                     "aiplatform.googleapis.com".to_owned()
@@ -162,8 +169,8 @@ fn route_segment(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
-struct DeveloperHeaders(HeaderValue);
-impl GeminiHeaders for DeveloperHeaders {
+struct ApiKeyHeaders(HeaderValue);
+impl GeminiHeaders for ApiKeyHeaders {
     fn headers(&self) -> BoxFuture<'_, Result<HeaderMap, ModelError>> {
         Box::pin(async move {
             let mut headers = HeaderMap::new();
@@ -203,13 +210,22 @@ impl GeminiModel {
                 "API key credentials require the Gemini Developer route",
             ));
         }
-        let key = key.into();
+        Self::api_key(config, key.into())
+    }
+
+    pub(super) fn api_key(config: GeminiModelConfig, key: String) -> Result<Self, ModelError> {
+        if !matches!(
+            config.route,
+            GeminiRoute::Developer | GeminiRoute::VertexApiKey
+        ) {
+            return Err(rejected("API key credentials require an API key route"));
+        }
         let mut key = HeaderValue::from_str(&key)
             .ok()
             .filter(|_| !key.trim().is_empty())
             .ok_or_else(|| rejected("invalid Gemini API key"))?;
         key.set_sensitive(true);
-        Self::new(config, Arc::new(DeveloperHeaders(key)))
+        Self::new(config, Arc::new(ApiKeyHeaders(key)))
     }
 
     async fn request(

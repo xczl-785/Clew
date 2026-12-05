@@ -75,6 +75,7 @@ struct Form {
     profile: Option<ProfileSettings>,
     fields: Vec<InputEditor>,
     protocol: usize,
+    vertex_api_key: bool,
     focus: usize,
     original: Vec<String>,
     confirm_shared: bool,
@@ -701,8 +702,12 @@ impl Configuration {
                     .iter()
                     .find(|(_, a)| a.contains((mouse.column, mouse.row).into()))
             {
-                form.focus = *index;
-                if *index >= 7 && form.custom() {
+                let index = *index;
+                form.focus = index;
+                if index == 9 {
+                    form.key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+                }
+                if index >= 7 && form.custom() {
                     return self.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
                 }
             }
@@ -1190,6 +1195,11 @@ impl Form {
             fields[6] = p.max_output_tokens.to_string().into();
         }
         let service_created = id.is_none();
+        let vertex_api_key = backend == ServiceBackend::GoogleVertex
+            && matches!(
+                service.auth,
+                Authentication::LocalCredential { .. } | Authentication::BearerEnv { .. }
+            );
         let mut form = Self {
             service_id: id,
             profile_id,
@@ -1198,10 +1208,17 @@ impl Form {
             profile,
             fields,
             protocol,
+            vertex_api_key,
             focus: if backend == ServiceBackend::Custom {
                 if service_created { 0 } else { 1 }
             } else if backend == ServiceBackend::GoogleVertex {
-                0
+                if service_created {
+                    9
+                } else if vertex_api_key {
+                    2
+                } else {
+                    0
+                }
             } else {
                 2
             },
@@ -1225,7 +1242,12 @@ impl Form {
     }
     fn google_fields(&self) -> &[usize] {
         if self.vertex() {
-            &[0, 7, 8, 3]
+            match (self.service_id.is_none(), self.vertex_api_key) {
+                (true, false) => &[9, 0, 7, 8, 3],
+                (false, false) => &[0, 7, 8, 3],
+                (true, true) => &[9, 2, 0, 3],
+                (false, true) => &[2, 0, 3],
+            }
         } else {
             &[2, 0, 3]
         }
@@ -1240,6 +1262,7 @@ impl Form {
             .map(|f| f.text.clone())
             .collect::<Vec<_>>();
         values.push(self.clear_key.to_string());
+        values.push(self.vertex_api_key.to_string());
         values.push(self.protocol.to_string());
         values
     }
@@ -1257,7 +1280,11 @@ impl Form {
                 .services
                 .get(id)
                 .ok_or_else(|| Text::from(messages::provider_service_deleted()))?;
-            if service.backend != self.service.backend {
+            if service.backend != self.service.backend
+                || (self.vertex()
+                    && matches!(service.auth, Authentication::GoogleAdc)
+                        != matches!(self.service.auth, Authentication::GoogleAdc))
+            {
                 return Err(messages::provider_type_changed().into());
             }
         }
@@ -1283,6 +1310,9 @@ impl Form {
         if self.protocol.to_string() != *self.original.last().unwrap() {
             latest.protocol = self.protocol;
         }
+        if self.service_id.is_none() {
+            latest.vertex_api_key = self.vertex_api_key;
+        }
         latest.clear_key = self.clear_key;
         latest.focus = self.focus;
         *self = latest;
@@ -1293,7 +1323,7 @@ impl Form {
     }
     fn editable_field(&self) -> bool {
         if self.google() {
-            self.google_fields().contains(&self.focus)
+            self.focus != 9 && self.google_fields().contains(&self.focus)
         } else {
             self.focus < 7 && self.focus != 4 && !(self.focus == 0 && self.name_read_only())
         }
@@ -1346,6 +1376,12 @@ impl Form {
         match key.code {
             KeyCode::Tab | KeyCode::Down => self.change_focus(false),
             KeyCode::BackTab | KeyCode::Up => self.change_focus(true),
+            KeyCode::Left | KeyCode::Right | KeyCode::Char(' ')
+                if self.focus == 9 && self.vertex() && self.service_id.is_none() =>
+            {
+                self.vertex_api_key = !self.vertex_api_key;
+                self.fields[2].clear();
+            }
             KeyCode::Left | KeyCode::Right if self.focus == 4 => self.protocol = 1 - self.protocol,
             KeyCode::Char(ch)
                 if self.editable_field() && !key.modifiers.contains(KeyModifiers::CONTROL) =>
@@ -1368,9 +1404,9 @@ impl Form {
     }
     fn edit(&self) -> Result<ProviderEdit, Text> {
         let mut service = self.service.clone();
-        let secret = (!self.vertex() && !self.fields[2].text.is_empty())
+        let secret = ((!self.vertex() || self.vertex_api_key) && !self.fields[2].text.is_empty())
             .then(|| self.fields[2].text.clone());
-        if self.vertex() {
+        if self.vertex() && !self.vertex_api_key {
             let project = self.fields[7].text.trim();
             let location = self.fields[8].text.trim();
             if project.is_empty() || location.is_empty() {
@@ -1389,6 +1425,9 @@ impl Form {
             service.auth = Authentication::None;
         } else if !self.custom() && matches!(service.auth, Authentication::None) {
             return Err(messages::provider_key_required().into());
+        }
+        if self.vertex_api_key {
+            service.vertex = None;
         }
         // Empty input retains a saved binding unless Custom explicitly requests
         // its removal. A variable name is never interpreted as a new API key.
@@ -1546,6 +1585,7 @@ impl Form {
                     3 => locale.format(&messages::provider_google_model()),
                     7 => locale.format(&messages::provider_vertex_project()),
                     8 => locale.format(&messages::provider_vertex_location()),
+                    9 => locale.format(&messages::provider_vertex_auth()),
                     _ => unreachable!(),
                 };
                 let row = at * 2;
@@ -1559,13 +1599,31 @@ impl Form {
                     let input =
                         Rect::new(area.x, area.y + (row + 1 - offset) as u16, area.width, 1);
                     self.regions.push((index, input));
-                    self.draw_input(frame, input, index, "", index == 2);
+                    if index == 9 {
+                        frame.render_widget(
+                            Paragraph::new(locale.format(&if self.vertex_api_key {
+                                messages::provider_vertex_auth_key()
+                            } else {
+                                messages::provider_vertex_auth_adc()
+                            }))
+                            .style(if self.focus == 9 {
+                                Style::default().bg(theme::SELECTED)
+                            } else {
+                                Style::default()
+                            }),
+                            input,
+                        );
+                    } else {
+                        self.draw_input(frame, input, index, "", index == 2);
+                    }
                 }
             }
             let line = fields.len() * 2;
             if line >= offset && line - offset < area.height as usize {
                 frame.render_widget(
-                    Paragraph::new(locale.format(&if self.vertex() {
+                    Paragraph::new(locale.format(&if self.vertex_api_key {
+                        messages::provider_vertex_key_local_save()
+                    } else if self.vertex() {
                         messages::provider_vertex_local_save()
                     } else {
                         messages::provider_google_local_save()
@@ -1876,6 +1934,68 @@ mod tests {
         assert!(narrow.contains("官方参考"));
     }
     #[test]
+    fn vertex_key_form_is_projectless_masked_and_keeps_saved_auth_mode() {
+        let mut config = Configuration::new(view());
+        config.open_form(None, ServiceBackend::GoogleVertex, None);
+        let Page::Form(form) = &mut config.page else {
+            panic!("form")
+        };
+        assert_eq!(form.focus, 9, "new Vertex starts at authentication choice");
+        form.key(key(KeyCode::Right));
+        assert_eq!(form.google_fields(), &[9, 2, 0, 3]);
+        assert!(form.edit().is_err(), "new Key requires a secret");
+        form.fields[2] = "synthetic-only-key".to_owned().into();
+        form.fields[3] = "exact-model".to_owned().into();
+        let edit = form.edit().unwrap();
+        assert!(edit.service.service.vertex.is_none());
+        assert!(matches!(
+            edit.service.service.auth,
+            Authentication::LocalCredential { .. }
+        ));
+        assert_eq!(edit.service.secret.as_deref(), Some("synthetic-only-key"));
+        assert_eq!(edit.model.unwrap().1.model, "exact-model");
+        let screen = text(&draw(&mut config, 120, 28));
+        assert!(screen.contains("API Key"));
+        assert!(!screen.contains("资源项目 ID"));
+        assert!(!screen.contains("synthetic-only-key"));
+        assert!(!screen.contains("F5"));
+        assert!(matches!(config.key(key(KeyCode::F(5))), Action::Continue));
+        let mut saved_view = view();
+        saved_view
+            .document
+            .as_mut()
+            .unwrap()
+            .models
+            .services
+            .insert("vertex-key".into(), edit.service.service);
+        let mut saved = Form::new(
+            &saved_view,
+            Some("vertex-key".into()),
+            ServiceBackend::GoogleVertex,
+            None,
+            next_revision(),
+        );
+        assert!(!saved.google_fields().contains(&9));
+        assert_eq!(saved.focus, 2);
+        assert!(saved.fields[2].text.is_empty());
+        let retained = saved.edit().unwrap();
+        assert!(retained.service.secret.is_none());
+        assert!(retained.service.service.vertex.is_none());
+        saved.focus = 9;
+        saved.key(key(KeyCode::Left));
+        assert!(
+            saved.edit().unwrap().service.service.vertex.is_none(),
+            "saved auth cannot switch"
+        );
+        saved.fields[2] = "replacement-fixture".to_owned().into();
+        let replaced = saved.edit().unwrap();
+        assert_eq!(replaced.service.id.as_deref(), Some("vertex-key"));
+        assert_eq!(
+            replaced.service.secret.as_deref(),
+            Some("replacement-fixture")
+        );
+    }
+    #[test]
     fn google_vertex_form_uses_project_location_and_never_a_key() {
         let mut config = Configuration::new(view());
         config.paste("Vertex");
@@ -1913,7 +2033,7 @@ mod tests {
         for _ in 0..12 {
             form.change_focus(false);
             assert_ne!(form.focus, 2);
-            assert!(form.editable_field());
+            assert!(form.editable_field() || form.focus == 9);
         }
     }
     #[test]
