@@ -243,7 +243,6 @@ fn snapshot(store: &ConfigStore, state: &ConfigSnapshot) -> Reply {
                 "probeAvailable":safe_endpoint && service.backend != ServiceBackend::ChatgptSiwc && !service.backend.is_google(),
                 "vertex":service.vertex,
                 "catalogAvailable":service.backend != ServiceBackend::GoogleVertex,
-                "modelSuggestions":crate::model_catalog::google_model_suggestions(service.backend),
                 "visible":service.visible,
                 "authKind":auth_kind(&service.auth),
                 "credentialStatus":credential_status,

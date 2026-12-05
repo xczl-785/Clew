@@ -783,3 +783,114 @@ fn google_summary_is_labelled_history_and_real_user_inputs_remain_distinct_parts
         ["Keep migrating; do not remove the archive.", "继续"]
     );
 }
+
+#[test]
+fn vertex_adc_routes_keep_project_and_location_on_official_global_regional_and_multi_region_hosts()
+{
+    for (location, host) in [
+        ("global", "aiplatform.googleapis.com"),
+        ("us-central1", "us-central1-aiplatform.googleapis.com"),
+        ("us", "aiplatform.us.rep.googleapis.com"),
+        ("eu", "aiplatform.eu.rep.googleapis.com"),
+    ] {
+        let mut cfg = config();
+        cfg.route = GeminiRoute::Vertex {
+            project: "fixture-project".into(),
+            location: location.into(),
+        };
+        assert_eq!(
+            cfg.endpoint().unwrap(),
+            format!(
+                "https://{host}/v1/projects/fixture-project/locations/{location}/publishers/google/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+            )
+        );
+    }
+}
+
+#[tokio::test]
+async fn bundled_google_choices_send_text_on_each_native_route() {
+    // Exercise the production encoder/HTTP stream on each route. The
+    // existing test-only endpoint substitution changes only the origin, not
+    // the expected path or auth; provider/CDN authorization is not emulated.
+    for (route, model_id, origin, native_path, key) in [
+        (
+            GeminiRoute::Developer,
+            "gemini-3.8-flash",
+            "https://generativelanguage.googleapis.com",
+            "/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse",
+            Some("test-developer-key"),
+        ),
+        (
+            GeminiRoute::VertexApiKey,
+            "gemini-3.5-flash",
+            "https://aiplatform.googleapis.com",
+            "/v1/publishers/google/models/gemini-3.5-flash:streamGenerateContent?alt=sse",
+            Some("test-vertex-key"),
+        ),
+        (
+            GeminiRoute::Vertex {
+                project: "resource-project".into(),
+                location: "eu".into(),
+            },
+            "gemini-3.5-flash-lite",
+            "https://aiplatform.eu.rep.googleapis.com",
+            "/v1/projects/resource-project/locations/eu/publishers/google/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse",
+            None,
+        ),
+    ] {
+        let mut cfg = config();
+        cfg.route = route;
+        cfg.model_name = model_id.into();
+        assert_eq!(cfg.endpoint().unwrap(), format!("{origin}{native_path}"));
+        let (endpoint, worker) = fixture(vec![(
+            200,
+            String::new(),
+            sse(vec![event(
+                json!([{"text":"Native Google first reply"}]),
+                Some("STOP"),
+            )]),
+        )])
+        .await;
+        let endpoint = format!(
+            "{}{native_path}",
+            endpoint.strip_suffix("/generate").unwrap()
+        );
+        let model = match key {
+            Some(key) => GeminiModel::api_key(cfg, key.into()).unwrap(),
+            None => GeminiModel::new(cfg, Arc::new(VertexHeaders)).unwrap(),
+        }
+        .with_test_endpoint(endpoint);
+        let mut agent = crate::Agent::new(
+            model,
+            crate::AgentLimits::new(1, 1024 * 1024).unwrap(),
+            crate::SessionIdentity::new("google-reference-thread", "google-reference-session")
+                .unwrap(),
+        );
+        assert_eq!(
+            agent
+                .run_turn("Return the first answer.")
+                .await
+                .unwrap()
+                .content(),
+            "Native Google first reply"
+        );
+        let requests = worker.await.unwrap();
+        assert_eq!(requests.len(), 1);
+        let (headers, body) = &requests[0];
+        assert!(headers.starts_with(&format!("POST {native_path} HTTP/1.1\r\n")));
+        let headers = headers.to_ascii_lowercase();
+        if let Some(key) = key {
+            assert!(headers.contains(&format!("x-goog-api-key: {key}")));
+            assert!(!headers.contains("authorization:"));
+            assert!(!headers.contains("x-goog-user-project:"));
+        } else {
+            assert!(!headers.contains("x-goog-api-key:"));
+            assert!(headers.contains("authorization: bearer synthetic-adc"));
+            assert!(headers.contains("x-goog-user-project: quota-not-resource"));
+        }
+        assert_eq!(
+            body["contents"][0]["parts"][0]["text"],
+            "Return the first answer."
+        );
+    }
+}

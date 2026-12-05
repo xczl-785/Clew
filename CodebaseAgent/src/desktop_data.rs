@@ -1655,10 +1655,8 @@ fn view_profiles(
         .map_err(|_| "settings_unavailable")?;
     let mut catalogs = BTreeMap::new();
     let service_labels = doc.models.service_labels();
-    let profiles = doc
-        .models
-        .profiles
-        .iter()
+    let profiles = crate::model_catalog::google_reference::ordered_profiles(&doc.models)
+        .into_iter()
         .filter(|(id, _)| include_hidden || available(doc, id))
         .map(|(id, p)| {
             let service = &doc.models.services[&p.service];

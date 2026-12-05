@@ -6,7 +6,7 @@ CBA 有两个独立 Google 接入：Gemini Developer API（Key）和 Google Vert
 
 - Gemini API：现有「模型与接入 → 服务」或 TUI `/configure` 选择 Gemini Developer API，使用 AI Studio 管理的 Key。Key 经现有本机保护引用保存；受支持的显式环境引用沿用本机配置规则。推理及显式目录使用固定 Google API 端点；保存／重开设置／选模型不发生成探测。
 - Google Vertex AI 的 ADC 方式：在同一设置页或 TUI `/configure` 选择 Google Vertex AI，填写实际资源项目 ID 和位置（默认展示 `global`，可改为模型支持的实际位置）。个人开发先在操作系统的标准位置配置 [`gcloud auth application-default login`](https://docs.cloud.google.com/docs/authentication/set-up-adc-local-dev-environment)，不是只运行 `gcloud auth login`；应用也沿用其进程继承的官方 ADC 查找链。不要求 Key，不替用户执行登录，不改 Google CLI、不搜 shell 配置。GUI 点图标能访问标准位置的本机 ADC，不承诺继承终端里临时的环境变量。资源项目/位置和 ADC 的 quota project 是两件事；显示已配置不是已经取得令牌、获项目授权或验证计费。
-- 保存后从该接入选择有来源的参考模型，或手填 Google 的实际模型 ID，再用现有模型选择器明确选用。Developer 的目录由明确操作读取；是否出现在目录不保证当前账号/项目能生成。目录读取失败不移除原模型。Vertex 首版使用有来源的参考或手填 ID，不通过目录推断项目可用性。选用和保存不改变另一个实例或默认选择。
+- 保存后直接回到聊天，通过现有模型下拉或 TUI `/models` 选用该接入的随版模型。旧接入不需要重连。现有工作模型和启动默认不动；自建模型仍可添加，也不会被同 ID 的随版条目覆盖。Developer 可在「模型」中手动刷新服务真实目录；Vertex 不发同类查询。已知失败在实际发出一轮后显示，可回原接入修改。
 - 直接送普通任务。文本流、工具执行和停止使用普通对话路径；可操作的 Google 错误指向发生故障的原接入，不猜测凭据或剩余额度。修好再继续原对话，CBA 不从头自动重做已经落盘的工具。真实失败回执不是账户健康探测。
 - 断开移除该接入与它的模型和相关默认引用，历史不删，其他接入不动。不会删除或撤销 Google 共享凭据；重加同名接入是新 ID。
 
@@ -16,11 +16,26 @@ CBA 有两个独立 Google 接入：Gemini Developer API（Key）和 Google Vert
 
 ## Vertex API Key
 
-在同一 Google Vertex AI 新增入口选择 API Key。使用 Google Cloud Console 标准项目中，已勾选通过服务账号认证并绑定服务账号的授权 Key；不是 Gemini Developer Key，也不承诺任意未绑定的普通 API Key 可用。无需填写项目或区域。可先仅保存连接，再手填实际模型 ID 或使用有来源的参考；在对话中自行选模型。编辑该接入可替换 Key，不改认证方式；实发请求失败后可回原接入修复，不自动换 ADC、不探测模型目录、不另开 Express 配置。
+在同一 Google Vertex AI 新增入口选择 API Key。使用 Google Cloud Console 标准项目中，已勾选通过服务账号认证并绑定服务账号的授权 Key；不是 Gemini Developer Key，也不承诺任意未绑定的普通 API Key 可用。无需填写项目或区域。保存后在对话中直接选择该接入的模型；需要其他型号时才手填实际模型 ID。编辑该接入可替换 Key，不改认证方式；实发请求失败后可回原接入修复，不自动换 ADC、不探测模型目录、不另开 Express 配置。
 
 官方[标准项目配置](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/start/api-keys?usertype=standard#make-your-first-api-request)直接引向[Key quickstart](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/start?usertype=apikey#rest)，REST 示例使用不含 project/location 的全球 publisher 路径。官方[认证说明](https://docs.cloud.google.com/gemini-enterprise-agent-platform/machine-learning/authentication#api-keys)同时列出流式方法；采用 Google 推荐的[请求头](https://docs.cloud.google.com/docs/authentication/api-keys-use)，不把 Key 写入 URL。固定版 [google-cloud-auth 1.19.0](https://github.com/googleapis/google-cloud-rust/blob/e24ad834c5625ad15769f16f47c2f8a148848366/src/auth/src/credentials/api_key_credentials.rs#L101-L109) 的 Key builder 给出相同的敏感头，现有原生 transport 已可承载，不加 SDK 或 runtime。
 
 本机替代验收：Rust 真实配置进程用合成 Key 和回环代理探针，保存、重开、加模型、触发明确拒绝的探测及断开均没有外部请求；共享管理层通过可替换的凭据存储夹具验证保护 Key 新建、同接入替换与旧 ADC 隔离。实际 Rust Agent 经原生适配器向回环发流式请求，区分被拒的旧 Key 与明确替换后可用的新 Key，错误不回显上游内容，重定向不带 Key 跟随。桌面真实 renderer 的无窗口 Chromium 验证 Key、ADC 两条入口和替换/断开，保护输入及主进程回执使用合成夹具。Mac 真 TUI PTY 验证 Key 模式输入遮罩、取消及选模型，未写真实系统 Keychain。实际 Console Key、云项目权限及 Windows 仍待实机验收。
+
+## 随版模型与维护
+
+借鉴 OpenCode [配置与目录分层](https://github.com/anomalyco/opencode/blob/v2.4.5/services/site/src/docs/content/providers.mdx)：目录描述候选，调用仍由自己的 provider adapter 和对应认证负责。CBA 不复制 OpenCode 或 Models.dev 的目录内容；只采用官方文档中的原生 Google 文本与函数调用模型。合作伙伴协议、Live、生成图片/音频、Embedding、已知受限验证客户型号不作为普通接入的初始候选。
+
+随版本库 `src/model_catalog/google_reference.rs` 数据核对日：**2026-12-05**。每条接入路由的三款均为原生 GenerateContent 文本＋函数调用，Developer 分别使用 Developer Key、Vertex 使用标准项目服务账号授权 Key 或 ADC，固定路由互不混用。选用明确配置的实例，不推断项目实际授权或消费类别。
+
+| 型号 | 选择取舍 | Developer 来源 | Vertex 来源 |
+| --- | --- | --- | --- |
+| `gemini-3.8-flash` | 较新 Flash，长程编程与多步任务 | [AI Studio](https://aistudio.google.com/docs/models/gemini-3.8-flash) | [Google Cloud](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-8-flash) |
+| `gemini-3.6-flash` | 前代通用 Flash，适合开发迭代 | [AI Studio](https://aistudio.google.com/docs/models/gemini-3.6-flash) | 不预置：[新/非活跃项目已不能使用](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-6-flash) |
+| `gemini-3.5-flash` | Vertex 的另一款通用 Flash | 不预置：[Developer 已改为转发到 3.6](https://aistudio.google.com/docs/models/gemini-3.5-flash) | [Google Cloud](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-5-flash) |
+| `gemini-3.5-flash-lite` | 低延迟、轻量与成本优先 | [AI Studio](https://aistudio.google.com/docs/models/gemini-3.5-flash-lite) | [Google Cloud](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-5-flash-lite) |
+
+维护时同时核对 AI Studio 模型页、[Vertex 生命周期](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions)、各模型支持位置/协议/鉴权，更新表项和日期，并跑三路快照、选择和原生请求测试。Vertex API Key 用全球 publisher 路径；ADC 只派生官方列出该位置的条目，不偷偷改位置或从 ADC 改用 Key。`us`/`eu` 使用 Google 指定的 [多区域主机](https://docs.cloud.google.com/gemini-enterprise-agent-platform/resources/locations#multi-region-endpoints)，与单区域、global 不同。手工 ID 不受该表限制。这些参考的 65,536 是官方输出上限；每轮初始 8,192 是 CBA 本地输出预算，非服务限额。新增或更新引用不重写现有手工 profile。移除不再推荐的未修改参考时，不替用户切到另一模型。Express 权益不是此标准项目 Key 模式承诺。
 
 ## 来源与验证边界
 

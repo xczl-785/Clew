@@ -55,31 +55,7 @@ pub(crate) fn vertex_catalog_unavailable() -> RequestFailure {
     )
 }
 
-/// Offline references are suggestions, not discovery, entitlement or default selection.
-#[derive(Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ModelSuggestion {
-    pub id: &'static str,
-    pub label: &'static str,
-    pub source_url: &'static str,
-}
-pub(crate) fn google_model_suggestions(backend: ServiceBackend) -> Vec<ModelSuggestion> {
-    let source_url = match backend {
-        ServiceBackend::GeminiDeveloper => {
-            "https://aistudio.google.com/docs/models/gemini-3.8-flash"
-        }
-        ServiceBackend::GoogleVertex => {
-            "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-8-flash"
-        }
-        _ => return Vec::new(),
-    };
-    // Official pages checked 2026-12-05. No runtime networking or model allowlist.
-    vec![ModelSuggestion {
-        id: "gemini-3.8-flash",
-        label: "Gemini 3.8 Flash",
-        source_url,
-    }]
-}
+pub(crate) mod google_reference;
 
 #[derive(Clone)]
 pub(crate) struct CatalogView {

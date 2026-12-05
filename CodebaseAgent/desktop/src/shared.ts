@@ -214,7 +214,6 @@ export type ModelSetup = Omit<Settings, "profiles"> & {
     authKind: ModelServiceAuth;
     vertex?: { project: string; location: string } | null;
     catalogAvailable?: boolean;
-    modelSuggestions?: { id: string; label: string; sourceUrl: string }[];
     probeAvailable: boolean;
     credentialStatus?: Settings["profiles"][number]["credentialStatus"];
     visible: boolean;

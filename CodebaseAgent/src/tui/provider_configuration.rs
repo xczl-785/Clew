@@ -1117,18 +1117,6 @@ impl Configuration {
                 return locale.format(&messages::management_duplicate_name());
             }
         }
-        if self.status.is_empty() {
-            if let Page::Form(form) = &self.page {
-                if let Some(suggestion) =
-                    crate::model_catalog::google_model_suggestions(form.service.backend).first()
-                {
-                    return locale.format(&messages::provider_google_reference(
-                        suggestion.id,
-                        suggestion.source_url,
-                    ));
-                }
-            }
-        }
         locale.text(&self.status)
     }
 }
@@ -1874,7 +1862,7 @@ mod tests {
         );
     }
     #[test]
-    fn google_saved_empty_service_reopens_for_explicit_model_add() {
+    fn google_saved_service_keeps_manual_model_id_as_a_fallback() {
         let mut view = view();
         let mut initial = Form::new(
             &view,
@@ -1931,7 +1919,7 @@ mod tests {
             default_before
         );
         let narrow = text(&draw(&mut config, 48, 6));
-        assert!(narrow.contains("官方参考"));
+        assert!(!narrow.contains("不代表访问权限"));
     }
     #[test]
     fn vertex_key_form_is_projectless_masked_and_keeps_saved_auth_mode() {
