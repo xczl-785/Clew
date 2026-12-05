@@ -72,6 +72,7 @@ pub use model::{
     ReasoningOptions, ReasoningPolicy, SdkModelConfig, SdkProvider, SiwcModel, SiwcModelConfig,
     TokenUsage, ToolCallBatch, ToolCallBatchError, ToolCallIntent, VertexAdcCredentials,
     VertexAdcError, accept_responses_reply, gemini_request_error, replay_responses_history,
+    vertex_publisher_catalog_endpoint,
 };
 pub use repository::{
     RepositoryBinding, RepositoryEntry, RepositoryEntryKind, RepositoryError, RepositoryFile,

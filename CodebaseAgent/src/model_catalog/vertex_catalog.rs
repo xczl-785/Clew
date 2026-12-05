@@ -11,7 +11,6 @@ use codebase_agent::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-const PUBLISHER_LIST: &str = "https://aiplatform.googleapis.com/v1beta1/publishers/google/models";
 const RESOURCE_PREFIX: &str = "publishers/google/models/";
 
 #[derive(Deserialize)]
@@ -157,7 +156,16 @@ fn publisher_members(body: &Value) -> Result<std::collections::HashSet<&str>, Te
                 Some("EXPERIMENTAL" | "PRIVATE_PREVIEW")
             )
         })
-        .filter_map(|entry| entry["name"].as_str()?.strip_prefix(RESOURCE_PREFIX))
+        .filter_map(|entry| {
+            let name = entry["name"].as_str()?.strip_prefix(RESOURCE_PREFIX)?;
+            // Google may return a versioned PublisherModel resource. The
+            // local data only admits separately documented native aliases.
+            if let Some((id, version)) = name.split_once('@') {
+                return (!version.is_empty() && version.bytes().all(|b| b.is_ascii_digit()))
+                    .then_some(id);
+            }
+            Some(name)
+        })
         .filter(|id| crate::app_config::valid_google_resource(id))
         .collect())
 }
@@ -186,7 +194,10 @@ pub(super) async fn fetch(scope: &CatalogScope) -> Result<Vec<CatalogModel>, Req
     }
     let _lease = adc.begin_sampling_scope();
     let headers = adc.request_headers().await.map_err(failure)?;
-    let url = reqwest::Url::parse(PUBLISHER_LIST).expect("static Google publisher catalog URL");
+    let endpoint =
+        codebase_agent::vertex_publisher_catalog_endpoint(&route.project, &route.location)
+            .ok_or_else(messages::catalog_invalid_url)?;
+    let url = reqwest::Url::parse(&endpoint).map_err(|_| messages::catalog_invalid_url())?;
     fetch_google_pages(url, headers, |body| {
         source.models(&route.location, Some(body))
     })
@@ -278,7 +289,7 @@ mod tests {
                                 200,
                                 json!({"publisherModels":[
                                     {"name":"publishers/google/models/native-fixture-4"},
-                                    {"name":"publishers/google/models/native-fixture-5"},
+                                    {"name":"publishers/google/models/native-fixture-5@001"},
                                 ]}),
                             )
                         } else {

@@ -808,7 +808,25 @@ fn vertex_adc_routes_keep_project_and_location_on_official_global_regional_and_m
 }
 
 #[tokio::test]
-async fn bundled_google_choices_send_text_on_each_native_route() {
+async fn google_catalog_choices_send_text_on_each_native_route() {
+    let source: Value = serde_json::from_str(include_str!(
+        "../../../assets/google-vertex-key-catalog.json"
+    ))
+    .unwrap();
+    let vertex_key_id = source["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| {
+            row["vertex_locations"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("global"))
+        })
+        .nth(4)
+        .expect("the fifth real public-directory choice")["id"]
+        .as_str()
+        .unwrap();
     // Exercise the production encoder/HTTP stream on each route. The
     // existing test-only endpoint substitution changes only the origin, not
     // the expected path or auth; provider/CDN authorization is not emulated.
@@ -822,9 +840,9 @@ async fn bundled_google_choices_send_text_on_each_native_route() {
         ),
         (
             GeminiRoute::VertexApiKey,
-            "gemini-3.5-flash",
+            vertex_key_id,
             "https://aiplatform.googleapis.com",
-            "/v1/publishers/google/models/gemini-3.5-flash:streamGenerateContent?alt=sse",
+            "/v1/publishers/google/models/",
             Some("test-vertex-key"),
         ),
         (
@@ -838,6 +856,11 @@ async fn bundled_google_choices_send_text_on_each_native_route() {
             None,
         ),
     ] {
+        let native_path = if matches!(route, GeminiRoute::VertexApiKey) {
+            format!("{native_path}{model_id}:streamGenerateContent?alt=sse")
+        } else {
+            native_path.to_owned()
+        };
         let mut cfg = config();
         cfg.route = route;
         cfg.model_name = model_id.into();
@@ -893,4 +916,20 @@ async fn bundled_google_choices_send_text_on_each_native_route() {
             "Return the first answer."
         );
     }
+}
+
+#[test]
+fn vertex_catalog_uses_the_configured_google_host_without_project_or_key_in_url() {
+    for (location, host) in [
+        ("global", "aiplatform.googleapis.com"),
+        ("us", "aiplatform.us.rep.googleapis.com"),
+        ("eu", "aiplatform.eu.rep.googleapis.com"),
+        ("us-central1", "us-central1-aiplatform.googleapis.com"),
+    ] {
+        assert_eq!(
+            vertex_publisher_catalog_endpoint("fixture-project", location).unwrap(),
+            format!("https://{host}/v1beta1/publishers/google/models")
+        );
+    }
+    assert!(vertex_publisher_catalog_endpoint("fixture-project", "foreign.example").is_none());
 }

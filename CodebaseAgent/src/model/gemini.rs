@@ -134,13 +134,7 @@ impl GeminiModelConfig {
                 self.model_name
             ),
             GeminiRoute::Vertex { project, location } => {
-                // Google uses a different hostname for its US/EU
-                // multi-region endpoints than for single regional endpoints.
-                let host = match location.as_str() {
-                    "global" => "aiplatform.googleapis.com".to_owned(),
-                    "us" | "eu" => format!("aiplatform.{location}.rep.googleapis.com"),
-                    _ => format!("{location}-aiplatform.googleapis.com"),
-                };
+                let host = vertex_host(location);
                 format!(
                     "https://{host}/v1/projects/{project}/locations/{location}/publishers/google/models/{}:streamGenerateContent?alt=sse",
                     self.model_name
@@ -148,6 +142,25 @@ impl GeminiModelConfig {
             }
         })
     }
+}
+
+fn vertex_host(location: &str) -> String {
+    match location {
+        "global" => "aiplatform.googleapis.com".to_owned(),
+        "us" | "eu" => format!("aiplatform.{location}.rep.googleapis.com"),
+        _ => format!("{location}-aiplatform.googleapis.com"),
+    }
+}
+
+/// The Model Garden list uses the configured service host, not the inference
+/// resource path: its parent is the publisher rather than a Cloud project.
+pub fn vertex_publisher_catalog_endpoint(project: &str, location: &str) -> Option<String> {
+    valid_vertex_route(project, location).then(|| {
+        format!(
+            "https://{}/v1beta1/publishers/google/models",
+            vertex_host(location)
+        )
+    })
 }
 
 pub(super) fn valid_vertex_route(project: &str, location: &str) -> bool {

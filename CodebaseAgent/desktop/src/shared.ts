@@ -215,6 +215,7 @@ export type ModelSetup = Omit<Settings, "profiles"> & {
     vertex?: { project: string; location: string } | null;
     catalogAvailable?: boolean;
     catalogSource?: "endpoint" | "bundled_reference" | "vertex_publisher";
+    catalogEndpoint?: string | null;
     probeAvailable: boolean;
     credentialStatus?: Settings["profiles"][number]["credentialStatus"];
     visible: boolean;

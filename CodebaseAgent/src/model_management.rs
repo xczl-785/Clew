@@ -432,11 +432,19 @@ impl ModelManagement {
         let Ok(auth) = preference_auth(&model, &SystemCredentials) else {
             return Ok(None);
         };
-        if last.scope
-            != self
-                .memory
-                .preference_scope(self.store.path(), &model, &auth, &model.reasoning)
-        {
+        let scope = |auth| {
+            self.memory
+                .preference_scope(self.store.path(), &model, auth, &model.reasoning)
+        };
+        // Older Vertex Key versions recorded preference scope without the
+        // Key material. Preserve that explicit local choice on upgrade only
+        // if the same service, model and configured credential binding still
+        // match, and the current credential was actually resolved above.
+        let matches_legacy_vertex_key = model.backend()
+            == crate::app_config::ServiceBackend::GoogleVertex
+            && matches!(auth, codebase_agent::ModelAuth::Bearer(_))
+            && last.scope == scope(&codebase_agent::ModelAuth::None);
+        if last.scope != scope(&auth) && !matches_legacy_vertex_key {
             return Ok(None);
         }
         self.resolve_working(&last.profile).map(Some)
@@ -666,7 +674,7 @@ impl ModelManagement {
         let scope = self.memory.preference_scope(
             self.store.path(),
             &snapshot.model,
-            snapshot.config.catalog_target().1,
+            snapshot.config.preference_auth(),
             configured_policy,
         );
         self.memory.last_selection = Some(crate::model_memory::LastSelection {
