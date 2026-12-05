@@ -57,7 +57,10 @@ fn record_turn(store: &mut JsonlThreadStore, session: &str, sample: UsageSample)
             session,
             1,
             Some(1),
-            ThreadEvent::ModelUsageRecorded { sample },
+            ThreadEvent::ModelUsageRecorded {
+                sample,
+                after_compaction: None,
+            },
         )
         .unwrap();
     store
@@ -144,6 +147,7 @@ fn duplicate_usage_and_missing_scope_are_rejected_without_increasing_totals() {
                 1,
                 step,
                 ThreadEvent::ModelUsageRecorded {
+                    after_compaction: None,
                     sample: sample(None, None)
                 }
             ),
@@ -156,6 +160,7 @@ fn duplicate_usage_and_missing_scope_are_rejected_without_increasing_totals() {
             1,
             Some(1),
             ThreadEvent::ModelUsageRecorded {
+                after_compaction: None,
                 sample: sample(None, None),
             },
         )
@@ -166,6 +171,7 @@ fn duplicate_usage_and_missing_scope_are_rejected_without_increasing_totals() {
             1,
             Some(1),
             ThreadEvent::ModelUsageRecorded {
+                after_compaction: None,
                 sample: sample(Some(0), None)
             }
         ),
@@ -264,6 +270,7 @@ fn failed_sync_does_not_publish_usage_but_recovery_reads_the_actual_record() {
             1,
             Some(1),
             ThreadEvent::ModelUsageRecorded {
+                after_compaction: None,
                 sample: sample(Some(80), None)
             }
         ),
@@ -277,4 +284,158 @@ fn failed_sync_does_not_publish_usage_but_recovery_reads_the_actual_record() {
     assert!(store.restored_history().entries().is_empty());
     drop(store);
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn compaction_receipts_dedupe_by_trigger_without_replacing_ordinary_usage() {
+    let (dir, binding, path) = fixture();
+    let mut store = JsonlThreadStore::create(&path, "usage", &binding).unwrap();
+    let receipt = |step| ThreadEvent::CompactionUsageRecorded {
+        sample: sample(Some(0), None),
+        context: CompactionUsageContext {
+            purpose: CompactionPurpose::Automatic,
+            attempt: 1,
+            after_step: Some(step),
+            request_bytes: 300,
+            capacity_bytes: 1000,
+            auto_threshold_bytes: Some(250),
+            capacity_input_tokens: Some(200),
+            auto_threshold_input_tokens: Some(180),
+            compactor_capacity_input_tokens: None,
+            admission_input_token_estimate: Some(190),
+            local_input_token_estimate: Some(130),
+        },
+    };
+    assert!(matches!(
+        store.append("s", 1, None, receipt(1)),
+        Err(ThreadStoreError::InvalidRecord)
+    ));
+    store
+        .append(
+            "s",
+            1,
+            None,
+            ThreadEvent::TurnStarted {
+                task_kind: crate::TaskKind::Regular,
+                sampled_model_context: None,
+            },
+        )
+        .unwrap();
+    store
+        .append(
+            "s",
+            1,
+            Some(1),
+            ThreadEvent::ModelUsageRecorded {
+                sample: sample(Some(80), None),
+                after_compaction: None,
+            },
+        )
+        .unwrap();
+    store.append("s", 1, None, receipt(1)).unwrap();
+    assert!(matches!(
+        store.append("s", 1, None, receipt(1)),
+        Err(ThreadStoreError::InvalidRecord)
+    ));
+    // Later automatic compaction in the same turn is not the same operation.
+    store
+        .append(
+            "s",
+            1,
+            Some(2),
+            ThreadEvent::ModelUsageRecorded {
+                sample: sample(Some(90), None),
+                after_compaction: None,
+            },
+        )
+        .unwrap();
+    store.append("s", 1, None, receipt(2)).unwrap();
+    store
+        .append(
+            "s",
+            1,
+            None,
+            ThreadEvent::TurnCompleted { elapsed_ms: None },
+        )
+        .unwrap();
+    let snapshot = store.usage_snapshot().clone();
+    assert_eq!(snapshot.requests, 2);
+    assert_eq!(snapshot.cached_total(), Some(170));
+    drop(store);
+    let cold = JsonlThreadStore::open(&path).unwrap();
+    assert_eq!(cold.usage_snapshot(), &snapshot);
+    drop(cold);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn cold_read_rejects_stale_or_duplicate_post_compaction_links() {
+    for duplicate in [false, true] {
+        let (dir, binding, path) = fixture();
+        let mut store = JsonlThreadStore::create(&path, "usage", &binding).unwrap();
+        let first = store
+            .compact("old checkpoint")
+            .unwrap()
+            .checkpoint_sequence();
+        let latest = store
+            .compact("new checkpoint")
+            .unwrap()
+            .checkpoint_sequence();
+        store
+            .append(
+                "s",
+                1,
+                None,
+                ThreadEvent::TurnStarted {
+                    task_kind: crate::TaskKind::Regular,
+                    sampled_model_context: None,
+                },
+            )
+            .unwrap();
+        let event = |checkpoint_sequence| ThreadEvent::PostCompactionUsageUnreported {
+            after_compaction: PostCompactionRequest {
+                checkpoint_sequence,
+                local_input_token_estimate: None,
+            },
+        };
+        if duplicate {
+            store.append("s", 1, Some(1), event(latest)).unwrap();
+        }
+        let next_sequence = store.next_sequence;
+        let invalid = event(if duplicate { latest } else { first });
+        assert!(matches!(
+            store.append("s", 1, Some(2), invalid.clone()),
+            Err(ThreadStoreError::InvalidRecord)
+        ));
+        drop(store);
+        let mut lines = fs::read(&path).unwrap();
+        serde_json::to_writer(
+            &mut lines,
+            &ThreadRecord {
+                schema_version: THREAD_SCHEMA_VERSION,
+                thread_id: "usage".to_owned(),
+                sequence: next_sequence,
+                session_id: Some("s".to_owned()),
+                turn_id: Some(1),
+                step_id: Some(2),
+                event: invalid,
+            },
+        )
+        .unwrap();
+        lines.push(b'\n');
+        fs::write(&path, lines).unwrap();
+        assert!(matches!(
+            JsonlThreadStore::open(&path),
+            Err(ThreadStoreError::InvalidRecord)
+        ));
+        assert!(matches!(
+            JsonlThreadStore::inspect(&path),
+            Err(ThreadStoreError::InvalidRecord)
+        ));
+        assert!(matches!(
+            JsonlThreadStore::read_display_snapshot(&path),
+            Err(ThreadStoreError::InvalidRecord)
+        ));
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

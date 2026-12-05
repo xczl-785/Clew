@@ -397,6 +397,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Co
         let receipt = agent
             .compact_context(
                 context.turn_id,
+                None,
                 &prepared,
                 context.cancellation,
                 &mut UserTurnImages::default(),

@@ -905,9 +905,9 @@ async fn automatically_compacted_wire_preserves_original_task_and_short_continue
             json!({"type":"response.completed","response":{"id":"tool","status":"completed","output":[{"type":"function_call","id":"read","call_id":"read-once","name":"read_file","arguments":r#"{"path":"main.rs","start_line":1,"end_line":1}"#}]}}),
         ),
         sse(
-            json!({"type":"response.completed","response":{"id":"compact","status":"completed","output":[{"type":"message","id":"summary","role":"assistant","content":[{"type":"output_text","text":FALSE_SUMMARY}]}]}}),
+            json!({"type":"response.completed","response":{"id":"compact","status":"completed","output":[{"type":"message","id":"summary","role":"assistant","content":[{"type":"output_text","text":FALSE_SUMMARY}]}],"usage":{"input_tokens":4200,"output_tokens":19}}}),
         ),
-        route.reply(3, None),
+        route.reply(3, Some(true)),
     ]);
     let mut agent = Agent::with_tool_executor(
         route.model(&base),
@@ -960,6 +960,28 @@ async fn automatically_compacted_wire_preserves_original_task_and_short_continue
         .map(|line| serde_json::from_str::<Value>(line).unwrap())
         .find(|record| record["event"] == "input_compaction_checkpoint")
         .unwrap();
+    let events = read_accounting_records(&log);
+    let spend = events
+        .iter()
+        .find(|record| record["event"] == "compaction_usage_recorded")
+        .unwrap();
+    let resumed_usage = events
+        .iter()
+        .find(|record| record["event"] == "model_usage_recorded")
+        .unwrap();
+    assert_eq!(spend["context"]["purpose"], "automatic");
+    assert_eq!(spend["context"]["auto_threshold_bytes"], 1);
+    assert_eq!(spend["context"]["after_step"], 1);
+    assert_eq!(spend["sample"]["input_tokens"], 4200);
+    assert_eq!(checkpoint["compacted_through_sequence"], spend["sequence"]);
+    assert_eq!(
+        resumed_usage["after_compaction"]["checkpoint_sequence"],
+        checkpoint["sequence"]
+    );
+    assert!(resumed_usage["after_compaction"]["local_input_token_estimate"].is_number());
+    assert_eq!(resumed_usage["sample"]["input_tokens"], 23);
+    assert_eq!(reopened.usage_snapshot().requests, 1);
+    assert_eq!(reopened.usage_snapshot().input_tokens, 23);
     assert_eq!(checkpoint["preserved_inputs"][0]["input_id"], "task-scope");
     assert_eq!(checkpoint["preserved_inputs"][1]["input_id"], "continue");
     for &adapter in ROUTES {
@@ -984,4 +1006,208 @@ async fn automatically_compacted_wire_preserves_original_task_and_short_continue
             .and_then(Value::as_array)
             .is_none_or(Vec::is_empty)
     );
+}
+
+#[tokio::test]
+async fn compaction_accounting_retains_reported_spend_when_candidate_is_rejected() {
+    use crate::{
+        Agent, AgentLimits, JsonlThreadStore, ModelCompactor, RepositoryBinding, SessionIdentity,
+        TurnCancellation, TurnError,
+    };
+    let route = Route::CustomResponses;
+    let root = tempfile::tempdir().unwrap();
+    let repository = root.path().join("repo");
+    std::fs::create_dir(&repository).unwrap();
+    let repo = RepositoryBinding::new(repository).unwrap();
+    let log = root.path().join("rejected-compaction.jsonl");
+    let (base, peer) = mock_sse_sequence(vec![
+        route.reply(0, None),
+        sse(json!({"type":"response.completed","response":{
+            "id":"invalid-summary","status":"completed",
+            "output":[{"type":"function_call","id":"invalid","call_id":"never-run",
+                "name":"read_file","arguments":"{}"}],
+            "usage":{"input_tokens":310,"output_tokens":7,"total_tokens":317,
+                "input_tokens_details":{"cached_tokens":0}}
+        }})),
+    ]);
+    let mut agent = Agent::new(
+        route.model(&base),
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
+        SessionIdentity::new(ROOT_THREAD, "compaction-accounting-rejected").unwrap(),
+    )
+    .with_auto_compactor(ModelCompactor::new(route.model(&base)), 512 * 1024)
+    .unwrap()
+    .with_thread_store(JsonlThreadStore::create(&log, ROOT_THREAD, &repo).unwrap())
+    .unwrap();
+    agent.run_turn("Original synthetic context.").await.unwrap();
+    assert!(matches!(
+        agent.run_compaction(&TurnCancellation::new()).await,
+        Err(TurnError::CompactionFailed { .. })
+    ));
+    drop(agent);
+    let wire = read_capture(route, peer);
+    assert_eq!(wire.len(), 2);
+    assert!(wire[1]["tools"].as_array().is_none_or(Vec::is_empty));
+    let records = read_accounting_records(&log);
+    let spent: Vec<_> = records
+        .iter()
+        .filter(|record| record["event"] == "compaction_usage_recorded")
+        .collect();
+    assert_eq!(
+        spent.len(),
+        1,
+        "accepted provider usage is not contingent on installing a summary"
+    );
+    assert_eq!(spent[0]["context"]["purpose"], "manual");
+    assert_eq!(spent[0]["sample"]["input_tokens"], 310);
+    assert_eq!(spent[0]["sample"]["cached_input_tokens"], 0);
+    assert!(spent[0]["sample"]["cache_write_input_tokens"].is_null());
+    assert!(records.iter().all(|record| {
+        !record["event"]
+            .as_str()
+            .unwrap()
+            .ends_with("compaction_checkpoint")
+    }));
+    let store = JsonlThreadStore::open(&log).unwrap();
+    assert_eq!(
+        store.usage_snapshot().requests,
+        0,
+        "spend is not an ordinary context sample"
+    );
+}
+
+fn read_accounting_records(path: &std::path::Path) -> Vec<Value> {
+    std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn compaction_accounting_manual_retry_and_first_response_survive_reopen() {
+    use crate::{
+        Agent, AgentLimits, JsonlThreadStore, ModelCompactor, ModelRequestTiming, ModelRetryPolicy,
+        RepositoryBinding, SessionIdentity, TurnCancellation, usage::UsageModelIdentity,
+    };
+    use std::time::Duration;
+    let route = Route::CustomResponses;
+    for first_usage in [None, Some(false)] {
+        let root = tempfile::tempdir().unwrap();
+        let repository = root.path().join("repo");
+        std::fs::create_dir(&repository).unwrap();
+        let repo = RepositoryBinding::new(repository).unwrap();
+        let log = root.path().join("manual-compaction.jsonl");
+        let (base, peer) = mock_sse_sequence(vec![
+            route.reply(0, None),
+            sse(json!({"type":"error","code":"rate_limit_exceeded","message":"fixture retry"})),
+            route.reply(2, Some(true)),
+            route.reply(3, first_usage),
+            route.reply(4, Some(true)),
+        ]);
+        let identity = |service: &str, model: &str| UsageModelIdentity {
+            service: service.to_owned(),
+            model: model.to_owned(),
+        };
+        let compactor = || {
+            ModelCompactor::new(route.model(&base))
+                .with_usage_model_identity(identity("summary-fixture-service", "summary-model"))
+        };
+        let mut agent = Agent::new(
+            route.model(&base),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new(ROOT_THREAD, "compaction-accounting-writer").unwrap(),
+        )
+        .with_auto_compactor(compactor(), 512 * 1024)
+        .unwrap()
+        .with_model_request_timing(
+            ModelRequestTiming::new(Duration::from_secs(1), Duration::from_secs(4)).unwrap(),
+        )
+        .with_model_retry_policy(ModelRetryPolicy::new(2, Duration::from_millis(1)).unwrap())
+        .unwrap()
+        .with_thread_store(JsonlThreadStore::create(&log, ROOT_THREAD, &repo).unwrap())
+        .unwrap();
+        agent
+            .run_turn(&"Original synthetic context. ".repeat(600))
+            .await
+            .unwrap();
+        agent
+            .run_compaction(&TurnCancellation::new())
+            .await
+            .unwrap();
+        drop(agent);
+
+        let store = JsonlThreadStore::open(&log).unwrap();
+        assert_eq!(store.usage_snapshot().requests, 0);
+        let mut reopened = Agent::new(
+            route.model(&base),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new(ROOT_THREAD, "compaction-accounting-reopened").unwrap(),
+        )
+        .with_usage_model_identity(identity("ordinary-fixture-service", "current-model"))
+        .with_thread_store(store)
+        .unwrap();
+        reopened
+            .run_turn("first actual request after manual compaction")
+            .await
+            .unwrap();
+        reopened
+            .run_turn("a later independent request")
+            .await
+            .unwrap();
+        drop(reopened);
+        let wire = read_capture(route, peer);
+        assert_eq!(wire.len(), 5);
+        assert!(wire[1]["tools"].as_array().is_none_or(Vec::is_empty));
+        assert!(wire[2]["tools"].as_array().is_none_or(Vec::is_empty));
+
+        let records = read_accounting_records(&log);
+        let spend: Vec<_> = records
+            .iter()
+            .filter(|record| record["event"] == "compaction_usage_recorded")
+            .collect();
+        assert_eq!(spend.len(), 1);
+        assert_eq!(spend[0]["context"]["purpose"], "manual");
+        assert_eq!(spend[0]["context"]["attempt"], 2);
+        assert_eq!(spend[0]["sample"]["model"]["model"], "summary-model");
+        assert_eq!(spend[0]["sample"]["cache_write_input_tokens"], 0);
+
+        let checkpoint = records
+            .iter()
+            .find(|record| {
+                record["event"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("compaction_checkpoint")
+            })
+            .unwrap();
+        assert_eq!(
+            checkpoint["compacted_through_sequence"],
+            spend[0]["sequence"]
+        );
+        let first: Vec<_> = records
+            .iter()
+            .filter(|record| !record["after_compaction"].is_null())
+            .collect();
+        assert_eq!(first.len(), 1);
+        assert_eq!(
+            first[0]["after_compaction"]["checkpoint_sequence"],
+            checkpoint["sequence"]
+        );
+        assert_eq!(first[0]["session_id"], "compaction-accounting-reopened");
+        if first_usage.is_some() {
+            assert_eq!(first[0]["event"], "model_usage_recorded");
+            assert_eq!(first[0]["sample"]["model"]["model"], "current-model");
+            assert!(first[0]["sample"]["cached_input_tokens"].is_null());
+        } else {
+            assert_eq!(first[0]["event"], "post_compaction_usage_unreported");
+            assert!(first[0]["sample"].is_null());
+        }
+        let store = JsonlThreadStore::open(&log).unwrap();
+        assert_eq!(
+            store.usage_snapshot().requests,
+            1 + u64::from(first_usage.is_some())
+        );
+        assert!(store.pending_compaction_observation().is_none());
+    }
 }

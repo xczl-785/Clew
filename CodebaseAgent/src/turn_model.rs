@@ -96,9 +96,14 @@ impl TurnModelSource {
         let mut current = self.state.snapshot.lock().unwrap();
         let changed = !snapshot.model.same_runtime_settings(&current.model)
             || snapshot.config != current.config;
+        let usage_identity = codebase_agent::usage::UsageModelIdentity {
+            service: snapshot.model.service_id.clone(),
+            model: snapshot.model.model.clone(),
+        };
         let result = changed.then(|| PreparedTurn {
             model: ProductionModel::new(snapshot.config.clone()),
-            compactor: ModelCompactor::new(ProductionModel::new(snapshot.config.clone())),
+            compactor: ModelCompactor::new(ProductionModel::new(snapshot.config.clone()))
+                .with_usage_model_identity(usage_identity.clone()),
             limits: crate::execution_limits_for_model(
                 startup_settings,
                 self.debug_compact,
@@ -107,10 +112,7 @@ impl TurnModelSource {
             .with_auto_compact_threshold(crate::AUTO_COMPACT_THRESHOLD_BYTES)
             .expect("fixed compaction byte threshold"),
             model_request_timing: Some(snapshot.model.timing()),
-            usage_model_identity: Some(codebase_agent::usage::UsageModelIdentity {
-                service: snapshot.model.service_id.clone(),
-                model: snapshot.model.model.clone(),
-            }),
+            usage_model_identity: Some(usage_identity),
         });
         *current = snapshot;
         Ok(result)

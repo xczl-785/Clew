@@ -11,6 +11,14 @@ pub enum CompactionError {
     EmptyReplacement,
 }
 
+/// One completed compaction call. Usage, when reported, is independent of whether
+/// its text is a valid checkpoint candidate.
+pub struct CompactionSample {
+    pub summary: Result<String, CompactionError>,
+    pub usage: Option<TokenUsage>,
+    pub model: Option<crate::usage::UsageModelIdentity>,
+}
+
 pub trait Compactor {
     fn establishes_new_model_context(&self) -> bool {
         false
@@ -19,6 +27,20 @@ pub trait Compactor {
         &mut self,
         request: &ModelRequest,
     ) -> impl Future<Output = Result<String, CompactionError>> + Send;
+
+    fn compact_with_usage(
+        &mut self,
+        request: &ModelRequest,
+    ) -> impl Future<Output = Result<CompactionSample, CompactionError>> + Send {
+        let compact = self.compact(request);
+        async move {
+            Ok(CompactionSample {
+                summary: Ok(compact.await?),
+                usage: None,
+                model: None,
+            })
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -34,11 +56,20 @@ impl Compactor for NoCompactor {
 
 pub struct ModelCompactor<M> {
     model: M,
+    usage_model_identity: Option<crate::usage::UsageModelIdentity>,
 }
 
 impl<M> ModelCompactor<M> {
     pub fn new(model: M) -> Self {
-        Self { model }
+        Self {
+            model,
+            usage_model_identity: None,
+        }
+    }
+
+    pub fn with_usage_model_identity(mut self, identity: crate::usage::UsageModelIdentity) -> Self {
+        self.usage_model_identity = Some(identity);
+        self
     }
 
     pub fn into_model(self) -> M {
@@ -94,14 +125,25 @@ impl<M: Model + Send> ModelCompactor<M> {
                     .to_owned(),
             ));
         }
+        let result = self.sample_summary(request).await?;
+        Ok((result.summary, result.usage))
+    }
+
+    async fn sample_summary(
+        &mut self,
+        request: ModelRequest,
+    ) -> Result<CompactionSample, CompactionError> {
         let (response, usage) = self
             .model
             .sample_with_usage(request)
             .await
             .map_err(CompactionError::Model)?
             .into_parts();
-        // Account an actual accepted provider sample even if its summary is unusable.
-        Ok((summary_text(response), usage))
+        Ok(CompactionSample {
+            summary: summary_text(response),
+            usage,
+            model: self.usage_model_identity.clone(),
+        })
     }
 }
 
@@ -110,13 +152,15 @@ impl<M: Model + Send> Compactor for ModelCompactor<M> {
         self.model.supports_new_context_compaction()
     }
     async fn compact(&mut self, request: &ModelRequest) -> Result<String, CompactionError> {
+        self.compact_with_usage(request).await?.summary
+    }
+
+    async fn compact_with_usage(
+        &mut self,
+        request: &ModelRequest,
+    ) -> Result<CompactionSample, CompactionError> {
         let request = self.summary_request(request)?;
-        let response = self
-            .model
-            .sample(request)
-            .await
-            .map_err(CompactionError::Model)?;
-        summary_text(response)
+        self.sample_summary(request).await
     }
 }
 

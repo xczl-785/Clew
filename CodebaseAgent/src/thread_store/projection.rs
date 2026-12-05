@@ -580,6 +580,8 @@ pub(super) fn project_display_details(
             | ThreadEvent::ThreadCreated { .. }
             | ThreadEvent::ModelUsageRecorded { .. }
             | ThreadEvent::DownshiftUsageRecorded { .. }
+            | ThreadEvent::CompactionUsageRecorded { .. }
+            | ThreadEvent::PostCompactionUsageUnreported { .. }
             | ThreadEvent::SkillContexts { .. }
             | ThreadEvent::SkillsDiscoveryDirectory { .. }
             | ThreadEvent::InputReplacement { .. }
@@ -884,8 +886,10 @@ fn replay_turn(
                     .map_err(ThreadStoreError::InvalidHistory)?;
             }
             ThreadEvent::AssistantMessage { .. } if !include_assistant => {}
-            ThreadEvent::ModelUsageRecorded { .. } | ThreadEvent::DownshiftUsageRecorded { .. } => {
-            }
+            ThreadEvent::ModelUsageRecorded { .. }
+            | ThreadEvent::DownshiftUsageRecorded { .. }
+            | ThreadEvent::CompactionUsageRecorded { .. }
+            | ThreadEvent::PostCompactionUsageUnreported { .. } => {}
             ThreadEvent::AssistantMessage {
                 content,
                 assistant_state,

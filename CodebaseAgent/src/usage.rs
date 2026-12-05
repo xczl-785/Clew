@@ -17,6 +17,48 @@ pub struct UsageSample {
     pub output_tokens: u64,
 }
 
+/// Why the provider was asked to summarize instead of taking an ordinary Step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CompactionPurpose {
+    Automatic,
+    Manual,
+    Downshift,
+}
+
+/// Local admission inputs, not provider usage. Downshift checks the target
+/// capacity, but the actual summary call uses the previous model's capacity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct CompactionUsageContext {
+    pub purpose: CompactionPurpose,
+    pub attempt: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_step: Option<u64>,
+    pub request_bytes: usize,
+    pub capacity_bytes: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_threshold_bytes: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capacity_input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_threshold_input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compactor_capacity_input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admission_input_token_estimate: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_input_token_estimate: Option<u64>,
+}
+
+/// Evidence for the first accepted ordinary response after installation. The
+/// usage on that same record is the only provider observation (possibly absent).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PostCompactionRequest {
+    pub checkpoint_sequence: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_input_token_estimate: Option<u64>,
+}
+
 impl UsageSample {
     pub fn billed_input_tokens(&self) -> u64 {
         billed_input_tokens(

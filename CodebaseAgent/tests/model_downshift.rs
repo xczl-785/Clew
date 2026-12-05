@@ -370,6 +370,42 @@ async fn fixture(
             .count(),
         usize::from(metered)
     );
+    if metered {
+        let receipt = scoped
+            .iter()
+            .find(|r| r["event"] == "downshift_usage_recorded")
+            .unwrap();
+        let context = &receipt["context"];
+        assert_eq!(context["purpose"], "downshift");
+        assert_eq!(context["attempt"], 1);
+        assert!(context["auto_threshold_input_tokens"].is_number());
+        assert!(
+            context["compactor_capacity_input_tokens"].as_u64().unwrap()
+                > context["capacity_input_tokens"].as_u64().unwrap()
+        );
+        if succeeded {
+            let checkpoint = records
+                .iter()
+                .find(|r| r["model_context"] == "pre_sampling_downshift")
+                .unwrap();
+            let normal = scoped
+                .iter()
+                .find(|r| r["event"] == "model_usage_recorded")
+                .unwrap();
+            assert_eq!(
+                checkpoint["compacted_through_sequence"],
+                receipt["sequence"]
+            );
+            assert_eq!(
+                normal["after_compaction"]["checkpoint_sequence"],
+                checkpoint["sequence"]
+            );
+            assert_ne!(
+                normal["sample"]["model"]["service"],
+                receipt["sample"]["model"]["service"]
+            );
+        }
+    }
     assert_eq!(
         records
             .iter()

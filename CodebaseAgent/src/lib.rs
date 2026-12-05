@@ -50,7 +50,8 @@ pub use agent::{
     TurnFailureKind, TurnId, TurnInput, TurnInputError, TurnInputHandle,
 };
 pub use compaction::{
-    CODEX_COMPACTION_PROMPT, CompactionError, Compactor, ModelCompactor, NoCompactor,
+    CODEX_COMPACTION_PROMPT, CompactionError, CompactionSample, Compactor, ModelCompactor,
+    NoCompactor,
 };
 pub use conversation_catalog::desktop as desktop_catalog;
 pub use conversation_catalog::{

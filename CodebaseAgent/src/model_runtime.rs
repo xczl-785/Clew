@@ -3087,7 +3087,12 @@ impl SessionFactory {
         let recovery_events = store.recovery_events().to_vec();
         let session_id = identity.session_id().as_str().to_owned();
         let model = ProductionModel::new(snapshot.config.clone());
-        let compactor = ModelCompactor::new(ProductionModel::new(snapshot.config.clone()));
+        let usage_identity = codebase_agent::usage::UsageModelIdentity {
+            service: snapshot.model.service_id.clone(),
+            model: snapshot.model.model.clone(),
+        };
+        let compactor = ModelCompactor::new(ProductionModel::new(snapshot.config.clone()))
+            .with_usage_model_identity(usage_identity.clone());
         let limits = crate::execution_limits_for_model(
             &self.startup_settings,
             self.debug_compact,
@@ -3197,10 +3202,7 @@ impl SessionFactory {
             .clone()
             .unwrap_or_else(|| identity.thread_id().as_str().to_owned());
         let agent = Agent::with_tool_executor(model, tools, limits, identity)
-            .with_usage_model_identity(codebase_agent::usage::UsageModelIdentity {
-                service: snapshot.model.service_id.clone(),
-                model: snapshot.model.model.clone(),
-            })
+            .with_usage_model_identity(usage_identity)
             .with_cache_root_thread_id(cache_root_thread_id)
             .with_tool_execution_runtime(self.tool_runtime.clone())
             .with_auto_compactor(compactor, crate::AUTO_COMPACT_THRESHOLD_BYTES)

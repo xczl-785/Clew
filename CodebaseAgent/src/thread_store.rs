@@ -45,7 +45,9 @@ use serde::{Deserialize, Serialize};
 use crate::history::{FunctionCall, HistoryError, InMemoryHistory};
 use crate::repository::{RepositoryBinding, RepositoryError};
 use crate::subagent_context::SubagentOrigin;
-use crate::usage::{UsageSample, UsageSnapshot};
+use crate::usage::{
+    CompactionPurpose, CompactionUsageContext, PostCompactionRequest, UsageSample, UsageSnapshot,
+};
 use crate::user_image::ImageAttachmentRef;
 use crate::world_state::{WorldStateSnapshot, WorldStateUpdate};
 
@@ -207,6 +209,7 @@ pub struct JsonlThreadStore {
     responses_state_seen: bool,
     usage_snapshot: UsageSnapshot,
     usage_samples: HashSet<UsageKey>,
+    pending_compaction_observation: Option<u64>,
     active_turn: Option<(String, u64)>,
     sampled_models: SampledModelProjection,
     #[cfg(test)]
@@ -452,9 +455,20 @@ pub(crate) enum ThreadEvent {
     },
     ModelUsageRecorded {
         sample: UsageSample,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after_compaction: Option<PostCompactionRequest>,
     },
     DownshiftUsageRecorded {
         sample: UsageSample,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        context: Option<CompactionUsageContext>,
+    },
+    CompactionUsageRecorded {
+        sample: UsageSample,
+        context: CompactionUsageContext,
+    },
+    PostCompactionUsageUnreported {
+        after_compaction: PostCompactionRequest,
     },
     UserMessage {
         content: String,
@@ -542,12 +556,39 @@ pub(crate) enum ThreadEvent {
 }
 
 impl ThreadEvent {
-    fn usage_sample(&self) -> Option<(&UsageSample, bool)> {
+    fn usage_sample(&self) -> Option<(&UsageSample, UsageSource<'_>)> {
         match self {
-            Self::ModelUsageRecorded { sample } => Some((sample, false)),
-            Self::DownshiftUsageRecorded { sample } => Some((sample, true)),
+            Self::ModelUsageRecorded { sample, .. } => Some((sample, UsageSource::Ordinary)),
+            Self::DownshiftUsageRecorded { sample, context } => {
+                Some((sample, UsageSource::Downshift(context.as_ref())))
+            }
+            Self::CompactionUsageRecorded { sample, context } => {
+                Some((sample, UsageSource::Compaction(context)))
+            }
             _ => None,
         }
+    }
+
+    fn post_compaction_observation(&self) -> Option<PostCompactionRequest> {
+        match self {
+            Self::ModelUsageRecorded {
+                after_compaction, ..
+            } => *after_compaction,
+            Self::PostCompactionUsageUnreported { after_compaction } => Some(*after_compaction),
+            _ => None,
+        }
+    }
+
+    fn is_compaction_checkpoint(&self) -> bool {
+        matches!(
+            self,
+            Self::CompactionCheckpoint { .. }
+                | Self::SkillsCompactionCheckpoint { .. }
+                | Self::WorldStateCompactionCheckpoint { .. }
+                | Self::ImageCompactionCheckpoint { .. }
+                | Self::InputCompactionCheckpoint { .. }
+                | Self::CollaborationCompactionCheckpoint { .. }
+        )
     }
 }
 
@@ -682,6 +723,7 @@ impl JsonlThreadStore {
             next_call_id: 1,
             usage_snapshot: UsageSnapshot::default(),
             usage_samples: HashSet::new(),
+            pending_compaction_observation: None,
             active_turn: None,
             sampled_models: SampledModelProjection::default(),
             #[cfg(test)]
@@ -827,6 +869,7 @@ impl JsonlThreadStore {
             next_call_id,
             usage_snapshot,
             usage_samples,
+            pending_compaction_observation: pending_compaction_observation(&virtual_records)?,
             active_turn: None,
             sampled_models,
             #[cfg(test)]
@@ -873,6 +916,7 @@ impl JsonlThreadStore {
         let (records, valid_length) = parse_records(&content)?;
         let (thread_id, repository) = validate_thread_header(&records, &path)?;
         let effective = edit::effective_records(&records)?;
+        pending_compaction_observation(&effective)?;
         let repair = find_incomplete_turn(&effective[1..])?;
         let recovery_required = valid_length < content.len() || repair.is_some();
         let user_messages = effective
@@ -919,6 +963,10 @@ impl JsonlThreadStore {
 
     pub(crate) fn last_sampled_model(&self) -> Option<&SampledModelContext> {
         self.sampled_models.last_sampled.as_ref()
+    }
+
+    pub(crate) fn pending_compaction_observation(&self) -> Option<u64> {
+        self.pending_compaction_observation
     }
 
     pub fn usage_snapshot(&self) -> &UsageSnapshot {
@@ -1360,6 +1408,8 @@ impl JsonlThreadStore {
             ThreadEvent::TurnStarted { .. } => "turn_started",
             ThreadEvent::ModelUsageRecorded { .. } => "model_usage_recorded",
             ThreadEvent::DownshiftUsageRecorded { .. } => "downshift_usage_recorded",
+            ThreadEvent::CompactionUsageRecorded { .. } => "compaction_usage_recorded",
+            ThreadEvent::PostCompactionUsageUnreported { .. } => "post_compaction_usage_unreported",
             ThreadEvent::UserMessage { .. } => "user_message",
             ThreadEvent::UserMessageSubmitted { .. } => "user_message_submitted",
             ThreadEvent::InputReplacement { .. } => "input_replacement",
@@ -1435,15 +1485,21 @@ impl JsonlThreadStore {
                 images::read_blob(&self.path, reference)?;
             }
         }
-        let usage_key = if let Some((sample, downshift)) = event.usage_sample() {
-            if downshift
-                && self.active_turn.as_ref().is_none_or(|(session, turn)| {
-                    session_id.as_deref() != Some(session.as_str()) || turn_id != Some(*turn)
-                })
-            {
+        let active_usage_scope = self.active_turn.as_ref().is_some_and(|(session, turn)| {
+            session_id.as_deref() == Some(session.as_str()) && turn_id == Some(*turn)
+        });
+        if let Some(observation) = event.post_compaction_observation()
+            && (!active_usage_scope
+                || step_id.is_none_or(|step| step == 0)
+                || Some(observation.checkpoint_sequence) != self.pending_compaction_observation)
+        {
+            return Err(ThreadStoreError::InvalidRecord);
+        }
+        let usage_key = if let Some((sample, source)) = event.usage_sample() {
+            if !matches!(source, UsageSource::Ordinary) && !active_usage_scope {
                 return Err(ThreadStoreError::InvalidRecord);
             }
-            let key = usage_identity(session_id.as_deref(), turn_id, step_id, sample, downshift)?;
+            let key = usage_identity(session_id.as_deref(), turn_id, step_id, sample, source)?;
             if self.usage_samples.contains(&key) {
                 return Err(ThreadStoreError::InvalidRecord);
             }
@@ -1590,8 +1646,11 @@ impl JsonlThreadStore {
             }
             _ => {}
         }
-        if let Some((sample, _)) = record.event.usage_sample() {
-            self.usage_snapshot.record(sample.clone());
+        update_pending_compaction_observation(&mut self.pending_compaction_observation, &record);
+        if let Some((sample, source)) = record.event.usage_sample() {
+            if !matches!(source, UsageSource::Compaction(_)) {
+                self.usage_snapshot.record(sample.clone());
+            }
             self.usage_samples
                 .insert(usage_key.expect("usage record has a validated identity"));
         }
@@ -1668,14 +1727,28 @@ fn responses_state_seen(records: &[ThreadRecord]) -> bool {
         })
 }
 
-type UsageKey = (String, u64, Option<u64>);
+#[derive(Debug, Hash, PartialEq, Eq)]
+enum UsagePosition {
+    Step(u64),
+    Downshift,
+    Compaction(Option<u64>),
+}
+
+#[derive(Clone, Copy)]
+enum UsageSource<'a> {
+    Ordinary,
+    Downshift(Option<&'a CompactionUsageContext>),
+    Compaction(&'a CompactionUsageContext),
+}
+
+type UsageKey = (String, u64, UsagePosition);
 
 fn usage_identity(
     session_id: Option<&str>,
     turn_id: Option<u64>,
     step_id: Option<u64>,
     sample: &UsageSample,
-    downshift: bool,
+    source: UsageSource<'_>,
 ) -> Result<UsageKey, ThreadStoreError> {
     let session = session_id
         .filter(|id| !id.trim().is_empty())
@@ -1683,11 +1756,31 @@ fn usage_identity(
     let turn = turn_id
         .filter(|id| *id > 0)
         .ok_or(ThreadStoreError::InvalidRecord)?;
-    if (downshift && (step_id.is_some() || sample.model.is_none()))
-        || (!downshift && step_id.is_none_or(|id| id == 0))
-    {
-        return Err(ThreadStoreError::InvalidRecord);
-    }
+    let position = match (source, step_id) {
+        (UsageSource::Ordinary, Some(step)) if step > 0 => UsagePosition::Step(step),
+        (UsageSource::Downshift(context), None)
+            if sample.model.is_some()
+                && context.is_none_or(|c| {
+                    c.purpose == CompactionPurpose::Downshift
+                        && c.attempt == 1
+                        && c.after_step.is_none()
+                        && c.compactor_capacity_input_tokens.is_some()
+                }) =>
+        {
+            UsagePosition::Downshift
+        }
+        (UsageSource::Compaction(context), None)
+            if context.attempt > 0
+                && match (context.purpose, context.after_step) {
+                    (CompactionPurpose::Automatic, Some(step)) => step > 0,
+                    (CompactionPurpose::Manual, None) => true,
+                    _ => false,
+                } =>
+        {
+            UsagePosition::Compaction(context.after_step)
+        }
+        _ => return Err(ThreadStoreError::InvalidRecord),
+    };
     if sample
         .model
         .as_ref()
@@ -1695,7 +1788,54 @@ fn usage_identity(
     {
         return Err(ThreadStoreError::InvalidRecord);
     }
-    Ok((session.to_owned(), turn, step_id))
+    Ok((session.to_owned(), turn, position))
+}
+
+fn update_pending_compaction_observation(pending: &mut Option<u64>, record: &ThreadRecord) {
+    if record.event.is_compaction_checkpoint() {
+        *pending = Some(record.sequence);
+    } else if record.event.post_compaction_observation().is_some()
+        || matches!(
+            record.event,
+            ThreadEvent::ModelUsageRecorded { .. }
+                | ThreadEvent::FunctionCallBatch { .. }
+                | ThreadEvent::AssistantMessage { .. }
+                | ThreadEvent::AssistantMessageCommitted { .. }
+        )
+    {
+        // A legacy ordinary usage record also proves the checkpoint already
+        // had an accepted sample; upgrading must not attribute a later sample.
+        *pending = None;
+    }
+}
+
+fn pending_compaction_observation(
+    records: &[ThreadRecord],
+) -> Result<Option<u64>, ThreadStoreError> {
+    let mut pending = None;
+    let mut active_turn = None;
+    for record in records {
+        match &record.event {
+            ThreadEvent::TurnStarted { .. } | ThreadEvent::InputReplacement { .. } => {
+                active_turn = record.session_id.as_deref().zip(record.turn_id);
+            }
+            ThreadEvent::TurnCompleted { .. }
+            | ThreadEvent::TurnCancelled
+            | ThreadEvent::TurnFailed { .. }
+            | ThreadEvent::Interrupted { .. } => active_turn = None,
+            _ => {}
+        }
+        if let Some(observation) = record.event.post_compaction_observation()
+            && (Some(observation.checkpoint_sequence) != pending
+                || record.step_id.is_none_or(|step| step == 0)
+                || active_turn.is_none()
+                || active_turn != record.session_id.as_deref().zip(record.turn_id))
+        {
+            return Err(ThreadStoreError::InvalidRecord);
+        }
+        update_pending_compaction_observation(&mut pending, record);
+    }
+    Ok(pending)
 }
 
 fn restore_usage(
@@ -1711,18 +1851,31 @@ fn restore_usage(
     );
     let mut samples = HashSet::new();
     for record in records {
-        if let Some((sample, downshift)) = record.event.usage_sample() {
+        if let Some(observation) = record.event.post_compaction_observation()
+            && (observation.checkpoint_sequence >= record.sequence
+                || records
+                    .get(observation.checkpoint_sequence.saturating_sub(1) as usize)
+                    .is_none_or(|cp| {
+                        cp.sequence != observation.checkpoint_sequence
+                            || !cp.event.is_compaction_checkpoint()
+                    }))
+        {
+            return Err(ThreadStoreError::InvalidRecord);
+        }
+        if let Some((sample, source)) = record.event.usage_sample() {
             let key = usage_identity(
                 record.session_id.as_deref(),
                 record.turn_id,
                 record.step_id,
                 sample,
-                downshift,
+                source,
             )?;
             if !samples.insert(key) {
                 return Err(ThreadStoreError::InvalidRecord);
             }
-            snapshot.record(sample.clone());
+            if !matches!(source, UsageSource::Compaction(_)) {
+                snapshot.record(sample.clone());
+            }
         }
     }
     Ok((snapshot, samples))
@@ -2047,6 +2200,8 @@ fn unresolved_call_ids(
             | ThreadEvent::UserMessage { .. }
             | ThreadEvent::ModelUsageRecorded { .. }
             | ThreadEvent::DownshiftUsageRecorded { .. }
+            | ThreadEvent::CompactionUsageRecorded { .. }
+            | ThreadEvent::PostCompactionUsageUnreported { .. }
             | ThreadEvent::SkillContexts { .. }
             | ThreadEvent::SkillUserMessageSubmitted { .. }
             | ThreadEvent::ImageUserMessageSubmitted { .. }

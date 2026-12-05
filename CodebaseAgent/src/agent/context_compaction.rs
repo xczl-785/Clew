@@ -1,5 +1,6 @@
 //! Shared context compaction; the Agent retains candidate, checkpoint and trace ownership.
 use super::*;
+use crate::usage::{CompactionPurpose, CompactionUsageContext, UsageModelIdentity, UsageSample};
 
 struct ReplacementInput<'a> {
     turn_id: TurnId,
@@ -22,6 +23,7 @@ where
     pub(super) async fn compact_context(
         &mut self,
         turn_id: TurnId,
+        after_step: Option<u64>,
         prepared: &PreparedModelRequest,
         cancellation: &TurnCancellation,
         user_images: &mut UserTurnImages,
@@ -121,6 +123,29 @@ where
             biased;
             () = cancellation.cancelled() => return Err(TurnError::Cancelled),
             result = compaction_request => result,
+        };
+        let summary_result = match summary_result {
+            Ok((attempt, sample)) => {
+                if let Some(usage) = sample.usage {
+                    let purpose = if after_step.is_some() {
+                        CompactionPurpose::Automatic
+                    } else {
+                        CompactionPurpose::Manual
+                    };
+                    let context =
+                        self.compaction_usage_context(prepared, purpose, attempt, after_step, None);
+                    self.persist_event(
+                        turn_id,
+                        None,
+                        ThreadEvent::CompactionUsageRecorded {
+                            sample: compaction_usage_sample(sample.model, usage),
+                            context,
+                        },
+                    )?;
+                }
+                sample.summary
+            }
+            Err(error) => Err(error),
         };
         if cancellation.is_cancelled() {
             return Err(TurnError::Cancelled);
@@ -310,18 +335,20 @@ where
         let summary_result = match result {
             Ok((summary, usage)) => {
                 if let Some(usage) = usage {
-                    let sample = crate::usage::UsageSample {
-                        model: Some(source.identity),
-                        input_tokens: usage.input_tokens(),
-                        cached_input_tokens: usage.cached_input_tokens(),
-                        cache_write_input_tokens: usage.cache_write_input_tokens(),
-                        output_tokens: usage.output_tokens(),
-                    };
+                    let sample = compaction_usage_sample(Some(source.identity), usage);
+                    let context = self.compaction_usage_context(
+                        prepared,
+                        CompactionPurpose::Downshift,
+                        1,
+                        None,
+                        Some(source.input_capacity),
+                    );
                     self.persist_event(
                         turn_id,
                         None,
                         ThreadEvent::DownshiftUsageRecorded {
                             sample: sample.clone(),
+                            context: Some(context),
                         },
                     )?;
                     self.record_trace(
@@ -361,6 +388,35 @@ where
         )
         .await?;
         Ok(true)
+    }
+
+    fn compaction_usage_context(
+        &self,
+        prepared: &PreparedModelRequest,
+        purpose: CompactionPurpose,
+        attempt: u8,
+        after_step: Option<u64>,
+        compactor_capacity_input_tokens: Option<u64>,
+    ) -> CompactionUsageContext {
+        CompactionUsageContext {
+            purpose,
+            attempt,
+            after_step,
+            request_bytes: prepared.encoded_bytes,
+            capacity_bytes: self.limits.context_limit.limit_bytes(),
+            auto_threshold_bytes: self.limits.auto_compact_threshold_bytes,
+            capacity_input_tokens: self
+                .limits
+                .token_context
+                .map(TokenContextPolicy::input_capacity),
+            auto_threshold_input_tokens: self
+                .limits
+                .token_context
+                .map(|p| p.auto_compact_threshold_tokens),
+            compactor_capacity_input_tokens,
+            admission_input_token_estimate: prepared.estimated_tokens,
+            local_input_token_estimate: self.model.estimate_request_tokens(&prepared.request),
+        }
     }
 
     async fn commit_compaction_summary(
@@ -751,5 +807,15 @@ fn reproject_images(
             )]))
         }
         None => target,
+    }
+}
+
+fn compaction_usage_sample(model: Option<UsageModelIdentity>, usage: TokenUsage) -> UsageSample {
+    UsageSample {
+        model,
+        input_tokens: usage.input_tokens(),
+        cached_input_tokens: usage.cached_input_tokens(),
+        cache_write_input_tokens: usage.cache_write_input_tokens(),
+        output_tokens: usage.output_tokens(),
     }
 }

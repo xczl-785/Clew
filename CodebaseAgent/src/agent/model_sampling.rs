@@ -16,6 +16,14 @@ where
     ) -> Result<(ModelResponse, crate::history::AssistantState), TurnError> {
         let request = prepared.request;
         let request_tokens = prepared.estimated_tokens;
+        let after_compaction = self
+            .thread_store
+            .as_ref()
+            .and_then(JsonlThreadStore::pending_compaction_observation)
+            .map(|checkpoint_sequence| crate::usage::PostCompactionRequest {
+                checkpoint_sequence,
+                local_input_token_estimate: self.model.estimate_request_tokens(&request),
+            });
         let has_images = request.has_mcp_images() || request.has_user_images();
         let timing = self.model_request_timing;
         let retry_policy = self.model_retry_policy;
@@ -178,6 +186,7 @@ where
                 Some(step_id),
                 ThreadEvent::ModelUsageRecorded {
                     sample: sample.clone(),
+                    after_compaction,
                 },
             )?;
             self.record_trace(
@@ -191,6 +200,12 @@ where
                     output_tokens: sample.output_tokens,
                 },
             );
+        } else if let Some(after_compaction) = after_compaction {
+            self.persist_event(
+                turn_id,
+                Some(step_id),
+                ThreadEvent::PostCompactionUsageUnreported { after_compaction },
+            )?;
         }
         Ok((response, assistant_state))
     }

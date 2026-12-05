@@ -190,9 +190,9 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 
 `TokenUsage` 可携带 `cached_input_tokens: Option<u64>` 与 `cache_write_input_tokens: Option<u64>`；`None` 表示供应方未报告，`Some(0)` 表示明确报告为零。Responses（Custom 与 SIWC）读取完成响应的 `usage.input_tokens_details.cached_tokens`/`cache_write_tokens`；原始 Chat JSON 读取 `usage.prompt_tokens_details.cached_tokens`/`cache_write_tokens`；SDK Chat 读取 genai 映射的 `prompt_tokens_details.cache_creation_tokens`（Anthropic 语义的缓存写），固定 DeepSeek/MiMo 没有该指标时保持未报告。字段缺失、`null` 或类型不符均解析为 `None`，不改变既有请求接受、重试或 History 语义。
 
-`/usage` 使用统一公式：`uncachedInput = provider input - cacheRead - cacheWrite`（下限 0），`billedInput = uncachedInput + cacheRead + cacheWrite`，缓存命中率 `= cacheRead / billedInput`，显示一位小数并注明分母为计费输入。缺失 cacheWrite 按 0 参与计费输入且不显示缓存写字段；缺失 cacheRead 显示“未报告”，不当作零命中；缓存合计大于供应方输入时显示“数据异常”。会话行聚合主线程普通已接受样本与轮前缩窗实际报告的旧模型摘要用量；同模型压缩事件保持既有计量，压缩摘要进入后续上下文；子 Agent 用量独立且不并入；上次请求行是诊断，不代表会话指标。
+`/usage` 使用统一公式：`uncachedInput = provider input - cacheRead - cacheWrite`（下限 0），`billedInput = uncachedInput + cacheRead + cacheWrite`，缓存命中率 `= cacheRead / billedInput`，显示一位小数并注明分母为计费输入。缺失 cacheWrite 按 0 参与计费输入且不显示缓存写字段；缺失 cacheRead 显示“未报告”，不当作零命中；缓存合计大于供应方输入时显示“数据异常”。会话行聚合主线程普通已接受样本与轮前缩窗实际报告的旧模型摘要用量；同模型自动/手动压缩的用量在持久记录中单列，不纳入现有缓存命中分母；压缩摘要进入后续上下文；子 Agent 用量独立且不并入；上次请求行是诊断，不代表会话指标。
 
-每个被接受的普通模型样本产生一次低频率 `ModelUsageMeasured` Trace；响应规范化失败、采样失败或重试中的失败尝试不产生，重试成功只计一次；普通和同模型压缩观察保持旧规则；轮前缩窗用量单列旧模型、真实报告才记，不冒充新模型 Step。计量先以独立Thread元数据持久化，再发布当前进程的低频观察；Trace不重放，也不进入模型可见History。恢复同一Thread从完整记录恢复累计与最近实际模型；压缩不清零，旧对话缺计量部分明确标记不完整。与 DeepSeek Harness 的已知差异：后者即使请求随后失败也可能计入已到达的 usage chunk，本工程只计已接受样本。
+每个被接受的普通模型样本产生一次低频率 `ModelUsageMeasured` Trace；响应规范化失败、采样失败或重试中的失败尝试不产生，重试成功只计一次；自动/手动摘要按实际回报单列，即使候选不采纳；轮前缩窗用量仍单列旧模型，不冒充新模型 Step。压后第一个被接受的普通响应关联检查点，若供应方没报告，则明确未报。计量先以独立Thread元数据持久化，再发布当前进程的低频观察；Trace不重放，也不进入模型可见History。恢复同一Thread从完整记录恢复累计与最近实际模型；压缩不清零，旧对话缺计量部分明确标记不完整。与 DeepSeek Harness 的已知差异：后者即使请求随后失败也可能计入已到达的 usage chunk，本工程只计已接受样本。
 
 当前局限：genai 0.6.5 将值为零的用量细节归一化为 `None`，因此 SDK Chat 中显式为零的缓存细节仍无法与未报告区分；该字段缺失时 DeepSeek 顶层 `prompt_cache_hit_tokens` 会被读取，不再一律显示“未报告”。
 

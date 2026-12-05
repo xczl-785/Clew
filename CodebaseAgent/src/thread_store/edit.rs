@@ -544,6 +544,8 @@ impl JsonlThreadStore {
         if prepared.sequence != self.next_sequence || self.active_turn.is_some() {
             return Err(ThreadStoreError::InvalidRecord);
         }
+        let pending_compaction_observation =
+            super::pending_compaction_observation(&prepared.prefix)?;
         let references = if prepared.input.images().is_empty() {
             Vec::new()
         } else {
@@ -574,6 +576,7 @@ impl JsonlThreadStore {
         }
         self.display_history = project_display_history(&prepared.prefix[1..]);
         self.responses_state_seen = super::responses_state_seen(&prepared.prefix);
+        self.pending_compaction_observation = pending_compaction_observation;
         self.sampled_models = SampledModelProjection::default();
         for record in &prepared.prefix {
             self.sampled_models.record(record);

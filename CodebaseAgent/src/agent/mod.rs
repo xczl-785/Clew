@@ -1610,8 +1610,14 @@ where
                 // Compaction only sees portable text and replaces the active
                 // history that owned these image companions.
                 mcp_images.discard_attachments();
-                self.compact_context(turn_id, &plain, cancellation, user_images)
-                    .await?;
+                self.compact_context(
+                    turn_id,
+                    Some(*step_sequence),
+                    &plain,
+                    cancellation,
+                    user_images,
+                )
+                .await?;
                 pending_tool_prefix = None;
                 use_compacted_request_once = true;
                 continue;
@@ -2478,9 +2484,11 @@ async fn sample_compactor<C: Compactor>(
     timing: Option<ModelRequestTiming>,
     retry_policy: Option<ModelRetryPolicy>,
     mut on_event: impl FnMut(TraceEvent),
-) -> Result<String, CompactionError> {
+) -> Result<(u8, crate::CompactionSample), CompactionError> {
     let Some(timing) = timing else {
-        return diagnostics::compact(compactor, request, 1).await;
+        return diagnostics::compact(compactor, request, 1)
+            .await
+            .map(|sample| (1, sample));
     };
     let started = tokio::time::Instant::now();
     let deadline = started + timing.deadline();
@@ -2513,7 +2521,15 @@ async fn sample_compactor<C: Compactor>(
             }
         };
         if tokio::time::Instant::now() >= deadline {
-            return Err(deadline_error());
+            // An observed provider receipt is spending even if the checkpoint
+            // deadline was crossed before it could be accepted.
+            return match result {
+                Ok(mut sample) => {
+                    sample.summary = Err(deadline_error());
+                    Ok((attempt, sample))
+                }
+                Err(_) => Err(deadline_error()),
+            };
         }
         match result {
             Err(CompactionError::Model(error))
@@ -2543,7 +2559,7 @@ async fn sample_compactor<C: Compactor>(
                     }
                 }
             }
-            result => return result,
+            result => return result.map(|sample| (attempt, sample)),
         }
     }
     unreachable!("bounded compaction attempts always return a candidate or error")
@@ -3505,6 +3521,58 @@ mod tests {
                 .model,
             "second-model"
         );
+    }
+
+    #[tokio::test]
+    async fn rejected_compaction_usage_does_not_replace_the_live_context_anchor() {
+        struct EstimatedUsage(UsageModel);
+        impl Model for EstimatedUsage {
+            async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
+                self.0.sample(request).await
+            }
+            async fn sample_with_usage(
+                &mut self,
+                request: ModelRequest,
+            ) -> Result<ModelSample, ModelError> {
+                self.0.sample_with_usage(request).await
+            }
+            fn estimate_request_tokens(&self, _: &ModelRequest) -> Option<u64> {
+                Some(50)
+            }
+        }
+        let ordinary = TokenUsage::with_cached(100, Some(40), 5);
+        let compact = TokenUsage::with_cached(900, Some(800), 17);
+        let mut agent = Agent::new(
+            EstimatedUsage(UsageModel(VecDeque::from([Ok(ModelSample::new(
+                ModelResponse::final_text("ordinary"),
+                Some(ordinary),
+            ))]))),
+            AgentLimits::new(1, 1024 * 1024)
+                .unwrap()
+                .with_token_context(TokenContextPolicy::new(2000, 100, 1400).unwrap()),
+            SessionIdentity::new("test-thread", "compaction-spend-not-anchor").unwrap(),
+        )
+        .with_auto_compactor(
+            crate::ModelCompactor::new(UsageModel(VecDeque::from([Ok(ModelSample::new(
+                ModelResponse::final_text(""),
+                Some(compact),
+            ))]))),
+            512 * 1024,
+        )
+        .unwrap()
+        .with_thread_store(failing_thread_store(usize::MAX))
+        .unwrap();
+        agent.run_turn("ordinary input").await.unwrap();
+        assert_eq!(agent.token_anchor, Some((ordinary, 50)));
+        assert_eq!(
+            agent.run_compaction(&TurnCancellation::new()).await,
+            Err(TurnError::CompactionFailed {
+                error: crate::CompactionError::EmptyReplacement
+            })
+        );
+        assert_eq!(agent.token_anchor, Some((ordinary, 50)));
+        assert_eq!(agent.restored_session_view().usage.input_tokens, 100);
+        assert_eq!(usage_events(&agent), vec![(100, Some(40), None, 5)]);
     }
 
     #[tokio::test]

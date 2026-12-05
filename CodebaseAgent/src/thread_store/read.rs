@@ -358,6 +358,7 @@ fn validate_display_body(
     // Existing recovery validation checks causality without changing disk.
     // Synthetic suffixes are never read as the user's submitted input.
     let effective = edit::effective_records(records)?;
+    pending_compaction_observation(&effective)?;
     let repair = find_incomplete_turn(&effective[1..])?;
     let active_turn = repair.is_some();
     let repaired;
