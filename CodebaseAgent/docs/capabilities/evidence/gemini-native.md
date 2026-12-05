@@ -32,7 +32,7 @@ CBA 有两个独立 Google 接入：Gemini Developer API（Key）和 Google Vert
 | Vertex ADC | 官方 Google publisher 分页目录，与公开的原生文本/函数调用能力和地区资料相交。它不是指定项目的完整权益清单。 |
 | Vertex Key | [随应用分发的 Google 官方公开目录](google-vertex-key-catalog-source.md)，刷新用当前版本的本地数据，不调用远端或发送 Key。 |
 
-参考 [OpenCode 的配置与目录分层](https://github.com/anomalyco/opencode/blob/v2.4.5/services/site/src/docs/content/providers.mdx)，目录描述候选，推理仍走选中的 provider adapter 和认证。不复制 OpenCode 的伙伴协议列表，不把 Live、嵌入、多媒体专用或已知限权型号当作普通工作模型。Vertex Key 走全球 publisher 路径；ADC 走所选项目和位置，`us`/`eu` 使用[Google 多区域主机](https://docs.cloud.google.com/gemini-enterprise-agent-platform/resources/locations#multi-region-endpoints)。手填准确 ID 仍可用。旧版本已保存的显式配置和最后工作选择保留；只有从未选过也没保存过的旧临时默认种子不再在读配置时生成。预算字段各自保留实际目录、文档或客户端兜底来源。
+参考 [OpenCode 的配置与目录分层](https://github.com/anomalyco/opencode/blob/v2.4.5/services/site/src/docs/content/providers.mdx)，目录描述候选，推理仍走选中的 provider adapter 和认证。不复制 OpenCode 的伙伴协议列表，不把 Live、嵌入、多媒体专用或已知限权型号当作普通工作模型。Vertex Key 走全球 publisher 路径；ADC 走所选项目和位置，`us`/`eu` 使用[Google 多区域主机](https://docs.cloud.google.com/gemini-enterprise-agent-platform/resources/locations#multi-region-endpoints)。需要手填准确 ID 时，沿用固定 SDK 共用的配置文件。要重新接入，使用原服务页的断开、接入和模型刷新。加载配置不会合成模型。预算字段各自保留实际目录、文档或客户端兜底来源。
 
 ## 来源与验证边界
 
@@ -42,6 +42,6 @@ Developer 阶段技术检查：真实 Agent＋本机 SSE 启动普通任务，�
 
 Vertex 阶段技术检查：受控 ADC 子进程覆盖标准目录/进程环境/源更换与结构化失败；官方 SDK 向合成 OAuth 服务实发 refresh grant，原生发送器回读两次真实 SSE，第二次使用续期令牌。两次按指定资源项目和区域的路由发出，独立配额项目走 header，未发送 Developer Key。真实 Task 测试覆盖成功、失败、停止与丢弃 future 时关闭采样作用域；合成 SDK 验空闲和单次采样不剩后台续期。真实桌面配置进程验只改精确接入、旧请求不能复活已断开的接入，ADC 与其他服务、会话保持。安装许可沿既有通知集打包。
 
-交互检查：Mac 无窗口 Chromium 核对实际桌面 renderer 的 Key/ADC 两种表单、候选与错误、项目/区域、窄窗和精确修复入口；真实 TUI PTY 验两种 `/configure` 表单，Vertex 在空合成配置中先建接入再手填模型，用 `/models` 显式选用，不写默认或发送真实请求。不把无窗口浏览器、隔离回环或真实 PTY 说成 Mac 可见桌面或 Windows 验收。
+交互检查：Mac 无窗口 Chromium 核对实际桌面 renderer 的 Key/ADC 两种表单、候选与错误、项目/区域、窄窗和精确修复入口；真实 TUI PTY 验两种 `/configure` 表单，Vertex 在空合成配置中先建接入，与其他 SDK 一样走后台目录，再用 `/models` 显式选用，不写默认或向真实厂商发送请求。不把无窗口浏览器、隔离回环或真实 PTY 说成 Mac 可见桌面或 Windows 验收。
 
 隔离测试只有明确引用的回环／合成身份，没有查真实用户凭据、开真实 Google 服务、测试项目权限/费用，或把样例数据作为可用性声明。Mac 没有开启可见验证窗；Windows、真实厂商账号及供应商服务需要另验。

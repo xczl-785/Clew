@@ -139,26 +139,6 @@ try {
         else services[index] = row;
         return snapshot();
       },
-      saveModelSetup: async (pid, v, d) => {
-        calls.push({ op: "add", d });
-        assertVersion(v);
-        version++;
-        profiles.push({
-          id: `profile-${profiles.length}`,
-          service: d.serviceId,
-          model: d.model,
-          displayName: d.displayName,
-          backend: services.find((s) => s.id === d.serviceId).backend,
-          protocol: d.protocol,
-          credentialStatus: services.find((s) => s.id === d.serviceId)
-            .credentialStatus,
-          visible: true,
-          contextWindowTokens: 64000,
-          maxOutputTokens: 8192,
-          reasoning: { mode: "service_default" },
-        });
-        return { ...snapshot(), savedProfileId: profiles.at(-1).id };
-      },
       modelServiceAction: async (pid, v, d) => {
         calls.push({ op: d.action, d });
         assertVersion(v);
@@ -252,6 +232,23 @@ try {
     await group.getByText("Directory choice 5", { exact: true }).waitFor();
     assert.equal(await group.getByTestId("model-setup-row").count(), 5);
     assert.equal(
+      await group
+        .getByRole("button", { name: "添加模型", exact: true })
+        .count(),
+      0,
+      `${name}: fixed SDK directory has no separate model creation form`,
+    );
+    assert.equal(
+      await group.getByRole("button", { name: /编辑模型/ }).count(),
+      0,
+    );
+    assert.equal(
+      await group.getByRole("button", { name: /使用自动预算/ }).count(),
+      5,
+    );
+    assert.equal(await group.getByRole("switch").count(), 5);
+
+    assert.equal(
       await page.evaluate(() => window.fixture.snapshot().defaultProfile),
       null,
     );
@@ -280,7 +277,6 @@ try {
     "Developer fixture",
   );
   assert.equal(await group.getByText(/不代表|无法验证/).count(), 0);
-  const dialog = page.getByRole("dialog");
   await group
     .getByRole("button", { name: "刷新模型：Developer fixture" })
     .click();
@@ -349,14 +345,10 @@ try {
   await savedVertex
     .getByText("资源项目 ID: fixture-project · 位置: global")
     .waitFor();
-  const vg = await openEmptyDirectoryAndRefresh(
+  await openEmptyDirectoryAndRefresh(
     savedVertex,
     "service-1",
     "Vertex fixture",
-  );
-  assert.equal(
-    await vg.getByRole("button", { name: "添加模型", exact: true }).count(),
-    1,
   );
   for (const locale of ["en", "zh-Hant", "zh-Hans"]) {
     await page.evaluate((l) => window.setLanguage(l), locale);
@@ -376,21 +368,6 @@ try {
       fullPage: true,
     });
   }
-  await vg
-    .getByRole("button", { name: "添加模型", exact: true })
-    .first()
-    .click();
-  await dialog
-    .getByLabel("模型 ID", { exact: true })
-    .fill("exact-vertex-model-id");
-  await dialog.getByRole("button", { name: "保存模型", exact: true }).click();
-  await vg.getByText("exact-vertex-model-id", { exact: true }).waitFor();
-  const va = (await page.evaluate(() => window.fixture.calls))
-    .filter((c) => c.op === "add")
-    .at(-1);
-  assert.equal(va.d.serviceId, "service-1");
-  assert.equal(va.d.model, "exact-vertex-model-id");
-  assert.equal(va.d.makeDefault, false);
   await page.evaluate(() => window.renderFixture("service-1"));
   await savedVertex.getByLabel("资源项目 ID").waitFor();
   assert.equal(
@@ -457,21 +434,11 @@ try {
   );
   const savedKey = page.locator('[data-service="service-2"]');
   await savedKey.getByText("API Key", { exact: true }).waitFor();
-  const kg = await openEmptyDirectoryAndRefresh(
+  await openEmptyDirectoryAndRefresh(
     savedKey,
     "service-2",
     "Vertex Key fixture",
   );
-  await kg
-    .getByRole("button", { name: "添加模型", exact: true })
-    .first()
-    .click();
-  await dialog.getByLabel("模型 ID", { exact: true }).fill("key-vertex-model");
-  await dialog.getByRole("button", { name: "保存模型", exact: true }).click();
-  const keyModel = (await page.evaluate(() => window.fixture.calls)).at(-1);
-  assert.equal(keyModel.d.serviceId, "service-2");
-  assert.equal(keyModel.d.model, "key-vertex-model");
-  assert.equal(keyModel.d.makeDefault, false);
   await page.evaluate(() => window.renderFixture("service-2"));
   await savedKey.getByLabel("接入名称").waitFor();
   assert.equal(
@@ -603,7 +570,7 @@ try {
   );
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: headless OpenAI SDK, Developer, Vertex ADC and Key share zero-model navigation, five-model refresh and ordinary configured card; failed refresh retains models; Google auth forms, manual ID, disconnect, locales and narrow; bridge fixture, no vendor requests",
+    "PASS: headless OpenAI SDK, Developer, Vertex ADC and Key share zero-model navigation, five-model refresh and ordinary configured card; failed refresh retains models; common SDK model rows, Google auth forms, disconnect, locales and narrow; bridge fixture, no vendor requests",
   );
 } finally {
   await browser.close();

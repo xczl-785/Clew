@@ -1319,7 +1319,7 @@ fn available(doc: &ConfigFile, id: &str) -> bool {
                 .models
                 .services
                 .get(&p.service)
-                .is_some_and(|s| s.visible && s.catalog_choice_available(id, p))
+                .is_some_and(|s| s.visible)
     })
 }
 #[derive(Clone, Copy, Serialize)]

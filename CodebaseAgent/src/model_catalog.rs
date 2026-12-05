@@ -64,7 +64,6 @@ impl CatalogScope {
         Ok(scope)
     }
 }
-pub(crate) mod google_reference;
 pub(crate) mod vertex_catalog;
 
 #[derive(Clone)]

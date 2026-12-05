@@ -1217,9 +1217,6 @@ function ModelVisibilityGroup({
   const [collapsedAt, setCollapsedAt] = useState<string>();
   const expanded = collapsedAt !== searchKey;
   const isCustom = service.backend === "custom";
-  const isGoogle =
-    service.backend === "gemini_developer" ||
-    service.backend === "google_vertex";
   const canRefresh =
     !isCustom &&
     service.authKind !== "account" &&
@@ -1263,7 +1260,7 @@ function ModelVisibilityGroup({
             </button>
           </div>
         ) : null}
-        {isCustom || isGoogle ? (
+        {isCustom ? (
           <button
             type="button"
             className="secondary"
@@ -1303,7 +1300,7 @@ function ModelVisibilityGroup({
                     ) : null}
                   </div>
                   <div className="model-row-actions">
-                    {!isCustom && !isGoogle && (
+                    {!isCustom && (
                       <button
                         type="button"
                         className="plain"
@@ -1345,7 +1342,7 @@ function ModelVisibilityGroup({
                       </button>
                     )}
 
-                    {isCustom || isGoogle ? (
+                    {isCustom ? (
                       <>
                         <button
                           type="button"

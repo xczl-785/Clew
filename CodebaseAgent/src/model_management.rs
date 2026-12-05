@@ -432,19 +432,11 @@ impl ModelManagement {
         let Ok(auth) = preference_auth(&model, &SystemCredentials) else {
             return Ok(None);
         };
-        let scope = |auth| {
-            self.memory
-                .preference_scope(self.store.path(), &model, auth, &model.reasoning)
-        };
-        // Older Vertex Key versions recorded preference scope without the
-        // Key material. Preserve that explicit local choice on upgrade only
-        // if the same service, model and configured credential binding still
-        // match, and the current credential was actually resolved above.
-        let matches_legacy_vertex_key = model.backend()
-            == crate::app_config::ServiceBackend::GoogleVertex
-            && matches!(auth, codebase_agent::ModelAuth::Bearer(_))
-            && last.scope == scope(&codebase_agent::ModelAuth::None);
-        if last.scope != scope(&auth) && !matches_legacy_vertex_key {
+        if last.scope
+            != self
+                .memory
+                .preference_scope(self.store.path(), &model, &auth, &model.reasoning)
+        {
             return Ok(None);
         }
         self.resolve_working(&last.profile).map(Some)
@@ -538,10 +530,7 @@ impl ModelManagement {
             .accepted
             .as_ref()
             .and_then(|doc| doc.models.profiles.get(&profile).map(|p| (doc, p)))
-            .is_some_and(|(doc, p)| {
-                let service = &doc.models.services[&p.service];
-                p.visible && service.visible && service.catalog_choice_available(&profile, p)
-            })
+            .is_some_and(|(doc, p)| p.visible && doc.models.services[&p.service].visible)
         {
             return Err("invalid_profile");
         }
@@ -571,11 +560,6 @@ impl ModelManagement {
             .profiles
             .get(&choice.profile)
             .ok_or_else(messages::management_choice_removed)?;
-        if !document.models.services[&profile.service]
-            .catalog_choice_available(&choice.profile, profile)
-        {
-            return Err(messages::management_choice_removed().into());
-        }
         let metadata = self.metadata(&choice.profile, &SystemCredentials);
         if let Some(error) = metadata.refusal_for(&profile.protocol) {
             return Err(error.into());
@@ -913,9 +897,7 @@ impl ModelManagement {
                     ),
                     capacity: crate::model_budget::capacity(service, &profile.model, actual),
                     id: id.clone(),
-                    visible: profile.visible
-                        && service.visible
-                        && service.catalog_choice_available(id, profile),
+                    visible: profile.visible && service.visible,
                     label: profile.label(id).to_owned(),
                     service_label: service_labels[profile.service.as_str()].clone(),
                     service_id: profile.service.clone(),
@@ -2418,9 +2400,7 @@ impl ModelManagement {
                 messages::management_key_local(),
             ));
         }
-        if !edit.service.service.backend.is_google()
-            && edit.model.is_some() != edit.service.service.backend.is_custom()
-        {
+        if edit.model.is_some() != edit.service.service.backend.is_custom() {
             return Err(ManagementError::failure(
                 ManagementErrorKind::InvalidConfiguration,
                 messages::management_custom_model(),
@@ -2696,14 +2676,7 @@ impl ModelManagement {
                 wait_notice_seconds: 30,
                 request_deadline_seconds: 300,
             };
-            // Preserve the stable IDs used by previously selected virtual
-            // Google choices when the genuine directory now supplies that model.
-            let legacy_id = settings.backend.is_google().then(|| {
-                crate::model_catalog::google_reference::legacy_profile_id(service, &model.id)
-            });
-            let id = legacy_id
-                .filter(|id| !document.models.profiles.contains_key(id))
-                .unwrap_or_else(|| fresh_id("model", document.models.profiles.keys()));
+            let id = fresh_id("model", document.models.profiles.keys());
             document.models.profiles.insert(id, profile);
         }
         if document.models.profiles != before {
@@ -2808,18 +2781,32 @@ mod tests {
         profile.model = "gemini-3.8-flash".into();
         profile.protocol = "gemini_generate_content".into();
         profile.reasoning = codebase_agent::ReasoningPolicy::ServiceDefault;
+        let form = Command::SaveProvider(Box::new(ProviderEdit {
+            service: ServiceEdit {
+                expected_version: manager.snapshot.version(),
+                id: Some(service_id.clone()),
+                service: doc.models.services[&service_id].clone(),
+                secret: None,
+                confirm_shared: false,
+            },
+            model: Some((None, profile.clone())),
+        }));
+        assert!(
+            manager
+                .execute_with_credentials(form, &credentials)
+                .is_err()
+        );
         manager
-            .execute_with_credentials(
-                Command::SaveProvider(Box::new(ProviderEdit {
-                    service: ServiceEdit {
-                        expected_version: manager.snapshot.version(),
-                        id: Some(service_id.clone()),
-                        service: doc.models.services[&service_id].clone(),
-                        secret: None,
-                        confirm_shared: false,
-                    },
-                    model: Some((None, profile)),
-                })),
+            .save_model(
+                ModelEdit {
+                    expected_version: manager.snapshot.version(),
+                    profile_id: None,
+                    service_id: Some(service_id.clone()),
+                    service: doc.models.services[&service_id].clone(),
+                    profile,
+                    secret: None,
+                    confirm_shared: false,
+                },
                 &credentials,
             )
             .unwrap();
@@ -2892,17 +2879,16 @@ mod tests {
         profile.protocol = "gemini_generate_content".into();
         profile.reasoning = codebase_agent::ReasoningPolicy::ServiceDefault;
         manager
-            .execute_with_credentials(
-                Command::SaveProvider(Box::new(ProviderEdit {
-                    service: ServiceEdit {
-                        expected_version: manager.snapshot.version(),
-                        id: None,
-                        service,
-                        secret: None,
-                        confirm_shared: false,
-                    },
-                    model: Some((None, profile)),
-                })),
+            .save_model(
+                ModelEdit {
+                    expected_version: manager.snapshot.version(),
+                    profile_id: None,
+                    service_id: None,
+                    service,
+                    profile,
+                    secret: None,
+                    confirm_shared: false,
+                },
                 &credentials,
             )
             .unwrap();
@@ -3004,7 +2990,7 @@ mod tests {
     }
 
     #[test]
-    fn vertex_adc_region_change_rejects_late_result_and_does_not_offer_old_region_catalog_choice() {
+    fn vertex_adc_region_change_rejects_late_result_without_mutating_saved_profiles() {
         let fixture = Fixture::new(Some(
             r#"{"models":{"services":{"adc":{"backend":"google_vertex","auth":{"type":"google_adc"},"vertex":{"project":"fixture-project","location":"global"}}}}}"#,
         ));
@@ -3056,14 +3042,9 @@ mod tests {
                 .view_with_credentials(&credentials)
                 .rows
                 .iter()
-                .all(|row| row.id != id || !row.visible)
+                .any(|row| row.id == id && row.visible)
         );
         assert_eq!(manager.selection(None).unwrap().unwrap().profile_name, id);
-        let provider = &updated.models.services["adc"];
-        let mut explicit = current.models.profiles[&id].clone();
-        assert!(provider.catalog_choice_available("hand-added", &explicit));
-        explicit.automatic_context_scope = None;
-        assert!(provider.catalog_choice_available(&id, &explicit));
     }
 
     #[test]
@@ -3116,15 +3097,20 @@ mod tests {
         profile.protocol = "gemini_generate_content".into();
         profile.reasoning = codebase_agent::ReasoningPolicy::ServiceDefault;
         save(&mut manager, None, adc.clone(), None, None, false).unwrap();
-        save(
-            &mut manager,
-            None,
-            base.clone(),
-            Some("fake-key-old"),
-            Some((None, profile)),
-            false,
-        )
-        .unwrap();
+        manager
+            .save_model(
+                ModelEdit {
+                    expected_version: manager.snapshot.version(),
+                    profile_id: None,
+                    service_id: None,
+                    service: base.clone(),
+                    profile,
+                    secret: Some("fake-key-old".into()),
+                    confirm_shared: false,
+                },
+                &credentials,
+            )
+            .unwrap();
         let doc = manager.document().unwrap();
         assert!(doc.models.default_profile.is_none());
         let model_id = doc

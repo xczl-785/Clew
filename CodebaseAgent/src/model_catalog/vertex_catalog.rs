@@ -117,22 +117,6 @@ pub(crate) fn capacity(id: &str) -> Option<(u64, u64, &'static str, &'static str
     ))
 }
 
-/// Filter only exact matches known to this reference dataset. Unknown manual
-/// choices are still allowed and validated by an actual request, as before.
-pub(crate) fn advertised_location(id: &str, location: &str) -> Option<bool> {
-    let model = Reference::bundled()
-        .ok()?
-        .models
-        .iter()
-        .find(|entry| entry.id == id)?;
-    Some(
-        model
-            .vertex_locations
-            .iter()
-            .any(|region| region == location),
-    )
-}
-
 fn publisher_members(body: &Value) -> Result<std::collections::HashSet<&str>, Text> {
     // Protobuf JSON may omit an empty repeated field.
     let entries = match body.get("publisherModels") {

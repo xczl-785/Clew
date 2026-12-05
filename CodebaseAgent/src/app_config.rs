@@ -253,20 +253,6 @@ impl ServiceSettings {
                 != matches!(proposed.auth, Authentication::GoogleAdc))
     }
 
-    /// A previously discovered regional choice remains saved, but an exact
-    /// documented region mismatch is not offered as a fresh catalog pick.
-    /// Explicitly configured IDs and an existing working/default choice stay.
-    pub(crate) fn catalog_choice_available(&self, id: &str, profile: &ProfileSettings) -> bool {
-        !crate::model_catalog::google_reference::legacy_choice(id)
-            || profile.automatic_context_scope.is_none()
-            || !self.vertex.as_ref().is_some_and(|route| {
-                crate::model_catalog::vertex_catalog::advertised_location(
-                    &profile.model,
-                    &route.location,
-                ) == Some(false)
-            })
-    }
-
     pub fn resolve_auth_text(
         &self,
         credentials: &impl crate::credentials::CredentialStore,

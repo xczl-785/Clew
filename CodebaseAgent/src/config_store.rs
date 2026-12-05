@@ -403,24 +403,7 @@ impl ConfigStore {
     pub fn load_unobserved(&self) -> Result<ConfigSnapshot, Text> {
         let version = read_optional(&self.path)
             .map_err(|_| messages::diagnostics_config_read(self.path.display().to_string()))?;
-        let mut document = decode(version.as_deref().unwrap_or(b"{}"));
-        if let Ok(document) = &mut document
-            && document
-                .models
-                .services
-                .values()
-                .any(|service| service.backend.is_google())
-            && let Some(last) = self
-                .read_desktop_file(".model-state.json", 8 * 1024 * 1024)
-                .and_then(|state| crate::model_memory::ModelMemory::decode(&state).ok())
-                .and_then(|memory| memory.last_selection)
-                .filter(|last| crate::model_catalog::google_reference::legacy_choice(&last.profile))
-        {
-            crate::model_catalog::google_reference::restore_last(
-                &mut document.models,
-                &last.profile,
-            );
-        }
+        let document = decode(version.as_deref().unwrap_or(b"{}"));
         Ok(ConfigSnapshot {
             version,
             document,

@@ -886,8 +886,7 @@ async fn google_catalog_choices_send_text_on_each_native_route() {
         let mut agent = crate::Agent::new(
             model,
             crate::AgentLimits::new(1, 1024 * 1024).unwrap(),
-            crate::SessionIdentity::new("google-reference-thread", "google-reference-session")
-                .unwrap(),
+            crate::SessionIdentity::new("google-catalog-thread", "google-catalog-session").unwrap(),
         );
         assert_eq!(
             agent

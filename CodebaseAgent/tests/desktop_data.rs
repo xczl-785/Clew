@@ -3166,6 +3166,11 @@ fn vertex_key_uses_the_normal_catalog_job_after_local_service_save() {
         "saving a connection must not expand hardcoded profiles"
     );
     assert!(refreshed["profiles"].as_array().unwrap().len() > 3);
+    assert!(refreshed["profiles"].as_array().unwrap().iter().all(|row| {
+        row["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("model-"))
+    }));
     assert!(refreshed["defaultProfile"].is_null());
     assert!(refreshed["services"][0]["catalogAt"].is_string());
     let reopened = call(json!({"op":"modelSettings"}), true);

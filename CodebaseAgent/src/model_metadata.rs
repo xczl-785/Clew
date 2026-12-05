@@ -93,23 +93,6 @@ pub(crate) fn project(
         return result;
     }
     if service.backend.is_google() {
-        if let Some((_, _, url)) = crate::model_catalog::google_reference::capacity(service, id) {
-            for field in [
-                &mut result.text_input,
-                &mut result.text_output,
-                &mut result.tools,
-                &mut result.gemini,
-            ] {
-                if field.state == Unknown {
-                    *field = Evidence::new(Supported, url).with_origin(
-                        EvidenceOrigin::OfficialReference {
-                            url: url.into(),
-                            reviewed: crate::model_catalog::google_reference::REVIEWED.into(),
-                        },
-                    );
-                }
-            }
-        }
         return result;
     }
     let context = AccessContext::new(service.backend, service.effective_url());

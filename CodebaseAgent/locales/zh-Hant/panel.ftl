@@ -187,10 +187,7 @@ provider-hidden = 已隱藏
 provider-vertex-required = 請輸入資源專案 ID 與位置。
 provider-vertex-project = 資源專案 ID
 provider-vertex-location = 位置（預設 global）
-provider-google-model = 模型 ID（可選；儲存後也可新增）
-provider-google-local-save = 儲存後在 /models 選擇模型。
-provider-google-hint = Tab 切欄位 · Enter 本機儲存 · F5 明確讀取 Developer 目錄 · Esc 返回
-provider-vertex-hint = Tab 切欄位 · Enter 本機儲存 · Esc 返回
+provider-vertex-hint = Tab 切欄位 · Enter 儲存 · Esc 返回
 provider-vertex-local-save = 使用本機標準 Google ADC；儲存後在 /models 選擇模型。
 provider-vertex-disconnect = 不會刪除本機 Google ADC。
 
