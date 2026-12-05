@@ -194,10 +194,7 @@ provider-hidden = Hidden
 provider-vertex-required = Enter the resource project ID and location.
 provider-vertex-project = Resource project ID
 provider-vertex-location = Location (global by default)
-provider-google-model = Model ID (optional; can be added after saving)
-provider-google-local-save = Save, then choose a model in /models.
-provider-google-hint = Tab fields · Enter save locally · F5 explicitly read Developer models · Esc back
-provider-vertex-hint = Tab fields · Enter save locally · Esc back
+provider-vertex-hint = Tab fields · Enter save · Esc back
 provider-vertex-local-save = Uses local standard Google ADC. Save, then choose a model in /models.
 provider-vertex-disconnect = This does not remove local Google ADC.
 

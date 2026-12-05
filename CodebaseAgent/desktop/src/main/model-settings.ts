@@ -367,6 +367,8 @@ export function checkedSetup(raw: unknown): ModelSetup {
         "catalogAt",
         "catalogLoading",
         "catalogAvailable",
+        "catalogSource",
+        "catalogEndpoint",
       ]),
       ...(object(service.vertex)
         ? { vertex: details(service.vertex, ["project", "location"]) }
@@ -738,16 +740,23 @@ export function createModelSetupHandlers(input: {
         if (action === "refresh") {
           if (service.catalogAvailable === false)
             throw Error("invalid_model_setup");
-          const endpoint = checkedModelEndpoint(service.baseUrl);
-          // Query in the Custom editor is already an explicit read of the
-          // saved connection. Preserve the existing SDK refresh confirmation.
-          if (service.backend !== "custom")
+          const endpoint = checkedModelEndpoint(
+            service.catalogEndpoint || service.baseUrl,
+          );
+          // SDK directory requests retain confirmation; a bundled public
+          // directory is local data and does not use the saved Key at all.
+          if (
+            service.backend !== "custom" &&
+            service.catalogSource !== "bundled_reference"
+          )
             await confirm(
               "刷新服务的模型列表？",
               endpoint.origin +
                 "\n" +
                 endpoint.pathname +
-                "\n会使用已保存凭据请求模型目录。不发送对话或项目内容。",
+                (service.catalogSource === "vertex_publisher"
+                  ? "\n会使用 Google ADC 请求官方模型目录。不发送对话或项目内容。"
+                  : "\n会使用已保存凭据请求模型目录。不发送对话或项目内容。"),
             );
         } else if (
           action === "disconnect" ||

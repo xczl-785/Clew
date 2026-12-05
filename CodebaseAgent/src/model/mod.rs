@@ -16,7 +16,7 @@ mod gemini_provider;
 mod vertex_adc;
 pub use gemini::{
     GeminiFailureReason, GeminiHeaders, GeminiModel, GeminiModelConfig, GeminiRoute,
-    gemini_request_error,
+    gemini_request_error, vertex_publisher_catalog_endpoint,
 };
 pub use gemini_provider::GeminiProviderConfig;
 pub use vertex_adc::{VertexAdcCredentials, VertexAdcError};

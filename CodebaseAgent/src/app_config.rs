@@ -460,6 +460,7 @@ impl ResolvedModel {
             auth_source: self.service.auth.clone(),
             auth: auth.clone(),
             accounts_root: None,
+            vertex: None,
         };
         memory.image_input_for_scope(source, self, &scope)
     }
@@ -830,9 +831,8 @@ impl AppConfig {
         Self::parse_text(contents).map_err(english)
     }
     pub(crate) fn parse_text(contents: &str) -> Result<Self, Text> {
-        let mut file: ConfigFile = serde_json::from_str(contents)
+        let file: ConfigFile = serde_json::from_str(contents)
             .map_err(|error| Text::from(messages::config_json_invalid(error.to_string())))?;
-        crate::model_catalog::google_reference::expand(&mut file.models);
         file.mcp.validate().map_err(|error| {
             Text::from(format!(
                 "Invalid MCP server configuration ({})",

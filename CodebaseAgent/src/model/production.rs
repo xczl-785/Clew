@@ -1393,6 +1393,13 @@ impl ProductionModelConfig {
         matches!(self, Self::Sdk(config) if config.transport.image_capabilities.user())
     }
 
+    pub fn preference_auth(&self) -> &ModelAuth {
+        match self {
+            Self::Gemini(config) => config.preference_auth(),
+            _ => self.catalog_target().1,
+        }
+    }
+
     pub fn catalog_target(&self) -> (&str, &ModelAuth) {
         // Account credentials are acquired by the account connection per request.
         // This legacy key projection intentionally contains no token.

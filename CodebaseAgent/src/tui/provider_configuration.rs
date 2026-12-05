@@ -323,16 +323,17 @@ impl Configuration {
                     self.view.siwc.clone(),
                     registration,
                 )));
-            } else if (row.backend == ServiceBackend::Custom && profiles.len() > 1)
-                || (row.backend.is_google() && !profiles.is_empty())
-            {
+            } else if row.backend.is_custom() && profiles.len() > 1 {
                 self.page = Page::Profiles(row.id.unwrap());
                 self.selected = 0;
             } else {
                 self.open_form(
                     row.id,
                     row.backend,
-                    profiles.first().map(|(id, _)| id.clone()),
+                    row.backend
+                        .is_custom()
+                        .then(|| profiles.first().map(|(id, _)| id.clone()))
+                        .flatten(),
                 );
             }
             self.status.clear();
@@ -383,7 +384,13 @@ impl Configuration {
             profiles.len() as u64,
         )
         .into();
-        self.status = if row.backend == ServiceBackend::GoogleVertex {
+        self.status = if self
+            .view
+            .document
+            .as_ref()
+            .and_then(|doc| doc.models.services.get(&id))
+            .is_some_and(|service| service.auth == Authentication::GoogleAdc)
+        {
             Text::Lines(vec![
                 confirmation,
                 messages::provider_vertex_disconnect().into(),
@@ -468,7 +475,7 @@ impl Configuration {
         }
         if key.code == KeyCode::F(5)
             && let Page::Form(form) = &self.page
-            && (form.custom() || form.service.backend == ServiceBackend::GeminiDeveloper)
+            && form.custom()
             && let Some(service) = form.service_id.clone()
         {
             if form.dirty() {
@@ -600,7 +607,7 @@ impl Configuration {
                             self.open_form(Some(service), backend, None);
                             if let Page::Form(form) = &mut self.page {
                                 form.fields[3] = model.into();
-                                form.focus = if form.google() { 3 } else { 4 };
+                                form.focus = 4;
                             }
                         }
                     }
@@ -800,7 +807,7 @@ impl Configuration {
             Page::Form(form) if form.custom() => {
                 (locale.format(&messages::provider_custom_title()), 88, 28)
             }
-            Page::Form(form) if form.google() => (form.service.backend.label().to_owned(), 88, 18),
+            Page::Form(form) if form.vertex() => (form.service.backend.label().to_owned(), 88, 18),
             Page::Form(_) => ("API key".to_owned(), 68, 10),
         }
     }
@@ -868,8 +875,6 @@ impl Configuration {
                         locale.format(&messages::provider_accounts())
                     } else if row.backend == ServiceBackend::Custom {
                         "Custom".to_owned()
-                    } else if row.backend.is_google() {
-                        "Google".to_owned()
                     } else {
                         "SDK".to_owned()
                     };
@@ -900,11 +905,6 @@ impl Configuration {
                                         self.view.document.as_ref()?.models.services.get(id)
                                     });
                                     match service {
-                                        Some(service)
-                                            if service.backend == ServiceBackend::GoogleVertex =>
-                                        {
-                                            String::new()
-                                        }
                                         Some(service)
                                             if service.backend != ServiceBackend::Custom
                                                 && matches!(service.auth, Authentication::None) =>
@@ -1039,7 +1039,6 @@ impl Configuration {
             }
             Page::Form(form) if form.custom() => locale.format(&messages::provider_custom_hint()),
             Page::Form(form) if form.vertex() => locale.format(&messages::provider_vertex_hint()),
-            Page::Form(form) if form.google() => locale.format(&messages::provider_google_hint()),
             Page::Form(_) => locale.format(&messages::provider_submit_hint()),
             _ => locale.format(&messages::provider_edit_hint()),
         };
@@ -1222,22 +1221,15 @@ impl Form {
         form.original = form.values();
         form
     }
-    fn google(&self) -> bool {
-        self.service.backend.is_google()
-    }
     fn vertex(&self) -> bool {
         self.service.backend == ServiceBackend::GoogleVertex
     }
-    fn google_fields(&self) -> &[usize] {
-        if self.vertex() {
-            match (self.service_id.is_none(), self.vertex_api_key) {
-                (true, false) => &[9, 0, 7, 8, 3],
-                (false, false) => &[0, 7, 8, 3],
-                (true, true) => &[9, 2, 0, 3],
-                (false, true) => &[2, 0, 3],
-            }
-        } else {
-            &[2, 0, 3]
+    fn vertex_fields(&self) -> &[usize] {
+        match (self.service_id.is_none(), self.vertex_api_key) {
+            (true, false) => &[9, 0, 7, 8],
+            (false, false) => &[0, 7, 8],
+            (true, true) => &[9, 2, 0],
+            (false, true) => &[2, 0],
         }
     }
     fn custom(&self) -> bool {
@@ -1310,15 +1302,15 @@ impl Form {
         self.custom() && self.service_id.is_some()
     }
     fn editable_field(&self) -> bool {
-        if self.google() {
-            self.focus != 9 && self.google_fields().contains(&self.focus)
+        if self.vertex() {
+            self.focus != 9 && self.vertex_fields().contains(&self.focus)
         } else {
             self.focus < 7 && self.focus != 4 && !(self.focus == 0 && self.name_read_only())
         }
     }
     fn change_focus(&mut self, back: bool) {
-        if self.google() {
-            let fields = self.google_fields();
+        if self.vertex() {
+            let fields = self.vertex_fields();
             let at = fields
                 .iter()
                 .position(|index| *index == self.focus)
@@ -1419,17 +1411,15 @@ impl Form {
         }
         // Empty input retains a saved binding unless Custom explicitly requests
         // its removal. A variable name is never interpreted as a new API key.
-        let model = if self.custom() || self.google() {
+        let model = if self.custom() {
             let text = |i: usize| self.fields[i].text.trim().to_owned();
-            if self.custom() && self.service_id.is_none() && text(0).is_empty() {
+            if self.service_id.is_none() && text(0).is_empty() {
                 return Err(messages::provider_name_required().into());
             }
-            if !text(0).is_empty() && (self.service_id.is_none() || self.google()) {
+            if self.service_id.is_none() {
                 service.display_name = Some(text(0));
             }
-            if self.custom() {
-                service.base_url = text(1);
-            }
+            service.base_url = text(1);
             if self.profile_id.is_none() && text(3).is_empty() {
                 return Ok(ProviderEdit {
                     service: ServiceEdit {
@@ -1467,7 +1457,7 @@ impl Form {
                 service: String::new(),
                 model: String::new(),
                 protocol: "chat_completions".to_owned(),
-                reasoning: if self.protocol == 1 || self.google() {
+                reasoning: if self.protocol == 1 {
                     codebase_agent::ReasoningPolicy::ServiceDefault
                 } else {
                     codebase_agent::ReasoningPolicy::Off
@@ -1487,9 +1477,7 @@ impl Form {
                 request_deadline_seconds: 300,
             });
             profile.model = text(3);
-            profile.protocol = if self.google() {
-                "gemini_generate_content"
-            } else if self.protocol == 0 {
+            profile.protocol = if self.protocol == 0 {
                 "chat_completions"
             } else {
                 "responses"
@@ -1558,8 +1546,8 @@ impl Form {
         if area.width == 0 || area.height == 0 {
             return;
         }
-        if self.google() {
-            let fields = self.google_fields().to_vec();
+        if self.vertex() {
+            let fields = self.vertex_fields().to_vec();
             let focus_at = fields
                 .iter()
                 .position(|index| *index == self.focus)
@@ -1570,7 +1558,6 @@ impl Form {
                 let label = match index {
                     0 => locale.format(&messages::provider_name()),
                     2 => "API key".into(),
-                    3 => locale.format(&messages::provider_google_model()),
                     7 => locale.format(&messages::provider_vertex_project()),
                     8 => locale.format(&messages::provider_vertex_location()),
                     9 => locale.format(&messages::provider_vertex_auth()),
@@ -1611,10 +1598,8 @@ impl Form {
                 frame.render_widget(
                     Paragraph::new(locale.format(&if self.vertex_api_key {
                         messages::provider_vertex_key_local_save()
-                    } else if self.vertex() {
-                        messages::provider_vertex_local_save()
                     } else {
-                        messages::provider_google_local_save()
+                        messages::provider_vertex_local_save()
                     }))
                     .style(Style::default().fg(theme::MUTED)),
                     Rect::new(area.x, area.y + (line - offset) as u16, area.width, 1),
@@ -1835,91 +1820,23 @@ mod tests {
         form
     }
     #[test]
-    fn google_developer_form_registers_native_model_without_selecting_default() {
-        let mut form = Form::new(
-            &view(),
-            None,
-            ServiceBackend::GeminiDeveloper,
-            None,
-            next_revision(),
-        );
-        form.fields[0] = "Developer test".to_owned().into();
-        form.fields[2] = "synthetic-key".to_owned().into();
-        form.fields[3] = "documented-model".to_owned().into();
-        let edit = form.edit().unwrap();
-        assert_eq!(edit.service.secret.as_deref(), Some("synthetic-key"));
-        let (_, profile) = edit.model.unwrap();
-        assert_eq!(profile.model, "documented-model");
-        assert_eq!(profile.protocol, "gemini_generate_content");
-        assert_eq!(
-            profile.reasoning,
-            codebase_agent::ReasoningPolicy::ServiceDefault
-        );
-        form.fields[3].clear();
-        assert!(
-            form.edit().unwrap().model.is_none(),
-            "empty model saves only service"
-        );
-    }
-    #[test]
-    fn google_saved_service_keeps_manual_model_id_as_a_fallback() {
-        let mut view = view();
-        let mut initial = Form::new(
-            &view,
-            None,
-            ServiceBackend::GeminiDeveloper,
-            None,
-            next_revision(),
-        );
-        initial.fields[2] = "synthetic-key".to_owned().into();
-        let edit = initial.edit().unwrap();
-        assert!(edit.model.is_none());
-        view.document
-            .as_mut()
-            .unwrap()
-            .models
-            .services
-            .insert("google-instance".into(), edit.service.service);
-        let default_before = view
-            .document
-            .as_ref()
-            .unwrap()
-            .models
-            .default_profile
-            .clone();
-        let mut config = Configuration::new(view);
-        config.selected = config
-            .providers()
-            .iter()
-            .position(|row| row.id.as_deref() == Some("google-instance"))
-            .unwrap();
-        config.open();
-        let Page::Form(form) = &mut config.page else {
-            panic!("same saved Google form")
-        };
-        assert!(form.profile_id.is_none());
-        form.fields[3] = "exact-official-id".to_owned().into();
-        let edit = form.edit().unwrap();
-        assert_eq!(edit.service.id.as_deref(), Some("google-instance"));
-        assert!(
-            edit.service.secret.is_none(),
-            "old key is retained, not reentered"
-        );
-        let (id, profile) = edit.model.unwrap();
-        assert!(id.is_none());
-        assert_eq!(profile.model, "exact-official-id");
-        assert_eq!(
-            config
-                .view
-                .document
-                .as_ref()
-                .unwrap()
-                .models
-                .default_profile,
-            default_before
-        );
-        let narrow = text(&draw(&mut config, 48, 6));
-        assert!(!narrow.contains("不代表访问权限"));
+    fn developer_and_openai_share_the_service_only_form() {
+        for backend in [ServiceBackend::OpenaiSdk, ServiceBackend::GeminiDeveloper] {
+            let mut config = Configuration::new(view());
+            config.open_form(None, backend, None);
+            let screen = text(&draw(&mut config, 100, 24));
+            assert!(screen.contains("API key"));
+            assert!(!screen.contains("模型 ID"));
+            assert!(matches!(config.key(key(KeyCode::F(5))), Action::Continue));
+            let Page::Form(form) = &mut config.page else {
+                panic!("form")
+            };
+            form.fields[0] = "SDK fixture".to_owned().into();
+            form.fields[2] = "synthetic-key".to_owned().into();
+            let edit = form.edit().unwrap();
+            assert_eq!(edit.service.secret.as_deref(), Some("synthetic-key"));
+            assert!(edit.model.is_none());
+        }
     }
     #[test]
     fn vertex_key_form_is_projectless_masked_and_keeps_saved_auth_mode() {
@@ -1930,10 +1847,9 @@ mod tests {
         };
         assert_eq!(form.focus, 9, "new Vertex starts at authentication choice");
         form.key(key(KeyCode::Right));
-        assert_eq!(form.google_fields(), &[9, 2, 0, 3]);
+        assert_eq!(form.vertex_fields(), &[9, 2, 0]);
         assert!(form.edit().is_err(), "new Key requires a secret");
         form.fields[2] = "synthetic-only-key".to_owned().into();
-        form.fields[3] = "exact-model".to_owned().into();
         let edit = form.edit().unwrap();
         assert!(edit.service.service.vertex.is_none());
         assert!(matches!(
@@ -1941,7 +1857,7 @@ mod tests {
             Authentication::LocalCredential { .. }
         ));
         assert_eq!(edit.service.secret.as_deref(), Some("synthetic-only-key"));
-        assert_eq!(edit.model.unwrap().1.model, "exact-model");
+        assert!(edit.model.is_none());
         let screen = text(&draw(&mut config, 120, 28));
         assert!(screen.contains("API Key"));
         assert!(!screen.contains("资源项目 ID"));
@@ -1963,7 +1879,7 @@ mod tests {
             None,
             next_revision(),
         );
-        assert!(!saved.google_fields().contains(&9));
+        assert!(!saved.vertex_fields().contains(&9));
         assert_eq!(saved.focus, 2);
         assert!(saved.fields[2].text.is_empty());
         let retained = saved.edit().unwrap();
@@ -2007,7 +1923,6 @@ mod tests {
         assert_eq!(form.fields[8].text, "global");
         assert!(form.edit().is_err());
         form.fields[7] = "fixture-project".to_owned().into();
-        form.fields[3] = "documented-model".to_owned().into();
         form.fields[2] = "must-not-be-consumed".to_owned().into();
         let edit = form.edit().unwrap();
         assert!(edit.service.secret.is_none());
@@ -2041,12 +1956,9 @@ mod tests {
                 assert!(screen.contains("API key"));
                 assert!(!screen.contains("资源项目 ID"));
             }
-            assert!(screen.contains("模型 ID"));
-            if let Page::Form(form) = &mut config.page {
-                form.focus = 3;
-            }
+            assert!(!screen.contains("模型 ID"));
             let narrow = text(&draw(&mut config, 40, 6));
-            assert!(narrow.contains("模型 ID"));
+            assert!(!narrow.contains("模型 ID"));
         }
     }
     #[test]

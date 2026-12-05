@@ -1,0 +1,91 @@
+{
+  "version": "2026-12-05.320a53847b6d",
+  "source": "Google Cloud native Gemini model documentation (public reference; not account entitlements)",
+  "reviewed_at": "2026-12-05",
+  "models": [
+    {
+      "id": "gemini-3.8-flash",
+      "display_name": "Gemini 3.8 Flash",
+      "vertex_locations": [
+        "global",
+        "eu",
+        "us",
+        "asia-northeast1",
+        "northamerica-northeast1"
+      ],
+      "context_window_tokens": 1048576,
+      "max_output_tokens": 65536,
+      "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-8-flash",
+      "source_sha256": "0a4292820401e770571725629b1af28d356502b554562d62a11063349eae50be"
+    },
+    {
+      "id": "gemini-3.5-flash",
+      "display_name": "Gemini 3.5 Flash",
+      "vertex_locations": [
+        "global",
+        "eu",
+        "us",
+        "asia-northeast1",
+        "asia-south1",
+        "asia-southeast1",
+        "australia-southeast1",
+        "europe-west2",
+        "europe-west3",
+        "northamerica-northeast1"
+      ],
+      "context_window_tokens": 1048576,
+      "max_output_tokens": 65536,
+      "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-5-flash",
+      "source_sha256": "4b63112e101925e8b50865abad678aa053f3a2bde0df59a7d2db57b91e0ce055"
+    },
+    {
+      "id": "gemini-3.5-flash-lite",
+      "display_name": "Gemini 3.5 Flash-Lite",
+      "vertex_locations": [
+        "global",
+        "eu",
+        "us",
+        "asia-south1"
+      ],
+      "context_window_tokens": 1048576,
+      "max_output_tokens": 65536,
+      "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-5-flash-lite",
+      "source_sha256": "bc7966aa3a8374feac95d58cb8d187cd00ecf5ad2d9008210b0d7397aaf36d14"
+    },
+    {
+      "id": "gemini-3.1-flash-lite",
+      "display_name": "Gemini 3.1 Flash-Lite",
+      "vertex_locations": [
+        "global",
+        "eu",
+        "us"
+      ],
+      "context_window_tokens": 1048576,
+      "max_output_tokens": 65536,
+      "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-1-flash-lite",
+      "source_sha256": "42e1b0b594d5e35e22c5f371123b4998b126531b3e0151d45eed82e110306e72"
+    },
+    {
+      "id": "gemini-3.1-pro-preview",
+      "display_name": "Gemini 3.1 Pro Preview",
+      "vertex_locations": [
+        "global"
+      ],
+      "context_window_tokens": 1048576,
+      "max_output_tokens": 65536,
+      "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-1-pro",
+      "source_sha256": "989c30eae3bdf51796166a4081a54263fad08521e16a5a5b58f4c628a26f4fdc"
+    },
+    {
+      "id": "gemini-3-flash-preview",
+      "display_name": "Gemini 3 Flash Preview",
+      "vertex_locations": [
+        "global"
+      ],
+      "context_window_tokens": 1048576,
+      "max_output_tokens": 65536,
+      "source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-flash",
+      "source_sha256": "06cb4228ea6064e44823bbd97c486e4e4b9b58652cec368b7b9eaf6632c53e20"
+    }
+  ]
+}

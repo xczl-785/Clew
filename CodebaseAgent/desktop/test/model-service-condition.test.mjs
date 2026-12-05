@@ -81,3 +81,28 @@ test("normal protected and environment bindings have no remote-verification badg
     );
   }
 });
+
+test("locally configured environment keys use the same status with or without a probe", () => {
+  for (const backend of ["openai_sdk", "gemini_developer", "google_vertex"]) {
+    const service = {
+      backend,
+      authKind: "environment",
+      credentialStatus: "unverified",
+      connected: true,
+      probeAvailable: backend === "openai_sdk",
+    };
+    assert.deepEqual(serviceCondition(service), { group: "available" });
+    assert.equal(
+      serviceCondition({ ...service, connected: false }).group,
+      "attention",
+    );
+    assert.equal(
+      serviceCondition({
+        ...service,
+        connected: false,
+        credentialStatus: "env_missing",
+      }).label,
+      "当前进程缺少环境变量凭据",
+    );
+  }
+});

@@ -154,6 +154,31 @@ impl VertexAdcCredentials {
             credentials: Mutex::new(Weak::new()),
         }))
     }
+    /// Locally recheck the same known ADC source without fetching a token.
+    /// An unresolved standard chain cannot bind a cold cache across processes.
+    pub fn catalog_source(&self) -> String {
+        static AMBIENT_SCOPE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        if self.can_reopen_captured_identity() {
+            return self.credential_scope().to_owned();
+        }
+        let process = AMBIENT_SCOPE.get_or_init(|| self.credential_scope().to_owned());
+        // For the opaque SDK chain, detect a changed standard local file/quota
+        // selection. Its principal still is not observable without networking;
+        // avoid attributing those in-process catalog facts after a restart.
+        let path = selected_adc_path();
+        let mut source = digest::Context::new(&digest::SHA256);
+        source.update(process.as_bytes());
+        if let Some(path) = path {
+            source.update(path.as_os_str().as_encoded_bytes());
+            if let Some(bytes) = read_adc_file(&path) {
+                source.update(bytes.as_bytes());
+            }
+        }
+        let quota = std::env::var_os("GOOGLE_CLOUD_QUOTA_PROJECT").unwrap_or_default();
+        source.update(quota.as_encoded_bytes());
+        hex(source.finish().as_ref())
+    }
+
     pub fn credential_scope(&self) -> &str {
         &self.0.scope
     }
@@ -238,13 +263,20 @@ impl super::gemini::GeminiHeaders for VertexAdcCredentials {
 
 /// Only the SDK's standard path priority is mirrored, and only to capture a
 /// user-account document once. All other types/errors remain the SDK's concern.
-fn captured_authorized_user() -> Option<(String, Value)> {
-    let path = std::env::var_os("GOOGLE_APPLICATION_CREDENTIALS")
+fn selected_adc_path() -> Option<std::path::PathBuf> {
+    std::env::var_os("GOOGLE_APPLICATION_CREDENTIALS")
         .map(std::path::PathBuf::from)
-        .or_else(standard_adc_path)?;
-    capture_authorized_user_file(&path)
+        .or_else(standard_adc_path)
+}
+fn captured_authorized_user() -> Option<(String, Value)> {
+    capture_authorized_user_file(&selected_adc_path()?)
 }
 fn capture_authorized_user_file(path: &std::path::Path) -> Option<(String, Value)> {
+    let bytes = read_adc_file(path)?;
+    let json: Value = serde_json::from_str(&bytes).ok()?;
+    (json.get("type").and_then(Value::as_str) == Some("authorized_user")).then_some((bytes, json))
+}
+fn read_adc_file(path: &std::path::Path) -> Option<String> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -262,11 +294,7 @@ fn capture_authorized_user_file(path: &std::path::Path) -> Option<(String, Value
     file.take(MAX_CAPTURE_BYTES + 1)
         .read_to_string(&mut bytes)
         .ok()?;
-    if bytes.len() as u64 > MAX_CAPTURE_BYTES {
-        return None;
-    }
-    let json: Value = serde_json::from_str(&bytes).ok()?;
-    (json.get("type").and_then(Value::as_str) == Some("authorized_user")).then_some((bytes, json))
+    (bytes.len() as u64 <= MAX_CAPTURE_BYTES).then_some(bytes)
 }
 #[cfg(windows)]
 fn standard_adc_path() -> Option<std::path::PathBuf> {

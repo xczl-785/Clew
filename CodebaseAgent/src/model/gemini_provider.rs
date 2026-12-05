@@ -162,12 +162,21 @@ impl GeminiProviderConfig {
         }
     }
 
+    /// Local selection memory uses the already prepared native key to bind
+    /// the digest. Public Vertex Key discovery never uses this credential.
+    pub(super) fn preference_auth(&self) -> &ModelAuth {
+        match &self.auth {
+            GeminiProviderAuth::ApiKey(auth) => auth,
+            GeminiProviderAuth::Vertex(_) => &ModelAuth::None,
+        }
+    }
+
     pub(super) fn catalog_target(&self) -> (&str, &ModelAuth) {
         match (&self.wire.route, &self.auth) {
             (GeminiRoute::Developer, GeminiProviderAuth::ApiKey(auth)) => {
                 (DEVELOPER_BASE_URL, auth)
             }
-            // Vertex routes have no catalog access, regardless of credential.
+            // Neither Vertex directory uses a ModelAuth API Key.
             _ => (VERTEX_BASE_URL, &ModelAuth::None),
         }
     }

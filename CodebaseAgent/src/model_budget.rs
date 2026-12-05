@@ -100,12 +100,15 @@ pub(crate) fn capacity(
         )),
         _ => None,
     };
+    let vertex = (service.backend == crate::app_config::ServiceBackend::GoogleVertex)
+        .then(|| crate::model_catalog::vertex_catalog::capacity(id))
+        .flatten();
     if let Some((context, output, url)) =
-        official.or_else(|| crate::model_catalog::google_reference::capacity(service, id))
+        official.or_else(|| vertex.map(|(context, output, url, _)| (context, output, url)))
     {
         let access = AccessContext::new(service.backend, service.effective_url());
-        let reviewed = if service.backend.is_google() {
-            crate::model_catalog::google_reference::REVIEWED
+        let reviewed = if let Some((_, _, _, version)) = vertex {
+            version
         } else if matches!(
             access,
             AccessContext::Kimi | AccessContext::Glm | AccessContext::MiniMax

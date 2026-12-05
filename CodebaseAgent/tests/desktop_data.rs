@@ -1379,7 +1379,7 @@ fn service_first_save_keeps_zero_models_and_failed_catalog_separate_from_connect
     assert_eq!(saved["status"], "empty");
     assert_eq!(saved["profiles"], json!([]));
     assert!(saved["defaultProfile"].is_null());
-    assert_eq!(saved["services"][0]["connected"], true);
+    assert_eq!(saved["services"][0]["connected"], false);
     assert_eq!(saved["services"][0]["credentialStatus"], "env_missing");
     assert!(!c.root.path().join("config.json.model-cache.json").exists());
     assert!(!c.root.path().join("config.json.siwc").exists());
@@ -1395,7 +1395,7 @@ fn service_first_save_keeps_zero_models_and_failed_catalog_separate_from_connect
             .unwrap()
             .contains("credentials")
     );
-    assert_eq!(failed["services"][0]["connected"], true);
+    assert_eq!(failed["services"][0]["connected"], false);
     assert_eq!(fs::read(c.root.config_path()).unwrap(), bytes);
     assert_eq!(
         c.call(
@@ -2661,7 +2661,7 @@ fn gemini_developer_setup_is_local_explicit_and_service_scoped() {
         true,
     );
     let id = saved["savedServiceId"].as_str().unwrap();
-    assert_eq!(saved["profiles"].as_array().unwrap().len(), 3);
+    assert!(saved["profiles"].as_array().unwrap().is_empty());
     assert!(saved["defaultProfile"].is_null());
     let service = &saved["services"][0];
     assert_eq!(
@@ -2698,14 +2698,7 @@ fn gemini_developer_setup_is_local_explicit_and_service_scoped() {
     let removed = c.call(json!({"op":"modelServiceAction","version":other["version"],"serviceId":id,"action":"disconnect"}), true);
     assert_eq!(removed["services"].as_array().unwrap().len(), 1);
     assert_eq!(removed["services"][0]["id"], other["savedServiceId"]);
-    assert_eq!(removed["profiles"].as_array().unwrap().len(), 3);
-    assert!(
-        removed["profiles"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|profile| profile["service"] == other["savedServiceId"])
-    );
+    assert!(removed["profiles"].as_array().unwrap().is_empty());
 }
 
 #[test]
@@ -2762,7 +2755,7 @@ fn google_vertex_setup_is_local_and_disconnects_only_the_selected_instance() {
         .find(|p| p["backend"] == "google_vertex")
         .expect("standalone configuration exposes Vertex");
     assert_eq!(vertex["authKind"], "google_adc");
-    assert_eq!(vertex["catalogAvailable"], false);
+    assert_eq!(vertex["catalogAvailable"], true);
     assert_eq!(vertex["protocols"], json!(["gemini_generate_content"]));
     let draft = json!({
         "backend":"google_vertex","serviceName":"Shared display label",
@@ -2777,10 +2770,10 @@ fn google_vertex_setup_is_local_and_disconnects_only_the_selected_instance() {
     assert_eq!(service["vertex"], draft["vertex"]);
     assert_eq!(service["authKind"], "google_adc");
     assert_eq!(service["credentialStatus"], "adc_configured");
-    assert_eq!(service["catalogAvailable"], false);
+    assert_eq!(service["catalogAvailable"], true);
     assert_eq!(service["probeAvailable"], false);
     assert!(service["catalogAt"].is_null());
-    assert_eq!(saved["profiles"].as_array().unwrap().len(), 3);
+    assert!(saved["profiles"].as_array().unwrap().is_empty());
     assert!(saved["defaultProfile"].is_null());
     let added = call(
         json!({"op":"saveModelSetup","version":saved["version"],"draft":{
@@ -2798,13 +2791,6 @@ fn google_vertex_setup_is_local_and_disconnects_only_the_selected_instance() {
             false
         )["error"]["code"],
         "probe_destination"
-    );
-    assert_eq!(
-        call(
-            json!({"op":"modelServiceAction","version":added["version"],"serviceId":id,"action":"refresh"}),
-            false
-        )["error"]["code"],
-        "catalog_not_available"
     );
 
     let picked = call(
@@ -2859,7 +2845,7 @@ fn google_vertex_setup_is_local_and_disconnects_only_the_selected_instance() {
     assert_eq!(removed["services"].as_array().unwrap().len(), 1);
     assert_eq!(removed["services"][0]["id"], other_id);
     let remaining = removed["profiles"].as_array().unwrap();
-    assert_eq!(remaining.len(), 4);
+    assert_eq!(remaining.len(), 1);
     assert!(remaining.iter().all(|p| p["service"] == other_id));
     assert!(
         remaining
@@ -2939,12 +2925,12 @@ fn vertex_api_key_saves_and_reopens_without_project_location_probe_or_network() 
         true,
     );
     let id = saved["savedServiceId"].as_str().unwrap();
-    assert_eq!(saved["profiles"].as_array().unwrap().len(), 3);
+    assert!(saved["profiles"].as_array().unwrap().is_empty());
     assert!(saved["defaultProfile"].is_null());
     let service = &saved["services"][0];
     assert_eq!(service["authKind"], "environment");
     assert!(service["vertex"].is_null());
-    assert_eq!(service["catalogAvailable"], false);
+    assert_eq!(service["catalogAvailable"], true);
     assert_eq!(service["probeAvailable"], false);
     let model = call(
         json!({"op":"saveModelSetup","version":saved["version"],"draft":{
@@ -2971,16 +2957,17 @@ fn vertex_api_key_saves_and_reopens_without_project_location_probe_or_network() 
     let refreshed = call(
         json!({"op":"modelServiceAction","version":reopened["version"],"serviceId":id,
         "action":"refresh"}),
-        false,
+        true,
     );
-    assert_eq!(refreshed["error"]["code"], "catalog_not_available");
+    assert!(refreshed["services"][0]["catalogError"].is_null());
+    assert!(refreshed["profiles"].as_array().unwrap().len() > 4);
     let probed = call(
-        json!({"op":"probeModel","version":reopened["version"],"profileId":model["savedProfileId"]}),
+        json!({"op":"probeModel","version":refreshed["version"],"profileId":model["savedProfileId"]}),
         false,
     );
     assert_eq!(probed["error"]["code"], "probe_destination");
     let detached = call(
-        json!({"op":"modelServiceAction","version":reopened["version"],"serviceId":id,
+        json!({"op":"modelServiceAction","version":refreshed["version"],"serviceId":id,
         "action":"disconnect"}),
         true,
     );
@@ -2994,7 +2981,7 @@ fn vertex_api_key_saves_and_reopens_without_project_location_probe_or_network() 
 }
 
 #[test]
-fn google_connections_supply_working_choices_without_model_setup_or_network() {
+fn google_service_save_and_picker_are_local_like_other_sdk_services() {
     let c = Case::new();
     let trap = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let proxy = format!("http://{}", trap.local_addr().unwrap());
@@ -3015,22 +3002,30 @@ fn google_connections_supply_working_choices_without_model_setup_or_network() {
         true,
     );
     let mut version = local["version"].clone();
-    let mut chosen_services = Vec::new();
-    for (backend, auth, vertex) in [
+    for (backend, auth, vertex, source) in [
+        (
+            "openai_sdk",
+            json!({"kind":"environment","variable":"CBA_GEMINI_CHOICE_KEY"}),
+            None,
+            "endpoint",
+        ),
         (
             "gemini_developer",
             json!({"kind":"environment","variable":"CBA_GEMINI_CHOICE_KEY"}),
             None,
+            "endpoint",
         ),
         (
             "google_vertex",
             json!({"kind":"environment","variable":"CBA_VERTEX_CHOICE_KEY"}),
             None,
+            "bundled_reference",
         ),
         (
             "google_vertex",
             json!({"kind":"google_adc"}),
             Some(json!({"project":"fixture-project","location":"global"})),
+            "vertex_publisher",
         ),
     ] {
         let mut draft = json!({"backend":backend,"serviceName":"Shared name","auth":auth});
@@ -3041,47 +3036,43 @@ fn google_connections_supply_working_choices_without_model_setup_or_network() {
             json!({"op":"saveModelService","version":version,"draft":draft}),
             true,
         );
-        let id = saved["savedServiceId"].clone();
+        let id = &saved["savedServiceId"];
         version = saved["version"].clone();
+        let row = saved["services"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|service| service["id"] == *id)
+            .unwrap();
+        assert_eq!(row["catalogSource"], source);
+        assert_eq!(row["catalogAvailable"], true);
+        assert_eq!(row["connected"], true);
+        if row["authKind"] == "environment" {
+            assert_eq!(row["credentialStatus"], "unverified");
+            assert_eq!(row["probeAvailable"], backend == "openai_sdk");
+            let absent = c.call(json!({"op":"modelSettings"}), true);
+            let absent = absent["services"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == *id)
+                .unwrap();
+            assert_eq!(absent["credentialStatus"], "env_missing");
+            assert_eq!(absent["connected"], false);
+        }
         let bytes = fs::read(c.root.config_path()).unwrap();
         let choice = call(json!({"op":"settings","repo":c.repo}), true);
         assert_eq!(choice["defaultProfile"], local["savedProfileId"]);
         assert_eq!(choice["workingModel"]["profile"], local["savedProfileId"]);
-        let profiles: Vec<_> = choice["profiles"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|profile| profile["service"] == id)
-            .collect();
         assert!(
-            profiles.len() >= 3,
-            "saved Google service must directly offer multiple working choices: {backend} {id}"
-        );
-        let middle = if backend == "gemini_developer" {
-            "gemini-3.6-flash"
-        } else {
-            "gemini-3.5-flash"
-        };
-        assert_eq!(
-            profiles
+            choice["profiles"]
+                .as_array()
+                .unwrap()
                 .iter()
-                .map(|profile| profile["model"].as_str().unwrap())
-                .collect::<Vec<_>>(),
-            ["gemini-3.8-flash", middle, "gemini-3.5-flash-lite"]
+                .all(|profile| profile["service"] != *id)
         );
-        assert!(profiles.iter().all(|profile| {
-            profile["protocol"] == "gemini_generate_content"
-                && profile["displayName"]
-                    .as_str()
-                    .is_some_and(|name| name.starts_with("Gemini "))
-                && profile["model"]
-                    .as_str()
-                    .is_some_and(|id| id.starts_with("gemini-"))
-        }));
-        chosen_services.push(profiles[0]["serviceLabel"].clone());
         assert_eq!(fs::read(c.root.config_path()).unwrap(), bytes);
     }
-    assert_ne!(chosen_services[1], chosen_services[2]);
     trap.set_nonblocking(true).unwrap();
     assert_eq!(
         trap.accept().unwrap_err().kind(),
@@ -3090,7 +3081,7 @@ fn google_connections_supply_working_choices_without_model_setup_or_network() {
 }
 
 #[test]
-fn older_google_services_get_choices_without_resaving_or_overriding_explicit_profiles() {
+fn existing_vertex_refresh_keeps_default_hidden_handsaved_model_and_scopes_the_result() {
     let c = Case::new();
     fs::create_dir_all(c.root.path()).unwrap();
     let document = json!({"models":{
@@ -3108,30 +3099,39 @@ fn older_google_services_get_choices_without_resaving_or_overriding_explicit_pro
     }});
     let before = document.to_string();
     fs::write(c.root.config_path(), &before).unwrap();
-    let snapshot = c.call(json!({"op":"modelSettings"}), true);
-    assert_eq!(snapshot["status"], "configured");
-    assert_eq!(snapshot["defaultProfile"], "manual");
-    let rows = snapshot["profiles"].as_array().unwrap();
-    assert_eq!(rows.iter().filter(|p| p["service"] == "old-key").count(), 3);
+    let env = [
+        ("OLD_VERTEX", "synthetic-key-for-this-test"),
+        ("OTHER_VERTEX", "synthetic-other-key"),
+    ];
+    let call = |request, success| c.call_with_env(request, success, &env);
+    let snapshot = call(json!({"op":"modelSettings"}), true);
+    assert_eq!(snapshot["profiles"].as_array().unwrap().len(), 1);
+    assert_eq!(fs::read_to_string(c.root.config_path()).unwrap(), before);
+    let refreshed = call(
+        json!({"op":"modelServiceAction","version":snapshot["version"],"serviceId":"old-key","action":"refresh"}),
+        true,
+    );
+    assert_eq!(refreshed["defaultProfile"], "manual");
+    let rows = refreshed["profiles"].as_array().unwrap();
+    assert!(rows.len() > 3);
+    assert!(rows.iter().all(|profile| profile["service"] == "old-key"));
     let same: Vec<_> = rows
         .iter()
-        .filter(|p| p["service"] == "old-key" && p["model"] == "gemini-3.8-flash")
+        .filter(|p| p["model"] == "gemini-3.8-flash")
         .collect();
     assert_eq!(same.len(), 1);
     assert_eq!(same[0]["id"], "manual");
     assert_eq!(same[0]["visible"], false);
     assert_eq!(same[0]["displayName"], "My older profile");
     assert_eq!(same[0]["contextWindowTokens"], 64000);
-    let other = rows.iter().filter(|p| p["service"] == "other-key").count();
-    assert_eq!(other, 3);
-    assert_eq!(
-        rows.iter()
-            .filter(|p| p["service"] == "adc")
-            .map(|p| &p["model"])
-            .collect::<Vec<_>>(),
-        [&json!("gemini-3.8-flash"), &json!("gemini-3.5-flash")]
+    let reopened = call(json!({"op":"modelSettings"}), true);
+    assert_eq!(reopened["profiles"], refreshed["profiles"]);
+    let again = call(
+        json!({"op":"modelServiceAction","version":reopened["version"],"serviceId":"old-key","action":"refresh"}),
+        true,
     );
-    let chat = c.call(json!({"op":"settings","repo":c.repo}), true);
+    assert_eq!(again["profiles"], reopened["profiles"]);
+    let chat = call(json!({"op":"settings","repo":c.repo}), true);
     assert!(
         chat["profiles"]
             .as_array()
@@ -3139,39 +3139,40 @@ fn older_google_services_get_choices_without_resaving_or_overriding_explicit_pro
             .iter()
             .all(|p| p["id"] != "manual")
     );
-    assert_eq!(
-        chat["workingModel"]["profile"], "manual",
-        "visibility only affects new picks"
-    );
-    assert_eq!(fs::read_to_string(c.root.config_path()).unwrap(), before);
+    assert_eq!(chat["workingModel"]["profile"], "manual");
+}
 
-    let bundled = rows
-        .iter()
-        .find(|p| p["service"] == "other-key" && p["model"] == "gemini-3.8-flash")
-        .unwrap();
-    let hidden = c.call(json!({"op":"setModelVisibility","version":snapshot["version"],"profileId":bundled["id"],"visible":false}), true);
-    let document: Value =
-        serde_json::from_str(&fs::read_to_string(c.root.config_path()).unwrap()).unwrap();
-    assert_eq!(
-        document["models"]["profiles"].as_object().unwrap().len(),
-        2,
-        "do not persist untouched bundled choices"
+#[test]
+fn vertex_key_uses_the_normal_catalog_job_after_local_service_save() {
+    let c = Case::new();
+    let env = [("CBA_VERTEX_PARITY_KEY", "not-a-real-key")];
+    let call = |request, success| c.call_with_env(request, success, &env);
+    let before = call(json!({"op":"modelSettings"}), true);
+    let saved = call(
+        json!({"op":"saveModelService","version":before["version"],"draft":{
+            "backend":"google_vertex","serviceName":"Vertex catalog parity",
+            "auth":{"kind":"environment","variable":"CBA_VERTEX_PARITY_KEY"}
+        }}),
+        true,
     );
-    assert_eq!(
-        document["models"]["profiles"][bundled["id"].as_str().unwrap()]["visible"],
-        false
+    let id = &saved["savedServiceId"];
+    let refreshed = call(
+        json!({"op":"modelServiceAction",
+        "version":saved["version"],"serviceId":id,"action":"refresh"}),
+        true,
     );
-    let changed = c.call(json!({"op":"saveModelService","version":hidden["version"],"draft":{
-      "serviceId":"adc","vertex":{"project":"example-project","location":"asia-south1"},"auth":{"kind":"keep"},"confirmShared":true
-    }}), true);
-    assert_eq!(
-        changed["profiles"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|p| p["service"] == "adc")
-            .map(|p| &p["model"])
-            .collect::<Vec<_>>(),
-        [&json!("gemini-3.5-flash"), &json!("gemini-3.5-flash-lite")]
+    assert!(
+        saved["profiles"].as_array().unwrap().is_empty(),
+        "saving a connection must not expand hardcoded profiles"
     );
+    assert!(refreshed["profiles"].as_array().unwrap().len() > 3);
+    assert!(refreshed["profiles"].as_array().unwrap().iter().all(|row| {
+        row["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("model-"))
+    }));
+    assert!(refreshed["defaultProfile"].is_null());
+    assert!(refreshed["services"][0]["catalogAt"].is_string());
+    let reopened = call(json!({"op":"modelSettings"}), true);
+    assert_eq!(reopened["profiles"], refreshed["profiles"]);
 }

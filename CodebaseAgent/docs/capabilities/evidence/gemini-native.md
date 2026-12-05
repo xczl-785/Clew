@@ -22,20 +22,17 @@ CBA 有两个独立 Google 接入：Gemini Developer API（Key）和 Google Vert
 
 本机替代验收：Rust 真实配置进程用合成 Key 和回环代理探针，保存、重开、加模型、触发明确拒绝的探测及断开均没有外部请求；共享管理层通过可替换的凭据存储夹具验证保护 Key 新建、同接入替换与旧 ADC 隔离。实际 Rust Agent 经原生适配器向回环发流式请求，区分被拒的旧 Key 与明确替换后可用的新 Key，错误不回显上游内容，重定向不带 Key 跟随。桌面真实 renderer 的无窗口 Chromium 验证 Key、ADC 两条入口和替换/断开，保护输入及主进程回执使用合成夹具。Mac 真 TUI PTY 验证 Key 模式输入遮罩、取消及选模型，未写真实系统 Keychain。实际 Console Key、云项目权限及 Windows 仍待实机验收。
 
-## 随版模型与维护
+## 模型目录与维护
 
-借鉴 OpenCode [配置与目录分层](https://github.com/anomalyco/opencode/blob/v2.4.5/services/site/src/docs/content/providers.mdx)：目录描述候选，调用仍由自己的 provider adapter 和对应认证负责。CBA 不复制 OpenCode 或 Models.dev 的目录内容；只采用官方文档中的原生 Google 文本与函数调用模型。合作伙伴协议、Live、生成图片/音频、Embedding、已知受限验证客户型号不作为普通接入的初始候选。
+和 OpenAI SDK 一样，使用服务页接入、模型页刷新、原工作选择器选模型。桌面保存和打开列表不联网；TUI 保存后后台查询，不必逐条手填。配置、候选和首轮实际使用是三件事，连接一个服务不会改变原选择或默认。
 
-随版本库 `src/model_catalog/google_reference.rs` 数据核对日：**2026-12-05**。每条接入路由的三款均为原生 GenerateContent 文本＋函数调用，Developer 分别使用 Developer Key、Vertex 使用标准项目服务账号授权 Key 或 ADC，固定路由互不混用。选用明确配置的实例，不推断项目实际授权或消费类别。
+| 接入 | 原模型目录入口所用的数据 |
+| --- | --- |
+| Developer Key | 官方 Gemini Models API 返回、明确支持 GenerateContent 的模型。 |
+| Vertex ADC | 官方 Google publisher 分页目录，与公开的原生文本/函数调用能力和地区资料相交。它不是指定项目的完整权益清单。 |
+| Vertex Key | [随应用分发的 Google 官方公开目录](google-vertex-key-catalog-source.md)，刷新用当前版本的本地数据，不调用远端或发送 Key。 |
 
-| 型号 | 选择取舍 | Developer 来源 | Vertex 来源 |
-| --- | --- | --- | --- |
-| `gemini-3.8-flash` | 较新 Flash，长程编程与多步任务 | [AI Studio](https://aistudio.google.com/docs/models/gemini-3.8-flash) | [Google Cloud](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-8-flash) |
-| `gemini-3.6-flash` | 前代通用 Flash，适合开发迭代 | [AI Studio](https://aistudio.google.com/docs/models/gemini-3.6-flash) | 不预置：[新/非活跃项目已不能使用](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-6-flash) |
-| `gemini-3.5-flash` | Vertex 的另一款通用 Flash | 不预置：[Developer 已改为转发到 3.6](https://aistudio.google.com/docs/models/gemini-3.5-flash) | [Google Cloud](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-5-flash) |
-| `gemini-3.5-flash-lite` | 低延迟、轻量与成本优先 | [AI Studio](https://aistudio.google.com/docs/models/gemini-3.5-flash-lite) | [Google Cloud](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-5-flash-lite) |
-
-维护时同时核对 AI Studio 模型页、[Vertex 生命周期](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions)、各模型支持位置/协议/鉴权，更新表项和日期，并跑三路快照、选择和原生请求测试。Vertex API Key 用全球 publisher 路径；ADC 只派生官方列出该位置的条目，不偷偷改位置或从 ADC 改用 Key。`us`/`eu` 使用 Google 指定的 [多区域主机](https://docs.cloud.google.com/gemini-enterprise-agent-platform/resources/locations#multi-region-endpoints)，与单区域、global 不同。手工 ID 不受该表限制。这些参考的 65,536 是官方输出上限；每轮初始 8,192 是 CBA 本地输出预算，非服务限额。新增或更新引用不重写现有手工 profile。移除不再推荐的未修改参考时，不替用户切到另一模型。Express 权益不是此标准项目 Key 模式承诺。
+参考 [OpenCode 的配置与目录分层](https://github.com/anomalyco/opencode/blob/v2.4.5/services/site/src/docs/content/providers.mdx)，目录描述候选，推理仍走选中的 provider adapter 和认证。不复制 OpenCode 的伙伴协议列表，不把 Live、嵌入、多媒体专用或已知限权型号当作普通工作模型。Vertex Key 走全球 publisher 路径；ADC 走所选项目和位置，`us`/`eu` 使用[Google 多区域主机](https://docs.cloud.google.com/gemini-enterprise-agent-platform/resources/locations#multi-region-endpoints)。需要手填准确 ID 时，沿用固定 SDK 共用的配置文件。要重新接入，使用原服务页的断开、接入和模型刷新。加载配置不会合成模型。预算字段各自保留实际目录、文档或客户端兜底来源。
 
 ## 来源与验证边界
 
@@ -45,6 +42,6 @@ Developer 阶段技术检查：真实 Agent＋本机 SSE 启动普通任务，�
 
 Vertex 阶段技术检查：受控 ADC 子进程覆盖标准目录/进程环境/源更换与结构化失败；官方 SDK 向合成 OAuth 服务实发 refresh grant，原生发送器回读两次真实 SSE，第二次使用续期令牌。两次按指定资源项目和区域的路由发出，独立配额项目走 header，未发送 Developer Key。真实 Task 测试覆盖成功、失败、停止与丢弃 future 时关闭采样作用域；合成 SDK 验空闲和单次采样不剩后台续期。真实桌面配置进程验只改精确接入、旧请求不能复活已断开的接入，ADC 与其他服务、会话保持。安装许可沿既有通知集打包。
 
-交互检查：Mac 无窗口 Chromium 核对实际桌面 renderer 的 Key/ADC 两种表单、候选与错误、项目/区域、窄窗和精确修复入口；真实 TUI PTY 验两种 `/configure` 表单，Vertex 在空合成配置中先建接入再手填模型，用 `/models` 显式选用，不写默认或发送真实请求。不把无窗口浏览器、隔离回环或真实 PTY 说成 Mac 可见桌面或 Windows 验收。
+交互检查：Mac 无窗口 Chromium 核对实际桌面 renderer 的 Key/ADC 两种表单、候选与错误、项目/区域、窄窗和精确修复入口；真实 TUI PTY 验两种 `/configure` 表单，Vertex 在空合成配置中先建接入，与其他 SDK 一样走后台目录，再用 `/models` 显式选用，不写默认或向真实厂商发送请求。不把无窗口浏览器、隔离回环或真实 PTY 说成 Mac 可见桌面或 Windows 验收。
 
 隔离测试只有明确引用的回环／合成身份，没有查真实用户凭据、开真实 Google 服务、测试项目权限/费用，或把样例数据作为可用性声明。Mac 没有开启可见验证窗；Windows、真实厂商账号及供应商服务需要另验。

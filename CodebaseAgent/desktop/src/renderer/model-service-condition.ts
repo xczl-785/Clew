@@ -2,7 +2,7 @@ import type { ModelSetup } from "../shared";
 
 type ConnectionEvidence = Pick<
   ModelSetup["services"][number],
-  "authKind" | "backend" | "connected" | "credentialStatus" | "probeAvailable"
+  "authKind" | "backend" | "connected" | "credentialStatus"
 >;
 
 // The service setup page describes facts about the local connection, not
@@ -34,7 +34,7 @@ export function serviceCondition(service: ConnectionEvidence): {
         return { group: "available" };
       break;
     case "unverified":
-      if (service.authKind === "environment" && service.probeAvailable)
+      if (service.authKind === "environment" && service.connected === true)
         return { group: "available" };
       break;
     case "protected_configured":
