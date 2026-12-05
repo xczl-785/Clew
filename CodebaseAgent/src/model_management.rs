@@ -2981,10 +2981,8 @@ mod tests {
         );
         assert_eq!(manager.document().unwrap().models.default_profile, before);
         let reloaded = fixture.management();
-        assert_eq!(
-            reloaded.document().unwrap().models.profiles,
-            manager.document().unwrap().models.profiles
-        );
+        assert!(reloaded.document().unwrap().models.profiles
+            == manager.document().unwrap().models.profiles);
         assert!(
             reloaded.memory.catalogs[&id]
                 .updated_at_unix_seconds
@@ -3033,7 +3031,7 @@ mod tests {
             .unwrap()
             .location = "eu".into();
         manager.save_document(&updated).unwrap();
-        sender.send(Ok(models("late-global-result"))).unwrap();
+        assert!(sender.send(Ok(models("late-global-result"))).is_ok());
         assert!(manager.collect_catalog_with_credentials(&credentials));
         assert!(manager.catalog_errors.contains_key("adc"));
         assert!(!manager.memory.catalogs.contains_key("adc"));
