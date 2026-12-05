@@ -540,7 +540,7 @@ impl ModelManagement {
             .and_then(|doc| doc.models.profiles.get(&profile).map(|p| (doc, p)))
             .is_some_and(|(doc, p)| {
                 let service = &doc.models.services[&p.service];
-                p.visible && service.visible && service.catalog_choice_available(p)
+                p.visible && service.visible && service.catalog_choice_available(&profile, p)
             })
         {
             return Err("invalid_profile");
@@ -571,7 +571,9 @@ impl ModelManagement {
             .profiles
             .get(&choice.profile)
             .ok_or_else(messages::management_choice_removed)?;
-        if !document.models.services[&profile.service].catalog_choice_available(profile) {
+        if !document.models.services[&profile.service]
+            .catalog_choice_available(&choice.profile, profile)
+        {
             return Err(messages::management_choice_removed().into());
         }
         let metadata = self.metadata(&choice.profile, &SystemCredentials);
@@ -913,7 +915,7 @@ impl ModelManagement {
                     id: id.clone(),
                     visible: profile.visible
                         && service.visible
-                        && service.catalog_choice_available(profile),
+                        && service.catalog_choice_available(id, profile),
                     label: profile.label(id).to_owned(),
                     service_label: service_labels[profile.service.as_str()].clone(),
                     service_id: profile.service.clone(),
@@ -3059,8 +3061,9 @@ mod tests {
         assert_eq!(manager.selection(None).unwrap().unwrap().profile_name, id);
         let provider = &updated.models.services["adc"];
         let mut explicit = current.models.profiles[&id].clone();
+        assert!(provider.catalog_choice_available("hand-added", &explicit));
         explicit.automatic_context_scope = None;
-        assert!(provider.catalog_choice_available(&explicit));
+        assert!(provider.catalog_choice_available(&id, &explicit));
     }
 
     #[test]

@@ -232,6 +232,8 @@ fn snapshot(store: &ConfigStore, state: &ConfigSnapshot) -> Reply {
                 // Compatibility field: this permits selecting the local configuration.
                 // ADC existence and authorization are not observed by settings.
                 Authentication::GoogleAdc => credential_status == CredentialStatus::AdcConfigured,
+                Authentication::BearerEnv { .. } =>
+                    safe_endpoint && credential_status == CredentialStatus::Unverified,
                 _ => true,
             };
             json!({

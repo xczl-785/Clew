@@ -3053,6 +3053,20 @@ fn google_service_save_and_picker_are_local_like_other_sdk_services() {
             .unwrap();
         assert_eq!(row["catalogSource"], source);
         assert_eq!(row["catalogAvailable"], true);
+        assert_eq!(row["connected"], true);
+        if row["authKind"] == "environment" {
+            assert_eq!(row["credentialStatus"], "unverified");
+            assert_eq!(row["probeAvailable"], backend == "openai_sdk");
+            let absent = c.call(json!({"op":"modelSettings"}), true);
+            let absent = absent["services"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == *id)
+                .unwrap();
+            assert_eq!(absent["credentialStatus"], "env_missing");
+            assert_eq!(absent["connected"], false);
+        }
         let bytes = fs::read(c.root.config_path()).unwrap();
         let choice = call(json!({"op":"settings","repo":c.repo}), true);
         assert_eq!(choice["defaultProfile"], local["savedProfileId"]);
