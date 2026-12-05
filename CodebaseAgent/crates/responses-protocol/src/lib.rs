@@ -5,8 +5,10 @@
 //! ```compile_fail
 //! use responses_protocol::pi_compat::responses::ResponseSession;
 //! ```
+mod failure;
 mod mode;
 mod session;
+pub use failure::ServiceFailure;
 pub use mode::{Mode, validate_complete_response};
 pub use session::{ContentPreview, ProcessPreview, Session};
 
@@ -15,4 +17,5 @@ pub use session::{ContentPreview, ProcessPreview, Session};
 pub enum Error {
     Invalid(String),
     MissingTerminal,
+    ServiceFailure(ServiceFailure),
 }

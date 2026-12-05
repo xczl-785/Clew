@@ -431,6 +431,42 @@ fn close_failed_input(state: &Mutex<ChildState>, inbox: &CollaborationInbox) -> 
     inbox.fail_pending_triggers()
 }
 
+// Preserve safe typed outcomes, never the request, provider body or diagnosis text.
+fn child_failure_code(error: &TurnError) -> &'static str {
+    use crate::{ModelErrorKind, ModelErrorReason, ModelFailureFacts};
+    match error {
+        TurnError::Model {
+            reason: Some(ModelErrorReason::ProviderQuotaExhausted),
+            ..
+        }
+        | TurnError::Model {
+            facts: Some(ModelFailureFacts::SiwcUsageLimitExceeded),
+            ..
+        } => "model_quota_exhausted",
+        TurnError::Model {
+            kind: ModelErrorKind::RateLimited,
+            ..
+        } => "model_rate_limited",
+        TurnError::Model {
+            kind: ModelErrorKind::Authentication,
+            ..
+        } => "model_authentication_failed",
+        TurnError::Model {
+            kind: ModelErrorKind::DeadlineExceeded,
+            ..
+        } => "model_deadline_exceeded",
+        TurnError::Model {
+            kind: ModelErrorKind::InvalidResponse,
+            ..
+        } => "model_invalid_response",
+        TurnError::Model {
+            reason: Some(ModelErrorReason::ResponsesServiceFailure),
+            ..
+        } => "model_service_failed",
+        _ => "turn_failed",
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn drive_child<M, T, C>(
     mut agent: Agent<M, T, C>,
@@ -510,8 +546,22 @@ async fn drive_child<M, T, C>(
         let content = match &result {
             Ok(answer) => serde_json::json!({"status":"completed","content":answer.content()}),
             Err(TurnError::Cancelled) => serde_json::json!({"status":"cancelled"}),
-            Err(_) => serde_json::json!({"status":"failed","error_code":if panicked {"worker_failed"} else if unavailable {"session_unavailable"} else {"turn_failed"}}),
-        }.to_string();
+            Err(error) => {
+                let code = if panicked {
+                    "worker_failed"
+                } else if unavailable {
+                    "session_unavailable"
+                } else {
+                    child_failure_code(error)
+                };
+                let mut result = serde_json::json!({"status": "failed", "error_code": code});
+                if let Some(step) = receipt.last_persisted_tool_step() {
+                    result["last_persisted_tool_step"] = serde_json::json!(step.value());
+                }
+                result
+            }
+        }
+        .to_string();
         let delivered = parent
             .send(CollaborationMessage {
                 id: format!(

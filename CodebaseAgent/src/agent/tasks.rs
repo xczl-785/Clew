@@ -35,11 +35,18 @@ pub(super) struct TaskContext<'a> {
 pub(crate) struct TurnExecutionReceipt {
     started: Option<TurnId>,
     pub(super) model_request_prepared: bool,
+    pub(super) last_persisted_tool_step: Option<StepId>,
 }
 
 impl TurnExecutionReceipt {
     pub(crate) fn started_turn(&self) -> Option<TurnId> {
         self.started
+    }
+
+    /// The last batch whose complete tool outputs were committed. This is a
+    /// history watermark, not proof any tool or the delegated task succeeded.
+    pub(crate) fn last_persisted_tool_step(&self) -> Option<StepId> {
+        self.last_persisted_tool_step
     }
 
     /// The normal request passed admission, not proof of a sampling attempt.

@@ -112,6 +112,12 @@ fn protocol_error(error: responses_protocol::Error) -> ModelError {
         responses_protocol::Error::Invalid(message) => {
             (ModelErrorReason::ProviderResponseParse, message)
         }
+        // SIWC has its own provider service mapping above. Do not expand its
+        // retry classifications as a consequence of changing the shared parser.
+        responses_protocol::Error::ServiceFailure(_) => (
+            ModelErrorReason::ProviderResponseParse,
+            "SIWC stream returned an unsupported service failure".to_owned(),
+        ),
     };
     ModelError::with_reason(ModelErrorKind::InvalidResponse, reason, diagnostic)
 }

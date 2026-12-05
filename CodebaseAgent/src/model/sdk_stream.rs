@@ -234,6 +234,12 @@ pub(super) async fn send(
             )
             .with_facts(super::ModelFailureFacts::HttpStatus(status)));
         }
+        if status == 429
+            && body.get("input").is_some()
+            && let Some(error) = super::responses::http_429_permanent_failure(&mut response).await
+        {
+            return Err(error);
+        }
         if status == 400 {
             let mut bytes = Vec::new();
             while let Ok(Some(chunk)) = response.chunk().await {

@@ -1736,6 +1736,9 @@ where
                         legacy_tools.as_deref(),
                     )
                     .await?;
+                    if self.thread_store.is_some() {
+                        task.receipt.last_persisted_tool_step = Some(step_id);
+                    }
                 }
             }
         }

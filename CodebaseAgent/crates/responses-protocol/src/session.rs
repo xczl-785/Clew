@@ -1,6 +1,6 @@
 //! One Responses stream state, returning raw facts under an explicit protocol mode.
 use crate::mode::check_header;
-use crate::{Error, Mode};
+use crate::{Error, Mode, ServiceFailure};
 use serde_json::Value;
 use std::collections::BTreeMap;
 fn invalid(message: impl Into<String>) -> String {
@@ -104,6 +104,17 @@ impl Session {
         }
         let event: Value = serde_json::from_str(data)
             .map_err(|_| Error::Invalid(invalid("invalid Responses event JSON")))?;
+        if let Some(failure) = ServiceFailure::from_stream_event(&event) {
+            if event["type"] == "response.failed"
+                && let Some(id) = event["response"].get("id")
+            {
+                let id = id.as_str().filter(|id| !id.is_empty()).ok_or_else(|| {
+                    Error::Invalid(invalid("invalid Responses failed response identity"))
+                })?;
+                self.check_response_id(id).map_err(Error::Invalid)?;
+            }
+            return Err(Error::ServiceFailure(failure));
+        }
         let mut response = self.push_event(&event).map_err(Error::Invalid)?;
         // Off providers may omit phase in their terminal snapshot. Preserve an
         // explicit earlier commentary tag so adapters cannot promote it to final.
@@ -719,5 +730,20 @@ mod process_tests {
         session.push(r#"{"type":"response.output_item.done","output_index":0,"item":{"id":"m","type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"checking"}]}}"#).unwrap();
         let response = session.push(r#"{"type":"response.completed","response":{"id":"r","status":"completed","output":[{"id":"m","type":"message","role":"assistant","content":[{"type":"output_text","text":"checking"}]}]}}"#).unwrap().unwrap();
         assert_eq!(response["output"][0]["phase"], "commentary");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn structured_rate_limit_is_not_an_invalid_stream() {
+    for mode in [Mode::Native, Mode::ResponsesOff] {
+        let error = Session::new(mode)
+            .push(r#"{"type":"error","error":{"code":"rate_limit_exceeded","message":"sensitive fixture"}}"#)
+            .unwrap_err();
+        assert!(
+            matches!(error, Error::ServiceFailure(ServiceFailure::RateLimited)),
+            "{error:?}"
+        );
+        assert!(!format!("{error:?}").contains("sensitive fixture"));
     }
 }
