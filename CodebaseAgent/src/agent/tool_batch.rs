@@ -45,6 +45,11 @@ where
             .iter()
             .map(|call| self.tool_executor.concurrency(call.tool_name()))
             .collect();
+        let execution_kinds: Vec<_> = calls
+            .iter()
+            .map(|call| self.tool_executor.execution_kind(call.tool_name()))
+            .collect();
+        let mut ordinary_in_flight = 0;
         let mut states: Vec<_> = calls.iter().map(|_| CallState::Waiting).collect();
         let mut running = FuturesUnordered::new();
         let mut next = 0;
@@ -107,7 +112,19 @@ where
                 break;
             }
 
-            while next < calls.len() && running.len() < limit && !cancellation.is_cancelled() {
+            while next < calls.len()
+                && limit.is_none_or(|limit| running.len() < limit)
+                && !cancellation.is_cancelled()
+            {
+                let kind = execution_kinds[next];
+                if kind != ToolExecutionKind::Coordination
+                    && execution_capacity.is_some_and(|capacity| ordinary_in_flight >= capacity)
+                {
+                    // An explicit shared capacity also bounds this Step's own
+                    // outstanding Workers, without turning sibling Calls into
+                    // rejected bursts. It is not a Coordination worker permit.
+                    break;
+                }
                 let exclusive_running = states.iter().enumerate().any(|(index, state)| {
                     matches!(state, CallState::Running)
                         && capabilities[index] == ToolConcurrency::Exclusive
@@ -182,7 +199,7 @@ where
                             );
                             self.observe_batch_output(turn_id, step_id, call.id(), &result);
                             states[next] = CallState::Finished(result);
-                            if limit == 1 {
+                            if limit == Some(1) {
                                 self.commit_batch_slot(
                                     turn_id,
                                     step_id,
@@ -217,9 +234,7 @@ where
                         legacy_tools,
                         turn_input: self.turn_input.clone(),
                     };
-                    if self.tool_executor.execution_kind(call.tool_name())
-                        == ToolExecutionKind::Coordination
-                    {
+                    if kind == ToolExecutionKind::Coordination {
                         let future = self.tool_executor.prepare_coordination(
                             call.tool_name(),
                             call.arguments(),
@@ -251,6 +266,9 @@ where
                 });
                 match admission {
                     Ok(receiver) => {
+                        if kind != ToolExecutionKind::Coordination {
+                            ordinary_in_flight += 1;
+                        }
                         states[next] = CallState::Running;
                         running.push(receive_result(next, receiver));
                         self.record_trace(
@@ -278,7 +296,7 @@ where
                         );
                         self.observe_batch_output(turn_id, step_id, call.id(), &result);
                         states[next] = CallState::Finished(result);
-                        if limit == 1 {
+                        if limit == Some(1) {
                             self.commit_batch_slot(
                                 turn_id,
                                 step_id,
@@ -305,10 +323,13 @@ where
                 _ = cancellation.cancelled() => continue,
                 completed = running.next() => {
                     let (index, result) = completed.expect("nonempty running batch");
+                    if execution_kinds[index] != ToolExecutionKind::Coordination {
+                        ordinary_in_flight -= 1;
+                    }
                     self.accept_batch_result(turn_id, step_id, &calls[index], &result);
                     states[index] = CallState::Finished(result);
                     // Preserve the existing serial durable-prefix boundary.
-                    if limit == 1 {
+                    if limit == Some(1) {
                         self.commit_batch_slot(turn_id, step_id, &calls[index], &mut states[index], cancellation, mcp_images)?;
                     }
                 }

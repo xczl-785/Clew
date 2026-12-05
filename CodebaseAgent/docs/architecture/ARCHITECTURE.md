@@ -150,7 +150,7 @@ Mac回收确认只覆盖原进程组、直接child和输出reader，输出显式
 
 `src/restricted_execution.rs`依据结构化后端事实生成diagnostic和启动error.message，不改变fact、rejection、退出码或回收事实，不按stderr猜沙箱拒绝。SessionFactory创建／恢复时读取宿主配置并生成受限基线，再装配模式／reviewer与审批Session；子方共享父broker但创建独立缓存。父模型重建保留同父协作组及其broker，更新reviewer；基线资源权限改变仍先关闭旧协作组。父TUI作用域退出、子Tools销毁关闭各自审批Session，旧token即失效。History不保存可重放授权；模型经World State获取实际模式和资源快照。详细行为见[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)。
 
-本地`ToolExecutionKind`区分Worker与Coordination：Worker沿原监督线程/共享容量执行；Coordination Future由Agent批次持有并直接轮询，不占仓库工作槽，不启动失管后台任务。两者继续服从批次并发、取消和唯一Output规则，取消drop协调等待不撤销已交给协作运行时的子方。具体工具名不进入通用执行循环。
+本地`ToolExecutionKind`区分Worker与Coordination：Worker沿原监督线程执行，在同 Thread（或显式共享域）保留普通准入与遗留工作约束；Coordination Future由Agent批次持有并直接轮询，不占仓库工作槽，不启动失管后台任务。两者继续服从批次并发、取消和唯一Output规则，取消drop协调等待不撤销已交给协作运行时的子方。具体工具名不进入通用执行循环。
 
 拥有：
 
@@ -160,11 +160,11 @@ Mac回收确认只覆盖原进程组、直接child和输出reader，输出显式
 - `list_files`、`find_files`、`search_text`、`read_file` 的行为适配；
 - 把成功或失败转换成模型可见 Tool Output。
 
-文件工具依赖 repository 能力，但不绕过它直接访问任意系统路径。实践 0004 的执行边界须能向 Agent 报告真实完成或调用中止；若中止后底层只读工作仍可能运行，执行层负责保持该工作的隔离、生命周期归属和有限执行容量，不得让晚到结果改写 Agent 已提交的 Output。新 Turn 不因遗留工作未退出而被拒绝；容量耗尽时新工具调用须及时报告稳定失败。具体中断手段按工具能力选择，不把一种底层机制伪装为所有工具的终止保证。
+文件工具依赖 repository 能力，但不绕过它直接访问任意系统路径。实践 0004 的执行边界须能向 Agent 报告真实完成或调用中止；若中止后底层只读工作仍可能运行，执行层负责保持该工作的隔离、生命周期归属和显式执行保护，不得让晚到结果改写 Agent 已提交的 Output。新 Turn 不因遗留工作未退出而被拒绝；容量耗尽时新工具调用须及时报告稳定失败。具体中断手段按工具能力选择，不把一种底层机制伪装为所有工具的终止保证。
 
-`tools/execution.rs::ToolExecutionRuntime` 拥有一个执行域。应用组合根创建它，托管 TUI 在会话循环之外持有它，每个新 Agent 注入同一实例的 clone，因此 /new 和切换会话不会清空旧工作的占用。独立 Agent 默认创建自己的执行域，容量为 max(2, 批次上限)；显式注入时容量由 Runtime::new 指定，批次上限仍单独生效。库调用者若需要跨 Agent 总量限制，必须共享该实例。
+`tools/execution.rs::ToolExecutionRuntime` 拥有一个执行域。应用组合根创建它，托管 TUI 在会话循环之外持有它，每个新 Agent 注入同一实例的 clone，因此 /new 和切换会话不会清空旧工作的占用。独立 Agent 默认创建自己的监督域，应用跨 Agent 共享 supervisor、取消与回收事实。普通工具默认不设数字池，未退出的普通 Worker 隔离按 Thread；需要旧式跨 Agent 总量保护时由显式 `execution_capacity` 或库 `Runtime::new` 配置。Step 并行界限仍单独生效。
 
-监督线程持有工作注册表、JoinHandle、结果发送端及 RAII 执行许可。工作启动前先完成注册；正常返回和 panic 都通知监督线程，由其 join 确认退出，释放许可后才投递一次性结果。取消仅结束 Agent 的等待，不转移线程所有权；迟到结果投递失败记入有限累计计数，不能改写 History。snapshot 区分尚未退出、已请求取消、已完成、迟到结果及 panic，不保存无界结果日志，也不向模型开放轮询工具。最后一个 Runtime 句柄释放后，已有工作持有的通知端让监督线程继续清理，所有工作退出且所有发送端释放后监督循环自行结束；应用进程退出不等待无限阻塞的系统调用。
+监督线程持有工作注册表、JoinHandle、结果发送端及 RAII 执行许可。工作启动前先完成注册；正常返回和 panic 都通知监督线程，由其 join 确认退出，释放普通许可后才投递最终结果；已确认启动的续接命令可先归还普通许可和投递可控身份，保留原 Worker 到实际退出。取消仅结束 Agent 的等待，不转移线程所有权；迟到结果投递失败记入有限累计计数，不能改写 History。snapshot 分开记录实际存活与普通准入，并记录已请求取消、已完成、迟到结果及 panic，不保存无界结果日志，也不向模型开放轮询工具。最后一个 Runtime 句柄释放后，已有工作持有的通知端让监督线程继续清理，所有工作退出且所有发送端释放后监督循环自行结束；应用进程退出不等待无限阻塞的系统调用。
 
 短时 Mutex 只保护计数、取消令牌和独占状态，不跨工具执行或 join/await 持有。遗留工作阻止独占准入时返回 ToolExecutionConflict，容量不足返回 ToolExecutionCapacityExceeded。取消是协作式的，同步阻塞 I/O 无法保证立即退出。完整契约见 BEHAVIOR_CONTRACT 的并行调度条款。
 

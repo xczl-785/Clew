@@ -114,7 +114,7 @@ WorldStateCompactionCheckpoint在一条记录内保存摘要、Skills清单、�
 
 未配置自动 Compactor、首个 Step 已超限或自动压缩未被触发时，下一次完整 ModelRequest 超过硬门禁仍以 `ContextLimitExceeded { limit_bytes, actual_bytes }` 结束 Turn，不调用 Provider。
 
-上下文控制使用显式 token profile：window 减去输出预留得到输入容量，达到自动压缩阈值时压缩，超过输入容量时在 Provider 调用前失败。最近一次成功请求的 Provider input usage 是权威锚点；其后新增 History 使用该 adapter 的完整请求估算差值补齐。没有锚点或 checkpoint 替换使旧基线失效时，对完整当前请求估算，并明确标记为 `estimated`。`ContextLimit` 仍对规范请求 JSON 施加独立的 16 MiB 字节安全门禁，但该门禁不冒充 token window。完整批次仍先原子记录，再按[核心调度契约](BEHAVIOR_CONTRACT.md#bounded-tool-scheduling--practice-0005)执行；未取消时记录各调用真实 Output，取消时按[Turn 控制契约](TURN_CONTROL_CONTRACT.md#turn-cancellation)的已完成、中止未确认或未启动跳过语义收尾。批次使上下文增长超限时，在下一次模型请求前终止，不丢弃或伪造已发生的结果。历史 Thread 中已有的 `model_request_limit`、`tool_call_limit` 失败事实仍可恢复，但新运行不再产生它们。
+上下文控制使用显式 token profile：window 减去输出预留得到输入容量，达到自动压缩阈值时压缩，超过输入容量时在 Provider 调用前失败。最近一次成功请求的 Provider input usage 是权威锚点；其后新增 History 使用该 adapter 的完整请求估算差值补齐。没有锚点或 checkpoint 替换使旧基线失效时，对完整当前请求估算，并明确标记为 `estimated`。`ContextLimit` 仍对规范请求 JSON 施加独立的 16 MiB 字节安全门禁，但该门禁不冒充 token window。完整批次仍先原子记录，再按[核心调度契约](BEHAVIOR_CONTRACT.md#tool-scheduling-by-step-capability--practice-0005)执行；未取消时记录各调用真实 Output，取消时按[Turn 控制契约](TURN_CONTROL_CONTRACT.md#turn-cancellation)的已完成、中止未确认或未启动跳过语义收尾。批次使上下文增长超限时，在下一次模型请求前终止，不丢弃或伪造已发生的结果。历史 Thread 中已有的 `model_request_limit`、`tool_call_limit` 失败事实仍可恢复，但新运行不再产生它们。
 
 ### Recovery acceptance scenarios
 

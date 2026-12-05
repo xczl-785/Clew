@@ -26,7 +26,7 @@
 
 多Agent编码复用现有委派、消息、补丁与命令入口：主方安排文件分工、回读实际结果并执行组合测试。模型任务并行不意味着写入同时获准；Exclusive只约束工具Call，补丁匹配也不是整文件版本锁。不提供自动合并、任务级文件锁或每次spawn自动worktree。试用见[编码集成指南](../guides/multi-agent-coding-testing.md)。
 
-M3增加`interrupt_agent`与`close_agent`，均接受`target`（直接子ID或名称），父方共七个协作工具。中断回执含`previous_state`与`interrupt_requested`：状态在请求时取得，是否发出请求不代表取消已完成；空闲中断无副作用，保留身份、历史与驻留容量，后续followup串行继续。关闭先禁止输入，驱动退出后返回`closed: true`并释放驻留容量，保留历史；取消等待不撤销已接纳关闭。关闭中的子方显示Closing，已收口子方不再列出，后续创建会清理其登记；旧ID不能继续派工。遗留同步工具仍占共享执行域容量。
+M3增加`interrupt_agent`与`close_agent`，均接受`target`（直接子ID或名称），父方共七个协作工具。中断回执含`previous_state`与`interrupt_requested`：状态在请求时取得，是否发出请求不代表取消已完成；空闲中断无副作用，保留身份、历史与驻留容量，后续followup串行继续。关闭先禁止输入，驱动退出后返回`closed: true`并释放驻留容量，保留历史；取消等待不撤销已接纳关闭。关闭中的子方显示Closing，已收口子方不再列出，后续创建会清理其登记；旧ID不能继续派工。遗留同步工具仍由应用监督，实际退出前保留所属普通执行保护。
 
 - `src/subagents.rs`：容量、身份、独立执行、连续派工、来源结果和运行时收口。父Turn结束/取消不停止子方；应用关闭协作会话则禁止新创建并停止子方。
 - `src/collaboration_input.rs`：有界收件箱、去重和活动通知；公共Agent独占History提交，并在请求实际开始时反馈输入覆盖。协作记录恢复为明确来源，不显示为真人用户输入。

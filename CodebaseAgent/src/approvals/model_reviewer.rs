@@ -262,7 +262,10 @@ async fn review_with_model<M: Model + Send>(
             request.identity.session_id, request.request_id
         ),
     );
-    let (Ok(identity), Ok(limits)) = (identity, AgentLimits::new(2, input_limit)) else {
+    let (Ok(identity), Ok(limits)) = (
+        identity,
+        AgentLimits::with_tool_parallel_limit(None, input_limit),
+    ) else {
         return report;
     };
     let mut agent = Agent::with_tool_executor(

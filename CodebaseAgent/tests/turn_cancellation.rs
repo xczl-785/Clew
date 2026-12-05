@@ -331,7 +331,7 @@ impl ToolExecutor for QueuedHeldTools {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn orphaned_workers_use_finite_capacity_and_a_new_call_fails_explicitly() {
+async fn orphaned_workers_retain_explicit_capacity_until_they_exit() {
     let (started_tx, started_rx) = mpsc::channel();
     let (release_one_tx, release_one_rx) = mpsc::channel();
     let (release_two_tx, release_two_rx) = mpsc::channel();
@@ -361,7 +361,8 @@ async fn orphaned_workers_use_finite_capacity_and_a_new_call_fails_explicitly() 
         },
         AgentLimits::new(1, 1024 * 1024).unwrap(),
         SessionIdentity::new("cancel-thread", "capacity-session").unwrap(),
-    );
+    )
+    .with_tool_execution_runtime(codebase_agent::ToolExecutionRuntime::new(2));
     for question in ["first", "second"] {
         let cancellation = TurnCancellation::new();
         let signal = cancellation.clone();

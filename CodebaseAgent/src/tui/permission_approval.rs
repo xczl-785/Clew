@@ -1184,7 +1184,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(saved.permissions.mode, ApprovalMode::Ask);
-        assert_eq!(saved.tools.parallel_limit, 3);
+        assert_eq!(saved.tools.parallel_limit, Some(3));
         let mut preferences = super::super::TuiPreferences::default();
         preferences.model_switch_view = Some(Box::new(state));
         assert_eq!(

@@ -266,7 +266,7 @@ impl SkillsSession {
         if cancellation.is_cancelled() {
             return Err(SkillError::Cancelled);
         }
-        if runtime.has_exclusive_work() {
+        if runtime.has_exclusive_work_for(owner) {
             return Ok(SkillRefreshOutcome::Deferred);
         }
         let guard = tokio::select! {
@@ -277,7 +277,7 @@ impl SkillsSession {
         if cancellation.is_cancelled() {
             return Err(SkillError::Cancelled);
         }
-        if runtime.has_exclusive_work() {
+        if runtime.has_exclusive_work_for(owner) {
             return Ok(SkillRefreshOutcome::Deferred);
         }
         if !self.needs_refresh() {

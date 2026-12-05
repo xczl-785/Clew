@@ -239,7 +239,7 @@ Queue 按输入顺序逐条启动新 Turn，未发送内容不得进入当前请
 
 ### Managed TUI conversation shell
 
-应用配置来源、显式覆盖及凭据规则以[模型服务契约](MODEL_SERVICE_CONTRACT.md)为准；CLI/TUI/恢复入口共用选定文件，不从`--repo`搜索。`tools.parallel_limit`默认2；`tools.execution_capacity`默认max(2, 批次上限)，两者必须为正整数且执行容量不能小于批次上限。核心Agent仅接收限制，不依赖配置文件格式；调度参数不暴露为命令行开关且仅启动生效。配置不写入持久Thread，托管TUI在会话循环外持有共享执行域。
+应用配置来源、显式覆盖及凭据规则以[模型服务契约](MODEL_SERVICE_CONTRACT.md)为准；CLI/TUI/恢复入口共用选定文件，不从`--repo`搜索。`tools.parallel_limit`和`tools.execution_capacity`均可省略，省略不补默认数字。前者只设单 Step 在途调用数，1 保留逐项执行与提交；后者显式选择跨执行者共享的普通 Worker 容量和该域既有互斥保护，批次内按完成补位，不计已移交后台命令或 Coordination。两项均须为正整数，只有两项同时配置时才要求执行容量不小于批次上限。核心Agent仅接收限制，不依赖配置文件格式；调度参数不暴露为命令行开关且仅启动生效。配置不写入持久Thread，托管 TUI 在会话循环外持有共享监督域；未显式配置共享容量时，父子不会互占普通工具准入。
 
 - 托管启动按显式profile→显式默认→作用域有效的最后成功工作模型选择，思考偏好沿原规则恢复；失败/取消/current投影发布不更新最后选择，不回退到任意服务。无参数启动以规范化后的当前目录作为 Repository Binding，先进入空白 TUI；空白退出不创建 Thread，也不要求 Provider 凭据。
 - 模型配置和选择按上文模型管理交互执行，配置事务遵循[模型服务管理契约](MODEL_SERVICE_CONTRACT.md)。模型选择器无F2配置跳转；Ctrl+O文件页返回原Provider页面并保留草稿。对话F2/F3及其专属展示已退役。普通启动和ID恢复无模型或配置读取失败时都不要求先装配Agent；恢复保留已定位目标，修复后继续打开。问题在Turn开始前被认证拒绝时保留草稿，不向对话投影追加伪用户消息。

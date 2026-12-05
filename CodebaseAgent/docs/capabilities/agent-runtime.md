@@ -110,9 +110,9 @@ Agent 为批次中每个调用分配内部 CallId，再由 History 原子记录�
 - implementation: `src/agent/mod.rs` — `Agent::run_turn`; `src/history/mod.rs` — `FunctionCallBatch`, `InMemoryHistory::append_call_batch`
 - tests: `tests/multiple_tool_calls.rs` — `records_one_model_batch_then_executes_every_call_serially_in_model_order`, `a_recoverable_failure_does_not_cancel_later_calls_in_the_batch`
 
-### AR-009: Tool batches have bounded concurrency and ordered history
+### AR-009: Tool capabilities determine concurrency; history retains Call order
 
-AgentLimits 接受正数并发上限；Shared 调用可以真实重叠，空位按输入顺序补充。未声明能力的工具默认 Exclusive；独占队首阻止后续 Shared 越过。完成事件按 Agent 接受结果的顺序产生，并行批次的 Output 在整批收口后按原 Call 顺序提交。上限为 1 时仍逐项执行和提交。CLI/TUI 默认上限为 2，应用启动时从 `config.json` 的 tools 配置读取；实际执行容量默认 max(2, N)，可通过文件覆盖且不能小于批次上限。托管 TUI 跨会话共享执行域。
+AgentLimits 接受可选正数并发上限；普通 Step 默认按能力调度，没有通用数字门槛。Shared 调用可以真实重叠，按输入顺序准入。未声明能力的工具默认 Exclusive；独占队首阻止后续 Shared 越过。完成事件按 Agent 接受结果的顺序产生，并行批次的 Output 在整批收口后按原 Call 顺序提交。上限为 1 时仍逐项执行和提交。应用启动时读取 `config.json` 的可选 tools 配置，两种额度各自生效，均显式时执行容量不能小于批次上限。跨会话继续共享监管事实，默认不共享普通执行池；显式容量可启用共享保护。
 
 **Evidence**:
 - implementation: `src/agent/mod.rs` — `AgentLimits`; `src/agent/tool_batch.rs` — `Agent::run_tool_batch`; `src/tools/mod.rs` — `ToolConcurrency`, `ToolExecutor::concurrency`
@@ -124,7 +124,7 @@ AgentLimits 接受正数并发上限；Shared 调用可以真实重叠，空位�
 调度观察通过 `ToolQueued` 记录位置、能力、批次上限与执行域容量，通过 `ToolAdmitted` 记录已接纳调用及批次在途数。Step 作用域标识批次；完成顺序与 Output 提交顺序分别由 `ToolFinished`、`OutputRecorded` 保留。入队、准入不宣称 OS 调度时间或耐久结果。
 
 - implementation: `src/agent/tool_batch.rs` — `Agent::run_tool_batch`; `src/agent/mod.rs` — `TraceEvent`
-- tests: `tests/parallel_tool_scheduling.rs` — `shared_overlap_refills_a_slot_and_keeps_history_in_call_order`, `cancellation_after_b_completion_preserves_b_and_does_not_start_c`; `tests/turn_cancellation.rs` — `orphaned_workers_use_finite_capacity_and_a_new_call_fails_explicitly`
+- tests: `tests/parallel_tool_scheduling.rs` — `shared_overlap_refills_a_slot_and_keeps_history_in_call_order`, `cancellation_after_b_completion_preserves_b_and_does_not_start_c`; `tests/turn_cancellation.rs` — `orphaned_workers_retain_explicit_capacity_until_they_exit`
 
 ### AR-010: Model context is assembled separately from History
 
@@ -175,13 +175,13 @@ Agent 先把 TraceRecord 写入当前 Turn 的内存 Trace，再把同一记录�
 
 ### AR-014: Cooperative cancellation stops at fact boundaries
 
-每个 Turn 可使用独立的 `TurnCancellation`。模型和压缩等待响应取消并丢弃未接受的结果。工具调用在受监督的独立任务中执行；取消时，已收到的结果提交真实 Output，尚未确认结果的调用提交 `CallAbortedResultUnconfirmed` 错误 Output，未启动的同批 Call 提交 `CallSkippedDueToCancellation` 错误 Output，然后提交 `TurnCancelled`。迟到结果不能改写事实；新 Turn 可在旧任务仍运行时开始。执行域默认实际容量为 max(2, 配置并发上限)，也可注入显式容量的共享 `ToolExecutionRuntime`；托管 TUI 跨会话共享它。监督线程持有任务并 join 确认退出后释放容量，snapshot 提供运行、取消请求、清理完成、迟到结果和 panic 计数。耗尽时新 Call 得到 `ToolExecutionCapacityExceeded`，互斥冲突时得到 `ToolExecutionConflict`，均不无限等待。同步阻塞 I/O 不保证立即终止；取消不会撤销已提交事实，也不新增模型轮询接口。
+每个 Turn 可使用独立的 `TurnCancellation`。模型和压缩等待响应取消并丢弃未接受的结果。工具调用在受监督的独立任务中执行；取消时，已收到的结果提交真实 Output，尚未确认结果的调用提交 `CallAbortedResultUnconfirmed` 错误 Output，未启动的同批 Call 提交 `CallSkippedDueToCancellation` 错误 Output，然后提交 `TurnCancelled`。迟到结果不能改写事实；新 Turn 可在旧任务仍运行时开始。托管应用跨会话保留 `ToolExecutionRuntime` 的关停、迟到结果和实际运行事实；默认普通互斥按 Thread，不设置固定容量。显式容量继续保护共享普通 Worker，已移交的命令仍被实际监管但不占普通容量。监督线程持有任务并 join 确认退出后释放容量，snapshot 提供运行、取消请求、清理完成、迟到结果和 panic 计数。耗尽时新 Call 得到 `ToolExecutionCapacityExceeded`，互斥冲突时得到 `ToolExecutionConflict`，均不无限等待。同步阻塞 I/O 不保证立即终止；取消不会撤销已提交事实，也不新增模型轮询接口。
 
 **Evidence**:
 - implementation: `src/agent/mod.rs` — `TurnCancellation`, `Agent::run_turn_with_cancellation`, `Agent::with_tool_execution_runtime`; `src/agent/tool_batch.rs` — `Agent::run_tool_batch`; `src/tools/execution.rs` — `ToolExecutionRuntime`, `supervise_workers`; `src/main.rs` — `run_managed_tui`
 - tests: `tests/tool_execution_lifecycle.rs` — `cancelled_worker_remains_owned_across_agent_replacement_until_joined`; `src/tools/mod.rs` — `panicked_worker_is_joined_and_capacity_is_reusable`, `supervision_outlives_the_last_runtime_handle`
 - tests: `tests/parallel_tool_scheduling.rs` — `cancellation_after_b_completion_preserves_b_and_does_not_start_c`, `cancellation_after_refill_closes_c_as_started_not_skipped`; `src/tools/mod.rs` — `dropping_a_receiver_does_not_release_worker_exclusivity`, `exclusive_cannot_bypass_unfinished_shared_work`
-- tests: `tests/turn_cancellation.rs` — `cancellation_does_not_wait_for_a_running_tool_or_accept_its_late_result`, `orphaned_workers_use_finite_capacity_and_a_new_call_fails_explicitly`, `cancelled_batch_recovers_without_replaying_or_marking_calls_unknown`, `committed_success_or_failure_survives_repeated_cancellation_and_observer_failure`, `cancellation_after_batch_commit_skips_every_tool_before_start`; `src/agent/mod.rs` — `cancellation_terminal_write_failure_stops_the_session_and_recovers_as_interrupted`
+- tests: `tests/turn_cancellation.rs` — `cancellation_does_not_wait_for_a_running_tool_or_accept_its_late_result`, `orphaned_workers_retain_explicit_capacity_until_they_exit`, `cancelled_batch_recovers_without_replaying_or_marking_calls_unknown`, `committed_success_or_failure_survives_repeated_cancellation_and_observer_failure`, `cancellation_after_batch_commit_skips_every_tool_before_start`; `src/agent/mod.rs` — `cancellation_terminal_write_failure_stops_the_session_and_recovers_as_interrupted`
 
 Windows 内部受限进程接入通过 `MxcExecutionAdapter` 和资源拥有型 `ManagedToolJob` 复用执行域。正常结果在资源确认、线程退出和容量释放后交付；未确认结果可以提前交付一次，但不释放占位。managed panic 或显式 quarantine 保守保留占位；旧普通 Worker 的 panic 回收行为不变。应用退出调用 `request_shutdown` 关闭新准入并请求清理。默认 ToolRegistry 不注册模型执行工具。
 

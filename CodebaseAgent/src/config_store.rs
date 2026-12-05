@@ -1065,9 +1065,10 @@ mod tests {
     fn editing_preserves_unrelated_tools_and_stable_ids_with_missing_credentials() {
         let fixture = Fixture::new();
         let store = fixture.store();
-        let text = include_str!("../config.example.json")
-            .replace("\"parallel_limit\": 2", "\"parallel_limit\": 1");
-        fs::write(store.path(), text).unwrap();
+        let mut example: ConfigFile =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        example.tools.parallel_limit = Some(1);
+        fs::write(store.path(), serde_json::to_vec(&example).unwrap()).unwrap();
         let snapshot = store.load().unwrap();
         let mut document = snapshot.document.as_ref().unwrap().clone();
         document
@@ -1083,7 +1084,7 @@ mod tests {
         document.models.default_profile = Some("strata".to_owned());
         let saved = store.save(&snapshot, &document).unwrap();
         let config = AppConfig::from_document(saved.document.as_ref().unwrap()).unwrap();
-        assert_eq!(config.parallel_tools(), 1);
+        assert_eq!(config.parallel_tools(), Some(1));
         assert_eq!(config.resolve_model(None).unwrap().profile_name, "strata");
         assert!(
             config
@@ -1137,7 +1138,7 @@ mod tests {
         fs::write(store.path(), b"{\"tools\":{\"parallel_limit\":1}}").unwrap();
         let snapshot = store.load().unwrap();
         let mut changed = snapshot.document.as_ref().unwrap().clone();
-        changed.tools.parallel_limit = 2;
+        changed.tools.parallel_limit = Some(2);
         // A real blocked backup path fails after temporary creation and before configuration replacement.
         fs::create_dir(store.auxiliary(".bak")).unwrap();
         assert!(store.save(&snapshot, &changed).is_err());
@@ -1152,7 +1153,7 @@ mod tests {
         let broken = store.load().unwrap();
         assert!(broken.document.is_err());
         let restored = store.restore(&broken).unwrap();
-        assert_eq!(restored.document.unwrap().tools.parallel_limit, 1);
+        assert_eq!(restored.document.unwrap().tools.parallel_limit, Some(1));
         assert_eq!(
             fs::read(store.auxiliary(".rejected")).unwrap(),
             b"broken after external edit"
@@ -1232,11 +1233,11 @@ mod tests {
         }
         let base = store.load().unwrap();
         let mut document = base.document.as_ref().unwrap().clone();
-        document.tools.parallel_limit = 2;
+        document.tools.parallel_limit = Some(2);
         store.save(&base, &document).unwrap();
         fs::write(store.auxiliary(".tmp"), b"another crash write").unwrap();
         let restored = store.restore(&store.load().unwrap()).unwrap();
-        assert_eq!(restored.document.unwrap().tools.parallel_limit, 1);
+        assert_eq!(restored.document.unwrap().tools.parallel_limit, Some(1));
         for suffix in [".tmp", ".bak.tmp", ".rejected.tmp"] {
             assert!(!store.auxiliary(suffix).exists());
         }

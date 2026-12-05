@@ -64,7 +64,7 @@ impl ToolResultPublisher {
 #[derive(Clone)]
 pub struct ToolExecutionRuntime {
     state: Arc<Mutex<ExecutionState>>,
-    capacity: usize,
+    capacity: Option<usize>,
     supervisor: std::sync::mpsc::Sender<WorkerEvent>,
 }
 
@@ -125,7 +125,7 @@ impl ToolExecutionRuntime {
 struct ExecutionState {
     running: usize,
     admitted: usize,
-    exclusive: bool,
+    admissions: std::collections::BTreeMap<AdmissionScope, Admission>,
     next_id: u64,
     cancellations: std::collections::BTreeMap<u64, TurnCancellation>,
     owners: std::collections::BTreeMap<u64, String>,
@@ -136,10 +136,22 @@ struct ExecutionState {
     shutting_down: bool,
 }
 
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
+enum AdmissionScope {
+    Shared,
+    Owner(String),
+}
+
+#[derive(Default)]
+struct Admission {
+    calls: usize,
+    exclusive: bool,
+}
+
 /// Execution-domain diagnostics, independent of durable Turn outcomes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToolExecutionSnapshot {
-    pub capacity: usize,
+    pub capacity: Option<usize>,
     /// All owned workers, including yielded commands and quarantined resources.
     pub running: usize,
     /// Ordinary tool admission only; a confirmed command can still be running.
@@ -154,16 +166,23 @@ pub struct ToolExecutionSnapshot {
 
 struct ExecutionPermit {
     state: Arc<Mutex<ExecutionState>>,
-    concurrency: Option<ToolConcurrency>,
+    admission_scope: Option<AdmissionScope>,
     id: u64,
 }
 
 impl ExecutionPermit {
     fn release_admission(&mut self, state: &mut ExecutionState) {
-        if let Some(concurrency) = self.concurrency.take() {
+        if let Some(scope) = self.admission_scope.take() {
             state.admitted -= 1;
-            if concurrency == ToolConcurrency::Exclusive {
-                state.exclusive = false;
+            let admission = state
+                .admissions
+                .get_mut(&scope)
+                .expect("registered admission");
+            admission.calls -= 1;
+            if admission.calls == 0 {
+                // Exclusive is the only call in its scope, so emptiness also
+                // retires the Exclusive marker.
+                state.admissions.remove(&scope);
             }
         }
     }
@@ -306,11 +325,20 @@ fn supervise_workers(events: std::sync::mpsc::Receiver<WorkerEvent>) {
 }
 
 impl ToolExecutionRuntime {
-    /// Create an execution domain. Share clones across replacement Agents.
-    /// Capacity counts ordinary tool work, including cancelled workers awaiting
-    /// exit. Confirmed command continuations are owned separately.
+    /// Explicit shared admission limit, including actual ordinary calls that
+    /// have been cancelled but not exited. Existing callers opt into this domain.
     pub fn new(capacity: usize) -> Self {
-        assert!(capacity > 0, "tool execution capacity must be positive");
+        Self::with_capacity(Some(capacity))
+    }
+
+    /// Keep shared supervision without implicit cross-owner contention. Only
+    /// a configured limit opts into legacy shared admission/Exclusive.
+    pub fn with_capacity(capacity: Option<usize>) -> Self {
+        assert_ne!(
+            capacity,
+            Some(0),
+            "tool execution capacity must be positive"
+        );
         let (supervisor, events) = std::sync::mpsc::channel();
         std::thread::Builder::new()
             .name("codebase-agent-tool-supervisor".to_owned())
@@ -341,12 +369,31 @@ impl ToolExecutionRuntime {
         }
     }
 
-    /// Includes exclusive work owned by any parent/child sharing this domain.
+    /// Diagnostic query across the supervised domain, not an admission check.
     pub fn has_exclusive_work(&self) -> bool {
         self.state
             .lock()
             .expect("execution state lock poisoned")
-            .exclusive
+            .admissions
+            .values()
+            .any(|admission| admission.exclusive)
+    }
+
+    pub(crate) fn has_exclusive_work_for(&self, owner: &str) -> bool {
+        self.state
+            .lock()
+            .expect("execution state lock poisoned")
+            .admissions
+            .get(&self.admission_scope(owner))
+            .is_some_and(|admission| admission.exclusive)
+    }
+
+    fn admission_scope(&self, owner: &str) -> AdmissionScope {
+        if self.capacity.is_some() {
+            AdmissionScope::Shared
+        } else {
+            AdmissionScope::Owner(owner.to_owned())
+        }
     }
 
     /// Request cleanup for the execution domain without inventing Turn history.
@@ -461,6 +508,7 @@ impl ToolExecutionRuntime {
                 ));
             }
         }
+        let scope = self.admission_scope(thread_id);
         let id = {
             let mut state = self.state.lock().expect("execution state lock poisoned");
             if state.shutting_down {
@@ -469,23 +517,26 @@ impl ToolExecutionRuntime {
                     "execution domain is shutting down",
                 ));
             }
-            if state.admitted >= self.capacity {
+            if let Some(capacity) = self.capacity
+                && state.admitted >= capacity
+            {
                 let running = state.admitted;
                 drop(state);
                 tracing::warn!(
                     event = "tool_admission_rejected",
                     reason = "capacity_exhausted",
                     count = running,
-                    capacity = self.capacity
+                    capacity
                 );
                 return Err(failure(
                     "ToolExecutionCapacityExceeded",
                     "tool execution capacity is exhausted",
                 ));
             }
-            if state.exclusive || (concurrency == ToolConcurrency::Exclusive && state.admitted != 0)
+            if let Some(admission) = state.admissions.get(&scope)
+                && (admission.exclusive || concurrency == ToolConcurrency::Exclusive)
             {
-                let running = state.admitted;
+                let running = admission.calls;
                 drop(state);
                 tracing::warn!(
                     event = "tool_admission_rejected",
@@ -497,9 +548,11 @@ impl ToolExecutionRuntime {
                     "unfinished tool work prevents safe admission",
                 ));
             }
+            let admission = state.admissions.entry(scope.clone()).or_default();
+            admission.calls += 1;
+            admission.exclusive = concurrency == ToolConcurrency::Exclusive;
             state.running += 1;
             state.admitted += 1;
-            state.exclusive = concurrency == ToolConcurrency::Exclusive;
             state.next_id += 1;
             let id = state.next_id;
             state.cancellations.insert(id, cancellation.clone());
@@ -508,7 +561,7 @@ impl ToolExecutionRuntime {
         };
         let permit = ExecutionPermit {
             state: self.state.clone(),
-            concurrency: Some(concurrency),
+            admission_scope: Some(scope),
             id,
         };
         let managed_job = match authorization.as_ref() {

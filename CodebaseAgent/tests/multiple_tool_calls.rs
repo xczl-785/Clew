@@ -119,7 +119,7 @@ fn validates_context_and_parallel_limits_explicitly() {
         AgentLimits::new(2, 1024 * 1024)
             .unwrap()
             .max_parallel_tool_calls(),
-        2
+        Some(2)
     );
     assert_eq!(
         AgentLimits::new(1, 0),

@@ -155,7 +155,7 @@ impl FinalAnswer {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgentLimits {
-    max_parallel_tool_calls: usize,
+    max_parallel_tool_calls: Option<usize>,
     context_limit: ContextLimit,
     auto_compact_threshold_bytes: Option<usize>,
     token_context: Option<TokenContextPolicy>,
@@ -201,7 +201,15 @@ impl AgentLimits {
         max_parallel_tool_calls: usize,
         max_model_request_bytes: usize,
     ) -> Result<Self, AgentLimitsError> {
-        if max_parallel_tool_calls == 0 {
+        Self::with_tool_parallel_limit(Some(max_parallel_tool_calls), max_model_request_bytes)
+    }
+
+    /// None leaves ordinary calls to the declared Shared/Exclusive Step order.
+    pub fn with_tool_parallel_limit(
+        max_parallel_tool_calls: Option<usize>,
+        max_model_request_bytes: usize,
+    ) -> Result<Self, AgentLimitsError> {
+        if max_parallel_tool_calls == Some(0) {
             return Err(AgentLimitsError::ZeroParallelToolCallLimit);
         }
         if max_model_request_bytes == 0 {
@@ -215,7 +223,7 @@ impl AgentLimits {
         })
     }
 
-    pub fn max_parallel_tool_calls(self) -> usize {
+    pub fn max_parallel_tool_calls(self) -> Option<usize> {
         self.max_parallel_tool_calls
     }
 
@@ -588,8 +596,8 @@ pub enum TraceEvent {
         call_id: CallId,
         batch_position: usize,
         concurrency: crate::tools::ToolConcurrency,
-        parallel_limit: usize,
-        execution_capacity: usize,
+        parallel_limit: Option<usize>,
+        execution_capacity: Option<usize>,
     },
     /// Worker accepted by the execution domain; not an OS scheduling timestamp.
     ToolAdmitted {
@@ -888,7 +896,7 @@ where
             collaboration_inbox: None,
             turn_input: TurnInputHandle::default(),
             tool_executor: NoTools,
-            tool_runner: ToolExecutionRuntime::new(limits.max_parallel_tool_calls().max(2)),
+            tool_runner: ToolExecutionRuntime::with_capacity(None),
             history: InMemoryHistory::new(),
             limits,
             next_call_id: 1,
@@ -937,7 +945,7 @@ where
             collaboration_inbox: None,
             turn_input: TurnInputHandle::default(),
             tool_executor,
-            tool_runner: ToolExecutionRuntime::new(limits.max_parallel_tool_calls().max(2)),
+            tool_runner: ToolExecutionRuntime::with_capacity(None),
             history: InMemoryHistory::new(),
             limits,
             next_call_id: 1,
@@ -3736,7 +3744,7 @@ mod tests {
             turn_input: super::TurnInputHandle::default(),
             model: EstimatingModel,
             tool_executor: ScriptedTool::respond_with(ToolResult::success("unused")),
-            tool_runner: ToolExecutionRuntime::new(limits.max_parallel_tool_calls().max(2)),
+            tool_runner: ToolExecutionRuntime::with_capacity(None),
             history,
             limits,
             next_call_id: 1,

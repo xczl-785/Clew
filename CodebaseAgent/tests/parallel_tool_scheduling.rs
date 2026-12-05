@@ -462,7 +462,7 @@ async fn cancellation_after_b_completion_preserves_b_and_does_not_start_c() {
             } => {
                 assert!(record.step_id().is_some());
                 assert_eq!(*concurrency, codebase_agent::ToolConcurrency::Shared);
-                assert_eq!((*parallel_limit, *execution_capacity), (2, 2));
+                assert_eq!((*parallel_limit, *execution_capacity), (Some(2), None));
                 Some((call_id.value(), *batch_position))
             }
             _ => None,
@@ -887,4 +887,140 @@ async fn cancellation_skips_a_waiting_exclusive_and_every_call_behind_it() {
         assert_eq!(output.0, index as u64 + 1);
         assert!(output.1.contains("CallSkippedDueToCancellation"));
     }
+}
+
+#[tokio::test]
+async fn default_checks_declared_exclusive_barrier_without_a_fixed_number() {
+    let before = ["A", "B", "C", "D", "E", "F", "G", "H"];
+    let names = before
+        .into_iter()
+        .chain(["exclusive", "after"])
+        .collect::<Vec<_>>();
+    let (mut tools, mut gates) = Gates::new(&names);
+    tools.exclusive.insert("exclusive".to_owned());
+    let mut agent = Agent::with_tool_executor(
+        model(&names),
+        tools,
+        AgentLimits::with_tool_parallel_limit(None, 1024 * 1024).unwrap(),
+        SessionIdentity::new("default-order", "session").unwrap(),
+    );
+    let drive = async {
+        gates.started(&before).await;
+        assert_eq!(gates.counts.maximum.load(Ordering::SeqCst), before.len());
+        assert!(gates.started.try_recv().is_err());
+        for name in before.into_iter().rev() {
+            gates.finish(name, false);
+        }
+        gates.started(&["exclusive"]).await;
+        assert_eq!(gates.counts.running.load(Ordering::SeqCst), 1);
+        assert!(gates.started.try_recv().is_err());
+        gates.finish("exclusive", false);
+        gates.started(&["after"]).await;
+        gates.finish("after", false);
+    };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(agent.run_turn("ordinary verification"), drive)
+    })
+    .await
+    .expect("every admissible Call progresses without a generic gate");
+    result.unwrap();
+    let (_, _, history) = agent.into_parts();
+    assert_eq!(
+        outputs(history.entries()),
+        names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| { ((i + 1) as u64, format!("{name} result"), false) })
+            .collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
+async fn explicit_shared_capacity_alone_refills_workers_instead_of_rejecting_own_batch() {
+    let names = ["A", "B", "C"];
+    let (tools, mut gates) = Gates::new(&names);
+    let runtime = codebase_agent::ToolExecutionRuntime::new(1);
+    let mut agent = Agent::with_tool_executor(
+        model(&names),
+        tools,
+        AgentLimits::with_tool_parallel_limit(None, 1024 * 1024).unwrap(),
+        SessionIdentity::new("capacity-alone", "session").unwrap(),
+    )
+    .with_tool_execution_runtime(runtime.clone());
+    let drive = async {
+        for name in names {
+            gates.started(&[name]).await;
+            assert_eq!(runtime.snapshot().admitted, 1);
+            assert!(gates.started.try_recv().is_err());
+            gates.finish(name, false);
+        }
+    };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(agent.run_turn("ordinary verification"), drive)
+    })
+    .await
+    .expect("one actual Worker at a time");
+    result.unwrap();
+    assert!(
+        agent
+            .trace_records()
+            .iter()
+            .all(|record| !matches!(record.event(), TraceEvent::ToolRejected { .. }))
+    );
+    let (_, _, history) = agent.into_parts();
+    assert_eq!(outputs(history.entries()).len(), names.len());
+    assert_eq!(runtime.snapshot().running, 0);
+}
+
+#[tokio::test]
+async fn default_paired_agents_share_cleanup_not_a_parent_exclusive_slot() {
+    let (mut tools, mut gates) = Gates::new(&["parent"]);
+    tools.exclusive.insert("parent".to_owned());
+    let runtime = codebase_agent::ToolExecutionRuntime::with_capacity(None);
+    let limits = AgentLimits::with_tool_parallel_limit(None, 1024 * 1024).unwrap();
+    let mut parent = Agent::with_tool_executor(
+        model(&["parent"]),
+        tools,
+        limits,
+        SessionIdentity::new("parent", "session").unwrap(),
+    )
+    .with_tool_execution_runtime(runtime.clone());
+    let drive = async {
+        gates.started(&["parent"]).await;
+        assert!(runtime.has_exclusive_work());
+        assert!(runtime.has_running_thread("parent"));
+        for (thread, expected_failure) in [("child", false), ("parent", true)] {
+            let mut peer = Agent::with_tool_executor(
+                model(&["check"]),
+                codebase_agent::ScriptedTool::respond_with(ToolResult::success(
+                    "child examined file",
+                )),
+                limits,
+                SessionIdentity::new(thread, "other-session").unwrap(),
+            )
+            .with_tool_execution_runtime(runtime.clone());
+            peer.run_turn("inspect fixture").await.unwrap();
+            let (_, _, history) = peer.into_parts();
+            let actual = outputs(history.entries());
+            assert_eq!(actual.len(), 1);
+            assert_eq!(actual[0].2, expected_failure);
+            if expected_failure {
+                assert!(actual[0].1.contains("ToolExecutionConflict"));
+            } else {
+                assert_eq!(actual[0].1, "child examined file");
+            }
+            assert!(
+                runtime.has_running_thread("parent"),
+                "parent really is not done"
+            );
+        }
+        gates.finish("parent", false);
+    };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(parent.run_turn("perform ongoing local work"), drive)
+    })
+    .await
+    .expect("separate owning Threads do not block each other");
+    result.unwrap();
+    assert!(runtime.shutdown_and_wait(Duration::from_secs(2)).await);
 }

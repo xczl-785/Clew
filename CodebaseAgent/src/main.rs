@@ -94,7 +94,7 @@ fn execution_limits_for_model(
     };
     let token_policy = TokenContextPolicy::new(context_window, output_reserve, compact_threshold)
         .expect("the configured token context policy must be valid");
-    AgentLimits::new(config.parallel_tools(), REQUEST_SIZE_SAFETY_LIMIT_BYTES)
+    AgentLimits::with_tool_parallel_limit(config.parallel_tools(), REQUEST_SIZE_SAFETY_LIMIT_BYTES)
         .expect("the CLI execution limits must be valid")
         .with_token_context(token_policy)
 }
@@ -1559,7 +1559,7 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            assert_eq!(queued, vec![(3, 4); 3]);
+            assert_eq!(queued, vec![(Some(3), Some(4)); 3]);
             assert_eq!(runtime.snapshot().completed, 3);
             assert_eq!(runtime.snapshot().running, 0);
         }

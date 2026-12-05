@@ -23,7 +23,7 @@
 
 ## Parallel batch scheduling observations
 
-工具批次使用现有 Thread/Session/Turn/Step 作用域标识；当前每个 Step 只有一个工具批次。每个 Call 进入调度队列时记录一次 `ToolQueued`，包含 1-based 批次位置、Shared/Exclusive 能力、当前批次并行上限和共享执行域容量。入队不意味着已阻塞，不用它推断实际等待时间或等待原因。
+工具批次使用现有 Thread/Session/Turn/Step 作用域标识；当前每个 Step 只有一个工具批次。每个 Call 进入调度队列时记录一次 `ToolQueued`，包含 1-based 批次位置、Shared/Exclusive 能力、当前批次并行上限和共享普通执行容量；未配置对应值为空，不记录推导数字。入队不意味着已阻塞，不用它推断实际等待时间或等待原因。
 
 执行层成功接受工作后记录 `ToolAdmitted`，携带本批次在途调用数，再发布既有 `ToolStarted`。这表示 Harness 已接纳并派发工作，不是工作线程获得 CPU 的时间戳。在途数包含尚未被 Agent 接收结果的调用，不等于执行域的实际运行线程数。未启动取消和执行层拒绝均不得生成准入/启动事件。
 

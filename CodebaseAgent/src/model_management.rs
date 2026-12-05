@@ -275,7 +275,7 @@ pub(crate) struct ModelManagement {
     current_ready: bool,
     session_error: Option<Text>,
     debug_compact: bool,
-    startup_tool_settings: (usize, usize),
+    startup_tool_settings: (Option<usize>, Option<usize>),
     pending_memory_cleanup: BTreeMap<String, Vec<String>>,
 }
 
@@ -314,7 +314,7 @@ impl ModelManagement {
         let startup_tool_settings = accepted
             .as_ref()
             .and_then(|document| AppConfig::from_document_text(document).ok())
-            .map_or((2, 2), |config| {
+            .map_or((None, None), |config| {
                 (config.parallel_tools(), config.execution_capacity())
             });
         let (memory_bytes, mut memory_notice) = match store.load_model_state() {
@@ -2966,7 +2966,7 @@ mod tests {
         let document: ConfigFile =
             serde_json::from_str(&fs::read_to_string(&fixture.path).unwrap()).unwrap();
         assert_eq!(document.skills.disabled, vec![identity.clone()]);
-        assert_eq!(document.tools.parallel_limit, 3);
+        assert_eq!(document.tools.parallel_limit, Some(3));
         manager.set_skill_enabled(identity, true).unwrap();
         assert!(
             fixture
@@ -6442,8 +6442,8 @@ mod tests {
                 .as_deref(),
             Some("deepseek")
         );
-        assert_eq!(manager.config().unwrap().parallel_tools(), 2);
-        assert_eq!(manager.config().unwrap().execution_capacity(), 2);
+        assert_eq!(manager.config().unwrap().parallel_tools(), None);
+        assert_eq!(manager.config().unwrap().execution_capacity(), None);
     }
 
     #[test]

@@ -71,8 +71,8 @@ async fn agent_records_call_before_output_and_samples_again() {
                 call_id,
                 batch_position: 1,
                 concurrency: codebase_agent::ToolConcurrency::Shared,
-                parallel_limit: 1,
-                execution_capacity: 2,
+                parallel_limit: Some(1),
+                execution_capacity: None,
             },
             TraceEvent::ToolAdmitted {
                 call_id,

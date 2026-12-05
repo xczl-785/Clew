@@ -16,8 +16,8 @@ use std::time::Duration;
 
 #[derive(Clone)]
 pub(crate) struct AppConfig {
-    parallel_tools: usize,
-    execution_capacity: usize,
+    parallel_tools: Option<usize>,
+    execution_capacity: Option<usize>,
     max_subagents: usize,
     models: ModelSettings,
     skills: SkillSettings,
@@ -624,20 +624,13 @@ impl ResolvedModel {
     }
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct ToolSettings {
-    pub parallel_limit: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parallel_limit: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub execution_capacity: Option<usize>,
-}
-
-impl Default for ToolSettings {
-    fn default() -> Self {
-        Self {
-            parallel_limit: 2,
-            execution_capacity: None,
-        }
-    }
 }
 
 impl AppConfig {
@@ -748,14 +741,14 @@ impl AppConfig {
             return Err(messages::skills_absolute_paths().into());
         }
         let parallel_tools = file.tools.parallel_limit;
-        let execution_capacity = file
-            .tools
-            .execution_capacity
-            .unwrap_or(parallel_tools.max(2));
-        if parallel_tools == 0 || execution_capacity == 0 {
+        let execution_capacity = file.tools.execution_capacity;
+        if parallel_tools == Some(0) || execution_capacity == Some(0) {
             return Err(messages::config_tools_positive().into());
         }
-        if execution_capacity < parallel_tools {
+        if let (Some(parallel_tools), Some(execution_capacity)) =
+            (parallel_tools, execution_capacity)
+            && execution_capacity < parallel_tools
+        {
             return Err(messages::config_tools_capacity().into());
         }
         for (name, service) in &file.models.services {
@@ -1089,10 +1082,10 @@ impl AppConfig {
         Err(messages::config_no_default().into())
     }
 
-    pub(crate) fn parallel_tools(&self) -> usize {
+    pub(crate) fn parallel_tools(&self) -> Option<usize> {
         self.parallel_tools
     }
-    pub(crate) fn execution_capacity(&self) -> usize {
+    pub(crate) fn execution_capacity(&self) -> Option<usize> {
         self.execution_capacity
     }
     /// Startup value; reloading the editable document does not mutate this snapshot.
@@ -1101,7 +1094,7 @@ impl AppConfig {
         self.max_subagents
     }
     pub(crate) fn execution_runtime(&self) -> codebase_agent::ToolExecutionRuntime {
-        codebase_agent::ToolExecutionRuntime::new(self.execution_capacity())
+        codebase_agent::ToolExecutionRuntime::with_capacity(self.execution_capacity())
     }
 }
 
@@ -1231,7 +1224,7 @@ mod tests {
             assert_eq!(config.max_subagents(), expected);
             assert_eq!(
                 (config.parallel_tools(), config.execution_capacity()),
-                (2, 2)
+                (None, None)
             );
         }
     }
@@ -1727,22 +1720,33 @@ mod tests {
     }
 
     #[test]
+    fn explicit_capacity_one_does_not_inherit_a_hidden_batch_limit() {
+        let input = r#"{"tools":{"execution_capacity":1}}"#;
+        let source: ConfigFile = serde_json::from_str(input).unwrap();
+        let saved = serde_json::to_value(&source).unwrap();
+        assert!(saved["tools"].get("parallel_limit").is_none());
+        let config = AppConfig::from_document(&source).unwrap();
+        assert_eq!(config.parallel_tools(), None);
+        assert_eq!(config.execution_capacity(), Some(1));
+    }
+
+    #[test]
     fn defaults_and_explicit_tool_limits_are_validated() {
         let defaults = AppConfig::parse("{}").unwrap();
         assert_eq!(
             (defaults.parallel_tools(), defaults.execution_capacity()),
-            (2, 2)
+            (None, None)
         );
         let serial = AppConfig::parse(r#"{"tools":{"parallel_limit":1}}"#).unwrap();
         assert_eq!(
             (serial.parallel_tools(), serial.execution_capacity()),
-            (1, 2)
+            (Some(1), None)
         );
         let parallel =
             AppConfig::parse(r#"{"tools":{"parallel_limit":3,"execution_capacity":4}}"#).unwrap();
         assert_eq!(
             (parallel.parallel_tools(), parallel.execution_capacity()),
-            (3, 4)
+            (Some(3), Some(4))
         );
         for invalid in [
             "not json",
@@ -1763,8 +1767,8 @@ mod tests {
     #[test]
     fn example_configuration_is_loadable() {
         let config = AppConfig::parse(include_str!("../config.example.json")).unwrap();
-        assert_eq!(config.parallel_tools(), 2);
-        assert_eq!(config.execution_capacity(), 2);
+        assert_eq!(config.parallel_tools(), None);
+        assert_eq!(config.execution_capacity(), None);
     }
 
     #[test]
@@ -1777,12 +1781,12 @@ mod tests {
             std::env::temp_dir().join(format!("app-config-{}-{unique}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join("config.json");
-        assert_eq!(AppConfig::load(&path).unwrap().parallel_tools(), 2);
+        assert_eq!(AppConfig::load(&path).unwrap().parallel_tools(), None);
         std::fs::write(&path, r#"{"tools":{"parallel_limit":3}}"#).unwrap();
         let config = AppConfig::load(&path).unwrap();
         assert_eq!(
             (config.parallel_tools(), config.execution_capacity()),
-            (3, 3)
+            (Some(3), None)
         );
         std::fs::write(&path, "broken").unwrap();
         assert!(
