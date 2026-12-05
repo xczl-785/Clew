@@ -44,6 +44,7 @@ let state = {
   profiles: [],
 };
 const calls = [];
+let refreshCount = 0;
 assert.equal(outputFiles.length, 2);
 const browser = await chromium.launch({
   headless: true,
@@ -93,6 +94,17 @@ try {
     assert.equal(version, state.version);
     assert.equal(params.serviceId, saved.id);
     if (params.action === "refresh") {
+      if (++refreshCount === 1)
+        return {
+          ...state,
+          services: [
+            {
+              ...saved,
+              catalogErrorCode: "model_access_http_404",
+              catalogError: "fixture-upstream-text-must-not-be-rendered",
+            },
+          ],
+        };
       return {
         ...state,
         services: [
@@ -163,8 +175,18 @@ try {
   await service.getByRole("button", { name: "编辑", exact: true }).click();
   assert.equal(await endpoint.inputValue(), saved.baseUrl);
   await query.click();
-  await service.getByText("Catalog member", { exact: true }).waitFor();
+  await service.getByText(/HTTP 404.*不代表模型调用不可用/).waitFor();
+  assert.equal(await service.getByText(/fixture-upstream-text/).count(), 0);
+  assert.equal(
+    await service.getByText("Catalog member", { exact: true }).count(),
+    0,
+  );
   assert.equal(calls.length, 1);
+  assert.equal(state.profiles.length, 0);
+  await query.click();
+  await service.getByText("Catalog member", { exact: true }).waitFor();
+  assert.equal(await service.getByText(/HTTP 404/).count(), 0);
+  assert.equal(calls.length, 2);
   assert.equal(state.profiles.length, 0);
   const add = service.getByRole("button", { name: "添加", exact: true });
   const dialog = page.getByRole("dialog", { name: "添加模型", exact: true });
@@ -181,7 +203,7 @@ try {
   );
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
   await page.waitForFunction(
     () => document.activeElement?.textContent?.trim() === "添加",
   );
@@ -196,9 +218,9 @@ try {
   await service.waitFor({ state: "hidden" });
   assert.equal(state.profiles.length, 0);
   assert.deepEqual(errors, []);
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 4);
   console.log(
-    "PASS Custom edit, query, candidate cancel/focus, explicit add without default and exact disconnect IPC",
+    "PASS Custom edit, safe directory failure/retry, candidate cancel/focus, explicit add without default and exact disconnect IPC",
   );
 } finally {
   await browser.close();

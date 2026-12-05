@@ -297,24 +297,101 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "還沒有已連接的服務。",
   ],
   可连接: ["Available to connect", "可連接"],
+  "HTTP 401：认证失败，请核对密钥与 API 端点。": [
+    "HTTP 401: Authentication failed. Check the key and API endpoint.",
+    "HTTP 401：驗證失敗，請核對金鑰與 API 端點。",
+  ],
+  "HTTP 402：服务拒绝了请求，请检查账户计费或套餐状态。": [
+    "HTTP 402: Request declined. Check account billing or plan status.",
+    "HTTP 402：服務拒絕了請求，請檢查帳戶計費或方案狀態。",
+  ],
+  "HTTP 403：访问被拒绝，请核对账户权限、资源访问范围与 API 端点。": [
+    "HTTP 403: Access denied. Check account permissions, resource access and the API endpoint.",
+    "HTTP 403：存取遭拒，請核對帳戶權限、資源存取範圍與 API 端點。",
+  ],
+  "HTTP 429：请求受限，请检查服务限额后重试。": [
+    "HTTP 429: Request limited. Check service limits and retry.",
+    "HTTP 429：請求受限，請檢查服務限額後重試。",
+  ],
+  "HTTP 307：端点返回重定向，请核对 API 地址。": [
+    "HTTP 307: Endpoint redirected. Check the API address.",
+    "HTTP 307：端點回傳重新導向，請核對 API 位址。",
+  ],
+  "服务端错误，请稍后重试。": [
+    "Service error. Try again later.",
+    "服務端錯誤，請稍後重試。",
+  ],
+  "请求超时，请检查网络和服务状态后重试。": [
+    "Request timed out. Check the network and service status, then retry.",
+    "請求逾時，請檢查網路和服務狀態後重試。",
+  ],
+  "连接未完成，请检查网络和 API 端点后重试。": [
+    "Connection failed. Check the network and API endpoint, then retry.",
+    "連線未完成，請檢查網路和 API 端點後重試。",
+  ],
+  "认证失败，请核对凭据与 API 端点。": [
+    "Authentication failed. Check credentials and the API endpoint.",
+    "驗證失敗，請核對憑據與 API 端點。",
+  ],
+  "请求受限，请检查服务限额后重试。": [
+    "Request limited. Check service limits and retry.",
+    "請求受限，請檢查服務限額後重試。",
+  ],
+  "请求被拒绝，请核对 API 端点、协议和模型设置。": [
+    "Request rejected. Check the API endpoint, protocol and model settings.",
+    "請求遭拒，請核對 API 端點、協定和模型設定。",
+  ],
+  "返回格式不符合所选接口，请核对 API 端点与协议。": [
+    "The response did not match the selected API. Check the endpoint and protocol.",
+    "回傳格式不符合所選介面，請核對 API 端點與協定。",
+  ],
+  "服务暂时不可用，请检查服务状态后重试。": [
+    "Service unavailable. Check its status and retry.",
+    "服務暫時無法使用，請檢查服務狀態後重試。",
+  ],
+  "已收到模型回复，但未通过本次测试；请核对模型与协议。": [
+    "A model response was received but did not pass this test. Check the model and protocol.",
+    "已收到模型回覆，但未通過本次測試；請核對模型與協定。",
+  ],
+  "检查已取消。": ["Check cancelled.", "檢查已取消。"],
+  "HTTP 404：未找到模型目录，请核对 API 基址；这不代表模型调用不可用。": [
+    "HTTP 404: Model catalog not found. Check the API base URL; this does not imply generation is unavailable.",
+    "HTTP 404：找不到模型目錄，請核對 API 基址；這不代表模型呼叫無法使用。",
+  ],
+  "HTTP 404：未找到请求资源，请核对 API 端点、协议和模型 ID。": [
+    "HTTP 404: Resource not found. Check the API endpoint, protocol and model ID.",
+    "HTTP 404：找不到請求資源，請核對 API 端點、協定和模型 ID。",
+  ],
+  "上次模型列表读取失败：": [
+    "Last model list request failed: ",
+    "上次模型列表讀取失敗：",
+  ],
+  已配置的服务: ["Configured services", "已設定的服務"],
+  "还没有已配置的服务。": ["No configured services yet.", "尚未設定服務。"],
   可用服务: ["Available services", "可用服務"],
   "还没有可用的服务。": ["No available services yet.", "還沒有可用的服務。"],
+  "已保存的服务和模型未改动，可直接重试。": [
+    "Saved services and models were kept. You can retry.",
+    "已儲存的服務和模型未改動，可直接重試。",
+  ],
+  "本次连接检查未完成，请核对 API 端点、协议、模型 ID 和凭据后重试。": [
+    "This connection check did not complete. Check the API endpoint, protocol, model ID and credentials, then retry.",
+    "本次連線檢查未完成，請核對 API 端點、協定、模型 ID 和憑據後重試。",
+  ],
   需要处理: ["Needs attention", "需要處理"],
-  无法验证: ["Unverified", "無法驗證"],
   "已断开，可重新连接": ["Disconnected; can reconnect", "已中斷，可重新連接"],
   当前进程缺少环境变量凭据: [
     "Environment credential missing in this process",
     "目前程序缺少環境變數憑據",
   ],
-  "已检测到环境变量，未验证远端": [
-    "Environment credential detected; service not verified",
-    "已偵測到環境變數，未驗證遠端",
+  "此平台暂不支持读取已保存的 API Key": [
+    "Saved API Keys cannot be read on this platform",
+    "此平台暫不支援讀取已儲存的 API Key",
   ],
-  "已配置本机凭据引用，未验证": [
-    "Local credential reference configured; not verified",
-    "已設定本機憑據參照，未驗證",
+  请检查服务连接配置: [
+    "Check this service's connection settings",
+    "請檢查服務連線設定",
   ],
-  无法确认接入状态: ["Connection status unknown", "無法確認連線狀態"],
   环境变量接入: ["Environment connection", "環境變數連線"],
   已配置凭据: ["Credential configured", "已設定憑據"],
   移除本地配置: ["Remove local configuration", "移除本機設定"],

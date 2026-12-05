@@ -777,9 +777,13 @@ pub(super) async fn service_action(
             manager.poll();
             let (loading, failed, updated) = manager.desktop_catalog_status(id);
             if !loading {
-                if failed {
+                if let Some(code) = failed {
                     catalog_error = Some((
-                        "catalog_failed",
+                        if code == "model_access_failed" {
+                            "catalog_failed"
+                        } else {
+                            code
+                        },
                         "The model catalog could not be refreshed. The saved service and existing models were kept.",
                     ));
                 } else {
@@ -975,7 +979,7 @@ pub(super) async fn probe_setup(
     if auth_service.resolve_auth_text(&credentials).ok().as_ref() != Some(&auth) {
         return Err("probe_credential");
     }
-    result.map_err(|_| "probe_failed")?;
+    result.map_err(|error| error.code)?;
     Ok(json!({"status":"passed"}))
 }
 
@@ -1006,7 +1010,7 @@ pub(super) async fn probe(
         .map_err(|_| "probe_credential")?;
     let result = model_probe::run_desktop(model, ProbeKind::Text, TurnCancellation::new()).await;
     checked(&store, version)?;
-    result.map_err(|_| "probe_failed")?;
+    result.map_err(|error| error.code)?;
     Ok(json!({"status":"passed","profileId":id}))
 }
 

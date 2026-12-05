@@ -1,5 +1,5 @@
 //! Endpoint model catalogs, independent of complete runnable profiles.
-use crate::access_diagnostics::{AccessContext, Operation, failure_message};
+use crate::access_diagnostics::{AccessContext, Operation, RequestFailure, failure_message};
 use crate::app_config::{Authentication, ServiceBackend, ServiceSettings};
 use crate::credentials::CredentialStore;
 pub(crate) use crate::model_facts::{
@@ -474,7 +474,7 @@ fn modality(
 pub(crate) async fn fetch(
     scope: CatalogScope,
     cancellation: TurnCancellation,
-) -> Result<Vec<CatalogModel>, Text> {
+) -> Result<Vec<CatalogModel>, RequestFailure> {
     fetch_with_transport(scope, cancellation, false).await
 }
 
@@ -482,7 +482,7 @@ pub(crate) async fn fetch(
 pub(crate) async fn fetch_desktop(
     scope: CatalogScope,
     cancellation: TurnCancellation,
-) -> Result<Vec<CatalogModel>, Text> {
+) -> Result<Vec<CatalogModel>, RequestFailure> {
     fetch_with_transport(scope, cancellation, true).await
 }
 
@@ -490,7 +490,7 @@ async fn fetch_with_transport(
     scope: CatalogScope,
     cancellation: TurnCancellation,
     desktop: bool,
-) -> Result<Vec<CatalogModel>, Text> {
+) -> Result<Vec<CatalogModel>, RequestFailure> {
     let started = std::time::Instant::now();
     tracing::info!(event = "catalog_fetch_started");
     let result = fetch_inner(scope, cancellation.clone(), desktop).await;
@@ -521,7 +521,7 @@ async fn fetch_inner(
     scope: CatalogScope,
     cancellation: TurnCancellation,
     desktop: bool,
-) -> Result<Vec<CatalogModel>, Text> {
+) -> Result<Vec<CatalogModel>, RequestFailure> {
     let context = AccessContext::new(scope.backend, &scope.endpoint);
     if scope.backend == ServiceBackend::GlmSdk {
         return if context == AccessContext::Glm {
@@ -530,14 +530,17 @@ async fn fetch_inner(
             Err(messages::catalog_glm_reference_endpoint().into())
         };
     }
-    let failure = |kind, facts| -> Text {
-        messages::catalog_failure_retained(failure_message(
+    let failure = |kind, facts| -> RequestFailure {
+        RequestFailure::model(
+            messages::catalog_failure_retained(failure_message(
+                kind,
+                facts,
+                context,
+                Operation::Catalog,
+            )),
             kind,
             facts,
-            context,
-            Operation::Catalog,
-        ))
-        .into()
+        )
     };
     let url = reqwest::Url::parse(&format!("{}/", scope.endpoint.trim_end_matches('/')))
         .map_err(|_| messages::catalog_invalid_url())?;

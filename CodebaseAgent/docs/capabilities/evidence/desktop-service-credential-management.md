@@ -1,5 +1,7 @@
 # 服务凭据与本地配置清理｜桌面复验
 
+后续校正：正常配置不再归「无法验证」，现行分类及安全反馈见[服务验证反馈修复](desktop-service-verification-feedback.md)。下列保留当时复验来源。
+
 入口：设置 → 模型与接入 → 服务。这里管理接入和保存的本地配置，不是工作模型下拉、历史记录或系统凭据库。
 
 - 原分歧：桌面投影的 `connected` 对普通认证绑定只说明配置存在，`credentialStatus` 才能区分本机已知缺项。旧服务页只用前者分组，继承了「有配置＝已连接」误读。对照 [OpenCode V2 的账号、环境与管理边界](https://opencode.ai/docs/cli/providers/) 与 [使用策略](https://opencode.ai/docs/policies/#providers)：清理对象、配置存在和可用性是分开的，CBA 不引入其 SQLite、provider policy 或 V1 的停用配置。

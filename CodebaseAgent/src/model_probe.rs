@@ -256,6 +256,7 @@ mod tests {
     }
 }
 
+use crate::access_diagnostics::RequestFailure;
 use crate::model_runtime::ModelSnapshot;
 use codebase_agent::i18n::{Message, Text, messages};
 use codebase_agent::{
@@ -330,7 +331,7 @@ pub(crate) async fn run_desktop(
     snapshot: ModelSnapshot,
     kind: ProbeKind,
     cancellation: TurnCancellation,
-) -> Result<Text, Text> {
+) -> Result<Text, RequestFailure> {
     run_with_transport(snapshot, kind, cancellation, PROBE_DEADLINE, true).await
 }
 
@@ -342,7 +343,9 @@ async fn run_with_deadline(
     cancellation: TurnCancellation,
     deadline: Duration,
 ) -> Result<Text, Text> {
-    run_with_transport(snapshot, kind, cancellation, deadline, false).await
+    run_with_transport(snapshot, kind, cancellation, deadline, false)
+        .await
+        .map_err(|error| error.text)
 }
 
 async fn run_with_transport(
@@ -351,7 +354,7 @@ async fn run_with_transport(
     cancellation: TurnCancellation,
     deadline: Duration,
     desktop: bool,
-) -> Result<Text, Text> {
+) -> Result<Text, RequestFailure> {
     let called = Arc::new(AtomicBool::new(false));
     let access_context = crate::access_diagnostics::AccessContext::from_model(&snapshot.model);
     let limits = AgentLimits::new(1, crate::REQUEST_SIZE_SAFETY_LIMIT_BYTES)
@@ -401,7 +404,10 @@ async fn run_with_transport(
         Ok(result) => result,
         Err(_) => {
             cancellation.cancel();
-            return Err(messages::diagnostics_probe_timeout().into());
+            return Err(RequestFailure::new(
+                messages::diagnostics_probe_timeout(),
+                "model_access_timeout",
+            ));
         }
     };
     match result {
@@ -415,23 +421,32 @@ async fn run_with_transport(
             if passed {
                 Ok(messages::diagnostics_probe_pass(kind.message()).into())
             } else {
-                Err(messages::diagnostics_probe_mismatch(kind.message()).into())
+                Err(RequestFailure::new(
+                    messages::diagnostics_probe_mismatch(kind.message()),
+                    "model_access_probe_mismatch",
+                ))
             }
         }
-        Err(TurnError::Cancelled) => Err(messages::diagnostics_probe_cancelled().into()),
+        Err(TurnError::Cancelled) => Err(RequestFailure::new(
+            messages::diagnostics_probe_cancelled(),
+            "model_access_cancelled",
+        )),
         Err(TurnError::Model {
             kind,
             reason,
             facts,
             ..
-        }) => Err(crate::access_diagnostics::failure_message_with_reason(
+        }) => Err(RequestFailure::model(
+            crate::access_diagnostics::failure_message_with_reason(
+                kind,
+                reason,
+                facts,
+                access_context,
+                crate::access_diagnostics::Operation::DraftProbe,
+            ),
             kind,
-            reason,
             facts,
-            access_context,
-            crate::access_diagnostics::Operation::DraftProbe,
-        )
-        .into()),
+        )),
         Err(
             TurnError::ContextTokenLimitExceeded { .. } | TurnError::ContextLimitExceeded { .. },
         ) => Err(messages::diagnostics_probe_capacity().into()),

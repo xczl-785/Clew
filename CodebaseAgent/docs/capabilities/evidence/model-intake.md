@@ -25,4 +25,4 @@ npm --prefix desktop run build
 
 Mac Electron 和真实 sidecar，使用隔离配置：验证同 SDK 同名/地址的显示区分和按 ID 选择，暖模型菜单不重新读取本机配置，现有 SDK 编辑页可到达保护密钥输入，Custom 已有名称只读且修改地址保存不发送模型请求。保护输入可见不等于已经对真实 Keychain 做新写入。节点与界面原生确认取消/断开重写的测试路径在 `desktop/test/e2e/service-credential-management-check.mjs`；新版未整条在原生窗口执行。Windows 原生、真实服务鉴权/生成、共享 OAuth 撤销或系统密钥变更不在这次验收结论内。
 
-无可见窗口的补充界面验证：在 `desktop/` 执行 `node test/e2e/model-intake-renderer-headless-check.mjs`（Playwright 的 Chromium headless shell；已有其他兼容版本可用 `CBA_QA_CHROMIUM_HEADLESS_SHELL` 指定）。真实设置 renderer 配替身 IPC，验证 Custom 名不是可编辑字段、有未保存地址时不发查询、取消后旧地址/焦点恢复、目录结果不自动新增、从候选保存后不改默认及断开动作只传目标 ID。它与真 sidecar 回环测试互补，不替代 Electron 的原生确认或系统凭据测试。
+无可见窗口的补充界面验证：在 `desktop/` 执行 `node test/e2e/model-intake-renderer-headless-check.mjs`（Playwright 的 Chromium headless shell；已有其他兼容版本可用 `CBA_QA_CHROMIUM_HEADLESS_SHELL` 指定）。真实设置 renderer 配替身 IPC，验证 Custom 名不是可编辑字段、有未保存地址时不发查询、取消后旧地址/焦点恢复、目录失败显示安全的 HTTP 404 说明、不透传上游正文或自动新增、不把失败当生成不可用；重试成功后从候选保存仍不改默认，断开动作只传目标 ID。它与真 sidecar 回环测试互补，不替代 Electron 的原生确认或系统凭据测试。

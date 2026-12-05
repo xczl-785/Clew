@@ -1,0 +1,38 @@
+// Only application-owned bounded codes are presented; upstream strings are never rendered.
+export function modelAccessFeedback(
+  code: string | null | undefined,
+  operation: "catalog" | "probe",
+  translate: (message: string) => string,
+): string | undefined {
+  if (code === "model_access_http_404")
+    return translate(
+      operation === "catalog"
+        ? "HTTP 404：未找到模型目录，请核对 API 基址；这不代表模型调用不可用。"
+        : "HTTP 404：未找到请求资源，请核对 API 端点、协议和模型 ID。",
+    );
+  const messages: Record<string, string> = {
+    model_access_failed:
+      "本次连接检查未完成，请核对 API 端点、协议、模型 ID 和凭据后重试。",
+    model_access_http_401: "HTTP 401：认证失败，请核对密钥与 API 端点。",
+    model_access_http_402:
+      "HTTP 402：服务拒绝了请求，请检查账户计费或套餐状态。",
+    model_access_http_403:
+      "HTTP 403：访问被拒绝，请核对账户权限、资源访问范围与 API 端点。",
+    model_access_http_429: "HTTP 429：请求受限，请检查服务限额后重试。",
+    model_access_http_307: "HTTP 307：端点返回重定向，请核对 API 地址。",
+    model_access_server: "服务端错误，请稍后重试。",
+    model_access_timeout: "请求超时，请检查网络和服务状态后重试。",
+    model_access_network: "连接未完成，请检查网络和 API 端点后重试。",
+    model_access_authentication: "认证失败，请核对凭据与 API 端点。",
+    model_access_rate_limited: "请求受限，请检查服务限额后重试。",
+    model_access_request_rejected:
+      "请求被拒绝，请核对 API 端点、协议和模型设置。",
+    model_access_invalid_response:
+      "返回格式不符合所选接口，请核对 API 端点与协议。",
+    model_access_unavailable: "服务暂时不可用，请检查服务状态后重试。",
+    model_access_probe_mismatch:
+      "已收到模型回复，但未通过本次测试；请核对模型与协议。",
+    model_access_cancelled: "检查已取消。",
+  };
+  return code && messages[code] ? translate(messages[code]) : undefined;
+}

@@ -2,6 +2,67 @@
 use crate::app_config::{ResolvedModel, ServiceBackend};
 use codebase_agent::{ModelErrorKind, ModelFailureFacts, ModelTransportKind};
 
+/// Bounded application feedback. Desktop receives only this fixed code, never
+/// the localized message or any remote error payload. TUI keeps its rich text.
+#[derive(Clone, Debug)]
+pub(crate) struct RequestFailure {
+    pub text: codebase_agent::i18n::Text,
+    pub code: &'static str,
+}
+impl RequestFailure {
+    pub fn new(text: impl Into<codebase_agent::i18n::Text>, code: &'static str) -> Self {
+        Self {
+            text: text.into(),
+            code,
+        }
+    }
+    pub fn model(
+        text: impl Into<codebase_agent::i18n::Text>,
+        kind: ModelErrorKind,
+        facts: Option<ModelFailureFacts>,
+    ) -> Self {
+        let code = match facts {
+            Some(ModelFailureFacts::HttpStatus(400 | 422)) => "model_access_request_rejected",
+            Some(ModelFailureFacts::HttpStatus(401)) => "model_access_http_401",
+            Some(ModelFailureFacts::HttpStatus(402)) => "model_access_http_402",
+            Some(ModelFailureFacts::HttpStatus(403)) => "model_access_http_403",
+            Some(ModelFailureFacts::HttpStatus(404)) => "model_access_http_404",
+            Some(ModelFailureFacts::HttpStatus(429)) => "model_access_http_429",
+            Some(ModelFailureFacts::HttpStatus(307)) => "model_access_http_307",
+            Some(ModelFailureFacts::HttpStatus(500..=599)) => "model_access_server",
+            Some(ModelFailureFacts::Transport(ModelTransportKind::Timeout)) => {
+                "model_access_timeout"
+            }
+            Some(ModelFailureFacts::Transport(_)) => "model_access_network",
+            _ => match kind {
+                ModelErrorKind::Authentication => "model_access_authentication",
+                ModelErrorKind::RateLimited => "model_access_rate_limited",
+                ModelErrorKind::RequestRejected => "model_access_request_rejected",
+                ModelErrorKind::InvalidResponse => "model_access_invalid_response",
+                ModelErrorKind::DeadlineExceeded => "model_access_timeout",
+                ModelErrorKind::Unavailable => "model_access_unavailable",
+            },
+        };
+        Self::new(text, code)
+    }
+}
+impl From<codebase_agent::i18n::Text> for RequestFailure {
+    fn from(text: codebase_agent::i18n::Text) -> Self {
+        Self::new(text, "model_access_failed")
+    }
+}
+impl From<codebase_agent::i18n::Message> for RequestFailure {
+    fn from(text: codebase_agent::i18n::Message) -> Self {
+        Self::new(text, "model_access_failed")
+    }
+}
+impl std::ops::Deref for RequestFailure {
+    type Target = codebase_agent::i18n::Text;
+    fn deref(&self) -> &Self::Target {
+        &self.text
+    }
+}
+
 // Only the verified service scope is retained; raw endpoints never enter diagnostics.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum AccessContext {

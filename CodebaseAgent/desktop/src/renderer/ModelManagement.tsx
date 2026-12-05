@@ -19,6 +19,7 @@ import { ProtectedKeyField } from "./ProtectedKeyField";
 import { ManageSiwcUsage } from "./rich";
 import "./model-management.css";
 import { ChatgptAccountPanel } from "./ChatgptAccountPanel";
+import { modelAccessFeedback } from "./model-access-feedback";
 import { serviceCondition } from "./model-service-condition";
 
 // Source: the user's Ariadne ModelServices / ModelSettings components. Desktop
@@ -49,7 +50,7 @@ const authLabel = (): Record<Service["authKind"], string> => ({
 });
 function errorCode(error: unknown) {
   return (error instanceof Error ? error.message : String(error)).match(
-    /\b(?:invalid_model_setup|shared_service_confirmation|protected_credential_unsupported|credential_scope_changed|credential_storage|backup_unavailable|probe_destination|probe_profile|probe_credential|probe_failed|version_conflict|confirmation_cancelled|model_setup_busy|protected_path|config_unavailable|catalog_failed|catalog_timeout|catalog_credential|custom_name_read_only)\b/,
+    /\b(?:model_access_[a-z0-9_]+|invalid_model_setup|shared_service_confirmation|protected_credential_unsupported|credential_scope_changed|credential_storage|backup_unavailable|probe_destination|probe_profile|probe_credential|probe_failed|version_conflict|confirmation_cancelled|model_setup_busy|protected_path|config_unavailable|catalog_failed|catalog_timeout|catalog_credential|account_disconnect_failed|custom_name_read_only)\b/,
   )?.[0];
 }
 function issue(error: unknown): Notice {
@@ -89,7 +90,10 @@ function issue(error: unknown): Notice {
   };
   return {
     kind: code === "confirmation_cancelled" ? "info" : "error",
-    text: (code && messages[code]) || st("操作未完成，请重试。"),
+    text:
+      modelAccessFeedback(code, "probe", st) ||
+      (code && messages[code]) ||
+      st("操作未完成，请重试。"),
   };
 }
 function connected(service: Service) {
@@ -1177,7 +1181,6 @@ function ModelVisibilityGroup({
       </div>
       {catalogError && !service.catalogLoading ? (
         <p className="model-catalog-message model-error" role="status">
-          {st("模型目录更新失败。")}
           {catalogError}
         </p>
       ) : null}
@@ -1427,7 +1430,14 @@ export function ModelManagement({
   const canManage = !!snapshot && snapshot.status !== "invalid";
   function catalogErrorFor(service: Service) {
     return (
-      service.catalogError ||
+      (service.catalogError || service.catalogErrorCode
+        ? st("上次模型列表读取失败：") +
+          (modelAccessFeedback(service.catalogErrorCode, "catalog", st) ||
+            (service.catalogErrorCode === "catalog_credential" ||
+            service.catalogErrorCode === "catalog_timeout"
+              ? issue(new Error(service.catalogErrorCode)).text
+              : st("已保存的服务和模型未改动，可直接重试。")))
+        : undefined) ||
       (catalogRequestError?.serviceId === service.id &&
       catalogRequestError.version === snapshot?.version
         ? catalogRequestError.text
@@ -1494,7 +1504,12 @@ export function ModelManagement({
         text: st("服务配置已移除，但相关缓存或偏好未能清理。"),
       });
     if (type === "refresh") {
-      if (result.ok && refreshed && !refreshed.catalogError)
+      if (
+        result.ok &&
+        refreshed &&
+        !refreshed.catalogError &&
+        !refreshed.catalogErrorCode
+      )
         setNotice({ kind: "info", text: st("模型列表已刷新。") });
     }
     if (!result.ok && errorCode(result.error) === "version_conflict")
@@ -1571,11 +1586,8 @@ export function ModelManagement({
         ) : null}
         {ready && service && catalogError && !service.catalogLoading ? (
           <div className="model-service-note">
-            <span className="model-error" role="status" title={catalogError}>
-              {service.authKind === "environment"
-                ? st("环境变量接入")
-                : st("已配置凭据")}{" "}
-              {st("· 模型列表读取失败")}
+            <span className="model-error" role="status">
+              {catalogError}
             </span>
             {!custom && !account ? (
               <button
@@ -1680,9 +1692,6 @@ export function ModelManagement({
     ),
     attention: (snapshot?.services ?? []).filter(
       (s) => serviceCondition(s).group === "attention",
-    ),
-    unverified: (snapshot?.services ?? []).filter(
-      (s) => serviceCondition(s).group === "unverified",
     ),
   };
   const visibleServices = (snapshot?.services ?? []).filter(
@@ -1886,18 +1895,15 @@ export function ModelManagement({
                   accepted(state);
                 }}
               />
-              <section
-                className="model-service-list"
-                aria-label={st("可用服务")}
-              >
-                <h3>{st("可用服务")}</h3>
-                {serviceGroups.available.map((s) => row(s))}
-                {!serviceGroups.available.length && (
-                  <p className="model-service-empty">
-                    {st("还没有可用的服务。")}
-                  </p>
-                )}
-              </section>
+              {serviceGroups.available.length > 0 && (
+                <section
+                  className="model-service-list"
+                  aria-label={st("已配置的服务")}
+                >
+                  <h3>{st("已配置的服务")}</h3>
+                  {serviceGroups.available.map((s) => row(s))}
+                </section>
+              )}
               {serviceGroups.attention.length > 0 && (
                 <section
                   className="model-service-list"
@@ -1905,15 +1911,6 @@ export function ModelManagement({
                 >
                   <h3>{st("需要处理")}</h3>
                   {serviceGroups.attention.map((s) => row(s))}
-                </section>
-              )}
-              {serviceGroups.unverified.length > 0 && (
-                <section
-                  className="model-service-list"
-                  aria-label={st("无法验证")}
-                >
-                  <h3>{st("无法验证")}</h3>
-                  {serviceGroups.unverified.map((s) => row(s))}
                 </section>
               )}
               <section className="model-service-list" aria-label={st("可连接")}>
