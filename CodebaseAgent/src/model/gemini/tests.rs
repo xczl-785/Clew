@@ -1,0 +1,757 @@
+use super::*;
+fn config() -> GeminiModelConfig {
+    GeminiModelConfig {
+        route: GeminiRoute::Developer,
+        model_name: "gemini-2.5-flash".into(),
+        max_output_tokens: 8192,
+        connect_timeout: Duration::from_secs(1),
+        read_timeout: Duration::from_secs(2),
+        replay_scope: "a".repeat(64),
+    }
+}
+fn event(parts: Value, finish: Option<&str>) -> Value {
+    let mut candidate = json!({"index":0,"content":{"role":"model","parts":parts}});
+    if let Some(finish) = finish {
+        candidate["finishReason"] = json!(finish);
+    }
+    json!({"candidates":[candidate]})
+}
+#[test]
+fn google_request_is_native_stateless_and_preserves_schema() {
+    let tool = crate::tools::ToolSpec::new(
+        "read_file",
+        "Read source",
+        json!({"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false}),
+    );
+    let request = ModelRequest::new(
+        "rules".into(),
+        vec![HistoryEntry::UserMessage("inspect".into())],
+        vec![tool],
+    );
+    let body = config().request_body(&request).unwrap();
+    assert_eq!(body["systemInstruction"]["parts"][0]["text"], "rules");
+    assert_eq!(
+        body["contents"][0],
+        json!({"role":"user","parts":[{"text":"inspect"}]})
+    );
+    assert_eq!(
+        body["tools"][0]["functionDeclarations"][0]["parametersJsonSchema"]["additionalProperties"],
+        false
+    );
+    for absent in [
+        "messages",
+        "input",
+        "store",
+        "previous_response_id",
+        "thinkingConfig",
+    ] {
+        assert!(body.get(absent).is_none());
+    }
+}
+#[test]
+fn signed_parts_and_same_named_calls_are_exact_and_batch_local() {
+    let parts = json!([
+        {"text":"private thought", "thought":true},
+        {"text":"checking"},
+        {"functionCall":{"name":"read_file","args":{"path":"A"}},"thoughtSignature":"opaqueA"},
+        {"functionCall":{"id":"realGoogleId","name":"read_file","args":{"path":"B"}},"thoughtSignature":"opaqueB"}
+    ]);
+    let mut reply = StreamReply::default();
+    reply.push(event(parts.clone(), Some("STOP"))).unwrap();
+    let (response, _) = reply.finish(&config().replay_scope).unwrap().into_parts();
+    let (response, state) = response.into_assistant_parts();
+    let ModelResponse::ToolCalls(batch) = response else {
+        panic!("expected tools")
+    };
+    assert_eq!(batch.intents().len(), 2);
+    assert_eq!(
+        batch.intents()[0].provider_call_id().as_str(),
+        "gemini_part_2"
+    );
+    assert_eq!(
+        batch.intents()[1].provider_call_id().as_str(),
+        "gemini_part_3"
+    );
+    assert_eq!(state.gemini.unwrap().parts(), parts.as_array().unwrap());
+}
+#[test]
+fn usage_snapshots_are_not_summed_and_thoughts_not_visible() {
+    let mut reply = StreamReply::default();
+    let mut first = event(
+        json!([{"text":"hidden", "thought":true}, {"text":"a"}]),
+        None,
+    );
+    first["usageMetadata"] =
+        json!({"promptTokenCount":10,"candidatesTokenCount":1,"thoughtsTokenCount":3});
+    reply.push(first).unwrap();
+    let mut last = event(
+        json!([{"text":"b", "thoughtSignature":"exact"}]),
+        Some("STOP"),
+    );
+    last["usageMetadata"] = json!({"promptTokenCount":10,"cachedContentTokenCount":4,"candidatesTokenCount":2,"thoughtsTokenCount":3});
+    reply.push(last).unwrap();
+    let (response, usage) = reply.finish(&config().replay_scope).unwrap().into_parts();
+    assert_eq!(
+        response.into_assistant_parts().0,
+        ModelResponse::FinalText("ab".into())
+    );
+    assert_eq!(usage, Some(TokenUsage::with_cached(10, Some(4), 5)));
+}
+#[test]
+fn incomplete_blocked_or_bad_parts_never_return_partial_tools() {
+    for finish in [
+        None,
+        Some("MAX_TOKENS"),
+        Some("SAFETY"),
+        Some("CONTINUATION"),
+        Some("MALFORMED_FUNCTION_CALL"),
+    ] {
+        let mut reply = StreamReply::default();
+        let result = reply.push(event(
+            json!([{"functionCall":{"name":"read_file","args":{}}}]),
+            finish,
+        ));
+        assert!(
+            result.is_err() || reply.finish(&config().replay_scope).is_err(),
+            "{finish:?}"
+        );
+    }
+    for parts in [
+        json!([{"inlineData":{"mimeType":"image/png","data":"x"}}]),
+        json!([{"functionCall":{"name":"x","args":[]}}]),
+        json!([{"functionCall":{"id":"same","name":"x","args":{}}},{"functionCall":{"id":"same","name":"x","args":{}}}]),
+    ] {
+        let mut reply = StreamReply::default();
+        let result = reply.push(event(parts, Some("STOP")));
+        assert!(result.is_err() || reply.finish(&config().replay_scope).is_err());
+    }
+}
+#[test]
+fn routes_reject_url_escape_and_use_global_vertex_host() {
+    assert_eq!(
+        config().endpoint().unwrap(),
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+    );
+    let mut c = config();
+    c.route = GeminiRoute::Vertex {
+        project: "project-1".into(),
+        location: "global".into(),
+    };
+    assert_eq!(
+        c.endpoint().unwrap(),
+        "https://aiplatform.googleapis.com/v1/projects/project-1/locations/global/publishers/google/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+    );
+    for name in [
+        "../private",
+        "https://foreign.test/x",
+        "model?key=x",
+        "model#x",
+        "model/x",
+    ] {
+        c.model_name = name.into();
+        assert!(c.validate().is_err());
+    }
+}
+
+fn request() -> ModelRequest {
+    ModelRequest::new(
+        "fixture rules".into(),
+        vec![HistoryEntry::UserMessage("Inspect this fixture".into())],
+        vec![],
+    )
+}
+fn sse(events: Vec<Value>) -> String {
+    events
+        .into_iter()
+        .map(|e| format!("data: {e}\n\n"))
+        .collect()
+}
+async fn read_request(stream: &mut tokio::net::TcpStream) -> (String, Value) {
+    use tokio::io::AsyncReadExt;
+    let mut bytes = Vec::new();
+    let header_end = loop {
+        let mut buf = [0u8; 1024];
+        let n = stream.read(&mut buf).await.unwrap();
+        assert!(n > 0);
+        bytes.extend_from_slice(&buf[..n]);
+        if let Some(at) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+            break at + 4;
+        }
+    };
+    let head = String::from_utf8(bytes[..header_end].to_vec()).unwrap();
+    let size = head
+        .lines()
+        .find_map(|l| {
+            l.to_ascii_lowercase()
+                .strip_prefix("content-length:")
+                .map(|v| v.trim().parse::<usize>().unwrap())
+        })
+        .unwrap();
+    while bytes.len() < header_end + size {
+        let mut buf = [0u8; 1024];
+        let n = stream.read(&mut buf).await.unwrap();
+        assert!(n > 0);
+        bytes.extend_from_slice(&buf[..n]);
+    }
+    (
+        head,
+        serde_json::from_slice(&bytes[header_end..header_end + size]).unwrap(),
+    )
+}
+async fn fixture(
+    replies: Vec<(u16, String, String)>,
+) -> (String, tokio::task::JoinHandle<Vec<(String, Value)>>) {
+    use tokio::io::AsyncWriteExt;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/generate", listener.local_addr().unwrap());
+    let worker = tokio::spawn(async move {
+        let mut requests = Vec::new();
+        for (status, headers, body) in replies {
+            let (mut stream, _) = tokio::time::timeout(Duration::from_secs(10), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            requests.push(read_request(&mut stream).await);
+            let reply = format!(
+                "HTTP/1.1 {status} fixture\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n{body}",
+                body.len()
+            );
+            // Deliberately split UTF-8/JSON/SSE boundaries, not just whole events.
+            for chunk in reply.as_bytes().chunks(7) {
+                stream.write_all(chunk).await.unwrap();
+            }
+        }
+        requests
+    });
+    (endpoint, worker)
+}
+
+fn accept_tools(response: ModelResponse, history: &mut Vec<HistoryEntry>) {
+    use crate::history::{CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput};
+    let (reply, state) = response.into_assistant_parts();
+    let ModelResponse::ToolCalls(batch) = reply else {
+        panic!("tools")
+    };
+    // Exercise a durable round trip of the opaque ordered state.
+    let bytes = serde_json::to_vec(&state).unwrap();
+    let state = serde_json::from_slice(&bytes).unwrap();
+    let calls = batch
+        .intents()
+        .iter()
+        .enumerate()
+        .map(|(i, call)| {
+            FunctionCall::new(
+                CallId::new(i as u64 + 1),
+                call.provider_call_id().clone(),
+                call.tool_name(),
+                call.arguments(),
+            )
+        })
+        .collect::<Vec<_>>();
+    history.push(HistoryEntry::FunctionCallBatch(
+        FunctionCallBatch::new(calls).with_state(state),
+    ));
+    history.push(HistoryEntry::FunctionCallOutput(
+        FunctionCallOutput::failure(CallId::new(2), "B rejected"),
+    ));
+    history.push(HistoryEntry::FunctionCallOutput(
+        FunctionCallOutput::success(CallId::new(1), "A contents"),
+    ));
+}
+
+#[tokio::test]
+async fn real_http_two_step_preserves_native_parts_and_correlates_outputs_in_call_order() {
+    let parts = json!([
+        {"text":"看一下"},
+        {"functionCall":{"name":"read_file","args":{"path":"A"}},"thoughtSignature":"opaqueA"},
+        {"functionCall":{"id":"vendorId","name":"read_file","args":{"path":"B"}},"thoughtSignature":"opaqueB"}
+    ]);
+    let (endpoint, worker) = fixture(vec![
+        (
+            200,
+            String::new(),
+            sse(vec![event(parts.clone(), Some("STOP"))]),
+        ),
+        (
+            200,
+            String::new(),
+            sse(vec![event(
+                json!([{"text":"finished","thoughtSignature":"finalExact"}]),
+                Some("STOP"),
+            )]),
+        ),
+    ])
+    .await;
+    let mut model = GeminiModel::developer(config(), "synthetic-key")
+        .unwrap()
+        .with_test_endpoint(endpoint);
+    let first = model.sample(request()).await.unwrap();
+    let mut history = request().history().to_vec();
+    accept_tools(first, &mut history);
+    let mut restored_model = GeminiModel::developer(config(), "synthetic-key")
+        .unwrap()
+        .with_test_endpoint(model.endpoint.clone());
+    let final_reply = restored_model
+        .sample(ModelRequest::new(
+            "fixture rules".into(),
+            history.clone(),
+            vec![],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        final_reply.into_assistant_parts().0,
+        ModelResponse::FinalText("finished".into())
+    );
+    let requests = worker.await.unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests[0]
+            .0
+            .to_lowercase()
+            .contains("x-goog-api-key: synthetic-key")
+    );
+    assert!(!requests[0].0.to_lowercase().contains("authorization:"));
+    assert_eq!(requests[1].1["contents"][1]["parts"], parts);
+    let output = &requests[1].1["contents"][2]["parts"];
+    assert_eq!(
+        output[0],
+        json!({"functionResponse":{"name":"read_file","response":{"output":"A contents"}}})
+    );
+    assert_eq!(
+        output[1],
+        json!({"functionResponse":{"name":"read_file","id":"vendorId","response":{"error":"B rejected"}}})
+    );
+    assert!(!requests[1].1.to_string().contains("gemini_part_"));
+    let mut different = config();
+    different.replay_scope = "b".repeat(64);
+    let portable = different
+        .request_body(&ModelRequest::new("rules".into(), history, vec![]))
+        .unwrap();
+    assert!(!portable.to_string().contains("thoughtSignature"));
+    assert!(!portable.to_string().contains("functionCall"));
+    assert!(
+        portable.to_string().contains("A contents") && portable.to_string().contains("B rejected")
+    );
+}
+
+#[tokio::test]
+async fn eof_with_unterminated_event_after_stop_is_not_accepted() {
+    let body = format!(
+        "{}data: {{\"candidates\":[]}}\n",
+        sse(vec![event(json!([{"text":"finished"}]), Some("STOP"))])
+    );
+    let (endpoint, worker) = fixture(vec![(200, String::new(), body)]).await;
+    let mut model = GeminiModel::developer(config(), "synthetic-key")
+        .unwrap()
+        .with_test_endpoint(endpoint);
+    assert!(model.sample(request()).await.is_err());
+    worker.await.unwrap();
+}
+
+#[tokio::test]
+async fn redirect_is_not_followed_and_google_errors_do_not_leak_raw_body() {
+    let target = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (endpoint, worker) = fixture(vec![(
+        307,
+        format!(
+            "Location: http://{}/private\r\n",
+            target.local_addr().unwrap()
+        ),
+        "PRIVATE upstream secret".into(),
+    )])
+    .await;
+    let mut model = GeminiModel::developer(config(), "synthetic-key")
+        .unwrap()
+        .with_test_endpoint(endpoint);
+    let error = model.sample(request()).await.unwrap_err();
+    assert!(!format!("{error:?}").contains("PRIVATE"));
+    worker.await.unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(30), target.accept())
+            .await
+            .is_err()
+    );
+    for (status, reason, expected) in [
+        (403, "SERVICE_DISABLED", GeminiFailureReason::ApiDisabled),
+        (
+            403,
+            "BILLING_DISABLED",
+            GeminiFailureReason::ProjectOrBilling,
+        ),
+        (
+            403,
+            "IAM_PERMISSION_DENIED",
+            GeminiFailureReason::CredentialPermission,
+        ),
+        (403, "PRIVATE-unknown", GeminiFailureReason::Unknown),
+        (401, "", GeminiFailureReason::InvalidCredential),
+        (429, "", GeminiFailureReason::RateLimited),
+    ] {
+        let body=json!({"error":{"message":"PRIVATE raw credential data","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":reason,"metadata":{"secret":"PRIVATE"}}]}}).to_string();
+        let error = gemini_request_error(status, body.as_bytes());
+        assert_eq!(
+            error.facts(),
+            Some(super::super::ModelFailureFacts::Gemini {
+                status: Some(status),
+                reason: expected
+            })
+        );
+        assert!(!format!("{error:?}").contains("PRIVATE"));
+    }
+}
+
+#[derive(Default)]
+struct Observer(Vec<ModelContentUpdate>);
+impl ModelContentObserver for Observer {
+    fn observe(&mut self, update: ModelContentUpdate) {
+        self.0.push(update)
+    }
+}
+#[tokio::test]
+async fn cancel_drops_http_stream_without_executing_partial_call_or_retrying() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/generate", listener.local_addr().unwrap());
+    let worker = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        read_request(&mut stream).await;
+        let body = sse(vec![
+            event(json!([{"text":"candidate"}]), None),
+            event(
+                json!([{"functionCall":{"name":"read_file","args":{}}}]),
+                None,
+            ),
+        ]);
+        stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{body}\r\n",body.len()).as_bytes()).await.unwrap();
+        let mut buf = [0u8; 1];
+        let ended = tokio::time::timeout(Duration::from_secs(3), stream.read(&mut buf))
+            .await
+            .unwrap();
+        assert!(
+            matches!(ended, Ok(0) | Err(_)),
+            "cancel must drop incomplete HTTP body"
+        );
+    });
+    let mut model = GeminiModel::developer(config(), "synthetic-key")
+        .unwrap()
+        .with_test_endpoint(endpoint);
+    let mut observer = Observer::default();
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(100),
+            model.sample_observed(request(), &mut observer)
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        observer
+            .0
+            .contains(&ModelContentUpdate::Snapshot("candidate".into()))
+    );
+    assert!(observer.0.contains(&ModelContentUpdate::Withdrawn));
+    worker.await.unwrap();
+}
+
+#[test]
+fn documented_optional_role_and_unspecified_nonterminal_do_not_invent_finish() {
+    let mut reply = StreamReply::default();
+    reply.push(json!({"candidates":[{"content":{"parts":[{"text":"a"}]},"finishReason":"FINISH_REASON_UNSPECIFIED"}]})).unwrap();
+    reply.push(json!({"candidates":[{"content":{"parts":[{"text":"","thoughtSignature":"tailSignature"}]},"finishReason":"STOP"}]})).unwrap();
+    let (response, _) = reply.finish(&config().replay_scope).unwrap().into_parts();
+    let (response, state) = response.into_assistant_parts();
+    assert_eq!(response, ModelResponse::FinalText("a".into()));
+    assert_eq!(
+        state.gemini.unwrap().parts()[1],
+        json!({"text":"","thoughtSignature":"tailSignature"})
+    );
+    let mut still_running = StreamReply::default();
+    still_running.push(json!({"candidates":[{"content":{"parts":[{"text":"a"}]},"finishReason":"FINISH_REASON_UNSPECIFIED"}]})).unwrap();
+    assert!(still_running.finish(&config().replay_scope).is_err());
+}
+
+struct VertexHeaders;
+impl GeminiHeaders for VertexHeaders {
+    fn headers(&self) -> BoxFuture<'_, Result<HeaderMap, ModelError>> {
+        Box::pin(async {
+            let mut h = HeaderMap::new();
+            h.insert(
+                "authorization",
+                HeaderValue::from_static("Bearer synthetic-adc"),
+            );
+            h.insert(
+                "x-goog-user-project",
+                HeaderValue::from_static("quota-not-resource"),
+            );
+            Ok(h)
+        })
+    }
+}
+#[tokio::test]
+async fn vertex_uses_same_native_codec_and_retains_full_adc_headers() {
+    let (endpoint, worker) = fixture(vec![(
+        200,
+        String::new(),
+        sse(vec![event(
+            json!([{"text":"Vertex fixture"}]),
+            Some("STOP"),
+        )]),
+    )])
+    .await;
+    let mut cfg = config();
+    cfg.route = GeminiRoute::Vertex {
+        project: "resource-project".into(),
+        location: "us-central1".into(),
+    };
+    assert!(cfg.endpoint().unwrap().starts_with("https://us-central1-aiplatform.googleapis.com/v1/projects/resource-project/locations/us-central1/"));
+    assert!(GeminiModel::developer(cfg.clone(), "not-vertex-auth").is_err());
+    let mut model = GeminiModel::new(cfg, Arc::new(VertexHeaders))
+        .unwrap()
+        .with_test_endpoint(endpoint);
+    assert_eq!(
+        model
+            .sample(request())
+            .await
+            .unwrap()
+            .into_assistant_parts()
+            .0,
+        ModelResponse::FinalText("Vertex fixture".into())
+    );
+    let requests = worker.await.unwrap();
+    let head = requests[0].0.to_lowercase();
+    assert!(head.contains("authorization: bearer synthetic-adc"));
+    assert!(head.contains("x-goog-user-project: quota-not-resource"));
+    assert!(!head.contains("x-goog-api-key"));
+    assert_eq!(
+        requests[0].1["contents"][0]["parts"][0]["text"],
+        "Inspect this fixture"
+    );
+}
+
+#[test]
+fn changed_scope_does_not_upload_foreign_private_reasoning() {
+    let state = crate::history::AssistantState {
+        reasoning: Some(crate::history::ReasoningState {
+            content: "PRIVATE reasoning".into(),
+            dialect: crate::history::ReasoningDialect::Deepseek,
+        }),
+        ..Default::default()
+    };
+    let history = vec![
+        HistoryEntry::UserMessage("question".into()),
+        HistoryEntry::AssistantMessageWithState {
+            content: "public answer".into(),
+            state,
+        },
+    ];
+    let body = config()
+        .request_body(&ModelRequest::new("rules".into(), history, vec![]))
+        .unwrap();
+    assert!(!body.to_string().contains("PRIVATE"));
+    assert!(body.to_string().contains("public answer"));
+}
+
+#[test]
+fn distinct_tool_use_prompt_is_input_not_cache_or_output() {
+    let usage=parse_usage(&json!({"promptTokenCount":100,"cachedContentTokenCount":40,"toolUsePromptTokenCount":7,"candidatesTokenCount":11,"thoughtsTokenCount":5,"totalTokenCount":123})).unwrap();
+    assert_eq!(usage.input_tokens(), 107);
+    assert_eq!(usage.cached_input_tokens(), Some(40));
+    assert_eq!(usage.output_tokens(), 16);
+}
+
+#[tokio::test]
+async fn real_agent_runs_one_declared_tool_then_reads_second_native_http_reply() {
+    use crate::tools::{ToolExecutor, ToolJob, ToolResult, ToolSpec};
+    use crate::{Agent, AgentLimits, SessionIdentity};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct FixtureTool(Arc<AtomicUsize>);
+    impl ToolExecutor for FixtureTool {
+        fn specifications(&self) -> Vec<ToolSpec> {
+            vec![ToolSpec::new(
+                "inspect_fixture",
+                "Inspect harmless fixture",
+                json!({"type":"object","properties":{},"additionalProperties":false}),
+            )]
+        }
+        fn prepare(&mut self, name: &str, args: &str) -> ToolJob {
+            assert_eq!(name, "inspect_fixture");
+            assert_eq!(args, "{}");
+            let count = self.0.clone();
+            Box::new(move |_| {
+                count.fetch_add(1, Ordering::SeqCst);
+                ToolResult::success("fixture verified once")
+            })
+        }
+    }
+    let parts = json!([{"text":"I will inspect the fixture."},{"functionCall":{"id":"native-inspect","name":"inspect_fixture","args":{}},"thoughtSignature":"signed-fixture"}]);
+    let (endpoint, worker) = fixture(vec![
+        (
+            200,
+            String::new(),
+            sse(vec![event(parts.clone(), Some("STOP"))]),
+        ),
+        (
+            200,
+            String::new(),
+            sse(vec![event(
+                json!([{"text":"The fixture was verified."}]),
+                Some("STOP"),
+            )]),
+        ),
+    ])
+    .await;
+    let model = GeminiModel::developer(config(), "synthetic-key")
+        .unwrap()
+        .with_test_endpoint(endpoint);
+    let count = Arc::new(AtomicUsize::new(0));
+    let mut agent = Agent::with_tool_executor(
+        model,
+        FixtureTool(count.clone()),
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
+        SessionIdentity::new("gemini-fixture-thread", "gemini-fixture-session").unwrap(),
+    );
+    assert_eq!(
+        agent
+            .run_turn("Check the harmless fixture and report what you found.")
+            .await
+            .unwrap()
+            .content(),
+        "The fixture was verified."
+    );
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    let (_, _, history) = agent.into_parts();
+    assert_eq!(
+        history
+            .entries()
+            .iter()
+            .filter(|e| matches!(e, HistoryEntry::FunctionCallBatch(_)))
+            .count(),
+        1
+    );
+    assert_eq!(
+        history
+            .entries()
+            .iter()
+            .filter(|e| matches!(e, HistoryEntry::FunctionCallOutput(_)))
+            .count(),
+        1
+    );
+    let requests = worker.await.unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(
+        requests[0].1["tools"][0]["functionDeclarations"][0]["name"],
+        "inspect_fixture"
+    );
+    let contents = requests[1].1["contents"].as_array().unwrap();
+    assert!(contents.iter().any(|entry| entry["parts"] == parts));
+    assert!(contents.iter().flat_map(|entry|entry["parts"].as_array().unwrap()).any(|part|part==&json!({"functionResponse":{"name":"inspect_fixture","id":"native-inspect","response":{"output":"fixture verified once"}}})));
+}
+
+#[tokio::test]
+async fn vertex_key_uses_global_publisher_stream_no_oauth_or_fallback() {
+    use super::super::{GeminiProviderConfig, ModelFailureFacts};
+    let configure = |key: &str| {
+        GeminiProviderConfig::vertex_api_key(
+            "vertex-fixture",
+            "gemini-2.5-flash",
+            key.into(),
+            Duration::from_secs(1),
+            Duration::from_secs(2),
+            8192,
+        )
+        .unwrap()
+    };
+    let previous = configure("fixture-old-key");
+    let renewed = configure("fixture-new-key");
+    let developer = GeminiProviderConfig::developer(
+        "vertex-fixture",
+        "gemini-2.5-flash",
+        "fixture-new-key".into(),
+        Duration::from_secs(1),
+        Duration::from_secs(2),
+        8192,
+    )
+    .unwrap();
+    assert_ne!(previous.wire.replay_scope, renewed.wire.replay_scope);
+    assert_ne!(developer.wire.replay_scope, renewed.wire.replay_scope);
+    assert!(!format!("{renewed:?}").contains("fixture-new-key"));
+    assert!(matches!(
+        renewed.catalog_target().1,
+        super::super::ModelAuth::None
+    ));
+
+    let fixed = renewed.wire.endpoint().unwrap();
+    assert_eq!(
+        fixed,
+        "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+    );
+    let suffix = fixed
+        .strip_prefix("https://aiplatform.googleapis.com")
+        .unwrap();
+    let redirect = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (loopback, worker) = fixture(vec![
+        (400, String::new(), json!({"error":{
+            "message":"fixture-old-key private provider blob",
+            "details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"API_KEY_INVALID"}]
+        }}).to_string()),
+        (200, String::new(), sse(vec![event(json!([{"text":"Vertex key fixture received"}]), Some("STOP"))])),
+        (307, format!("Location: http://{}/different\r\n", redirect.local_addr().unwrap()), String::new()),
+    ]).await;
+    let endpoint = format!("{}{suffix}", loopback.strip_suffix("/generate").unwrap());
+    let mut old_model = previous
+        .connect()
+        .unwrap()
+        .with_test_endpoint(endpoint.clone());
+    let failure = old_model.sample(request()).await.unwrap_err();
+    assert_eq!(
+        failure.facts(),
+        Some(ModelFailureFacts::Gemini {
+            status: Some(400),
+            reason: GeminiFailureReason::InvalidCredential
+        })
+    );
+    assert!(!format!("{failure:?}").contains("fixture-old-key"));
+    assert!(!format!("{failure:?}").contains("private provider blob"));
+    let mut agent = crate::Agent::new(
+        renewed.connect().unwrap().with_test_endpoint(endpoint),
+        crate::AgentLimits::new(1, 1024 * 1024).unwrap(),
+        crate::SessionIdentity::new("vertex-key-fixture-thread", "vertex-key-fixture-session")
+            .unwrap(),
+    );
+    assert_eq!(
+        agent
+            .run_turn("Inspect this fixture")
+            .await
+            .unwrap()
+            .content(),
+        "Vertex key fixture received"
+    );
+    assert!(agent.into_model().sample(request()).await.is_err());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(75), redirect.accept())
+            .await
+            .is_err()
+    );
+    let recorded = worker.await.unwrap();
+    assert_eq!(recorded.len(), 3);
+    for ((request, body), key) in
+        recorded
+            .iter()
+            .zip(["fixture-old-key", "fixture-new-key", "fixture-new-key"])
+    {
+        assert!(request.starts_with(&format!("POST {suffix} HTTP/1.1\r\n")));
+        let header = request.to_ascii_lowercase();
+        assert!(header.contains(&format!("x-goog-api-key: {key}\r\n")));
+        assert!(!header.contains("authorization:") && !header.contains("x-goog-user-project:"));
+        assert!(
+            body["contents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|content| content["role"] == "user"
+                    && content["parts"][0]["text"] == "Inspect this fixture")
+        );
+        assert!(!body.to_string().contains(key));
+    }
+}

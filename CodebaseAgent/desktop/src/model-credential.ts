@@ -1,6 +1,7 @@
 export type ModelCredentialStatus =
   | "env_missing"
   | "unverified"
+  | "adc_configured"
   | "not_required"
   | "protected_configured"
   | "unknown"
@@ -16,6 +17,9 @@ export function launchableCredential(status: unknown): boolean {
   return (
     status === "not_required" ||
     status === "unverified" ||
+    // A configured standard ADC source is eligible for selection; token
+    // resolution belongs to the eventual request, not the model picker.
+    status === "adc_configured" ||
     status === "protected_configured" ||
     status === "siwc_ready"
   );

@@ -33,3 +33,26 @@ test("feedback accepts bounded codes, not provider text", () => {
     /模型 ID/,
   );
 });
+
+test("Google failures distinguish catalog, auth, request encoding and resource limits", () => {
+  assert.match(
+    modelAccessFeedback("google_catalog_unavailable", "catalog", tr),
+    /目录.*仍保留.*手动/,
+  );
+  assert.match(
+    modelAccessFeedback("google_authentication", "probe", tr),
+    /ADC/,
+  );
+  assert.match(
+    modelAccessFeedback("google_rate_limited", "probe", tr),
+    /可用资源/,
+  );
+  assert.match(
+    modelAccessFeedback("google_invalid_request", "probe", tr),
+    /协议或签名/,
+  );
+  assert.equal(
+    modelAccessFeedback("google_raw_token=secret", "probe", tr),
+    undefined,
+  );
+});

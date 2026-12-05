@@ -58,18 +58,19 @@ pub use conversation_catalog::{
     ConversationCatalogError,
 };
 pub use history::{
-    AssistantState, CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, HistoryEntry,
-    HistoryError, InMemoryHistory, ProviderCallId, ReasoningDialect, ReasoningState,
+    AssistantState, CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, GeminiReplyState,
+    HistoryEntry, HistoryError, InMemoryHistory, ProviderCallId, ReasoningDialect, ReasoningState,
     ResponsesReplayScope, ResponsesReplyState,
 };
 pub use model::{
-    ConfiguredModel, ConfiguredModelConfig, ConfiguredModelConfigError, ImageCapabilities,
-    ImageInputFormats, Model, ModelAuth, ModelContentObserver, ModelContentUpdate, ModelError,
-    ModelErrorKind, ModelErrorReason, ModelFailureFacts, ModelProcessMessage, ModelProtocol,
-    ModelRequest, ModelResponse, ModelSample, ModelTransportKind, ProductionModel,
-    ProductionModelConfig, ReasoningDeclaration, ReasoningOptions, ReasoningPolicy, SdkModelConfig,
-    SdkProvider, SiwcModel, SiwcModelConfig, TokenUsage, ToolCallBatch, ToolCallBatchError,
-    ToolCallIntent, accept_responses_reply, replay_responses_history,
+    ConfiguredModel, ConfiguredModelConfig, ConfiguredModelConfigError, GeminiFailureReason,
+    GeminiHeaders, GeminiProviderConfig, ImageCapabilities, ImageInputFormats, Model, ModelAuth,
+    ModelContentObserver, ModelContentUpdate, ModelError, ModelErrorKind, ModelErrorReason,
+    ModelFailureFacts, ModelProcessMessage, ModelProtocol, ModelRequest, ModelResponse,
+    ModelSample, ModelTransportKind, ProductionModel, ProductionModelConfig, ReasoningDeclaration,
+    ReasoningOptions, ReasoningPolicy, SdkModelConfig, SdkProvider, SiwcModel, SiwcModelConfig,
+    TokenUsage, ToolCallBatch, ToolCallBatchError, ToolCallIntent, VertexAdcError,
+    accept_responses_reply, gemini_request_error, replay_responses_history,
 };
 pub use repository::{
     RepositoryBinding, RepositoryEntry, RepositoryEntryKind, RepositoryError, RepositoryFile,

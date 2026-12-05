@@ -561,6 +561,7 @@ mod tests {
                             }),
                             text: None,
                             responses: None,
+                            gemini: None,
                             process_messages: Vec::new(),
                         }))
                     }
@@ -1176,6 +1177,7 @@ impl SdkProvider {
                 "mimo-v2.6-flash" | "mimo-v2.6-pro" | "mimo-v2.6-pro-ultraspeed"
             ),
             (Self::Glm | Self::MiniMax, ModelProtocol::Responses) => false,
+            (_, ModelProtocol::GeminiGenerateContent) => false,
         }
     }
 
@@ -1214,6 +1216,7 @@ impl SdkProvider {
             (Self::OpenCodeGo, _) => "openai/v1/responses",
             (_, ModelProtocol::ChatCompletions) => "chat/completions",
             (_, ModelProtocol::Responses) => "responses",
+            (_, ModelProtocol::GeminiGenerateContent) => unreachable!("SDK protocol validated"),
         }
     }
 
@@ -1365,6 +1368,7 @@ pub enum ProductionModelConfig {
     Custom(ConfiguredModelConfig),
     Sdk(SdkModelConfig),
     Siwc(super::SiwcModelConfig),
+    Gemini(super::GeminiProviderConfig),
 }
 impl ProductionModelConfig {
     pub fn supports_user_image_route(
@@ -1399,6 +1403,7 @@ impl ProductionModelConfig {
             Self::Custom(config) => config,
             Self::Sdk(config) => &config.transport,
             Self::Siwc(_) => unreachable!(),
+            Self::Gemini(config) => return config.catalog_target(),
         };
         (&transport.base_url, &transport.auth)
     }
@@ -1410,10 +1415,20 @@ impl ProductionModelConfig {
         match self {
             Self::Custom(config) => config.reasoning.validate_history(history, has_tools),
             Self::Siwc(config) => config.validate_history(history),
+            Self::Gemini(_) => super::history_projection::validate_source(history),
             Self::Sdk(config) => config
                 .transport
                 .reasoning
                 .validate_history(history, has_tools),
+        }
+    }
+
+    /// Auxiliary samples must not rediscover another identity after the
+    /// completed Task releases a standard ADC lease.
+    pub fn can_reopen_captured_identity(&self) -> bool {
+        match self {
+            Self::Gemini(config) => config.can_reopen_captured_identity(),
+            _ => true,
         }
     }
 
@@ -1422,6 +1437,7 @@ impl ProductionModelConfig {
             Self::Custom(config) => config.model_name(),
             Self::Sdk(config) => config.transport.model_name(),
             Self::Siwc(config) => config.model_name(),
+            Self::Gemini(config) => &config.wire.model_name,
         }
     }
     pub fn protocol(&self) -> ModelProtocol {
@@ -1429,6 +1445,7 @@ impl ProductionModelConfig {
             Self::Custom(config) => config.protocol(),
             Self::Sdk(config) => config.transport.protocol(),
             Self::Siwc(_) => ModelProtocol::Responses,
+            Self::Gemini(_) => ModelProtocol::GeminiGenerateContent,
         }
     }
 }
@@ -1436,6 +1453,7 @@ pub enum ProductionModel {
     Custom(ConfiguredModel),
     Sdk(SdkModel),
     Siwc(super::SiwcModel),
+    Gemini(Result<super::GeminiModel, ModelError>),
 }
 impl ProductionModel {
     pub fn new(config: ProductionModelConfig) -> Self {
@@ -1467,14 +1485,23 @@ impl ProductionModel {
                 no_retry,
             )),
             ProductionModelConfig::Siwc(config) => Self::Siwc(super::SiwcModel::new(config)),
+            ProductionModelConfig::Gemini(config) => Self::Gemini(config.connect()),
         }
     }
 }
 impl Model for ProductionModel {
+    fn sampling_scope(&self) -> Option<Box<dyn Send>> {
+        match self {
+            Self::Gemini(Ok(model)) => model.sampling_scope(),
+            _ => None,
+        }
+    }
+
     fn project_rule_projection_scope(&self) -> Option<String> {
         match self {
             Self::Custom(model) => model.project_rule_projection_scope(),
             Self::Siwc(model) => model.project_rule_projection_scope(),
+            Self::Gemini(model) => model.as_ref().ok()?.project_rule_projection_scope(),
             Self::Sdk(model) => {
                 let backend = match model.provider {
                     SdkProvider::OpenAI => "sdk:openai",
@@ -1517,7 +1544,7 @@ impl Model for ProductionModel {
                         "gpt-6.1-sol" | "gpt-6.2-sol" | "gpt-6.2-astra"
                     )
             }
-            Self::Custom(_) => false,
+            Self::Custom(_) | Self::Gemini(_) => false,
         }
     }
 
@@ -1540,10 +1567,12 @@ impl Model for ProductionModel {
             Self::Custom(model) => model.sample_observed(request, observer).await,
             Self::Sdk(model) => model.sample_observed(request, observer).await,
             Self::Siwc(model) => model.sample_observed(request, observer).await,
+            Self::Gemini(Ok(model)) => model.sample_observed(request, observer).await,
+            Self::Gemini(Err(error)) => Err(error.clone()),
         }
     }
     fn supports_new_context_compaction(&self) -> bool {
-        true
+        !matches!(self, Self::Gemini(_))
     }
     async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
         self.sample_with_usage(request)
@@ -1564,11 +1593,14 @@ impl Model for ProductionModel {
             Self::Custom(model) => model.sample_with_usage(request).await,
             Self::Sdk(model) => model.sample_with_usage(request).await,
             Self::Siwc(model) => model.sample_with_usage(request).await,
+            Self::Gemini(Ok(model)) => model.sample_with_usage(request).await,
+            Self::Gemini(Err(error)) => Err(error.clone()),
         }
     }
     fn estimate_request_tokens(&self, request: &ModelRequest) -> Option<u64> {
         match self {
             Self::Siwc(model) => model.estimate_request_tokens(request),
+            Self::Gemini(model) => model.as_ref().ok()?.estimate_request_tokens(request),
             Self::Custom(model) => model.estimate_request_tokens(request),
             Self::Sdk(model) => {
                 super::sdk_stream::estimate_request_tokens(request, &model.config, model.provider)
@@ -1728,6 +1760,7 @@ impl SdkModel {
                 )
                 .await
             }
+            ModelProtocol::GeminiGenerateContent => unreachable!("SDK protocol validated"),
         }
     }
 }

@@ -1896,6 +1896,20 @@ fn completed_with_model_preparation(
     let mut event = completed(completion);
     if preparation_failed {
         event["failure_kind"] = json!("model_configuration_unavailable");
+    } else if let Some(kind) = event["failure_kind"].as_str()
+        && (kind.starts_with("google_") || kind.starts_with("vertex_adc_"))
+        && let Some(turn_model) = turn_model
+    {
+        // Only the actual attempted service can be reopened for repair. A
+        // picker change or a different pane must not rebind this turn failure.
+        let snapshot = turn_model.snapshot.lock().unwrap();
+        let backend = snapshot.model.backend();
+        if (kind.starts_with("google_") && backend.is_google())
+            || (kind.starts_with("vertex_adc_")
+                && backend == crate::app_config::ServiceBackend::GoogleVertex)
+        {
+            event["failure_service"] = json!(snapshot.model.service_id);
+        }
     }
     event
 }
@@ -1926,7 +1940,19 @@ fn completed(completion: &TurnCompletion) -> Value {
 // Project an existing fixed class, not diagnostics, provider bytes, credentials,
 // paths or a Display/Debug representation. This never changes a turn outcome.
 fn public_turn_failure(error: &TurnError) -> &'static str {
+    if let TurnError::Model {
+        facts: Some(ModelFailureFacts::Gemini { reason, .. }),
+        ..
+    } = error
+        && let Some(code) = crate::access_diagnostics::google_failure_code(*reason)
+    {
+        return code;
+    }
     match error {
+        TurnError::Model {
+            facts: Some(ModelFailureFacts::VertexAdc(reason)),
+            ..
+        } => reason.code(),
         TurnError::Model {
             facts: Some(ModelFailureFacts::SiwcUsageLimitExceeded),
             ..
@@ -2272,6 +2298,74 @@ mod turn_failure_projection_tests {
         assert_eq!(
             completed_with_model_preparation(&rejected(), None)["failure_kind"],
             "model_rejected"
+        );
+    }
+
+    #[test]
+    fn gemini_terminal_failure_names_only_the_frozen_service_for_repair() {
+        struct FixtureKey;
+        impl crate::credentials::CredentialStore for FixtureKey {
+            fn read(&self, _: &str) -> Result<Option<String>, String> {
+                Ok(Some("synthetic-key".into()))
+            }
+            fn create(&self, _: &str) -> Result<String, String> {
+                unreachable!()
+            }
+            fn delete(&self, _: &str) -> Result<(), String> {
+                unreachable!()
+            }
+        }
+        let config = crate::app_config::AppConfig::parse_text(
+            r#"{"models":{"services":{"google-fixture":{"backend":"gemini_developer","auth":{"type":"local_credential","reference":"test-ref"}}},"profiles":{"p":{"service":"google-fixture","model":"fixture-text","protocol":"gemini_generate_content","reasoning":{"mode":"service_default"},"context_window_tokens":65536,"max_output_tokens":1024,"output_reserve_tokens":1024,"compact_threshold_tokens":49152}}}}"#,
+        ).unwrap();
+        let state = crate::turn_model::TurnModelState::new(
+            crate::model_runtime::ModelSnapshot::prepare_with_credentials(
+                config.resolve_model(Some("p")).unwrap(),
+                &FixtureKey,
+            )
+            .unwrap(),
+        );
+        let failure = TurnCompletion::Regular(Err(TurnError::Model {
+            kind: ModelErrorKind::RequestRejected,
+            reason: None,
+            facts: Some(ModelFailureFacts::Gemini {
+                status: Some(403),
+                reason: codebase_agent::GeminiFailureReason::ApiDisabled,
+            }),
+            diagnostic: "private response with synthetic-key".into(),
+        }));
+        assert_eq!(
+            completed_with_model_preparation(&failure, Some(&state)),
+            json!({"type":"turn_result","outcome":"failed","failure_kind":"google_api_disabled",
+                "failure_service":"google-fixture"}),
+        );
+        assert_eq!(
+            completed_with_model_preparation(&failure, None),
+            json!({"type":"turn_result","outcome":"failed","failure_kind":"google_api_disabled"}),
+        );
+
+        let adc_failure = TurnCompletion::Regular(Err(TurnError::Model {
+            kind: ModelErrorKind::Authentication,
+            reason: None,
+            facts: Some(ModelFailureFacts::VertexAdc(
+                codebase_agent::VertexAdcError::SourceUnavailable,
+            )),
+            diagnostic: "private SDK credential details".into(),
+        }));
+        assert_eq!(
+            completed_with_model_preparation(&adc_failure, Some(&state)),
+            json!({"type":"turn_result","outcome":"failed","failure_kind":"vertex_adc_source_unavailable"}),
+        );
+        // Terminal feedback uses the frozen identity only, not a live
+        // credential read. This synthetic identity deliberately has no ADC.
+        let vertex = crate::app_config::AppConfig::parse_text(
+            r#"{"models":{"services":{"vertex-fixture":{"backend":"google_vertex","auth":{"type":"google_adc"},"vertex":{"project":"fixture-project","location":"global"}}},"profiles":{"p":{"service":"vertex-fixture","model":"fixture-text","protocol":"gemini_generate_content","reasoning":{"mode":"service_default"},"context_window_tokens":65536,"max_output_tokens":1024,"output_reserve_tokens":1024,"compact_threshold_tokens":49152}}}}"#,
+        ).unwrap();
+        state.snapshot.lock().unwrap().model = vertex.resolve_model(Some("p")).unwrap();
+        assert_eq!(
+            completed_with_model_preparation(&adc_failure, Some(&state)),
+            json!({"type":"turn_result","outcome":"failed","failure_kind":"vertex_adc_source_unavailable",
+                   "failure_service":"vertex-fixture"}),
         );
     }
 

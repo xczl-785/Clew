@@ -48,6 +48,7 @@ const allowed = [
   "not_required",
   "protected_configured",
   "unverified",
+  "adc_configured",
 ];
 const profile = (status, i) => ({
   id: `profile-${i}`,

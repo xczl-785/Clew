@@ -1,6 +1,81 @@
 // Authored settings UI only. Never translate provider data, names, paths or diagnostics.
 import { translate } from "./i18n";
 export const settingsCatalog: Record<string, [string, string]> = {
+  "使用 Google Cloud Console 中绑定服务账号的 API Key，不是 Gemini Developer API Key。此方式无需填写项目或位置；保存不会发送网络请求。":
+    [
+      "Use a Google Cloud Console API key bound to a service account, not a Gemini Developer API key. This method needs no project or location; saving makes no network request.",
+      "使用 Google Cloud Console 中綁定服務帳號的 API Key，不是 Gemini Developer API Key。此方式無需填寫專案或位置；儲存不會傳送網路請求。",
+    ],
+  保存接入: ["Save connection", "儲存接入"],
+  "Vertex AI 接入已保存。首次请求时使用标准 ADC。": [
+    "Vertex AI connection saved. Standard ADC is used on the first request.",
+    "Vertex AI 接入已儲存。首次請求時使用標準 ADC。",
+  ],
+  "本机需要先配置应用默认凭据。如果使用 gcloud，可在终端运行：": [
+    "Set up Application Default Credentials on this computer first. If you use gcloud, run in your terminal:",
+    "本機需要先設定應用程式預設憑據。若使用 gcloud，可在終端機執行：",
+  ],
+  "Google 模型目录暂不可用。已保存的模型仍保留，可稍后重试或手动添加模型 ID。":
+    [
+      "Google’s model directory is unavailable. Saved models are retained; retry later or add a model ID manually.",
+      "Google 模型目錄暫不可用。已儲存的模型仍保留，可稍後重試或手動新增模型 ID。",
+    ],
+  "Google 未接受当前凭据。请检查此接入的密钥或标准 ADC。": [
+    "Google did not accept these credentials. Check this connection’s key or standard ADC.",
+    "Google 未接受目前憑據。請檢查此接入的金鑰或標準 ADC。",
+  ],
+  "Google 拒绝资源访问。请核对此项目的 IAM 与访问范围。": [
+    "Google denied resource access. Check this project’s IAM permissions and access scope.",
+    "Google 拒絕資源存取。請核對此專案的 IAM 與存取範圍。",
+  ],
+  "当前 Google 项目尚未启用所需 API。请核对此接入的项目。": [
+    "The required API is not enabled in this Google project. Check this connection’s project.",
+    "目前 Google 專案尚未啟用所需 API。請核對此接入的專案。",
+  ],
+  "Google 项目或计费资格不满足请求。请核对该项目。": [
+    "The Google project or billing eligibility does not meet this request. Check the project.",
+    "Google 專案或計費資格不符合請求。請核對該專案。",
+  ],
+  "Google 未找到所选模型或位置。请核对模型 ID 与位置。": [
+    "Google could not find the selected model or location. Check the model ID and location.",
+    "Google 未找到所選模型或位置。請核對模型 ID 與位置。",
+  ],
+  "Google 暂时限制了请求或可用资源，请稍后重试。": [
+    "Google temporarily limited requests or available resources. Try again later.",
+    "Google 暫時限制了請求或可用資源，請稍後重試。",
+  ],
+  "Google 未接受请求格式。可能涉及协议或签名续接，不应盲目更换凭据。": [
+    "Google did not accept the request format. This may involve protocol or signature replay; do not blindly replace credentials.",
+    "Google 未接受請求格式。可能涉及協定或簽章續接，不應盲目更換憑據。",
+  ],
+  "Google 未提供可接受的回复。请检查输入。": [
+    "Google did not provide an acceptable response. Check the input.",
+    "Google 未提供可接受的回覆。請檢查輸入。",
+  ],
+  "Google 回复未完整结束，本次未完成。": [
+    "The Google response did not finish completely; this operation is incomplete.",
+    "Google 回覆未完整結束，本次未完成。",
+  ],
+
+  "原模型或接入已被移除。请选择现有接入，历史记录未改动。": [
+    "The original model or connection was removed. Choose an existing connection; history is unchanged.",
+    "原模型或接入已被移除。請選擇現有接入，歷史記錄未改動。",
+  ],
+  "资源项目 ID": ["Resource project ID", "資源專案 ID"],
+  位置: ["Location", "位置"],
+  "使用标准 Google ADC。保存仅保存项目与位置，不验证远端权限；不会修改本机 ADC。":
+    [
+      "Uses standard Google ADC. Saving stores project and location only, does not verify remote access, and never modifies local ADC.",
+      "使用標準 Google ADC。儲存僅儲存專案與位置，不驗證遠端權限；不會修改本機 ADC。",
+    ],
+  "官方参考模型，不代表当前项目或凭据已获访问权限。也可手动添加官方模型 ID。": [
+    "Official reference models do not prove access for this project or credential. You can also add an official model ID manually.",
+    "官方參考模型，不代表目前專案或憑據已獲存取權限。也可手動新增官方模型 ID。",
+  ],
+  "来源：Google 官方文档": [
+    "Source: Google documentation",
+    "來源：Google 官方文件",
+  ],
   免密钥: ["No key", "免金鑰"],
   环境变量: ["Environment variable", "環境變數"],
   账号授权: ["Account authorization", "帳號授權"],

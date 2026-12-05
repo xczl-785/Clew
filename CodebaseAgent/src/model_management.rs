@@ -298,6 +298,21 @@ pub(crate) fn desktop_working_model(model: &ResolvedModel) -> serde_json::Value 
     value
 }
 
+// A configuration preference must not prepare an ADC session or read tokens.
+// Dynamic identities are scoped by their explicit service settings instead.
+fn preference_auth(
+    model: &ResolvedModel,
+    credentials: &impl CredentialStore,
+) -> Result<codebase_agent::ModelAuth, Text> {
+    let service = model.access_settings().0;
+    match service.auth {
+        Authentication::SiwcAccount { .. } | Authentication::GoogleAdc => {
+            Ok(codebase_agent::ModelAuth::None)
+        }
+        _ => service.resolve_auth_text(credentials),
+    }
+}
+
 impl ModelManagement {
     pub fn new(store: ConfigStore, snapshot: ConfigSnapshot) -> Self {
         Self::with_desktop(store, snapshot, false)
@@ -414,17 +429,8 @@ impl ModelManagement {
         let Ok(model) = self.resolve(&last.profile) else {
             return Ok(None);
         };
-        let auth = if model.backend() == crate::app_config::ServiceBackend::ChatgptSiwc {
-            codebase_agent::ModelAuth::None
-        } else {
-            let Ok(auth) = model
-                .access_settings()
-                .0
-                .resolve_auth_text(&SystemCredentials)
-            else {
-                return Ok(None);
-            };
-            auth
+        let Ok(auth) = preference_auth(&model, &SystemCredentials) else {
+            return Ok(None);
         };
         if last.scope
             != self
@@ -499,7 +505,10 @@ impl ModelManagement {
         let document = self.accepted.as_ref().unwrap();
         let profile = &document.models.profiles[id];
         let service = &document.models.services[&profile.service];
-        if service.backend.provider().is_some() && matches!(service.auth, Authentication::None) {
+        if (service.backend.provider().is_some()
+            || service.backend == crate::app_config::ServiceBackend::GeminiDeveloper)
+            && matches!(service.auth, Authentication::None)
+        {
             return Err(messages::config_sdk_key(&profile.service).into());
         }
         Ok(())
@@ -574,15 +583,7 @@ impl ModelManagement {
     ) -> Option<codebase_agent::ReasoningPolicy> {
         let stored = self.memory.preferences.get(id)?;
         let model = self.resolve(id).ok()?;
-        let auth = if model.backend() == crate::app_config::ServiceBackend::ChatgptSiwc {
-            codebase_agent::ModelAuth::None
-        } else {
-            model
-                .access_settings()
-                .0
-                .resolve_auth_text(credentials)
-                .ok()?
-        };
+        let auth = preference_auth(&model, credentials).ok()?;
         if stored.scope
             != self
                 .memory
@@ -818,10 +819,13 @@ impl ModelManagement {
                     None => Some(messages::management_account_checking().into()),
                 }
             }
-            Authentication::None if service.backend.provider().is_some() => {
+            Authentication::None
+                if service.backend.provider().is_some()
+                    || service.backend == crate::app_config::ServiceBackend::GeminiDeveloper =>
+            {
                 Some(messages::config_sdk_key(service.backend.label()).into())
             }
-            Authentication::None => None,
+            Authentication::None | Authentication::GoogleAdc => None,
             Authentication::BearerEnv { variable } => std::env::var(variable)
                 .ok()
                 .filter(|key| !key.trim().is_empty())
@@ -1149,6 +1153,12 @@ impl ModelManagement {
                 Ok(Effect::ProviderSaved)
             }
             Command::ProbeProvider { edit, revision } => {
+                if edit.service.service.backend.is_google() {
+                    return Err(ManagementError::failure(
+                        ManagementErrorKind::InvalidConfiguration,
+                        "Use a normal request for Google native models; saving does not run a generation probe",
+                    ));
+                }
                 if edit.service.service.backend == crate::app_config::ServiceBackend::ChatgptSiwc {
                     return Err(ManagementError::failure(
                         ManagementErrorKind::InvalidConfiguration,
@@ -1325,6 +1335,12 @@ impl ModelManagement {
                         messages::management_service_removed(),
                     )
                 })?;
+                if service.backend == crate::app_config::ServiceBackend::GoogleVertex {
+                    return Err(ManagementError::failure(
+                        ManagementErrorKind::InvalidConfiguration,
+                        crate::model_catalog::vertex_catalog_unavailable().text,
+                    ));
+                }
                 if service.backend == crate::app_config::ServiceBackend::ChatgptSiwc {
                     self.store.ensure_writable()?;
                 }
@@ -1953,6 +1969,15 @@ impl ModelManagement {
         actual: Option<&crate::model_catalog::CatalogModel>,
     ) -> CapabilityView {
         use crate::model_metadata::Support;
+        if service.backend.is_google() {
+            return CapabilityView {
+                available: false,
+                levels: Vec::new(),
+                default_level: None,
+                source: "Google native thinking controls are not exposed in this version".into(),
+                note: None,
+            };
+        }
         let model = &profile.model;
         let metadata = crate::model_metadata::project(service, model, actual);
         let mut view = CapabilityView {
@@ -2260,6 +2285,7 @@ impl ModelManagement {
                 auth,
                 extra_body: serde_json::json!({}),
                 reasoning: None,
+                vertex: None,
             },
         );
         self.save_document(&document).map_err(|message| {
@@ -2323,6 +2349,31 @@ impl ModelManagement {
     }
 
     fn validate_provider_target(&self, edit: &ProviderEdit) -> Result<(), ManagementError> {
+        if let Some(id) = &edit.service.id {
+            let document = self.document().map_err(|_| {
+                ManagementError::failure(
+                    ManagementErrorKind::InvalidConfiguration,
+                    messages::management_file_invalid(),
+                )
+            })?;
+            if let Some(old) = document.models.services.get(id) {
+                let proposed = &edit.service.service;
+                if (old.backend.is_google() || proposed.backend.is_google())
+                    && old.backend != proposed.backend
+                {
+                    return Err(ManagementError::failure(
+                        ManagementErrorKind::InvalidConfiguration,
+                        "A Google native service cannot be changed to another provider; create a separate service",
+                    ));
+                }
+                if old.changes_vertex_auth_method(proposed) {
+                    return Err(ManagementError::failure(
+                        ManagementErrorKind::InvalidConfiguration,
+                        "Use a separate Vertex service to change authentication method",
+                    ));
+                }
+            }
+        }
         if let Some((Some(profile_id), _)) = &edit.model {
             let document = self.document().map_err(|_| {
                 ManagementError::failure(
@@ -2354,7 +2405,9 @@ impl ModelManagement {
                 messages::management_key_local(),
             ));
         }
-        if edit.model.is_some() != edit.service.service.backend.is_custom() {
+        if !edit.service.service.backend.is_google()
+            && edit.model.is_some() != edit.service.service.backend.is_custom()
+        {
             return Err(ManagementError::failure(
                 ManagementErrorKind::InvalidConfiguration,
                 messages::management_custom_model(),
@@ -2525,6 +2578,8 @@ impl ModelManagement {
             let protocol = settings.backend.provider().map_or(
                 if settings.backend == crate::app_config::ServiceBackend::ChatgptSiwc {
                     codebase_agent::ModelProtocol::Responses
+                } else if settings.backend.is_google() {
+                    codebase_agent::ModelProtocol::GeminiGenerateContent
                 } else {
                     codebase_agent::ModelProtocol::ChatCompletions
                 },
@@ -2550,6 +2605,7 @@ impl ModelManagement {
             let protocol = match protocol {
                 codebase_agent::ModelProtocol::Responses => "responses",
                 codebase_agent::ModelProtocol::ChatCompletions => "chat_completions",
+                codebase_agent::ModelProtocol::GeminiGenerateContent => "gemini_generate_content",
             };
             if crate::model_metadata::project(
                 &document.models.services[service],
@@ -2602,6 +2658,8 @@ impl ModelManagement {
                         | crate::app_config::ServiceBackend::KimiSdk
                         | crate::app_config::ServiceBackend::GlmSdk
                         | crate::app_config::ServiceBackend::MinimaxSdk
+                        | crate::app_config::ServiceBackend::GeminiDeveloper
+                        | crate::app_config::ServiceBackend::GoogleVertex
                 ) {
                     codebase_agent::ReasoningPolicy::ServiceDefault
                 } else {
@@ -2659,6 +2717,340 @@ fn fresh_id<'a>(prefix: &str, ids: impl Iterator<Item = &'a String>) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn google_service_save_is_local_and_never_launches_catalog_or_probe() {
+        let fixture = Fixture::new(Some("{}"));
+        let mut manager = fixture.management();
+        let credentials = FakeCredentials::default();
+        let service = ServiceSettings {
+            display_name: Some("Gemini".into()),
+            visible: true,
+            backend: crate::app_config::ServiceBackend::GeminiDeveloper,
+            base_url: String::new(),
+            auth: Authentication::LocalCredential {
+                reference: "pending".into(),
+            },
+            extra_body: serde_json::json!({}),
+            reasoning: None,
+            vertex: None,
+        };
+        manager
+            .execute_with_credentials(
+                Command::SaveProvider(Box::new(ProviderEdit {
+                    service: ServiceEdit {
+                        expected_version: manager.snapshot.version(),
+                        id: None,
+                        service,
+                        secret: Some("fixture-only".into()),
+                        confirm_shared: false,
+                    },
+                    model: None,
+                })),
+                &credentials,
+            )
+            .unwrap();
+        assert!(manager.catalog_job.is_none() && manager.background_catalogs.is_empty());
+        assert!(manager.draft_probe.is_none());
+        let doc = manager.document().unwrap();
+        assert_eq!(doc.models.services.len(), 1);
+        assert!(doc.models.profiles.is_empty() && doc.models.default_profile.is_none());
+        assert_eq!(credentials.0.borrow().len(), 1);
+        let service_id = doc.models.services.keys().next().unwrap().clone();
+        let mut wrong_provider = doc.models.services[&service_id].clone();
+        wrong_provider.backend = crate::app_config::ServiceBackend::OpenaiSdk;
+        assert!(
+            manager
+                .execute_with_credentials(
+                    Command::SaveProvider(Box::new(ProviderEdit {
+                        service: ServiceEdit {
+                            expected_version: manager.snapshot.version(),
+                            id: Some(service_id.clone()),
+                            service: wrong_provider,
+                            secret: None,
+                            confirm_shared: true
+                        },
+                        model: None
+                    })),
+                    &credentials
+                )
+                .is_err()
+        );
+        assert!(
+            manager.document().unwrap().models.services[&service_id].backend
+                == crate::app_config::ServiceBackend::GeminiDeveloper
+        );
+        let template: ConfigFile =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        let mut profile = template.models.profiles["strata"].clone();
+        profile.service = service_id.clone();
+        profile.model = "gemini-3.8-flash".into();
+        profile.protocol = "gemini_generate_content".into();
+        profile.reasoning = codebase_agent::ReasoningPolicy::ServiceDefault;
+        manager
+            .execute_with_credentials(
+                Command::SaveProvider(Box::new(ProviderEdit {
+                    service: ServiceEdit {
+                        expected_version: manager.snapshot.version(),
+                        id: Some(service_id.clone()),
+                        service: doc.models.services[&service_id].clone(),
+                        secret: None,
+                        confirm_shared: false,
+                    },
+                    model: Some((None, profile)),
+                })),
+                &credentials,
+            )
+            .unwrap();
+        assert!(manager.catalog_job.is_none() && manager.background_catalogs.is_empty());
+        assert_eq!(manager.document().unwrap().models.profiles.len(), 1);
+        assert!(manager.document().unwrap().models.default_profile.is_none());
+        let cold = fixture.management();
+        assert_eq!(cold.document().unwrap().models.services.len(), 1);
+    }
+    #[test]
+    fn vertex_form_and_remembered_choice_stay_local_and_scope_to_project_location() {
+        let fixture = Fixture::new(Some("{}"));
+        let mut manager = fixture.management();
+        let credentials = FakeCredentials::default();
+        let service = ServiceSettings {
+            display_name: Some("Vertex fixture".into()),
+            visible: true,
+            backend: crate::app_config::ServiceBackend::GoogleVertex,
+            base_url: String::new(),
+            auth: Authentication::GoogleAdc,
+            extra_body: serde_json::json!({}),
+            reasoning: None,
+            vertex: Some(crate::app_config::VertexSettings {
+                project: "fixture-project".into(),
+                location: "global".into(),
+            }),
+        };
+        let template: ConfigFile =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        let mut profile = template.models.profiles["strata"].clone();
+        profile.model = "fixture-vertex".into();
+        profile.protocol = "gemini_generate_content".into();
+        profile.reasoning = codebase_agent::ReasoningPolicy::ServiceDefault;
+        manager
+            .execute_with_credentials(
+                Command::SaveProvider(Box::new(ProviderEdit {
+                    service: ServiceEdit {
+                        expected_version: manager.snapshot.version(),
+                        id: None,
+                        service,
+                        secret: None,
+                        confirm_shared: false,
+                    },
+                    model: Some((None, profile)),
+                })),
+                &credentials,
+            )
+            .unwrap();
+        assert!(manager.selection(None).unwrap().is_none());
+        let mut document = manager.document().unwrap();
+        assert!(document.models.default_profile.is_none());
+        let (profile_id, profile) = document.models.profiles.iter().next().unwrap();
+        let id = profile.service.clone();
+        assert!(
+            manager
+                .execute_with_credentials(Command::DiscoverService(id.clone()), &credentials)
+                .is_err()
+        );
+        assert!(manager.catalog_job.is_none() && manager.background_catalogs.is_empty());
+        assert!(manager.draft_probe.is_none());
+        assert!(credentials.0.borrow().is_empty());
+
+        // Model-choice metadata is allowed to restore a previously explicit
+        // selection, without preparing a token or claiming request health.
+        let model = manager.selection(Some(profile_id)).unwrap().unwrap();
+        let auth = preference_auth(&model, &credentials).unwrap();
+        assert_eq!(auth, codebase_agent::ModelAuth::None);
+        let scope =
+            manager
+                .memory
+                .preference_scope(manager.store.path(), &model, &auth, &model.reasoning);
+        manager.memory.last_selection = Some(crate::model_memory::LastSelection {
+            profile: profile_id.clone(),
+            scope,
+        });
+        manager.persist_memory();
+        let mut restarted = fixture.management();
+        assert_eq!(
+            restarted.selection(None).unwrap().unwrap().profile_name,
+            *profile_id
+        );
+        document
+            .models
+            .services
+            .get_mut(&id)
+            .unwrap()
+            .vertex
+            .as_mut()
+            .unwrap()
+            .location = "us-central1".into();
+        restarted.save_document(&document).unwrap();
+        assert!(restarted.selection(None).unwrap().is_none());
+    }
+
+    #[test]
+    fn vertex_key_settings_rotate_only_the_exact_protected_instance() {
+        let fixture = Fixture::new(Some("{}"));
+        let mut manager = fixture.management();
+        let credentials = FakeCredentials::default();
+        let base = ServiceSettings {
+            display_name: Some("Vertex fixtures".into()),
+            visible: true,
+            backend: crate::app_config::ServiceBackend::GoogleVertex,
+            base_url: String::new(),
+            auth: Authentication::LocalCredential {
+                reference: "draft".into(),
+            },
+            extra_body: serde_json::json!({}),
+            reasoning: None,
+            vertex: None,
+        };
+        let mut adc = base.clone();
+        adc.auth = Authentication::GoogleAdc;
+        adc.vertex = Some(crate::app_config::VertexSettings {
+            project: "fixture-project".into(),
+            location: "global".into(),
+        });
+        let save = |manager: &mut ModelManagement,
+                    id,
+                    service,
+                    secret: Option<&str>,
+                    model,
+                    confirm_shared| {
+            manager.execute_with_credentials(
+                Command::SaveProvider(Box::new(ProviderEdit {
+                    service: ServiceEdit {
+                        expected_version: manager.snapshot.version(),
+                        id,
+                        service,
+                        secret: secret.map(str::to_owned),
+                        confirm_shared,
+                    },
+                    model,
+                })),
+                &credentials,
+            )
+        };
+        let template: ConfigFile =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        let mut profile = template.models.profiles["strata"].clone();
+        profile.model = "gemini-fixture".into();
+        profile.protocol = "gemini_generate_content".into();
+        profile.reasoning = codebase_agent::ReasoningPolicy::ServiceDefault;
+        save(&mut manager, None, adc.clone(), None, None, false).unwrap();
+        save(
+            &mut manager,
+            None,
+            base.clone(),
+            Some("fake-key-old"),
+            Some((None, profile)),
+            false,
+        )
+        .unwrap();
+        let doc = manager.document().unwrap();
+        assert!(doc.models.default_profile.is_none());
+        let model_id = doc.models.profiles.keys().next().unwrap().clone();
+        let id = doc.models.profiles[&model_id].service.clone();
+        let adc_id = doc
+            .models
+            .services
+            .keys()
+            .find(|k| **k != id)
+            .unwrap()
+            .clone();
+        let old = doc.models.services[&id].clone();
+        assert!(matches!(old.auth, Authentication::LocalCredential { .. }));
+        assert_eq!(credentials.0.borrow().len(), 1);
+        let selected = manager.selection(Some(&model_id)).unwrap().unwrap();
+        let first = selected
+            .model_config_with_credentials(&credentials)
+            .unwrap();
+        assert!(!format!("{first:?}").contains("fake-key-old"));
+        assert!(
+            save(
+                &mut manager,
+                Some(id.clone()),
+                adc.clone(),
+                None,
+                None,
+                true
+            )
+            .is_err()
+        );
+        assert!(
+            save(
+                &mut manager,
+                Some(adc_id.clone()),
+                base.clone(),
+                Some("must-not-write"),
+                None,
+                true
+            )
+            .is_err()
+        );
+        assert!(
+            save(
+                &mut manager,
+                Some(id.clone()),
+                old.clone(),
+                Some("must-not-write"),
+                None,
+                false
+            )
+            .is_err()
+        );
+        assert_eq!(credentials.0.borrow().len(), 1);
+        save(
+            &mut manager,
+            Some(id.clone()),
+            old,
+            Some("fake-key-new"),
+            None,
+            true,
+        )
+        .unwrap();
+        let next_doc = manager.document().unwrap();
+        assert!(next_doc.models.services[&adc_id] == adc);
+        assert_eq!(next_doc.models.profiles[&model_id].service, id);
+        let selected = manager.selection(Some(&model_id)).unwrap().unwrap();
+        let next = selected
+            .model_config_with_credentials(&credentials)
+            .unwrap();
+        assert_ne!(next, first);
+        let stored = serde_json::to_string(&next_doc).unwrap();
+        assert!(!stored.contains("fake-key") && !stored.contains("must-not-write"));
+        let Authentication::LocalCredential { reference } = &next_doc.models.services[&id].auth
+        else {
+            panic!("protected reference")
+        };
+        assert_eq!(
+            credentials.read(reference).unwrap().as_deref(),
+            Some("fake-key-new")
+        );
+        assert!(
+            manager.catalog_job.is_none()
+                && manager.background_catalogs.is_empty()
+                && manager.draft_probe.is_none()
+        );
+        manager
+            .execute_with_credentials(
+                Command::DisconnectService {
+                    service: id.clone(),
+                },
+                &credentials,
+            )
+            .unwrap();
+        let after = manager.document().unwrap();
+        assert!(!after.models.services.contains_key(&id));
+        assert!(!after.models.profiles.contains_key(&model_id));
+        assert!(after.models.services[&adc_id] == adc);
+    }
+
     #[test]
     fn local_sdk_detach_removes_only_target_profiles_and_preserves_shared_credential() {
         let mut document: ConfigFile =

@@ -118,5 +118,9 @@ notices.push(
   "=== models.dev (offline official OpenAI model facts) ===\n" +
     (await readFile("../third_party/models-dev/LICENSE", "utf8")),
 );
+notices.push(
+  "=== Google Cloud authentication (Rust sidecar) ===\n" +
+    (await readFile("../licenses/google-cloud-auth/LICENSES.txt", "utf8")),
+);
 await writeFile("dist/THIRD-PARTY-NOTICES.txt", notices.join("\n\n"));
 await writeFile("dist/renderer/index.html", html);

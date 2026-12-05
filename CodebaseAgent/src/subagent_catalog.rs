@@ -388,6 +388,7 @@ mod protocol {
         serializer.serialize_str(match value {
             ModelProtocol::ChatCompletions => "chat_completions",
             ModelProtocol::Responses => "responses",
+            ModelProtocol::GeminiGenerateContent => "gemini_generate_content",
         })
     }
     pub fn deserialize<'de, D: serde::Deserializer<'de>>(
@@ -396,6 +397,7 @@ mod protocol {
         match String::deserialize(deserializer)?.as_str() {
             "chat_completions" => Ok(ModelProtocol::ChatCompletions),
             "responses" => Ok(ModelProtocol::Responses),
+            "gemini_generate_content" => Ok(ModelProtocol::GeminiGenerateContent),
             _ => Err(serde::de::Error::custom("invalid model protocol")),
         }
     }

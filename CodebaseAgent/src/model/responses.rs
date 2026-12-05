@@ -369,6 +369,7 @@ fn project_response(response: &Value) -> Result<ModelSample, ModelError> {
             reasoning: None,
             text: assistant_text,
             responses: None,
+            gemini: None,
             process_messages,
         },
         text,

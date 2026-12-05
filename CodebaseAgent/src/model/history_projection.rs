@@ -94,25 +94,22 @@ fn project_with_rules(
             ));
         }
         let saved = if let Some(state) = entry.assistant_state() {
-            state.validate_responses_fields().map_err(invalid)?;
-            if let Some(saved) = &state.responses {
-                match entry {
-                    HistoryEntry::FunctionCallBatch(batch) => {
-                        saved.validate_calls(batch.calls().iter().map(|call| {
-                            (
-                                call.provider_call_id().as_str(),
-                                call.tool_name(),
-                                call.arguments(),
-                            )
-                        }))
-                    }
-                    HistoryEntry::AssistantMessageWithState { content, .. } => {
-                        saved.validate_final(content)
-                    }
-                    _ => Err("native state on unsupported History entry"),
+            match entry {
+                HistoryEntry::FunctionCallBatch(batch) => {
+                    state.validate_calls(batch.calls().iter().map(|call| {
+                        (
+                            call.provider_call_id().as_str(),
+                            call.tool_name(),
+                            call.arguments(),
+                        )
+                    }))
                 }
-                .map_err(invalid)?;
+                HistoryEntry::AssistantMessageWithState { content, .. } => {
+                    state.validate_final(content)
+                }
+                _ => Err("native state on unsupported History entry"),
             }
+            .map_err(invalid)?;
             state.responses.as_ref()
         } else {
             None
@@ -272,7 +269,13 @@ fn project_with_rules(
                 if let Some(reasoning) = &batch.assistant_state().reasoning {
                     parts.push(Part::Reasoning(reasoning.content.clone()));
                 }
-                if let Some(text) = &batch.assistant_state().text {
+                let state = batch.assistant_state();
+                if let Some(native) = &state.gemini {
+                    let text = native.text();
+                    if !text.is_empty() {
+                        parts.push(Part::Text(text));
+                    }
+                } else if let Some(text) = &state.text {
                     parts.push(Part::Text(text.clone()));
                 }
                 for call in batch.calls() {

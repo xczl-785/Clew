@@ -127,6 +127,11 @@ impl TitleTasks {
         answer: &str,
     ) {
         self.poll();
+        if !config.can_reopen_captured_identity() {
+            // Keep the local fallback title. A standard ADC chain other than
+            // an exact captured profile might now resolve different credentials.
+            return;
+        }
         // Bounded across rapidly created conversations. Skipping auxiliary work
         // never prevents submission of the user's next task.
         if self.pending.len() >= 4 {

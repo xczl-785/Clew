@@ -2,6 +2,74 @@
 import { tr, translate } from "./i18n";
 
 const copy: Record<string, readonly [string, string]> = {
+  "找不到或无法读取标准 Google ADC。请先配置应用默认凭据；仅登录 gcloud 账号不等于设置 ADC。":
+    [
+      "Standard Google ADC could not be found or read. Set up Application Default Credentials first; signing in to gcloud alone does not set up ADC.",
+      "找不到或無法讀取標準 Google ADC。請先設定應用程式預設憑據；只登入 gcloud 帳號不等於設定 ADC。",
+    ],
+  "标准 Google ADC 的格式或必需信息无效。请修复或重建标准 ADC 后再发送。": [
+    "Standard Google ADC has an invalid format or missing required information. Repair or recreate ADC before sending again.",
+    "標準 Google ADC 的格式或必要資訊無效。請修復或重建標準 ADC 後再傳送。",
+  ],
+  "当前 ADC 凭据类型不受支持。请按 Google 指南配置支持的标准 ADC。": [
+    "This ADC credential type is not supported. Set up a supported standard ADC source using Google’s guide.",
+    "目前的 ADC 憑據類型不受支援。請依 Google 指南設定受支援的標準 ADC。",
+  ],
+  "无法用标准 Google ADC 获取访问令牌。请检查 ADC 授权或重新配置标准 ADC。": [
+    "Could not get an access token using standard Google ADC. Check or renew standard ADC authorization.",
+    "無法以標準 Google ADC 取得存取權杖。請檢查 ADC 授權或重新設定標準 ADC。",
+  ],
+  "暂时无法取得 Google ADC 令牌。请检查网络，稍后再发送；这不等于凭据失效。": [
+    "A Google ADC token was temporarily unavailable. Check the network and try later; this does not mean the credentials are invalid.",
+    "暫時無法取得 Google ADC 權杖。請檢查網路，稍後再傳送；這不等於憑據失效。",
+  ],
+  "未能准备 Vertex AI 请求凭据，本次生成请求未发送。": [
+    "Could not prepare Vertex AI request credentials. The generation request was not sent.",
+    "未能準備 Vertex AI 請求憑據，本次生成請求未傳送。",
+  ],
+  "未能取得本轮认证状态。请检查本轮已有结果后再继续。": [
+    "Authentication state for this turn was unavailable. Check this turn’s existing results before continuing.",
+    "未能取得本輪認證狀態。請檢查本輪既有結果後再繼續。",
+  ],
+
+  "Google 未接受当前凭据。请检查此接入的密钥或标准 ADC，再重新发送。": [
+    "Google did not accept these credentials. Check this connection’s key or standard ADC before sending again.",
+    "Google 未接受目前憑據。請檢查此接入的金鑰或標準 ADC，再重新傳送。",
+  ],
+  "Google 拒绝访问此资源。请检查此接入的项目与 IAM 权限。": [
+    "Google denied resource access. Check this connection’s project and IAM permissions.",
+    "Google 拒絕存取此資源。請檢查此接入的專案與 IAM 權限。",
+  ],
+  "当前 Google 项目尚未启用所需 API。请核对此接入的项目配置。": [
+    "The required API is not enabled in this Google project. Check this connection’s project.",
+    "目前 Google 專案尚未啟用所需 API。請核對此接入的專案設定。",
+  ],
+  "Google 项目或计费资格不满足此次请求。请核对该项目，不必盲目更换密钥。": [
+    "The Google project or billing eligibility does not meet this request. Check the project; changing keys may not help.",
+    "Google 專案或計費資格不符合此次請求。請核對該專案，不必盲目更換金鑰。",
+  ],
+  "Google 未找到所选模型或位置。请核对此接入的模型 ID 与位置。": [
+    "Google could not find the selected model or location. Check this connection’s model ID and location.",
+    "Google 未找到所選模型或位置。請核對此接入的模型 ID 與位置。",
+  ],
+  "Google 暂时限制了请求或可用资源。请稍后重试；这不等同于凭据失效。": [
+    "Google temporarily limited requests or available resources. Try later; this does not mean the credential is invalid.",
+    "Google 暫時限制了請求或可用資源。請稍後重試；這不等同於憑據失效。",
+  ],
+  "Google 未接受请求格式。可能涉及协议或签名续接；请保留错误信息，不必更换凭据。":
+    [
+      "Google did not accept the request format. This may involve protocol or signature replay; retain this error rather than replacing credentials.",
+      "Google 未接受請求格式。可能涉及協定或簽章續接；請保留錯誤資訊，不必更換憑據。",
+    ],
+  "Google 未提供可接受的回复，本轮未完成。请检查输入；未将空回复视为成功。": [
+    "Google did not provide an acceptable response. The turn is incomplete; check the input. An empty reply was not treated as success.",
+    "Google 未提供可接受的回覆，本輪未完成。請檢查輸入；未將空回覆視為成功。",
+  ],
+  "Google 回复未完整结束，本轮未完成。已有工具结果保留，不会自动重做。": [
+    "The Google response did not finish completely. Existing tool results are preserved and will not be replayed automatically.",
+    "Google 回覆未完整結束，本輪未完成。既有工具結果保留，不會自動重做。",
+  ],
+  检查此模型的接入: ["Review this model’s connection", "檢查此模型的接入"],
   等待审批: ["Awaiting approval", "等待審批"],
   正在收尾: ["Finishing", "正在收尾"],
   正在压缩上下文: ["Compacting context", "正在壓縮上下文"],

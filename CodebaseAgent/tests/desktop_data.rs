@@ -2643,3 +2643,348 @@ fn desktop_catalog_read_timeout_is_not_an_authentication_failure() {
     assert_eq!(fs::read(c.root.config_path()).unwrap(), before);
     worker.join().unwrap();
 }
+
+#[test]
+fn gemini_developer_setup_is_local_explicit_and_service_scoped() {
+    let c = Case::new();
+    let first = c.call(json!({"op":"modelSettings"}), true);
+    assert!(
+        first["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["backend"] == "gemini_developer")
+    );
+    let draft = json!({"backend":"gemini_developer","serviceName":"Gemini fixture","auth":{"kind":"environment","variable":"CBA_GEMINI_FIXTURE_KEY"}});
+    let saved = c.call(
+        json!({"op":"saveModelService","version":first["version"],"draft":draft}),
+        true,
+    );
+    let id = saved["savedServiceId"].as_str().unwrap();
+    assert!(saved["profiles"].as_array().unwrap().is_empty());
+    assert!(saved["defaultProfile"].is_null());
+    let service = &saved["services"][0];
+    assert_eq!(
+        service["baseUrl"],
+        "https://generativelanguage.googleapis.com/v1beta/"
+    );
+    assert_eq!(service["credentialStatus"], "env_missing");
+    assert!(!service["modelSuggestions"].as_array().unwrap().is_empty());
+    let suggestion = service["modelSuggestions"][0]["id"].clone();
+    assert!(
+        service["modelSuggestions"][0]["sourceUrl"]
+            .as_str()
+            .unwrap()
+            .starts_with("https://")
+    );
+    let added = c.call(json!({"op":"saveModelSetup","version":saved["version"],"draft":{
+        "serviceId":id,"model":suggestion,"protocol":"gemini_generate_content","auth":{"kind":"keep"}
+    }}), true);
+    assert_eq!(added["profiles"][0]["protocol"], "gemini_generate_content");
+    assert!(added["defaultProfile"].is_null());
+    assert_eq!(added["services"][0]["probeAvailable"], false);
+    let probe = c.call(
+        json!({"op":"probeModel","version":added["version"],"profileId":added["savedProfileId"]}),
+        false,
+    );
+    assert_eq!(probe["error"]["code"], "probe_destination");
+    let cold = c.call(json!({"op":"modelSettings"}), true);
+    assert_eq!(cold["profiles"], added["profiles"]);
+    // No key exists. Save/list/reopen still finish locally, no remote check.
+    let other = c.call(
+        json!({"op":"saveModelService","version":cold["version"],"draft":draft}),
+        true,
+    );
+    assert_ne!(other["savedServiceId"], id);
+    let removed = c.call(json!({"op":"modelServiceAction","version":other["version"],"serviceId":id,"action":"disconnect"}), true);
+    assert_eq!(removed["services"].as_array().unwrap().len(), 1);
+    assert_eq!(removed["services"][0]["id"], other["savedServiceId"]);
+    assert!(removed["profiles"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn gemini_setup_rejects_cross_protocol_endpoint_and_identity_injection_without_write() {
+    let c = Case::new();
+    let first = c.call(json!({"op":"modelSettings"}), true);
+    for patch in [
+        json!({"baseUrl":"https://example.invalid/steal"}),
+        json!({"protocol":"responses"}),
+        json!({"model":"../other"}),
+        json!({"auth":{"kind":"google_adc"}}),
+        json!({"vertex":{"project":"other","location":"global"}}),
+        json!({"reasoningLevels":["high"]}),
+    ] {
+        let mut draft = json!({"backend":"gemini_developer","model":"gemini-2.5-flash","protocol":"gemini_generate_content","auth":{"kind":"environment","variable":"CBA_GEMINI_FIXTURE_KEY"}});
+        draft
+            .as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        let rejected = c.call(
+            json!({"op":"saveModelSetup","version":first["version"],"draft":draft}),
+            false,
+        );
+        assert_eq!(rejected["error"]["code"], "invalid_model_setup");
+    }
+    assert!(!c.root.config_path().exists());
+}
+
+#[test]
+fn google_vertex_setup_is_local_and_disconnects_only_the_selected_instance() {
+    let c = Case::new();
+    // Reject any accidental HTTP call without touching Google. A malformed
+    // synthetic ADC file must not become a setup failure or a false success
+    // claim for the ordinary model request.
+    let trap = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    trap.set_nonblocking(true).unwrap();
+    let addr = trap.local_addr().unwrap().to_string();
+    let proxy = format!("http://{addr}");
+    let adc = c.dir.join("synthetic-adc.json");
+    let adc_bytes = b"setup must not alter this fixture";
+    fs::write(&adc, adc_bytes).unwrap();
+    let env = [
+        ("HTTPS_PROXY", proxy.as_str()),
+        ("HTTP_PROXY", proxy.as_str()),
+        ("GOOGLE_APPLICATION_CREDENTIALS", adc.to_str().unwrap()),
+        ("GCE_METADATA_HOST", addr.as_str()),
+    ];
+    let call = |request, success| c.call_with_env(request, success, &env);
+    let first = call(json!({"op":"modelSettings"}), true);
+    let vertex = first["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["backend"] == "google_vertex")
+        .expect("standalone configuration exposes Vertex");
+    assert_eq!(vertex["authKind"], "google_adc");
+    assert_eq!(vertex["catalogAvailable"], false);
+    assert_eq!(vertex["protocols"], json!(["gemini_generate_content"]));
+    let draft = json!({
+        "backend":"google_vertex","serviceName":"Shared display label",
+        "vertex":{"project":"test-project","location":"global"},"auth":{"kind":"google_adc"}
+    });
+    let saved = call(
+        json!({"op":"saveModelService","version":first["version"],"draft":draft}),
+        true,
+    );
+    let id = saved["savedServiceId"].as_str().unwrap();
+    let service = &saved["services"][0];
+    assert_eq!(service["vertex"], draft["vertex"]);
+    assert_eq!(service["authKind"], "google_adc");
+    assert_eq!(service["credentialStatus"], "adc_configured");
+    assert_eq!(service["catalogAvailable"], false);
+    assert_eq!(service["probeAvailable"], false);
+    assert!(service["catalogAt"].is_null());
+    assert!(saved["profiles"].as_array().unwrap().is_empty());
+    assert!(saved["defaultProfile"].is_null());
+    let suggestion = &service["modelSuggestions"][0];
+    assert!(
+        suggestion["sourceUrl"]
+            .as_str()
+            .unwrap()
+            .starts_with("https://docs.cloud.google.com/")
+    );
+    let added = call(
+        json!({"op":"saveModelSetup","version":saved["version"],"draft":{
+            "serviceId":id,"model":suggestion["id"],"protocol":"gemini_generate_content","auth":{"kind":"keep"}
+        }}),
+        true,
+    );
+    let profile = &added["savedProfileId"];
+    assert_eq!(added["profiles"][0]["credentialStatus"], "adc_configured");
+    assert!(added["defaultProfile"].is_null());
+    assert!(call(json!({"op":"settings","repo":c.repo}), true)["workingModel"].is_null());
+    assert_eq!(
+        call(
+            json!({"op":"probeModel","version":added["version"],"profileId":profile}),
+            false
+        )["error"]["code"],
+        "probe_destination"
+    );
+    assert_eq!(
+        call(
+            json!({"op":"modelServiceAction","version":added["version"],"serviceId":id,"action":"refresh"}),
+            false
+        )["error"]["code"],
+        "catalog_not_available"
+    );
+
+    let picked = call(
+        json!({"op":"saveModelSetup","version":added["version"],"draft":{
+            "serviceId":id,"profileId":profile,"makeDefault":true,"model":suggestion["id"],
+            "protocol":"gemini_generate_content","auth":{"kind":"keep"}
+        }}),
+        true,
+    );
+    assert_eq!(picked["defaultProfile"], *profile);
+    assert_eq!(
+        call(json!({"op":"settings","repo":c.repo}), true)["workingModel"]["profile"],
+        *profile
+    );
+    let changed = call(
+        json!({"op":"saveModelService","version":picked["version"],"draft":{
+            "serviceId":id,"vertex":{"project":"123456789","location":"us-central1"},"auth":{"kind":"keep"},"confirmShared":true
+        }}),
+        true,
+    );
+    assert_eq!(
+        changed["services"][0]["vertex"],
+        json!({"project":"123456789","location":"us-central1"})
+    );
+    assert_eq!(changed["defaultProfile"], *profile);
+
+    let other = call(
+        json!({"op":"saveModelService","version":changed["version"],"draft":draft}),
+        true,
+    );
+    let other_id = other["savedServiceId"].as_str().unwrap();
+    assert_ne!(id, other_id);
+    let other_model = call(
+        json!({"op":"saveModelSetup","version":other["version"],"draft":{
+            "serviceId":other_id,"model":"future-vertex-model","protocol":"gemini_generate_content","auth":{"kind":"keep"}
+        }}),
+        true,
+    );
+    let cold = call(json!({"op":"modelSettings"}), true);
+    assert_eq!(cold["profiles"], other_model["profiles"]);
+    let cat = c.cat();
+    let thread = cat.create("vertex-history").unwrap();
+    let path = thread.path().to_owned();
+    append_rows(&path, "vertex-history");
+    drop(thread);
+    let history = fs::read(&path).unwrap();
+
+    let removed = call(
+        json!({"op":"modelServiceAction","version":cold["version"],"serviceId":id,"action":"disconnect"}),
+        true,
+    );
+    assert_eq!(removed["services"].as_array().unwrap().len(), 1);
+    assert_eq!(removed["services"][0]["id"], other_id);
+    assert_eq!(removed["profiles"].as_array().unwrap().len(), 1);
+    assert_eq!(removed["profiles"][0]["id"], other_model["savedProfileId"]);
+    assert!(removed["defaultProfile"].is_null());
+    assert_eq!(
+        call(
+            json!({"op":"saveModelSetup","version":cold["version"],"draft":{
+                "serviceId":id,"model":"late-model","protocol":"gemini_generate_content","auth":{"kind":"keep"}
+            }}),
+            false
+        )["error"]["code"],
+        "version_conflict"
+    );
+    assert_eq!(
+        call(json!({"op":"modelSettings"}), true)["profiles"],
+        removed["profiles"]
+    );
+    assert_eq!(fs::read(path).unwrap(), history);
+    assert_eq!(fs::read(adc).unwrap(), adc_bytes);
+    assert!(matches!(trap.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+}
+
+#[test]
+fn google_vertex_setup_rejects_incompatible_auth_protocol_and_unsafe_route_without_write() {
+    let c = Case::new();
+    let first = c.call(json!({"op":"modelSettings"}), true);
+    for patch in [
+        json!({"baseUrl":"https://example.invalid/steal"}),
+        json!({"vertex":null}),
+        json!({"vertex":{"project":"../other","location":"global"}}),
+        json!({"vertex":{"project":"fixture-project","location":"global.invalid"}}),
+        json!({"auth":{"kind":"environment","variable":"FIXTURE_KEY"}}),
+        json!({"auth":{"kind":"none"}}),
+        json!({"protocol":"chat_completions"}),
+    ] {
+        let mut draft = json!({
+            "backend":"google_vertex","vertex":{"project":"fixture-project","location":"global"},
+            "model":"fixture-google-native","protocol":"gemini_generate_content","auth":{"kind":"google_adc"}
+        });
+        draft
+            .as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        let rejected = c.call(
+            json!({"op":"saveModelSetup","version":first["version"],"draft":draft}),
+            false,
+        );
+        assert_eq!(rejected["error"]["code"], "invalid_model_setup");
+    }
+    assert!(!c.root.config_path().exists());
+}
+
+#[test]
+fn vertex_api_key_saves_and_reopens_without_project_location_probe_or_network() {
+    let c = Case::new();
+    let trap = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let proxy = format!("http://{}", trap.local_addr().unwrap());
+    let env = [
+        (
+            "CBA_VERTEX_TEST_AUTHORIZATION_KEY",
+            "fixture-vertex-not-a-real-key",
+        ),
+        ("HTTPS_PROXY", proxy.as_str()),
+        ("https_proxy", proxy.as_str()),
+        ("GCE_METADATA_HOST", "127.0.0.1:9"),
+    ];
+    let call = |request, success| c.call_with_env(request, success, &env);
+    let before = call(json!({"op":"modelSettings"}), true);
+    let saved = call(
+        json!({"op":"saveModelService","version":before["version"],"draft":{
+            "backend":"google_vertex","serviceName":"Vertex Key fixture",
+            "auth":{"kind":"environment","variable":"CBA_VERTEX_TEST_AUTHORIZATION_KEY"}
+        }}),
+        true,
+    );
+    let id = saved["savedServiceId"].as_str().unwrap();
+    assert!(saved["profiles"].as_array().unwrap().is_empty());
+    assert!(saved["defaultProfile"].is_null());
+    let service = &saved["services"][0];
+    assert_eq!(service["authKind"], "environment");
+    assert!(service["vertex"].is_null());
+    assert_eq!(service["catalogAvailable"], false);
+    assert_eq!(service["probeAvailable"], false);
+    assert!(!service["modelSuggestions"].as_array().unwrap().is_empty());
+    let model = call(
+        json!({"op":"saveModelSetup","version":saved["version"],"draft":{
+            "serviceId":id,"model":"gemini-fixture","protocol":"gemini_generate_content",
+            "auth":{"kind":"keep"}
+        }}),
+        true,
+    );
+    assert_eq!(model["profiles"][0]["service"], id);
+    assert!(model["defaultProfile"].is_null());
+    let reopened = call(json!({"op":"modelSettings"}), true);
+    assert_eq!(reopened["profiles"], model["profiles"]);
+    let serialized = fs::read(c.root.config_path()).unwrap();
+    assert!(!String::from_utf8_lossy(&serialized).contains("fixture-vertex-not-a-real-key"));
+    let rejected = call(
+        json!({"op":"saveModelService","version":reopened["version"],"draft":{
+            "serviceId":id, "auth":{"kind":"google_adc"},
+            "vertex":{"project":"fixture-project","location":"global"},"confirmShared":true
+        }}),
+        false,
+    );
+    assert_eq!(rejected["error"]["code"], "invalid_model_setup");
+    assert_eq!(fs::read(c.root.config_path()).unwrap(), serialized);
+    let refreshed = call(
+        json!({"op":"modelServiceAction","version":reopened["version"],"serviceId":id,
+        "action":"refresh"}),
+        false,
+    );
+    assert_eq!(refreshed["error"]["code"], "catalog_not_available");
+    let probed = call(
+        json!({"op":"probeModel","version":reopened["version"],"profileId":model["savedProfileId"]}),
+        false,
+    );
+    assert_eq!(probed["error"]["code"], "probe_destination");
+    let detached = call(
+        json!({"op":"modelServiceAction","version":reopened["version"],"serviceId":id,
+        "action":"disconnect"}),
+        true,
+    );
+    assert!(detached["services"].as_array().unwrap().is_empty());
+    assert!(detached["profiles"].as_array().unwrap().is_empty());
+    trap.set_nonblocking(true).unwrap();
+    assert_eq!(
+        trap.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}

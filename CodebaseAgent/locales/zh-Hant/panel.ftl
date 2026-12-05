@@ -183,3 +183,19 @@ provider-delete-title = 中斷服務
 provider-delete-hint = Enter 確認中斷 · Esc 取消
 provider-key-cleared = 儲存時將清除已有認證綁定；空金鑰請求不傳送認證。
 provider-hidden = 已隱藏
+
+provider-vertex-required = 請輸入資源專案 ID 與位置。
+provider-vertex-project = 資源專案 ID
+provider-vertex-location = 位置（預設 global）
+provider-google-model = 模型 ID（可選；儲存後也可新增）
+provider-google-local-save = 僅本機儲存。填寫官方模型 ID 可註冊，不自動選為預設。
+provider-google-reference = 官方參考：{ $model } · { $url } · 不代表存取權限
+provider-google-hint = Tab 切欄位 · Enter 本機儲存 · F5 明確讀取 Developer 目錄 · Esc 返回
+provider-vertex-hint = Tab 切欄位 · Enter 本機儲存 · Esc 返回
+provider-vertex-local-save = 使用標準 Google ADC；儲存不會驗證存取權限，也不會變更憑據。
+provider-vertex-disconnect = 不會刪除本機 Google ADC。
+
+provider-vertex-auth = 驗證方式（←/→ 切換；儲存後固定）
+provider-vertex-auth-adc = Google ADC
+provider-vertex-auth-key = API Key
+provider-vertex-key-local-save = 使用 Console 中綁定服務帳戶的 Key；僅本機儲存，/models 選擇模型。

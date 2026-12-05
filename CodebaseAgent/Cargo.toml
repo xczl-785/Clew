@@ -23,6 +23,8 @@ cssparser = "=0.38.0"
 flate2 = "=1.1.10"
 futures = "0.3"
 genai = "0.6"
+google-cloud-auth = { version = "=1.19.0", default-features = false, features = ["default-rustls-provider"] }
+http = "1"
 hyper-util = { version = "0.1.20", default-features = false, features = ["client-proxy"] }
 html5ever = "=0.40.1"
 ignore = "0.4"

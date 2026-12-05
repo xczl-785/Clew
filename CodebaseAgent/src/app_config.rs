@@ -178,6 +178,15 @@ pub(crate) struct ServiceSettings {
     pub extra_body: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<codebase_agent::ReasoningDeclaration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vertex: Option<VertexSettings>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct VertexSettings {
+    pub project: String,
+    pub location: String,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -194,8 +203,13 @@ pub(crate) enum ServiceBackend {
     KimiSdk,
     GlmSdk,
     MinimaxSdk,
+    GeminiDeveloper,
+    GoogleVertex,
 }
 impl ServiceBackend {
+    pub fn is_google(self) -> bool {
+        matches!(self, Self::GeminiDeveloper | Self::GoogleVertex)
+    }
     pub fn is_custom(&self) -> bool {
         *self == Self::Custom
     }
@@ -211,12 +225,14 @@ impl ServiceBackend {
             Self::KimiSdk => "Kimi SDK",
             Self::GlmSdk => "GLM SDK",
             Self::MinimaxSdk => "MiniMax SDK",
+            Self::GeminiDeveloper => "Gemini Developer API",
+            Self::GoogleVertex => "Google Vertex AI",
         }
     }
     pub fn provider(self) -> Option<codebase_agent::SdkProvider> {
         match self {
             Self::OpenaiSdk => Some(codebase_agent::SdkProvider::OpenAI),
-            Self::Custom | Self::ChatgptSiwc => None,
+            Self::Custom | Self::ChatgptSiwc | Self::GeminiDeveloper | Self::GoogleVertex => None,
             Self::DeepseekSdk => Some(codebase_agent::SdkProvider::DeepSeek),
             Self::MimoApiSdk => Some(codebase_agent::SdkProvider::MimoApi),
             Self::MimoTokenPlanSdk => Some(codebase_agent::SdkProvider::MimoTokenPlan),
@@ -228,15 +244,30 @@ impl ServiceBackend {
     }
 }
 impl ServiceSettings {
+    // A key can be rotated (or changed to an explicit environment source)
+    // within its service. ADC is a different sign-in method with its own ID.
+    pub fn changes_vertex_auth_method(&self, proposed: &Self) -> bool {
+        self.backend == ServiceBackend::GoogleVertex
+            && proposed.backend == ServiceBackend::GoogleVertex
+            && (matches!(self.auth, Authentication::GoogleAdc)
+                != matches!(proposed.auth, Authentication::GoogleAdc))
+    }
+
     pub fn resolve_auth_text(
         &self,
         credentials: &impl crate::credentials::CredentialStore,
     ) -> Result<codebase_agent::ModelAuth, Text> {
         match &self.auth {
+            Authentication::GoogleAdc => {
+                Err("Google ADC is resolved only for a model request".into())
+            }
             Authentication::SiwcAccount { .. } => {
                 Err(messages::config_account_request_auth().into())
             }
-            Authentication::None if self.backend.provider().is_some() => {
+            Authentication::None
+                if self.backend.provider().is_some()
+                    || self.backend == ServiceBackend::GeminiDeveloper =>
+            {
                 Err(messages::config_sdk_key(self.backend.label()).into())
             }
             Authentication::None => Ok(codebase_agent::ModelAuth::None),
@@ -254,6 +285,12 @@ impl ServiceSettings {
         }
     }
     pub fn effective_url(&self) -> &str {
+        if self.backend == ServiceBackend::GeminiDeveloper {
+            return "https://generativelanguage.googleapis.com/v1beta/";
+        }
+        if self.backend == ServiceBackend::GoogleVertex {
+            return "https://aiplatform.googleapis.com/v1/";
+        }
         if self.backend == ServiceBackend::ChatgptSiwc {
             return "https://api.openai.com/v1/";
         }
@@ -267,6 +304,16 @@ impl ServiceSettings {
     }
 }
 
+pub(crate) fn valid_google_resource(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 256
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        && value != "."
+        && value != ".."
+}
+
 fn empty_body() -> Value {
     json!({})
 }
@@ -276,6 +323,7 @@ fn empty_body() -> Value {
 pub(crate) enum Authentication {
     #[default]
     None,
+    GoogleAdc,
     SiwcAccount {
         registration: String,
     },
@@ -484,6 +532,7 @@ impl ResolvedModel {
             && self.protocol == other.protocol
             && self.reasoning == other.reasoning
             && self.service.reasoning == other.service.reasoning
+            && self.service.vertex == other.service.vertex
             && self.service.backend == other.service.backend
             && self.service.effective_url() == other.service.effective_url()
             && self.service.auth == other.service.auth
@@ -517,8 +566,13 @@ impl ResolvedModel {
         credentials: &impl crate::credentials::CredentialStore,
     ) -> Result<codebase_agent::ModelAuth, Text> {
         match &self.service.auth {
-            Authentication::SiwcAccount { .. } => Err(messages::config_dynamic_auth().into()),
-            Authentication::None if self.backend().provider().is_some() => {
+            Authentication::SiwcAccount { .. } | Authentication::GoogleAdc => {
+                Err(messages::config_dynamic_auth().into())
+            }
+            Authentication::None
+                if self.backend().provider().is_some()
+                    || self.backend() == ServiceBackend::GeminiDeveloper =>
+            {
                 Err(messages::config_sdk_key(&self.service_id).into())
             }
             Authentication::None => Ok(codebase_agent::ModelAuth::None),
@@ -584,6 +638,59 @@ impl ResolvedModel {
                 Duration::from_secs(self.read_timeout_seconds),
             )
             .map(codebase_agent::ProductionModelConfig::Siwc)
+            .map_err(|error| Text::from(messages::config_model_invalid(error)));
+        }
+        if self.backend() == ServiceBackend::GeminiDeveloper {
+            let codebase_agent::ModelAuth::Bearer(key) = self.resolve_auth_text(credentials)?
+            else {
+                return Err(messages::config_sdk_key(&self.service_id).into());
+            };
+            return codebase_agent::GeminiProviderConfig::developer(
+                &self.service_id,
+                &self.model,
+                key,
+                Duration::from_secs(self.connect_timeout_seconds),
+                Duration::from_secs(self.read_timeout_seconds),
+                self.max_output_tokens,
+            )
+            .map(codebase_agent::ProductionModelConfig::Gemini)
+            .map_err(|error| Text::from(messages::config_model_invalid(error)));
+        }
+        if self.backend() == ServiceBackend::GoogleVertex {
+            if matches!(
+                self.service.auth,
+                Authentication::LocalCredential { .. } | Authentication::BearerEnv { .. }
+            ) {
+                let codebase_agent::ModelAuth::Bearer(key) = self.resolve_auth_text(credentials)?
+                else {
+                    return Err(messages::config_sdk_key(&self.service_id).into());
+                };
+                return codebase_agent::GeminiProviderConfig::vertex_api_key(
+                    &self.service_id,
+                    &self.model,
+                    key,
+                    Duration::from_secs(self.connect_timeout_seconds),
+                    Duration::from_secs(self.read_timeout_seconds),
+                    self.max_output_tokens,
+                )
+                .map(codebase_agent::ProductionModelConfig::Gemini)
+                .map_err(|error| Text::from(messages::config_model_invalid(error)));
+            }
+            let location = self.service.vertex.as_ref().ok_or_else(|| {
+                Text::from(messages::config_model_invalid(
+                    "missing Vertex project or location",
+                ))
+            })?;
+            return codebase_agent::GeminiProviderConfig::vertex(
+                &self.service_id,
+                &self.model,
+                &location.project,
+                &location.location,
+                Duration::from_secs(self.connect_timeout_seconds),
+                Duration::from_secs(self.read_timeout_seconds),
+                self.max_output_tokens,
+            )
+            .map(codebase_agent::ProductionModelConfig::Gemini)
             .map_err(|error| Text::from(messages::config_model_invalid(error)));
         }
         let auth = self.resolve_auth_text(credentials)?;
@@ -755,6 +862,44 @@ impl AppConfig {
             return Err(messages::config_tools_capacity().into());
         }
         for (name, service) in &file.models.services {
+            if service.backend.is_google() {
+                if !service.base_url.is_empty()
+                    || service.extra_body != json!({})
+                    || service.reasoning.is_some()
+                {
+                    return Err("Google native services require the fixed official endpoint and native options".into());
+                }
+                match service.backend {
+                    ServiceBackend::GeminiDeveloper
+                        if service.vertex.is_none()
+                            && !matches!(
+                                service.auth,
+                                Authentication::GoogleAdc | Authentication::SiwcAccount { .. }
+                            ) => {}
+                    ServiceBackend::GoogleVertex
+                        if service.auth == Authentication::GoogleAdc
+                            && service.vertex.as_ref().is_some_and(|v| {
+                                codebase_agent::GeminiProviderConfig::validate_vertex_route(
+                                    &v.project,
+                                    &v.location,
+                                )
+                            }) => {}
+                    ServiceBackend::GoogleVertex
+                        if service.vertex.is_none()
+                            && matches!(
+                                service.auth,
+                                Authentication::LocalCredential { .. }
+                                    | Authentication::BearerEnv { .. }
+                            ) => {}
+                    _ => {
+                        return Err(
+                            "Google service authentication or project/location is invalid".into(),
+                        );
+                    }
+                }
+            } else if service.vertex.is_some() || service.auth == Authentication::GoogleAdc {
+                return Err("Google ADC and project/location require Google Vertex".into());
+            }
             if service.backend == ServiceBackend::ChatgptSiwc {
                 if !matches!(&service.auth, Authentication::SiwcAccount { registration } if crate::credentials::valid_reference(registration))
                     || !service.base_url.is_empty()
@@ -855,11 +1000,22 @@ impl AppConfig {
             {
                 return Err(Text::from(messages::config_profile_required(name)));
             }
-            if !matches!(profile.protocol.as_str(), "chat_completions" | "responses") {
+            if !matches!(
+                profile.protocol.as_str(),
+                "chat_completions" | "responses" | "gemini_generate_content"
+            ) {
                 return Err(Text::from(messages::config_protocol_unsupported(
                     name,
                     &profile.protocol,
                 )));
+            }
+            let backend = file.models.services[&profile.service].backend;
+            if backend.is_google() != (profile.protocol == "gemini_generate_content")
+                || backend.is_google()
+                    && (!valid_google_resource(&profile.model)
+                        || profile.reasoning != codebase_agent::ReasoningPolicy::ServiceDefault)
+            {
+                return Err(Text::from(messages::config_protocol_mismatch(name)));
             }
             if let Some(provider) = file.models.services[&profile.service].backend.provider()
                 && !provider.supports_protocol(
@@ -916,6 +1072,8 @@ impl AppConfig {
                 {
                     return Err(Text::from(messages::config_profile_siwc(name)));
                 }
+            } else if profile.protocol == "gemini_generate_content" {
+                // Native defaults were validated above; there is no Chat dialect.
             } else if profile.protocol == "responses" {
                 options
                     .validate_responses()
@@ -1063,6 +1221,9 @@ impl AppConfig {
                 protocol: match profile.protocol.as_str() {
                     "chat_completions" => codebase_agent::ModelProtocol::ChatCompletions,
                     "responses" => codebase_agent::ModelProtocol::Responses,
+                    "gemini_generate_content" => {
+                        codebase_agent::ModelProtocol::GeminiGenerateContent
+                    }
                     _ => unreachable!("profile protocol validated while loading"),
                 },
                 service: self.models.services[&profile.service].clone(),

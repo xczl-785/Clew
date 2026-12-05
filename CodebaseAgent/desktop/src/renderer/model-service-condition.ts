@@ -13,6 +13,7 @@ export function serviceCondition(service: ConnectionEvidence): {
   group: "available" | "attention";
   label?: string;
 } {
+  if (service.authKind === "google_adc") return { group: "available" };
   if (service.authKind === "none" && service.backend !== "custom")
     return { group: "attention", label: "已断开，可重新连接" };
   switch (service.credentialStatus) {

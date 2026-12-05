@@ -55,3 +55,27 @@ diagnostics-probe-discard-cancelled = 测试已取消，迟到结果未接受
 diagnostics-probe-stale = 配置或凭据已变化，测试结果过期
 diagnostics-config-structure = 配置结构无效：第 { $line } 行，第 { $column } 列
 diagnostics-config-read = 无法读取配置：{ $path }
+
+diagnostics-google-auth = Google 拒绝了当前凭据，请检查本接入的 Gemini API Key 或 Google ADC
+
+diagnostics-google-permission = Google 拒绝本次访问，请检查当前模型和项目的权限
+
+diagnostics-google-api-disabled = 当前项目未启用此接入所用的 Google API
+
+diagnostics-google-project = Google 报告项目或计费配置问题，请检查本接入的项目
+
+diagnostics-google-model = Google 无法在当前接入使用该模型，请检查模型 ID 和已选位置
+
+diagnostics-google-request = Google 拒绝了请求格式或参数
+
+diagnostics-google-blocked = Google 拦截了本次响应，对话轮未完成
+
+diagnostics-google-incomplete = Google 没有返回完整响应
+
+diagnostics-vertex-adc-missing = 未找到标准 Google ADC 来源，请为 Vertex AI 配置应用默认凭据
+
+diagnostics-vertex-adc-invalid = 标准 Google 凭据来源无效或不受支持，请检查应用默认凭据
+
+diagnostics-vertex-adc-token = Google ADC 未能提供访问令牌，请检查应用默认凭据
+
+diagnostics-vertex-adc-retry = Google ADC 暂时无法刷新令牌，认证服务恢复后可重试

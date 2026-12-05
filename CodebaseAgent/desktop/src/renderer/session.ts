@@ -84,6 +84,7 @@ export type Live = {
   outcome: string;
   /** Read-only terminal facts; not saved or used to dispatch a request. */
   failureKind: string | null;
+  failureService: string | null;
   initialInput: string | null;
 };
 export const initial = (): Live => ({
@@ -108,6 +109,7 @@ export const initial = (): Live => ({
   observedModel: null,
   outcome: "",
   failureKind: null,
+  failureService: null,
   initialInput: null,
 });
 // This is a local, session-scoped placement only. It never enters the
@@ -245,7 +247,86 @@ export function detail(v: unknown): string {
     return "";
   }
 }
+// Only explicit, actionable failures get a repair target from the host's
+// terminal receipt. The currently selected model is not evidence of origin.
+const serviceRepairKinds = new Set([
+  "google_authentication",
+  "google_permission",
+  "google_api_disabled",
+  "google_project_or_billing",
+  "google_model_or_location",
+  "vertex_adc_source_unavailable",
+  "vertex_adc_source_invalid",
+  "vertex_adc_source_unsupported",
+  "vertex_adc_token_unavailable",
+]);
 const failureHints = new Map([
+  [
+    "vertex_adc_source_unavailable",
+    "找不到或无法读取标准 Google ADC。请先配置应用默认凭据；仅登录 gcloud 账号不等于设置 ADC。",
+  ],
+  [
+    "vertex_adc_source_invalid",
+    "标准 Google ADC 的格式或必需信息无效。请修复或重建标准 ADC 后再发送。",
+  ],
+  [
+    "vertex_adc_source_unsupported",
+    "当前 ADC 凭据类型不受支持。请按 Google 指南配置支持的标准 ADC。",
+  ],
+  [
+    "vertex_adc_token_unavailable",
+    "无法用标准 Google ADC 获取访问令牌。请检查 ADC 授权或重新配置标准 ADC。",
+  ],
+  [
+    "vertex_adc_token_temporarily_unavailable",
+    "暂时无法取得 Google ADC 令牌。请检查网络，稍后再发送；这不等于凭据失效。",
+  ],
+  [
+    "vertex_adc_headers_invalid",
+    "未能准备 Vertex AI 请求凭据，本次生成请求未发送。",
+  ],
+  [
+    "vertex_adc_lease_unavailable",
+    "未能取得本轮认证状态。请检查本轮已有结果后再继续。",
+  ],
+
+  [
+    "google_authentication",
+    "Google 未接受当前凭据。请检查此接入的密钥或标准 ADC，再重新发送。",
+  ],
+  [
+    "google_permission",
+    "Google 拒绝访问此资源。请检查此接入的项目与 IAM 权限。",
+  ],
+  [
+    "google_api_disabled",
+    "当前 Google 项目尚未启用所需 API。请核对此接入的项目配置。",
+  ],
+  [
+    "google_project_or_billing",
+    "Google 项目或计费资格不满足此次请求。请核对该项目，不必盲目更换密钥。",
+  ],
+  [
+    "google_model_or_location",
+    "Google 未找到所选模型或位置。请核对此接入的模型 ID 与位置。",
+  ],
+  [
+    "google_rate_limited",
+    "Google 暂时限制了请求或可用资源。请稍后重试；这不等同于凭据失效。",
+  ],
+  [
+    "google_invalid_request",
+    "Google 未接受请求格式。可能涉及协议或签名续接；请保留错误信息，不必更换凭据。",
+  ],
+  [
+    "google_blocked",
+    "Google 未提供可接受的回复，本轮未完成。请检查输入；未将空回复视为成功。",
+  ],
+  [
+    "google_incomplete",
+    "Google 回复未完整结束，本轮未完成。已有工具结果保留，不会自动重做。",
+  ],
+
   [
     "model_configuration_unavailable",
     "当前模型配置或凭据不可用。本次未发送到模型服务，请核对模型和接入。",
@@ -299,6 +380,7 @@ export function fromWire(s: Live, input: unknown): Live {
       process: "",
       notice: txt(f.reason) || "连接已关闭",
       failureKind: null,
+      failureService: null,
       initialInput: null,
     };
   if (f.kind === "approval") {
@@ -452,6 +534,7 @@ export function fromWire(s: Live, input: unknown): Live {
         notice: "",
         outcome: "",
         failureKind: null,
+        failureService: null,
         initialInput: null,
         childCatalogTouched: false,
         contextCompaction:
@@ -809,6 +892,12 @@ export function fromWire(s: Live, input: unknown): Live {
         preview: "",
         process: "",
         initialInput: e.outcome === "failed" ? s.initialInput : null,
+        failureService:
+          e.outcome === "failed" &&
+          serviceRepairKinds.has(txt(e.failure_kind)) &&
+          txt(e.failure_service).length <= 512
+            ? txt(e.failure_service) || null
+            : null,
         failureKind:
           e.outcome === "failed" && failureHints.has(txt(e.failure_kind))
             ? txt(e.failure_kind)

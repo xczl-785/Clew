@@ -19,6 +19,7 @@ for notice in LICENSE NOTICE UPSTREAM.md; do
     printf 'coding-patch %s' "$notice" > "$source_root/crates/coding-patch/$notice"
 done
 mkdir -p "$source_root/third_party"
+cp -R "$(dirname -- "$installer")/../licenses/google-cloud-auth" "$source_root/licenses/"
 cp -R "$(dirname -- "$installer")/../third_party/models-dev" "$source_root/third_party/"
 cp "$installer" "$source_root/scripts/"
 cp "$(dirname -- "$installer")/installer-language.sh" "$source_root/scripts/"
@@ -60,6 +61,9 @@ bash "$installer" --install-root "$install_root"
 cmp "$source_root/third_party/models-dev/LICENSE" "$install_root/bin/licenses/models-dev/LICENSE"
 cmp "$source_root/third_party/models-dev/provenance.json" "$install_root/bin/licenses/models-dev/provenance.json"
 [[ $(cat "$install_root/bin/licenses/user-images/LICENSE") == 'user-images license' ]]
+for notice in LICENSES.txt SOURCES.json; do
+    cmp "$source_root/licenses/google-cloud-auth/$notice" "$install_root/bin/licenses/google-cloud-auth/$notice"
+done
 for notice in LICENSE NOTICE UPSTREAM.md; do
     [[ $(cat "$install_root/bin/licenses/coding-patch/$notice") == "coding-patch $notice" ]]
 done

@@ -82,3 +82,5 @@ catalog-feature-responses = Responses协议
 catalog-feature-chat = Chat协议
 
 catalog-refusal = 模型不适用于当前文本Agent：不支持{ $feature }（{ $source }）
+
+catalog-feature-gemini = Gemini GenerateContent

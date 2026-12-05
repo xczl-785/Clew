@@ -232,5 +232,10 @@
     },
     "context": "Structured model evidence: refusal",
     "max_columns": null
+  },
+  "catalog-feature-gemini": {
+    "args": {},
+    "context": "Fixed Google model access fact or protocol label",
+    "max_columns": null
   }
 }

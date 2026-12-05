@@ -47,10 +47,11 @@ const authLabel = (): Record<Service["authKind"], string> => ({
   environment: st("环境变量"),
   protected: "API Key",
   account: st("账号授权"),
+  google_adc: "Google ADC",
 });
 function errorCode(error: unknown) {
   return (error instanceof Error ? error.message : String(error)).match(
-    /\b(?:model_access_[a-z0-9_]+|invalid_model_setup|shared_service_confirmation|protected_credential_unsupported|credential_scope_changed|credential_storage|backup_unavailable|probe_destination|probe_profile|probe_credential|probe_failed|version_conflict|confirmation_cancelled|model_setup_busy|protected_path|config_unavailable|catalog_failed|catalog_timeout|catalog_credential|account_disconnect_failed|custom_name_read_only)\b/,
+    /\b(?:model_access_[a-z0-9_]+|google_[a-z0-9_]+|invalid_model_setup|shared_service_confirmation|protected_credential_unsupported|credential_scope_changed|credential_storage|backup_unavailable|probe_destination|probe_profile|probe_credential|probe_failed|version_conflict|confirmation_cancelled|model_setup_busy|protected_path|config_unavailable|catalog_failed|catalog_timeout|catalog_credential|account_disconnect_failed|custom_name_read_only)\b/,
   )?.[0];
 }
 function issue(error: unknown): Notice {
@@ -171,8 +172,22 @@ function ServiceEditor({
   const [retired, setRetired] = useState(false);
   const [feedback, setFeedback] = useState<Notice>();
   const [version, setVersion] = useState(snapshot.version);
-  const needsKey = simple && (!service || !connected(service));
-  const showKey = needsKey || credential === "key";
+  const isVertex = (service?.backend ?? provider?.backend) === "google_vertex";
+  const [vertexAuth, setVertexAuth] = useState<"google_adc" | "protected">(
+    "google_adc",
+  );
+  // Existing connections retain their credential identity; only creation chooses a mode.
+  const isVertexAdc =
+    isVertex &&
+    (service ? service.authKind === "google_adc" : vertexAuth === "google_adc");
+  const [vertexProject, setVertexProject] = useState(
+    service?.vertex?.project ?? "",
+  );
+  const [vertexLocation, setVertexLocation] = useState(
+    service?.vertex?.location ?? "global",
+  );
+  const needsKey = !isVertexAdc && simple && (!service || !connected(service));
+  const showKey = !isVertexAdc && (needsKey || credential === "key");
   const duplicateName =
     simple &&
     !!name.trim() &&
@@ -185,12 +200,16 @@ function ServiceEditor({
     setVersion(snapshot.version);
     setBaseUrl(service?.baseUrl ?? provider?.baseUrl ?? "");
     setName(service?.displayName ?? "");
+    setVertexProject(service?.vertex?.project ?? "");
+    setVertexLocation(service?.vertex?.location ?? "global");
   }, [
     dirty,
     conflict,
     snapshot.version,
     service?.baseUrl,
     service?.displayName,
+    service?.vertex?.project,
+    service?.vertex?.location,
     provider?.baseUrl,
   ]);
   function changed() {
@@ -203,11 +222,23 @@ function ServiceEditor({
       ...(service ? { serviceId: service.id } : { backend: provider!.backend }),
       ...(!simple ? { baseUrl } : {}),
       ...(simple && name.trim() ? { serviceName: name.trim() } : {}),
-      auth: { kind: showKey ? "protected" : "keep" },
+      ...(isVertexAdc
+        ? {
+            vertex: {
+              project: vertexProject.trim(),
+              location: vertexLocation.trim(),
+            },
+          }
+        : {}),
+      auth: {
+        kind: isVertexAdc ? "google_adc" : showKey ? "protected" : "keep",
+      },
     };
     const result = await run(
       () => window.cba.saveModelService(projectId, version, draft),
-      st(service ? "服务配置已保存。" : "服务已接入。"),
+      isVertexAdc
+        ? st("Vertex AI 接入已保存。首次请求时使用标准 ADC。")
+        : st(service ? "服务配置已保存。" : "服务已接入。"),
       (error) => {
         if (errorCode(error) === "version_conflict") setConflict(true);
         setFeedback(issue(error));
@@ -243,7 +274,7 @@ function ServiceEditor({
                 {st("已有同名接入，保存不会覆盖它。")}
               </p>
             )}
-            {!needsKey && !showKey && (
+            {!isVertexAdc && !needsKey && !showKey && (
               <button
                 type="button"
                 className="plain"
@@ -261,6 +292,63 @@ function ServiceEditor({
             {serviceName(service!, snapshot.providers)}
           </p>
         )}
+        {isVertex && !service ? (
+          <label className="model-field">
+            {st("认证方式")}
+            <select
+              value={vertexAuth}
+              onChange={(e) => {
+                setVertexAuth(e.target.value as typeof vertexAuth);
+                setKeyReady(false);
+              }}
+            >
+              <option value="google_adc">Google ADC</option>
+              <option value="protected">API Key</option>
+            </select>
+          </label>
+        ) : null}
+        {isVertex && !isVertexAdc ? (
+          <p className="model-help">
+            {st(
+              "使用 Google Cloud Console 中绑定服务账号的 API Key，不是 Gemini Developer API Key。此方式无需填写项目或位置；保存不会发送网络请求。",
+            )}
+          </p>
+        ) : null}
+        {isVertexAdc ? (
+          <>
+            <label className="model-field">
+              {st("资源项目 ID")}
+              <input
+                required
+                maxLength={128}
+                value={vertexProject}
+                onChange={(e) => setVertexProject(e.target.value)}
+                autoComplete="off"
+              />
+            </label>
+            <label className="model-field">
+              {st("位置")}
+              <input
+                required
+                maxLength={128}
+                value={vertexLocation}
+                onChange={(e) => setVertexLocation(e.target.value)}
+                autoComplete="off"
+              />
+            </label>
+            <p className="model-help">
+              {st(
+                "使用标准 Google ADC。保存仅保存项目与位置，不验证远端权限；不会修改本机 ADC。",
+              )}
+            </p>
+            <p className="model-help">
+              {st(
+                "本机需要先配置应用默认凭据。如果使用 gcloud，可在终端运行：",
+              )}{" "}
+              <code>gcloud auth application-default login</code>
+            </p>
+          </>
+        ) : null}
         {!simple ? (
           <>
             <label className="model-field">
@@ -335,9 +423,11 @@ function ServiceEditor({
           >
             {busy
               ? st("处理中…")
-              : service
-                ? st("保存连接设置")
-                : st("连接服务")}
+              : isVertex
+                ? st("保存接入")
+                : service
+                  ? st("保存连接设置")
+                  : st("连接服务")}
           </button>
         </div>
       </fieldset>
@@ -828,9 +918,11 @@ function ModelProfileDialog({
   const [protocol, setProtocol] = useState<ModelSetupDraft["protocol"]>(
     profile?.protocol === "chat_completions"
       ? "chat_completions"
-      : profile?.protocol === "responses"
-        ? "responses"
-        : (provider?.protocols[0] ?? "responses"),
+      : profile?.protocol === "gemini_generate_content"
+        ? "gemini_generate_content"
+        : profile?.protocol === "responses"
+          ? "responses"
+          : (provider?.protocols[0] ?? "responses"),
   );
   const [context, setContext] = useState(
     profile?.contextWindowTokens?.toString() ?? "",
@@ -940,7 +1032,11 @@ function ModelProfileDialog({
                 {(provider?.protocols ?? ["responses", "chat_completions"]).map(
                   (value) => (
                     <option value={value} key={value}>
-                      {value === "responses" ? "Responses" : "Chat Completions"}
+                      {value === "gemini_generate_content"
+                        ? "Google GenerateContent"
+                        : value === "responses"
+                          ? "Responses"
+                          : "Chat Completions"}
                     </option>
                   ),
                 )}
@@ -1107,6 +1203,7 @@ function ModelVisibilityGroup({
   manage,
   probe,
   automaticBudget,
+  addSuggestion,
 }: {
   service: Service;
   title: string;
@@ -1120,6 +1217,7 @@ function ModelVisibilityGroup({
   manage: (profile?: Profile) => void;
   probe: (profile: Profile) => void;
   automaticBudget: (profile: Profile) => void;
+  addSuggestion: (candidate: { id: string; label: string }) => void;
 }) {
   const id = useId();
   const refreshButton = useRef<HTMLButtonElement>(null);
@@ -1129,8 +1227,14 @@ function ModelVisibilityGroup({
   const [collapsedAt, setCollapsedAt] = useState<string>();
   const expanded = collapsedAt !== searchKey;
   const isCustom = service.backend === "custom";
+  const isGoogle =
+    service.backend === "gemini_developer" ||
+    service.backend === "google_vertex";
   const canRefresh =
-    !isCustom && service.authKind !== "account" && connected(service);
+    !isCustom &&
+    service.authKind !== "account" &&
+    service.catalogAvailable !== false &&
+    connected(service);
   return (
     <section
       className="model-visibility-group"
@@ -1168,7 +1272,8 @@ function ModelVisibilityGroup({
               {service.catalogLoading ? st("正在刷新模型…") : st("刷新模型")}
             </button>
           </div>
-        ) : isCustom ? (
+        ) : null}
+        {isCustom || isGoogle ? (
           <button
             type="button"
             className="secondary"
@@ -1185,6 +1290,42 @@ function ModelVisibilityGroup({
         </p>
       ) : null}
       <div id={`${id}-models`} hidden={!expanded}>
+        {isGoogle &&
+        service.modelSuggestions?.some(
+          (candidate) =>
+            !profiles.some((profile) => profile.model === candidate.id),
+        ) ? (
+          <div className="model-catalog-message">
+            <p>
+              {st(
+                "官方参考模型，不代表当前项目或凭据已获访问权限。也可手动添加官方模型 ID。",
+              )}
+            </p>
+            {service.modelSuggestions
+              .filter(
+                (candidate) =>
+                  !profiles.some((profile) => profile.model === candidate.id),
+              )
+              .map((candidate) => (
+                <p key={candidate.id}>
+                  <span title={candidate.id}>{candidate.label}</span>
+                  {" · "}
+                  <span className="model-help">{candidate.id}</span>{" "}
+                  <button
+                    type="button"
+                    className="plain"
+                    disabled={busy}
+                    onClick={() => addSuggestion(candidate)}
+                  >
+                    {st("添加模型")}
+                  </button>
+                  <small title={candidate.sourceUrl}>
+                    {st("来源：Google 官方文档")}
+                  </small>
+                </p>
+              ))}
+          </div>
+        ) : null}
         {profiles.length ? (
           <ul>
             {profiles.map((profile) => {
@@ -1208,7 +1349,7 @@ function ModelVisibilityGroup({
                     ) : null}
                   </div>
                   <div className="model-row-actions">
-                    {!isCustom && (
+                    {!isCustom && !isGoogle && (
                       <button
                         type="button"
                         className="plain"
@@ -1250,7 +1391,7 @@ function ModelVisibilityGroup({
                       </button>
                     )}
 
-                    {isCustom ? (
+                    {isCustom || isGoogle ? (
                       <>
                         <button
                           type="button"
@@ -1306,6 +1447,7 @@ export function ModelManagement({
   accepted,
   onExitBlockedChange,
   refreshVersion,
+  initialServiceId,
 }: {
   projectId?: string;
   fromSettings?: boolean;
@@ -1314,6 +1456,7 @@ export function ModelManagement({
   accepted: (state: Snapshot) => void;
   onExitBlockedChange?: (blocked: boolean) => void;
   refreshVersion?: string;
+  initialServiceId?: string;
 }) {
   useLanguage();
   const [snapshot, setSnapshot] = useState<Snapshot>();
@@ -1323,6 +1466,21 @@ export function ModelManagement({
     id: string;
     action: "edit";
   }>();
+  const initialRepairShown = useRef(false);
+  useEffect(() => {
+    if (!initialServiceId || !snapshot || initialRepairShown.current) return;
+    initialRepairShown.current = true;
+    setSection("services");
+    const service = snapshot.services.find(
+      (item) => item.id === initialServiceId,
+    );
+    if (service) setExpanded({ id: service.id, action: "edit" });
+    else
+      setNotice({
+        kind: "error",
+        text: st("原模型或接入已被移除。请选择现有接入，历史记录未改动。"),
+      });
+  }, [initialServiceId, snapshot]);
   const [addingCustom, setAddingCustom] = useState(false);
   const [profileTarget, setProfileTarget] = useState<{
     service: Service;
@@ -1520,6 +1678,9 @@ export function ModelManagement({
     const custom = service?.backend === "custom",
       ready = !!service && connected(service),
       account = service?.authKind === "account";
+    const isGoogle =
+      (service?.backend ?? provider?.backend) === "gemini_developer" ||
+      (service?.backend ?? provider?.backend) === "google_vertex";
     const condition = service && serviceCondition(service);
     const title = service
       ? serviceName(service, snapshot!.providers)
@@ -1545,7 +1706,9 @@ export function ModelManagement({
             <span className="model-badge">
               {service && (service.authKind !== "none" || custom)
                 ? authLabel()[service.authKind]
-                : "API Key"}
+                : provider?.authKind === "google_adc"
+                  ? "Google ADC / API Key"
+                  : "API Key"}
             </span>
             {connectionLabel ? (
               <span className="model-badge">{connectionLabel}</span>
@@ -1579,6 +1742,12 @@ export function ModelManagement({
           </>
         }
       >
+        {service?.vertex ? (
+          <p className="model-service-note">
+            {st("资源项目 ID")}: {service.vertex.project} · {st("位置")}:{" "}
+            {service.vertex.location}
+          </p>
+        ) : null}
         {service?.catalogLoading ? (
           <p className="model-service-note" role="status">
             {st("正在读取模型列表…")}
@@ -1589,7 +1758,7 @@ export function ModelManagement({
             <span className="model-error" role="status">
               {catalogError}
             </span>
-            {!custom && !account ? (
+            {!custom && !account && service.catalogAvailable !== false ? (
               <button
                 className="plain"
                 type="button"
@@ -1605,8 +1774,8 @@ export function ModelManagement({
         !custom &&
         !account &&
         service.visible !== false &&
-        !count &&
-        !catalogError &&
+        (isGoogle || !count) &&
+        (isGoogle || !catalogError) &&
         !service.catalogLoading ? (
           <div className="model-service-note">
             <button
@@ -1833,6 +2002,10 @@ export function ModelManagement({
                   section === "models" && catalogJump === group.service.id
                 }
                 refresh={() => void action(group.service, "refresh")}
+                addSuggestion={(candidate) => {
+                  profileOrigin.current = document.activeElement as HTMLElement;
+                  setProfileTarget({ service: group.service, candidate });
+                }}
                 manage={(profile) => {
                   profileOrigin.current = document.activeElement as HTMLElement;
                   setProfileTarget({ service: group.service, profile });

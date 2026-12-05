@@ -211,17 +211,24 @@ impl ModelMemory {
             accounts_root: None,
         };
         let scope = self.catalog_scope(source, &model.service_id, &catalog);
-        let identity = serde_json::json!([
+        let mut identity = serde_json::json!([
             scope,
             model.profile_name,
             model.model,
             match protocol {
                 codebase_agent::ModelProtocol::ChatCompletions => "chat_completions",
                 codebase_agent::ModelProtocol::Responses => "responses",
+                codebase_agent::ModelProtocol::GeminiGenerateContent => "gemini_generate_content",
             },
             service.reasoning,
             configured_policy
         ]);
+        if let Some(vertex) = &service.vertex {
+            identity
+                .as_array_mut()
+                .expect("identity array")
+                .push(serde_json::json!([vertex.project, vertex.location]));
+        }
         digest::digest(&digest::SHA256, identity.to_string().as_bytes())
             .as_ref()
             .iter()

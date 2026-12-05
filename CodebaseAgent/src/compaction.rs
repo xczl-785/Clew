@@ -121,7 +121,7 @@ impl<M: Model + Send> Compactor for ModelCompactor<M> {
 }
 
 fn summary_text(response: ModelResponse) -> Result<String, CompactionError> {
-    match crate::model::normalize_responses_reply(response)
+    match crate::model::normalize_assistant_reply(response)
         .map_err(CompactionError::Model)?
         .0
     {

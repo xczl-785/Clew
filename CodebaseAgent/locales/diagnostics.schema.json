@@ -297,5 +297,65 @@
     },
     "context": "Unreadable configuration path, original credentials are never included",
     "max_columns": null
+  },
+  "diagnostics-google-auth": {
+    "args": {},
+    "context": "Fixed Google model access fact or protocol label",
+    "max_columns": null
+  },
+  "diagnostics-google-permission": {
+    "args": {},
+    "context": "Fixed Google model access fact or protocol label",
+    "max_columns": null
+  },
+  "diagnostics-google-api-disabled": {
+    "args": {},
+    "context": "Fixed Google model access fact or protocol label",
+    "max_columns": null
+  },
+  "diagnostics-google-project": {
+    "args": {},
+    "context": "Fixed Google model access fact or protocol label",
+    "max_columns": null
+  },
+  "diagnostics-google-model": {
+    "args": {},
+    "context": "Fixed Google model access fact or protocol label",
+    "max_columns": null
+  },
+  "diagnostics-google-request": {
+    "args": {},
+    "context": "Fixed Google model access fact or protocol label",
+    "max_columns": null
+  },
+  "diagnostics-google-blocked": {
+    "args": {},
+    "context": "Fixed Google model access fact or protocol label",
+    "max_columns": null
+  },
+  "diagnostics-google-incomplete": {
+    "args": {},
+    "context": "Fixed Google model access fact or protocol label",
+    "max_columns": null
+  },
+  "diagnostics-vertex-adc-missing": {
+    "args": {},
+    "context": "Fixed Vertex authentication fact, never provider body",
+    "max_columns": null
+  },
+  "diagnostics-vertex-adc-invalid": {
+    "args": {},
+    "context": "Fixed Vertex authentication fact, never provider body",
+    "max_columns": null
+  },
+  "diagnostics-vertex-adc-token": {
+    "args": {},
+    "context": "Fixed Vertex authentication fact, never provider body",
+    "max_columns": null
+  },
+  "diagnostics-vertex-adc-retry": {
+    "args": {},
+    "context": "Fixed Vertex authentication fact, never provider body",
+    "max_columns": null
   }
 }

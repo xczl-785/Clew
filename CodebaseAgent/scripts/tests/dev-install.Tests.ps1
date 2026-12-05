@@ -64,6 +64,7 @@ try {
         [IO.Directory]::CreateDirectory($licenseDir) | Out-Null
         [IO.File]::WriteAllText((Join-Path $licenseDir 'LICENSE'), "$dependency license")
     }
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../../licenses/google-cloud-auth') -Destination (Join-Path $source 'licenses') -Recurse
     [IO.Directory]::CreateDirectory((Join-Path $source 'third_party')) | Out-Null
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../../third_party/models-dev') -Destination (Join-Path $source 'third_party') -Recurse
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../dev-install.ps1') -Destination $scriptDir
@@ -86,6 +87,9 @@ try {
         Assert-True ([IO.File]::ReadAllText($destination) -eq 'first version') 'First installation failed.'
         Assert-True ([IO.File]::ReadAllText($helperDestination) -eq 'first version') 'Helper installation failed.'
         Assert-True ([IO.File]::ReadAllText((Join-Path $installRoot 'bin/licenses/user-images/LICENSE')) -eq 'user-images license') 'Image codec license was not installed.'
+        foreach ($notice in @('LICENSES.txt', 'SOURCES.json')) {
+            Assert-True ([IO.File]::ReadAllText((Join-Path $installRoot ('bin/licenses/google-cloud-auth/' + $notice))) -eq [IO.File]::ReadAllText((Join-Path $source ('licenses/google-cloud-auth/' + $notice)))) "Google Cloud auth $notice differs."
+        }
         foreach ($notice in @('LICENSE', 'provenance.json')) {
             Assert-True ([IO.File]::ReadAllText((Join-Path $installRoot ('bin/licenses/models-dev/' + $notice))) -eq [IO.File]::ReadAllText((Join-Path $source ('third_party/models-dev/' + $notice)))) "Model facts $notice differs."
         }

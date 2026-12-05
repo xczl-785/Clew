@@ -190,3 +190,19 @@ provider-delete-title = Disconnect service
 provider-delete-hint = Enter: confirm disconnect · Esc: cancel
 provider-key-cleared = The saved authentication binding will be cleared when you save. An empty key sends no authentication.
 provider-hidden = Hidden
+
+provider-vertex-required = Enter the resource project ID and location.
+provider-vertex-project = Resource project ID
+provider-vertex-location = Location (global by default)
+provider-google-model = Model ID (optional; can be added after saving)
+provider-google-local-save = Save is local only. Enter an official model ID to register it; no default is selected.
+provider-google-reference = Official reference: { $model } · { $url } · not an access guarantee
+provider-google-hint = Tab fields · Enter save locally · F5 explicitly read Developer models · Esc back
+provider-vertex-hint = Tab fields · Enter save locally · Esc back
+provider-vertex-local-save = Standard Google ADC; saving does not test access or modify credentials.
+provider-vertex-disconnect = This does not remove local Google ADC.
+
+provider-vertex-auth = Authentication (←/→ change; fixed after saving)
+provider-vertex-auth-adc = Google ADC
+provider-vertex-auth-key = API Key
+provider-vertex-key-local-save = Service-account-bound Console Key. Save locally; /models selects a model.

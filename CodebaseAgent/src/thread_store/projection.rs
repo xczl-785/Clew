@@ -54,13 +54,8 @@ pub(super) fn restore_history(
         } = &record.event
         {
             assistant_state
-                .validate_responses_fields()
+                .validate_final(content)
                 .map_err(|_| ThreadStoreError::InvalidRecord)?;
-            if let Some(state) = &assistant_state.responses {
-                state
-                    .validate_final(content)
-                    .map_err(|_| ThreadStoreError::InvalidRecord)?;
-            }
         }
         if let ThreadEvent::CollaborationMessage { message } = &record.event
             && !message.is_valid()
@@ -841,13 +836,8 @@ fn replay_turn(
                 assistant_state,
             } => {
                 assistant_state
-                    .validate_responses_fields()
+                    .validate_final(content)
                     .map_err(|_| ThreadStoreError::InvalidRecord)?;
-                if let Some(state) = &assistant_state.responses {
-                    state
-                        .validate_final(content)
-                        .map_err(|_| ThreadStoreError::InvalidRecord)?;
-                }
                 history
                     .append_assistant_message_with_state(content.clone(), assistant_state.clone());
             }

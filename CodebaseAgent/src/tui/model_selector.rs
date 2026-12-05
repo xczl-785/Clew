@@ -1,6 +1,7 @@
 //! Daily model selection: drafts do not change the working model until Enter accepts a choice.
 
 use super::{InputEditor, theme};
+use crate::app_config::ServiceBackend;
 use crate::model_management::{ModelChoice, View};
 use codebase_agent::ReasoningPolicy;
 use codebase_agent::i18n::{LocaleSnapshot, Text, messages};
@@ -158,6 +159,7 @@ impl Selector {
             .iter()
             .find(|(id, service)| {
                 !service.backend.is_custom()
+                    && service.backend != ServiceBackend::GoogleVertex
                     && !document.models.profiles.values().any(|p| &p.service == *id)
             })
             .map(|(id, service)| {
@@ -176,16 +178,21 @@ impl Selector {
             .rows
             .iter()
             .find(|row| Some(&row.id) == self.selected_id.as_ref())
-            && self
+        {
+            let service = self
                 .view
                 .document
                 .as_ref()?
                 .models
                 .services
-                .get(&row.service_id)
-                .is_some_and(|service| !service.backend.is_custom())
-        {
-            return Some((row.service_id.clone(), row.service_label.clone()));
+                .get(&row.service_id);
+            match service.map(|service| service.backend) {
+                Some(ServiceBackend::GoogleVertex) => return None,
+                Some(backend) if !backend.is_custom() => {
+                    return Some((row.service_id.clone(), row.service_label.clone()));
+                }
+                _ => {}
+            }
         }
         self.missing_sdk()
     }
@@ -255,11 +262,21 @@ impl Selector {
         self.catalog_notice_localized(&LocaleSnapshot::new("zh-Hans").unwrap())
     }
     fn catalog_notice_localized(&self, locale: &LocaleSnapshot) -> Option<String> {
-        if let Some(row) = self
+        let selected = self
             .view
             .rows
             .iter()
-            .find(|row| Some(&row.id) == self.selected_id.as_ref())
+            .find(|row| Some(&row.id) == self.selected_id.as_ref());
+        if selected.is_some_and(|row| {
+            self.view
+                .document
+                .as_ref()
+                .and_then(|document| document.models.services.get(&row.service_id))
+                .is_some_and(|service| service.backend == ServiceBackend::GoogleVertex)
+        }) {
+            return None;
+        }
+        if let Some(row) = selected
             && let Some(catalog) = self.view.catalogs.get(&row.service_id)
         {
             if catalog.loading {
@@ -443,7 +460,10 @@ impl Selector {
                     .document
                     .as_ref()
                     .and_then(|document| document.models.services.get(&row.service_id))
-                    .is_some_and(|service| !service.backend.is_custom());
+                    .is_some_and(|service| {
+                        !service.backend.is_custom()
+                            && service.backend != ServiceBackend::GoogleVertex
+                    });
                 if sdk {
                     return Action::Command(crate::model_management::Command::UseAutomaticBudget(
                         row.id.clone(),
@@ -2054,6 +2074,42 @@ mod tests {
         let text = visible_text(tiny.backend().buffer());
         assert!(text.contains("刷新失败"));
         assert!(!text.contains("目录更新于"));
+    }
+    #[test]
+    fn vertex_working_models_do_not_offer_remote_catalog_or_catalog_budget() {
+        let mut view = view();
+        let doc = view.document.as_mut().unwrap();
+        doc.models.services.get_mut("deepseek").unwrap().backend = ServiceBackend::GoogleVertex;
+        let mut selector = Selector::new(view);
+        selector.selected_id = Some("deepseek".into());
+        assert!(matches!(selector.key(key(KeyCode::F(5))), Action::Continue));
+        assert!(matches!(selector.key(key(KeyCode::F(6))), Action::Continue));
+        let locale = LocaleSnapshot::new("zh-Hans").unwrap();
+        let footer = selector
+            .model_footer(&locale, 100, 18)
+            .iter()
+            .map(|line| line.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(!footer.contains("F5") && !footer.contains("F6"));
+        selector
+            .view
+            .document
+            .as_mut()
+            .unwrap()
+            .models
+            .profiles
+            .remove("deepseek");
+        selector.selected_id = None;
+        assert!(selector.missing_sdk().is_none());
+        let services = &mut selector.view.document.as_mut().unwrap().models.services;
+        let mut orphan = services["deepseek"].clone();
+        orphan.backend = ServiceBackend::GeminiDeveloper;
+        services.insert("developer-no-model".into(), orphan);
+        assert!(selector.missing_sdk().is_some());
+        selector.selected_id = Some("deepseek".into());
+        assert!(selector.catalog_notice().is_none());
+        assert!(matches!(selector.key(key(KeyCode::F(5))), Action::Continue));
     }
     #[test]
     fn existing_sdk_selection_refreshes_its_service_and_loading_prevents_duplicate() {

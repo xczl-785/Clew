@@ -2009,6 +2009,7 @@ mod tests {
                             }),
                             text: None,
                             responses: None,
+                            gemini: None,
                             process_messages: Vec::new(),
                         },
                     ),

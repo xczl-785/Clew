@@ -23,6 +23,16 @@ transition, including retained MIT contributions. The original sse-stream
 The Parallel hosted service is an external service, not bundled software; its
 terms and availability are separate from these library licenses.
 
+## Google Cloud Application Default Credentials
+
+Vertex AI authentication uses the official Apache-2.0 `google-cloud-auth`
+1.19.0 via Cargo. The new dependency closure's original license texts and
+attribution are in [LICENSES](licenses/google-cloud-auth/LICENSES.txt);
+the pinned package checksums and license sources are in
+[SOURCES](licenses/google-cloud-auth/SOURCES.json). CBA owns its Gemini
+request, replay and credential lifetime; it does not embed the Google Cloud
+CLI or the Vertex AI client library.
+
 ## User image attachment preparation
 
 The Rust sidecar uses `image` 0.25.10 with only its JPEG codec enabled,
