@@ -317,7 +317,8 @@ impl TuiState {
                 && self.submission_blocked.is_none()
                 && self.management.is_none()
                 && self.models.is_none()
-                && self.sessions.is_none(),
+                && self.sessions.is_none()
+                && self.edit_input.is_none(),
         )
     }
 
@@ -329,7 +330,8 @@ impl TuiState {
                 && self.submission_blocked.is_none()
                 && self.management.is_none()
                 && self.models.is_none()
-                && self.sessions.is_none(),
+                && self.sessions.is_none()
+                && self.edit_input.is_none(),
         )
     }
 
@@ -344,6 +346,21 @@ impl TuiState {
                         .set_submission_delivery(message, DeliveryState::SubmissionFailed);
                 }
             }
+        }
+        if self
+            .edit_input
+            .as_ref()
+            .is_some_and(edit_input::Draft::stopping)
+        {
+            // Edit confirmation authorizes a replacement, not an automatic
+            // retry of other inputs. All old receipts have been drained; the
+            // undelivered copies remain recoverable and the FIFO stays intact.
+            if result.is_err() || self.activity.cancellation_requested {
+                self.delivery
+                    .pending_inputs
+                    .reject_unrecorded(messages::pending_stopped_unrecorded());
+            }
+            return;
         }
         if matches!(result, Err(TurnError::Cancelled)) {
             // Receipts have already been drained. Never freeze the list at Esc time.
@@ -425,7 +442,7 @@ impl TuiState {
         }
         let queued = self.delivery.pending_inputs.drain_queue_to_draft();
         if !queued.is_empty() {
-            self.input.prepend_editor(draft);
+            edit_input::Draft::recovered_ordinary(self).prepend_editor(draft);
         }
         self.delivery.queue_ready = false;
     }

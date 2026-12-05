@@ -236,6 +236,12 @@ impl PendingInputs {
             .map(|item| &item.input)
     }
 
+    pub fn forget_display_positions(&mut self) {
+        for input in &mut self.pending {
+            input.display_message = None;
+        }
+    }
+
     pub fn reject_unrecorded(&mut self, reason: impl Into<Text>) {
         let reason = reason.into();
         for item in &mut self.pending {

@@ -71,6 +71,7 @@ use crate::subagent_tools::view::CollaborationView;
 mod activity_tests;
 mod config_files;
 mod conversation;
+mod edit_input;
 mod elapsed;
 mod patch_details;
 mod permission_approval;
@@ -378,6 +379,7 @@ impl SlashCommand {
         match self.name {
             "/sessions" => messages::ui_command_sessions(),
             "/fork" => messages::ui_command_fork(),
+            "/edit" => messages::ui_command_edit(),
             "/new" => messages::ui_command_new(),
             "/models" => messages::ui_command_models(),
             "/configure" => messages::ui_command_configure(),
@@ -420,6 +422,10 @@ const SLASH_COMMANDS: &[SlashCommand] = &[
     },
     SlashCommand {
         name: "/fork",
+        aliases: &[],
+    },
+    SlashCommand {
+        name: "/edit",
         aliases: &[],
     },
     SlashCommand {
@@ -604,6 +610,7 @@ where
     state.management_available = managed.is_some_and(|context| context.model_management.is_some());
     let fork_read = session.thread_read_handle();
     let mut input = EventReader::new(session.cancel_route());
+    let edit_stop = session.cancel_route();
     let mut activity_tick = tokio::time::interval(Duration::from_millis(50));
     activity_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut configuration_tick = tokio::time::interval(Duration::from_millis(750));
@@ -626,6 +633,7 @@ where
         redraw |= state.service_skill_refresh();
         redraw |= state.service_collaboration();
         redraw |= fork_picker::service(&mut state);
+        redraw |= edit_input::service(&mut state, None);
         if titles.poll() {
             state.refresh_conversation_name(managed);
             if state.sessions.is_some() {
@@ -643,12 +651,17 @@ where
             draw_terminal(terminal, &mut state)?;
             redraw = false;
         }
-        let queued_start = if state.permissions_modal_open() || state.mcp_panel.is_some() {
+        let queued_start = if state.permissions_modal_open()
+            || state.mcp_panel.is_some()
+            || state.edit_query.is_some()
+        {
             None
         } else {
             state.next_queued_request()
         };
-        let action = if let Some(request) = &queued_start {
+        let action = if let Some(request) = edit_input::take_request(&mut state) {
+            UiAction::StartEdit(request)
+        } else if let Some(request) = &queued_start {
             match request {
                 pending_inputs::QueuedRequest::Input(input) => {
                     UiAction::Submit(input.content().to_owned())
@@ -656,6 +669,8 @@ where
                 pending_inputs::QueuedRequest::Compact => UiAction::Compact,
             }
         } else if !state.skill_initialization_pending()
+            && state.edit_input.is_none()
+            && state.edit_query.is_none()
             && !state.permissions_modal_open()
             && state.mcp_panel.is_none()
             && let Some(question) = initial_question.take()
@@ -671,7 +686,7 @@ where
                     action
                 }
                 _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() || state.paste_burst.is_active() => { redraw |= state.flush_paste_burst_if_due(Instant::now()); redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); input.update_cancel_route(state.escape_cancels_turn()); UiAction::Continue }
-                _ = activity_tick.tick(), if state.fork_work.is_some() || state.title_activity().is_animated() || state.activity_animation_visible() || state.file_popup.is_open() || state.skills.is_some() || state.approval_broker.is_some() => { redraw |= state.activity_animation_visible() || state.file_popup.is_open(); UiAction::Continue }
+                _ = activity_tick.tick(), if edit_input::work_pending(&state) || state.fork_work.is_some() || state.title_activity().is_animated() || state.activity_animation_visible() || state.file_popup.is_open() || state.skills.is_some() || state.approval_broker.is_some() => { redraw |= state.activity_animation_visible() || state.file_popup.is_open(); UiAction::Continue }
                 _ = configuration_tick.tick() => { redraw |= refresh_configuration(&mut state, managed, true); UiAction::Continue }
             }
         };
@@ -742,10 +757,18 @@ where
                     Some(SavedSessionList::Conversation(Box::new(state)));
                 return Ok(TuiOutcome::DeleteConversation(path));
             }
-            action @ (UiAction::Submit(_) | UiAction::Compact) => {
-                let (compact, question) = match action {
-                    UiAction::Compact => (true, String::new()),
-                    UiAction::Submit(question) => (false, question),
+            UiAction::OpenEdit => edit_input::open(&mut state, fork_read.as_ref()),
+            UiAction::ConfirmEdit => edit_input::confirm(
+                &mut state,
+                fork_read.as_ref(),
+                None,
+                session.supports_user_images(),
+            ),
+            action @ (UiAction::Submit(_) | UiAction::Compact | UiAction::StartEdit(_)) => {
+                let (compact, question, edit) = match action {
+                    UiAction::Compact => (true, String::new(), None),
+                    UiAction::Submit(question) => (false, question, None),
+                    UiAction::StartEdit(request) => (false, String::new(), Some(request)),
                     _ => unreachable!(),
                 };
                 let queued_compact = compact && queued_start.is_some();
@@ -756,7 +779,7 @@ where
                 let existing_input = queued_start
                     .as_ref()
                     .or_else(|| state.delivery.pending_inputs.starting_input());
-                let selected = match if compact {
+                let selected = match if compact || edit.is_some() {
                     Ok(Vec::new())
                 } else if let Some(input) = existing_input {
                     state.skills.as_ref().map_or_else(
@@ -792,7 +815,8 @@ where
                         continue;
                     }
                 };
-                let title_question = (title_eligible && !compact).then(|| question.clone());
+                let title_question =
+                    (title_eligible && !compact && edit.is_none()).then(|| question.clone());
                 if let Some(controller) =
                     managed.and_then(|context| context.model_management.as_ref())
                 {
@@ -803,6 +827,10 @@ where
                     refresh_configuration(&mut state, managed, false);
                     redraw = true;
                     if let Err(error) = admission {
+                        if let Some(edit) = edit {
+                            edit_input::admission_failed(&mut state, &edit, error);
+                            continue;
+                        }
                         if compact {
                             if queued_compact {
                                 state.delivery.pending_inputs.requeue_compact();
@@ -829,23 +857,26 @@ where
                         continue;
                     }
                 }
-                let steering_input = if !compact && state.delivery.steering_enabled {
-                    let input = queued_start
-                        .or_else(|| state.delivery.pending_inputs.starting_input().cloned())
-                        .unwrap_or_else(|| {
-                            state
-                                .delivery
-                                .pending_inputs
-                                .create(question.clone())
-                                .expect("nonempty submission")
-                        });
-                    Some(input.with_skills(selected))
-                } else {
-                    None
-                };
+                let steering_input =
+                    if edit.is_none() && !compact && state.delivery.steering_enabled {
+                        let input = queued_start
+                            .or_else(|| state.delivery.pending_inputs.starting_input().cloned())
+                            .unwrap_or_else(|| {
+                                state
+                                    .delivery
+                                    .pending_inputs
+                                    .create(question.clone())
+                                    .expect("nonempty submission")
+                            });
+                        Some(input.with_skills(selected))
+                    } else {
+                        None
+                    };
                 state.cancel_skill_refresh();
                 state.quiesce_file_search().await;
-                if compact {
+                if edit.is_some() {
+                    state.begin_task(false);
+                } else if compact {
                     state.begin_compaction();
                 } else if let Some(input) = &steering_input {
                     state.begin_input_turn(input);
@@ -853,13 +884,22 @@ where
                     state.clear_submitted_draft();
                     state.begin_turn(question.clone());
                 }
-                let request = if compact {
+                let request = if let Some(edit) = edit {
+                    TurnRequest::Edit(edit)
+                } else if compact {
                     TurnRequest::Compact
                 } else if let Some(input) = steering_input {
                     TurnRequest::Steered(input)
                 } else {
                     TurnRequest::Question(question)
                 };
+                let edit_identity = match &request {
+                    TurnRequest::Edit(edit) => {
+                        Some((edit.operation_id.clone(), edit.input_id.clone()))
+                    }
+                    _ => None,
+                };
+                let supports_images = session.supports_user_images();
                 let (turn, observations, input_handle, cancellation) = session.start(request);
                 let mut turn = std::pin::pin!(turn);
                 redraw = true;
@@ -875,6 +915,7 @@ where
                     redraw |= state.service_skill_refresh();
                     redraw |= state.service_collaboration();
                     redraw |= fork_picker::service(&mut state);
+                    redraw |= edit_input::service(&mut state, Some((&input_handle, &edit_stop)));
                     state.observe_cancellation_state(cancellation.is_cancelled());
                     window_title.update(
                         &state.repository_root,
@@ -890,7 +931,7 @@ where
                     }
                     tokio::select! {
                         _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() || state.paste_burst.is_active() => { redraw |= state.flush_paste_burst_if_due(Instant::now()); redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); input.update_cancel_route(state.escape_cancels_turn()); }
-                        _ = activity_tick.tick(), if state.fork_work.is_some() || state.title_activity().is_animated() || state.activity_animation_visible() || state.file_popup.is_open() || state.skills.is_some() || state.approval_broker.is_some() => { redraw |= state.activity_animation_visible() || state.file_popup.is_open(); }
+                        _ = activity_tick.tick(), if edit_input::work_pending(&state) || state.fork_work.is_some() || state.title_activity().is_animated() || state.activity_animation_visible() || state.file_popup.is_open() || state.skills.is_some() || state.approval_broker.is_some() => { redraw |= state.activity_animation_visible() || state.file_popup.is_open(); }
                         _ = configuration_tick.tick() => { redraw |= refresh_configuration(&mut state, managed, true); }
                         observation = observations.next() => {
                             if let Some(observation) = observation {
@@ -912,7 +953,15 @@ where
                             let action = state.handle_event(event);
                             let action = settings_action(action,&mut state,language.as_ref(),managed);
                             if let UiAction::Skills(command) = &action { state.skills_command(command, managed); }
-                            if let UiAction::Fork(request) = &action { fork_picker::execute(&mut state, managed, fork_read.as_ref(), *request); }
+                            if let UiAction::Fork(request) = &action {
+                                fork_picker::execute(&mut state, managed, fork_read.as_ref(), *request);
+                            }
+                            if matches!(&action, UiAction::OpenEdit) {
+                                edit_input::open(&mut state, fork_read.as_ref());
+                            }
+                            if matches!(&action, UiAction::ConfirmEdit) {
+                                edit_input::confirm(&mut state, fork_read.as_ref(), input_handle.active_turn_id(), supports_images);
+                            }
                             input.acknowledge(state.escape_cancels_turn());
                             if let UiAction::Submit(content) = action
                                 && state.delivery.steering_enabled {
@@ -929,6 +978,7 @@ where
                             // EventReader signals cancellation before forwarding Esc.
                             // Consume that buffered key while still running, so it cannot
                             // clear a draft restored by finish_turn in the idle loop.
+                            let mut confirm_edit_after_finish = false;
                             while let Some(Some(event)) = input.events.next().now_or_never() {
                                 let event = event.map_err(|error| state.locale.format(&messages::terminal_input(error.to_string())))?;
                                 if matches!(&event, Event::Key(key) if is_exit_key(*key)) && !state.has_copy_selection() {
@@ -937,15 +987,25 @@ where
                                 let action = state.handle_event(event);
                                 let action = settings_action(action,&mut state,language.as_ref(),managed);
                                 if let UiAction::Skills(command) = &action { state.skills_command(command, managed); }
-                            if let UiAction::Fork(request) = &action { fork_picker::execute(&mut state, managed, fork_read.as_ref(), *request); }
+                                if let UiAction::Fork(request) = &action {
+                                    fork_picker::execute(&mut state, managed, fork_read.as_ref(), *request);
+                                }
+                                if matches!(&action, UiAction::OpenEdit) {
+                                    edit_input::open(&mut state, fork_read.as_ref());
+                                }
+                                confirm_edit_after_finish |= matches!(&action, UiAction::ConfirmEdit);
                                 input.acknowledge(state.escape_cancels_turn());
                                 if let UiAction::Submit(content) = action
                                     && state.delivery.steering_enabled {
                                     state.submit_steer(&input_handle, content);
                                 }
                             }
+                            if let Some((operation, input_id)) = &edit_identity {
+                                edit_input::finish_unconfirmed(&mut state, operation, input_id);
+                            }
                             if let TurnCompletion::Regular(Ok(answer)) = &result
-                                && title_eligible {
+                                && title_eligible
+                                && edit_identity.is_none() {
                                 title_eligible = false;
                                 if let (Some(context), Some(question)) = (managed, title_question)
                                     && let Some(path) = &context.current_path {
@@ -955,6 +1015,9 @@ where
                             match result {
                                 TurnCompletion::Regular(result) => state.finish_turn(result),
                                 TurnCompletion::Compact(result) => state.finish_compaction(result),
+                            }
+                            if confirm_edit_after_finish {
+                                edit_input::confirm(&mut state, fork_read.as_ref(), None, supports_images);
                             }
                             refresh_configuration(&mut state, managed, false);
                             redraw = true;
@@ -1302,6 +1365,8 @@ async fn run_blank_loop(
             UiAction::OpenConfiguration => open_configuration(&mut state, Some(managed)),
             UiAction::Management(command) => execute_management(&mut state, Some(managed), command),
             UiAction::OpenSessions => refresh_sessions(&mut state, Some(managed)),
+            UiAction::OpenEdit => edit_input::no_source(&mut state),
+            UiAction::ConfirmEdit | UiAction::StartEdit(_) => {}
             UiAction::Fork(request) => {
                 if let Some(path) = fork_picker::execute(&mut state, Some(managed), None, request) {
                     state.cancel_skill_refresh();
@@ -1657,6 +1722,9 @@ enum UiAction {
     Compact,
     OpenSessions,
     Fork(fork_picker::Request),
+    OpenEdit,
+    ConfirmEdit,
+    StartEdit(codebase_agent::EditRequest),
     NewConversation,
     SwitchConversation(PathBuf),
     SwitchModel(String),
@@ -1941,6 +2009,8 @@ struct TuiState {
     management: Option<model_management::ManagementState>,
     management_available: bool,
     input: InputEditor,
+    edit_input: Option<edit_input::Draft>,
+    edit_query: Option<edit_input::Query>,
     paste_burst: PasteBurst,
     pending_notices: Vec<display_messages::PendingMessage>,
     local_operations: display_messages::LocalOperations,
@@ -2171,6 +2241,8 @@ impl TuiState {
             && self.models.is_none()
             && self.sessions.is_none()
             && self.fork_picker.is_none()
+            && self.edit_input.is_none()
+            && !self.edit_query.as_ref().is_some_and(|query| query.visible)
             && !self.collaboration.is_open()
             && !self.skill_management_open
             && !self.skill_popup.is_open()
@@ -2329,7 +2401,7 @@ impl TuiState {
                 MessagePresentation::System,
                 messages::ui_restored_header(restored.history_entries as u64),
             );
-            project_restored_conversation(&mut conversation, restored, false);
+            project_restored_conversation(&mut conversation, &restored.conversation, false);
             conversation.push_product(
                 MessagePresentation::System,
                 messages::ui_current_session(&metadata.session_id),
@@ -2372,6 +2444,8 @@ impl TuiState {
             management: None,
             management_available: false,
             input: InputEditor::default(),
+            edit_input: None,
+            edit_query: None,
             paste_burst: PasteBurst::default(),
             pending_notices: Vec::new(),
             local_operations: display_messages::LocalOperations::default(),
@@ -2527,7 +2601,13 @@ impl TuiState {
             && !skills
             && !matches!(
                 name,
-                "/settings" | "/language" | "/usage" | "/permissions" | "/agents" | "/fork"
+                "/settings"
+                    | "/language"
+                    | "/usage"
+                    | "/permissions"
+                    | "/agents"
+                    | "/fork"
+                    | "/edit"
             )
         {
             self.report_input_feedback(ComposerFeedback::CommandWhileRunning(name.to_owned()));
@@ -2583,6 +2663,7 @@ impl TuiState {
                     fork_picker::Request::Latest
                 }),
                 "/mcp" => UiAction::OpenMcpCatalog,
+                "/edit" => UiAction::OpenEdit,
                 "/usage" => {
                     let notice = self.usage_notice();
                     self.notify_local(LocalNotice::Notice(notice));
@@ -2752,6 +2833,23 @@ impl TuiState {
                 }
             };
         }
+        if !is_exit_key(key)
+            && let Some(query) = &mut self.edit_query
+            && query.visible
+        {
+            if is_cancel_key(key) {
+                query.visible = false;
+            }
+            return UiAction::Continue;
+        }
+        if !is_exit_key(key)
+            && self
+                .edit_input
+                .as_ref()
+                .is_some_and(edit_input::Draft::sending)
+        {
+            return UiAction::Continue;
+        }
         if key.code == KeyCode::Char('g') && key.modifiers == KeyModifiers::CONTROL {
             self.finish_paste_burst();
             self.collaboration.open();
@@ -2826,11 +2924,36 @@ impl TuiState {
             }
             return UiAction::Continue;
         }
-        if (key.code == KeyCode::Enter && !key.modifiers.contains(KeyModifiers::SHIFT)
-            || key.code == KeyCode::Tab && key.modifiers.is_empty() && self.running)
-            && let Some(action) = self.handle_local_command_with_queue(key.code == KeyCode::Tab)
-        {
-            return action;
+        if let Some(edit) = &self.edit_input {
+            match key.code {
+                KeyCode::Esc if key.modifiers.is_empty() => {
+                    edit_input::Draft::restore_ordinary(self);
+                    return UiAction::Continue;
+                }
+                KeyCode::Enter if key.modifiers.is_empty() => {
+                    if self.input.expanded_text().trim().is_empty() && edit.image_count == 0 {
+                        self.report_input_feedback(ComposerFeedback::Submission(
+                            messages::edit_input_blank().into(),
+                        ));
+                        return UiAction::Continue;
+                    }
+                    return UiAction::ConfirmEdit;
+                }
+                _ => {}
+            }
+        } else {
+            if self.managed_commands
+                && key.code == KeyCode::Up
+                && key.modifiers == KeyModifiers::ALT
+            {
+                return UiAction::OpenEdit;
+            }
+            if (key.code == KeyCode::Enter && !key.modifiers.contains(KeyModifiers::SHIFT)
+                || key.code == KeyCode::Tab && key.modifiers.is_empty() && self.running)
+                && let Some(action) = self.handle_local_command_with_queue(key.code == KeyCode::Tab)
+            {
+                return action;
+            }
         }
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('q') {
             if self.running {
@@ -2869,11 +2992,12 @@ impl TuiState {
             }
         }
 
-        if !self.running || self.delivery.steering_enabled {
+        if self.composer_is_editable() {
             match key.code {
                 KeyCode::Char('u')
                     if self.delivery.steering_enabled
                         && !self.running
+                        && self.edit_input.is_none()
                         && key.modifiers.contains(KeyModifiers::CONTROL) =>
                 {
                     self.recover_rejected_draft();
@@ -2890,7 +3014,8 @@ impl TuiState {
                     UiAction::Continue
                 }
                 KeyCode::Enter | KeyCode::Tab
-                    if self.running
+                    if self.edit_input.is_none()
+                        && self.running
                         && self.delivery.steering_enabled
                         && key.modifiers.is_empty() =>
                 {
@@ -2923,7 +3048,7 @@ impl TuiState {
                         UiAction::Submit(content)
                     }
                 }
-                KeyCode::Enter => {
+                KeyCode::Enter if self.edit_input.is_none() => {
                     let question = self.input.expanded_text();
                     if question.trim().is_empty() {
                         UiAction::Continue
@@ -3203,6 +3328,7 @@ impl TuiState {
         let body = self.input.expanded_text();
         if !self.managed_commands
             || self.running
+            || self.edit_input.is_some()
             || self.slash_completion_hidden
             || !body.starts_with('/')
             || body.contains(char::is_whitespace)
@@ -3400,7 +3526,11 @@ impl TuiState {
     fn finish_compaction(&mut self, result: Result<CompactionOutcome, TurnError>) {
         self.finish_process_preview(false);
         self.delivery.queue_ready = result.is_ok() && !self.activity.cancellation_requested;
-        if result.is_ok() && self.activity.cancellation_requested {
+        let edit_stop = self
+            .edit_input
+            .as_ref()
+            .is_some_and(edit_input::Draft::stopping);
+        if result.is_ok() && self.activity.cancellation_requested && !edit_stop {
             self.restore_queue_draft();
         }
         let (phase, outcome) = match &result {
@@ -3428,7 +3558,9 @@ impl TuiState {
                 );
             }
             Err(TurnError::Cancelled) => {
-                self.restore_queue_draft();
+                if !edit_stop {
+                    self.restore_queue_draft();
+                }
                 self.conversation
                     .push_product(MessagePresentation::System, messages::ui_cancelled());
             }
@@ -3689,20 +3821,43 @@ impl TuiState {
                 group.add_process_message(message_id, content);
                 self.delivery.active_turn_id = Some(turn_id);
             }
+            RunObservation::UserInputEdited {
+                thread_id,
+                session_id,
+                receipt,
+                retained_conversation,
+                ..
+            } => {
+                if thread_id.as_str() == self.thread_id && session_id.as_str() == self.session_id {
+                    edit_input::committed(self, receipt, retained_conversation);
+                }
+            }
+            RunObservation::UserInputEditRejected {
+                thread_id,
+                session_id,
+                operation_id,
+                input_id,
+                code,
+                unknown,
+            } => {
+                if thread_id.as_str() == self.thread_id && session_id.as_str() == self.session_id {
+                    edit_input::rejected(self, &operation_id, &input_id, &code, unknown);
+                }
+            }
             RunObservation::UserMessageRecorded {
                 thread_id,
                 session_id,
                 turn_id,
                 input_id,
                 content,
-                ..
+                attachments,
             } => {
                 self.record_user_message(
                     thread_id.as_str(),
                     session_id.as_str(),
                     turn_id,
                     input_id,
-                    content,
+                    display_user_input(content, attachments.len()),
                 );
             }
             RunObservation::AssistantMessageCommitted {
@@ -4175,15 +4330,28 @@ mod access_feedback_regression {
     }
 }
 
+fn display_user_input(mut content: String, attachments: usize) -> String {
+    if attachments > 0 {
+        if !content.is_empty() {
+            content.push('\n');
+        }
+        match attachments {
+            1 => content.push_str("[Image attachment]"),
+            n => content.push_str(&format!("[{n} image attachments]")),
+        }
+    }
+    content
+}
+
 fn project_restored_conversation(
     conversation: &mut Conversation,
-    restored: &RestoredSessionView,
+    entries: &[RestoredConversationEntry],
     live: bool,
 ) {
     let mut restored_scope: Option<(String, u64)> = None;
     let mut restored_group: Option<usize> = None;
     let mut restored_answer: Option<usize> = None;
-    for entry in &restored.conversation {
+    for entry in entries {
         match entry {
             RestoredConversationEntry::TurnStarted {
                 session_id,
@@ -4333,15 +4501,12 @@ fn project_restored_conversation(
             RestoredConversationEntry::UserMessage(content)
             | RestoredConversationEntry::UserMessageWithImages { content, .. } => {
                 let shown;
-                let content = if matches!(
-                    entry,
-                    RestoredConversationEntry::UserMessageWithImages { .. }
-                ) {
-                    shown = if content.is_empty() {
-                        "[Image attachment]".to_owned()
-                    } else {
-                        format!("{content}\n[Image attachment]")
-                    };
+                let content = if let RestoredConversationEntry::UserMessageWithImages {
+                    attachments,
+                    ..
+                } = entry
+                {
+                    shown = display_user_input(content.clone(), attachments.len());
                     &shown
                 } else {
                     content
@@ -8106,6 +8271,30 @@ mod tests {
     }
 
     #[test]
+    fn last_message_edit_command_is_discoverable_and_local() {
+        let mut view = state();
+        view.managed_commands = true;
+        view.input = "/edit".to_owned().into();
+        assert!(
+            view.slash_suggestions()
+                .iter()
+                .any(|command| command.name == "/edit")
+        );
+        for running in [false, true] {
+            view.running = running;
+            view.delivery.steering_enabled = true;
+            view.input = "/edit".to_owned().into();
+            let action = view.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+            assert!(!matches!(action, UiAction::Submit(_)));
+            assert!(
+                view.input.text.is_empty(),
+                "typed /edit must not become a message"
+            );
+            assert!(view.public_feedback().is_empty());
+        }
+    }
+
+    #[test]
     fn fork_command_is_discoverable_and_does_not_turn_into_steer_or_queue() {
         let mut view = state();
         view.managed_commands = true;
@@ -8208,6 +8397,7 @@ mod tests {
                 "/agents",
                 "/sessions",
                 "/fork",
+                "/edit",
                 "/new",
                 "/models",
                 "/configure",

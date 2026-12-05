@@ -1,0 +1,101 @@
+{
+  "ui-command-edit": {
+    "args": {},
+    "context": "Discover the same local action for an empty or filled composer",
+    "max_columns": null
+  },
+  "edit-input-label": {
+    "args": {},
+    "context": "Composer mode, not a transcript event",
+    "max_columns": null
+  },
+  "edit-input-label-short": {
+    "args": {},
+    "context": "Composer mode in a narrow terminal",
+    "max_columns": null
+  },
+  "edit-input-help": {
+    "args": {},
+    "context": "Explain confirmation, cancellation, and no filesystem undo",
+    "max_columns": null
+  },
+  "edit-input-help-short": {
+    "args": {},
+    "context": "Compact edit controls",
+    "max_columns": null
+  },
+  "edit-input-running-help": {
+    "args": {},
+    "context": "Sending invokes edit-specific source cancellation",
+    "max_columns": null
+  },
+  "edit-input-running-help-short": {
+    "args": {},
+    "context": "Compact running edit controls",
+    "max_columns": null
+  },
+  "edit-input-attachment-count": {
+    "args": {
+      "count": "number"
+    },
+    "context": "All the original images are retained in TUI",
+    "max_columns": null
+  },
+  "edit-input-no-source": {
+    "args": {},
+    "context": "No editable managed source or no committed input",
+    "max_columns": null
+  },
+  "edit-input-working": {
+    "args": {},
+    "context": "Confirmation in progress; do not apply a second submission",
+    "max_columns": null
+  },
+  "edit-input-waiting-stop": {
+    "args": {},
+    "context": "An accepted edit is waiting for the old driver to finish",
+    "max_columns": null
+  },
+  "edit-input-failed": {
+    "args": {
+      "detail": "text"
+    },
+    "context": "Concrete failure from the shared owner",
+    "max_columns": null
+  },
+  "edit-input-attachment-unavailable": {
+    "args": {},
+    "context": "Missing or invalid original images block resend",
+    "max_columns": null
+  },
+  "edit-input-blank": {
+    "args": {},
+    "context": "Empty edit cannot be submitted",
+    "max_columns": null
+  },
+  "edit-input-stale": {
+    "args": {},
+    "context": "Edit candidate no longer matches the active head",
+    "max_columns": null
+  },
+  "edit-input-reading": {
+    "args": {},
+    "context": "Current TUI edit operation feedback",
+    "max_columns": null
+  },
+  "edit-input-unconfirmed": {
+    "args": {},
+    "context": "Current TUI edit operation feedback",
+    "max_columns": null
+  },
+  "edit-input-images-unsupported": {
+    "args": {},
+    "context": "Current TUI edit operation feedback",
+    "max_columns": null
+  },
+  "edit-input-busy": {
+    "args": {},
+    "context": "Current TUI edit operation feedback",
+    "max_columns": null
+  }
+}
