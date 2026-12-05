@@ -6,7 +6,7 @@
 
 配置在应用`config.json`顶层设置`"subagents": { "max_agents": 4 }`，示例见[config.example.json](../../config.example.json)。缺省4，0禁用，负数及非整数拒绝；启动时冻结，编辑后重启生效。包括创建中、运行中和空闲驻留子方，不包括父方和仅存历史。关闭完成释放容量，满额拒绝而不排队。
 
-创建参数为`task_name`、`message`、`fork_turns`（none/all，默认all）及可选`model_profile`。profile沿用现有模型及推理设置，不新增独立角色配置。背景来自当前父方History，保留用户、助手及压缩摘要，去掉普通Call/Output和推理状态，并标记祖先来源；后来父方消息不自动同步。
+创建参数为`task_name`、`message`，以及可选的`fork_turns`（`none` / `all`，默认`none`）和`model_profile`。只在显式指定`all`时复制当前父方History中的过滤背景，保留用户和助手正文及压缩摘要，去掉普通Call/Output和推理状态，并标记祖先来源；父方后续消息不自动同步。默认不复制聊天背景，不改变子方收到的派工内容、宿主权限及项目规则；已创建的子方不受影响。profile沿用现有模型及推理设置。
 
 `send_message`与`followup_task`接受`target`（直接子ID或名称）及`message`。前者空闲时不启动，后者触发执行；忙时在安全边界纳入，未进入请求的触发在收尾后接续。子方发送目标仅为`parent`或父Thread ID。`list_agents`返回生命周期及最近终结通知准入结果，不代表业务进度或父方已读。
 

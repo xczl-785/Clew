@@ -6,8 +6,8 @@ use crate::history::{HistoryEntry, InMemoryHistory};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ForkHistory {
-    None,
     #[default]
+    None,
     All,
 }
 

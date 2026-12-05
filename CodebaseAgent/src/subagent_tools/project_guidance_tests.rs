@@ -122,14 +122,25 @@ async fn spawned_child_starts_with_parent_frozen_global_then_refreshes_for_real_
                 assert!(matching_items(&request, GLOBAL_B).is_empty());
                 match parent_requests {
                     1 => {
+                        let spawn = request["tools"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .find(|tool| tool["function"]["name"] == "spawn_agent")
+                            .unwrap();
+                        let fork = &spawn["function"]["parameters"]["properties"]["fork_turns"];
+                        assert_eq!(fork["default"], "none");
+                        assert_eq!(fork["enum"], json!(["none", "all"]));
                         assert!(!matching_items(&request, PARENT_TASK).is_empty());
                         // A is already observable on the actual wire. Only
                         // then edit the authorized source before delivering
                         // the real model-produced spawn call.
                         std::fs::write(&globals, GLOBAL_B).unwrap();
                         tool(
-                            stream, "fixture-spawn", "spawn_agent",
-                            json!({"task_name":CHILD_NAME,"message":CHILD_FIRST,"fork_turns":"none"}),
+                            stream,
+                            "fixture-spawn",
+                            "spawn_agent",
+                            json!({"task_name":CHILD_NAME,"message":CHILD_FIRST}),
                         )
                         .await;
                     }
@@ -165,7 +176,7 @@ async fn spawned_child_starts_with_parent_frozen_global_then_refreshes_for_real_
                 assert!(!has_tool(&request, "followup_task"));
                 assert!(
                     matching_items(&request, PARENT_TASK).is_empty(),
-                    "fork_turns=none does not import the parent's chat"
+                    "omitting fork_turns does not import the parent's chat"
                 );
                 assert!(matching_items(&request, BLOCKED).is_empty());
                 match child_requests {
