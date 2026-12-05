@@ -153,3 +153,32 @@ test("history thumbnail work is serialized, bounded and continues after one fail
   await Promise.all(remaining);
   assert.equal(events.length, 24);
 });
+
+test("an edit's prepared image can never be used as a normal draft or in another edit", () => {
+  const drafts = new UserImageDrafts();
+  const normal = drafts.stage(
+    1,
+    { projectId: "project", threadId: "thread" },
+    received,
+  );
+  const one = drafts.stage(
+    1,
+    { projectId: "project", threadId: "thread", editId: "edit-a" },
+    received,
+  );
+  const two = drafts.stage(
+    1,
+    { projectId: "project", threadId: "thread", editId: "edit-b" },
+    received,
+  );
+  const send = (key: string, editId?: string) =>
+    drafts.payload(1, "project", "thread", "writer", false, [key], editId);
+  assert.deepEqual(send(normal.key), [received.preview]);
+  assert.deepEqual(send(one.key, "edit-a"), [received.preview]);
+  assert.throws(() => send(one.key), /image_draft_unavailable/);
+  assert.throws(() => send(normal.key, "edit-a"), /image_draft_unavailable/);
+  assert.throws(() => send(two.key, "edit-a"), /image_draft_unavailable/);
+  drafts.release(1, [one.key]);
+  assert.deepEqual(send(normal.key), [received.preview]);
+  assert.deepEqual(send(two.key, "edit-b"), [received.preview]);
+});

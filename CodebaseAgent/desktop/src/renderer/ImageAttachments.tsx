@@ -50,17 +50,19 @@ export function ImageDraftStrip({
   rows,
   remove,
   disabled,
+  testId = "composer-images",
 }: {
   rows: readonly ImageDraftRow[];
   remove: (id: string) => void;
   disabled?: boolean;
+  testId?: string;
 }) {
   if (!rows.length) return null;
   return (
     <div
       className="image-draft-strip"
       aria-label={t("待发送图片", "Image attachments", "待傳送圖片")}
-      data-testid="composer-images"
+      data-testid={testId}
     >
       {rows.map((row, i) => (
         <div

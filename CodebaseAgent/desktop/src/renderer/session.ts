@@ -1,4 +1,5 @@
-import type { Entry } from "../shared";
+import type { Entry, MessageAction } from "../shared";
+import { positiveSequence, sameEditInput } from "../edit-input-facts.ts";
 import type { PatchDetails, ToolActivity } from "../transcript-facts";
 import {
   activityHintLabel,
@@ -12,6 +13,10 @@ export type Item = {
   kind: Entry["kind"] | "process";
   text: string;
   attachments?: Entry["attachments"];
+  forkCutoff?: Entry["forkCutoff"];
+  editInput?: Entry["editInput"];
+  inputIdentity?: { inputId: string; sessionId: string; turnId: number };
+  answerIdentity?: { sessionId: string; turnId: number; stepId: number };
   feedback?: Entry["feedback"];
   detail?: string;
   error?: boolean;
@@ -59,6 +64,7 @@ export type Live = {
   stopping: boolean;
   taskKind?: "regular" | "compact";
   answerId: string | null;
+  editSequence?: number;
   turn: number | null;
   status: "idle" | "running" | "finishing" | "closed";
   messages: Item[];
@@ -401,6 +407,18 @@ export function fromWire(s: Live, input: unknown): Live {
     ],
   });
   switch (t) {
+    case "edit_committed":
+      // Rust appends the replacement before issuing this barrier and emits
+      // the replacement turn's normal events after it. Drop only the old
+      // connection overlay; the application reloads the bounded prefix.
+      if (!positiveSequence(e.sequence)) return next;
+      return {
+        ...initial(),
+        lastSeq: seq,
+        thread: next.thread,
+        title: next.title,
+        editSequence: e.sequence,
+      };
     case "turn_started": {
       if (!seq) return s;
       const thread = txt(e.thread),
@@ -521,6 +539,10 @@ export function fromWire(s: Live, input: unknown): Live {
           kind: "user",
           text: txt(e.content),
           attachments: e.attachments as Entry["attachments"],
+          inputIdentity:
+            inputId && txt(e.session) && positiveSequence(e.turn)
+              ? { inputId, sessionId: txt(e.session), turnId: e.turn }
+              : undefined,
         }),
         steerPlacements: match
           ? s.steerPlacements.map((entry) =>
@@ -612,7 +634,17 @@ export function fromWire(s: Live, input: unknown): Live {
       };
     case "assistant_committed":
       return {
-        ...append({ id: "e" + seq, kind: "assistant", text: txt(e.content) }),
+        ...append({
+          id: "e" + seq,
+          kind: "assistant",
+          text: txt(e.content),
+          answerIdentity:
+            txt(e.session) &&
+            positiveSequence(e.turn) &&
+            positiveSequence(e.step)
+              ? { sessionId: txt(e.session), turnId: e.turn, stepId: e.step }
+              : undefined,
+        }),
         answerId: "e" + seq,
         activityHint: null,
         preview: "",
@@ -796,6 +828,54 @@ export function fromWire(s: Live, input: unknown): Live {
     default:
       return next;
   }
+}
+/** Associate Rust's durable action facts, never assistant display text. */
+export function mergeMessageActions(
+  state: Live,
+  actions: MessageAction[],
+): Live {
+  const input = actions.find((action) => action.editInput)?.editInput;
+  const answers = new Map(
+    actions.flatMap((action) =>
+      action.forkCutoff === undefined
+        ? []
+        : [
+            [
+              JSON.stringify([action.sessionId, action.turnId, action.stepId]),
+              action.forkCutoff,
+            ] as const,
+          ],
+    ),
+  );
+  let changed = false;
+  const messages = state.messages.map((row) => {
+    const match = row.inputIdentity;
+    const editInput =
+      input &&
+      match &&
+      input.inputId === match.inputId &&
+      input.sessionId === match.sessionId &&
+      input.turnId === match.turnId
+        ? input
+        : undefined;
+    const reply = row.answerIdentity;
+    const forkCutoff =
+      (reply &&
+        answers.get(
+          JSON.stringify([reply.sessionId, reply.turnId, reply.stepId]),
+        )) ??
+      row.forkCutoff;
+    if (
+      (editInput === undefined
+        ? row.editInput === undefined
+        : !!row.editInput && sameEditInput(editInput, row.editInput)) &&
+      forkCutoff === row.forkCutoff
+    )
+      return row;
+    changed = true;
+    return { ...row, editInput, forkCutoff };
+  });
+  return changed ? { ...state, messages } : state;
 }
 const lives = new Map<string, Live>(),
   watchers = new Map<string, Set<() => void>>(),

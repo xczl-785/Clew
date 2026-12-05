@@ -154,6 +154,9 @@ fn capture_source(
     if identity != id || repo != *catalog.repository() || header_origin(&records).is_some() {
         return Err(ConversationForkError::InvalidSource);
     }
+    let records = edit::effective_records(&records)
+        .map_err(|_| ConversationForkError::SourceUnavailable)?
+        .into_owned();
     let active = find_incomplete_turn(&records[1..])
         .map_err(|_| ConversationForkError::SourceUnavailable)?
         .is_some();
@@ -220,7 +223,7 @@ fn list_points(records: &[ThreadRecord]) -> Vec<ForkPoint> {
                 });
                 ordinary = false;
             }
-            ThreadEvent::Interrupted { .. } => ordinary = false,
+            ThreadEvent::Interrupted { .. } | ThreadEvent::TurnRevised => ordinary = false,
             _ => {}
         }
     }
@@ -317,7 +320,15 @@ impl ConversationCatalog {
                 .last()
                 .ok_or(ConversationForkError::NoCompletedTurn)?
         };
-        let prefix = &source.records[..point.sequence as usize];
+        // Edits retain durable physical sequence numbers, with gaps and a
+        // shared sequence for the replacement TurnStarted/input pair. A chosen
+        // terminal record is an exact cut, not an index into the effective Vec.
+        let end = source
+            .records
+            .iter()
+            .position(|record| record.sequence == point.sequence)
+            .ok_or(ConversationForkError::InvalidCutoff)?;
+        let prefix = &source.records[..=end];
         restore_history(
             prefix
                 .get(1..)
@@ -402,6 +413,9 @@ fn portable_records(
                 sampled_model_context,
                 ..
             } => *sampled_model_context = None,
+            // This branch inherits a revised prefix, not a successful old
+            // Turn. Only a materialized fork may persist this closure.
+            ThreadEvent::TurnRevised => {}
             ThreadEvent::FunctionCallBatch {
                 assistant_state, ..
             } => portable_assistant(assistant_state, true),
@@ -704,6 +718,165 @@ mod tests {
             )
             .unwrap();
         store.next_sequence - 1
+    }
+
+    fn submit(store: &mut JsonlThreadStore, turn: u64, id: &str, text: &str) -> EditInputAnchor {
+        store
+            .append(
+                "source-s",
+                turn,
+                None,
+                ThreadEvent::UserMessageSubmitted {
+                    input_id: id.into(),
+                    content: text.into(),
+                },
+            )
+            .unwrap();
+        EditInputAnchor {
+            sequence: store.next_sequence - 1,
+            input_id: id.into(),
+            session_id: "source-s".into(),
+            turn_id: turn,
+        }
+    }
+
+    fn replace(store: &mut JsonlThreadStore, turn: u64, anchor: EditInputAnchor, text: &str) {
+        store
+            .append(
+                "source-s",
+                turn,
+                None,
+                ThreadEvent::InputReplacement {
+                    anchor,
+                    operation_id: format!("edit-{turn}"),
+                    input_id: format!("replacement-{turn}"),
+                    content: text.into(),
+                    sampled_model_context: None,
+                    image_attachments: vec![],
+                    selections: vec![],
+                },
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn edited_fork_uses_durable_cutoff_not_effective_vector_index() {
+        let (_root, catalog, mut source) = fixture();
+        start(&mut source, 1, "retained first");
+        let first = finish(&mut source, 1, "retained answer");
+        source
+            .append(
+                "source-s",
+                2,
+                None,
+                ThreadEvent::TurnStarted {
+                    task_kind: TaskKind::Regular,
+                    sampled_model_context: None,
+                },
+            )
+            .unwrap();
+        let old = submit(&mut source, 2, "old-input", "excluded question");
+        let excluded = finish(&mut source, 2, "excluded answer");
+        replace(&mut source, 3, old, "replacement question");
+        let latest = finish(&mut source, 3, "replacement answer");
+        let before = fs::read(source.path()).unwrap();
+        let live = source.read_handle();
+        let points = catalog.fork_points("source", Some(&live)).unwrap();
+        assert_eq!(
+            points.points.iter().map(|p| p.sequence).collect::<Vec<_>>(),
+            [latest, first]
+        );
+        assert_eq!(
+            catalog.fork_conversation("source", "fork-stale", Some(excluded), Some(&live)),
+            Err(ConversationForkError::InvalidCutoff)
+        );
+        let result = catalog
+            .fork_conversation("source", "fork-edited", None, Some(&live))
+            .unwrap();
+        assert_eq!(result.cutoff, latest);
+        let target_path = catalog.workspace_dir().join("fork-edited.jsonl");
+        let target = JsonlThreadStore::open(&target_path).unwrap();
+        let history = format!("{:?}", target.restored_history().entries());
+        assert!(
+            history.contains("retained first")
+                && history.contains("replacement question")
+                && history.contains("replacement answer"),
+            "{history}"
+        );
+        assert!(!history.contains("excluded"), "{history}");
+        assert_eq!(fs::read(source.path()).unwrap(), before);
+        drop(target);
+        // A materialized branch's records are contiguous again and can itself fork.
+        catalog
+            .fork_conversation("fork-edited", "fork-again", None, None)
+            .unwrap();
+        catalog
+            .fork_conversation("source", "fork-before-edit", Some(first), Some(&live))
+            .unwrap();
+        let earlier =
+            JsonlThreadStore::open(catalog.workspace_dir().join("fork-before-edit.jsonl")).unwrap();
+        assert!(!format!("{:?}", earlier.restored_history().entries()).contains("replacement"));
+    }
+
+    #[test]
+    fn edited_steer_fork_keeps_real_prefix_without_inventing_a_completed_turn() {
+        let (_root, catalog, mut source) = fixture();
+        start(&mut source, 1, "initial question");
+        source
+            .append(
+                "source-s",
+                1,
+                Some(1),
+                ThreadEvent::AssistantMessageCommitted {
+                    content: "committed progress".into(),
+                    assistant_state: Default::default(),
+                },
+            )
+            .unwrap();
+        let old = submit(&mut source, 1, "steer-old", "excluded steer");
+        finish(&mut source, 1, "excluded final");
+        replace(&mut source, 2, old, "replacement steer");
+        let latest = finish(&mut source, 2, "replacement final");
+        let live = source.read_handle();
+        let points = catalog.fork_points("source", Some(&live)).unwrap();
+        assert_eq!(
+            points.points.iter().map(|p| p.sequence).collect::<Vec<_>>(),
+            [latest]
+        );
+        catalog
+            .fork_conversation("source", "fork-steer", None, Some(&live))
+            .unwrap();
+        let path = catalog.workspace_dir().join("fork-steer.jsonl");
+        let target = JsonlThreadStore::open(&path).unwrap();
+        let history = format!("{:?}", target.restored_history().entries());
+        assert!(
+            history.contains("initial question")
+                && history.contains("committed progress")
+                && history.contains("replacement steer"),
+            "{history}"
+        );
+        assert!(!history.contains("excluded"), "{history}");
+        let (records, _) = parse_records(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            records
+                .iter()
+                .filter(|r| matches!(r.event, ThreadEvent::TurnCompleted { .. }))
+                .count(),
+            1
+        );
+        assert_eq!(
+            records
+                .iter()
+                .filter(|r| matches!(r.event, ThreadEvent::TurnRevised))
+                .count(),
+            1
+        );
+        let fork_live = target.read_handle();
+        let choices = catalog.fork_points("fork-steer", Some(&fork_live)).unwrap();
+        assert_eq!(choices.points.len(), 1);
+        catalog
+            .fork_conversation("fork-steer", "fork-steer-again", None, Some(&fork_live))
+            .unwrap();
     }
 
     #[test]
@@ -1110,6 +1283,109 @@ mod tests {
         )
         .unwrap();
         assert_eq!(image.reference(), &reference);
+    }
+
+    #[test]
+    fn edited_image_fork_copies_only_effective_input_blobs() {
+        let (_root, catalog, mut source) = fixture();
+        let image = |red| {
+            let mut bytes = Vec::new();
+            {
+                let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+                encoder.set_color(png::ColorType::Rgba);
+                encoder.set_depth(png::BitDepth::Eight);
+                encoder
+                    .write_header()
+                    .unwrap()
+                    .write_image_data(&[red, 0, 0, 255])
+                    .unwrap();
+            }
+            PreparedUserImage::prepare(&bytes).unwrap()
+        };
+        let old = source.stage_user_images(&[image(71)]).unwrap();
+        let new = source.stage_user_images(&[image(81)]).unwrap();
+        source
+            .append(
+                "source-s",
+                1,
+                None,
+                ThreadEvent::TurnStarted {
+                    task_kind: TaskKind::Regular,
+                    sampled_model_context: None,
+                },
+            )
+            .unwrap();
+        source
+            .append(
+                "source-s",
+                1,
+                None,
+                ThreadEvent::ImageUserMessageSubmitted {
+                    input_id: "old-image".into(),
+                    content: "".into(),
+                    image_attachments: old.clone(),
+                    selections: vec![],
+                },
+            )
+            .unwrap();
+        let anchor = EditInputAnchor {
+            sequence: source.next_sequence - 1,
+            input_id: "old-image".into(),
+            session_id: "source-s".into(),
+            turn_id: 1,
+        };
+        finish(&mut source, 1, "excluded image answer");
+        source
+            .append(
+                "source-s",
+                2,
+                None,
+                ThreadEvent::InputReplacement {
+                    anchor,
+                    operation_id: "image-edit".into(),
+                    input_id: "new-image".into(),
+                    content: "".into(),
+                    sampled_model_context: None,
+                    image_attachments: new.clone(),
+                    selections: vec![],
+                },
+            )
+            .unwrap();
+        finish(&mut source, 2, "replacement image answer");
+        catalog
+            .fork_conversation(
+                "source",
+                "fork-edited-image",
+                None,
+                Some(&source.read_handle()),
+            )
+            .unwrap();
+        let target = catalog.workspace_dir().join("fork-edited-image.jsonl");
+        assert!(!images::directory(&target).join(&old[0].id).exists());
+        assert!(images::directory(source.path()).join(&old[0].id).exists());
+        assert!(
+            JsonlThreadStore::read_image_attachment(
+                &target,
+                catalog.repository(),
+                "fork-edited-image",
+                &old[0].id
+            )
+            .is_err()
+        );
+        let source_path = source.path().to_path_buf();
+        drop(source);
+        catalog.delete(&source_path, None).unwrap();
+        assert_eq!(
+            JsonlThreadStore::read_image_attachment(
+                &target,
+                catalog.repository(),
+                "fork-edited-image",
+                &new[0].id
+            )
+            .unwrap()
+            .reference(),
+            &new[0]
+        );
     }
 
     #[test]

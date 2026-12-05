@@ -155,7 +155,8 @@ export class UserImageDrafts {
       (row) =>
         row.document === document &&
         row.scope.projectId === scope.projectId &&
-        row.scope.threadId === scope.threadId,
+        row.scope.threadId === scope.threadId &&
+        row.scope.editId === scope.editId,
     );
     if (current.length >= MAX_IMAGES_PER_INPUT)
       throw Error("image_count_limit");
@@ -183,6 +184,7 @@ export class UserImageDrafts {
     peer: string,
     unstarted: boolean,
     rawKeys: unknown,
+    editId?: string,
   ): string[] {
     const keys = imageKeys(rawKeys, MAX_IMAGES_PER_INPUT);
     const rows = keys.map((key) => {
@@ -190,7 +192,8 @@ export class UserImageDrafts {
       if (
         !row ||
         row.document !== document ||
-        row.scope.projectId !== projectId
+        row.scope.projectId !== projectId ||
+        row.scope.editId !== editId
       )
         throw Error("image_draft_unavailable");
       if (

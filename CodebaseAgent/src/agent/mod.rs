@@ -693,6 +693,24 @@ pub enum RunObservation {
         content: String,
         attachments: Vec<crate::user_image::ImageAttachmentRef>,
     },
+    /// The old effective suffix was replaced in the journal. The retained
+    /// visible prefix precedes the following turn-start and normal input receipt.
+    UserInputEdited {
+        thread_id: ThreadId,
+        session_id: SessionId,
+        turn_id: TurnId,
+        receipt: crate::EditReceipt,
+        retained_conversation: Vec<RestoredConversationEntry>,
+    },
+    /// No new input was accepted, or the write must be reconciled from storage.
+    UserInputEditRejected {
+        thread_id: ThreadId,
+        session_id: SessionId,
+        operation_id: String,
+        input_id: String,
+        code: String,
+        unknown: bool,
+    },
     /// Public process text accepted with the complete response, before tool execution.
     AssistantProcessMessageCommitted {
         thread_id: ThreadId,
@@ -1369,6 +1387,99 @@ where
             &mut TurnExecutionReceipt::default(),
         )
         .await
+    }
+
+    pub async fn run_edited_turn(
+        &mut self,
+        request: crate::EditRequest,
+        cancellation: &TurnCancellation,
+    ) -> Result<FinalAnswer, TurnError> {
+        let operation_id = request.operation_id.clone();
+        let input_id = request.input_id.clone();
+        let reject = |error: crate::EditError| TurnError::Model {
+            kind: ModelErrorKind::RequestRejected,
+            reason: None,
+            diagnostic: error.code().into(),
+            facts: None,
+        };
+        let prepared = self
+            .thread_store
+            .as_ref()
+            .ok_or(crate::EditError::InvalidSource)
+            .and_then(|store| store.prepare_edit(request));
+        let mut execution = TurnExecutionReceipt::default();
+        let result = match prepared {
+            Ok(prepared) => {
+                self.run_regular_task(
+                    tasks::RegularTask::Edited(Box::new(prepared)),
+                    cancellation,
+                    &mut execution,
+                )
+                .await
+            }
+            Err(error) => Err(reject(error)),
+        };
+        if let Err(error) = &result
+            && execution.started_turn().is_none()
+        {
+            let (code, unknown) = match error {
+                TurnError::Model { diagnostic, .. } if diagnostic.starts_with("edit_") => {
+                    (diagnostic.clone(), false)
+                }
+                TurnError::Model {
+                    reason: Some(ModelErrorReason::UnsupportedUserImages),
+                    ..
+                } => ("model_images_unsupported".into(), false),
+                TurnError::ThreadStore(_)
+                | TurnError::SessionUnavailableAfterPersistenceFailure => {
+                    ("edit_storage_unavailable".into(), true)
+                }
+                _ => ("edit_not_admitted".into(), false),
+            };
+            self.observe_run(RunObservation::UserInputEditRejected {
+                thread_id: self.identity.thread_id.clone(),
+                session_id: self.identity.session_id.clone(),
+                operation_id,
+                input_id,
+                code,
+                unknown,
+            });
+        }
+        result
+    }
+
+    fn commit_edited_input(
+        &mut self,
+        turn_id: TurnId,
+        prepared: &crate::thread_store::PreparedEdit,
+        sampled_model_context: Option<crate::SampledModelContext>,
+    ) -> Result<(), TurnError> {
+        let store = self
+            .thread_store
+            .as_mut()
+            .ok_or(TurnError::ThreadStore(ThreadStoreError::InvalidRecord))?;
+        let (receipt, _) = store
+            .commit_edit(
+                prepared,
+                self.identity.session_id.as_str(),
+                turn_id.value(),
+                sampled_model_context,
+            )
+            .map_err(|error| {
+                self.persistence_failed = true;
+                TurnError::ThreadStore(error)
+            })?;
+        self.history = store.restored_history().clone();
+        self.token_anchor = None;
+        let retained_conversation = self.restored_session_view().conversation;
+        self.observe_run(RunObservation::UserInputEdited {
+            thread_id: self.identity.thread_id.clone(),
+            session_id: self.identity.session_id.clone(),
+            turn_id,
+            receipt,
+            retained_conversation,
+        });
+        Ok(())
     }
 
     pub async fn run_turn_with_cancellation(

@@ -46,7 +46,7 @@ impl MainLayout {
 // input_geometry because dock pressure can reduce the allocated area.
 fn input_requested_height(screen: Rect, help_height: u16, state: &TuiState) -> u16 {
     let width = input_content_width(screen.width);
-    let rows = if state.running && !state.delivery.steering_enabled {
+    let rows = if state.running && !state.delivery.steering_enabled && state.edit_input.is_none() {
         1
     } else {
         state.input.rows(width as usize).len().min(5)
@@ -78,7 +78,7 @@ fn input_geometry(area: Rect, state: &TuiState) -> InputGeometry {
         viewport_row = cursor.0 + 1 - height;
     }
     viewport_row = viewport_row.min(rows.len().saturating_sub(height));
-    let line_hint = if (!state.running || state.delivery.steering_enabled)
+    let line_hint = if (state.edit_input.is_some() || state.composer_is_editable())
         && rows.len() > height
         && area.height >= 3
     {
@@ -1569,7 +1569,47 @@ fn draw_input(
     state.input_body = body;
     state.input.viewport_row = viewport_row;
     let empty = state.input.text.is_empty();
-    let display = if state.running && !state.delivery.steering_enabled {
+    if let Some(edit) = &state.edit_input {
+        let width = area.width.saturating_sub(4);
+        let locale = &state.locale;
+        let title = if let Some(status) = edit.status() {
+            locale.format(&status)
+        } else {
+            let full = locale.format(&messages::edit_input_label());
+            let short = locale.format(&messages::edit_input_label_short());
+            let images = (edit.image_count > 0).then(|| {
+                locale.format(&messages::edit_input_attachment_count(
+                    edit.image_count as u64,
+                ))
+            });
+            match images {
+                Some(images) if full.width() + 3 + images.width() <= width as usize => {
+                    format!("{full} · {images}")
+                }
+                Some(images) => format!("{short} · {images}"),
+                None if full.width() <= width as usize => full,
+                None => short,
+            }
+        };
+        frame.render_widget(
+            Paragraph::new(truncate_columns(&title, width))
+                .style(Style::default().fg(theme::ACCENT).bg(theme::COMPOSER)),
+            Rect::new(area.x + 2, area.y, width, 1),
+        );
+    } else if state.edit_query.as_ref().is_some_and(|query| query.visible) {
+        let width = area.width.saturating_sub(4);
+        frame.render_widget(
+            Paragraph::new(truncate_columns(
+                &state.locale.format(&messages::edit_input_reading()),
+                width,
+            ))
+            .style(Style::default().fg(theme::ACCENT).bg(theme::COMPOSER)),
+            Rect::new(area.x + 2, area.y, width, 1),
+        );
+    }
+    let display = if empty && state.edit_input.is_some() {
+        String::new()
+    } else if state.running && !state.delivery.steering_enabled && state.edit_input.is_none() {
         state
             .locale
             .format(&messages::render_input_running())
@@ -1596,7 +1636,8 @@ fn draw_input(
         Paragraph::new("> ").style(Style::default().fg(theme::ACCENT)),
         prompt,
     );
-    let displayed_lines = if !empty && (!state.running || state.delivery.steering_enabled) {
+    let displayed_lines = if !empty && (state.edit_input.is_some() || state.composer_is_editable())
+    {
         let mut mentions = state.input.mention_ranges();
         mentions.extend(state.input.paste_ranges());
         mentions.sort_by_key(|range| range.start);
@@ -1638,7 +1679,7 @@ fn draw_input(
     };
     frame.render_widget(
         Paragraph::new(displayed_lines).style(Style::default().fg(
-            if empty || (state.running && !state.delivery.steering_enabled) {
+            if empty || (!state.composer_is_editable() && state.edit_input.is_none()) {
                 theme::MUTED
             } else {
                 theme::TEXT
@@ -1646,7 +1687,7 @@ fn draw_input(
         )),
         body,
     );
-    if (!state.running || state.delivery.steering_enabled)
+    if state.composer_is_editable()
         && !empty
         && let Some(selected) = state.input.selection_range()
     {
@@ -1682,7 +1723,7 @@ fn draw_input(
             hint_area,
         );
     }
-    if (!state.running || state.delivery.steering_enabled)
+    if state.composer_is_editable()
         && state.mcp_panel.is_none()
         && state.management.is_none()
         && state.sessions.is_none()
@@ -1701,7 +1742,23 @@ pub(super) fn draw_help(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiS
     } else {
         state.locale.format(&messages::render_help_input())
     };
-    let mut candidates = if state.running && state.delivery.steering_enabled {
+    let mut candidates = if let Some(edit) = &state.edit_input {
+        if edit.sending() {
+            Vec::new()
+        } else if state.running {
+            vec![
+                state.locale.format(&messages::edit_input_running_help()),
+                state
+                    .locale
+                    .format(&messages::edit_input_running_help_short()),
+            ]
+        } else {
+            vec![
+                state.locale.format(&messages::edit_input_help()),
+                state.locale.format(&messages::edit_input_help_short()),
+            ]
+        }
+    } else if state.running && state.delivery.steering_enabled {
         vec![
             state
                 .locale

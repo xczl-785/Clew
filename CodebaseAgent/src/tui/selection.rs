@@ -309,7 +309,7 @@ impl TuiState {
             && !self.collaboration.is_open()
             && !self.selection_modal()
             && self.models.is_none()
-            && (!self.running || self.delivery.steering_enabled)
+            && self.composer_is_editable()
     }
 
     fn queue_paste(&mut self) {

@@ -1,3 +1,13 @@
+import { editOperationId } from "../edit-input-facts.ts";
+import {
+  editAccepted,
+  editAnchor,
+  editDraft,
+  editId,
+  editReceipt,
+  editRequest,
+  messageActions,
+} from "./edit-sent-input.ts";
 import {
   forkOperation,
   forkCutoff,
@@ -106,6 +116,11 @@ const sessionProjects = new WeakMap<Peer, string>();
 const sessionThreads = new WeakMap<Peer, string>();
 const browserControlPeers = new WeakSet<Peer>();
 const conversationForkPeers = new WeakSet<Peer>();
+const editSentInputPeers = new WeakSet<Peer>();
+const editDisplayStarts = new WeakMap<
+  Peer,
+  { operationId: string; inputId: string; begin: () => void }
+>();
 const forkJobs = new Map<string, ReturnType<DesktopAPI["forkThread"]>>();
 const unstartedSessions = new WeakSet<Peer>();
 const startingSessions = new WeakSet<Peer>();
@@ -380,6 +395,26 @@ async function openSession(
           userImageDrafts.bindThread(id, f.event.thread);
         }
       }
+      if (
+        f.kind === "event" &&
+        (f.event.type === "edit_committed" || f.event.type === "edit_failed")
+      ) {
+        const pending = editDisplayStarts.get(child);
+        if (
+          pending &&
+          pending.operationId === f.event.operationId &&
+          pending.inputId === f.event.inputId
+        ) {
+          editDisplayStarts.delete(child);
+          if (f.event.type === "edit_committed") {
+            try {
+              pending.begin();
+            } catch {
+              // A changed view can withhold display authority without undoing the edit.
+            }
+          }
+        }
+      }
       if (f.kind === "event" && f.event.type === "desktop_display_request") {
         // Display snapshots are local private payloads. Never copy them into
         // ordinary event delivery, subscriptions or conversation projection.
@@ -422,6 +457,7 @@ async function openSession(
     try {
       const h = await child.hello();
       if (h.conversationFork) conversationForkPeers.add(child);
+      if (h.editSentInput) editSentInputPeers.add(child);
       if (
         !sameProject(await realpath(p.path), h.repo) ||
         (tid ?? null) !== h.thread
@@ -594,7 +630,9 @@ function imageScope(raw: unknown): ImageDraftScope {
     !raw ||
     typeof raw !== "object" ||
     !("projectId" in raw) ||
-    Object.keys(raw).some((key) => key !== "projectId" && key !== "threadId")
+    Object.keys(raw).some(
+      (key) => key !== "projectId" && key !== "threadId" && key !== "editId",
+    )
   )
     throw Error("invalid_image_scope");
   const p = project(raw.projectId);
@@ -602,7 +640,10 @@ function imageScope(raw: unknown): ImageDraftScope {
     "threadId" in raw && raw.threadId !== undefined
       ? threadId(raw.threadId)
       : undefined;
-  return { projectId: p.id, threadId: selected };
+  const editId = "editId" in raw ? raw.editId : undefined;
+  if (editId !== undefined && (!selected || !editOperationId(editId)))
+    throw Error("invalid_image_scope");
+  return { projectId: p.id, threadId: selected, editId };
 }
 function imageWorkbench(scope: ImageDraftScope) {
   const document = workbenchDocument;
@@ -1014,13 +1055,14 @@ function routes() {
         limit: opt(limit, 1, 100),
         archived: optBool(archived),
       }),
-    history: (k, id, before, limit) =>
+    history: (k, id, before, limit, beforeEditSequence) =>
       query(bin, {
         op: "read",
         repo: project(k).path,
         id: threadId(id),
         before: opt(before),
         limit: opt(limit, 1, 100),
+        beforeEditSequence: opt(beforeEditSequence, 1),
       }),
     queuedSteerReceipt: async (k, id, runtimeSessionId, turn, inputId) => {
       const uncertain = { status: "uncertain" } as const;
@@ -1202,6 +1244,156 @@ function routes() {
       } finally {
         if (projectFileQuery?.controller === controller)
           projectFileQuery = undefined;
+      }
+    },
+    messageActions: async (id) => {
+      const owner = peer(id);
+      return editSentInputPeers.has(owner)
+        ? messageActions(await owner.ask({ method: "message_actions" }))
+        : [];
+    },
+    editInputDraft: async (k, id, rawAnchor) => {
+      const p = project(k),
+        tid = threadId(id),
+        anchor = editAnchor(rawAnchor);
+      const owner = [...sessions.values()].find(
+        (peer) =>
+          sessionProjects.get(peer) === p.id &&
+          sessionThreads.get(peer) === tid,
+      );
+      if (owner && !editSentInputPeers.has(owner))
+        throw Error("edit_sidecar_unsupported");
+      const result = owner
+        ? await owner.ask({ method: "edit_input", anchor })
+        : await query(bin, { op: "editInput", repo: p.path, id: tid, anchor });
+      return editDraft(result, anchor);
+    },
+    editInputReceipt: async (k, id, rawOperationId, rawInputId) => {
+      const p = project(k),
+        tid = threadId(id);
+      const operationId = editId(rawOperationId),
+        inputId = editId(rawInputId);
+      const owner = [...sessions.values()].find(
+        (peer) =>
+          sessionProjects.get(peer) === p.id &&
+          sessionThreads.get(peer) === tid,
+      );
+      try {
+        const result = owner
+          ? editSentInputPeers.has(owner)
+            ? await owner.ask({
+                method: "edit_receipt",
+                operation_id: operationId,
+                input_id: inputId,
+              })
+            : undefined
+          : await query(bin, {
+              op: "editReceipt",
+              repo: p.path,
+              id: tid,
+              operationId,
+              inputId,
+            });
+        return editReceipt(result, operationId, inputId);
+      } catch {
+        return { status: "unknown" };
+      }
+    },
+    editInputCommit: async (
+      k,
+      id,
+      connection,
+      rawDraftId,
+      rawRequest,
+      browserScope,
+    ) => {
+      const p = project(k),
+        tid = threadId(id),
+        owner = peer(connection);
+      if (
+        sessionProjects.get(owner) !== p.id ||
+        sessionThreads.get(owner) !== tid
+      )
+        throw Error("edit_invalid_source");
+      if (!editSentInputPeers.has(owner))
+        throw Error("edit_sidecar_unsupported");
+      const draftId = editId(rawDraftId);
+      const request = editRequest(rawRequest);
+      const document = workbenchDocument;
+      const images = userImageDrafts.payload(
+        document,
+        p.id,
+        tid,
+        connection,
+        false,
+        request.imageKeys,
+        draftId,
+      );
+      const display = desktopDisplays.get(connection);
+      const window = win;
+      let scoped: string | undefined;
+      if (display && window && readyWorkbenchWindow(window)) {
+        try {
+          scoped = browserOwnerScope(p, browserScope);
+        } catch {
+          // A stale display context does not make an ordinary edit invalid.
+        }
+      }
+      if (scoped && display && window) {
+        const scope = scoped;
+        editDisplayStarts.set(owner, {
+          operationId: request.operationId,
+          inputId: request.inputId,
+          begin: () => {
+            const current = () =>
+              document === workbenchDocument &&
+              readyWorkbenchWindow(window) &&
+              project(p.id).path === p.path &&
+              sessions.get(connection) === owner;
+            if (!current()) return;
+            const task = display.beginStart(request.inputId, scope, tid);
+            notifications.expectStart(owner);
+            if (task && browserControlPeers.has(owner)) {
+              const targets = browserPreviews.agentTargets(
+                document,
+                p.id,
+                task.workspaceScope,
+              );
+              for (const target of targets) {
+                const valid = target.current;
+                target.current = () => current() && valid();
+              }
+              browserPreviews.control.beginTurn(task, targets);
+            }
+          },
+        });
+      }
+      try {
+        const result = editAccepted(
+          await owner.askEdit({
+            method: "edit_start",
+            anchor: request.anchor,
+            operation_id: request.operationId,
+            input_id: request.inputId,
+            text: request.text,
+            retained_indexes: request.retainedIndexes,
+            images,
+            ...(scoped ? { desktop_user: true } : {}),
+          }),
+          request.operationId,
+          request.inputId,
+        );
+        if (result.receipt) editDisplayStarts.delete(owner);
+        return result;
+      } catch (error) {
+        // A soft timeout does not prove the command never ran. Its original
+        // display binding can still be installed on its exact committed event.
+        if (
+          !(error instanceof Error) ||
+          error.message !== "edit_result_unknown"
+        )
+          editDisplayStarts.delete(owner);
+        throw error;
       }
     },
     forkChoices: async (k, id) => {

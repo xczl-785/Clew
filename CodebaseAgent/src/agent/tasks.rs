@@ -56,6 +56,21 @@ trait SessionTask<M: Model + Send, T: ToolExecutor, C: Compactor>: Send {
         false
     }
     fn prepare(&self, agent: &mut Agent<M, T, C>) -> Result<(), TurnError>;
+    fn write_start(
+        &self,
+        agent: &mut Agent<M, T, C>,
+        turn_id: TurnId,
+        sampled_model_context: Option<crate::SampledModelContext>,
+    ) -> Result<(), TurnError> {
+        agent.persist_event(
+            turn_id,
+            None,
+            ThreadEvent::TurnStarted {
+                task_kind: self.kind(),
+                sampled_model_context,
+            },
+        )
+    }
     fn run(
         self,
         agent: &mut Agent<M, T, C>,
@@ -118,6 +133,7 @@ pub(super) enum RegularTask {
         input: TurnInput,
         committed: Option<Box<dyn FnOnce(TurnId) + Send>>,
     },
+    Edited(Box<crate::thread_store::PreparedEdit>),
     Collaboration,
 }
 
@@ -128,17 +144,23 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
     fn initial_input_id(&self) -> Option<&str> {
         match self {
             Self::Submitted { input, .. } => Some(input.id()),
+            Self::Edited(prepared) => Some(prepared.input.id()),
             _ => None,
         }
     }
     fn accepts_steering(&self, has_inbox: bool) -> bool {
-        matches!(self, Self::Submitted { .. }) || has_inbox
+        matches!(self, Self::Submitted { .. } | Self::Edited(_)) || has_inbox
     }
     fn user_started(&self) -> bool {
         !matches!(self, Self::Collaboration)
     }
     fn prepare(&self, agent: &mut Agent<M, T, C>) -> Result<(), TurnError> {
-        if let Self::Submitted { input, .. } = self
+        let submitted = match self {
+            Self::Submitted { input, .. } => Some(input),
+            Self::Edited(prepared) => Some(&prepared.input),
+            _ => None,
+        };
+        if let Some(input) = submitted
             && !input.images().is_empty()
             && (!agent.supports_user_images() || agent.thread_store.is_none())
         {
@@ -153,6 +175,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
             session.clear_turn_authorization();
             let (text, choices) = match self {
                 Self::Submitted { input, .. } => (input.content(), input.skills()),
+                Self::Edited(prepared) => (prepared.input.content(), prepared.input.skills()),
                 Self::Question(question) => (question.as_str(), &[][..]),
                 Self::Collaboration => ("", &[][..]),
             };
@@ -161,6 +184,26 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
                 .map_err(TurnError::from)?;
         }
         Ok(())
+    }
+
+    fn write_start(
+        &self,
+        agent: &mut Agent<M, T, C>,
+        turn_id: TurnId,
+        sampled_model_context: Option<crate::SampledModelContext>,
+    ) -> Result<(), TurnError> {
+        if let Self::Edited(prepared) = self {
+            agent.commit_edited_input(turn_id, prepared, sampled_model_context)
+        } else {
+            agent.persist_event(
+                turn_id,
+                None,
+                ThreadEvent::TurnStarted {
+                    task_kind: TaskKind::Regular,
+                    sampled_model_context,
+                },
+            )
+        }
     }
 
     async fn run(
@@ -186,6 +229,37 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
                 if let Some(committed) = committed {
                     committed(turn_id);
                 }
+                if agent
+                    .load_input_skills(
+                        turn_id,
+                        &input,
+                        initial_prefix_len,
+                        cancellation,
+                        &mut user_images,
+                    )
+                    .await?
+                {
+                    initial_prefix_len = None;
+                }
+            }
+            Self::Edited(prepared) => {
+                let input = prepared.input;
+                let history_index = agent.history.entries().len().saturating_sub(1);
+                initial_prefix_len = Some(history_index);
+                let attachments = input
+                    .images()
+                    .iter()
+                    .map(|image| image.reference().clone())
+                    .collect();
+                agent.observe_run(RunObservation::UserMessageRecorded {
+                    thread_id: agent.identity.thread_id.clone(),
+                    session_id: agent.identity.session_id.clone(),
+                    turn_id,
+                    input_id: input.id().into(),
+                    content: input.content().into(),
+                    attachments,
+                });
+                user_images = UserTurnImages::new(history_index, input.images().to_vec());
                 if agent
                     .load_input_skills(
                         turn_id,
@@ -421,14 +495,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         } else {
             None
         };
-        self.persist_event(
-            turn_id,
-            None,
-            ThreadEvent::TurnStarted {
-                task_kind,
-                sampled_model_context,
-            },
-        )?;
+        task.write_start(self, turn_id, sampled_model_context)?;
         receipt.started = Some(turn_id);
         self.record_trace(turn_id, None, TraceEvent::TurnStarted { task_kind });
         let result = task

@@ -22,6 +22,7 @@ CV 编号沿用原 cli-views 的稳定引用，不重新编号。
 | Entry | Trigger | Evidence | Notes |
 | --- | --- | --- | --- |
 | `/agents`、`Ctrl+G`、底部协作摘要 | 查看当前父方的直接子方列表及只读子对话 | `src/tui/collaboration.rs` — `CollaborationUi`、`snapshot_view`；`src/subagent_tools/view.rs` — `CollaborationView` | 不切换执行Session；唯一交互规则见[协作导航契约](../contracts/INTERFACE_CONTRACT.md#read-only-collaboration-navigation) |
+| `/edit`、Alt+↑ | 本地编辑最后一条已提交用户输入；保留进入前的普通草稿，Esc 无损取消，Enter 明确重发 | [持久编辑契约](../contracts/PERSISTENCE_CONTRACT.md#编辑最后一条已提交输入) | 活跃时只在确认后停止旧运行。保留可验证的原附件，不提供新的终端选图器，不能默默少图或换模型。 |
 | `/fork`、`/fork history` | 从当前对话最新已结束的普通轮，或由列表指定一个含该轮的历史分支 | [共享分叉契约](../contracts/PERSISTENCE_CONTRACT.md#正式会话分叉) | 空闲成功进入新分支；运行中仅可选有持久终态的历史点，原会话继续工作。终端保持原会话并给出可在 `/sessions` 重开的新分支。目录不分叉，不发送模型请求。 |
 | `/compact` | 在已有会话主动请求模型压缩；运行中Tab显式排队 | `src/tui.rs` — `UiAction::Compact`、`begin_compaction`、`finish_compaction`；`src/tui/steering_tests.rs` — `closed_turn_retry_cannot_overtake_an_earlier_queued_compact` | 本地动作，不发送命令文本或伪造回答；队列、失败、取消与恢复归[交付契约](../contracts/INTERFACE_CONTRACT.md#queuesteer-client-delivery) |
 | `tui` | 用户需要在同一 Session 连续提问并实时观察运行 | `src/main.rs` — `CliArguments::parse`、`run_managed_tui`；`src/tui.rs` — `TerminalHost` | 主对话、工作过程和本地按需工具详情展示 |

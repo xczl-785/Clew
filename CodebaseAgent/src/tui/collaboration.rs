@@ -230,7 +230,7 @@ impl CollaborationUi {
                     access,
                 );
                 let restored = snapshot_view(&snapshot.history);
-                project_restored_conversation(&mut ui.conversation, &restored, true);
+                project_restored_conversation(&mut ui.conversation, &restored.conversation, true);
                 let mut information = false;
                 let mut information_text = String::new();
                 let mut saved_reading = None;

@@ -257,6 +257,7 @@ pub(crate) enum TurnCompletion {
 pub(crate) enum TurnRequest {
     Question(String),
     Steered(TurnInput),
+    Edit(codebase_agent::EditRequest),
     Compact,
 }
 
@@ -392,6 +393,9 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
                 ),
                 TurnRequest::Steered(input) => {
                     TurnCompletion::Regular(agent.run_turn_with_steering(input, &token).await)
+                }
+                TurnRequest::Edit(request) => {
+                    TurnCompletion::Regular(agent.run_edited_turn(request, &token).await)
                 }
                 TurnRequest::Compact => TurnCompletion::Compact(agent.run_compaction(&token).await),
             }

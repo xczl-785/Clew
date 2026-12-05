@@ -105,6 +105,15 @@ pub enum Command {
         skills: Vec<SkillReference>,
         images: Vec<WireUserImage>,
     },
+    EditInput {
+        anchor: Option<crate::EditInputAnchor>,
+    },
+    EditReceipt {
+        operation_id: String,
+        input_id: String,
+    },
+    EditStart(EditStart),
+    MessageActions,
     Steer {
         turn: u64,
         input_id: String,
@@ -120,6 +129,21 @@ pub enum Command {
         decision: HumanDecision,
     },
     Close,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EditStart {
+    pub anchor: crate::EditInputAnchor,
+    pub operation_id: String,
+    pub input_id: String,
+    pub text: String,
+    #[serde(default)]
+    pub retained_indexes: Vec<usize>,
+    #[serde(default)]
+    pub images: Vec<WireUserImage>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub desktop_user: bool,
 }
 
 #[derive(Serialize, Deserialize)]

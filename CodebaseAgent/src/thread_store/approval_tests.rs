@@ -3,9 +3,12 @@ use crate::approvals::{ApprovalError, ApprovalMode, ApprovalSource, Decision, Re
 use crate::history::HistoryEntry;
 
 fn fixture() -> (PathBuf, RepositoryBinding, PathBuf) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
     let dir = std::env::temp_dir().join(format!(
-        "approval-store-{}-{}",
+        "approval-store-{}-{}-{}",
         std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()

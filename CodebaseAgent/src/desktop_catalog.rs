@@ -323,6 +323,14 @@ fn title(path: &Path, part: &Path, id: &str) -> String {
     if let Some(name) = custom_title(path, part).and_then(|s| short_title(&s)) {
         return name;
     }
+    if JsonlThreadStore::has_edit_history_hint(path) {
+        return JsonlThreadStore::effective_initial_input_for_catalog(path)
+            .ok()
+            .flatten()
+            .as_deref()
+            .and_then(short_title)
+            .unwrap_or_else(|| id.to_owned());
+    }
     if let Ok(f) = File::open(path) {
         let mut lines = BufReader::new(f.take(PREVIEW_BYTES));
         let mut buf = Vec::new();
@@ -334,15 +342,20 @@ fn title(path: &Path, part: &Path, id: &str) -> String {
                 && matches!(
                     v.get("event").and_then(|v| v.as_str()),
                     Some(
-                        "user_message" | "user_message_submitted" | "skill_user_message_submitted"
+                        "user_message"
+                            | "user_message_submitted"
+                            | "skill_user_message_submitted"
+                            | "image_user_message_submitted"
                     )
                 )
-                && let Some(title) = v
+            {
+                // A pure-image first input has no text title. Do not silently
+                // use a later question as though it were the initial one.
+                return v
                     .get("content")
                     .and_then(|v| v.as_str())
                     .and_then(short_title)
-            {
-                return title;
+                    .unwrap_or_else(|| id.to_owned());
             }
             buf.clear();
         }
@@ -538,9 +551,16 @@ pub struct SearchRow {
     pub first_prompt: Option<String>,
 }
 
-/// Deliberately examines only the original prompt, never later conversation
-/// content. A bounded/incomplete preamble remains visible as incomplete coverage.
+/// Search the effective first prompt, not a superseded input. Ordinary logs
+/// retain the bounded prefix path; edited logs use the journal's projection.
+/// A bounded/incomplete preamble remains visible as incomplete coverage.
 fn first_prompt(path: &Path) -> (Option<String>, bool) {
+    if JsonlThreadStore::has_edit_history_hint(path) {
+        return match JsonlThreadStore::effective_initial_input_for_catalog(path) {
+            Ok(prompt) => (prompt, true),
+            Err(_) => (None, false),
+        };
+    }
     const SEARCH_PREFIX: u64 = 1024 * 1024;
     let Ok(file) = File::open(path) else {
         return (None, false);
@@ -563,7 +583,12 @@ fn first_prompt(path: &Path) -> (Option<String>, bool) {
         };
         if matches!(
             v.get("event").and_then(|v| v.as_str()),
-            Some("user_message" | "user_message_submitted" | "skill_user_message_submitted")
+            Some(
+                "user_message"
+                    | "user_message_submitted"
+                    | "skill_user_message_submitted"
+                    | "image_user_message_submitted"
+            )
         ) {
             return match v.get("content").and_then(|v| v.as_str()) {
                 Some(content) => (Some(content.to_owned()), true),
@@ -653,4 +678,144 @@ pub fn search(
         }
     }
     Ok((rows, next, complete))
+}
+
+#[cfg(test)]
+mod edit_consumer_tests {
+    use super::*;
+    use crate::{
+        ConversationCatalog, EditInputAnchor, EditRequest, TaskKind, thread_store::ThreadEvent,
+    };
+    use std::io::Write;
+
+    fn fixture() -> (tempfile::TempDir, ConversationCatalog, JsonlThreadStore) {
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("repo");
+        fs::create_dir(&repo).unwrap();
+        let catalog = ConversationCatalog::at(
+            root.path().join("state"),
+            RepositoryBinding::new(repo).unwrap(),
+        )
+        .unwrap();
+        let mut store = catalog.create("original").unwrap();
+        store
+            .append(
+                "s",
+                1,
+                None,
+                ThreadEvent::TurnStarted {
+                    task_kind: TaskKind::Regular,
+                    sampled_model_context: None,
+                },
+            )
+            .unwrap();
+        store
+            .append(
+                "s",
+                1,
+                None,
+                ThreadEvent::UserMessageSubmitted {
+                    input_id: "initial".into(),
+                    content: "obsolete first prompt".into(),
+                },
+            )
+            .unwrap();
+        store
+            .append(
+                "s",
+                1,
+                None,
+                ThreadEvent::TurnCompleted { elapsed_ms: None },
+            )
+            .unwrap();
+        (root, catalog, store)
+    }
+
+    #[test]
+    fn edited_first_prompt_drives_default_title_and_search_not_old_physical_text() {
+        let (_root, catalog, mut store) = fixture();
+        let path = store.path().to_path_buf();
+        assert_eq!(selected_title(&path, "original"), "obsolete first prompt");
+        let edit = store
+            .prepare_edit(EditRequest {
+                operation_id: "edit-first".into(),
+                input_id: "replacement-first".into(),
+                anchor: EditInputAnchor {
+                    sequence: 3,
+                    input_id: "initial".into(),
+                    session_id: "s".into(),
+                    turn_id: 1,
+                },
+                text: "current first prompt".into(),
+                retained_indexes: vec![],
+                images: vec![],
+                skills: None,
+            })
+            .unwrap();
+        store.commit_edit(&edit, "s", 2, None).unwrap();
+        store
+            .append(
+                "s",
+                2,
+                None,
+                ThreadEvent::TurnCompleted { elapsed_ms: None },
+            )
+            .unwrap();
+        assert_eq!(selected_title(&path, "original"), "current first prompt");
+        assert_eq!(
+            first_prompt(&path),
+            (Some("current first prompt".into()), true)
+        );
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .contains("obsolete first prompt")
+        );
+        // User-owned title remains authoritative, while prompt search is effective.
+        fs::write(path.with_extension("title.json"), r#"{"title":"my title"}"#).unwrap();
+        assert_eq!(
+            title(&path, catalog.workspace_dir(), "original"),
+            "my title"
+        );
+        assert_eq!(
+            first_prompt(&path),
+            (Some("current first prompt".into()), true)
+        );
+    }
+
+    #[test]
+    fn pure_image_first_prompt_does_not_borrow_a_later_inputs_title() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("pictures.jsonl");
+        // Catalog probes are lightweight metadata reads, not execution replay.
+        fs::write(
+            &path,
+            concat!(
+                "{\"event\":\"image_user_message_submitted\",\"content\":\"\"}\n",
+                "{\"event\":\"user_message_submitted\",\"content\":\"later prompt\"}\n"
+            ),
+        )
+        .unwrap();
+        assert_eq!(selected_title(&path, "pictures"), "pictures");
+        assert_eq!(first_prompt(&path), (Some(String::new()), true));
+    }
+
+    #[test]
+    fn ordinary_catalog_prompt_read_does_not_parse_large_unrelated_suffix() {
+        let (_root, _catalog, store) = fixture();
+        let path = store.path().to_path_buf();
+        drop(store);
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(&vec![b'x'; 2 * 1024 * 1024])
+            .unwrap();
+        assert!(!JsonlThreadStore::has_edit_history_hint(&path));
+        assert_eq!(selected_title(&path, "original"), "obsolete first prompt");
+        assert_eq!(
+            first_prompt(&path),
+            (Some("obsolete first prompt".into()), true)
+        );
+    }
 }

@@ -11,6 +11,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { projectPathIdentity } from "./identity.ts";
+import { editOperationId } from "../edit-input-facts.ts";
 import { checkedLastView } from "../continuity.ts";
 import { checkedDraftSkills, type DraftSkill } from "../draft-skills.ts";
 import type { Project, ShellUI } from "../shared.ts";
@@ -69,6 +70,27 @@ export function checkedUI(v: unknown, includeNotifications = true): ShellUI {
         threadId,
         operationId,
         cutoff,
+      }));
+  }
+  if (Array.isArray(o.pendingSentEdits)) {
+    out.pendingSentEdits = o.pendingSentEdits
+      .filter(
+        (r) =>
+          r &&
+          typeof r === "object" &&
+          typeof r.projectId === "string" &&
+          /^[a-f0-9]{32}$/.test(r.projectId) &&
+          typeof r.threadId === "string" &&
+          /^[\w.:-]{1,256}$/.test(r.threadId) &&
+          editOperationId(r.operationId) &&
+          editOperationId(r.inputId),
+      )
+      .slice(0, 16)
+      .map(({ projectId, threadId, operationId, inputId }) => ({
+        projectId,
+        threadId,
+        operationId,
+        inputId,
       }));
   }
   const lastView = checkedLastView(o.lastView);

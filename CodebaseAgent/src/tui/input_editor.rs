@@ -212,14 +212,7 @@ impl InputEditor {
         self.skill_mentions.clear();
         for selection in selections {
             let token = format!("${}", selection.name);
-            let existing = self.text.match_indices(&token).find_map(|(start, _)| {
-                let range = start..start + token.len();
-                let terminated = self.text[range.end..]
-                    .chars()
-                    .next()
-                    .is_none_or(|ch| !ch.is_alphanumeric() && ch != '_' && ch != '-');
-                (terminated && !self.is_skill_range(&range)).then_some(range)
-            });
+            let existing = self.available_skill_token(&token);
             let range = existing.unwrap_or_else(|| {
                 if !self.text.is_empty() && !self.text.ends_with(char::is_whitespace) {
                     self.text.push(' ');
@@ -238,6 +231,37 @@ impl InputEditor {
         self.cursor_byte = self.text.len();
         self.clear_selection();
         self.preferred_column = None;
+    }
+
+    // The stored text is already the last sent input. Bind the original
+    // identities to existing tokens instead of changing that text on entry.
+    pub(super) fn bind_existing_skills(
+        &mut self,
+        selections: Vec<SkillSelection>,
+    ) -> Vec<SkillSelection> {
+        let mut detached = Vec::new();
+        for selection in selections {
+            let token = format!("${}", selection.name);
+            if let Some(range) = self.available_skill_token(&token) {
+                self.skill_mentions.push(SkillMention { range, selection });
+            } else {
+                detached.push(selection);
+            }
+        }
+        self.skill_mentions
+            .sort_by_key(|mention| mention.range.start);
+        detached
+    }
+
+    fn available_skill_token(&self, token: &str) -> Option<Range<usize>> {
+        self.text.match_indices(token).find_map(|(start, _)| {
+            let range = start..start + token.len();
+            let terminated = self.text[range.end..]
+                .chars()
+                .next()
+                .is_none_or(|ch| !ch.is_alphanumeric() && ch != '_' && ch != '-');
+            (terminated && !self.is_skill_range(&range)).then_some(range)
+        })
     }
 
     #[cfg(test)]

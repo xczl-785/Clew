@@ -375,6 +375,118 @@ fn input(id: String, text: String) -> Result<TurnInput, &'static str> {
     TurnInput::new(id, text).map_err(|_| "invalid_input")
 }
 
+struct AdmittedEdit {
+    request: codebase_agent::EditRequest,
+    desktop_user: bool,
+}
+
+fn admit_edit(
+    source: Option<&codebase_agent::ThreadReadHandle>,
+    edit: wire::EditStart,
+) -> Result<Result<AdmittedEdit, codebase_agent::EditReceipt>, &'static str> {
+    let source = source.ok_or("edit_invalid_source")?;
+    if let Some(receipt) = source
+        .edit_receipt(&edit.operation_id, &edit.input_id)
+        .map_err(|error| error.code())?
+    {
+        return Ok(Err(receipt));
+    }
+    let draft = source
+        .edit_draft(Some(&edit.anchor))
+        .map_err(|error| error.code())?
+        .ok_or("edit_target_changed")?;
+    if edit.text.len() > 128 * 1024
+        || edit.retained_indexes.len() + edit.images.len()
+            > codebase_agent::user_image::MAX_IMAGES_PER_INPUT
+        || (edit.text.trim().is_empty()
+            && edit.retained_indexes.is_empty()
+            && edit.images.is_empty())
+    {
+        return Err("edit_invalid_input");
+    }
+    if edit
+        .retained_indexes
+        .iter()
+        .any(|index| *index >= draft.attachments.len() || draft.unavailable_indexes.contains(index))
+        || edit
+            .retained_indexes
+            .windows(2)
+            .any(|pair| pair[0] >= pair[1])
+    {
+        return Err("edit_attachment_unavailable");
+    }
+    let images = if edit.images.is_empty() {
+        Vec::new()
+    } else {
+        image_input(edit.input_id.clone(), edit.text.clone(), edit.images)?
+            .images()
+            .to_vec()
+    };
+    Ok(Ok(AdmittedEdit {
+        desktop_user: edit.desktop_user,
+        request: codebase_agent::EditRequest {
+            anchor: edit.anchor,
+            operation_id: edit.operation_id,
+            input_id: edit.input_id,
+            text: edit.text,
+            retained_indexes: edit.retained_indexes,
+            images,
+            skills: None,
+        },
+    }))
+}
+
+fn edit_receipt_reply(result: Option<codebase_agent::EditReceipt>) -> Value {
+    match result {
+        Some(result) => {
+            json!({"status":"committed","operationId":result.operation_id,"inputId":result.input_id,"sequence":result.sequence})
+        }
+        None => json!({"status":"not_committed"}),
+    }
+}
+
+fn edit_observation_query(
+    handle: Option<&codebase_agent::ThreadReadHandle>,
+    command: Command,
+) -> Result<Value, &'static str> {
+    let handle = handle.ok_or("edit_invalid_source")?;
+    match command {
+        Command::EditInput { anchor } => handle
+            .edit_draft(anchor.as_ref())
+            .map(|draft| json!(draft))
+            .map_err(|error| error.code()),
+        Command::EditReceipt {
+            operation_id,
+            input_id,
+        } => handle
+            .edit_receipt(&operation_id, &input_id)
+            .map(edit_receipt_reply)
+            .map_err(|error| error.code()),
+        Command::MessageActions => handle
+            .snapshot()
+            .map(|snapshot| {
+                // Paged cold history carries past actions; a long-lived live
+                // connection only needs a bounded recent overlay plus its last input.
+                let mut actions = snapshot
+                    .actions
+                    .iter()
+                    .rev()
+                    .filter(|action| action.fork_cutoff.is_some())
+                    .take(64)
+                    .collect::<Vec<_>>();
+                actions.extend(
+                    snapshot
+                        .actions
+                        .iter()
+                        .find(|action| action.edit_input.is_some()),
+                );
+                json!({"actions":actions})
+            })
+            .map_err(|_| "edit_storage_unavailable"),
+        _ => Err("invalid_edit_command"),
+    }
+}
+
 fn image_input(
     id: String,
     text: String,
@@ -568,9 +680,42 @@ where
     // client happens to issue the next Start.
     let mut title_eligible = false;
     let mut workbench = false;
+    let mut pending_edit: Option<AdmittedEdit> = None;
     let mut check = tokio::time::interval(Duration::from_millis(15));
     check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
+        if let Some(AdmittedEdit {
+            request,
+            desktop_user,
+        }) = pending_edit.take()
+        {
+            let Some(current) = port.as_mut() else {
+                return Ok(());
+            };
+            transport.files.quiesce().await;
+            if let Some((display, _)) = transport.display.as_ref() {
+                display.set_manual_input_with_image_capability(
+                    (workbench && desktop_user).then(|| request.input_id.clone()),
+                    current.tool_image_capability(),
+                );
+            }
+            let result = active(
+                &mut transport,
+                current,
+                TurnRequest::Edit(request),
+                &mut approvals,
+                lifecycle.collaboration_view(),
+            )
+            .await;
+            if let Some((display, _)) = transport.display.as_ref() {
+                display.set_manual_input(None);
+            }
+            match result? {
+                ActiveEnd::Closed => return Ok(()),
+                ActiveEnd::Finished { edit, .. } => pending_edit = edit,
+            }
+            continue;
+        }
         let request = tokio::select! {
             _ = check.tick(), if transport.initialized && port.is_some() => {
                 let approval = port.as_ref().and_then(SessionPort::approvals);
@@ -603,6 +748,7 @@ where
                 }
                 if transport.fork_catalog.is_some() {
                     response["conversationFork"] = json!(true);
+                    response["editSentInput"] = json!(true);
                 }
                 if transport.display.is_some() {
                     response["desktopDisplay"] = json!(true);
@@ -645,6 +791,28 @@ where
                 transport.response(request.id, result)?;
             }
             Command::Ping => transport.response(request.id, Ok(json!({"busy":false})))?,
+            observation @ (Command::EditInput { .. }
+            | Command::EditReceipt { .. }
+            | Command::MessageActions) => {
+                let handle = port.as_ref().and_then(SessionPort::thread_read_handle);
+                transport.response(
+                    request.id,
+                    edit_observation_query(handle.as_ref(), observation),
+                )?;
+            }
+            Command::EditStart(edit) => {
+                let handle = port.as_ref().and_then(SessionPort::thread_read_handle);
+                let result = admit_edit(handle.as_ref(), edit).map(|accepted| match accepted {
+                    Ok(edit) => {
+                        pending_edit = Some(edit);
+                        json!({"accepted":true})
+                    }
+                    Err(receipt) => {
+                        json!({"accepted":true,"receipt":edit_receipt_reply(Some(receipt))})
+                    }
+                });
+                transport.response(request.id, result)?;
+            }
             Command::ForkPoints => transport.start_fork(
                 request.id,
                 port.as_ref().and_then(SessionPort::thread_read_handle),
@@ -763,18 +931,17 @@ where
                 };
                 transport.files.quiesce().await;
                 transport.response(request.id, Ok(json!({"accepted":true})))?;
-                if matches!(
-                    active(
-                        &mut transport,
-                        current,
-                        TurnRequest::Compact,
-                        &mut approvals,
-                        lifecycle.collaboration_view(),
-                    )
-                    .await?,
-                    ActiveEnd::Closed
-                ) {
-                    return Ok(());
+                match active(
+                    &mut transport,
+                    current,
+                    TurnRequest::Compact,
+                    &mut approvals,
+                    lifecycle.collaboration_view(),
+                )
+                .await?
+                {
+                    ActiveEnd::Closed => return Ok(()),
+                    ActiveEnd::Finished { edit, .. } => pending_edit = edit,
                 }
             }
             start @ (Command::Start { .. } | Command::StartImages { .. }) => {
@@ -899,7 +1066,11 @@ where
                 }
                 match result? {
                     ActiveEnd::Closed => return Ok(()),
-                    ActiveEnd::Finished(Some(answer)) if title_eligible => {
+                    ActiveEnd::Finished {
+                        answer: Some(answer),
+                        edit,
+                    } if title_eligible => {
+                        pending_edit = edit;
                         // Even an ineligible source consumes the first
                         // successful regular turn. Never title a later turn.
                         title_eligible = false;
@@ -911,7 +1082,7 @@ where
                             );
                         }
                     }
-                    ActiveEnd::Finished(_) => {}
+                    ActiveEnd::Finished { edit, .. } => pending_edit = edit,
                 }
             }
             _ => transport.response(request.id, Err("invalid_idle_command"))?,
@@ -972,7 +1143,10 @@ async fn prepare_skill_input(
 enum ActiveEnd {
     Closed,
     // Only a successful regular turn has an answer to pass to the host.
-    Finished(Option<FinalAnswer>),
+    Finished {
+        answer: Option<FinalAnswer>,
+        edit: Option<AdmittedEdit>,
+    },
 }
 
 async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
@@ -989,6 +1163,11 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
     let mcp = port.mcp_runtime_view();
     let mcp_tools = port.mcp_published_tools_view();
     let fork_handle = port.thread_read_handle();
+    let edit_in_progress = match &request {
+        TurnRequest::Edit(edit) => Some((edit.operation_id.clone(), edit.input_id.clone())),
+        _ => None,
+    };
+    let supports_images = port.supports_user_images();
     let (turn, events, steer, _) = port.start(request);
     let mut turn = Box::pin(turn);
     let mut check = tokio::time::interval(Duration::from_millis(15));
@@ -996,6 +1175,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
     let writer = transport.events.clone();
     let mut completion = None;
     let mut finished_answer = None;
+    let mut pending_edit = None;
     let mut reviews = std::collections::BTreeMap::new();
     let mut display_pending = BTreeMap::<u64, (bool, oneshot::Sender<DesktopReply>)>::new();
     // Only this turn consumes display requests. Temporarily move the receiver
@@ -1049,7 +1229,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                 Ok(slot) => {
                     transport.commit_fact(slot, tagged(body))?;
                     if terminal {
-                        return Ok(ActiveEnd::Finished(finished_answer));
+                        return Ok(ActiveEnd::Finished { answer: finished_answer, edit: pending_edit.take() });
                     }
                 }
                 Err(mpsc::error::TrySendError::Full(_)) => {
@@ -1105,6 +1285,39 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                         }).await?;
                         return Ok(ActiveEnd::Closed);
                     }
+                    Command::EditReceipt { operation_id, input_id } => {
+                        let belongs = edit_in_progress.as_ref().is_some_and(|(op, input)| op == &operation_id && input == &input_id)
+                            || pending_edit.as_ref().is_some_and(|edit: &AdmittedEdit| edit.request.operation_id == operation_id && edit.request.input_id == input_id);
+                        edit_observation_query(fork_handle.as_ref(), Command::EditReceipt { operation_id, input_id })
+                            .map(|value| if belongs && value["status"] == "not_committed" { json!({"status":"unknown"}) } else { value })
+                    }
+                    observation @ (Command::EditInput{..} | Command::MessageActions) =>
+                        edit_observation_query(fork_handle.as_ref(), observation),
+                    Command::EditStart(edit) => {
+                        if pending_edit.is_some() {
+                            Err("edit_pending_turn")
+                        } else {
+                            admit_edit(fork_handle.as_ref(), edit).and_then(|admission| match admission {
+                                Err(receipt) => Ok(json!({"accepted":true,"receipt":edit_receipt_reply(Some(receipt))})),
+                                Ok(edit) => {
+                                    if !supports_images && (!edit.request.retained_indexes.is_empty() || !edit.request.images.is_empty()) {
+                                        return Err("model_images_unsupported");
+                                    }
+                                    if edit_in_progress.as_ref().is_some_and(|(op, _)| op == &edit.request.operation_id) {
+                                        return Err("edit_pending_turn");
+                                    }
+                                    if let Some(turn) = steer.active_turn_id() {
+                                        interrupt(&steer, &escape, turn.value())?;
+                                    } else if completion.is_none() && finished_answer.is_none() {
+                                        return Err("edit_pending_turn");
+                                    }
+                                    pending_edit = Some(edit);
+                                    Ok(json!({"accepted":true,"stopping":true}))
+                                }
+                            })
+                        }
+                    }
+                    Command::Steer { .. } if pending_edit.is_some() => Err("edit_pending_turn"),
                     Command::Steer {turn,input_id,text,skills} => input_for_turn(&steer, turn, input_id, text, &skills, skills_session.as_ref()),
                     Command::Interrupt {turn} =>
                         interrupt(&steer, &escape, turn),
@@ -1505,6 +1718,29 @@ fn event_data(
         } => Required(
             json!({"type":"turn_finishing","thread":thread_id.as_str(),"session":session_id.as_str(),"turn":turn_id.value()}),
         ),
+        RunObservation::UserInputEdited {
+            thread_id,
+            session_id,
+            turn_id,
+            receipt,
+            ..
+        } => Required(json!({
+            "type":"edit_committed","thread":thread_id.as_str(),"session":session_id.as_str(),
+            "turn":turn_id.value(),"operationId":receipt.operation_id,"inputId":receipt.input_id,
+            "sequence":receipt.sequence
+        })),
+        RunObservation::UserInputEditRejected {
+            thread_id,
+            session_id,
+            operation_id,
+            input_id,
+            code,
+            unknown,
+        } => Required(json!({
+            "type":"edit_failed","thread":thread_id.as_str(),"session":session_id.as_str(),
+            "operationId":operation_id,"inputId":input_id,
+            "status":if unknown {"unknown"} else {"not_committed"},"code":code
+        })),
         RunObservation::UserMessageRecorded {
             thread_id,
             session_id,

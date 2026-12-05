@@ -1,4 +1,12 @@
 import { ForkDialog } from "./ConversationFork";
+import {
+  EditSentMessage,
+  editInputFailure,
+  editNotCommittedMessage,
+  editUnknownMessage,
+} from "./EditSentMessage";
+import { latestEditableInput } from "./edit-input-target";
+import { positiveSequence, sameEditInput } from "../edit-input-facts";
 import { closeLocalPage } from "./LocalPagePreview";
 import { ConversationTitle } from "./ConversationTitle";
 import { MAX_DRAFT_IMAGES, type ImageDraftRow } from "./image-drafts";
@@ -32,6 +40,10 @@ import type {
   ShellUI,
   Decision,
   DraftPermission,
+  EditInputAnchor,
+  EditInputCommit,
+  EditInputReceipt,
+  PendingSentEdit,
   PermissionMode,
   PermissionState,
   NotificationTarget,
@@ -109,6 +121,7 @@ import {
   subscribe,
   forget,
   historyItem,
+  mergeMessageActions,
   dispatchPolicy,
   failureHint,
   type Item,
@@ -189,6 +202,8 @@ type View = {
   archiveState?: "active" | "archived" | "unavailable";
   writerConflict?: boolean;
   forkSourceUnavailable?: boolean;
+  editHistoryBefore?: number;
+  editReadbackProblem?: string;
   /** Accepted selection of this active writer; not persisted by the desktop. */
   workingModel?: WorkingModel;
   draftPermission?: DraftPermission;
@@ -358,6 +373,11 @@ function Conversation({
   restoreArchive,
   openForkSource,
   forkSourceTitle,
+  forkAt,
+  editPending,
+  checkPendingEdit,
+  submitSentEdit,
+  checkSentEdit,
   review,
   reviewing,
   workspaceOpen,
@@ -424,6 +444,14 @@ function Conversation({
   restoreArchive?: () => void;
   openForkSource?: () => void;
   forkSourceTitle?: string;
+  forkAt?: (cutoff: number) => void;
+  editPending?: PendingSentEdit;
+  checkPendingEdit?: () => Promise<string>;
+  submitSentEdit?: (
+    request: EditInputCommit,
+    draftId: string,
+  ) => Promise<EditInputReceipt>;
+  checkSentEdit?: (request: EditInputCommit) => Promise<EditInputReceipt>;
   review: () => void;
   reviewing: boolean;
   workspaceOpen: boolean;
@@ -484,6 +512,13 @@ function Conversation({
     [approving, setApproving] = useState<number[]>([]),
     [localErr, showErr] = useState(""),
     [showAllQueued, setShowAllQueued] = useState(false),
+    [edit, setEdit] = useState<{
+      anchor: EditInputAnchor;
+      rowKey: string;
+      draftId: string;
+    }>(),
+    [editReadback, setEditReadback] = useState(""),
+    [checkingEdit, setCheckingEdit] = useState(false),
     [setupNeeded, setSetupNeeded] = useState<"first" | "credential" | null>(
       null,
     );
@@ -531,6 +566,7 @@ function Conversation({
     running = s.status === "running" || s.status === "finishing",
     empty = !v?.tid && !s.messages.length && !s.preview && !running,
     count = history.length + currentRows.length;
+  const editable = latestEditableInput(history, s.messages);
   const activityItems = React.useMemo(
     () => [
       ...history.map((row) => ({ ...row, id: "history:" + row.id })),
@@ -613,6 +649,7 @@ function Conversation({
     !imageBlocked &&
     !waiting &&
     !historyBusy &&
+    !editPending &&
     s.status !== "finishing";
   const error = v?.error || s.notice || localErr;
   const command = localCommand(draft);
@@ -647,10 +684,88 @@ function Conversation({
     setVisible((value) => Math.max(value + 64, count - baseFirst + 64));
     if (baseFirst === 0) prev();
   };
+  useEffect(() => {
+    if (edit && !activityItems.some((item) => item.id === edit.rowKey))
+      setEdit(undefined);
+  }, [activityItems, edit]);
   const renderItem = (m: Item, key: string, hideElapsed = false) => {
     const searchable =
       !m.pendingSteer &&
       (m.kind === "tool" || m.kind === "user" || m.kind === "assistant");
+    const canEdit =
+      m.kind === "user" &&
+      editable &&
+      !lockedHistory &&
+      !waiting &&
+      !editPending &&
+      !edit &&
+      submitSentEdit &&
+      checkSentEdit &&
+      !(running && s.taskKind === "compact") &&
+      ((key === "history:" + editable.rowId &&
+        !!m.editInput &&
+        sameEditInput(m.editInput, editable.anchor)) ||
+        (key.startsWith("live:") &&
+          !!m.editInput &&
+          sameEditInput(m.editInput, editable.anchor) &&
+          s.messages.some((item) => item.id === editable.rowId)));
+    const actionLabel = translate(
+      "编辑已发送消息",
+      "Edit sent message",
+      "編輯已傳送訊息",
+    );
+    const thread = v?.tid || s.thread;
+    if (
+      edit &&
+      edit.rowKey === key &&
+      project &&
+      thread &&
+      submitSentEdit &&
+      checkSentEdit
+    ) {
+      const scope = { projectId: project.id, threadId: thread };
+      return (
+        <div key={key} data-transcript-entry="">
+          <EditSentMessage
+            key={edit.draftId}
+            scope={scope}
+            anchor={edit.anchor}
+            draftId={edit.draftId}
+            running={running}
+            currentTarget={
+              !!editable && sameEditInput(edit.anchor, editable.anchor)
+            }
+            waiting={waiting || historyBusy}
+            readDraft={() =>
+              api.editInputDraft(scope.projectId, scope.threadId, edit.anchor)
+            }
+            submit={submitSentEdit}
+            check={checkSentEdit}
+            close={() => {
+              setEdit(undefined);
+              requestAnimationFrame(() =>
+                sc.current
+                  ?.querySelector<HTMLButtonElement>(
+                    '[data-testid="edit-sent-message"]',
+                  )
+                  ?.focus({ preventScroll: true }),
+              );
+            }}
+          />
+        </div>
+      );
+    }
+    const forkCutoff =
+      m.kind === "assistant" &&
+      Number.isSafeInteger(m.forkCutoff) &&
+      m.forkCutoff! > 0
+        ? m.forkCutoff
+        : undefined;
+    const forkLabel = translate(
+      "从此回复分叉",
+      "Fork from this response",
+      "從此回覆分叉",
+    );
     return (
       <div
         key={key}
@@ -678,12 +793,43 @@ function Conversation({
             focusComposer={() => input.current?.focus({ preventScroll: true })}
           />
         )}
-        {(m.text || !m.attachments?.length) && (
+        {(m.text || !m.attachments?.length || canEdit) && (
           <Message
             item={m}
             transcript
             hideElapsed={hideElapsed}
             onTurnReview={openTurnReview}
+            actions={
+              canEdit ? (
+                <button
+                  type="button"
+                  className="copy-text message-icon"
+                  data-testid="edit-sent-message"
+                  aria-label={actionLabel}
+                  title={actionLabel}
+                  onClick={() => {
+                    setEditReadback("");
+                    setEdit({
+                      anchor: editable.anchor,
+                      rowKey: key,
+                      draftId: crypto.randomUUID(),
+                    });
+                  }}
+                >
+                  <Icon n="pencil" size={14} />
+                </button>
+              ) : forkCutoff !== undefined && forkAt && !lockedHistory ? (
+                <button
+                  type="button"
+                  className="copy-text message-icon"
+                  aria-label={forkLabel}
+                  title={forkLabel}
+                  onClick={() => forkAt(forkCutoff)}
+                >
+                  <Icon n="branch" size={14} />
+                </button>
+              ) : undefined
+            }
           />
         )}
       </div>
@@ -771,7 +917,7 @@ function Conversation({
       .catch((e) => showErr(apiError(e)));
   };
   const send = () => {
-    if (drawerOpen) return;
+    if (drawerOpen || editPending) return;
     if (command.kind !== "text" && project && !lockedHistory) {
       if (command.kind === "unknown") {
         showErr(
@@ -1172,6 +1318,38 @@ function Conversation({
                 }
                 render={(m, hideElapsed) => renderItem(m, m.id, hideElapsed)}
               />
+              {(v?.editReadbackProblem ||
+                editReadback ||
+                (editPending && !edit)) && (
+                <div className="fact turn-status" data-testid="edit-readback">
+                  <p role="status">
+                    {v?.editReadbackProblem ||
+                      editReadback ||
+                      editUnknownMessage()}
+                  </p>
+                  {editPending && checkPendingEdit && (
+                    <button
+                      type="button"
+                      className="link"
+                      disabled={checkingEdit || waiting}
+                      onClick={() => {
+                        setCheckingEdit(true);
+                        void checkPendingEdit()
+                          .then(setEditReadback, () =>
+                            setEditReadback(editUnknownMessage()),
+                          )
+                          .finally(() => setCheckingEdit(false));
+                      }}
+                    >
+                      {translate(
+                        "核对修改结果",
+                        "Check edit result",
+                        "核對修改結果",
+                      )}
+                    </button>
+                  )}
+                </div>
+              )}
               {s.process && (
                 <article className="message process preview">
                   <Rich text={s.process} />
@@ -1866,6 +2044,7 @@ function App() {
     threadId: string;
     title: string;
     mode: "latest" | "history";
+    fixedCutoff?: number;
     generation: string;
   } | null>(null);
   const activeFork = useRef<string | null>(null);
@@ -2425,6 +2604,17 @@ function App() {
     (!visibleView?.archiveState || visibleView.archiveState === "active") &&
     skillDraftIdle();
   const selectedThreadId = v?.tid || (v?.sid && live(v.sid).thread) || "";
+  const pendingSentEdit = (projectId: string, threadId: string) =>
+    uiCurrent.current.pendingSentEdits?.find(
+      (record) =>
+        record.projectId === projectId && record.threadId === threadId,
+    );
+  const visibleThreadId =
+    visibleView?.tid ||
+    (visibleView?.sid && live(visibleView.sid).thread) ||
+    "";
+  const visibleEditPending =
+    visibleView && pendingSentEdit(visibleView.pid, visibleThreadId);
   const inlineArchiveFailure =
     archiveFailure?.projectId === pid &&
     archiveFailure.threadId === selectedThreadId
@@ -2454,6 +2644,38 @@ function App() {
   const cancelRequested = useRef(new Set<string>());
   // Keep the unrelated queue in place when a promotion settles without a receipt.
   const holdQueueOnTerminal = useRef(new Set<string>());
+  const actionReads = useRef(new Map<string, { dirty: boolean }>());
+  const refreshMessageActions = (sid: string) => {
+    const current = actionReads.current.get(sid);
+    if (current) {
+      current.dirty = true;
+      return;
+    }
+    const job = { dirty: false };
+    actionReads.current.set(sid, job);
+    void (async () => {
+      try {
+        do {
+          job.dirty = false;
+          const actions = await api.messageActions(sid).catch(() => null);
+          if (live(sid).status === "closed") return;
+          if (actions && !job.dirty)
+            put(sid, mergeMessageActions(live(sid), actions));
+        } while (job.dirty);
+      } finally {
+        actionReads.current.delete(sid);
+      }
+    })();
+  };
+  const editConnections = useRef(new Map<string, View>());
+  const editObservers = useRef(
+    new Map<string, (receipt: EditInputReceipt) => void>(),
+  );
+  const editRebuilding = useRef(new Map<string, Promise<void>>());
+  const onEditReceipt = useRef<
+    (sid: string, receipt: EditInputReceipt, operation: PendingSentEdit) => void
+  >(() => {});
+
   const receiptChecks = useRef(new Set<string>());
   const compactInFlight = useRef(new Set<string>());
   const compactQueued = useRef(new Map<string, string>());
@@ -2575,6 +2797,117 @@ function App() {
           }
         : old;
     });
+  };
+  const settleSentEdit = async (operation: PendingSentEdit) => {
+    setLocal((state) => ({
+      ...state,
+      pendingSentEdits: state.pendingSentEdits?.filter(
+        (r) => r.operationId !== operation.operationId,
+      ),
+    }));
+    await persistDelivery().catch((error) => fail(apiError(error)));
+  };
+  const syncCommittedEdit = async (
+    origin: View,
+    operation: PendingSentEdit,
+    sequence: number,
+    sid?: string,
+  ) => {
+    const existing = editRebuilding.current.get(operation.operationId);
+    if (existing) return existing.catch(() => {});
+    const rebuild = async () => {
+      const valid = knownLifetime(operation.projectId);
+      const owner = viewRefs.current[origin.key];
+      if (!valid() || !owner) throw Error("edit_history_unavailable");
+      const attached =
+        !!sid &&
+        (owner.sid === sid ||
+          editConnections.current.get(sid)?.key === owner.key) &&
+        live(sid).status !== "closed";
+      if (attached && live(sid!).editSequence !== sequence)
+        throw Error("edit_history_unavailable");
+      const prefix = attached ? sequence : undefined;
+      const isCurrent = stateEpoch.current.begin(
+        byThread(operation.projectId, operation.threadId),
+      );
+      patchView(origin.key, (view) => ({
+        ...view,
+        base: undefined,
+        editHistoryBefore: prefix,
+      }));
+      busyHist((previous) => ({ ...previous, [origin.key]: true }));
+      try {
+        const base = await api.history(
+          operation.projectId,
+          operation.threadId,
+          undefined,
+          60,
+          prefix,
+        );
+        if (!valid() || !isCurrent()) throw Error("edit_history_unavailable");
+        patchView(origin.key, (view) => ({
+          ...view,
+          base,
+          editHistoryBefore: prefix,
+          editReadbackProblem: undefined,
+          archiveState: base.archiveState || view.archiveState,
+          error: "",
+        }));
+        await settleSentEdit(operation);
+        refreshProject(operation.projectId, true);
+      } finally {
+        if (valid() && isCurrent())
+          busyHist((previous) => ({ ...previous, [origin.key]: false }));
+      }
+    };
+    const job = rebuild();
+    editRebuilding.current.set(operation.operationId, job);
+    try {
+      await job;
+    } catch {
+      // The Rust receipt is already confirmed. Only the visible timeline
+      // needs another read; keep the pending identity until that succeeds.
+      patchView(origin.key, (view) => ({
+        ...view,
+        editReadbackProblem: translate(
+          "修改已提交，但未能重新读取历史。请核对修改结果后继续。",
+          "The edit was committed but history could not reload. Check the edit result before continuing.",
+          "修改已提交，但未能重新讀取歷史。請核對修改結果後繼續。",
+        ),
+      }));
+    } finally {
+      editRebuilding.current.delete(operation.operationId);
+    }
+  };
+  const checkEdit = async (origin: View, operation: PendingSentEdit) => {
+    const result = await api.editInputReceipt(
+      operation.projectId,
+      operation.threadId,
+      operation.operationId,
+      operation.inputId,
+    );
+    if (result.status === "committed")
+      await syncCommittedEdit(
+        origin,
+        operation,
+        result.sequence,
+        viewRefs.current[origin.key]?.sid,
+      );
+    else if (result.status === "not_committed") await settleSentEdit(operation);
+    return result;
+  };
+  onEditReceipt.current = (sid, receipt, operation) => {
+    const observer = editObservers.current.get(operation.operationId);
+    if (observer) {
+      observer(receipt);
+      return;
+    }
+    if (receipt.status !== "committed") return;
+    const origin =
+      editConnections.current.get(sid) ??
+      Object.values(viewRefs.current).find((view) => view.sid === sid);
+    if (origin)
+      void syncCommittedEdit(origin, operation, receipt.sequence, sid);
   };
   const canReadProject = (id: string) =>
     !removedProjects.current.has(id) && removing.current !== id;
@@ -2828,6 +3161,58 @@ function App() {
           prev = old.lastSeq;
         frame(id, f);
         const next = live(id);
+        if (
+          f.kind === "event" &&
+          f.seq > prev &&
+          (f.event.type === "edit_committed" || f.event.type === "edit_failed")
+        ) {
+          const event = f.event;
+          const owner =
+            editConnections.current.get(id) ??
+            Object.values(viewRefs.current).find((view) => view.sid === id);
+          const operation =
+            owner &&
+            uiCurrent.current.pendingSentEdits?.find(
+              (record) =>
+                record.projectId === owner.pid &&
+                record.threadId === event.thread &&
+                record.operationId === event.operationId &&
+                record.inputId === event.inputId,
+            );
+          if (operation) {
+            const receipt: EditInputReceipt =
+              event.type === "edit_committed" &&
+              positiveSequence(event.sequence)
+                ? { status: "committed", sequence: event.sequence }
+                : event.type === "edit_failed" &&
+                    event.status === "not_committed"
+                  ? {
+                      status: "not_committed",
+                      code:
+                        typeof event.code === "string" ? event.code : undefined,
+                    }
+                  : { status: "unknown" };
+            onEditReceipt.current(id, receipt, operation);
+          }
+        }
+        if (
+          f.kind === "event" &&
+          f.seq > prev &&
+          (f.event.type === "input_recorded" ||
+            f.event.type === "turn_completed" ||
+            f.event.type === "turn_result" ||
+            f.event.type === "edit_committed")
+        )
+          refreshMessageActions(id);
+        if (f.kind === "disconnected") {
+          const owner = editConnections.current.get(id);
+          const thread = old.thread || owner?.tid;
+          const pending = owner && thread && pendingSentEdit(owner.pid, thread);
+          if (pending)
+            editObservers.current.get(pending.operationId)?.({
+              status: "unknown",
+            });
+        }
         if (
           f.kind === "event" &&
           f.seq > prev &&
@@ -3395,6 +3780,7 @@ function App() {
       patchView(key, (x) => ({
         ...x,
         base: h,
+        editHistoryBefore: undefined,
         error: "",
         archiveState: current()
           ? h.archiveState || (archived ? "archived" : "active")
@@ -3430,7 +3816,13 @@ function App() {
     const current = stateEpoch.current.begin(byThread(v.pid, v.tid));
     busyHist((o) => ({ ...o, [key]: true }));
     try {
-      const h = await api.history(v.pid, v.tid, v.base.before, 60);
+      const h = await api.history(
+        v.pid,
+        v.tid,
+        v.base.before,
+        60,
+        v.editHistoryBefore,
+      );
       if (valid())
         patchView(key, (old) => ({
           ...old,
@@ -3643,6 +4035,119 @@ function App() {
       (error) => patchView(key, (view) => ({ ...view, error })),
     );
   };
+  const commitSentEdit = async (
+    origin: View,
+    project: Project,
+    threadId: string,
+    request: EditInputCommit,
+    draftId: string,
+  ): Promise<EditInputReceipt> => {
+    if (
+      !uiLoaded.current ||
+      !canReadProject(project.id) ||
+      locks.current.has(origin.key) ||
+      !!(
+        origin.sid &&
+        (queueLocks.current.has(origin.sid) ||
+          deliveryWaiting.current.has(origin.sid))
+      ) ||
+      pendingSentEdit(project.id, threadId) ||
+      archiveJobs.current.has(byThread(project.id, threadId)) ||
+      (origin.archiveState && origin.archiveState !== "active")
+    )
+      throw Error("edit_pending_turn");
+    if ((uiCurrent.current.pendingSentEdits?.length ?? 0) >= 16)
+      throw Error("edit_pending_limit");
+
+    const operation = {
+      projectId: project.id,
+      threadId,
+      operationId: request.operationId,
+      inputId: request.inputId,
+    };
+    locks.current.add(origin.key);
+    patchView(origin.key, (view) => ({ ...view, busy: true, error: "" }));
+    let attempted = false;
+    let sid = origin.sid;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      if (!sid || live(sid).status === "closed") {
+        const opened = await api.openSession(
+          project.id,
+          threadId,
+          workbenchModel?.profile,
+          undefined,
+          origin.key,
+        );
+        sid = opened.id;
+        patchView(origin.key, (view) => ({
+          ...view,
+          sid,
+          tid: threadId,
+          workingModel: opened.workingModel,
+        }));
+      }
+      const connection = sid;
+      editConnections.current.set(connection, origin);
+      const recorded = new Promise<EditInputReceipt>((resolve) => {
+        editObservers.current.set(operation.operationId, resolve);
+        timer = setTimeout(() => resolve({ status: "unknown" }), 30_000);
+      });
+      setLocal((state) => ({
+        ...state,
+        pendingSentEdits: [...(state.pendingSentEdits || []), operation],
+      }));
+      await persistDelivery();
+      armed.current.delete(connection);
+      queueDue.current.delete(connection);
+      attempted = true;
+      let reply: EditInputReceipt;
+      try {
+        const accepted = await api.editInputCommit(
+          project.id,
+          threadId,
+          connection,
+          draftId,
+          request,
+          JSON.stringify([project.id, project.path, origin.key]),
+        );
+        reply = accepted.receipt ?? (await recorded);
+      } catch (error) {
+        const code = errText(error);
+        // These responses are verified rejections before starting; transport
+        // failure and storage ambiguity still require a read-only receipt.
+        if (
+          /^(edit_(invalid_source|invalid_input|target_changed|not_supported|pending_turn|attachment_unavailable|conflicting_operation|sidecar_unsupported)|model_images_unsupported|image_draft_unavailable|input_too_large|requests_in_flight)$/.test(
+            code,
+          )
+        )
+          reply = { status: "not_committed", code };
+        else
+          reply = await api.editInputReceipt(
+            project.id,
+            threadId,
+            operation.operationId,
+            operation.inputId,
+          );
+      }
+
+      if (reply.status === "committed") {
+        await syncCommittedEdit(origin, operation, reply.sequence, connection);
+      } else if (reply.status === "not_committed")
+        await settleSentEdit(operation);
+      return reply;
+    } catch (error) {
+      if (!attempted) await settleSentEdit(operation);
+      else return { status: "unknown" };
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      editObservers.current.delete(operation.operationId);
+      if (sid) editConnections.current.delete(sid);
+      locks.current.delete(origin.key);
+      patchView(origin.key, (view) => ({ ...view, busy: false }));
+    }
+  };
   const execute = async (text?: string) => {
     if (
       !v ||
@@ -3650,7 +4155,10 @@ function App() {
       locks.current.has(v.key) ||
       !canReadProject(v.pid) ||
       (v.archiveState && v.archiveState !== "active") ||
-      (v.tid && archiveJobs.current.has(byThread(v.pid, v.tid)))
+      (v.tid &&
+        (archiveJobs.current.has(byThread(v.pid, v.tid)) ||
+          pendingSentEdit(v.pid, v.tid))) ||
+      (v.sid && pendingSentEdit(v.pid, live(v.sid).thread))
     )
       return;
     const origin = v,
@@ -3702,7 +4210,7 @@ function App() {
         if (restored) {
           try {
             const base = await api.history(origin.pid, restored, undefined, 60);
-            patchView(k, (o) => ({ ...o, base }));
+            patchView(k, (o) => ({ ...o, base, editHistoryBefore: undefined }));
           } catch (e) {
             patchView(k, (o) => ({ ...o, error: apiError(e) }));
           }
@@ -3848,6 +4356,7 @@ function App() {
         tid: t,
         label: o.label || live(sid).title,
         base: undefined,
+        editHistoryBefore: undefined,
       }));
       try {
         const base = await api.history(origin.pid, t, undefined, 60);
@@ -3920,7 +4429,15 @@ function App() {
   // Restart, failed/cancelled turns, or losing the writer disarm; persisted items remain drafts.
   const submitQueued = async (sid: string) => {
     const key = armed.current.get(sid);
-    if (!key || uiCurrent.current.queuedSteers?.[key] || !queueFor(key).length)
+    const owner = Object.values(viewRefs.current).find(
+      (view) => view.sid === sid,
+    );
+    if (
+      !key ||
+      uiCurrent.current.queuedSteers?.[key] ||
+      !queueFor(key).length ||
+      (owner && pendingSentEdit(owner.pid, live(sid).thread))
+    )
       return;
     if (queueLocks.current.has(sid)) {
       queueDue.current.add(sid);
@@ -4030,6 +4547,13 @@ function App() {
     }
     const wasCancelled = cancelRequested.current.delete(sid);
     const wasCompact = compactInFlight.current.delete(sid);
+    if (owner && pendingSentEdit(owner.pid, live(sid).thread)) {
+      // The replacement command already owns the transition. Neither the
+      // unrelated Queue nor the ordinary Stop rescue may start a second turn.
+      armed.current.delete(sid);
+      queueDue.current.delete(sid);
+      return;
+    }
     if (!success || wasCancelled) {
       armed.current.delete(sid);
       queueDue.current.delete(sid);
@@ -4260,6 +4784,7 @@ function App() {
       !dk ||
       !queueFor(dk).length ||
       uiCurrent.current.queuedSteers?.[dk] ||
+      pendingSentEdit(v.pid, v.tid || (v.sid && live(v.sid).thread) || "") ||
       (v.archiveState && v.archiveState !== "active")
     )
       return;
@@ -4557,6 +5082,26 @@ function App() {
       if (!removedProjects.current.has(id)) refreshProject(id, true);
     }
   };
+  const beginConversationFork = (
+    projectId: string,
+    threadId: string,
+    title: string,
+    mode: "latest" | "history",
+    fixedCutoff?: number,
+  ) => {
+    forkView.current = { ...liveSelection.current };
+    const generation = crypto.randomUUID();
+    activeFork.current = generation;
+    setForkSource({
+      projectId,
+      threadId,
+      title,
+      mode,
+      fixedCutoff,
+      generation,
+    });
+    dialog("fork");
+  };
   const threadAction = (
     pid: string,
     id: string,
@@ -4569,17 +5114,12 @@ function App() {
       return;
     }
     if (action === "fork" || action === "fork-history") {
-      forkView.current = { ...liveSelection.current };
-      const generation = crypto.randomUUID();
-      activeFork.current = generation;
-      setForkSource({
-        projectId: pid,
-        threadId: id,
-        title: name,
-        generation,
-        mode: action === "fork" ? "latest" : "history",
-      });
-      dialog("fork");
+      beginConversationFork(
+        pid,
+        id,
+        name,
+        action === "fork" ? "latest" : "history",
+      );
       return;
     }
     if (action === "rename") {
@@ -4948,6 +5488,63 @@ function App() {
         forkSourceTitle={
           p && visibleView?.base?.forkOrigin
             ? titleInCatalog(p.id, visibleView.base.forkOrigin.threadId)
+            : undefined
+        }
+        editPending={visibleEditPending}
+        checkPendingEdit={
+          visibleView && visibleEditPending
+            ? async () => {
+                const reply = await checkEdit(visibleView, visibleEditPending);
+                return reply.status === "committed"
+                  ? translate(
+                      "已确认修改提交。",
+                      "Edit confirmed.",
+                      "已確認修改提交。",
+                    )
+                  : reply.status === "not_committed"
+                    ? editNotCommittedMessage()
+                    : editUnknownMessage();
+              }
+            : undefined
+        }
+        submitSentEdit={
+          visibleView && p && visibleThreadId
+            ? (request, draftId) =>
+                commitSentEdit(
+                  visibleView,
+                  p,
+                  visibleThreadId,
+                  request,
+                  draftId,
+                )
+            : undefined
+        }
+        checkSentEdit={
+          visibleView && p && visibleThreadId
+            ? (request) =>
+                checkEdit(visibleView, {
+                  projectId: p.id,
+                  threadId: visibleThreadId,
+                  operationId: request.operationId,
+                  inputId: request.inputId,
+                })
+            : undefined
+        }
+        forkAt={
+          visibleView && p
+            ? (cutoff) => {
+                const threadId =
+                  visibleView.tid ||
+                  (visibleView.sid && live(visibleView.sid).thread);
+                if (!threadId) return;
+                beginConversationFork(
+                  p.id,
+                  threadId,
+                  titleInCatalog(p.id, threadId) || tr("对话"),
+                  "latest",
+                  cutoff,
+                );
+              }
             : undefined
         }
         openForkSource={
@@ -5589,6 +6186,7 @@ function App() {
           api={api}
           source={forkSource}
           mode={forkSource.mode}
+          fixedCutoff={forkSource.fixedCutoff}
           pending={(cutoff) =>
             uiCurrent.current.pendingForks?.find(
               (r) =>
