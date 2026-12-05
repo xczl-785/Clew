@@ -20,6 +20,7 @@ pub(super) struct SkillToken {
     /// Full token, including the suffix after a cursor positioned in its middle.
     pub range: Range<usize>,
     pub query: String,
+    requires_match: bool,
 }
 
 /// Byte offsets match InputEditor. Bound structured mentions never reopen completion.
@@ -54,13 +55,8 @@ pub(super) fn completion_token(
         end += ch.len_utf8();
     }
     let name = &text[start + 1..end];
-    // Shell positional/special parameters and uppercase environment variables are inert.
-    if !name.is_empty()
-        && (!name.chars().next().is_some_and(char::is_alphabetic)
-            || (name.is_ascii()
-                && name.chars().any(|ch| ch.is_ascii_uppercase())
-                && !name.chars().any(|ch| ch.is_ascii_lowercase())))
-    {
+    // Shell positional/special parameters are not Skill queries.
+    if !name.is_empty() && !name.chars().next().is_some_and(char::is_alphabetic) {
         return None;
     }
     if bytes
@@ -80,6 +76,11 @@ pub(super) fn completion_token(
     Some(SkillToken {
         range,
         query: text[start + 1..cursor].to_owned(),
+        // An all-caps token might be a shell variable. Let it search the
+        // catalog, but only take over the composer when it finds a Skill.
+        requires_match: name.is_ascii()
+            && name.chars().any(|ch| ch.is_ascii_uppercase())
+            && !name.chars().any(|ch| ch.is_ascii_lowercase()),
     })
 }
 
@@ -234,7 +235,10 @@ impl SkillPopup {
     }
 
     pub(super) fn is_open(&self) -> bool {
-        self.token.is_some() && self.token != self.dismissed
+        self.token != self.dismissed
+            && self.token.as_ref().is_some_and(|token| {
+                !token.requires_match || (!token.query.is_empty() && !self.rows.is_empty())
+            })
     }
 
     pub(super) fn dismiss(&mut self) {
@@ -464,6 +468,7 @@ mod tests {
         Some(SkillToken {
             range: 0..query.len() + 1,
             query: query.into(),
+            requires_match: false,
         })
     }
     #[test]
@@ -545,7 +550,6 @@ mod tests {
     #[test]
     fn shell_parameters_and_example_contexts_are_inert() {
         for text in [
-            "$HOME",
             "$1",
             "$_",
             "$-",
@@ -579,6 +583,37 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn uppercase_abbreviations_match_without_rewriting_candidate_identity() {
+        let mut popup = SkillPopup::default();
+        let rows = || {
+            vec![
+                candidate("/a/SKILL.md", "review-code"),
+                candidate("/b/SKILL.md", "review-code"),
+                candidate("/c/SKILL.md", "test-runner"),
+            ]
+        };
+        for query in ["rc", "rC", "RC", "REV"] {
+            let text = format!("Use ${query}");
+            popup.update_candidates(completion_token(&text, text.len(), &[]), rows());
+            assert!(popup.is_open(), "{text}");
+            assert_eq!(popup.rows.len(), 2, "{text}");
+            let (range, selection) = popup.selected().unwrap();
+            assert_eq!(range, 4..text.len());
+            assert_eq!(selection.name, "review-code");
+            assert_eq!(selection.id, std::path::PathBuf::from("/a/SKILL.md"));
+            popup.next();
+            assert_eq!(
+                popup.selected().unwrap().1.id,
+                std::path::PathBuf::from("/b/SKILL.md")
+            );
+        }
+        for cursor in [1, 5] {
+            popup.update_candidates(completion_token("$HOME", cursor, &[]), rows());
+            assert!(!popup.is_open());
+        }
+    }
+
     #[test]
     fn fuzzy_selection_keeps_duplicate_identity_and_wraps() {
         let mut popup = SkillPopup::default();

@@ -70,7 +70,7 @@ export function InlineSkills({
         token.query,
       ])
     : "";
-  const open = !!token && key !== dismissed;
+  const searching = !!token && key !== dismissed;
   const data = catalog?.projectId === projectId ? catalog.value : undefined;
   const query = token?.query.toLowerCase() ?? "";
   const { rows, duplicates, locations } = useMemo(() => {
@@ -96,6 +96,12 @@ export function InlineSkills({
     ranked.sort((a, b) => a.score - b.score);
     return { rows: ranked.map(({ skill }) => skill), duplicates, locations };
   }, [data, query]);
+  // An all-caps token could be a shell variable. Search it, but do not take
+  // over the composer unless the catalog actually supplies a matching Skill.
+  const open =
+    searching &&
+    ((query.length > 0 && rows.length > 0) ||
+      !/^\$[A-Z][A-Z0-9_-]*$/.test(draft.slice(token.start, token.end)));
   const index = Math.min(
     cursor.key === key ? cursor.index : 0,
     rows.length - 1,
@@ -143,7 +149,7 @@ export function InlineSkills({
 
   useEffect(() => {
     setCatalog(undefined);
-    if (!open) return;
+    if (!searching) return;
     let current = true;
     window.cba.skills(projectId).then(
       (value) => {
@@ -156,7 +162,7 @@ export function InlineSkills({
     return () => {
       current = false;
     };
-  }, [open, projectId]);
+  }, [searching, projectId]);
 
   useEffect(() => {
     const el = inputRef.current;

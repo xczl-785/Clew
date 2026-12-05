@@ -63,9 +63,9 @@ export function skillTokenAt(
   const suffix = draft.slice(caret).match(/^[\p{L}\p{N}_-]*/u)?.[0] ?? "";
   const end = caret + suffix.length;
   const name = prefix[1] + suffix;
-  // Like the TUI, leave currency, environment variables and shell forms literal.
+  // Currency, shell forms and example contexts are not Skill queries.
   if (
-    (name && (!/^\p{L}/u.test(name) || /^[A-Z\d_-]+$/.test(name))) ||
+    (name && !/^\p{L}/u.test(name)) ||
     /[{(]/.test(draft[end] ?? "") ||
     bindings.some((binding) => binding.start < end && start < binding.end) ||
     !isProse(draft, start)

@@ -463,6 +463,37 @@ mod tests {
         (state, root)
     }
 
+    #[test]
+    fn uppercase_skill_is_selected_by_tab_with_its_canonical_name_and_identity() {
+        let (mut state, root) = composer_fixture();
+        state.input.insert("$HOME");
+        assert!(
+            state
+                .handle_skill_popup_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
+                .is_none()
+        );
+        assert_eq!(state.input.text, "$HOME");
+        for query in ["$MeTh", "$MTD", "$METHOD"] {
+            state.input = query.to_owned().into();
+            assert!(
+                matches!(
+                    state.handle_skill_popup_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)),
+                    Some(UiAction::Continue)
+                ),
+                "{query}"
+            );
+            assert_eq!(state.input.expanded_text(), "$method ");
+            let choices = state.input.skill_selections();
+            assert_eq!(choices.len(), 1);
+            assert_eq!(choices[0].name, "method");
+            assert_eq!(
+                choices[0].id,
+                root.join("method/SKILL.md").canonicalize().unwrap()
+            );
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[tokio::test]
     async fn fresh_session_keeps_automatic_submission_queued_until_catalog_is_ready() {
         let (mut state, root) = composer_fixture();

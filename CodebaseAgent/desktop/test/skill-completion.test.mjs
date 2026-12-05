@@ -16,7 +16,6 @@ test("bare dollar opens skill candidates and a middle cursor replaces the full U
 test("example syntax, file search tokens and bound skill mentions remain inert", () => {
   for (const text of [
     "$100",
-    "$HOME",
     "${HOME}",
     "$(pwd)",
     "路径 @目录$skill",
@@ -33,4 +32,14 @@ test("example syntax, file search tokens and bound skill mentions remain inert",
     skillTokenAt("use $skill", 10, [{ start: 4, end: 10 }]),
     undefined,
   );
+});
+
+test("uppercase Skill searches retain the original query and use the full token range", () => {
+  const text = "Please use $REV-CODE.";
+  const start = text.indexOf("$");
+  assert.deepEqual(skillTokenAt(text, start + 4), {
+    start,
+    end: text.length - 1,
+    query: "REV",
+  });
 });
