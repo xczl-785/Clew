@@ -38,6 +38,13 @@ impl ToolResultPublisher {
             .is_ok()
     }
 
+    /// A confirmed command continuation belongs to its session, not to ordinary
+    /// tool admission. The worker remains supervised to actual exit.
+    #[cfg(any(windows, target_os = "macos"))]
+    pub(crate) fn release_command_admission(&self) {
+        let _ = self.supervisor.send(WorkerEvent::CommandContinued(self.id));
+    }
+
     /// At most one result enters the existing Call/Output path.
     pub fn publish(&mut self, result: ToolResult) -> bool {
         let result = match &self.approval {
@@ -117,6 +124,7 @@ impl ToolExecutionRuntime {
 #[derive(Default)]
 struct ExecutionState {
     running: usize,
+    admitted: usize,
     exclusive: bool,
     next_id: u64,
     cancellations: std::collections::BTreeMap<u64, TurnCancellation>,
@@ -132,7 +140,10 @@ struct ExecutionState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToolExecutionSnapshot {
     pub capacity: usize,
+    /// All owned workers, including yielded commands and quarantined resources.
     pub running: usize,
+    /// Ordinary tool admission only; a confirmed command can still be running.
+    pub admitted: usize,
     pub cancellation_requested: usize,
     pub completed: u64,
     pub detached_results: u64,
@@ -143,19 +154,29 @@ pub struct ToolExecutionSnapshot {
 
 struct ExecutionPermit {
     state: Arc<Mutex<ExecutionState>>,
-    concurrency: ToolConcurrency,
+    concurrency: Option<ToolConcurrency>,
     id: u64,
+}
+
+impl ExecutionPermit {
+    fn release_admission(&mut self, state: &mut ExecutionState) {
+        if let Some(concurrency) = self.concurrency.take() {
+            state.admitted -= 1;
+            if concurrency == ToolConcurrency::Exclusive {
+                state.exclusive = false;
+            }
+        }
+    }
 }
 
 impl Drop for ExecutionPermit {
     fn drop(&mut self) {
-        let mut state = self.state.lock().expect("execution state lock poisoned");
+        let state = self.state.clone();
+        let mut state = state.lock().expect("execution state lock poisoned");
         state.running -= 1;
         state.cancellations.remove(&self.id);
         state.owners.remove(&self.id);
-        if self.concurrency == ToolConcurrency::Exclusive {
-            state.exclusive = false;
-        }
+        self.release_admission(&mut state);
     }
 }
 
@@ -175,6 +196,8 @@ enum WorkerEvent {
     Register(u64, SupervisedWorker),
     Result(u64, ToolResult),
     FinalResult(u64, ToolResult),
+    #[cfg(any(windows, target_os = "macos"))]
+    CommandContinued(u64),
     Quarantine(u64),
     Exited(u64),
 }
@@ -208,6 +231,14 @@ fn supervise_workers(events: std::sync::mpsc::Receiver<WorkerEvent>) {
             WorkerEvent::FinalResult(id, result) => {
                 if let Some(worker) = workers.get_mut(&id) {
                     worker.final_result = Some(result);
+                }
+            }
+            #[cfg(any(windows, target_os = "macos"))]
+            WorkerEvent::CommandContinued(id) => {
+                if let Some(worker) = workers.get_mut(&id) {
+                    let state = worker.permit.state.clone();
+                    let mut state = state.lock().expect("execution state lock poisoned");
+                    worker.permit.release_admission(&mut state);
                 }
             }
             WorkerEvent::Result(id, result) => {
@@ -276,7 +307,8 @@ fn supervise_workers(events: std::sync::mpsc::Receiver<WorkerEvent>) {
 
 impl ToolExecutionRuntime {
     /// Create an execution domain. Share clones across replacement Agents.
-    /// Capacity counts actual workers, including cancelled work awaiting exit.
+    /// Capacity counts ordinary tool work, including cancelled workers awaiting
+    /// exit. Confirmed command continuations are owned separately.
     pub fn new(capacity: usize) -> Self {
         assert!(capacity > 0, "tool execution capacity must be positive");
         let (supervisor, events) = std::sync::mpsc::channel();
@@ -296,6 +328,7 @@ impl ToolExecutionRuntime {
         ToolExecutionSnapshot {
             capacity: self.capacity,
             running: state.running,
+            admitted: state.admitted,
             cancellation_requested: state
                 .cancellations
                 .values()
@@ -436,8 +469,8 @@ impl ToolExecutionRuntime {
                     "execution domain is shutting down",
                 ));
             }
-            if state.running >= self.capacity {
-                let running = state.running;
+            if state.admitted >= self.capacity {
+                let running = state.admitted;
                 drop(state);
                 tracing::warn!(
                     event = "tool_admission_rejected",
@@ -450,9 +483,9 @@ impl ToolExecutionRuntime {
                     "tool execution capacity is exhausted",
                 ));
             }
-            if state.exclusive || (concurrency == ToolConcurrency::Exclusive && state.running != 0)
+            if state.exclusive || (concurrency == ToolConcurrency::Exclusive && state.admitted != 0)
             {
-                let running = state.running;
+                let running = state.admitted;
                 drop(state);
                 tracing::warn!(
                     event = "tool_admission_rejected",
@@ -465,6 +498,7 @@ impl ToolExecutionRuntime {
                 ));
             }
             state.running += 1;
+            state.admitted += 1;
             state.exclusive = concurrency == ToolConcurrency::Exclusive;
             state.next_id += 1;
             let id = state.next_id;
@@ -474,7 +508,7 @@ impl ToolExecutionRuntime {
         };
         let permit = ExecutionPermit {
             state: self.state.clone(),
-            concurrency,
+            concurrency: Some(concurrency),
             id,
         };
         let managed_job = match authorization.as_ref() {

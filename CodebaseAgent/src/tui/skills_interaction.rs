@@ -160,8 +160,7 @@ impl TuiState {
             && self.skill_refresh.job.is_none()
             && session.needs_refresh()
             && self.skill_refresh.attempted_revision != Some(revision)
-            && runtime.snapshot().running == 0
-            && !runtime.has_exclusive_work()
+            && runtime.snapshot().admitted == 0
         {
             let manual = std::mem::take(&mut self.skill_refresh.force_requested);
             let cancellation = TurnCancellation::new();

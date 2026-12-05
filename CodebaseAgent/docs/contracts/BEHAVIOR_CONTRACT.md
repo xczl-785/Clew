@@ -108,7 +108,7 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 
 - 托管应用切换会话或替换 Agent 时必须保留同一执行域；仍运行的旧工作继续参与容量和互斥判断。取消请求、结束等待和实际退出是不同事实。执行层持续持有工作并确认退出后回收资源；同步阻塞操作没有立即终止保证。执行层的清理诊断不成为新的模型工具结果，也不改变已提交 Output。
 
-- 宿主权限内的受限进程由资源拥有型 Worker 执行：超时或清理未确认可以先反馈一次结果，但实际容量与互斥占位保留到资源确认；若启动错误或 Worker panic 无法取得确认，保守保留域内占位。应用关闭先拒绝新准入并请求清理，不伪造持久 Turn 取消。模型 `run_command` 的准入及写入范围由[权限执行契约](PERMISSION_EXECUTION_CONTRACT.md)规定，内部适配器本身不生成授权。
+- 宿主权限内的受限进程由资源拥有型 Worker 执行。只有具有真实启动事实的可续接命令可归还普通调用准入；仍由命令所有者和原 Worker 监管，实际进程不因早期 Output 而退出。同步命令、启动未确认或归还准入前清理未确认仍保留普通占位；若启动错误或 Worker panic 无法取得确认，保守保留相应所有者的占位。应用关闭先拒绝新准入并请求清理，不伪造持久 Turn 取消。模型 `run_command` 的准入及写入范围由[权限执行契约](PERMISSION_EXECUTION_CONTRACT.md)规定，内部适配器本身不生成授权。
 
 取消结果分类见 [Turn 控制契约](TURN_CONTROL_CONTRACT.md#parallel-batch-cancellation--practice-0005)；内存结果与持久事实的边界见 [持久恢复契约](PERSISTENCE_CONTRACT.md#parallel-result-durability--practice-0005)。
 

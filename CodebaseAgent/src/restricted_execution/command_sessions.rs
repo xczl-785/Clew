@@ -113,10 +113,20 @@ impl CommandSessions {
         yield_time: Duration,
         owner: String,
     ) -> ManagedToolJob {
-        let admission = self.reserve(owner);
+        // Reserve only in the admitted worker, after execution-time authorization.
+        // The worker must not keep the Session host alive after its owner drops it.
+        let host = Arc::downgrade(&self.0);
         let adapter = adapter.clone();
         Box::new(move |cancel, mut publisher| {
-            let (id, command) = match admission {
+            if cancel.is_cancelled() {
+                publisher.complete(failure("RestrictedExecutionSkipped", true));
+                return;
+            }
+            let Some(host) = host.upgrade() else {
+                publisher.complete(failure("RestrictedExecutionSkipped", true));
+                return;
+            };
+            let (id, command) = match CommandSessions(host).reserve(owner) {
                 Ok(value) => value,
                 Err(error) => {
                     publisher.complete(error);
@@ -269,6 +279,13 @@ fn response(id: &str, data: &mut Data) -> ToolResult {
         "exited"
     } else if data.stopping {
         "stopping"
+    } else if data.snapshot.as_ref().is_some_and(|snapshot| matches!(
+        snapshot.fact,
+        ExecutionFact::Unknown {
+            started_observed: false
+        }
+    )) {
+        "starting"
     } else {
         "running"
     });
@@ -325,6 +342,7 @@ fn run_session(
     let mut stopping = None;
     let mut stop_delivered = false;
     let mut published = false;
+    let mut continued = false;
     loop {
         if stopping.is_none() {
             if cancellation.is_cancelled() || command.stop.is_cancelled() {
@@ -356,10 +374,24 @@ fn run_session(
                         break;
                     }
                 }
+                let started_observed = matches!(
+                    snapshot.fact,
+                    ExecutionFact::Unknown {
+                        started_observed: true
+                    } | ExecutionFact::RootExited(_)
+                );
                 data.snapshot = Some(snapshot);
                 data.error = None;
                 data.terminal = terminal;
-                if !published && (terminal || started.elapsed() >= yield_time) {
+                let observation_due = started.elapsed() >= yield_time;
+                if !continued && !terminal && !data.stopping && started_observed && observation_due
+                {
+                    // The host already holds the exact command identity; release
+                    // ordinary admission before exposing a successful continuation.
+                    publisher.release_command_admission();
+                    continued = true;
+                }
+                if !published && (terminal || observation_due) {
                     let result = response(id, &mut data);
                     if terminal {
                         publisher.complete(result);
@@ -455,7 +487,8 @@ mod tests {
         let value: Value = serde_json::from_str(first.content()).unwrap();
         assert_eq!(value["state"], "running");
         assert_eq!(runtime.snapshot().running, 1);
-        assert!(runtime.has_exclusive_work());
+        assert!(!runtime.has_exclusive_work());
+        assert_eq!(runtime.snapshot().admitted, 0);
         let id = value["process_id"].as_str().unwrap();
         let stopped = sessions
             .control(
@@ -635,7 +668,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn early_running_result_holds_exclusive_until_stop_and_last_host_drop_reaches_worker() {
+    async fn yielded_command_releases_tool_admission_but_stop_and_last_host_drop_still_reach_worker()
+     {
         for stop_mode in ["stop", "drop", "cancel", "timeout"] {
             let sessions = CommandSessions::default();
             let (id, command) = sessions.reserve("owner".into()).unwrap();
@@ -683,6 +717,11 @@ mod tests {
             assert_eq!(first["state"], "running");
             assert_eq!(first["stdout"], "first");
             assert_eq!(runtime.snapshot().running, 1);
+            assert!(
+                !runtime.has_exclusive_work(),
+                "a usable command handle must release ordinary tool admission"
+            );
+            assert!(runtime.has_running_thread("owner"));
             if stop_mode == "drop" {
                 drop(sessions);
             } else if stop_mode == "cancel" {

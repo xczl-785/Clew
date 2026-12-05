@@ -10,7 +10,7 @@ Ask／Auto对普通命令直接在当前沙箱执行；已识别危险操作分�
 
 `run_command`接收command、可选cwd、timeout（总执行秒数，默认30，上限86400）及yield_time_ms（单次观察1–30000毫秒）。未传yield保持同步；传入可返回process_id，后续poll/stop接收该身份及yield_time_ms（默认1000）。身份绑定Thread/Session，同Session跨Turn可续接，不是系统PID，不在重启后恢复。应用装配后的权限申请参数及`/permissions`操作见[审批指南](../guides/permission-approval.md)，稳定规则见[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)。
 
-长检查示例：`{"command":"cargo test","timeout":1800,"yield_time_ms":1000}`。取得process_id后以poll_command续取输出/终态，或stop_command请求停止。活动命令保留执行域独占，仓库读写Worker在回收后执行；poll/stop不占第二个Worker槽。三语活动摘要区分工具调用完成和进程仍在运行，详情保留原结果。
+长检查示例：`{"command":"cargo test","timeout":1800,"yield_time_ms":1000}`。取得process_id后以poll_command续取输出/终态，或stop_command请求停止。已确认启动并返回可续接身份的命令不占用普通工具许可，Agent 可在它运行时读取、编辑或验证；同步命令和未确认启动仍保留原保护，poll/stop不占普通Worker槽。三语活动摘要区分工具调用完成和进程仍在运行，详情保留原结果。
 
 宿主 `config.json` 的示例（完整示例见项目 config.example.json）：
 
@@ -64,6 +64,6 @@ Mac验证入口：`cargo test --locked -p restricted-execution-seatbelt`（含�
 
 确定性测试入口：`permissions::tests`、`windows_powershell::tests`、`restricted_execution::tests` 的结果诊断测试、`tests/permission_boundaries.rs`、`tests/run_command.rs` 普通测试、`model_runtime::tests::session_permissions_reload_for_new_session_but_children_inherit_parent`、`repository_configuration_cannot_grant_session_permissions`。原生测试：设 `MXC_TEST_HELPER` 后显式运行 `tests/run_command.rs` 的 ignored 用例；需支持 MXC 的宿主环境，嵌套沙箱可能返回 backend_unavailable。实际执行批次及覆盖限制见交付记录，不从测试入口存在推导已通过。
 
-长命令回归入口：`restricted_execution::command_sessions::tests`（身份、保留上限、增量/UTF-8、停止/取消/超时/宿主丢弃、观察异常与结果容量）、`tools::execution::managed_tests::shutdown_waits_for_the_real_worker_exit`、`tests/command_skill_continuation.rs`（跨Turn、另一registry共享独占、压缩及回收后重新发现）、TUI activity两项command测试。原生`native_long_command_continuation_stop_and_incremental_output`包括125秒跨Turn、两段输出、真实停止、非零退出、活动期间仓库拒绝及回收后读取。
+长命令回归入口：`restricted_execution::command_sessions::tests`（身份、保留上限、增量/UTF-8、停止/取消/超时/宿主丢弃、观察异常与结果容量）、`tools::execution::managed_tests::shutdown_waits_for_the_real_worker_exit`、`tests/command_skill_continuation.rs`（跨Turn、另一registry共享独占、压缩及回收后重新发现）、TUI activity两项command测试。原生`native_long_command_continuation_stop_and_incremental_output`包括125秒跨Turn、两段输出、真实停止、非零退出、活动期间读取及真实回收。
 
 现行行为归[权限执行契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)，固定版本来源与原方案差异见[历史提案](../archive/2026-10-29-permission-execution-proposal.md)，模块原生证据见[只读卷快照报告](../../crates/restricted-execution-mxc/docs/readonly-volume-snapshot.md)。当前交付进度和待用户复核项归 [STATUS](../STATUS.md)。

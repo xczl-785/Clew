@@ -192,7 +192,7 @@ impl FileSearchUi {
                 changed = true;
             }
         } else if self.scan.is_none() {
-            if !allow_scan || self.source.as_ref().unwrap().1.snapshot().running != 0 {
+            if !allow_scan || self.source.as_ref().unwrap().1.snapshot().admitted != 0 {
                 popup.set_status(FilePopupStatus::Deferred);
             } else {
                 let (source, runtime) = self.source.as_ref().unwrap().clone();

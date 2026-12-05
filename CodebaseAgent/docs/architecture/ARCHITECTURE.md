@@ -134,7 +134,7 @@ ToolRegistry 持有这一访问视图，无命令时也有明确权限快照；�
 
 `src/web/cache.rs`拥有每Session不可变网页正文、唯一引用、LRU与字符续读/find；`web/parallel.rs`只消费匿名Parallel MCP，使用官方rmcp和有界HTTP adapter，不拥有模型循环或History。`tools/web.rs`负责schema、该动作已批准network快照、取消接纳与32KiB结果投影。SessionFactory实际重建时创建独立缓存，父子不共享；授权视图只共享同Session资源，不重建缓存。完整正文不持久，普通工具摘录沿既有Call/Output提交。只读仓库工具不读取网页缓存路径。稳定行为见[网页契约](../contracts/WEB_RETRIEVAL_CONTRACT.md)。
 
-长命令沿同一ManagedWorker保留实际Execution与Exclusive，`restricted_execution/command_sessions.rs`只增加宿主身份、有界输出、停止请求及通知。初始Call可先发布running，poll/stop各自通过Coordination返回新Output。最后宿主丢弃请求停止，worker不持有宿主guard；真实回收后worker退出，supervisor才释放permit。主入口退出有界等待回收。共享域独占时已有Skills目录延迟自动发现，父子协调仍可达；不为续接引入另一份权限或History。
+长命令由同一ManagedWorker持有实际Execution；`restricted_execution/command_sessions.rs`拥有命令身份、有界输出、停止请求和通知。观察到真实启动后，可续接调用归还普通准入，命令仍持有实际进程占位；poll/stop分别通过Coordination返回新Output。最后宿主丢弃时请求停止，Worker不持有宿主guard；真实回收和Worker退出后才清实际监管记录。应用退出有界等待回收。未建立可续接所有权的同步/不确定工作仍占用普通执行保护；不新增授权或History。
 
 Windows 的 `src/restricted_execution.rs` 是内置 `restricted-execution-mxc` crate 的薄消费适配，不另建审批或 History。`ManagedToolJob` 在现有执行域内持有进程 owner；一次结果通道和资源回收分开，supervisor 确认退出后才释放 permit，未确认异常保留 quarantine。普通 `ToolRegistry::new` 保持只读；应用组合根显式注入 `with_command_execution` 后注册 `run_command`。模块维护与详细接入说明见[内置 MXC crate](../../crates/restricted-execution-mxc/docs/codebase-agent-integration.md)。
 

@@ -17,7 +17,7 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 struct CommandContinuationModel {
     script: String,
     stop: bool,
-    conflict_checked: bool,
+    read_checked: bool,
     steps: usize,
     return_early: bool,
 }
@@ -64,8 +64,8 @@ impl codebase_agent::Model for CommandContinuationModel {
                 .rev()
                 .find_map(|output| output["process_id"].as_str())
                 .expect("running command has identity");
-            if !self.conflict_checked {
-                self.conflict_checked = true;
+            if !self.read_checked && last["state"] != "starting" {
+                self.read_checked = true;
                 (
                     "read_file",
                     json!({"path":"marker.txt","start_line":1,"end_line":1}),
@@ -118,7 +118,11 @@ async fn native_long_command_continuation_stop_and_incremental_output() {
         ),
     ] {
         let fixture = Fixture::new();
-        std::fs::write(fixture.0.join("marker.txt"), "read after cleanup\n").unwrap();
+        std::fs::write(
+            fixture.0.join("marker.txt"),
+            "read while command is running\n",
+        )
+        .unwrap();
         let permissions = PermissionSettings {
             include_temp: false,
             ..Default::default()
@@ -139,7 +143,7 @@ async fn native_long_command_continuation_stop_and_incremental_output() {
             CommandContinuationModel {
                 script: script.into(),
                 stop,
-                conflict_checked: false,
+                read_checked: false,
                 steps: 0,
                 return_early: script.contains("125"),
             },
@@ -171,11 +175,23 @@ async fn native_long_command_continuation_stop_and_incremental_output() {
                 _ => None,
             })
             .collect();
-        assert_eq!(outputs[0]["state"], "running", "{}", outputs[0]);
+        assert!(matches!(
+            outputs[0]["state"].as_str(),
+            Some("starting" | "running")
+        ));
+        let read_at = outputs
+            .iter()
+            .position(|v| {
+                v["lines"]
+                    .to_string()
+                    .contains("read while command is running")
+            })
+            .expect("repository read succeeds before command cleanup");
+        assert!(outputs[..read_at].iter().any(|v| v["state"] == "running"));
         assert!(
-            outputs
+            !outputs[..read_at]
                 .iter()
-                .any(|v| v["error"]["code"] == "ToolExecutionConflict")
+                .any(|v| v["resources_reclaimed"] == true)
         );
         let command_outputs: Vec<_> = outputs
             .iter()

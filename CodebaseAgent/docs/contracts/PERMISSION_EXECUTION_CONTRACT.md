@@ -47,7 +47,7 @@ macOS使用固定来源Codex提取的Seatbelt后端，不依赖MXC。宿主对Ma
 
 - Call 持久化成功后才能执行；每个 Call 只有一个 Output，继续使用现有取消、持久化和迟到结果规则。
 - 结果附带`reclamation_scope`：Windows为`job_tree`，Mac为`process_group`。`resources_reclaimed`只确认该命名范围。Mac必须直接child已reap、原进程组不存在、两路输出reader退出才为true；发送TERM/KILL或root退出都不单独成立。Mac先观察退出并保留leader PID，原组无其他成员后才回收并永久停止使用该组编号；组信号被拒绝时保留未确认状态，不转为逐个成员PID发送。主动脱离原组的后代仍继承Seatbelt但可能存活，宿主hard-exit自动清理未承诺。脱组后代持管道时继续报告未确认并保留占用，不能伪造完成。
-- 进程结果与资源回收分开。续接state区分running/stopping/exited，调用Output已提交不代表进程结束。原ManagedWorker持有实际Execution与Exclusive直到真实回收并退出；poll/stop走Coordination。运行期间其他仓库Worker仍被拒绝；回收结果到supervisor确认worker退出有短暂窗口，准入继续以执行域为准。无法确认启动或清理时保留占位/quarantine。
+- 进程结果与资源回收分开。续接state区分starting（尚未观察到启动）、running、stopping和exited；调用Output已提交不代表进程结束。宿主观察到已启动且交付可用的命令身份后，归还普通调用的容量与Exclusive；原ManagedWorker和同一CommandSessions条目继续负责实际进程、输出、超时、Stop与回收，普通仓库工具可以继续。同步调用及尚未确认的启动/观察不提前归还普通许可；已交付身份的命令发生异常时仍归命令所有者监管，不伪造回收。poll/stop走Coordination。
 - 同一Session内可跨Turn续接。原启动Turn取消可停止命令；后来Turn取消poll仅停止观察。丢弃最后命令宿主（如Session替换）请求停止；应用退出请求全部工具停止并最多等待5秒，未确认写入诊断。句柄不跨应用重启恢复。
 - 最多保留32个命令身份，优先驱逐已结束且输出已取完的记录；未读终态不自动驱逐，满额明确拒绝新启动。新Call结果不替换旧running Output，恢复不重放启动。
 - 部分成功后的越界失败或取消不回滚已完成写入；恢复不自动重放旧命令。只恢复专门保存的Thread模式，不从普通历史、旧审批receipt或工具结果恢复具体动作权限。
