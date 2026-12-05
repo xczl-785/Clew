@@ -1280,7 +1280,9 @@ impl JsonlThreadStore {
         let next_call_id = if let ReplacementTail::UserInputs(inputs, window) = &tail {
             compaction_window::append_entries(
                 &mut retained_history,
-                compaction_window::merge_entries(inputs, window.as_ref()),
+                compaction_window::merge_entries(inputs, window.as_ref())
+                    .into_iter()
+                    .map(|(_, entry)| entry),
             )?;
             window
                 .as_ref()

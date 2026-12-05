@@ -15,7 +15,25 @@ pub(super) fn restore_history(
     records: &[ThreadRecord],
     origin: Option<&crate::subagent_context::SubagentOrigin>,
 ) -> Result<(InMemoryHistory, u64), ThreadStoreError> {
+    let (projection, next_call_id) = project_history(records, origin, false)?;
+    Ok((projection.history, next_call_id))
+}
+
+/// Project a committed snapshot for compaction. A live turn can contribute
+/// its actual closed prefix without inventing a completion event.
+pub(super) fn compaction_source(
+    records: &[ThreadRecord],
+) -> Result<super::compaction_window::CompactionProjection, ThreadStoreError> {
+    project_history(records, None, true).map(|(projection, _)| projection)
+}
+
+fn project_history(
+    records: &[ThreadRecord],
+    origin: Option<&crate::subagent_context::SubagentOrigin>,
+    allow_active: bool,
+) -> Result<(super::compaction_window::CompactionProjection, u64), ThreadStoreError> {
     let mut history = origin.map_or_else(InMemoryHistory::new, |origin| origin.initial_history());
+    let mut occurrences = vec![None; history.entries().len()];
     let mut pending = Vec::new();
     let mut active_turn: Option<(String, u64)> = None;
     let mut pre_sampling = false;
@@ -97,6 +115,7 @@ pub(super) fn restore_history(
                     &mut call_ids,
                     &mut next_call_id,
                     true,
+                    Some(&mut occurrences),
                 )?;
                 if history.has_pending_calls() {
                     return Err(ThreadStoreError::InvalidRecord);
@@ -133,6 +152,7 @@ pub(super) fn restore_history(
                     &mut call_ids,
                     &mut next_call_id,
                     false,
+                    Some(&mut occurrences),
                 )?;
                 if history.has_pending_calls() {
                     return Err(ThreadStoreError::InvalidRecord);
@@ -164,15 +184,15 @@ pub(super) fn restore_history(
                     return Err(ThreadStoreError::ResponsesCompactionUnsupported);
                 }
                 if model_context.is_some() {
-                    let mut prefix = history.clone();
                     replay_turn(
-                        &mut prefix,
+                        &mut history,
                         &pending,
                         &mut call_ids,
                         &mut next_call_id,
                         false,
+                        Some(&mut occurrences),
                     )?;
-                    if prefix.has_pending_calls() {
+                    if history.has_pending_calls() {
                         return Err(ThreadStoreError::IncompleteTurn);
                     }
                     responses_state_seen = false;
@@ -184,12 +204,19 @@ pub(super) fn restore_history(
                     )?,
                     references: preserved_inputs.clone(),
                 };
-                let window = tool_window
-                    .as_ref()
-                    .map(|reference| {
-                        super::compaction_window::resolve(&records[..index], reference)
-                    })
-                    .transpose()?;
+                let window = if let Some(reference) = tool_window {
+                    let projection = super::compaction_window::CompactionProjection {
+                        history,
+                        occurrences,
+                    };
+                    let excluded =
+                        positions_of_pending(&projection, &records[..index], pending_collaboration);
+                    let window = projection.resolve(reference, &excluded)?;
+                    history = projection.history;
+                    Some(window)
+                } else {
+                    None
+                };
                 history.replace_with_compaction_summary_and_skills(
                     summary.clone(),
                     skill_usage.clone(),
@@ -202,9 +229,12 @@ pub(super) fn restore_history(
                     }
                     history.append_world_state(update);
                 }
+                occurrences = vec![None; history.entries().len()];
+                let retained = super::compaction_window::merge_entries(&users, window.as_ref());
+                occurrences.extend(retained.iter().map(|(sequence, _)| Some(*sequence)));
                 super::compaction_window::append_entries(
                     &mut history,
-                    super::compaction_window::merge_entries(&users, window.as_ref()),
+                    retained.into_iter().map(|(_, entry)| entry),
                 )?;
                 let mut ids = HashSet::new();
                 for message in pending_collaboration {
@@ -212,6 +242,7 @@ pub(super) fn restore_history(
                         return Err(ThreadStoreError::InvalidRecord);
                     }
                     history.append_user_message(message.model_content());
+                    occurrences.push(collaboration_source(&records[..index], message));
                 }
                 pre_sampling = false;
                 pending.clear();
@@ -251,6 +282,7 @@ pub(super) fn restore_history(
                         &mut call_ids,
                         &mut next_call_id,
                         false,
+                        None,
                     )?;
                     if prefix.has_pending_calls() {
                         return Err(ThreadStoreError::IncompleteTurn);
@@ -274,6 +306,7 @@ pub(super) fn restore_history(
                         input.attachments.clone(),
                     );
                 }
+                occurrences = vec![None; history.entries().len()];
                 pending.clear();
                 call_ids.clear();
                 next_call_id = 1;
@@ -327,6 +360,7 @@ pub(super) fn restore_history(
                         &mut call_ids,
                         &mut next_call_id,
                         false,
+                        None,
                     )?;
                     if prefix.has_pending_calls() {
                         return Err(ThreadStoreError::IncompleteTurn);
@@ -380,6 +414,7 @@ pub(super) fn restore_history(
                         history.append_user_message(message.model_content());
                     }
                 }
+                occurrences = vec![None; history.entries().len()];
                 pending.clear();
                 call_ids.clear();
                 next_call_id = 1;
@@ -403,9 +438,62 @@ pub(super) fn restore_history(
         }
     }
     if active_turn.is_some() {
-        return Err(ThreadStoreError::IncompleteTurn);
+        if !allow_active {
+            return Err(ThreadStoreError::IncompleteTurn);
+        }
+        replay_turn(
+            &mut history,
+            &pending,
+            &mut call_ids,
+            &mut next_call_id,
+            false,
+            Some(&mut occurrences),
+        )?;
+        if history.has_pending_calls() {
+            return Err(ThreadStoreError::IncompleteTurn);
+        }
     }
-    Ok((history, next_call_id))
+    debug_assert_eq!(history.entries().len(), occurrences.len());
+    Ok((
+        super::compaction_window::CompactionProjection {
+            history,
+            occurrences,
+        },
+        next_call_id,
+    ))
+}
+
+fn collaboration_source(
+    records: &[ThreadRecord],
+    message: &crate::collaboration_input::CollaborationMessage,
+) -> Option<u64> {
+    records.iter().rev().find_map(|record| match &record.event {
+        ThreadEvent::CollaborationMessage { message: source } if source == message => {
+            Some(record.sequence)
+        }
+        _ => None,
+    })
+}
+
+fn positions_of_pending(
+    projection: &super::compaction_window::CompactionProjection,
+    records: &[ThreadRecord],
+    messages: &[crate::collaboration_input::CollaborationMessage],
+) -> HashSet<usize> {
+    let sources: HashSet<_> = messages
+        .iter()
+        .filter_map(|message| collaboration_source(records, message))
+        .collect();
+    projection
+        .occurrences
+        .iter()
+        .enumerate()
+        .filter_map(|(index, source)| {
+            source
+                .is_some_and(|sequence| sources.contains(&sequence))
+                .then_some(index)
+        })
+        .collect()
 }
 
 pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDisplayEntry> {
@@ -791,8 +879,10 @@ fn replay_turn(
     call_ids: &mut HashMap<(String, u64), CallId>,
     next_call_id: &mut u64,
     include_assistant: bool,
+    mut occurrences: Option<&mut Vec<Option<u64>>>,
 ) -> Result<(), ThreadStoreError> {
     for record in records {
+        let before = history.entries().len();
         match &record.event {
             ThreadEvent::UserMessage { content }
             | ThreadEvent::SkillUserMessageSubmitted { content, .. }
@@ -960,6 +1050,25 @@ fn replay_turn(
             | ThreadEvent::CompactionCheckpoint { .. }
             | ThreadEvent::CollaborationCompactionCheckpoint { .. }
             | ThreadEvent::ThreadCreated { .. } => return Err(ThreadStoreError::InvalidRecord),
+        }
+        if let Some(occurrences) = occurrences.as_deref_mut() {
+            let source = match &record.event {
+                ThreadEvent::UserMessage { .. }
+                | ThreadEvent::UserMessageSubmitted { .. }
+                | ThreadEvent::SkillUserMessageSubmitted { .. }
+                | ThreadEvent::ImageUserMessageSubmitted { .. }
+                | ThreadEvent::CollaborationMessage { .. }
+                | ThreadEvent::FunctionCallBatch { .. }
+                | ThreadEvent::FunctionCallOutput { .. }
+                | ThreadEvent::AssistantMessageCommitted { .. }
+                | ThreadEvent::AssistantMessage { .. }
+                    if history.entries().len() == before + 1 =>
+                {
+                    Some(record.sequence)
+                }
+                _ => None,
+            };
+            occurrences.resize(history.entries().len(), source);
         }
     }
     Ok(())

@@ -1,22 +1,50 @@
-//! A bounded recent tool exchange retained by durable record identity, never a
-//! second execution or a provider-native continuation.
+//! Protocol-safe suffixes of the effective projected transcript, by durable occurrence.
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use std::ops::Range;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use super::{CompactionUserInputs, ThreadEvent, ThreadRecord, ThreadStoreError};
+use super::{CompactionUserInputs, ThreadStoreError};
 use crate::history::{
     CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, HistoryEntry, InMemoryHistory,
-    ProviderCallId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CompactionToolWindowRef {
-    pub(crate) batch_sequence: u64,
-    pub(super) output_sequences: Vec<u64>,
-    // Captured from the live Agent before committing the replacement. New
-    // Calls must give the same portable alias before and after reopening.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sequences: Vec<u64>,
+    // Read the already published experimental single-batch candidate without
+    // using that format for any new checkpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    batch_sequence: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    output_sequences: Vec<u64>,
     next_call_id: u64,
+}
+
+impl CompactionToolWindowRef {
+    pub(super) fn remap(&mut self, mut map: impl FnMut(u64) -> Option<u64>) -> Option<()> {
+        if let Some(sequence) = &mut self.batch_sequence {
+            *sequence = map(*sequence)?;
+        }
+        for sequence in self.output_sequences.iter_mut().chain(&mut self.sequences) {
+            *sequence = map(*sequence)?;
+        }
+        Some(())
+    }
+
+    fn source_sequences(&self) -> Option<(Vec<u64>, bool)> {
+        match (self.sequences.is_empty(), self.batch_sequence) {
+            (false, None) if self.output_sequences.is_empty() => {
+                Some((self.sequences.clone(), false))
+            }
+            (true, Some(batch)) if !self.output_sequences.is_empty() => Some((
+                std::iter::once(batch)
+                    .chain(self.output_sequences.iter().copied())
+                    .collect(),
+                true,
+            )),
+            _ => None,
+        }
+    }
 }
 
 pub(crate) struct CompactionToolWindow {
@@ -24,224 +52,327 @@ pub(crate) struct CompactionToolWindow {
     entries: Vec<HistoryEntry>,
 }
 
-fn is_latest_regular_turn(records: &[ThreadRecord], batch: &ThreadRecord) -> bool {
-    records.iter().rev().find(|record| {
-        matches!(&record.event, ThreadEvent::TurnStarted { task_kind, .. } if task_kind.is_regular())
-    }).is_some_and(|started| batch.session_id == started.session_id && batch.turn_id == started.turn_id)
-}
-
-// Use only a complete most recent ordinary batch in the current active window.
-// A previous checkpoint, open or mixed-scope batch, special Skill receipt or
-// unknown outcome is not permission to reconstruct/simulate a tool result.
-pub(super) fn select(
-    records: &[ThreadRecord],
-    next_call_id: u64,
-) -> Result<Option<CompactionToolWindow>, ThreadStoreError> {
-    let Some(index) = records.iter().rposition(|record| {
-        record.event.is_compaction_checkpoint()
-            || matches!(record.event, ThreadEvent::FunctionCallBatch { .. })
-    }) else {
-        return Ok(None);
-    };
-    let batch = &records[index];
-    let ThreadEvent::FunctionCallBatch { calls, .. } = &batch.event else {
-        return Ok(None);
-    };
-    let output_sequences: Vec<_> = records[index + 1..]
-        .iter()
-        .take_while(|record| {
-            record.session_id == batch.session_id
-                && record.turn_id == batch.turn_id
-                && record.step_id == batch.step_id
-        })
-        .take_while(|record| matches!(record.event, ThreadEvent::FunctionCallOutput { .. }))
-        .map(|record| record.sequence)
-        .collect();
-    if calls.is_empty()
-        || output_sequences.len() != calls.len()
-        || !is_latest_regular_turn(records, batch)
-    {
-        return Ok(None);
-    }
-    resolve(
-        records,
-        &CompactionToolWindowRef {
-            batch_sequence: batch.sequence,
-            output_sequences,
-            next_call_id,
-        },
-    )
-    .map(Some)
-}
-
-pub(super) fn resolve(
-    records: &[ThreadRecord],
-    reference: &CompactionToolWindowRef,
-) -> Result<CompactionToolWindow, ThreadStoreError> {
-    let index = records.partition_point(|record| record.sequence < reference.batch_sequence);
-    let batch = records
-        .get(index)
-        .filter(|record| record.sequence == reference.batch_sequence)
-        .ok_or(ThreadStoreError::InvalidRecord)?;
-    let ThreadEvent::FunctionCallBatch {
-        calls,
-        assistant_state,
-    } = &batch.event
-    else {
-        return Err(ThreadStoreError::InvalidRecord);
-    };
-    if calls.is_empty()
-        || reference.next_call_id <= calls.len() as u64
-        || reference.next_call_id == u64::MAX
-        || calls.len() != reference.output_sequences.len()
-        || batch.session_id.is_none()
-        || batch.turn_id.is_none()
-        || batch.step_id.is_none()
-        || !is_latest_regular_turn(records, batch)
-    {
-        return Err(ThreadStoreError::InvalidRecord);
-    }
-    let mut ids = HashMap::new();
-    let calls: Vec<_> = calls
-        .iter()
-        .enumerate()
-        .map(|(index, call)| {
-            let id = CallId::new(index as u64 + 1);
-            ids.insert(call.call_id, id);
-            FunctionCall::new(
-                id,
-                ProviderCallId::new(call.provider_call_id.clone()),
-                call.tool_name.clone(),
-                call.arguments.clone(),
-            )
-        })
-        .collect();
-    if ids.len() != calls.len() {
-        return Err(ThreadStoreError::InvalidRecord);
-    }
-    let mut entries = vec![HistoryEntry::FunctionCallBatch(
-        FunctionCallBatch::new(calls).with_state(assistant_state.public_transcript(true)),
-    )];
-    for (offset, sequence) in reference.output_sequences.iter().enumerate() {
-        let output = records
-            .get(index + 1 + offset)
-            .filter(|record| {
-                record.sequence == *sequence
-                    && record.session_id == batch.session_id
-                    && record.turn_id == batch.turn_id
-                    && record.step_id == batch.step_id
-            })
-            .ok_or(ThreadStoreError::InvalidRecord)?;
-        let ThreadEvent::FunctionCallOutput {
-            call_id,
-            content,
-            is_error,
-            ..
-        } = &output.event
-        else {
-            return Err(ThreadStoreError::InvalidRecord);
-        };
-        let id = ids.remove(call_id).ok_or(ThreadStoreError::InvalidRecord)?;
-        // The result is a historical fact; its former approval is not carried.
-        let output = if *is_error {
-            FunctionCallOutput::failure(id, content.clone())
-        } else {
-            FunctionCallOutput::success(id, content.clone())
-        };
-        entries.push(HistoryEntry::FunctionCallOutput(output));
-    }
-    if records[index + entries.len()..]
-        .iter()
-        .any(|record| record.event.is_compaction_checkpoint())
-    {
-        return Err(ThreadStoreError::InvalidRecord);
-    }
-    Ok(CompactionToolWindow {
-        reference: reference.clone(),
-        entries,
-    })
-}
-
 impl CompactionToolWindow {
-    // Canonical request history retains the actual latest batch. Match its
-    // structured identity and closed shape, not rendering or user text.
-    pub(crate) fn source_range(&self, history: &[HistoryEntry]) -> Option<Range<usize>> {
-        let start = history
-            .iter()
-            .rposition(|entry| matches!(entry, HistoryEntry::FunctionCallBatch(_)))?;
-        let mut current = history
-            .get(start..start.checked_add(self.entries.len())?)?
-            .iter();
-        let (
-            Some(HistoryEntry::FunctionCallBatch(live)),
-            HistoryEntry::FunctionCallBatch(retained),
-        ) = (current.next(), &self.entries[0])
-        else {
-            return None;
-        };
-        if live.calls().len() != retained.calls().len()
-            || !live.calls().iter().zip(retained.calls()).all(|(a, b)| {
-                a.provider_call_id() == b.provider_call_id()
-                    && a.tool_name() == b.tool_name()
-                    && a.arguments() == b.arguments()
-            })
-        {
-            return None;
-        }
-        for (a, b) in current.zip(&self.entries[1..]) {
-            let (HistoryEntry::FunctionCallOutput(a), HistoryEntry::FunctionCallOutput(b)) = (a, b)
-            else {
-                return None;
-            };
-            let caller = live
-                .calls()
-                .iter()
-                .position(|call| call.id() == a.call_id());
-            let referent = retained
-                .calls()
-                .iter()
-                .position(|call| call.id() == b.call_id());
-            if caller != referent
-                || caller.is_none()
-                || a.content() != b.content()
-                || a.is_error() != b.is_error()
-            {
-                return None;
-            }
-        }
-        Some(start..start + self.entries.len())
-    }
-
-    pub(crate) fn entries_before_user(&self, sequence: u64) -> usize {
-        if self.reference.batch_sequence < sequence {
-            self.entries.len()
-        } else {
-            0
-        }
-    }
-
     pub(super) fn next_call_id(&self) -> u64 {
         self.reference.next_call_id
     }
 }
 
+/// A source index is the slot of an effective durable occurrence, not a
+/// rendered message or a search by text. Host-only entries have no raw tail.
+pub(crate) struct CompactionProjection {
+    pub(super) history: InMemoryHistory,
+    pub(super) occurrences: Vec<Option<u64>>,
+}
+
+impl CompactionProjection {
+    pub(crate) fn marker(&self, index: usize) -> Option<u64> {
+        self.occurrences.get(index).copied().flatten()
+    }
+
+    /// The Agent appends the next WorldState at the end of its history. All
+    /// actual dialogue slots must already agree with the effective projection.
+    pub(crate) fn aligns_with(&self, live: &[HistoryEntry]) -> bool {
+        let canonical = self.history.entries();
+        let Some(prefix) = live.get(..canonical.len()) else {
+            return false;
+        };
+        if !live[canonical.len()..]
+            .iter()
+            .all(|entry| matches!(entry, HistoryEntry::WorldState(_)))
+        {
+            return false;
+        }
+        let mut ids = HashMap::new();
+        for (a, b) in canonical.iter().zip(prefix) {
+            match (a, b) {
+                (HistoryEntry::FunctionCallBatch(a), HistoryEntry::FunctionCallBatch(b)) => {
+                    if a.calls().len() != b.calls().len()
+                        || a.assistant_state() != b.assistant_state()
+                    {
+                        return false;
+                    }
+                    for (a, b) in a.calls().iter().zip(b.calls()) {
+                        if a.provider_call_id() != b.provider_call_id()
+                            || a.tool_name() != b.tool_name()
+                            || a.arguments() != b.arguments()
+                        {
+                            return false;
+                        }
+                        ids.insert(a.id(), b.id());
+                    }
+                }
+                (HistoryEntry::FunctionCallOutput(a), HistoryEntry::FunctionCallOutput(b)) => {
+                    if ids.get(&a.call_id()) != Some(&b.call_id())
+                        || a.content() != b.content()
+                        || a.is_error() != b.is_error()
+                        || a.approval() != b.approval()
+                        || a.skill_use() != b.skill_use()
+                    {
+                        return false;
+                    }
+                }
+                _ if a != b => return false,
+                _ => {}
+            }
+        }
+        true
+    }
+
+    /// Candidate cut points in newest-to-oldest order. A complete tool
+    /// batch is one indivisible unit; unknown or unavailable source is a
+    /// barrier. Current host facts are rebuilt, not selected as dialogue.
+    pub(crate) fn suffix(&self, excluded: &HashSet<usize>) -> (Vec<usize>, Vec<usize>) {
+        let history = self.history.entries();
+        let mut units: Vec<Vec<usize>> = Vec::new();
+        let mut cursor = history.len();
+        while cursor > 0 {
+            let index = cursor - 1;
+            if excluded.contains(&index)
+                || matches!(
+                    history[index],
+                    HistoryEntry::WorldState(_) | HistoryEntry::SkillUsageManifest(_)
+                )
+            {
+                cursor -= 1;
+                continue;
+            }
+            match &history[index] {
+                HistoryEntry::FunctionCallOutput(_) => {
+                    let mut start = index;
+                    while start > 0 && matches!(history[start], HistoryEntry::FunctionCallOutput(_))
+                    {
+                        start -= 1;
+                    }
+                    let HistoryEntry::FunctionCallBatch(batch) = &history[start] else {
+                        break;
+                    };
+                    let mut calls: HashSet<_> =
+                        batch.calls().iter().map(FunctionCall::id).collect();
+                    if calls.is_empty()
+                        || self.marker(start).is_none()
+                        || excluded.contains(&start)
+                        || !(start + 1..cursor).all(|i| {
+                            self.marker(i).is_some()
+                                && !excluded.contains(&i)
+                                && matches!(&history[i], HistoryEntry::FunctionCallOutput(out)
+                                    if calls.remove(&out.call_id()) && out.skill_use().is_none())
+                        })
+                        || !calls.is_empty()
+                    {
+                        break;
+                    }
+                    units.push((start..cursor).collect());
+                    cursor = start;
+                }
+                HistoryEntry::UserMessage(_)
+                | HistoryEntry::UserMessageWithImages { .. }
+                | HistoryEntry::AssistantMessage(_)
+                | HistoryEntry::AssistantMessageWithState { .. }
+                    if self.marker(index).is_some() =>
+                {
+                    units.push(vec![index]);
+                    cursor -= 1;
+                }
+                _ => break,
+            }
+        }
+        let mut indexes = Vec::new();
+        let mut cuts = Vec::new();
+        for unit in units.into_iter().rev() {
+            cuts.push(indexes.len());
+            indexes.extend(unit);
+        }
+        cuts.reverse();
+        (indexes, cuts)
+    }
+
+    pub(crate) fn window(
+        &self,
+        indices: &[usize],
+        next_call_id: u64,
+    ) -> Result<CompactionToolWindow, ThreadStoreError> {
+        let sequences = indices
+            .iter()
+            .map(|idx| self.marker(*idx).ok_or(ThreadStoreError::InvalidRecord))
+            .collect::<Result<Vec<_>, _>>()?;
+        let reference = CompactionToolWindowRef {
+            sequences,
+            next_call_id,
+            batch_sequence: None,
+            output_sequences: Vec::new(),
+        };
+        self.portable(indices, reference)
+    }
+
+    fn portable(
+        &self,
+        indices: &[usize],
+        reference: CompactionToolWindowRef,
+    ) -> Result<CompactionToolWindow, ThreadStoreError> {
+        let mut seen = HashSet::new();
+        if !indices
+            .iter()
+            .all(|idx| self.marker(*idx).is_some_and(|seq| seen.insert(seq)))
+        {
+            return Err(ThreadStoreError::InvalidRecord);
+        }
+        let mut pending = HashMap::new();
+        let mut next_id = 1;
+        let mut entries = Vec::with_capacity(indices.len());
+        for index in indices {
+            let entry = &self.history.entries()[*index];
+            let entry = match entry {
+                HistoryEntry::FunctionCallBatch(batch) if pending.is_empty() => {
+                    let calls = batch
+                        .calls()
+                        .iter()
+                        .map(|call| {
+                            let id = CallId::new(next_id);
+                            next_id += 1;
+                            pending.insert(call.id(), id);
+                            FunctionCall::new(
+                                id,
+                                call.provider_call_id().clone(),
+                                call.tool_name(),
+                                call.arguments(),
+                            )
+                        })
+                        .collect();
+                    HistoryEntry::FunctionCallBatch(
+                        FunctionCallBatch::new(calls)
+                            .with_state(batch.assistant_state().public_transcript(true)),
+                    )
+                }
+                HistoryEntry::FunctionCallOutput(out) if out.skill_use().is_none() => {
+                    let id = pending
+                        .remove(&out.call_id())
+                        .ok_or(ThreadStoreError::InvalidRecord)?;
+                    HistoryEntry::FunctionCallOutput(if out.is_error() {
+                        FunctionCallOutput::failure(id, out.content())
+                    } else {
+                        FunctionCallOutput::success(id, out.content())
+                    })
+                }
+                HistoryEntry::AssistantMessageWithState { content, state }
+                    if pending.is_empty() =>
+                {
+                    let state = state.public_transcript(false);
+                    if state.is_empty() {
+                        HistoryEntry::AssistantMessage(content.clone())
+                    } else {
+                        HistoryEntry::AssistantMessageWithState {
+                            content: content.clone(),
+                            state,
+                        }
+                    }
+                }
+                HistoryEntry::UserMessage(_)
+                | HistoryEntry::UserMessageWithImages { .. }
+                | HistoryEntry::AssistantMessage(_)
+                    if pending.is_empty() =>
+                {
+                    entry.clone()
+                }
+                _ => return Err(ThreadStoreError::InvalidRecord),
+            };
+            entries.push(entry);
+        }
+        if !pending.is_empty()
+            || next_id > reference.next_call_id
+            || reference.next_call_id == u64::MAX
+        {
+            return Err(ThreadStoreError::InvalidRecord);
+        }
+        Ok(CompactionToolWindow { reference, entries })
+    }
+
+    pub(super) fn resolve(
+        &self,
+        reference: &CompactionToolWindowRef,
+        excluded: &HashSet<usize>,
+    ) -> Result<CompactionToolWindow, ThreadStoreError> {
+        let (sequences, legacy) = reference
+            .source_sequences()
+            .ok_or(ThreadStoreError::InvalidRecord)?;
+        let indices = if legacy {
+            // f34793d stored only a contiguous call+result group, even if
+            // more recent public replies followed it.
+            let start = self
+                .occurrences
+                .iter()
+                .rposition(|seq| *seq == Some(sequences[0]))
+                .ok_or(ThreadStoreError::InvalidRecord)?;
+            let end = start
+                .checked_add(sequences.len())
+                .ok_or(ThreadStoreError::InvalidRecord)?;
+            if !self.occurrences.get(start..end).is_some_and(|actual| {
+                actual
+                    .iter()
+                    .copied()
+                    .eq(sequences.iter().copied().map(Some))
+            }) {
+                return Err(ThreadStoreError::InvalidRecord);
+            }
+            (start..end).collect::<Vec<_>>()
+        } else {
+            let (indexes, cuts) = self.suffix(excluded);
+            let start = indexes
+                .len()
+                .checked_sub(sequences.len())
+                .ok_or(ThreadStoreError::InvalidRecord)?;
+            if !cuts.contains(&start)
+                || !indexes[start..]
+                    .iter()
+                    .map(|i| self.marker(*i))
+                    .eq(sequences.into_iter().map(Some))
+            {
+                return Err(ThreadStoreError::InvalidRecord);
+            }
+            indexes[start..].to_vec()
+        };
+        self.portable(&indices, reference.clone())
+    }
+}
+
+/// The same occurrence can be a mandatory 01 input and part of the suffix.
+/// The projected suffix supplies the exact value; never deduplicate by text.
 pub(crate) fn merge_entries(
     inputs: &CompactionUserInputs,
     window: Option<&CompactionToolWindow>,
-) -> Vec<HistoryEntry> {
-    let mut entries = inputs.entries.clone();
-    if let Some(window) = window {
-        let at = inputs
-            .references
-            .partition_point(|input| input.sequence < window.reference.batch_sequence);
-        entries.splice(at..at, window.entries.iter().cloned());
+) -> Vec<(u64, HistoryEntry)> {
+    let originals: Vec<_> = inputs
+        .references
+        .iter()
+        .zip(&inputs.entries)
+        .map(|(reference, entry)| (reference.sequence, entry.clone()))
+        .collect();
+    let Some(window) = window else {
+        return originals;
+    };
+    let Some((sequences, legacy)) = window.reference.source_sequences() else {
+        return originals;
+    };
+    if !legacy {
+        let selected: HashSet<_> = sequences.iter().copied().collect();
+        // Mandatory older inputs precede the exact projected suffix. An
+        // earlier checkpoint may have placed a pending collaboration input
+        // at the end of its window, so do not re-sort the suffix by log seq.
+        originals
+            .into_iter()
+            .filter(|(sequence, _)| !selected.contains(sequence))
+            .chain(sequences.into_iter().zip(window.entries.iter().cloned()))
+            .collect()
+    } else {
+        let mut merged: BTreeMap<_, _> = originals.into_iter().collect();
+        merged.extend(sequences.into_iter().zip(window.entries.iter().cloned()));
+        merged.into_iter().collect()
     }
-    entries
 }
 
 pub(super) fn append_entries(
     history: &mut InMemoryHistory,
-    entries: Vec<HistoryEntry>,
+    entries: impl IntoIterator<Item = HistoryEntry>,
 ) -> Result<(), ThreadStoreError> {
     for entry in entries {
         match entry {
@@ -251,99 +382,12 @@ pub(super) fn append_entries(
             HistoryEntry::FunctionCallOutput(output) => history
                 .append_output(output)
                 .map_err(ThreadStoreError::InvalidHistory)?,
+            HistoryEntry::AssistantMessage(content) => history.append_assistant_message(content),
+            HistoryEntry::AssistantMessageWithState { content, state } => {
+                history.append_assistant_message_with_state(content, state)
+            }
             input => super::append_retained_inputs(history, vec![input]),
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::history::AssistantState;
-    use crate::thread_store::{PersistedCall, THREAD_SCHEMA_VERSION};
-
-    fn record(sequence: u64, event: ThreadEvent) -> ThreadRecord {
-        ThreadRecord {
-            schema_version: THREAD_SCHEMA_VERSION,
-            sequence,
-            thread_id: "fixture".into(),
-            session_id: Some("fixture-session".into()),
-            turn_id: Some(1),
-            step_id: Some(1),
-            event,
-        }
-    }
-
-    fn batch() -> Vec<ThreadRecord> {
-        let calls = [1, 2]
-            .into_iter()
-            .map(|id| {
-                PersistedCall::from_call(&FunctionCall::new(
-                    CallId::new(id),
-                    ProviderCallId::new(format!("fixture-{id}")),
-                    "fixture_tool",
-                    "{}",
-                ))
-            })
-            .collect();
-        let output = |sequence, call_id| {
-            record(
-                sequence,
-                ThreadEvent::FunctionCallOutput {
-                    call_id,
-                    content: format!("result-{call_id}"),
-                    is_error: false,
-                    approval: None,
-                },
-            )
-        };
-        vec![
-            record(
-                1,
-                ThreadEvent::TurnStarted {
-                    task_kind: crate::TaskKind::Regular,
-                    sampled_model_context: None,
-                },
-            ),
-            record(
-                2,
-                ThreadEvent::FunctionCallBatch {
-                    calls,
-                    assistant_state: AssistantState::default(),
-                },
-            ),
-            output(3, 2),
-            output(4, 1),
-        ]
-    }
-
-    #[test]
-    fn retained_window_refuses_partial_cross_scope_or_already_retired_batches() {
-        let mut records = batch();
-        let window = select(&records, 7).unwrap().unwrap();
-        assert_eq!(window.entries.len(), 3);
-        assert_eq!(window.next_call_id(), 7);
-        assert!(select(&records[..3], 7).unwrap().is_none());
-        let mut partial = window.reference.clone();
-        partial.output_sequences.pop();
-        assert!(resolve(&records, &partial).is_err());
-        let mut overlapping = window.reference.clone();
-        overlapping.next_call_id = 2;
-        assert!(resolve(&records, &overlapping).is_err());
-        records[3].session_id = Some("other-session".into());
-        assert!(select(&records, 7).unwrap().is_none());
-        assert!(resolve(&records, &window.reference).is_err());
-        records[3].session_id = Some("fixture-session".into());
-        records.push(record(
-            5,
-            ThreadEvent::CompactionCheckpoint {
-                compacted_through_sequence: 4,
-                summary: "already retired".into(),
-                model_context: None,
-            },
-        ));
-        assert!(select(&records, 7).unwrap().is_none());
-        assert!(resolve(&records, &window.reference).is_err());
-    }
 }

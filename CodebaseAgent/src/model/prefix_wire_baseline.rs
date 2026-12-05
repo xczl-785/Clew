@@ -1472,3 +1472,407 @@ async fn retained_window_preserves_recent_results_and_avoids_a_fixture_reread() 
         "closed retained batch and later same provider-ID execution agree after reopening"
     );
 }
+
+#[tokio::test]
+async fn compaction_retains_a_contiguous_recent_transcript_across_calls_and_replies() {
+    use crate::{
+        Agent, AgentLimits, JsonlThreadStore, ModelCompactor, RepositoryBinding, ScriptedTool,
+        SessionIdentity, ToolResult, TurnCancellation,
+    };
+    const OLD: &str = "OLDER_TRANSCRIPT_587";
+    const RECENT_REPLY: &str = "Recent public reply: checked both inputs independently.";
+    const A: &str = "REAL_RECENT_TOOL_A_71";
+    const B: &str = "REAL_RECENT_TOOL_B_72";
+    const WRONG: &str = "Historical summary wrongly claims that neither task had tool evidence.";
+    let route = Route::CustomResponses;
+    let final_reply = |id: &str, text: &str| {
+        sse(json!({"type":"response.completed","response":{
+            "id":id,"status":"completed","output":[{"type":"message","id":format!("item-{id}"),
+                "role":"assistant","content":[{"type":"output_text","text":text}]}]
+        }}))
+    };
+    let tool_call = |id: &str| {
+        sse(json!({"type":"response.completed","response":{
+            "id":format!("reply-{id}"),"status":"completed","output":[{"type":"function_call",
+               "id":format!("opaque-{id}"),"call_id":id,"name":"read_fixture","arguments":"{}"}]
+        }}))
+    };
+    for wording in [
+        "Maintain the documentation layout.",
+        "Compare the fixture records.",
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let repository = root.path().join("repo");
+        std::fs::create_dir(&repository).unwrap();
+        let repo = RepositoryBinding::new(repository).unwrap();
+        let log = root.path().join("thread.jsonl");
+        let (base, peer) = mock_sse_sequence(vec![
+            final_reply(
+                "old-large",
+                &format!("{OLD} {}", "older fixture details ".repeat(1200)),
+            ),
+            tool_call("earlier-call-a"),
+            tool_call("near-call-b"),
+            final_reply("recent-reply", RECENT_REPLY),
+            final_reply("summary", WRONG),
+            route.reply(5, None),
+        ]);
+        let mut agent = Agent::with_tool_executor(
+            route.model(&base),
+            ScriptedTool::from_results([ToolResult::success(A), ToolResult::success(B)]),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new(ROOT_THREAD, "continuity-writer").unwrap(),
+        )
+        .with_auto_compactor(ModelCompactor::new(route.model(&base)), 512 * 1024)
+        .unwrap()
+        .with_thread_store(JsonlThreadStore::create(&log, ROOT_THREAD, &repo).unwrap())
+        .unwrap();
+        agent
+            .run_turn("Create earlier context for this fixture.")
+            .await
+            .unwrap();
+        agent.run_turn(wording).await.unwrap();
+        agent
+            .run_compaction(&TurnCancellation::new())
+            .await
+            .unwrap();
+        agent
+            .run_turn("Continue with the next requested step.")
+            .await
+            .unwrap();
+        let (_, tools, hot, _) = agent.into_components();
+        assert_eq!(tools.received_invocations().len(), 2, "no tool replay");
+        let wire = read_capture(route, peer);
+        let compactor = item_slots(route, &wire[4]);
+        let continuation = item_slots(route, &wire[5]);
+        let keep_tail = std::env::var_os("CBA_TEST_CONTROL_CONTIGUOUS_TAIL").is_none();
+        println!(
+            "CONTINUOUS {}: requests={} summary_json_B={} resume_json_B={} tool_executions={}",
+            if keep_tail { "candidate" } else { "master" },
+            wire.len(),
+            wire[4].to_string().len(),
+            wire[5].to_string().len(),
+            tools.received_invocations().len(),
+        );
+        assert!(catalog_item(compactor, OLD));
+        for expected in [A, B, RECENT_REPLY] {
+            assert_eq!(
+                catalog_item(continuation, expected),
+                keep_tail,
+                "retained recent fact {expected}"
+            );
+            assert_eq!(
+                catalog_item(compactor, expected),
+                !keep_tail,
+                "summary source vs reserved fact {expected}"
+            );
+        }
+        assert_single_user_item(route, continuation, wording);
+        assert!(catalog_item(continuation, WRONG));
+        assert!(!catalog_item(continuation, OLD));
+        let closed = continuation
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item["type"].as_str(),
+                    Some("function_call" | "function_call_output")
+                )
+            })
+            .map(|item| {
+                (
+                    item["type"].as_str().unwrap(),
+                    item["call_id"].as_str().unwrap(),
+                )
+            })
+            .collect::<Vec<_>>();
+        if keep_tail {
+            assert_eq!(
+                closed,
+                [
+                    ("function_call", "earlier-call-a"),
+                    ("function_call_output", "earlier-call-a"),
+                    ("function_call", "near-call-b"),
+                    ("function_call_output", "near-call-b"),
+                ]
+            );
+        } else {
+            assert!(closed.is_empty());
+        }
+        let cold = JsonlThreadStore::open(&log).unwrap();
+        assert_eq!(hot.entries(), cold.restored_history().entries());
+        let request = fixture_request(cold.restored_history().entries().to_vec(), Vec::new());
+        let (other, _) = capture(Route::CustomChat, vec![request]).await;
+        let other = item_slots(Route::CustomChat, &other[0]);
+        assert!(catalog_item(other, wording));
+        for expected in [A, B, RECENT_REPLY] {
+            assert_eq!(catalog_item(other, expected), keep_tail);
+        }
+        assert!(!catalog_item(other, "opaque-"));
+    }
+}
+
+#[tokio::test]
+async fn retained_transcript_plain_text_is_portable_and_capacity_does_not_split_a_batch() {
+    use crate::{
+        Agent, AgentLimits, JsonlThreadStore, ModelCompactor, RepositoryBinding, ScriptedTool,
+        SessionIdentity, TokenContextPolicy, ToolResult, TurnCancellation,
+    };
+    const OLD: &str = "OLDER_MATERIAL_TO_SUMMARIZE";
+    const RECENT: &str = "I finished the prior explanation, with both source facts in view.";
+    const LEFT: &str = "LEFT_RESULT_THAT_CANNOT_BE_SLICED";
+    const RIGHT: &str = "SMALL_RIGHT_RESULT_NOT_A_STANDALONE_EXCHANGE";
+    let route = Route::CustomResponses;
+    let text = |id: &str, value: &str| {
+        sse(json!({"type":"response.completed","response":{
+            "id":id,"status":"completed","output":[{"type":"message","id":format!("raw-{id}"),
+            "role":"assistant","content":[{"type":"output_text","text":value}]}]
+        }}))
+    };
+    for hard_batch in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let repository = root.path().join("repo");
+        std::fs::create_dir(&repository).unwrap();
+        let repo = RepositoryBinding::new(repository).unwrap();
+        let log = root.path().join("thread.jsonl");
+        let mut replies = vec![text(
+            "older",
+            &format!("{OLD} {}", "old received notes ".repeat(650)),
+        )];
+        if hard_batch {
+            replies.push(sse(json!({"type":"response.completed","response":{
+                "id":"larger-batch","status":"completed","output":[
+                    {"type":"function_call","id":"raw-a","call_id":"left-call","name":"fixture","arguments":"{}"},
+                    {"type":"function_call","id":"raw-b","call_id":"right-call","name":"fixture","arguments":"{}"}
+                ]
+            }})));
+        }
+        if hard_batch {
+            replies.extend([
+                text("summary", "older context has been summarized"),
+                text("new-reply", RECENT),
+            ]);
+        } else {
+            replies.extend([
+                text(
+                    "new-reply",
+                    &format!("{RECENT} {}", "genuine recent reply detail ".repeat(1100)),
+                ),
+                text("summary", "older context has been summarized"),
+            ]);
+        }
+        replies.push(route.reply(5, None));
+        let (capacity, trigger) = if hard_batch {
+            (32 * 1024, 20 * 1024)
+        } else {
+            (1024 * 1024, 512 * 1024)
+        };
+        let (base, peer) = mock_sse_sequence(replies);
+        let outputs = if hard_batch {
+            vec![
+                ToolResult::success(format!("{LEFT} {}", "large result ".repeat(2700))),
+                ToolResult::success(RIGHT),
+            ]
+        } else {
+            Vec::new()
+        };
+        let mut limits = AgentLimits::new(1, capacity).unwrap();
+        if !hard_batch {
+            // This adapter's local estimate is the JSON input proxy. Leave
+            // genuine space once, while this recent text is larger than the
+            // older source being removed.
+            limits = limits.with_token_context(
+                TokenContextPolicy::new(64 * 1024, 20 * 1024, 44 * 1024).unwrap(),
+            );
+        }
+        let mut agent = Agent::with_tool_executor(
+            route.model(&base),
+            ScriptedTool::from_results(outputs),
+            limits,
+            SessionIdentity::new(ROOT_THREAD, "plain-window").unwrap(),
+        )
+        .with_auto_compactor(ModelCompactor::new(route.model(&base)), trigger)
+        .unwrap()
+        .with_thread_store(JsonlThreadStore::create(&log, ROOT_THREAD, &repo).unwrap())
+        .unwrap();
+        agent.run_turn("Supply older material.").await.unwrap();
+        agent
+            .run_turn("I want the exact recent explanation.")
+            .await
+            .unwrap();
+        if !hard_batch {
+            agent
+                .run_compaction(&TurnCancellation::new())
+                .await
+                .unwrap();
+        }
+        agent
+            .run_turn("Proceed without inventing new results.")
+            .await
+            .unwrap();
+        let (_, executor, _, _) = agent.into_components();
+        assert_eq!(
+            executor.received_invocations().len(),
+            if hard_batch { 2 } else { 0 }
+        );
+        let captured = read_capture(route, peer);
+        let summary = item_slots(route, &captured[2]);
+        let first_resumed = item_slots(route, &captured[3]);
+        let resumed_with_reply = item_slots(route, captured.last().unwrap());
+        assert!(catalog_item(resumed_with_reply, RECENT) && !catalog_item(summary, RECENT));
+        if hard_batch {
+            assert!(captured[2].to_string().len() > capacity);
+            assert!(captured[3].to_string().len() < capacity);
+            assert!(!catalog_item(first_resumed, "left-call"));
+            assert!(!catalog_item(first_resumed, "right-call"));
+        } else {
+            let first_resume_bytes = captured[3].to_string().len();
+            assert!((24 * 1024..44 * 1024).contains(&first_resume_bytes));
+            assert!(first_resume_bytes > captured[2].to_string().len());
+        }
+        for marker in [LEFT, RIGHT] {
+            assert_eq!(
+                catalog_item(summary, marker),
+                hard_batch,
+                "whole batch enters old portion"
+            );
+            assert!(!catalog_item(first_resumed, marker), "no orphaned result");
+            assert!(
+                !catalog_item(resumed_with_reply, marker),
+                "no delayed fragment"
+            );
+        }
+        let recovered = JsonlThreadStore::open(log).unwrap();
+        let (chat, _) = capture(
+            Route::CustomChat,
+            vec![fixture_request(
+                recovered.restored_history().entries().to_vec(),
+                Vec::new(),
+            )],
+        )
+        .await;
+        let chat = item_slots(Route::CustomChat, &chat[0]);
+        assert!(catalog_item(chat, RECENT));
+        assert_single_user_item(
+            Route::CustomChat,
+            chat,
+            "I want the exact recent explanation.",
+        );
+        assert!(!catalog_item(chat, "raw-new-reply"));
+        assert!(chat.iter().all(|item| item["role"] != "tool"));
+    }
+}
+
+#[cfg(not(windows))]
+#[tokio::test]
+async fn retained_transcript_drops_old_native_state_and_approval_receipts_in_same_scope() {
+    use crate::approvals::{ApprovalMode, ApprovalSource, Decision, Receipt};
+    use crate::{
+        Agent, AgentLimits, JsonlThreadStore, ModelCompactor, RepositoryBinding, ScriptedTool,
+        SessionIdentity, ToolResult, TurnCancellation,
+    };
+    const OLD_SEAL: &str = "OLD_OPAQUE_NATIVE_SEAL_391";
+    const OLD_ITEM: &str = "old-native-tool-item-391";
+    const REAL_OUTPUT: &str = "REAL_OUTPUT_AFTER_APPROVAL_391";
+    const RECENT: &str = "The exact public result was checked.";
+    let route = Route::Siwc;
+    let text = |id: &str, value: &str| {
+        sse(json!({"type":"response.completed","response":{
+            "id":id,"status":"completed","output":[{"type":"message","id":format!("item-{id}"),
+            "role":"assistant","content":[{"type":"output_text","text":value}]}]
+        }}))
+    };
+    let root = tempfile::tempdir().unwrap();
+    let repository = root.path().join("repo");
+    std::fs::create_dir(&repository).unwrap();
+    let repo = RepositoryBinding::new(repository).unwrap();
+    let log = root.path().join("thread.jsonl");
+    let (base, peer) = mock_sse_sequence(vec![
+        text("older", &"older material ".repeat(1000)),
+        sse(json!({"type":"response.completed","response":{
+            "id":"old-native-call","status":"completed","output":[
+                {"type":"reasoning","id":"old-reasoning-id","summary":[],"encrypted_content":OLD_SEAL},
+                {"type":"function_call","id":OLD_ITEM,"call_id":"provider-action-391",
+                    "name":"read_fixture","arguments":"{}"}
+            ]
+        }})),
+        text("recent", RECENT),
+        text(
+            "sealed-summary",
+            "Previously retained source was summarized.",
+        ),
+        text("hot-resume", "Fresh answer."),
+        text("cold-resume", "Fresh answer after reopening."),
+    ]);
+    let mut receipt = Receipt::new(ApprovalMode::Ask, 1, Decision::Approved);
+    receipt.start_admitted = true;
+    receipt.source = ApprovalSource::User;
+    let mut agent = Agent::with_tool_executor(
+        route.model(&base),
+        ScriptedTool::from_results([ToolResult::success(REAL_OUTPUT).with_approval(receipt)]),
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
+        SessionIdentity::new(ROOT_THREAD, "native-proof").unwrap(),
+    )
+    .with_auto_compactor(ModelCompactor::new(route.model(&base)), 512 * 1024)
+    .unwrap()
+    .with_thread_store(JsonlThreadStore::create(&log, ROOT_THREAD, &repo).unwrap())
+    .unwrap();
+    agent.run_turn("Build old context.").await.unwrap();
+    agent.run_turn("Read the isolated fixture.").await.unwrap();
+    agent
+        .run_compaction(&TurnCancellation::new())
+        .await
+        .unwrap();
+    agent.run_turn("Continue the original task.").await.unwrap();
+    let (_, executor, history, _) = agent.into_components();
+    assert_eq!(executor.received_invocations().len(), 1);
+
+    let reopened = JsonlThreadStore::open(&log).unwrap();
+    assert_eq!(history.entries(), reopened.restored_history().entries());
+    let matching_output = history
+        .entries()
+        .iter()
+        .find_map(|entry| match entry {
+            HistoryEntry::FunctionCallOutput(output) if output.content() == REAL_OUTPUT => {
+                Some(output)
+            }
+            _ => None,
+        })
+        .expect("portable historic output is still present");
+    assert!(matching_output.approval().is_none());
+    let records = std::fs::read_to_string(&log).unwrap();
+    let raw = records
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|line| {
+            line["event"] == "function_call_output" && line.to_string().contains(REAL_OUTPUT)
+        })
+        .expect("original output remains durable");
+    assert!(
+        raw["output"]["approval"].is_object() || raw["approval"].is_object(),
+        "{raw}"
+    );
+
+    let mut model = route.model(&base);
+    model
+        .sample(fixture_request(
+            reopened.restored_history().entries().to_vec(),
+            Vec::new(),
+        ))
+        .await
+        .unwrap();
+    let captured = read_capture(route, peer);
+    let before = item_slots(route, &captured[2]);
+    assert!(catalog_item(before, OLD_SEAL) && catalog_item(before, OLD_ITEM));
+    assert!(catalog_item(before, REAL_OUTPUT));
+    for step in [4, 5] {
+        let input = item_slots(route, &captured[step]);
+        assert!(catalog_item(input, REAL_OUTPUT) && catalog_item(input, RECENT));
+        assert!(!catalog_item(input, OLD_SEAL) && !catalog_item(input, OLD_ITEM));
+        assert!(
+            input
+                .iter()
+                .any(|item| item["type"] == "function_call_output"
+                    && item["call_id"] == "provider-action-391")
+        );
+    }
+}

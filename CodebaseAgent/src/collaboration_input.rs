@@ -162,16 +162,6 @@ impl CollaborationInbox {
             .retain(|p| p.message.kind != CollaborationKind::Trigger);
         ids
     }
-    pub(crate) fn recorded_unsampled(&self) -> Vec<CollaborationMessage> {
-        self.state
-            .lock()
-            .unwrap()
-            .pending
-            .iter()
-            .filter(|p| p.recorded_at.is_some())
-            .map(|p| p.message.clone())
-            .collect()
-    }
     pub(crate) fn recorded_unsampled_positions(&self) -> Vec<(usize, CollaborationMessage)> {
         self.state
             .lock()

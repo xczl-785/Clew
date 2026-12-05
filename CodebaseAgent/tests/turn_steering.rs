@@ -384,6 +384,12 @@ impl codebase_agent::Compactor for SteerDuringCompaction {
 
 #[tokio::test]
 async fn input_during_compaction_survives_history_replacement() {
+    for expect_window in [false, true] {
+        assert_steer_survives_compaction(expect_window).await;
+    }
+}
+
+async fn assert_steer_survives_compaction(expect_window: bool) {
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -395,16 +401,21 @@ async fn input_during_compaction_survives_history_replacement() {
     let binding = codebase_agent::RepositoryBinding::new(repository).unwrap();
     let log = root.join("thread.jsonl");
     let store = codebase_agent::JsonlThreadStore::create(&log, "thread", &binding).unwrap();
+    let mut replies = Vec::new();
+    if expect_window {
+        replies.push(ModelResponse::final_text("older reference ".repeat(2200)));
+    }
+    replies.extend([
+        ModelResponse::tool_calls([ToolCallIntent::new(
+            ProviderCallId::new("read"),
+            "read",
+            "{}",
+        )])
+        .unwrap(),
+        ModelResponse::final_text("Paused. Handoff follows."),
+    ]);
     let agent = Agent::with_tool_executor(
-        ScriptedModel::from_responses([
-            ModelResponse::tool_calls([ToolCallIntent::new(
-                ProviderCallId::new("read"),
-                "read",
-                "{}",
-            )])
-            .unwrap(),
-            ModelResponse::final_text("Paused. Handoff follows."),
-        ]),
+        ScriptedModel::from_responses(replies),
         codebase_agent::ScriptedTool::respond_with(ToolResult::success("evidence ".repeat(100))),
         AgentLimits::new(1, 1_000_000).unwrap(),
         SessionIdentity::new("thread", "session").unwrap(),
@@ -412,10 +423,19 @@ async fn input_during_compaction_survives_history_replacement() {
     let handle = agent.turn_input_handle();
     let mut agent = agent
         .with_run_observer(SteerBeforeCompaction(handle.clone()))
-        .with_auto_compactor(SteerDuringCompaction(handle), 1)
+        .with_auto_compactor(
+            SteerDuringCompaction(handle),
+            if expect_window { 8 * 1024 } else { 1 },
+        )
         .unwrap()
         .with_thread_store(store)
         .unwrap();
+    if expect_window {
+        agent
+            .run_turn("Old context with settled reference work.")
+            .await
+            .unwrap();
+    }
     let answer = agent
         .run_turn_with_steering(input("initial", "question"), &TurnCancellation::new())
         .await
@@ -423,8 +443,11 @@ async fn input_during_compaction_survives_history_replacement() {
     assert_eq!(answer.content(), "Paused. Handoff follows.");
     let (model, tools, hot, _) = agent.into_components();
     assert_eq!(tools.received_invocations().len(), 1);
-    assert_eq!(model.received_requests().len(), 2);
-    let request = &model.received_requests()[1];
+    assert_eq!(
+        model.received_requests().len(),
+        2 + usize::from(expect_window)
+    );
+    let request = model.received_requests().last().unwrap();
     let users: Vec<_> = request
         .history()
         .iter()
@@ -435,7 +458,16 @@ async fn input_during_compaction_survives_history_replacement() {
         .collect();
     assert_eq!(
         users,
-        ["question", PAUSE, PAUSE],
+        if expect_window {
+            vec![
+                "Old context with settled reference work.",
+                "question",
+                PAUSE,
+                PAUSE,
+            ]
+        } else {
+            vec!["question", PAUSE, PAUSE]
+        },
         "same text with distinct submissions is not deduplicated"
     );
     let restored = codebase_agent::JsonlThreadStore::open(&log).unwrap();
@@ -449,8 +481,10 @@ async fn input_during_compaction_survives_history_replacement() {
         .iter()
         .find(|record| record["event"] == "input_compaction_checkpoint")
         .unwrap();
-    assert_eq!(checkpoint["preserved_inputs"][1]["input_id"], "before");
-    assert_eq!(checkpoint["preserved_inputs"].as_array().unwrap().len(), 2);
+    let pins = checkpoint["preserved_inputs"].as_array().unwrap();
+    assert_eq!(pins.last().unwrap()["input_id"], "before");
+    assert_eq!(pins.len(), 2 + usize::from(expect_window));
+    assert_eq!(!checkpoint["tool_window"].is_null(), expect_window);
     let during = records
         .iter()
         .find(|record| record["input_id"] == "during")

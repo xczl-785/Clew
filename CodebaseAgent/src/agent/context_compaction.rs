@@ -2,6 +2,7 @@
 use super::*;
 use crate::thread_store::{CompactionToolWindow, CompactionUserInputs, compaction_window};
 use crate::usage::{CompactionPurpose, CompactionUsageContext, UsageModelIdentity, UsageSample};
+use std::collections::HashSet;
 
 struct ReplacementInput<'a> {
     turn_id: TurnId,
@@ -33,10 +34,13 @@ where
     ) -> Result<crate::thread_store::CompactionReceipt, TurnError> {
         // Snapshot only already-recorded input. Messages arriving while the compactor
         // awaits remain queued and are recorded at the next normal boundary.
-        let pending_collaboration = self
+        let recorded = self
             .collaboration_inbox
             .as_ref()
-            .map_or_else(Vec::new, |inbox| inbox.recorded_unsampled());
+            .map_or_else(Vec::new, |inbox| inbox.recorded_unsampled_positions());
+        let pending_positions: HashSet<_> = recorded.iter().map(|(index, _)| *index).collect();
+        let pending_collaboration: Vec<_> =
+            recorded.into_iter().map(|(_, message)| message).collect();
         let request = &prepared.request;
         let request_bytes = prepared.encoded_bytes;
         let request_tokens = prepared.estimated_tokens;
@@ -76,22 +80,14 @@ where
                 before_bytes: request_bytes,
             },
         );
-        // Unsampled input is not summarizable history yet. Preserve it verbatim
-        // beside the summary rather than asking the compactor to interpret it.
-        let preserved_content: Vec<_> = pending_collaboration
-            .iter()
-            .map(|message| message.model_content())
-            .collect();
-        // The current explicit visual input is retained verbatim. The compactor
-        // must neither pretend to see its pixels nor replace its unsummarized intent.
+        // Pending Steer keeps its exact occurrence outside the summary. Another
+        // message with identical text is not the same admitted input.
         let preserved_image = user_images.preserved(request);
-        let (users, recent) = match &self.thread_store {
-            Some(store) => store
-                .compaction_inputs_and_window(Some(self.next_call_id))
-                .map_err(|error| {
-                    self.persistence_failed = true;
-                    TurnError::ThreadStore(error)
-                })?,
+        let (users, source) = match &self.thread_store {
+            Some(store) => store.compaction_inputs_and_source().map_err(|error| {
+                self.persistence_failed = true;
+                TurnError::ThreadStore(error)
+            })?,
             None => (
                 CompactionUserInputs {
                     references: Vec::new(),
@@ -100,26 +96,44 @@ where
                 None,
             ),
         };
-        let tool_window = recent.and_then(|window| {
-            let range = window.source_range(request.history())?;
-            // A large opaque payload or a large initial prompt does not prove
-            // there is older completed work for the compactor to summarize.
-            let older_exchange = request.history()[..range.start].iter().any(|entry| {
-                matches!(
-                    entry,
-                    HistoryEntry::AssistantMessage(_)
-                        | HistoryEntry::AssistantMessageWithState { .. }
-                        | HistoryEntry::FunctionCallOutput(_)
+        let exact_pins: HashSet<_> = users
+            .references
+            .iter()
+            .filter(|reference| reference.is_exact())
+            .map(|reference| reference.sequence)
+            .collect();
+        let tool_window = source
+            .as_ref()
+            .filter(|source| source.aligns_with(request.history()))
+            .and_then(|source| {
+                self.choose_compaction_window(
+                    prepared,
+                    &users,
+                    source,
+                    &pending_positions,
+                    &pending_collaboration,
+                    &exact_pins,
                 )
             });
-            (older_exchange && self.fits_compaction_tool_window(prepared, &users, &window))
-                .then_some((window, range))
-        });
-        let mut summarized_history = request.history().iter().enumerate().filter(|(index, entry)| {
-            preserved_image.as_ref().is_none_or(|(preserved, _)| preserved != index)
-                && tool_window.as_ref().is_none_or(|(_, range)| !range.contains(index))
-                && !matches!(entry, crate::history::HistoryEntry::UserMessage(content) if preserved_content.contains(content))
-        }).map(|(_, entry)| entry.clone()).collect();
+        let mut summarized_history = request
+            .history()
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| {
+                !pending_positions.contains(index)
+                    && preserved_image
+                        .as_ref()
+                        .is_none_or(|(preserved, _)| preserved != index)
+                    && tool_window.as_ref().is_none_or(|(_, indices)| {
+                        indices.binary_search(index).is_err()
+                            && source
+                                .as_ref()
+                                .and_then(|source| source.marker(*index))
+                                .is_none_or(|sequence| !exact_pins.contains(&sequence))
+                    })
+            })
+            .map(|(_, entry)| entry.clone())
+            .collect();
         let project_rules = self.project_rules.append_current(
             &mut summarized_history,
             latest_world_state(request.history()).and_then(|state| state.project_rules.as_ref()),
@@ -428,42 +442,112 @@ where
         Ok(true)
     }
 
-    fn fits_compaction_tool_window(
+    fn choose_compaction_window(
         &self,
         prepared: &PreparedModelRequest,
         inputs: &CompactionUserInputs,
-        window: &CompactionToolWindow,
+        source: &compaction_window::CompactionProjection,
+        pending: &HashSet<usize>,
+        pending_collaboration: &[crate::collaboration_input::CollaborationMessage],
+        exact_pins: &HashSet<u64>,
+    ) -> Option<(CompactionToolWindow, Vec<usize>)> {
+        let (indices, cuts) = source.suffix(pending);
+        // Preflight the shape and minimum overhead, not a guessed fraction of
+        // the old text. The actual generated summary still has to pass the
+        // existing replacement capacity and strict-reduction checks.
+        let mut minimum_replacement = vec![HistoryEntry::CompactionSummary(String::new())];
+        let usage = self.history.skill_usage_manifest();
+        if !usage.is_empty() {
+            minimum_replacement.push(HistoryEntry::SkillUsageManifest(usage));
+        }
+        if let Some(snapshot) = latest_world_state(prepared.request.history()) {
+            minimum_replacement.push(HistoryEntry::WorldState(snapshot.full_update()));
+        }
+        let estimate_before = self.model.estimate_request_tokens(&prepared.request);
+        let mut lower = 0;
+        let mut upper = cuts.len();
+        let mut chosen = None;
+        while lower < upper {
+            let test = lower + (upper - lower) / 2;
+            let selected = &indices[cuts[test]..];
+            let leaves_source = (0..selected[0]).any(|i| {
+                !pending.contains(&i)
+                    && match &prepared.request.history()[i] {
+                        HistoryEntry::WorldState(_) | HistoryEntry::SkillUsageManifest(_) => false,
+                        HistoryEntry::CompactionSummary(_) | HistoryEntry::SkillContext(_) => true,
+                        _ => source
+                            .marker(i)
+                            .is_some_and(|sequence| !exact_pins.contains(&sequence)),
+                    }
+            });
+            let viable = leaves_source
+                .then(|| source.window(selected, self.next_call_id).ok())
+                .flatten()
+                .filter(|window| {
+                    let mut history = minimum_replacement.clone();
+                    history.extend(
+                        compaction_window::merge_entries(inputs, Some(window))
+                            .into_iter()
+                            .map(|(_, entry)| entry),
+                    );
+                    history.extend(
+                        pending_collaboration
+                            .iter()
+                            .map(|message| HistoryEntry::UserMessage(message.model_content())),
+                    );
+                    self.fits_compaction_tool_window(
+                        prepared,
+                        &self.model_request_from_history(history),
+                        estimate_before,
+                    )
+                });
+            if let Some(window) = viable {
+                chosen = Some((window, selected.to_vec()));
+                lower = test + 1;
+            } else {
+                upper = test;
+            }
+        }
+        chosen.filter(|(_, selected)| {
+            selected.iter().any(|i| {
+                source
+                    .marker(*i)
+                    .is_some_and(|sequence| !exact_pins.contains(&sequence))
+            })
+        })
+    }
+
+    fn fits_compaction_tool_window(
+        &self,
+        prepared: &PreparedModelRequest,
+        replacement: &ModelRequest,
+        estimate_before: Option<u64>,
     ) -> bool {
-        let mandatory = self.model_request_from_history(inputs.entries.clone());
-        let replacement =
-            self.model_request_from_history(compaction_window::merge_entries(inputs, Some(window)));
-        let before = prepared.encoded_bytes;
-        let after = replacement.encoded_size_bytes();
-        // Preserve a whole exchange only where at least that much older
-        // source can be removed. A dominant/oversized tool result stays in the
-        // summary input rather than stranding it outside both representations.
-        if after >= before
-            || after.saturating_sub(mandatory.encoded_size_bytes()) > before - after
-            || self
-                .limits
-                .context_limit
-                .exceeded_by(&replacement)
-                .is_some()
+        let bytes = replacement.encoded_size_bytes();
+        if self.limits.context_limit.exceeded_by(replacement).is_some()
+            || self.limits.token_context.is_none() && bytes >= prepared.encoded_bytes
         {
             return false;
         }
-        if let Some(policy) = self.limits.token_context {
-            let reserve = policy.output_reserve_tokens;
-            return self
-                .model
-                .estimate_request_tokens(&replacement)
-                .is_some_and(|count| {
-                    count
-                        .checked_add(reserve)
-                        .is_some_and(|projected| projected <= policy.input_capacity())
-                });
+
+        let estimate = self.model.estimate_request_tokens(replacement);
+        if let Some(policy) = self.limits.token_context
+            && estimate.is_none_or(|count| count > policy.input_capacity())
+        {
+            return false;
         }
-        true
+        if let Some(before) = estimate_before
+            && estimate.is_some_and(|count| count >= before)
+        {
+            return false;
+        }
+
+        // If the source already crossed the normal trigger, leave room for
+        // the next Step instead of re-installing an almost equally full tail.
+        // This is only a preference for optional retention: when even the
+        // shortest exact tail misses it, use the existing summary-only path.
+        !self.should_auto_compact(1, false, prepared.encoded_bytes, prepared.estimated_tokens)
+            || !self.should_auto_compact(1, false, bytes, estimate)
     }
 
     fn compaction_usage_context(
@@ -595,23 +679,23 @@ where
         let mut retained_user_inputs = retained_user_inputs;
         let mut moved_image = None;
         if let Some(inputs) = &retained_user_inputs {
+            let retained = compaction_window::merge_entries(inputs, tool_window.as_ref());
             if let Some((old_index, _)) = &preserved_image {
-                let index = inputs
+                let sequence = inputs
                     .references
                     .iter()
-                    .rposition(|reference| {
+                    .rfind(|reference| {
                         reference.input_id.as_deref() == Some(user_images.input_id())
                     })
+                    .map(|reference| reference.sequence)
                     .ok_or(TurnError::ThreadStore(ThreadStoreError::InvalidRecord))?;
-                let window_prefix = tool_window.as_ref().map_or(0, |window| {
-                    window.entries_before_user(inputs.references[index].sequence)
-                });
-                moved_image = Some((*old_index, replacement.len() + index + window_prefix));
+                let index = retained
+                    .iter()
+                    .position(|(source, _)| *source == sequence)
+                    .ok_or(TurnError::ThreadStore(ThreadStoreError::InvalidRecord))?;
+                moved_image = Some((*old_index, replacement.len() + index));
             }
-            replacement.extend(compaction_window::merge_entries(
-                inputs,
-                tool_window.as_ref(),
-            ));
+            replacement.extend(retained.into_iter().map(|(_, entry)| entry));
         }
         let retained_initial_input = initial_input_range.as_ref().map(|range| {
             if let Some((old_index, _)) = &preserved_image

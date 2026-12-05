@@ -461,13 +461,9 @@ fn portable_records(
                         .ok_or(ConversationForkError::SourceUnavailable)?;
                 }
                 if let Some(window) = tool_window {
-                    for sequence in std::iter::once(&mut window.batch_sequence)
-                        .chain(&mut window.output_sequences)
-                    {
-                        *sequence = *translated
-                            .get(sequence)
-                            .ok_or(ConversationForkError::SourceUnavailable)?;
-                    }
+                    window
+                        .remap(|sequence| translated.get(&sequence).copied())
+                        .ok_or(ConversationForkError::SourceUnavailable)?;
                 }
             }
             ThreadEvent::ImageCompactionCheckpoint {
@@ -1119,8 +1115,10 @@ mod tests {
                 },
             )
             .unwrap();
-        let (inputs, window) = source.compaction_inputs_and_window(Some(7)).unwrap();
-        assert!(window.is_some());
+        let (inputs, projection) = source.compaction_inputs_and_source().unwrap();
+        let projection = projection.unwrap();
+        let (indices, _) = projection.suffix(&std::collections::HashSet::new());
+        let window = Some(projection.window(&indices, 7).unwrap());
         source
             .compact_with_user_inputs(
                 "older history".into(),
