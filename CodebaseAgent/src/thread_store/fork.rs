@@ -772,6 +772,55 @@ mod tests {
     }
 
     #[test]
+    fn a_sidecar_write_failure_before_publication_exposes_no_half_conversation() {
+        let (_root, catalog, mut source) = fixture();
+        start(&mut source, 1, "first");
+        let cutoff = finish(&mut source, 1, "answer");
+        let source_before = fs::read(source.path()).unwrap();
+        let target = catalog.workspace_dir().join("fork-conflict.jsonl");
+        let blocked = target.with_extension("title.json");
+        fs::write(&blocked, b"existing unrelated staged bytes").unwrap();
+
+        assert_eq!(
+            catalog.fork_conversation(
+                "source",
+                "fork-conflict",
+                Some(cutoff),
+                Some(&source.read_handle())
+            ),
+            Err(ConversationForkError::Storage)
+        );
+        assert!(!target.exists());
+        assert_eq!(
+            fs::read(&blocked).unwrap(),
+            b"existing unrelated staged bytes"
+        );
+        assert_eq!(fs::read(source.path()).unwrap(), source_before);
+        assert!(
+            !fs::read_dir(catalog.workspace_dir())
+                .unwrap()
+                .flatten()
+                .any(|entry| entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".fork-stage-"))
+        );
+        fs::remove_file(blocked).unwrap();
+        assert_eq!(
+            catalog
+                .fork_conversation(
+                    "source",
+                    "fork-conflict",
+                    Some(cutoff),
+                    Some(&source.read_handle())
+                )
+                .unwrap()
+                .cutoff,
+            cutoff
+        );
+    }
+
+    #[test]
     fn pending_target_is_not_a_definite_refusal_of_a_previous_operation() {
         let (_root, catalog, mut source) = fixture();
         start(&mut source, 1, "first");
