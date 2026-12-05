@@ -37,10 +37,11 @@ export function createImageDraftOwner(
       scope: ImageDraftScope,
       source: ImageDraftSource,
       reportError: (message: string) => void,
+      limit?: number,
     ) {
       if (
         Array.isArray(source) &&
-        source.length + drafts.rows(view).length > MAX_DRAFT_IMAGES
+        source.length + drafts.rows(view).length > (limit ?? MAX_DRAFT_IMAGES)
       ) {
         reportError(imageError(Error("image_count")));
         return;
@@ -78,7 +79,15 @@ export function createImageDraftOwner(
         const run = preparationTail.then(async () => {
           if (!drafts.rows(view).some((row) => row.id === job.id)) return;
           try {
-            release(drafts.complete(view, job.id, await job.run()));
+            const prepared = await job.run();
+            if (
+              limit !== undefined &&
+              drafts.rows(view).length - 1 + prepared.length > limit
+            ) {
+              release(prepared.map((row) => row.key));
+              throw Error("image_count");
+            }
+            release(drafts.complete(view, job.id, prepared));
           } catch (error) {
             drafts.failedPreparation(view, job.id, imageError(error));
           }

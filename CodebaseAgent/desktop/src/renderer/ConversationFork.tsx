@@ -79,6 +79,7 @@ export function ForkDialog({
   api,
   source,
   mode,
+  fixedCutoff,
   pending,
   prepare,
   settle,
@@ -88,6 +89,7 @@ export function ForkDialog({
   api: Pick<DesktopAPI, "forkChoices" | "forkThread">;
   source: { projectId: string; threadId: string; title: string };
   mode: "latest" | "history";
+  fixedCutoff?: number;
   pending: (cutoff?: number) => PendingFork | undefined;
   prepare: (cutoff?: number) => Promise<PendingFork>;
   settle: (operationId: string) => Promise<void>;
@@ -145,7 +147,7 @@ export function ForkDialog({
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    if (mode === "latest") void submit();
+    if (mode === "latest") void submit(fixedCutoff);
   }, []);
   useEffect(() => {
     if (!choosing) return;
@@ -253,7 +255,7 @@ export function ForkDialog({
               {tr("刷新")}
             </button>
           )}
-          {!choosing && error && (
+          {!choosing && fixedCutoff === undefined && error && (
             <button
               type="button"
               onClick={() => {
@@ -270,9 +272,9 @@ export function ForkDialog({
               className="primary"
               data-testid="fork-submit"
               disabled={busy || (choosing && cutoff === undefined)}
-              onClick={() => void submit(choosing ? cutoff : undefined)}
+              onClick={() => void submit(choosing ? cutoff : fixedCutoff)}
             >
-              {attempted || pending(choosing ? cutoff : undefined)
+              {attempted || pending(choosing ? cutoff : fixedCutoff)
                 ? tr("重试同一次分叉")
                 : tr("从此轮分叉")}
             </button>

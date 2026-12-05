@@ -95,6 +95,7 @@ export class Peer {
   private pending = new Map<number, Pending>();
   // At most one fork receipt may remain unknown. It cannot consume the Stop lane.
   private pendingFork: number | undefined;
+  private pendingEdit: number | undefined;
   private ended = false;
   private deliberate = false;
   readonly done: Promise<void>;
@@ -152,6 +153,7 @@ export class Peer {
       if (!p) throw Error();
       this.pending.delete(f.id as number);
       if (this.pendingFork === f.id) this.pendingFork = undefined;
+      if (this.pendingEdit === f.id) this.pendingEdit = undefined;
       clearTimeout(p.timer);
       if (Object.hasOwn(f.result, "Ok")) p.resolve(f.result.Ok);
       else if (Object.hasOwn(f.result, "Err"))
@@ -181,6 +183,7 @@ export class Peer {
     }
     this.pending.clear();
     this.pendingFork = undefined;
+    this.pendingEdit = undefined;
     if (!this.deliberate) this.notice({ kind: "disconnected", reason: why });
   }
   private fail(why: string) {
@@ -188,17 +191,21 @@ export class Peer {
     this.child.kill();
   }
   async ask(command: Obj, deadline = 20000): Promise<unknown> {
-    return this.request(command, deadline, false);
+    return this.request(command, deadline);
   }
   /** A slow fork must not kill the source task. Keep one bounded late receipt. */
   async askFork(command: Obj, deadline = 20000): Promise<unknown> {
     if (this.pendingFork !== undefined) throw Error("fork_request_in_progress");
-    return this.request(command, deadline, true);
+    return this.request(command, deadline, "fork");
+  }
+  async askEdit(command: Obj, deadline = 20000): Promise<unknown> {
+    if (this.pendingEdit !== undefined) throw Error("edit_pending_turn");
+    return this.request(command, deadline, "edit");
   }
   private async request(
     command: Obj,
     deadline: number,
-    fork: boolean,
+    soft?: "fork" | "edit",
   ): Promise<unknown> {
     if (this.ended) throw Error("session_released");
     if (this.pending.size >= 20) throw Error("requests_in_flight");
@@ -207,12 +214,13 @@ export class Peer {
     if (Buffer.byteLength(line) > FRAME_LIMIT) throw Error("input_too_large");
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        if (fork) reject(Error("fork_result_unknown"));
+        if (soft) reject(Error(soft + "_result_unknown"));
         else this.fail("sidecar_timeout");
       }, deadline);
       timer.unref();
       this.pending.set(id, { resolve, reject, timer });
-      if (fork) this.pendingFork = id;
+      if (soft === "fork") this.pendingFork = id;
+      if (soft === "edit") this.pendingEdit = id;
       this.child.stdin.write(line + "\n", (err) => {
         if (err) this.fail("sidecar_input_closed");
       });
@@ -226,6 +234,7 @@ export class Peer {
     desktopDisplay?: true;
     desktopBrowserControl?: true;
     conversationFork?: true;
+    editSentInput?: true;
   }> {
     const h = await this.ask({ method: "hello_identity", version: 1 });
     if (
@@ -250,6 +259,7 @@ export class Peer {
       ...(h.conversationFork === true
         ? { conversationFork: true as const }
         : {}),
+      ...(h.editSentInput === true ? { editSentInput: true as const } : {}),
       ...(selected ? { workingModel: selected } : {}),
     };
   }

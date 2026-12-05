@@ -1,5 +1,6 @@
 // The Rust v1 live-notice boundary. Snapshots, response bodies, and arbitrary
 // tool/preview payloads are not new authority. Unknown event kinds remain open.
+import { editOperationId } from "../edit-input-facts.ts";
 import type { Ask, Body, PublicFrame } from "../shared.ts";
 import { isImageRef, MAX_IMAGES_PER_INPUT } from "./image-attachment-facts.ts";
 
@@ -54,6 +55,23 @@ function validBody(event: WireObject, seq: number): boolean {
     case "turn_cancelled":
     case "turn_failed":
       return scopedFact();
+    case "edit_committed":
+      return (
+        scopedFact() &&
+        editOperationId(event.operationId) &&
+        editOperationId(event.inputId) &&
+        positive(event.sequence)
+      );
+    case "edit_failed":
+      return (
+        seq > 0 &&
+        id(event.thread) &&
+        id(event.session) &&
+        editOperationId(event.operationId) &&
+        editOperationId(event.inputId) &&
+        (event.status === "unknown" || event.status === "not_committed") &&
+        typeof event.code === "string"
+      );
     case "input_recorded":
       return (
         scopedFact() &&

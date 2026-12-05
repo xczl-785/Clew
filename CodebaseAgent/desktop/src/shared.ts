@@ -31,6 +31,37 @@ export type { LanguageState } from "./desktop-language";
 import type { LanguageState } from "./desktop-language";
 export type SubagentFeedbackKind =
   "message" | "completed" | "failed" | "cancelled";
+export type EditInputAnchor = {
+  sequence: number;
+  inputId: string;
+  sessionId: string;
+  turnId: number;
+};
+export type MessageAction = {
+  sessionId: string;
+  turnId: number;
+  stepId?: number;
+  editInput?: EditInputAnchor;
+  forkCutoff?: number;
+};
+export type EditInputDraft = {
+  anchor: EditInputAnchor;
+  text: string;
+  attachments: ImageAttachmentRef[];
+  unavailableIndexes: number[];
+};
+export type EditInputReceipt =
+  | { status: "committed"; sequence: number }
+  | { status: "not_committed"; code?: string }
+  | { status: "unknown" };
+export type EditInputCommit = {
+  anchor: EditInputAnchor;
+  operationId: string;
+  inputId: string;
+  text: string;
+  retainedIndexes: number[];
+  imageKeys: string[];
+};
 export type Entry = {
   id: string;
   kind: "user" | "assistant" | "tool" | "status" | "subagent_feedback";
@@ -43,6 +74,8 @@ export type Entry = {
   turnKey?: string;
   patch?: PatchDetails;
   attachments?: ImageAttachmentRef[];
+  forkCutoff?: number;
+  editInput?: EditInputAnchor;
 };
 export type ChildRecord = {
   id: string;
@@ -102,7 +135,11 @@ export type WorkingModel = {
   /** Offline candidate only. Never permission to send before openSession preparation. */
   userImagesPending?: true;
 };
-export type ImageDraftScope = { projectId: string; threadId?: string };
+export type ImageDraftScope = {
+  projectId: string;
+  threadId?: string;
+  editId?: string;
+};
 export type ImageAttachmentRef = {
   id: string;
   mime: string;
@@ -273,7 +310,15 @@ export type PendingFork = {
   operationId: string;
   cutoff?: number;
 };
+export type PendingSentEdit = {
+  projectId: string;
+  threadId: string;
+  operationId: string;
+  inputId: string;
+};
 export type ShellUI = {
+  /** A confirmed click whose durable result has yet to be read back. */
+  pendingSentEdits?: PendingSentEdit[];
   /** User-initiated fork reconciliation only; never replayed automatically. */
   pendingForks?: PendingFork[];
   queuedIds?: Record<string, string[]>;
@@ -658,6 +703,7 @@ export interface DesktopAPI {
     threadId: string,
     before?: number,
     limit?: number,
+    beforeEditSequence?: number,
   ): Promise<History>;
   queuedSteerReceipt(
     projectId: string,
@@ -835,6 +881,26 @@ export interface DesktopAPI {
     effort: string,
     version: string,
   ): Promise<Settings>;
+  messageActions(connection: string): Promise<MessageAction[]>;
+  editInputDraft(
+    projectId: string,
+    threadId: string,
+    anchor: EditInputAnchor,
+  ): Promise<EditInputDraft>;
+  editInputReceipt(
+    projectId: string,
+    threadId: string,
+    operationId: string,
+    inputId: string,
+  ): Promise<EditInputReceipt>;
+  editInputCommit(
+    projectId: string,
+    threadId: string,
+    sessionId: string,
+    draftId: string,
+    request: EditInputCommit,
+    browserScope: string,
+  ): Promise<{ receipt?: EditInputReceipt }>;
   forkChoices(projectId: string, threadId: string): Promise<ForkChoices>;
   forkThread(
     projectId: string,

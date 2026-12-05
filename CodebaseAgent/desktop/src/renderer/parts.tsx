@@ -25,6 +25,7 @@ export type IconName =
   | "expand"
   | "collapse"
   | "compose"
+  | "pencil"
   | "folder"
   | "folder-open"
   | "file-tree"
@@ -83,6 +84,7 @@ const icons: Record<IconName, React.ReactNode> = {
       <path d="M9 4v16" />
     </>
   ),
+  pencil: <path d="m4 15-1 6 6-1L21 8l-5-5L4 15Zm9-9 5 5" />,
   compose: (
     <>
       <path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6" />
@@ -383,11 +385,13 @@ export const Message = memo(function Message({
   transcript = false,
   hideElapsed = false,
   onTurnReview,
+  actions,
 }: {
   item: Item;
   transcript?: boolean;
   hideElapsed?: boolean;
   onTurnReview?: (value: TurnReview) => void;
+  actions?: React.ReactNode;
 }) {
   const t = useI18n();
   if (item.kind === "subagent_feedback")
@@ -455,13 +459,16 @@ export const Message = memo(function Message({
         className={"message " + item.kind}
         data-pending-steer={item.pendingSteer ? "true" : undefined}
       >
-        <Rich text={item.text} />
+        {!!item.text && <Rich text={item.text} />}
         {!transcript && item.elapsedMs !== undefined && (
           <p className="message-elapsed">{elapsedLabel(item.elapsedMs, t)}</p>
         )}
         {!item.pendingSteer && (
           <div className="message-actions">
-            <CopyText text={item.text} label={tr("复制消息")} compact />
+            {!!item.text && (
+              <CopyText text={item.text} label={tr("复制消息")} compact />
+            )}
+            {actions}
           </div>
         )}
       </article>
