@@ -100,9 +100,13 @@ pub(crate) fn capacity(
         )),
         _ => None,
     };
-    if let Some((context, output, url)) = official {
+    if let Some((context, output, url)) =
+        official.or_else(|| crate::model_catalog::google_reference::capacity(service, id))
+    {
         let access = AccessContext::new(service.backend, service.effective_url());
-        let reviewed = if matches!(
+        let reviewed = if service.backend.is_google() {
+            crate::model_catalog::google_reference::REVIEWED
+        } else if matches!(
             access,
             AccessContext::Kimi | AccessContext::Glm | AccessContext::MiniMax
         ) {

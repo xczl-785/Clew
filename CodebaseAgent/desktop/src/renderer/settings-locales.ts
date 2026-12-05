@@ -1,15 +1,9 @@
 // Authored settings UI only. Never translate provider data, names, paths or diagnostics.
 import { translate } from "./i18n";
 export const settingsCatalog: Record<string, [string, string]> = {
-  "使用 Google Cloud Console 中绑定服务账号的 API Key，不是 Gemini Developer API Key。此方式无需填写项目或位置；保存不会发送网络请求。":
-    [
-      "Use a Google Cloud Console API key bound to a service account, not a Gemini Developer API key. This method needs no project or location; saving makes no network request.",
-      "使用 Google Cloud Console 中綁定服務帳號的 API Key，不是 Gemini Developer API Key。此方式無需填寫專案或位置；儲存不會傳送網路請求。",
-    ],
-  保存接入: ["Save connection", "儲存接入"],
-  "Vertex AI 接入已保存。首次请求时使用标准 ADC。": [
-    "Vertex AI connection saved. Standard ADC is used on the first request.",
-    "Vertex AI 接入已儲存。首次請求時使用標準 ADC。",
+  "使用 Google Cloud Console 中绑定服务账号的 API Key。": [
+    "Use a Google Cloud Console API key bound to a service account.",
+    "使用 Google Cloud Console 中綁定服務帳號的 API Key。",
   ],
   "本机需要先配置应用默认凭据。如果使用 gcloud，可在终端运行：": [
     "Set up Application Default Credentials on this computer first. If you use gcloud, run in your terminal:",
@@ -63,25 +57,9 @@ export const settingsCatalog: Record<string, [string, string]> = {
   ],
   "资源项目 ID": ["Resource project ID", "資源專案 ID"],
   位置: ["Location", "位置"],
-  "使用标准 Google ADC。保存仅保存项目与位置，不验证远端权限；不会修改本机 ADC。":
-    [
-      "Uses standard Google ADC. Saving stores project and location only, does not verify remote access, and never modifies local ADC.",
-      "使用標準 Google ADC。儲存僅儲存專案與位置，不驗證遠端權限；不會修改本機 ADC。",
-    ],
-  "官方参考模型，不代表当前项目或凭据已获访问权限。也可手动添加官方模型 ID。": [
-    "Official reference models do not prove access for this project or credential. You can also add an official model ID manually.",
-    "官方參考模型，不代表目前專案或憑據已獲存取權限。也可手動新增官方模型 ID。",
-  ],
-  "来源：Google 官方文档": [
-    "Source: Google documentation",
-    "來源：Google 官方文件",
-  ],
-  免密钥: ["No key", "免金鑰"],
-  环境变量: ["Environment variable", "環境變數"],
-  账号授权: ["Account authorization", "帳號授權"],
-  "无法保存这些设置。请核对地址、协议、模型 ID 和容量参数。": [
-    "Could not save. Check the endpoint, protocol, model ID and capacity.",
-    "無法儲存這些設定。請核對端點、協定、模型 ID 和容量參數。",
+  "使用本机标准 Google ADC。": [
+    "Uses local standard Google ADC.",
+    "使用本機標準 Google ADC。",
   ],
   "此变更会影响使用该服务的模型配置，请核对后确认。": [
     "This changes all models using the service. Review before confirming.",

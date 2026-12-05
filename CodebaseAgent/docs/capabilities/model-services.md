@@ -22,7 +22,7 @@ DeepSeek固定接入已支持精确Flash/Pro的Responses：新建官方目录pro
 
 `/configure`也提供Kimi国际、GLM国内、MiniMax国内标准API入口。新profile默认服务思考策略，按精确模型限制关闭与effort；GLM列表明确展示官方参考来源，Kimi/MiniMax走正式目录。工具、明文思考或Responses summary均完整保存和回放；真实端点体验尚待验证，百炼未接入。
 
-Gemini Developer API（Key）与 Google Vertex AI（标准 ADC、项目及位置，或 Cloud Console 绑定服务账号的 API Key）是两个独立接入，共享原生无状态文本／工具路线。两者可使用有来源参考或手填模型，Developer 可显式读取目录，实际失败可回原接入修复。保存不探测、不替换默认；[使用及实测边界](evidence/gemini-native.md)。
+Gemini Developer API（Key）与 Google Vertex AI（标准 ADC、项目及位置，或 Cloud Console 绑定服务账号的 API Key）是两个独立接入，共享原生无状态文本／工具路线。保存后可直接在常用选择器选用当前路由的随版模型，也可手填其他型号。Developer 可显式读取目录，实际失败可回原接入修复。保存不探测、不替换默认；[使用及实测边界](evidence/gemini-native.md)。
 
 服务接入类型、profile、默认选择及配置时机遵循[模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md)。SDK与自定义在同一列表管理，不按模型名推断；MiMo API与Token Plan有独立类型、默认端点和认证。新Thread创建前验证选择与认证，托管空白页不要求预先提供未使用服务的key；压缩跟随当前profile与backend。
 

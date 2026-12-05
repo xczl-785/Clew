@@ -2661,7 +2661,7 @@ fn gemini_developer_setup_is_local_explicit_and_service_scoped() {
         true,
     );
     let id = saved["savedServiceId"].as_str().unwrap();
-    assert!(saved["profiles"].as_array().unwrap().is_empty());
+    assert_eq!(saved["profiles"].as_array().unwrap().len(), 3);
     assert!(saved["defaultProfile"].is_null());
     let service = &saved["services"][0];
     assert_eq!(
@@ -2669,18 +2669,17 @@ fn gemini_developer_setup_is_local_explicit_and_service_scoped() {
         "https://generativelanguage.googleapis.com/v1beta/"
     );
     assert_eq!(service["credentialStatus"], "env_missing");
-    assert!(!service["modelSuggestions"].as_array().unwrap().is_empty());
-    let suggestion = service["modelSuggestions"][0]["id"].clone();
-    assert!(
-        service["modelSuggestions"][0]["sourceUrl"]
-            .as_str()
-            .unwrap()
-            .starts_with("https://")
-    );
     let added = c.call(json!({"op":"saveModelSetup","version":saved["version"],"draft":{
-        "serviceId":id,"model":suggestion,"protocol":"gemini_generate_content","auth":{"kind":"keep"}
+        "serviceId":id,"model":"explicit-developer-model","protocol":"gemini_generate_content","auth":{"kind":"keep"}
     }}), true);
-    assert_eq!(added["profiles"][0]["protocol"], "gemini_generate_content");
+    assert!(
+        added["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|profile| profile["id"] == added["savedProfileId"]
+                && profile["protocol"] == "gemini_generate_content")
+    );
     assert!(added["defaultProfile"].is_null());
     assert_eq!(added["services"][0]["probeAvailable"], false);
     let probe = c.call(
@@ -2699,7 +2698,14 @@ fn gemini_developer_setup_is_local_explicit_and_service_scoped() {
     let removed = c.call(json!({"op":"modelServiceAction","version":other["version"],"serviceId":id,"action":"disconnect"}), true);
     assert_eq!(removed["services"].as_array().unwrap().len(), 1);
     assert_eq!(removed["services"][0]["id"], other["savedServiceId"]);
-    assert!(removed["profiles"].as_array().unwrap().is_empty());
+    assert_eq!(removed["profiles"].as_array().unwrap().len(), 3);
+    assert!(
+        removed["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|profile| profile["service"] == other["savedServiceId"])
+    );
 }
 
 #[test]
@@ -2774,18 +2780,11 @@ fn google_vertex_setup_is_local_and_disconnects_only_the_selected_instance() {
     assert_eq!(service["catalogAvailable"], false);
     assert_eq!(service["probeAvailable"], false);
     assert!(service["catalogAt"].is_null());
-    assert!(saved["profiles"].as_array().unwrap().is_empty());
+    assert_eq!(saved["profiles"].as_array().unwrap().len(), 3);
     assert!(saved["defaultProfile"].is_null());
-    let suggestion = &service["modelSuggestions"][0];
-    assert!(
-        suggestion["sourceUrl"]
-            .as_str()
-            .unwrap()
-            .starts_with("https://docs.cloud.google.com/")
-    );
     let added = call(
         json!({"op":"saveModelSetup","version":saved["version"],"draft":{
-            "serviceId":id,"model":suggestion["id"],"protocol":"gemini_generate_content","auth":{"kind":"keep"}
+            "serviceId":id,"model":"fixture-explicit-vertex","protocol":"gemini_generate_content","auth":{"kind":"keep"}
         }}),
         true,
     );
@@ -2810,7 +2809,7 @@ fn google_vertex_setup_is_local_and_disconnects_only_the_selected_instance() {
 
     let picked = call(
         json!({"op":"saveModelSetup","version":added["version"],"draft":{
-            "serviceId":id,"profileId":profile,"makeDefault":true,"model":suggestion["id"],
+            "serviceId":id,"profileId":profile,"makeDefault":true,"model":"fixture-explicit-vertex",
             "protocol":"gemini_generate_content","auth":{"kind":"keep"}
         }}),
         true,
@@ -2859,8 +2858,14 @@ fn google_vertex_setup_is_local_and_disconnects_only_the_selected_instance() {
     );
     assert_eq!(removed["services"].as_array().unwrap().len(), 1);
     assert_eq!(removed["services"][0]["id"], other_id);
-    assert_eq!(removed["profiles"].as_array().unwrap().len(), 1);
-    assert_eq!(removed["profiles"][0]["id"], other_model["savedProfileId"]);
+    let remaining = removed["profiles"].as_array().unwrap();
+    assert_eq!(remaining.len(), 4);
+    assert!(remaining.iter().all(|p| p["service"] == other_id));
+    assert!(
+        remaining
+            .iter()
+            .any(|p| p["id"] == other_model["savedProfileId"])
+    );
     assert!(removed["defaultProfile"].is_null());
     assert_eq!(
         call(
@@ -2934,14 +2939,13 @@ fn vertex_api_key_saves_and_reopens_without_project_location_probe_or_network() 
         true,
     );
     let id = saved["savedServiceId"].as_str().unwrap();
-    assert!(saved["profiles"].as_array().unwrap().is_empty());
+    assert_eq!(saved["profiles"].as_array().unwrap().len(), 3);
     assert!(saved["defaultProfile"].is_null());
     let service = &saved["services"][0];
     assert_eq!(service["authKind"], "environment");
     assert!(service["vertex"].is_null());
     assert_eq!(service["catalogAvailable"], false);
     assert_eq!(service["probeAvailable"], false);
-    assert!(!service["modelSuggestions"].as_array().unwrap().is_empty());
     let model = call(
         json!({"op":"saveModelSetup","version":saved["version"],"draft":{
             "serviceId":id,"model":"gemini-fixture","protocol":"gemini_generate_content",
@@ -2986,5 +2990,188 @@ fn vertex_api_key_saves_and_reopens_without_project_location_probe_or_network() 
     assert_eq!(
         trap.accept().unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[test]
+fn google_connections_supply_working_choices_without_model_setup_or_network() {
+    let c = Case::new();
+    let trap = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let proxy = format!("http://{}", trap.local_addr().unwrap());
+    let env = [
+        ("CBA_GEMINI_CHOICE_KEY", "fixture-developer-key"),
+        ("CBA_VERTEX_CHOICE_KEY", "fixture-vertex-key"),
+        ("HTTPS_PROXY", proxy.as_str()),
+        ("https_proxy", proxy.as_str()),
+        ("GCE_METADATA_HOST", "127.0.0.1:9"),
+    ];
+    let call = |request, success| c.call_with_env(request, success, &env);
+    let settings = call(json!({"op":"modelSettings"}), true);
+    let local = call(
+        json!({"op":"saveModelSetup","version":settings["version"],"draft":{
+            "backend":"custom","baseUrl":"http://127.0.0.1:9/v1",
+            "model":"existing-default","protocol":"chat_completions","makeDefault":true,"auth":{"kind":"none"}
+        }}),
+        true,
+    );
+    let mut version = local["version"].clone();
+    let mut chosen_services = Vec::new();
+    for (backend, auth, vertex) in [
+        (
+            "gemini_developer",
+            json!({"kind":"environment","variable":"CBA_GEMINI_CHOICE_KEY"}),
+            None,
+        ),
+        (
+            "google_vertex",
+            json!({"kind":"environment","variable":"CBA_VERTEX_CHOICE_KEY"}),
+            None,
+        ),
+        (
+            "google_vertex",
+            json!({"kind":"google_adc"}),
+            Some(json!({"project":"fixture-project","location":"global"})),
+        ),
+    ] {
+        let mut draft = json!({"backend":backend,"serviceName":"Shared name","auth":auth});
+        if let Some(vertex) = vertex {
+            draft["vertex"] = vertex;
+        }
+        let saved = call(
+            json!({"op":"saveModelService","version":version,"draft":draft}),
+            true,
+        );
+        let id = saved["savedServiceId"].clone();
+        version = saved["version"].clone();
+        let bytes = fs::read(c.root.config_path()).unwrap();
+        let choice = call(json!({"op":"settings","repo":c.repo}), true);
+        assert_eq!(choice["defaultProfile"], local["savedProfileId"]);
+        assert_eq!(choice["workingModel"]["profile"], local["savedProfileId"]);
+        let profiles: Vec<_> = choice["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|profile| profile["service"] == id)
+            .collect();
+        assert!(
+            profiles.len() >= 3,
+            "saved Google service must directly offer multiple working choices: {backend} {id}"
+        );
+        let middle = if backend == "gemini_developer" {
+            "gemini-3.6-flash"
+        } else {
+            "gemini-3.5-flash"
+        };
+        assert_eq!(
+            profiles
+                .iter()
+                .map(|profile| profile["model"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["gemini-3.8-flash", middle, "gemini-3.5-flash-lite"]
+        );
+        assert!(profiles.iter().all(|profile| {
+            profile["protocol"] == "gemini_generate_content"
+                && profile["displayName"]
+                    .as_str()
+                    .is_some_and(|name| name.starts_with("Gemini "))
+                && profile["model"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("gemini-"))
+        }));
+        chosen_services.push(profiles[0]["serviceLabel"].clone());
+        assert_eq!(fs::read(c.root.config_path()).unwrap(), bytes);
+    }
+    assert_ne!(chosen_services[1], chosen_services[2]);
+    trap.set_nonblocking(true).unwrap();
+    assert_eq!(
+        trap.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[test]
+fn older_google_services_get_choices_without_resaving_or_overriding_explicit_profiles() {
+    let c = Case::new();
+    fs::create_dir_all(c.root.path()).unwrap();
+    let document = json!({"models":{
+        "default_profile":"manual",
+        "services":{
+          "old-key":{"backend":"google_vertex","display_name":"Old Vertex","auth":{"type":"bearer_env","variable":"OLD_VERTEX"}},
+          "other-key":{"backend":"google_vertex","display_name":"Old Vertex","auth":{"type":"bearer_env","variable":"OTHER_VERTEX"}},
+          "adc":{"backend":"google_vertex","display_name":"ADC","auth":{"type":"google_adc"},"vertex":{"project":"example-project","location":"asia-northeast1"}}
+        },
+        "profiles":{
+          "manual":{"service":"old-key","display_name":"My older profile","model":"gemini-3.8-flash",
+          "protocol":"gemini_generate_content","visible":false,"reasoning":{"mode":"service_default"},
+          "context_window_tokens":64000,"max_output_tokens":4096,"output_reserve_tokens":4096,"compact_threshold_tokens":40000}
+        }
+    }});
+    let before = document.to_string();
+    fs::write(c.root.config_path(), &before).unwrap();
+    let snapshot = c.call(json!({"op":"modelSettings"}), true);
+    assert_eq!(snapshot["status"], "configured");
+    assert_eq!(snapshot["defaultProfile"], "manual");
+    let rows = snapshot["profiles"].as_array().unwrap();
+    assert_eq!(rows.iter().filter(|p| p["service"] == "old-key").count(), 3);
+    let same: Vec<_> = rows
+        .iter()
+        .filter(|p| p["service"] == "old-key" && p["model"] == "gemini-3.8-flash")
+        .collect();
+    assert_eq!(same.len(), 1);
+    assert_eq!(same[0]["id"], "manual");
+    assert_eq!(same[0]["visible"], false);
+    assert_eq!(same[0]["displayName"], "My older profile");
+    assert_eq!(same[0]["contextWindowTokens"], 64000);
+    let other = rows.iter().filter(|p| p["service"] == "other-key").count();
+    assert_eq!(other, 3);
+    assert_eq!(
+        rows.iter()
+            .filter(|p| p["service"] == "adc")
+            .map(|p| &p["model"])
+            .collect::<Vec<_>>(),
+        [&json!("gemini-3.8-flash"), &json!("gemini-3.5-flash")]
+    );
+    let chat = c.call(json!({"op":"settings","repo":c.repo}), true);
+    assert!(
+        chat["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["id"] != "manual")
+    );
+    assert_eq!(
+        chat["workingModel"]["profile"], "manual",
+        "visibility only affects new picks"
+    );
+    assert_eq!(fs::read_to_string(c.root.config_path()).unwrap(), before);
+
+    let bundled = rows
+        .iter()
+        .find(|p| p["service"] == "other-key" && p["model"] == "gemini-3.8-flash")
+        .unwrap();
+    let hidden = c.call(json!({"op":"setModelVisibility","version":snapshot["version"],"profileId":bundled["id"],"visible":false}), true);
+    let document: Value =
+        serde_json::from_str(&fs::read_to_string(c.root.config_path()).unwrap()).unwrap();
+    assert_eq!(
+        document["models"]["profiles"].as_object().unwrap().len(),
+        2,
+        "do not persist untouched bundled choices"
+    );
+    assert_eq!(
+        document["models"]["profiles"][bundled["id"].as_str().unwrap()]["visible"],
+        false
+    );
+    let changed = c.call(json!({"op":"saveModelService","version":hidden["version"],"draft":{
+      "serviceId":"adc","vertex":{"project":"example-project","location":"asia-south1"},"auth":{"kind":"keep"},"confirmShared":true
+    }}), true);
+    assert_eq!(
+        changed["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["service"] == "adc")
+            .map(|p| &p["model"])
+            .collect::<Vec<_>>(),
+        [&json!("gemini-3.5-flash"), &json!("gemini-3.5-flash-lite")]
     );
 }

@@ -188,14 +188,13 @@ provider-vertex-required = 请输入资源项目 ID 和位置。
 provider-vertex-project = 资源项目 ID
 provider-vertex-location = 位置（默认 global）
 provider-google-model = 模型 ID（可选；保存后也可添加）
-provider-google-local-save = 仅本地保存。填写官方模型 ID 可注册，不自动选为默认。
-provider-google-reference = 官方参考：{ $model } · { $url } · 不代表访问权限
+provider-google-local-save = 保存后在 /models 选择模型。
 provider-google-hint = Tab 切字段 · Enter 本地保存 · F5 显式读取 Developer 目录 · Esc 返回
 provider-vertex-hint = Tab 切字段 · Enter 本地保存 · Esc 返回
-provider-vertex-local-save = 使用标准 Google ADC；保存不会验证访问权限，也不会改动凭据。
+provider-vertex-local-save = 使用本机标准 Google ADC；保存后在 /models 选择模型。
 provider-vertex-disconnect = 不会删除本机 Google ADC。
 
 provider-vertex-auth = 认证方式（←/→ 切换；保存后固定）
 provider-vertex-auth-adc = Google ADC
 provider-vertex-auth-key = API Key
-provider-vertex-key-local-save = 使用 Console 中绑定服务账号的 Key；仅本地保存，/models 选择模型。
+provider-vertex-key-local-save = 使用 Console 中绑定服务账号的 Key；保存后在 /models 选择模型。

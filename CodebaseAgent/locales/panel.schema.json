@@ -897,14 +897,6 @@
     "context": "Google form controls",
     "max_columns": null
   },
-  "provider-google-reference": {
-    "args": {
-      "model": "text",
-      "url": "text"
-    },
-    "context": "Official model suggestion not entitlement",
-    "max_columns": null
-  },
   "provider-vertex-hint": {
     "args": {},
     "context": "Vertex configuration",

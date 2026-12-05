@@ -22,6 +22,7 @@ process.exit(
       "dist/tests/user-images-main.test.cjs",
       "dist/tests/image-drafts.test.cjs",
       "test/desktop-type-boundary.test.mjs",
+      "test/credential-input.test.mjs",
     ],
     { stdio: "inherit" },
   ).status ?? 1,

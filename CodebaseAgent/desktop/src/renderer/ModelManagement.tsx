@@ -236,9 +236,7 @@ function ServiceEditor({
     };
     const result = await run(
       () => window.cba.saveModelService(projectId, version, draft),
-      isVertexAdc
-        ? st("Vertex AI 接入已保存。首次请求时使用标准 ADC。")
-        : st(service ? "服务配置已保存。" : "服务已接入。"),
+      st(service ? "服务配置已保存。" : "服务已接入。"),
       (error) => {
         if (errorCode(error) === "version_conflict") setConflict(true);
         setFeedback(issue(error));
@@ -309,9 +307,7 @@ function ServiceEditor({
         ) : null}
         {isVertex && !isVertexAdc ? (
           <p className="model-help">
-            {st(
-              "使用 Google Cloud Console 中绑定服务账号的 API Key，不是 Gemini Developer API Key。此方式无需填写项目或位置；保存不会发送网络请求。",
-            )}
+            {st("使用 Google Cloud Console 中绑定服务账号的 API Key。")}
           </p>
         ) : null}
         {isVertexAdc ? (
@@ -336,11 +332,7 @@ function ServiceEditor({
                 autoComplete="off"
               />
             </label>
-            <p className="model-help">
-              {st(
-                "使用标准 Google ADC。保存仅保存项目与位置，不验证远端权限；不会修改本机 ADC。",
-              )}
-            </p>
+            <p className="model-help">{st("使用本机标准 Google ADC。")}</p>
             <p className="model-help">
               {st(
                 "本机需要先配置应用默认凭据。如果使用 gcloud，可在终端运行：",
@@ -1203,7 +1195,6 @@ function ModelVisibilityGroup({
   manage,
   probe,
   automaticBudget,
-  addSuggestion,
 }: {
   service: Service;
   title: string;
@@ -1217,7 +1208,6 @@ function ModelVisibilityGroup({
   manage: (profile?: Profile) => void;
   probe: (profile: Profile) => void;
   automaticBudget: (profile: Profile) => void;
-  addSuggestion: (candidate: { id: string; label: string }) => void;
 }) {
   const id = useId();
   const refreshButton = useRef<HTMLButtonElement>(null);
@@ -1290,42 +1280,6 @@ function ModelVisibilityGroup({
         </p>
       ) : null}
       <div id={`${id}-models`} hidden={!expanded}>
-        {isGoogle &&
-        service.modelSuggestions?.some(
-          (candidate) =>
-            !profiles.some((profile) => profile.model === candidate.id),
-        ) ? (
-          <div className="model-catalog-message">
-            <p>
-              {st(
-                "官方参考模型，不代表当前项目或凭据已获访问权限。也可手动添加官方模型 ID。",
-              )}
-            </p>
-            {service.modelSuggestions
-              .filter(
-                (candidate) =>
-                  !profiles.some((profile) => profile.model === candidate.id),
-              )
-              .map((candidate) => (
-                <p key={candidate.id}>
-                  <span title={candidate.id}>{candidate.label}</span>
-                  {" · "}
-                  <span className="model-help">{candidate.id}</span>{" "}
-                  <button
-                    type="button"
-                    className="plain"
-                    disabled={busy}
-                    onClick={() => addSuggestion(candidate)}
-                  >
-                    {st("添加模型")}
-                  </button>
-                  <small title={candidate.sourceUrl}>
-                    {st("来源：Google 官方文档")}
-                  </small>
-                </p>
-              ))}
-          </div>
-        ) : null}
         {profiles.length ? (
           <ul>
             {profiles.map((profile) => {
@@ -2002,10 +1956,6 @@ export function ModelManagement({
                   section === "models" && catalogJump === group.service.id
                 }
                 refresh={() => void action(group.service, "refresh")}
-                addSuggestion={(candidate) => {
-                  profileOrigin.current = document.activeElement as HTMLElement;
-                  setProfileTarget({ service: group.service, candidate });
-                }}
                 manage={(profile) => {
                   profileOrigin.current = document.activeElement as HTMLElement;
                   setProfileTarget({ service: group.service, profile });

@@ -371,15 +371,6 @@ export function checkedSetup(raw: unknown): ModelSetup {
       ...(object(service.vertex)
         ? { vertex: details(service.vertex, ["project", "location"]) }
         : {}),
-      ...(Array.isArray(service.modelSuggestions)
-        ? {
-            modelSuggestions: rows(service.modelSuggestions, [
-              "id",
-              "label",
-              "sourceUrl",
-            ]),
-          }
-        : {}),
       ...(Array.isArray(service.catalogModels)
         ? { catalogModels: rows(service.catalogModels, ["id", "label"]) }
         : {}),

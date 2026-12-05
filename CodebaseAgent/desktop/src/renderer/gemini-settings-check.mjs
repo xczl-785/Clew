@@ -118,17 +118,34 @@ try {
           probeAvailable: false,
           vertex: d.vertex,
           catalogAvailable: p.catalogAvailable,
-          modelSuggestions: [
-            {
-              id: "documented-google-model",
-              label: "Official reference",
-              sourceUrl: "https://example.invalid/official-reference",
-            },
-          ],
         };
         const index = services.findIndex((s) => s.id === row.id);
-        if (index < 0) services.push(row);
-        else services[index] = row;
+        if (index < 0) {
+          services.push(row);
+          for (const [model, displayName] of [
+            ["gemini-3.8-flash", "Gemini 3.8 Flash"],
+            [
+              backend === "gemini_developer"
+                ? "gemini-3.6-flash"
+                : "gemini-3.5-flash",
+              backend === "gemini_developer"
+                ? "Gemini 3.6 Flash"
+                : "Gemini 3.5 Flash",
+            ],
+            ["gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"],
+          ]) {
+            profiles.push({
+              id: row.id + ":" + model,
+              service: row.id,
+              model,
+              displayName,
+              protocol: "gemini_generate_content",
+              visible: true,
+              reasoning: { mode: "service_default" },
+              credentialStatus: row.credentialStatus,
+            });
+          }
+        } else services[index] = row;
         return snapshot();
       },
       saveModelSetup: async (pid, v, d) => {
@@ -199,43 +216,20 @@ try {
   );
   const saved = page.locator('[data-service="service-0"]');
   await saved.getByRole("button", { name: "查看模型" }).click();
-  assert.equal(
-    await page
-      .getByText(
-        "官方参考模型，不代表当前项目或凭据已获访问权限。也可手动添加官方模型 ID。",
-      )
-      .count(),
-    1,
-  );
   const group = page
     .locator(".model-visibility-group")
     .filter({ hasText: "Developer fixture" });
-  await group
-    .getByRole("button", { name: "添加模型", exact: true })
-    .last()
-    .click();
+  await group.getByText("Gemini 3.8 Flash", { exact: true }).waitFor();
+  assert.equal(await group.getByTestId("model-setup-row").count(), 3);
+  assert.equal(await group.getByText(/不代表|无法验证/).count(), 0);
   const dialog = page.getByRole("dialog");
-  assert.equal(
-    await dialog.getByLabel("模型 ID", { exact: true }).inputValue(),
-    "documented-google-model",
-  );
-  assert.equal(
-    await dialog.getByRole("combobox").inputValue(),
-    "gemini_generate_content",
-  );
-  await dialog.getByRole("button", { name: "保存模型", exact: true }).click();
-  const added = (await page.evaluate(() => window.fixture.calls)).find(
-    (c) => c.op === "add",
-  );
-  assert.equal(added.d.makeDefault, false);
-  assert.equal(added.d.protocol, "gemini_generate_content");
   await group
     .getByRole("button", { name: "刷新模型：Developer fixture" })
     .click();
   await page.getByText(/Google 模型目录暂不可用/).waitFor();
   assert.equal(
     (await page.evaluate(() => window.fixture.snapshot().profiles)).length,
-    1,
+    3,
   );
   await section.getByRole("button", { name: "服务", exact: true }).click();
   const vertex = page.locator(
@@ -306,7 +300,7 @@ try {
   assert.equal(await vg.getByRole("button", { name: /刷新模型/ }).count(), 0);
   assert.equal(
     await vg.getByRole("button", { name: "添加模型", exact: true }).count(),
-    2,
+    1,
   );
   for (const locale of ["en", "zh-Hant", "zh-Hans"]) {
     await page.evaluate((l) => window.setLanguage(l), locale);
@@ -322,7 +316,7 @@ try {
   if (output) {
     await fs.mkdir(output, { recursive: true });
     await page.screenshot({
-      path: path.join(output, "google-model-suggestions.png"),
+      path: path.join(output, "google-working-models.png"),
       fullPage: true,
     });
   }
@@ -375,7 +369,9 @@ try {
     await vertex.getByText("gcloud auth application-default login").count(),
     0,
   );
-  await vertex.locator("[data-protected-key-field]").scrollIntoViewIfNeeded();
+  await vertex
+    .locator("[data-protected-key-field]")
+    .evaluate((el) => el.scrollIntoView({ block: "center" }));
   await page.waitForFunction(
     () =>
       !document.querySelector(
@@ -445,7 +441,9 @@ try {
     window.fixture.keyPresent = false;
   });
   await savedKey.getByRole("button", { name: "更换密钥", exact: true }).click();
-  await savedKey.locator("[data-protected-key-field]").scrollIntoViewIfNeeded();
+  await savedKey
+    .locator("[data-protected-key-field]")
+    .evaluate((el) => el.scrollIntoView({ block: "center" }));
   assert.equal(
     await savedKey.getByTestId("model-service-save").isDisabled(),
     true,
@@ -499,9 +497,9 @@ try {
   await savedVertex.getByRole("button", { name: "断开", exact: true }).click();
   await savedVertex.waitFor({ state: "detached" });
   assert.deepEqual(
-    await page.evaluate(() =>
-      window.fixture.snapshot().profiles.map((p) => p.service),
-    ),
+    await page.evaluate(() => [
+      ...new Set(window.fixture.snapshot().profiles.map((p) => p.service)),
+    ]),
     ["service-0"],
     "disconnect preserves Developer profiles",
   );

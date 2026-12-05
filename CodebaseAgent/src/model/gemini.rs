@@ -134,10 +134,12 @@ impl GeminiModelConfig {
                 self.model_name
             ),
             GeminiRoute::Vertex { project, location } => {
-                let host = if location == "global" {
-                    "aiplatform.googleapis.com".to_owned()
-                } else {
-                    format!("{location}-aiplatform.googleapis.com")
+                // Google uses a different hostname for its US/EU
+                // multi-region endpoints than for single regional endpoints.
+                let host = match location.as_str() {
+                    "global" => "aiplatform.googleapis.com".to_owned(),
+                    "us" | "eu" => format!("aiplatform.{location}.rep.googleapis.com"),
+                    _ => format!("{location}-aiplatform.googleapis.com"),
                 };
                 format!(
                     "https://{host}/v1/projects/{project}/locations/{location}/publishers/google/models/{}:streamGenerateContent?alt=sse",

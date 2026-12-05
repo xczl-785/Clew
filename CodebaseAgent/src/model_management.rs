@@ -855,7 +855,9 @@ impl ModelManagement {
         }
         if let Some(document) = &self.accepted {
             let service_labels = document.models.service_labels();
-            for (id, profile) in &document.models.profiles {
+            for (id, profile) in
+                crate::model_catalog::google_reference::ordered_profiles(&document.models)
+            {
                 let service = &document.models.services[&profile.service];
                 let (service_error, record) = &access[&profile.service];
                 let actual = record.and_then(|record| {
@@ -915,7 +917,7 @@ impl ModelManagement {
                                 .position(|candidate| candidate.id == model.id)
                         })
                     } else {
-                        None
+                        crate::model_catalog::google_reference::rank(id, &profile.model)
                     },
                     protocol: profile.protocol.clone(),
                     working_reasoning,
@@ -2754,7 +2756,8 @@ mod tests {
         assert!(manager.draft_probe.is_none());
         let doc = manager.document().unwrap();
         assert_eq!(doc.models.services.len(), 1);
-        assert!(doc.models.profiles.is_empty() && doc.models.default_profile.is_none());
+        assert_eq!(doc.models.profiles.len(), 3);
+        assert!(doc.models.default_profile.is_none());
         assert_eq!(credentials.0.borrow().len(), 1);
         let service_id = doc.models.services.keys().next().unwrap().clone();
         let mut wrong_provider = doc.models.services[&service_id].clone();
@@ -2803,11 +2806,49 @@ mod tests {
             )
             .unwrap();
         assert!(manager.catalog_job.is_none() && manager.background_catalogs.is_empty());
-        assert_eq!(manager.document().unwrap().models.profiles.len(), 1);
+        assert_eq!(manager.document().unwrap().models.profiles.len(), 3);
         assert!(manager.document().unwrap().models.default_profile.is_none());
         let cold = fixture.management();
         assert_eq!(cold.document().unwrap().models.services.len(), 1);
     }
+    #[test]
+    fn developer_directory_adds_a_runnable_choice_without_replacing_reference_or_manual_rows() {
+        let fixture = Fixture::new(Some(
+            r#"{"models":{"services":{"google":{"backend":"gemini_developer","auth":{"type":"bearer_env","variable":"SYNTHETIC_GEMINI"}}},"default_profile":"chosen","profiles":{"chosen":{"service":"google","model":"gemini-3.8-flash","display_name":"My Flash","visible":false,"protocol":"gemini_generate_content","reasoning":{"mode":"service_default"},"context_window_tokens":64000,"max_output_tokens":4096,"output_reserve_tokens":4096,"compact_threshold_tokens":48000}}}}"#,
+        ));
+        let mut manager = fixture.management();
+        let before = manager.document().unwrap();
+        let models = crate::model_catalog::parse(&serde_json::json!({"data":[
+            {"id":"gemini-3.8-flash","display_name":"Remote duplicate","context_window_tokens":99999},
+            {"id":"future-native-text","display_name":"Discovered model","context_window_tokens":16384}
+        ]})).unwrap();
+        manager
+            .populate_sdk_profiles("google", &models, "fixture-scope")
+            .unwrap();
+        let after = manager.document().unwrap();
+        assert_eq!(after.models.profiles.len(), 4);
+        assert_eq!(after.models.default_profile.as_deref(), Some("chosen"));
+        assert!(before.models.profiles["chosen"] == after.models.profiles["chosen"]);
+        let (id, row) = after
+            .models
+            .profiles
+            .iter()
+            .find(|(_, p)| p.model == "future-native-text")
+            .unwrap();
+        assert_eq!(row.protocol, "gemini_generate_content");
+        assert_eq!(row.context_window_tokens, 16384);
+        assert_eq!(
+            manager.selection(Some(id)).unwrap().unwrap().model,
+            "future-native-text"
+        );
+        let kept = fs::read(&fixture.path).unwrap();
+        manager
+            .populate_sdk_profiles("google", &[], "fixture-scope")
+            .unwrap();
+        assert_eq!(fs::read(&fixture.path).unwrap(), kept);
+        assert!(manager.current_id.is_none());
+    }
+
     #[test]
     fn vertex_form_and_remembered_choice_stay_local_and_scope_to_project_location() {
         let fixture = Fixture::new(Some("{}"));
@@ -2954,7 +2995,14 @@ mod tests {
         .unwrap();
         let doc = manager.document().unwrap();
         assert!(doc.models.default_profile.is_none());
-        let model_id = doc.models.profiles.keys().next().unwrap().clone();
+        let model_id = doc
+            .models
+            .profiles
+            .iter()
+            .find(|(_, p)| p.model == "gemini-fixture")
+            .unwrap()
+            .0
+            .clone();
         let id = doc.models.profiles[&model_id].service.clone();
         let adc_id = doc
             .models
