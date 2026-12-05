@@ -8,6 +8,8 @@ use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
+mod migration;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ConfigStoreErrorKind {
     InvalidConfiguration,
@@ -206,7 +208,7 @@ impl ConfigStore {
             let bytes = self
                 .desktop_backup()
                 .ok_or_else(|| ConfigStoreError::new(ConfigStoreErrorKind::BackupUnavailable))?;
-            self.commit(base, bytes)
+            self.commit_explicit_restore(base, bytes)
         })
     }
 
@@ -424,10 +426,7 @@ impl ConfigStore {
     ) -> Result<ConfigSnapshot, ConfigStoreError> {
         AppConfig::from_document_text(document)
             .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::InvalidConfiguration))?;
-        let mut bytes = serde_json::to_vec_pretty(document)
-            .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::WriteFailed))?;
-        bytes.push(b'\n');
-        self.commit(base, bytes)
+        self.commit(base, migration::encode_save(base, document)?)
     }
 
     pub fn restore(&self, base: &ConfigSnapshot) -> Result<ConfigSnapshot, ConfigStoreError> {
@@ -440,7 +439,7 @@ impl ConfigStore {
             .ok_or_else(|| ConfigStoreError::new(ConfigStoreErrorKind::BackupUnavailable))?;
         decode(&bytes)
             .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::BackupUnavailable))?;
-        self.commit(base, bytes)
+        self.commit_explicit_restore(base, bytes)
     }
 
     fn logged_change(
@@ -557,6 +556,16 @@ impl ConfigStore {
         base: &ConfigSnapshot,
         bytes: Vec<u8>,
     ) -> Result<ConfigSnapshot, ConfigStoreError> {
+        self.commit_with_io(base, bytes, create_temporary, replace_file)
+    }
+
+    fn commit_with_io(
+        &self,
+        base: &ConfigSnapshot,
+        bytes: Vec<u8>,
+        open_temporary: impl Fn(&Path) -> std::io::Result<fs::File>,
+        replace_current: impl FnOnce(&Path, &Path) -> Result<(), String>,
+    ) -> Result<ConfigSnapshot, ConfigStoreError> {
         tracing::debug!(
             event = "configuration_commit_check",
             stage = "version_and_write_boundary"
@@ -601,7 +610,7 @@ impl ConfigStore {
             }
         }
         let temporary = self.auxiliary(".tmp");
-        write_new_temporary(&temporary, &bytes)
+        write_temporary_with(&temporary, &bytes, &open_temporary)
             .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::WriteFailed))?;
         let result = (|| {
             if let Some(previous) = &base.version {
@@ -613,7 +622,7 @@ impl ConfigStore {
                 };
                 let backup = self.auxiliary(suffix);
                 let backup_temporary = self.auxiliary(&format!("{suffix}.tmp"));
-                write_new_temporary(&backup_temporary, previous)
+                write_temporary_with(&backup_temporary, previous, &open_temporary)
                     .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::WriteFailed))?;
                 let replacement = replace_file(&backup_temporary, &backup);
                 if replacement.is_err() {
@@ -630,7 +639,7 @@ impl ConfigStore {
                 return Err(ConfigStoreError::new(ConfigStoreErrorKind::VersionConflict));
             }
             self.check_write_boundary()?;
-            replace_file(&temporary, &self.path)
+            replace_current(&temporary, &self.path)
                 .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::WriteFailed))
         })();
         if result.is_err() {
@@ -680,13 +689,21 @@ fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, String> {
 }
 
 fn write_new_temporary(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(
-            |_| "cannot create application config temporary file; previous save may need cleanup",
-        )?;
+    write_temporary_with(path, bytes, &create_temporary)
+}
+
+fn create_temporary(path: &Path) -> std::io::Result<fs::File> {
+    OpenOptions::new().write(true).create_new(true).open(path)
+}
+
+fn write_temporary_with(
+    path: &Path,
+    bytes: &[u8],
+    create: &impl Fn(&Path) -> std::io::Result<fs::File>,
+) -> Result<(), String> {
+    let mut file = create(path).map_err(
+        |_| "cannot create application config temporary file; previous save may need cleanup",
+    )?;
     let result = file
         .write_all(bytes)
         .and_then(|_| file.sync_all())

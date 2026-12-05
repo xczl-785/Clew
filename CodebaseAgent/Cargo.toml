@@ -72,7 +72,7 @@ dunce = "1.0.5"
 restricted-execution-mxc = { path = "crates/restricted-execution-mxc", default-features = false }
 arboard = { version = "3.7", default-features = false }
 windows-registry = "0.6.1"
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_Console", "Win32_Globalization", "Win32_System_SystemInformation"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_Console", "Win32_Globalization", "Win32_System_SystemInformation"] }
 
 [build-dependencies]
 fluent-syntax = "0.12"

@@ -19,6 +19,7 @@
   "subagents": {
     "max_agents": 4
   },
+  "tools": { "defaults_version": 1 },
   "models": {
     "default_profile": "deepseek",
     "services": {

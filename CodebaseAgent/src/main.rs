@@ -410,9 +410,10 @@ async fn run(
                 .map(LocalDataRoot::config_path)
                 .ok_or_else(|| locale.format(&messages::cli_config_required()))
         })?;
-    let config_store = config_store::ConfigStore::new(config_path, Some(target.repository.root()))?;
+    let config_store =
+        config_store::ConfigStore::new(&config_path, Some(target.repository.root()))?;
     let snapshot = config_store
-        .load()
+        .load_for_startup(&config_path)
         .unwrap_or_else(config_store::ConfigSnapshot::unreadable);
     let mut management = model_management::ModelManagement::new(config_store, snapshot);
     management.set_debug_compact(arguments.debug_compact);

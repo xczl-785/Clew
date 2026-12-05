@@ -627,6 +627,9 @@ impl ResolvedModel {
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct ToolSettings {
+    /// Persisted format guard; it never participates in scheduling.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub defaults_version: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parallel_limit: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
