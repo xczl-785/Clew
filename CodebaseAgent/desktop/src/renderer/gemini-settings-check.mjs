@@ -56,6 +56,7 @@ try {
   });
   await page.evaluate(() => {
     let version = 1;
+    let nextService = 0;
     const profiles = [],
       services = [];
     const calls = [];
@@ -74,7 +75,15 @@ try {
         baseUrl: "https://aiplatform.googleapis.com/v1/",
         protocols: ["gemini_generate_content"],
         authKind: "google_adc",
-        catalogAvailable: false,
+        catalogAvailable: true,
+      },
+      {
+        backend: "openai_sdk",
+        label: "OpenAI API SDK",
+        baseUrl: "https://api.openai.com/v1/",
+        protocols: ["responses"],
+        authKind: "key",
+        catalogAvailable: true,
       },
     ];
     const snapshot = () => ({
@@ -103,7 +112,7 @@ try {
             ? services.find((s) => s.id === d.serviceId).authKind
             : d.auth.kind;
         const row = {
-          id: d.serviceId ?? `service-${services.length}`,
+          id: d.serviceId ?? `service-${nextService++}`,
           backend,
           displayName: d.serviceName || p.label,
           label: d.serviceName || p.label,
@@ -118,34 +127,16 @@ try {
           probeAvailable: false,
           vertex: d.vertex,
           catalogAvailable: p.catalogAvailable,
+          catalogSource:
+            backend === "google_vertex"
+              ? authKind === "google_adc"
+                ? "vertex_publisher"
+                : "bundled_reference"
+              : undefined,
         };
         const index = services.findIndex((s) => s.id === row.id);
-        if (index < 0) {
-          services.push(row);
-          for (const [model, displayName] of [
-            ["gemini-3.8-flash", "Gemini 3.8 Flash"],
-            [
-              backend === "gemini_developer"
-                ? "gemini-3.6-flash"
-                : "gemini-3.5-flash",
-              backend === "gemini_developer"
-                ? "Gemini 3.6 Flash"
-                : "Gemini 3.5 Flash",
-            ],
-            ["gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"],
-          ]) {
-            profiles.push({
-              id: row.id + ":" + model,
-              service: row.id,
-              model,
-              displayName,
-              protocol: "gemini_generate_content",
-              visible: true,
-              reasoning: { mode: "service_default" },
-              credentialStatus: row.credentialStatus,
-            });
-          }
-        } else services[index] = row;
+        if (index < 0) services.push(row);
+        else services[index] = row;
         return snapshot();
       },
       saveModelSetup: async (pid, v, d) => {
@@ -171,7 +162,28 @@ try {
       modelServiceAction: async (pid, v, d) => {
         calls.push({ op: d.action, d });
         assertVersion(v);
-        if (d.action === "refresh") throw Error("google_catalog_unavailable");
+        if (d.action === "refresh") {
+          const row = services.find((s) => s.id === d.serviceId);
+          if (row.backend === "gemini_developer" && row.catalogAt)
+            throw Error("google_catalog_unavailable");
+          version++;
+          const provider = providers.find((p) => p.backend === row.backend);
+          for (const n of [1, 2, 3, 4, 5]) {
+            const model = `${row.backend}-fixture-${n}`;
+            profiles.push({
+              id: row.id + ":" + model,
+              service: row.id,
+              model,
+              displayName: `Directory choice ${n}`,
+              backend: row.backend,
+              protocol: provider.protocols[0],
+              visible: true,
+              reasoning: { mode: "service_default" },
+              credentialStatus: row.credentialStatus,
+            });
+          }
+          row.catalogAt = "2026-12-05T12:00:00Z";
+        }
         if (d.action === "disconnect") {
           version++;
           const i = services.findIndex((s) => s.id === d.serviceId);
@@ -215,12 +227,58 @@ try {
     "save performs no refresh/probe",
   );
   const saved = page.locator('[data-service="service-0"]');
-  await saved.getByRole("button", { name: "查看模型" }).click();
-  const group = page
-    .locator(".model-visibility-group")
-    .filter({ hasText: "Developer fixture" });
-  await group.getByText("Gemini 3.8 Flash", { exact: true }).waitFor();
-  assert.equal(await group.getByTestId("model-setup-row").count(), 3);
+  const calls = () => page.evaluate(() => window.fixture.calls);
+  async function openEmptyDirectoryAndRefresh(card, serviceId, name) {
+    const before = await calls();
+    const zero = await page.evaluate(
+      (id) =>
+        window.fixture.snapshot().profiles.filter((p) => p.service === id),
+      serviceId,
+    );
+    assert.deepEqual(zero, [], "connection save does not synthesize profiles");
+    await card.getByRole("button", { name: "查看模型", exact: true }).click();
+    const group = page.locator(".model-visibility-group").filter({
+      has: page.getByRole("button", { name, exact: true }),
+    });
+    const refresh = group.getByRole("button", { name: `刷新模型：${name}` });
+    await refresh.waitFor();
+    assert.deepEqual(
+      await calls(),
+      before,
+      "opening model settings never refreshes",
+    );
+    assert.equal(await group.getByTestId("model-setup-row").count(), 0);
+    await refresh.click();
+    await group.getByText("Directory choice 5", { exact: true }).waitFor();
+    assert.equal(await group.getByTestId("model-setup-row").count(), 5);
+    assert.equal(
+      await page.evaluate(() => window.fixture.snapshot().defaultProfile),
+      null,
+    );
+    assert.deepEqual((await calls()).slice(before.length), [
+      { op: "refresh", d: { serviceId, action: "refresh" } },
+    ]);
+    await section.getByRole("button", { name: "服务", exact: true }).click();
+    await card.getByRole("button", { name: "编辑", exact: true }).waitFor();
+    assert.equal(
+      await card.getByRole("button", { name: "查看模型", exact: true }).count(),
+      0,
+      `${name}: no redundant model navigation on configured service card`,
+    );
+    await section.getByRole("button", { name: "模型", exact: true }).click();
+    await group.getByText("Directory choice 5", { exact: true }).waitFor();
+    assert.equal(
+      (await calls()).length,
+      before.length + 1,
+      "reopening either view does not fetch again",
+    );
+    return group;
+  }
+  const group = await openEmptyDirectoryAndRefresh(
+    saved,
+    "service-0",
+    "Developer fixture",
+  );
   assert.equal(await group.getByText(/不代表|无法验证/).count(), 0);
   const dialog = page.getByRole("dialog");
   await group
@@ -228,8 +286,9 @@ try {
     .click();
   await page.getByText(/Google 模型目录暂不可用/).waitFor();
   assert.equal(
-    (await page.evaluate(() => window.fixture.snapshot().profiles)).length,
-    3,
+    await group.getByTestId("model-setup-row").count(),
+    5,
+    "failure retains previously rendered choices",
   );
   await section.getByRole("button", { name: "服务", exact: true }).click();
   const vertex = page.locator(
@@ -290,14 +349,11 @@ try {
   await savedVertex
     .getByText("资源项目 ID: fixture-project · 位置: global")
     .waitFor();
-  await page
-    .locator('[data-service="service-1"]')
-    .getByRole("button", { name: "查看模型" })
-    .click();
-  const vg = page
-    .locator(".model-visibility-group")
-    .filter({ hasText: "Vertex fixture" });
-  assert.equal(await vg.getByRole("button", { name: /刷新模型/ }).count(), 0);
+  const vg = await openEmptyDirectoryAndRefresh(
+    savedVertex,
+    "service-1",
+    "Vertex fixture",
+  );
   assert.equal(
     await vg.getByRole("button", { name: "添加模型", exact: true }).count(),
     1,
@@ -401,11 +457,11 @@ try {
   );
   const savedKey = page.locator('[data-service="service-2"]');
   await savedKey.getByText("API Key", { exact: true }).waitFor();
-  await savedKey.getByRole("button", { name: "查看模型" }).click();
-  const kg = page
-    .locator(".model-visibility-group")
-    .filter({ hasText: "Vertex Key fixture" });
-  assert.equal(await kg.getByRole("button", { name: /刷新模型/ }).count(), 0);
+  const kg = await openEmptyDirectoryAndRefresh(
+    savedKey,
+    "service-2",
+    "Vertex Key fixture",
+  );
   await kg
     .getByRole("button", { name: "添加模型", exact: true })
     .first()
@@ -503,6 +559,19 @@ try {
     ["service-0"],
     "disconnect preserves Developer profiles",
   );
+  const openai = page.locator(
+    '[data-testid="model-provider-row"][data-backend="openai_sdk"]',
+  );
+  await openai.getByRole("button", { name: "连接", exact: true }).click();
+  await openai.getByLabel("接入名称").fill("OpenAI fixture");
+  const beforeOpenai = (await calls()).length;
+  await openai.getByTestId("model-service-save").click();
+  assert.equal((await calls()).length, beforeOpenai + 1);
+  await openEmptyDirectoryAndRefresh(
+    page.locator('[data-service="service-3"]'),
+    "service-3",
+    "OpenAI fixture",
+  );
   await page.evaluate(() => window.renderFixture("service-0"));
   await page
     .locator('[data-service="service-0"]')
@@ -534,7 +603,7 @@ try {
   );
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: headless Google service/save/native model/reference/manual/directory failure/ADC+Key create/keep/replace/clear/mode identity/exact service disconnect/locales/narrow; bridge fixture, no vendor requests",
+    "PASS: headless OpenAI SDK, Developer, Vertex ADC and Key share zero-model navigation, five-model refresh and ordinary configured card; failed refresh retains models; Google auth forms, manual ID, disconnect, locales and narrow; bridge fixture, no vendor requests",
   );
 } finally {
   await browser.close();

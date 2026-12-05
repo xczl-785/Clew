@@ -1632,9 +1632,6 @@ export function ModelManagement({
     const custom = service?.backend === "custom",
       ready = !!service && connected(service),
       account = service?.authKind === "account";
-    const isGoogle =
-      (service?.backend ?? provider?.backend) === "gemini_developer" ||
-      (service?.backend ?? provider?.backend) === "google_vertex";
     const condition = service && serviceCondition(service);
     const title = service
       ? serviceName(service, snapshot!.providers)
@@ -1728,8 +1725,8 @@ export function ModelManagement({
         !custom &&
         !account &&
         service.visible !== false &&
-        (isGoogle || !count) &&
-        (isGoogle || !catalogError) &&
+        !count &&
+        !catalogError &&
         !service.catalogLoading ? (
           <div className="model-service-note">
             <button

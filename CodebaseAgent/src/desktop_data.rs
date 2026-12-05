@@ -1319,7 +1319,7 @@ fn available(doc: &ConfigFile, id: &str) -> bool {
                 .models
                 .services
                 .get(&p.service)
-                .is_some_and(|s| s.visible)
+                .is_some_and(|s| s.visible && s.catalog_choice_available(p))
     })
 }
 #[derive(Clone, Copy, Serialize)]
@@ -1655,8 +1655,10 @@ fn view_profiles(
         .map_err(|_| "settings_unavailable")?;
     let mut catalogs = BTreeMap::new();
     let service_labels = doc.models.service_labels();
-    let profiles = crate::model_catalog::google_reference::ordered_profiles(&doc.models)
-        .into_iter()
+    let profiles = doc
+        .models
+        .profiles
+        .iter()
         .filter(|(id, _)| include_hidden || available(doc, id))
         .map(|(id, p)| {
             let service = &doc.models.services[&p.service];
@@ -1985,6 +1987,7 @@ mod reasoning_tests {
             auth_source: service.auth.clone(),
             auth: ModelAuth::None,
             accounts_root: None,
+            vertex: None,
         };
         let models = crate::model_catalog::parse(&json!({"data":[
             {"id":"account-model","effort":{"supported_levels":["high","xhigh"],"default_level":"high"}},

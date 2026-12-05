@@ -530,7 +530,10 @@ impl ModelManagement {
             .accepted
             .as_ref()
             .and_then(|doc| doc.models.profiles.get(&profile).map(|p| (doc, p)))
-            .is_some_and(|(doc, p)| p.visible && doc.models.services[&p.service].visible)
+            .is_some_and(|(doc, p)| {
+                let service = &doc.models.services[&p.service];
+                p.visible && service.visible && service.catalog_choice_available(p)
+            })
         {
             return Err("invalid_profile");
         }
@@ -560,6 +563,9 @@ impl ModelManagement {
             .profiles
             .get(&choice.profile)
             .ok_or_else(messages::management_choice_removed)?;
+        if !document.models.services[&profile.service].catalog_choice_available(profile) {
+            return Err(messages::management_choice_removed().into());
+        }
         let metadata = self.metadata(&choice.profile, &SystemCredentials);
         if let Some(error) = metadata.refusal_for(&profile.protocol) {
             return Err(error.into());
@@ -855,9 +861,7 @@ impl ModelManagement {
         }
         if let Some(document) = &self.accepted {
             let service_labels = document.models.service_labels();
-            for (id, profile) in
-                crate::model_catalog::google_reference::ordered_profiles(&document.models)
-            {
+            for (id, profile) in &document.models.profiles {
                 let service = &document.models.services[&profile.service];
                 let (service_error, record) = &access[&profile.service];
                 let actual = record.and_then(|record| {
@@ -899,7 +903,9 @@ impl ModelManagement {
                     ),
                     capacity: crate::model_budget::capacity(service, &profile.model, actual),
                     id: id.clone(),
-                    visible: profile.visible && service.visible,
+                    visible: profile.visible
+                        && service.visible
+                        && service.catalog_choice_available(profile),
                     label: profile.label(id).to_owned(),
                     service_label: service_labels[profile.service.as_str()].clone(),
                     service_id: profile.service.clone(),
@@ -917,7 +923,7 @@ impl ModelManagement {
                                 .position(|candidate| candidate.id == model.id)
                         })
                     } else {
-                        crate::model_catalog::google_reference::rank(id, &profile.model)
+                        None
                     },
                     protocol: profile.protocol.clone(),
                     working_reasoning,
@@ -1143,7 +1149,8 @@ impl ModelManagement {
                         credentials,
                     )?;
                 } else {
-                    let fixed_sdk = service.service.backend.provider().is_some();
+                    let fixed_sdk = service.service.backend.provider().is_some()
+                        || service.service.backend.is_google();
                     let id = self.save_service(service, credentials)?;
                     // Fixed SDKs retain their existing background discovery.
                     // A custom service can be saved without a model or a request.
@@ -1337,12 +1344,6 @@ impl ModelManagement {
                         messages::management_service_removed(),
                     )
                 })?;
-                if service.backend == crate::app_config::ServiceBackend::GoogleVertex {
-                    return Err(ManagementError::failure(
-                        ManagementErrorKind::InvalidConfiguration,
-                        crate::model_catalog::vertex_catalog_unavailable().text,
-                    ));
-                }
                 if service.backend == crate::app_config::ServiceBackend::ChatgptSiwc {
                     self.store.ensure_writable()?;
                 }
@@ -2685,7 +2686,14 @@ impl ModelManagement {
                 wait_notice_seconds: 30,
                 request_deadline_seconds: 300,
             };
-            let id = fresh_id("model", document.models.profiles.keys());
+            // Preserve the stable IDs used by previously selected virtual
+            // Google choices when the genuine directory now supplies that model.
+            let legacy_id = settings.backend.is_google().then(|| {
+                crate::model_catalog::google_reference::legacy_profile_id(service, &model.id)
+            });
+            let id = legacy_id
+                .filter(|id| !document.models.profiles.contains_key(id))
+                .unwrap_or_else(|| fresh_id("model", document.models.profiles.keys()));
             document.models.profiles.insert(id, profile);
         }
         if document.models.profiles != before {
@@ -2721,7 +2729,7 @@ fn fresh_id<'a>(prefix: &str, ids: impl Iterator<Item = &'a String>) -> String {
 mod tests {
 
     #[test]
-    fn google_service_save_is_local_and_never_launches_catalog_or_probe() {
+    fn google_service_form_can_save_outside_the_tui_without_network_or_probe() {
         let fixture = Fixture::new(Some("{}"));
         let mut manager = fixture.management();
         let credentials = FakeCredentials::default();
@@ -2756,7 +2764,7 @@ mod tests {
         assert!(manager.draft_probe.is_none());
         let doc = manager.document().unwrap();
         assert_eq!(doc.models.services.len(), 1);
-        assert_eq!(doc.models.profiles.len(), 3);
+        assert!(doc.models.profiles.is_empty());
         assert!(doc.models.default_profile.is_none());
         assert_eq!(credentials.0.borrow().len(), 1);
         let service_id = doc.models.services.keys().next().unwrap().clone();
@@ -2806,13 +2814,13 @@ mod tests {
             )
             .unwrap();
         assert!(manager.catalog_job.is_none() && manager.background_catalogs.is_empty());
-        assert_eq!(manager.document().unwrap().models.profiles.len(), 3);
+        assert_eq!(manager.document().unwrap().models.profiles.len(), 1);
         assert!(manager.document().unwrap().models.default_profile.is_none());
         let cold = fixture.management();
         assert_eq!(cold.document().unwrap().models.services.len(), 1);
     }
     #[test]
-    fn developer_directory_adds_a_runnable_choice_without_replacing_reference_or_manual_rows() {
+    fn developer_directory_adds_a_runnable_choice_without_replacing_manual_rows() {
         let fixture = Fixture::new(Some(
             r#"{"models":{"services":{"google":{"backend":"gemini_developer","auth":{"type":"bearer_env","variable":"SYNTHETIC_GEMINI"}}},"default_profile":"chosen","profiles":{"chosen":{"service":"google","model":"gemini-3.8-flash","display_name":"My Flash","visible":false,"protocol":"gemini_generate_content","reasoning":{"mode":"service_default"},"context_window_tokens":64000,"max_output_tokens":4096,"output_reserve_tokens":4096,"compact_threshold_tokens":48000}}}}"#,
         ));
@@ -2826,7 +2834,7 @@ mod tests {
             .populate_sdk_profiles("google", &models, "fixture-scope")
             .unwrap();
         let after = manager.document().unwrap();
-        assert_eq!(after.models.profiles.len(), 4);
+        assert_eq!(after.models.profiles.len(), 2);
         assert_eq!(after.models.default_profile.as_deref(), Some("chosen"));
         assert!(before.models.profiles["chosen"] == after.models.profiles["chosen"]);
         let (id, row) = after
@@ -2893,11 +2901,6 @@ mod tests {
         assert!(document.models.default_profile.is_none());
         let (profile_id, profile) = document.models.profiles.iter().next().unwrap();
         let id = profile.service.clone();
-        assert!(
-            manager
-                .execute_with_credentials(Command::DiscoverService(id.clone()), &credentials)
-                .is_err()
-        );
         assert!(manager.catalog_job.is_none() && manager.background_catalogs.is_empty());
         assert!(manager.draft_probe.is_none());
         assert!(credentials.0.borrow().is_empty());
@@ -2932,6 +2935,123 @@ mod tests {
             .location = "us-central1".into();
         restarted.save_document(&document).unwrap();
         assert!(restarted.selection(None).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn vertex_key_tui_save_runs_the_common_catalog_job_and_keeps_default() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let credentials = FakeCredentials::default();
+        let before = manager.document().unwrap().models.default_profile;
+        let service: ServiceSettings = serde_json::from_value(serde_json::json!({
+            "backend":"google_vertex","auth":{"type":"local_credential","reference":"draft"}
+        }))
+        .unwrap();
+        manager
+            .execute_with_credentials(
+                Command::SaveProvider(Box::new(ProviderEdit {
+                    service: ServiceEdit {
+                        expected_version: manager.snapshot.version(),
+                        id: None,
+                        service,
+                        secret: Some("fake-tui-key".into()),
+                        confirm_shared: false,
+                    },
+                    model: None,
+                })),
+                &credentials,
+            )
+            .unwrap();
+        assert_eq!(manager.background_catalogs.len(), 1);
+        let id = manager.background_catalogs[0].service.clone();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while !manager.collect_catalog_with_credentials(&credentials) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let view = manager.view_with_credentials(&credentials);
+        assert!(
+            view.rows
+                .iter()
+                .filter(|row| row.service_id == id && row.visible)
+                .count()
+                > 3
+        );
+        assert_eq!(manager.document().unwrap().models.default_profile, before);
+        let reloaded = fixture.management();
+        assert_eq!(
+            reloaded.document().unwrap().models.profiles,
+            manager.document().unwrap().models.profiles
+        );
+        assert!(
+            reloaded.memory.catalogs[&id]
+                .updated_at_unix_seconds
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn vertex_adc_region_change_rejects_late_result_and_does_not_offer_old_region_catalog_choice() {
+        let fixture = Fixture::new(Some(
+            r#"{"models":{"services":{"adc":{"backend":"google_vertex","auth":{"type":"google_adc"},"vertex":{"project":"fixture-project","location":"global"}}}}}"#,
+        ));
+        let mut manager = fixture.management();
+        let credentials = FakeCredentials::default();
+        let models =
+            |id| crate::model_catalog::parse(&serde_json::json!({"data":[{"id":id}]})).unwrap();
+        let service = manager.document().unwrap().models.services["adc"].clone();
+        let scope = crate::model_catalog::CatalogScope::of(&service, &credentials).unwrap();
+        let scope_id = manager
+            .memory
+            .catalog_scope(manager.store.path(), "adc", &scope);
+        manager
+            .populate_sdk_profiles("adc", &models("gemini-3.1-pro-preview"), &scope_id)
+            .unwrap();
+        let mut updated = manager.document().unwrap();
+        let id = updated.models.profiles.keys().next().unwrap().clone();
+        updated.models.default_profile = Some(id.clone());
+        manager.save_document(&updated).unwrap();
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        manager.catalog_job = Some(CatalogJob {
+            span: tracing::Span::current(),
+            populate: true,
+            service: "adc".into(),
+            version: manager.snapshot.version(),
+            scope,
+            cancellation: TurnCancellation::new(),
+            receiver,
+        });
+        updated
+            .models
+            .services
+            .get_mut("adc")
+            .unwrap()
+            .vertex
+            .as_mut()
+            .unwrap()
+            .location = "eu".into();
+        manager.save_document(&updated).unwrap();
+        sender.send(Ok(models("late-global-result"))).unwrap();
+        assert!(manager.collect_catalog_with_credentials(&credentials));
+        assert!(manager.catalog_errors.contains_key("adc"));
+        assert!(!manager.memory.catalogs.contains_key("adc"));
+        let current = manager.document().unwrap();
+        assert_eq!(current.models.profiles.len(), 1);
+        assert_eq!(current.models.default_profile.as_ref(), Some(&id));
+        assert!(
+            manager
+                .view_with_credentials(&credentials)
+                .rows
+                .iter()
+                .all(|row| row.id != id || !row.visible)
+        );
+        assert_eq!(manager.selection(None).unwrap().unwrap().profile_name, id);
+        let provider = &updated.models.services["adc"];
+        let mut explicit = current.models.profiles[&id].clone();
+        explicit.automatic_context_scope = None;
+        assert!(provider.catalog_choice_available(&explicit));
     }
 
     #[test]

@@ -209,7 +209,7 @@ fn providers() -> Vec<Value> {
                 _ => backend.provider().map_or("", |provider| provider.endpoint()),
             },
             "authKind":if backend == GoogleVertex { "google_adc" } else { "key" },
-            "catalogAvailable":backend != GoogleVertex,
+            "catalogAvailable":true,
             "protocols":protocols,
         })
     })
@@ -219,6 +219,7 @@ fn providers() -> Vec<Value> {
 fn snapshot(store: &ConfigStore, state: &ConfigSnapshot) -> Reply {
     let configured = state.document.as_ref().ok();
     let credentials = credential_statuses(state, store);
+    let metadata = configured.and_then(|doc| super::desktop_model_memory(doc, store));
     let services = configured.map(|doc| {
         let labels = doc.models.service_labels();
         doc.models.services.iter().map(|(id,service)|{
@@ -242,20 +243,29 @@ fn snapshot(store: &ConfigStore, state: &ConfigSnapshot) -> Reply {
                 "baseUrl":if safe_endpoint { endpoint } else { "" },
                 "probeAvailable":safe_endpoint && service.backend != ServiceBackend::ChatgptSiwc && !service.backend.is_google(),
                 "vertex":service.vertex,
-                "catalogAvailable":service.backend != ServiceBackend::GoogleVertex,
+                "catalogAvailable":safe_endpoint,
+                "catalogSource":match (service.backend, &service.auth) {
+                    (ServiceBackend::GoogleVertex, Authentication::GoogleAdc) => "vertex_publisher",
+                    (ServiceBackend::GoogleVertex, _) => "bundled_reference",
+                    _ => "endpoint",
+                },
                 "visible":service.visible,
                 "authKind":auth_kind(&service.auth),
                 "credentialStatus":credential_status,
                 "connected":connected,
                 "catalogError":null,
-                "catalogAt":null,
+                "catalogAt":catalog_time(metadata.as_ref().and_then(|memory| {
+                    // Only scope SDK cache entries when a cached record exists.
+                    // Key-reference and ADC replay never exchange a token here.
+                    super::scoped_desktop_catalog(store, memory, id, service, &SystemCredentials)?
+                        .updated_at_unix_seconds
+                })),
                 "reasoningDialect":service.reasoning.as_ref().map(|d|d.dialect),
                 "reasoningLevels":service.reasoning.as_ref().map_or(&[][..],|d|d.supported_levels.as_slice()),
             })
         }).collect::<Vec<_>>()
     }).unwrap_or_default();
-    let mut result = if let Some(doc) = configured {
-        let metadata = super::desktop_model_memory(doc, store);
+    let mut result = if configured.is_some() {
         view_profiles(
             state,
             store,
@@ -279,6 +289,13 @@ fn snapshot(store: &ConfigStore, state: &ConfigSnapshot) -> Reply {
     result["services"] = json!(services);
     result["providers"] = json!(providers());
     Ok(result)
+}
+
+fn catalog_time(updated: Option<u64>) -> Option<String> {
+    updated
+        .and_then(|seconds| i64::try_from(seconds).ok())
+        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+        .map(|time| time.to_rfc3339())
 }
 
 pub(super) fn inspect(root: &LocalDataRoot, repo: Option<&Path>) -> Reply {
@@ -777,9 +794,6 @@ pub(super) async fn service_action(
     }
     let custom = service.backend.is_custom();
     if matches!(action, ServiceAction::Refresh) {
-        if service.backend == ServiceBackend::GoogleVertex {
-            return Err(crate::model_catalog::vertex_catalog_unavailable().code);
-        }
         if !eligible_destination(service.effective_url()) {
             return Err("probe_destination");
         }
@@ -872,12 +886,9 @@ pub(super) async fn service_action(
                     .collect::<Vec<_>>()
             );
         }
-        service["catalogAt"] = json!(
-            catalog_at
-                .and_then(|seconds| i64::try_from(seconds).ok())
-                .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
-                .map(|time| time.to_rfc3339())
-        );
+        if let Some(time) = catalog_time(catalog_at) {
+            service["catalogAt"] = json!(time);
+        }
     }
     Ok(reply)
 }

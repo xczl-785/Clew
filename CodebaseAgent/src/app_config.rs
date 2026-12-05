@@ -253,6 +253,19 @@ impl ServiceSettings {
                 != matches!(proposed.auth, Authentication::GoogleAdc))
     }
 
+    /// A previously discovered regional choice remains saved, but an exact
+    /// documented region mismatch is not offered as a fresh catalog pick.
+    /// Explicitly configured IDs and an existing working/default choice stay.
+    pub(crate) fn catalog_choice_available(&self, profile: &ProfileSettings) -> bool {
+        profile.automatic_context_scope.is_none()
+            || !self.vertex.as_ref().is_some_and(|route| {
+                crate::model_catalog::vertex_catalog::advertised_location(
+                    &profile.model,
+                    &route.location,
+                ) == Some(false)
+            })
+    }
+
     pub fn resolve_auth_text(
         &self,
         credentials: &impl crate::credentials::CredentialStore,
@@ -460,6 +473,7 @@ impl ResolvedModel {
             auth_source: self.service.auth.clone(),
             auth: auth.clone(),
             accounts_root: None,
+            vertex: None,
         };
         memory.image_input_for_scope(source, self, &scope)
     }
@@ -830,9 +844,8 @@ impl AppConfig {
         Self::parse_text(contents).map_err(english)
     }
     pub(crate) fn parse_text(contents: &str) -> Result<Self, Text> {
-        let mut file: ConfigFile = serde_json::from_str(contents)
+        let file: ConfigFile = serde_json::from_str(contents)
             .map_err(|error| Text::from(messages::config_json_invalid(error.to_string())))?;
-        crate::model_catalog::google_reference::expand(&mut file.models);
         file.mcp.validate().map_err(|error| {
             Text::from(format!(
                 "Invalid MCP server configuration ({})",

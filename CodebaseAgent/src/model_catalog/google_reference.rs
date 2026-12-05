@@ -1,6 +1,6 @@
-//! Bundled, offline starting choices for native Google text/tool conversations.
-//! See docs/capabilities/evidence/gemini-native.md for versioned sources and
-//! maintenance. These are not discovery, entitlements or a manual-ID allowlist.
+//! Compatibility for old persisted Google working choices and their documented
+//! capacity. This is not a model directory; current candidate membership is
+//! owned by the normal CatalogJob.
 
 use crate::app_config::{
     Authentication, BudgetMode, ModelSettings, ProfileSettings, ServiceBackend, ServiceSettings,
@@ -105,17 +105,30 @@ pub(crate) fn capacity(service: &ServiceSettings, id: &str) -> Option<(u64, u64,
 
 const PREFIX: &str = "google-ref-";
 
-pub(crate) fn rank(profile_id: &str, model_id: &str) -> Option<usize> {
-    reference_id(profile_id)
-        .then(|| MODELS.iter().position(|model| model.id == model_id))
-        .flatten()
+pub(crate) fn legacy_profile_id(service_id: &str, model: &str) -> String {
+    let hash = ring::digest::digest(
+        &ring::digest::SHA256,
+        format!("{service_id}\0{model}").as_bytes(),
+    );
+    format!(
+        "{PREFIX}{}",
+        hash.as_ref()[..16]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    )
 }
 
-pub(crate) fn reference_id(id: &str) -> bool {
+pub(crate) fn legacy_choice(id: &str) -> bool {
     id.starts_with(PREFIX)
 }
 
-pub(crate) fn expand(models: &mut ModelSettings) {
+/// Only the opaque ID already selected by the user is recoverable from the
+/// old virtual rows. Never inject the remaining legacy choices on a read.
+pub(crate) fn restore_last(models: &mut ModelSettings, selected: &str) {
+    if models.profiles.contains_key(selected) {
+        return;
+    }
     for (service_id, service) in &models.services {
         if !service.backend.is_google() {
             continue;
@@ -129,23 +142,13 @@ pub(crate) fn expand(models: &mut ModelSettings) {
             {
                 continue;
             }
-            let hash = ring::digest::digest(
-                &ring::digest::SHA256,
-                format!("{service_id}\0{}", model.id).as_bytes(),
-            );
-            let key = format!(
-                "{PREFIX}{}",
-                hash.as_ref()[..16]
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect::<String>(),
-            );
+            if legacy_profile_id(service_id, model.id) != selected {
+                continue;
+            }
             let output = 8192.min(MAX_OUTPUT);
-            // A manual profile, even if hidden, always wins. A bundled choice
-            // resolves through the same auth and generation path as a manual ID.
             models
                 .profiles
-                .entry(key)
+                .entry(selected.to_owned())
                 .or_insert_with(|| ProfileSettings {
                     visible: true,
                     display_name: Some(model.label.into()),
@@ -167,32 +170,7 @@ pub(crate) fn expand(models: &mut ModelSettings) {
                     wait_notice_seconds: 30,
                     request_deadline_seconds: 300,
                 });
+            return;
         }
     }
-}
-
-/// Retain each service's and every explicit profile's position. Replace only
-/// the bundled slots of one service with the same choices in reference order.
-pub(crate) fn ordered_profiles(models: &ModelSettings) -> Vec<(&String, &ProfileSettings)> {
-    let mut rows = models.profiles.iter().collect::<Vec<_>>();
-    let mut slots = std::collections::BTreeMap::<&str, Vec<(usize, usize)>>::new();
-    for (index, (id, profile)) in rows.iter().enumerate() {
-        if let Some(rank) = rank(id, &profile.model) {
-            slots
-                .entry(&profile.service)
-                .or_default()
-                .push((index, rank));
-        }
-    }
-    for positions in slots.values() {
-        let mut ordered = positions
-            .iter()
-            .map(|&(index, rank)| (rank, rows[index]))
-            .collect::<Vec<_>>();
-        ordered.sort_by_key(|&(rank, _)| rank);
-        for ((index, _), (_, row)) in positions.iter().zip(ordered) {
-            rows[*index] = row;
-        }
-    }
-    rows
 }

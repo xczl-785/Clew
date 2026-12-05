@@ -125,8 +125,9 @@ Kimi/MiniMax使用已文档化的动态目录；GLM官方标准地址采用三�
 - `gemini_developer` 是独立固定接入，使用官方 Gemini Developer API 与原生 `gemini_generate_content`，不通过 Custom 或其他 SDK 地址发送 Key。Key 使用既有受保护凭据或明确的环境来源；不把地址和协议留给表单覆盖。
 - `google_vertex` 使用同一个 `gemini_generate_content`，创建时选择 Google ADC 或 API Key，认证方式不在已存接入内切换。ADC 配置精确项目及位置，SDK 取标准 ADC；配置或模型选择不取令牌，开始采样才初始化，轮内固定身份，SDK 可续期，空闲不保活。ADC 项目路由与 quota header 分离，不在断开时删除操作系统 ADC 或撤销云账号。
 - Vertex API Key 是 Cloud Console 标准项目内绑定服务账号的授权 Key。模型走 Vertex 官方全球 publisher 路径并使用敏感 `x-goog-api-key` 请求头，不带 project/location、Bearer 或 Key 查询参数。Key 使用现有受保护凭据或配置内显式环境来源；从不退回 ADC、Gemini Developer 或另一个 Key。更换 Key 保留同一接入 ID，下一轮采用新身份，不复用旧签名。
-- 保存、重开设置、打开选择器与选择模型不联网探测。三种 Google 接入保存后，GUI 原工作模型选择器和 TUI `/models` 直接提供按原生文本/函数协议与路由匹配的随版模型；现存服务无需重新保存。离线参考不写配置、不自动选用、不更改默认，原有同接入同 ID 的显式 profile（含隐藏项）优先；显式编辑/设为默认才持久化相应配置。仍可手填实际模型 ID。
-- 明确选择「刷新」才查 Developer 模型目录；真实返回的 GenerateContent 候选按现有同步规则加入同一接入，不重复或覆盖既有手动设定。目录返回的方法不代表账号或项目授权、图片或完整函数工具能力；失败保留既有模型。Vertex Key/ADC 不做目录或权限查询。随版参考版本和维护见[来源与证据](../capabilities/evidence/gemini-native.md#随版模型与维护)。
+- Google 接入与其他固定 SDK 共用服务、目录与选型生命周期。桌面保存连接、重开设置、打开下拉、选择模型都不发远端请求；桌面在原「模型」页刷新，TUI 保存接入后沿原后台发现、可用 F5 重试。目录更新不会改默认或当前选择，也不会发一轮推理来验证每个模型。采用已接受的配置和缓存；同一接入下已有模型及其手填名称、设置与隐藏状态优先。
+- Gemini Developer 以现有 Key 分页查询官方 Models API，仅采用返回支持 GenerateContent 的候选。Vertex ADC 使用标准 OAuth 分页查询官方 Google publisher 目录，再按有公开证据的原生文本/调用协议与精确位置筛选；它不是项目权限或完整 Model Garden 枚举。匹配指定项目、位置和本地 ADC 来源的结果才能接纳；不可从本地识别的标准链不沿用另一进程的目录资料。Vertex Key 使用版本化随应用分发的 Google 官方公开资料，刷新读取这一份目录，不读取、发送 Key 或检查项目权限。维护及版本见[目录来源](../capabilities/evidence/google-vertex-key-catalog-source.md)。
+- 目录暂时失败保留已保存模型和同范围成功记录，旧范围迟到结果不能覆盖新范围。已知与新 Vertex 区域不相容的目录派生模型不再提供为新候选，但仍保留设置、明确的默认及正在用的选择。手填实际模型 ID 保持可用入口。不按模型名称猜测工具、图片或思考能力。
 - 第一次普通提问才验证实际可用性；拒绝只投影已知结构原因，不用上游正文解释给用户。断开沿稳定接入 ID 删除本地绑定及其模型和偏好，不清其他接入、历史或共享云凭据。
 
 ## ChatGPT账号接入（SIWC）

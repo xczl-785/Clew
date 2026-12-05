@@ -5,6 +5,7 @@ use crate::credentials::CredentialStore;
 pub(crate) use crate::model_facts::{
     CatalogField, CatalogModel, FieldIssue, FieldIssueKind, MAX_FIELD_ISSUES, add_issue,
 };
+use codebase_agent::VertexAdcCredentials;
 use codebase_agent::i18n::{Text, messages};
 use codebase_agent::{
     ModelAuth, ModelErrorKind, ModelFailureFacts, ModelTransportKind, TurnCancellation,
@@ -18,22 +19,37 @@ pub(crate) struct CatalogScope {
     pub auth_source: Authentication,
     pub auth: ModelAuth,
     pub accounts_root: Option<std::path::PathBuf>,
+    pub vertex: Option<(crate::app_config::VertexSettings, String)>,
 }
 impl CatalogScope {
     pub fn of(service: &ServiceSettings, credentials: &impl CredentialStore) -> Result<Self, Text> {
-        if service.backend == ServiceBackend::GoogleVertex {
-            return Err(vertex_catalog_unavailable().text);
-        }
+        let vertex = if service.auth == Authentication::GoogleAdc {
+            let route = service
+                .vertex
+                .as_ref()
+                .ok_or_else(messages::catalog_invalid_url)?;
+            let adc = VertexAdcCredentials::prepare_standard()
+                .map_err(|error| Text::from(error.code()))?;
+            Some((route.clone(), adc.catalog_source()))
+        } else {
+            None
+        };
         Ok(Self {
             backend: service.backend,
             endpoint: service.effective_url().to_owned(),
             auth_source: service.auth.clone(),
-            auth: if service.backend == ServiceBackend::ChatgptSiwc {
+            // Vertex Key's bundled directory is public, independent of the
+            // key value. Do not resolve the secret (or touch Keychain) for it.
+            auth: if matches!(
+                service.backend,
+                ServiceBackend::ChatgptSiwc | ServiceBackend::GoogleVertex
+            ) {
                 ModelAuth::None
             } else {
                 service.resolve_auth_text(credentials)?
             },
             accounts_root: None,
+            vertex,
         })
     }
     pub fn of_at(
@@ -48,14 +64,8 @@ impl CatalogScope {
         Ok(scope)
     }
 }
-pub(crate) fn vertex_catalog_unavailable() -> RequestFailure {
-    RequestFailure::new(
-        "Vertex uses official model references or an exact model ID; no project-entitlement catalog is queried",
-        "catalog_not_available",
-    )
-}
-
 pub(crate) mod google_reference;
+pub(crate) mod vertex_catalog;
 
 #[derive(Clone)]
 pub(crate) struct CatalogView {
@@ -536,17 +546,17 @@ async fn fetch_inner(
     desktop: bool,
 ) -> Result<Vec<CatalogModel>, RequestFailure> {
     let context = AccessContext::new(scope.backend, &scope.endpoint);
-    if scope.backend == ServiceBackend::GoogleVertex {
-        return Err(vertex_catalog_unavailable());
-    }
-    if scope.backend == ServiceBackend::GeminiDeveloper {
-        if scope.endpoint != "https://generativelanguage.googleapis.com/v1beta/" {
-            return Err(messages::catalog_invalid_url().into());
-        }
+    if scope.backend.is_google() {
         return tokio::select! { biased;
             () = cancellation.cancelled() => Err(messages::catalog_cancelled().into()),
-            result = tokio::time::timeout(Duration::from_secs(20), fetch_google_models(&scope.endpoint, &scope.auth)) =>
-                result.map_err(|_| RequestFailure::new("Google model list timed out; existing models are retained", "model_access_timeout"))?,
+            result = tokio::time::timeout(Duration::from_secs(20), async {
+                match scope.backend {
+                    ServiceBackend::GeminiDeveloper if scope.endpoint == "https://generativelanguage.googleapis.com/v1beta/" =>
+                        fetch_google_models(&scope.endpoint, &scope.auth).await,
+                    ServiceBackend::GoogleVertex => vertex_catalog::fetch(&scope).await,
+                    _ => Err(messages::catalog_invalid_url().into()),
+                }
+            }) => result.map_err(|_| RequestFailure::new("Google model list timed out; existing models are retained", "model_access_timeout"))?,
         };
     }
     if scope.backend == ServiceBackend::GlmSdk {
@@ -734,15 +744,32 @@ async fn fetch_google_models(
             "model_access_authentication",
         ));
     };
+    let url = reqwest::Url::parse(endpoint)
+        .and_then(|url| url.join("models"))
+        .map_err(|_| messages::catalog_invalid_url())?;
+    let mut key = reqwest::header::HeaderValue::from_str(key).map_err(|_| {
+        RequestFailure::new(
+            "Invalid Google authentication header",
+            "model_access_authentication",
+        )
+    })?;
+    key.set_sensitive(true);
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert("x-goog-api-key", key);
+    fetch_google_pages(url, headers, parse_google_models).await
+}
+
+async fn fetch_google_pages(
+    url: reqwest::Url,
+    headers: reqwest::header::HeaderMap,
+    parse_page: impl Fn(&Value) -> Result<Vec<CatalogModel>, Text>,
+) -> Result<Vec<CatalogModel>, RequestFailure> {
     let client = codebase_agent::http_client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(5))
         .read_timeout(Duration::from_secs(10))
         .build()
         .map_err(|_| messages::catalog_http_initialization())?;
-    let url = reqwest::Url::parse(endpoint)
-        .and_then(|url| url.join("models"))
-        .map_err(|_| messages::catalog_invalid_url())?;
     let mut models = Vec::new();
     let mut names = std::collections::HashSet::new();
     let mut tokens = std::collections::HashSet::new();
@@ -753,7 +780,7 @@ async fn fetch_google_models(
         if let Some(token) = &page_token {
             page_url.query_pairs_mut().append_pair("pageToken", token);
         }
-        let request = client.get(page_url).header("x-goog-api-key", key);
+        let request = client.get(page_url).headers(headers.clone());
         let mut response = request.send().await.map_err(|e| {
             RequestFailure::model(
                 "Google model list could not be read; existing models are retained",
@@ -811,7 +838,7 @@ async fn fetch_google_models(
                 "model_access_invalid_response",
             )
         })?;
-        for model in parse_google_models(&body).map_err(RequestFailure::from)? {
+        for model in parse_page(&body).map_err(RequestFailure::from)? {
             if !names.insert(model.id.clone()) {
                 return Err(messages::catalog_duplicate_id().into());
             }
@@ -918,6 +945,7 @@ mod tests {
             auth_source: Authentication::None,
             auth: ModelAuth::Bearer("fixture-only".into()),
             accounts_root: None,
+            vertex: None,
         };
         assert!(fetch(scope, TurnCancellation::new()).await.is_err());
     }
@@ -932,6 +960,7 @@ mod tests {
             auth_source: Authentication::None,
             auth: ModelAuth::None,
             accounts_root: None,
+            vertex: None,
         };
         let error = tokio::time::timeout(
             Duration::from_secs(1),
@@ -964,6 +993,7 @@ mod tests {
             auth_source: Authentication::None,
             auth: ModelAuth::None,
             accounts_root: None,
+            vertex: None,
         };
         let models = glm_reference_catalog(&scope);
         assert_eq!(
@@ -1057,6 +1087,7 @@ mod tests {
                 },
                 auth: ModelAuth::Bearer("fixture-go-key".to_owned()),
                 accounts_root: None,
+                vertex: None,
             },
             TurnCancellation::new(),
         )
@@ -1321,6 +1352,7 @@ mod tests {
                     auth_source: Authentication::None,
                     auth: ModelAuth::None,
                     accounts_root: None,
+                    vertex: None,
                 },
                 TurnCancellation::new(),
             )
@@ -1392,6 +1424,7 @@ mod tests {
             },
             auth: ModelAuth::Bearer("fake-catalog-key".to_owned()),
             accounts_root: None,
+            vertex: None,
         };
         let models = fetch(scope, TurnCancellation::new()).await.unwrap();
         assert_eq!(models[0].id, "only-id");

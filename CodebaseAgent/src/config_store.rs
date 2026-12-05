@@ -403,7 +403,24 @@ impl ConfigStore {
     pub fn load_unobserved(&self) -> Result<ConfigSnapshot, Text> {
         let version = read_optional(&self.path)
             .map_err(|_| messages::diagnostics_config_read(self.path.display().to_string()))?;
-        let document = decode(version.as_deref().unwrap_or(b"{}"));
+        let mut document = decode(version.as_deref().unwrap_or(b"{}"));
+        if let Ok(document) = &mut document
+            && document
+                .models
+                .services
+                .values()
+                .any(|service| service.backend.is_google())
+            && let Some(last) = self
+                .read_desktop_file(".model-state.json", 8 * 1024 * 1024)
+                .and_then(|state| crate::model_memory::ModelMemory::decode(&state).ok())
+                .and_then(|memory| memory.last_selection)
+                .filter(|last| crate::model_catalog::google_reference::legacy_choice(&last.profile))
+        {
+            crate::model_catalog::google_reference::restore_last(
+                &mut document.models,
+                &last.profile,
+            );
+        }
         Ok(ConfigSnapshot {
             version,
             document,
@@ -426,11 +443,7 @@ impl ConfigStore {
     ) -> Result<ConfigSnapshot, ConfigStoreError> {
         AppConfig::from_document_text(document)
             .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::InvalidConfiguration))?;
-        // Only a user edit/explicit default turns a bundled choice into a
-        // saved profile. Unrelated saves do not freeze the bundled catalog or
-        // accidentally retain choices for the previous Vertex location.
-        let document = without_unchanged_google_references(base, document);
-        self.commit(base, migration::encode_save(base, &document)?)
+        self.commit(base, migration::encode_save(base, document)?)
     }
 
     pub fn restore(&self, base: &ConfigSnapshot) -> Result<ConfigSnapshot, ConfigStoreError> {
@@ -677,38 +690,11 @@ fn rollback_credentials(
 
 fn decode(bytes: &[u8]) -> Result<ConfigFile, Text> {
     // Serde's unknown-field text can include user input; expose location but never echo JSON content.
-    let mut document: ConfigFile = serde_json::from_slice(bytes).map_err(|error| {
+    let document: ConfigFile = serde_json::from_slice(bytes).map_err(|error| {
         messages::diagnostics_config_structure(error.column() as u64, error.line() as u64)
     })?;
-    crate::model_catalog::google_reference::expand(&mut document.models);
     AppConfig::from_document_text(&document)?;
     Ok(document)
-}
-
-fn without_unchanged_google_references<'a>(
-    base: &ConfigSnapshot,
-    edited: &'a ConfigFile,
-) -> std::borrow::Cow<'a, ConfigFile> {
-    use std::borrow::Cow;
-    let is_reference = crate::model_catalog::google_reference::reference_id;
-    if !edited.models.profiles.keys().any(|id| is_reference(id)) {
-        return Cow::Borrowed(edited);
-    }
-    let Some((previous, original)) = base.document.as_ref().ok().zip(
-        base.version
-            .as_deref()
-            .and_then(|bytes| serde_json::from_slice::<ConfigFile>(bytes).ok()),
-    ) else {
-        return Cow::Borrowed(edited);
-    };
-    let mut persisted = edited.clone();
-    persisted.models.profiles.retain(|id, profile| {
-        !is_reference(id)
-            || edited.models.default_profile.as_ref() == Some(id)
-            || original.models.profiles.contains_key(id)
-            || previous.models.profiles.get(id) != Some(profile)
-    });
-    Cow::Owned(persisted)
 }
 
 fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, String> {

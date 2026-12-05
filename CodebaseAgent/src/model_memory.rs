@@ -181,6 +181,12 @@ impl ModelMemory {
             context.update(&(bytes.len() as u64).to_le_bytes());
             context.update(bytes);
         }
+        if let Some((route, source)) = &scope.vertex {
+            for value in [&route.project, &route.location, source] {
+                context.update(&(value.len() as u64).to_le_bytes());
+                context.update(value.as_bytes());
+            }
+        }
         match &scope.auth {
             ModelAuth::None => context.update(b"none"),
             ModelAuth::Bearer(key) => {
@@ -209,6 +215,7 @@ impl ModelMemory {
             auth_source: service.auth.clone(),
             auth: auth.clone(),
             accounts_root: None,
+            vertex: None,
         };
         let scope = self.catalog_scope(source, &model.service_id, &catalog);
         let mut identity = serde_json::json!([
