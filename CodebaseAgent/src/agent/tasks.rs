@@ -225,7 +225,8 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
             Self::Submitted { input, committed } => {
                 let history_index = agent.history.entries().len();
                 agent.record_turn_input(turn_id, input.clone())?;
-                user_images = UserTurnImages::new(history_index, input.images().to_vec());
+                user_images =
+                    UserTurnImages::new(history_index, input.id(), input.images().to_vec());
                 if let Some(committed) = committed {
                     committed(turn_id);
                 }
@@ -259,7 +260,8 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
                     content: input.content().into(),
                     attachments,
                 });
-                user_images = UserTurnImages::new(history_index, input.images().to_vec());
+                user_images =
+                    UserTurnImages::new(history_index, input.id(), input.images().to_vec());
                 if agent
                     .load_input_skills(
                         turn_id,

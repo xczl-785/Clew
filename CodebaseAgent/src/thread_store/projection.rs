@@ -26,7 +26,7 @@ pub(super) fn restore_history(
     let mut world_state_baseline = latest_world_state(&history);
     let mut submitted_images = Vec::<super::PreservedImageInput>::new();
 
-    for record in records {
+    for (index, record) in records.iter().enumerate() {
         super::images::validate_event(&record.event)?;
         if let ThreadEvent::ImageUserMessageSubmitted {
             content,
@@ -139,6 +139,67 @@ pub(super) fn restore_history(
                 }
                 active_turn = None;
                 pending.clear();
+            }
+            ThreadEvent::InputCompactionCheckpoint {
+                compacted_through_sequence,
+                summary,
+                model_context,
+                pending_collaboration,
+                skill_usage,
+                world_state,
+                preserved_inputs,
+            } => {
+                ensure_valid_checkpoint(record, *compacted_through_sequence, summary)?;
+                if origin.is_some()
+                    || preserved_inputs.is_empty()
+                    || !skill_usage.is_valid()
+                    || *model_context == Some(ModelContextTransition::PreSamplingDownshift)
+                {
+                    return Err(ThreadStoreError::InvalidRecord);
+                }
+                if responses_state_seen && model_context.is_none() {
+                    return Err(ThreadStoreError::ResponsesCompactionUnsupported);
+                }
+                if model_context.is_some() {
+                    let mut prefix = history.clone();
+                    replay_turn(
+                        &mut prefix,
+                        &pending,
+                        &mut call_ids,
+                        &mut next_call_id,
+                        false,
+                    )?;
+                    if prefix.has_pending_calls() {
+                        return Err(ThreadStoreError::IncompleteTurn);
+                    }
+                    responses_state_seen = false;
+                }
+                let users =
+                    super::compaction_provenance::resolve(&records[..index], preserved_inputs)?;
+                history.replace_with_compaction_summary_and_skills(
+                    summary.clone(),
+                    skill_usage.clone(),
+                );
+                world_state_baseline = world_state.clone();
+                if let Some(state) = world_state {
+                    let update = state.full_update();
+                    if !update.is_valid() {
+                        return Err(ThreadStoreError::InvalidRecord);
+                    }
+                    history.append_world_state(update);
+                }
+                append_retained_inputs(&mut history, users);
+                let mut ids = HashSet::new();
+                for message in pending_collaboration {
+                    if !message.is_valid() || !ids.insert(&message.id) {
+                        return Err(ThreadStoreError::InvalidRecord);
+                    }
+                    history.append_user_message(message.model_content());
+                }
+                pre_sampling = false;
+                pending.clear();
+                call_ids.clear();
+                next_call_id = 1;
             }
             ThreadEvent::ImageCompactionCheckpoint {
                 compacted_through_sequence,
@@ -272,7 +333,7 @@ pub(super) fn restore_history(
                 } else {
                     world_state_baseline = None;
                 }
-                append_pre_sampling_input(&mut history, retained);
+                append_retained_inputs(&mut history, retained);
                 if let ThreadEvent::WorldStateCompactionCheckpoint {
                     pending_collaboration,
                     ..
@@ -505,7 +566,8 @@ pub(super) fn project_display_details(
             }
             ThreadEvent::TurnCancelled => entries.push(ThreadDisplayEntry::TurnCancelled),
             ThreadEvent::Interrupted { .. } => entries.push(ThreadDisplayEntry::Interrupted),
-            ThreadEvent::ImageCompactionCheckpoint { .. }
+            ThreadEvent::InputCompactionCheckpoint { .. }
+            | ThreadEvent::ImageCompactionCheckpoint { .. }
             | ThreadEvent::WorldStateCompactionCheckpoint { .. }
             | ThreadEvent::CompactionCheckpoint { .. }
             | ThreadEvent::SkillsCompactionCheckpoint { .. }
@@ -680,10 +742,7 @@ pub(super) fn pre_sampling_input(
     Ok(retained)
 }
 
-pub(crate) fn append_pre_sampling_input(
-    history: &mut InMemoryHistory,
-    retained: Vec<HistoryEntry>,
-) {
+pub(crate) fn append_retained_inputs(history: &mut InMemoryHistory, retained: Vec<HistoryEntry>) {
     for entry in retained {
         match entry {
             HistoryEntry::UserMessage(content) => history.append_user_message(content),
@@ -694,7 +753,7 @@ pub(crate) fn append_pre_sampling_input(
                 history.append_user_message_with_images(content, attachments);
             }
             HistoryEntry::SkillContext(context) => history.append_skill_context(context),
-            _ => unreachable!("only pre-sampling input and skill contexts can be retained"),
+            _ => unreachable!("only validated user inputs or skill contexts can be retained"),
         }
     }
 }
@@ -866,6 +925,7 @@ fn replay_turn(
             | ThreadEvent::Interrupted { .. }
             | ThreadEvent::SkillsDiscoveryDirectory { .. }
             | ThreadEvent::SkillsCompactionCheckpoint { .. }
+            | ThreadEvent::InputCompactionCheckpoint { .. }
             | ThreadEvent::ImageCompactionCheckpoint { .. }
             | ThreadEvent::WorldStateCompactionCheckpoint { .. }
             | ThreadEvent::CompactionCheckpoint { .. }

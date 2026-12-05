@@ -7,15 +7,25 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub(super) struct UserTurnImages {
     history_index: usize,
+    input_id: String,
     images: Vec<PreparedUserImage>,
 }
 
 impl UserTurnImages {
-    pub(super) fn new(history_index: usize, images: Vec<PreparedUserImage>) -> Self {
+    pub(super) fn new(
+        history_index: usize,
+        input_id: &str,
+        images: Vec<PreparedUserImage>,
+    ) -> Self {
         Self {
             history_index,
+            input_id: input_id.to_owned(),
             images,
         }
+    }
+
+    pub(super) fn input_id(&self) -> &str {
+        &self.input_id
     }
 
     pub(super) fn attach(&self, request: ModelRequest) -> ModelRequest {

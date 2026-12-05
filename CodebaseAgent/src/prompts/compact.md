@@ -1,9 +1,9 @@
-You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the task.
+This is host context maintenance, not a user message or a request to change the task.
+Write a concise historical summary for continuation. Do not answer the user.
 
-Include:
-- Current progress and key decisions made
-- Important context, constraints, or user preferences
-- What remains to be done (clear next steps)
-- Any critical data, examples, or references needed to continue
+Keep these sources distinct:
+- What the user actually requested or constrained, only when supported by real earlier input.
+- Completed work, decisions, and observed results.
+- Remaining work, uncertainties, and useful references.
 
-Be concise, structured, and focused on helping the next LLM seamlessly continue the work.
+Do not attribute this internal summary request, an earlier summary, tool output or a collaborator's words to the user. Do not infer permission, pause, handoff or completion from the fact that compaction is happening. If intent is uncertain, say so. The continuation receives its own original user inputs separately.

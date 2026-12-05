@@ -458,7 +458,11 @@ impl Model for ResetModel {
         if let Some(reply) = self.reply.take() {
             return Ok(reply);
         }
-        assert_eq!(request.history().len(), 2);
+        assert_eq!(request.history().len(), 3);
+        assert_eq!(
+            request.history()[2],
+            HistoryEntry::UserMessage("read both".to_owned())
+        );
         assert_eq!(
             request.history()[0],
             HistoryEntry::CompactionSummary("local summary".to_owned())
@@ -510,7 +514,7 @@ async fn local_summary_explicitly_starts_new_context_and_continues_the_same_turn
     drop(agent);
     let recovered = JsonlThreadStore::open(case.0.join("thread.jsonl")).unwrap();
     let history = recovered.restored_history().entries();
-    assert_eq!(history.len(), 3);
+    assert_eq!(history.len(), 4);
     assert_eq!(
         history[0],
         HistoryEntry::CompactionSummary("local summary".to_owned())
@@ -521,6 +525,10 @@ async fn local_summary_explicitly_starts_new_context_and_continues_the_same_turn
     assert_eq!(*update, update.snapshot.full_update());
     assert_eq!(
         history[2],
+        HistoryEntry::UserMessage("read both".to_owned())
+    );
+    assert_eq!(
+        history[3],
         HistoryEntry::AssistantMessage("continued".to_owned())
     );
     let log = std::fs::read_to_string(case.0.join("thread.jsonl")).unwrap();
@@ -528,7 +536,7 @@ async fn local_summary_explicitly_starts_new_context_and_continues_the_same_turn
     let checkpoint: serde_json::Value = log
         .lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
-        .find(|record| record["event"] == "world_state_compaction_checkpoint")
+        .find(|record| record["event"] == "input_compaction_checkpoint")
         .unwrap();
     assert_eq!(
         checkpoint["world_state"],

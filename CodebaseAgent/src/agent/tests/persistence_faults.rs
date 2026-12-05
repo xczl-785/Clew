@@ -331,7 +331,10 @@ async fn mid_commit_checkpoint_failure_keeps_runtime_history_until_reopen() {
         } else {
             assert_eq!(
                 restored.restored_history().entries(),
-                &[HistoryEntry::CompactionSummary("replacement".to_owned())]
+                &[
+                    HistoryEntry::CompactionSummary("replacement".to_owned()),
+                    HistoryEntry::UserMessage("question".to_owned()),
+                ]
             );
         }
         let mut resumed = Agent::new(

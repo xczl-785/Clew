@@ -177,7 +177,9 @@ async fn deepseek_responses_tools_replay_exact_plaintext_state_and_host_roles() 
         assert!(body.get("store").is_none());
         assert_eq!(body["reasoning"]["effort"], "high");
         assert_eq!(body["input"][0]["role"], "system");
-        assert_eq!(body["input"][0]["content"], "previous facts");
+        let summary = body["input"][0]["content"].as_str().unwrap();
+        assert!(summary.contains("model-generated compaction summary"));
+        assert!(summary.ends_with("> previous facts"));
         assert_eq!(body["input"][1]["role"], "user");
         assert_eq!(body["input"][2]["role"], "system");
         assert_eq!(body["input"][2]["content"], host_update);

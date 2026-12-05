@@ -456,7 +456,35 @@ where
         if let Some(snapshot) = &world_state {
             replacement.push(HistoryEntry::WorldState(snapshot.full_update()));
         }
+        // Only the effective store has user provenance; prepared history also
+        // includes collaboration and host content using user-compatible carriers.
+        let mut retained_user_inputs = if initial_input_range.is_none() {
+            self.thread_store
+                .as_ref()
+                .map(|store| store.compaction_user_inputs())
+                .transpose()
+                .map_err(|error| {
+                    self.persistence_failed = true;
+                    TurnError::ThreadStore(error)
+                })?
+                .filter(|inputs| !inputs.references.is_empty())
+        } else {
+            None
+        };
         let mut moved_image = None;
+        if let Some(inputs) = &retained_user_inputs {
+            if let Some((old_index, _)) = &preserved_image {
+                let index = inputs
+                    .references
+                    .iter()
+                    .rposition(|reference| {
+                        reference.input_id.as_deref() == Some(user_images.input_id())
+                    })
+                    .ok_or(TurnError::ThreadStore(ThreadStoreError::InvalidRecord))?;
+                moved_image = Some((*old_index, replacement.len() + index));
+            }
+            replacement.extend(inputs.entries.iter().cloned());
+        }
         let retained_initial_input = initial_input_range.as_ref().map(|range| {
             if let Some((old_index, _)) = &preserved_image
                 && range.contains(old_index)
@@ -480,7 +508,8 @@ where
         );
         // For downshift the original durable input is already in the retained slice.
         // Ordinary compaction has no retained slice, and records a separate image tail.
-        let preserved_image = preserved_image.filter(|_| initial_input_range.is_none());
+        let preserved_image = preserved_image
+            .filter(|_| initial_input_range.is_none() && retained_user_inputs.is_none());
         if let Some((old_index, input)) = &preserved_image {
             moved_image = Some((*old_index, replacement.len()));
             replacement.push(HistoryEntry::UserMessageWithImages {
@@ -598,6 +627,7 @@ where
         } else {
             "summary_compaction"
         };
+        let uses_provenance = retained_user_inputs.is_some();
         let commit = match &retained_initial_input {
             Some(input) => thread_store.compact_downshift(
                 summary.clone(),
@@ -605,6 +635,14 @@ where
                 skill_usage.clone(),
                 world_state.clone(),
                 input.clone(),
+            ),
+            None if uses_provenance => thread_store.compact_with_user_inputs(
+                summary.clone(),
+                establishes_new_context,
+                pending_collaboration.clone(),
+                skill_usage.clone(),
+                world_state.clone(),
+                retained_user_inputs.take().expect("provenance replacement"),
             ),
             None => thread_store.compact_with_skills_world_state_and_images(
                 summary.clone(),
@@ -633,29 +671,41 @@ where
                 return Err(TurnError::ThreadStore(error));
             }
         };
-        self.history
-            .replace_with_compaction_summary_and_skills(summary, skill_usage);
+        if uses_provenance {
+            self.history = thread_store.restored_history().clone();
+            let pending_start = self.history.entries().len() - pending_collaboration.len();
+            if let Some(inbox) = &self.collaboration_inbox {
+                for (offset, message) in pending_collaboration.iter().enumerate() {
+                    inbox.recorded(&message.id, pending_start + offset);
+                }
+            }
+        }
+
         self.project_rules.install(
             world_state
                 .as_ref()
                 .and_then(|state| state.project_rules.as_ref()),
             true,
         );
-        if let Some(snapshot) = world_state {
-            self.history.append_world_state(snapshot.full_update());
-        }
-        if let Some(retained) = retained_initial_input {
-            crate::thread_store::append_pre_sampling_input(&mut self.history, retained);
-        }
-        for message in pending_collaboration {
-            if let Some(inbox) = &self.collaboration_inbox {
-                inbox.recorded(&message.id, self.history.entries().len());
-            }
-            self.history.append_user_message(message.model_content());
-        }
-        if let Some((_, input)) = preserved_image {
+        if !uses_provenance {
             self.history
-                .append_user_message_with_images(input.content, input.attachments);
+                .replace_with_compaction_summary_and_skills(summary, skill_usage);
+            if let Some(snapshot) = world_state {
+                self.history.append_world_state(snapshot.full_update());
+            }
+            if let Some(retained) = retained_initial_input {
+                crate::thread_store::append_retained_inputs(&mut self.history, retained);
+            }
+            for message in pending_collaboration {
+                if let Some(inbox) = &self.collaboration_inbox {
+                    inbox.recorded(&message.id, self.history.entries().len());
+                }
+                self.history.append_user_message(message.model_content());
+            }
+            if let Some((_, input)) = preserved_image {
+                self.history
+                    .append_user_message_with_images(input.content, input.attachments);
+            }
         }
         // Do not update the live pixel owner's position until the checkpoint and
         // in-memory replacement agree on the new occurrence.

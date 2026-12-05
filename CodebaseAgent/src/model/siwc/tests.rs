@@ -269,7 +269,7 @@ async fn switched_chat_compaction_uses_target_projection_and_marks_only_native_c
         let checkpoint = log
             .lines()
             .map(|line| serde_json::from_str::<Value>(line).unwrap())
-            .find(|v| v["event"] == "world_state_compaction_checkpoint")
+            .find(|v| v["event"] == "input_compaction_checkpoint")
             .unwrap();
         assert_eq!(checkpoint["model_context"] == "new_context", with_native);
         assert!(checkpoint["world_state"]["sections"].is_object());
@@ -542,11 +542,14 @@ async fn actual_http_summary_starts_new_context_then_continues_original_turn() {
     assert!(requests[1].1.get("tools").is_none());
     assert_native_tool_replay_with_host_state(&requests[1].1["input"], true);
     let replacement = requests[2].1["input"].as_array().unwrap();
-    assert_eq!(replacement.len(), 2);
-    assert_eq!(
-        replacement[0],
-        json!({"role":"developer","content":"local summary"})
+    assert_eq!(replacement.len(), 3);
+    assert_eq!(replacement[0]["role"], "developer");
+    let summary = replacement[0]["content"].as_str().unwrap();
+    assert!(
+        summary.contains("model-generated compaction summary")
+            && summary.ends_with("> local summary")
     );
+    assert_eq!(replacement[2], json!({"role":"user","content":"read"}));
     assert_host_state_item(&replacement[1]);
     assert_eq!(
         replacement[1], requests[0].1["input"][1],

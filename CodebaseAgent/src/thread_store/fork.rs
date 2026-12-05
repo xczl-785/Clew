@@ -341,7 +341,7 @@ impl ConversationCatalog {
             cutoff: point.sequence,
             requested_cutoff: cutoff,
         };
-        let records = portable_records(prefix, target_id, origin.clone());
+        let records = portable_records(prefix, target_id, origin.clone())?;
         restore_history(&records[1..], None)
             .map_err(|_| ConversationForkError::SourceUnavailable)?;
         // With a historical cutoff, current custom/automatic titles may describe
@@ -390,9 +390,11 @@ fn portable_records(
     prefix: &[ThreadRecord],
     target_id: &str,
     origin: ForkOrigin,
-) -> Vec<ThreadRecord> {
+) -> Result<Vec<ThreadRecord>, ConversationForkError> {
     let mut target = Vec::with_capacity(prefix.len());
+    let mut translated = std::collections::HashMap::new();
     for record in prefix {
+        let original_sequence = record.sequence;
         let mut record = record.clone();
         record.thread_id = target_id.to_owned();
         record.sequence = target.len() as u64 + 1;
@@ -442,6 +444,20 @@ fn portable_records(
                     skill_usage: std::mem::take(skill_usage),
                 }
             }
+            ThreadEvent::InputCompactionCheckpoint {
+                compacted_through_sequence,
+                world_state,
+                preserved_inputs,
+                ..
+            } => {
+                *compacted_through_sequence = record.sequence - 1;
+                *world_state = None;
+                for reference in preserved_inputs {
+                    reference.sequence = *translated
+                        .get(&reference.sequence)
+                        .ok_or(ConversationForkError::SourceUnavailable)?;
+                }
+            }
             ThreadEvent::ImageCompactionCheckpoint {
                 compacted_through_sequence,
                 world_state,
@@ -466,9 +482,10 @@ fn portable_records(
             }
             _ => {}
         }
+        translated.insert(original_sequence, record.sequence);
         target.push(record);
     }
-    target
+    Ok(target)
 }
 
 // Convert only the public transcript, never transplant a provider's private
@@ -1013,6 +1030,114 @@ mod tests {
             catalog.fork_receipt("source", "fork-pending", None),
             Ok(None)
         );
+    }
+
+    #[test]
+    fn compaction_inputs_come_from_the_effective_edit_and_do_not_restore_the_old_request() {
+        let (_root, _, mut source) = fixture();
+        start(&mut source, 1, "retained task boundary");
+        finish(&mut source, 1, "prior answer");
+        source
+            .append(
+                "source-s",
+                2,
+                None,
+                ThreadEvent::TurnStarted {
+                    task_kind: TaskKind::Regular,
+                    sampled_model_context: None,
+                },
+            )
+            .unwrap();
+        let old = submit(&mut source, 2, "obsolete", "old permission wording");
+        finish(&mut source, 2, "obsolete answer");
+        replace(&mut source, 3, old, "new instruction");
+        let inputs = source.compaction_user_inputs().unwrap();
+        assert_eq!(inputs.references.len(), 2);
+        assert_eq!(
+            inputs.references[1].input_id.as_deref(),
+            Some("replacement-3")
+        );
+        source
+            .compact_with_user_inputs(
+                "summary".into(),
+                false,
+                vec![],
+                Default::default(),
+                None,
+                inputs,
+            )
+            .unwrap();
+        finish(&mut source, 3, "final answer");
+        let path = source.path().to_owned();
+        assert!(
+            String::from_utf8(fs::read(&path).unwrap())
+                .unwrap()
+                .contains("old permission wording")
+        );
+        drop(source);
+        let reopened = JsonlThreadStore::open(path).unwrap();
+        let users: Vec<_> = reopened
+            .restored_history()
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                HistoryEntry::UserMessage(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(users, ["retained task boundary", "new instruction"]);
+    }
+
+    #[test]
+    fn fork_remaps_compaction_input_references_with_legacy_and_exact_ids() {
+        let (_root, catalog, mut source) = fixture();
+        let removed_on_fork = source.path().parent().unwrap().join("fixture-skills");
+        source
+            .ensure_skills_discovery_directory(&removed_on_fork)
+            .unwrap();
+        start(&mut source, 1, "retain the actual task");
+        finish(&mut source, 1, "old answer");
+        start(&mut source, 2, "continue");
+        submit(&mut source, 2, "same-text-1", "continue");
+        submit(&mut source, 2, "same-text-2", "continue");
+        let inputs = source.compaction_user_inputs().unwrap();
+        assert_eq!(inputs.references.len(), 4);
+        source
+            .compact_with_user_inputs(
+                "historical summary".into(),
+                false,
+                vec![],
+                Default::default(),
+                None,
+                inputs,
+            )
+            .unwrap();
+        let cutoff = finish(&mut source, 2, "new answer");
+        let source_before = fs::read(source.path()).unwrap();
+        catalog
+            .fork_conversation(
+                "source",
+                "fork-input-refs",
+                Some(cutoff),
+                Some(&source.read_handle()),
+            )
+            .unwrap();
+        let branch =
+            JsonlThreadStore::open(catalog.workspace_dir().join("fork-input-refs.jsonl")).unwrap();
+        let users: Vec<_> = branch
+            .restored_history()
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                HistoryEntry::UserMessage(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            users,
+            ["retain the actual task", "continue", "continue", "continue"]
+        );
+        assert_eq!(fs::read(source.path()).unwrap(), source_before);
     }
 
     #[test]

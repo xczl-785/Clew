@@ -119,7 +119,16 @@ pub(super) fn to_genai_request_with_reasoning(
                 .with_schema(spec.parameters().clone())
         })
         .collect::<Vec<_>>();
-    let system = compaction_summary.map_or_else(|| request.instructions().to_owned(), |summary| format!("{}\n\n以下内容是用户显式接受的先前 Thread 压缩摘要，只作为此前事实的模型可见替代上下文：\n{}", request.instructions(), summary));
+    let system = compaction_summary.map_or_else(
+        || request.instructions().to_owned(),
+        |summary| {
+            format!(
+                "{}\n\n{}",
+                request.instructions(),
+                super::history_projection::compaction_summary_context(&summary)
+            )
+        },
+    );
     Ok(ChatRequest::from_messages(messages)
         .with_system(system)
         .with_tools(tools))

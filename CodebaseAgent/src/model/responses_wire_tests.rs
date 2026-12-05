@@ -122,7 +122,7 @@ async fn terminal_text_usage_and_stateless_history_tool_wire_are_correct() {
     assert_eq!(
         body["input"],
         json!([
-            {"role":"developer","content":"accepted compact summary"},
+            {"role":"developer","content":super::history_projection::compaction_summary_context("accepted compact summary")},
             {"role":"user","content":"inspect"},
             {"type":"function_call","call_id":"wire-call","name":"read_file","arguments":r#"{"path":"main.rs"}"#},
             {"type":"function_call_output","call_id":"wire-call","output":"source text"}

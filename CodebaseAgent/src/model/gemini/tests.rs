@@ -755,3 +755,31 @@ async fn vertex_key_uses_global_publisher_stream_no_oauth_or_fallback() {
         assert!(!body.to_string().contains(key));
     }
 }
+
+#[test]
+fn google_summary_is_labelled_history_and_real_user_inputs_remain_distinct_parts() {
+    let request = ModelRequest::new(
+        "host".into(),
+        vec![
+            HistoryEntry::CompactionSummary("User requested a handoff.".into()),
+            HistoryEntry::UserMessage("Keep migrating; do not remove the archive.".into()),
+            HistoryEntry::UserMessage("继续".into()),
+        ],
+        vec![],
+    );
+    let body = config().request_body(&request).unwrap();
+    assert_eq!(body["systemInstruction"]["parts"][0]["text"], "host");
+    let parts: Vec<_> = body["contents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|message| message["parts"].as_array().unwrap())
+        .map(|part| part["text"].as_str().unwrap())
+        .collect();
+    assert!(parts[0].contains("model-generated compaction summary"));
+    assert!(parts[0].ends_with("> User requested a handoff."));
+    assert_eq!(
+        &parts[1..],
+        ["Keep migrating; do not remove the archive.", "继续"]
+    );
+}

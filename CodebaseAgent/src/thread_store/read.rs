@@ -166,7 +166,7 @@ impl ThreadReadHandle {
         self.committed_bytes.fetch_add(bytes, Ordering::Release);
     }
 
-    pub fn snapshot(&self) -> Result<ThreadDisplaySnapshot, ThreadStoreError> {
+    pub(super) fn committed_payload(&self) -> Result<Vec<u8>, ThreadStoreError> {
         let length = self.committed_bytes.load(Ordering::Acquire);
         let mut bytes = Vec::new();
         File::open(&self.path)
@@ -177,7 +177,11 @@ impl ThreadReadHandle {
         if bytes.len() as u64 != length {
             return Err(ThreadStoreError::Io(ErrorKind::UnexpectedEof));
         }
-        let snapshot = display_snapshot(&self.path, &bytes)?;
+        Ok(bytes)
+    }
+
+    pub fn snapshot(&self) -> Result<ThreadDisplaySnapshot, ThreadStoreError> {
+        let snapshot = display_snapshot(&self.path, &self.committed_payload()?)?;
         if snapshot.thread_id != self.thread_id
             || snapshot.repository != self.repository
             || snapshot.subagent_origin != self.subagent_origin

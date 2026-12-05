@@ -207,7 +207,10 @@ async fn manual_compaction_bypasses_auto_threshold_and_recovers_without_fake_mes
     );
     assert_eq!(
         history.entries(),
-        &[HistoryEntry::CompactionSummary(SUMMARY.to_owned())]
+        &[
+            HistoryEntry::CompactionSummary(SUMMARY.to_owned()),
+            HistoryEntry::UserMessage(QUESTION.to_owned()),
+        ]
     );
     let records = case.records();
     assert_compact_turn(&records, 2);
@@ -215,7 +218,7 @@ async fn manual_compaction_bypasses_auto_threshold_and_recovers_without_fake_mes
     assert_single_terminal(&records, 2, "turn_completed");
     let checkpoint = records
         .iter()
-        .find(|record| record["event"] == "compaction_checkpoint")
+        .find(|record| record["event"] == "input_compaction_checkpoint")
         .unwrap();
     assert_eq!(
         checkpoint["sequence"].as_u64(),
@@ -223,7 +226,7 @@ async fn manual_compaction_bypasses_auto_threshold_and_recovers_without_fake_mes
     );
     let store = case.store();
     assert!(store.recovery_events().is_empty());
-    assert_eq!(store.history_len(), 1);
+    assert_eq!(store.history_len(), 2);
     let mut recovered = Agent::new(
         ScriptedModel::respond_with("continued"),
         AgentLimits::new(1, 1024 * 1024).unwrap(),
@@ -237,6 +240,7 @@ async fn manual_compaction_bypasses_auto_threshold_and_recovers_without_fake_mes
         model.received_requests()[0].history(),
         &[
             HistoryEntry::CompactionSummary(SUMMARY.to_owned()),
+            HistoryEntry::UserMessage(QUESTION.to_owned()),
             HistoryEntry::UserMessage("next request".to_owned()),
         ]
     );
@@ -291,7 +295,7 @@ async fn compact_task_rejects_steer_and_cancellation_preserves_the_old_history()
     assert!(
         !records
             .iter()
-            .any(|record| record["event"] == "compaction_checkpoint")
+            .any(|record| record["event"] == "input_compaction_checkpoint")
     );
     let restored = case.store();
     assert!(restored.recovery_events().is_empty());
@@ -352,7 +356,10 @@ async fn cancellation_after_manual_checkpoint_keeps_the_installed_summary() {
     assert_eq!(requests.lock().unwrap().len(), 1);
     assert_eq!(
         history.entries(),
-        &[HistoryEntry::CompactionSummary(SUMMARY.to_owned())]
+        &[
+            HistoryEntry::CompactionSummary(SUMMARY.to_owned()),
+            HistoryEntry::UserMessage(QUESTION.to_owned()),
+        ]
     );
     let records = case.records();
     assert_compact_turn(&records, 2);
@@ -360,13 +367,13 @@ async fn cancellation_after_manual_checkpoint_keeps_the_installed_summary() {
     assert_eq!(
         records
             .iter()
-            .filter(|record| record["event"] == "compaction_checkpoint")
+            .filter(|record| record["event"] == "input_compaction_checkpoint")
             .count(),
         1
     );
     let store = case.store();
     assert!(store.recovery_events().is_empty());
-    assert_eq!(store.history_len(), 1);
+    assert_eq!(store.history_len(), 2);
     let restored = Agent::new(
         ScriptedModel::from_responses([]),
         AgentLimits::new(1, 1024 * 1024).unwrap(),
@@ -378,7 +385,10 @@ async fn cancellation_after_manual_checkpoint_keeps_the_installed_summary() {
     assert!(model.received_requests().is_empty());
     assert_eq!(
         history.entries(),
-        &[HistoryEntry::CompactionSummary(SUMMARY.to_owned())]
+        &[
+            HistoryEntry::CompactionSummary(SUMMARY.to_owned()),
+            HistoryEntry::UserMessage(QUESTION.to_owned()),
+        ]
     );
 }
 
@@ -405,7 +415,7 @@ async fn failed_manual_compaction_keeps_history_and_allows_the_next_regular_turn
         !case
             .records()
             .iter()
-            .any(|record| record["event"] == "compaction_checkpoint")
+            .any(|record| record["event"] == "input_compaction_checkpoint")
     );
     assert_eq!(
         agent

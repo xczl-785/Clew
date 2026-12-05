@@ -1,5 +1,7 @@
 #[cfg(test)]
 mod approval_tests;
+mod compaction_provenance;
+pub(crate) use compaction_provenance::{CompactionInputRef, CompactionUserInputs};
 mod edit;
 pub(crate) use edit::PreparedEdit;
 #[cfg(test)]
@@ -16,7 +18,7 @@ pub use permissions::ThreadPermissionStore;
 #[cfg(test)]
 mod permission_tests;
 mod projection;
-pub(crate) use projection::append_pre_sampling_input;
+pub(crate) use projection::append_retained_inputs;
 mod read;
 pub use read::{
     ThreadDisplayAction, ThreadDisplaySnapshot, ThreadHeaderSnapshot, ThreadReadHandle,
@@ -158,6 +160,10 @@ impl SampledModelProjection {
                 ..
             }
             | ThreadEvent::CollaborationCompactionCheckpoint {
+                pending_collaboration,
+                ..
+            }
+            | ThreadEvent::InputCompactionCheckpoint {
                 pending_collaboration,
                 ..
             }
@@ -371,6 +377,15 @@ pub(crate) enum ThreadEvent {
     WorldState {
         update: WorldStateUpdate,
     },
+    InputCompactionCheckpoint {
+        compacted_through_sequence: u64,
+        summary: String,
+        model_context: Option<ModelContextTransition>,
+        pending_collaboration: Vec<crate::collaboration_input::CollaborationMessage>,
+        skill_usage: crate::skills::SkillUsageManifest,
+        world_state: Option<WorldStateSnapshot>,
+        preserved_inputs: Vec<CompactionInputRef>,
+    },
     WorldStateCompactionCheckpoint {
         compacted_through_sequence: u64,
         summary: String,
@@ -549,6 +564,7 @@ enum ReplacementTail {
     None,
     PreSampling(Vec<crate::HistoryEntry>),
     Image(Vec<PreservedImageInput>),
+    UserInputs(CompactionUserInputs),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1120,6 +1136,25 @@ impl JsonlThreadStore {
         )
     }
 
+    pub(crate) fn compact_with_user_inputs(
+        &mut self,
+        summary: String,
+        new_context: bool,
+        pending: Vec<crate::collaboration_input::CollaborationMessage>,
+        skill_usage: crate::skills::SkillUsageManifest,
+        world_state: Option<WorldStateSnapshot>,
+        inputs: CompactionUserInputs,
+    ) -> Result<CompactionReceipt, ThreadStoreError> {
+        self.commit_context_replacement(
+            summary,
+            new_context.then_some(ModelContextTransition::NewContext),
+            pending,
+            skill_usage,
+            world_state,
+            ReplacementTail::UserInputs(inputs),
+        )
+    }
+
     pub(crate) fn compact_downshift(
         &mut self,
         summary: String,
@@ -1181,7 +1216,17 @@ impl JsonlThreadStore {
         }
         let compacted_through_sequence = self.next_sequence - 1;
         let checkpoint_sequence = self.next_sequence;
-        let checkpoint = if let ReplacementTail::Image(preserved_images) = &tail {
+        let checkpoint = if let ReplacementTail::UserInputs(inputs) = &tail {
+            ThreadEvent::InputCompactionCheckpoint {
+                compacted_through_sequence,
+                summary: summary.clone(),
+                model_context,
+                pending_collaboration: pending.clone(),
+                skill_usage: skill_usage.clone(),
+                world_state: world_state.clone(),
+                preserved_inputs: inputs.references.clone(),
+            }
+        } else if let ReplacementTail::Image(preserved_images) = &tail {
             ThreadEvent::ImageCompactionCheckpoint {
                 compacted_through_sequence,
                 summary: summary.clone(),
@@ -1233,7 +1278,11 @@ impl JsonlThreadStore {
         }
         let preserved_images = match tail {
             ReplacementTail::PreSampling(retained) => {
-                projection::append_pre_sampling_input(&mut self.restored_history, retained);
+                projection::append_retained_inputs(&mut self.restored_history, retained);
+                Vec::new()
+            }
+            ReplacementTail::UserInputs(inputs) => {
+                projection::append_retained_inputs(&mut self.restored_history, inputs.entries);
                 Vec::new()
             }
             ReplacementTail::Image(input) => input,
@@ -1305,6 +1354,7 @@ impl JsonlThreadStore {
             ThreadEvent::SkillUserMessageSubmitted { .. } => "skill_user_message_submitted",
             ThreadEvent::ImageUserMessageSubmitted { .. } => "image_user_message_submitted",
             ThreadEvent::ImageCompactionCheckpoint { .. } => "image_compaction_checkpoint",
+            ThreadEvent::InputCompactionCheckpoint { .. } => "input_compaction_checkpoint",
             ThreadEvent::SkillFunctionCallOutput { .. } => "skill_tool_output",
             ThreadEvent::SkillsCompactionCheckpoint { .. } => "skills_compaction_checkpoint",
             ThreadEvent::TurnStarted { .. } => "turn_started",
@@ -1448,6 +1498,11 @@ impl JsonlThreadStore {
                 pending_collaboration,
                 ..
             }
+            | ThreadEvent::InputCompactionCheckpoint {
+                skill_usage,
+                pending_collaboration,
+                ..
+            }
             | ThreadEvent::SkillsCompactionCheckpoint {
                 skill_usage,
                 pending_collaboration,
@@ -1551,6 +1606,9 @@ impl JsonlThreadStore {
             } | ThreadEvent::SkillsCompactionCheckpoint {
                 model_context: Some(_),
                 ..
+            } | ThreadEvent::InputCompactionCheckpoint {
+                model_context: Some(ModelContextTransition::NewContext),
+                ..
             } | ThreadEvent::ImageCompactionCheckpoint {
                 model_context: Some(ModelContextTransition::NewContext),
                 ..
@@ -1579,6 +1637,10 @@ fn responses_state_seen(records: &[ThreadRecord]) -> bool {
             }
             | ThreadEvent::CompactionCheckpoint {
                 model_context: Some(_),
+                ..
+            }
+            | ThreadEvent::InputCompactionCheckpoint {
+                model_context: Some(ModelContextTransition::NewContext),
                 ..
             }
             | ThreadEvent::ImageCompactionCheckpoint {
@@ -1877,7 +1939,12 @@ fn find_incomplete_turn(
                 pending.clear();
                 repair_started = false;
             }
-            ThreadEvent::ImageCompactionCheckpoint {
+            ThreadEvent::InputCompactionCheckpoint {
+                compacted_through_sequence,
+                summary,
+                ..
+            }
+            | ThreadEvent::ImageCompactionCheckpoint {
                 compacted_through_sequence,
                 summary,
                 ..
@@ -1996,6 +2063,7 @@ fn unresolved_call_ids(
             | ThreadEvent::Interrupted { .. }
             | ThreadEvent::SkillsDiscoveryDirectory { .. }
             | ThreadEvent::SkillsCompactionCheckpoint { .. }
+            | ThreadEvent::InputCompactionCheckpoint { .. }
             | ThreadEvent::ImageCompactionCheckpoint { .. }
             | ThreadEvent::WorldStateCompactionCheckpoint { .. }
             | ThreadEvent::CompactionCheckpoint { .. }

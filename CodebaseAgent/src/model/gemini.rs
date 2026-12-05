@@ -405,7 +405,7 @@ fn project_history(request: &ModelRequest, scope: &str) -> Result<Vec<Value>, Mo
             Entry::Summary(text) => push_text(
                 &mut contents,
                 "user",
-                format!("[CBA conversation summary]\n{text}"),
+                super::history_projection::compaction_summary_context(&text),
             ),
             Entry::Host(text) => {
                 push_text(&mut contents, "user", format!("[CBA host state]\n{text}"))

@@ -91,7 +91,7 @@ async fn compaction_error_classification_and_attempt_limit_are_preserved() {
         assert_eq!(model.received_requests().len(), 1);
         assert_eq!(tool.received_invocations().len(), 1);
         let log = fs::read_to_string(case.thread_log()).unwrap();
-        assert!(!log.contains(r#""event":"compaction_checkpoint""#));
+        assert!(!log.contains("compaction_checkpoint"));
         assert!(log.contains(r#""event":"turn_failed""#));
     }
 }
@@ -122,7 +122,7 @@ async fn invalid_compaction_candidates_are_not_retried() {
         assert!(
             !fs::read_to_string(case.thread_log())
                 .unwrap()
-                .contains(r#""event":"compaction_checkpoint""#)
+                .contains(r#""event":"input_compaction_checkpoint""#)
         );
     }
 }
@@ -173,7 +173,7 @@ async fn compaction_deadline_covers_backoff_and_all_attempts() {
         assert!(
             !fs::read_to_string(case.thread_log())
                 .unwrap()
-                .contains(r#""event":"compaction_checkpoint""#)
+                .contains(r#""event":"input_compaction_checkpoint""#)
         );
     }
 }
@@ -212,7 +212,7 @@ async fn cancellation_during_compaction_backoff_or_second_attempt_stops_retry() 
         let log = fs::read_to_string(case.thread_log()).unwrap();
         assert!(log.contains(r#""event":"function_call_output""#));
         assert!(log.contains(r#""event":"turn_cancelled""#));
-        assert!(!log.contains(r#""event":"compaction_checkpoint""#));
+        assert!(!log.contains("compaction_checkpoint"));
     }
 }
 
@@ -261,12 +261,16 @@ async fn transient_compaction_requests_retry_without_replaying_tools_or_checkpoi
     assert_eq!(tool.received_invocations().len(), 1);
     assert_eq!(model.received_requests().len(), 2);
     let log = fs::read_to_string(case.thread_log()).unwrap();
-    assert_eq!(log.matches(r#""event":"compaction_checkpoint""#).count(), 1);
+    assert_eq!(
+        log.matches(r#""event":"input_compaction_checkpoint""#)
+            .count(),
+        1
+    );
     assert_eq!(
         JsonlThreadStore::open(case.thread_log())
             .unwrap()
             .history_len(),
-        2
+        3
     );
 }
 
@@ -334,7 +338,7 @@ async fn cancellation_during_candidate_validation_prevents_checkpoint_commit() {
     );
     let log = fs::read_to_string(case.thread_log()).unwrap();
     assert!(log.contains(r#""event":"turn_cancelled""#));
-    assert!(!log.contains(r#""event":"compaction_checkpoint""#));
+    assert!(!log.contains("compaction_checkpoint"));
 }
 
 struct CancelAfterCheckpoint(TurnCancellation);
@@ -373,16 +377,23 @@ async fn cancellation_after_checkpoint_keeps_the_summary_and_does_not_sample_nex
     assert_eq!(compactor.into_model().received_requests().len(), 1);
     assert_eq!(
         history.entries(),
-        &[HistoryEntry::CompactionSummary("replacement".to_owned())]
+        &[
+            HistoryEntry::CompactionSummary("replacement".to_owned()),
+            HistoryEntry::UserMessage("question".to_owned()),
+        ]
     );
     let log = fs::read_to_string(case.thread_log()).unwrap();
-    assert_eq!(log.matches(r#""event":"compaction_checkpoint""#).count(), 1);
+    assert_eq!(
+        log.matches(r#""event":"input_compaction_checkpoint""#)
+            .count(),
+        1
+    );
     assert!(log.contains(r#""event":"turn_cancelled""#));
     assert_eq!(
         JsonlThreadStore::open(case.thread_log())
             .unwrap()
             .history_len(),
-        1
+        2
     );
 }
 
@@ -483,7 +494,7 @@ async fn model_compactor_uses_current_context_without_exposing_tools() {
     assert!(matches!(
         requests[0].history().last(),
         Some(HistoryEntry::UserMessage(content))
-            if content.starts_with("You are performing a CONTEXT CHECKPOINT COMPACTION.")
+            if content.starts_with("This is host context maintenance, not a user message")
     ));
 }
 
@@ -510,7 +521,7 @@ async fn model_compactor_rejects_tool_calls_as_a_failed_compaction_request() {
     assert!(
         !fs::read_to_string(case.thread_log())
             .unwrap()
-            .contains(r#""event":"compaction_checkpoint""#)
+            .contains(r#""event":"input_compaction_checkpoint""#)
     );
 }
 
@@ -570,18 +581,19 @@ async fn tool_follow_up_is_compacted_persisted_and_sampled_in_the_same_turn() {
     assert_eq!(model.received_requests().len(), 2);
     assert_eq!(
         model.received_requests()[1].history(),
-        &[HistoryEntry::CompactionSummary(
-            "replacement history".to_owned()
-        )]
+        &[
+            HistoryEntry::CompactionSummary("replacement history".to_owned()),
+            HistoryEntry::UserMessage("question".to_owned()),
+        ]
     );
 
     let log = fs::read_to_string(case.thread_log()).unwrap();
     assert!(log.contains(r#""event":"function_call_output""#));
-    assert!(log.contains(r#""event":"compaction_checkpoint""#));
+    assert!(log.contains(r#""event":"input_compaction_checkpoint""#));
     assert!(log.contains(r#""event":"turn_completed""#));
 
     let recovered = JsonlThreadStore::open(case.thread_log()).unwrap();
-    assert_eq!(recovered.history_len(), 2);
+    assert_eq!(recovered.history_len(), 3);
 }
 
 #[tokio::test]
@@ -607,7 +619,7 @@ async fn compactor_failure_ends_the_turn_without_installing_a_checkpoint() {
     )));
     let log = fs::read_to_string(case.thread_log()).unwrap();
     assert!(log.contains(r#""event":"function_call_output""#));
-    assert!(!log.contains(r#""event":"compaction_checkpoint""#));
+    assert!(!log.contains("compaction_checkpoint"));
     assert!(log.contains(r#""kind":"compaction""#));
 }
 

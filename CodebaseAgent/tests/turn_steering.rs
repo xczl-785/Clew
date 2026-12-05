@@ -351,6 +351,25 @@ async fn input_during_retry_does_not_change_the_in_flight_step_snapshot() {
     );
 }
 
+const PAUSE: &str = "Pause and write a handoff instead of continuing.";
+
+struct SteerBeforeCompaction(TurnInputHandle);
+impl RunObserver for SteerBeforeCompaction {
+    fn observe(&mut self, event: &RunObservation) -> Result<(), ObservationDeliveryError> {
+        if let RunObservation::Trace(record) = event
+            && matches!(
+                record.event(),
+                codebase_agent::TraceEvent::ModelReturnedToolCalls { .. }
+            )
+        {
+            self.0
+                .steer(record.turn_id(), input("before", PAUSE))
+                .unwrap();
+        }
+        Ok(())
+    }
+}
+
 struct SteerDuringCompaction(TurnInputHandle);
 impl codebase_agent::Compactor for SteerDuringCompaction {
     async fn compact(
@@ -358,9 +377,7 @@ impl codebase_agent::Compactor for SteerDuringCompaction {
         _: &ModelRequest,
     ) -> Result<String, codebase_agent::CompactionError> {
         let turn = self.0.active_turn_id().unwrap();
-        self.0
-            .steer(turn, input("compact-s", "arrived during compaction"))
-            .unwrap();
+        self.0.steer(turn, input("during", PAUSE)).unwrap();
         Ok("summary".to_owned())
     }
 }
@@ -386,7 +403,7 @@ async fn input_during_compaction_survives_history_replacement() {
                 "{}",
             )])
             .unwrap(),
-            ModelResponse::final_text("done"),
+            ModelResponse::final_text("Paused. Handoff follows."),
         ]),
         codebase_agent::ScriptedTool::respond_with(ToolResult::success("evidence ".repeat(100))),
         AgentLimits::new(1, 1_000_000).unwrap(),
@@ -394,25 +411,60 @@ async fn input_during_compaction_survives_history_replacement() {
     );
     let handle = agent.turn_input_handle();
     let mut agent = agent
+        .with_run_observer(SteerBeforeCompaction(handle.clone()))
         .with_auto_compactor(SteerDuringCompaction(handle), 1)
         .unwrap()
         .with_thread_store(store)
         .unwrap();
-    agent
+    let answer = agent
         .run_turn_with_steering(input("initial", "question"), &TurnCancellation::new())
         .await
         .unwrap();
-    let model = agent.into_model();
+    assert_eq!(answer.content(), "Paused. Handoff follows.");
+    let (model, tools, hot, _) = agent.into_components();
+    assert_eq!(tools.received_invocations().len(), 1);
     assert_eq!(model.received_requests().len(), 2);
-    assert!(
-        model.received_requests()[1]
-            .history()
-            .iter()
-            .any(|e| matches!(e, HistoryEntry::UserMessage(s) if s == "arrived during compaction"))
+    let request = &model.received_requests()[1];
+    let users: Vec<_> = request
+        .history()
+        .iter()
+        .filter_map(|entry| match entry {
+            HistoryEntry::UserMessage(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        users,
+        ["question", PAUSE, PAUSE],
+        "same text with distinct submissions is not deduplicated"
     );
     let restored = codebase_agent::JsonlThreadStore::open(&log).unwrap();
-    assert!(restored.display_history().iter().any(|entry| matches!(entry,
-        codebase_agent::ThreadDisplayEntry::UserMessage(text) if text == "arrived during compaction")));
+    assert_eq!(restored.restored_history().entries(), hot.entries());
+    let records: Vec<serde_json::Value> = std::fs::read_to_string(&log)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let checkpoint = records
+        .iter()
+        .find(|record| record["event"] == "input_compaction_checkpoint")
+        .unwrap();
+    assert_eq!(checkpoint["preserved_inputs"][1]["input_id"], "before");
+    assert_eq!(checkpoint["preserved_inputs"].as_array().unwrap().len(), 2);
+    let during = records
+        .iter()
+        .find(|record| record["input_id"] == "during")
+        .unwrap();
+    assert!(during["sequence"].as_u64() > checkpoint["sequence"].as_u64());
+    assert_eq!(
+        restored
+            .display_history()
+            .iter()
+            .filter(|entry| matches!(entry,
+            codebase_agent::ThreadDisplayEntry::UserMessage(text) if text == PAUSE))
+            .count(),
+        2
+    );
     drop(restored);
     std::fs::remove_dir_all(root).unwrap();
 }
