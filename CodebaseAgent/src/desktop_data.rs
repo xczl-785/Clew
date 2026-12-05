@@ -75,6 +75,17 @@ enum Query {
         before: Option<usize>,
         limit: Option<usize>,
     },
+    ForkPoints {
+        repo: PathBuf,
+        id: String,
+    },
+    Fork {
+        repo: PathBuf,
+        id: String,
+        #[serde(rename = "targetId")]
+        target_id: String,
+        cutoff: Option<u64>,
+    },
     QueuedSteerReceipt {
         repo: PathBuf,
         id: String,
@@ -644,8 +655,32 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             Ok(
                 json!({"entries":entries, "before":(from>0).then_some(from), "partialTail":s.partial_tail,
                 "authority":"read_only_snapshot","sequence":s.sequence,
-                "archiveState":catalog::observed_archive_state(&path)}),
+                "archiveState":catalog::observed_archive_state(&path),
+                "forkOrigin":s.fork_origin().map(|(thread_id, cutoff)| json!({"threadId":thread_id,"cutoff":cutoff}))}),
             )
+        }
+        Query::ForkPoints { repo, id } => {
+            let catalog = ConversationCatalog::open_existing(root, binding(&repo)?)
+                .map_err(error)?
+                .ok_or("thread_not_found")?;
+            catalog
+                .fork_points(&id, None)
+                .map(|points| json!(points))
+                .map_err(|error| error.code())
+        }
+        Query::Fork {
+            repo,
+            id,
+            target_id,
+            cutoff,
+        } => {
+            let catalog = ConversationCatalog::open_existing(root, binding(&repo)?)
+                .map_err(error)?
+                .ok_or("thread_not_found")?;
+            catalog
+                .fork_conversation(&id, &target_id, cutoff, None)
+                .map(|outcome| json!(outcome))
+                .map_err(|error| error.code())
         }
         Query::QueuedSteerReceipt {
             repo,

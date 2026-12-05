@@ -25,6 +25,17 @@ const READER_EOF: u8 = 1;
 const READER_BAD_FRAME: u8 = 2;
 const WRITE_DEADLINE: Duration = Duration::from_secs(4);
 
+enum ForkRequest {
+    Points,
+    ReadLatestReceipt {
+        target_id: String,
+    },
+    Create {
+        target_id: String,
+        cutoff: Option<u64>,
+    },
+}
+
 pub(super) struct Outbound {
     pub(super) frame: Frame,
     pub(super) written: Option<oneshot::Sender<()>>,
@@ -42,6 +53,8 @@ pub struct Transport {
     write_started: Arc<Mutex<Option<std::time::Instant>>>,
     repo: Option<String>,
     thread: Option<String>,
+    fork_catalog: Option<codebase_agent::ConversationCatalog>,
+    fork_pending: Arc<std::sync::atomic::AtomicBool>,
     files: crate::desktop_extensions::FileSuggestions,
     last_id: u64,
     initialized: bool,
@@ -143,6 +156,8 @@ impl Transport {
             write_started,
             repo: None,
             thread: None,
+            fork_catalog: None,
+            fork_pending: Arc::default(),
             files: Default::default(),
             last_id: 0,
             initialized: false,
@@ -155,6 +170,62 @@ impl Transport {
         self.repo = Some(repo);
         self.thread = thread;
         self
+    }
+
+    pub(super) fn bind_fork_catalog(
+        mut self,
+        catalog: codebase_agent::ConversationCatalog,
+    ) -> Self {
+        self.fork_catalog = Some(catalog);
+        self
+    }
+
+    // The source writer remains attached and keeps driving its own turn. Neither
+    // reading the prefix nor building the independent target holds the event pump.
+    fn start_fork(
+        &self,
+        id: u64,
+        live: Option<codebase_agent::ThreadReadHandle>,
+        work: ForkRequest,
+    ) -> io::Result<()> {
+        let (Some(catalog), Some(live)) = (self.fork_catalog.clone(), live) else {
+            return self.response(id, Err("fork_invalid_source"));
+        };
+        let thread = live.thread_id().to_owned();
+        if self.fork_pending.swap(true, Ordering::AcqRel) {
+            return self.response(id, Err("fork_request_in_progress"));
+        }
+        let pending = self.fork_pending.clone();
+        let control = self.control.clone();
+        tokio::spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                match work {
+                    ForkRequest::Points => catalog
+                        .fork_points(&thread, Some(&live))
+                        .map(|points| json!(points)),
+                    ForkRequest::ReadLatestReceipt { target_id } => catalog
+                        .fork_receipt(&thread, &target_id, None)
+                        .and_then(|receipt| {
+                            receipt.ok_or(codebase_agent::ConversationForkError::Busy)
+                        })
+                        .map(|result| json!(result)),
+                    ForkRequest::Create { target_id, cutoff } => catalog
+                        .fork_conversation(&thread, &target_id, cutoff, Some(&live))
+                        .map(|result| json!(result)),
+                }
+                .map_err(|error| error.code().to_owned())
+            })
+            .await
+            .unwrap_or_else(|_| Err("fork_storage_unavailable".into()));
+            pending.store(false, Ordering::Release);
+            let _ = control
+                .send(Outbound {
+                    frame: Frame::Response { id, result },
+                    written: None,
+                })
+                .await;
+        });
+        Ok(())
     }
 
     pub(super) fn bind_files(
@@ -530,6 +601,9 @@ where
                 if let Some(working) = lifecycle.working_model() {
                     response["workingModel"] = working;
                 }
+                if transport.fork_catalog.is_some() {
+                    response["conversationFork"] = json!(true);
+                }
                 if transport.display.is_some() {
                     response["desktopDisplay"] = json!(true);
                     response["desktopBrowserControl"] = json!(true);
@@ -571,6 +645,16 @@ where
                 transport.response(request.id, result)?;
             }
             Command::Ping => transport.response(request.id, Ok(json!({"busy":false})))?,
+            Command::ForkPoints => transport.start_fork(
+                request.id,
+                port.as_ref().and_then(SessionPort::thread_read_handle),
+                ForkRequest::Points,
+            )?,
+            Command::ForkConversation { target_id, cutoff } => transport.start_fork(
+                request.id,
+                port.as_ref().and_then(SessionPort::thread_read_handle),
+                ForkRequest::Create { target_id, cutoff },
+            )?,
             Command::ChildrenView {
                 parent,
                 child,
@@ -904,6 +988,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
     let skills_session = port.skills_session();
     let mcp = port.mcp_runtime_view();
     let mcp_tools = port.mcp_published_tools_view();
+    let fork_handle = port.thread_read_handle();
     let (turn, events, steer, _) = port.start(request);
     let mut turn = Box::pin(turn);
     let mut check = tokio::time::interval(Duration::from_millis(15));
@@ -985,6 +1070,20 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                 let result = match request.command {
                     Command::FileCandidates {query,..} => Ok(json!({"items":[],"status":if query.is_empty(){"empty"}else{"deferred"}})),
                     Command::Ping => Ok(json!({"busy":true})),
+                    Command::ForkPoints => {
+                        transport.start_fork(request.id, fork_handle.clone(), ForkRequest::Points)?;
+                        continue;
+                    }
+                    Command::ForkConversation { target_id, cutoff: Some(cutoff) } => {
+                        transport.start_fork(request.id, fork_handle.clone(),
+                            ForkRequest::Create { target_id, cutoff: Some(cutoff) })?;
+                        continue;
+                    }
+                    Command::ForkConversation { target_id, cutoff: None } => {
+                        transport.start_fork(request.id, fork_handle.clone(),
+                            ForkRequest::ReadLatestReceipt { target_id })?;
+                        continue;
+                    }
                     Command::Close => {
                         // Stop the active producer first, then fence facts
                         // which already exist. All draining and the final
@@ -1728,6 +1827,8 @@ mod tests {
                 files: Default::default(),
                 repo: None,
                 thread: None,
+                fork_catalog: None,
+                fork_pending: Arc::default(),
                 initialized: true,
                 next_event: 0,
                 display: None,

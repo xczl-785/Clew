@@ -67,6 +67,12 @@ pub enum Command {
         before: Option<usize>,
     },
     McpPublishedTools,
+    ForkPoints,
+    ForkConversation {
+        target_id: String,
+        #[serde(default)]
+        cutoff: Option<u64>,
+    },
     RefreshSkills,
     SetSkillPolicy {
         id: String,

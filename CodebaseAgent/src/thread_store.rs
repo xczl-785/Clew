@@ -2,8 +2,11 @@
 mod approval_tests;
 #[cfg(test)]
 pub(crate) mod fault_injection;
+mod fork;
 #[cfg(test)]
 mod image_tests;
+pub(crate) use fork::ForkOrigin;
+pub use fork::{ConversationFork, ConversationForkError, ForkPoint, ForkPoints};
 pub(crate) mod images;
 mod permissions;
 pub use permissions::ThreadPermissionStore;
@@ -28,6 +31,7 @@ use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{BufWriter, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -177,7 +181,7 @@ impl SampledModelProjection {
 pub struct JsonlThreadStore {
     path: PathBuf,
     read_handle: ThreadReadHandle,
-    _lock: File,
+    _lock: Arc<File>,
     // None after a failed commit: reopening is required before any more writes.
     writer: Option<BufWriter<StoreFile>>,
     thread_id: String,
@@ -376,6 +380,8 @@ pub(crate) enum ThreadEvent {
         usage_tracking: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         subagent_origin: Option<SubagentOrigin>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fork_origin: Option<ForkOrigin>,
     },
     SkillsDiscoveryDirectory {
         directory: PathBuf,
@@ -606,7 +612,7 @@ impl JsonlThreadStore {
             return Err(ThreadStoreError::InvalidRecord);
         }
         ensure_state_outside_repository(&path, repository, false)?;
-        let lock = acquire_thread_lock(&path)?;
+        let lock = Arc::new(acquire_thread_lock(&path)?);
         let file = OpenOptions::new()
             .create_new(true)
             .read(true)
@@ -623,6 +629,7 @@ impl JsonlThreadStore {
                 repository,
                 subagent_origin.clone(),
                 0,
+                Arc::downgrade(&lock),
             ),
             path,
             _lock: lock,
@@ -656,6 +663,7 @@ impl JsonlThreadStore {
                 repository_root: repository.root().to_path_buf(),
                 usage_tracking: true,
                 subagent_origin,
+                fork_origin: None,
             },
         )?;
         Ok(store)
@@ -701,7 +709,7 @@ impl JsonlThreadStore {
         // A managed pathname and any alias must use the exact same writer
         // lock and marker, before opening a writable handle or repairing.
         let path = if managed_root { canonical } else { path };
-        let lock = acquire_thread_lock(&path)?;
+        let lock = Arc::new(acquire_thread_lock(&path)?);
         if managed_root {
             use crate::conversation_catalog::{ConversationCatalog, ConversationCatalogError};
             ConversationCatalog::ensure_resumable(&path).map_err(|e| match e {
@@ -795,6 +803,7 @@ impl JsonlThreadStore {
                 &repository,
                 subagent_origin.clone(),
                 valid_length as u64,
+                Arc::downgrade(&lock),
             ),
             path,
             _lock: lock,
@@ -1652,6 +1661,7 @@ fn validate_thread_header(
     let ThreadEvent::ThreadCreated {
         repository_root,
         subagent_origin,
+        fork_origin,
         ..
     } = &first.event
     else {
@@ -1667,6 +1677,14 @@ fn validate_thread_header(
         if origin.parent_thread_id() == first.thread_id {
             return Err(ThreadStoreError::InvalidRecord);
         }
+    }
+    if let Some(origin) = fork_origin
+        && (subagent_origin.is_some()
+            || origin.thread_id == first.thread_id
+            || !crate::conversation_catalog::valid_thread_id(&origin.thread_id)
+            || origin.cutoff < 2)
+    {
+        return Err(ThreadStoreError::InvalidRecord);
     }
     let repository =
         RepositoryBinding::new(repository_root).map_err(ThreadStoreError::RepositoryUnavailable)?;

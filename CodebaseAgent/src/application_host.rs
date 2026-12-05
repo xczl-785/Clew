@@ -307,6 +307,10 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
         &mut self.observations
     }
 
+    pub(crate) fn thread_read_handle(&self) -> Option<codebase_agent::ThreadReadHandle> {
+        self.agent.thread_read_handle()
+    }
+
     pub(crate) fn approvals(&self) -> Option<ApprovalPort> {
         self.agent.approval_broker().map(ApprovalPort)
     }

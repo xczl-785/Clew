@@ -304,6 +304,7 @@ pub(crate) async fn run(
         let transport = Transport::stdio()
             .map_err(|error| error.to_string())?
             .bind_identity(app.repository_root.clone(), app.runtime.thread_id.clone())
+            .bind_fork_catalog(app.catalog.clone())
             .bind_files(files)
             .bind_desktop_display(display, display_requests);
         server::serve_with_lifecycle(

@@ -662,6 +662,15 @@ fn write_metadata(path: &Path, bytes: &[u8]) -> Result<(), ConversationCatalogEr
     result.map_err(|error| ConversationCatalogError::Io(error.kind()))
 }
 
+pub(crate) fn write_fork_title(path: &Path, title: &str) -> Result<(), ConversationCatalogError> {
+    let bytes = serde_json::to_vec(&TitleMetadata {
+        title: Some(title.to_owned()),
+        generation_request: None,
+    })
+    .expect("title metadata is serializable");
+    write_metadata(&path.with_extension("title.json"), &bytes)
+}
+
 fn read_title(path: &Path) -> Option<String> {
     let title = read_title_metadata(path)?.title?;
     let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -782,7 +791,7 @@ fn workspace_key(path: &Path) -> String {
     format!("{hash:016x}")
 }
 
-fn valid_thread_id(thread_id: &str) -> bool {
+pub(crate) fn valid_thread_id(thread_id: &str) -> bool {
     !thread_id.is_empty()
         && thread_id
             .bytes()

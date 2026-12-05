@@ -1794,3 +1794,127 @@ async fn desktop_titles_use_only_the_first_successful_turn_without_blocking_live
     );
     close(resumed).await;
 }
+
+#[tokio::test]
+async fn published_latest_fork_is_readable_during_a_later_turn_without_stopping_it() {
+    let fixture = Fixture::new();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    fs::write(
+        fixture.0.join("config.json"),
+        json!({"models":{"default_profile":"fixture","services":{"fixture":{
+            "base_url":format!("http://{address}/v1"),"auth":{"type":"none"}}},
+            "profiles":{"fixture":{"service":"fixture","model":"fixture-model","protocol":"chat_completions",
+              "context_window_tokens":65536,"max_output_tokens":1024,"output_reserve_tokens":1024,
+              "compact_threshold_tokens":40960,"connect_timeout_seconds":2,"wait_notice_seconds":1,"read_timeout_seconds":8,"request_deadline_seconds":12}}}}).to_string(),
+    ).unwrap();
+    let (started, running) = oneshot::channel();
+    let (finish, held) = oneshot::channel();
+    let synthetic = tokio::spawn(async move {
+        let mut gate = Some((started, held));
+        for n in 1..=2 {
+            let (socket, _) = listener.accept().await.unwrap();
+            let (r, mut w) = socket.into_split();
+            let mut r = BufReader::new(r);
+            let mut line = String::new();
+            r.read_line(&mut line).await.unwrap();
+            assert!(line.contains("/v1/chat/completions"));
+            let mut length = None;
+            loop {
+                line.clear();
+                assert_ne!(r.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':') {
+                    assert!(!name.eq_ignore_ascii_case("authorization"));
+                    if name.eq_ignore_ascii_case("content-length") {
+                        length = Some(value.trim().parse().unwrap());
+                    }
+                }
+            }
+            let mut contents = vec![0; length.unwrap()];
+            r.read_exact(&mut contents).await.unwrap();
+            assert!(
+                String::from_utf8(contents)
+                    .unwrap()
+                    .contains(&format!("fork fixture question {n}"))
+            );
+            if n == 2 {
+                let (started, held) = gate.take().unwrap();
+                started.send(()).unwrap();
+                held.await.unwrap();
+            }
+            let delta = json!({"id":format!("fixture-{n}"),"object":"chat.completion.chunk","created":1,"model":"fixture-model",
+                "choices":[{"index":0,"delta":{"role":"assistant","content":format!("fork fixture response {n}")},"finish_reason":"stop"}]});
+            let body = format!("data: {delta}\n\ndata: [DONE]\n\n");
+            w.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
+        }
+    });
+    let mut client = Client::spawn(fixture.process(), 12).unwrap();
+    let hello = bounded(client.request(Command::HelloIdentity { version: VERSION }))
+        .await
+        .unwrap();
+    assert_eq!(hello["conversationFork"], true);
+    let start = |n| Command::Start {
+        input_id: format!("fork-input-{n}"),
+        text: format!("fork fixture question {n}"),
+        desktop_user: false,
+        skills: vec![],
+    };
+    let latest = |id: &str| Command::ForkConversation {
+        target_id: id.into(),
+        cutoff: None,
+    };
+    bounded(client.request(start(1))).await.unwrap();
+    bounded(async {
+        while let Some(frame) = client.next_event().await {
+            if matches!(frame, Frame::Event { event, .. } if event["type"] == "turn_result") {
+                return;
+            }
+        }
+        panic!("source ended without first turn result");
+    })
+    .await;
+    let points = bounded(client.request(Command::ForkPoints)).await.unwrap();
+    assert_eq!(points["active"], false);
+    assert_eq!(points["points"].as_array().unwrap().len(), 1);
+    assert_eq!(points["points"][0]["ordinal"], 1);
+    let result = bounded(client.request(latest("fork-receipt-fixture")))
+        .await
+        .unwrap();
+    assert_eq!(result["cutoff"], points["points"][0]["sequence"]);
+    bounded(client.request(start(2))).await.unwrap();
+    bounded(running).await.unwrap();
+    assert_eq!(
+        bounded(client.request(Command::Ping)).await.unwrap()["busy"],
+        true
+    );
+    // Same operation after a lost receipt: no new branch; latest with a fresh id still refuses.
+    let repeated = bounded(client.request(latest("fork-receipt-fixture")))
+        .await
+        .unwrap();
+    assert_eq!(repeated, result);
+    let refused = bounded(client.request(latest("fork-fresh-active-fixture")))
+        .await
+        .unwrap_err();
+    assert!(format!("{refused:?}").contains("fork_source_busy"));
+    assert_eq!(
+        bounded(client.request(Command::Ping)).await.unwrap()["busy"],
+        true
+    );
+    finish.send(()).unwrap();
+    bounded(async {
+        while let Some(frame) = client.next_event().await {
+            if let Frame::Event { event, .. } = frame {
+                if event["type"] == "turn_result" {
+                    return;
+                }
+            }
+        }
+        panic!("source ended without the second turn result");
+    })
+    .await;
+    bounded(synthetic).await.unwrap();
+    bounded(client.close()).await.unwrap();
+}

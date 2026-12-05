@@ -2,7 +2,7 @@
 use super::*;
 use std::io::{BufRead, BufReader};
 use std::sync::{
-    Arc,
+    Arc, Weak,
     atomic::{AtomicU64, Ordering},
 };
 
@@ -11,6 +11,7 @@ pub struct ThreadHeaderSnapshot {
     pub thread_id: String,
     pub repository: RepositoryBinding,
     pub subagent_origin: Option<SubagentOrigin>,
+    pub(crate) fork_origin: Option<ForkOrigin>,
 }
 
 #[derive(Debug, Clone)]
@@ -18,6 +19,7 @@ pub struct ThreadDisplaySnapshot {
     pub thread_id: String,
     pub repository: RepositoryBinding,
     pub subagent_origin: Option<SubagentOrigin>,
+    pub fork_origin: Option<(String, u64)>,
     pub entries: Vec<ThreadDisplayEntry>,
     /// Validated accepted-request facts for this record, never joined with other logs.
     pub usage: UsageSnapshot,
@@ -31,6 +33,14 @@ pub struct ThreadDisplaySnapshot {
     pub initial_task: Option<String>,
 }
 
+impl ThreadDisplaySnapshot {
+    pub fn fork_origin(&self) -> Option<(&str, u64)> {
+        self.fork_origin
+            .as_ref()
+            .map(|(thread_id, cutoff)| (thread_id.as_str(), *cutoff))
+    }
+}
+
 /// A live writer publishes its durable byte boundary after flush and sync succeed.
 /// Clones do not own the writer, acquire its lock, or continue its execution.
 #[derive(Debug, Clone)]
@@ -40,9 +50,48 @@ pub struct ThreadReadHandle {
     repository: RepositoryBinding,
     subagent_origin: Option<SubagentOrigin>,
     committed_bytes: Arc<AtomicU64>,
+    writer_lock: Weak<File>,
 }
 
 impl ThreadReadHandle {
+    pub fn thread_id(&self) -> &str {
+        &self.thread_id
+    }
+
+    pub(super) fn fork_source_bytes(
+        &self,
+        path: &Path,
+        id: &str,
+        repo: &RepositoryBinding,
+        maximum: u64,
+    ) -> Result<(Vec<u8>, Arc<File>), ConversationForkError> {
+        if self.path != path
+            || self.thread_id != id
+            || &self.repository != repo
+            || self.subagent_origin.is_some()
+        {
+            return Err(ConversationForkError::InvalidSource);
+        }
+        // Upgrade only for the short copy. Ordinary display readers never keep
+        // the writer lease alive, but source removal cannot race this fork.
+        let lock = self
+            .writer_lock
+            .upgrade()
+            .ok_or(ConversationForkError::Busy)?;
+        let length = self.committed_bytes.load(Ordering::Acquire);
+        if length > maximum {
+            return Err(ConversationForkError::TooLarge);
+        }
+        let mut bytes = Vec::new();
+        File::open(path)
+            .and_then(|file| file.take(length).read_to_end(&mut bytes))
+            .map_err(|_| ConversationForkError::SourceUnavailable)?;
+        if bytes.len() as u64 != length || bytes.last() != Some(&b'\n') {
+            return Err(ConversationForkError::SourceUnavailable);
+        }
+        Ok((bytes, lock))
+    }
+
     /// Identity of the writer publishing this handle's commit boundary.
     pub fn same_writer(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.committed_bytes, &other.committed_bytes)
@@ -54,6 +103,7 @@ impl ThreadReadHandle {
         repository: &RepositoryBinding,
         subagent_origin: Option<SubagentOrigin>,
         bytes: u64,
+        writer_lock: Weak<File>,
     ) -> Self {
         Self {
             path: path.to_owned(),
@@ -61,6 +111,7 @@ impl ThreadReadHandle {
             repository: repository.clone(),
             subagent_origin,
             committed_bytes: Arc::new(AtomicU64::new(bytes)),
+            writer_lock,
         }
     }
 
@@ -91,6 +142,12 @@ impl ThreadReadHandle {
 }
 
 impl JsonlThreadStore {
+    pub fn fork_origin(path: impl AsRef<Path>) -> Result<Option<(String, u64)>, ThreadStoreError> {
+        Ok(Self::inspect_header(path)?
+            .fork_origin
+            .map(|origin| (origin.thread_id, origin.cutoff)))
+    }
+
     /// Reads the relationship header without inspecting or repairing the body.
     pub fn inspect_header(
         path: impl AsRef<Path>,
@@ -105,6 +162,7 @@ impl JsonlThreadStore {
             thread_id,
             repository,
             subagent_origin: header_origin(&records).cloned(),
+            fork_origin: fork_origin(&records),
         })
     }
 
@@ -199,6 +257,13 @@ fn read_error(error: std::io::Error) -> ThreadStoreError {
     }
 }
 
+fn fork_origin(records: &[ThreadRecord]) -> Option<ForkOrigin> {
+    match &records.first()?.event {
+        ThreadEvent::ThreadCreated { fork_origin, .. } => fork_origin.clone(),
+        _ => None,
+    }
+}
+
 fn display_snapshot(path: &Path, bytes: &[u8]) -> Result<ThreadDisplaySnapshot, ThreadStoreError> {
     let (records, length) = parse_records(bytes)?;
     let (thread_id, repository) = validate_thread_header(&records, path)?;
@@ -216,6 +281,7 @@ fn display_snapshot(path: &Path, bytes: &[u8]) -> Result<ThreadDisplaySnapshot, 
         thread_id,
         repository,
         subagent_origin,
+        fork_origin: fork_origin(&records).map(|origin| (origin.thread_id, origin.cutoff)),
         sequence: records.last().map_or(0, |record| record.sequence),
         entries: project_display_history(&records[1..]),
         usage,

@@ -1,0 +1,1081 @@
+//! A user-owned conversation branch, not an execution-session clone.
+//! The published JSONL is the commit point; the source is never reopened for writing.
+use super::*;
+use crate::{ConversationCatalog, ThreadPermissionStore, approvals::ApprovalMode};
+use serde::Serialize;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+const MAX_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_ATTACHMENT_BYTES: usize = 128 * 1024 * 1024;
+const MAX_POINTS: usize = 1_000;
+static STAGING_SEQUENCE: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ForkOrigin {
+    pub(super) thread_id: String,
+    pub(super) cutoff: u64,
+    requested_cutoff: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationFork {
+    pub thread_id: String,
+    pub cutoff: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ForkPoint {
+    pub sequence: u64,
+    pub ordinal: u64,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ForkPoints {
+    pub points: Vec<ForkPoint>,
+    pub active: bool,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConversationForkError {
+    InvalidSource,
+    SourceUnavailable,
+    Busy,
+    HeldElsewhere,
+    InProgress,
+    NoCompletedTurn,
+    InvalidCutoff,
+    ConflictingOperation,
+    TooLarge,
+    Storage,
+}
+
+impl ConversationForkError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidSource => "fork_invalid_source",
+            Self::SourceUnavailable => "fork_source_unavailable",
+            Self::Busy => "fork_source_busy",
+            Self::HeldElsewhere => "fork_source_held",
+            Self::InProgress => "fork_request_in_progress",
+            Self::NoCompletedTurn => "fork_no_completed_turn",
+            Self::InvalidCutoff => "fork_invalid_cutoff",
+            Self::ConflictingOperation => "fork_conflicting_operation",
+            Self::TooLarge => "fork_history_too_large",
+            Self::Storage => "fork_storage_unavailable",
+        }
+    }
+}
+
+fn root_path(catalog: &ConversationCatalog, id: &str) -> Result<PathBuf, ConversationForkError> {
+    if id.len() > 120 || !crate::conversation_catalog::valid_thread_id(id) {
+        return Err(ConversationForkError::InvalidSource);
+    }
+    let dir = catalog.workspace_dir();
+    if fs::canonicalize(dir).ok().as_deref() != Some(dir) || !dir.is_dir() {
+        return Err(ConversationForkError::SourceUnavailable);
+    }
+    Ok(dir.join(format!("{id}.jsonl")))
+}
+
+fn checked_root(
+    path: &Path,
+    id: &str,
+    catalog: &ConversationCatalog,
+) -> Result<ThreadHeaderSnapshot, ConversationForkError> {
+    let metadata =
+        fs::symlink_metadata(path).map_err(|_| ConversationForkError::SourceUnavailable)?;
+    if !metadata.file_type().is_file() || fs::canonicalize(path).ok().as_deref() != Some(path) {
+        return Err(ConversationForkError::InvalidSource);
+    }
+    if metadata.len() > MAX_SOURCE_BYTES {
+        return Err(ConversationForkError::TooLarge);
+    }
+    let header = JsonlThreadStore::inspect_header(path)
+        .map_err(|_| ConversationForkError::SourceUnavailable)?;
+    if header.thread_id != id
+        || header.repository != *catalog.repository()
+        || header.subagent_origin.is_some()
+    {
+        return Err(ConversationForkError::InvalidSource);
+    }
+    Ok(header)
+}
+
+struct Source {
+    records: Vec<ThreadRecord>,
+    active: bool,
+    partial_tail: bool,
+    // An offline or live source cannot be reopened/deleted while copying its blobs.
+    _source_lock: Arc<File>,
+}
+
+fn capture_source(
+    catalog: &ConversationCatalog,
+    path: &Path,
+    id: &str,
+    live: Option<&ThreadReadHandle>,
+) -> Result<Source, ConversationForkError> {
+    checked_root(path, id, catalog)?;
+    ConversationCatalog::ensure_resumable(path)
+        .map_err(|_| ConversationForkError::SourceUnavailable)?;
+    let (bytes, lock) = if let Some(handle) = live {
+        handle.fork_source_bytes(path, id, catalog.repository(), MAX_SOURCE_BYTES)?
+    } else {
+        let lock_path = thread_lock_path(path);
+        if !fs::symlink_metadata(&lock_path).is_ok_and(|metadata| metadata.file_type().is_file()) {
+            return Err(ConversationForkError::SourceUnavailable);
+        }
+        let file = File::open(lock_path).map_err(|_| ConversationForkError::SourceUnavailable)?;
+        file.try_lock_shared().map_err(|error| match error {
+            std::fs::TryLockError::WouldBlock => ConversationForkError::HeldElsewhere,
+            std::fs::TryLockError::Error(_) => ConversationForkError::SourceUnavailable,
+        })?;
+        checked_root(path, id, catalog)?;
+        ConversationCatalog::ensure_resumable(path)
+            .map_err(|_| ConversationForkError::SourceUnavailable)?;
+        let log = File::open(path).map_err(|_| ConversationForkError::SourceUnavailable)?;
+        let mut bytes = Vec::new();
+        log.take(MAX_SOURCE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| ConversationForkError::SourceUnavailable)?;
+        (bytes, Arc::new(file))
+    };
+    if bytes.len() as u64 > MAX_SOURCE_BYTES {
+        return Err(ConversationForkError::TooLarge);
+    }
+    let (records, length) =
+        parse_records(&bytes).map_err(|_| ConversationForkError::SourceUnavailable)?;
+    let (identity, repo) = validate_thread_header(&records, path)
+        .map_err(|_| ConversationForkError::SourceUnavailable)?;
+    if identity != id || repo != *catalog.repository() || header_origin(&records).is_some() {
+        return Err(ConversationForkError::InvalidSource);
+    }
+    let active = find_incomplete_turn(&records[1..])
+        .map_err(|_| ConversationForkError::SourceUnavailable)?
+        .is_some();
+    Ok(Source {
+        records,
+        active,
+        partial_tail: length != bytes.len(),
+        _source_lock: lock,
+    })
+}
+
+fn list_points(records: &[ThreadRecord]) -> Vec<ForkPoint> {
+    let mut points = Vec::new();
+    let mut ordinary = false;
+    let mut label = None;
+    let mut number = 0;
+    for record in records {
+        match &record.event {
+            ThreadEvent::TurnStarted { task_kind, .. } => {
+                ordinary = task_kind.is_regular();
+                label = None;
+                if ordinary {
+                    number += 1;
+                }
+            }
+            ThreadEvent::UserMessage { content }
+            | ThreadEvent::UserMessageSubmitted { content, .. }
+            | ThreadEvent::SkillUserMessageSubmitted { content, .. }
+            | ThreadEvent::ImageUserMessageSubmitted { content, .. }
+                if ordinary && label.is_none() =>
+            {
+                let mut compact = String::new();
+                let mut left = 108;
+                for word in content.split_whitespace() {
+                    if !compact.is_empty() {
+                        if left < 2 {
+                            break;
+                        }
+                        compact.push(' ');
+                        left -= 1;
+                    }
+                    for ch in word.chars().take(left) {
+                        compact.push(ch);
+                        left -= 1;
+                    }
+                    if left == 0 {
+                        break;
+                    }
+                }
+                if !compact.is_empty() {
+                    label = Some(compact);
+                }
+            }
+            ThreadEvent::TurnCompleted { .. }
+            | ThreadEvent::TurnCancelled
+            | ThreadEvent::TurnFailed { .. }
+                if ordinary =>
+            {
+                let label = label.take().unwrap_or_else(|| format!("#{number}"));
+                points.push(ForkPoint {
+                    sequence: record.sequence,
+                    ordinal: number,
+                    label,
+                });
+                ordinary = false;
+            }
+            ThreadEvent::Interrupted { .. } => ordinary = false,
+            _ => {}
+        }
+    }
+    points
+}
+
+impl ConversationCatalog {
+    pub fn fork_points(
+        &self,
+        source_id: &str,
+        live: Option<&ThreadReadHandle>,
+    ) -> Result<ForkPoints, ConversationForkError> {
+        let path = root_path(self, source_id)?;
+        let source = capture_source(self, &path, source_id, live)?;
+        let mut points = list_points(&source.records);
+        let truncated = points.len() > MAX_POINTS;
+        if truncated {
+            points.drain(..points.len() - MAX_POINTS);
+        }
+        points.reverse();
+        Ok(ForkPoints {
+            points,
+            active: source.active || source.partial_tail,
+            truncated,
+        })
+    }
+
+    /// Read back an already-published operation without creating a new branch.
+    /// The live server uses this when a latest request is retried during a new turn.
+    pub fn fork_receipt(
+        &self,
+        source_id: &str,
+        target_id: &str,
+        cutoff: Option<u64>,
+    ) -> Result<Option<ConversationFork>, ConversationForkError> {
+        root_path(self, source_id)?;
+        if source_id == target_id || !target_id.starts_with("fork-") {
+            return Err(ConversationForkError::InvalidSource);
+        }
+        let target = root_path(self, target_id)?;
+        let receipt = || existing_result(self, &target, source_id, target_id, cutoff);
+        if let Some(outcome) = receipt()? {
+            return Ok(Some(outcome));
+        }
+        let lock = match File::open(thread_lock_path(&target)) {
+            Ok(lock) => lock,
+            Err(error) if error.kind() == ErrorKind::NotFound => return receipt(),
+            Err(_) => return Err(ConversationForkError::Storage),
+        };
+        // A live or recently disconnected attempt can still be preparing this
+        // target. Its absence is not evidence that the operation was refused.
+        lock.try_lock_shared().map_err(|error| match error {
+            std::fs::TryLockError::WouldBlock => ConversationForkError::InProgress,
+            std::fs::TryLockError::Error(_) => ConversationForkError::Storage,
+        })?;
+        receipt()
+    }
+
+    pub fn fork_conversation(
+        &self,
+        source_id: &str,
+        target_id: &str,
+        cutoff: Option<u64>,
+        live: Option<&ThreadReadHandle>,
+    ) -> Result<ConversationFork, ConversationForkError> {
+        let source_path = root_path(self, source_id)?;
+        if source_id == target_id || !target_id.starts_with("fork-") {
+            return Err(ConversationForkError::InvalidSource);
+        }
+        let target = root_path(self, target_id)?;
+        // A receipt lost after publication can be read back even if source has since advanced.
+        if let Some(outcome) = existing_result(self, &target, source_id, target_id, cutoff)? {
+            return Ok(outcome);
+        }
+        let _target_lock = acquire_thread_lock(&target).map_err(|error| match error {
+            ThreadStoreError::ThreadAlreadyActive => ConversationForkError::InProgress,
+            _ => ConversationForkError::Storage,
+        })?;
+        if let Some(outcome) = existing_result(self, &target, source_id, target_id, cutoff)? {
+            return Ok(outcome);
+        }
+        let source = capture_source(self, &source_path, source_id, live)?;
+        if cutoff.is_none() && (source.active || source.partial_tail) {
+            return Err(ConversationForkError::Busy);
+        }
+        let points = list_points(&source.records);
+        let point = if let Some(cutoff) = cutoff {
+            points
+                .iter()
+                .find(|point| point.sequence == cutoff)
+                .ok_or(ConversationForkError::InvalidCutoff)?
+        } else {
+            points
+                .last()
+                .ok_or(ConversationForkError::NoCompletedTurn)?
+        };
+        let prefix = &source.records[..point.sequence as usize];
+        restore_history(
+            prefix
+                .get(1..)
+                .ok_or(ConversationForkError::InvalidCutoff)?,
+            None,
+        )
+        .map_err(|_| ConversationForkError::SourceUnavailable)?;
+        let origin = ForkOrigin {
+            thread_id: source_id.to_owned(),
+            cutoff: point.sequence,
+            requested_cutoff: cutoff,
+        };
+        let records = portable_records(prefix, target_id, origin.clone());
+        restore_history(&records[1..], None)
+            .map_err(|_| ConversationForkError::SourceUnavailable)?;
+        // With a historical cutoff, current custom/automatic titles may describe
+        // a later turn. Derive the branch title only from the selected point.
+        let title = cutoff
+            .is_none()
+            .then(|| self.title(&source_path).ok().flatten())
+            .flatten()
+            .unwrap_or_else(|| point.label.clone());
+        let title: String = title.chars().take(100).collect();
+        write_fork(self, &source_path, &target, &records, &format!("↳ {title}"))?;
+        Ok(ConversationFork {
+            thread_id: target_id.to_owned(),
+            cutoff: origin.cutoff,
+        })
+    }
+}
+
+fn existing_result(
+    catalog: &ConversationCatalog,
+    target: &Path,
+    source_id: &str,
+    target_id: &str,
+    cutoff: Option<u64>,
+) -> Result<Option<ConversationFork>, ConversationForkError> {
+    match fs::symlink_metadata(target) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(ConversationForkError::Storage),
+        Ok(_) => {}
+    }
+    let header = checked_root(target, target_id, catalog)
+        .map_err(|_| ConversationForkError::ConflictingOperation)?;
+    let Some(origin) = header
+        .fork_origin
+        .filter(|origin| origin.thread_id == source_id && origin.requested_cutoff == cutoff)
+    else {
+        return Err(ConversationForkError::ConflictingOperation);
+    };
+    Ok(Some(ConversationFork {
+        thread_id: target_id.to_owned(),
+        cutoff: origin.cutoff,
+    }))
+}
+
+fn portable_records(
+    prefix: &[ThreadRecord],
+    target_id: &str,
+    origin: ForkOrigin,
+) -> Vec<ThreadRecord> {
+    let mut target = Vec::with_capacity(prefix.len());
+    for record in prefix {
+        let mut record = record.clone();
+        record.thread_id = target_id.to_owned();
+        record.sequence = target.len() as u64 + 1;
+        match &mut record.event {
+            ThreadEvent::ThreadCreated {
+                fork_origin,
+                usage_tracking,
+                ..
+            } => {
+                *fork_origin = Some(origin.clone());
+                *usage_tracking = true;
+            }
+            ThreadEvent::WorldState { .. }
+            | ThreadEvent::ModelUsageRecorded { .. }
+            | ThreadEvent::DownshiftUsageRecorded { .. }
+            | ThreadEvent::SkillsDiscoveryDirectory { .. } => continue,
+            ThreadEvent::TurnStarted {
+                sampled_model_context,
+                ..
+            } => *sampled_model_context = None,
+            ThreadEvent::FunctionCallBatch {
+                assistant_state, ..
+            } => portable_assistant(assistant_state, true),
+            ThreadEvent::AssistantMessage {
+                assistant_state, ..
+            }
+            | ThreadEvent::AssistantMessageCommitted {
+                assistant_state, ..
+            } => portable_assistant(assistant_state, false),
+            ThreadEvent::FunctionCallOutput { approval, .. }
+            | ThreadEvent::SkillFunctionCallOutput { approval, .. } => *approval = None,
+            ThreadEvent::WorldStateCompactionCheckpoint {
+                summary,
+                model_context,
+                skill_usage,
+                pending_collaboration,
+                ..
+            } => {
+                record.event = ThreadEvent::SkillsCompactionCheckpoint {
+                    compacted_through_sequence: record.sequence - 1,
+                    summary: std::mem::take(summary),
+                    model_context: *model_context,
+                    pending_collaboration: std::mem::take(pending_collaboration),
+                    skill_usage: std::mem::take(skill_usage),
+                }
+            }
+            ThreadEvent::ImageCompactionCheckpoint {
+                compacted_through_sequence,
+                world_state,
+                ..
+            } => {
+                *compacted_through_sequence = record.sequence - 1;
+                *world_state = None;
+            }
+            ThreadEvent::SkillsCompactionCheckpoint {
+                compacted_through_sequence,
+                ..
+            }
+            | ThreadEvent::CollaborationCompactionCheckpoint {
+                compacted_through_sequence,
+                ..
+            }
+            | ThreadEvent::CompactionCheckpoint {
+                compacted_through_sequence,
+                ..
+            } => {
+                *compacted_through_sequence = record.sequence - 1;
+            }
+            _ => {}
+        }
+        target.push(record);
+    }
+    target
+}
+
+// Convert only the public transcript, never transplant a provider's private
+// reasoning, account replay scope or native response IDs into a new thread.
+fn portable_assistant(state: &mut crate::history::AssistantState, tool_batch: bool) {
+    let public: Vec<String> = state
+        .process_messages(0, tool_batch)
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect();
+    let text = if tool_batch && !public.is_empty() {
+        state.text.take().or_else(|| Some(public.join("\n")))
+    } else if tool_batch {
+        state.text.take()
+    } else {
+        None
+    };
+    *state = crate::history::AssistantState {
+        text,
+        process_messages: public,
+        ..Default::default()
+    };
+}
+
+struct Staging(PathBuf);
+impl Drop for Staging {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn write_fork(
+    catalog: &ConversationCatalog,
+    source: &Path,
+    target: &Path,
+    records: &[ThreadRecord],
+    title: &str,
+) -> Result<(), ConversationForkError> {
+    use std::io::BufWriter;
+    let io = |_| ConversationForkError::Storage;
+    let dir = catalog.workspace_dir();
+    let staging = dir.join(format!(
+        ".fork-stage-{}-{}",
+        std::process::id(),
+        STAGING_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(&staging).map_err(io)?;
+    let staging = Staging(staging);
+    let logfile = staging
+        .0
+        .join(target.file_name().ok_or(ConversationForkError::Storage)?);
+    let mut options = OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut output = BufWriter::new(options.open(&logfile).map_err(io)?);
+    for record in records {
+        serde_json::to_writer(&mut output, record).map_err(|_| ConversationForkError::Storage)?;
+        output.write_all(b"\n").map_err(io)?;
+    }
+    output.flush().map_err(io)?;
+    output.get_ref().sync_all().map_err(io)?;
+    drop(output);
+    let mut store = JsonlThreadStore::open(&logfile).map_err(|_| ConversationForkError::Storage)?;
+    ThreadPermissionStore::create(&store, ApprovalMode::Ask)
+        .map_err(|_| ConversationForkError::Storage)?;
+    crate::conversation_catalog::write_fork_title(&logfile, title)
+        .map_err(|_| ConversationForkError::Storage)?;
+    let mut copied = HashSet::new();
+    let mut bytes = 0_usize;
+    for record in records {
+        if let ThreadEvent::ImageUserMessageSubmitted {
+            image_attachments, ..
+        } = &record.event
+        {
+            for reference in image_attachments {
+                if !copied.insert(&reference.id) {
+                    continue;
+                }
+                // A missing or damaged historical attachment stays unavailable,
+                // as it would in the original. Never open its original user path.
+                if let Ok(image) = images::read_blob(source, reference) {
+                    bytes += reference.byte_len;
+                    if bytes > MAX_ATTACHMENT_BYTES {
+                        return Err(ConversationForkError::TooLarge);
+                    }
+                    store
+                        .stage_user_images(std::slice::from_ref(&image))
+                        .map_err(|_| ConversationForkError::Storage)?;
+                }
+            }
+        }
+    }
+    drop(store);
+    let mut published = Vec::new();
+    let result = (|| {
+        for extension in ["permissions.json", "title.json"] {
+            let file = logfile.with_extension(extension);
+            let path = target.with_extension(extension);
+            link_identical_or_new(&file, &path, &mut published)?;
+        }
+        let from = images::directory(&logfile);
+        if from.is_dir() {
+            let to = images::directory(target);
+            if let Err(error) = builder.create(&to) {
+                if error.kind() != ErrorKind::AlreadyExists
+                    || !fs::symlink_metadata(&to)
+                        .is_ok_and(|metadata| metadata.file_type().is_dir())
+                    || fs::canonicalize(&to).ok().as_ref() != Some(&to)
+                {
+                    return Err(ConversationForkError::Storage);
+                }
+            } else {
+                published.push(to.clone());
+            }
+            for entry in fs::read_dir(&from).map_err(io)? {
+                let entry = entry.map_err(io)?;
+                let path = to.join(entry.file_name());
+                link_identical_or_new(&entry.path(), &path, &mut published)?;
+            }
+            sync_dir(&to)?;
+        }
+        sync_dir(dir)?;
+        // A single no-replace publication makes the complete branch discoverable.
+        fs::hard_link(&logfile, target).map_err(io)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        for path in published.into_iter().rev() {
+            if path.is_dir() {
+                let _ = fs::remove_dir(&path);
+            } else {
+                let _ = fs::remove_file(&path);
+            }
+        }
+        return result;
+    }
+    // If disk sync is uncertain now, do not remove any named files; read back
+    // this operation's target ID before retrying.
+    sync_dir(dir)
+}
+
+fn link_identical_or_new(
+    from: &Path,
+    to: &Path,
+    published: &mut Vec<PathBuf>,
+) -> Result<(), ConversationForkError> {
+    match fs::hard_link(from, to) {
+        Ok(()) => {
+            published.push(to.to_path_buf());
+            Ok(())
+        }
+        Err(error)
+            if error.kind() == ErrorKind::AlreadyExists
+                && fs::symlink_metadata(to).is_ok_and(|m| m.file_type().is_file())
+                && fs::metadata(from)
+                    .ok()
+                    .zip(fs::metadata(to).ok())
+                    .is_some_and(|(a, b)| a.len() == b.len())
+                && fs::read(from)
+                    .ok()
+                    .zip(fs::read(to).ok())
+                    .is_some_and(|(a, b)| a == b) =>
+        {
+            Ok(())
+        }
+        _ => Err(ConversationForkError::Storage),
+    }
+}
+
+fn sync_dir(dir: &Path) -> Result<(), ConversationForkError> {
+    #[cfg(unix)]
+    File::open(dir)
+        .and_then(|file| file.sync_all())
+        .map_err(|_| ConversationForkError::Storage)?;
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{HistoryEntry, TaskKind, user_image::PreparedUserImage};
+
+    fn fixture() -> (tempfile::TempDir, ConversationCatalog, JsonlThreadStore) {
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("repo");
+        fs::create_dir(&repo).unwrap();
+        let repo = RepositoryBinding::new(repo).unwrap();
+        let catalog = ConversationCatalog::at(root.path().join("state"), repo).unwrap();
+        let store = catalog.create("source").unwrap();
+        (root, catalog, store)
+    }
+
+    fn start(store: &mut JsonlThreadStore, turn: u64, question: &str) {
+        store
+            .append(
+                "source-s",
+                turn,
+                None,
+                ThreadEvent::TurnStarted {
+                    task_kind: TaskKind::Regular,
+                    sampled_model_context: None,
+                },
+            )
+            .unwrap();
+        store
+            .append(
+                "source-s",
+                turn,
+                None,
+                ThreadEvent::UserMessage {
+                    content: question.to_owned(),
+                },
+            )
+            .unwrap();
+    }
+
+    fn finish(store: &mut JsonlThreadStore, turn: u64, answer: &str) -> u64 {
+        store
+            .append(
+                "source-s",
+                turn,
+                Some(1),
+                ThreadEvent::AssistantMessage {
+                    content: answer.to_owned(),
+                    assistant_state: Default::default(),
+                },
+            )
+            .unwrap();
+        store
+            .append(
+                "source-s",
+                turn,
+                None,
+                ThreadEvent::TurnCompleted { elapsed_ms: None },
+            )
+            .unwrap();
+        store.next_sequence - 1
+    }
+
+    #[test]
+    fn latest_fork_preserves_source_and_is_reopenable_without_copying_approval_mode() {
+        let (_root, catalog, mut source) = fixture();
+        ThreadPermissionStore::create(&source, ApprovalMode::FullAccess).unwrap();
+        assert_eq!(
+            catalog.fork_conversation("source", "fork-empty", None, Some(&source.read_handle())),
+            Err(ConversationForkError::NoCompletedTurn)
+        );
+        start(&mut source, 1, "first question");
+        let expected_cutoff = finish(&mut source, 1, "first answer");
+        let before = fs::read(source.path()).unwrap();
+        let result = catalog
+            .fork_conversation("source", "fork-first", None, Some(&source.read_handle()))
+            .unwrap();
+        assert_eq!(result.cutoff, expected_cutoff);
+        assert_eq!(fs::read(source.path()).unwrap(), before);
+        let target_path = catalog.workspace_dir().join("fork-first.jsonl");
+        let target = JsonlThreadStore::open(&target_path).unwrap();
+        assert_eq!(target.thread_id(), "fork-first");
+        assert_eq!(
+            JsonlThreadStore::fork_origin(&target_path),
+            Ok(Some(("source".into(), expected_cutoff)))
+        );
+        assert_eq!(
+            ThreadPermissionStore::open(&target).unwrap().mode(),
+            ApprovalMode::Ask
+        );
+        assert_eq!(
+            ThreadPermissionStore::open(&source).unwrap().mode(),
+            ApprovalMode::FullAccess
+        );
+        assert!(target.restored_history().entries().iter().any(
+            |entry| matches!(entry, HistoryEntry::AssistantMessage(text) if text == "first answer")
+        ));
+        assert!(
+            catalog
+                .title(&target_path)
+                .unwrap()
+                .unwrap()
+                .contains("first question")
+        );
+        drop(target);
+
+        start(&mut source, 2, "later question");
+        finish(&mut source, 2, "later answer");
+        // A lost response can resolve to the exact original fork, not a fresh latest slice.
+        start(&mut source, 3, "new work after lost receipt");
+        assert_eq!(
+            catalog.fork_receipt("source", "fork-first", None),
+            Ok(Some(result.clone()))
+        );
+        assert_eq!(
+            catalog.fork_receipt("source", "fork-never-created", None),
+            Ok(None)
+        );
+        assert_eq!(
+            catalog.fork_conversation("source", "fork-first", None, None),
+            Ok(result)
+        );
+        assert_eq!(
+            catalog.fork_conversation("source", "fork-first", Some(expected_cutoff), None),
+            Err(ConversationForkError::ConflictingOperation)
+        );
+    }
+
+    #[test]
+    fn pending_target_is_not_a_definite_refusal_of_a_previous_operation() {
+        let (_root, catalog, mut source) = fixture();
+        start(&mut source, 1, "first");
+        finish(&mut source, 1, "answer");
+        let target = catalog.workspace_dir().join("fork-pending.jsonl");
+        let pending = acquire_thread_lock(&target).unwrap();
+        assert_eq!(
+            catalog.fork_receipt("source", "fork-pending", None),
+            Err(ConversationForkError::InProgress)
+        );
+        assert_eq!(
+            catalog.fork_conversation("source", "fork-pending", None, Some(&source.read_handle())),
+            Err(ConversationForkError::InProgress)
+        );
+        drop(pending);
+        assert_eq!(
+            catalog.fork_receipt("source", "fork-pending", None),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn selected_cut_discards_later_compaction_and_pending_turn_without_stopping_source() {
+        let (_root, catalog, mut source) = fixture();
+        start(&mut source, 1, "first");
+        source
+            .append(
+                "source-s",
+                1,
+                Some(1),
+                ThreadEvent::FunctionCallBatch {
+                    calls: vec![PersistedCall {
+                        call_id: 1,
+                        provider_call_id: "wire".into(),
+                        tool_name: "read_file".into(),
+                        arguments: "{}".into(),
+                    }],
+                    assistant_state: Default::default(),
+                },
+            )
+            .unwrap();
+        source
+            .append(
+                "source-s",
+                1,
+                Some(1),
+                ThreadEvent::FunctionCallOutput {
+                    call_id: 1,
+                    content: "original tool result".into(),
+                    is_error: false,
+                    approval: None,
+                },
+            )
+            .unwrap();
+        let seq = finish(&mut source, 1, "early response");
+        start(&mut source, 2, "later input");
+        finish(&mut source, 2, "later output");
+        source.compact("later summary must not leak").unwrap();
+        start(&mut source, 3, "still running");
+        let before = fs::read(source.path()).unwrap();
+        let live = source.read_handle();
+        let choices = catalog.fork_points("source", Some(&live)).unwrap();
+        assert!(choices.active);
+        assert_eq!(
+            choices
+                .points
+                .iter()
+                .map(|point| point.label.as_str())
+                .collect::<Vec<_>>(),
+            ["later input", "first"]
+        );
+        assert_eq!(
+            catalog.fork_points("source", None),
+            Err(ConversationForkError::HeldElsewhere)
+        );
+        assert_eq!(
+            catalog.fork_conversation("source", "fork-no-tail", None, Some(&live)),
+            Err(ConversationForkError::Busy)
+        );
+        assert_eq!(
+            catalog.fork_conversation("source", "fork-invalid-cut", Some(seq - 1), Some(&live)),
+            Err(ConversationForkError::InvalidCutoff)
+        );
+        catalog
+            .fork_conversation("source", "fork-earlier", Some(seq), Some(&live))
+            .unwrap();
+        assert_eq!(fs::read(source.path()).unwrap(), before);
+        let fork =
+            JsonlThreadStore::open(catalog.workspace_dir().join("fork-earlier.jsonl")).unwrap();
+        let history = format!("{:?}", fork.restored_history().entries());
+        assert!(
+            history.contains("original tool result") && history.contains("early response"),
+            "{history}"
+        );
+        assert!(
+            !history.contains("later") && !history.contains("still running"),
+            "{history}"
+        );
+        finish(&mut source, 3, "completed independently");
+    }
+
+    #[test]
+    fn retains_public_process_messages_without_native_or_private_replay() {
+        use crate::history::{AssistantState, ResponsesReplayScope, ResponsesReplyState};
+        let (_root, catalog, mut source) = fixture();
+        start(&mut source, 1, "diagram request");
+        let mut public = AssistantState {
+            responses: Some(ResponsesReplyState::new(
+                ResponsesReplayScope {
+                    connection: "original account".into(),
+                    endpoint: "original endpoint".into(),
+                    model: "original model".into(),
+                },
+                "old reply ID".into(),
+                vec![
+                    serde_json::json!({"type":"reasoning","id":"r",
+                        "summary":[{"type":"summary_text","text":"discard private reasoning"}],
+                        "encrypted_content":"discard opaque replay"}),
+                    serde_json::json!({"type":"message","id":"m","role":"assistant","phase":"commentary",
+                        "content":[{"type":"output_text","text":"public progress"}]}),
+                    serde_json::json!({"type":"message","id":"m-final","role":"assistant","phase":"final_answer",
+                        "content":[{"type":"output_text","text":"diagram answer"}]}),
+                ],
+            ).unwrap()),
+            ..Default::default()
+        };
+        source
+            .append(
+                "source-s",
+                1,
+                Some(1),
+                ThreadEvent::AssistantMessage {
+                    content: "diagram answer".into(),
+                    assistant_state: public.clone(),
+                },
+            )
+            .unwrap();
+        source
+            .append(
+                "source-s",
+                1,
+                None,
+                ThreadEvent::TurnCompleted { elapsed_ms: None },
+            )
+            .unwrap();
+        catalog
+            .fork_conversation("source", "fork-public", None, Some(&source.read_handle()))
+            .unwrap();
+        let fork_path = catalog.workspace_dir().join("fork-public.jsonl");
+        let snapshot = JsonlThreadStore::read_display_snapshot(&fork_path).unwrap();
+        assert!(snapshot.entries.iter().any(|entry| matches!(
+            entry, ThreadDisplayEntry::AssistantProcessMessage{ content, .. } if content == "public progress"
+        )));
+        let fork = JsonlThreadStore::open(&fork_path).unwrap();
+        assert!(fork.restored_history().entries().iter().any(|entry| matches!(
+            entry, HistoryEntry::AssistantMessageWithState { content, state }
+                if content == "diagram answer" && state.process_messages == ["public progress"] && state.responses.is_none()
+        )));
+        let bytes = fs::read_to_string(&fork_path).unwrap();
+        for secret in [
+            "discard private reasoning",
+            "discard opaque replay",
+            "original account",
+            "old reply ID",
+        ] {
+            assert!(
+                !bytes.contains(secret),
+                "fork retained provider state: {secret}"
+            );
+        }
+        portable_assistant(&mut public, true);
+        assert_eq!(public.text.as_deref(), Some("public progress"));
+        assert_eq!(public.process_messages, ["public progress"]);
+    }
+
+    #[test]
+    fn retains_committed_compaction_tail_as_history_not_a_running_child() {
+        use crate::collaboration_input::{
+            CollaborationKind, CollaborationMessage, CollaborationSource,
+        };
+        let (_root, catalog, mut source) = fixture();
+        start(&mut source, 1, "first input");
+        finish(&mut source, 1, "first response");
+        let committed = CollaborationMessage {
+            id: "historical-collaboration-id".into(),
+            source: CollaborationSource {
+                thread_id: "historical-child-id".into(),
+                session_id: "historical-child-session".into(),
+                turn_id: Some(1),
+            },
+            kind: CollaborationKind::Result,
+            content: "committed collaboration before cutoff".into(),
+            trigger_ids: Vec::new(),
+        };
+        source
+            .compact_with_pending_collaboration("historical summary".into(), false, vec![committed])
+            .unwrap();
+        start(&mut source, 2, "last input");
+        finish(&mut source, 2, "last response");
+        let live = source.read_handle();
+        catalog
+            .fork_conversation("source", "fork-compacted", None, Some(&live))
+            .unwrap();
+        let path = catalog.workspace_dir().join("fork-compacted.jsonl");
+        let fork = JsonlThreadStore::open(path).unwrap();
+        assert!(matches!(fork.restored_history().entries().first(),
+            Some(HistoryEntry::CompactionSummary(text)) if text == "historical summary"));
+        assert!(fork.restored_history().entries().iter().any(|entry| matches!(
+            entry, HistoryEntry::UserMessage(text) if text.contains("committed collaboration before cutoff")
+        )));
+        assert!(
+            !fork
+                .restored_history()
+                .entries()
+                .iter()
+                .any(|entry| matches!(
+                    entry, HistoryEntry::UserMessage(text) if text == "first input"
+                ))
+        );
+    }
+
+    #[test]
+    fn fork_source_lease_pins_blobs_only_for_the_materialization() {
+        let (_root, catalog, mut source) = fixture();
+        start(&mut source, 1, "test input");
+        finish(&mut source, 1, "test answer");
+        let path = source.path().to_owned();
+        let live = source.read_handle();
+        let captured = capture_source(&catalog, &path, "source", Some(&live)).unwrap();
+        drop(source);
+        assert!(matches!(
+            acquire_thread_lock(&path),
+            Err(ThreadStoreError::ThreadAlreadyActive)
+        ));
+        drop(captured);
+        assert!(acquire_thread_lock(&path).is_ok());
+        assert!(matches!(
+            capture_source(&catalog, &path, "source", Some(&live)),
+            Err(ConversationForkError::Busy)
+        ));
+    }
+
+    #[test]
+    fn committed_image_belongs_to_new_root_without_reopening_original_user_file() {
+        let (_root, catalog, mut source) = fixture();
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(&[0, 241, 0, 255])
+                .unwrap();
+        }
+        let image = PreparedUserImage::prepare(&bytes).unwrap();
+        let references = source.stage_user_images(&[image]).unwrap();
+        let reference = references[0].clone();
+        start(&mut source, 1, "attached image");
+        source
+            .append(
+                "source-s",
+                1,
+                None,
+                ThreadEvent::ImageUserMessageSubmitted {
+                    input_id: "image-input".into(),
+                    content: "photo".into(),
+                    image_attachments: references,
+                    selections: vec![],
+                },
+            )
+            .unwrap();
+        finish(&mut source, 1, "image reviewed");
+        let source_path = source.path().to_path_buf();
+        drop(source);
+        catalog
+            .fork_conversation("source", "fork-images", None, None)
+            .unwrap();
+        catalog.delete(&source_path, None).unwrap();
+        let target = catalog.workspace_dir().join("fork-images.jsonl");
+        let image = JsonlThreadStore::read_image_attachment(
+            &target,
+            catalog.repository(),
+            "fork-images",
+            &reference.id,
+        )
+        .unwrap();
+        assert_eq!(image.reference(), &reference);
+    }
+
+    #[test]
+    fn exact_repository_and_child_origin_are_not_forged_from_a_live_handle() {
+        let (_root, catalog, source) = fixture();
+        let mut unrelated = catalog.create("peer").unwrap();
+        start(&mut unrelated, 1, "other root");
+        finish(&mut unrelated, 1, "not source");
+        assert_eq!(
+            catalog.fork_points("source", Some(&unrelated.read_handle())),
+            Err(ConversationForkError::InvalidSource)
+        );
+        assert_eq!(
+            catalog.fork_points("../source", Some(&source.read_handle())),
+            Err(ConversationForkError::InvalidSource)
+        );
+    }
+}
