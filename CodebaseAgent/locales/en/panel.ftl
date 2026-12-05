@@ -183,10 +183,10 @@ panel-model-manage = F5 refresh data   F6 automatic budget
 
 panel-model-manage-usage = F5 refresh   F6 automatic budget   Ctrl+U usage
 provider-lifecycle-saved = Service settings saved; running tasks keep their configuration.
-provider-delete-confirm = Delete this Custom service and its { $count } models? Conversation history is kept.
+provider-delete-confirm = Disconnect this connection and remove its { $count } models? Conversation history is kept.
     { $affected }
 provider-delete-changed = Configuration changed. Select the service again and review before deleting.
-provider-delete-title = Delete Custom service
-provider-delete-hint = Enter: confirm delete · Esc: cancel
+provider-delete-title = Disconnect service
+provider-delete-hint = Enter: confirm disconnect · Esc: cancel
 provider-key-cleared = The saved authentication binding will be cleared when you save. An empty key sends no authentication.
 provider-hidden = Hidden

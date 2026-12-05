@@ -1406,8 +1406,7 @@ fn service_first_save_keeps_zero_models_and_failed_catalog_separate_from_connect
     );
     assert_eq!(c.call(json!({"op":"saveModelService","version":saved["version"],"draft":{"backend":"openai_sdk","model":"not-a-service-field","auth":{"kind":"none"}}}), false)["error"]["code"], "invalid_request");
     let disconnected = c.call(json!({"op":"modelServiceAction","version":saved["version"],"serviceId":id,"action":"disconnect"}), true);
-    assert_eq!(disconnected["services"][0]["connected"], false);
-    assert_eq!(disconnected["services"][0]["authKind"], "none");
+    assert_eq!(disconnected["services"], json!([]));
     assert_eq!(disconnected["profiles"], json!([]));
     assert_eq!(c.call(json!({"op":"modelServiceAction","version":disconnected["version"],"serviceId":id,"action":"delete"}), false)["error"]["code"], "invalid_model_setup");
 }
@@ -1433,8 +1432,16 @@ fn service_lifecycle_and_profile_visibility_preserve_hidden_models_until_explici
         "profileId":id,"serviceId":service,"model":"fixture-edited","protocol":"chat_completions","auth":{"kind":"keep"}
     }}), true);
     assert_eq!(edited["profiles"][0]["visible"], false);
+    let forbidden_rename = json!({"serviceId":service,"serviceName":"Shared fixture","auth":{"kind":"keep"},"confirmShared":true});
+    assert_eq!(
+        c.call(
+            json!({"op":"saveModelService","version":edited["version"],"draft":forbidden_rename}),
+            false
+        )["error"]["code"],
+        "custom_name_read_only",
+    );
     let change_service =
-        json!({"serviceId":service,"serviceName":"Shared fixture","auth":{"kind":"keep"}});
+        json!({"serviceId":service,"baseUrl":"http://127.0.0.1:49124/v1","auth":{"kind":"keep"}});
     assert_eq!(
         c.call(
             json!({"op":"saveModelService","version":edited["version"],"draft":change_service}),
@@ -1444,11 +1451,11 @@ fn service_lifecycle_and_profile_visibility_preserve_hidden_models_until_explici
     );
     let mut confirmed = change_service;
     confirmed["confirmShared"] = json!(true);
-    let renamed = c.call(
+    let updated = c.call(
         json!({"op":"saveModelService","version":edited["version"],"draft":confirmed}),
         true,
     );
-    let service_hidden = c.call(json!({"op":"modelServiceAction","version":renamed["version"],"serviceId":service,"action":"visibility","visible":false}), true);
+    let service_hidden = c.call(json!({"op":"modelServiceAction","version":updated["version"],"serviceId":service,"action":"visibility","visible":false}), true);
     assert_eq!(service_hidden["services"][0]["visible"], false);
     assert_eq!(service_hidden["profiles"].as_array().unwrap().len(), 1);
     let shown_profile = c.call(json!({"op":"setModelVisibility","version":service_hidden["version"],"profileId":id,"visible":true}), true);
@@ -1457,8 +1464,7 @@ fn service_lifecycle_and_profile_visibility_preserve_hidden_models_until_explici
         c.call(json!({"op":"settings","repo":c.repo}), true)["profiles"],
         json!([])
     );
-    assert_eq!(c.call(json!({"op":"modelServiceAction","version":shown_profile["version"],"serviceId":service,"action":"disconnect"}), false)["error"]["code"], "invalid_model_setup");
-    let deleted = c.call(json!({"op":"modelServiceAction","version":shown_profile["version"],"serviceId":service,"action":"delete"}), true);
+    let deleted = c.call(json!({"op":"modelServiceAction","version":shown_profile["version"],"serviceId":service,"action":"disconnect"}), true);
     assert_eq!(deleted["profiles"], json!([]));
     assert_eq!(deleted["services"], json!([]));
     assert!(deleted["defaultProfile"].is_null());
@@ -1492,7 +1498,12 @@ fn forget_saved_configuration_requires_a_disconnected_sdk_and_current_version() 
             "invalid_model_setup"
         );
     }
-    let disconnected = c.call(json!({"op":"modelServiceAction","version":sdk["version"],"serviceId":id,"action":"disconnect"}), true);
+    // Upgrade a document created by the old detach-without-removal behavior.
+    let mut legacy: Value =
+        serde_json::from_slice(&fs::read(c.root.config_path()).unwrap()).unwrap();
+    legacy["models"]["services"][id]["auth"] = json!({"type":"none"});
+    fs::write(c.root.config_path(), legacy.to_string()).unwrap();
+    let disconnected = c.call(json!({"op":"modelSettings"}), true);
     assert_eq!(
         c.call(action(&sdk["version"], &json!(id)), false)["error"]["code"],
         "version_conflict"
@@ -1512,22 +1523,21 @@ fn forget_saved_configuration_requires_a_disconnected_sdk_and_current_version() 
 }
 
 #[test]
-fn service_forget_reports_incomplete_cache_cleanup_after_committing_configuration() {
+fn service_disconnect_reports_incomplete_cache_cleanup_after_committing_configuration() {
     let c = Case::new();
     let empty = c.call(json!({"op":"modelSettings"}), true);
     let sdk = c.call(json!({"op":"saveModelService","version":empty["version"],"draft":{
         "backend":"openai_sdk","auth":{"kind":"environment","variable":"CBA_QA_UNSET_MODEL_SERVICE_REFERENCE"}
     }}), true);
     let id = &sdk["savedServiceId"];
-    let disconnected = c.call(json!({"op":"modelServiceAction","version":sdk["version"],"serviceId":id,"action":"disconnect"}), true);
     let config = c.root.config_path();
     let cache_path = config.with_file_name("config.json.model-cache.json");
     // A directory at the precise cache location makes it unreadable as a file.
     fs::create_dir(&cache_path).unwrap();
     let result = c.call(
         json!({
-            "op":"modelServiceAction","version":disconnected["version"],"serviceId":id,
-            "action":"forget_disconnected_sdk"
+            "op":"modelServiceAction","version":sdk["version"],"serviceId":id,
+            "action":"disconnect"
         }),
         true,
     );
@@ -1649,8 +1659,238 @@ fn explicit_sdk_catalog_populates_real_profiles_and_keeps_them_on_empty_failure_
         std::io::ErrorKind::WouldBlock
     );
     let disconnected = c.call(json!({"op":"modelServiceAction","version":empty_catalog["version"],"serviceId":id,"action":"disconnect"}), true);
-    assert_eq!(disconnected["profiles"][0]["id"], profile_id);
-    assert_eq!(disconnected["services"][0]["connected"], false);
+    assert_eq!(disconnected["profiles"], json!([]));
+    assert_eq!(disconnected["services"], json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn same_sdk_endpoint_and_slug_keep_catalog_sampling_and_detach_scoped_to_instance() {
+    use codebase_agent::app_server_client::{
+        Client,
+        wire::{Command as Wire, Frame, VERSION},
+    };
+    use std::{
+        io::{BufRead, BufReader, Read},
+        net::TcpListener,
+        time::Duration,
+    };
+    let c = Case::new();
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    let env = [
+        ("CBA_INTAKE_FIXTURE_A", "synthetic-intake-A"),
+        ("CBA_INTAKE_FIXTURE_B", "synthetic-intake-B"),
+    ];
+    let worker = std::thread::spawn(move || {
+        for (method, key, label) in [
+            ("GET", env[0].1, "A"),
+            ("GET", env[1].1, "B"),
+            ("POST", env[0].1, "A"),
+            ("POST", env[1].1, "B"),
+        ] {
+            let (mut socket, _) = server.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut request = BufReader::new(&socket);
+            let mut first = String::new();
+            request.read_line(&mut first).unwrap();
+            let path = if method == "GET" {
+                "/v1/models"
+            } else {
+                "/v1/chat/completions"
+            };
+            assert_eq!(first.trim(), format!("{method} {path} HTTP/1.1"));
+            let mut auth = None;
+            let mut length = 0;
+            loop {
+                let mut header = String::new();
+                assert_ne!(request.read_line(&mut header).unwrap(), 0);
+                if header == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = header.split_once(':') {
+                    if name.eq_ignore_ascii_case("authorization") {
+                        auth = Some(value.trim().to_owned());
+                    } else if name.eq_ignore_ascii_case("content-length") {
+                        length = value.trim().parse::<usize>().unwrap();
+                    }
+                }
+            }
+            assert_eq!(auth, Some(format!("Bearer {key}")));
+            let (content_type, body) = if method == "GET" {
+                (
+                    "application/json",
+                    json!({"data":[
+                        {"id":"same-slug","name": format!("Model {label}")},
+                        {"id":format!("exclusive-{label}")}
+                    ]})
+                    .to_string(),
+                )
+            } else {
+                let mut body = vec![0; length];
+                request.read_exact(&mut body).unwrap();
+                let body: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(body["model"], "same-slug");
+                assert!(body.to_string().contains(&format!("intake prompt {label}")));
+                let step = json!({"id":format!("sample-{label}"),"object":"chat.completion.chunk","created":1,"model":"same-slug",
+                    "choices":[{"index":0,"delta":{"role":"assistant","content":format!("fixture answer {label}")},"finish_reason":"stop"}]});
+                (
+                    "text/event-stream",
+                    format!("data: {step}\n\ndata: [DONE]\n\n"),
+                )
+            };
+            drop(request);
+            write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        }
+    });
+    let new = |version: &Value, variable: &str| {
+        c.call_with_env(json!({
+        "op":"saveModelService","version":version,"draft":{
+            "backend":"deepseek_sdk","serviceName":"Coding","auth":{"kind":"environment","variable":variable}
+        }
+    }), true, &env)
+    };
+    let empty = c.call(json!({"op":"modelSettings"}), true);
+    let a = new(&empty["version"], env[0].0);
+    let b = new(&a["version"], env[1].0);
+    let a_service = a["savedServiceId"].as_str().unwrap();
+    let b_service = b["savedServiceId"].as_str().unwrap();
+    assert_ne!(a_service, b_service);
+    assert_eq!(b["profiles"], json!([]));
+    assert!(b["defaultProfile"].is_null());
+    // Override the two fixture endpoints using the supported saved-file route.
+    // The Desktop's built-in SDK form still defaults to the vendor endpoint.
+    let mut raw: Value = serde_json::from_slice(&fs::read(c.root.config_path()).unwrap()).unwrap();
+    for id in [a_service, b_service] {
+        raw["models"]["services"][id]["base_url"] = json!(format!("http://{address}/v1"));
+    }
+    fs::write(c.root.config_path(), raw.to_string()).unwrap();
+    let settings = c.call_with_env(json!({"op":"modelSettings"}), true, &env);
+    let refresh =
+        |version: &Value, service: &str| {
+            c.call_with_env(json!({
+        "op":"modelServiceAction","version":version,"serviceId":service,"action":"refresh"
+    }), true, &env)
+        };
+    let a_catalog = refresh(&settings["version"], a_service);
+    let both = refresh(&a_catalog["version"], b_service);
+    let profiles = both["profiles"].as_array().unwrap();
+    let a_model = profiles
+        .iter()
+        .find(|r| r["service"] == a_service && r["model"] == "same-slug")
+        .unwrap();
+    let b_model = profiles
+        .iter()
+        .find(|r| r["service"] == b_service && r["model"] == "same-slug")
+        .unwrap();
+    assert_ne!(a_model["id"], b_model["id"]);
+    assert_eq!(a_model["displayName"], "Model A");
+    assert_eq!(b_model["displayName"], "Model B");
+    assert!(
+        profiles
+            .iter()
+            .any(|r| r["service"] == a_service && r["model"] == "exclusive-A")
+    );
+    assert!(
+        profiles
+            .iter()
+            .any(|r| r["service"] == b_service && r["model"] == "exclusive-B")
+    );
+    assert!(
+        !profiles
+            .iter()
+            .any(|r| r["service"] == a_service && r["model"] == "exclusive-B")
+    );
+    assert!(both["defaultProfile"].is_null());
+    let mut command = tokio::process::Command::from(c.command());
+    command
+        .envs(env)
+        .args([
+            "app-server",
+            "--stdio",
+            "--profile",
+            a_model["id"].as_str().unwrap(),
+            "--repo",
+        ])
+        .arg(&c.repo)
+        .kill_on_drop(true);
+    let mut client = Client::spawn(command, 32).unwrap();
+    client
+        .request(Wire::HelloIdentity { version: VERSION })
+        .await
+        .unwrap();
+    let mut thread = None;
+    for label in ["A", "B"] {
+        if label == "B" {
+            client
+                .request(Wire::SelectModel {
+                    profile: b_model["id"].as_str().unwrap().to_owned(),
+                    revision: both["version"].as_str().unwrap().to_owned(),
+                    reasoning: None,
+                })
+                .await
+                .unwrap();
+        }
+        client
+            .request(Wire::Start {
+                input_id: format!("test-{label}"),
+                text: format!("intake prompt {label}"),
+                skills: vec![],
+                desktop_user: false,
+            })
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let mut saw_answer = false;
+            loop {
+                let event = client.next_event().await.expect("real sidecar event");
+                if let Frame::Event { event, .. } = event {
+                    if let Some(id) = event["thread"].as_str() {
+                        thread = Some(id.to_owned());
+                    }
+                    saw_answer |= event["content"] == format!("fixture answer {label}");
+                    if event["type"] == "turn_result" {
+                        assert_eq!(event["outcome"], "completed");
+                        assert!(saw_answer);
+                        break;
+                    }
+                }
+            }
+        })
+        .await
+        .unwrap();
+    }
+    worker.join().unwrap();
+    let history_path = c
+        .cat()
+        .workspace_dir()
+        .join(format!("{}.jsonl", thread.unwrap()));
+    let original_history = fs::read(&history_path).unwrap();
+    let detached = c.call_with_env(json!({
+        "op":"modelServiceAction","version":both["version"],"serviceId":a_service,"action":"disconnect"
+    }), true, &env);
+    assert!(
+        detached["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["service"] != a_service)
+    );
+    assert!(
+        detached["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["id"] == b_model["id"])
+    );
+    assert!(detached["defaultProfile"].is_null());
+    assert_eq!(fs::read(&history_path).unwrap(), original_history);
+    let reloaded = c.call_with_env(json!({"op":"modelSettings"}), true, &env);
+    assert_eq!(reloaded["version"], detached["version"]);
+    assert_eq!(reloaded["profiles"], detached["profiles"]);
+    client.request(Wire::Close).await.unwrap();
+    client.close().await.unwrap();
 }
 
 #[test]
@@ -1796,12 +2036,17 @@ fn unsupported_account_actions_and_unsafe_legacy_destinations_are_rejected() {
         }
         assert_eq!(c.call(req, false)["error"]["code"], "invalid_model_setup");
     }
-    assert_eq!(
-        c.call(json!({"op":"modelServiceAction","version":state["version"],"serviceId":"account","action":"disconnect"}), false)["error"]["code"],
-        if cfg!(windows) { "invalid_model_setup" } else { "account_disconnect_failed" }
-    );
     assert_eq!(c.call(json!({"op":"modelServiceAction","version":state["version"],"serviceId":"unsafe","action":"refresh"}), false)["error"]["code"], "probe_destination");
     assert_eq!(fs::read(c.root.config_path()).unwrap(), before);
+    let detached = c.call(json!({"op":"modelServiceAction","version":state["version"],"serviceId":"account","action":"disconnect"}), true);
+    assert!(
+        detached["services"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["id"] != "account")
+    );
+    assert!(detached.get("accountRemoteRevoked").is_none());
     assert!(!c.root.path().join("config.json.siwc").exists());
     assert!(!state.to_string().contains("synthetic-account-never-open"));
 }

@@ -317,9 +317,6 @@ export function checkedSetup(raw: unknown): ModelSetup {
     ...(raw.serviceCleanupPending === true
       ? { serviceCleanupPending: true }
       : {}),
-    ...(typeof raw.accountRemoteRevoked === "boolean"
-      ? { accountRemoteRevoked: raw.accountRemoteRevoked }
-      : {}),
   } as ModelSetup;
 }
 
@@ -668,11 +665,6 @@ export function createModelSetupHandlers(input: {
               endpoint.pathname +
               "\n会使用已保存凭据请求模型目录。不发送对话或项目内容。",
           );
-        } else if (account) {
-          await confirm(
-            "断开此 ChatGPT 账号？",
-            "会清除本地授权并尝试撤销远端授权。该账号下的模型配置和会话历史会保留。",
-          );
         } else if (
           action === "disconnect" ||
           action === "delete" ||
@@ -681,32 +673,24 @@ export function createModelSetupHandlers(input: {
           const profiles = setup.profiles.filter(
             (p) => p.service === serviceId,
           );
-          if (action === "forget_disconnected_sdk") {
-            const name =
-              service.displayName ||
-              setup.providers.find((p) => p.backend === service.backend)
-                ?.label ||
-              serviceId;
-            await confirm(
-              "移除此服务的本地配置？",
-              JSON.stringify(name) +
-                "（" +
-                JSON.stringify(serviceId) +
-                "）\n" +
-                `${profiles.length} 项关联模型配置将移除（含隐藏项）。` +
-                (profiles.some((p) => p.id === setup.defaultProfile)
-                  ? "当前启动默认会清空，不自动换模型。"
-                  : "当前启动默认不变。") +
-                "会话历史保留，不清理系统密钥或环境变量，也不停止正在运行的轮。该内置服务仍可重新连接。",
-            );
-          } else {
-            await confirm(
-              action === "delete" ? "移除此服务？" : "断开此服务？",
-              `${profiles.length} 项关联模型配置` +
-                (action === "delete" ? "将移除。" : "将暂时不可用。") +
-                "会话历史保留。不会修改系统环境变量或取消正在运行的轮。",
-            );
-          }
+          const name =
+            service.label ||
+            service.displayName ||
+            setup.providers.find((p) => p.backend === service.backend)?.label ||
+            "接入";
+          await confirm(
+            "断开此接入？",
+            name +
+              "\n" +
+              `${profiles.length} 项关联模型配置将移除（含隐藏项）。` +
+              (profiles.some((p) => p.id === setup.defaultProfile)
+                ? "当前启动默认会清空，不自动换模型。"
+                : "当前启动默认不变。") +
+              "会话历史和正在运行的轮保持不变。" +
+              (account
+                ? "不会撤销共享账号授权。"
+                : "不清理系统密钥或环境变量。"),
+          );
         }
         const result = checkedSetup(
           await query(

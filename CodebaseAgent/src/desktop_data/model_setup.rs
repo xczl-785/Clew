@@ -15,10 +15,7 @@ use crate::{
     model_probe::{self, ProbeKind},
     model_runtime::ModelSnapshot,
 };
-use codebase_agent::{
-    ReasoningDeclaration, ReasoningDialect, TurnCancellation,
-    siwc_auth::{ConnectionStatus, SiwcConnection},
-};
+use codebase_agent::{ReasoningDeclaration, ReasoningDialect, TurnCancellation};
 use serde::Deserialize;
 use std::path::Path;
 use url::{Host, Url};
@@ -356,6 +353,11 @@ fn configure_service_input(
         reasoning: None,
     });
     update_label(&mut target.display_name, draft.service_name)?;
+    if old.is_some_and(|previous| {
+        previous.backend.is_custom() && previous.display_name != target.display_name
+    }) {
+        return Err("custom_name_read_only");
+    }
     if let Some(url) = &draft.base_url {
         let url = checked_text(url, 2048)?;
         if let Some(provider) = backend.provider() {
@@ -729,44 +731,22 @@ pub(super) async fn service_action(
     if visible.is_some() && !matches!(action, ServiceAction::Visibility) {
         return Err("invalid_model_setup");
     }
-    if service.backend == ServiceBackend::ChatgptSiwc {
-        let (ServiceAction::Disconnect, Authentication::SiwcAccount { registration }) =
-            (action, &service.auth)
-        else {
-            return Err("invalid_model_setup");
-        };
-        store
-            .ensure_writable()
-            .map_err(|error| save_error(error.kind))?;
-        let accounts_root = crate::siwc_management::accounts_root(store.path());
-        if SiwcConnection::stored_status(&accounts_root, registration)
-            .map_err(|_| "account_disconnect_failed")?
-            == ConnectionStatus::SignedOut
-        {
-            return Err("invalid_model_setup");
-        }
-        let account = SiwcConnection::new(accounts_root, registration.clone())
-            .map_err(|_| "account_disconnect_failed")?;
-        let outcome = account
-            .disconnect()
-            .await
-            .map_err(|_| "account_disconnect_failed")?;
-        let mut reply = inspect(root, repo)?;
-        reply["accountRemoteRevoked"] = json!(outcome.remote_revoked);
-        return Ok(reply);
+    if (service.backend == ServiceBackend::ChatgptSiwc
+        && !matches!(action, ServiceAction::Disconnect))
+        || (matches!(action, ServiceAction::Delete) && !service.backend.is_custom())
+        || (matches!(action, ServiceAction::ForgetDisconnectedSdk)
+            && (service.backend.provider().is_none() || service.auth != Authentication::None))
+    {
+        return Err("invalid_model_setup");
     }
     if matches!(action, ServiceAction::Refresh) && !eligible_destination(service.effective_url()) {
         return Err("probe_destination");
     }
     let command = match action {
         ServiceAction::Refresh => Command::DiscoverService(id.to_owned()),
-        ServiceAction::Disconnect => Command::DisconnectSdk {
-            service: id.to_owned(),
-        },
-        ServiceAction::Delete => Command::DeleteCustom {
-            service: id.to_owned(),
-        },
-        ServiceAction::ForgetDisconnectedSdk => Command::ForgetDisconnectedSdk {
+        ServiceAction::Disconnect
+        | ServiceAction::Delete
+        | ServiceAction::ForgetDisconnectedSdk => Command::DisconnectService {
             service: id.to_owned(),
         },
         ServiceAction::Visibility => Command::SetServiceVisibility {
@@ -822,7 +802,7 @@ pub(super) async fn service_action(
     let mut reply = inspect(root, repo)?;
     if matches!(
         action,
-        ServiceAction::Delete | ServiceAction::ForgetDisconnectedSdk
+        ServiceAction::Disconnect | ServiceAction::Delete | ServiceAction::ForgetDisconnectedSdk
     ) && manager.service_cleanup_pending()
     {
         reply["serviceCleanupPending"] = json!(true);
@@ -1020,6 +1000,81 @@ pub(super) async fn probe(
 #[cfg(test)]
 mod intake_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn local_account_detach_does_not_depend_on_provider_or_remove_a_sibling_binding() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = LocalDataRoot::new(temp.path());
+        let store = config_store(&root, None).unwrap();
+        let mut document: crate::app_config::ConfigFile =
+            serde_json::from_str(include_str!("../../config.example.json")).unwrap();
+        let mut account = document.models.services["strata"].clone();
+        account.backend = ServiceBackend::ChatgptSiwc;
+        account.base_url.clear();
+        account.extra_body = json!({});
+        account.auth = Authentication::SiwcAccount {
+            registration: "fixture-shared".into(),
+        };
+        document
+            .models
+            .services
+            .insert("account-a".into(), account.clone());
+        document.models.services.insert("account-b".into(), account);
+        let mut profile = document.models.profiles["strata-responses"].clone();
+        profile.service = "account-a".into();
+        profile.reasoning = codebase_agent::ReasoningPolicy::ServiceDefault;
+        document
+            .models
+            .profiles
+            .insert("account-a-model".into(), profile.clone());
+        profile.service = "account-b".into();
+        document
+            .models
+            .profiles
+            .insert("account-b-model".into(), profile);
+        document.models.default_profile = Some("account-b-model".into());
+        std::fs::write(store.path(), serde_json::to_vec(&document).unwrap()).unwrap();
+        let before = inspect(&root, None).unwrap();
+        let saved = service_action(
+            &root,
+            None,
+            before["version"].as_str().unwrap(),
+            "account-a",
+            ServiceAction::Disconnect,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(
+            !saved["services"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["id"] == "account-a")
+        );
+        assert!(
+            !saved["profiles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["id"] == "account-a-model")
+        );
+        assert_eq!(saved["defaultProfile"], "account-b-model");
+        assert!(
+            saved["services"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["id"] == "account-b")
+        );
+        assert!(saved.get("accountRemoteRevoked").is_none());
+        let reopened = read(&store).unwrap().document.unwrap();
+        assert!(
+            reopened.models.services["account-b"].auth
+                == document.models.services["account-b"].auth
+        );
+        assert!(!crate::siwc_management::accounts_root(store.path()).exists());
+    }
 
     #[test]
     fn intake_labels_are_readable_without_changing_instance_or_profile_identity() {

@@ -49,7 +49,7 @@ const authLabel = (): Record<Service["authKind"], string> => ({
 });
 function errorCode(error: unknown) {
   return (error instanceof Error ? error.message : String(error)).match(
-    /\b(?:invalid_model_setup|shared_service_confirmation|protected_credential_unsupported|credential_scope_changed|credential_storage|backup_unavailable|probe_destination|probe_profile|probe_credential|probe_failed|version_conflict|confirmation_cancelled|model_setup_busy|protected_path|config_unavailable|catalog_failed|catalog_timeout|catalog_credential|account_disconnect_failed)\b/,
+    /\b(?:invalid_model_setup|shared_service_confirmation|protected_credential_unsupported|credential_scope_changed|credential_storage|backup_unavailable|probe_destination|probe_profile|probe_credential|probe_failed|version_conflict|confirmation_cancelled|model_setup_busy|protected_path|config_unavailable|catalog_failed|catalog_timeout|catalog_credential|custom_name_read_only)\b/,
   )?.[0];
 }
 function issue(error: unknown): Notice {
@@ -85,9 +85,7 @@ function issue(error: unknown): Notice {
     catalog_failed: st("模型列表读取失败。已保存的凭据未改动，可直接重试。"),
     catalog_timeout: st("模型列表读取超时。已保存的凭据未改动，可直接重试。"),
     catalog_credential: st("刷新目录所需的凭据不可用，已保存的服务未改动。"),
-    account_disconnect_failed: st(
-      "未能断开此 ChatGPT 账号。请重新读取账号状态后重试。",
-    ),
+    custom_name_read_only: st("已创建的自定义接入不能改名。"),
   };
   return {
     kind: code === "confirmation_cancelled" ? "info" : "error",
@@ -143,6 +141,7 @@ function ServiceEditor({
   run,
   reload,
   onSaved,
+  onCancel,
 }: {
   service?: Service;
   provider?: Provider;
@@ -153,7 +152,9 @@ function ServiceEditor({
   run: Run;
   reload: () => Promise<Snapshot | undefined>;
   onSaved: () => void;
+  onCancel: () => void;
 }) {
+  const [name, setName] = useState(service?.displayName ?? "");
   const [baseUrl, setBaseUrl] = useState(
     service?.baseUrl ?? provider?.baseUrl ?? "",
   );
@@ -164,12 +165,28 @@ function ServiceEditor({
   const [retired, setRetired] = useState(false);
   const [feedback, setFeedback] = useState<Notice>();
   const [version, setVersion] = useState(snapshot.version);
-  const showKey = simple || credential === "key";
+  const needsKey = simple && (!service || !connected(service));
+  const showKey = needsKey || credential === "key";
+  const duplicateName =
+    simple &&
+    !!name.trim() &&
+    snapshot.services.some(
+      (item) =>
+        item.id !== service?.id && item.displayName?.trim() === name.trim(),
+    );
   useEffect(() => {
     if (dirty || conflict) return;
     setVersion(snapshot.version);
     setBaseUrl(service?.baseUrl ?? provider?.baseUrl ?? "");
-  }, [dirty, conflict, snapshot.version, service?.baseUrl, provider?.baseUrl]);
+    setName(service?.displayName ?? "");
+  }, [
+    dirty,
+    conflict,
+    snapshot.version,
+    service?.baseUrl,
+    service?.displayName,
+    provider?.baseUrl,
+  ]);
   function changed() {
     setDirty(true);
     setFeedback(undefined);
@@ -179,13 +196,12 @@ function ServiceEditor({
     const draft: ModelServiceDraft = {
       ...(service ? { serviceId: service.id } : { backend: provider!.backend }),
       ...(!simple ? { baseUrl } : {}),
+      ...(simple && name.trim() ? { serviceName: name.trim() } : {}),
       auth: { kind: showKey ? "protected" : "keep" },
     };
     const result = await run(
       () => window.cba.saveModelService(projectId, version, draft),
-      simple
-        ? st("API Key 已保存。可在「模型」页刷新模型列表。")
-        : st("服务配置已保存。"),
+      st(service ? "服务配置已保存。" : "服务已接入。"),
       (error) => {
         if (errorCode(error) === "version_conflict") setConflict(true);
         setFeedback(issue(error));
@@ -204,6 +220,41 @@ function ServiceEditor({
       onChangeCapture={changed}
     >
       <fieldset className="model-configuration" disabled={busy || retired}>
+        {simple ? (
+          <>
+            <label className="model-field">
+              {st("接入名称")}
+              <input
+                autoComplete="off"
+                maxLength={512}
+                value={name}
+                placeholder={provider?.label || service?.label}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </label>
+            {duplicateName && (
+              <p className="model-help" role="status">
+                {st("已有同名接入，保存不会覆盖它。")}
+              </p>
+            )}
+            {!needsKey && !showKey && (
+              <button
+                type="button"
+                className="plain"
+                onClick={() => {
+                  setCredential("key");
+                  changed();
+                }}
+              >
+                {st("更换密钥")}
+              </button>
+            )}
+          </>
+        ) : (
+          <p className="model-help">
+            {serviceName(service!, snapshot.providers)}
+          </p>
+        )}
         {!simple ? (
           <>
             <label className="model-field">
@@ -257,6 +308,9 @@ function ServiceEditor({
           </div>
         ) : null}
         <div className="model-actions">
+          <button type="button" className="plain" onClick={onCancel}>
+            {st("取消")}
+          </button>
           <button
             className="secondary"
             type="submit"
@@ -265,11 +319,9 @@ function ServiceEditor({
           >
             {busy
               ? st("处理中…")
-              : simple
-                ? service && connected(service)
-                  ? st("保存新密钥")
-                  : st("连接服务")
-                : st("保存连接设置")}
+              : service
+                ? st("保存连接设置")
+                : st("连接服务")}
           </button>
         </div>
       </fieldset>
@@ -419,6 +471,14 @@ function CustomServiceDialog({
                 onChange={(e) => setName(e.target.value)}
               />
             </label>
+            {!!name.trim() &&
+              snapshot.services.some(
+                (item) => item.displayName?.trim() === name.trim(),
+              ) && (
+                <p className="model-help" role="status">
+                  {st("已有同名接入，保存不会覆盖它。")}
+                </p>
+              )}
             <label className="model-field">
               {st("API 端点")}
               <input
@@ -1157,7 +1217,7 @@ export function ModelManagement({
   const [catalogJump, setCatalogJump] = useState<string>();
   const [expanded, setExpanded] = useState<{
     id: string;
-    action: "key" | "edit" | "disconnect";
+    action: "edit";
   }>();
   const [addingCustom, setAddingCustom] = useState(false);
   const [profileTarget, setProfileTarget] = useState<{
@@ -1248,9 +1308,9 @@ export function ModelManagement({
     refreshSeen.current = refreshVersion;
     if (snapshot?.version !== refreshVersion) void reload();
   }, [refreshVersion, busy]);
-  const isOpen = (id: string, action: "key" | "edit" | "disconnect") =>
+  const isOpen = (id: string, action: "edit") =>
     expanded?.id === id && expanded.action === action;
-  const toggle = (id: string, action: "key" | "edit" | "disconnect") => {
+  const toggle = (id: string, action: "edit") => {
     setNotice(undefined);
     setExpanded((current) =>
       current?.id === id && current.action === action
@@ -1278,12 +1338,13 @@ export function ModelManagement({
     visible?: boolean,
   ) {
     if (!snapshot || !canManage || active.current) return;
-    const disconnectingAccount =
-      type === "disconnect" && service.authKind === "account";
-    let accountRemoteRevoked: boolean | undefined;
     let serviceCleanupPending = false;
     const messages = {
-      disconnect: st("服务已断开。"),
+      disconnect: st(
+        service.authKind === "account"
+          ? "CBA 接入已断开。共享授权未改动。"
+          : "服务已断开，关联模型已移除。",
+      ),
       visibility: st("接入可见性已更新。"),
       delete: st("服务已移除。"),
       forget_disconnected_sdk: st("服务的本地配置已移除。"),
@@ -1307,12 +1368,10 @@ export function ModelManagement({
         );
         if (type === "refresh")
           refreshed = value.services.find((item) => item.id === service.id);
-        if (disconnectingAccount)
-          accountRemoteRevoked = value.accountRemoteRevoked;
         serviceCleanupPending = value.serviceCleanupPending === true;
         return value;
       },
-      type === "refresh" || disconnectingAccount ? undefined : messages[type],
+      type === "refresh" ? undefined : messages[type],
       type === "refresh"
         ? (error) => {
             if (!errorCode(error)?.startsWith("catalog_")) return false;
@@ -1332,17 +1391,6 @@ export function ModelManagement({
         kind: "error",
         text: st("服务配置已移除，但相关缓存或偏好未能清理。"),
       });
-    if (result.ok && disconnectingAccount) {
-      setNotice(
-        accountRemoteRevoked === true
-          ? { kind: "info", text: st("账号已断开。") }
-          : {
-              kind: "error",
-              text: st("本地已断开，远端撤销尚未确认。"),
-              manageUsage: true,
-            },
-      );
-    }
     if (type === "refresh") {
       if (result.ok && refreshed && !refreshed.catalogError)
         setNotice({ kind: "info", text: st("模型列表已刷新。") });
@@ -1356,18 +1404,6 @@ export function ModelManagement({
       ready = !!service && connected(service),
       account = service?.authKind === "account";
     const condition = service && serviceCondition(service);
-    const canForget =
-      service?.authKind === "none" &&
-      !custom &&
-      snapshot?.providers.some((p) => p.backend === service.backend);
-    const accountCanDisconnect =
-      account &&
-      [
-        "siwc_ready",
-        "siwc_identity_only",
-        "siwc_needs_login",
-        "siwc_refresh_uncertain",
-      ].includes(service.credentialStatus ?? "");
     const title = service
       ? serviceName(service, snapshot!.providers)
       : provider!.label.replace(/ SDK$/, "");
@@ -1403,59 +1439,27 @@ export function ModelManagement({
           </>
         }
         actions={
-          account ? (
-            accountCanDisconnect ? (
+          <>
+            {!account && (
+              <button
+                type="button"
+                className={service ? "plain" : "secondary"}
+                aria-expanded={isOpen(id, "edit")}
+                onClick={() => toggle(id, "edit")}
+              >
+                {st(service ? "编辑" : "连接")}
+              </button>
+            )}
+            {service && (
               <button
                 className="plain model-disconnect"
                 type="button"
-                aria-expanded={isOpen(id, "disconnect")}
-                onClick={() => toggle(id, "disconnect")}
+                onClick={() => void action(service, "disconnect")}
               >
                 {st("断开")}
               </button>
-            ) : null
-          ) : (
-            <>
-              {!custom ? (
-                <button
-                  type="button"
-                  className={ready ? "plain" : "secondary"}
-                  aria-expanded={isOpen(id, "key")}
-                  onClick={() => toggle(id, "key")}
-                >
-                  {ready ? st("更换密钥") : st("连接")}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="plain"
-                  aria-expanded={isOpen(id, "edit")}
-                  onClick={() => toggle(id, "edit")}
-                >
-                  {st("编辑")}
-                </button>
-              )}
-              {!custom && service?.visible === false ? (
-                <button
-                  className="plain"
-                  type="button"
-                  onClick={() => void action(service, "visibility", true)}
-                >
-                  {st("显示此服务")}
-                </button>
-              ) : null}
-              {!custom && ready ? (
-                <button
-                  className="plain model-disconnect"
-                  type="button"
-                  aria-expanded={isOpen(id, "disconnect")}
-                  onClick={() => toggle(id, "disconnect")}
-                >
-                  {st("断开")}
-                </button>
-              ) : null}
-            </>
-          )
+            )}
+          </>
         }
       >
         {service?.catalogLoading ? (
@@ -1509,7 +1513,7 @@ export function ModelManagement({
             {catalogError}
           </p>
         ) : null}
-        {!account && (isOpen(id, "key") || isOpen(id, "edit")) ? (
+        {!account && isOpen(id, "edit") ? (
           <div className="model-service-detail">
             <ServiceEditor
               key={id}
@@ -1522,8 +1526,9 @@ export function ModelManagement({
               run={run}
               reload={reload}
               onSaved={() => setExpanded(undefined)}
+              onCancel={() => setExpanded(undefined)}
             />
-            {custom && service ? (
+            {service ? (
               <>
                 <div className="model-actions">
                   <button
@@ -1542,56 +1547,8 @@ export function ModelManagement({
                       : st("隐藏此服务")}
                   </button>
                 </div>
-                <details className="model-danger">
-                  <summary>{st("移除此服务")}</summary>
-                  <p>{st("同时移除该服务下的模型配置。历史对话会保留。")}</p>
-                  <button
-                    type="button"
-                    onClick={() => void action(service, "delete")}
-                  >
-                    {st("确认移除服务")}
-                  </button>
-                </details>
               </>
             ) : null}
-          </div>
-        ) : null}
-        {service && canForget && !isOpen(id, "key") ? (
-          <details className="model-danger">
-            <summary>{st("移除本地配置")}</summary>
-            <p>
-              {st(
-                "移除保存的服务及关联模型配置，保留对话历史。仍可重新连接此内置服务。",
-              )}
-            </p>
-            <button
-              type="button"
-              onClick={() => void action(service, "forget_disconnected_sdk")}
-            >
-              {st("确认移除本地配置")}
-            </button>
-          </details>
-        ) : null}
-        {service && isOpen(id, "disconnect") ? (
-          <div className="model-service-detail">
-            <p>
-              {account
-                ? st(
-                    "断开会清除本地授权并尝试撤销远端授权。模型配置和会话历史会保留。",
-                  )
-                : count
-                  ? st("有 ") +
-                    count +
-                    st(" 项模型配置将暂时不可用。重新连接后可继续使用。")
-                  : st("断开后仍可重新连接此服务。")}
-            </p>
-            <button
-              className="secondary model-disconnect"
-              type="button"
-              onClick={() => void action(service, "disconnect")}
-            >
-              {st("确认断开")}
-            </button>
           </div>
         ) : null}
       </ServiceRow>
@@ -1843,12 +1800,7 @@ export function ModelManagement({
               <section className="model-service-list" aria-label={st("可连接")}>
                 <h3>{st("可连接")}</h3>
                 {snapshot.providers
-                  .filter(
-                    (p) =>
-                      p.backend !== "custom" &&
-                      p.backend !== "siwc" &&
-                      !snapshot.services.some((s) => s.backend === p.backend),
-                  )
+                  .filter((p) => p.backend !== "custom" && p.backend !== "siwc")
                   .map((p) => row(undefined, p))}
               </section>
               <div className="model-service-custom">

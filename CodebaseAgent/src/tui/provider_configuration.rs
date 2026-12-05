@@ -37,7 +37,7 @@ enum Page {
     Siwc(Box<super::siwc_configuration::Configuration>),
     Form(Box<Form>),
     Profiles(String),
-    DeleteCustom {
+    DisconnectService {
         service: String,
         version: crate::config_store::ConfigVersion,
     },
@@ -217,20 +217,17 @@ impl Configuration {
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
-            if existing.is_empty() {
+            rows.push(Provider {
+                id: None,
+                label: backend.label().to_owned(),
+                backend,
+            });
+            for (id, _) in existing {
                 rows.push(Provider {
-                    id: None,
-                    label: backend.label().to_owned(),
+                    id: Some(id.clone()),
+                    label: labels[id.as_str()].clone(),
                     backend,
                 });
-            } else {
-                for (id, _) in existing {
-                    rows.push(Provider {
-                        id: Some(id.clone()),
-                        label: labels[id.as_str()].clone(),
-                        backend,
-                    });
-                }
             }
         }
         rows.push(Provider {
@@ -324,10 +321,10 @@ impl Configuration {
         let Some(id) = row.id else {
             return Action::Continue;
         };
-        if row.backend == ServiceBackend::ChatgptSiwc {
-            return Action::Continue;
-        }
         if visibility {
+            if row.backend == ServiceBackend::ChatgptSiwc {
+                return Action::Continue;
+            }
             let Some(service) = self
                 .view
                 .document
@@ -341,26 +338,22 @@ impl Configuration {
                 visible: !service.visible,
             });
         }
-        if row.backend == ServiceBackend::Custom {
-            let profiles = self.profiles(&id);
-            self.status = messages::provider_delete_confirm(
-                profiles
-                    .iter()
-                    .map(|(id, name)| format!("{name} ({id})"))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                profiles.len() as u64,
-            )
-            .into();
-            self.feedback_scroll = 0;
-            self.page = Page::DeleteCustom {
-                service: id,
-                version: self.view.version.clone(),
-            };
-            Action::Continue
-        } else {
-            Action::Command(Command::DisconnectSdk { service: id })
-        }
+        let profiles = self.profiles(&id);
+        self.status = messages::provider_delete_confirm(
+            profiles
+                .iter()
+                .map(|(_, name)| name.as_str())
+                .collect::<Vec<_>>()
+                .join("\n"),
+            profiles.len() as u64,
+        )
+        .into();
+        self.feedback_scroll = 0;
+        self.page = Page::DisconnectService {
+            service: id,
+            version: self.view.version.clone(),
+        };
+        Action::Continue
     }
     pub fn paste(&mut self, text: &str) {
         match &mut self.page {
@@ -432,7 +425,7 @@ impl Configuration {
         }
         self.hover = None;
         match &mut self.page {
-            Page::DeleteCustom { service, version } => {
+            Page::DisconnectService { service, version } => {
                 if key.code == KeyCode::Esc {
                     self.page = Page::Providers;
                     self.selected = 0;
@@ -443,7 +436,7 @@ impl Configuration {
                         self.selected = 0;
                         self.status = messages::provider_delete_changed().into();
                     } else {
-                        return Action::Command(Command::DeleteCustom {
+                        return Action::Command(Command::DisconnectService {
                             service: service.clone(),
                         });
                     }
@@ -682,7 +675,7 @@ impl Configuration {
                 (self.providers().len() + 12).clamp(16, 26) as u16,
             ),
             Page::Profiles(_) => (locale.format(&messages::provider_profile_title()), 76, 20),
-            Page::DeleteCustom { .. } => {
+            Page::DisconnectService { .. } => {
                 (locale.format(&messages::provider_delete_title()), 80, 22)
             }
             Page::Siwc(_) => (locale.format(&messages::provider_siwc_title()), 88, 28),
@@ -772,7 +765,14 @@ impl Configuration {
                     }
                     items.push(
                         ListItem::new(Line::from(vec![
-                            Span::raw(format!("  {}", row.label)),
+                            Span::raw(if row.id.is_none() {
+                                format!(
+                                    "  {}",
+                                    locale.format(&messages::management_add_connection(&row.label))
+                                )
+                            } else {
+                                format!("  {}", row.label)
+                            }),
                             Span::styled(
                                 {
                                     let service = row.id.as_ref().and_then(|id| {
@@ -852,7 +852,7 @@ impl Configuration {
                 );
             }
             Page::Form(form) => form.draw_localized(frame, body, locale),
-            Page::DeleteCustom { service, .. } => {
+            Page::DisconnectService { service, .. } => {
                 let name = self
                     .view
                     .document
@@ -868,7 +868,7 @@ impl Configuration {
         }
         let hints = match &self.page {
             Page::Providers => locale.format(&messages::provider_hint()),
-            Page::DeleteCustom { .. } => locale.format(&messages::provider_delete_hint()),
+            Page::DisconnectService { .. } => locale.format(&messages::provider_delete_hint()),
             Page::Siwc(_) => locale.format(&messages::provider_siwc_hint()),
             Page::Form(form) if form.custom() => locale.format(&messages::provider_custom_hint()),
             Page::Form(_) => locale.format(&messages::provider_submit_hint()),
@@ -935,6 +935,18 @@ impl Configuration {
                     |result| locale.text(result),
                 );
             }
+            let name = form.fields[0].text.trim();
+            if !form.name_read_only()
+                && !name.is_empty()
+                && self.view.document.as_ref().is_some_and(|doc| {
+                    doc.models.services.iter().any(|(id, service)| {
+                        Some(id) != form.service_id.as_ref()
+                            && service.display_name.as_deref() == Some(name)
+                    })
+                })
+            {
+                return locale.format(&messages::management_duplicate_name());
+            }
         }
         locale.text(&self.status)
     }
@@ -965,11 +977,16 @@ impl Form {
             .and_then(|id| view.document.as_ref()?.models.profiles.get(id))
             .cloned();
         let mut fields = (0..7).map(|_| InputEditor::default()).collect::<Vec<_>>();
-        if id.is_some() {
+        if let Some(id) = id.as_deref() {
             fields[0] = service
                 .display_name
                 .clone()
-                .unwrap_or_else(|| id.clone().unwrap())
+                .or_else(|| {
+                    view.document
+                        .as_ref()
+                        .and_then(|doc| doc.models.service_labels().remove(id))
+                })
+                .unwrap_or_default()
                 .into();
         }
         fields[1] = service.base_url.clone().into();
@@ -983,6 +1000,7 @@ impl Form {
             fields[5] = p.context_window_tokens.to_string().into();
             fields[6] = p.max_output_tokens.to_string().into();
         }
+        let service_created = id.is_none();
         let mut form = Self {
             service_id: id,
             profile_id,
@@ -992,7 +1010,7 @@ impl Form {
             fields,
             protocol,
             focus: if backend == ServiceBackend::Custom {
-                0
+                if service_created { 0 } else { 1 }
             } else {
                 2
             },
@@ -1066,11 +1084,28 @@ impl Form {
         *self = latest;
         Ok(())
     }
+    fn name_read_only(&self) -> bool {
+        self.custom() && self.service_id.is_some()
+    }
+    fn editable_field(&self) -> bool {
+        self.focus < 7 && self.focus != 4 && !(self.focus == 0 && self.name_read_only())
+    }
+    fn change_focus(&mut self, back: bool) {
+        if !self.custom() {
+            self.focus = if self.focus == 2 { 0 } else { 2 };
+        } else {
+            let step = if back { 8 } else { 1 };
+            self.focus = (self.focus + step) % 9;
+            if self.focus == 0 && self.name_read_only() {
+                self.focus = (self.focus + step) % 9;
+            }
+        }
+    }
     fn paste(&mut self, text: &str) {
         if text.is_empty() {
             return;
         }
-        if self.focus >= 7 || self.focus == 4 {
+        if !self.editable_field() {
             return;
         }
         let before = self.fields[self.focus].text.clone();
@@ -1094,21 +1129,17 @@ impl Form {
         self.hover = None;
         let before = self.values();
         match key.code {
-            KeyCode::Tab | KeyCode::Down if self.custom() => self.focus = (self.focus + 1) % 9,
-            KeyCode::BackTab | KeyCode::Up if self.custom() => self.focus = (self.focus + 8) % 9,
+            KeyCode::Tab | KeyCode::Down => self.change_focus(false),
+            KeyCode::BackTab | KeyCode::Up => self.change_focus(true),
             KeyCode::Left | KeyCode::Right if self.focus == 4 => self.protocol = 1 - self.protocol,
             KeyCode::Char(ch)
-                if self.focus < 7
-                    && self.focus != 4
-                    && !key.modifiers.contains(KeyModifiers::CONTROL) =>
+                if self.editable_field() && !key.modifiers.contains(KeyModifiers::CONTROL) =>
             {
                 if !matches!(self.focus, 5 | 6) || ch.is_ascii_digit() {
                     self.fields[self.focus].insert(&ch.to_string());
                 }
             }
-            code if self.focus < 7 && self.focus != 4 => {
-                self.fields[self.focus].edit_key(code, usize::MAX)
-            }
+            code if self.editable_field() => self.fields[self.focus].edit_key(code, usize::MAX),
             _ => {}
         }
         if before != self.values() {
@@ -1136,13 +1167,13 @@ impl Form {
         // its removal. A variable name is never interpreted as a new API key.
         let model = if self.custom() {
             let text = |i: usize| self.fields[i].text.trim().to_owned();
-            if text(0).is_empty() {
+            if self.service_id.is_none() && text(0).is_empty() {
                 return Err(messages::provider_name_required().into());
             }
             if text(3).is_empty() {
                 return Err(messages::provider_model_required().into());
             }
-            if self.service_id.is_none() || self.fields[0].text != self.original[0] {
+            if self.service_id.is_none() {
                 service.display_name = Some(text(0));
             }
             service.base_url = text(1);
@@ -1230,6 +1261,10 @@ impl Form {
             profile.max_output_tokens = output;
             Some((self.profile_id.clone(), profile))
         } else {
+            let name = self.fields[0].text.trim();
+            if !name.is_empty() && self.fields[0].text != self.original[0] {
+                service.display_name = Some(name.to_owned());
+            }
             None
         };
         Ok(ProviderEdit {
@@ -1254,9 +1289,29 @@ impl Form {
             return;
         }
         if !self.custom() {
-            let input = Rect::new(area.x, area.y, area.width, 1);
-            self.regions.push((2, input));
-            self.draw_input(frame, input, 2, "API key", true);
+            if area.height == 1 {
+                let index = self.focus;
+                let input = Rect::new(area.x, area.y, area.width, 1);
+                self.regions.push((index, input));
+                let label = if index == 2 {
+                    "API key".to_owned()
+                } else {
+                    locale.format(&messages::provider_name())
+                };
+                self.draw_input(frame, input, index, &label, index == 2);
+            } else {
+                let key = Rect::new(area.x, area.y, area.width, 1);
+                let name = Rect::new(area.x, area.y + 1, area.width, 1);
+                self.regions.extend([(2, key), (0, name)]);
+                self.draw_input(frame, key, 2, "API key", true);
+                self.draw_input(
+                    frame,
+                    name,
+                    0,
+                    &locale.format(&messages::provider_name()),
+                    false,
+                );
+            }
             return;
         }
         let labels = [
@@ -1289,7 +1344,9 @@ impl Form {
                 continue;
             }
             let input = Rect::new(area.x, area.y + (line - offset) as u16, area.width, 1);
-            self.regions.push((index, input));
+            if index != 0 || !self.name_read_only() {
+                self.regions.push((index, input));
+            }
             if index == 4 {
                 frame.render_widget(
                     Paragraph::new(if self.protocol == 0 {
@@ -1458,9 +1515,16 @@ mod tests {
             .position(|row| row.id.is_some() && row.backend == ServiceBackend::OpenaiSdk)
             .unwrap();
         let id = config.providers()[config.selected].id.clone().unwrap();
+        assert!(matches!(config.key(key(KeyCode::F(4))), Action::Continue));
         assert!(
-            matches!(config.key(key(KeyCode::F(4))), Action::Command(Command::DisconnectSdk { service }) if service == id)
+            matches!(config.key(key(KeyCode::Enter)), Action::Command(Command::DisconnectService { service }) if service == id)
         );
+        config.key(key(KeyCode::Esc));
+        config.selected = config
+            .providers()
+            .iter()
+            .position(|row| row.id.as_ref() == Some(&id))
+            .unwrap();
         assert!(
             matches!(config.key(key(KeyCode::F(8))), Action::Command(Command::SetServiceVisibility { service, visible: false }) if service == id)
         );
@@ -1475,10 +1539,10 @@ mod tests {
             .position(|row| row.id.is_some() && row.backend == ServiceBackend::Custom)
             .unwrap();
         assert!(matches!(config.key(key(KeyCode::F(4))), Action::Continue));
-        assert!(config.feedback().contains("删除"));
+        assert!(config.feedback().contains("断开"));
         assert!(matches!(
             config.key(key(KeyCode::Enter)),
-            Action::Command(Command::DeleteCustom { .. })
+            Action::Command(Command::DisconnectService { .. })
         ));
     }
 

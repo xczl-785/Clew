@@ -784,6 +784,23 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "Protected input is unavailable. Reopen the form.",
     "受保護輸入暫不可用，請重新開啟表單",
   ],
+  "已创建的自定义接入不能改名。": [
+    "The name of an existing Custom connection cannot be changed.",
+    "已建立的自訂連線不能更名。",
+  ],
+  "已有同名接入，保存不会覆盖它。": [
+    "This name is already in use. Saving won't replace the other connection.",
+    "已有同名連線，儲存不會覆蓋它。",
+  ],
+  "服务已接入。": ["Service connected.", "服務已連接。"],
+  "CBA 接入已断开。共享授权未改动。": [
+    "CBA connection removed. Shared authorization was not changed.",
+    "CBA 連線已中斷。共用授權未變更。",
+  ],
+  "服务已断开，关联模型已移除。": [
+    "Service disconnected and its models removed.",
+    "服務已中斷，關聯模型已移除。",
+  ],
   "准备输入…": ["Preparing input…", "準備輸入…"],
 };
 export function settingsText(key: string) {

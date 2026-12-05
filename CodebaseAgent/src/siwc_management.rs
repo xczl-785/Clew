@@ -47,7 +47,6 @@ pub(crate) enum Completion {
         status: ConnectionStatus,
         saved: SavedConnection,
     },
-    Disconnected,
 }
 
 struct AccountJob {
@@ -304,49 +303,6 @@ impl Accounts {
         Ok(())
     }
 
-    pub fn disconnect(&mut self, registration: String) -> Result<(), Text> {
-        let operation = codebase_agent::logging::new_operation_id();
-        let _span = tracing::info_span!("account_job", operation_id = operation.as_str()).entered();
-        if self.busy() {
-            return Err(messages::accounts_busy().into());
-        }
-        let connection = Arc::new(
-            SiwcConnection::new(self.root.clone(), registration.clone())
-                .map_err(auth_error_message)?,
-        );
-        let (sender, result) = oneshot::channel();
-        let (_, progress) = mpsc::unbounded_channel();
-        self.revision = self.revision.wrapping_add(1);
-        self.view.running = true;
-        self.view.registration = Some(registration);
-        self.view.authorization_url = None;
-        self.view.message = messages::accounts_disconnecting().into();
-        tokio::spawn(
-            async move {
-                let result = connection
-                    .disconnect()
-                    .await
-                    .map(|result| (Completion::Disconnected, result.remote_revoked))
-                    .map_err(auth_error_message);
-                if sender.send(result).is_err() {
-                    tracing::info!(
-                        event = "account_result_discarded",
-                        reason = "receiver_closed"
-                    );
-                }
-            }
-            .in_current_span(),
-        );
-        self.job = Some(AccountJob {
-            span: tracing::Span::current(),
-            cancellation: LoginCancellation::new(),
-            revision: self.revision,
-            progress,
-            result,
-        });
-        Ok(())
-    }
-
     pub fn cancel(&mut self) {
         if let Some(job) = self.job.take() {
             let _span = job.span.clone().entered();
@@ -395,30 +351,23 @@ impl Accounts {
                 if job.revision == self.revision {
                     completion = Some(match result {
                         Ok((finished, flag)) => {
-                            if let Completion::LoggedIn { saved, .. } = &finished {
-                                self.view.connections.retain(|connection| {
-                                    connection.registration_id != saved.registration_id
-                                });
-                                self.view.connections.push(saved.clone());
-                            }
-                            self.view.message = match &finished {
-                                Completion::LoggedIn {
-                                    status: ConnectionStatus::Ready,
-                                    ..
-                                } => messages::accounts_connected().into(),
-                                Completion::LoggedIn { .. } => messages::accounts_identity().into(),
-                                Completion::Disconnected if flag => {
-                                    messages::accounts_disconnected().into()
-                                }
-                                Completion::Disconnected => {
-                                    messages::accounts_revocation_uncertain().into()
-                                }
+                            let Completion::LoggedIn {
+                                registration,
+                                status,
+                                saved,
+                            } = &finished;
+                            self.view.connections.retain(|connection| {
+                                connection.registration_id != saved.registration_id
+                            });
+                            self.view.connections.push(saved.clone());
+                            self.view.message = if *status == ConnectionStatus::Ready {
+                                messages::accounts_connected().into()
+                            } else {
+                                messages::accounts_identity().into()
                             };
-                            if let Completion::LoggedIn { registration, .. } = &finished {
-                                self.view.usage_notice = flag;
-                                self.view.usage_notice_registration =
-                                    flag.then(|| registration.clone());
-                            }
+                            self.view.usage_notice = flag;
+                            self.view.usage_notice_registration =
+                                flag.then(|| registration.clone());
                             Ok(finished)
                         }
                         Err(error) => {

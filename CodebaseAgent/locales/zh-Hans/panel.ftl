@@ -176,10 +176,10 @@ panel-model-manage = F5 刷新资料   F6 采用自动预算
 
 panel-model-manage-usage = F5 刷新   F6 自动预算   Ctrl+U 额度管理
 provider-lifecycle-saved = 接入设置已保存；正在运行的任务继续使用原配置。
-provider-delete-confirm = 删除此Custom接入及其关联的{ $count }个模型？对话历史保留。
+provider-delete-confirm = 断开此接入并移除其关联的{ $count }个模型？对话历史保留。
     { $affected }
 provider-delete-changed = 配置已变化，请重新选择接入并核对后删除。
-provider-delete-title = 删除Custom接入
-provider-delete-hint = Enter确认删除 · Esc取消
+provider-delete-title = 断开服务
+provider-delete-hint = Enter 确认断开 · Esc 取消
 provider-key-cleared = 保存时将清除已有认证绑定；空密钥请求不发送认证。
 provider-hidden = 已隐藏

@@ -166,13 +166,7 @@ pub(crate) enum Command {
     },
     DiscoverService(String),
     UseAutomaticBudget(String),
-    DisconnectSdk {
-        service: String,
-    },
-    DeleteCustom {
-        service: String,
-    },
-    ForgetDisconnectedSdk {
+    DisconnectService {
         service: String,
     },
     SetServiceVisibility {
@@ -951,7 +945,7 @@ impl ModelManagement {
             }
         }
         View {
-            siwc: self.accounts.view(),
+            siwc: self.bound_account_view(),
             capabilities,
             catalogs,
             draft_probe: self.draft_probe.clone(),
@@ -1035,9 +1029,7 @@ impl ModelManagement {
             Command::ProbeProvider { .. } => "probe_provider",
             Command::DiscoverService(_) => "discover_service",
             Command::UseAutomaticBudget(_) => "use_automatic_budget",
-            Command::DisconnectSdk { .. } => "disconnect_sdk",
-            Command::DeleteCustom { .. } => "delete_custom",
-            Command::ForgetDisconnectedSdk { .. } => "forget_disconnected_sdk",
+            Command::DisconnectService { .. } => "disconnect_service",
             Command::SetServiceVisibility { .. } => "set_service_visibility",
             Command::CancelActivity => "cancel_activity",
             Command::Reload => "reload",
@@ -1070,14 +1062,7 @@ impl ModelManagement {
         credentials: &impl CredentialStore,
     ) -> Result<Effect, ManagementError> {
         match command {
-            Command::DisconnectSdk { service } => self.disconnect_sdk(&service),
-            Command::DeleteCustom { service } => {
-                self.remove_service_configuration(&service, |target| target.backend.is_custom())
-            }
-            Command::ForgetDisconnectedSdk { service } => self
-                .remove_service_configuration(&service, |target| {
-                    target.backend.provider().is_some() && target.auth == Authentication::None
-                }),
+            Command::DisconnectService { service } => self.remove_service_configuration(&service),
             Command::SetServiceVisibility { service, visible } => {
                 let mut document = self.lifecycle_document()?;
                 let target = document.models.services.get_mut(&service).ok_or_else(|| {
@@ -1432,33 +1417,9 @@ impl ModelManagement {
         self.catalog_errors.remove(service);
     }
 
-    fn disconnect_sdk(&mut self, service: &str) -> Result<Effect, ManagementError> {
+    fn remove_service_configuration(&mut self, service: &str) -> Result<Effect, ManagementError> {
         let mut document = self.lifecycle_document()?;
-        let target = document
-            .models
-            .services
-            .get_mut(service)
-            .filter(|target| target.backend.provider().is_some())
-            .ok_or_else(|| {
-                ManagementError::failure(
-                    ManagementErrorKind::InvalidConfiguration,
-                    messages::management_service_removed(),
-                )
-            })?;
-        target.auth = Authentication::None;
-        let saved = self.store.save(&self.snapshot, &document)?;
-        self.accept(saved);
-        self.cancel_service_jobs(service);
-        Ok(Effect::Saved)
-    }
-
-    fn remove_service_configuration(
-        &mut self,
-        service: &str,
-        eligible: impl FnOnce(&ServiceSettings) -> bool,
-    ) -> Result<Effect, ManagementError> {
-        let mut document = self.lifecycle_document()?;
-        if !document.models.services.get(service).is_some_and(eligible) {
+        if !document.models.services.contains_key(service) {
             return Err(ManagementError::failure(
                 ManagementErrorKind::InvalidConfiguration,
                 messages::management_service_removed(),
@@ -1583,7 +1544,19 @@ impl ModelManagement {
             .id
             .clone()
             .unwrap_or_else(|| fresh_id("service", document.models.services.keys()));
+        if edit.id.is_some() && !document.models.services.contains_key(&id) {
+            return Err(ManagementError::failure(
+                ManagementErrorKind::InvalidConfiguration,
+                messages::management_service_removed(),
+            ));
+        }
         if let Some(old) = document.models.services.get(&id) {
+            if old.backend.is_custom() && old.display_name != edit.service.display_name {
+                return Err(ManagementError::failure(
+                    ManagementErrorKind::InvalidConfiguration,
+                    messages::management_custom_name_read_only(),
+                ));
+            }
             use crate::app_config::ServiceBackend::{MimoApiSdk, MimoTokenPlanSdk};
             if matches!(
                 (old.backend, edit.service.backend),
@@ -1659,7 +1632,19 @@ impl ModelManagement {
             .profile_id
             .clone()
             .unwrap_or_else(|| fresh_id("model", document.models.profiles.keys()));
+        if edit.service_id.is_some() && !document.models.services.contains_key(&service_id) {
+            return Err(ManagementError::failure(
+                ManagementErrorKind::InvalidConfiguration,
+                messages::management_service_removed(),
+            ));
+        }
         if let Some(previous) = document.models.services.get(&service_id) {
+            if previous.backend.is_custom() && previous.display_name != edit.service.display_name {
+                return Err(ManagementError::failure(
+                    ManagementErrorKind::InvalidConfiguration,
+                    messages::management_custom_name_read_only(),
+                ));
+            }
             use crate::app_config::ServiceBackend::{MimoApiSdk, MimoTokenPlanSdk};
             if matches!(
                 (previous.backend, edit.service.backend),
@@ -2094,6 +2079,31 @@ impl<C: CredentialStore> CredentialStore for DraftCredentials<'_, C> {
 }
 
 impl ModelManagement {
+    fn bound_account_view(&self) -> crate::siwc_management::AccountView {
+        let mut view = self.accounts.view();
+        view.connections.retain(|connection| {
+            self.bound_account_services(&connection.registration_id)
+                .next()
+                .is_some()
+        });
+        view
+    }
+
+    fn bound_account_services<'a>(
+        &'a self,
+        registration: &'a str,
+    ) -> impl Iterator<Item = &'a str> {
+        self.accepted
+            .iter()
+            .flat_map(|document| &document.models.services)
+            .filter_map(move |(id, service)| match &service.auth {
+                Authentication::SiwcAccount {
+                    registration: bound,
+                } if bound == registration => Some(id.as_str()),
+                _ => None,
+            })
+    }
+
     fn execute_siwc(
         &mut self,
         command: crate::siwc_management::AccountCommand,
@@ -2115,16 +2125,34 @@ impl ModelManagement {
             }
             AccountCommand::Login(registration) => {
                 self.store.ensure_writable()?;
+                if registration.as_deref().is_some_and(|registration| {
+                    self.bound_account_services(registration).next().is_none()
+                }) {
+                    return Err(failure(messages::management_service_removed().into()));
+                }
                 self.account_version = Some(self.snapshot.version());
                 self.accounts.login(registration).map_err(failure)?;
             }
             AccountCommand::Disconnect(registration) => {
-                self.store.ensure_writable()?;
-                self.account_version = Some(self.snapshot.version());
-                self.accounts.disconnect(registration).map_err(failure)?;
+                let mut targets = self.bound_account_services(&registration);
+                let service = targets
+                    .next()
+                    .map(str::to_owned)
+                    .ok_or_else(|| failure(messages::management_service_removed().into()))?;
+                if targets.next().is_some() {
+                    return Err(failure(
+                        messages::management_account_choose_connection().into(),
+                    ));
+                }
+                drop(targets);
+                self.remove_service_configuration(&service)?;
+                self.accounts.message(messages::accounts_disconnected());
+                return Ok(Effect::Saved);
             }
             AccountCommand::Select(registration) => {
-                if self.accounts.status(&registration).is_none() {
+                if self.bound_account_services(&registration).next().is_none()
+                    || self.accounts.status(&registration).is_none()
+                {
                     return Err(failure(messages::management_account_unverified().into()));
                 }
                 let service = self.bind_siwc_registration(&registration, credentials)?;
@@ -2591,7 +2619,7 @@ fn fresh_id<'a>(prefix: &str, ids: impl Iterator<Item = &'a String>) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn lifecycle_disconnect_keeps_sdk_profiles_and_shared_credential() {
+    fn local_sdk_detach_removes_only_target_profiles_and_preserves_shared_credential() {
         let mut document: ConfigFile =
             serde_json::from_str(include_str!("../config.example.json")).unwrap();
         let service = document.models.services.get_mut("deepseek").unwrap();
@@ -2599,6 +2627,14 @@ mod tests {
         service.auth = Authentication::LocalCredential {
             reference: "shared-key".into(),
         };
+        let twin = service.clone();
+        document.models.services.insert("sdk-twin".into(), twin);
+        let mut twin_profile = document.models.profiles["deepseek"].clone();
+        twin_profile.service = "sdk-twin".into();
+        document
+            .models
+            .profiles
+            .insert("sdk-twin-model".into(), twin_profile);
         let fixture = Fixture::new(Some(&serde_json::to_string(&document).unwrap()));
         let mut manager = fixture.management();
         let credentials = FakeCredentials::default();
@@ -2610,30 +2646,37 @@ mod tests {
         manager.publish_current(Some(&active), true, None);
         manager
             .execute_with_credentials(
-                Command::DisconnectSdk {
+                Command::DisconnectService {
                     service: "deepseek".into(),
                 },
                 &credentials,
             )
             .unwrap();
         let saved = manager.document().unwrap();
-        assert!(matches!(
-            saved.models.services["deepseek"].auth,
-            Authentication::None
-        ));
-        assert!(saved.models.profiles.contains_key("deepseek"));
-        assert_eq!(saved.models.default_profile.as_deref(), Some("deepseek"));
+        assert!(!saved.models.services.contains_key("deepseek"));
+        assert!(!saved.models.profiles.contains_key("deepseek"));
+        assert!(saved.models.default_profile.is_none());
+        assert!(
+            saved.models.services["sdk-twin"].auth == document.models.services["sdk-twin"].auth
+        );
+        assert!(saved.models.profiles.contains_key("sdk-twin-model"));
         assert!(credentials.0.borrow().contains_key("shared-key"));
         assert!(manager.can_submit().is_err());
         assert!(
-            manager
+            !manager
                 .view_with_credentials(&credentials)
                 .rows
                 .iter()
-                .find(|row| row.id == "deepseek")
+                .any(|row| row.id == "deepseek")
+        );
+        assert!(
+            !fixture
+                .management()
+                .document()
                 .unwrap()
-                .unavailable
-                .is_some()
+                .models
+                .services
+                .contains_key("deepseek")
         );
         assert!(
             manager
@@ -2673,7 +2716,7 @@ mod tests {
         manager.persist_memory();
         let salt_before = manager.memory.encode().unwrap();
         manager
-            .execute(Command::DeleteCustom {
+            .execute(Command::DisconnectService {
                 service: "strata".into(),
             })
             .unwrap();
@@ -2760,7 +2803,7 @@ mod tests {
         fs::write(&fixture.path, &external).unwrap();
         let error = manager
             .execute_at(
-                Command::DeleteCustom {
+                Command::DisconnectService {
                     service: "strata".into(),
                 },
                 &version,
@@ -2774,7 +2817,7 @@ mod tests {
         assert!(manager.can_submit().is_err());
         assert!(
             manager
-                .execute(Command::DeleteCustom {
+                .execute(Command::DisconnectService {
                     service: "strata".into()
                 })
                 .is_err()
@@ -2809,7 +2852,7 @@ mod tests {
         fs::remove_file(&cache).unwrap();
         fs::create_dir(&cache).unwrap();
         manager
-            .execute(Command::DeleteCustom {
+            .execute(Command::DisconnectService {
                 service: "strata".into(),
             })
             .unwrap();
@@ -2837,7 +2880,7 @@ mod tests {
         let sidecar = fixture.path.with_file_name("config.json.model-state.json");
         fs::create_dir(&sidecar).unwrap();
         manager
-            .execute(Command::DeleteCustom {
+            .execute(Command::DisconnectService {
                 service: "strata".into(),
             })
             .unwrap();
@@ -5759,7 +5802,7 @@ mod tests {
             .save_model_cache(&manager.snapshot, None, b"broken cache")
             .unwrap();
         manager
-            .execute(Command::DeleteCustom {
+            .execute(Command::DisconnectService {
                 service: "strata".into(),
             })
             .unwrap();

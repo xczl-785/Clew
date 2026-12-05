@@ -124,6 +124,21 @@ try {
     await page.keyboard.press("Escape");
     await by("composer-model-search").waitFor({ state: "hidden" });
   };
+  // The picker consumes a confirmed snapshot; model Settings owns a fresh read.
+  const acceptFreshSettings = async () => {
+    await openPicker();
+    await by("composer-manage-models").click();
+    const management = await settingsSection(page, "模型与接入");
+    await management.getByRole("button", { name: "服务", exact: true }).click();
+    await management
+      .getByText("Old ChatGPT Fixture", { exact: true })
+      .first()
+      .waitFor();
+    await page
+      .getByRole("button", { name: "返回 CBA Desktop", exact: true })
+      .click();
+    await by("composer-model").waitFor();
+  };
   await by("project-open").click();
   await openPicker();
   assert.equal(await by("composer-unavailable-trigger").count(), 0);
@@ -206,6 +221,18 @@ try {
   await writeFile(configPath, JSON.stringify(config));
   const disconnected = await readFile(configPath, "utf8");
   await openPicker();
+  assert.equal(
+    await option("qa-alternate").count(),
+    1,
+    "warm selector should keep the confirmed snapshot",
+  );
+  assert.equal(
+    await page.getByText("正在读取本机配置…", { exact: true }).count(),
+    0,
+  );
+  await closePicker();
+  await acceptFreshSettings();
+  await openPicker();
   await page.locator(".compose-choice-stale").waitFor();
   assert.match(
     await page.locator(".compose-choice-stale").innerText(),
@@ -266,8 +293,16 @@ try {
       .count(),
     0,
   );
-  // Explicit selection is the only recovery. Healthy default is never silently chosen.
+  // The second external edit triggers CAS at selection, not a scan on menu open.
+  // After the explicit retry on the refreshed snapshot, healthy default is never
+  // silently chosen; this click is the only recovery.
   await openPicker();
+  await option("qa").click();
+  await page.getByText("模型配置已变化，请重选。", { exact: true }).waitFor();
+  assert.match(
+    await by("composer-model").getAttribute("title"),
+    /Selected Model/,
+  );
   await option("qa").click();
   await by("composer-model-search").waitFor({ state: "hidden" });
   await by("composer-input").fill(blockedQuestion);
@@ -284,6 +319,7 @@ try {
     variable: "CBA_QA_NO_CREDENTIAL",
   };
   await writeFile(configPath, JSON.stringify(config));
+  await acceptFreshSettings();
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0].setContentSize(680, 700),
   );

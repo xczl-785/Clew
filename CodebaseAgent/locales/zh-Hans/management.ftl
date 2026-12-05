@@ -61,3 +61,7 @@ management-thinking-responses-declared = 此Responses模型的用户配置档位
 management-thinking-responses-unverified = 档位未知；手动标准档位（含关闭）未经验证，服务默认不保证开启思考。
 
 management-automatic-budget-sdk = 自动预算入口适用于SDK和SIWC模型；自定义模型预算可在配置中设置。
+management-account-choose-connection = 多个接入使用这个账号。请回到服务列表，选择确切的接入断开。
+management-custom-name-read-only = 已创建的自定义接入不能改名。
+management-add-connection = 接入 { $label }
+management-duplicate-name = 已有同名接入，保存不会覆盖它。

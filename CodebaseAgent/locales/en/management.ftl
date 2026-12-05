@@ -61,3 +61,7 @@ management-thinking-responses-declared = User-configured efforts for this Respon
 management-thinking-responses-unverified = Efforts are unknown. Manual standard choices, including off, are unverified; service default does not force reasoning on.
 
 management-automatic-budget-sdk = Automatic budget adoption is available for SDK and SIWC models; custom model budgets remain editable in configuration.
+management-account-choose-connection = More than one connection uses this account. Open the service list and disconnect the intended connection.
+management-custom-name-read-only = The name of an existing Custom connection cannot be changed.
+management-add-connection = Add { $label }
+management-duplicate-name = This name is already in use. Saving will not replace the other connection.

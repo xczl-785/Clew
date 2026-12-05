@@ -155,7 +155,6 @@ export type ModelProtocolId = "chat_completions" | "responses";
 export type ModelServiceAuth = "none" | "environment" | "protected" | "account";
 export type ModelSetup = Omit<Settings, "profiles"> & {
   status: "empty" | "configured" | "invalid";
-  accountRemoteRevoked?: boolean;
   serviceCleanupPending?: true;
   canRestore: boolean;
   protectedStorage: boolean;

@@ -313,5 +313,27 @@
     "args": {},
     "context": "Automatic context budget mode and accepted source",
     "max_columns": null
+  },
+  "management-account-choose-connection": {
+    "args": {},
+    "context": "Model intake: fixed service identity and exact disconnect",
+    "max_columns": null
+  },
+  "management-custom-name-read-only": {
+    "args": {},
+    "context": "Model intake: fixed service identity and exact disconnect",
+    "max_columns": null
+  },
+  "management-add-connection": {
+    "args": {
+      "label": "text"
+    },
+    "context": "Model intake: adding a service instance",
+    "max_columns": null
+  },
+  "management-duplicate-name": {
+    "args": {},
+    "context": "Model intake: adding a service instance",
+    "max_columns": null
   }
 }
