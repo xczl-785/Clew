@@ -14,6 +14,20 @@ pub struct ThreadHeaderSnapshot {
     pub(crate) fork_origin: Option<ForkOrigin>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadDisplayAction {
+    pub entry_index: usize,
+    pub sequence: u64,
+    pub session_id: String,
+    pub turn_id: u64,
+    pub step_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edit_input: Option<EditInputAnchor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fork_cutoff: Option<u64>,
+}
+
 #[derive(Debug, Clone)]
 pub struct ThreadDisplaySnapshot {
     pub thread_id: String,
@@ -21,6 +35,8 @@ pub struct ThreadDisplaySnapshot {
     pub subagent_origin: Option<SubagentOrigin>,
     pub fork_origin: Option<(String, u64)>,
     pub entries: Vec<ThreadDisplayEntry>,
+    pub entry_sequences: Vec<u64>,
+    pub actions: Vec<ThreadDisplayAction>,
     /// Validated accepted-request facts for this record, never joined with other logs.
     pub usage: UsageSnapshot,
     /// Last complete record included in this snapshot, including the header.
@@ -56,6 +72,37 @@ pub struct ThreadReadHandle {
 impl ThreadReadHandle {
     pub fn thread_id(&self) -> &str {
         &self.thread_id
+    }
+
+    pub fn edit_draft(
+        &self,
+        anchor: Option<&EditInputAnchor>,
+    ) -> Result<Option<EditInputDraft>, EditError> {
+        let (bytes, _lease) = self
+            .fork_source_bytes(
+                &self.path,
+                &self.thread_id,
+                &self.repository,
+                64 * 1024 * 1024,
+            )
+            .map_err(|_| EditError::Storage)?;
+        edit::draft_from_bytes(&self.path, &bytes, anchor)
+    }
+
+    pub fn edit_receipt(
+        &self,
+        operation_id: &str,
+        input_id: &str,
+    ) -> Result<Option<EditReceipt>, EditError> {
+        let (bytes, _lease) = self
+            .fork_source_bytes(
+                &self.path,
+                &self.thread_id,
+                &self.repository,
+                64 * 1024 * 1024,
+            )
+            .map_err(|_| EditError::Storage)?;
+        edit::receipt_from_bytes(&bytes, operation_id, input_id)
     }
 
     pub(super) fn fork_source_bytes(
@@ -243,6 +290,7 @@ impl JsonlThreadStore {
                     ThreadEvent::UserMessageSubmitted { input_id: id, .. }
                         | ThreadEvent::SkillUserMessageSubmitted { input_id: id, .. }
                         | ThreadEvent::ImageUserMessageSubmitted { input_id: id, .. }
+                        | ThreadEvent::InputReplacement { input_id: id, .. }
                         if id == input_id
                 )
         }))
@@ -264,26 +312,33 @@ fn fork_origin(records: &[ThreadRecord]) -> Option<ForkOrigin> {
     }
 }
 
-fn display_snapshot(path: &Path, bytes: &[u8]) -> Result<ThreadDisplaySnapshot, ThreadStoreError> {
+pub(super) fn display_snapshot(
+    path: &Path,
+    bytes: &[u8],
+) -> Result<ThreadDisplaySnapshot, ThreadStoreError> {
     let (records, length) = parse_records(bytes)?;
     let (thread_id, repository) = validate_thread_header(&records, path)?;
     let subagent_origin = header_origin(&records).cloned();
     let (active_turn, usage) =
         validate_display_body(&records, &thread_id, subagent_origin.as_ref())?;
-    let initial_task = records.iter().find_map(|record| match &record.event {
+    let effective = edit::effective_records(&records)?;
+    let initial_task = effective.iter().find_map(|record| match &record.event {
         ThreadEvent::UserMessage { content }
         | ThreadEvent::UserMessageSubmitted { content, .. }
         | ThreadEvent::SkillUserMessageSubmitted { content, .. }
         | ThreadEvent::ImageUserMessageSubmitted { content, .. } => Some(content.clone()),
         _ => None,
     });
+    let (entries, entry_sequences, actions) = projection::project_display_details(&effective[1..]);
     Ok(ThreadDisplaySnapshot {
         thread_id,
         repository,
         subagent_origin,
         fork_origin: fork_origin(&records).map(|origin| (origin.thread_id, origin.cutoff)),
         sequence: records.last().map_or(0, |record| record.sequence),
-        entries: project_display_history(&records[1..]),
+        entries,
+        entry_sequences,
+        actions,
         usage,
         active_turn,
         partial_tail: length < bytes.len(),
@@ -298,20 +353,21 @@ fn validate_display_body(
 ) -> Result<(bool, UsageSnapshot), ThreadStoreError> {
     // Existing recovery validation checks causality without changing disk.
     // Synthetic suffixes are never read as the user's submitted input.
-    let repair = find_incomplete_turn(&records[1..])?;
+    let effective = edit::effective_records(records)?;
+    let repair = find_incomplete_turn(&effective[1..])?;
     let active_turn = repair.is_some();
     let repaired;
     let validation = if let Some(repair) = repair {
         repaired = {
-            let mut suffix = records.to_vec();
+            let mut suffix = effective.to_vec();
             extend_with_repair_records(&mut suffix, thread_id, &repair);
             suffix
         };
         repaired.as_slice()
     } else {
-        records
+        effective.as_ref()
     };
     restore_history(&validation[1..], origin)?;
-    let (usage, _) = restore_usage(validation)?;
+    let (usage, _) = restore_usage(records)?;
     Ok((active_turn, usage))
 }

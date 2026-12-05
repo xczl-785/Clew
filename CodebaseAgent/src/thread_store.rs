@@ -1,7 +1,10 @@
 #[cfg(test)]
 mod approval_tests;
+mod edit;
+pub(crate) use edit::PreparedEdit;
 #[cfg(test)]
 pub(crate) mod fault_injection;
+pub use edit::{EditError, EditInputAnchor, EditInputDraft, EditReceipt, EditRequest};
 mod fork;
 #[cfg(test)]
 mod image_tests;
@@ -15,7 +18,9 @@ mod permission_tests;
 mod projection;
 pub(crate) use projection::append_pre_sampling_input;
 mod read;
-pub use read::{ThreadDisplaySnapshot, ThreadHeaderSnapshot, ThreadReadHandle};
+pub use read::{
+    ThreadDisplayAction, ThreadDisplaySnapshot, ThreadHeaderSnapshot, ThreadReadHandle,
+};
 #[cfg(test)]
 mod read_tests;
 #[cfg(test)]
@@ -446,6 +451,19 @@ pub(crate) enum ThreadEvent {
         input_id: String,
         content: String,
     },
+    InputReplacement {
+        anchor: EditInputAnchor,
+        operation_id: String,
+        input_id: String,
+        content: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sampled_model_context: Option<SampledModelContext>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        image_attachments: Vec<ImageAttachmentRef>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        selections: Vec<crate::skills::SkillSelection>,
+    },
+    TurnRevised,
     FunctionCallBatch {
         calls: Vec<PersistedCall>,
         #[serde(
@@ -749,8 +767,8 @@ impl JsonlThreadStore {
         }
         file.seek(SeekFrom::End(0))
             .map_err(|error| ThreadStoreError::Io(error.kind()))?;
-        let repair = find_incomplete_turn(&records[1..])?;
-        let mut virtual_records = records.clone();
+        let mut virtual_records = edit::effective_records(&records)?.into_owned();
+        let repair = find_incomplete_turn(&virtual_records[1..])?;
         if let Some(repair) = &repair {
             extend_with_repair_records(&mut virtual_records, &thread_id, repair);
         }
@@ -758,40 +776,7 @@ impl JsonlThreadStore {
             restore_history(&virtual_records[1..], subagent_origin.as_ref())?;
         let display_history = project_display_history(&virtual_records[1..]);
         let (usage_snapshot, usage_samples) = restore_usage(&records)?;
-        let responses_state_seen = virtual_records
-            .iter()
-            .fold(false, |seen, record| match &record.event {
-                ThreadEvent::WorldStateCompactionCheckpoint {
-                    model_context: Some(_),
-                    ..
-                }
-                | ThreadEvent::CompactionCheckpoint {
-                    model_context: Some(_),
-                    ..
-                }
-                | ThreadEvent::ImageCompactionCheckpoint {
-                    model_context: Some(ModelContextTransition::NewContext),
-                    ..
-                }
-                | ThreadEvent::SkillsCompactionCheckpoint {
-                    model_context: Some(_),
-                    ..
-                }
-                | ThreadEvent::CollaborationCompactionCheckpoint {
-                    model_context: Some(_),
-                    ..
-                } => false,
-                ThreadEvent::FunctionCallBatch {
-                    assistant_state, ..
-                }
-                | ThreadEvent::AssistantMessage {
-                    assistant_state, ..
-                }
-                | ThreadEvent::AssistantMessageCommitted {
-                    assistant_state, ..
-                } if assistant_state.responses.is_some() => true,
-                _ => seen,
-            });
+        let responses_state_seen = responses_state_seen(&virtual_records);
         let mut sampled_models = SampledModelProjection::default();
         for record in &virtual_records {
             sampled_models.record(record);
@@ -871,9 +856,10 @@ impl JsonlThreadStore {
         })?;
         let (records, valid_length) = parse_records(&content)?;
         let (thread_id, repository) = validate_thread_header(&records, &path)?;
-        let repair = find_incomplete_turn(&records[1..])?;
+        let effective = edit::effective_records(&records)?;
+        let repair = find_incomplete_turn(&effective[1..])?;
         let recovery_required = valid_length < content.len() || repair.is_some();
-        let user_messages = records
+        let user_messages = effective
             .iter()
             .filter_map(|record| match &record.event {
                 ThreadEvent::UserMessage { content }
@@ -886,12 +872,12 @@ impl JsonlThreadStore {
                 _ => None,
             })
             .collect();
-        let mut virtual_records = records;
+        let mut virtual_records = effective.into_owned();
         if let Some(repair) = &repair {
             extend_with_repair_records(&mut virtual_records, &thread_id, repair);
         }
         let (history, _) = restore_history(&virtual_records[1..], header_origin(&virtual_records))?;
-        restore_usage(&virtual_records)?;
+        restore_usage(&records)?;
         Ok(ThreadInspection {
             path,
             thread_id,
@@ -975,7 +961,8 @@ impl JsonlThreadStore {
         retained: Option<&[crate::HistoryEntry]>,
     ) -> Result<(), ThreadStoreError> {
         let bytes = fs::read(&self.path).map_err(|error| ThreadStoreError::Io(error.kind()))?;
-        let (mut records, valid_length) = parse_records(&bytes)?;
+        let (raw, valid_length) = parse_records(&bytes)?;
+        let mut records = edit::effective_records(&raw)?.into_owned();
         if valid_length != bytes.len() {
             return Err(ThreadStoreError::InvalidRecord);
         }
@@ -1029,7 +1016,8 @@ impl JsonlThreadStore {
     ) -> Result<CompactionReceipt, ThreadStoreError> {
         // Derive usage from durable accepted facts, never from mutable tool state.
         let bytes = fs::read(&self.path).map_err(|e| ThreadStoreError::Io(e.kind()))?;
-        let (mut records, _) = parse_records(&bytes)?;
+        let (raw, _) = parse_records(&bytes)?;
+        let mut records = edit::effective_records(&raw)?.into_owned();
         if let Some(repair) = find_incomplete_turn(&records[1..])? {
             extend_with_repair_records(&mut records, &self.thread_id, &repair);
         }
@@ -1324,6 +1312,8 @@ impl JsonlThreadStore {
             ThreadEvent::DownshiftUsageRecorded { .. } => "downshift_usage_recorded",
             ThreadEvent::UserMessage { .. } => "user_message",
             ThreadEvent::UserMessageSubmitted { .. } => "user_message_submitted",
+            ThreadEvent::InputReplacement { .. } => "input_replacement",
+            ThreadEvent::TurnRevised => return Err(ThreadStoreError::InvalidRecord),
             ThreadEvent::CollaborationMessage { .. } => "collaboration_message",
             ThreadEvent::FunctionCallBatch { .. } => "call_batch",
             ThreadEvent::FunctionCallOutput { .. } => "tool_output",
@@ -1533,7 +1523,7 @@ impl JsonlThreadStore {
         self.next_sequence += 1;
         self.sampled_models.record(&record);
         match &record.event {
-            ThreadEvent::TurnStarted { .. } => {
+            ThreadEvent::TurnStarted { .. } | ThreadEvent::InputReplacement { .. } => {
                 self.active_turn = record.session_id.clone().zip(record.turn_id);
             }
             ThreadEvent::TurnCompleted { .. }
@@ -1577,6 +1567,43 @@ impl JsonlThreadStore {
         }
         Ok(())
     }
+}
+
+fn responses_state_seen(records: &[ThreadRecord]) -> bool {
+    records
+        .iter()
+        .fold(false, |seen, record| match &record.event {
+            ThreadEvent::WorldStateCompactionCheckpoint {
+                model_context: Some(_),
+                ..
+            }
+            | ThreadEvent::CompactionCheckpoint {
+                model_context: Some(_),
+                ..
+            }
+            | ThreadEvent::ImageCompactionCheckpoint {
+                model_context: Some(ModelContextTransition::NewContext),
+                ..
+            }
+            | ThreadEvent::SkillsCompactionCheckpoint {
+                model_context: Some(_),
+                ..
+            }
+            | ThreadEvent::CollaborationCompactionCheckpoint {
+                model_context: Some(_),
+                ..
+            } => false,
+            ThreadEvent::FunctionCallBatch {
+                assistant_state, ..
+            }
+            | ThreadEvent::AssistantMessage {
+                assistant_state, ..
+            }
+            | ThreadEvent::AssistantMessageCommitted {
+                assistant_state, ..
+            } if assistant_state.responses.is_some() => true,
+            _ => seen,
+        })
 }
 
 type UsageKey = (String, u64, Option<u64>);
@@ -1813,7 +1840,8 @@ fn find_incomplete_turn(
             }
             ThreadEvent::TurnCompleted { .. }
             | ThreadEvent::TurnFailed { .. }
-            | ThreadEvent::TurnCancelled => {
+            | ThreadEvent::TurnCancelled
+            | ThreadEvent::TurnRevised => {
                 if repair_started {
                     return Err(ThreadStoreError::InvalidRecord);
                 }
@@ -1963,6 +1991,8 @@ fn unresolved_call_ids(
             | ThreadEvent::TurnCompleted { .. }
             | ThreadEvent::TurnFailed { .. }
             | ThreadEvent::TurnCancelled
+            | ThreadEvent::TurnRevised
+            | ThreadEvent::InputReplacement { .. }
             | ThreadEvent::Interrupted { .. }
             | ThreadEvent::SkillsDiscoveryDirectory { .. }
             | ThreadEvent::SkillsCompactionCheckpoint { .. }

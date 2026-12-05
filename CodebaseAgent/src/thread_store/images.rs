@@ -27,6 +27,9 @@ pub(super) fn validate_event(event: &ThreadEvent) -> Result<(), ThreadStoreError
             image_attachments,
             ..
         } => !input_id.trim().is_empty() && valid_refs(image_attachments),
+        ThreadEvent::InputReplacement {
+            image_attachments, ..
+        } => image_attachments.is_empty() || valid_refs(image_attachments),
         ThreadEvent::ImageCompactionCheckpoint {
             model_context,
             pending_collaboration,
@@ -232,20 +235,33 @@ impl JsonlThreadStore {
         ref_id: &str,
     ) -> Result<PreparedUserImage, ThreadStoreError> {
         let path = path.as_ref();
-        if fs::metadata(path).map_err(io)?.len() > 64 * 1024 * 1024 {
+        const MAX_HISTORY_BYTES: u64 = 64 * 1024 * 1024;
+        let mut bytes = Vec::new();
+        File::open(path)
+            .map_err(io)?
+            .take(MAX_HISTORY_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(io)?;
+        if bytes.len() as u64 > MAX_HISTORY_BYTES {
             return Err(ThreadStoreError::InvalidRecord);
         }
-        let snapshot = Self::read_display_snapshot(path)?;
+        // Validate scope and history against these same bytes. The current
+        // display excludes a replaced input, but its original committed image
+        // remains owned by this thread and viewable as historical evidence.
+        let snapshot = read::display_snapshot(path, &bytes)?;
         if snapshot.thread_id != thread_id || &snapshot.repository != repository {
             return Err(ThreadStoreError::ThreadMismatch);
         }
-        let reference = snapshot
-            .entries
+        let (records, _) = parse_records(&bytes)?;
+        let reference = records
             .iter()
-            .find_map(|entry| match entry {
-                ThreadDisplayEntry::UserMessageWithImages { attachments, .. } => {
-                    attachments.iter().find(|r| r.id == ref_id)
+            .find_map(|record| match &record.event {
+                ThreadEvent::ImageUserMessageSubmitted {
+                    image_attachments, ..
                 }
+                | ThreadEvent::InputReplacement {
+                    image_attachments, ..
+                } => image_attachments.iter().find(|r| r.id == ref_id),
                 _ => None,
             })
             .ok_or(ThreadStoreError::NotFound)?;
@@ -263,6 +279,9 @@ pub(super) fn cleanup_orphans(thread: &Path, records: &[ThreadRecord]) {
         .iter()
         .flat_map(|r| match &r.event {
             ThreadEvent::ImageUserMessageSubmitted {
+                image_attachments, ..
+            }
+            | ThreadEvent::InputReplacement {
                 image_attachments, ..
             } => image_attachments
                 .iter()
@@ -305,5 +324,156 @@ pub(crate) fn delete_owned(thread: &Path) -> std::io::Result<()> {
             checked_directory(thread).map_err(|_| std::io::Error::from(ErrorKind::InvalidData))?;
             fs::remove_dir_all(dir)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ConversationCatalog, TaskKind};
+
+    fn image(color: u8) -> PreparedUserImage {
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(&[color, 0, 0, 255])
+                .unwrap();
+        }
+        PreparedUserImage::prepare(&bytes).unwrap()
+    }
+
+    #[test]
+    fn edited_images_keep_original_and_replacement_refs_but_not_uncommitted_blobs() {
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("repo");
+        fs::create_dir(&repo).unwrap();
+        let repository = RepositoryBinding::new(repo).unwrap();
+        let catalog =
+            ConversationCatalog::at(root.path().join("state"), repository.clone()).unwrap();
+        let mut store = catalog.create("pictures").unwrap();
+        let old = store.stage_user_images(&[image(10)]).unwrap();
+        let new = store.stage_user_images(&[image(20)]).unwrap();
+        let orphan = store.stage_user_images(&[image(30)]).unwrap();
+        store
+            .append(
+                "s",
+                1,
+                None,
+                ThreadEvent::TurnStarted {
+                    task_kind: TaskKind::Regular,
+                    sampled_model_context: None,
+                },
+            )
+            .unwrap();
+        store
+            .append(
+                "s",
+                1,
+                None,
+                ThreadEvent::ImageUserMessageSubmitted {
+                    input_id: "old-image".into(),
+                    content: "".into(),
+                    image_attachments: old.clone(),
+                    selections: vec![],
+                },
+            )
+            .unwrap();
+        let anchor = EditInputAnchor {
+            sequence: store.next_sequence - 1,
+            input_id: "old-image".into(),
+            session_id: "s".into(),
+            turn_id: 1,
+        };
+        store
+            .append(
+                "s",
+                1,
+                None,
+                ThreadEvent::TurnCompleted { elapsed_ms: None },
+            )
+            .unwrap();
+        store
+            .append(
+                "s",
+                2,
+                None,
+                ThreadEvent::InputReplacement {
+                    anchor,
+                    operation_id: "replace-image".into(),
+                    input_id: "new-image".into(),
+                    content: "".into(),
+                    sampled_model_context: None,
+                    image_attachments: new.clone(),
+                    selections: vec![],
+                },
+            )
+            .unwrap();
+        store
+            .append(
+                "s",
+                2,
+                None,
+                ThreadEvent::TurnCompleted { elapsed_ms: None },
+            )
+            .unwrap();
+        let path = store.path().to_path_buf();
+        assert_eq!(
+            JsonlThreadStore::read_image_attachment(&path, &repository, "pictures", &orphan[0].id)
+                .unwrap_err(),
+            ThreadStoreError::NotFound
+        );
+        assert_eq!(
+            JsonlThreadStore::read_image_attachment(&path, &repository, "peer", &old[0].id)
+                .unwrap_err(),
+            ThreadStoreError::ThreadMismatch
+        );
+        drop(store);
+        // Cold open runs orphan cleanup against physical, not effective, ownership.
+        let _reopened = JsonlThreadStore::open(&path).unwrap();
+        for reference in [&old[0], &new[0]] {
+            assert!(directory(&path).join(&reference.id).exists());
+            assert_eq!(
+                JsonlThreadStore::read_image_attachment(
+                    &path,
+                    &repository,
+                    "pictures",
+                    &reference.id
+                )
+                .unwrap()
+                .reference(),
+                reference
+            );
+        }
+        assert!(!directory(&path).join(&orphan[0].id).exists());
+    }
+
+    #[test]
+    fn replacement_ref_validation_allows_text_but_rejects_invalid_image() {
+        let event = |image_attachments| ThreadEvent::InputReplacement {
+            anchor: EditInputAnchor {
+                sequence: 3,
+                input_id: "old".into(),
+                session_id: "s".into(),
+                turn_id: 1,
+            },
+            operation_id: "edit".into(),
+            input_id: "new".into(),
+            content: "edited".into(),
+            sampled_model_context: None,
+            image_attachments,
+            selections: vec![],
+        };
+        assert!(validate_event(&event(vec![])).is_ok());
+        let mut reference = image(40).reference().clone();
+        reference.id = "not-a-content-hash".into();
+        assert_eq!(
+            validate_event(&event(vec![reference])),
+            Err(ThreadStoreError::InvalidRecord)
+        );
     }
 }

@@ -591,6 +591,9 @@ impl ConversationCatalog {
             .map_err(|error| ConversationCatalogError::Io(error.kind()))?;
         // Deletion already succeeded: a metadata cleanup error must not revive the session.
         let warning = remove_metadata(&title_path).err().map(|error| error.kind());
+        let edit_warning = remove_metadata(&canonical_path.with_extension("edit-history"))
+            .err()
+            .map(|error| error.kind());
         let permission_warning =
             remove_metadata(&canonical_path.with_extension("permissions.json"))
                 .err()
@@ -603,6 +606,7 @@ impl ConversationCatalog {
             .map(|error| error.kind());
         drop(lock);
         Ok(warning
+            .or(edit_warning)
             .or(permission_warning)
             .or(archive_warning)
             .or(image_warning))

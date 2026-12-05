@@ -1918,3 +1918,186 @@ async fn published_latest_fork_is_readable_during_a_later_turn_without_stopping_
     bounded(synthetic).await.unwrap();
     bounded(client.close()).await.unwrap();
 }
+
+#[tokio::test]
+async fn edit_replaces_the_same_live_thread_and_can_stop_an_active_turn_without_replaying_it() {
+    use codebase_agent::{EditInputAnchor, app_server_client::wire::EditStart};
+    use std::sync::{Arc, Mutex};
+
+    let fixture = Fixture::new();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    fs::write(
+        fixture.0.join("config.json"),
+        json!({"models":{"default_profile":"fixture","services":{"fixture":{
+            "base_url":format!("http://{address}/v1"),"auth":{"type":"none"}}},
+            "profiles":{"fixture":{"service":"fixture","model":"fixture-model","protocol":"chat_completions",
+              "context_window_tokens":65536,"max_output_tokens":1024,"output_reserve_tokens":1024,
+              "compact_threshold_tokens":40960,"connect_timeout_seconds":2,"wait_notice_seconds":1,
+              "read_timeout_seconds":16,"request_deadline_seconds":20}}}}).to_string(),
+    ).unwrap();
+    let samples = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let observer = samples.clone();
+    let (entered, active_sample) = oneshot::channel();
+    let provider = tokio::spawn(async move {
+        let mut entered = Some(entered);
+        for n in 1..=4 {
+            let (socket, _) = listener.accept().await.unwrap();
+            let (r, mut w) = socket.into_split();
+            let mut r = BufReader::new(r);
+            let mut line = String::new();
+            r.read_line(&mut line).await.unwrap();
+            assert!(line.contains("/v1/chat/completions"));
+            let mut length = None;
+            loop {
+                line.clear();
+                assert_ne!(r.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':') {
+                    assert!(!name.eq_ignore_ascii_case("authorization"));
+                    if name.eq_ignore_ascii_case("content-length") {
+                        length = Some(value.trim().parse().unwrap());
+                    }
+                }
+            }
+            let mut input = vec![0; length.unwrap()];
+            r.read_exact(&mut input).await.unwrap();
+            observer
+                .lock()
+                .unwrap()
+                .push(serde_json::from_slice(&input).unwrap());
+            if n == 3 {
+                entered.take().unwrap().send(()).unwrap();
+                // No answer to this source request; the real edit handoff must stop it.
+                tokio::spawn(async move {
+                    let mut ignored = [0];
+                    let _ = r.read(&mut ignored).await;
+                    drop(w);
+                });
+                continue;
+            }
+            let delta = json!({"id":format!("edit-fixture-{n}"),"object":"chat.completion.chunk","created":1,"model":"fixture-model",
+                "choices":[{"index":0,"delta":{"role":"assistant","content":format!("EDIT_FIXTURE_ANSWER_{n}")},"finish_reason":"stop"}]});
+            let body = format!("data: {delta}\n\ndata: [DONE]\n\n");
+            w.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
+        }
+    });
+    async fn wait_for(client: &mut Client, key: &str) -> Value {
+        bounded(async {
+            while let Some(frame) = client.next_event().await {
+                if let Frame::Event { event, .. } = frame
+                    && event["type"] == key
+                {
+                    return event;
+                }
+            }
+            panic!("source connection ended before {key}");
+        })
+        .await
+    }
+    let start = |id: &str, text: &str| Command::Start {
+        input_id: id.into(),
+        text: text.into(),
+        desktop_user: false,
+        skills: vec![],
+    };
+    let edit = |anchor: EditInputAnchor, op: &str, id: &str, text: &str| {
+        Command::EditStart(EditStart {
+            anchor,
+            operation_id: op.into(),
+            input_id: id.into(),
+            text: text.into(),
+            retained_indexes: vec![],
+            images: vec![],
+            desktop_user: false,
+        })
+    };
+    let mut client = Client::spawn(fixture.process(), 12).unwrap();
+    let hello = bounded(client.request(Command::HelloIdentity { version: VERSION }))
+        .await
+        .unwrap();
+    assert_eq!(hello["editSentInput"], true);
+    bounded(client.request(start("old-first", "ORIGINAL_EDIT_TEXT")))
+        .await
+        .unwrap();
+    let original = wait_for(&mut client, "input_recorded").await;
+    wait_for(&mut client, "turn_result").await;
+    let preview = bounded(client.request(Command::EditInput { anchor: None }))
+        .await
+        .unwrap();
+    let anchor: EditInputAnchor = serde_json::from_value(preview["anchor"].clone()).unwrap();
+    assert_eq!(anchor.input_id, "old-first");
+    assert_eq!(preview["text"], "ORIGINAL_EDIT_TEXT");
+    assert_eq!(samples.lock().unwrap().len(), 1);
+    let reply = bounded(client.request(edit(
+        anchor.clone(),
+        "edit-operation",
+        "edit-input",
+        "CORRECTED_EDIT_TEXT",
+    )))
+    .await
+    .unwrap();
+    assert_eq!(reply["accepted"], true);
+    let committed = wait_for(&mut client, "edit_committed").await;
+    assert_eq!(committed["thread"], original["thread"]);
+    assert_eq!(committed["inputId"], "edit-input");
+    assert_eq!(committed["operationId"], "edit-operation");
+    wait_for(&mut client, "turn_result").await;
+    let duplicate = bounded(client.request(edit(
+        anchor,
+        "edit-operation",
+        "edit-input",
+        "CORRECTED_EDIT_TEXT",
+    )))
+    .await
+    .unwrap();
+    assert_eq!(duplicate["receipt"]["sequence"], committed["sequence"]);
+    assert_eq!(samples.lock().unwrap().len(), 2);
+
+    bounded(client.request(start("active-original", "ACTIVE_ORIGINAL_TO_STOP")))
+        .await
+        .unwrap();
+    bounded(active_sample).await.unwrap();
+    let active_record = wait_for(&mut client, "input_recorded").await;
+    let uncommitted = bounded(client.request(Command::Steer {
+        turn: active_record["turn"].as_u64().unwrap(),
+        input_id: "not-yet-durable".into(),
+        text: "STEER_NOT_REPLAYED".into(),
+        skills: Vec::new(),
+    }))
+    .await
+    .unwrap();
+    assert_eq!(uncommitted["accepted"], true);
+    let preview = bounded(client.request(Command::EditInput { anchor: None }))
+        .await
+        .unwrap();
+    let anchor: EditInputAnchor = serde_json::from_value(preview["anchor"].clone()).unwrap();
+    let admitted = bounded(client.request(edit(
+        anchor,
+        "active-operation",
+        "active-edited",
+        "ACTIVE_REPLACEMENT",
+    )))
+    .await
+    .unwrap();
+    assert_eq!(admitted["stopping"], true);
+    let stopped = wait_for(&mut client, "turn_cancelled").await;
+    assert_eq!(stopped["thread"], original["thread"]);
+    let edited = wait_for(&mut client, "edit_committed").await;
+    assert_eq!(edited["thread"], original["thread"]);
+    assert_eq!(edited["inputId"], "active-edited");
+    wait_for(&mut client, "turn_result").await;
+    bounded(client.close()).await.unwrap();
+    bounded(provider).await.unwrap();
+    let supplied = samples.lock().unwrap();
+    assert_eq!(supplied.len(), 4);
+    assert!(supplied[1].to_string().contains("CORRECTED_EDIT_TEXT"));
+    assert!(!supplied[1].to_string().contains("ORIGINAL_EDIT_TEXT"));
+    assert!(!supplied[1].to_string().contains("EDIT_FIXTURE_ANSWER_1"));
+    assert!(supplied[3].to_string().contains("CORRECTED_EDIT_TEXT"));
+    assert!(supplied[3].to_string().contains("ACTIVE_REPLACEMENT"));
+    assert!(!supplied[3].to_string().contains("ACTIVE_ORIGINAL_TO_STOP"));
+    assert!(!supplied[3].to_string().contains("STEER_NOT_REPLAYED"));
+}

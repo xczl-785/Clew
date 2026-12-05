@@ -1,3 +1,4 @@
+use super::{ThreadDisplayAction, edit};
 use std::collections::{HashMap, HashSet};
 
 use crate::history::{
@@ -92,7 +93,8 @@ pub(super) fn restore_history(
             }
             ThreadEvent::TurnCompleted { .. }
             | ThreadEvent::TurnFailed { .. }
-            | ThreadEvent::TurnCancelled => {
+            | ThreadEvent::TurnCancelled
+            | ThreadEvent::TurnRevised => {
                 ensure_active_scope(record, active_turn.as_ref())?;
                 replay_turn(
                     &mut history,
@@ -326,6 +328,14 @@ pub(super) fn restore_history(
 }
 
 pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDisplayEntry> {
+    project_display_details(records).0
+}
+
+/// Entry positions only join metadata to this very display snapshot. Commands
+/// use the physical sequence and input id; display ordinals never act as anchors.
+pub(super) fn project_display_details(
+    records: &[ThreadRecord],
+) -> (Vec<ThreadDisplayEntry>, Vec<u64>, Vec<ThreadDisplayAction>) {
     let completed_turns = records
         .iter()
         .filter(|record| matches!(record.event, ThreadEvent::TurnCompleted { .. }))
@@ -339,6 +349,11 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
     let mut entries = Vec::new();
     let mut tool_entries = HashMap::<(String, u64), usize>::new();
     let mut displayed_session = None::<&str>;
+    let mut entry_sequences = Vec::new();
+    let mut actions = Vec::new();
+    let last_input = edit::last_anchor(records);
+    let mut ordinary = false;
+    let mut candidate = None::<ThreadDisplayAction>;
     for record in records {
         if let Some(session_id) = record.session_id.as_deref()
             && displayed_session != Some(session_id)
@@ -509,10 +524,70 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
             | ThreadEvent::ModelUsageRecorded { .. }
             | ThreadEvent::DownshiftUsageRecorded { .. }
             | ThreadEvent::SkillContexts { .. }
-            | ThreadEvent::SkillsDiscoveryDirectory { .. } => {}
+            | ThreadEvent::SkillsDiscoveryDirectory { .. }
+            | ThreadEvent::InputReplacement { .. }
+            | ThreadEvent::TurnRevised => {}
+        }
+        entry_sequences.resize(entries.len(), record.sequence);
+        let (Some(session_id), Some(turn_id)) = (record.session_id.clone(), record.turn_id) else {
+            continue;
+        };
+        let action = || ThreadDisplayAction {
+            entry_index: entries.len().saturating_sub(1),
+            sequence: record.sequence,
+            session_id: session_id.clone(),
+            turn_id,
+            step_id: record.step_id,
+            edit_input: None,
+            fork_cutoff: None,
+        };
+        match &record.event {
+            ThreadEvent::TurnStarted { task_kind, .. } => {
+                ordinary = task_kind.is_regular();
+                candidate = None;
+            }
+            ThreadEvent::UserMessage { .. }
+            | ThreadEvent::UserMessageSubmitted { .. }
+            | ThreadEvent::SkillUserMessageSubmitted { .. }
+            | ThreadEvent::ImageUserMessageSubmitted { .. } => {
+                // A newly recorded steer, even if not sampled, makes an earlier
+                // reply no longer the final answer to this ended turn.
+                candidate = None;
+                if let Some(anchor) =
+                    edit::record_anchor(record).filter(|anchor| Some(anchor) == last_input.as_ref())
+                {
+                    let mut item = action();
+                    item.edit_input = Some(anchor);
+                    actions.push(item);
+                }
+            }
+            ThreadEvent::FunctionCallBatch { .. } => candidate = None,
+            ThreadEvent::AssistantMessage { .. }
+            | ThreadEvent::AssistantMessageCommitted { .. }
+                if ordinary =>
+            {
+                candidate = Some(action());
+            }
+            ThreadEvent::TurnCompleted { .. } if ordinary => {
+                if let Some(mut item) = candidate.take()
+                    && item.session_id == session_id
+                    && item.turn_id == turn_id
+                {
+                    item.fork_cutoff = Some(record.sequence);
+                    actions.push(item);
+                }
+                ordinary = false;
+            }
+            ThreadEvent::TurnRevised
+            | ThreadEvent::TurnFailed { .. }
+            | ThreadEvent::TurnCancelled => {
+                candidate = None;
+                ordinary = false;
+            }
+            _ => {}
         }
     }
-    entries
+    (entries, entry_sequences, actions)
 }
 
 pub(super) fn ensure_recovery_scope(
@@ -796,6 +871,8 @@ fn replay_turn(
             | ThreadEvent::TurnCompleted { .. }
             | ThreadEvent::TurnFailed { .. }
             | ThreadEvent::TurnCancelled
+            | ThreadEvent::TurnRevised
+            | ThreadEvent::InputReplacement { .. }
             | ThreadEvent::Interrupted { .. }
             | ThreadEvent::SkillsDiscoveryDirectory { .. }
             | ThreadEvent::SkillsCompactionCheckpoint { .. }

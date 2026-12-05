@@ -74,6 +74,21 @@ enum Query {
         id: String,
         before: Option<usize>,
         limit: Option<usize>,
+        #[serde(rename = "beforeEditSequence")]
+        before_edit_sequence: Option<u64>,
+    },
+    EditInput {
+        repo: PathBuf,
+        id: String,
+        anchor: Option<codebase_agent::EditInputAnchor>,
+    },
+    EditReceipt {
+        repo: PathBuf,
+        id: String,
+        #[serde(rename = "operationId")]
+        operation_id: String,
+        #[serde(rename = "inputId")]
+        input_id: String,
     },
     ForkPoints {
         repo: PathBuf,
@@ -644,20 +659,69 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             id,
             before,
             limit: n,
+            before_edit_sequence,
         } => {
             let (s, path) = root_snapshot(root, &repo, &id)?;
-            let end = before.unwrap_or(s.entries.len());
+            let ceiling = before_edit_sequence.map_or(Ok(s.entries.len()), |sequence| {
+                if sequence == 0 || !s.entry_sequences.contains(&sequence) {
+                    return Err("edit_cursor_unavailable");
+                }
+                Ok(s.entry_sequences.partition_point(|entry| *entry < sequence))
+            })?;
+            let end = before.unwrap_or(ceiling);
+            if end > ceiling {
+                return Err("invalid_cursor");
+            }
             if end > s.entries.len() {
                 return Err("invalid_cursor");
             }
             let from = end.saturating_sub(limit(n)?);
-            let entries = crate::app_server::activity::history_page(&s.entries, from, end);
+            let mut entries = crate::app_server::activity::history_page(&s.entries, from, end);
+            for action in s
+                .actions
+                .iter()
+                .filter(|action| (from..end).contains(&action.entry_index))
+            {
+                let row = &mut entries[action.entry_index - from];
+                if let Some(anchor) = &action.edit_input {
+                    row["editInput"] = json!(anchor);
+                }
+                if let Some(cutoff) = action.fork_cutoff {
+                    row["forkCutoff"] = json!(cutoff);
+                }
+            }
             Ok(
                 json!({"entries":entries, "before":(from>0).then_some(from), "partialTail":s.partial_tail,
                 "authority":"read_only_snapshot","sequence":s.sequence,
                 "archiveState":catalog::observed_archive_state(&path),
                 "forkOrigin":s.fork_origin().map(|(thread_id, cutoff)| json!({"threadId":thread_id,"cutoff":cutoff}))}),
             )
+        }
+        Query::EditInput { repo, id, anchor } => {
+            let repo = binding(&repo)?;
+            let path = catalog::selected_path(root, &repo, &id).map_err(error)?;
+            JsonlThreadStore::offline_edit_draft(&path, anchor.as_ref())
+                .map(|draft| json!(draft))
+                .map_err(|error| error.code())
+        }
+        Query::EditReceipt {
+            repo,
+            id,
+            operation_id,
+            input_id,
+        } => {
+            let repo = binding(&repo)?;
+            let path = catalog::selected_path(root, &repo, &id).map_err(error)?;
+            match JsonlThreadStore::offline_edit_receipt(&path, &operation_id, &input_id) {
+                Ok(Some(result)) => Ok(
+                    json!({"status":"committed","operationId":result.operation_id,"inputId":result.input_id,"sequence":result.sequence}),
+                ),
+                Ok(None) => Ok(json!({"status":"not_committed"})),
+                Err(
+                    codebase_agent::EditError::PendingTurn | codebase_agent::EditError::Storage,
+                ) => Ok(json!({"status":"unknown"})),
+                Err(error) => Err(error.code()),
+            }
         }
         Query::ForkPoints { repo, id } => {
             let catalog = ConversationCatalog::open_existing(root, binding(&repo)?)
