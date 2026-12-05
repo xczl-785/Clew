@@ -801,6 +801,10 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "Service disconnected and its models removed.",
     "服務已中斷，關聯模型已移除。",
   ],
+  "模型 ID（可选）": ["Model ID (optional)", "模型 ID（選用）"],
+  查询模型: ["Query models", "查詢模型"],
+  查询结果: ["Catalog results", "查詢結果"],
+  已添加: ["Added", "已新增"],
   "准备输入…": ["Preparing input…", "準備輸入…"],
 };
 export function settingsText(key: string) {

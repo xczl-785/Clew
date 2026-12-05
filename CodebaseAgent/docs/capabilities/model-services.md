@@ -80,7 +80,7 @@ DeepSeek固定接入已支持精确Flash/Pro的Responses：新建官方目录pro
 
 ### MS-008: Provider配置与后台目录补全
 
-`/configure`独立打开SDK/Custom分类的Provider入口，已配置项末尾绿色勾选。SDK只有API key输入，Custom精简表单提供模型ID、显式协议及容量；空容量以灰色默认提示采用256k/4k初始预算，纯数字覆盖。Custom协议项显示本地化的`OpenAI Chat Completions`与`OpenAI Responses`，保存值仍为`chat_completions`/`responses`。保存或关闭直接回对话，不进入目录或发布工作选择。
+`/configure`独立打开SDK/Custom分类的Provider入口，已配置项末尾绿色勾选。SDK可输入API key与可选显示名，可添加同类型的独立接入。Custom精简表单可选填首个模型，模型有显式协议及容量；空容量采用256k/4k初始预算。Custom既有名称只读；已保存接入的编辑页可查询目录并打开候选的新模型草稿，不自动保存或选择该模型。Custom协议项显示本地化的`OpenAI Chat Completions`与`OpenAI Responses`，保存值仍为`chat_completions`/`responses`。
 
 Custom Responses与OpenAI Responses一样默认在请求体发送根ThreadId的`prompt_cache_key`；服务拒绝时按普通请求错误呈现，未提供关闭开关。Chat路径不发送该字段。
 
@@ -140,7 +140,7 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 
 ### MS-012: SDK资料显式刷新与成功时间
 
-选中已有SDK模型可F5刷新所属服务，Custom不增加刷新入口，缺模型SDK仍可显式获取。相同服务获取中不重复请求，保存新接入版本取代同服务旧任务。
+选中已有SDK模型可F5刷新所属服务；缺模型SDK仍可显式获取；Custom只在接入编辑中查询，不改工作模型选择器。相同服务获取中不重复请求，保存新接入版本取代同服务旧任务。
 
 成功快照记录客户端接受时间；失败、取消、配置/凭据/端点变化保留旧资料与时间。
 
@@ -198,10 +198,10 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 
 ### MS-021: 接入生命周期与按轮采用
 
-`/configure`已配置接入F4断开SDK或确认删除Custom，F8隐藏/显示。SDK断开清认证绑定并保留模型资料；Custom Ctrl+K可清空认证，删除关联全部profiles与命中默认；隐藏只影响日常列表。当前轮不取消，各主/子方新轮前自动读取；不需要手动应用或重启。SIWC登录状态保持原语义。
+`/configure` 已配置接入F4与桌面「服务 → 断开」都移除选定本地接入及关联模型，不保留主动断开条目；只清命中的默认、目录及偏好，不动历史、其他接入或可能共享的系统密钥/账号授权。SDK换Key在编辑，Custom Ctrl+K清认证不等于断开；F8隐藏只影响日常列表。当前轮不取消，各主/子方新轮前按既有规则读取，不需要手动应用或重启。
 
 **Evidence**:
-- 实现及具名测试：`src/model_management.rs` — `lifecycle_disconnect_keeps_sdk_profiles_and_shared_credential`、`lifecycle_delete_custom_removes_hidden_profiles_default_and_only_related_memory`。
+- [模型接入实例、精确断开及Custom目录](evidence/model-intake.md)。
 - [生命周期与按轮读取](evidence/model-services.md#生命周期与按轮读取)。
 
 ## Impact Surface

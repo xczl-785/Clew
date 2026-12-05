@@ -335,5 +335,35 @@
     "args": {},
     "context": "Model intake: adding a service instance",
     "max_columns": null
+  },
+  "management-catalog-title": {
+    "args": {},
+    "context": "Model intake: catalog is distinct from saving and selecting",
+    "max_columns": null
+  },
+  "management-catalog-loading": {
+    "args": {},
+    "context": "Model intake: catalog is distinct from saving and selecting",
+    "max_columns": null
+  },
+  "management-catalog-no-candidates": {
+    "args": {},
+    "context": "Model intake: catalog is distinct from saving and selecting",
+    "max_columns": null
+  },
+  "management-catalog-save-first": {
+    "args": {},
+    "context": "Model intake: catalog is distinct from saving and selecting",
+    "max_columns": null
+  },
+  "management-catalog-hint": {
+    "args": {},
+    "context": "Model intake: catalog is distinct from saving and selecting",
+    "max_columns": null
+  },
+  "management-custom-edit-hint": {
+    "args": {},
+    "context": "Model intake: catalog is distinct from saving and selecting",
+    "max_columns": null
   }
 }

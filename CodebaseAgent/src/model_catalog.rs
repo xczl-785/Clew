@@ -47,6 +47,7 @@ impl CatalogScope {
 }
 #[derive(Clone)]
 pub(crate) struct CatalogView {
+    pub candidates: Option<Vec<(String, String)>>,
     pub error: Option<Text>,
     pub loading: bool,
     pub updated_at_unix_seconds: Option<u64>,

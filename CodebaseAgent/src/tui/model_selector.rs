@@ -1966,6 +1966,7 @@ mod tests {
         view.catalogs.insert(
             "missing".to_owned(),
             crate::model_catalog::CatalogView {
+                candidates: None,
                 insufficient_models: 0,
                 error: None,
                 loading: false,

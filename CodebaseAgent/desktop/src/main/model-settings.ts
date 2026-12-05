@@ -290,24 +290,29 @@ export function checkedSetup(raw: unknown): ModelSetup {
       "diagnostic",
     ]),
     profiles,
-    services: rows(raw.services, [
-      "id",
-      "backend",
-      "displayName",
-      "label",
-      "baseUrl",
-      "authKind",
-      "probeAvailable",
-      "credentialStatus",
-      "visible",
-      "reasoningDialect",
-      "reasoningLevels",
-      "connected",
-      "catalogError",
-      "catalogErrorCode",
-      "catalogAt",
-      "catalogLoading",
-    ]),
+    services: raw.services.filter(object).map((service) => ({
+      ...details(service, [
+        "id",
+        "backend",
+        "displayName",
+        "label",
+        "baseUrl",
+        "authKind",
+        "probeAvailable",
+        "credentialStatus",
+        "visible",
+        "reasoningDialect",
+        "reasoningLevels",
+        "connected",
+        "catalogError",
+        "catalogErrorCode",
+        "catalogAt",
+        "catalogLoading",
+      ]),
+      ...(Array.isArray(service.catalogModels)
+        ? { catalogModels: rows(service.catalogModels, ["id", "label"]) }
+        : {}),
+    })),
     providers: rows(raw.providers, [
       "backend",
       "label",
@@ -658,13 +663,16 @@ export function createModelSetupHandlers(input: {
           throw Error("invalid_model_setup");
         if (action === "refresh") {
           const endpoint = checkedModelEndpoint(service.baseUrl);
-          await confirm(
-            "刷新服务的模型列表？",
-            endpoint.origin +
-              "\n" +
-              endpoint.pathname +
-              "\n会使用已保存凭据请求模型目录。不发送对话或项目内容。",
-          );
+          // Query in the Custom editor is already an explicit read of the
+          // saved connection. Preserve the existing SDK refresh confirmation.
+          if (service.backend !== "custom")
+            await confirm(
+              "刷新服务的模型列表？",
+              endpoint.origin +
+                "\n" +
+                endpoint.pathname +
+                "\n会使用已保存凭据请求模型目录。不发送对话或项目内容。",
+            );
         } else if (
           action === "disconnect" ||
           action === "delete" ||

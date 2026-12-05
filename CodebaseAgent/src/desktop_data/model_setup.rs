@@ -739,6 +739,7 @@ pub(super) async fn service_action(
     {
         return Err("invalid_model_setup");
     }
+    let custom = service.backend.is_custom();
     if matches!(action, ServiceAction::Refresh) && !eligible_destination(service.effective_url()) {
         return Err("probe_destination");
     }
@@ -814,6 +815,18 @@ pub(super) async fn service_action(
     {
         service["catalogError"] = json!(catalog_error.map(|(_, message)| message));
         service["catalogErrorCode"] = json!(catalog_error.map(|(code, _)| code));
+        if custom
+            && catalog_error.is_none()
+            && catalog_at.is_some()
+            && let Some(models) = manager.accepted_catalog_models(id)
+        {
+            service["catalogModels"] = json!(
+                models
+                    .iter()
+                    .map(|model| json!({"id":model.id,"label":model.label}))
+                    .collect::<Vec<_>>()
+            );
+        }
         service["catalogAt"] = json!(
             catalog_at
                 .and_then(|seconds| i64::try_from(seconds).ok())

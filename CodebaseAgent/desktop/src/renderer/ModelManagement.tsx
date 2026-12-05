@@ -142,6 +142,7 @@ function ServiceEditor({
   reload,
   onSaved,
   onCancel,
+  onQuery,
 }: {
   service?: Service;
   provider?: Provider;
@@ -153,6 +154,7 @@ function ServiceEditor({
   reload: () => Promise<Snapshot | undefined>;
   onSaved: () => void;
   onCancel: () => void;
+  onQuery?: () => void;
 }) {
   const [name, setName] = useState(service?.displayName ?? "");
   const [baseUrl, setBaseUrl] = useState(
@@ -308,6 +310,16 @@ function ServiceEditor({
           </div>
         ) : null}
         <div className="model-actions">
+          {onQuery && (
+            <button
+              type="button"
+              className="plain"
+              disabled={dirty || conflict}
+              onClick={onQuery}
+            >
+              {st("查询模型")}
+            </button>
+          )}
           <button type="button" className="plain" onClick={onCancel}>
             {st("取消")}
           </button>
@@ -452,7 +464,15 @@ function CustomServiceDialog({
           if (busy || conflict || keyMissing) return;
           setFeedback(undefined);
           const result = await run(
-            () => window.cba.saveModelSetup(projectId, version, draft()),
+            () =>
+              model.trim()
+                ? window.cba.saveModelSetup(projectId, version, draft())
+                : window.cba.saveModelService(projectId, version, {
+                    backend: "custom",
+                    serviceName: name,
+                    baseUrl: url,
+                    auth: { kind: keyReady ? "protected" : "none" },
+                  }),
             st("自定义服务已添加。"),
             failure,
           );
@@ -494,43 +514,44 @@ function CustomServiceDialog({
                 }}
               />
             </label>
-            <div className="model-form-grid">
-              <label className="model-field">
-                {st("协议")}
-                <select
-                  value={protocol}
-                  data-testid="model-setup-protocol"
-                  onChange={(e) => {
-                    setProtocol(e.target.value as typeof protocol);
-                    setLevels([]);
-                  }}
-                >
-                  <option value="responses">Responses</option>
-                  <option value="chat_completions">Chat Completions</option>
-                </select>
-              </label>
-              {protocol === "chat_completions" ? (
+            {model.trim() && (
+              <div className="model-form-grid">
                 <label className="model-field">
-                  {st("方言")}
+                  {st("协议")}
                   <select
-                    value={dialect}
+                    value={protocol}
+                    data-testid="model-setup-protocol"
                     onChange={(e) => {
-                      setDialect(e.target.value);
+                      setProtocol(e.target.value as typeof protocol);
                       setLevels([]);
                     }}
                   >
-                    <option value="">{st("通用 Chat Completions")}</option>
-                    {Object.keys(chatReasoning).map((d) => (
-                      <option key={d}>{d}</option>
-                    ))}
+                    <option value="responses">Responses</option>
+                    <option value="chat_completions">Chat Completions</option>
                   </select>
                 </label>
-              ) : null}
-            </div>
+                {protocol === "chat_completions" ? (
+                  <label className="model-field">
+                    {st("方言")}
+                    <select
+                      value={dialect}
+                      onChange={(e) => {
+                        setDialect(e.target.value);
+                        setLevels([]);
+                      }}
+                    >
+                      <option value="">{st("通用 Chat Completions")}</option>
+                      {Object.keys(chatReasoning).map((d) => (
+                        <option key={d}>{d}</option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
+              </div>
+            )}
             <label className="model-field">
-              {st("模型 ID")}
+              {st("模型 ID（可选）")}
               <input
-                required
                 value={model}
                 maxLength={256}
                 data-testid="model-setup-model-id"
@@ -576,47 +597,51 @@ function CustomServiceDialog({
                 </div>
               ) : null}
             </div>
-            <fieldset className="custom-reasoning-levels">
-              <legend>{st("声明服务支持的思考等级（可选）")}</legend>
-              {offered.map((level) => (
-                <label className="model-check" key={level}>
-                  <input
-                    type="checkbox"
-                    checked={levels.includes(level)}
-                    onChange={(e) =>
-                      setLevels((current) =>
-                        e.target.checked
-                          ? [...current, level]
-                          : current.filter((x) => x !== level),
-                      )
-                    }
-                  />
-                  {level}
-                </label>
-              ))}
-            </fieldset>
-            <div className="model-form-grid">
-              <label className="model-field">
-                {st("上下文窗口（tokens，可选）")}
-                <input
-                  type="number"
-                  min="2"
-                  step="1"
-                  value={context}
-                  onChange={(e) => setContext(e.target.value)}
-                />
-              </label>
-              <label className="model-field">
-                {st("最大输出（tokens，可选）")}
-                <input
-                  type="number"
-                  min="1"
-                  step="1"
-                  value={output}
-                  onChange={(e) => setOutput(e.target.value)}
-                />
-              </label>
-            </div>
+            {model.trim() && (
+              <>
+                <fieldset className="custom-reasoning-levels">
+                  <legend>{st("声明服务支持的思考等级（可选）")}</legend>
+                  {offered.map((level) => (
+                    <label className="model-check" key={level}>
+                      <input
+                        type="checkbox"
+                        checked={levels.includes(level)}
+                        onChange={(e) =>
+                          setLevels((current) =>
+                            e.target.checked
+                              ? [...current, level]
+                              : current.filter((x) => x !== level),
+                          )
+                        }
+                      />
+                      {level}
+                    </label>
+                  ))}
+                </fieldset>
+                <div className="model-form-grid">
+                  <label className="model-field">
+                    {st("上下文窗口（tokens，可选）")}
+                    <input
+                      type="number"
+                      min="2"
+                      step="1"
+                      value={context}
+                      onChange={(e) => setContext(e.target.value)}
+                    />
+                  </label>
+                  <label className="model-field">
+                    {st("最大输出（tokens，可选）")}
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={output}
+                      onChange={(e) => setOutput(e.target.value)}
+                    />
+                  </label>
+                </div>
+              </>
+            )}
           </fieldset>
         </div>
         <footer>
@@ -693,10 +718,83 @@ function CustomServiceDialog({
 
 // CBA retains manual profile management as a collapsed extension. It does not
 // change the source service editor or require a first model to save a service.
+function CustomCatalog({
+  service,
+  profiles,
+  onAdd,
+}: {
+  service: Service;
+  profiles: Profile[];
+  onAdd: (candidate: NonNullable<Service["catalogModels"]>[number]) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(24);
+  const models = service.catalogModels!;
+  const matching = models.filter((model) =>
+    `${model.label} ${model.id}`
+      .toLowerCase()
+      .includes(query.trim().toLowerCase()),
+  );
+  const added = new Set(profiles.map((profile) => profile.model));
+  const labels = new Map<string, number>();
+  for (const model of models)
+    labels.set(model.label, (labels.get(model.label) ?? 0) + 1);
+  return (
+    <section className="model-service-detail" aria-label={st("查询结果")}>
+      {models.length > 24 && (
+        <input
+          type="search"
+          className="model-visibility-search"
+          aria-label={st("搜索模型")}
+          placeholder={st("搜索模型…")}
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setLimit(24);
+          }}
+        />
+      )}
+      {matching.length === 0 && (
+        <p className="model-help">{st("没有匹配的模型。")}</p>
+      )}
+      {matching.slice(0, limit).map((model) => (
+        <div key={model.id} className="model-actions">
+          <span title={model.id}>
+            {labels.get(model.label)! > 1
+              ? `${model.label} · ${model.id}`
+              : model.label}
+          </span>
+          {added.has(model.id) ? (
+            <span className="model-badge">{st("已添加")}</span>
+          ) : (
+            <button
+              type="button"
+              className="plain"
+              onClick={() => onAdd(model)}
+            >
+              {st("添加")}
+            </button>
+          )}
+        </div>
+      ))}
+      {matching.length > limit && (
+        <button
+          type="button"
+          className="plain"
+          onClick={() => setLimit((n) => n + 24)}
+        >
+          {st("显示更多")}
+        </button>
+      )}
+    </section>
+  );
+}
+
 function ModelProfileDialog({
   snapshot,
   service,
   profile,
+  candidate,
   projectId,
   busy,
   run,
@@ -706,6 +804,7 @@ function ModelProfileDialog({
   snapshot: Snapshot;
   service: Service;
   profile?: Profile;
+  candidate?: NonNullable<Service["catalogModels"]>[number];
   projectId?: string;
   busy: boolean;
   run: Run;
@@ -715,8 +814,10 @@ function ModelProfileDialog({
   const dialog = useRef<HTMLDialogElement>(null),
     title = useId();
   const [version, setVersion] = useState(snapshot.version);
-  const [model, setModel] = useState(profile?.model ?? "");
-  const [name, setName] = useState(profile?.displayName ?? "");
+  const [model, setModel] = useState(profile?.model ?? candidate?.id ?? "");
+  const [name, setName] = useState(
+    profile?.displayName ?? candidate?.label ?? "",
+  );
   const provider = snapshot.providers.find(
     (p) => p.backend === service.backend,
   );
@@ -1223,6 +1324,7 @@ export function ModelManagement({
   const [profileTarget, setProfileTarget] = useState<{
     service: Service;
     profile?: Profile;
+    candidate?: NonNullable<Service["catalogModels"]>[number];
   }>();
   const profileOrigin = useRef<HTMLElement | null>(null);
   const closeProfile = () => {
@@ -1527,7 +1629,24 @@ export function ModelManagement({
               reload={reload}
               onSaved={() => setExpanded(undefined)}
               onCancel={() => setExpanded(undefined)}
+              onQuery={
+                custom && service?.probeAvailable
+                  ? () => void action(service, "refresh")
+                  : undefined
+              }
             />
+            {custom && service?.catalogModels && (
+              <CustomCatalog
+                service={service}
+                profiles={snapshot!.profiles.filter(
+                  (profile) => profile.service === service.id,
+                )}
+                onAdd={(candidate) => {
+                  profileOrigin.current = document.activeElement as HTMLElement;
+                  setProfileTarget({ service, candidate });
+                }}
+              />
+            )}
             {service ? (
               <>
                 <div className="model-actions">
@@ -1822,6 +1941,7 @@ export function ModelManagement({
               snapshot={snapshot}
               service={profileTarget.service}
               profile={profileTarget.profile}
+              candidate={profileTarget.candidate}
               projectId={projectId}
               busy={busy}
               run={run}

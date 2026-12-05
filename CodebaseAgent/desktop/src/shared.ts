@@ -181,6 +181,7 @@ export type ModelSetup = Omit<Settings, "profiles"> & {
     catalogErrorCode?: string | null;
     catalogAt?: string | null;
     catalogLoading?: boolean;
+    catalogModels?: { id: string; label: string }[];
   }[];
   profiles: (Settings["profiles"][number] & {
     visible: boolean;

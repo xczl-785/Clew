@@ -1894,6 +1894,89 @@ async fn same_sdk_endpoint_and_slug_keep_catalog_sampling_and_detach_scoped_to_i
 }
 
 #[test]
+fn custom_catalog_returns_candidates_without_saving_or_choosing_and_cannot_revive_deleted_service()
+{
+    use std::{
+        io::{BufRead, BufReader},
+        net::TcpListener,
+        sync::mpsc,
+        time::Duration,
+    };
+    let c = Case::new();
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    let (waiting, seen) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        for delayed in [false, true] {
+            let (mut socket, _) = server.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut request = BufReader::new(&socket);
+            let mut first = String::new();
+            request.read_line(&mut first).unwrap();
+            assert_eq!(first.trim(), "GET /v1/models HTTP/1.1");
+            loop {
+                let mut header = String::new();
+                assert_ne!(request.read_line(&mut header).unwrap(), 0);
+                if header == "\r\n" {
+                    break;
+                }
+                assert!(!header.to_lowercase().starts_with("authorization:"));
+            }
+            if delayed {
+                waiting.send(()).unwrap();
+                resume.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
+            let data = json!({"data":[{"id":"member","display_name":"Catalog member"}]});
+            let body = data.to_string();
+            write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let s = c.call(json!({"op":"modelSettings"}), true);
+    let stored = c.call(
+        json!({"op":"saveModelService","version":s["version"],"draft":{
+            "backend":"custom","baseUrl":format!("http://{address}/v1"),
+            "serviceName":"Local custom","auth":{"kind":"none"}
+        }}),
+        true,
+    );
+    let id = &stored["savedServiceId"];
+    let bytes = fs::read(c.root.config_path()).unwrap();
+    let refresh = |version: &Value| json!({"op":"modelServiceAction","version":version,"serviceId":id,"action":"refresh"});
+    let observed = c.call(refresh(&stored["version"]), true);
+    assert_eq!(
+        observed["services"][0]["catalogModels"],
+        json!([{"id":"member","label":"Catalog member"}])
+    );
+    assert_eq!(observed["profiles"], json!([]));
+    assert!(observed["defaultProfile"].is_null());
+    assert_eq!(fs::read(c.root.config_path()).unwrap(), bytes);
+    let added = c.call(json!({"op":"saveModelSetup","version":observed["version"],"draft":{
+        "serviceId":id,"model":"member","displayName":"Chosen label","protocol":"responses","auth":{"kind":"keep"}
+    }}), true);
+    assert_eq!(added["profiles"][0]["model"], "member");
+    assert_eq!(added["profiles"][0]["service"], *id);
+    assert!(added["defaultProfile"].is_null());
+    std::thread::scope(|scope| {
+        let outcome = scope.spawn(|| c.call(refresh(&added["version"]), true));
+        seen.recv_timeout(Duration::from_secs(5)).unwrap();
+        let removed = c.call(json!({"op":"modelServiceAction","version":added["version"],"serviceId":id,"action":"disconnect"}), true);
+        assert_eq!(removed["services"], json!([]));
+        assert_eq!(removed["profiles"], json!([]));
+        release.send(()).unwrap();
+        let late = outcome.join().unwrap();
+        assert_eq!(late["services"], json!([]));
+        assert_eq!(late["profiles"], json!([]));
+        assert_eq!(late["version"], removed["version"]);
+    });
+    worker.join().unwrap();
+    let cache = fs::read_to_string(c.root.path().join("config.json.model-cache.json")).unwrap();
+    assert!(!cache.contains(id.as_str().unwrap()));
+}
+
+#[test]
 fn custom_draft_probe_uses_only_ephemeral_key_and_never_creates_configuration() {
     use std::{
         io::{BufRead, BufReader, Read},

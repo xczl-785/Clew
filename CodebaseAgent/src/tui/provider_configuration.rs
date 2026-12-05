@@ -37,6 +37,10 @@ enum Page {
     Siwc(Box<super::siwc_configuration::Configuration>),
     Form(Box<Form>),
     Profiles(String),
+    Directory {
+        service: String,
+        form: Box<Form>,
+    },
     DisconnectService {
         service: String,
         version: crate::config_store::ConfigVersion,
@@ -251,6 +255,30 @@ impl Configuration {
             .filter(|r| r.label.to_lowercase().contains(&query))
             .collect()
     }
+    fn catalog_candidates<'a>(view: &'a View, service: &str) -> Vec<(&'a str, &'a str)> {
+        let Some(catalog) = view
+            .catalogs
+            .get(service)
+            .filter(|catalog| !catalog.loading && catalog.error.is_none())
+        else {
+            return Vec::new();
+        };
+        let configured = view
+            .document
+            .iter()
+            .flat_map(|document| document.models.profiles.values())
+            .filter(|profile| profile.service == service)
+            .map(|profile| profile.model.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        catalog
+            .candidates
+            .iter()
+            .flatten()
+            .filter(|(id, _)| !configured.contains(id.as_str()))
+            .map(|(id, label)| (id.as_str(), label.as_str()))
+            .collect()
+    }
+
     fn profiles(&self, service: &str) -> Vec<(String, String)> {
         self.view
             .document
@@ -423,6 +451,26 @@ impl Configuration {
             self.clear_modified_failure();
             return Action::Continue;
         }
+        if key.code == KeyCode::F(5)
+            && let Page::Form(form) = &self.page
+            && form.custom()
+            && let Some(service) = form.service_id.clone()
+        {
+            if form.dirty() {
+                self.status = messages::management_catalog_save_first().into();
+                return Action::Continue;
+            }
+            if let Page::Form(form) = std::mem::replace(&mut self.page, Page::Providers) {
+                self.page = Page::Directory {
+                    service: service.clone(),
+                    form,
+                };
+                self.selected = 0;
+                self.list = ListState::default();
+                self.status.clear();
+                return Action::Command(Command::DiscoverService(service));
+            }
+        }
         self.hover = None;
         match &mut self.page {
             Page::DisconnectService { service, version } => {
@@ -493,6 +541,40 @@ impl Configuration {
                         ServiceBackend::Custom,
                         profiles.get(self.selected).map(|(id, _)| id.clone()),
                     ),
+                    _ => {}
+                }
+            }
+            Page::Directory { service, .. } => {
+                let service = service.clone();
+                if key.code == KeyCode::Esc {
+                    if let Page::Directory { form, .. } =
+                        std::mem::replace(&mut self.page, Page::Providers)
+                    {
+                        self.page = Page::Form(form);
+                        self.status.clear();
+                    }
+                    return Action::Command(Command::CancelDiscovery(service));
+                }
+                let candidates = Self::catalog_candidates(&self.view, &service);
+                match key.code {
+                    KeyCode::F(5) => {
+                        self.status.clear();
+                        return Action::Command(Command::DiscoverService(service));
+                    }
+                    KeyCode::Up => self.selected = self.selected.saturating_sub(1),
+                    KeyCode::Down => {
+                        self.selected = (self.selected + 1).min(candidates.len().saturating_sub(1))
+                    }
+                    KeyCode::Enter => {
+                        if let Some((model, _)) = candidates.get(self.selected) {
+                            let model = (*model).to_owned();
+                            self.open_form(Some(service), ServiceBackend::Custom, None);
+                            if let Page::Form(form) = &mut self.page {
+                                form.fields[3] = model.into();
+                                form.focus = 4;
+                            }
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -675,6 +757,9 @@ impl Configuration {
                 (self.providers().len() + 12).clamp(16, 26) as u16,
             ),
             Page::Profiles(_) => (locale.format(&messages::provider_profile_title()), 76, 20),
+            Page::Directory { .. } => {
+                (locale.format(&messages::management_catalog_title()), 76, 24)
+            }
             Page::DisconnectService { .. } => {
                 (locale.format(&messages::provider_delete_title()), 80, 22)
             }
@@ -851,6 +936,43 @@ impl Configuration {
                     &mut self.list,
                 );
             }
+            Page::Directory { service, .. } => {
+                let candidates = Self::catalog_candidates(&self.view, service);
+                if candidates.is_empty() {
+                    let notice = self
+                        .view
+                        .catalogs
+                        .get(service)
+                        .map(|catalog| {
+                            if catalog.loading {
+                                locale.format(&messages::management_catalog_loading())
+                            } else if let Some(error) = &catalog.error {
+                                locale.text(error)
+                            } else {
+                                locale.format(&messages::management_catalog_no_candidates())
+                            }
+                        })
+                        .unwrap_or_else(|| {
+                            locale.format(&messages::management_catalog_no_candidates())
+                        });
+                    frame.render_widget(Paragraph::new(notice), body);
+                } else {
+                    self.selected = self.selected.min(candidates.len() - 1);
+                    self.list.select(Some(self.selected));
+                    let rows = candidates.into_iter().map(|(id, label)| {
+                        if label == id {
+                            id.to_owned()
+                        } else {
+                            format!("{label} · {id}")
+                        }
+                    });
+                    frame.render_stateful_widget(
+                        List::new(rows).highlight_style(Style::default().bg(theme::SELECTED)),
+                        body,
+                        &mut self.list,
+                    );
+                }
+            }
             Page::Form(form) => form.draw_localized(frame, body, locale),
             Page::DisconnectService { service, .. } => {
                 let name = self
@@ -870,6 +992,10 @@ impl Configuration {
             Page::Providers => locale.format(&messages::provider_hint()),
             Page::DisconnectService { .. } => locale.format(&messages::provider_delete_hint()),
             Page::Siwc(_) => locale.format(&messages::provider_siwc_hint()),
+            Page::Directory { .. } => locale.format(&messages::management_catalog_hint()),
+            Page::Form(form) if form.custom() && form.service_id.is_some() => {
+                locale.format(&messages::management_custom_edit_hint())
+            }
             Page::Form(form) if form.custom() => locale.format(&messages::provider_custom_hint()),
             Page::Form(_) => locale.format(&messages::provider_submit_hint()),
             _ => locale.format(&messages::provider_edit_hint()),
@@ -1170,13 +1296,25 @@ impl Form {
             if self.service_id.is_none() && text(0).is_empty() {
                 return Err(messages::provider_name_required().into());
             }
-            if text(3).is_empty() {
-                return Err(messages::provider_model_required().into());
-            }
             if self.service_id.is_none() {
                 service.display_name = Some(text(0));
             }
             service.base_url = text(1);
+            if self.profile_id.is_none() && text(3).is_empty() {
+                return Ok(ProviderEdit {
+                    service: ServiceEdit {
+                        expected_version: self.version.clone(),
+                        id: self.service_id.clone(),
+                        service,
+                        secret,
+                        confirm_shared: self.confirm_shared,
+                    },
+                    model: None,
+                });
+            }
+            if text(3).is_empty() {
+                return Err(messages::provider_model_required().into());
+            }
             let number = |i: usize, default: u64| -> Result<u64, Text> {
                 let raw = &self.fields[i].text;
                 if raw.is_empty() {
@@ -1500,6 +1638,67 @@ mod tests {
         form.fields[3] = "model-a".to_owned().into();
         form
     }
+    #[test]
+    fn custom_directory_is_scoped_and_opens_a_draft_only_on_enter() {
+        let mut config = Configuration::new(view());
+        let (service, saved_model) = {
+            let document = config.view.document.as_ref().unwrap();
+            let (_, profile) = document.models.profiles.iter().next().unwrap();
+            assert!(
+                document.models.services[&profile.service]
+                    .backend
+                    .is_custom()
+            );
+            (profile.service.clone(), profile.model.clone())
+        };
+        let version = config.view.version.clone();
+        config.open_form(Some(service.clone()), ServiceBackend::Custom, None);
+        assert!(
+            matches!(config.key(key(KeyCode::F(5))), Action::Command(Command::DiscoverService(id)) if id == service)
+        );
+        assert!(
+            matches!(config.key(key(KeyCode::Esc)), Action::Command(Command::CancelDiscovery(id)) if id == service)
+        );
+        assert!(matches!(&config.page, Page::Form(form) if !form.dirty()));
+        assert!(
+            matches!(config.key(key(KeyCode::F(5))), Action::Command(Command::DiscoverService(id)) if id == service)
+        );
+        config.view.catalogs.insert(
+            service.clone(),
+            crate::model_catalog::CatalogView {
+                loading: false,
+                error: None,
+                updated_at_unix_seconds: None,
+                insufficient_models: 0,
+                candidates: Some(vec![
+                    (saved_model, "Already configured".into()),
+                    ("qa-test-candidate".into(), "Fresh candidate".into()),
+                ]),
+            },
+        );
+        let rendered = text(&draw(&mut config, 100, 32));
+        assert!(rendered.contains("Fresh candidate"), "{rendered}");
+        assert!(!rendered.contains("Already configured"), "{rendered}");
+        assert!(matches!(config.key(key(KeyCode::Enter)), Action::Continue));
+        assert!(matches!(&config.page, Page::Form(form)
+            if form.service_id.as_deref() == Some(service.as_str())
+                && form.profile_id.is_none()
+                && form.fields[3].text == "qa-test-candidate"
+                && form.dirty()));
+        assert_eq!(config.view.version, version);
+        assert!(
+            !config
+                .view
+                .document
+                .as_ref()
+                .unwrap()
+                .models
+                .profiles
+                .values()
+                .any(|profile| profile.model == "qa-test-candidate")
+        );
+    }
+
     #[test]
     fn sdk_disconnect_and_visibility_have_provider_list_actions() {
         let mut config = Configuration::new(view());

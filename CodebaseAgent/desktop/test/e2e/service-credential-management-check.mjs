@@ -160,34 +160,15 @@ try {
   const catalog = settings.getByRole("region", { name: "可连接", exact: true });
   assert((await catalog.getByTestId("model-provider-row").count()) > 0);
   assert.equal(
-    await catalog.getByText("移除本地配置", { exact: true }).count(),
-    0,
-  );
-  assert.equal(
-    await service("Missing environment")
-      .getByText("移除本地配置", { exact: true })
-      .count(),
-    0,
-  );
-  assert.equal(
-    await service("Unverified protected reference")
-      .getByText("移除本地配置", { exact: true })
-      .count(),
-    0,
-  );
-  assert.equal(
-    await service("Old account fixture")
-      .getByText("移除本地配置", { exact: true })
-      .count(),
+    await catalog.getByRole("button", { name: "断开", exact: true }).count(),
     0,
   );
   const sdk = service("Disconnected fixture");
-  await sdk.getByRole("button", { name: "连接", exact: true }).click();
+  await sdk.getByRole("button", { name: "编辑", exact: true }).click();
   await sdk.getByTestId("model-service-save").waitFor();
-  await sdk.getByRole("button", { name: "连接", exact: true }).click();
-  const openRemove = (r) =>
-    r.getByText("移除本地配置", { exact: true }).click();
-  await openRemove(sdk);
+  await sdk.getByRole("button", { name: "编辑", exact: true }).click();
+  const disconnect = (row) =>
+    row.getByRole("button", { name: "断开", exact: true }).click();
   if (output) {
     await mkdir(output, { recursive: true });
     await page.screenshot({ path: path.join(output, "services.png") });
@@ -209,25 +190,31 @@ try {
         if (!dialog.isClosed()) throw e;
       });
   };
-  const forget = () =>
-    sdk.getByRole("button", { name: "确认移除本地配置", exact: true }).click();
   const before = await readFile(configPath, "utf8");
-  await confirm(forget, false, async (detail) => {
-    assert.match(detail, /2 项关联模型配置/);
-    assert.match(detail, /Disconnected fixture/);
-  });
+  await confirm(
+    () => disconnect(sdk),
+    false,
+    async (detail) => {
+      assert.match(detail, /2 项关联模型配置/);
+      assert.match(detail, /Disconnected fixture/);
+    },
+  );
   await settings.getByText("已取消，未提交更改。", { exact: true }).waitFor();
   assert.equal(await readFile(configPath, "utf8"), before);
   // Change the saved service while its real final confirmation is open.
-  await confirm(forget, true, async () => {
-    const changed = await config();
-    changed.models.services.legacySdk.auth = {
-      type: "bearer_env",
-      variable: "CBA_QA_NOT_SET",
-    };
-    changed.models.default_profile = "sdk-hidden";
-    await save(changed);
-  });
+  await confirm(
+    () => disconnect(sdk),
+    true,
+    async () => {
+      const changed = await config();
+      changed.models.services.legacySdk.auth = {
+        type: "bearer_env",
+        variable: "CBA_QA_NOT_SET",
+      };
+      changed.models.default_profile = "sdk-hidden";
+      await save(changed);
+    },
+  );
   await settings
     .getByText(/配置已在其他客户端更新/)
     .last()
@@ -235,19 +222,18 @@ try {
   const kept = await config();
   assert.equal(kept.models.services.legacySdk.auth.type, "bearer_env");
   assert(kept.models.profiles["sdk-hidden"]);
-  await sdk.getByRole("button", { name: "断开", exact: true }).click();
   await confirm(
-    () => sdk.getByRole("button", { name: "确认断开", exact: true }).click(),
+    () => disconnect(sdk),
     true,
+    async (detail) => {
+      assert.match(detail, /当前启动默认会清空/);
+      assert.match(detail, /会话历史保留/);
+    },
   );
-  await settings.getByText("服务已断开。", { exact: true }).waitFor();
-  assert.equal((await config()).models.services.legacySdk.auth.type, "none");
-  await openRemove(sdk);
-  await confirm(forget, true, async (detail) => {
-    assert.match(detail, /当前启动默认会清空/);
-    assert.match(detail, /会话历史保留/);
-  });
   await sdk.waitFor({ state: "hidden" });
+  await settings
+    .getByText("服务已断开，关联模型已移除。", { exact: true })
+    .waitFor();
   const result = await config();
   assert(!result.models.services.legacySdk);
   assert(!result.models.profiles["sdk-alone"]);
@@ -261,26 +247,38 @@ try {
   assert.deepEqual(await history(), beforeHistory);
   await catalog.getByText("OpenAI API", { exact: true }).waitFor();
   console.log(
-    "PASS states distinguish missing env, unverified native ref, usable and provider-only; no account deletion",
+    "PASS states distinguish missing env, unverified native ref, usable and provider-only; unrelated account unchanged",
   );
   console.log(
-    "PASS cancel/stale confirmation retain exact service and profiles; explicit disconnect then forget preserves others/history and catalog entry",
+    "PASS cancel/stale confirmation retain exact service and profiles; a single confirmed disconnect preserves others/history and catalog entry",
   );
   const custom = service("Saved custom fixture");
-  await custom.getByRole("button", { name: "编辑", exact: true }).click();
-  await custom.getByText("移除此服务", { exact: true }).click();
   await confirm(
-    () =>
-      custom.getByRole("button", { name: "确认移除服务", exact: true }).click(),
+    () => disconnect(custom),
     true,
+    async (detail) => {
+      assert.match(detail, /Saved custom fixture/);
+      assert.match(detail, /1 项关联模型配置/);
+    },
   );
   await custom.waitFor({ state: "hidden" });
   assert(!(await config()).models.profiles["custom-to-remove"]);
+  const account = service("Old account fixture");
+  await confirm(
+    () => disconnect(account),
+    true,
+    async (detail) => {
+      assert.match(detail, /Old account fixture/);
+      assert.match(detail, /不会撤销共享账号授权/);
+    },
+  );
+  await account.waitFor({ state: "hidden" });
+  assert(!(await config()).models.services.account);
   assert.deepEqual(await history(), beforeHistory);
   assert.deepEqual(faults, []);
   assert.deepEqual(f.errors, []);
   console.log(
-    "PASS existing confirmed Custom removal still works; no history change",
+    "PASS Custom and ChatGPT local detach also remove their exact saved rows; no history change",
   );
   // Release the real fixture session before tearing down its settings UI.
   await page

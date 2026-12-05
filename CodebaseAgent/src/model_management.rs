@@ -165,6 +165,7 @@ pub(crate) enum Command {
         revision: u64,
     },
     DiscoverService(String),
+    CancelDiscovery(String),
     UseAutomaticBudget(String),
     DisconnectService {
         service: String,
@@ -780,6 +781,16 @@ impl ModelManagement {
         )
     }
 
+    pub(crate) fn accepted_catalog_models(
+        &self,
+        service: &str,
+    ) -> Option<&[crate::model_catalog::CatalogModel]> {
+        self.memory
+            .catalogs
+            .get(service)
+            .map(|catalog| catalog.models.as_slice())
+    }
+
     pub fn view(&self) -> View {
         self.view_with_credentials(&SystemCredentials)
     }
@@ -921,6 +932,18 @@ impl ModelManagement {
                 catalogs.insert(
                     id.clone(),
                     crate::model_catalog::CatalogView {
+                        candidates: document.models.services[id]
+                            .backend
+                            .is_custom()
+                            .then(|| access[id].1)
+                            .flatten()
+                            .map(|catalog| {
+                                catalog
+                                    .models
+                                    .iter()
+                                    .map(|model| (model.id.clone(), model.label.clone()))
+                                    .collect()
+                            }),
                         insufficient_models: access[id].1.map_or(0, |record| {
                             record
                                 .models
@@ -1000,6 +1023,7 @@ impl ModelManagement {
             Command::Reload
                 | Command::OpenConfig
                 | Command::CancelActivity
+                | Command::CancelDiscovery(_)
                 | Command::Siwc(
                     crate::siwc_management::AccountCommand::Cancel
                         | crate::siwc_management::AccountCommand::ManageUsage
@@ -1032,6 +1056,7 @@ impl ModelManagement {
             Command::DisconnectService { .. } => "disconnect_service",
             Command::SetServiceVisibility { .. } => "set_service_visibility",
             Command::CancelActivity => "cancel_activity",
+            Command::CancelDiscovery(_) => "cancel_discovery",
             Command::Reload => "reload",
             Command::Restore => "restore",
             Command::CreateEmpty => "create_empty",
@@ -1107,9 +1132,12 @@ impl ModelManagement {
                         credentials,
                     )?;
                 } else {
+                    let fixed_sdk = service.service.backend.provider().is_some();
                     let id = self.save_service(service, credentials)?;
-                    // Preparation runs independently of the configuration overlay.
-                    if let Err(error) = self.start_background_catalog(&id, credentials) {
+                    // Fixed SDKs retain their existing background discovery.
+                    // A custom service can be saved without a model or a request.
+                    if fixed_sdk && let Err(error) = self.start_background_catalog(&id, credentials)
+                    {
                         self.catalog_errors.insert(id, error);
                     }
                 }
@@ -1336,6 +1364,14 @@ impl ModelManagement {
                     cancellation,
                     receiver,
                 });
+                Ok(Effect::Opened)
+            }
+            Command::CancelDiscovery(service) => {
+                if let Some(job) = &self.catalog_job
+                    && job.service == service
+                {
+                    job.cancellation.cancel();
+                }
                 Ok(Effect::Opened)
             }
             Command::CancelActivity => {
