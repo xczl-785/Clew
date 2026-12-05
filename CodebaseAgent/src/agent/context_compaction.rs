@@ -1,5 +1,6 @@
 //! Shared context compaction; the Agent retains candidate, checkpoint and trace ownership.
 use super::*;
+use crate::thread_store::{CompactionToolWindow, CompactionUserInputs, compaction_window};
 use crate::usage::{CompactionPurpose, CompactionUsageContext, UsageModelIdentity, UsageSample};
 
 struct ReplacementInput<'a> {
@@ -12,6 +13,8 @@ struct ReplacementInput<'a> {
     pending_collaboration: Vec<crate::collaboration_input::CollaborationMessage>,
     initial_input_range: Option<std::ops::Range<usize>>,
     staged_skill_contexts: &'a [crate::skills::SkillContext],
+    retained_user_inputs: Option<CompactionUserInputs>,
+    tool_window: Option<CompactionToolWindow>,
 }
 
 impl<M, T, C> Agent<M, T, C>
@@ -82,8 +85,39 @@ where
         // The current explicit visual input is retained verbatim. The compactor
         // must neither pretend to see its pixels nor replace its unsummarized intent.
         let preserved_image = user_images.preserved(request);
+        let (users, recent) = match &self.thread_store {
+            Some(store) => store
+                .compaction_inputs_and_window(Some(self.next_call_id))
+                .map_err(|error| {
+                    self.persistence_failed = true;
+                    TurnError::ThreadStore(error)
+                })?,
+            None => (
+                CompactionUserInputs {
+                    references: Vec::new(),
+                    entries: Vec::new(),
+                },
+                None,
+            ),
+        };
+        let tool_window = recent.and_then(|window| {
+            let range = window.source_range(request.history())?;
+            // A large opaque payload or a large initial prompt does not prove
+            // there is older completed work for the compactor to summarize.
+            let older_exchange = request.history()[..range.start].iter().any(|entry| {
+                matches!(
+                    entry,
+                    HistoryEntry::AssistantMessage(_)
+                        | HistoryEntry::AssistantMessageWithState { .. }
+                        | HistoryEntry::FunctionCallOutput(_)
+                )
+            });
+            (older_exchange && self.fits_compaction_tool_window(prepared, &users, &window))
+                .then_some((window, range))
+        });
         let mut summarized_history = request.history().iter().enumerate().filter(|(index, entry)| {
             preserved_image.as_ref().is_none_or(|(preserved, _)| preserved != index)
+                && tool_window.as_ref().is_none_or(|(_, range)| !range.contains(index))
                 && !matches!(entry, crate::history::HistoryEntry::UserMessage(content) if preserved_content.contains(content))
         }).map(|(_, entry)| entry.clone()).collect();
         let project_rules = self.project_rules.append_current(
@@ -161,6 +195,8 @@ where
                 pending_collaboration,
                 initial_input_range: None,
                 staged_skill_contexts: &[],
+                retained_user_inputs: (!users.references.is_empty()).then_some(users),
+                tool_window: tool_window.map(|(window, _)| window),
             },
             summary_result,
             cancellation,
@@ -381,6 +417,8 @@ where
                 pending_collaboration,
                 initial_input_range: Some(initial_input_range),
                 staged_skill_contexts,
+                retained_user_inputs: None,
+                tool_window: None,
             },
             summary_result,
             cancellation,
@@ -388,6 +426,44 @@ where
         )
         .await?;
         Ok(true)
+    }
+
+    fn fits_compaction_tool_window(
+        &self,
+        prepared: &PreparedModelRequest,
+        inputs: &CompactionUserInputs,
+        window: &CompactionToolWindow,
+    ) -> bool {
+        let mandatory = self.model_request_from_history(inputs.entries.clone());
+        let replacement =
+            self.model_request_from_history(compaction_window::merge_entries(inputs, Some(window)));
+        let before = prepared.encoded_bytes;
+        let after = replacement.encoded_size_bytes();
+        // Preserve a whole exchange only where at least that much older
+        // source can be removed. A dominant/oversized tool result stays in the
+        // summary input rather than stranding it outside both representations.
+        if after >= before
+            || after.saturating_sub(mandatory.encoded_size_bytes()) > before - after
+            || self
+                .limits
+                .context_limit
+                .exceeded_by(&replacement)
+                .is_some()
+        {
+            return false;
+        }
+        if let Some(policy) = self.limits.token_context {
+            let reserve = policy.output_reserve_tokens;
+            return self
+                .model
+                .estimate_request_tokens(&replacement)
+                .is_some_and(|count| {
+                    count
+                        .checked_add(reserve)
+                        .is_some_and(|projected| projected <= policy.input_capacity())
+                });
+        }
+        true
     }
 
     fn compaction_usage_context(
@@ -436,6 +512,8 @@ where
             pending_collaboration,
             initial_input_range,
             staged_skill_contexts,
+            retained_user_inputs,
+            tool_window,
         } = input;
         let preserved_image = user_images.preserved(request);
         let summary = match summary_result {
@@ -512,21 +590,9 @@ where
         if let Some(snapshot) = &world_state {
             replacement.push(HistoryEntry::WorldState(snapshot.full_update()));
         }
-        // Only the effective store has user provenance; prepared history also
-        // includes collaboration and host content using user-compatible carriers.
-        let mut retained_user_inputs = if initial_input_range.is_none() {
-            self.thread_store
-                .as_ref()
-                .map(|store| store.compaction_user_inputs())
-                .transpose()
-                .map_err(|error| {
-                    self.persistence_failed = true;
-                    TurnError::ThreadStore(error)
-                })?
-                .filter(|inputs| !inputs.references.is_empty())
-        } else {
-            None
-        };
+        // The attached source was frozen before the tool-free request; inputs
+        // arriving during sampling still belong to the existing pending inbox.
+        let mut retained_user_inputs = retained_user_inputs;
         let mut moved_image = None;
         if let Some(inputs) = &retained_user_inputs {
             if let Some((old_index, _)) = &preserved_image {
@@ -537,9 +603,15 @@ where
                         reference.input_id.as_deref() == Some(user_images.input_id())
                     })
                     .ok_or(TurnError::ThreadStore(ThreadStoreError::InvalidRecord))?;
-                moved_image = Some((*old_index, replacement.len() + index));
+                let window_prefix = tool_window.as_ref().map_or(0, |window| {
+                    window.entries_before_user(inputs.references[index].sequence)
+                });
+                moved_image = Some((*old_index, replacement.len() + index + window_prefix));
             }
-            replacement.extend(inputs.entries.iter().cloned());
+            replacement.extend(compaction_window::merge_entries(
+                inputs,
+                tool_window.as_ref(),
+            ));
         }
         let retained_initial_input = initial_input_range.as_ref().map(|range| {
             if let Some((old_index, _)) = &preserved_image
@@ -699,6 +771,7 @@ where
                 skill_usage.clone(),
                 world_state.clone(),
                 retained_user_inputs.take().expect("provenance replacement"),
+                tool_window,
             ),
             None => thread_store.compact_with_skills_world_state_and_images(
                 summary.clone(),

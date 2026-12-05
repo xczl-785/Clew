@@ -91,6 +91,28 @@ impl AssistantState {
             .map(|(index, text)| (format!("step-{step}-process-{index}"), text))
             .collect()
     }
+    /// Public historical transcript without private reasoning, replay scopes or
+    /// protocol-native items. A historical response is not a new continuation.
+    pub(crate) fn public_transcript(&self, tool_batch: bool) -> Self {
+        let process_messages: Vec<_> = self
+            .process_messages(0, tool_batch)
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect();
+        let text = tool_batch
+            .then(|| {
+                self.text
+                    .clone()
+                    .or_else(|| (!process_messages.is_empty()).then(|| process_messages.join("\n")))
+            })
+            .flatten();
+        Self {
+            text,
+            process_messages,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn validate_native_fields(&self) -> Result<(), &'static str> {
         if (self.responses.is_some() || self.gemini.is_some())
             && (self.reasoning.is_some()

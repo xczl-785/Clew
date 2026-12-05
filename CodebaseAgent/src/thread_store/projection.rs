@@ -148,12 +148,15 @@ pub(super) fn restore_history(
                 skill_usage,
                 world_state,
                 preserved_inputs,
+                tool_window,
             } => {
                 ensure_valid_checkpoint(record, *compacted_through_sequence, summary)?;
                 if origin.is_some()
                     || preserved_inputs.is_empty()
                     || !skill_usage.is_valid()
                     || *model_context == Some(ModelContextTransition::PreSamplingDownshift)
+                    || (tool_window.is_some()
+                        != (*model_context == Some(ModelContextTransition::RetainedPublicWindow)))
                 {
                     return Err(ThreadStoreError::InvalidRecord);
                 }
@@ -174,8 +177,19 @@ pub(super) fn restore_history(
                     }
                     responses_state_seen = false;
                 }
-                let users =
-                    super::compaction_provenance::resolve(&records[..index], preserved_inputs)?;
+                let users = super::CompactionUserInputs {
+                    entries: super::compaction_provenance::resolve(
+                        &records[..index],
+                        preserved_inputs,
+                    )?,
+                    references: preserved_inputs.clone(),
+                };
+                let window = tool_window
+                    .as_ref()
+                    .map(|reference| {
+                        super::compaction_window::resolve(&records[..index], reference)
+                    })
+                    .transpose()?;
                 history.replace_with_compaction_summary_and_skills(
                     summary.clone(),
                     skill_usage.clone(),
@@ -188,7 +202,10 @@ pub(super) fn restore_history(
                     }
                     history.append_world_state(update);
                 }
-                append_retained_inputs(&mut history, users);
+                super::compaction_window::append_entries(
+                    &mut history,
+                    super::compaction_window::merge_entries(&users, window.as_ref()),
+                )?;
                 let mut ids = HashSet::new();
                 for message in pending_collaboration {
                     if !message.is_valid() || !ids.insert(&message.id) {
@@ -199,7 +216,9 @@ pub(super) fn restore_history(
                 pre_sampling = false;
                 pending.clear();
                 call_ids.clear();
-                next_call_id = 1;
+                next_call_id = window
+                    .as_ref()
+                    .map_or(1, super::CompactionToolWindow::next_call_id);
             }
             ThreadEvent::ImageCompactionCheckpoint {
                 compacted_through_sequence,
@@ -220,6 +239,9 @@ pub(super) fn restore_history(
                     return Err(ThreadStoreError::InvalidRecord);
                 }
                 ensure_valid_checkpoint(record, *compacted_through_sequence, summary)?;
+                if *model_context == Some(ModelContextTransition::RetainedPublicWindow) {
+                    return Err(ThreadStoreError::InvalidRecord);
+                }
                 pre_sampling = false;
                 if model_context.is_some() {
                     let mut prefix = history.clone();
@@ -279,6 +301,9 @@ pub(super) fn restore_history(
                 model_context,
                 ..
             } => {
+                if *model_context == Some(ModelContextTransition::RetainedPublicWindow) {
+                    return Err(ThreadStoreError::InvalidRecord);
+                }
                 if responses_state_seen && model_context.is_none() {
                     return Err(ThreadStoreError::ResponsesCompactionUnsupported);
                 }

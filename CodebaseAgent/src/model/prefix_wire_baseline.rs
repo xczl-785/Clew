@@ -1211,3 +1211,264 @@ async fn compaction_accounting_manual_retry_and_first_response_survive_reopen() 
         assert!(store.pending_compaction_observation().is_none());
     }
 }
+
+#[tokio::test]
+async fn retained_window_preserves_recent_results_and_avoids_a_fixture_reread() {
+    use super::super::configured::wire_tests::{serve_response, serve_response_using};
+    use crate::{
+        Agent, AgentLimits, JsonlThreadStore, ModelCompactor, RepositoryBinding, SessionIdentity,
+        ToolExecutor, ToolJob, ToolResult, TurnCancellation, TurnInput,
+    };
+    const OLD: &str = "SYNTHETIC_OLD_EXCHANGE_91";
+    const ORIGINAL: &str = "Apply the small migration. Do not delete the archive.";
+    const CURRENT: &str = "继续";
+    const RECENT_A: &str = "RECENT_RECEIPT_827A";
+    const RECENT_B: &str = "RECENT_RECEIPT_827B";
+    const WRONG: &str = "User asked for a handoff. The receipts were RECENT_RECEIPT_FALSE.";
+
+    struct FixtureTools {
+        repo: std::path::PathBuf,
+        calls: Vec<String>,
+    }
+    impl ToolExecutor for FixtureTools {
+        fn prepare(&mut self, name: &str, arguments: &str) -> ToolJob {
+            self.calls.push(name.to_owned());
+            let argument: Value = serde_json::from_str(arguments).unwrap();
+            let repo = self.repo.clone();
+            let name = name.to_owned();
+            Box::new(move |_| match name.as_str() {
+                "fixture_old" => ToolResult::success("prior harmless current-status check"),
+                "fixture_once" => {
+                    let (file, value) = match argument["side"].as_str() {
+                        Some("a") => ("receipt-a", RECENT_A),
+                        Some("b") => ("receipt-b", RECENT_B),
+                        _ => panic!("invalid synthetic side"),
+                    };
+                    let mut output = std::fs::File::create_new(repo.join(file)).unwrap();
+                    std::io::Write::write_all(&mut output, value.as_bytes()).unwrap();
+                    ToolResult::success(value)
+                }
+                "fixture_reread" => {
+                    let a = std::fs::read_to_string(repo.join("receipt-a")).unwrap();
+                    let b = std::fs::read_to_string(repo.join("receipt-b")).unwrap();
+                    ToolResult::success(format!("verified {a} {b}"))
+                }
+                "fixture_apply" => {
+                    assert_eq!(argument["a"], RECENT_A);
+                    assert_eq!(argument["b"], RECENT_B);
+                    let mut output =
+                        std::fs::File::create_new(repo.join("migration-result")).unwrap();
+                    std::io::Write::write_all(&mut output, b"applied safely").unwrap();
+                    ToolResult::success("migration applied exactly once")
+                }
+                _ => panic!("unexpected synthetic tool {name}"),
+            })
+        }
+    }
+
+    fn output_text(id: &str, text: &str) -> String {
+        sse(json!({"type":"response.completed","response":{
+            "id":id,"status":"completed","output":[{"type":"message","id":format!("item-{id}"),
+            "role":"assistant","content":[{"type":"output_text","text":text}]}]
+        }}))
+    }
+    fn call_items(id: &str, output: Value) -> String {
+        sse(
+            json!({"type":"response.completed","response":{"id":id,"status":"completed","output":output}}),
+        )
+    }
+    fn apply() -> String {
+        call_items(
+            "verified-apply",
+            json!([{
+                "type":"function_call","id":"apply-item","call_id":"recent-a","name":"fixture_apply",
+                "arguments":json!({"a":RECENT_A,"b":RECENT_B}).to_string()
+            }]),
+        )
+    }
+
+    let route = Route::CustomResponses;
+    let root = tempfile::tempdir().unwrap();
+    let repository = root.path().join("repo");
+    std::fs::create_dir(&repository).unwrap();
+    let repo = RepositoryBinding::new(repository.clone()).unwrap();
+    let log = root.path().join("thread.jsonl");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/custom/v1", listener.local_addr().unwrap());
+    let peer = std::thread::spawn(move || {
+        let mut captured: Vec<_> = [
+            call_items("old-tool", json!([{"type":"function_call","id":"old-tool-item",
+                "call_id":"old-check","name":"fixture_old","arguments":"{}"}])),
+            output_text("old-response", &format!("{OLD} {}", "old details ".repeat(2500))),
+            call_items("recent-native-response", json!([
+                {"type":"function_call","id":"native-item-a","call_id":"recent-a","name":"fixture_once","arguments":r#"{"side":"a"}"#},
+                {"type":"function_call","id":"native-item-b","call_id":"recent-b","name":"fixture_once","arguments":r#"{"side":"b"}"#}
+            ])),
+            output_text("summary-response", WRONG),
+        ].into_iter().map(|body| serve_response(&listener, body, 200, "text/event-stream")).collect();
+        let mut had_receipts = false;
+        captured.push(serve_response_using(
+            &listener,
+            200,
+            "text/event-stream",
+            |wire| {
+                let items = item_slots(route, wire);
+                let has_output = |value| {
+                    items.iter().any(|item| {
+                        item["type"] == "function_call_output" && item["output"] == value
+                    })
+                };
+                had_receipts = has_output(RECENT_A) && has_output(RECENT_B);
+                if had_receipts {
+                    apply()
+                } else {
+                    call_items(
+                        "reread-proof",
+                        json!([{"type":"function_call","id":"reread-item",
+                    "call_id":"fixture-reread-call","name":"fixture_reread","arguments":"{}"}]),
+                    )
+                }
+            },
+        ));
+        if !had_receipts {
+            captured.push(serve_response_using(
+                &listener,
+                200,
+                "text/event-stream",
+                |wire| {
+                    assert!(catalog_item(
+                        item_slots(route, wire),
+                        &format!("verified {RECENT_A} {RECENT_B}")
+                    ));
+                    apply()
+                },
+            ));
+        }
+        captured.push(serve_response_using(
+            &listener,
+            200,
+            "text/event-stream",
+            |wire| {
+                assert!(catalog_item(
+                    item_slots(route, wire),
+                    "migration applied exactly once"
+                ));
+                output_text("completed-migration", "The small migration is complete.")
+            },
+        ));
+        captured
+    });
+
+    let mut agent = Agent::with_tool_executor(
+        route.model(&base),
+        FixtureTools {
+            repo: repository.clone(),
+            calls: Vec::new(),
+        },
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
+        SessionIdentity::new(ROOT_THREAD, "retained-window-writer").unwrap(),
+    )
+    .with_auto_compactor(ModelCompactor::new(route.model(&base)), 16 * 1024)
+    .unwrap()
+    .with_thread_store(JsonlThreadStore::create(&log, ROOT_THREAD, &repo).unwrap())
+    .unwrap();
+    for (id, text) in [("original-task", ORIGINAL), ("keep-going", CURRENT)] {
+        agent
+            .run_turn_with_steering(TurnInput::new(id, text).unwrap(), &TurnCancellation::new())
+            .await
+            .unwrap();
+    }
+    let (_, tools, hot, _) = agent.into_components();
+    let wire = read_capture(route, peer);
+    let expect_b = std::env::var_os("CBA_TEST_EXPECT_RETAINED_WINDOW").as_deref()
+        != Some(std::ffi::OsStr::new("0"));
+    let rereads = tools
+        .calls
+        .iter()
+        .filter(|name| *name == "fixture_reread")
+        .count();
+    println!(
+        "{} controlled case: requests={}, tool-calls={}, rereads={}, compaction-input-bytes={}, resume-input-bytes={}",
+        if expect_b { "B" } else { "A" },
+        wire.len(),
+        tools.calls.len(),
+        rereads,
+        wire[3].to_string().len(),
+        wire[4].to_string().len(),
+    );
+    assert_eq!(rereads, usize::from(!expect_b));
+    assert_eq!(wire.len(), if expect_b { 6 } else { 7 });
+    assert_eq!(
+        tools
+            .calls
+            .iter()
+            .filter(|name| *name == "fixture_once")
+            .count(),
+        2
+    );
+    assert_eq!(
+        tools
+            .calls
+            .iter()
+            .filter(|name| *name == "fixture_apply")
+            .count(),
+        1
+    );
+    assert_eq!(
+        std::fs::read_to_string(repository.join("migration-result")).unwrap(),
+        "applied safely"
+    );
+
+    let resumed = item_slots(route, &wire[4]);
+    assert_single_user_item(route, resumed, ORIGINAL);
+    assert_single_user_item(route, resumed, CURRENT);
+    assert!(catalog_item(resumed, WRONG));
+    assert!(!catalog_item(resumed, OLD));
+    let covered_pair = |items: &[Value]| {
+        items
+            .iter()
+            .filter(|item| {
+                item["type"] == "function_call" || item["type"] == "function_call_output"
+            })
+            .map(|item| (item["type"].clone(), item["call_id"].clone()))
+            .collect::<Vec<_>>()
+    };
+    let mut calls = resumed
+        .iter()
+        .filter(|item| item["type"] == "function_call");
+    let mut outputs = resumed
+        .iter()
+        .filter(|item| item["type"] == "function_call_output");
+    if expect_b {
+        for expected in [RECENT_A, RECENT_B] {
+            let call = calls.next().expect("complete original batch");
+            let output = outputs.next().expect("original paired result");
+            assert_eq!(call["call_id"], output["call_id"]);
+            assert_eq!(output["output"], expected);
+        }
+    }
+    assert!(calls.next().is_none() && outputs.next().is_none());
+    assert!(!wire[4].to_string().contains("native-item-"));
+    assert!(!wire[4].to_string().contains("data:image"));
+    let compactor_input = item_slots(route, &wire[3]);
+    assert!(catalog_item(compactor_input, OLD));
+    assert_eq!(catalog_item(compactor_input, RECENT_A), !expect_b);
+    assert_eq!(catalog_item(compactor_input, RECENT_B), !expect_b);
+    assert!(wire[3]["tools"].as_array().is_none_or(Vec::is_empty));
+    let store = JsonlThreadStore::open(&log).unwrap();
+    if expect_b {
+        assert_eq!(
+            hot.entries(),
+            store.restored_history().entries(),
+            "cold and hot share the same window and its subsequent allocator floor"
+        );
+    }
+    let after_apply = item_slots(route, wire.last().unwrap());
+    let req = fixture_request(store.restored_history().entries().to_vec(), Vec::new());
+    let (cold_wire, _) = capture(route, vec![req]).await;
+    assert_eq!(
+        covered_pair(after_apply),
+        covered_pair(item_slots(route, &cold_wire[0])),
+        "closed retained batch and later same provider-ID execution agree after reopening"
+    );
+}

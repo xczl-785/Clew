@@ -671,3 +671,64 @@ async fn smaller_replacement_that_still_exceeds_the_hard_limit_terminates_once()
     assert_eq!(model.received_requests().len(), 1);
     assert_eq!(compactor.request_sizes.len(), 1);
 }
+
+#[tokio::test]
+async fn stop_with_a_selected_tool_window_never_installs_a_checkpoint_or_restores_execution() {
+    struct WaitingSummary {
+        began: Arc<tokio::sync::Notify>,
+    }
+    impl Compactor for WaitingSummary {
+        async fn compact(&mut self, request: &ModelRequest) -> Result<String, CompactionError> {
+            assert!(request.history().iter().any(
+                |entry| matches!(entry, HistoryEntry::AssistantMessage(text) if text.starts_with("old exchange"))
+            ));
+            assert!(
+                !request.history().iter().any(|entry| matches!(entry, HistoryEntry::FunctionCallOutput(output) if output.content() == "closed protected result")),
+                "the candidate window must actually have been selected before Stop"
+            );
+            self.began.notify_one();
+            std::future::pending::<Result<String, CompactionError>>().await
+        }
+    }
+    let case = TemporaryCase::new("stop-selected-window");
+    let began = Arc::new(tokio::sync::Notify::new());
+    let mut agent = Agent::with_tool_executor(
+        ScriptedModel::from_responses([
+            ModelResponse::final_text(format!(
+                "old exchange {}",
+                "sufficient old context ".repeat(800)
+            )),
+            tool_call(),
+        ]),
+        ScriptedTool::respond_with(ToolResult::success("closed protected result")),
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
+        identity("stop-selected-window-writer"),
+    )
+    .with_auto_compactor(
+        WaitingSummary {
+            began: began.clone(),
+        },
+        4096,
+    )
+    .unwrap()
+    .with_thread_store(create_thread(&case))
+    .unwrap();
+    agent.run_turn("earlier user input").await.unwrap();
+    let token = TurnCancellation::new();
+    let stop = async {
+        began.notified().await;
+        token.cancel();
+    };
+    let (outcome, ()) = tokio::join!(agent.run_turn_with_cancellation("continue", &token), stop);
+    assert_eq!(outcome, Err(TurnError::Cancelled));
+    let (model, tools, _, _) = agent.into_components();
+    assert_eq!(tools.received_invocations().len(), 1);
+    assert_eq!(model.received_requests().len(), 2);
+    let contents = fs::read_to_string(case.thread_log()).unwrap();
+    assert!(!contents.contains("compaction_checkpoint"));
+    assert!(contents.contains("turn_cancelled"));
+    let cold = JsonlThreadStore::open(case.thread_log()).unwrap();
+    assert_eq!(cold.restored_history().entries().iter().filter(|entry| {
+        matches!(entry, HistoryEntry::FunctionCallOutput(output) if output.content() == "closed protected result")
+    }).count(), 1);
+}

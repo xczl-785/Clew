@@ -422,13 +422,13 @@ fn portable_records(
             ThreadEvent::TurnRevised => {}
             ThreadEvent::FunctionCallBatch {
                 assistant_state, ..
-            } => portable_assistant(assistant_state, true),
+            } => *assistant_state = assistant_state.public_transcript(true),
             ThreadEvent::AssistantMessage {
                 assistant_state, ..
             }
             | ThreadEvent::AssistantMessageCommitted {
                 assistant_state, ..
-            } => portable_assistant(assistant_state, false),
+            } => *assistant_state = assistant_state.public_transcript(false),
             ThreadEvent::FunctionCallOutput { approval, .. }
             | ThreadEvent::SkillFunctionCallOutput { approval, .. } => *approval = None,
             ThreadEvent::WorldStateCompactionCheckpoint {
@@ -450,6 +450,7 @@ fn portable_records(
                 compacted_through_sequence,
                 world_state,
                 preserved_inputs,
+                tool_window,
                 ..
             } => {
                 *compacted_through_sequence = record.sequence - 1;
@@ -458,6 +459,15 @@ fn portable_records(
                     reference.sequence = *translated
                         .get(&reference.sequence)
                         .ok_or(ConversationForkError::SourceUnavailable)?;
+                }
+                if let Some(window) = tool_window {
+                    for sequence in std::iter::once(&mut window.batch_sequence)
+                        .chain(&mut window.output_sequences)
+                    {
+                        *sequence = *translated
+                            .get(sequence)
+                            .ok_or(ConversationForkError::SourceUnavailable)?;
+                    }
                 }
             }
             ThreadEvent::ImageCompactionCheckpoint {
@@ -488,28 +498,6 @@ fn portable_records(
         target.push(record);
     }
     Ok(target)
-}
-
-// Convert only the public transcript, never transplant a provider's private
-// reasoning, account replay scope or native response IDs into a new thread.
-fn portable_assistant(state: &mut crate::history::AssistantState, tool_batch: bool) {
-    let public: Vec<String> = state
-        .process_messages(0, tool_batch)
-        .into_iter()
-        .map(|(_, text)| text)
-        .collect();
-    let text = if tool_batch && !public.is_empty() {
-        state.text.take().or_else(|| Some(public.join("\n")))
-    } else if tool_batch {
-        state.text.take()
-    } else {
-        None
-    };
-    *state = crate::history::AssistantState {
-        text,
-        process_messages: public,
-        ..Default::default()
-    };
 }
 
 struct Staging(PathBuf);
@@ -1067,6 +1055,7 @@ mod tests {
                 Default::default(),
                 None,
                 inputs,
+                None,
             )
             .unwrap();
         finish(&mut source, 3, "final answer");
@@ -1091,6 +1080,78 @@ mod tests {
     }
 
     #[test]
+    fn fork_remaps_retained_tool_window_without_replaying_or_editing_source() {
+        let (_root, catalog, mut source) = fixture();
+        // This header changes every source record's sequence number on fork.
+        let removed_on_fork = source.path().parent().unwrap().join("window-skills");
+        source
+            .ensure_skills_discovery_directory(&removed_on_fork)
+            .unwrap();
+        start(&mut source, 1, "keep only committed facts");
+        source
+            .append(
+                "source-s",
+                1,
+                Some(1),
+                ThreadEvent::FunctionCallBatch {
+                    calls: vec![PersistedCall::from_call(
+                        &crate::history::FunctionCall::new(
+                            crate::history::CallId::new(1),
+                            crate::history::ProviderCallId::new("source-call"),
+                            "read_file",
+                            "{}",
+                        ),
+                    )],
+                    assistant_state: crate::history::AssistantState::default(),
+                },
+            )
+            .unwrap();
+        source
+            .append(
+                "source-s",
+                1,
+                Some(1),
+                ThreadEvent::FunctionCallOutput {
+                    call_id: 1,
+                    content: "real retained tool result".into(),
+                    is_error: false,
+                    approval: None,
+                },
+            )
+            .unwrap();
+        let (inputs, window) = source.compaction_inputs_and_window(Some(7)).unwrap();
+        assert!(window.is_some());
+        source
+            .compact_with_user_inputs(
+                "older history".into(),
+                false,
+                vec![],
+                Default::default(),
+                None,
+                inputs,
+                window,
+            )
+            .unwrap();
+        finish(&mut source, 1, "answer");
+        let before = fs::read(source.path()).unwrap();
+        catalog
+            .fork_conversation(
+                "source",
+                "fork-tool-window",
+                None,
+                Some(&source.read_handle()),
+            )
+            .unwrap();
+        assert_eq!(fs::read(source.path()).unwrap(), before);
+        let fork =
+            JsonlThreadStore::open(catalog.workspace_dir().join("fork-tool-window.jsonl")).unwrap();
+        assert!(fork.restored_history().entries().iter().any(|entry| matches!(
+            entry, HistoryEntry::FunctionCallOutput(output) if output.content() == "real retained tool result"
+        )));
+        assert_eq!(fork.next_call_id(), 7);
+    }
+
+    #[test]
     fn fork_remaps_compaction_input_references_with_legacy_and_exact_ids() {
         let (_root, catalog, mut source) = fixture();
         let removed_on_fork = source.path().parent().unwrap().join("fixture-skills");
@@ -1112,6 +1173,7 @@ mod tests {
                 Default::default(),
                 None,
                 inputs,
+                None,
             )
             .unwrap();
         let cutoff = finish(&mut source, 2, "new answer");
@@ -1291,7 +1353,7 @@ mod tests {
                 "fork retained provider state: {secret}"
             );
         }
-        portable_assistant(&mut public, true);
+        public = public.public_transcript(true);
         assert_eq!(public.text.as_deref(), Some("public progress"));
         assert_eq!(public.process_messages, ["public progress"]);
     }

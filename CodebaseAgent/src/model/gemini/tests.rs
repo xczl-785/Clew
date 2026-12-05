@@ -894,3 +894,62 @@ async fn bundled_google_choices_send_text_on_each_native_route() {
         );
     }
 }
+
+#[tokio::test]
+async fn real_http_same_route_public_compaction_window_does_not_fabricate_a_signed_exchange() {
+    use crate::history::FunctionCallBatch;
+
+    let (endpoint, worker) = fixture(vec![(
+        200,
+        String::new(),
+        sse(vec![event(json!([{"text":"continued"}]), Some("STOP"))]),
+    )])
+    .await;
+    let mut reply = StreamReply::default();
+    reply.push(event(json!([
+        {"text":"private reasoning", "thought":true},
+        {"functionCall":{"name":"read_file","args":{"path":"A"}},"thoughtSignature":"opaque-a"},
+        {"functionCall":{"name":"read_file","args":{"path":"B"}},"thoughtSignature":"opaque-b"}
+    ]), Some("STOP"))).unwrap();
+    let mut history = vec![HistoryEntry::CompactionSummary(
+        "older exchange only".into(),
+    )];
+    accept_tools(
+        reply.finish(&config().replay_scope).unwrap().into_parts().0,
+        &mut history,
+    );
+    let HistoryEntry::FunctionCallBatch(batch) = &mut history[1] else {
+        panic!("closed batch");
+    };
+    *batch = FunctionCallBatch::new(batch.calls().to_vec())
+        .with_state(batch.assistant_state().public_transcript(true));
+    GeminiModel::developer(config(), "synthetic-key")
+        .unwrap()
+        .with_test_endpoint(endpoint)
+        .sample(ModelRequest::new("fixture rules".into(), history, vec![]))
+        .await
+        .unwrap();
+    let captures = worker.await.unwrap();
+    let captured = captures[0].1.to_string();
+    assert!(captured.contains("[Historical tool call gemini_part_1: read_file]"));
+    assert!(
+        captured.contains("[Historical tool result gemini_part_1: read_file]")
+            && captured.contains("A contents")
+    );
+    assert!(
+        captured.contains("[Historical tool result gemini_part_2: read_file]")
+            && captured.contains("B rejected")
+    );
+    for forbidden in [
+        "thoughtSignature",
+        "opaque-a",
+        "private reasoning",
+        "functionCall",
+        "functionResponse",
+    ] {
+        assert!(
+            !captured.contains(forbidden),
+            "historic fact is not native state: {forbidden}"
+        );
+    }
+}

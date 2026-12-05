@@ -49,6 +49,15 @@ pub(crate) fn serve_response(
     status: u16,
     content_type: &str,
 ) -> (String, Value) {
+    serve_response_using(listener, status, content_type, |_| body)
+}
+
+pub(crate) fn serve_response_using(
+    listener: &TcpListener,
+    status: u16,
+    content_type: &str,
+    choose: impl FnOnce(&Value) -> String,
+) -> (String, Value) {
     let (mut stream, _) = listener.accept().unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -78,6 +87,7 @@ pub(crate) fn serve_response(
         bytes.extend_from_slice(&buf[..n]);
     }
     let request = serde_json::from_slice(&bytes[body_offset..body_offset + length]).unwrap();
+    let body = choose(&request);
     write!(stream, "HTTP/1.1 {status} mock\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
     (headers, request)
 }

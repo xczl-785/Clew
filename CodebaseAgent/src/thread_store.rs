@@ -2,6 +2,8 @@
 mod approval_tests;
 mod compaction_provenance;
 pub(crate) use compaction_provenance::{CompactionInputRef, CompactionUserInputs};
+pub(crate) mod compaction_window;
+pub(crate) use compaction_window::{CompactionToolWindow, CompactionToolWindowRef};
 mod edit;
 pub(crate) use edit::PreparedEdit;
 #[cfg(test)]
@@ -99,6 +101,9 @@ pub enum ThreadStoreError {
 pub(crate) enum ModelContextTransition {
     NewContext,
     PreSamplingDownshift,
+    // Revision discriminator: an older reader must not silently drop the
+    // public exchange that the summary intentionally did not cover.
+    RetainedPublicWindow,
 }
 
 /// The exact existing configured profile_instance and service_instance used for
@@ -388,6 +393,8 @@ pub(crate) enum ThreadEvent {
         skill_usage: crate::skills::SkillUsageManifest,
         world_state: Option<WorldStateSnapshot>,
         preserved_inputs: Vec<CompactionInputRef>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_window: Option<CompactionToolWindowRef>,
     },
     WorldStateCompactionCheckpoint {
         compacted_through_sequence: u64,
@@ -605,7 +612,7 @@ enum ReplacementTail {
     None,
     PreSampling(Vec<crate::HistoryEntry>),
     Image(Vec<PreservedImageInput>),
-    UserInputs(CompactionUserInputs),
+    UserInputs(CompactionUserInputs, Option<CompactionToolWindow>),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1192,14 +1199,20 @@ impl JsonlThreadStore {
         skill_usage: crate::skills::SkillUsageManifest,
         world_state: Option<WorldStateSnapshot>,
         inputs: CompactionUserInputs,
+        tool_window: Option<CompactionToolWindow>,
     ) -> Result<CompactionReceipt, ThreadStoreError> {
+        let model_context = if tool_window.is_some() {
+            Some(ModelContextTransition::RetainedPublicWindow)
+        } else {
+            new_context.then_some(ModelContextTransition::NewContext)
+        };
         self.commit_context_replacement(
             summary,
-            new_context.then_some(ModelContextTransition::NewContext),
+            model_context,
             pending,
             skill_usage,
             world_state,
-            ReplacementTail::UserInputs(inputs),
+            ReplacementTail::UserInputs(inputs, tool_window),
         )
     }
 
@@ -1262,9 +1275,22 @@ impl JsonlThreadStore {
                 return Err(ThreadStoreError::InvalidRecord);
             }
         }
+        // Build and validate the exact same portable entries before committing.
+        let mut retained_history = InMemoryHistory::new();
+        let next_call_id = if let ReplacementTail::UserInputs(inputs, window) = &tail {
+            compaction_window::append_entries(
+                &mut retained_history,
+                compaction_window::merge_entries(inputs, window.as_ref()),
+            )?;
+            window
+                .as_ref()
+                .map_or(1, CompactionToolWindow::next_call_id)
+        } else {
+            1
+        };
         let compacted_through_sequence = self.next_sequence - 1;
         let checkpoint_sequence = self.next_sequence;
-        let checkpoint = if let ReplacementTail::UserInputs(inputs) = &tail {
+        let checkpoint = if let ReplacementTail::UserInputs(inputs, window) = &tail {
             ThreadEvent::InputCompactionCheckpoint {
                 compacted_through_sequence,
                 summary: summary.clone(),
@@ -1273,6 +1299,7 @@ impl JsonlThreadStore {
                 skill_usage: skill_usage.clone(),
                 world_state: world_state.clone(),
                 preserved_inputs: inputs.references.clone(),
+                tool_window: window.as_ref().map(|w| w.reference.clone()),
             }
         } else if let ReplacementTail::Image(preserved_images) = &tail {
             ThreadEvent::ImageCompactionCheckpoint {
@@ -1329,8 +1356,11 @@ impl JsonlThreadStore {
                 projection::append_retained_inputs(&mut self.restored_history, retained);
                 Vec::new()
             }
-            ReplacementTail::UserInputs(inputs) => {
-                projection::append_retained_inputs(&mut self.restored_history, inputs.entries);
+            ReplacementTail::UserInputs(..) => {
+                compaction_window::append_entries(
+                    &mut self.restored_history,
+                    retained_history.entries().to_vec(),
+                )?;
                 Vec::new()
             }
             ReplacementTail::Image(input) => input,
@@ -1344,7 +1374,7 @@ impl JsonlThreadStore {
             self.restored_history
                 .append_user_message_with_images(input.content, input.attachments);
         }
-        self.next_call_id = 1;
+        self.next_call_id = next_call_id;
         Ok(CompactionReceipt {
             checkpoint_sequence,
             compacted_through_sequence,
@@ -1666,7 +1696,7 @@ impl JsonlThreadStore {
                 model_context: Some(_),
                 ..
             } | ThreadEvent::InputCompactionCheckpoint {
-                model_context: Some(ModelContextTransition::NewContext),
+                model_context: Some(_),
                 ..
             } | ThreadEvent::ImageCompactionCheckpoint {
                 model_context: Some(ModelContextTransition::NewContext),
@@ -1699,7 +1729,7 @@ fn responses_state_seen(records: &[ThreadRecord]) -> bool {
                 ..
             }
             | ThreadEvent::InputCompactionCheckpoint {
-                model_context: Some(ModelContextTransition::NewContext),
+                model_context: Some(_),
                 ..
             }
             | ThreadEvent::ImageCompactionCheckpoint {

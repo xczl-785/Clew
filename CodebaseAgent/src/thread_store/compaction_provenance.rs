@@ -8,7 +8,7 @@ const RECENT_TEXT_BYTES: usize = 4 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CompactionInputRef {
-    pub(super) sequence: u64,
+    pub(crate) sequence: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) input_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -166,13 +166,25 @@ pub(super) fn resolve(
 }
 
 impl super::JsonlThreadStore {
+    #[cfg(test)]
     pub(crate) fn compaction_user_inputs(&self) -> Result<CompactionUserInputs, ThreadStoreError> {
+        self.compaction_inputs_and_window(None)
+            .map(|(inputs, _)| inputs)
+    }
+
+    pub(crate) fn compaction_inputs_and_window(
+        &self,
+        next_call_id: Option<u64>,
+    ) -> Result<(CompactionUserInputs, Option<super::CompactionToolWindow>), ThreadStoreError> {
         // A child's initial message is a parent assignment, not human chat provenance.
         if self.subagent_origin.is_some() {
-            return Ok(CompactionUserInputs {
-                references: Vec::new(),
-                entries: Vec::new(),
-            });
+            return Ok((
+                CompactionUserInputs {
+                    references: Vec::new(),
+                    entries: Vec::new(),
+                },
+                None,
+            ));
         }
         let bytes = self.read_handle.committed_payload()?;
         let (raw, valid) = super::parse_records(&bytes)?;
@@ -187,6 +199,13 @@ impl super::JsonlThreadStore {
             return Err(ThreadStoreError::ThreadMismatch);
         }
         let effective = super::edit::effective_records(&raw)?;
-        select(&effective, self.active_turn.as_ref())
+        let users = select(&effective, self.active_turn.as_ref())?;
+        let recent = match next_call_id {
+            Some(next_call_id) if !users.references.is_empty() => {
+                super::compaction_window::select(&effective, next_call_id)?
+            }
+            _ => None,
+        };
+        Ok((users, recent))
     }
 }
