@@ -76,6 +76,7 @@ mod patch_details;
 mod permission_approval;
 mod text_animation;
 use activity::{ActivityGroup, ActivityNode, GroupOutcome, RunActivity, RunPhase, ToolStatus};
+mod fork_picker;
 mod markdown;
 mod mcp_panel;
 mod modal;
@@ -376,6 +377,7 @@ impl SlashCommand {
     fn description_message(&self) -> codebase_agent::i18n::Message {
         match self.name {
             "/sessions" => messages::ui_command_sessions(),
+            "/fork" => messages::ui_command_fork(),
             "/new" => messages::ui_command_new(),
             "/models" => messages::ui_command_models(),
             "/configure" => messages::ui_command_configure(),
@@ -415,6 +417,10 @@ const SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand {
         name: "/sessions",
         aliases: &["/session", "/list", "/resume", "/continue"],
+    },
+    SlashCommand {
+        name: "/fork",
+        aliases: &[],
     },
     SlashCommand {
         name: "/new",
@@ -596,12 +602,14 @@ where
     state.delivery.steering_enabled = true;
     state.managed_commands = managed.is_some();
     state.management_available = managed.is_some_and(|context| context.model_management.is_some());
+    let fork_read = session.thread_read_handle();
     let mut input = EventReader::new(session.cancel_route());
     let mut activity_tick = tokio::time::interval(Duration::from_millis(50));
     activity_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut configuration_tick = tokio::time::interval(Duration::from_millis(750));
     configuration_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     state.refresh_conversation_name(managed);
+    fork_picker::show_origin(&mut state, managed);
     refresh_configuration(&mut state, managed, false);
     if state.sessions.is_some() {
         refresh_sessions(&mut state, managed);
@@ -617,6 +625,7 @@ where
         redraw |= state.service_file_search();
         redraw |= state.service_skill_refresh();
         redraw |= state.service_collaboration();
+        redraw |= fork_picker::service(&mut state);
         if titles.poll() {
             state.refresh_conversation_name(managed);
             if state.sessions.is_some() {
@@ -662,7 +671,7 @@ where
                     action
                 }
                 _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() || state.paste_burst.is_active() => { redraw |= state.flush_paste_burst_if_due(Instant::now()); redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); input.update_cancel_route(state.escape_cancels_turn()); UiAction::Continue }
-                _ = activity_tick.tick(), if state.title_activity().is_animated() || state.activity_animation_visible() || state.file_popup.is_open() || state.skills.is_some() || state.approval_broker.is_some() => { redraw |= state.activity_animation_visible() || state.file_popup.is_open(); UiAction::Continue }
+                _ = activity_tick.tick(), if state.fork_work.is_some() || state.title_activity().is_animated() || state.activity_animation_visible() || state.file_popup.is_open() || state.skills.is_some() || state.approval_broker.is_some() => { redraw |= state.activity_animation_visible() || state.file_popup.is_open(); UiAction::Continue }
                 _ = configuration_tick.tick() => { redraw |= refresh_configuration(&mut state, managed, true); UiAction::Continue }
             }
         };
@@ -713,6 +722,16 @@ where
             UiAction::OpenConfiguration => open_configuration(&mut state, managed),
             UiAction::Management(command) => execute_management(&mut state, managed, command),
             UiAction::OpenSessions => refresh_sessions(&mut state, managed),
+            UiAction::Fork(request) => {
+                if let Some(path) =
+                    fork_picker::execute(&mut state, managed, fork_read.as_ref(), request)
+                {
+                    state.cancel_skill_refresh();
+                    state.quiesce_file_search().await;
+                    return Ok(TuiOutcome::SwitchConversation(path));
+                }
+                redraw = true;
+            }
             UiAction::RenameConversation { path, title } => {
                 rename_session(&mut state, managed, &path, &title)
             }
@@ -855,6 +874,7 @@ where
                     redraw |= state.service_file_search();
                     redraw |= state.service_skill_refresh();
                     redraw |= state.service_collaboration();
+                    redraw |= fork_picker::service(&mut state);
                     state.observe_cancellation_state(cancellation.is_cancelled());
                     window_title.update(
                         &state.repository_root,
@@ -870,7 +890,7 @@ where
                     }
                     tokio::select! {
                         _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() || state.paste_burst.is_active() => { redraw |= state.flush_paste_burst_if_due(Instant::now()); redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); input.update_cancel_route(state.escape_cancels_turn()); }
-                        _ = activity_tick.tick(), if state.title_activity().is_animated() || state.activity_animation_visible() || state.file_popup.is_open() || state.skills.is_some() || state.approval_broker.is_some() => { redraw |= state.activity_animation_visible() || state.file_popup.is_open(); }
+                        _ = activity_tick.tick(), if state.fork_work.is_some() || state.title_activity().is_animated() || state.activity_animation_visible() || state.file_popup.is_open() || state.skills.is_some() || state.approval_broker.is_some() => { redraw |= state.activity_animation_visible() || state.file_popup.is_open(); }
                         _ = configuration_tick.tick() => { redraw |= refresh_configuration(&mut state, managed, true); }
                         observation = observations.next() => {
                             if let Some(observation) = observation {
@@ -892,6 +912,7 @@ where
                             let action = state.handle_event(event);
                             let action = settings_action(action,&mut state,language.as_ref(),managed);
                             if let UiAction::Skills(command) = &action { state.skills_command(command, managed); }
+                            if let UiAction::Fork(request) = &action { fork_picker::execute(&mut state, managed, fork_read.as_ref(), *request); }
                             input.acknowledge(state.escape_cancels_turn());
                             if let UiAction::Submit(content) = action
                                 && state.delivery.steering_enabled {
@@ -916,6 +937,7 @@ where
                                 let action = state.handle_event(event);
                                 let action = settings_action(action,&mut state,language.as_ref(),managed);
                                 if let UiAction::Skills(command) = &action { state.skills_command(command, managed); }
+                            if let UiAction::Fork(request) = &action { fork_picker::execute(&mut state, managed, fork_read.as_ref(), *request); }
                                 input.acknowledge(state.escape_cancels_turn());
                                 if let UiAction::Submit(content) = action
                                     && state.delivery.steering_enabled {
@@ -1155,6 +1177,7 @@ async fn run_blank_loop(
     let mut configuration_tick = tokio::time::interval(Duration::from_millis(750));
     configuration_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     state.refresh_conversation_name(Some(managed));
+    fork_picker::show_origin(&mut state, Some(managed));
     refresh_configuration(&mut state, Some(managed), false);
     if state.sessions.is_some() {
         refresh_sessions(&mut state, Some(managed));
@@ -1169,6 +1192,7 @@ async fn run_blank_loop(
         redraw |= state.service_file_search();
         redraw |= state.service_skill_refresh();
         redraw |= state.service_collaboration();
+        redraw |= fork_picker::service(&mut state);
         if titles.poll() {
             state.refresh_conversation_name(Some(managed));
             if state.sessions.is_some() {
@@ -1188,7 +1212,7 @@ async fn run_blank_loop(
         let event = tokio::select! {
             event = events.next() => event.ok_or_else(|| state.locale.format(&messages::terminal_closed()))?.map_err(|error| state.locale.format(&messages::terminal_input(error.to_string())))?,
             _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() || state.paste_burst.is_active() => { redraw |= state.flush_paste_burst_if_due(Instant::now()); redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); continue; }
-            _ = activity_tick.tick(), if state.title_activity().is_animated() || state.activity_animation_visible() || state.file_popup.is_open() || state.skills.is_some() => { redraw |= state.activity_animation_visible() || state.file_popup.is_open(); continue; }
+            _ = activity_tick.tick(), if state.fork_work.is_some() || state.title_activity().is_animated() || state.activity_animation_visible() || state.file_popup.is_open() || state.skills.is_some() => { redraw |= state.activity_animation_visible() || state.file_popup.is_open(); continue; }
             _ = configuration_tick.tick() => { redraw = refresh_configuration(&mut state, Some(managed), true); continue; }
         };
         redraw = true;
@@ -1278,6 +1302,13 @@ async fn run_blank_loop(
             UiAction::OpenConfiguration => open_configuration(&mut state, Some(managed)),
             UiAction::Management(command) => execute_management(&mut state, Some(managed), command),
             UiAction::OpenSessions => refresh_sessions(&mut state, Some(managed)),
+            UiAction::Fork(request) => {
+                if let Some(path) = fork_picker::execute(&mut state, Some(managed), None, request) {
+                    state.cancel_skill_refresh();
+                    state.quiesce_file_search().await;
+                    return Ok(TuiOutcome::SwitchConversation(path));
+                }
+            }
             UiAction::RenameConversation { path, title } => {
                 rename_session(&mut state, Some(managed), &path, &title)
             }
@@ -1625,6 +1656,7 @@ enum UiAction {
     Submit(String),
     Compact,
     OpenSessions,
+    Fork(fork_picker::Request),
     NewConversation,
     SwitchConversation(PathBuf),
     SwitchModel(String),
@@ -1938,6 +1970,11 @@ struct TuiState {
     conversation_scroll: ScrollViewport,
     regions: TuiRegions,
     sessions: Option<SessionPopup>,
+    fork_picker: Option<fork_picker::ForkPopup>,
+    fork_origin_shown: bool,
+    fork_attempt: Option<(Option<u64>, String)>,
+    fork_work: Option<fork_picker::Work>,
+    fork_generation: u64,
     has_conversation_history: bool,
     managed_commands: bool,
     slash_selection: usize,
@@ -2133,6 +2170,7 @@ impl TuiState {
             && self.management.is_none()
             && self.models.is_none()
             && self.sessions.is_none()
+            && self.fork_picker.is_none()
             && !self.collaboration.is_open()
             && !self.skill_management_open
             && !self.skill_popup.is_open()
@@ -2158,6 +2196,7 @@ impl TuiState {
             || self.management.is_some()
             || self.models.is_some()
             || self.sessions.is_some()
+            || self.fork_picker.is_some()
             || self.app_settings.is_some()
             || self.mcp_panel.is_some()
             || self.skill_management_open
@@ -2361,6 +2400,11 @@ impl TuiState {
             conversation_scroll: ScrollViewport::new_following_tail(),
             regions: TuiRegions::default(),
             sessions: None,
+            fork_picker: None,
+            fork_origin_shown: false,
+            fork_attempt: None,
+            fork_work: None,
+            fork_generation: 0,
             has_conversation_history,
             managed_commands: false,
             slash_selection: 0,
@@ -2441,7 +2485,12 @@ impl TuiState {
                 return Some(UiAction::Continue);
             }
         }
-        let name = exact.map_or(question.as_str(), |command| command.name);
+        let fork = question == "/fork" || question == "/fork history";
+        let name = if fork {
+            "/fork"
+        } else {
+            exact.map_or(question.as_str(), |command| command.name)
+        };
         let skills = question == "/skills" || question.starts_with("/skills ");
         let local = skills
             || matches!(
@@ -2459,7 +2508,7 @@ impl TuiState {
         if !local {
             return None;
         }
-        let known = skills || exact.is_some();
+        let known = skills || fork || exact.is_some();
         if !known {
             self.slash_completion_hidden = true;
             self.report_input_feedback(ComposerFeedback::UnknownCommand(
@@ -2478,7 +2527,7 @@ impl TuiState {
             && !skills
             && !matches!(
                 name,
-                "/settings" | "/language" | "/usage" | "/permissions" | "/agents"
+                "/settings" | "/language" | "/usage" | "/permissions" | "/agents" | "/fork"
             )
         {
             self.report_input_feedback(ComposerFeedback::CommandWhileRunning(name.to_owned()));
@@ -2528,6 +2577,11 @@ impl TuiState {
                 "/compact" => UiAction::Compact,
                 "/configure" => UiAction::OpenConfiguration,
                 "/sessions" => UiAction::OpenSessions,
+                "/fork" => UiAction::Fork(if question == "/fork history" {
+                    fork_picker::Request::History
+                } else {
+                    fork_picker::Request::Latest
+                }),
                 "/mcp" => UiAction::OpenMcpCatalog,
                 "/usage" => {
                     let notice = self.usage_notice();
@@ -2685,6 +2739,18 @@ impl TuiState {
                 self.mcp_panel = None;
             }
             return UiAction::Continue;
+        }
+        if !is_exit_key(key)
+            && let Some(popup) = &mut self.fork_picker
+        {
+            return match popup.handle_key(key.code) {
+                Some(action) => action,
+                None => {
+                    self.fork_picker = None;
+                    self.fork_generation = self.fork_generation.wrapping_add(1);
+                    UiAction::Continue
+                }
+            };
         }
         if key.code == KeyCode::Char('g') && key.modifiers == KeyModifiers::CONTROL {
             self.finish_paste_burst();
@@ -2943,6 +3009,16 @@ impl TuiState {
                 Event::Key(key) => self.handle_key(key),
                 Event::Mouse(mouse) => {
                     panel.handle_mouse(mouse.kind);
+                    UiAction::Continue
+                }
+                _ => UiAction::Continue,
+            };
+        }
+        if let Some(popup) = &mut self.fork_picker {
+            return match event {
+                Event::Key(key) => self.handle_key(key),
+                Event::Mouse(mouse) => {
+                    popup.handle_mouse(mouse);
                     UiAction::Continue
                 }
                 _ => UiAction::Continue,
@@ -8030,6 +8106,31 @@ mod tests {
     }
 
     #[test]
+    fn fork_command_is_discoverable_and_does_not_turn_into_steer_or_queue() {
+        let mut view = state();
+        view.managed_commands = true;
+        view.input = "/fork".to_owned().into();
+        assert!(
+            view.slash_suggestions()
+                .iter()
+                .any(|command| command.name == "/fork")
+        );
+        for command in ["/fork", "/fork history"] {
+            view.running = true;
+            view.delivery.steering_enabled = true;
+            view.input = command.to_owned().into();
+            let action = view.handle_local_command_with_queue(true);
+            assert!(action.is_some());
+            assert!(!matches!(action, Some(UiAction::Submit(_))));
+            assert!(
+                view.input.text.is_empty(),
+                "local fork must consume the command, not reject busy"
+            );
+            assert!(view.public_feedback().is_empty());
+        }
+    }
+
+    #[test]
     fn explicit_tui_preserves_slash_prefixed_questions() {
         let mut state = state();
         state.input = "/new".to_owned().into();
@@ -8106,6 +8207,7 @@ mod tests {
             vec![
                 "/agents",
                 "/sessions",
+                "/fork",
                 "/new",
                 "/models",
                 "/configure",

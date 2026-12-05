@@ -59,6 +59,7 @@ fn snapshot(id: &str) -> ChildViewSnapshot {
     ChildViewSnapshot {
         child: entry(id, ChildViewState::Running),
         history: ThreadDisplaySnapshot {
+            fork_origin: None,
             thread_id: id.into(),
             repository: RepositoryBinding::new(std::env::current_dir().unwrap()).unwrap(),
             subagent_origin: None,

@@ -1,0 +1,16 @@
+{
+  "ui-command-fork": {"args": {}, "context": "Create a separate root conversation; the history subcommand chooses a cutoff", "max_columns": null},
+  "fork-title": {"args": {}, "context": "Title of the completed-turn fork chooser", "max_columns": null},
+  "fork-help": {"args": {}, "context": "Keyboard controls for the fork chooser", "max_columns": null},
+  "fork-scope-notice": {"args": {}, "context": "The new conversation shares current files; it does not restore files or move execution", "max_columns": null},
+  "fork-no-source": {"args": {}, "context": "There is no current managed conversation to fork", "max_columns": null},
+  "fork-failed": {"args": {"detail": "text"}, "context": "A fork failed and left the current conversation unchanged", "max_columns": null},
+  "fork-created-background": {"args": {"thread_id": "text"}, "context": "The independent fork is saved; TUI did not stop or leave the running source", "max_columns": null},
+  "fork-truncated": {"args": {}, "context": "Only the newest 1000 completed turns are displayed", "max_columns": null},
+  "fork-origin": {"args": {"source_id": "text", "cutoff": "number"}, "context": "Durable source thread and cutoff metadata, not a chat message", "max_columns": null},
+  "fork-no-completed-turn": {"args": {}, "context": "No completed turn point exists in current managed source", "max_columns": null},
+  "fork-busy": {"args": {}, "context": "The latest-tail operation was not accepted while the source was busy", "max_columns": null},
+  "fork-result-help": {"args": {}, "context": "Return from the fork receipt, or page through it", "max_columns": null},
+  "fork-working": {"args": {}, "context": "A local fork request is in progress; the source can keep running", "max_columns": null},
+  "fork-created-saved": {"args": {"thread_id": "text"}, "context": "A fork was saved without switching; source may already have finished naturally", "max_columns": null}
+}
