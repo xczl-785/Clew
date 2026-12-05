@@ -3564,6 +3564,7 @@ mod tests {
         .unwrap();
         agent.run_turn("ordinary input").await.unwrap();
         assert_eq!(agent.token_anchor, Some((ordinary, 50)));
+        assert_eq!(usage_events(&agent), vec![(100, Some(40), None, 5)]);
         assert_eq!(
             agent.run_compaction(&TurnCancellation::new()).await,
             Err(TurnError::CompactionFailed {
@@ -3572,7 +3573,10 @@ mod tests {
         );
         assert_eq!(agent.token_anchor, Some((ordinary, 50)));
         assert_eq!(agent.restored_session_view().usage.input_tokens, 100);
-        assert_eq!(usage_events(&agent), vec![(100, Some(40), None, 5)]);
+        assert!(
+            usage_events(&agent).is_empty(),
+            "manual turn emits no ordinary usage"
+        );
     }
 
     #[tokio::test]
