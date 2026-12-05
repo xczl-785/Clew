@@ -11,7 +11,8 @@ import {
 import { Dialog, Icon } from "./parts";
 import "./nav-polish.css";
 
-export type ThreadAction = "rename" | "favorite" | "archive" | "restore";
+export type ThreadAction =
+  "rename" | "favorite" | "archive" | "restore" | "fork" | "fork-history";
 type ProjectAction = "open" | "refresh" | "remove";
 export type NavThread = {
   key: string;
@@ -261,6 +262,12 @@ function ThreadMenu({
   const items: MenuItem<ThreadAction | "release">[] = durable
     ? [
         { action: "rename", label: "重命名", mark: "✎" },
+        {
+          action: "fork",
+          label: "分叉会话",
+          mark: <Icon n="branch" size={15} />,
+        },
+        { action: "fork-history", label: "从历史轮分叉…", mark: "↳" },
         {
           action: "favorite",
           label: favorite ? tr("取消收藏") : tr("收藏会话"),

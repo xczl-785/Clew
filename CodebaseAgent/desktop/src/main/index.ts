@@ -1,4 +1,10 @@
 import {
+  forkOperation,
+  forkCutoff,
+  forkChoicesResult,
+  forkResult,
+} from "./conversation-fork.ts";
+import {
   LocalPagePreviews,
   registerLocalPageScheme,
 } from "./local-page-preview.ts";
@@ -99,6 +105,8 @@ const sessions = new Map<string, Peer>();
 const sessionProjects = new WeakMap<Peer, string>();
 const sessionThreads = new WeakMap<Peer, string>();
 const browserControlPeers = new WeakSet<Peer>();
+const conversationForkPeers = new WeakSet<Peer>();
+const forkJobs = new Map<string, ReturnType<DesktopAPI["forkThread"]>>();
 const unstartedSessions = new WeakSet<Peer>();
 const startingSessions = new WeakSet<Peer>();
 let projectFileQuery:
@@ -413,6 +421,7 @@ async function openSession(
     childOwnsReservation = true;
     try {
       const h = await child.hello();
+      if (h.conversationFork) conversationForkPeers.add(child);
       if (
         !sameProject(await realpath(p.path), h.repo) ||
         (tid ?? null) !== h.thread
@@ -1193,6 +1202,65 @@ function routes() {
       } finally {
         if (projectFileQuery?.controller === controller)
           projectFileQuery = undefined;
+      }
+    },
+    forkChoices: async (k, id) => {
+      const p = project(k),
+        tid = threadId(id);
+      const owner = [...sessions.values()].find(
+        (peer) =>
+          sessionProjects.get(peer) === p.id &&
+          sessionThreads.get(peer) === tid,
+      );
+      if (owner && !conversationForkPeers.has(owner))
+        throw Error("fork_sidecar_unsupported");
+      const result = owner
+        ? await owner.askFork({ method: "fork_points" })
+        : await query(bin, { op: "forkPoints", repo: p.path, id: tid });
+      return forkChoicesResult(result);
+    },
+    forkThread: async (k, id, operationId, selectedCutoff) => {
+      const p = project(k),
+        tid = threadId(id),
+        targetId = forkOperation(operationId),
+        cutoff = forkCutoff(selectedCutoff);
+      const key = JSON.stringify([p.id, tid, targetId, cutoff]);
+      const existing = forkJobs.get(key);
+      if (existing) return existing;
+      const run = async () => {
+        const end = projectSessions.beginSession(p.id);
+        try {
+          const owner = [...sessions.values()].find(
+            (peer) =>
+              sessionProjects.get(peer) === p.id &&
+              sessionThreads.get(peer) === tid,
+          );
+          if (owner && !conversationForkPeers.has(owner))
+            throw Error("fork_sidecar_unsupported");
+          const result = owner
+            ? await owner.askFork({
+                method: "fork_conversation",
+                target_id: targetId,
+                cutoff,
+              })
+            : await query(bin, {
+                op: "fork",
+                repo: p.path,
+                id: tid,
+                targetId,
+                cutoff,
+              });
+          return forkResult(result, targetId, cutoff);
+        } finally {
+          end();
+        }
+      };
+      const job = run();
+      forkJobs.set(key, job);
+      try {
+        return await job;
+      } finally {
+        if (forkJobs.get(key) === job) forkJobs.delete(key);
       }
     },
     renameThread: (k, id, title) => {

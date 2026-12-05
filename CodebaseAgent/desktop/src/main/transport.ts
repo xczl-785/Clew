@@ -93,6 +93,8 @@ export class Peer {
   private next = 0;
   private seq = 0;
   private pending = new Map<number, Pending>();
+  // At most one fork receipt may remain unknown. It cannot consume the Stop lane.
+  private pendingFork: number | undefined;
   private ended = false;
   private deliberate = false;
   readonly done: Promise<void>;
@@ -149,6 +151,7 @@ export class Peer {
       const p = this.pending.get(f.id as number);
       if (!p) throw Error();
       this.pending.delete(f.id as number);
+      if (this.pendingFork === f.id) this.pendingFork = undefined;
       clearTimeout(p.timer);
       if (Object.hasOwn(f.result, "Ok")) p.resolve(f.result.Ok);
       else if (Object.hasOwn(f.result, "Err"))
@@ -177,6 +180,7 @@ export class Peer {
       p.reject(Error(why));
     }
     this.pending.clear();
+    this.pendingFork = undefined;
     if (!this.deliberate) this.notice({ kind: "disconnected", reason: why });
   }
   private fail(why: string) {
@@ -184,15 +188,31 @@ export class Peer {
     this.child.kill();
   }
   async ask(command: Obj, deadline = 20000): Promise<unknown> {
+    return this.request(command, deadline, false);
+  }
+  /** A slow fork must not kill the source task. Keep one bounded late receipt. */
+  async askFork(command: Obj, deadline = 20000): Promise<unknown> {
+    if (this.pendingFork !== undefined) throw Error("fork_request_in_progress");
+    return this.request(command, deadline, true);
+  }
+  private async request(
+    command: Obj,
+    deadline: number,
+    fork: boolean,
+  ): Promise<unknown> {
     if (this.ended) throw Error("session_released");
     if (this.pending.size >= 20) throw Error("requests_in_flight");
     const id = ++this.next,
       line = JSON.stringify({ id, command });
     if (Buffer.byteLength(line) > FRAME_LIMIT) throw Error("input_too_large");
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => this.fail("sidecar_timeout"), deadline);
+      const timer = setTimeout(() => {
+        if (fork) reject(Error("fork_result_unknown"));
+        else this.fail("sidecar_timeout");
+      }, deadline);
       timer.unref();
       this.pending.set(id, { resolve, reject, timer });
+      if (fork) this.pendingFork = id;
       this.child.stdin.write(line + "\n", (err) => {
         if (err) this.fail("sidecar_input_closed");
       });
@@ -205,6 +225,7 @@ export class Peer {
     workingModel?: WorkingModel;
     desktopDisplay?: true;
     desktopBrowserControl?: true;
+    conversationFork?: true;
   }> {
     const h = await this.ask({ method: "hello_identity", version: 1 });
     if (
@@ -225,6 +246,9 @@ export class Peer {
       ...(h.desktopDisplay === true ? { desktopDisplay: true as const } : {}),
       ...(h.desktopBrowserControl === true
         ? { desktopBrowserControl: true as const }
+        : {}),
+      ...(h.conversationFork === true
+        ? { conversationFork: true as const }
         : {}),
       ...(selected ? { workingModel: selected } : {}),
     };

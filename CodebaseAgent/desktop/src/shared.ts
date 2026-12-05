@@ -64,7 +64,14 @@ export type ChildView = History & {
   partialTail?: boolean;
 };
 export type ArchiveState = "active" | "archived" | "unavailable";
+export type ForkChoices = {
+  points: { sequence: number; ordinal: number; label: string }[];
+  active: boolean;
+  truncated: boolean;
+};
+export type ForkResult = { threadId: string; cutoff: number };
 export type History = {
+  forkOrigin?: { threadId: string; cutoff: number } | null;
   entries: Entry[];
   before: number | null;
   archiveState?: ArchiveState;
@@ -260,7 +267,15 @@ export type QueuedSteerClaim = {
   turn: number;
   uncertain?: true;
 };
+export type PendingFork = {
+  projectId: string;
+  threadId: string;
+  operationId: string;
+  cutoff?: number;
+};
 export type ShellUI = {
+  /** User-initiated fork reconciliation only; never replayed automatically. */
+  pendingForks?: PendingFork[];
   queuedIds?: Record<string, string[]>;
   queuedSteers?: Record<string, QueuedSteerClaim>;
   pendingInputs?: Record<string, PendingDesktopInput[]>;
@@ -820,6 +835,13 @@ export interface DesktopAPI {
     effort: string,
     version: string,
   ): Promise<Settings>;
+  forkChoices(projectId: string, threadId: string): Promise<ForkChoices>;
+  forkThread(
+    projectId: string,
+    threadId: string,
+    operationId: string,
+    cutoff?: number,
+  ): Promise<ForkResult>;
   renameThread(
     projectId: string,
     id: string,

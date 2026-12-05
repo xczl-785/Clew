@@ -1,3 +1,4 @@
+import { ForkDialog } from "./ConversationFork";
 import { closeLocalPage } from "./LocalPagePreview";
 import { ConversationTitle } from "./ConversationTitle";
 import { MAX_DRAFT_IMAGES, type ImageDraftRow } from "./image-drafts";
@@ -187,6 +188,7 @@ type View = {
   base?: History;
   archiveState?: "active" | "archived" | "unavailable";
   writerConflict?: boolean;
+  forkSourceUnavailable?: boolean;
   /** Accepted selection of this active writer; not persisted by the desktop. */
   workingModel?: WorkingModel;
   draftPermission?: DraftPermission;
@@ -354,6 +356,8 @@ function Conversation({
   archiveFailure,
   dismissArchiveFailure,
   restoreArchive,
+  openForkSource,
+  forkSourceTitle,
   review,
   reviewing,
   workspaceOpen,
@@ -418,6 +422,8 @@ function Conversation({
   archiveFailure?: ArchiveFailure;
   dismissArchiveFailure: () => void;
   restoreArchive?: () => void;
+  openForkSource?: () => void;
+  forkSourceTitle?: string;
   review: () => void;
   reviewing: boolean;
   workspaceOpen: boolean;
@@ -1102,6 +1108,46 @@ function Conversation({
             }}
           >
             <div className="transcript" ref={content}>
+              {v?.base?.forkOrigin && (
+                <div className="read-badge" data-testid="fork-origin">
+                  <Icon n="branch" size={14} />
+                  <span
+                    title={`${v.base.forkOrigin.threadId} · ${v.base.forkOrigin.cutoff}`}
+                  >
+                    {translate("来自", "Forked from", "來自")}{" "}
+                    {forkSourceTitle || tr("原会话")} ·{" "}
+                    {translate(
+                      "截至所选已结束轮",
+                      "through the selected completed turn",
+                      "截至所選已結束輪",
+                    )}
+                  </span>
+                  {v.forkSourceUnavailable && (
+                    <span role="status">
+                      {translate(
+                        "原会话已不可打开，分叉仍可独立使用。",
+                        "Source unavailable; this fork remains independent.",
+                        "原對話已無法開啟，分叉仍可獨立使用。",
+                      )}
+                    </span>
+                  )}
+                  {openForkSource && (
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={openForkSource}
+                    >
+                      {v.forkSourceUnavailable
+                        ? translate(
+                            "重试打开原会话",
+                            "Retry opening source",
+                            "重試開啟原對話",
+                          )
+                        : tr("打开原会话")}
+                    </button>
+                  )}
+                </div>
+              )}
               {older && (
                 <button
                   className="link older"
@@ -1815,6 +1861,20 @@ function App() {
       key: string;
       revision: number;
     } | null>(null);
+  const [forkSource, setForkSource] = useState<{
+    projectId: string;
+    threadId: string;
+    title: string;
+    mode: "latest" | "history";
+    generation: string;
+  } | null>(null);
+  const activeFork = useRef<string | null>(null);
+  const forkView = useRef<{
+    pid: string;
+    sel: string;
+    settingsRoute: unknown;
+    reviews: boolean;
+  } | null>(null);
   const [metaBusy, workingMeta] = useState(false),
     [metaProblem, flagMeta] = useState("");
   const [mg, setMg] = useState<{
@@ -1878,6 +1938,7 @@ function App() {
       | "skills"
       | "agents"
       | "manage"
+      | "fork"
       | "usage"
       | "remove-project"
     >(""),
@@ -1961,7 +2022,8 @@ function App() {
     >(() => {});
   const titleInCatalog = (projectId: string, threadId?: string) =>
     threadId
-      ? pages[projectId]?.threads.find((thread) => thread.id === threadId)?.title
+      ? pages[projectId]?.threads.find((thread) => thread.id === threadId)
+          ?.title
       : undefined;
   const v = views[sel],
     p = projects.find((p) => p.id === pid),
@@ -2907,6 +2969,15 @@ function App() {
           );
           uiCurrent.current = recovered;
           setUi(recovered);
+          if (saved.pendingForks?.length)
+            setCatalogNotice(
+              translate(
+                "有尚未确认的分叉操作。可从原会话菜单重试核对，不会自动创建新会话。",
+                "A fork result is unconfirmed. Retry from the source conversation menu to reconcile it; no new conversation is created automatically.",
+                "有尚未確認的分叉操作。可從原對話選單重試核對，不會自動建立新對話。",
+              ),
+              "persistent",
+            );
           if (unreconciled)
             fail(
               composerCopy(
@@ -3368,6 +3439,7 @@ function App() {
             : old.archiveState,
           base: {
             archiveState: h.archiveState || old.base?.archiveState,
+            forkOrigin: h.forkOrigin ?? old.base?.forkOrigin,
             before: h.before,
             entries: [...h.entries, ...(old.base?.entries || [])],
           },
@@ -4496,6 +4568,20 @@ function App() {
       void archiveAction(pid, id, action === "archive");
       return;
     }
+    if (action === "fork" || action === "fork-history") {
+      forkView.current = { ...liveSelection.current };
+      const generation = crypto.randomUUID();
+      activeFork.current = generation;
+      setForkSource({
+        projectId: pid,
+        threadId: id,
+        title: name,
+        generation,
+        mode: action === "fork" ? "latest" : "history",
+      });
+      dialog("fork");
+      return;
+    }
     if (action === "rename") {
       editMeta("thread", id, name, pid);
       return;
@@ -4859,6 +4945,44 @@ function App() {
         }
         workspaceExpanded={rightExpanded}
         drawerOpen={drawerOpen}
+        forkSourceTitle={
+          p && visibleView?.base?.forkOrigin
+            ? titleInCatalog(p.id, visibleView.base.forkOrigin.threadId)
+            : undefined
+        }
+        openForkSource={
+          visibleView?.base?.forkOrigin && p
+            ? () => {
+                const sourceId = visibleView.base!.forkOrigin!.threadId;
+                const origin = liveSelection.current;
+                void api
+                  .archiveState(p.id, sourceId)
+                  .then((state) => {
+                    if (state === "unavailable")
+                      throw Error("fork_source_unavailable");
+                    const current = liveSelection.current;
+                    if (
+                      current.sel !== origin.sel ||
+                      current.pid !== origin.pid ||
+                      current.settingsRoute !== origin.settingsRoute
+                    )
+                      return;
+                    return openHistorical(
+                      p,
+                      sourceId,
+                      titleInCatalog(p.id, sourceId) || tr("原会话"),
+                      state === "archived",
+                    );
+                  })
+                  .catch(() =>
+                    patchView(visibleView.key, (old) => ({
+                      ...old,
+                      forkSourceUnavailable: true,
+                    })),
+                  );
+              }
+            : undefined
+        }
         openUsage={() => dialog("usage")}
         localAction={(name) => {
           if (name === "/new") {
@@ -5457,6 +5581,81 @@ function App() {
               }}
             />
           }
+        />
+      )}
+      {dlg === "fork" && forkSource && (
+        <ForkDialog
+          key={forkSource.generation}
+          api={api}
+          source={forkSource}
+          mode={forkSource.mode}
+          pending={(cutoff) =>
+            uiCurrent.current.pendingForks?.find(
+              (r) =>
+                r.projectId === forkSource.projectId &&
+                r.threadId === forkSource.threadId &&
+                r.cutoff === cutoff,
+            )
+          }
+          prepare={async (cutoff) => {
+            const existing = uiCurrent.current.pendingForks?.find(
+              (r) =>
+                r.projectId === forkSource.projectId &&
+                r.threadId === forkSource.threadId &&
+                r.cutoff === cutoff,
+            );
+            const request = existing || {
+              projectId: forkSource.projectId,
+              threadId: forkSource.threadId,
+              operationId: crypto.randomUUID(),
+              cutoff,
+            };
+            if (!existing) {
+              if ((uiCurrent.current.pendingForks?.length || 0) >= 64)
+                throw Error("fork_pending_limit");
+              setLocal((old) => ({
+                ...old,
+                pendingForks: [...(old.pendingForks || []), request],
+              }));
+            }
+            await persistDelivery();
+            return request;
+          }}
+          settle={async (operationId) => {
+            setLocal((old) => ({
+              ...old,
+              pendingForks: old.pendingForks?.filter(
+                (r) => r.operationId !== operationId,
+              ),
+            }));
+            await persistDelivery().catch((e) => fail(apiError(e)));
+          }}
+          success={(result) => {
+            setCatalogNotice(tr("分叉会话已创建，可从左侧会话列表打开。"));
+            refreshProject(forkSource.projectId, true);
+            const origin = forkView.current,
+              selected = liveSelection.current;
+            if (
+              activeFork.current === forkSource.generation &&
+              selected.dlg === "fork" &&
+              origin &&
+              selected.pid === origin.pid &&
+              selected.sel === origin.sel &&
+              selected.settingsRoute === origin.settingsRoute &&
+              selected.reviews === origin.reviews
+            ) {
+              dialog("");
+              const project = projects.find(
+                (p) => p.id === forkSource.projectId,
+              );
+              if (project)
+                void openHistorical(project, result.threadId, tr("分叉会话"));
+            }
+          }}
+          close={() => {
+            activeFork.current = null;
+            dialog("");
+          }}
         />
       )}
       {dlg === "manage" && mg && (

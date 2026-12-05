@@ -1,5 +1,17 @@
 // Presentation strings only. Never apply this table to message/tool payloads.
 export const catalog: Record<string, [string, string]> = {
+  分叉会话: ["Fork conversation", "分叉對話"],
+  "从历史轮分叉…": ["Fork from a completed turn…", "從歷史輪分叉…"],
+  选择历史轮: ["Choose a completed turn", "選擇歷史輪"],
+  "正在创建分叉…": ["Creating fork…", "正在建立分叉…"],
+  重试同一次分叉: ["Retry this fork", "重試同一次分叉"],
+  从此轮分叉: ["Fork through this turn", "從此輪分叉"],
+  打开原会话: ["Open source conversation", "開啟原對話"],
+  原会话: ["Source conversation", "原對話"],
+  "分叉会话已创建，可从左侧会话列表打开。": [
+    "Fork created. Open it from the conversation list.",
+    "分叉對話已建立，可從左側對話清單開啟。",
+  ],
   系统内置: ["Built-in", "系統內建"],
   应用: ["Application", "應用"],
   用户: ["User", "使用者"],

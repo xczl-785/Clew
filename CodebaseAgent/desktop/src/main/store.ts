@@ -46,6 +46,31 @@ export function checkedUI(v: unknown, includeNotifications = true): ShellUI {
   const entries = Object.entries(drafts);
   if (entries.length > 256) throw Error("too_many_drafts");
   const out: ShellUI = { drafts: Object.create(null) };
+  if (Array.isArray(o.pendingForks)) {
+    out.pendingForks = o.pendingForks
+      .filter(
+        (r) =>
+          r &&
+          typeof r === "object" &&
+          typeof r.projectId === "string" &&
+          r.projectId.length <= 256 &&
+          typeof r.threadId === "string" &&
+          /^[\w.:-]{1,256}$/.test(r.threadId) &&
+          typeof r.operationId === "string" &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+            r.operationId,
+          ) &&
+          (r.cutoff === undefined ||
+            (Number.isSafeInteger(r.cutoff) && r.cutoff > 0)),
+      )
+      .slice(0, 64)
+      .map(({ projectId, threadId, operationId, cutoff }) => ({
+        projectId,
+        threadId,
+        operationId,
+        cutoff,
+      }));
+  }
   const lastView = checkedLastView(o.lastView);
   if (lastView) out.lastView = lastView;
   for (const [k, s] of entries) {
