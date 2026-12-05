@@ -672,6 +672,7 @@ fn describe(detail: &ToolDetail, locale: &LocaleSnapshot) -> (String, Option<Str
             .and_then(|value| value.get("state"))
             .and_then(|value| value.as_str())
             .and_then(|state| match state {
+                "starting" => Some(messages::command_process_starting()),
                 "running" => Some(messages::command_process_running()),
                 "stopping" => Some(messages::command_process_stopping()),
                 "exited" => Some(messages::command_process_exited()),
@@ -759,17 +760,22 @@ mod command_tests {
             (
                 "zh-Hans",
                 ["运行命令", "读取命令输出", "停止命令"],
-                ["进程运行中", "正在停止进程", "进程已结束"],
+                ["等待进程启动", "进程运行中", "正在停止进程", "进程已结束"],
             ),
             (
                 "zh-Hant",
                 ["執行命令", "讀取命令輸出", "停止命令"],
-                ["程序執行中", "正在停止程序", "程序已結束"],
+                ["等待程序啟動", "程序執行中", "正在停止程序", "程序已結束"],
             ),
             (
                 "en",
                 ["Run command", "Read command output", "Stop command"],
-                ["Process running", "Process stopping", "Process exited"],
+                [
+                    "Waiting for process start",
+                    "Process running",
+                    "Process stopping",
+                    "Process exited",
+                ],
             ),
         ] {
             let locale = LocaleSnapshot::new(language).unwrap();
@@ -777,8 +783,9 @@ mod command_tests {
                 .into_iter()
                 .enumerate()
             {
-                for (state, expected_state) in
-                    ["running", "stopping", "exited"].into_iter().zip(states)
+                for (state, expected_state) in ["starting", "running", "stopping", "exited"]
+                    .into_iter()
+                    .zip(states)
                 {
                     let detail = ToolDetail {
                         tool_name: tool_name.into(),

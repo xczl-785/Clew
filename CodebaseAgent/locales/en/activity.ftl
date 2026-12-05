@@ -95,6 +95,8 @@ tool-web-open = Read web page
 
 tool-web-find = Find in page
 
+command-process-starting = Waiting for process start
+
 command-process-running = Process running
 
 command-process-stopping = Process stopping

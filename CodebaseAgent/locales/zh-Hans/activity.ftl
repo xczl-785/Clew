@@ -91,6 +91,8 @@ tool-web-open = 读取网页
 
 tool-web-find = 查找网页内容
 
+command-process-starting = 等待进程启动
+
 command-process-running = 进程运行中
 
 command-process-stopping = 正在停止进程

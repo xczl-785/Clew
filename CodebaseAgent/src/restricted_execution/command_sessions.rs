@@ -174,7 +174,7 @@ impl CommandSessions {
                 None => {
                     return Err(control_error(
                         "CommandSessionCapacityExceeded",
-                        "Read pending command output before starting another command.",
+                        "Command session storage is full. Wait for or stop an active command, or read the retained output of a completed command.",
                     ));
                 }
             }
@@ -428,6 +428,7 @@ fn run_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicBool;
 
     #[cfg(windows)]
     #[test]
@@ -602,6 +603,7 @@ mod tests {
     }
 
     struct FakeProcess {
+        started: Option<Arc<AtomicBool>>,
         stopped: bool,
         output_taken: bool,
         observation_failure: bool,
@@ -615,7 +617,10 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
             Ok(Snapshot {
                 fact: ExecutionFact::Unknown {
-                    started_observed: true,
+                    started_observed: self
+                        .started
+                        .as_ref()
+                        .is_none_or(|started| started.load(Ordering::Acquire)),
                 },
                 stop_reason: self.stopped.then_some(StopReason::Cancelled),
                 resources_reclaimed: self.stopped,
@@ -679,6 +684,7 @@ mod tests {
             let launch_cancel = cancel.clone();
             let mut executor = Managed(Some(Box::new(move |cancel, mut publisher| {
                 let mut fake = FakeProcess {
+                    started: None,
                     stopped: false,
                     output_taken: false,
                     observation_failure: false,
@@ -754,6 +760,71 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn an_unconfirmed_start_keeps_admission_until_the_same_handle_can_continue() {
+        let sessions = CommandSessions::default();
+        let (id, command) = sessions.reserve("owner".into()).unwrap();
+        let command_id = id.clone();
+        let started = Arc::new(AtomicBool::new(false));
+        let start_signal = started.clone();
+        let mut executor = Managed(Some(Box::new(move |token, mut publisher| {
+            let mut fake = FakeProcess {
+                started: Some(start_signal),
+                stopped: false,
+                output_taken: false,
+                observation_failure: false,
+            };
+            run_session(
+                &command_id,
+                &command,
+                &mut fake,
+                &token,
+                &mut publisher,
+                ExecutionOptions::default(),
+                Duration::ZERO,
+                Instant::now(),
+            );
+        })));
+        let runtime = crate::ToolExecutionRuntime::new(1);
+        let first = runtime
+            .start(
+                &mut executor,
+                "owner",
+                "run_command",
+                "{}",
+                crate::ToolConcurrency::Exclusive,
+                TurnCancellation::new(),
+            )
+            .unwrap()
+            .await
+            .unwrap();
+        let value: Value = serde_json::from_str(first.content()).unwrap();
+        assert_eq!(value["state"], "starting");
+        assert_eq!(value["started_observed"], false);
+        assert_eq!(value["process_id"], id);
+        assert_eq!(runtime.snapshot().admitted, 1);
+        assert!(runtime.has_exclusive_work());
+
+        started.store(true, Ordering::Release);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while runtime.snapshot().admitted != 0 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(runtime.has_running_thread("owner"));
+        let snapshot = sessions
+            .control(&id, "owner", false, Duration::ZERO, TurnCancellation::new())
+            .await;
+        let snapshot: Value = serde_json::from_str(snapshot.content()).unwrap();
+        assert_eq!(snapshot["process_id"], id);
+        assert_eq!(snapshot["state"], "running");
+        assert_eq!(snapshot["resources_reclaimed"], false);
+        assert!(runtime.shutdown_and_wait(Duration::from_secs(2)).await);
+        assert!(!runtime.has_running_thread("owner"));
+    }
+
     #[test]
     fn maximally_escaped_chunks_stay_within_tool_output_bound() {
         let mut data = Data::default();
@@ -784,6 +855,7 @@ mod tests {
         let job_command = command.clone();
         let mut executor = Managed(Some(Box::new(move |cancel, mut publisher| {
             let mut fake = FakeProcess {
+                started: None,
                 stopped: false,
                 output_taken: false,
                 observation_failure: true,

@@ -411,6 +411,11 @@
     "context": "Conversation activity name for literal search within an acquired web document",
     "max_columns": 14
   },
+  "command-process-starting": {
+    "args": {},
+    "context": "Command identity exists but the host has not observed the process start",
+    "max_columns": null
+  },
   "command-process-running": {
     "args": {},
     "context": "Process state from a command result, distinct from whether the tool call finished",

@@ -91,6 +91,8 @@ tool-web-open = 讀取網頁
 
 tool-web-find = 尋找網頁內容
 
+command-process-starting = 等待程序啟動
+
 command-process-running = 程序執行中
 
 command-process-stopping = 正在停止程序
