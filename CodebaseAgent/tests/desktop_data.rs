@@ -1379,7 +1379,7 @@ fn service_first_save_keeps_zero_models_and_failed_catalog_separate_from_connect
     assert_eq!(saved["status"], "empty");
     assert_eq!(saved["profiles"], json!([]));
     assert!(saved["defaultProfile"].is_null());
-    assert_eq!(saved["services"][0]["connected"], true);
+    assert_eq!(saved["services"][0]["connected"], false);
     assert_eq!(saved["services"][0]["credentialStatus"], "env_missing");
     assert!(!c.root.path().join("config.json.model-cache.json").exists());
     assert!(!c.root.path().join("config.json.siwc").exists());
@@ -1395,7 +1395,7 @@ fn service_first_save_keeps_zero_models_and_failed_catalog_separate_from_connect
             .unwrap()
             .contains("credentials")
     );
-    assert_eq!(failed["services"][0]["connected"], true);
+    assert_eq!(failed["services"][0]["connected"], false);
     assert_eq!(fs::read(c.root.config_path()).unwrap(), bytes);
     assert_eq!(
         c.call(
