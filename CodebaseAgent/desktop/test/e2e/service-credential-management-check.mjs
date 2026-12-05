@@ -39,7 +39,7 @@ try {
     },
     protectedFixture: {
       backend: "kimi_sdk",
-      display_name: "Unverified protected reference",
+      display_name: "Configured protected reference",
       auth: {
         type: "local_credential",
         reference: "qa-ref-this-fixture-never-created",
@@ -137,23 +137,26 @@ try {
     "known missing environment was not classified as actionable: " + source,
   );
   await settings
-    .getByRole("region", { name: "可用服务", exact: true })
+    .getByRole("region", { name: "已配置的服务", exact: true })
     .getByText("Available fixture", { exact: true })
     .waitFor();
   await settings
-    .getByRole("region", { name: "无法验证", exact: true })
-    .getByText("Unverified protected reference", { exact: true })
+    .getByRole("region", { name: "已配置的服务", exact: true })
+    .getByText("Configured protected reference", { exact: true })
     .waitFor();
   await settings
-    .getByRole("region", { name: "可用服务", exact: true })
+    .getByRole("region", { name: "已配置的服务", exact: true })
     .getByText("Present environment", { exact: true })
     .waitFor();
-  await service("Present environment")
-    .getByText("已检测到环境变量，未验证远端", { exact: true })
-    .waitFor();
+  assert.equal(
+    await settings
+      .getByText(/无法验证|未验证远端|本机凭据引用，未验证/)
+      .count(),
+    0,
+  );
   if (process.platform === "darwin")
     await settings
-      .getByRole("region", { name: "无法验证", exact: true })
+      .getByRole("region", { name: "需要处理", exact: true })
       .getByText("Old account fixture", { exact: true })
       .waitFor();
 
@@ -170,7 +173,7 @@ try {
     0,
   );
   assert.equal(
-    await service("Unverified protected reference")
+    await service("Configured protected reference")
       .getByText("移除本地配置", { exact: true })
       .count(),
     0,
@@ -261,7 +264,7 @@ try {
   assert.deepEqual(await history(), beforeHistory);
   await catalog.getByText("OpenAI API", { exact: true }).waitFor();
   console.log(
-    "PASS states distinguish missing env, unverified native ref, usable and provider-only; no account deletion",
+    "PASS states distinguish missing env, configured native ref, usable and provider-only; no account deletion",
   );
   console.log(
     "PASS cancel/stale confirmation retain exact service and profiles; explicit disconnect then forget preserves others/history and catalog entry",

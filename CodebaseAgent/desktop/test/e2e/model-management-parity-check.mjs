@@ -49,7 +49,7 @@ window.cba={
  if(draft.auth.kind==='protected'){service.authKind='protected';service.connected=true;service.credentialStatus='protected_configured';}
  return {...bump(),savedServiceId:service.id}; },
  modelServiceAction: async(project,version,action)=>{calls.push(['serviceAction',structuredClone(action)]);check(version); const s=state.services.find(s=>s.id===action.serviceId);
- if(action.action==='refresh'){if(refreshException){const code=refreshException;refreshException=undefined;throw Error(code);}for(const other of state.services){if(other!==s)delete other.catalogAt;}if(failCatalog){failCatalog=false;s.catalogError='Synthetic catalog unavailable';}else{delete s.catalogError;s.catalogAt='2026-11-30T10:00:00Z';if(!state.profiles.some(p=>p.service===s.id))state.profiles.push({id:'fetched-'+s.id,service:s.id,model:'fixture-model',displayName:'Fixture Model',visible:true,protocol:'responses',contextWindowTokens:32000,maxOutputTokens:4000,reasoningChoices:[{value:'service_default',mode:'service_default'},{value:'high',mode:'enabled',effort:'high'},{value:'max',mode:'enabled',effort:'max'}]});}}
+ if(action.action==='refresh'){if(refreshException){const code=refreshException;refreshException=undefined;throw Error(code);}for(const other of state.services){if(other!==s)delete other.catalogAt;}if(failCatalog){failCatalog=false;s.catalogError='Synthetic catalog unavailable';}else{delete s.catalogError;delete s.catalogErrorCode;s.catalogAt='2026-11-30T10:00:00Z';if(!state.profiles.some(p=>p.service===s.id))state.profiles.push({id:'fetched-'+s.id,service:s.id,model:'fixture-model',displayName:'Fixture Model',visible:true,protocol:'responses',contextWindowTokens:32000,maxOutputTokens:4000,reasoningChoices:[{value:'service_default',mode:'service_default'},{value:'high',mode:'enabled',effort:'high'},{value:'max',mode:'enabled',effort:'max'}]});}}
  if(action.action==='disconnect'){
    s.connected=false;
    if(s.authKind==='account'){s.credentialStatus='siwc_signed_out';return {...result(),accountRemoteRevoked:remoteRevoked};}
@@ -69,6 +69,7 @@ const root=createRoot(document.getElementById('root'));
 let epoch=0;
 const render=()=>root.render(<ModelManagement key={epoch} embedded close={()=>{}} accepted={()=>{}}/>);
 window.__fixture={calls,state:()=>result(),refreshException:code=>{refreshException=code},conflict:()=>{conflict=true},remount:()=>{epoch++;render()}, addLegacy:()=>{state.services.push({id:'legacy',backend:'custom',displayName:'Legacy Custom',baseUrl:'https://legacy.example.test/v1',authKind:'environment',credentialStatus:'unverified',connected:true,visible:true,probeAvailable:true,reasoningDialect:null,reasoningLevels:[]});bump();epoch++;render();}};
+window.__fixture.setCatalogFailure=(code)=>{const s=state.services.find(s=>s.backend==='deepseek');s.catalogError='PRIVATE-UPSTREAM-KEY';s.catalogErrorCode=code;epoch++;render();};
 window.__fixture.seedManualSdk=()=>{state.profiles.push({id:'historical-sdk',service:'service-deepseek',model:'legacy-fixture-model',displayName:'Previously configured SDK model',visible:true,protocol:'responses',credentialStatus:'protected_configured'});bump();epoch++;render();};
 window.__fixture.connectTwoSdks=()=>{const deep=state.services.find(s=>s.backend==='deepseek');Object.assign(deep,{authKind:'protected',connected:true,credentialStatus:'protected_configured',catalogAt:null});state.services.push({...deep,id:'service-openai',backend:'openai',baseUrl:state.providers[0].baseUrl});bump();epoch++;render();};
 window.__fixture.connectAccount=(revoked)=>{remoteRevoked=revoked;state.services=state.services.filter(s=>s.id!=='account');state.services.push({id:'account',backend:'chatgpt_siwc',displayName:'ChatGPT fixture',authKind:'account',credentialStatus:'siwc_ready',connected:true,visible:true});epoch++;render();};
@@ -201,10 +202,19 @@ try {
   await services();
   assert(
     await deep
-      .getByText("密钥已保存 · 模型列表读取失败", { exact: true })
+      .getByText(
+        "上次模型列表读取失败：已保存的服务和模型未改动，可直接重试。",
+        { exact: true },
+      )
       .isVisible(),
   );
   assert.equal((await read()).profiles.length, 0);
+  assert.equal(
+    await page
+      .getByText("Synthetic catalog unavailable", { exact: false })
+      .count(),
+    0,
+  );
   const pageNotice = page.locator(
     '[data-testid="model-management"] > [data-testid="model-setup-notice"]',
   );
@@ -213,7 +223,7 @@ try {
   assert(
     await page
       .locator(".model-catalog-message")
-      .filter({ hasText: "Synthetic catalog unavailable" })
+      .filter({ hasText: "上次模型列表读取失败：" })
       .isVisible(),
   );
   assert.equal(await pageNotice.count(), 0);
@@ -256,6 +266,34 @@ try {
   assert.equal(await page.locator(".model-catalog-message").count(), 0);
   checks.push(
     "catalog failures stay inline, retry never re-asks for the key, and cancellation/conflict remain global",
+  );
+  for (const [code, expected] of [
+    ["http_401", /HTTP 401/],
+    ["http_403", /HTTP 403.*权限/],
+    ["http_404", /HTTP 404.*模型目录/],
+    ["timeout", /超时/],
+  ]) {
+    await page.evaluate((code) => {
+      const state = window.__fixture.state();
+      window.__fixture.setCatalogFailure(code);
+    }, "model_access_" + code);
+    await models();
+    await page
+      .locator(".model-catalog-message")
+      .filter({ hasText: expected })
+      .waitFor();
+    assert.equal(
+      await page.getByText("PRIVATE-UPSTREAM-KEY", { exact: false }).count(),
+      0,
+    );
+    if (code === "http_403")
+      await page.screenshot({ path: path.join(artifacts, "catalog-403.png") });
+    await deepRefresh.click();
+    await settled();
+    assert.equal(await page.locator(".model-catalog-message").count(), 0);
+  }
+  checks.push(
+    "bounded 401/403/404/timeout are visible and actionable; raw error bodies stay hidden; success clears the last failure",
   );
   const visibility = page.getByRole("switch", {
     name: "在模型选择中显示 Fixture Model",

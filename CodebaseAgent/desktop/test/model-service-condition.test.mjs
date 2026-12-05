@@ -22,10 +22,10 @@ test("account refresh uncertainty is not evidence that credentials are missing",
     "siwc_unavailable",
     "siwc_unsupported",
   ])
-    assert.equal(group(status), "unverified");
+    assert.equal(group(status), "attention");
 });
 
-test("a saved binding is not proof of a credential; valid no-auth Custom is available", () => {
+test("normal configured bindings do not imply a failed or pending remote verification", () => {
   const saved = {
     authKind: "environment",
     backend: "openai_sdk",
@@ -46,7 +46,7 @@ test("a saved binding is not proof of a credential; valid no-auth Custom is avai
       authKind: "protected",
       credentialStatus: "protected_configured",
     }).group,
-    "unverified",
+    "available",
   );
   const noAuth = {
     ...saved,
@@ -60,6 +60,24 @@ test("a saved binding is not proof of a credential; valid no-auth Custom is avai
   );
   assert.equal(
     serviceCondition({ ...noAuth, backend: "custom", connected: false }).group,
-    "unverified",
+    "attention",
   );
+});
+
+test("normal protected and environment bindings have no remote-verification badge", () => {
+  for (const [authKind, credentialStatus] of [
+    ["protected", "protected_configured"],
+    ["environment", "unverified"],
+  ]) {
+    assert.deepEqual(
+      serviceCondition({
+        authKind,
+        credentialStatus,
+        backend: "openai_sdk",
+        connected: true,
+        probeAvailable: true,
+      }),
+      { group: "available" },
+    );
+  }
 });

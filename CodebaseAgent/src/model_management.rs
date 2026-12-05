@@ -254,7 +254,9 @@ struct CatalogJob {
     version: ConfigVersion,
     scope: crate::model_catalog::CatalogScope,
     cancellation: TurnCancellation,
-    receiver: tokio::sync::oneshot::Receiver<Result<Vec<crate::model_catalog::CatalogModel>, Text>>,
+    receiver: tokio::sync::oneshot::Receiver<
+        Result<Vec<crate::model_catalog::CatalogModel>, crate::access_diagnostics::RequestFailure>,
+    >,
 }
 pub(crate) struct ModelManagement {
     accounts: crate::siwc_management::Accounts,
@@ -268,7 +270,7 @@ pub(crate) struct ModelManagement {
     memory_bytes: Option<Vec<u8>>,
     cache_bytes: Option<Vec<u8>>,
     memory_notice: Option<Text>,
-    catalog_errors: BTreeMap<String, Text>,
+    catalog_errors: BTreeMap<String, crate::access_diagnostics::RequestFailure>,
     catalog_job: Option<CatalogJob>,
     background_catalogs: Vec<CatalogJob>,
     draft_probe: Option<DraftProbeView>,
@@ -769,7 +771,10 @@ impl ModelManagement {
     }
 
     /// Unlike the full UI view, this does not resolve any service credentials.
-    pub(crate) fn desktop_catalog_status(&self, service: &str) -> (bool, bool, Option<u64>) {
+    pub(crate) fn desktop_catalog_status(
+        &self,
+        service: &str,
+    ) -> (bool, Option<&'static str>, Option<u64>) {
         (
             self.catalog_job
                 .as_ref()
@@ -778,7 +783,7 @@ impl ModelManagement {
                     .background_catalogs
                     .iter()
                     .any(|job| job.service == service),
-            self.catalog_errors.contains_key(service),
+            self.catalog_errors.get(service).map(|error| error.code),
             self.memory
                 .catalogs
                 .get(service)
@@ -939,7 +944,7 @@ impl ModelManagement {
                         updated_at_unix_seconds: access[id]
                             .1
                             .and_then(|record| record.updated_at_unix_seconds),
-                        error: self.catalog_errors.get(id).cloned(),
+                        error: self.catalog_errors.get(id).map(|error| error.text.clone()),
                         loading: self
                             .catalog_job
                             .as_ref()
@@ -1127,7 +1132,7 @@ impl ModelManagement {
                     let id = self.save_service(service, credentials)?;
                     // Preparation runs independently of the configuration overlay.
                     if let Err(error) = self.start_background_catalog(&id, credentials) {
-                        self.catalog_errors.insert(id, error);
+                        self.catalog_errors.insert(id, error.into());
                     }
                 }
                 Ok(Effect::ProviderSaved)
@@ -1839,7 +1844,7 @@ impl ModelManagement {
                                 event = "catalog_result_commit_failed",
                                 reason = "configuration_commit"
                             );
-                            self.catalog_errors.insert(job.service, error);
+                            self.catalog_errors.insert(job.service, error.into());
                             return Ok(None);
                         }
                         let after = self.snapshot.version();
@@ -1863,7 +1868,7 @@ impl ModelManagement {
                     tracing::info!(event = "catalog_result_accepted");
                 }
                 Err(error) => {
-                    self.catalog_errors.insert(job.service, error);
+                    self.catalog_errors.insert(job.service, error.into());
                 }
             }
         }
@@ -2205,7 +2210,7 @@ impl ModelManagement {
             Some(codebase_agent::siwc_auth::ConnectionStatus::Ready)
         ) && let Err(error) = self.start_background_catalog(&id, credentials)
         {
-            self.catalog_errors.insert(id.clone(), error);
+            self.catalog_errors.insert(id.clone(), error.into());
         }
         Ok(id)
     }
@@ -3128,7 +3133,7 @@ mod tests {
             cancellation: TurnCancellation::new(),
             receiver,
         });
-        sender.send(crate::model_catalog::parse(&serde_json::json!({"data":[{"id":"small-one","context_window":1},{"id":"small-two","context_window":1}]}))).ok();
+        sender.send(crate::model_catalog::parse(&serde_json::json!({"data":[{"id":"small-one","context_window":1},{"id":"small-two","context_window":1}]})).map_err(Into::into)).ok();
         assert!(manager.collect_catalog_with_credentials(&credentials));
         assert!(manager.document().unwrap().models.profiles.is_empty());
         assert_eq!(manager.memory.catalogs["deepseek"].models.len(), 2);
@@ -3168,7 +3173,9 @@ mod tests {
                 cancellation: TurnCancellation::new(),
                 receiver,
             });
-            sender.send(crate::model_catalog::parse(&body)).ok();
+            sender
+                .send(crate::model_catalog::parse(&body).map_err(Into::into))
+                .ok();
             assert!(manager.collect_catalog_with_credentials(credentials));
         }
         let fixture = Fixture::new(Some(include_str!("../config.example.json")));
@@ -3342,18 +3349,24 @@ mod tests {
                     second_sender = Some(sender);
                 } else {
                     sender
-                        .send(crate::model_catalog::parse(
-                            &serde_json::json!({"data":[{"id":format!("new-{service}")}]}),
-                        ))
+                        .send(
+                            crate::model_catalog::parse(
+                                &serde_json::json!({"data":[{"id":format!("new-{service}")}]}),
+                            )
+                            .map_err(Into::into),
+                        )
                         .ok();
                 }
             }
             assert!(manager.collect_catalog_with_credentials(&credentials));
             if let Some(sender) = second_sender {
                 sender
-                    .send(crate::model_catalog::parse(
-                        &serde_json::json!({"data":[{"id":"new-strata"}]}),
-                    ))
+                    .send(
+                        crate::model_catalog::parse(
+                            &serde_json::json!({"data":[{"id":"new-strata"}]}),
+                        )
+                        .map_err(Into::into),
+                    )
                     .ok();
                 assert!(manager.collect_catalog_with_credentials(&credentials));
             }
@@ -3440,9 +3453,12 @@ mod tests {
                 receiver,
             });
             sender
-                .send(crate::model_catalog::parse(
-                    &serde_json::json!({"data":[{"id":format!("new-{service}")}]}),
-                ))
+                .send(
+                    crate::model_catalog::parse(
+                        &serde_json::json!({"data":[{"id":format!("new-{service}")}]}),
+                    )
+                    .map_err(Into::into),
+                )
                 .ok();
         }
         credentials
@@ -3667,9 +3683,10 @@ mod tests {
                 receiver,
             });
             sender
-                .send(crate::model_catalog::parse(
-                    &serde_json::json!({"data":data}),
-                ))
+                .send(
+                    crate::model_catalog::parse(&serde_json::json!({"data":data}))
+                        .map_err(Into::into),
+                )
                 .ok();
             assert!(manager.collect_catalog_with_credentials(&credentials));
             let catalog = &manager.memory.catalogs["strata"];
@@ -3726,9 +3743,10 @@ mod tests {
             .display_name = Some("external edit".to_owned());
         fs::write(&fixture.path, serde_json::to_vec(&external).unwrap()).unwrap();
         sender
-            .send(crate::model_catalog::parse(
-                &serde_json::json!({"data":[{"id":"late-model"}]}),
-            ))
+            .send(
+                crate::model_catalog::parse(&serde_json::json!({"data":[{"id":"late-model"}]}))
+                    .map_err(Into::into),
+            )
             .ok();
         assert!(manager.collect_catalog_with_credentials(&credentials));
         assert!(
@@ -3779,9 +3797,10 @@ mod tests {
                 receiver,
             });
             sender
-                .send(crate::model_catalog::parse(
-                    &serde_json::json!({"data":[{"id":"late-model"}]}),
-                ))
+                .send(
+                    crate::model_catalog::parse(&serde_json::json!({"data":[{"id":"late-model"}]}))
+                        .map_err(Into::into),
+                )
                 .ok();
             assert!(manager.collect_catalog_with_credentials(&credentials));
             assert!(!manager.memory.catalogs.contains_key("strata"));
@@ -6057,7 +6076,7 @@ mod tests {
             });
             sender
                 .send(if variant == 0 {
-                    Err("mock network unavailable".into())
+                    Err(Text::from("mock network unavailable").into())
                 } else {
                     Ok(Vec::new())
                 })

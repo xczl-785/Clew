@@ -1354,7 +1354,7 @@ fn standalone_setup_probe_uses_real_bounded_model_exchange_and_never_follows_red
     );
     assert_eq!(
         c.call_with_env(probe(&saved["version"]), false, &env)["error"]["code"],
-        "probe_failed"
+        "model_access_http_307"
     );
     worker.join().unwrap();
     forbidden.set_nonblocking(true).unwrap();
@@ -1554,7 +1554,7 @@ fn explicit_sdk_catalog_populates_real_profiles_and_keeps_them_on_empty_failure_
     let redirect = forbidden.local_addr().unwrap();
     let fake_key = "fixture-catalog-key-never-show";
     let worker = std::thread::spawn(move || {
-        for phase in 0..4 {
+        for phase in 0..6 {
             let (mut stream, _) = remote.accept().unwrap();
             stream
                 .set_read_timeout(Some(Duration::from_secs(5)))
@@ -1592,6 +1592,13 @@ fn explicit_sdk_catalog_populates_real_profiles_and_keeps_them_on_empty_failure_
                     json!({"error":{"message":format!("private provider text {fake_key}")}})
                         .to_string(),
                 ),
+                3 => (
+                    "403 Forbidden",
+                    String::new(),
+                    json!({"error":{"message":format!("private provider text {fake_key}")}})
+                        .to_string(),
+                ),
+                4 => ("404 Not Found", String::new(), String::new()),
                 _ => (
                     "307 Temporary Redirect",
                     format!("Location: http://{redirect}/forbidden\r\n"),
@@ -1633,9 +1640,12 @@ fn explicit_sdk_catalog_populates_real_profiles_and_keeps_them_on_empty_failure_
     let empty_catalog = c.call_with_env(refresh(&hidden), true, &env);
     assert_eq!(empty_catalog["profiles"][0]["visible"], false);
     assert_eq!(fs::read(c.root.config_path()).unwrap(), bytes);
-    for _ in 0..2 {
+    for status in [401, 403, 404, 307] {
         let failed = c.call_with_env(refresh(&empty_catalog), true, &env);
-        assert_eq!(failed["services"][0]["catalogErrorCode"], "catalog_failed");
+        assert_eq!(
+            failed["services"][0]["catalogErrorCode"],
+            format!("model_access_http_{status}")
+        );
         assert_eq!(failed["services"][0]["connected"], true);
         assert_eq!(failed["profiles"][0]["id"], profile_id);
         assert!(!failed.to_string().contains(fake_key));
@@ -2149,4 +2159,132 @@ async fn mcp_resources_config_cli_and_probe_only_report_confirmed_declarations()
             assert_eq!(peer.accepted(), n, "saved mutations/list never reach MCP");
         }
     }
+}
+
+#[test]
+fn service_settings_save_reopen_and_credential_change_do_not_probe_remote() {
+    let c = Case::new();
+    let remote = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", remote.local_addr().unwrap());
+    let empty = c.call(json!({"op":"modelSettings"}), true);
+    let saved = c.call(json!({"op":"saveModelService","version":empty["version"],"draft":{"backend":"custom","baseUrl":endpoint,"auth":{"kind":"environment","variable":"SYNTHETIC_ONLY"}}}), true);
+    let id = &saved["savedServiceId"];
+    let env = [
+        ("SYNTHETIC_ONLY", "fake-key-one"),
+        ("SYNTHETIC_REPLACED", "fake-key-two"),
+    ];
+    let reopened = c.call_with_env(json!({"op":"modelSettings"}), true, &env);
+    assert_eq!(reopened["services"][0]["credentialStatus"], "unverified");
+    let changed = c.call_with_env(json!({"op":"saveModelService","version":reopened["version"],"draft":{"serviceId":id,"baseUrl":endpoint,"auth":{"kind":"environment","variable":"SYNTHETIC_REPLACED"}}}), true, &env);
+    let after = c.call_with_env(json!({"op":"modelSettings"}), true, &env);
+    assert_eq!(after["version"], changed["version"]);
+    assert!(after["services"][0]["catalogError"].is_null());
+    remote.set_nonblocking(true).unwrap();
+    assert_eq!(
+        remote.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    assert!(!c.root.threads_dir().exists());
+}
+
+#[test]
+fn custom_draft_probe_preserves_bounded_http_failures_without_payloads_or_writes() {
+    use std::{
+        io::{BufRead, BufReader, Read},
+        net::TcpListener,
+    };
+    let c = Case::new();
+    let remote = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", remote.local_addr().unwrap());
+    let worker = std::thread::spawn(move || {
+        for status in [401, 403, 404, 429] {
+            let (mut stream, _) = remote.accept().unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+                .unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert!(line.starts_with("POST /v1/chat/completions "));
+            let mut length = 0;
+            loop {
+                line.clear();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((key, value)) = line.split_once(':') {
+                    if key.eq_ignore_ascii_case("content-length") {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let body = serde_json::to_string(
+                &json!({"error":{"message":"PRIVATE_UPSTREAM_PAYLOAD sk-synthetic-canary"}}),
+            )
+            .unwrap();
+            write!(stream,"HTTP/1.1 {status} Rejected\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let state = c.call(json!({"op":"modelSettings"}), true);
+    for status in [401, 403, 404, 429] {
+        let result = c.call(json!({"op":"probeModelSetup","version":state["version"],"draft":{"backend":"custom","baseUrl":endpoint,"model":"synthetic","protocol":"chat_completions","auth":{"kind":"none"}}}), false);
+        assert_eq!(
+            result["error"]["code"],
+            format!("model_access_http_{status}")
+        );
+        assert!(!result.to_string().contains("PRIVATE_UPSTREAM_PAYLOAD"));
+        assert!(!result.to_string().contains("sk-synthetic-canary"));
+    }
+    worker.join().unwrap();
+    assert!(!c.root.config_path().exists());
+    assert!(!c.root.threads_dir().exists());
+}
+
+#[test]
+fn desktop_catalog_read_timeout_is_not_an_authentication_failure() {
+    use std::{
+        io::{BufRead, BufReader},
+        net::TcpListener,
+        time::Duration,
+    };
+    let c = Case::new();
+    let remote = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", remote.local_addr().unwrap());
+    let worker = std::thread::spawn(move || {
+        let (mut stream, _) = remote.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut reader = BufReader::new(&mut stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert!(line.starts_with("GET /v1/models "));
+        loop {
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+            if line == "\r\n" {
+                break;
+            }
+        }
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n"
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_secs(11));
+    });
+    let initial = c.call(json!({"op":"modelSettings"}), true);
+    let saved = c.call(json!({"op":"saveModelService","version":initial["version"],"draft":{"backend":"custom","baseUrl":endpoint,"auth":{"kind":"none"}}}), true);
+    let before = fs::read(c.root.config_path()).unwrap();
+    let result = c.call(json!({"op":"modelServiceAction","version":saved["version"],"serviceId":saved["savedServiceId"],"action":"refresh"}), true);
+    assert_eq!(
+        result["services"][0]["catalogErrorCode"],
+        "model_access_timeout"
+    );
+    assert_eq!(result["services"][0]["credentialStatus"], "not_required");
+    assert_eq!(fs::read(c.root.config_path()).unwrap(), before);
+    worker.join().unwrap();
 }
