@@ -197,9 +197,14 @@ pub(super) async fn sample(
     if let ModelAuth::Bearer(token) = auth {
         request = request.bearer_auth(token);
     }
-    let response = request.send().await.map_err(transport_error)?;
+    let mut response = request.send().await.map_err(transport_error)?;
     if !response.status().is_success() {
         let status = response.status();
+        if status == reqwest::StatusCode::TOO_MANY_REQUESTS
+            && let Some(error) = http_429_permanent_failure(&mut response).await
+        {
+            return Err(error);
+        }
         let kind = match status.as_u16() {
             401 | 403 => ModelErrorKind::Authentication,
             429 => ModelErrorKind::RateLimited,
@@ -305,7 +310,75 @@ fn protocol_error(error: responses_protocol::Error) -> ModelError {
             "Responses stream ended without response.completed",
         ),
         responses_protocol::Error::Invalid(message) => invalid(message),
+        responses_protocol::Error::ServiceFailure(failure) => {
+            use responses_protocol::ServiceFailure;
+            match failure {
+                ServiceFailure::RateLimited => ModelError::with_reason(
+                    ModelErrorKind::RateLimited,
+                    ModelErrorReason::ResponsesStreamRateLimit,
+                    "Responses service rate limited this stream",
+                ),
+                ServiceFailure::QuotaExhausted => quota_exhausted(),
+                ServiceFailure::Authentication => ModelError::with_reason(
+                    ModelErrorKind::Authentication,
+                    ModelErrorReason::ResponsesServiceFailure,
+                    "Responses service rejected authentication",
+                ),
+                ServiceFailure::Unknown => ModelError::with_reason(
+                    ModelErrorKind::Unavailable,
+                    ModelErrorReason::ResponsesServiceFailure,
+                    "Responses service ended this stream with an unclassified failure",
+                ),
+            }
+        }
     }
+}
+
+fn quota_exhausted() -> ModelError {
+    ModelError::with_reason(
+        ModelErrorKind::RequestRejected,
+        ModelErrorReason::ProviderQuotaExhausted,
+        "Responses service rejected the request because quota is exhausted",
+    )
+}
+
+pub(super) async fn http_429_permanent_failure(
+    response: &mut reqwest::Response,
+) -> Option<ModelError> {
+    use responses_protocol::ServiceFailure;
+    // A 429 remains a transport status. Only a bounded, structured error can
+    // refine it to a permanent rejection; never retain or expose the raw body.
+    let content_type = response.headers().get(reqwest::header::CONTENT_TYPE)?;
+    if !content_type
+        .to_str()
+        .ok()?
+        .split(';')
+        .next()?
+        .trim()
+        .eq_ignore_ascii_case("application/json")
+        || response
+            .content_length()
+            .is_some_and(|length| length > 16 * 1024)
+    {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if bytes.len() + chunk.len() > 16 * 1024 {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let body: Value = serde_json::from_slice(&bytes).ok()?;
+    let error = match ServiceFailure::from_error_object(body.get("error")?)? {
+        ServiceFailure::QuotaExhausted => quota_exhausted(),
+        ServiceFailure::Authentication => ModelError::new(
+            ModelErrorKind::Authentication,
+            "Responses service rejected authentication",
+        ),
+        ServiceFailure::RateLimited | ServiceFailure::Unknown => return None,
+    };
+    Some(error.with_facts(super::ModelFailureFacts::HttpStatus(429)))
 }
 
 // Application-only projection: preserve Off text/tool semantics, including

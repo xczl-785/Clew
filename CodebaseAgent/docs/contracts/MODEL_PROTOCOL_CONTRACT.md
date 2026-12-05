@@ -89,6 +89,7 @@ Go复用公共Responses终态、完整原生状态和工具批次准入，回放
 - profile显式选择`responses`，发送完整本地History、instructions和函数工具；function_call_output使用原call_id。请求使用`store=false`，不依赖previous_response_id或服务端会话。
 - 仅接受`response.completed`且status为completed、error/incomplete_details均缺省或为null的完整output；终态output是权威结果，已收到的增量身份、参数和正文必须与其一致。完整终态中的所有工具调用都必须保留。
 - EOF、failed、incomplete、重复调用ID、畸形参数或矛盾增量明确失败，不提交部分批次。
+- 普通 SDK/Custom Responses 的 2xx 流内 `error`、`response.failed` 以结构化错误对象识别临时限流、硬配额和身份拒绝。格式正确但无法识别的服务错误非解析失败且不自动重试。坏 JSON、非法结构及无成功终态仍不接受；`response.incomplete` 不当作限流。HTTP 429 独立记录状态；若有界 JSON 明确给出硬配额或身份拒绝，不按临时 429 重试。诊断与回执都不传递原始供应商报文。
 - ResponsesOff模式支持关闭思考的assistant/output_text和function_call，发送reasoning.effort=none；refusal、reasoning项、签名及加密状态明确拒绝，不能在当前History中无损保存的状态不隐式丢弃。不请求summary/include等可选能力。
 
 协议选择不自动探测或回退；普通API与Custom Responses的Native思考状态遵循上文接入及下文有序状态准入。

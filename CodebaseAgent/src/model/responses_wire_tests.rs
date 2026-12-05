@@ -446,3 +446,422 @@ async fn process_reply_off_preserves_early_commentary_when_terminal_omits_phase(
     assert_eq!(reply, ModelResponse::final_text("answer"));
     assert_eq!(state.process_messages, ["checking"]);
 }
+
+fn stream_limit() -> String {
+    sse(
+        json!({"type":"error","error":{"code":"rate_limit_exceeded","message":"PRIVATE upstream detail"}}),
+    )
+}
+
+#[tokio::test]
+async fn responses_terminal_errors_use_structured_facts_and_do_not_leak() {
+    use crate::{ModelErrorKind as Kind, ModelErrorReason as Reason, ModelFailureFacts};
+    for (status, body, expected_kind, expected_reason, retry) in [
+        (
+            200,
+            stream_limit(),
+            Kind::RateLimited,
+            Some(Reason::ResponsesStreamRateLimit),
+            true,
+        ),
+        (
+            200,
+            sse(json!({"type":"error","code":"slow_down","message":"PRIVATE"})),
+            Kind::RateLimited,
+            Some(Reason::ResponsesStreamRateLimit),
+            true,
+        ),
+        (
+            200,
+            sse(
+                json!({"type":"response.failed","response":{"status":"failed","error":{"code":"rate_limit_exceeded","message":"PRIVATE"}}}),
+            ),
+            Kind::RateLimited,
+            Some(Reason::ResponsesStreamRateLimit),
+            true,
+        ),
+        (
+            200,
+            sse(
+                json!({"type":"response.failed","response":{"status":"failed","error":{"code":"insufficient_quota","type":"rate_limit_error","message":"PRIVATE"}}}),
+            ),
+            Kind::RequestRejected,
+            Some(Reason::ProviderQuotaExhausted),
+            false,
+        ),
+        (
+            429,
+            json!({"error":{"type":"insufficient_quota","message":"PRIVATE"}}).to_string(),
+            Kind::RequestRejected,
+            Some(Reason::ProviderQuotaExhausted),
+            false,
+        ),
+        (
+            429,
+            json!({"error":{"code":"rate_limit_exceeded","message":"PRIVATE"}}).to_string(),
+            Kind::RateLimited,
+            None,
+            true,
+        ),
+        (
+            200,
+            sse(json!({"type":"error","error":{"code":"invalid_api_key","message":"PRIVATE"}})),
+            Kind::Authentication,
+            Some(Reason::ResponsesServiceFailure),
+            false,
+        ),
+        (
+            200,
+            sse(
+                json!({"type":"error","error":{"code":"UNKNOWN_PRIVATE","message":"PRIVATE rate_limit_exceeded"}}),
+            ),
+            Kind::Unavailable,
+            Some(Reason::ResponsesServiceFailure),
+            false,
+        ),
+        (
+            200,
+            "data: {broken}\n\n".to_owned(),
+            Kind::InvalidResponse,
+            Some(Reason::ProviderResponseParse),
+            false,
+        ),
+        (
+            200,
+            sse(json!({"type":"error","error":"rate_limit_exceeded"})),
+            Kind::InvalidResponse,
+            Some(Reason::ProviderResponseParse),
+            false,
+        ),
+        (
+            200,
+            sse(json!({"type":"response.created","response":{"id":"real"}}))
+                + &sse(
+                    json!({"type":"response.failed","response":{"id":"different","error":{"code":"rate_limit_exceeded"}}}),
+                ),
+            Kind::InvalidResponse,
+            Some(Reason::ProviderResponseParse),
+            false,
+        ),
+    ] {
+        if status == 429 {
+            let (url, worker) = super::configured::wire_tests::mock_json(body.clone(), status);
+            let error = loopback_sdk(url).sample(request()).await.unwrap_err();
+            worker.join().unwrap();
+            assert_eq!(error.kind(), expected_kind);
+            assert_eq!(error.reason(), expected_reason);
+            assert_eq!(error.facts(), Some(ModelFailureFacts::HttpStatus(429)));
+            assert_eq!(error.is_retryable(), retry);
+            assert!(!format!("{error:?}").contains("PRIVATE"));
+        }
+        let (url, worker) = if status == 429 {
+            super::configured::wire_tests::mock_json(body, status)
+        } else {
+            mock(body, status)
+        };
+        let error = model(url, ModelAuth::None)
+            .sample(request())
+            .await
+            .unwrap_err();
+        worker.join().unwrap();
+        assert_eq!(error.kind(), expected_kind, "{error:?}");
+        assert_eq!(error.reason(), expected_reason);
+        assert_eq!(error.is_retryable(), retry);
+        assert_eq!(
+            error.facts(),
+            (status == 429).then_some(ModelFailureFacts::HttpStatus(429))
+        );
+        assert!(!format!("{error:?}").contains("PRIVATE"));
+    }
+}
+
+fn loopback_sdk(url: String) -> crate::ProductionModel {
+    let config = ConfiguredModelConfig::new(
+        "gpt-5.4",
+        url,
+        ModelAuth::Bearer("synthetic-key".into()),
+        Duration::from_secs(2),
+        Duration::from_secs(3),
+        512,
+        json!({}),
+    )
+    .unwrap()
+    .with_protocol(ModelProtocol::Responses)
+    .with_reasoning(crate::ReasoningOptions {
+        dialect: None,
+        policy: crate::ReasoningPolicy::ServiceDefault,
+    })
+    .unwrap();
+    crate::ProductionModel::new(crate::ProductionModelConfig::Sdk(
+        crate::SdkModelConfig::new(crate::SdkProvider::OpenAI, config).unwrap(),
+    ))
+}
+
+fn retrying_agent<M: Model + Send>(
+    model: M,
+    id: crate::SessionIdentity,
+    repo: crate::RepositoryBinding,
+    store: crate::JsonlThreadStore,
+    delay: Duration,
+    deadline: Duration,
+) -> crate::Agent<M, crate::ToolRegistry> {
+    crate::Agent::with_tool_executor(
+        model,
+        crate::ToolRegistry::new(repo),
+        crate::AgentLimits::new(1, 1024 * 1024).unwrap(),
+        id,
+    )
+    .with_thread_store(store)
+    .unwrap()
+    .with_model_request_timing(
+        crate::ModelRequestTiming::new(Duration::from_millis(100), deadline).unwrap(),
+    )
+    .with_model_retry_policy(crate::ModelRetryPolicy::new(3, delay).unwrap())
+    .unwrap()
+}
+
+fn read_call(id: &str) -> Value {
+    json!({"id":id,"type":"function_call","status":"completed","call_id":id,"name":"read_file",
+        "arguments":r#"{"path":"main.rs","start_line":1,"end_line":1}"#})
+}
+
+fn fixture() -> (
+    tempfile::TempDir,
+    crate::RepositoryBinding,
+    crate::JsonlThreadStore,
+) {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::create_dir(temp.path().join("repo")).unwrap();
+    std::fs::write(temp.path().join("repo/main.rs"), "fn main() {}\n").unwrap();
+    let repo = crate::RepositoryBinding::new(temp.path().join("repo")).unwrap();
+    let store =
+        crate::JsonlThreadStore::create(temp.path().join("thread.jsonl"), "child", &repo).unwrap();
+    (temp, repo, store)
+}
+
+#[tokio::test]
+async fn sdk_stream_rate_limit_retries_only_the_current_sample_and_never_replays_tools() {
+    use super::configured::wire_tests::mock_sse_sequence;
+    use crate::TraceEvent;
+    let (temp, repo, store) = fixture();
+    let (url, worker) = mock_sse_sequence(vec![
+        completed(json!([read_call("committed-read")])),
+        sse(
+            json!({"type":"response.output_item.done","output_index":0,"item":read_call("unaccepted-read")}),
+        ) + &stream_limit(),
+        completed(
+            json!([{"id":"message","type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]),
+        ),
+    ]);
+    let mut agent = retrying_agent(
+        loopback_sdk(url),
+        crate::SessionIdentity::new("child", "session").unwrap(),
+        repo,
+        store,
+        Duration::from_millis(5),
+        Duration::from_secs(4),
+    );
+    assert_eq!(
+        agent.run_turn("read main.rs").await.unwrap().content(),
+        "done"
+    );
+    let requests = worker.join().unwrap();
+    assert_eq!(requests[1].1, requests[2].1);
+    let records = agent.trace_records();
+    assert!(
+        records
+            .iter()
+            .any(|r| r.step_id().is_some_and(|s| s.value() == 2)
+                && matches!(r.event(), TraceEvent::ModelRetryStarted { attempt: 2 }))
+    );
+    assert_eq!(
+        records
+            .iter()
+            .filter(|r| matches!(r.event(), TraceEvent::ToolStarted { .. }))
+            .count(),
+        1
+    );
+    let log = std::fs::read_to_string(temp.path().join("thread.jsonl")).unwrap();
+    assert_eq!(log.matches(r#""event":"function_call_output""#).count(), 1);
+    assert!(!log.contains("unaccepted-read"));
+    assert!(!log.contains("PRIVATE"));
+}
+
+#[tokio::test]
+async fn rate_limit_exhaustion_reports_real_child_watermark_and_safe_category_to_parent() {
+    use super::configured::wire_tests::mock_sse_sequence;
+    let (temp, repo, store) = fixture();
+    let (url, worker) = mock_sse_sequence(vec![
+        completed(json!([read_call("committed-read")])),
+        stream_limit(),
+        stream_limit(),
+        stream_limit(),
+    ]);
+    let mut parent =
+        crate::subagents::SubagentRuntime::new("parent", 1, crate::ToolExecutionRuntime::new(2));
+    parent
+        .create(
+            "work",
+            crate::SessionIdentity::new("child", "session").unwrap(),
+            crate::TurnInput::new("initial", "read main.rs").unwrap(),
+            |id| {
+                Ok(retrying_agent(
+                    model(url, ModelAuth::None),
+                    id,
+                    repo,
+                    store,
+                    Duration::from_millis(5),
+                    Duration::from_secs(4),
+                ))
+            },
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), parent.wait_for_turn("child"))
+        .await
+        .unwrap()
+        .unwrap();
+    let requests = worker.join().unwrap();
+    assert!(requests[1..].windows(2).all(|p| p[0].1 == p[1].1));
+    let notices = parent.parent_inbox().unrecorded();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].source.turn_id, Some(1));
+    assert_eq!(
+        serde_json::from_str::<Value>(&notices[0].content).unwrap(),
+        json!({"status":"failed","error_code":"model_rate_limited","last_persisted_tool_step":1})
+    );
+    let (url, parent_request) = mock(
+        completed(
+            json!([{"id":"parent-reply","type":"message","role":"assistant",
+            "content":[{"type":"output_text","text":"read child status"}]}]),
+        ),
+        200,
+    );
+    let mut parent_agent = crate::Agent::new(
+        model(url, ModelAuth::None),
+        crate::AgentLimits::new(1, 1024 * 1024).unwrap(),
+        crate::SessionIdentity::new("parent", "root-session").unwrap(),
+    )
+    .with_collaboration_inbox(parent.parent_inbox());
+    parent_agent.run_turn("check delegated work").await.unwrap();
+    let (_, parent_wire) = parent_request.join().unwrap();
+    let input = parent_wire["input"].to_string();
+    assert!(input.contains("model_rate_limited") && input.contains("last_persisted_tool_step"));
+    assert!(!input.contains("PRIVATE") && !input.contains("fn main()"));
+    parent.shutdown().await;
+    let log = std::fs::read_to_string(temp.path().join("thread.jsonl")).unwrap();
+    assert_eq!(log.matches(r#""event":"function_call_output""#).count(), 1);
+    assert_eq!(log.matches(r#""event":"turn_failed""#).count(), 1);
+    assert!(!log.contains("PRIVATE"));
+}
+
+#[tokio::test]
+async fn stream_limit_backoff_respects_stop_and_request_deadline() {
+    use crate::{
+        ModelErrorKind, ObservationDeliveryError, RunObservation, RunObserver, TraceEvent,
+        TurnCancellation, TurnError,
+    };
+    struct CancelOnceScheduled(TurnCancellation);
+    impl RunObserver for CancelOnceScheduled {
+        fn observe(
+            &mut self,
+            observation: &RunObservation,
+        ) -> Result<(), ObservationDeliveryError> {
+            if matches!(observation, RunObservation::Trace(trace)
+                if matches!(trace.event(), TraceEvent::ModelRetryScheduled { .. }))
+            {
+                self.0.cancel();
+            }
+            Ok(())
+        }
+    }
+    for stop in [true, false] {
+        let (_temp, repo, store) = fixture();
+        let (url, worker) = mock(stream_limit(), 200);
+        let cancellation = TurnCancellation::new();
+        let mut agent = retrying_agent(
+            model(url, ModelAuth::None),
+            crate::SessionIdentity::new("child", "session").unwrap(),
+            repo,
+            store,
+            Duration::from_secs(2),
+            Duration::from_millis(600),
+        );
+        if stop {
+            agent = agent.with_run_observer(CancelOnceScheduled(cancellation.clone()));
+        }
+        let result = agent
+            .run_turn_with_cancellation("read main.rs", &cancellation)
+            .await;
+        worker.join().unwrap();
+        if stop {
+            assert!(matches!(result, Err(TurnError::Cancelled)), "{result:?}");
+        } else {
+            assert!(
+                matches!(
+                    result,
+                    Err(TurnError::Model {
+                        kind: ModelErrorKind::DeadlineExceeded,
+                        ..
+                    })
+                ),
+                "{result:?}"
+            );
+        }
+        assert!(
+            agent
+                .trace_records()
+                .iter()
+                .any(|r| matches!(r.event(), TraceEvent::ModelRetryScheduled { .. }))
+        );
+        assert!(
+            !agent
+                .trace_records()
+                .iter()
+                .any(|r| matches!(r.event(), TraceEvent::ModelRetryStarted { .. }))
+        );
+    }
+}
+
+#[tokio::test]
+async fn permanent_or_malformed_sse_stops_after_the_first_model_attempt() {
+    use crate::{ModelErrorKind, TraceEvent, TurnError};
+    for (body, kind) in [
+        (
+            sse(json!({"type":"error","code":"insufficient_quota"})),
+            ModelErrorKind::RequestRejected,
+        ),
+        (
+            sse(json!({"type":"error","code":"invalid_api_key"})),
+            ModelErrorKind::Authentication,
+        ),
+        (
+            sse(json!({"type":"error","code":"unknown_provider_error"})),
+            ModelErrorKind::Unavailable,
+        ),
+        (
+            "data: {invalid}\n\n".to_owned(),
+            ModelErrorKind::InvalidResponse,
+        ),
+    ] {
+        let (_temp, repo, store) = fixture();
+        let (url, worker) = mock(body, 200);
+        let mut agent = retrying_agent(
+            model(url, ModelAuth::None),
+            crate::SessionIdentity::new("child", "session").unwrap(),
+            repo,
+            store,
+            Duration::from_millis(5),
+            Duration::from_secs(4),
+        );
+        assert!(matches!(agent.run_turn("read main.rs").await,
+            Err(TurnError::Model { kind: actual, .. }) if actual == kind));
+        worker.join().unwrap();
+        assert!(
+            !agent
+                .trace_records()
+                .iter()
+                .any(|r| matches!(r.event(), TraceEvent::ModelRetryScheduled { .. }))
+        );
+    }
+}
