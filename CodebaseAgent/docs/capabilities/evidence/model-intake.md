@@ -18,7 +18,7 @@ npm --prefix desktop run build
 
 | 证据 | 验证边界 |
 | --- | --- |
-| `same_sdk_endpoint_and_slug_keep_catalog_sampling_and_detach_scoped_to_instance` | 真 app-server 两个新建同名 SDK 接入、同一地址、同一 slug、两份合成 Key。真实目录和模型请求分别收到预期认证并回正确结果。仅断开 A，B 的配置、模型、选择与历史文件字节保持；再次启动 sidecar 后结果不变。 |
+| `same_sdk_endpoint_and_slug_keep_catalog_sampling_and_detach_scoped_to_instance` | 真 app-server 两个新建同名 SDK 接入、同一地址、同一 slug、两份合成 Key。真实目录和模型请求分别收到预期认证并回正确结果。A 的真实请求仍在等回包时，由独立进程断开 A；历史文件在提交瞬间逐字节不变，冻结的 A 仍完成。之后显式选择 B 可正常请求其独立配置和模型；再次启动 sidecar 后精确移除结果不变。 |
 | `custom_catalog_returns_candidates_without_saving_or_choosing_and_cannot_revive_deleted_service` | 先保存零模型连接，再查询真实回环目录，返回候选但不写配置或默认；明确添加后才持久模型。第二个进程在目录请求返回前断开，迟到结果不能恢复服务、模型或缓存。 |
 | `model_management::tests` | SDK、Custom、账号本地绑定精确移除；账号共享授权不被撤销，配置版本与异步接纳分别核对；偏好、目录、既有配置与后续轮读取回归。 |
 | `tui::provider_configuration::tests` | 无窗口 TestBackend 验证按键和绘制，包括 Custom 名只读、编辑后才保存、目录候选属于当前接入、已配置模型不覆盖、退出仅取消所属查询、Enter 进入未保存草稿且不改默认。 |

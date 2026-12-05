@@ -1681,7 +1681,10 @@ async fn same_sdk_endpoint_and_slug_keep_catalog_sampling_and_detach_scoped_to_i
         ("CBA_INTAKE_FIXTURE_A", "synthetic-intake-A"),
         ("CBA_INTAKE_FIXTURE_B", "synthetic-intake-B"),
     ];
+    let (hold_a, a_in_flight) = tokio::sync::oneshot::channel();
+    let (release_a, resume_a) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
+        let mut hold_a = Some(hold_a);
         for (method, key, label) in [
             ("GET", env[0].1, "A"),
             ("GET", env[1].1, "B"),
@@ -1741,6 +1744,10 @@ async fn same_sdk_endpoint_and_slug_keep_catalog_sampling_and_detach_scoped_to_i
                 )
             };
             drop(request);
+            if method == "POST" && label == "A" {
+                hold_a.take().unwrap().send(()).unwrap();
+                resume_a.recv_timeout(Duration::from_secs(12)).unwrap();
+            }
             write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
         }
     });
@@ -1820,13 +1827,18 @@ async fn same_sdk_endpoint_and_slug_keep_catalog_sampling_and_detach_scoped_to_i
         .request(Wire::HelloIdentity { version: VERSION })
         .await
         .unwrap();
-    let mut thread = None;
+    let mut a_in_flight = Some(a_in_flight);
+    let mut detached = None;
     for label in ["A", "B"] {
         if label == "B" {
             client
                 .request(Wire::SelectModel {
                     profile: b_model["id"].as_str().unwrap().to_owned(),
-                    revision: both["version"].as_str().unwrap().to_owned(),
+                    revision: detached
+                        .as_ref()
+                        .and_then(|result: &Value| result["version"].as_str())
+                        .unwrap()
+                        .to_owned(),
                     reasoning: None,
                 })
                 .await
@@ -1841,14 +1853,37 @@ async fn same_sdk_endpoint_and_slug_keep_catalog_sampling_and_detach_scoped_to_i
             })
             .await
             .unwrap();
+        if label == "A" {
+            tokio::time::timeout(Duration::from_secs(10), a_in_flight.take().unwrap())
+                .await
+                .expect("first scoped model should have reached the loopback")
+                .unwrap();
+            let history_path = fs::read_dir(c.cat().workspace_dir())
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| {
+                    path.extension()
+                        .is_some_and(|extension| extension == "jsonl")
+                })
+                .expect("active thread has already persisted its input");
+            let original = fs::read(&history_path).unwrap();
+            detached = Some(c.call_with_env(
+                json!({
+                    "op":"modelServiceAction","version":both["version"],"serviceId":a_service,"action":"disconnect"
+                }),
+                true,
+                &env,
+            ));
+            // A is already in a frozen turn. The detach must neither rewrite its
+            // history nor cancel its admitted request; B is chosen only next.
+            assert_eq!(fs::read(&history_path).unwrap(), original);
+            release_a.send(()).unwrap();
+        }
         tokio::time::timeout(Duration::from_secs(15), async {
             let mut saw_answer = false;
             loop {
                 let event = client.next_event().await.expect("real sidecar event");
                 if let Frame::Event { event, .. } = event {
-                    if let Some(id) = event["thread"].as_str() {
-                        thread = Some(id.to_owned());
-                    }
                     saw_answer |= event["content"] == format!("fixture answer {label}");
                     if event["type"] == "turn_result" {
                         assert_eq!(event["outcome"], "completed");
@@ -1862,14 +1897,7 @@ async fn same_sdk_endpoint_and_slug_keep_catalog_sampling_and_detach_scoped_to_i
         .unwrap();
     }
     worker.join().unwrap();
-    let history_path = c
-        .cat()
-        .workspace_dir()
-        .join(format!("{}.jsonl", thread.unwrap()));
-    let original_history = fs::read(&history_path).unwrap();
-    let detached = c.call_with_env(json!({
-        "op":"modelServiceAction","version":both["version"],"serviceId":a_service,"action":"disconnect"
-    }), true, &env);
+    let detached = detached.unwrap();
     assert!(
         detached["profiles"]
             .as_array()
@@ -1885,7 +1913,6 @@ async fn same_sdk_endpoint_and_slug_keep_catalog_sampling_and_detach_scoped_to_i
             .any(|r| r["id"] == b_model["id"])
     );
     assert!(detached["defaultProfile"].is_null());
-    assert_eq!(fs::read(&history_path).unwrap(), original_history);
     let reloaded = c.call_with_env(json!({"op":"modelSettings"}), true, &env);
     assert_eq!(reloaded["version"], detached["version"]);
     assert_eq!(reloaded["profiles"], detached["profiles"]);
