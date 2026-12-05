@@ -2939,6 +2939,7 @@ mod tests {
 
     #[tokio::test]
     async fn vertex_key_tui_save_runs_the_common_catalog_job_and_keeps_default() {
+        use std::time::Duration;
         let fixture = Fixture::new(Some(include_str!("../config.example.json")));
         let mut manager = fixture.management();
         let credentials = FakeCredentials::default();
@@ -2981,8 +2982,10 @@ mod tests {
         );
         assert_eq!(manager.document().unwrap().models.default_profile, before);
         let reloaded = fixture.management();
-        assert!(reloaded.document().unwrap().models.profiles
-            == manager.document().unwrap().models.profiles);
+        assert!(
+            reloaded.document().unwrap().models.profiles
+                == manager.document().unwrap().models.profiles
+        );
         assert!(
             reloaded.memory.catalogs[&id]
                 .updated_at_unix_seconds
