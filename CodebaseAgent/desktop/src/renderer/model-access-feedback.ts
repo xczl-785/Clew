@@ -11,6 +11,22 @@ export function modelAccessFeedback(
         : "HTTP 404：未找到请求资源，请核对 API 端点、协议和模型 ID。",
     );
   const messages: Record<string, string> = {
+    google_catalog_unavailable:
+      "Google 模型目录暂不可用。已保存的模型仍保留，可稍后重试或手动添加模型 ID。",
+    google_authentication:
+      "Google 未接受当前凭据。请检查此接入的密钥或标准 ADC。",
+    google_permission: "Google 拒绝资源访问。请核对此项目的 IAM 与访问范围。",
+    google_api_disabled:
+      "当前 Google 项目尚未启用所需 API。请核对此接入的项目。",
+    google_project_or_billing:
+      "Google 项目或计费资格不满足请求。请核对该项目。",
+    google_model_or_location:
+      "Google 未找到所选模型或位置。请核对模型 ID 与位置。",
+    google_rate_limited: "Google 暂时限制了请求或可用资源，请稍后重试。",
+    google_invalid_request:
+      "Google 未接受请求格式。可能涉及协议或签名续接，不应盲目更换凭据。",
+    google_blocked: "Google 未提供可接受的回复。请检查输入。",
+    google_incomplete: "Google 回复未完整结束，本次未完成。",
     model_access_failed:
       "本次连接检查未完成，请核对 API 端点、协议、模型 ID 和凭据后重试。",
     model_access_http_401: "HTTP 401：认证失败，请核对密钥与 API 端点。",

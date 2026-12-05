@@ -86,6 +86,12 @@ fn request_body_with_images(
     include_mcp_images: bool,
     include_user_images: bool,
 ) -> Result<Value, ModelError> {
+    if config.protocol == ModelProtocol::GeminiGenerateContent {
+        return Err(ModelError::new(
+            ModelErrorKind::RequestRejected,
+            "Gemini requires its dedicated transport",
+        ));
+    }
     let name = genai::ModelName::from(config.model_name.as_str());
     let (_, name) = name.namespace_and_name();
     let (suffix_effort, parsed_name) = genai::chat::ReasoningEffort::from_model_name(name);
@@ -112,6 +118,7 @@ fn request_body_with_images(
             include_mcp_images,
             include_user_images,
         )?,
+        ModelProtocol::GeminiGenerateContent => unreachable!("checked transport"),
     };
     match config.protocol {
         ModelProtocol::ChatCompletions => {
@@ -163,6 +170,7 @@ fn request_body_with_images(
                 }
             }
         }
+        ModelProtocol::GeminiGenerateContent => unreachable!("checked transport"),
     }
     Ok(body)
 }

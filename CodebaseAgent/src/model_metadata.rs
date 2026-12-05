@@ -8,10 +8,10 @@ pub(crate) use crate::model_facts::{Evidence, ModelMetadata, Support};
 use codebase_agent::i18n::{Text, messages};
 impl ModelMetadata {
     fn protocol(&self, protocol: &str) -> &Evidence {
-        if protocol == "responses" {
-            &self.responses
-        } else {
-            &self.chat
+        match protocol {
+            "responses" => &self.responses,
+            "gemini_generate_content" => &self.gemini,
+            _ => &self.chat,
         }
     }
     #[cfg(test)]
@@ -51,10 +51,10 @@ impl ModelMetadata {
             (&self.tools, messages::catalog_feature_tools()),
             (
                 self.protocol(protocol),
-                if protocol == "responses" {
-                    messages::catalog_feature_responses()
-                } else {
-                    messages::catalog_feature_chat()
+                match protocol {
+                    "responses" => messages::catalog_feature_responses(),
+                    "gemini_generate_content" => messages::catalog_feature_gemini(),
+                    _ => messages::catalog_feature_chat(),
                 },
             ),
         ]

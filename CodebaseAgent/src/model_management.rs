@@ -499,7 +499,10 @@ impl ModelManagement {
         let document = self.accepted.as_ref().unwrap();
         let profile = &document.models.profiles[id];
         let service = &document.models.services[&profile.service];
-        if service.backend.provider().is_some() && matches!(service.auth, Authentication::None) {
+        if (service.backend.provider().is_some()
+            || service.backend == crate::app_config::ServiceBackend::GeminiDeveloper)
+            && matches!(service.auth, Authentication::None)
+        {
             return Err(messages::config_sdk_key(&profile.service).into());
         }
         Ok(())
@@ -818,10 +821,13 @@ impl ModelManagement {
                     None => Some(messages::management_account_checking().into()),
                 }
             }
-            Authentication::None if service.backend.provider().is_some() => {
+            Authentication::None
+                if service.backend.provider().is_some()
+                    || service.backend == crate::app_config::ServiceBackend::GeminiDeveloper =>
+            {
                 Some(messages::config_sdk_key(service.backend.label()).into())
             }
-            Authentication::None => None,
+            Authentication::None | Authentication::GoogleAdc => None,
             Authentication::BearerEnv { variable } => std::env::var(variable)
                 .ok()
                 .filter(|key| !key.trim().is_empty())
@@ -1149,6 +1155,12 @@ impl ModelManagement {
                 Ok(Effect::ProviderSaved)
             }
             Command::ProbeProvider { edit, revision } => {
+                if edit.service.service.backend.is_google() {
+                    return Err(ManagementError::failure(
+                        ManagementErrorKind::InvalidConfiguration,
+                        "Use a normal request for Google native models; saving does not run a generation probe",
+                    ));
+                }
                 if edit.service.service.backend == crate::app_config::ServiceBackend::ChatgptSiwc {
                     return Err(ManagementError::failure(
                         ManagementErrorKind::InvalidConfiguration,
@@ -1953,6 +1965,15 @@ impl ModelManagement {
         actual: Option<&crate::model_catalog::CatalogModel>,
     ) -> CapabilityView {
         use crate::model_metadata::Support;
+        if service.backend.is_google() {
+            return CapabilityView {
+                available: false,
+                levels: Vec::new(),
+                default_level: None,
+                source: "Google native thinking controls are not exposed in this version".into(),
+                note: None,
+            };
+        }
         let model = &profile.model;
         let metadata = crate::model_metadata::project(service, model, actual);
         let mut view = CapabilityView {
@@ -2260,6 +2281,7 @@ impl ModelManagement {
                 auth,
                 extra_body: serde_json::json!({}),
                 reasoning: None,
+                vertex: None,
             },
         );
         self.save_document(&document).map_err(|message| {
@@ -2323,6 +2345,23 @@ impl ModelManagement {
     }
 
     fn validate_provider_target(&self, edit: &ProviderEdit) -> Result<(), ManagementError> {
+        if let Some(id) = &edit.service.id {
+            let document = self.document().map_err(|_| {
+                ManagementError::failure(
+                    ManagementErrorKind::InvalidConfiguration,
+                    messages::management_file_invalid(),
+                )
+            })?;
+            if let Some(old) = document.models.services.get(id)
+                && (old.backend.is_google() || edit.service.service.backend.is_google())
+                && old.backend != edit.service.service.backend
+            {
+                return Err(ManagementError::failure(
+                    ManagementErrorKind::InvalidConfiguration,
+                    "A Google native service cannot be changed to another provider; create a separate service",
+                ));
+            }
+        }
         if let Some((Some(profile_id), _)) = &edit.model {
             let document = self.document().map_err(|_| {
                 ManagementError::failure(
@@ -2354,7 +2393,9 @@ impl ModelManagement {
                 messages::management_key_local(),
             ));
         }
-        if edit.model.is_some() != edit.service.service.backend.is_custom() {
+        if !edit.service.service.backend.is_google()
+            && edit.model.is_some() != edit.service.service.backend.is_custom()
+        {
             return Err(ManagementError::failure(
                 ManagementErrorKind::InvalidConfiguration,
                 messages::management_custom_model(),
@@ -2525,6 +2566,8 @@ impl ModelManagement {
             let protocol = settings.backend.provider().map_or(
                 if settings.backend == crate::app_config::ServiceBackend::ChatgptSiwc {
                     codebase_agent::ModelProtocol::Responses
+                } else if settings.backend.is_google() {
+                    codebase_agent::ModelProtocol::GeminiGenerateContent
                 } else {
                     codebase_agent::ModelProtocol::ChatCompletions
                 },
@@ -2550,6 +2593,7 @@ impl ModelManagement {
             let protocol = match protocol {
                 codebase_agent::ModelProtocol::Responses => "responses",
                 codebase_agent::ModelProtocol::ChatCompletions => "chat_completions",
+                codebase_agent::ModelProtocol::GeminiGenerateContent => "gemini_generate_content",
             };
             if crate::model_metadata::project(
                 &document.models.services[service],
@@ -2602,6 +2646,8 @@ impl ModelManagement {
                         | crate::app_config::ServiceBackend::KimiSdk
                         | crate::app_config::ServiceBackend::GlmSdk
                         | crate::app_config::ServiceBackend::MinimaxSdk
+                        | crate::app_config::ServiceBackend::GeminiDeveloper
+                        | crate::app_config::ServiceBackend::GoogleVertex
                 ) {
                     codebase_agent::ReasoningPolicy::ServiceDefault
                 } else {
@@ -2659,6 +2705,97 @@ fn fresh_id<'a>(prefix: &str, ids: impl Iterator<Item = &'a String>) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn google_service_save_is_local_and_never_launches_catalog_or_probe() {
+        let fixture = Fixture::new(Some("{}"));
+        let mut manager = fixture.management();
+        let credentials = FakeCredentials::default();
+        let service = ServiceSettings {
+            display_name: Some("Gemini".into()),
+            visible: true,
+            backend: crate::app_config::ServiceBackend::GeminiDeveloper,
+            base_url: String::new(),
+            auth: Authentication::LocalCredential {
+                reference: "pending".into(),
+            },
+            extra_body: serde_json::json!({}),
+            reasoning: None,
+            vertex: None,
+        };
+        manager
+            .execute_with_credentials(
+                Command::SaveProvider(Box::new(ProviderEdit {
+                    service: ServiceEdit {
+                        expected_version: manager.snapshot.version(),
+                        id: None,
+                        service,
+                        secret: Some("fixture-only".into()),
+                        confirm_shared: false,
+                    },
+                    model: None,
+                })),
+                &credentials,
+            )
+            .unwrap();
+        assert!(manager.catalog_job.is_none() && manager.background_catalogs.is_empty());
+        assert!(manager.draft_probe.is_none());
+        let doc = manager.document().unwrap();
+        assert_eq!(doc.models.services.len(), 1);
+        assert!(doc.models.profiles.is_empty() && doc.models.default_profile.is_none());
+        assert_eq!(credentials.0.borrow().len(), 1);
+        let service_id = doc.models.services.keys().next().unwrap().clone();
+        let mut wrong_provider = doc.models.services[&service_id].clone();
+        wrong_provider.backend = crate::app_config::ServiceBackend::OpenaiSdk;
+        assert!(
+            manager
+                .execute_with_credentials(
+                    Command::SaveProvider(Box::new(ProviderEdit {
+                        service: ServiceEdit {
+                            expected_version: manager.snapshot.version(),
+                            id: Some(service_id.clone()),
+                            service: wrong_provider,
+                            secret: None,
+                            confirm_shared: true
+                        },
+                        model: None
+                    })),
+                    &credentials
+                )
+                .is_err()
+        );
+        assert!(
+            manager.document().unwrap().models.services[&service_id].backend
+                == crate::app_config::ServiceBackend::GeminiDeveloper
+        );
+        let template: ConfigFile =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        let mut profile = template.models.profiles["strata"].clone();
+        profile.service = service_id.clone();
+        profile.model = "gemini-3.8-flash".into();
+        profile.protocol = "gemini_generate_content".into();
+        profile.reasoning = codebase_agent::ReasoningPolicy::ServiceDefault;
+        manager
+            .execute_with_credentials(
+                Command::SaveProvider(Box::new(ProviderEdit {
+                    service: ServiceEdit {
+                        expected_version: manager.snapshot.version(),
+                        id: Some(service_id.clone()),
+                        service: doc.models.services[&service_id].clone(),
+                        secret: None,
+                        confirm_shared: false,
+                    },
+                    model: Some((None, profile)),
+                })),
+                &credentials,
+            )
+            .unwrap();
+        assert!(manager.catalog_job.is_none() && manager.background_catalogs.is_empty());
+        assert_eq!(manager.document().unwrap().models.profiles.len(), 1);
+        assert!(manager.document().unwrap().models.default_profile.is_none());
+        let cold = fixture.management();
+        assert_eq!(cold.document().unwrap().models.services.len(), 1);
+    }
     #[test]
     fn local_sdk_detach_removes_only_target_profiles_and_preserves_shared_credential() {
         let mut document: ConfigFile =

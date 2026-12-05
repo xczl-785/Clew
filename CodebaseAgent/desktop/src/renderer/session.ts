@@ -84,6 +84,7 @@ export type Live = {
   outcome: string;
   /** Read-only terminal facts; not saved or used to dispatch a request. */
   failureKind: string | null;
+  failureService: string | null;
   initialInput: string | null;
 };
 export const initial = (): Live => ({
@@ -108,6 +109,7 @@ export const initial = (): Live => ({
   observedModel: null,
   outcome: "",
   failureKind: null,
+  failureService: null,
   initialInput: null,
 });
 // This is a local, session-scoped placement only. It never enters the
@@ -247,6 +249,43 @@ export function detail(v: unknown): string {
 }
 const failureHints = new Map([
   [
+    "google_authentication",
+    "Google 未接受当前凭据。请检查此接入的密钥或标准 ADC，再重新发送。",
+  ],
+  [
+    "google_permission",
+    "Google 拒绝访问此资源。请检查此接入的项目与 IAM 权限。",
+  ],
+  [
+    "google_api_disabled",
+    "当前 Google 项目尚未启用所需 API。请核对此接入的项目配置。",
+  ],
+  [
+    "google_project_or_billing",
+    "Google 项目或计费资格不满足此次请求。请核对该项目，不必盲目更换密钥。",
+  ],
+  [
+    "google_model_or_location",
+    "Google 未找到所选模型或位置。请核对此接入的模型 ID 与位置。",
+  ],
+  [
+    "google_rate_limited",
+    "Google 暂时限制了请求或可用资源。请稍后重试；这不等同于凭据失效。",
+  ],
+  [
+    "google_invalid_request",
+    "Google 未接受请求格式。可能涉及协议或签名续接；请保留错误信息，不必更换凭据。",
+  ],
+  [
+    "google_blocked",
+    "Google 未提供可接受的回复，本轮未完成。请检查输入；未将空回复视为成功。",
+  ],
+  [
+    "google_incomplete",
+    "Google 回复未完整结束，本轮未完成。已有工具结果保留，不会自动重做。",
+  ],
+
+  [
     "model_configuration_unavailable",
     "当前模型配置或凭据不可用。本次未发送到模型服务，请核对模型和接入。",
   ],
@@ -299,6 +338,7 @@ export function fromWire(s: Live, input: unknown): Live {
       process: "",
       notice: txt(f.reason) || "连接已关闭",
       failureKind: null,
+      failureService: null,
       initialInput: null,
     };
   if (f.kind === "approval") {
@@ -452,6 +492,7 @@ export function fromWire(s: Live, input: unknown): Live {
         notice: "",
         outcome: "",
         failureKind: null,
+        failureService: null,
         initialInput: null,
         childCatalogTouched: false,
         contextCompaction:
@@ -809,6 +850,12 @@ export function fromWire(s: Live, input: unknown): Live {
         preview: "",
         process: "",
         initialInput: e.outcome === "failed" ? s.initialInput : null,
+        failureService:
+          e.outcome === "failed" &&
+          txt(e.failure_kind).startsWith("google_") &&
+          txt(e.failure_service).length <= 512
+            ? txt(e.failure_service) || null
+            : null,
         failureKind:
           e.outcome === "failed" && failureHints.has(txt(e.failure_kind))
             ? txt(e.failure_kind)

@@ -27,6 +27,7 @@ pub(super) struct Draft {
     service_id: Option<String>,
     backend: Option<ServiceBackend>,
     base_url: Option<String>,
+    vertex: Option<crate::app_config::VertexSettings>,
     service_name: Option<String>,
     model: String,
     display_name: Option<String>,
@@ -48,6 +49,7 @@ pub(super) struct ServiceDraft {
     service_id: Option<String>,
     backend: Option<ServiceBackend>,
     base_url: Option<String>,
+    vertex: Option<crate::app_config::VertexSettings>,
     service_name: Option<String>,
     auth: Auth,
     reasoning_dialect: Option<ReasoningDialect>,
@@ -70,6 +72,7 @@ pub(super) enum ServiceAction {
 struct ServiceInput<'a> {
     backend: Option<ServiceBackend>,
     base_url: Option<&'a str>,
+    vertex: Option<&'a crate::app_config::VertexSettings>,
     service_name: Option<&'a str>,
     auth: &'a Auth,
     reasoning_dialect: Option<ReasoningDialect>,
@@ -80,6 +83,7 @@ impl<'a> From<&'a ServiceDraft> for ServiceInput<'a> {
         Self {
             backend: draft.backend,
             base_url: draft.base_url.as_deref(),
+            vertex: draft.vertex.as_ref(),
             service_name: draft.service_name.as_deref(),
             auth: &draft.auth,
             reasoning_dialect: draft.reasoning_dialect,
@@ -92,6 +96,7 @@ impl<'a> From<&'a Draft> for ServiceInput<'a> {
         Self {
             backend: draft.backend,
             base_url: draft.base_url.as_deref(),
+            vertex: draft.vertex.as_ref(),
             service_name: draft.service_name.as_deref(),
             auth: &draft.auth,
             reasoning_dialect: draft.reasoning_dialect,
@@ -105,6 +110,7 @@ impl<'a> From<&'a Draft> for ServiceInput<'a> {
 enum Protocol {
     ChatCompletions,
     Responses,
+    GeminiGenerateContent,
 }
 
 impl Protocol {
@@ -112,6 +118,7 @@ impl Protocol {
         match self {
             Self::ChatCompletions => "chat_completions",
             Self::Responses => "responses",
+            Self::GeminiGenerateContent => "gemini_generate_content",
         }
     }
 }
@@ -120,6 +127,7 @@ impl Protocol {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Auth {
     Keep,
+    GoogleAdc,
     None,
     Environment { variable: String },
     Protected { secret: Secret },
@@ -161,6 +169,7 @@ fn save_error(kind: ConfigStoreErrorKind) -> &'static str {
 fn auth_kind(auth: &Authentication) -> &'static str {
     match auth {
         Authentication::None => "none",
+        Authentication::GoogleAdc => "google_adc",
         Authentication::BearerEnv { .. } => "environment",
         Authentication::LocalCredential { .. } => "protected",
         Authentication::SiwcAccount { .. } => "account",
@@ -179,6 +188,7 @@ fn providers() -> Vec<Value> {
         KimiSdk,
         GlmSdk,
         MinimaxSdk,
+        GeminiDeveloper,
     ]
     .into_iter()
     .map(|backend| {
@@ -187,11 +197,14 @@ fn providers() -> Vec<Value> {
         let protocols: &[&str] = match backend {
             OpenaiSdk | OpencodeGo | KimiSdk => &["responses"],
             GlmSdk | MinimaxSdk => &["chat_completions"],
+            GeminiDeveloper | GoogleVertex => &["gemini_generate_content"],
             _ => &["chat_completions", "responses"],
         };
         json!({
             "backend":backend,"label":backend.label(),
-            "baseUrl":backend.provider().map_or("", |provider| provider.endpoint()),
+            "baseUrl":if backend == GeminiDeveloper { "https://generativelanguage.googleapis.com/v1beta/" } else { backend.provider().map_or("", |provider| provider.endpoint()) },
+            "authKind":if backend == GoogleVertex { "google_adc" } else { "key" },
+            "catalogAvailable":backend != GoogleVertex,
             "protocols":protocols,
         })
     })
@@ -219,7 +232,10 @@ fn snapshot(store: &ConfigStore, state: &ConfigSnapshot) -> Reply {
                 // components. Do not project any part of an unsafe endpoint;
                 // the user must explicitly provide a replacement to repair it.
                 "baseUrl":if safe_endpoint { endpoint } else { "" },
-                "probeAvailable":safe_endpoint && service.backend != ServiceBackend::ChatgptSiwc,
+                "probeAvailable":safe_endpoint && service.backend != ServiceBackend::ChatgptSiwc && !service.backend.is_google(),
+                "vertex":service.vertex,
+                "catalogAvailable":service.backend != ServiceBackend::GoogleVertex,
+                "modelSuggestions":crate::model_catalog::google_model_suggestions(service.backend),
                 "visible":service.visible,
                 "authKind":auth_kind(&service.auth),
                 "credentialStatus":credential_status,
@@ -351,6 +367,7 @@ fn configure_service_input(
         auth: Authentication::None,
         extra_body: json!({}),
         reasoning: None,
+        vertex: None,
     });
     update_label(&mut target.display_name, draft.service_name)?;
     if old.is_some_and(|previous| {
@@ -360,7 +377,12 @@ fn configure_service_input(
     }
     if let Some(url) = &draft.base_url {
         let url = checked_text(url, 2048)?;
-        if let Some(provider) = backend.provider() {
+        if backend.is_google() {
+            if !url.is_empty() && url != target.effective_url() {
+                return Err("invalid_model_setup");
+            }
+            target.base_url.clear();
+        } else if let Some(provider) = backend.provider() {
             if !url.is_empty() && url != provider.endpoint() && url != target.effective_url() {
                 return Err("invalid_model_setup");
             }
@@ -373,6 +395,9 @@ fn configure_service_input(
         } else {
             target.base_url = url;
         }
+    }
+    if let Some(vertex) = draft.vertex {
+        target.vertex = Some(vertex.clone());
     }
     if target.effective_url().is_empty() {
         return Err("invalid_model_setup");
@@ -390,6 +415,7 @@ fn configure_service_input(
             old.auth.clone()
         }
         Auth::None => Authentication::None,
+        Auth::GoogleAdc => Authentication::GoogleAdc,
         Auth::Environment { variable } => {
             let variable = checked_text(variable, 128)?;
             if variable.is_empty() {
@@ -998,6 +1024,7 @@ pub(super) async fn probe(
     let profile = &doc.models.profiles[id];
     let service = &doc.models.services[&profile.service];
     if service.backend == ServiceBackend::ChatgptSiwc
+        || service.backend.is_google()
         || !eligible_destination(service.effective_url())
     {
         return Err("probe_destination");

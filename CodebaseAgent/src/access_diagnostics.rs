@@ -1,6 +1,6 @@
 //! Application-owned explanations from bounded facts and explicit access context.
 use crate::app_config::{ResolvedModel, ServiceBackend};
-use codebase_agent::{ModelErrorKind, ModelFailureFacts, ModelTransportKind};
+use codebase_agent::{GeminiFailureReason, ModelErrorKind, ModelFailureFacts, ModelTransportKind};
 
 /// Bounded application feedback. Desktop receives only this fixed code, never
 /// the localized message or any remote error payload. TUI keeps its rich text.
@@ -22,6 +22,9 @@ impl RequestFailure {
         facts: Option<ModelFailureFacts>,
     ) -> Self {
         let code = match facts {
+            Some(ModelFailureFacts::Gemini { reason, .. }) => {
+                google_failure_code(reason).unwrap_or("model_access_failed")
+            }
             Some(ModelFailureFacts::HttpStatus(400 | 422)) => "model_access_request_rejected",
             Some(ModelFailureFacts::HttpStatus(401)) => "model_access_http_401",
             Some(ModelFailureFacts::HttpStatus(402)) => "model_access_http_402",
@@ -114,13 +117,31 @@ impl AccessContext {
             ServiceBackend::KimiSdk => Self::Kimi,
             ServiceBackend::GlmSdk => Self::Glm,
             ServiceBackend::MinimaxSdk => Self::MiniMax,
-            ServiceBackend::Custom => Self::Generic,
+            ServiceBackend::Custom
+            | ServiceBackend::GeminiDeveloper
+            | ServiceBackend::GoogleVertex => Self::Generic,
             ServiceBackend::ChatgptSiwc => Self::Siwc,
         }
     }
     pub(crate) fn from_model(model: &ResolvedModel) -> Self {
         Self::new(model.backend(), model.endpoint())
     }
+}
+
+pub(crate) fn google_failure_code(reason: GeminiFailureReason) -> Option<&'static str> {
+    use GeminiFailureReason::*;
+    Some(match reason {
+        InvalidCredential => "google_authentication",
+        CredentialPermission => "google_permission",
+        ApiDisabled => "google_api_disabled",
+        ProjectOrBilling => "google_project_or_billing",
+        ModelOrLocation => "google_model_or_location",
+        RateLimited => "google_rate_limited",
+        InvalidRequest => "google_invalid_request",
+        Blocked => "google_blocked",
+        Incomplete => "google_incomplete",
+        Unknown => return None,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -149,6 +170,25 @@ pub(crate) fn failure_message(
         Some(ModelFailureFacts::SiwcUsageLimitExceeded) => messages::diagnostics_usage_limit(),
         Some(ModelFailureFacts::SiwcUsageUnavailable) => messages::diagnostics_usage_unavailable(),
         Some(ModelFailureFacts::SiwcServiceError) => messages::diagnostics_service_error(),
+        Some(ModelFailureFacts::Gemini { status, reason }) => {
+            use GeminiFailureReason::*;
+            let explanation = match reason {
+                InvalidCredential => messages::diagnostics_google_auth(),
+                CredentialPermission => messages::diagnostics_google_permission(),
+                ApiDisabled => messages::diagnostics_google_api_disabled(),
+                ProjectOrBilling => messages::diagnostics_google_project(),
+                ModelOrLocation => messages::diagnostics_google_model(),
+                RateLimited => messages::diagnostics_rate(),
+                InvalidRequest => messages::diagnostics_google_request(),
+                Blocked => messages::diagnostics_google_blocked(),
+                Incomplete => messages::diagnostics_google_incomplete(),
+                Unknown => messages::diagnostics_status(),
+            };
+            match status {
+                Some(status) => messages::diagnostics_http(explanation, u64::from(status)),
+                None => explanation,
+            }
+        }
         Some(ModelFailureFacts::HttpStatus(status)) => {
             let reason = match (context, status) {
                 (AccessContext::Siwc, 401) => messages::diagnostics_siwc_auth(),

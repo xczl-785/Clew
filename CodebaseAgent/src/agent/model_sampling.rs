@@ -148,7 +148,7 @@ where
             self.token_anchor = Some((usage, estimate));
         }
 
-        let (response, assistant_state) = match crate::model::normalize_responses_reply(response) {
+        let (response, assistant_state) = match crate::model::normalize_assistant_reply(response) {
             Ok(parts) => parts,
             Err(error) => {
                 let (kind, reason, diagnostic) = error.into_parts();

@@ -55,3 +55,19 @@ diagnostics-probe-discard-cancelled = Test cancelled; late result was not accept
 diagnostics-probe-stale = Configuration or credentials changed; test result is stale
 diagnostics-config-structure = Invalid configuration structure at line { $line }, column { $column }
 diagnostics-config-read = Cannot read configuration: { $path }
+
+diagnostics-google-auth = Google rejected this credential; check the configured Gemini API Key or Google ADC
+
+diagnostics-google-permission = Google denied access for this request; check access for this model and project
+
+diagnostics-google-api-disabled = The Google API used by this connection is not enabled for the project
+
+diagnostics-google-project = Google reported a project or billing configuration problem; check this connection’s project
+
+diagnostics-google-model = Google could not use this model on the selected route; check the model ID and any resource location
+
+diagnostics-google-request = Google rejected the request format or arguments
+
+diagnostics-google-blocked = Google blocked this response; this turn did not complete
+
+diagnostics-google-incomplete = Google did not return a complete response

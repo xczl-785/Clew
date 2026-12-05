@@ -4,7 +4,7 @@
 
 ## 独立规则上下文投影
 
-`ModelRequest.instructions` 只承载固定基础编码指令。宿主能力与权限说明继续由 [World State](WORLD_STATE_CONTRACT.md) 按原角色投影。全局与项目规则的版本及位置可随 World State 记录，正文只由当前请求临时携带。自定义 Chat、固定厂商 SDK Chat、自定义及固定厂商 Responses、ChatGPT 登录（SIWC）都在同一合法规则变更位置编码独立的 `user` 项，不把规则追加到基础 `system` 指令、提升为 `developer`，或伪造成用户提交。DeepSeek Responses 的宿主项仍为 `system`，规则项仍为 `user`。投影不跨未收口的 Call/Output 批次，不改动已有工具、原生状态或真实消息的顺序。只有版本元数据或没有获准正文时，不补造规则项。
+`ModelRequest.instructions` 只承载固定基础编码指令。宿主能力与权限说明继续由 [World State](WORLD_STATE_CONTRACT.md) 按原角色投影。全局与项目规则的版本及位置可随 World State 记录，正文只由当前请求临时携带。自定义 Chat、固定厂商 SDK Chat、自定义及固定厂商 Responses、ChatGPT 登录（SIWC）与 Gemini GenerateContent 都在同一合法规则变更位置编码独立的 `user` 项，不把规则追加到基础 `system` 指令、提升为 `developer`，或伪造成用户提交。DeepSeek Responses 的宿主项仍为 `system`，规则项仍为 `user`。投影不跨未收口的 Call/Output 批次，不改动已有工具、原生状态或真实消息的顺序。只有版本元数据或没有获准正文时，不补造规则项。
 
 旧规则正文能否续用由 Agent 判断。生产模型的连接作用域是由接入类型、协议、实际配置端点、精确模型名及现有凭据或账号连接身份构成的版本化摘要。作用域不匹配或冷恢复时无法证明同目标，不复用旧正文；当前仍获准的规则可在新基线按目标投影。这不是权限授予或缓存亲和标记，也不保证供应商缓存命中。
 
@@ -15,6 +15,12 @@
 - OpenAI API SDK使用`https://api.openai.com/v1/`及Responses协议，认证沿现有环境来源或本机凭据引用，不增加ChatGPT登录。模型策略支持关闭、服务默认与开启（可选有效effort），`extra_body`仍为空；服务默认不发送effort，关闭发送none，已核对无思考的精确`gpt-4.1`/`gpt-4.1-2025-04-14`不发送思考参数。`store=false`，不使用远端会话或`previous_response_id`；历史保存、恢复和循环仍由本地Harness拥有。
 - 服务默认或开启时请求`reasoning.encrypted_content`，复用公共Native流校验及原生History准入；思考、过程消息与工具事实完整保存，按认证摘要、端点和精确模型作用域回放。密钥变化不复用旧密文，认证本身不写入状态。关闭继续使用ResponsesOff准入；未知/不透明项不得静默丢弃。主推理、恢复与压缩采用同一冻结策略及目标投影，输出预算仍为`max_output_tokens`，缓存key与用量口径不变。
 - HTTP400仅有界读取错误JSON；只将已知reasoning参数及拒绝代码映射为固定、可操作的三语错误，保留HTTP状态及既有不重试语义，不展示或记录服务端message和未知字段值。
+
+## Gemini 原生 GenerateContent
+
+- 使用无状态 GenerateContent REST/SSE，不使用供应商云端对话指针。固定基础指令进入 `systemInstruction`，宿主事实与独立规则按原历史位置投影；工具契约使用原生 function declaration。首版不提交图像与独立思考参数。
+- 仅接受已闭合的成功样本。截断、拦截、未知终态或未知原生内容不返回成功或部分 Call；本地取消不重试本采样。用量按一次 HTTP 采样的最后累积快照计入，已缓存输入不另加到普通输入。
+- `thoughtSignature` 留在原有序模型 Part；原生状态同已接受批次或最终正文一并持久化。工具结果按来源 Part／CBA Call 身份匹配，以原调用顺序发回，只在供应商确实给出 ID 时回传该 ID。签名不会写入展示或日志。模型、接入、路由和凭据来源等价时才复用；否则由可移植可见正文和真实工具事实继续，不补造签名、参数或历史调用。
 
 ## DeepSeek Responses接入
 

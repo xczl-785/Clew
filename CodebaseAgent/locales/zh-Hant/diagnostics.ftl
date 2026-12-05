@@ -55,3 +55,19 @@ diagnostics-probe-discard-cancelled = 測試已取消，未接受延遲結果
 diagnostics-probe-stale = 設定或憑證已變更，測試結果已過期
 diagnostics-config-structure = 設定結構無效：第 { $line } 行，第 { $column } 欄
 diagnostics-config-read = 無法讀取設定：{ $path }
+
+diagnostics-google-auth = Google 拒絕了目前的憑據，請檢查此接入的 Gemini API Key 或 Google ADC
+
+diagnostics-google-permission = Google 拒絕了這次存取，請檢查目前模型與專案的權限
+
+diagnostics-google-api-disabled = 目前專案未啟用此接入所用的 Google API
+
+diagnostics-google-project = Google 回報了專案或計費設定問題，請檢查此接入的專案
+
+diagnostics-google-model = Google 無法在目前接入使用該模型，請檢查模型 ID 與已選位置
+
+diagnostics-google-request = Google 拒絕了請求格式或參數
+
+diagnostics-google-blocked = Google 封鎖了這次回應，對話輪未完成
+
+diagnostics-google-incomplete = Google 沒有傳回完整回應

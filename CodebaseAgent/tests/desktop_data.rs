@@ -2643,3 +2643,87 @@ fn desktop_catalog_read_timeout_is_not_an_authentication_failure() {
     assert_eq!(fs::read(c.root.config_path()).unwrap(), before);
     worker.join().unwrap();
 }
+
+#[test]
+fn gemini_developer_setup_is_local_explicit_and_service_scoped() {
+    let c = Case::new();
+    let first = c.call(json!({"op":"modelSettings"}), true);
+    assert!(
+        first["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["backend"] == "gemini_developer")
+    );
+    let draft = json!({"backend":"gemini_developer","serviceName":"Gemini fixture","auth":{"kind":"environment","variable":"CBA_GEMINI_FIXTURE_KEY"}});
+    let saved = c.call(
+        json!({"op":"saveModelService","version":first["version"],"draft":draft}),
+        true,
+    );
+    let id = saved["savedServiceId"].as_str().unwrap();
+    assert!(saved["profiles"].as_array().unwrap().is_empty());
+    assert!(saved["defaultProfile"].is_null());
+    let service = &saved["services"][0];
+    assert_eq!(
+        service["baseUrl"],
+        "https://generativelanguage.googleapis.com/v1beta/"
+    );
+    assert_eq!(service["credentialStatus"], "env_missing");
+    assert!(!service["modelSuggestions"].as_array().unwrap().is_empty());
+    let suggestion = service["modelSuggestions"][0]["id"].clone();
+    assert!(
+        service["modelSuggestions"][0]["sourceUrl"]
+            .as_str()
+            .unwrap()
+            .starts_with("https://")
+    );
+    let added = c.call(json!({"op":"saveModelSetup","version":saved["version"],"draft":{
+        "serviceId":id,"model":suggestion,"protocol":"gemini_generate_content","auth":{"kind":"keep"}
+    }}), true);
+    assert_eq!(added["profiles"][0]["protocol"], "gemini_generate_content");
+    assert!(added["defaultProfile"].is_null());
+    assert_eq!(added["services"][0]["probeAvailable"], false);
+    let probe = c.call(
+        json!({"op":"probeModel","version":added["version"],"profileId":added["savedProfileId"]}),
+        false,
+    );
+    assert_eq!(probe["error"]["code"], "probe_destination");
+    let cold = c.call(json!({"op":"modelSettings"}), true);
+    assert_eq!(cold["profiles"], added["profiles"]);
+    // No key exists. Save/list/reopen still finish locally, no remote check.
+    let other = c.call(
+        json!({"op":"saveModelService","version":cold["version"],"draft":draft}),
+        true,
+    );
+    assert_ne!(other["savedServiceId"], id);
+    let removed = c.call(json!({"op":"modelServiceAction","version":other["version"],"serviceId":id,"action":"disconnect"}), true);
+    assert_eq!(removed["services"].as_array().unwrap().len(), 1);
+    assert_eq!(removed["services"][0]["id"], other["savedServiceId"]);
+    assert!(removed["profiles"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn gemini_setup_rejects_cross_protocol_endpoint_and_identity_injection_without_write() {
+    let c = Case::new();
+    let first = c.call(json!({"op":"modelSettings"}), true);
+    for patch in [
+        json!({"baseUrl":"https://example.invalid/steal"}),
+        json!({"protocol":"responses"}),
+        json!({"model":"../other"}),
+        json!({"auth":{"kind":"google_adc"}}),
+        json!({"vertex":{"project":"other","location":"global"}}),
+        json!({"reasoningLevels":["high"]}),
+    ] {
+        let mut draft = json!({"backend":"gemini_developer","model":"gemini-2.5-flash","protocol":"gemini_generate_content","auth":{"kind":"environment","variable":"CBA_GEMINI_FIXTURE_KEY"}});
+        draft
+            .as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        let rejected = c.call(
+            json!({"op":"saveModelSetup","version":first["version"],"draft":draft}),
+            false,
+        );
+        assert_eq!(rejected["error"]["code"], "invalid_model_setup");
+    }
+    assert!(!c.root.config_path().exists());
+}

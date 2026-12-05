@@ -1,7 +1,9 @@
 use crate::skills::{SkillContext, SkillUsageManifest, SkillUse};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+mod gemini;
 mod responses;
+pub use gemini::GeminiReplyState;
 pub use responses::{ResponsesReplayScope, ResponsesReplyState};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +37,8 @@ pub struct AssistantState {
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub responses: Option<ResponsesReplyState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gemini: Option<GeminiReplyState>,
     /// Accepted public commentary, separate from final text and private reasoning.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub process_messages: Vec<String>,
@@ -44,6 +48,7 @@ impl AssistantState {
         self.reasoning.is_none()
             && self.text.is_none()
             && self.responses.is_none()
+            && self.gemini.is_none()
             && self.process_messages.is_empty()
     }
     /// Shared live/recovery projection; never interprets reasoning as public text.
@@ -66,6 +71,12 @@ impl AssistantState {
                         .collect()
                 })
                 .collect()
+        } else if let Some(native) = &self.gemini {
+            if tool_batch {
+                vec![native.text()]
+            } else {
+                Vec::new()
+            }
         } else if !self.process_messages.is_empty() {
             self.process_messages.clone()
         } else if tool_batch {
@@ -80,13 +91,38 @@ impl AssistantState {
             .map(|(index, text)| (format!("step-{step}-process-{index}"), text))
             .collect()
     }
-    pub(crate) fn validate_responses_fields(&self) -> Result<(), &'static str> {
-        if self.responses.is_some()
+    pub(crate) fn validate_native_fields(&self) -> Result<(), &'static str> {
+        if (self.responses.is_some() || self.gemini.is_some())
             && (self.reasoning.is_some()
                 || self.text.is_some()
-                || !self.process_messages.is_empty())
+                || !self.process_messages.is_empty()
+                || (self.responses.is_some() && self.gemini.is_some()))
         {
-            return Err("Responses state cannot be mixed with Chat state");
+            return Err("native assistant state cannot be mixed with another protocol");
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate_final(&self, content: &str) -> Result<(), &'static str> {
+        self.validate_native_fields()?;
+        if let Some(state) = &self.responses {
+            state.validate_final(content)?;
+        }
+        if let Some(state) = &self.gemini {
+            state.validate_final(content)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate_calls<'a>(
+        &self,
+        calls: impl Iterator<Item = (&'a str, &'a str, &'a str)>,
+    ) -> Result<(), &'static str> {
+        self.validate_native_fields()?;
+        if let Some(state) = &self.responses {
+            state.validate_calls(calls)?;
+        } else if let Some(state) = &self.gemini {
+            state.validate_calls(calls)?;
         }
         Ok(())
     }
@@ -398,19 +434,14 @@ impl InMemoryHistory {
         }
         batch
             .state
-            .validate_responses_fields()
+            .validate_calls(batch.calls().iter().map(|call| {
+                (
+                    call.provider_call_id().as_str(),
+                    call.tool_name(),
+                    call.arguments(),
+                )
+            }))
             .map_err(|_| HistoryError::InvalidAssistantState)?;
-        if let Some(state) = &batch.state.responses {
-            state
-                .validate_calls(batch.calls().iter().map(|call| {
-                    (
-                        call.provider_call_id().as_str(),
-                        call.tool_name(),
-                        call.arguments(),
-                    )
-                }))
-                .map_err(|_| HistoryError::InvalidAssistantState)?;
-        }
 
         let mut batch_ids = HashSet::new();
         for call in batch.calls() {
@@ -446,6 +477,22 @@ impl Default for InMemoryHistory {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn durable_assistant_state_round_trips_ordered_gemini_parts() {
+        let scope = "a".repeat(64);
+        let reference = serde_json::json!({
+            "gemini": {"scope": scope, "parts": [
+                {"text": "checking"},
+                {"functionCall": {"name":"read_file","args":{"path":"Sample"},"id":"wire-42"},
+                    "thoughtSignature":"opaque"},
+                {"functionCall": {"name":"read_file","args":{"path":"Other"}}}
+            ]}
+        });
+        let state: super::AssistantState = serde_json::from_value(reference.clone()).unwrap();
+        assert!(!state.is_empty());
+        assert_eq!(serde_json::to_value(state).unwrap(), reference);
+    }
+
     use super::{
         CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, HistoryError, InMemoryHistory,
         ProviderCallId,

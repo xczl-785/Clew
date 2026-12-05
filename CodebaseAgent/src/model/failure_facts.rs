@@ -6,6 +6,10 @@ pub enum ModelFailureFacts {
     SiwcUsageUnavailable,
     SiwcServiceError,
     HttpStatus(u16),
+    Gemini {
+        status: Option<u16>,
+        reason: super::GeminiFailureReason,
+    },
     Transport(ModelTransportKind),
 }
 

@@ -54,30 +54,26 @@ pub fn accept_responses_reply(
     }))
 }
 
-pub(crate) fn normalize_responses_reply(
+pub(crate) fn normalize_assistant_reply(
     response: ModelResponse,
 ) -> Result<(ModelResponse, AssistantState), ModelError> {
     let mut cursor = &response;
     let mut depth = 0;
-    let mut has_responses = false;
+    let mut has_native = false;
     while let ModelResponse::WithState { reply, state } = cursor {
         depth += 1;
-        has_responses |= state.responses.is_some();
+        has_native |= state.responses.is_some() || state.gemini.is_some();
         cursor = reply;
     }
-    if has_responses && depth > 1 {
+    if has_native && depth > 1 {
         return Err(invalid(
-            "nested assistant state would discard ordered Responses facts",
+            "nested assistant state would discard ordered provider facts",
         ));
     }
     let (reply, state) = response.into_assistant_parts();
-    state.validate_responses_fields().map_err(invalid)?;
-    let Some(saved) = &state.responses else {
-        return Ok((reply, state));
-    };
     match &reply {
         ModelResponse::ToolCalls(batch) => {
-            saved.validate_calls(batch.intents().iter().map(|call| {
+            state.validate_calls(batch.intents().iter().map(|call| {
                 (
                     call.provider_call_id().as_str(),
                     call.tool_name(),
@@ -85,8 +81,8 @@ pub(crate) fn normalize_responses_reply(
                 )
             }))
         }
-        ModelResponse::FinalText(text) => saved.validate_final(text),
-        ModelResponse::WithState { .. } => Err("nested Responses state is not normalized"),
+        ModelResponse::FinalText(text) => state.validate_final(text),
+        ModelResponse::WithState { .. } => Err("nested assistant state is not normalized"),
     }
     .map_err(invalid)?;
     Ok((reply, state))

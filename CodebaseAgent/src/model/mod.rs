@@ -11,6 +11,13 @@ use crate::tools::ToolSpec;
 mod chat;
 mod chat_wire;
 mod configured;
+mod gemini;
+mod gemini_provider;
+pub use gemini::{
+    GeminiFailureReason, GeminiHeaders, GeminiModel, GeminiModelConfig, GeminiRoute,
+    gemini_request_error,
+};
+pub use gemini_provider::GeminiProviderConfig;
 mod image_capabilities;
 pub use image_capabilities::{ImageCapabilities, ImageInputFormats};
 mod failure_facts;
@@ -27,7 +34,7 @@ mod responses;
 mod responses_diagnostics;
 mod responses_state;
 mod siwc;
-pub(crate) use responses_state::normalize_responses_reply;
+pub(crate) use responses_state::normalize_assistant_reply;
 pub use responses_state::{accept_responses_reply, replay_responses_history};
 pub use siwc::{SiwcModel, SiwcModelConfig};
 
@@ -130,7 +137,7 @@ impl ModelError {
                 ))
     }
 
-    pub(crate) fn kind(&self) -> ModelErrorKind {
+    pub fn kind(&self) -> ModelErrorKind {
         self.kind
     }
 
@@ -837,6 +844,7 @@ fn hash_project_rule_route(
     let protocol = match protocol {
         ModelProtocol::ChatCompletions => "chat_completions",
         ModelProtocol::Responses => "responses",
+        ModelProtocol::GeminiGenerateContent => "gemini_generate_content",
     };
     let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
     digest.update(b"CBA project rule projection route v1\0");
@@ -955,6 +963,12 @@ impl ModelError {
                 event = "model_transport_failure",
                 stage = "http",
                 status_code = status
+            ),
+            Some(ModelFailureFacts::Gemini { status, reason }) => tracing::warn!(
+                event = "model_transport_failure",
+                stage = "google",
+                status_code = ?status,
+                reason = ?reason
             ),
             Some(ModelFailureFacts::SiwcAuthorizationHttpStatus(status)) => tracing::warn!(
                 event = "model_transport_failure",

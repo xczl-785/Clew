@@ -1399,6 +1399,10 @@ fn compatible_reasoning(
     profile: &ProfileSettings,
     policy: &ReasoningPolicy,
 ) -> bool {
+    if service.backend.is_google() {
+        return profile.protocol == "gemini_generate_content"
+            && *policy == ReasoningPolicy::ServiceDefault;
+    }
     if service.backend == ServiceBackend::ChatgptSiwc {
         return profile.protocol == "responses"
             && policy.effort().is_none_or(|level| {
@@ -1540,6 +1544,7 @@ enum CredentialStatus {
     EnvMissing,
     Unverified,
     ProtectedConfigured,
+    AdcConfigured,
     NotRequired,
     Unknown,
     SiwcReady,
@@ -1594,6 +1599,7 @@ fn account_credential_status(root: &Path, registration: &str) -> CredentialStatu
 
 fn credential_status(service: &ServiceSettings) -> CredentialStatus {
     match &service.auth {
+        Authentication::GoogleAdc => CredentialStatus::AdcConfigured,
         Authentication::BearerEnv { variable } => {
             // Match the runtime's non-blank UTF-8 requirement, but never
             // construct ModelAuth or return the variable's name/value. This

@@ -186,6 +186,10 @@ pub(super) struct SseDecoder {
 }
 
 impl SseDecoder {
+    pub(super) fn is_complete(&self) -> bool {
+        self.pending.is_empty() && self.data.is_empty()
+    }
+
     pub(super) fn push(&mut self, bytes: &[u8]) -> Result<Vec<String>, ModelError> {
         self.pending.extend_from_slice(bytes);
         let mut events = Vec::new();
@@ -512,6 +516,7 @@ impl StreamTurn {
             reasoning,
             text: (!self.calls.is_empty() && !self.text.is_empty()).then(|| self.text.clone()),
             responses: None,
+            gemini: None,
             process_messages: Vec::new(),
         };
         options.validate_received(&assistant_state, requested_tools, !self.calls.is_empty())?;
@@ -622,6 +627,7 @@ pub(super) fn complete_turn(
             reasoning,
             text: assistant_text,
             responses: None,
+            gemini: None,
             process_messages: Vec::new(),
         },
     })

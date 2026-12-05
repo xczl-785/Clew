@@ -302,3 +302,57 @@ test("cancelled or superseded asynchronous mounts cannot resurrect a private inp
   assert.equal((await current).ready, true);
   assert.deepEqual(mounted, ["current"]);
 });
+
+test("native Google drafts retain backend identity and standard ADC project/location", () => {
+  const vertex = {
+    backend: "google_vertex",
+    serviceName: "Vertex test",
+    auth: { kind: "google_adc" },
+    vertex: { project: "fixture-project", location: "global" },
+  };
+  assert.deepEqual(validateModelServiceDraft(vertex), vertex);
+  for (const raw of [
+    { ...vertex, vertex: { ...vertex.vertex, credentialFile: "/secret" } },
+    { ...vertex, vertex: { project: "", location: "global" } },
+    { ...vertex, auth: { kind: "google_adc", token: "secret" } },
+  ])
+    assert.throws(() => validateModelServiceDraft(raw), /invalid_model_setup/);
+});
+
+test("Google setup projection strips secrets and keeps only typed Google metadata", async () => {
+  const { checkedSetup } = await import("../src/main/model-settings.ts");
+  const result = checkedSetup({
+    ...empty,
+    providers: [
+      {
+        backend: "google_vertex",
+        authKind: "google_adc",
+        catalogAvailable: false,
+        protocols: ["gemini_generate_content"],
+      },
+    ],
+    services: [
+      {
+        ...service,
+        authKind: "google_adc",
+        vertex: { project: "fixture", location: "global", token: "no" },
+        modelSuggestions: [
+          {
+            id: "documented-model",
+            label: "Official",
+            sourceUrl: "https://example.invalid/docs",
+            secret: "no",
+          },
+        ],
+        catalogAvailable: false,
+      },
+    ],
+  });
+  assert.deepEqual(result.services[0].vertex, {
+    project: "fixture",
+    location: "global",
+  });
+  assert.equal(result.services[0].modelSuggestions[0].secret, undefined);
+  assert.equal(result.providers[0].authKind, "google_adc");
+  assert.equal(result.services[0].catalogAvailable, false);
+});

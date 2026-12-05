@@ -866,5 +866,43 @@
     "args": {},
     "context": "Provider lifecycle configuration, preserve running Turns and apply configuration on the next Turn",
     "max_columns": null
+  },
+  "provider-vertex-required": {
+    "args": {},
+    "context": "Native Google provider form",
+    "max_columns": null
+  },
+  "provider-vertex-project": {
+    "args": {},
+    "context": "Native Google provider form",
+    "max_columns": null
+  },
+  "provider-vertex-location": {
+    "args": {},
+    "context": "Native Google provider form",
+    "max_columns": null
+  },
+  "provider-google-model": {
+    "args": {},
+    "context": "Native Google provider form",
+    "max_columns": null
+  },
+  "provider-google-local-save": {
+    "args": {},
+    "context": "Native Google provider form",
+    "max_columns": null
+  },
+  "provider-google-hint": {
+    "args": {},
+    "context": "Google form controls",
+    "max_columns": null
+  },
+  "provider-google-reference": {
+    "args": {
+      "model": "text",
+      "url": "text"
+    },
+    "context": "Official model suggestion not entitlement",
+    "max_columns": null
   }
 }

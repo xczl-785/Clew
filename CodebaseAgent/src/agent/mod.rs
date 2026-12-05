@@ -2757,6 +2757,7 @@ mod tests {
             }),
             text: None,
             responses: None,
+            gemini: None,
             process_messages: Vec::new(),
         };
         let store = failing_thread_store(100);
@@ -2829,6 +2830,101 @@ mod tests {
         );
     }
     #[tokio::test]
+    async fn gemini_cold_replay_keeps_signed_call_and_result_only_on_same_scope() {
+        use crate::model::{GeminiModelConfig, GeminiRoute};
+        use crate::{AssistantState, GeminiReplyState};
+        use serde_json::json;
+
+        let root = tempfile::tempdir().unwrap();
+        let repository = root.path().join("project");
+        fs::create_dir(&repository).unwrap();
+        let path = root.path().join("thread.jsonl");
+        let store = JsonlThreadStore::create(
+            &path,
+            "gemini-thread",
+            &RepositoryBinding::new(repository).unwrap(),
+        )
+        .unwrap();
+        let scope = "a".repeat(64);
+        let signed_parts = vec![
+            json!({"text":"Checking"}),
+            json!({"functionCall": {"name":"echo","args":{},"id":"actual-google-id"},
+                "thoughtSignature":"synthetic-signature-do-not-show"}),
+        ];
+        let call = ModelResponse::tool_call(ToolCallIntent::new(
+            ProviderCallId::new(GeminiReplyState::call_identity(1)),
+            "echo",
+            "{}",
+        ))
+        .with_state(AssistantState {
+            gemini: Some(GeminiReplyState::new(scope.clone(), signed_parts.clone()).unwrap()),
+            ..Default::default()
+        });
+        let final_text = ModelResponse::final_text("Done").with_state(AssistantState {
+            gemini: Some(
+                GeminiReplyState::new(scope.clone(), vec![json!({"text":"Done"})]).unwrap(),
+            ),
+            ..Default::default()
+        });
+        let mut agent = Agent::with_tool_executor(
+            SequenceModel(VecDeque::from([call, final_text])),
+            ScriptedTool::respond_with(ToolResult::success("actual tool result")),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("gemini-thread", "initial-session").unwrap(),
+        )
+        .with_thread_store(store)
+        .unwrap();
+        assert_eq!(
+            agent.run_turn("Check something").await.unwrap().content(),
+            "Done"
+        );
+        let expected = agent.history.entries().to_vec();
+        assert!(!format!("{:?}", agent.trace_records()).contains("synthetic-signature"));
+        drop(agent);
+
+        let recovered = JsonlThreadStore::open(&path).unwrap();
+        assert_eq!(recovered.restored_history().entries(), expected);
+        assert!(!format!("{:?}", recovered.display_history()).contains("synthetic-signature"));
+        let mut history = expected;
+        history.push(crate::HistoryEntry::UserMessage(
+            "What did you find?".into(),
+        ));
+        let request = ModelRequest::new("rules".into(), history, Vec::new());
+        let cfg = GeminiModelConfig {
+            route: GeminiRoute::Developer,
+            model_name: "fixture".into(),
+            max_output_tokens: 128,
+            connect_timeout: std::time::Duration::from_secs(1),
+            read_timeout: std::time::Duration::from_secs(1),
+            replay_scope: scope,
+        };
+        let request_body = cfg.request_body(&request).unwrap();
+        let contents = request_body["contents"].as_array().unwrap();
+        let index = contents
+            .iter()
+            .position(|content| content["parts"] == json!(signed_parts))
+            .unwrap();
+        assert_eq!(
+            contents[index + 1]["parts"][0]["functionResponse"]["id"],
+            "actual-google-id",
+        );
+        assert!(
+            contents[index + 1]
+                .to_string()
+                .contains("actual tool result")
+        );
+        let other = GeminiModelConfig {
+            replay_scope: "b".repeat(64),
+            ..cfg
+        };
+        let portable = other.request_body(&request).unwrap().to_string();
+        assert!(!portable.contains("synthetic-signature"));
+        assert!(!portable.contains("actual-google-id"));
+        assert!(!portable.contains("functionCall"));
+        assert!(portable.contains("actual tool result"));
+    }
+
+    #[tokio::test]
     async fn reasoning_batch_persistence_failure_runs_no_tool_and_records_no_partial_state() {
         use crate::{AssistantState, ReasoningDialect, ReasoningState};
         let store = failing_thread_store(2);
@@ -2845,6 +2941,7 @@ mod tests {
             }),
             text: None,
             responses: None,
+            gemini: None,
             process_messages: Vec::new(),
         });
         let mut agent = Agent::with_tool_executor(

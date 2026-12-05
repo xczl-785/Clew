@@ -183,3 +183,11 @@ provider-delete-title = 断开服务
 provider-delete-hint = Enter 确认断开 · Esc 取消
 provider-key-cleared = 保存时将清除已有认证绑定；空密钥请求不发送认证。
 provider-hidden = 已隐藏
+
+provider-vertex-required = 请输入资源项目 ID 和位置。
+provider-vertex-project = 资源项目 ID
+provider-vertex-location = 位置（默认 global）
+provider-google-model = 模型 ID（可选；保存后也可添加）
+provider-google-local-save = 仅本地保存。填写官方模型 ID 可注册，不自动选为默认。
+provider-google-reference = 官方参考：{ $model } · { $url } · 不代表访问权限
+provider-google-hint = Tab 切字段 · Enter 本地保存 · F5 显式读取 Developer 目录 · Esc 返回

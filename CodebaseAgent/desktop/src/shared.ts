@@ -188,8 +188,10 @@ export type Settings = {
   version: string;
   permission: string;
 };
-export type ModelProtocolId = "chat_completions" | "responses";
-export type ModelServiceAuth = "none" | "environment" | "protected" | "account";
+export type ModelProtocolId =
+  "chat_completions" | "responses" | "gemini_generate_content";
+export type ModelServiceAuth =
+  "none" | "environment" | "protected" | "account" | "google_adc";
 export type ModelSetup = Omit<Settings, "profiles"> & {
   status: "empty" | "configured" | "invalid";
   serviceCleanupPending?: true;
@@ -200,6 +202,8 @@ export type ModelSetup = Omit<Settings, "profiles"> & {
     label: string;
     baseUrl: string | null;
     protocols: ModelProtocolId[];
+    authKind?: "key" | "google_adc";
+    catalogAvailable?: boolean;
   }[];
   services: {
     id: string;
@@ -208,6 +212,9 @@ export type ModelSetup = Omit<Settings, "profiles"> & {
     label?: string;
     baseUrl: string | null;
     authKind: ModelServiceAuth;
+    vertex?: { project: string; location: string } | null;
+    catalogAvailable?: boolean;
+    modelSuggestions?: { id: string; label: string; sourceUrl: string }[];
     probeAvailable: boolean;
     credentialStatus?: Settings["profiles"][number]["credentialStatus"];
     visible: boolean;
@@ -234,12 +241,13 @@ export type ModelSetupDraft = {
   backend?: string;
   baseUrl?: string;
   serviceName?: string;
+  vertex?: { project: string; location: string };
   model: string;
   displayName?: string;
   protocol: ModelProtocolId;
   // No secret or credential handle can enter the main renderer.
   auth:
-    | { kind: "keep" | "none" | "protected" }
+    | { kind: "keep" | "none" | "protected" | "google_adc" }
     | { kind: "environment"; variable: string };
   reasoningDialect?: string;
   reasoningLevels?: string[];
@@ -254,6 +262,7 @@ export type ModelServiceDraft = Pick<
   | "backend"
   | "baseUrl"
   | "serviceName"
+  | "vertex"
   | "auth"
   | "reasoningDialect"
   | "reasoningLevels"

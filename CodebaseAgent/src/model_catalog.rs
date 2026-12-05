@@ -45,6 +45,32 @@ impl CatalogScope {
         Ok(scope)
     }
 }
+/// Offline references are suggestions, not discovery, entitlement or default selection.
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ModelSuggestion {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub source_url: &'static str,
+}
+pub(crate) fn google_model_suggestions(backend: ServiceBackend) -> Vec<ModelSuggestion> {
+    let source_url = match backend {
+        ServiceBackend::GeminiDeveloper => {
+            "https://aistudio.google.com/docs/models/gemini-3.8-flash"
+        }
+        ServiceBackend::GoogleVertex => {
+            "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-8-flash"
+        }
+        _ => return Vec::new(),
+    };
+    // Official pages checked 2026-12-05. No runtime networking or model allowlist.
+    vec![ModelSuggestion {
+        id: "gemini-3.8-flash",
+        label: "Gemini 3.8 Flash",
+        source_url,
+    }]
+}
+
 #[derive(Clone)]
 pub(crate) struct CatalogView {
     pub candidates: Option<Vec<(String, String)>>,
@@ -164,6 +190,7 @@ fn glm_reference_catalog(scope: &CatalogScope) -> Vec<CatalogModel> {
         auth: Authentication::None,
         extra_body: serde_json::json!({}),
         reasoning: None,
+        vertex: None,
     };
     ["glm-5.3", "glm-5.3-flash", "glm-5.3-flashx"]
         .into_iter()
@@ -523,6 +550,22 @@ async fn fetch_inner(
     desktop: bool,
 ) -> Result<Vec<CatalogModel>, RequestFailure> {
     let context = AccessContext::new(scope.backend, &scope.endpoint);
+    if scope.backend == ServiceBackend::GoogleVertex {
+        return Err(RequestFailure::new(
+            "Vertex uses official model references or an exact model ID; no project-entitlement catalog is queried",
+            "catalog_not_available",
+        ));
+    }
+    if scope.backend == ServiceBackend::GeminiDeveloper {
+        if scope.endpoint != "https://generativelanguage.googleapis.com/v1beta/" {
+            return Err(messages::catalog_invalid_url().into());
+        }
+        return tokio::select! { biased;
+            () = cancellation.cancelled() => Err(messages::catalog_cancelled().into()),
+            result = tokio::time::timeout(Duration::from_secs(20), fetch_google_models(&scope.endpoint, &scope.auth)) =>
+                result.map_err(|_| RequestFailure::new("Google model list timed out; existing models are retained", "model_access_timeout"))?,
+        };
+    }
     if scope.backend == ServiceBackend::GlmSdk {
         return if context == AccessContext::Glm {
             Ok(glm_reference_catalog(&scope))
@@ -648,9 +691,254 @@ async fn fetch_inner(
     };
     tokio::select! { biased; ()=cancellation.cancelled()=>Err(messages::catalog_cancelled().into()), result=tokio::time::timeout(Duration::from_secs(20),fetch)=>result.map_err(|_|failure(ModelErrorKind::DeadlineExceeded, None))? }
 }
+fn parse_google_models(body: &Value) -> Result<Vec<CatalogModel>, Text> {
+    let items = body
+        .get("models")
+        .and_then(Value::as_array)
+        .ok_or_else(messages::catalog_missing_models)?;
+    if items.len() > 10000 {
+        return Err(messages::catalog_too_many().into());
+    }
+    let mut mapped = Vec::new();
+    for item in items {
+        // This endpoint also lists embedding and other non-conversation APIs.
+        if !item["supportedGenerationMethods"]
+            .as_array()
+            .is_some_and(|methods| methods.iter().any(|m| m == "generateContent"))
+        {
+            continue;
+        }
+        let id = item["name"]
+            .as_str()
+            .and_then(|name| name.strip_prefix("models/"))
+            .filter(|id| crate::app_config::valid_google_resource(id))
+            .ok_or_else(messages::catalog_invalid_id)?;
+        mapped.push(serde_json::json!({"id":id,"display_name":item["displayName"],"context_window_tokens":item["inputTokenLimit"],"max_output_tokens":item["outputTokenLimit"]}));
+    }
+    let mut result = parse(&serde_json::json!({"data":mapped}))?;
+    for model in &mut result {
+        model.context_source = if model.context.is_some() {
+            "/inputTokenLimit (conservative local context bound, not a combined window)".into()
+        } else {
+            String::new()
+        };
+        model.output_source = if model.output.is_some() {
+            "/outputTokenLimit".into()
+        } else {
+            String::new()
+        };
+        model.metadata.gemini = crate::model_facts::Evidence::new(
+            crate::model_facts::Support::Supported,
+            "Google models.list supportedGenerationMethods",
+        )
+        .with_origin(crate::model_facts::EvidenceOrigin::Catalog {
+            path: "/supportedGenerationMethods".into(),
+            valid: true,
+        });
+        // No inference from the model name or native generation method into
+        // image/tool/thinking capabilities; this version exposes text+tools only.
+    }
+    Ok(result)
+}
+
+async fn fetch_google_models(
+    endpoint: &str,
+    auth: &ModelAuth,
+) -> Result<Vec<CatalogModel>, RequestFailure> {
+    let ModelAuth::Bearer(key) = auth else {
+        return Err(RequestFailure::new(
+            "A Gemini Developer API key is required",
+            "model_access_authentication",
+        ));
+    };
+    let client = codebase_agent::http_client_builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(5))
+        .read_timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|_| messages::catalog_http_initialization())?;
+    let url = reqwest::Url::parse(endpoint)
+        .and_then(|url| url.join("models"))
+        .map_err(|_| messages::catalog_invalid_url())?;
+    let mut models = Vec::new();
+    let mut names = std::collections::HashSet::new();
+    let mut tokens = std::collections::HashSet::new();
+    let mut page_token: Option<String> = None;
+    loop {
+        let mut page_url = url.clone();
+        page_url.query_pairs_mut().append_pair("pageSize", "1000");
+        if let Some(token) = &page_token {
+            page_url.query_pairs_mut().append_pair("pageToken", token);
+        }
+        let request = client.get(page_url).header("x-goog-api-key", key);
+        let mut response = request.send().await.map_err(|e| {
+            RequestFailure::model(
+                "Google model list could not be read; existing models are retained",
+                ModelErrorKind::Unavailable,
+                Some(ModelFailureFacts::Transport(
+                    ModelTransportKind::from_reqwest(&e),
+                )),
+            )
+        })?;
+        if !response.status().is_success() {
+            let status = response.status().as_u16();
+            // Parse only bounded structured reasons. Never forward upstream prose,
+            // and never retain the body in a cache, trace or user-visible failure.
+            let mut body = Vec::new();
+            while let Ok(Some(chunk)) = response.chunk().await {
+                if body.len() + chunk.len() > 16 * 1024 {
+                    body.clear();
+                    break;
+                }
+                body.extend_from_slice(&chunk);
+            }
+            if status == 404 {
+                return Err(RequestFailure::new(
+                    "Google model directory is unavailable; existing models are retained",
+                    "google_catalog_unavailable",
+                ));
+            }
+            let error = codebase_agent::gemini_request_error(status, &body);
+            return Err(RequestFailure::model(
+                failure_message(
+                    error.kind(),
+                    error.facts(),
+                    AccessContext::Generic,
+                    Operation::Catalog,
+                ),
+                error.kind(),
+                error.facts(),
+            ));
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| {
+            RequestFailure::new(
+                "Google model list could not be read",
+                "model_access_network",
+            )
+        })? {
+            if bytes.len() + chunk.len() > 8 * 1024 * 1024 {
+                return Err(messages::catalog_too_many().into());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let body: Value = serde_json::from_slice(&bytes).map_err(|_| {
+            RequestFailure::new(
+                "Google returned an invalid model list; existing models are retained",
+                "model_access_invalid_response",
+            )
+        })?;
+        for model in parse_google_models(&body).map_err(RequestFailure::from)? {
+            if !names.insert(model.id.clone()) {
+                return Err(messages::catalog_duplicate_id().into());
+            }
+            models.push(model);
+        }
+        if models.len() > 10000 {
+            return Err(messages::catalog_too_many().into());
+        }
+        page_token = match body.get("nextPageToken") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(value)) if value.is_empty() => None,
+            Some(Value::String(value))
+                if value.len() <= 4096 && !value.chars().any(char::is_control) =>
+            {
+                Some(value.clone())
+            }
+            _ => return Err(messages::catalog_invalid_id().into()),
+        };
+        let Some(token) = &page_token else {
+            return Ok(models);
+        };
+        if tokens.len() >= 100 || !tokens.insert(token.clone()) {
+            return Err(messages::catalog_too_many().into());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn google_catalog_filters_by_generation_method_not_model_name() {
+        let body = serde_json::json!({"models":[
+            {"name":"models/future-text","displayName":"Future text","supportedGenerationMethods":["generateContent"],"inputTokenLimit":8192,"outputTokenLimit":1024},
+            {"name":"models/gemini-looking-embedding","supportedGenerationMethods":["embedContent"]},
+            {"name":"models/unknown-method"}
+        ]});
+        let models = parse_google_models(&body).unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "future-text");
+        assert_eq!(models[0].context, Some(8192));
+        assert_eq!(
+            models[0].metadata.gemini.state,
+            crate::model_facts::Support::Supported
+        );
+        assert_eq!(
+            models[0].metadata.tools.state,
+            crate::model_facts::Support::Unknown
+        );
+        assert!(models[0].metadata.image_input.is_none());
+        assert!(parse_google_models(&serde_json::json!({"models":[{"name":"models/../bad","supportedGenerationMethods":["generateContent"]}]})).is_err());
+    }
+
+    #[tokio::test]
+    async fn google_catalog_pages_are_get_only_key_header_and_all_or_nothing() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}/v1beta/", listener.local_addr().unwrap());
+        let worker = std::thread::spawn(move || {
+            for index in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut bytes = [0; 8192];
+                let n = stream.read(&mut bytes).unwrap();
+                let request = String::from_utf8_lossy(&bytes[..n]).to_lowercase();
+                assert!(request.starts_with("get /v1beta/models?pagesize=1000"));
+                assert!(request.contains("x-goog-api-key: fixture-google-key"));
+                assert!(!request.contains("authorization:"));
+                assert!(
+                    !request
+                        .lines()
+                        .next()
+                        .unwrap()
+                        .contains("fixture-google-key")
+                );
+                let body = if index == 0 {
+                    assert!(!request.contains("pagetoken="));
+                    serde_json::json!({"models":[{"name":"models/first","supportedGenerationMethods":["generateContent"]}],"nextPageToken":"page + two"})
+                } else {
+                    assert!(request.contains("pagetoken=page+%2b+two"));
+                    serde_json::json!({"models":[{"name":"models/second","supportedGenerationMethods":["generateContent"]}]})
+                }.to_string();
+                write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+            }
+        });
+        let models =
+            fetch_google_models(&endpoint, &ModelAuth::Bearer("fixture-google-key".into()))
+                .await
+                .unwrap();
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            vec!["first", "second"]
+        );
+        worker.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn google_catalog_rejects_runtime_endpoint_override_before_request() {
+        let scope = CatalogScope {
+            backend: ServiceBackend::GeminiDeveloper,
+            endpoint: "http://127.0.0.1:9/v1beta/".into(),
+            auth_source: Authentication::None,
+            auth: ModelAuth::Bearer("fixture-only".into()),
+            accounts_root: None,
+        };
+        assert!(fetch(scope, TurnCancellation::new()).await.is_err());
+    }
+
     #[tokio::test]
     async fn glm_override_catalog_is_a_localized_error_without_guessing_a_route() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

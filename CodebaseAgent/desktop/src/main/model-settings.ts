@@ -61,9 +61,26 @@ export function validateModelSetupDraft(raw: unknown): ModelSetupDraft {
     }
     switch (key) {
       case "protocol":
-        if (value !== "chat_completions" && value !== "responses")
+        if (
+          value !== "chat_completions" &&
+          value !== "responses" &&
+          value !== "gemini_generate_content"
+        )
           throw Error("invalid_model_setup");
         result.protocol = value;
+        break;
+      case "vertex":
+        if (
+          !object(value) ||
+          Object.keys(value).some(
+            (key) => key !== "project" && key !== "location",
+          )
+        )
+          throw Error("invalid_model_setup");
+        result.vertex = {
+          project: modelSetupText(value.project, 128),
+          location: modelSetupText(value.location, 128),
+        };
         break;
       case "contextWindowTokens":
       case "maxOutputTokens":
@@ -104,7 +121,8 @@ export function validateModelSetupDraft(raw: unknown): ModelSetupDraft {
       Object.keys(auth).length !== 1 ||
       (auth.kind !== "none" &&
         auth.kind !== "keep" &&
-        auth.kind !== "protected")
+        auth.kind !== "protected" &&
+        auth.kind !== "google_adc")
     )
       throw Error("invalid_model_setup");
     result.auth = { kind: auth.kind };
@@ -180,6 +198,7 @@ export function validateModelServiceDraft(raw: unknown): ModelServiceDraft {
     "backend",
     "baseUrl",
     "serviceName",
+    "vertex",
     "auth",
     "reasoningDialect",
     "reasoningLevels",
@@ -210,7 +229,7 @@ export function protectedKeyScope(
   if (target.serviceId && !previous) throw Error("invalid_model_setup");
   const backend = target.backend ?? previous?.backend ?? "custom";
   const provider = setup.providers.find((entry) => entry.backend === backend);
-  if (!provider || backend === "chatgpt_siwc")
+  if (!provider || backend === "chatgpt_siwc" || backend === "google_vertex")
     throw Error("invalid_model_setup");
   const endpoint = checkedModelEndpoint(
     target.baseUrl ??
@@ -308,7 +327,20 @@ export function checkedSetup(raw: unknown): ModelSetup {
         "catalogErrorCode",
         "catalogAt",
         "catalogLoading",
+        "catalogAvailable",
       ]),
+      ...(object(service.vertex)
+        ? { vertex: details(service.vertex, ["project", "location"]) }
+        : {}),
+      ...(Array.isArray(service.modelSuggestions)
+        ? {
+            modelSuggestions: rows(service.modelSuggestions, [
+              "id",
+              "label",
+              "sourceUrl",
+            ]),
+          }
+        : {}),
       ...(Array.isArray(service.catalogModels)
         ? { catalogModels: rows(service.catalogModels, ["id", "label"]) }
         : {}),
@@ -318,6 +350,8 @@ export function checkedSetup(raw: unknown): ModelSetup {
       "label",
       "baseUrl",
       "protocols",
+      "authKind",
+      "catalogAvailable",
     ]),
     ...(raw.serviceCleanupPending === true
       ? { serviceCleanupPending: true }
@@ -662,6 +696,8 @@ export function createModelSetupHandlers(input: {
         )
           throw Error("invalid_model_setup");
         if (action === "refresh") {
+          if (service.catalogAvailable === false)
+            throw Error("invalid_model_setup");
           const endpoint = checkedModelEndpoint(service.baseUrl);
           // Query in the Custom editor is already an explicit read of the
           // saved connection. Preserve the existing SDK refresh confirmation.
@@ -697,7 +733,9 @@ export function createModelSetupHandlers(input: {
               "会话历史和正在运行的轮保持不变。" +
               (account
                 ? "不会撤销共享账号授权。"
-                : "不清理系统密钥或环境变量。"),
+                : service.authKind === "google_adc"
+                  ? "不会删除或修改本机 Google ADC。"
+                  : "不清理系统密钥或环境变量。"),
           );
         }
         const result = checkedSetup(

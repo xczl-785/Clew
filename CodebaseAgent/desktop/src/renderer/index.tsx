@@ -396,6 +396,7 @@ function Conversation({
   prepareFind,
   openProject,
   openModelManagement,
+  repairModelService,
   openComposerProject,
   chooseComposerProject,
   composerProjects,
@@ -473,6 +474,7 @@ function Conversation({
   consumeComposeFocus: () => void;
   openProject: () => void;
   openModelManagement: () => void;
+  repairModelService: (serviceId: string) => void;
   openComposerProject: () => void;
   chooseComposerProject: (id: string) => void;
   composerProjects: Project[];
@@ -1386,6 +1388,22 @@ function Conversation({
                       : ""}
                   </p>
                   {s.failureKind === "siwc_usage_limit" && <ManageSiwcUsage />}
+                  {s.failureService &&
+                  [
+                    "google_authentication",
+                    "google_permission",
+                    "google_api_disabled",
+                    "google_project_or_billing",
+                    "google_model_or_location",
+                  ].includes(s.failureKind ?? "") ? (
+                    <button
+                      className="link"
+                      type="button"
+                      onClick={() => repairModelService(s.failureService!)}
+                    >
+                      {composerCopy("检查此模型的接入")}
+                    </button>
+                  ) : null}
                   {!draft &&
                     !lockedHistory &&
                     s.failureKind === "skills" &&
@@ -2125,6 +2143,7 @@ function App() {
       projectId?: string;
       viewKey?: string;
       section: SettingsSection;
+      modelServiceId?: string;
       drawerWasOpen: boolean;
       origin: HTMLElement | null;
     }>(),
@@ -3517,13 +3536,14 @@ function App() {
     settingsRoute?.section === "permissions" ? settingsProject?.id : undefined;
   const closeSettingsBlocked =
     modelExitBlocked || permissionSaving || isAdd || mcpBusy;
-  const openSettings = (origin?: HTMLElement) => {
+  const openSettings = (origin?: HTMLElement, modelServiceId?: string) => {
     if (!hydrated || settingsRoute || dlg) return;
     setWorkspaceOpenProblem("");
     setSettingsRoute({
       projectId: p?.id,
       viewKey: visibleView?.key,
       section: "models",
+      modelServiceId,
       drawerWasOpen: drawerOpen,
       origin:
         origin ??
@@ -5737,6 +5757,7 @@ function App() {
         }}
         openProject={() => void add()}
         openModelManagement={() => openSettings()}
+        repairModelService={(serviceId) => openSettings(undefined, serviceId)}
         openComposerProject={() => void add(true)}
         chooseComposerProject={selectComposerProject}
         composerProjects={projects
@@ -6140,6 +6161,7 @@ function App() {
               close={closeSettings}
               onExitBlockedChange={setModelExitBlocked}
               refreshVersion={permissionSharedVersion}
+              initialServiceId={settingsRoute.modelServiceId}
               accepted={(snapshot) => {
                 if (
                   snapshot.status !== "invalid" &&

@@ -8,6 +8,7 @@ use super::{Model, ModelError, ModelRequest, ModelResponse, ModelSample};
 pub enum ModelProtocol {
     ChatCompletions,
     Responses,
+    GeminiGenerateContent,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -149,6 +150,9 @@ impl ConfiguredModelConfig {
         match self.protocol {
             ModelProtocol::Responses => reasoning.validate_responses()?,
             ModelProtocol::ChatCompletions => reasoning.validate()?,
+            ModelProtocol::GeminiGenerateContent => {
+                return Err("Gemini requires its dedicated transport");
+            }
         }
         self.reasoning = reasoning;
         Ok(self)
@@ -231,6 +235,7 @@ impl ConfiguredModel {
             .join(match config.protocol {
                 ModelProtocol::ChatCompletions => "chat/completions",
                 ModelProtocol::Responses => "responses",
+                ModelProtocol::GeminiGenerateContent => "",
             })
             .expect("validated hierarchical URL")
             .into();
@@ -277,6 +282,12 @@ impl Model for ConfiguredModel {
         request: ModelRequest,
         observer: &mut dyn super::ModelContentObserver,
     ) -> Result<ModelSample, ModelError> {
+        if self.config.protocol == ModelProtocol::GeminiGenerateContent {
+            return Err(ModelError::new(
+                super::ModelErrorKind::RequestRejected,
+                "Gemini requires its dedicated transport",
+            ));
+        }
         self.config
             .reasoning
             .validate_history(request.history(), !request.tools().is_empty())
@@ -380,6 +391,7 @@ impl Model for ConfiguredModel {
                 &self.config,
                 &self.config.model_name,
             ),
+            ModelProtocol::GeminiGenerateContent => return None,
         }
         .ok()?;
         if self.config.protocol == ModelProtocol::ChatCompletions {
