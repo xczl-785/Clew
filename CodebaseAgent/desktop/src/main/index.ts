@@ -2180,6 +2180,8 @@ async function waitMcpShutdown(closed: Promise<void> | undefined) {
 async function shutdown() {
   if (closing) return;
   closing = true;
+  // End the transient credential draft before waiting on other shutdown work.
+  protectedKeyInput?.dispose();
   cancelProjectFileQuery();
   const mcpClosed = waitMcpShutdown(mcpHandlers?.cancel());
   const accountClosed = waitMcpShutdown(accountHandlers?.cancel());

@@ -12,22 +12,38 @@ class FakeContents extends EventEmitter {
     this.session={setPermissionRequestHandler:(fn)=>this.permissions=fn,setPermissionCheckHandler:(fn)=>this.checkPermission=fn,
       webRequest:{onBeforeRequest:(fn)=>this.request=fn},on:(name,fn)=>this.download=fn}; }
   isDestroyed(){return this.destroyed} setWindowOpenHandler(fn){this.open=fn}
-  loadURL(url){this.mainFrame.url=url;return Promise.resolve()}
+  loadURL(url){this.mainFrame.url=url;const pending=FakeContents.nextLoad;FakeContents.nextLoad=undefined;return pending??Promise.resolve()}
+  off(event,listener){if(this.destroyed)throw new TypeError('Object has been destroyed');return super.off(event,listener)}
   send(channel,...args){this.sent.push([channel,...args])} focus(){this.focused=true}
   getZoomFactor(){return this.zoom} setZoomFactor(value){this.zoom=value}
-  close(){this.destroyed=true;this.emit('destroyed')}
+  close(){if(this.destroyed)throw new TypeError('Object has been destroyed');this.destroyed=true;this.emit('destroyed')}
   event(){return {sender:this,senderFrame:this.mainFrame}}
 }
 export class BrowserWindow extends EventEmitter {
-  constructor(){super();this.webContents=new FakeContents();this.children=[];this.destroyed=false;
-    this.contentView={addChildView:(view)=>this.children.push(view),removeChildView:(view)=>this.children=this.children.filter(v=>v!==view)};}
+  constructor(){super();this.contents=new FakeContents();this.children=[];this.destroyed=false;
+    this.view={addChildView:(view)=>this.children.push(view),removeChildView:(view)=>this.children=this.children.filter(v=>v!==view)};}
+  get webContents(){if(this.destroyed)throw new TypeError('Object has been destroyed');return this.contents}
+  get contentView(){if(this.destroyed)throw new TypeError('Object has been destroyed');return this.view}
   isDestroyed(){return this.destroyed} getContentSize(){return [1000,700]} isVisible(){return true} isMinimized(){return false}
+  close(){
+    if(this.destroyed)return;
+    let prevented=false;
+    this.emit('close',{preventDefault(){prevented=true}});
+    if(prevented)return;
+    // Electron marks BaseWindow destroyed before delivering 'closed'.
+    this.destroyed=true;
+    this.children=[];
+    this.contents.close();
+    this.emit('closed');
+  }
 }
 export class WebContentsView {
-  constructor(options){this.options=options;this.webContents=new FakeContents();this.visible=false;}
+  constructor(options){this.options=options;this.contents=new FakeContents();this.visible=false;}
+  // Destroyed guest WebContents is no longer accessible via the native view.
+  get webContents(){return this.contents.isDestroyed()?null:this.contents}
   setVisible(value){this.visible=value} setBounds(value){this.bounds=value}
 }
-globalThis.__protectedInputFixture={BrowserWindow};
+globalThis.__protectedInputFixture={BrowserWindow,pauseNextLoad:(pending)=>FakeContents.nextLoad=pending};
 `;
 const built = await build({
   entryPoints: [
@@ -38,6 +54,7 @@ const built = await build({
   platform: "node",
   format: "esm",
   target: "node22",
+  define: { "process.platform": '"win32"' },
   banner: { js: 'const __dirname="/synthetic/packaged-dist";' },
   plugins: [
     {
@@ -60,7 +77,7 @@ const { ProtectedKeyInput, checkedProtectedBounds, validProtectedFieldId } =
     "data:text/javascript;base64," +
       Buffer.from(built.outputFiles[0].text).toString("base64")
   );
-const { BrowserWindow } = globalThis.__protectedInputFixture;
+const { BrowserWindow, pauseNextLoad } = globalThis.__protectedInputFixture;
 delete globalThis.__protectedInputFixture;
 const id = "test-field-00000001";
 const bounds = { x: 100, y: 200, width: 480, height: 38 };
@@ -284,3 +301,73 @@ test("theme is a fixed enum and changing appearance never changes the credential
     );
     assert.equal(field.status(id).hasValue, true);
   }));
+
+test("ordinary window close disposes the owner even when no protected field is mounted", () => {
+  const parent = new BrowserWindow();
+  const field = new ProtectedKeyInput(parent);
+  assert.doesNotThrow(() => parent.close());
+  assert.equal(parent.isDestroyed(), true);
+  assert.doesNotThrow(() => field.dispose());
+});
+
+test("a closing parent rejects a pending read, releases its guest and ignores a late reply", async () =>
+  fixture(async ({ field, wc, parent }) => {
+    const frame = wc.event();
+    const pending = field.consume(scope);
+    const command = wc.sent.at(-1)[1];
+    const rejected = assert.rejects(pending, /credential_input_unavailable/);
+    assert.doesNotThrow(() => parent.close());
+    await rejected;
+    assert.equal(parent.children.length, 0);
+    assert.equal(wc.isDestroyed(), true);
+    wc.ipc.emit(
+      "cba-credential:inline-reply",
+      frame,
+      command.nonce,
+      "synthetic-late",
+    );
+    assert.throws(() => field.status(id), /credential_input_unavailable/);
+    assert.doesNotThrow(() => field.dispose());
+  }));
+
+test("a guest destroyed first is detached exactly once without touching its dead contents", async () =>
+  fixture(async ({ field, wc, parent }) => {
+    const pending = field.consume(scope);
+    const rejected = assert.rejects(pending, /credential_input_unavailable/);
+    assert.doesNotThrow(() => wc.close());
+    await rejected;
+    assert.equal(parent.children.length, 0);
+    assert.doesNotThrow(() => field.unmount(id));
+    assert.doesNotThrow(() => parent.close());
+  }));
+
+test("shutdown cancels an in-flight load before the allowed close and cannot resurrect the field", async () => {
+  const parent = new BrowserWindow();
+  const contents = parent.webContents;
+  const field = new ProtectedKeyInput(parent);
+  let resolve;
+  pauseNextLoad(new Promise((done) => (resolve = done)));
+  const loading = assert.rejects(
+    field.mount(scope, id, bounds),
+    /credential_input_unavailable/,
+  );
+  const guest = parent.children[0].webContents;
+  parent.once("close", (event) => event.preventDefault());
+  parent.close();
+  assert.equal(parent.isDestroyed(), false);
+  field.dispose();
+  field.dispose();
+  assert.equal(parent.listenerCount("closed"), 0);
+  assert.equal(contents.listenerCount("did-start-navigation"), 0);
+  assert.equal(contents.listenerCount("render-process-gone"), 0);
+  assert.equal(parent.children.length, 0);
+  assert.equal(guest.isDestroyed(), true);
+  assert.doesNotThrow(() => parent.close());
+  resolve();
+  await loading;
+  assert.throws(() => field.status(id), /credential_input_unavailable/);
+  await assert.rejects(
+    field.mount(scope, id, bounds),
+    /credential_input_unavailable/,
+  );
+});

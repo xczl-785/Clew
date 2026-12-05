@@ -1,4 +1,4 @@
-import { BrowserWindow, WebContentsView } from "electron";
+import { BrowserWindow, type WebContents, WebContentsView } from "electron";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -75,6 +75,7 @@ type Mounted = {
   fieldId: string;
   scope: string;
   view: WebContentsView;
+  contents: WebContents;
   ready: boolean;
   hasValue: boolean;
   sequence: number;
@@ -119,7 +120,7 @@ export class ProtectedKeyInput {
     parent.on("resize", this.hide);
     parent.on("blur", this.hide);
     parent.on("hide", this.hide);
-    parent.on("closed", this.close);
+    parent.once("closed", this.close);
     parent.webContents.on("did-start-navigation", this.drop);
     parent.webContents.on("render-process-gone", this.drop);
     this.lease = setInterval(() => {
@@ -161,10 +162,12 @@ export class ProtectedKeyInput {
         navigateOnDragDrop: false,
       },
     });
+    const wc = view.webContents;
     const field: Mounted = {
       fieldId,
       scope,
       view,
+      contents: wc,
       ready: false,
       hasValue: false,
       sequence: 0,
@@ -172,7 +175,6 @@ export class ProtectedKeyInput {
       locked: false,
     };
     this.mounted = field;
-    const wc = view.webContents;
     const session = wc.session;
     session.setPermissionRequestHandler((_wc, _permission, callback) =>
       callback(false),
@@ -275,9 +277,7 @@ export class ProtectedKeyInput {
     }
     try {
       field.view.setBounds(this.bounds(bounds));
-      field.view.webContents.setZoomFactor(
-        this.parent.webContents.getZoomFactor(),
-      );
+      field.contents.setZoomFactor(this.parent.webContents.getZoomFactor());
       field.positionedAt = Date.now();
       field.view.setVisible(
         field.ready && this.parent.isVisible() && !this.parent.isMinimized(),
@@ -295,7 +295,7 @@ export class ProtectedKeyInput {
     const field = this.current(fieldId);
     if (theme !== "light" && theme !== "dark" && theme !== "system")
       throw Error("invalid_credential_theme");
-    field.view.webContents.send(COMMAND, { kind: "theme", theme });
+    field.contents.send(COMMAND, { kind: "theme", theme });
   }
   focus(fieldId: unknown): void {
     const field = this.current(fieldId);
@@ -305,14 +305,14 @@ export class ProtectedKeyInput {
       Date.now() - field.positionedAt > LEASE_MS
     )
       return;
-    field.view.webContents.focus();
-    field.view.webContents.send(COMMAND, { kind: "focus" });
+    field.contents.focus();
+    field.contents.send(COMMAND, { kind: "focus" });
   }
   clear(fieldId: unknown): void {
     const field = this.current(fieldId);
     if (field.locked) throw Error("model_setup_busy");
     field.hasValue = false;
-    field.view.webContents.send(COMMAND, { kind: "clear" });
+    field.contents.send(COMMAND, { kind: "clear" });
   }
   unmount(fieldId: unknown): void {
     // Cleanup from an obsolete React effect must not destroy its successor.
@@ -333,7 +333,7 @@ export class ProtectedKeyInput {
         reject(Error("credential_input_unavailable"));
       }, 3000);
       field.pending = { nonce, resolve, reject, timer };
-      field.view.webContents.send(COMMAND, { kind: "read", nonce });
+      field.contents.send(COMMAND, { kind: "read", nonce });
     });
   }
   complete(scope: string, saved: boolean): void {
@@ -341,8 +341,8 @@ export class ProtectedKeyInput {
     if (!field || field.scope !== scope || !field.locked) return;
     field.locked = false;
     if (saved) field.hasValue = false;
-    if (!field.view.webContents.isDestroyed())
-      field.view.webContents.send(COMMAND, {
+    if (!field.contents.isDestroyed())
+      field.contents.send(COMMAND, {
         kind: saved ? "clear" : "unlock",
       });
   }
@@ -357,20 +357,23 @@ export class ProtectedKeyInput {
     }
     if (!this.parent.isDestroyed())
       this.parent.contentView.removeChildView(field.view);
-    if (!field.view.webContents.isDestroyed()) field.view.webContents.close();
+    if (!field.contents.isDestroyed()) field.contents.close();
   }
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     clearInterval(this.lease);
     this.destroyField();
+    // Electron marks the window destroyed before emitting "closed".
+    if (this.parent.isDestroyed()) return;
     this.parent.off("resize", this.hide);
     this.parent.off("blur", this.hide);
     this.parent.off("hide", this.hide);
     this.parent.off("closed", this.close);
-    if (!this.parent.webContents.isDestroyed()) {
-      this.parent.webContents.off("did-start-navigation", this.drop);
-      this.parent.webContents.off("render-process-gone", this.drop);
+    const contents = this.parent.webContents;
+    if (!contents.isDestroyed()) {
+      contents.off("did-start-navigation", this.drop);
+      contents.off("render-process-gone", this.drop);
     }
   }
 }
