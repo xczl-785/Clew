@@ -1,6 +1,7 @@
 //! Session-owned command handles; supervised workers retain actual process ownership.
 use super::backend::execution::{IncrementalOutput, OutputChunk};
 use super::*;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{
@@ -29,6 +30,14 @@ impl Drop for Host {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CommandOutputStream {
+    #[default]
+    Stdout,
+    Stderr,
+}
+
 struct Command {
     owner: String,
     stop: TurnCancellation,
@@ -39,15 +48,15 @@ struct Command {
 #[derive(Default)]
 struct Data {
     snapshot: Option<Snapshot>,
-    stdout: PendingOutput,
-    stderr: PendingOutput,
+    stdout: RetainedOutput,
+    stderr: RetainedOutput,
     terminal: bool,
     stopping: bool,
     error: Option<Value>,
 }
 
 #[derive(Default)]
-struct PendingOutput {
+struct RetainedOutput {
     bytes: VecDeque<u8>,
     start: u64,
     end: u64,
@@ -55,53 +64,130 @@ struct PendingOutput {
     read_failed: bool,
 }
 
-impl PendingOutput {
+impl RetainedOutput {
     fn append(&mut self, chunk: OutputChunk) {
         self.read_failed |= chunk.read_failed;
         if chunk.start_offset > self.end {
             self.bytes.clear();
             self.start = chunk.start_offset;
         }
-        self.bytes.extend(chunk.bytes);
-        self.end = chunk.end_offset;
-        let discard = self.bytes.len().saturating_sub(RETAINED_STREAM_BYTES);
+        let keep = chunk.bytes.len().min(RETAINED_STREAM_BYTES);
+        let discard = self
+            .bytes
+            .len()
+            .saturating_sub(RETAINED_STREAM_BYTES - keep);
         self.bytes.drain(..discard);
+        self.bytes.extend(&chunk.bytes[chunk.bytes.len() - keep..]);
+        self.end = chunk.end_offset;
         self.start = self.end - self.bytes.len() as u64;
     }
 
     fn unread(&self) -> bool {
-        !self.bytes.is_empty() || self.consumed < self.start
+        self.consumed < self.end
+    }
+
+    fn span(&self, start: u64, limit: usize, terminal: bool) -> (String, u64) {
+        let index = (start - self.start) as usize;
+        let count = limit.min(self.bytes.len() - index);
+        let mut raw: Vec<u8> = self.bytes.range(index..index + count).copied().collect();
+        if !terminal || index + count < self.bytes.len() {
+            // Retain an incomplete trailing character. Actual invalid bytes
+            // remain visible through the same lossy conversion as polling.
+            raw.truncate(complete_utf8_prefix(&raw));
+        }
+        (
+            String::from_utf8_lossy(&raw).into_owned(),
+            start + raw.len() as u64,
+        )
     }
 
     fn take(&mut self, terminal: bool) -> Value {
-        let count = STREAM_BYTES.min(self.bytes.len());
-        let candidate: Vec<u8> = self.bytes.iter().take(count).copied().collect();
-        let mut count = candidate.len();
-        // Retain an incomplete trailing UTF-8 character for the next read. Actual
-        // invalid bytes remain visible through lossy conversion.
-        if !terminal || self.bytes.len() > count {
-            let mut offset = 0;
-            while let Err(error) = std::str::from_utf8(&candidate[offset..]) {
-                offset += error.valid_up_to();
-                match error.error_len() {
-                    Some(length) => offset += length,
-                    None => {
-                        count = offset;
-                        break;
-                    }
-                }
-            }
-        }
-        let start = self.start;
-        let dropped = (self.consumed < start)
-            .then(|| json!({"start_offset":self.consumed,"end_offset":start}));
-        let bytes: Vec<u8> = self.bytes.drain(..count).collect();
-        self.start += count as u64;
-        self.consumed = self.start;
-        json!({"text":String::from_utf8_lossy(&bytes),"start_offset":start,
-            "end_offset":self.start,"available_end_offset":self.end,
-            "dropped":dropped,"read_failed":self.read_failed})
+        let start = self.consumed.max(self.start);
+        let (text, end) = self.span(start, STREAM_BYTES, terminal);
+        let dropped = gap(self.consumed, start);
+        self.consumed = end;
+        json!({"text":text,"start_offset":start,"end_offset":end,
+            "available_end_offset":self.end,"dropped":dropped,"read_failed":self.read_failed})
     }
+
+    fn inspect(&self, requested: Option<u64>, limit: usize, terminal: bool) -> Option<Value> {
+        let from = requested.unwrap_or_else(|| self.end.saturating_sub(limit as u64));
+        if from > self.end {
+            return None;
+        }
+        let retained_start = self.start.max(from);
+        let (start, text, end) = match self.forward_character_boundary(retained_start, terminal) {
+            Some(start) => {
+                let (text, end) = self.span(start, limit, terminal);
+                (start, text, end)
+            }
+            // The selected offset lands within an observed partial character.
+            // Do not consume or invent a replacement while its tail can arrive.
+            None => (retained_start, String::new(), retained_start),
+        };
+        Some(json!({
+            "text":text, "requested_start_offset":requested,
+            "start_offset":start,"end_offset":end,
+            "available_start_offset":self.start,"available_end_offset":self.end,
+            "dropped":requested.and_then(|offset| gap(offset,self.start)),
+            "has_more":end < self.end,"read_failed":self.read_failed
+        }))
+    }
+
+    fn forward_character_boundary(&self, start: u64, terminal: bool) -> Option<u64> {
+        let index = (start - self.start) as usize;
+        let is_continuation = |byte: u8| byte & 0xc0 == 0x80;
+        let Some(byte) = self.bytes.get(index) else {
+            return Some(start);
+        };
+        if !is_continuation(*byte) {
+            return Some(start);
+        }
+        // If the beginning is still retained, we can distinguish a split
+        // character from genuinely invalid bytes. Never guess a missing prefix.
+        let Some(lead) = (index.saturating_sub(3)..index)
+            .rev()
+            .find(|&prior| !is_continuation(self.bytes[prior]))
+        else {
+            return Some(start);
+        };
+        let width = match self.bytes[lead] {
+            0xc2..=0xdf => 2,
+            0xe0..=0xef => 3,
+            0xf0..=0xf4 => 4,
+            _ => return Some(start),
+        };
+        let next = lead + width;
+        if index >= next {
+            return Some(start);
+        }
+        let bytes: Vec<_> = self
+            .bytes
+            .range(lead..next.min(self.bytes.len()))
+            .copied()
+            .collect();
+        match std::str::from_utf8(&bytes) {
+            Ok(_) => Some(self.start + next as u64),
+            Err(error) if !terminal && error.error_len().is_none() => None,
+            Err(_) => Some(start),
+        }
+    }
+}
+
+fn gap(start: u64, end: u64) -> Option<Value> {
+    (start < end).then(|| json!({"start_offset":start,"end_offset":end}))
+}
+
+fn complete_utf8_prefix(bytes: &[u8]) -> usize {
+    let mut offset = 0;
+    while let Err(error) = std::str::from_utf8(&bytes[offset..]) {
+        offset += error.valid_up_to();
+        match error.error_len() {
+            Some(length) => offset += length,
+            None => return offset,
+        }
+    }
+    bytes.len()
 }
 
 impl CommandSessions {
@@ -174,7 +260,7 @@ impl CommandSessions {
                 None => {
                     return Err(control_error(
                         "CommandSessionCapacityExceeded",
-                        "Command session storage is full. Wait for or stop an active command, or read the retained output of a completed command.",
+                        "Command session storage is full. Wait for or stop an active command, or use poll_command to consume the unread output of a completed command.",
                     ));
                 }
             }
@@ -194,6 +280,63 @@ impl CommandSessions {
         Ok((id, command))
     }
 
+    fn find_owned(&self, process_id: &str, owner: &str) -> Option<Arc<Command>> {
+        self.0
+            .entries
+            .lock()
+            .unwrap()
+            .get(process_id)
+            .filter(|command| command.owner == owner)
+            .cloned()
+    }
+
+    pub(crate) fn read_output(
+        &self,
+        process_id: &str,
+        owner: &str,
+        stream: CommandOutputStream,
+        offset: Option<u64>,
+        limit: usize,
+        cancellation: &TurnCancellation,
+    ) -> ToolResult {
+        let Some(command) = self.find_owned(process_id, owner) else {
+            return unknown_command();
+        };
+        if cancellation.is_cancelled() {
+            return control_cancelled();
+        }
+        let data = command.data.lock().unwrap();
+        let output = match stream {
+            CommandOutputStream::Stdout => &data.stdout,
+            CommandOutputStream::Stderr => &data.stderr,
+        };
+        let Some(mut value) = output.inspect(offset, limit, data.terminal) else {
+            return ToolResult::failure(
+                json!({
+                    "error":{"code":"CommandOutputOffsetUnavailable",
+                        "message":"start_offset is beyond the currently retained stream end"},
+                    "process_id":process_id,"stream":stream,
+                    "available_start_offset":output.start,"available_end_offset":output.end
+                })
+                .to_string(),
+            );
+        };
+        let snapshot = data.snapshot.as_ref();
+        let (fact, exit_code, _) = snapshot.map_or(("unknown", None, false), |snapshot| {
+            execution_fact_fields(snapshot.fact)
+        });
+        value["process_id"] = json!(process_id);
+        value["stream"] = json!(stream);
+        value["state"] = json!(command_state(&data));
+        value["fact"] = json!(fact);
+        value["exit_code"] = json!(exit_code);
+        value["resources_reclaimed"] =
+            json!(snapshot.is_some_and(|value| value.resources_reclaimed));
+        value["reclamation_scope"] = json!(RECLAMATION_SCOPE);
+        // Inspecting output can succeed independently of the process's exit.
+        ToolResult::success(value.to_string())
+    }
+
     pub(crate) fn control(
         &self,
         process_id: &str,
@@ -202,21 +345,11 @@ impl CommandSessions {
         yield_time: Duration,
         cancellation: TurnCancellation,
     ) -> impl std::future::Future<Output = ToolResult> + Send + 'static {
-        let command = self
-            .0
-            .entries
-            .lock()
-            .unwrap()
-            .get(process_id)
-            .filter(|command| command.owner == owner)
-            .cloned();
+        let command = self.find_owned(process_id, owner);
         let id = process_id.to_owned();
         async move {
             let Some(command) = command else {
-                return control_error(
-                    "UnknownCommandSession",
-                    "No command with this identity belongs to the current session.",
-                );
+                return unknown_command();
             };
             if cancellation.is_cancelled() {
                 return control_cancelled();
@@ -256,11 +389,37 @@ fn control_error(code: &str, message: &str) -> ToolResult {
     ToolResult::failure(json!({"error":{"code":code,"message":message}}).to_string())
 }
 
+fn unknown_command() -> ToolResult {
+    control_error(
+        "UnknownCommandSession",
+        "No command with this identity belongs to the current session.",
+    )
+}
+
 fn control_cancelled() -> ToolResult {
     control_error(
         "CommandObservationCancelled",
         "Command observation was cancelled; the command was not stopped by this observation.",
     )
+}
+
+fn command_state(data: &Data) -> &'static str {
+    if data.terminal {
+        "exited"
+    } else if data.stopping {
+        "stopping"
+    } else if data.snapshot.as_ref().is_some_and(|snapshot| {
+        matches!(
+            snapshot.fact,
+            ExecutionFact::Unknown {
+                started_observed: false
+            }
+        )
+    }) {
+        "starting"
+    } else {
+        "running"
+    }
 }
 
 fn response(id: &str, data: &mut Data) -> ToolResult {
@@ -275,20 +434,7 @@ fn response(id: &str, data: &mut Data) -> ToolResult {
     } else {
         "running"
     });
-    value["state"] = json!(if data.terminal {
-        "exited"
-    } else if data.stopping {
-        "stopping"
-    } else if data.snapshot.as_ref().is_some_and(|snapshot| matches!(
-        snapshot.fact,
-        ExecutionFact::Unknown {
-            started_observed: false
-        }
-    )) {
-        "starting"
-    } else {
-        "running"
-    });
+    value["state"] = json!(command_state(data));
     let mut stdout = data.stdout.take(data.terminal);
     let mut stderr = data.stderr.take(data.terminal);
     value["stdout"] = stdout["text"].clone();
@@ -509,8 +655,32 @@ mod tests {
     }
 
     #[test]
+    fn incremental_delivery_leaves_retained_bytes_available_for_inspection() {
+        let mut output = RetainedOutput::default();
+        output.append(OutputChunk {
+            bytes: b"first and last".to_vec(),
+            end_offset: 14,
+            available_end_offset: 14,
+            ..Default::default()
+        });
+        assert_eq!(output.take(true)["text"], "first and last");
+        assert!(
+            !output.unread(),
+            "already delivered bytes must not occupy unread status"
+        );
+        assert_eq!(
+            output.bytes.iter().copied().collect::<Vec<_>>(),
+            b"first and last",
+            "the existing output buffer must retain delivered bytes for the owner to revisit"
+        );
+        let second = output.take(true);
+        assert_eq!(second["start_offset"], 14);
+        assert_eq!(second["text"], "");
+    }
+
+    #[test]
     fn output_keeps_utf8_tail_and_reports_bounded_buffer_gaps() {
-        let mut output = PendingOutput::default();
+        let mut output = RetainedOutput::default();
         output.append(OutputChunk {
             bytes: vec![0xe4, 0xb8],
             end_offset: 2,
@@ -535,6 +705,141 @@ mod tests {
         let chunk = output.take(false);
         assert_eq!(chunk["dropped"], json!({"start_offset":3,"end_offset":8}));
         assert_eq!(chunk["text"].as_str().unwrap().len(), STREAM_BYTES);
+    }
+
+    #[test]
+    fn absolute_and_tail_views_preserve_utf8_and_never_change_the_poll_cursor() {
+        let mut output = RetainedOutput::default();
+        let bytes = "a中🙂z".as_bytes();
+        output.append(OutputChunk {
+            bytes: bytes.to_vec(),
+            end_offset: bytes.len() as u64,
+            ..Default::default()
+        });
+        let inside_emoji = output.inspect(None, 4, true).unwrap();
+        assert_eq!(inside_emoji["text"], "z");
+        assert_eq!(inside_emoji["start_offset"], 8);
+        assert_eq!(inside_emoji["end_offset"], 9);
+        let inside_cjk = output.inspect(Some(2), 4, true).unwrap();
+        assert_eq!(inside_cjk["requested_start_offset"], 2);
+        assert_eq!(inside_cjk["start_offset"], 4);
+        assert_eq!(inside_cjk["end_offset"], 8);
+        assert_eq!(inside_cjk["text"], "🙂");
+        assert_eq!(inside_cjk["has_more"], true);
+        let incremental = output.take(true);
+        assert_eq!(incremental["text"], "a中🙂z");
+        assert_eq!(incremental["start_offset"], 0);
+        assert_eq!(incremental["end_offset"], 9);
+        assert_eq!(output.inspect(Some(2), 4, true).unwrap(), inside_cjk);
+        assert!(!output.unread());
+    }
+
+    #[test]
+    fn inspect_keeps_a_live_partial_character_distinct_from_real_invalid_bytes() {
+        let mut output = RetainedOutput::default();
+        output.append(OutputChunk {
+            bytes: vec![0xe4, 0xb8],
+            end_offset: 2,
+            ..Default::default()
+        });
+        let before = output.inspect(Some(1), 4, false).unwrap();
+        assert_eq!(before["text"], "");
+        assert_eq!(before["start_offset"], 1);
+        assert_eq!(before["end_offset"], 1);
+        assert_eq!(before["has_more"], true);
+        assert_eq!(output.take(false)["end_offset"], 0);
+        output.append(OutputChunk {
+            bytes: vec![0xad, 0xff, b'z'],
+            start_offset: 2,
+            end_offset: 5,
+            ..Default::default()
+        });
+        let after = output.inspect(Some(1), 4, true).unwrap();
+        assert_eq!(after["text"], "�z");
+        assert_eq!(after["start_offset"], 3);
+        assert_eq!(after["end_offset"], 5);
+        assert_eq!(output.take(true)["text"], "中�z");
+    }
+
+    #[tokio::test]
+    async fn inspection_keeps_owner_gap_cursor_and_exit_facts_separate() {
+        let sessions = CommandSessions::default();
+        let (id, command) = sessions.reserve("thread/session".into()).unwrap();
+        let cancellation = TurnCancellation::new();
+        {
+            let mut data = command.data.lock().unwrap();
+            let size = (RETAINED_STREAM_BYTES + 9) as u64;
+            data.stdout.append(OutputChunk {
+                bytes: vec![b'x'; size as usize],
+                end_offset: size,
+                ..Default::default()
+            });
+            data.stderr.append(OutputChunk {
+                bytes: b"actual stderr".to_vec(),
+                end_offset: 13,
+                ..Default::default()
+            });
+            data.snapshot = Some(Snapshot {
+                fact: ExecutionFact::RootExited(7),
+                stop_reason: Some(StopReason::Completed),
+                resources_reclaimed: true,
+                stdout: Default::default(),
+                stderr: Default::default(),
+            });
+            data.terminal = true;
+        }
+        let read =
+            |owner, stream, at| sessions.read_output(&id, owner, stream, at, 4, &cancellation);
+        let first = read("thread/session", CommandOutputStream::Stdout, Some(0));
+        assert!(
+            !first.is_error(),
+            "a successful view is independent of exit code"
+        );
+        let first: Value = serde_json::from_str(first.content()).unwrap();
+        assert_eq!(first["state"], "exited");
+        assert_eq!(first["exit_code"], 7);
+        assert_eq!(first["resources_reclaimed"], true);
+        assert_eq!(first["dropped"], json!({"start_offset":0,"end_offset":9}));
+        assert_eq!(first["available_start_offset"], 9);
+        assert_eq!(first["start_offset"], 9);
+        assert_eq!(first["end_offset"], 13);
+        let tail: Value = serde_json::from_str(
+            read("thread/session", CommandOutputStream::Stderr, None).content(),
+        )
+        .unwrap();
+        assert_eq!(tail["text"], "derr");
+        assert_eq!(tail["stream"], "stderr");
+        assert_eq!(tail["available_end_offset"], 13);
+        let unavailable = read("thread/session", CommandOutputStream::Stderr, Some(14));
+        assert!(unavailable.is_error());
+        assert!(
+            unavailable
+                .content()
+                .contains("CommandOutputOffsetUnavailable")
+        );
+        let foreign = read("thread/other-session", CommandOutputStream::Stderr, None);
+        assert!(foreign.is_error());
+        assert!(foreign.content().contains("UnknownCommandSession"));
+        assert!(!foreign.content().contains("derr"));
+        assert!(!command.stop.is_cancelled());
+        let poll = sessions
+            .control(
+                &id,
+                "thread/session",
+                false,
+                Duration::ZERO,
+                cancellation.clone(),
+            )
+            .await;
+        assert!(
+            poll.is_error(),
+            "original process failure remains visible to polling"
+        );
+        let poll: Value = serde_json::from_str(poll.content()).unwrap();
+        assert_eq!(poll["stdout_chunk"]["dropped"], first["dropped"]);
+        assert_eq!(poll["stdout_chunk"]["start_offset"], 9);
+        assert_eq!(poll["stderr_chunk"]["start_offset"], 0);
+        assert_eq!(poll["stderr"], "actual stderr");
     }
 
     #[tokio::test]
@@ -588,17 +893,37 @@ mod tests {
             });
         }
         assert!(sessions.reserve("owner".into()).is_err());
-        let first = sessions
+        let (first_id, first) = sessions
             .0
             .entries
             .lock()
             .unwrap()
-            .values()
+            .iter()
             .next()
-            .unwrap()
-            .clone();
+            .map(|(id, command)| (id.clone(), command.clone()))
+            .unwrap();
+        let inspect = || {
+            sessions.read_output(
+                &first_id,
+                "owner",
+                CommandOutputStream::Stdout,
+                Some(0),
+                4,
+                &TurnCancellation::new(),
+            )
+        };
+        assert!(!inspect().is_error());
+        assert!(
+            sessions.reserve("owner".into()).is_err(),
+            "inspection must not consume unread output"
+        );
         first.data.lock().unwrap().stdout.take(true);
+        assert!(
+            !inspect().is_error(),
+            "reading old bytes does not pin the record"
+        );
         assert!(sessions.reserve("owner".into()).is_ok());
+        assert!(inspect().content().contains("UnknownCommandSession"));
         assert_eq!(sessions.0.entries.lock().unwrap().len(), RETAINED_COMMANDS);
     }
 

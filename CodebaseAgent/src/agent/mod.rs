@@ -1844,6 +1844,17 @@ where
             // Use the existing wire overlay at the original slot; never rewrite
             // the persisted declaration or promote other schema changes.
             request_local.extend(crate::tools::explicit_target_schema_updates(prefix, &tools));
+            // A frozen top-level table predating 07b has no inspection tool.
+            // Append only the actually installed built-in at the wire boundary.
+            if !prefix
+                .iter()
+                .any(|prior| prior.name == crate::tools::READ_COMMAND_OUTPUT)
+                && let Some(tool) = tools
+                    .iter()
+                    .find(|tool| tool.name() == crate::tools::READ_COMMAND_OUTPUT)
+            {
+                request_local.push(tool.clone());
+            }
         }
         let tools = prefix.map_or(tools, |prefix| {
             prefix.iter().map(|tool| tool.specification()).collect()
@@ -3443,6 +3454,92 @@ mod tests {
             }
             assert_eq!(actual[2].description(), unrelated.description);
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn frozen_command_window_announces_only_installed_inspection_tool() {
+        use crate::ToolExecutor;
+        use crate::tools::READ_COMMAND_OUTPUT;
+        use crate::world_state::{WorldStateSnapshot, WorldStateToolDeclaration};
+        let binding = crate::RepositoryBinding::new(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let permissions = crate::permissions::PermissionSettings {
+            include_temp: false,
+            ..Default::default()
+        }
+        .resolve(binding.root(), &[])
+        .unwrap();
+        let adapter = crate::restricted_execution::ExecutionAdapter::installed().unwrap();
+        let tools = crate::ToolRegistry::new(binding.clone())
+            .with_command_execution(permissions, adapter)
+            .unwrap();
+        let current = tools.specifications();
+        let old: Vec<_> = current
+            .iter()
+            .filter(|spec| spec.name() != READ_COMMAND_OUTPUT)
+            .map(WorldStateToolDeclaration::from_spec)
+            .collect();
+        let input = |prefix| {
+            let snapshot = WorldStateSnapshot {
+                tool_prefix: Some(prefix),
+                ..Default::default()
+            };
+            vec![
+                crate::HistoryEntry::UserMessage("old request".into()),
+                crate::HistoryEntry::WorldState(snapshot.full_update()),
+                crate::HistoryEntry::AssistantMessage("old result".into()),
+            ]
+        };
+        let make_agent = |executor| {
+            Agent::with_tool_executor(
+                CaptureModel(None),
+                executor,
+                AgentLimits::new(1, 1024 * 1024).unwrap(),
+                SessionIdentity::new("old-thread", "new-sample").unwrap(),
+            )
+        };
+        let agent = make_agent(tools);
+        let original_input = input(old.clone());
+        let request = agent.model_request(original_input.clone()).unwrap();
+        assert_eq!(&request.history()[..original_input.len()], original_input);
+        assert_eq!(
+            super::latest_world_state(request.history())
+                .unwrap()
+                .tool_prefix
+                .as_deref(),
+            Some(old.as_slice())
+        );
+        let visible: Vec<_> = request.top_level_tools().map(|spec| spec.name()).collect();
+        assert_eq!(
+            visible,
+            old.iter()
+                .map(|tool| tool.name.as_str())
+                .chain([READ_COMMAND_OUTPUT])
+                .collect::<Vec<_>>()
+        );
+
+        let already_present = agent
+            .model_request(input(
+                current
+                    .iter()
+                    .map(WorldStateToolDeclaration::from_spec)
+                    .collect(),
+            ))
+            .unwrap();
+        assert_eq!(
+            already_present
+                .top_level_tools()
+                .filter(|spec| spec.name() == READ_COMMAND_OUTPUT)
+                .count(),
+            1
+        );
+        let no_commands = make_agent(crate::ToolRegistry::new(binding));
+        let without = no_commands.model_request(original_input).unwrap();
+        assert!(
+            !without
+                .top_level_tools()
+                .any(|spec| spec.name() == READ_COMMAND_OUTPUT)
+        );
     }
 
     impl Model for CaptureModel {

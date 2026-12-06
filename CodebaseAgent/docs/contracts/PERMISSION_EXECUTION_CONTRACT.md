@@ -20,12 +20,13 @@ macOS使用固定来源Codex提取的Seatbelt后端，不依赖MXC。宿主对Ma
 
 - `run_command`接收command、可选cwd、timeout（总执行秒数，默认30，上限86400）、yield_time_ms（单次观察毫秒数，1–30000）。不传yield维持原同步等待；传yield可先返回正在运行的命令身份。应用审批装配后，还提供`sandbox_permissions=default/use_additional/require_escalated`、`justification`及`additional_permissions={readwrite:[绝对路径],network:bool}`；require_escalated只适用于命令。授权层解释并剥离元数据，底层引擎不自行审批。不开放helper路径或环境覆盖；观察期限不是执行超时。
 - `poll_command`、`stop_command`严格接收process_id、可选yield_time_ms（默认1000，同上边界）。身份由宿主生成并绑定Thread/Session，不是任意系统PID；错误归属、丢失或已驱逐身份明确拒绝。poll仅观察，stop请求停止并观察；取消poll不自动停止命令，stop已接纳后不因等待取消撤销。
+- `read_command_output` 按同一 Thread/Session 已有的 process_id 查阅保留输出。不等待、不启动命令，不改变 poll/stop 字节进度。stream 取 stdout（缺省）或 stderr；不传 start_offset 读取尾部，传入从绝对字节位置读，limit_bytes 默认 2048，范围 4–2048。返回实际半开区间及当前宿主保留边界；起点早于保留范围时返回可读部分与缺口，超过已观察末尾时明确失败。UTF-8 只按原字节定位，可为完整字符调整实际区间；非法字节按既有有损文本表示。读取成功不代表命令成功，退出码和回收事实独立。记录已驱逐、未知或属其他 Session 时统一拒绝。显式查看片段沿普通 Tool Output 记录，不另行落盘完整日志。
 - Windows 解释器由宿主选定绝对路径，命令作为独立 argv 参数传入非交互 PowerShell。宿主构造必要环境，不传播应用的模型凭据。不支持平台不冒充具有沙箱执行能力。
 - Mac由宿主固定使用`/bin/sh -c`非交互执行，脚本作为单独argv，不拼入cwd；只传宿主白名单环境，不继承模型凭据、代理变量、shell启动钩子或SSH agent socket。受限路径使用固定`/usr/bin/sandbox-exec`，不搜索PATH替代沙箱程序；显式批准的无沙箱路径继续使用同一进程组监管。
 - shell 准备层仅对权限层已解析并准许的 cwd 生成兼容表示；可安全简化时采用普通 Windows 路径，需要扩展路径语义时保留。不为兼容 shell 改写权限规范路径或扩大目录授权，也不全局裁剪路径前缀。
 - 宿主先执行控制台 UTF-8 初始化，再解析用户脚本，使语法解析错误也使用初始化后的编码。用户文本作为编码数据进入 bootstrap，不直接拼入外层语法；末语句成功/失败状态先保存，待对象格式化输出排空后才退出，解析失败默认返回1。显式 exit 和终止错误保留各自退出行为，不自动改变 ErrorActionPreference。此默认值不保证任意外部程序的自有编码或脚本主动修改编码后的输出；不依据文本内容猜编码、重试命令或改动权限。
 - 通过现有受管Worker执行并声明Exclusive，明确选择受限或无沙箱启动；两者共享命令身份、输出、超时、停止与回收。配置／参数／策略错误、后端不可用明确失败，不自动重试、扩权或回退。无沙箱请求须显式空文件系统限制、允许网络及显式环境，不能悄悄忽略遗留的deny／readonly字段。
-- stdout/stderr持续排空且分别有界。同步路径保留原每流2048字节头部；续接每次每流最多2048字节，保留UTF-8未完成尾字节，提供绝对byte offset、当前观察末尾及丢弃区间，不重放旧输出。后端与宿主每流增量缓冲各限64KiB，溢出丢弃旧内容并报告gap。output_pending表示宿主尚有保留输出，退出后可继续取。回执缺失或持久化失败不保证重交已消费输出。非零退出不自动推断成权限不足。
+- stdout/stderr持续排空且分别有界。同步路径保留原每流2048字节头部；续接每次每流最多2048字节，保留UTF-8未完成尾字节，提供绝对byte offset、当前观察末尾及丢弃区间，不重放旧输出。后端与宿主每流缓冲各限 64 KiB，溢出丢弃旧内容并报告缺口；宿主同一份保留区服务增量和查阅。output_pending 只表示增量仍有未交付字节或缺口，已交付保留区不算未读。退出后仍可取未读项，或按 ID 查阅仍保留的区间。回执缺失或持久化失败不保证重交；历史只能在记录留存期间显式查阅。非零退出不自动推断成权限不足。
 - 输出适配层仅在截断标记为真时省略末尾不完整的 UTF-8 字符；真实非法字节及未截断的不完整数据仍按 lossy 转换显示。后端字节上限、原始捕获及截断标记不变。
 - 结果适配层可增加 `diagnostic` 和启动错误的 `error.message` 解释结构化事实；它们不替代或重分类 `fact`、`rejection`、exit_code、stop_reason 与 resources_reclaimed。stderr 中出现“拒绝访问”等文本不能据此伪造沙箱拒绝事实；`rejection: null` 也不证明运行中没有操作被限制。退出 0 不单独证明业务目标达成或资源已回收。
 
@@ -47,9 +48,9 @@ macOS使用固定来源Codex提取的Seatbelt后端，不依赖MXC。宿主对Ma
 
 - Call 持久化成功后才能执行；每个 Call 只有一个 Output，继续使用现有取消、持久化和迟到结果规则。
 - 结果附带`reclamation_scope`：Windows为`job_tree`，Mac为`process_group`。`resources_reclaimed`只确认该命名范围。Mac必须直接child已reap、原进程组不存在、两路输出reader退出才为true；发送TERM/KILL或root退出都不单独成立。Mac先观察退出并保留leader PID，原组无其他成员后才回收并永久停止使用该组编号；组信号被拒绝时保留未确认状态，不转为逐个成员PID发送。主动脱离原组的后代仍继承Seatbelt但可能存活，宿主hard-exit自动清理未承诺。脱组后代持管道时继续报告未确认并保留占用，不能伪造完成。
-- 进程结果与资源回收分开。续接state区分starting（尚未观察到启动）、running、stopping和exited；调用Output已提交不代表进程结束。宿主观察到已启动且交付可用的命令身份后，归还普通调用的容量与Exclusive；原ManagedWorker和同一CommandSessions条目继续负责实际进程、输出、超时、Stop与回收，普通仓库工具可以继续。同步调用及尚未确认的启动/观察不提前归还普通许可；已交付身份的命令发生异常时仍归命令所有者监管，不伪造回收。poll/stop走Coordination。
+- 进程结果与资源回收分开。续接state区分starting（尚未观察到启动）、running、stopping和exited；调用Output已提交不代表进程结束。宿主观察到已启动且交付可用的命令身份后，归还普通调用的容量与Exclusive；原ManagedWorker和同一CommandSessions条目继续负责实际进程、输出、超时、Stop与回收，普通仓库工具可以继续。同步调用及尚未确认的启动/观察不提前归还普通许可；已交付身份的命令发生异常时仍归命令所有者监管，不伪造回收。poll、stop 与只读查看走 Coordination。
 - 同一Session内可跨Turn续接。原启动Turn取消可停止命令；后来Turn取消poll仅停止观察。丢弃最后命令宿主（如Session替换）请求停止；应用退出请求全部工具停止并最多等待5秒，未确认写入诊断。句柄不跨应用重启恢复。
-- 最多保留32个命令身份，优先驱逐已结束且输出已取完的记录；未读终态不自动驱逐，满额明确拒绝新启动。新Call结果不替换旧running Output，恢复不重放启动。
+- 最多保留32个命令身份，优先驱逐已结束且输出已取完的记录；未读终态不自动驱逐，满额明确拒绝新启动；非消费查看不让未读变为已读，已经交付的历史也不额外占住可腾退记录。新Call结果不替换旧running Output，恢复不重放启动。
 - 部分成功后的越界失败或取消不回滚已完成写入；恢复不自动重放旧命令。只恢复专门保存的Thread模式，不从普通历史、旧审批receipt或工具结果恢复具体动作权限。
 - 无PTY、跨应用持久后台会话、追加输入、持久授权规则或跨重启审批恢复。stdin和PTY沿后续方案安排，不因续接或通用审批宣称支持。
 

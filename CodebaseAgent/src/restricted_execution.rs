@@ -14,11 +14,11 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 // Even JSON escaping both streams remains below the existing 32 KiB tool bound.
-const STREAM_BYTES: usize = 2048;
+pub(crate) const STREAM_BYTES: usize = 2048;
 const POLL: Duration = Duration::from_millis(25);
 
 mod command_sessions;
-pub(crate) use command_sessions::CommandSessions;
+pub(crate) use command_sessions::{CommandOutputStream, CommandSessions};
 
 #[derive(Clone, Copy)]
 pub struct ExecutionOptions {
@@ -276,13 +276,17 @@ fn output_text(bytes: &[u8], truncated: bool) -> std::borrow::Cow<'_, str> {
     String::from_utf8_lossy(&bytes[..end])
 }
 
-fn outcome(snapshot: &Snapshot) -> ToolResult {
-    let (fact, exit_code, started_observed) = match snapshot.fact {
+fn execution_fact_fields(fact: ExecutionFact) -> (&'static str, Option<i32>, bool) {
+    match fact {
         ExecutionFact::RootExited(code) => ("root_exited", Some(code), true),
         ExecutionFact::NotStarted(_) => ("not_started", None, false),
         ExecutionFact::LaunchFailedUnconfirmed => ("launch_failed_unconfirmed", None, false),
         ExecutionFact::Unknown { started_observed } => ("unknown", None, started_observed),
-    };
+    }
+}
+
+fn outcome(snapshot: &Snapshot) -> ToolResult {
+    let (fact, exit_code, started_observed) = execution_fact_fields(snapshot.fact);
     let rejection = match snapshot.fact {
         ExecutionFact::NotStarted(Rejection::InvalidRequest) => Some("invalid_request"),
         ExecutionFact::NotStarted(Rejection::BackendUnavailable) => Some("backend_unavailable"),

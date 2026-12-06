@@ -1,15 +1,15 @@
 //! Non-interactive command requests use the existing supervised platform owner.
 
 use super::{
-    ManagedToolJob, ToolCallContext, ToolConcurrency, ToolExecutionKind, ToolFuture, ToolSpec,
-    failure,
+    ManagedToolJob, READ_COMMAND_OUTPUT, ToolCallContext, ToolConcurrency, ToolExecutionKind,
+    ToolFuture, ToolSpec, failure,
 };
 #[cfg(target_os = "macos")]
 use crate::macos_shell::MacShell as HostShell;
 use crate::permissions::{EffectivePermissions, NetworkPermission};
 use crate::restricted_execution::{
-    CommandSessions, Environment, ExecutionAdapter, ExecutionOptions, ExecutionRequest,
-    FileSystemPolicy, NetworkMode,
+    CommandOutputStream, CommandSessions, Environment, ExecutionAdapter, ExecutionOptions,
+    ExecutionRequest, FileSystemPolicy, NetworkMode, STREAM_BYTES,
 };
 #[cfg(windows)]
 use crate::windows_powershell::WindowsPowerShell as HostShell;
@@ -43,6 +43,32 @@ struct Arguments {
 struct ControlArguments {
     process_id: String,
     yield_time_ms: Option<u64>,
+}
+
+const MINIMUM_INSPECTION_BYTES: usize = 4;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OutputArguments {
+    process_id: String,
+    #[serde(default)]
+    stream: CommandOutputStream,
+    #[serde(default, deserialize_with = "parse_offset")]
+    start_offset: Option<u64>,
+    #[serde(default = "output_limit")]
+    limit_bytes: usize,
+}
+
+fn parse_offset<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<u64>, D::Error> {
+    u64::deserialize(input).map(Some)
+}
+
+const fn output_limit() -> usize {
+    STREAM_BYTES
+}
+
+fn valid_process_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 128
 }
 
 fn owner(context: Option<&ToolCallContext<'_>>) -> String {
@@ -146,11 +172,37 @@ impl CommandExecution {
         context: &ToolCallContext<'_>,
         cancellation: crate::TurnCancellation,
     ) -> ToolFuture {
+        if name == READ_COMMAND_OUTPUT {
+            let args = serde_json::from_str::<OutputArguments>(arguments);
+            let sessions = self.sessions.clone();
+            let owner = owner(Some(context));
+            return Box::pin(async move {
+                match args {
+                    Ok(args)
+                        if valid_process_id(&args.process_id)
+                            && (MINIMUM_INSPECTION_BYTES..=STREAM_BYTES)
+                                .contains(&args.limit_bytes) =>
+                    {
+                        sessions.read_output(
+                            &args.process_id,
+                            &owner,
+                            args.stream,
+                            args.start_offset,
+                            args.limit_bytes,
+                            &cancellation,
+                        )
+                    }
+                    _ => failure(
+                        "InvalidArguments",
+                        "Supply process_id, optional stdout/stderr, absolute nonnegative byte offset, and limit_bytes from 4 to 2048.",
+                    ),
+                }
+            });
+        }
         let args = serde_json::from_str::<ControlArguments>(arguments);
         match args {
             Ok(args)
-                if !args.process_id.is_empty()
-                    && args.process_id.len() <= 128
+                if valid_process_id(&args.process_id)
                     && (1..=30_000).contains(&args.yield_time_ms.unwrap_or(1000)) =>
             {
                 Box::pin(self.sessions.control(
@@ -278,7 +330,17 @@ pub(super) fn control_specifications() -> Vec<ToolSpec> {
      ("stop_command", "Request termination of this Session's existing command and briefly observe its output and cleanup. A stop request is not proof of exit or resource reclamation. Completed filesystem effects remain.")]
     .into_iter().map(|(name, description)| ToolSpec::new(name, description,
         json!({"type":"object","properties":{"process_id":{"type":"string","minLength":1,"maxLength":128},"yield_time_ms":{"type":"integer","minimum":1,"maximum":30000,"default":1000}},"required":["process_id"],"additionalProperties":false}))
-        .with_concurrency(ToolConcurrency::Shared).with_execution_kind(ToolExecutionKind::Coordination)).collect()
+        .with_concurrency(ToolConcurrency::Shared).with_execution_kind(ToolExecutionKind::Coordination))
+    .chain(std::iter::once(ToolSpec::new(READ_COMMAND_OUTPUT,
+        "Immediately inspect the retained stdout or stderr of your existing command ID, even after exit. Omit start_offset for the tail, or give an absolute byte offset. This never starts a command, waits for output, or advances poll/stop's cursor. Each response describes its actual byte range and retained bounds; older bytes can be missing. Exit and reclamation are independent of reading success.",
+        json!({"type":"object","properties":{
+            "process_id":{"type":"string","minLength":1,"maxLength":128},
+            "stream":{"type":"string","enum":["stdout","stderr"],"default":"stdout"},
+            "start_offset":{"type":"integer","minimum":0,"description":"Absolute byte position. Omit to inspect the tail."},
+            "limit_bytes":{"type":"integer","minimum":MINIMUM_INSPECTION_BYTES,"maximum":STREAM_BYTES,"default":STREAM_BYTES}
+        },"required":["process_id"],"additionalProperties":false}))
+        .with_concurrency(ToolConcurrency::Shared).with_execution_kind(ToolExecutionKind::Coordination)))
+    .collect()
 }
 
 #[cfg(test)]

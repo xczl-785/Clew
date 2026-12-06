@@ -1,6 +1,6 @@
 # 受限命令与权限
 
-Windows和Mac应用会话提供`run_command`、`poll_command`、`stop_command`及三档权限审批。受限路径由宿主配置和绑定工作区决定，Windows经MXC helper、Mac经Seatbelt执行；Full Access明确使用无沙箱启动但保留执行监管。纯库默认仍只读，须显式注入命令与审批能力；平台实测限制只看STATUS和交付证据。
+Windows和Mac应用会话提供`run_command`、`poll_command`、`stop_command`、`read_command_output`及三档权限审批。受限路径由宿主配置和绑定工作区决定，Windows经MXC helper、Mac经Seatbelt执行；Full Access明确使用无沙箱启动但保留执行监管。纯库默认仍只读，须显式注入命令与审批能力；平台实测限制只看STATUS和交付证据。
 
 ## 命令准入
 
@@ -11,6 +11,8 @@ Ask／Auto对普通命令直接在当前沙箱执行；已识别危险操作分�
 `run_command`接收command、可选cwd、timeout（总执行秒数，默认30，上限86400）及yield_time_ms（单次观察1–30000毫秒）。未传yield保持同步；传入可返回process_id，后续poll/stop接收该身份及yield_time_ms（默认1000）。身份绑定Thread/Session，同Session跨Turn可续接，不是系统PID，不在重启后恢复。应用装配后的权限申请参数及`/permissions`操作见[审批指南](../guides/permission-approval.md)，稳定规则见[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)。
 
 长检查示例：`{"command":"cargo test","timeout":1800,"yield_time_ms":1000}`。取得process_id后以poll_command续取输出/终态，或stop_command请求停止。已确认启动并返回可续接身份的命令不占用普通工具许可，Agent 可在它运行时读取、编辑或验证；同步命令和未确认启动仍保留原保护，poll/stop不占普通Worker槽。三语活动摘要区分工具调用完成和进程仍在运行，详情保留原结果。
+
+若只想立即对照原命令已有的结果，用 `read_command_output`。传 `{"process_id":"command-…","stream":"stderr"}` 看尾，或加 `"start_offset":4096` 从该位置读。每次最多 2048 原字节；读取区间和保留区间随回执返回，不推进 poll，也不改变原命令状态。普通同步命令既有回执不变；无需把输出先写进工作区。
 
 宿主 `config.json` 的示例（完整示例见项目 config.example.json）：
 
@@ -43,7 +45,7 @@ Mac后端为[独立Seatbelt crate](../../crates/restricted-execution-seatbelt/RE
 ## 边界与兼容
 
 - 仓库工具保持只读及仓库范围限制，通过 RepositoryAccess 消费与命令相同的有效权限；无命令时同样检查 deny。不再按 `.env`、key/pem 等名称独立禁读，元数据只读也允许读取。命令由平台沙箱限制进程，宿主读取由访问层落实权限，二者执行机制不同。
-- 同步输出保持每流2048字节头部；续接每次每流最多2048字节，stdout_chunk/stderr_chunk提供起止offset、available_end_offset和dropped区间，output_pending提示继续取。每层每流缓冲64KiB，溢出明确报告gap。退出与回收分开，停止不回滚副作用；最多保留32个身份，未取完终态不驱逐，满额需先排空输出。
+- 同步输出保持每流2048字节头部；续接每次每流最多2048字节，stdout_chunk/stderr_chunk提供起止offset、available_end_offset和dropped区间，output_pending提示继续取。每层每流缓冲 64 KiB，溢出明确报告缺口；已交付字节若仍在同一保留区可按 ID 复读。退出与回收分开，停止不回滚副作用；最多保留32个身份，未取完终态不驱逐，满额需先排空输出。
 - UTF-8 初始化先于用户脚本解析，中文 ParserError 也纳入回归；末语句退出状态先保存，待对象格式化管线排空后才退出，避免命令退出0却仅有换行。截断显示省略末尾半个 UTF-8 字符，其他非法字节不隐藏。编码与截断的历史证据见[解析与截断修复](../archive/2026-10-29-parser-output-fix.md)。
 - 取消、超时、helper 丢失沿既有执行域监管；清理未确认保留占位。恢复不重放旧命令。
 - 后端支持Windows MXC和macOS Seatbelt及同生命周期的显式无沙箱启动。支持严格Session授权复用及独立只读模型reviewer；无PTY、交互输入、持久规则或跨应用后台／审批恢复。Session替换请求停止，应用退出有界等待回收；取消续接观察不等于停止进程。独立编辑入口见[文件编辑与差异](coding-edits.md)。
