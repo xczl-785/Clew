@@ -250,6 +250,19 @@ pub struct FunctionCallOutput {
     is_error: bool,
     skill_use: Option<SkillUse>,
     approval: Option<crate::approvals::Receipt>,
+    historical_excerpt: Option<HistoricalOutputExcerpt>,
+}
+
+/// Extents of the original tool text represented by this effective output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct HistoricalOutputExcerpt {
+    original_bytes: usize,
+    head_bytes: usize,
+    tail_bytes: usize,
+}
+
+fn historical_output_marker(omitted: usize) -> String {
+    format!("\n[... {omitted} bytes omitted from historical tool output ...]\n")
 }
 
 impl FunctionCallOutput {
@@ -260,6 +273,7 @@ impl FunctionCallOutput {
             is_error: false,
             skill_use: None,
             approval: None,
+            historical_excerpt: None,
         }
     }
 
@@ -270,7 +284,77 @@ impl FunctionCallOutput {
             is_error: true,
             skill_use: None,
             approval: None,
+            historical_excerpt: None,
         }
+    }
+
+    pub(crate) fn excerpt_at_most(&self, target: usize) -> Option<(usize, usize)> {
+        if self.content.len() <= target {
+            return None;
+        }
+        let before = self.excerpt_extents();
+        let room = target.saturating_sub(historical_output_marker(before.original_bytes).len());
+        let mut head = (room / 2).min(before.head_bytes);
+        let mut tail = room.div_ceil(2).min(before.tail_bytes);
+        while !self.content.is_char_boundary(head) {
+            head -= 1;
+        }
+        while !self.content.is_char_boundary(self.content.len() - tail) {
+            tail -= 1;
+        }
+        let omitted = before.original_bytes - head - tail;
+        (head + tail + historical_output_marker(omitted).len() < self.content.len())
+            .then_some((head, tail))
+    }
+
+    fn excerpt_extents(&self) -> HistoricalOutputExcerpt {
+        self.historical_excerpt.unwrap_or(HistoricalOutputExcerpt {
+            original_bytes: self.content.len(),
+            head_bytes: self.content.len(),
+            tail_bytes: self.content.len(),
+        })
+    }
+
+    /// Rebuild a portable historical result without carrying approval or Skill
+    /// authority. Further shortening may only use the still-present ends.
+    pub(crate) fn portable(&self, call_id: CallId, cut: Option<(usize, usize)>) -> Option<Self> {
+        let (content, historical_excerpt) = if let Some((head_bytes, tail_bytes)) = cut {
+            let before = self.excerpt_extents();
+            let retained = head_bytes.checked_add(tail_bytes)?;
+            if head_bytes > before.head_bytes
+                || tail_bytes > before.tail_bytes
+                || retained >= before.original_bytes
+            {
+                return None;
+            }
+            let prefix = self.content.get(..head_bytes)?;
+            let suffix = self
+                .content
+                .get(self.content.len().checked_sub(tail_bytes)?..)?;
+            let marker = historical_output_marker(before.original_bytes - retained);
+            let shortened = format!("{prefix}{marker}{suffix}");
+            if shortened.len() >= self.content.len() {
+                return None;
+            }
+            (
+                shortened,
+                Some(HistoricalOutputExcerpt {
+                    original_bytes: before.original_bytes,
+                    head_bytes,
+                    tail_bytes,
+                }),
+            )
+        } else {
+            (self.content.clone(), self.historical_excerpt)
+        };
+        Some(Self {
+            call_id,
+            content,
+            is_error: self.is_error,
+            skill_use: None,
+            approval: None,
+            historical_excerpt,
+        })
     }
 
     /// Only a successful, accepted body read may carry this receipt.

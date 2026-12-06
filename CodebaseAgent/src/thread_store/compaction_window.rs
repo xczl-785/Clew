@@ -3,9 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::{CompactionUserInputs, ThreadStoreError};
-use crate::history::{
-    CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, HistoryEntry, InMemoryHistory,
-};
+use crate::history::{CallId, FunctionCall, FunctionCallBatch, HistoryEntry, InMemoryHistory};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CompactionToolWindowRef {
@@ -18,6 +16,15 @@ pub(crate) struct CompactionToolWindowRef {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     output_sequences: Vec<u64>,
     next_call_id: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    output_excerpts: Vec<OutputExcerptRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct OutputExcerptRef {
+    sequence: u64,
+    head_bytes: usize,
+    tail_bytes: usize,
 }
 
 impl CompactionToolWindowRef {
@@ -28,7 +35,14 @@ impl CompactionToolWindowRef {
         for sequence in self.output_sequences.iter_mut().chain(&mut self.sequences) {
             *sequence = map(*sequence)?;
         }
+        for excerpt in &mut self.output_excerpts {
+            excerpt.sequence = map(excerpt.sequence)?;
+        }
         Some(())
+    }
+
+    pub(super) fn has_excerpts(&self) -> bool {
+        !self.output_excerpts.is_empty()
     }
 
     fn source_sequences(&self) -> Option<(Vec<u64>, bool)> {
@@ -36,12 +50,14 @@ impl CompactionToolWindowRef {
             (false, None) if self.output_sequences.is_empty() => {
                 Some((self.sequences.clone(), false))
             }
-            (true, Some(batch)) if !self.output_sequences.is_empty() => Some((
-                std::iter::once(batch)
-                    .chain(self.output_sequences.iter().copied())
-                    .collect(),
-                true,
-            )),
+            (true, Some(batch)) if !self.output_sequences.is_empty() && !self.has_excerpts() => {
+                Some((
+                    std::iter::once(batch)
+                        .chain(self.output_sequences.iter().copied())
+                        .collect(),
+                    true,
+                ))
+            }
             _ => None,
         }
     }
@@ -55,6 +71,15 @@ pub(crate) struct CompactionToolWindow {
 impl CompactionToolWindow {
     pub(super) fn next_call_id(&self) -> u64 {
         self.reference.next_call_id
+    }
+
+    pub(crate) fn tail_estimate(&self) -> u64 {
+        crate::model::ModelRequest::new(String::new(), self.entries.clone(), Vec::new())
+            .estimated_history_tokens()
+    }
+
+    pub(crate) fn has_excerpts(&self) -> bool {
+        self.reference.has_excerpts()
     }
 }
 
@@ -192,15 +217,42 @@ impl CompactionProjection {
         indices: &[usize],
         next_call_id: u64,
     ) -> Result<CompactionToolWindow, ThreadStoreError> {
+        self.window_with_output_limit(indices, next_call_id, &[], 0)
+    }
+
+    /// Shortening is only considered for the one adjacent tool group in
+    /// `boundary`, not for more recent exchanges that already fit.
+    pub(crate) fn window_with_output_limit(
+        &self,
+        indices: &[usize],
+        next_call_id: u64,
+        boundary: &[usize],
+        output_limit: usize,
+    ) -> Result<CompactionToolWindow, ThreadStoreError> {
         let sequences = indices
             .iter()
             .map(|idx| self.marker(*idx).ok_or(ThreadStoreError::InvalidRecord))
             .collect::<Result<Vec<_>, _>>()?;
+        let output_excerpts = boundary
+            .iter()
+            .filter_map(|i| match &self.history.entries()[*i] {
+                HistoryEntry::FunctionCallOutput(output) => {
+                    let (head_bytes, tail_bytes) = output.excerpt_at_most(output_limit)?;
+                    Some(OutputExcerptRef {
+                        sequence: self.marker(*i)?,
+                        head_bytes,
+                        tail_bytes,
+                    })
+                }
+                _ => None,
+            })
+            .collect();
         let reference = CompactionToolWindowRef {
             sequences,
             next_call_id,
             batch_sequence: None,
             output_sequences: Vec::new(),
+            output_excerpts,
         };
         self.portable(indices, reference)
     }
@@ -216,6 +268,15 @@ impl CompactionProjection {
             .all(|idx| self.marker(*idx).is_some_and(|seq| seen.insert(seq)))
         {
             return Err(ThreadStoreError::InvalidRecord);
+        }
+        let mut cuts = HashMap::new();
+        for excerpt in &reference.output_excerpts {
+            if cuts
+                .insert(excerpt.sequence, (excerpt.head_bytes, excerpt.tail_bytes))
+                .is_some()
+            {
+                return Err(ThreadStoreError::InvalidRecord);
+            }
         }
         let mut pending = HashMap::new();
         let mut next_id = 1;
@@ -248,11 +309,11 @@ impl CompactionProjection {
                     let id = pending
                         .remove(&out.call_id())
                         .ok_or(ThreadStoreError::InvalidRecord)?;
-                    HistoryEntry::FunctionCallOutput(if out.is_error() {
-                        FunctionCallOutput::failure(id, out.content())
-                    } else {
-                        FunctionCallOutput::success(id, out.content())
-                    })
+                    let cut = self.marker(*index).and_then(|seq| cuts.remove(&seq));
+                    HistoryEntry::FunctionCallOutput(
+                        out.portable(id, cut)
+                            .ok_or(ThreadStoreError::InvalidRecord)?,
+                    )
                 }
                 HistoryEntry::AssistantMessageWithState { content, state }
                     if pending.is_empty() =>
@@ -279,6 +340,7 @@ impl CompactionProjection {
             entries.push(entry);
         }
         if !pending.is_empty()
+            || !cuts.is_empty()
             || next_id > reference.next_call_id
             || reference.next_call_id == u64::MAX
         {

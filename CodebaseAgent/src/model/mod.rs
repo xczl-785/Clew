@@ -507,6 +507,12 @@ impl ModelRequest {
             .flatten()
     }
 
+    /// Stable local estimate for just this provider-neutral history projection.
+    /// Used for the optional compaction tail, not model usage or total admission.
+    pub(crate) fn estimated_history_tokens(&self) -> u64 {
+        chat::estimate_wire_tokens(&Value::Array(self.encoded_history()))
+    }
+
     pub fn encoded_size_bytes(&self) -> usize {
         let text_bytes =
             self.projected_user_images()
@@ -524,9 +530,8 @@ impl ModelRequest {
             })
     }
 
-    fn encoded_text_size_bytes(&self) -> usize {
-        let history = self
-            .history
+    fn encoded_history(&self) -> Vec<Value> {
+        self.history
             .iter()
             .enumerate()
             .map(|(index, entry)| match entry {
@@ -580,7 +585,11 @@ impl ModelRequest {
                     "is_error": output.is_error(), "skill_use":output.skill_use()
                 }),
             })
-            .collect::<Vec<Value>>();
+            .collect()
+    }
+
+    fn encoded_text_size_bytes(&self) -> usize {
+        let history = self.encoded_history();
         let tools = self
             .top_level_tools()
             .map(|tool| {

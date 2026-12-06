@@ -4,6 +4,9 @@ use crate::thread_store::{CompactionToolWindow, CompactionUserInputs, compaction
 use crate::usage::{CompactionPurpose, CompactionUsageContext, UsageModelIdentity, UsageSample};
 use std::collections::HashSet;
 
+// Provider-neutral local estimate; not billed tokens or a total context cap.
+const COMPACTION_TAIL_ESTIMATED_TOKENS: u64 = 20_000;
+
 struct ReplacementInput<'a> {
     turn_id: TurnId,
     request: &'a ModelRequest,
@@ -106,6 +109,10 @@ where
             .as_ref()
             .filter(|source| source.aligns_with(request.history()))
             .and_then(|source| {
+                let image_source = match &preserved_image {
+                    Some((index, _)) => Some((*index, source.marker(*index)?)),
+                    None => None,
+                };
                 self.choose_compaction_window(
                     prepared,
                     &users,
@@ -113,6 +120,7 @@ where
                     &pending_positions,
                     &pending_collaboration,
                     &exact_pins,
+                    image_source,
                 )
             });
         let mut summarized_history = request
@@ -450,6 +458,7 @@ where
         pending: &HashSet<usize>,
         pending_collaboration: &[crate::collaboration_input::CollaborationMessage],
         exact_pins: &HashSet<u64>,
+        image_source: Option<(usize, u64)>,
     ) -> Option<(CompactionToolWindow, Vec<usize>)> {
         let (indices, cuts) = source.suffix(pending);
         // Preflight the shape and minimum overhead, not a guessed fraction of
@@ -464,6 +473,38 @@ where
             minimum_replacement.push(HistoryEntry::WorldState(snapshot.full_update()));
         }
         let estimate_before = self.model.estimate_request_tokens(&prepared.request);
+        let fits = |window: &CompactionToolWindow| {
+            if window.tail_estimate() > COMPACTION_TAIL_ESTIMATED_TOKENS {
+                return false;
+            }
+            let mut history = minimum_replacement.clone();
+            let retained = compaction_window::merge_entries(inputs, Some(window));
+            let moved_image = match image_source {
+                Some((old_index, sequence)) => {
+                    let Some(index) = retained.iter().position(|(source, _)| *source == sequence)
+                    else {
+                        return false;
+                    };
+                    Some((old_index, history.len() + index))
+                }
+                None => None,
+            };
+            history.extend(retained.into_iter().map(|(_, entry)| entry));
+            history.extend(
+                pending_collaboration
+                    .iter()
+                    .map(|message| HistoryEntry::UserMessage(message.model_content())),
+            );
+            self.fits_compaction_tool_window(
+                prepared,
+                &reproject_images(
+                    self.model_request_from_history(history),
+                    &prepared.request,
+                    moved_image,
+                ),
+                estimate_before,
+            )
+        };
         let mut lower = 0;
         let mut upper = cuts.len();
         let mut chosen = None;
@@ -483,29 +524,63 @@ where
             let viable = leaves_source
                 .then(|| source.window(selected, self.next_call_id).ok())
                 .flatten()
-                .filter(|window| {
-                    let mut history = minimum_replacement.clone();
-                    history.extend(
-                        compaction_window::merge_entries(inputs, Some(window))
-                            .into_iter()
-                            .map(|(_, entry)| entry),
-                    );
-                    history.extend(
-                        pending_collaboration
-                            .iter()
-                            .map(|message| HistoryEntry::UserMessage(message.model_content())),
-                    );
-                    self.fits_compaction_tool_window(
-                        prepared,
-                        &self.model_request_from_history(history),
-                        estimate_before,
-                    )
-                });
+                .filter(&fits);
             if let Some(window) = viable {
                 chosen = Some((window, selected.to_vec()));
                 lower = test + 1;
             } else {
                 upper = test;
+            }
+        }
+        // Try just the next (older) adjacent unit when that unit is a tool
+        // group. Spend remaining room on its useful result text without
+        // sacrificing the exact newer suffix or separating a call and result.
+        if let Some(&start) = cuts.get(lower) {
+            let end = lower.checked_sub(1).map_or(indices.len(), |i| cuts[i]);
+            let selected = &indices[start..];
+            let boundary = &indices[start..end];
+            if matches!(
+                prepared.request.history()[boundary[0]],
+                HistoryEntry::FunctionCallBatch(_)
+            ) {
+                let largest = boundary
+                    .iter()
+                    .filter_map(|i| match &prepared.request.history()[*i] {
+                        HistoryEntry::FunctionCallOutput(output) => Some(output.content().len()),
+                        _ => None,
+                    })
+                    .max()
+                    .unwrap_or(0);
+                // A common ceiling only shrinks outputs that exceed it;
+                // fitting short outputs are never replaced by an excerpt.
+                let mut low = 0;
+                let mut high = largest;
+                let mut shortened = None;
+                while low < high {
+                    let limit = low + (high - low) / 2;
+                    let Ok(window) = source.window_with_output_limit(
+                        selected,
+                        self.next_call_id,
+                        boundary,
+                        limit,
+                    ) else {
+                        break;
+                    };
+                    if fits(&window) {
+                        if window.has_excerpts() {
+                            shortened = Some(window);
+                        }
+                        low = limit + 1;
+                    } else {
+                        high = limit;
+                    }
+                }
+                if let Some(window) = shortened {
+                    // The summarized source includes this complete, newly
+                    // shortened group, giving omitted text to the compactor
+                    // in its original tool role rather than as new input.
+                    return Some((window, indices[end..].to_vec()));
+                }
             }
         }
         chosen.filter(|(_, selected)| {

@@ -1628,7 +1628,7 @@ async fn retained_transcript_plain_text_is_portable_and_capacity_does_not_split_
             "role":"assistant","content":[{"type":"output_text","text":value}]}]
         }}))
     };
-    for hard_batch in [false, true] {
+    for (hard_batch, large_arguments) in [(false, false), (true, false), (true, true)] {
         let root = tempfile::tempdir().unwrap();
         let repository = root.path().join("repo");
         std::fs::create_dir(&repository).unwrap();
@@ -1639,9 +1639,14 @@ async fn retained_transcript_plain_text_is_portable_and_capacity_does_not_split_
             &format!("{OLD} {}", "old received notes ".repeat(650)),
         )];
         if hard_batch {
+            let left_arguments = if large_arguments {
+                json!({"large": "argument".repeat(4500)}).to_string()
+            } else {
+                "{}".to_owned()
+            };
             replies.push(sse(json!({"type":"response.completed","response":{
                 "id":"larger-batch","status":"completed","output":[
-                    {"type":"function_call","id":"raw-a","call_id":"left-call","name":"fixture","arguments":"{}"},
+                    {"type":"function_call","id":"raw-a","call_id":"left-call","name":"fixture","arguments":left_arguments},
                     {"type":"function_call","id":"raw-b","call_id":"right-call","name":"fixture","arguments":"{}"}
                 ]
             }})));
@@ -1719,11 +1724,21 @@ async fn retained_transcript_plain_text_is_portable_and_capacity_does_not_split_
         let first_resumed = item_slots(route, &captured[3]);
         let resumed_with_reply = item_slots(route, captured.last().unwrap());
         assert!(catalog_item(resumed_with_reply, RECENT) && !catalog_item(summary, RECENT));
+        let kept_batch = hard_batch && !large_arguments;
         if hard_batch {
             assert!(captured[2].to_string().len() > capacity);
             assert!(captured[3].to_string().len() < capacity);
-            assert!(!catalog_item(first_resumed, "left-call"));
-            assert!(!catalog_item(first_resumed, "right-call"));
+            for call_id in ["left-call", "right-call"] {
+                assert_eq!(
+                    first_resumed
+                        .iter()
+                        .filter(|item| item["call_id"] == call_id)
+                        .count(),
+                    if kept_batch { 2 } else { 0 },
+                    "both the call and result survive together, or neither"
+                );
+            }
+            assert_eq!(catalog_item(first_resumed, "bytes omitted"), kept_batch);
         } else {
             let first_resume_bytes = captured[3].to_string().len();
             assert!((24 * 1024..44 * 1024).contains(&first_resume_bytes));
@@ -1735,11 +1750,8 @@ async fn retained_transcript_plain_text_is_portable_and_capacity_does_not_split_
                 hard_batch,
                 "whole batch enters old portion"
             );
-            assert!(!catalog_item(first_resumed, marker), "no orphaned result");
-            assert!(
-                !catalog_item(resumed_with_reply, marker),
-                "no delayed fragment"
-            );
+            assert_eq!(catalog_item(first_resumed, marker), kept_batch);
+            assert_eq!(catalog_item(resumed_with_reply, marker), kept_batch);
         }
         let recovered = JsonlThreadStore::open(log).unwrap();
         let (chat, _) = capture(
@@ -1758,7 +1770,10 @@ async fn retained_transcript_plain_text_is_portable_and_capacity_does_not_split_
             "I want the exact recent explanation.",
         );
         assert!(!catalog_item(chat, "raw-new-reply"));
-        assert!(chat.iter().all(|item| item["role"] != "tool"));
+        assert_eq!(
+            chat.iter().filter(|item| item["role"] == "tool").count(),
+            if kept_batch { 2 } else { 0 }
+        );
     }
 }
 
@@ -1875,4 +1890,196 @@ async fn retained_transcript_drops_old_native_state_and_approval_receipts_in_sam
                     && item["call_id"] == "provider-action-391")
         );
     }
+}
+
+#[tokio::test]
+async fn fixed_tail_budget_keeps_short_error_and_shortens_large_unicode_output() {
+    use crate::{
+        Agent, AgentLimits, ConversationCatalog, JsonlThreadStore, ModelCompactor,
+        RepositoryBinding, ScriptedTool, SessionIdentity, ToolResult, TurnCancellation,
+    };
+    const REPLY: &str = "Exact recent assistant explanation.";
+    const SHORT: &str = "Short error Δ: fixture absent.";
+    let route = Route::CustomResponses;
+    let root = tempfile::tempdir().unwrap();
+    let repository = root.path().join("repo");
+    std::fs::create_dir(&repository).unwrap();
+    let repo = RepositoryBinding::new(repository).unwrap();
+    let catalog = ConversationCatalog::at(root.path().join("state"), repo).unwrap();
+    let mut store = catalog.create(ROOT_THREAD).unwrap();
+    // Fork removes this host bookkeeping record. Every later excerpt reference
+    // must be remapped with the placements, not copied as a raw log index.
+    store
+        .ensure_skills_discovery_directory(&root.path().join("skills"))
+        .unwrap();
+    let log = store.path().to_path_buf();
+    let long = format!(
+        "LARGE_OUTPUT_HEAD{}OMITTED_MIDDLE{}LARGE_OUTPUT_TAIL",
+        "中文🙂".repeat(10_000),
+        "恢复🧪".repeat(10_000)
+    );
+    let text = |id: &str, value: &str| {
+        sse(json!({"type":"response.completed","response":{
+            "id":id,"status":"completed","output":[{"type":"message","id":format!("item-{id}"),
+            "role":"assistant","content":[{"type":"output_text","text":value}]}]
+        }}))
+    };
+    let (base, peer) = mock_sse_sequence(vec![
+        text("older", &"old context text ".repeat(20_000)),
+        sse(json!({"type":"response.completed","response":{
+            "id":"two-calls","status":"completed","output":[
+                {"type":"function_call","id":"large","call_id":"budget-large","name":"fixture","arguments":"{}"},
+                {"type":"function_call","id":"short","call_id":"budget-short","name":"fixture","arguments":"{}"}
+            ]
+        }})),
+        text("recent-reply", REPLY),
+        text("summary", "Old facts summarized."),
+        text("resumed", "The next task completed."),
+        text("second-summary", "Old."),
+        text("second-resume", "Continued without repeating any tool."),
+    ]);
+    let mut agent = Agent::with_tool_executor(
+        route.model(&base),
+        ScriptedTool::from_results([ToolResult::success(&long), ToolResult::failure(SHORT)]),
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
+        SessionIdentity::new(ROOT_THREAD, "fixed-tail-budget").unwrap(),
+    )
+    .with_auto_compactor(ModelCompactor::new(route.model(&base)), 850 * 1024)
+    .unwrap()
+    .with_thread_store(store)
+    .unwrap();
+    agent.run_turn("Supply older source.").await.unwrap();
+    agent
+        .run_turn("Read the two fixture results.")
+        .await
+        .unwrap();
+    agent
+        .run_compaction(&TurnCancellation::new())
+        .await
+        .unwrap();
+    agent.run_turn("Continue.").await.unwrap();
+    agent
+        .run_compaction(&TurnCancellation::new())
+        .await
+        .unwrap();
+    agent.run_turn("Finish the same task.").await.unwrap();
+    let (_, tools, hot, _) = agent.into_components();
+    assert_eq!(tools.received_invocations().len(), 2);
+    let captured = read_capture(route, peer);
+    assert_eq!(captured.len(), 7);
+    let output = |slot: usize, call: &str| {
+        item_slots(route, &captured[slot])
+            .iter()
+            .find(|item| item["type"] == "function_call_output" && item["call_id"] == call)
+            .and_then(|result| result["output"].as_str())
+    };
+    assert_eq!(output(2, "budget-large"), Some(long.as_str()));
+    let clipped = output(4, "budget-large").expect("complete batch remains in the tail");
+    println!(
+        "TAIL_BUDGET before_output_B={} after_output_B={}",
+        long.len(),
+        clipped.len()
+    );
+    let estimate = |value: &str| {
+        value
+            .chars()
+            .map(|ch| if ch.is_ascii() { 3u64 } else { 6 })
+            .sum::<u64>()
+            .div_ceil(10)
+    };
+    assert!(
+        estimate(&long) > 20_000 && estimate(clipped) < 20_000,
+        "fixed 20,000 approximate token tail cannot contain an unabridged 200KB output"
+    );
+    assert!(clipped.starts_with("LARGE_OUTPUT_HEAD") && clipped.ends_with("LARGE_OUTPUT_TAIL"));
+    assert!(clipped.contains("bytes omitted") && !clipped.contains("OMITTED_MIDDLE"));
+    assert_eq!(output(4, "budget-short"), Some(SHORT));
+    assert_eq!(
+        output(3, "budget-large"),
+        Some(long.as_str()),
+        "clipped source remains available in the same tool-free summary request"
+    );
+    assert!(captured[3]["tools"].as_array().is_none_or(Vec::is_empty));
+    assert!(catalog_item(item_slots(route, &captured[4]), REPLY));
+    assert!(hot.entries().iter().any(|entry| {
+        matches!(entry, HistoryEntry::FunctionCallOutput(output) if output.is_error() && output.content() == SHORT)
+    }));
+    let second_clipped =
+        output(6, "budget-large").expect("second checkpoint still retains the pair");
+    assert!(second_clipped.len() <= clipped.len());
+    assert_eq!(second_clipped.matches("bytes omitted").count(), 1);
+    assert!(!catalog_item(
+        item_slots(route, &captured[5]),
+        "OMITTED_MIDDLE"
+    ));
+    assert!(!catalog_item(
+        item_slots(route, &captured[6]),
+        "OMITTED_MIDDLE"
+    ));
+    assert_eq!(output(6, "budget-short"), Some(SHORT));
+    let reopened = JsonlThreadStore::open(&log).unwrap();
+    assert_eq!(hot.entries(), reopened.restored_history().entries());
+    let (cold_chat, _) = capture(
+        Route::CustomChat,
+        vec![fixture_request(
+            reopened.restored_history().entries().to_vec(),
+            Vec::new(),
+        )],
+    )
+    .await;
+    let cold_items = item_slots(Route::CustomChat, &cold_chat[0]);
+    assert!(
+        cold_items
+            .iter()
+            .any(|item| item["role"] == "tool" && item["content"] == second_clipped)
+    );
+    assert!(!catalog_item(cold_items, "OMITTED_MIDDLE"));
+    assert!(catalog_item(cold_items, SHORT));
+    let raw_source = std::fs::read(&log).unwrap();
+    assert!(
+        std::str::from_utf8(&raw_source)
+            .unwrap()
+            .contains("OMITTED_MIDDLE")
+    );
+    catalog
+        .fork_conversation(
+            ROOT_THREAD,
+            "fork-tail-budget",
+            None,
+            Some(&reopened.read_handle()),
+        )
+        .unwrap();
+    assert_eq!(
+        std::fs::read(&log).unwrap(),
+        raw_source,
+        "fork leaves the source bytes untouched"
+    );
+
+    let fork_path = catalog.workspace_dir().join("fork-tail-budget.jsonl");
+    let fork = JsonlThreadStore::open(&fork_path).unwrap();
+    let excerpts = |path: &std::path::Path| {
+        std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter_map(|record| record["tool_window"]["output_excerpts"].as_array().cloned())
+            .flatten()
+            .map(|reference| reference["sequence"].as_u64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let source_refs = excerpts(&log);
+    let fork_refs = excerpts(&fork_path);
+    assert!(!source_refs.is_empty());
+    assert_eq!(source_refs.len(), fork_refs.len());
+    assert_ne!(source_refs, fork_refs);
+    let fork_outputs = fork
+        .restored_history()
+        .entries()
+        .iter()
+        .filter_map(|entry| match entry {
+            HistoryEntry::FunctionCallOutput(output) => Some((output.content(), output.is_error())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(fork_outputs, [(second_clipped, false), (SHORT, true)]);
 }

@@ -176,7 +176,11 @@ fn project_history(
                     || !skill_usage.is_valid()
                     || *model_context == Some(ModelContextTransition::PreSamplingDownshift)
                     || (tool_window.is_some()
-                        != (*model_context == Some(ModelContextTransition::RetainedPublicWindow)))
+                        != model_context.is_some_and(ModelContextTransition::is_public_window))
+                    || (tool_window
+                        .as_ref()
+                        .is_some_and(|window| window.has_excerpts())
+                        != (*model_context == Some(ModelContextTransition::ExcerptedPublicWindow)))
                 {
                     return Err(ThreadStoreError::InvalidRecord);
                 }
@@ -270,7 +274,7 @@ fn project_history(
                     return Err(ThreadStoreError::InvalidRecord);
                 }
                 ensure_valid_checkpoint(record, *compacted_through_sequence, summary)?;
-                if *model_context == Some(ModelContextTransition::RetainedPublicWindow) {
+                if model_context.is_some_and(ModelContextTransition::is_public_window) {
                     return Err(ThreadStoreError::InvalidRecord);
                 }
                 pre_sampling = false;
@@ -334,7 +338,7 @@ fn project_history(
                 model_context,
                 ..
             } => {
-                if *model_context == Some(ModelContextTransition::RetainedPublicWindow) {
+                if model_context.is_some_and(ModelContextTransition::is_public_window) {
                     return Err(ThreadStoreError::InvalidRecord);
                 }
                 if responses_state_seen && model_context.is_none() {

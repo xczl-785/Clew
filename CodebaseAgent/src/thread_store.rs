@@ -104,6 +104,17 @@ pub(crate) enum ModelContextTransition {
     // Revision discriminator: an older reader must not silently drop the
     // public exchange that the summary intentionally did not cover.
     RetainedPublicWindow,
+    // Older builds must not silently ignore cuts and replay the omitted text.
+    ExcerptedPublicWindow,
+}
+
+impl ModelContextTransition {
+    fn is_public_window(self) -> bool {
+        matches!(
+            self,
+            Self::RetainedPublicWindow | Self::ExcerptedPublicWindow
+        )
+    }
 }
 
 /// The exact existing configured profile_instance and service_instance used for
@@ -1201,11 +1212,16 @@ impl JsonlThreadStore {
         inputs: CompactionUserInputs,
         tool_window: Option<CompactionToolWindow>,
     ) -> Result<CompactionReceipt, ThreadStoreError> {
-        let model_context = if tool_window.is_some() {
-            Some(ModelContextTransition::RetainedPublicWindow)
-        } else {
-            new_context.then_some(ModelContextTransition::NewContext)
-        };
+        let model_context = tool_window.as_ref().map_or(
+            new_context.then_some(ModelContextTransition::NewContext),
+            |window| {
+                Some(if window.has_excerpts() {
+                    ModelContextTransition::ExcerptedPublicWindow
+                } else {
+                    ModelContextTransition::RetainedPublicWindow
+                })
+            },
+        );
         self.commit_context_replacement(
             summary,
             model_context,
