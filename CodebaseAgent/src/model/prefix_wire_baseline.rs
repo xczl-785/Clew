@@ -2086,6 +2086,19 @@ async fn fixed_tail_budget_keeps_short_error_and_shortens_large_unicode_output()
 
 #[tokio::test]
 async fn tail_pressure_shortens_large_output_before_touching_a_short_error() {
+    let short = format!("short error {}", "e".repeat(108));
+    assert_eq!(short.len(), 120);
+    assert_tail_pressure_keeps_short_error(short).await;
+}
+
+#[tokio::test]
+async fn unicode_excerpt_must_not_add_to_the_canonical_tail_estimate() {
+    let short = "🙂".repeat(15);
+    assert_eq!(short.len(), 60);
+    assert_tail_pressure_keeps_short_error(short).await;
+}
+
+async fn assert_tail_pressure_keeps_short_error(short: String) {
     use crate::history::{
         CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, ProviderCallId,
     };
@@ -2095,8 +2108,6 @@ async fn tail_pressure_shortens_large_output_before_touching_a_short_error() {
     };
     let route = Route::CustomResponses;
     let long = "large-text".repeat(20_000);
-    let short = format!("short error {}", "e".repeat(108));
-    assert_eq!(short.len(), 120);
     let call = |i, id| FunctionCall::new(CallId::new(i), ProviderCallId::new(id), "fixture", "{}");
     let batch = FunctionCallBatch::new(vec![call(1, "large"), call(2, "short")]);
     // Choose a real transcript whose remaining tail room can preserve a
@@ -2178,6 +2189,12 @@ async fn tail_pressure_shortens_large_output_before_touching_a_short_error() {
             .map(|item| item["type"].as_str().unwrap())
             .collect::<Vec<_>>()
     };
+    println!(
+        "TAIL_PRESSURE short_orig_B={} large_records={} short_records={}",
+        short.len(),
+        paired("large").len(),
+        paired("short").len()
+    );
     for id in ["large", "short"] {
         assert_eq!(paired(id), ["function_call", "function_call_output"]);
     }

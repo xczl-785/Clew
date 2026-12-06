@@ -16,8 +16,11 @@ pub(super) fn estimate_request_tokens(request: &ModelRequest) -> u64 {
 
 pub(super) fn estimate_wire_tokens(body: &Value) -> u64 {
     // Estimate the target representation, including labels, mapped IDs and native state.
-    body.to_string()
-        .chars()
+    estimate_serialized_tokens(&body.to_string())
+}
+
+pub(super) fn estimate_serialized_tokens(json: &str) -> u64 {
+    json.chars()
         .map(|ch| if ch.is_ascii() { 3u64 } else { 6u64 })
         .sum::<u64>()
         .div_ceil(10)

@@ -238,6 +238,14 @@ impl CompactionProjection {
             .filter_map(|i| match &self.history.entries()[*i] {
                 HistoryEntry::FunctionCallOutput(output) => {
                     let (head_bytes, tail_bytes) = output.excerpt_at_most(output_limit)?;
+                    let excerpt =
+                        output.portable(output.call_id(), Some((head_bytes, tail_bytes)))?;
+                    let original = crate::model::history_text_footprint(output.content());
+                    let shortened = crate::model::history_text_footprint(excerpt.content());
+                    if shortened.0 > original.0 || shortened.1 > original.1 || shortened == original
+                    {
+                        return None;
+                    }
                     Some(OutputExcerptRef {
                         sequence: self.marker(*i)?,
                         head_bytes,

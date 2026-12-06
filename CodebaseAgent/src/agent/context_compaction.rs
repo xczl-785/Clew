@@ -574,18 +574,13 @@ where
                         .filter(&fits)
                         .filter(CompactionToolWindow::has_excerpts)
                 };
-                let mut count = 1;
-                let mut high = order.len() + 1;
-                while count < high {
-                    let probe = count + (high - count) / 2;
-                    if fit_cut(probe, 0).is_some() {
-                        high = probe;
-                    } else {
-                        count = probe + 1;
-                    }
-                }
+                // Try the prefixes in order; different adapters and escaped
+                // omission markers need not have monotonic request costs.
+                let minimal = (1..=order.len())
+                    .find_map(|count| fit_cut(count, 0).map(|window| (count, window)));
                 let mut shortened = None;
-                if count <= order.len() {
+                if let Some((count, minimum_window)) = minimal {
+                    shortened = Some(minimum_window);
                     // Spend any remaining room on the chosen long results
                     // without clipping another (shorter) complete result.
                     let mut low = 0;

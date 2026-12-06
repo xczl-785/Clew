@@ -271,6 +271,13 @@ pub struct ModelRequest {
     user_images: HashMap<usize, Vec<crate::user_image::PreparedUserImage>>,
 }
 
+/// Same local history accounting on one JSON string. Compare both the
+/// estimate and encoded bytes before adding an omission marker.
+pub(crate) fn history_text_footprint(text: &str) -> (u64, usize) {
+    let json = serde_json::to_string(text).expect("a history string always serializes");
+    (chat::estimate_serialized_tokens(&json), json.len())
+}
+
 impl ModelRequest {
     pub fn new(instructions: String, history: Vec<HistoryEntry>, tools: Vec<ToolSpec>) -> Self {
         Self {
