@@ -556,7 +556,7 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
                 },
             );
         }
-        if matches!(name, "poll_command" | "stop_command") {
+        if self.repository_tools.execution_kind(name) == ToolExecutionKind::Coordination {
             return self.repository_tools.prepare_coordination(
                 name,
                 arguments,
@@ -959,7 +959,7 @@ impl ToolExecutor for ChildTools {
         if context.identity != &self.identity {
             return ready(failed("ChildIdentityMismatch"));
         }
-        if matches!(name, "poll_command" | "stop_command") {
+        if self.repository_tools.execution_kind(name) == ToolExecutionKind::Coordination {
             return self
                 .repository_tools
                 .prepare_coordination(name, args, context, cancel);

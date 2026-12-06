@@ -122,7 +122,12 @@ async fn macos_spawned_child_uses_factory_seatbelt_commands_and_parent_receives_
             .unwrap();
         let request = http_request(&mut stream).await;
         assert!(request["messages"].to_string().contains("mac-command-task"));
-        for name in ["run_command", "poll_command", "stop_command"] {
+        for name in [
+            "run_command",
+            "poll_command",
+            "stop_command",
+            "read_command_output",
+        ] {
             assert!(
                 request["tools"]
                     .as_array()
@@ -133,7 +138,7 @@ async fn macos_spawned_child_uses_factory_seatbelt_commands_and_parent_receives_
             );
         }
         let script = "printf 'child-only\\n' >> ordinary.txt; if printf 'changed\\n' > .git/guard; then exit 23; fi; printf 'readonly-denied\\n'; exit 0";
-        http_answer(stream,json!({"tool_calls":[{"index":0,"id":"child-mac-command-once","type":"function","function":{"name":"run_command","arguments":json!({"command":script,"timeout":5}).to_string()}}]}),"tool_calls").await;
+        http_answer(stream,json!({"tool_calls":[{"index":0,"id":"child-mac-command-once","type":"function","function":{"name":"run_command","arguments":json!({"command":script,"timeout":5,"yield_time_ms":1000}).to_string()}}]}),"tool_calls").await;
         let (mut stream, _) = tokio::time::timeout(Duration::from_secs(10), listener.accept())
             .await
             .unwrap()
@@ -161,6 +166,25 @@ async fn macos_spawned_child_uses_factory_seatbelt_commands_and_parent_receives_
                 .unwrap()
                 .contains("readonly-denied")
         );
+        let id = output["process_id"].as_str().expect("child command handle");
+        http_answer(stream, json!({"tool_calls":[{"index":0,"id":"child-output-read","type":"function",
+            "function":{"name":"read_command_output","arguments":json!({"process_id":id,"start_offset":0}).to_string()}
+        }]}), "tool_calls").await;
+        let (mut stream, _) = tokio::time::timeout(Duration::from_secs(10), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let request = http_request(&mut stream).await;
+        let viewed = request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|msg| msg["role"] == "tool" && msg["tool_call_id"] == "child-output-read")
+            .unwrap();
+        let viewed: Value = serde_json::from_str(viewed["content"].as_str().unwrap()).unwrap();
+        assert_eq!(viewed["process_id"], id, "{viewed}");
+        assert_eq!(viewed["state"], "exited", "{viewed}");
+        assert_eq!(viewed["text"], output["stdout"], "{viewed}");
         http_answer(stream,json!({"content":"child-command-complete: ordinary file written once and readonly metadata preserved"}),"stop").await;
         output
     });
@@ -211,11 +235,12 @@ async fn macos_spawned_child_uses_factory_seatbelt_commands_and_parent_receives_
         assert!(child.recovery_events().is_empty());
         let mut calls = BTreeSet::new();
         let mut outputs = BTreeSet::new();
+        let mut tool_names = Vec::new();
         for entry in child.restored_history().entries() {
             match entry {
                 HistoryEntry::FunctionCallBatch(batch) => {
                     for call in batch.calls() {
-                        assert_eq!(call.tool_name(), "run_command");
+                        tool_names.push(call.tool_name());
                         assert!(calls.insert(call.id().value()));
                     }
                 }
@@ -225,7 +250,8 @@ async fn macos_spawned_child_uses_factory_seatbelt_commands_and_parent_receives_
                 _ => {}
             }
         }
-        assert_eq!(calls.len(), 1);
+        assert_eq!(tool_names, ["run_command", "read_command_output"]);
+        assert_eq!(calls.len(), 2);
         assert_eq!(calls, outputs);
         let command = child
             .display_history()

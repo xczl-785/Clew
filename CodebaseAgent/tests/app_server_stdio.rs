@@ -2496,4 +2496,221 @@ mod explicit_tool_target {
     async fn stdio_explicit_target_b_denied_patch_never_writes_b_or_falls_back_to_a() {
         exercise(false).await;
     }
+
+    #[tokio::test]
+    async fn stdio_command_output_tail_and_absolute_reread_preserve_incremental_cursor() {
+        let f = Fixture::new();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let config = json!({"permissions":{"mode":"ask","include_temp":false},
+            "models":{"default_profile":"fixture","services":{"fixture":{
+                "base_url":format!("http://{address}/v1"),"auth":{"type":"none"}}},
+            "profiles":{"fixture":{"service":"fixture","model":"fixture-model","protocol":"chat_completions",
+                "context_window_tokens":65536,"max_output_tokens":1024,"output_reserve_tokens":1024,
+                "compact_threshold_tokens":40960,"connect_timeout_seconds":2,"wait_notice_seconds":1,
+                "read_timeout_seconds":12,"request_deadline_seconds":20}}}});
+        fs::write(f.0.join("config.json"), config.to_string()).unwrap();
+        // Keep the fixture process alive until an inspection returns; this
+        // test-only gate has nothing to do with where stdout is captured.
+        let release = f.0.join("repo/.release-output-fixture");
+        let release_command = release.clone();
+        let provider = tokio::spawn(async move {
+            // Exactly 33 KiB, produced on stdout without a file or redirection.
+            // Per-line sequence numbers make omissions/duplication detectable.
+            let expected: String = (0..1024)
+                .map(|index| format!("{index:04}:abcdefghijklmnopqrstuvwxyza\n"))
+                .collect();
+            assert_eq!(expected.len(), 33 * 1024);
+            let command = "i=0; while [ \"$i\" -lt 1024 ]; do printf '%04d:abcdefghijklmnopqrstuvwxyza\\n' \"$i\"; i=$((i+1)); done; while [ ! -f .release-output-fixture ]; do /bin/sleep 0.02; done";
+            let (request, write) = sample(&listener).await;
+            assert!(request["tools"].as_array().unwrap().iter().any(|tool| {
+                tool["function"]["name"] == "read_command_output"
+                    && tool["function"]["parameters"]["properties"]
+                        .get("start_offset")
+                        .is_some()
+            }));
+            answer(
+                write,
+                0,
+                Some(&(
+                    "run_command",
+                    json!({
+                        "command":command,"timeout":12,"yield_time_ms":30
+                    }),
+                )),
+            )
+            .await;
+            let (mut request, mut write) = sample(&listener).await;
+            let first = returned_tool(&request, 0);
+            assert!(first.get("error").is_none(), "{first}");
+            assert_eq!(first["state"], "running", "{first}");
+            let id = first["process_id"]
+                .as_str()
+                .expect("yielded command identity")
+                .to_owned();
+            let mut incremental = first["stdout"].as_str().unwrap().to_owned();
+            assert_eq!(first["stdout_chunk"]["start_offset"], 0);
+            assert_eq!(first["stdout_chunk"]["end_offset"], incremental.len());
+            assert!(incremental.len() <= 2048);
+            assert_eq!(incremental, expected[..incremental.len()]);
+            let mut step = 1;
+            // Inspect is non-waiting. If capture is still progressing, repeat
+            // snapshots without consuming poll's cursor; no wall-clock race
+            // assumes that the first yield already observed process exit.
+            let mut terminal_seen = false;
+            for _ in 0..100 {
+                answer(
+                    write,
+                    step,
+                    Some(&(
+                        "read_command_output",
+                        json!({
+                            "process_id":id,"limit_bytes":2048
+                        }),
+                    )),
+                )
+                .await;
+                (request, write) = sample(&listener).await;
+                let tail = returned_tool(&request, step);
+                step += 1;
+                assert_eq!(tail["process_id"], id, "{tail}");
+                assert!(tail.get("error").is_none(), "{tail}");
+                let start = tail["start_offset"].as_u64().unwrap() as usize;
+                let end = tail["end_offset"].as_u64().unwrap() as usize;
+                assert!(end <= expected.len() && end - start <= 2048, "{tail}");
+                assert_eq!(tail["text"], expected[start..end]);
+                assert_eq!(tail["available_start_offset"], 0);
+                if step == 2 {
+                    assert_eq!(
+                        tail["state"], "running",
+                        "inspection must return without waiting for exit"
+                    );
+                    assert!(tail["exit_code"].is_null());
+                    fs::write(&release_command, b"test gate").unwrap();
+                }
+                if tail["state"] == "exited" {
+                    assert_eq!(end, expected.len(), "terminal capture must be complete");
+                    assert_eq!(start, expected.len() - 2048);
+                    assert_eq!(tail["available_end_offset"], expected.len());
+                    assert_eq!(tail["exit_code"], 0);
+                    assert_eq!(tail["resources_reclaimed"], true);
+                    terminal_seen = true;
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert!(
+                terminal_seen,
+                "native command never reported reclaimed exit"
+            );
+            answer(
+                write,
+                step,
+                Some(&(
+                    "read_command_output",
+                    json!({
+                        "process_id":id,"start_offset":0,"limit_bytes":2048
+                    }),
+                )),
+            )
+            .await;
+            (request, write) = sample(&listener).await;
+            let beginning = returned_tool(&request, step);
+            step += 1;
+            assert_eq!(beginning["text"], expected[..2048]);
+            assert_eq!(beginning["start_offset"], 0);
+            assert_eq!(beginning["end_offset"], 2048);
+            assert_eq!(beginning["available_end_offset"], expected.len());
+            assert_eq!(beginning["state"], "exited");
+            // Reading both ends did not consume anything: the first poll must
+            // start exactly where run_command stopped, then cover every byte.
+            loop {
+                assert!(step < 130, "bounded fixture must drain its 33 KiB output");
+                answer(
+                    write,
+                    step,
+                    Some(&(
+                        "poll_command",
+                        json!({
+                            "process_id":id,"yield_time_ms":1
+                        }),
+                    )),
+                )
+                .await;
+                (request, write) = sample(&listener).await;
+                let value = returned_tool(&request, step);
+                step += 1;
+                assert_eq!(value["process_id"], id);
+                assert_eq!(
+                    value["stdout_chunk"]["start_offset"],
+                    incremental.len(),
+                    "{value}"
+                );
+                assert!(value["stdout_chunk"]["dropped"].is_null(), "{value}");
+                let text = value["stdout"].as_str().unwrap();
+                assert!(text.len() <= 2048);
+                incremental.push_str(text);
+                assert_eq!(value["stdout_chunk"]["end_offset"], incremental.len());
+                assert_eq!(value["state"], "exited");
+                assert_eq!(value["exit_code"], 0);
+                assert_eq!(value["resources_reclaimed"], true);
+                assert_eq!(value["stderr"], "");
+                if value["output_pending"] == false {
+                    break;
+                }
+            }
+            assert_eq!(incremental, expected);
+            let run_calls = request["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|message| message["tool_calls"].as_array())
+                .flatten()
+                .filter(|call| call["function"]["name"] == "run_command")
+                .count();
+            assert_eq!(run_calls, 1, "inspection must not rerun the command");
+            answer(write, step, None).await;
+            step
+        });
+        let mut client = Client::spawn(f.process(), 128).unwrap();
+        bounded(client.request(Command::HelloIdentity { version: VERSION }))
+            .await
+            .unwrap();
+        bounded(client.request(Command::Start {
+            desktop_user: false, skills: vec![], input_id: "output-inspection-user".into(),
+            text: "运行一次有长输出的检查，直接查看结尾和开头，再确认输出完整与退出状态。不要把输出重定向到文件。".into(),
+        })).await.unwrap();
+        let mut invocation_count = 0;
+        timeout(Duration::from_secs(30), async {
+            loop {
+                match client.next_event().await.expect("live STDIO turn") {
+                    Frame::Approval { request } => {
+                        panic!("stdout-only command unexpectedly prompted: {request}")
+                    }
+                    Frame::Event { event, .. } => {
+                        if event["type"] == "tool_invocation" {
+                            invocation_count += 1;
+                        }
+                        if event["type"] == "turn_result" {
+                            assert_eq!(event["outcome"], "completed", "{event}");
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("bounded output-inspection turn");
+        assert_eq!(bounded(provider).await.unwrap(), invocation_count);
+        bounded(client.request(Command::Close)).await.unwrap();
+        bounded(client.close()).await.unwrap();
+        assert!(tokio::net::TcpStream::connect(address).await.is_err());
+        fs::remove_file(release).unwrap();
+        assert_eq!(
+            fs::read_dir(f.0.join("repo")).unwrap().count(),
+            0,
+            "reading native output must not create workspace logs"
+        );
+    }
 }
