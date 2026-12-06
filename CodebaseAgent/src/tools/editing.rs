@@ -100,12 +100,18 @@ struct CurrentTurn {
 #[derive(Clone)]
 pub(super) struct EditingTools {
     repository: RepositoryAccess,
+    approved_cwd: Option<PathBuf>,
     current: Arc<Mutex<Option<CurrentTurn>>>,
 }
 impl EditingTools {
-    pub(super) fn with_repository(&self, repository: RepositoryAccess) -> Self {
+    pub(super) fn with_repository(
+        &self,
+        repository: RepositoryAccess,
+        approved_cwd: Option<PathBuf>,
+    ) -> Self {
         Self {
             repository,
+            approved_cwd,
             current: self.current.clone(),
         }
     }
@@ -113,6 +119,7 @@ impl EditingTools {
     pub fn new(repository: RepositoryAccess) -> Self {
         Self {
             repository,
+            approved_cwd: None,
             current: Arc::new(Mutex::new(None)),
         }
     }
@@ -137,6 +144,7 @@ impl EditingTools {
             current.as_ref().unwrap().changes.clone()
         };
         let repository = self.repository.clone();
+        let approved_cwd = self.approved_cwd.clone();
         let arguments = arguments.to_owned();
         let apply = name == "apply_patch";
         Some(Box::new(move |cancellation| {
@@ -144,7 +152,14 @@ impl EditingTools {
                 return cancelled();
             }
             if apply {
-                apply_patch(repository, changes, scope, &arguments, cancellation)
+                apply_patch(
+                    repository,
+                    approved_cwd,
+                    changes,
+                    scope,
+                    &arguments,
+                    cancellation,
+                )
             } else {
                 let value: Value = match parse_arguments(&arguments) {
                     Ok(value) => value,
@@ -167,16 +182,18 @@ impl EditingTools {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PatchArguments {
-    patch: String,
+pub(super) struct PatchArguments {
+    pub(super) patch: String,
+    #[serde(default, deserialize_with = "deserialize_tool_cwd")]
+    pub(super) cwd: Option<PathBuf>,
 }
 
 pub(super) fn specifications() -> Vec<ToolSpec> {
     vec![
         ToolSpec::new(
             "apply_patch",
-            "Apply a standard *** Begin Patch / *** End Patch patch to repository UTF-8 text files. Supports Add File, Update File, Delete File and Update with Move to, including multiple files per call. Moves require distinct source and destination files; same-file aliases and case-only renames are rejected. A move can overwrite an existing target and can partially fail after writing the target. Context matching follows the patch format; reread on conflict. Paths must be repository-relative. Files and patch input are limited to 1 MiB. Results report actual changes and partial failures; failure or cancellation does not undo edits. Turn diff excludes shell and external changes.",
-            json!({"type":"object","properties":{"patch":{"type":"string","description":"Complete apply_patch text, including Begin Patch and End Patch markers."}},"required":["patch"],"additionalProperties":false}),
+            "Apply a standard *** Begin Patch / *** End Patch patch to repository UTF-8 text files. Supports Add File, Update File, Delete File and Update with Move to, including multiple files per call. Moves require distinct source and destination files; same-file aliases and case-only renames are rejected. A move can overwrite an existing target and can partially fail after writing the target. Context matching follows the patch format; reread on conflict. Paths must be relative to this call's cwd, which defaults to the session workspace. Files and patch input are limited to 1 MiB. Results report actual changes and partial failures; failure or cancellation does not undo edits. Turn diff excludes shell and external changes.",
+            json!({"type":"object","properties":{"cwd":tool_cwd_schema(),"patch":{"type":"string","description":"Complete apply_patch text, including Begin Patch and End Patch markers."}},"required":["patch"],"additionalProperties":false}),
         ),
         ToolSpec::new(
             "get_turn_diff",
@@ -188,6 +205,7 @@ pub(super) fn specifications() -> Vec<ToolSpec> {
 
 fn apply_patch(
     repository: RepositoryAccess,
+    approved_cwd: Option<PathBuf>,
     changes: Arc<Mutex<Changes>>,
     scope: Scope,
     arguments: &str,
@@ -210,6 +228,20 @@ fn apply_patch(
             "patch must contain local repository file operations without environment or cwd overrides",
         );
     }
+    let repository = match repository.for_tool_cwd(args.cwd.as_deref()) {
+        Ok(repository) => repository,
+        Err(error) => return repository_failure(error),
+    };
+    if approved_cwd
+        .as_deref()
+        .is_some_and(|cwd| cwd != repository.root())
+    {
+        return failure(
+            "TargetChanged",
+            "the explicit patch directory changed before execution",
+        );
+    }
+    let session_root = repository.permissions().workspace();
     let access = match RepositoryEditAccess::new(repository.clone()) {
         Ok(access) => access,
         Err(error) => return repository_failure(error),
@@ -283,7 +315,7 @@ fn apply_patch(
     }
     let mut single = TurnDiffTracker::with_environment_display_roots([(
         ENVIRONMENT.into(),
-        repository.root().to_owned(),
+        session_root.to_owned(),
     )]);
     single.track_delta(ENVIRONMENT, &delta);
     let paths: Vec<_> = delta
@@ -296,17 +328,20 @@ fn apply_patch(
             };
             std::iter::once(change.path.as_path()).chain(destination)
         })
-        .map(|path| slash_path(path.strip_prefix(repository.root()).unwrap_or(path)))
+        .map(|path| slash_path(path.strip_prefix(session_root).unwrap_or(path)))
         .collect();
     let mut state = changes.lock().expect("patch changes lock poisoned");
-    state.accept(&delta, repository.root());
-    let result = json!({"operation":"apply_patch", "scope":scope,
+    state.accept(&delta, session_root);
+    let mut result = json!({"operation":"apply_patch", "scope":scope,
         "status":if error.is_some() { "failed" } else { "applied" },
         "paths":paths, "changed_count":delta.changes().len(),
         "write_attempted":fs.write_attempted.load(Ordering::Relaxed),
         "exact":delta.is_exact(), "diff":single.get_unified_diff().unwrap_or_default(),
         "turn_diff":state.tracker.get_unified_diff().or_else(|| state.tracker.is_valid().then(String::new)),
         "turn_diff_exact":state.tracker.is_valid(), "truncated":false, "error":error});
+    if args.cwd.is_some() {
+        result["cwd"] = json!(repository.root().display().to_string());
+    }
     drop(state);
     attempt.resolved = true;
     bounded_result(result, error.is_some())
@@ -459,7 +494,11 @@ fn bounded_result(mut value: Value, is_error: bool) -> ToolResult {
                 && !paths.is_empty()
             {
                 paths.pop();
-            } else {
+            } else if value
+                .as_object_mut()
+                .and_then(|value| value.remove("cwd"))
+                .is_none()
+            {
                 return failure(
                     "OutputTooLarge",
                     "patch result metadata exceeds output limit; execution may have changed files",

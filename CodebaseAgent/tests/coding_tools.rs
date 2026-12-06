@@ -729,3 +729,182 @@ fn later_conflict_keeps_completed_file_and_turn_diff_cancels_reverted_changes() 
     assert_eq!(output["turn_diff_exact"], true);
     assert_eq!(output["turn_diff"], "");
 }
+
+#[test]
+fn explicit_tool_directory_selects_b_without_rebinding_the_default_a() {
+    let f = Fixture::new();
+    let a = f.0.join("a");
+    let b = f.0.join("b");
+    for (dir, content) in [(&a, "value=A\n"), (&b, "value=B\n")] {
+        std::fs::create_dir(dir).unwrap();
+        std::fs::write(dir.join("settings.txt"), content).unwrap();
+    }
+    let mut tools = ToolRegistry::new(RepositoryBinding::new(&a).unwrap())
+        .with_permissions(
+            PermissionSettings {
+                readwrite: vec![b.clone()],
+                include_temp: false,
+                ..Default::default()
+            }
+            .resolve(&a, &[])
+            .unwrap(),
+        )
+        .unwrap()
+        .with_file_editing();
+    let mut run = |name, args: Value| {
+        let result = tools.execute(name, &args.to_string());
+        serde_json::from_str::<Value>(result.content()).unwrap()
+    };
+
+    let read = run(
+        "read_file",
+        json!({"cwd":b,"path":"settings.txt","start_line":1,"end_line":1}),
+    );
+    assert_eq!(read["lines"][0]["text"], "value=B", "{read}");
+    let search = run("search_text", json!({"cwd":b,"query":"value="}));
+    assert_eq!(search["returned"], 1, "{search}");
+    assert_eq!(search["matches"][0]["text"], "value=B", "{search}");
+    assert_eq!(
+        run("list_files", json!({"cwd":b}))["entries"][0]["path"],
+        "settings.txt"
+    );
+    assert_eq!(
+        run("find_files", json!({"cwd":b,"query":"settings"}))["files"][0],
+        "settings.txt"
+    );
+
+    let update = |old, new| {
+        format!("*** Begin Patch\n*** Update File: settings.txt\n@@\n-{old}\n+{new}\n*** End Patch")
+    };
+    let patch = run(
+        "apply_patch",
+        json!({"cwd":b,"patch":update("value=B", "value=B updated")}),
+    );
+    assert_eq!(patch["status"], "applied", "{patch}");
+    assert_eq!(
+        std::fs::read_to_string(b.join("settings.txt")).unwrap(),
+        "value=B updated\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(a.join("settings.txt")).unwrap(),
+        "value=A\n"
+    );
+    assert_eq!(
+        run(
+            "read_file",
+            json!({"path":"settings.txt","start_line":1,"end_line":1})
+        )["lines"][0]["text"],
+        "value=A",
+    );
+    let patch = run(
+        "apply_patch",
+        json!({"patch":update("value=A", "value=A separate")}),
+    );
+    assert_eq!(patch["status"], "applied", "{patch}");
+    let diff = run("get_turn_diff", json!({}));
+    let diff = diff["diff"].as_str().unwrap();
+    assert!(
+        diff.contains(&format!(
+            "{}/settings.txt",
+            b.display().to_string().replace('\\', "/")
+        )),
+        "{diff}"
+    );
+    assert!(
+        diff.contains("+value=A separate") && diff.contains("+value=B updated"),
+        "{diff}"
+    );
+}
+
+#[test]
+fn explicit_invalid_missing_or_unauthorized_target_never_falls_back_to_a() {
+    let f = Fixture::new();
+    let a = f.0.join("a");
+    let b = f.0.join("b");
+    let blocked = f.0.join("blocked");
+    for dir in [&a, &b, &blocked] {
+        std::fs::create_dir(dir).unwrap();
+        std::fs::write(dir.join("same.txt"), "before\n").unwrap();
+    }
+    let mut tools = ToolRegistry::new(RepositoryBinding::new(&a).unwrap())
+        .with_permissions(
+            PermissionSettings {
+                include_temp: false,
+                denied: vec![blocked.clone()],
+                ..Default::default()
+            }
+            .resolve(&a, &[])
+            .unwrap(),
+        )
+        .unwrap()
+        .with_file_editing();
+    let mut run = |name, args: Value| {
+        let result = tools.execute(name, &args.to_string());
+        assert!(
+            result.is_error(),
+            "{name} executed unexpectedly: {result:?}"
+        );
+        serde_json::from_str::<Value>(result.content()).unwrap()
+    };
+    for (cwd, code) in [
+        (json!(null), "InvalidArguments"),
+        (json!("bad-relative"), "AccessDenied"),
+        (json!(f.0.join("missing")), "NotFound"),
+        (json!(a.join("same.txt")), "NotADirectory"),
+        (json!(blocked), "AccessDenied"),
+    ] {
+        for name in ["list_files", "find_files"] {
+            let result = run(name, json!({"cwd":cwd}));
+            assert_eq!(result["error"]["code"], code, "{name}: {result}");
+        }
+    }
+    for (cwd, code) in [
+        (b.clone(), "AccessDenied"),
+        (f.0.join("missing"), "NotFound"),
+    ] {
+        let result = run(
+            "apply_patch",
+            json!({"cwd":cwd,
+            "patch":"*** Begin Patch\n*** Update File: same.txt\n@@\n-before\n+incorrect\n*** End Patch"}),
+        );
+        assert_eq!(result["error"]["code"], code, "{result}");
+    }
+    for dir in [a, b, blocked] {
+        assert_eq!(
+            std::fs::read_to_string(dir.join("same.txt")).unwrap(),
+            "before\n"
+        );
+    }
+}
+
+#[test]
+fn explicit_directory_does_not_expand_standalone_or_review_read_scope() {
+    let f = Fixture::new();
+    let a = f.0.join("a");
+    let b = f.0.join("b");
+    std::fs::create_dir(&a).unwrap();
+    std::fs::create_dir(&b).unwrap();
+    std::fs::write(b.join("only-b.txt"), "foreign\n").unwrap();
+    let mut library = ToolRegistry::new(RepositoryBinding::new(&a).unwrap());
+    let mut reviewer = ToolRegistry::new(RepositoryBinding::new(&a).unwrap())
+        .with_permissions(
+            PermissionSettings::default()
+                .resolve(&a, &[])
+                .unwrap()
+                .read_only_view(),
+        )
+        .unwrap();
+    for tools in [&mut library, &mut reviewer] {
+        let result = tools.execute(
+            "read_file",
+            &json!({"cwd":b,"path":"only-b.txt","start_line":1,"end_line":1}).to_string(),
+        );
+        assert!(result.is_error());
+        assert!(
+            result.content().contains("AccessDenied"),
+            "{}",
+            result.content()
+        );
+        assert!(!result.content().contains("foreign"));
+    }
+}

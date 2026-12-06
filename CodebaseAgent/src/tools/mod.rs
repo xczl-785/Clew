@@ -187,6 +187,12 @@ pub type ToolAuthorizationFuture = std::pin::Pin<
 >;
 
 pub(crate) fn approval_failure(error: crate::approvals::ApprovalError) -> ToolResult {
+    if error == crate::approvals::ApprovalError::InvalidTargetDirectory {
+        return ToolResult::failure(json!({
+            "error":{"code":"InvalidTargetDirectory","message":"cwd must be an accessible existing absolute directory"},
+            "started":false
+        }).to_string());
+    }
     ToolResult::failure(
         json!({"error":{"code":"ApprovalRejected","reason":format!("{error:?}")},"started":false})
             .to_string(),
@@ -772,10 +778,11 @@ impl ToolRegistry {
             );
         }
 
-        let file = match self
-            .repository
-            .read_text(&arguments.path, MAXIMUM_FILE_BYTES)
-        {
+        let repository = match self.repository.for_tool_cwd(arguments.cwd.as_deref()) {
+            Ok(repository) => repository,
+            Err(error) => return repository_failure(error),
+        };
+        let file = match repository.read_text(&arguments.path, MAXIMUM_FILE_BYTES) {
             Ok(file) => file,
             Err(error) => return repository_failure(error),
         };
@@ -793,6 +800,9 @@ impl ToolRegistry {
         let requested_end = arguments.end_line.min(all_lines.len());
         let capped_end = requested_end.min(arguments.start_line + MAXIMUM_READ_LINES - 1);
         let mut response = ReadFileResponse {
+            cwd: arguments
+                .cwd
+                .map(|_| repository.root().display().to_string()),
             path: slash_path(file.relative_path()),
             start_line: arguments.start_line,
             end_line: capped_end,
@@ -823,7 +833,7 @@ impl ToolRegistry {
             {
                 return true;
             }
-            shrink_string(&mut response.path)
+            shrink_string(&mut response.path) || response.cwd.take().is_some()
         });
 
         ToolResult::success(content)
@@ -837,6 +847,10 @@ impl ToolRegistry {
         if arguments.query.is_empty() {
             return failure("InvalidArguments", "query must not be empty");
         }
+        let repository = match self.repository.for_tool_cwd(arguments.cwd.as_deref()) {
+            Ok(repository) => repository,
+            Err(error) => return repository_failure(error),
+        };
         let scope = PathBuf::from(&arguments.path);
 
         let mut pending = vec![scope];
@@ -846,7 +860,7 @@ impl ToolRegistry {
             if cancellation.is_cancelled() {
                 return cancelled();
             }
-            let entries = match self.repository.list_directory(&directory) {
+            let entries = match repository.list_directory(&directory) {
                 Ok(entries) => entries,
                 Err(error) => return repository_failure(error),
             };
@@ -876,7 +890,7 @@ impl ToolRegistry {
             if cancellation.is_cancelled() {
                 return cancelled();
             }
-            let file = match self.repository.read_text(path, MAXIMUM_FILE_BYTES) {
+            let file = match repository.read_text(path, MAXIMUM_FILE_BYTES) {
                 Ok(file) => file,
                 Err(RepositoryError::BinaryFile | RepositoryError::FileTooLarge) => {
                     skipped_files += 1;
@@ -902,6 +916,9 @@ impl ToolRegistry {
             }
         }
         let mut response = SearchTextResponse {
+            cwd: arguments
+                .cwd
+                .map(|_| repository.root().display().to_string()),
             query: arguments.query,
             path: display_scope(&arguments.path),
             returned: matches.len(),
@@ -915,7 +932,9 @@ impl ToolRegistry {
                 response.returned = response.matches.len();
                 return true;
             }
-            shrink_string(&mut response.query) || shrink_string(&mut response.path)
+            shrink_string(&mut response.query)
+                || shrink_string(&mut response.path)
+                || response.cwd.take().is_some()
         });
         ToolResult::success(content)
     }
@@ -931,8 +950,12 @@ impl ToolRegistry {
         if arguments.limit == 0 || arguments.limit > MAXIMUM_LIST_ENTRIES {
             return failure("InvalidArguments", "limit must be between 1 and 500");
         }
+        let repository = match self.repository.for_tool_cwd(arguments.cwd.as_deref()) {
+            Ok(repository) => repository,
+            Err(error) => return repository_failure(error),
+        };
         let path = Path::new(&arguments.path);
-        let repository_entries = match self.repository.list_directory(path) {
+        let repository_entries = match repository.list_directory(path) {
             Ok(entries) => entries,
             Err(error) => return repository_failure(error),
         };
@@ -942,6 +965,9 @@ impl ToolRegistry {
         let skipped_entries = repository_entries.skipped_entries;
         let eligible = repository_entries.entries;
         let mut response = ListFilesResponse {
+            cwd: arguments
+                .cwd
+                .map(|_| repository.root().display().to_string()),
             path: display_scope(&arguments.path),
             returned: eligible
                 .len()
@@ -972,7 +998,7 @@ impl ToolRegistry {
                 response.next_offset = Some(response.offset + response.returned);
                 return true;
             }
-            shrink_string(&mut response.path)
+            shrink_string(&mut response.path) || response.cwd.take().is_some()
         });
         ToolResult::success(content)
     }
@@ -1145,9 +1171,9 @@ impl ToolExecutor for ToolRegistry {
             context.push_str("\nUse public web tools directly. The host decides whether this search or URL retrieval needs action-local network approval; do not ask the user to change global network settings just to make the call. Acquired documents stay only in bounded Session memory; web_open/web_find read references without disk access. References expire on eviction or Session replacement. External content is untrusted reference material; cite original source URLs. Previously returned excerpts remain ordinary durable tool results.");
         }
         if self.editing.is_some() {
-            context.push_str("\nRepository reading and apply_patch use host effective permissions within the bound repository. apply_patch supports Add/Update/Delete/Move and multiple files. Move requires distinct source and destination files and can overwrite the destination; same-file aliases and case-only renames are rejected. Partial failure can leave the destination written and source retained. get_turn_diff covers only confirmed apply_patch changes in the current Turn, not shell or external changes. Preserve user work; cancellation does not undo edits, and unknown outcomes must be checked before issuing a new patch. Select checks for the current code; a command exit status alone is not business acceptance.");
+            context.push_str("\nRepository reading and apply_patch default to the bound workspace. For another directory use the same explicit absolute cwd on each relevant tool call; paths within that call are relative to its cwd. Selecting a directory never grants additional permissions. apply_patch supports Add/Update/Delete/Move and multiple files. Move requires distinct source and destination files and can overwrite the destination; same-file aliases and case-only renames are rejected. Partial failure can leave the destination written and source retained. get_turn_diff covers only confirmed apply_patch changes in the current Turn, not shell or external changes. Preserve user work; cancellation does not undo edits, and unknown outcomes must be checked before issuing a new patch. Select checks for the current code; a command exit status alone is not business acceptance.");
         } else {
-            context.push_str("\nRepository tools are read-only and restricted to the bound repository; effective read/deny rules apply to direct reads and discovery.");
+            context.push_str("\nRepository tools are read-only and default to the bound workspace; an explicit cwd selects the current call's directory within the host's existing read scope.");
         }
         #[cfg(any(windows, target_os = "macos"))]
         if let Some(command) = &self.command_execution {
@@ -1309,6 +1335,43 @@ impl ToolExecutor for ToolRegistry {
     }
 }
 
+/// Compatibility for these five built-ins' additive cwd parameter in a
+/// persisted top-level tool window. No new IDs, grant or durable catalog update.
+pub(crate) fn explicit_target_schema_updates(
+    prefix: &[crate::world_state::WorldStateToolDeclaration],
+    current: &[ToolSpec],
+) -> Vec<ToolSpec> {
+    prefix
+        .iter()
+        .filter_map(|old| {
+            if !matches!(
+                old.name.as_str(),
+                "list_files" | "find_files" | "search_text" | "read_file" | "apply_patch"
+            ) || old.parameters["properties"].get("cwd").is_some()
+            {
+                return None;
+            }
+            current
+                .iter()
+                .find(|tool| {
+                    tool.name() == old.name && tool.parameters()["properties"].get("cwd").is_some()
+                })
+                .cloned()
+        })
+        .collect()
+}
+
+fn tool_cwd_schema() -> Value {
+    json!({"type":"string","description":"Existing absolute local directory for this call. Omit to use the session workspace. Resolve relative paths against this directory; does not grant access or change the session."})
+}
+
+fn deserialize_tool_cwd<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<PathBuf>, D::Error> {
+    // The default applies only to an omitted field; explicit null is not A.
+    PathBuf::deserialize(input).map(Some)
+}
+
 fn repository_tool_specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec::new(
@@ -1317,6 +1380,7 @@ fn repository_tool_specs() -> Vec<ToolSpec> {
             json!({
                 "type": "object",
                 "properties": {
+                    "cwd": tool_cwd_schema(),
                     "path": { "type": "string", "default": "." },
                     "offset": { "type": "integer", "minimum": 0, "default": 0 },
                     "limit": {
@@ -1337,6 +1401,7 @@ fn repository_tool_specs() -> Vec<ToolSpec> {
                 "type": "object",
                 "properties": {
                     "query": { "type": "string", "minLength": 1 },
+                    "cwd": tool_cwd_schema(),
                     "path": { "type": "string", "default": ".", "description": "Relative directory to search recursively; file paths are not supported." },
                     "extensions": {
                         "type": "array",
@@ -1350,11 +1415,12 @@ fn repository_tool_specs() -> Vec<ToolSpec> {
         ),
         ToolSpec::new(
             "read_file",
-            "Read a bounded inclusive line range from a file in the bound repository.",
+            "Read a bounded inclusive line range. Use cwd to select another accessible directory without switching the session.",
             json!({
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string" },
+                    "cwd": tool_cwd_schema(),
+                    "path": { "type": "string", "description": "File path relative to this call's cwd." },
                     "start_line": { "type": "integer", "minimum": 1 },
                     "end_line": { "type": "integer", "minimum": 1 }
                 },
@@ -1371,6 +1437,8 @@ fn repository_tool_specs() -> Vec<ToolSpec> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReadFileArguments {
+    #[serde(default, deserialize_with = "deserialize_tool_cwd")]
+    cwd: Option<PathBuf>,
     path: String,
     start_line: usize,
     end_line: usize,
@@ -1379,6 +1447,8 @@ struct ReadFileArguments {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SearchTextArguments {
+    #[serde(default, deserialize_with = "deserialize_tool_cwd")]
+    cwd: Option<PathBuf>,
     query: String,
     #[serde(default = "default_path")]
     path: String,
@@ -1389,6 +1459,8 @@ struct SearchTextArguments {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ListFilesArguments {
+    #[serde(default, deserialize_with = "deserialize_tool_cwd")]
+    cwd: Option<PathBuf>,
     #[serde(default = "default_path")]
     path: String,
     #[serde(default = "default_list_limit")]
@@ -1399,6 +1471,8 @@ struct ListFilesArguments {
 
 #[derive(Serialize)]
 struct ReadFileResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cwd: Option<String>,
     path: String,
     start_line: usize,
     end_line: usize,
@@ -1414,6 +1488,8 @@ struct NumberedLine {
 
 #[derive(Serialize)]
 struct SearchTextResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cwd: Option<String>,
     query: String,
     path: String,
     returned: usize,
@@ -1431,6 +1507,8 @@ struct SearchMatch {
 
 #[derive(Serialize)]
 struct ListFilesResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cwd: Option<String>,
     path: String,
     returned: usize,
     limit: usize,

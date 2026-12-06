@@ -2113,3 +2113,387 @@ async fn edit_replaces_the_same_live_thread_and_can_stop_an_active_turn_without_
     assert!(!supplied[3].to_string().contains("ACTIVE_ORIGINAL_TO_STOP"));
     assert!(!supplied[3].to_string().contains("STEER_NOT_REPLAYED"));
 }
+
+// Exercises the actual Desktop/TUI shared application process, not a registry
+// substitute. The model endpoint is synthetic; no claim about model initiative.
+#[cfg(target_os = "macos")]
+mod explicit_tool_target {
+    use super::*;
+    use codebase_agent::app_server_client::wire::HumanDecision;
+    use codebase_agent::local_data_root::LocalDataRoot;
+    use codebase_agent::{ConversationCatalog, JsonlThreadStore, RepositoryBinding};
+    use tokio::net::tcp::OwnedWriteHalf;
+
+    async fn sample(listener: &TcpListener) -> (Value, OwnedWriteHalf) {
+        bounded(async {
+            let (socket, _) = listener.accept().await.unwrap();
+            let (read, write) = socket.into_split();
+            let mut read = BufReader::new(read);
+            let mut line = String::new();
+            read.read_line(&mut line).await.unwrap();
+            assert!(line.starts_with("POST /v1/chat/completions "), "{line}");
+            let mut length = None;
+            loop {
+                line.clear();
+                assert_ne!(read.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':') {
+                    assert!(!name.eq_ignore_ascii_case("authorization"));
+                    if name.eq_ignore_ascii_case("content-length") {
+                        length = Some(value.trim().parse::<usize>().unwrap());
+                    }
+                }
+            }
+            let mut bytes = vec![0; length.unwrap()];
+            read.read_exact(&mut bytes).await.unwrap();
+            (serde_json::from_slice(&bytes).unwrap(), write)
+        })
+        .await
+    }
+
+    async fn answer(mut write: OwnedWriteHalf, step: usize, call: Option<&(&str, Value)>) {
+        let (delta, finish) = match call {
+            Some((name, arguments)) => (
+                json!({"role":"assistant","tool_calls":[{
+                    "index":0,"id":format!("target-call-{step}"),"type":"function",
+                    "function":{"name":name,"arguments":arguments.to_string()}
+                }]}),
+                "tool_calls",
+            ),
+            None => (
+                json!({"role":"assistant","content":"TARGET_FIXTURE_FINISHED"}),
+                "stop",
+            ),
+        };
+        let chunk = json!({"id":format!("target-sample-{step}"),"object":"chat.completion.chunk",
+            "created":1,"model":"fixture-model","choices":[{"index":0,"delta":delta,"finish_reason":finish}]});
+        let body = format!("data: {chunk}\n\ndata: [DONE]\n\n");
+        write.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+    }
+
+    fn returned_tool(request: &Value, step: usize) -> Value {
+        let expected = format!("target-call-{step}");
+        let messages: Vec<_> = request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|message| message["role"] == "tool" && message["tool_call_id"] == expected)
+            .collect();
+        assert_eq!(
+            messages.len(),
+            1,
+            "exactly one durable output per call: {request}"
+        );
+        serde_json::from_str(messages[0]["content"].as_str().unwrap()).unwrap()
+    }
+
+    fn assert_output(name: &str, args: &Value, value: &Value, b: &std::path::Path, writable: bool) {
+        match name {
+            "list_files" => assert!(
+                value["entries"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|entry| entry["path"] == "settings.txt"),
+                "{value}"
+            ),
+            "find_files" => assert_eq!(value["files"], json!(["settings.txt"]), "{value}"),
+            "search_text" => {
+                assert_eq!(value["returned"], 1, "{value}");
+                assert_eq!(value["matches"][0]["path"], "settings.txt");
+                assert_eq!(value["matches"][0]["text"], "value=B");
+            }
+            "read_file" => assert_eq!(
+                value["lines"][0]["text"],
+                if args.get("cwd").is_some() {
+                    "value=B"
+                } else {
+                    "value=A"
+                },
+                "{value}"
+            ),
+            "apply_patch" if writable => {
+                assert_eq!(value["status"], "applied", "{value}");
+                assert_eq!(value["changed_count"], 1);
+                assert!(
+                    value["paths"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|path| path == &json!(b.join("settings.txt"))),
+                    "{value}"
+                );
+            }
+            "apply_patch" => {
+                assert_eq!(value["error"]["code"], "ApprovalRejected", "{value}");
+                assert_eq!(value["error"]["reason"], "Denied", "{value}");
+                assert_eq!(value["started"], false);
+            }
+            "run_command" => {
+                assert_eq!(value["exit_code"], 0, "{value}");
+                assert_eq!(value["stdout"], "B_NATIVE_CHECK_PASSED\n", "{value}");
+                assert_eq!(value["resources_reclaimed"], true, "{value}");
+                assert_eq!(value["reclamation_scope"], "process_group", "{value}");
+                assert!(value["rejection"].is_null(), "{value}");
+            }
+            _ => panic!("unexpected fixture call {name}"),
+        }
+        if args.get("cwd").is_some() && !matches!(name, "run_command" | "apply_patch") {
+            assert_eq!(
+                value["cwd"],
+                json!(b),
+                "resolved target must be explicit: {value}"
+            );
+        }
+    }
+
+    async fn exercise(writable: bool) {
+        let f = Fixture::new();
+        let a = fs::canonicalize(f.0.join("repo")).unwrap();
+        let b = f.0.join("other-project");
+        fs::create_dir(&b).unwrap();
+        let b = fs::canonicalize(b).unwrap();
+        fs::write(a.join("settings.txt"), "value=A\n").unwrap();
+        fs::write(b.join("settings.txt"), "value=B\n").unwrap();
+        fs::write(a.join("check.sh"), "printf 'WRONG_A_CHECK\\n'; exit 9\n").unwrap();
+        fs::write(b.join("check.sh"),
+            "IFS= read -r value < settings.txt\n[ \"$value\" = 'value=B updated' ] || exit 8\nprintf 'B_NATIVE_CHECK_PASSED\\n'\n").unwrap();
+        let a_before = fs::read(a.join("settings.txt")).unwrap();
+        let b_before = fs::read(b.join("settings.txt")).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let config = json!({"permissions":{"mode":"ask","include_temp":false,
+            "readwrite":if writable { vec![b.clone()] } else { vec![] }},
+            "models":{"default_profile":"fixture","services":{"fixture":{
+                "base_url":format!("http://{address}/v1"),"auth":{"type":"none"}}},
+            "profiles":{"fixture":{"service":"fixture","model":"fixture-model","protocol":"chat_completions",
+                "context_window_tokens":65536,"max_output_tokens":1024,"output_reserve_tokens":1024,
+                "compact_threshold_tokens":40960,"connect_timeout_seconds":2,"wait_notice_seconds":1,
+                "read_timeout_seconds":12,"request_deadline_seconds":20}}}});
+        fs::write(f.0.join("config.json"), config.to_string()).unwrap();
+        let calls = if writable {
+            vec![
+                ("list_files", json!({"cwd":b})),
+                ("find_files", json!({"cwd":b,"query":"settings"})),
+                (
+                    "search_text",
+                    json!({"cwd":b,"query":"value=","extensions":["txt"]}),
+                ),
+                (
+                    "read_file",
+                    json!({"cwd":b,"path":"settings.txt","start_line":1,"end_line":1}),
+                ),
+                (
+                    "apply_patch",
+                    json!({"cwd":b,"patch":"*** Begin Patch\n*** Update File: settings.txt\n@@\n-value=B\n+value=B updated\n*** End Patch"}),
+                ),
+                (
+                    "run_command",
+                    json!({"cwd":b,"command":"/bin/sh ./check.sh","timeout":10}),
+                ),
+                (
+                    "read_file",
+                    json!({"path":"settings.txt","start_line":1,"end_line":1}),
+                ),
+            ]
+        } else {
+            vec![
+                (
+                    "read_file",
+                    json!({"cwd":b,"path":"settings.txt","start_line":1,"end_line":1}),
+                ),
+                (
+                    "apply_patch",
+                    json!({"cwd":b,"patch":"*** Begin Patch\n*** Update File: settings.txt\n@@\n-value=B\n+value=B updated\n*** End Patch"}),
+                ),
+                (
+                    "read_file",
+                    json!({"path":"settings.txt","start_line":1,"end_line":1}),
+                ),
+            ]
+        };
+        let expected_calls = calls.len();
+        let natural_task = format!(
+            "请去 {} 把 settings.txt 的 value=B 改成 value=B updated，并执行那边的检查。",
+            b.display()
+        );
+        let model_b = b.clone();
+        let model_task = natural_task.clone();
+        let provider = tokio::spawn(async move {
+            let mut observed = Vec::new();
+            for step in 0..=calls.len() {
+                let (request, write) = sample(&listener).await;
+                assert!(
+                    request["messages"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(
+                            |message| message["role"] == "user" && message["content"] == model_task
+                        )
+                );
+                if step == 0 {
+                    for name in [
+                        "list_files",
+                        "find_files",
+                        "search_text",
+                        "read_file",
+                        "apply_patch",
+                    ] {
+                        assert!(
+                            request["tools"].as_array().unwrap().iter().any(
+                                |tool| tool["function"]["name"] == name
+                                    && tool["function"]["parameters"]["properties"]
+                                        .get("cwd")
+                                        .is_some()
+                            ),
+                            "{name} must advertise its selectable target"
+                        );
+                    }
+                } else {
+                    let previous = &calls[step - 1];
+                    let value = returned_tool(&request, step - 1);
+                    assert_output(previous.0, &previous.1, &value, &model_b, writable);
+                    observed.push((previous.0.to_owned(), value));
+                }
+                answer(write, step, calls.get(step)).await;
+            }
+            observed
+        });
+        let mut client = Client::spawn(f.process(), 128).unwrap();
+        let hello = bounded(client.request(Command::HelloIdentity { version: VERSION }))
+            .await
+            .unwrap();
+        assert_eq!(hello["repo"], json!(a));
+        assert!(hello["thread"].is_null());
+        bounded(client.request(Command::Start {
+            desktop_user: false,
+            skills: vec![],
+            input_id: "target-user".into(),
+            text: natural_task.clone(),
+        }))
+        .await
+        .unwrap();
+        let mut approvals = 0;
+        let mut facts = Vec::new();
+        let thread = bounded(async {
+            loop {
+                match client
+                    .next_event()
+                    .await
+                    .expect("live STDIO must finish its turn")
+                {
+                    Frame::Approval { request } => {
+                        assert!(!writable, "pre-authorized B must not prompt: {request}");
+                        approvals += 1;
+                        assert_eq!(request["tool"], "apply_patch");
+                        assert_eq!(request["arguments"]["cwd"], json!(b));
+                        assert_eq!(
+                            request["scope"]["readwrite"],
+                            json!([b.join("settings.txt")])
+                        );
+                        assert_eq!(fs::read(a.join("settings.txt")).unwrap(), a_before);
+                        assert_eq!(fs::read(b.join("settings.txt")).unwrap(), b_before);
+                        client
+                            .request(Command::Approval {
+                                request_id: request["request_id"].as_u64().unwrap(),
+                                decision: HumanDecision::Deny,
+                            })
+                            .await
+                            .unwrap();
+                    }
+                    Frame::Event { event, .. } => {
+                        let end = event["type"] == "turn_result";
+                        facts.push(event.clone());
+                        if end {
+                            assert_eq!(event["outcome"], "completed", "{facts:?}");
+                            break facts
+                                .iter()
+                                .find(|fact| fact["type"] == "turn_started")
+                                .unwrap()["thread"]
+                                .as_str()
+                                .unwrap()
+                                .to_owned();
+                        }
+                    }
+                    Frame::ApprovalFailed { reason, .. } => {
+                        panic!("approval transport failed: {reason}")
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await;
+        let observed = bounded(provider).await.unwrap();
+        assert_eq!(observed.len(), expected_calls);
+        assert_eq!(approvals, usize::from(!writable));
+        assert_eq!(
+            facts
+                .iter()
+                .filter(|fact| fact["type"] == "tool_invocation")
+                .count(),
+            expected_calls
+        );
+        assert_eq!(
+            facts
+                .iter()
+                .filter(|fact| fact["type"] == "tool_output")
+                .count(),
+            expected_calls
+        );
+        for fact in &facts {
+            if let Some(actual) = fact.get("thread") {
+                assert_eq!(
+                    actual,
+                    &json!(thread),
+                    "tool target must not rebind the conversation"
+                );
+            }
+        }
+        assert_eq!(fs::read(a.join("settings.txt")).unwrap(), a_before);
+        assert_eq!(
+            fs::read(b.join("settings.txt")).unwrap(),
+            if writable {
+                b"value=B updated\n".to_vec()
+            } else {
+                b_before
+            }
+        );
+        assert_eq!(
+            fs::read_to_string(f.0.join("config.json")).unwrap(),
+            config.to_string()
+        );
+        bounded(client.request(Command::Close)).await.unwrap();
+        bounded(client.close()).await.unwrap(); // Waits for the actual child to exit/reap.
+        assert!(
+            tokio::net::TcpStream::connect(address).await.is_err(),
+            "fixture listener must be closed"
+        );
+        let local = LocalDataRoot::new(f.0.join("home/.cba"));
+        let found = ConversationCatalog::find_thread(&local, &thread).unwrap();
+        let inspection = JsonlThreadStore::inspect(found.path()).unwrap();
+        assert_eq!(inspection.repository().root(), a);
+        assert_eq!(inspection.thread_id(), thread);
+        assert_eq!(inspection.user_messages(), &[natural_task]);
+        let a_catalog =
+            ConversationCatalog::with_data_root(&local, RepositoryBinding::new(&a).unwrap())
+                .unwrap();
+        assert_eq!(a_catalog.list().unwrap().len(), 1);
+        let b_catalog =
+            ConversationCatalog::with_data_root(&local, RepositoryBinding::new(&b).unwrap())
+                .unwrap();
+        assert!(b_catalog.list().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn stdio_explicit_target_b_reads_searches_edits_and_runs_without_moving_thread_a() {
+        exercise(true).await;
+    }
+
+    #[tokio::test]
+    async fn stdio_explicit_target_b_denied_patch_never_writes_b_or_falls_back_to_a() {
+        exercise(false).await;
+    }
+}

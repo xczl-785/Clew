@@ -3,6 +3,8 @@ use super::*;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FindFilesArguments {
+    #[serde(default, deserialize_with = "deserialize_tool_cwd")]
+    cwd: Option<PathBuf>,
     #[serde(default = "default_path")]
     path: String,
     #[serde(default)]
@@ -17,6 +19,8 @@ struct FindFilesArguments {
 
 #[derive(Serialize)]
 struct FindFilesResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cwd: Option<String>,
     path: String,
     offset: usize,
     returned: usize,
@@ -42,7 +46,11 @@ impl ToolRegistry {
         if arguments.limit == 0 || arguments.limit > MAXIMUM_LIST_ENTRIES {
             return failure("InvalidArguments", "limit must be between 1 and 500");
         }
-        let entries = match self.repository.list_directory(&arguments.path) {
+        let repository = match self.repository.for_tool_cwd(arguments.cwd.as_deref()) {
+            Ok(repository) => repository,
+            Err(error) => return repository_failure(error),
+        };
+        let entries = match repository.list_directory(&arguments.path) {
             Ok(entries) => entries,
             Err(error) => return repository_failure(error),
         };
@@ -52,6 +60,9 @@ impl ToolRegistry {
         let mut pending = vec![entries.entries.into_iter()];
         let mut remaining_offset = arguments.offset;
         let mut response = FindFilesResponse {
+            cwd: arguments
+                .cwd
+                .map(|_| repository.root().display().to_string()),
             path: display_scope(&arguments.path),
             offset: arguments.offset,
             returned: 0,
@@ -71,7 +82,7 @@ impl ToolRegistry {
             let path = entry.relative_path();
             match entry.kind() {
                 RepositoryEntryKind::Directory => {
-                    let children = match self.repository.list_directory(path) {
+                    let children = match repository.list_directory(path) {
                         Ok(entries) => entries,
                         Err(error) => return repository_failure(error),
                     };
@@ -111,7 +122,7 @@ impl ToolRegistry {
                 response.next_offset = Some(response.offset + response.returned);
                 return true;
             }
-            shrink_string(&mut response.path)
+            shrink_string(&mut response.path) || response.cwd.take().is_some()
         });
         ToolResult::success(content)
     }
@@ -120,10 +131,11 @@ impl ToolRegistry {
 pub(super) fn specification() -> ToolSpec {
     ToolSpec::new(
         "find_files",
-        "Recursively find regular files within a repository directory, without reading contents or following discovered symlinks. Prefer this to walking directories one call at a time when locating files. query is a case-sensitive literal substring of the repository-relative slash-separated path (not a glob); empty matches all paths. extensions is an optional case-sensitive suffix filter (rs or .rs). Results use depth-first traversal with each directory sorted by path. If truncated, narrow the query or repeat with next_offset and identical filters. Offsets assume unchanged repository contents; skipped_entries counts only visited denied/link/other entries, not the whole repository. Output is limited to 32 KiB.",
+        "Recursively find regular files within a repository directory, without reading contents or following discovered symlinks. Prefer this to walking directories one call at a time when locating files. query is a case-sensitive literal substring of the call-relative slash-separated path (not a glob); empty matches all paths. extensions is an optional case-sensitive suffix filter (rs or .rs). Results use depth-first traversal with each directory sorted by path. If truncated, narrow the query or repeat with next_offset and identical filters. Offsets assume unchanged repository contents; skipped_entries counts only visited denied/link/other entries, not the whole repository. Output is limited to 32 KiB.",
         json!({
             "type": "object",
             "properties": {
+                "cwd": tool_cwd_schema(),
                 "path": { "type": "string", "default": "." },
                 "query": { "type": "string", "default": "" },
                 "extensions": { "type": "array", "items": { "type": "string" }, "default": [] },

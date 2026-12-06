@@ -103,18 +103,26 @@ impl RepositoryBinding {
         &self,
         relative_path: impl AsRef<Path>,
     ) -> Result<RepositoryPath, RepositoryError> {
-        let relative_path = normalize_relative_path(relative_path.as_ref())?;
-        let candidate = self.root.join(&relative_path);
-        let canonical_path = fs::canonicalize(candidate).map_err(map_target_error)?;
-
-        if !canonical_path.starts_with(&self.root) {
-            return Err(RepositoryError::PathEscapesRepository);
-        }
-        Ok(RepositoryPath {
-            relative_path,
-            canonical_path,
-        })
+        resolve_under(self.root(), relative_path.as_ref())
     }
+}
+
+fn resolve_under(root: &Path, path: &Path) -> Result<RepositoryPath, RepositoryError> {
+    let relative_path = normalize_relative_path(path)?;
+    let canonical_path = fs::canonicalize(root.join(&relative_path)).map_err(map_target_error)?;
+    if !canonical_path.starts_with(root) {
+        return Err(RepositoryError::PathEscapesRepository);
+    }
+    Ok(RepositoryPath {
+        relative_path,
+        canonical_path,
+    })
+}
+
+#[derive(Debug, Clone)]
+struct ToolDirectory {
+    root: PathBuf,
+    lexical_alias: Option<PathBuf>,
 }
 
 /// A session-scoped read view. Binding owns identity; permissions own authorization.
@@ -122,6 +130,7 @@ impl RepositoryBinding {
 pub struct RepositoryAccess {
     binding: RepositoryBinding,
     permissions: crate::permissions::EffectivePermissions,
+    tool_directory: Option<ToolDirectory>,
 }
 
 pub struct RepositoryListing {
@@ -137,6 +146,7 @@ impl RepositoryAccess {
         Self {
             binding,
             permissions,
+            tool_directory: None,
         }
     }
 
@@ -150,11 +160,14 @@ impl RepositoryAccess {
         Ok(Self {
             binding,
             permissions,
+            tool_directory: None,
         })
     }
 
     pub fn root(&self) -> &Path {
-        self.binding.root()
+        self.tool_directory
+            .as_ref()
+            .map_or_else(|| self.binding.root(), |cwd| cwd.root.as_path())
     }
     pub fn permissions(&self) -> &crate::permissions::EffectivePermissions {
         &self.permissions
@@ -163,12 +176,37 @@ impl RepositoryAccess {
         &self.binding
     }
 
+    /// A call can select a root without changing the Session's binding or
+    /// effective permissions. Preserve its lexical spelling for deny checks.
+    pub(crate) fn for_tool_cwd(&self, cwd: Option<&Path>) -> Result<Self, RepositoryError> {
+        let Some(cwd) = cwd else {
+            return Ok(self.clone());
+        };
+        let root = resolve_tool_directory(&self.permissions, cwd)?;
+        Ok(Self {
+            tool_directory: Some(ToolDirectory {
+                lexical_alias: (cwd != root).then(|| cwd.to_owned()),
+                root,
+            }),
+            ..self.clone()
+        })
+    }
+
+    pub(crate) fn tool_candidate(&self, relative: &Path) -> Result<PathBuf, RepositoryError> {
+        checked_tool_path(
+            &self.permissions,
+            self.root(),
+            self.tool_directory
+                .as_ref()
+                .and_then(|cwd| cwd.lexical_alias.as_deref()),
+            relative,
+        )
+    }
+
     fn resolve(&self, relative: impl AsRef<Path>) -> Result<RepositoryPath, RepositoryError> {
         let relative = normalize_relative_path(relative.as_ref())?;
-        if !self.permissions.can_read(&self.root().join(&relative)) {
-            return Err(RepositoryError::AccessDenied);
-        }
-        let path = self.binding.resolve(relative)?;
+        self.tool_candidate(&relative)?;
+        let path = resolve_under(self.root(), &relative)?;
         if !self.permissions.can_read(path.canonical_path()) {
             return Err(RepositoryError::AccessDenied);
         }
@@ -266,7 +304,7 @@ impl RepositoryAccess {
             path_bytes += bytes;
             // Check the logical name before resolving the target, then check aliases.
             // No denied names leave this view, including through directory listings.
-            if !self.permissions.can_read(&self.root().join(&relative)) {
+            if self.tool_candidate(&relative).is_err() {
                 skipped_entries += 1;
                 continue;
             }
@@ -305,6 +343,39 @@ impl RepositoryAccess {
             visited_entries,
         ))
     }
+}
+
+pub(crate) fn resolve_tool_directory(
+    permissions: &crate::permissions::EffectivePermissions,
+    cwd: &Path,
+) -> Result<PathBuf, RepositoryError> {
+    if !permissions.can_read(cwd) {
+        return Err(RepositoryError::AccessDenied);
+    }
+    let root = fs::canonicalize(cwd).map_err(map_target_error)?;
+    if !permissions.can_read_with_repository_tool(&root) {
+        return Err(RepositoryError::AccessDenied);
+    }
+    if !fs::metadata(&root).map_err(map_target_error)?.is_dir() {
+        return Err(RepositoryError::RootNotDirectory);
+    }
+    Ok(root)
+}
+
+pub(crate) fn checked_tool_path(
+    permissions: &crate::permissions::EffectivePermissions,
+    root: &Path,
+    logical_root: Option<&Path>,
+    relative: &Path,
+) -> Result<PathBuf, RepositoryError> {
+    let relative = normalize_relative_path(relative)?;
+    let path = root.join(&relative);
+    if !permissions.can_read(&path)
+        || logical_root.is_some_and(|root| !permissions.can_read(&root.join(relative)))
+    {
+        return Err(RepositoryError::AccessDenied);
+    }
+    Ok(path)
 }
 
 fn normalize_relative_path(path: &Path) -> Result<PathBuf, RepositoryError> {

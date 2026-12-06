@@ -6,7 +6,7 @@
 
 结构首先保护三类行为：
 
-1. 仓库读取工具受 Repository Binding 限制；受限命令受宿主有效权限和原生沙箱限制；
+1. 仓库读取受单次调用目录和宿主权限约束（默认 Repository Binding）；受限命令受宿主有效权限和原生沙箱限制；
 2. 模型—工具循环的状态、因果关系和结束条件可测试；
 3. CLI、模型供应商、存储和仓库增强能力可以替换，而不重写核心语义。
 
@@ -46,7 +46,7 @@ TUI 的 `InputEditor` 持有文字、光标、选择区及按字节范围绑定�
 
 `SkillPackage` 持有可选 display_name/short_description，沿既有 openai.yaml 有界读取与刷新取得；访问器提供基础字段回退。TUI 候选单独持有展示字段并支持按显示名或真实名搜索；`SkillSelection`、模型目录和历史事实继续使用基础名称/描述，展示更新不构成身份变更。宿主只读取配置，不拥有作者文件的生成或同步生命周期。
 
-三类路径中仓库工具继续只读 RepositoryBinding；Skill 包读取单独校验包边界，不伪装成第二个代码仓库。当前安全假设沿用普通本地文件系统非对抗性并发变化；规范化与打开之间的恶意 TOCTOU 替换防护并未因此得到增强。
+三类路径中仓库读取工具只读其有效调用目录；Skill 包读取单独校验包边界，不伪装成第二个代码仓库。当前安全假设沿用普通本地文件系统非对抗性并发变化；规范化与打开之间的恶意 TOCTOU 替换防护并未因此得到增强。
 
 ### Subagent 运行时与应用适配
 
@@ -116,11 +116,11 @@ M4的`SubagentCatalog`绑定`ConversationCatalog`，拥有父子关系发现、�
 - 文件元信息、编码和大小限制；
 - 工具可复用的底层只读操作。
 
-RepositoryBinding 保存可持久化的仓库身份和根内路径边界；RepositoryAccess 组合绑定与当前会话的 EffectivePermissions，集中执行读取、枚举和别名目标的权限检查。权限规则及 read 判定归 `permissions`，访问层不得复制规则优先级；各工具不得自行实现根目录判断或独立名称黑名单。访问层在条目返回前过滤拒绝目标，工具负责查询、分页、文件格式和输出上限。
+RepositoryBinding 保存可持久化的仓库身份和缺省根；RepositoryAccess 组合绑定与当前会话的 EffectivePermissions，并为显式 cwd 创建单次目录视图；不会重新绑定或推导新权限。调用根内解析、读取、枚举和别名复验归 RepositoryAccess。权限规则及 read 判定归 `permissions`，访问层不得复制规则优先级；各工具不得自行实现根目录判断或独立名称黑名单。访问层在条目返回前过滤拒绝目标，工具负责查询、分页、文件格式和输出上限。
 
 ToolRegistry 持有这一访问视图，无命令时也有明确权限快照；普通库构造使用只读默认快照，应用通过 SessionFactory 在各平台注入宿主权限。命令可用性不决定是否执行读取权限。可执行授权不从RepositoryBinding或History恢复；World State可以保存权限描述，receipt可以保存审批事实，两者都不能重建具体动作授权。资源基线恢复时重新计算，Thread模式读独立元数据，子方继承父上界；命令与仓库访问消费相应有效权限快照。
 
-`RepositoryEditAccess`是每次编辑Call的受控文件视图，不改变四个读取工具的职责。它复用绑定与有效权限，在实际文本读写、元信息查询及目录创建处检查路径和对象；`permissions::WritePermissions`拥有本Call的readonly存在性物化及写规则判定。补丁语法不进入repository，链接/硬链接及文本边界不分散到各个hunk处理器。当前访问仍有非对抗性TOCTOU假设，不因引入写接口宣称跨进程原子读改写。
+`RepositoryEditAccess`是每次编辑Call的受控文件视图，不改变四个读取工具的职责。它复用选中的调用根与有效权限，在实际文本读写、元信息查询及目录创建处检查路径和对象；`permissions::WritePermissions`拥有本Call的readonly存在性物化及写规则判定。补丁语法不进入repository，链接/硬链接及文本边界不分散到各个hunk处理器。当前访问仍有非对抗性TOCTOU假设，不因引入写接口宣称跨进程原子读改写。
 
 ### 项目规则来源与快照
 
@@ -142,7 +142,7 @@ Windows 的 `src/restricted_execution.rs` 是内置 `restricted-execution-mxc` c
 
 Mac回收确认只覆盖原进程组、直接child和输出reader，输出显式携带`reclamation_scope=process_group`；Windows仍为`job_tree`。不以重用统一bool抹掉平台差异，也不将Mac的原进程组机制宣称完整后代树监督。
 
-`src/permissions.rs`拥有后端无关配置、路径解析、不可变有效权限和动作grant计算。`tools/approval.rs`解释完整工具申请、合并命令准入与资源审批、patch目标和单次联网；授权后克隆动作视图，复用原编辑差异和命令身份，不修改受限基线。`tools/run_command.rs`取得已授权cwd并组合shell准备与平台请求。`src/windows_powershell.rs`单独拥有绝对解释器、白名单环境、非交互argv、UTF-8与cwd兼容，不拥有审批。Windows卷发现和对象归一化仍归内置MXC。
+`src/permissions.rs`拥有后端无关配置、路径解析、不可变有效权限和动作grant计算。`tools/approval.rs`解释完整工具申请、合并命令准入与资源审批、patch目标和单次联网；授权后克隆动作视图，复用原编辑差异和命令身份，不修改受限基线。显式补丁目标以实际目录进入批准对象和缓存键，启动时与原精确资源范围一起复验。`tools/run_command.rs`取得已授权cwd并组合shell准备与平台请求。`src/windows_powershell.rs`单独拥有绝对解释器、白名单环境、非交互argv、UTF-8与cwd兼容，不拥有审批。Windows卷发现和对象归一化仍归内置MXC。
 
 `tools/command_policy.rs`是无状态纯命令分析器，按实际PowerShell／POSIX语法用内置tree-sitter grammar定位命令、复合和有限包装形式，产出普通或需处理的危险原因；未知语法不作为安全证明，分析不改写实际执行脚本。工具准备将其与资源需求合并为`AdmissionDecision`，原Action另携带宿主捕获的策略版本；broker锁内先核此版本，再处理Forbidden、Full和缓存。Forbidden产生未启动的`policy_deny`回执，不冒充人工／模型决定。分析器不持缓存、不调用reviewer或进程，既有最终`commit_start`仍负责实际启动线性化。
 

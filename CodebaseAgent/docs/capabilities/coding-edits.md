@@ -4,9 +4,9 @@
 
 ## 入口与使用
 
-应用组合入口和SessionFactory显式调用`ToolRegistry::with_file_editing`。纯库`ToolRegistry::new`默认仍为只读工具；库调用者须安装同仓库的宿主权限并显式启用编辑。启用工具不增加权限。
+应用组合入口和SessionFactory显式调用`ToolRegistry::with_file_editing`。纯库`ToolRegistry::new`默认仍为只读工具；库调用者须安装绑定根对应的宿主权限并显式启用编辑。启用工具不增加权限。
 
-`apply_patch`参数为一个`patch`字符串，例如：
+`apply_patch`需要 `patch` 字符串，可选绝对 `cwd` 选择另一个已存在的本机目录。未指定时以下示例仍应用于会话绑定根；如果原任务在 B，在读取、补丁及运行检查各调用明确选 B 即可，权限不足仍依原规则拒绝或走原审批。
 
 ```json
 {"patch":"*** Begin Patch\n*** Add File: src/example.rs\n+pub fn example() {}\n*** End Patch"}

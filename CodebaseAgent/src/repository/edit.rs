@@ -150,10 +150,8 @@ impl RepositoryEditAccess {
 
     fn resolve(&self, relative: &Path, writing: bool) -> Result<PathBuf, RepositoryError> {
         let relative = normalize_relative_path(relative)?;
-        let logical = self.access.root().join(&relative);
-        if !self.access.permissions().can_read(&logical)
-            || writing && !self.write_permissions.can_write(&logical)
-        {
+        let logical = self.access.tool_candidate(&relative)?;
+        if writing && !self.write_permissions.can_write(&logical) {
             return Err(RepositoryError::AccessDenied);
         }
         let mut current = self.access.root().to_path_buf();

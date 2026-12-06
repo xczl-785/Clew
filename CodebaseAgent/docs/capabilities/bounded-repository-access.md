@@ -4,7 +4,7 @@
 
 - **id**: `bounded-repository-access`
 - **name**: 有界只读仓库访问
-- **summary**: 将代码证据获取限制在一个规范化仓库根目录内，并控制每次工具输出规模。
+- **summary**: 将代码证据获取限制在一个规范化调用目录内（缺省绑定仓库），并控制每次工具输出规模。
 - **scope**: 包含 Repository Binding、路径复验、有效权限拒读以及 list/find/search/read；不包含写入、Shell、Git、LSP、AST 或对抗性 TOCTOU 防护。
 - **entry_points**:
   - `RepositoryBinding::new`
@@ -31,7 +31,7 @@
 
 ### RR-001: One canonical repository boundary
 
-RepositoryRoot 在绑定时必须存在且为目录，并被规范化；后续工具不能自行采用另一套根目录或路径判断。
+RepositoryRoot 在绑定时必须存在且为目录，并被规范化。不传 `cwd` 时仍使用该根；普通应用工具可以显式指定可读绝对目录，RepositoryAccess 解析成单次目录视图，不改变会话绑定或权限。
 
 **Evidence**:
 - implementation: `src/repository/mod.rs` — `RepositoryBinding::new`
@@ -39,7 +39,7 @@ RepositoryRoot 在绑定时必须存在且为目录，并被规范化；后续�
 
 ### RR-002: Escape paths are rejected before reading
 
-绝对路径和包含 `..` 的路径被拒绝；已有符号链接解析后必须仍位于规范化根内。根内链接允许，根外链接拒绝。
+绝对文件参数和包含 `..` 的路径被拒绝；已有符号链接解析后必须仍位于当次规范化目录内。根内链接允许，根外链接拒绝。
 
 **Evidence**:
 - implementation: `src/repository/mod.rs` — `RepositoryAccess::resolve`, `normalize_relative_path`

@@ -42,6 +42,7 @@ pub enum Decision {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalError {
+    InvalidTargetDirectory,
     Forbidden,
     Denied,
     Abort,
@@ -118,6 +119,7 @@ pub struct Action {
     additional_permissions: bool,
     context: String,
     mcp_binding: Option<String>,
+    target_directory: Option<std::path::PathBuf>,
     prepared_policy_version: Option<u64>,
     command_policy_reason: Option<String>,
     permission_scope: Option<PermissionRequestScope>,
@@ -137,6 +139,7 @@ impl Action {
             additional_permissions,
             context: String::new(),
             mcp_binding: None,
+            target_directory: None,
             prepared_policy_version: None,
             command_policy_reason: None,
             permission_scope: None,
@@ -186,6 +189,15 @@ impl Action {
 
     pub(crate) fn mcp_binding(&self) -> Option<&str> {
         self.mcp_binding.as_deref()
+    }
+
+    pub(crate) fn with_target_directory(mut self, target: Option<std::path::PathBuf>) -> Self {
+        self.target_directory = target;
+        self
+    }
+
+    pub(crate) fn target_directory(&self) -> Option<&std::path::Path> {
+        self.target_directory.as_deref()
     }
 
     pub fn with_policy_version(mut self, version: u64) -> Self {
@@ -632,6 +644,7 @@ impl ApprovalSession {
             "arguments": action.arguments,
             "additional_permissions": action.additional_permissions,
             "mcp_binding": action.mcp_binding,
+            "target_directory": action.target_directory,
         });
         key_data.sort_all_objects();
         let encoded = serde_json::to_vec(&key_data).expect("JSON action is serializable");

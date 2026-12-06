@@ -93,48 +93,51 @@ fn request(arguments: &str) -> Result<Request, ApprovalError> {
 fn patch_paths(
     request: &Request,
     permissions: &EffectivePermissions,
-) -> Result<Vec<PathBuf>, ApprovalError> {
-    let patch = request
-        .clean
-        .get("patch")
-        .and_then(Value::as_str)
-        .ok_or(ApprovalError::Denied)?;
-    if patch.len() > 1024 * 1024 {
+) -> Result<(Option<PathBuf>, Vec<PathBuf>), ApprovalError> {
+    let args: editing::PatchArguments =
+        serde_json::from_value(request.clean.clone()).map_err(|_| ApprovalError::Denied)?;
+    if args.patch.len() > 1024 * 1024 {
         return Err(ApprovalError::Denied);
     }
-    let parsed = coding_patch::parse_patch(patch).map_err(|_| ApprovalError::Denied)?;
+    let parsed = coding_patch::parse_patch(&args.patch).map_err(|_| ApprovalError::Denied)?;
     if parsed.hunks.is_empty() || parsed.workdir.is_some() || parsed.environment_id.is_some() {
         return Err(ApprovalError::Denied);
     }
+    let explicit = args
+        .cwd
+        .as_deref()
+        .map(|cwd| {
+            crate::repository::resolve_tool_directory(permissions, cwd)
+                .map_err(|_| ApprovalError::InvalidTargetDirectory)
+        })
+        .transpose()?;
+    let directory = explicit.as_deref().unwrap_or(permissions.workspace());
     let mut paths = Vec::new();
     for hunk in &parsed.hunks {
-        let mut targets = vec![hunk.path()];
-        if let Hunk::UpdateFile {
-            move_path: Some(destination),
-            ..
-        } = hunk
-        {
-            targets.push(destination);
-        }
-        for relative in targets {
-            if relative.as_os_str().is_empty()
-                || relative.is_absolute()
-                || relative
-                    .components()
-                    .any(|part| !matches!(part, Component::Normal(_) | Component::CurDir))
+        let destination = match hunk {
+            Hunk::UpdateFile { move_path, .. } => move_path.as_deref(),
+            _ => None,
+        };
+        for relative in std::iter::once(hunk.path()).chain(destination) {
+            if !relative
+                .components()
+                .any(|part| matches!(part, Component::Normal(_)))
             {
                 return Err(ApprovalError::Denied);
             }
-            let path = permissions.workspace().join(relative);
-            if !permissions.can_read(&path) {
-                return Err(ApprovalError::Denied);
-            }
+            let path = crate::repository::checked_tool_path(
+                permissions,
+                directory,
+                args.cwd.as_deref(),
+                relative,
+            )
+            .map_err(|_| ApprovalError::Denied)?;
             if !paths.contains(&path) {
                 paths.push(path);
             }
         }
     }
-    Ok(paths)
+    Ok((explicit, paths))
 }
 
 struct ResourceDecision {
@@ -143,6 +146,17 @@ struct ResourceDecision {
     unrestricted: bool,
     needs_approval: bool,
     additional: bool,
+    patch_cwd: Option<PathBuf>,
+}
+
+impl ResourceDecision {
+    fn scope(&self) -> PermissionRequestScope {
+        PermissionRequestScope {
+            readwrite: self.writable.clone(),
+            network: self.network,
+            unrestricted: self.unrestricted,
+        }
+    }
 }
 
 fn resources(
@@ -167,6 +181,7 @@ fn resources(
     let mut writable = request.additional.readwrite.clone();
     let mut network = request.additional.network;
     let mut needs_approval = request.sandbox != SandboxPermissions::Default;
+    let mut patch_cwd = None;
     if name == "run_command" {
         let command = request
             .clean
@@ -180,7 +195,9 @@ fn resources(
             return Err(ApprovalError::Denied);
         }
     } else if name == "apply_patch" {
-        for path in patch_paths(request, base)? {
+        let (explicit_cwd, paths) = patch_paths(request, base)?;
+        patch_cwd = explicit_cwd;
+        for path in paths {
             if !base.can_write_declared(&path) {
                 writable.push(path);
                 needs_approval = true;
@@ -214,6 +231,7 @@ fn resources(
         unrestricted,
         needs_approval,
         additional,
+        patch_cwd,
     })
 }
 
@@ -665,11 +683,8 @@ impl ToolRegistry {
             let mut action = Action::new(name, request.original, reason, resources.additional)
                 .with_context(action_context(context.history))
                 .with_policy_version(version)
-                .with_permission_scope(PermissionRequestScope {
-                    readwrite: resources.writable,
-                    network: resources.network,
-                    unrestricted: resources.unrestricted,
-                });
+                .with_permission_scope(resources.scope())
+                .with_target_directory(resources.patch_cwd);
             if let CommandRisk::Dangerous(policy_reason) = risk {
                 action = action.with_command_policy_reason(policy_reason);
             }
@@ -699,6 +714,14 @@ impl ToolRegistry {
             self.repository.permissions().clone()
         };
         let resources = resources(action.tool_name(), &request, &base).map_err(approval_failure)?;
+        if (resources.patch_cwd.is_some() || action.target_directory().is_some())
+            && (resources.patch_cwd.as_deref() != action.target_directory()
+                || action.permission_scope() != Some(&resources.scope()))
+        {
+            // The same textual cwd can now refer to a different directory.
+            // Neither a previous prompt nor its cached decision transfers.
+            return Err(approval_failure(ApprovalError::Stale));
+        }
         let permissions = if resources.unrestricted {
             EffectivePermissions::unrestricted(base.workspace().to_owned())
         } else {
@@ -713,7 +736,8 @@ impl ToolRegistry {
         )
         .map_err(repository_failure)?;
         if let Some(editing) = &self.editing {
-            view.editing = Some(editing.with_repository(view.repository.clone()));
+            view.editing =
+                Some(editing.with_repository(view.repository.clone(), resources.patch_cwd));
         }
         #[cfg(any(windows, target_os = "macos"))]
         if let Some(command) = &self.command_execution {
@@ -972,6 +996,64 @@ mod tests {
                 .unwrap()
                 .can_write(&fixture.0.join("locked.txt"))
         );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_changed_explicit_patch_directory_does_not_reuse_an_earlier_authorization() {
+        let fixture = Fixture::new();
+        let a = fixture.0.join("a");
+        let b = fixture.0.join("b");
+        let c = fixture.0.join("c");
+        let alias = fixture.0.join("current");
+        for dir in [&a, &b, &c] {
+            std::fs::create_dir(dir).unwrap();
+            std::fs::write(dir.join("same.txt"), "before\n").unwrap();
+        }
+        std::os::unix::fs::symlink(&b, &alias).unwrap();
+        let permissions = crate::permissions::PermissionSettings {
+            include_temp: false,
+            ..Default::default()
+        }
+        .resolve(&a, &[])
+        .unwrap();
+        let registry = ToolRegistry::new(RepositoryBinding::new(&a).unwrap())
+            .with_permissions(permissions.clone())
+            .unwrap()
+            .with_file_editing();
+        let args = json!({"cwd":alias,
+            "patch":"*** Begin Patch\n*** Update File: same.txt\n@@\n-before\n+changed\n*** End Patch"});
+        let decision = resources(
+            "apply_patch",
+            &request(&args.to_string()).unwrap(),
+            &permissions,
+        )
+        .unwrap();
+        assert_eq!(decision.writable, [b.join("same.txt")]);
+        let action = Action::new("apply_patch", args, None, true)
+            .with_permission_scope(decision.scope())
+            .with_target_directory(decision.patch_cwd);
+        let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+        let token = authorize(&broker, action, true).await;
+        let (mut prepared_view, args) = registry.authorized_view(&token).unwrap();
+
+        std::fs::remove_file(&alias).unwrap();
+        std::os::unix::fs::symlink(&c, &alias).unwrap();
+        let changed_pending = registry.authorized_view(&token).err().unwrap();
+        assert!(changed_pending.content().contains("Stale"));
+        let changed_after_approval = prepared_view.execute("apply_patch", &args);
+        assert!(changed_after_approval.is_error());
+        assert!(
+            changed_after_approval.content().contains("TargetChanged"),
+            "{}",
+            changed_after_approval.content()
+        );
+        for dir in [&a, &b, &c] {
+            assert_eq!(
+                std::fs::read_to_string(dir.join("same.txt")).unwrap(),
+                "before\n"
+            );
+        }
     }
 
     #[tokio::test]

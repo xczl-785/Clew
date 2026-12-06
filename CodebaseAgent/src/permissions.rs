@@ -82,6 +82,7 @@ pub struct EffectivePermissions {
     network: NetworkPermission,
     include_temp: bool,
     unrestricted: bool,
+    bound_repository_reads: bool,
 }
 
 /// Per-operation read-only materialization. Windows preserves its existing
@@ -246,6 +247,7 @@ impl PermissionSettings {
             network: self.network,
             include_temp: self.include_temp,
             unrestricted: false,
+            bound_repository_reads: false,
         })
     }
 }
@@ -268,6 +270,7 @@ impl EffectivePermissions {
             network: NetworkPermission::Allow,
             include_temp: false,
             unrestricted: true,
+            bound_repository_reads: false,
         }
     }
 
@@ -284,6 +287,7 @@ impl EffectivePermissions {
             network: NetworkPermission::Deny,
             include_temp: false,
             unrestricted: false,
+            bound_repository_reads: true,
         }
     }
 
@@ -343,6 +347,7 @@ impl EffectivePermissions {
             network: NetworkPermission::Deny,
             include_temp: false,
             unrestricted: false,
+            bound_repository_reads: true,
         }
     }
 
@@ -367,6 +372,12 @@ impl EffectivePermissions {
             let denied = dunce::simplified(denied);
             restriction_contains(path, denied)
         })
+    }
+
+    /// Scope of the model's repository tools; do not reinterpret a library or
+    /// approval reviewer's workspace-only read view as broad host reading.
+    pub(crate) fn can_read_with_repository_tool(&self, path: &Path) -> bool {
+        (!self.bound_repository_reads || path.starts_with(&self.workspace)) && self.can_read(path)
     }
 
     pub fn workspace(&self) -> &Path {
@@ -414,7 +425,7 @@ impl EffectivePermissions {
     pub fn summary(&self) -> String {
         if self.unrestricted {
             return format!(
-                "Full Access at {}: filesystem sandbox disabled; network enabled. Commands still use supervised execution, timeouts and cancellation. Repository tools retain their bound workspace and supported operation limits.",
+                "Full Access at {}: filesystem sandbox disabled; network enabled. Commands still use supervised execution, timeouts and cancellation. Repository tools default to the bound workspace and keep their supported operation limits; an explicit tool cwd selects a directory for that call only.",
                 self.workspace.display()
             );
         }
@@ -426,7 +437,7 @@ impl EffectivePermissions {
         let reading =
             "repository access uses the host permission snapshot; no native command backend";
         format!(
-            "Restricted commands: workspace-write at {}; {reading}; {} writable roots, {} read-only exceptions, {} denied paths; network {}. Changing cwd does not grant permissions. Repository file tools use the same effective read/deny rules within their read-only repository scope. Additional permissions require an explicitly installed host authorization service; no automatic unsandboxed fallback.",
+            "Restricted commands: workspace-write at {}; {reading}; {} writable roots, {} read-only exceptions, {} denied paths; network {}. Changing cwd does not grant permissions. Repository file tools use the same effective permissions. An explicit tool cwd selects the scope of just that call; it does not grant writes. Additional permissions require an explicitly installed host authorization service; no automatic unsandboxed fallback.",
             self.workspace.display(),
             self.readwrite.len(),
             self.readonly.len(),

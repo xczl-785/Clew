@@ -1838,6 +1838,13 @@ where
         let prefix = latest_world_state(&history).and_then(|state| state.tool_prefix.as_ref());
         let incremental = self.incremental_tool_window(&history, false);
         let preserve_prefix = prefix.is_some();
+        let mut request_local = self.tool_executor.request_local_specifications();
+        if let Some(prefix) = prefix {
+            // An existing conversation must be able to describe 07a calls too.
+            // Use the existing wire overlay at the original slot; never rewrite
+            // the persisted declaration or promote other schema changes.
+            request_local.extend(crate::tools::explicit_target_schema_updates(prefix, &tools));
+        }
         let tools = prefix.map_or(tools, |prefix| {
             prefix.iter().map(|tool| tool.specification()).collect()
         });
@@ -1846,7 +1853,7 @@ where
             latest_world_state(&history).and_then(|state| state.project_rules.as_ref()),
         );
         ModelRequest::new(self.model_instructions(), history, tools)
-            .with_request_local_tools(self.tool_executor.request_local_specifications())
+            .with_request_local_tools(request_local)
             .with_incremental_tool_declarations(incremental)
             .with_preserved_tool_prefix(preserve_prefix)
             .with_project_rule_messages(project_rules)
@@ -3347,6 +3354,95 @@ mod tests {
             .unwrap();
         assert!(!legacy.incremental_tool_declarations());
         assert!(latest_world_state(legacy.history()).is_none());
+    }
+
+    #[test]
+    fn old_fixed_window_advertises_explicit_repository_targets_without_rewriting_history() {
+        use crate::ToolExecutor;
+        use crate::world_state::{WorldStateSnapshot, WorldStateToolDeclaration};
+        let tools = crate::ToolRegistry::new(
+            crate::RepositoryBinding::new(env!("CARGO_MANIFEST_DIR")).unwrap(),
+        )
+        .with_file_editing();
+        let current = tools.specifications();
+        let agent = Agent::with_tool_executor(
+            CaptureModel(None),
+            tools,
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("existing-thread", "new-runtime").unwrap(),
+        );
+        let names = [
+            "list_files",
+            "find_files",
+            "search_text",
+            "read_file",
+            "apply_patch",
+        ];
+        let mut prefix: Vec<_> = current
+            .iter()
+            .map(WorldStateToolDeclaration::from_spec)
+            .collect();
+        for entry in prefix
+            .iter_mut()
+            .filter(|entry| names.contains(&entry.name.as_str()))
+        {
+            entry.parameters["properties"]
+                .as_object_mut()
+                .unwrap()
+                .remove("cwd");
+            entry.description = "older workspace-bound declaration".into();
+        }
+        let unrelated = WorldStateToolDeclaration::from_spec(&crate::ToolSpec::new(
+            "unrelated_historical_tool",
+            "old description retained",
+            serde_json::json!({"type":"object"}),
+        ));
+        prefix.insert(2, unrelated.clone());
+        for fixed_dispatch in [false, true] {
+            let mut frozen = prefix.clone();
+            if fixed_dispatch {
+                frozen.push(WorldStateToolDeclaration::from_spec(
+                    &crate::tools::mcp_dispatch_specification(),
+                ));
+            }
+            let world = WorldStateSnapshot {
+                tool_prefix: Some(frozen.clone()),
+                ..Default::default()
+            };
+            let previous = crate::HistoryEntry::WorldState(world.full_update());
+            let history = vec![
+                crate::HistoryEntry::UserMessage("previous task".into()),
+                previous.clone(),
+                crate::HistoryEntry::AssistantMessage("previous output".into()),
+            ];
+            let request = agent.model_request(history.clone()).unwrap();
+            assert_eq!(&request.history()[..history.len()], history.as_slice());
+            assert_eq!(
+                super::latest_world_state(request.history())
+                    .unwrap()
+                    .tool_prefix,
+                Some(frozen.clone())
+            );
+            let actual: Vec<_> = request.top_level_tools().collect();
+            assert_eq!(
+                actual.iter().map(|tool| tool.name()).collect::<Vec<_>>(),
+                frozen
+                    .iter()
+                    .map(|tool| tool.name.as_str())
+                    .collect::<Vec<_>>()
+            );
+            for name in names {
+                let declarations: Vec<_> =
+                    actual.iter().filter(|tool| tool.name() == name).collect();
+                assert_eq!(declarations.len(), 1, "{name}");
+                assert_eq!(
+                    declarations[0].parameters()["properties"]["cwd"]["type"],
+                    "string",
+                    "{name} not upgraded"
+                );
+            }
+            assert_eq!(actual[2].description(), unrelated.description);
+        }
     }
 
     impl Model for CaptureModel {

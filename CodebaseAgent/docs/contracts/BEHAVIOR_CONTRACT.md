@@ -36,7 +36,7 @@
 - **FunctionCallBatch**：一次模型响应中按 Provider 顺序产生的非空 FunctionCall 集合，在 History 中对应一条助手工具调用消息。
 - **FunctionCall**：批次内一个结构化工具意图；同时保存 Agent 分配的内部 `call_id` 和模型适配器提供的 `provider_call_id`。
 - **FunctionCallOutput**：工具执行、拒绝或失败后返回的结构化结果。
-- **Repository Binding**：当前 Session 允许读取的规范化仓库根目录和访问上限。
+- **Repository Binding**：当前 Session 的规范化仓库身份与工具默认目录；不携带授权。
 
 ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并且不得为空；这里的“上层”是创建 Agent 的 composition root 或后续生命周期管理器，不是用户、Model 或远程 Provider。Agent 校验并持有这两个身份，在 Session 内生成单调递增的 TurnId，在每个 Turn 内从 1 开始生成 StepId。CallId 继续由 Agent 在 Session 运行范围内生成。任何单独 ID 都不被解释为全局事件顺序。
 
@@ -88,7 +88,7 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 6. `provider_call_id` 由 Model adapter 提供并保存在 Call 中，只用于无损重建供应商协议关联；它不替代内部 `call_id`，也不被假定为跨 Step 或 Session 唯一。
 7. 未知工具、参数错误、文件不存在和读取拒绝不会触发未定义外部动作。
 8. 非致命工具失败作为 Output 进入下一 Step，使模型有机会修正。
-9. 仓库工具的文件访问只能落在规范化后的 RepositoryRoot 内。Skills 的读取只允许进入按 [Skills 接入契约](SKILLS_CONTRACT.md)发现的本地包，不改变仓库工具边界，也不授予任意文件访问或执行能力。
+9. 仓库工具的文件访问只能落在当次规范化目录内，缺省为 RepositoryRoot；显式目标遵守相同有效权限，不改 Session 绑定。Skills 的读取只允许进入按 [Skills 接入契约](SKILLS_CONTRACT.md)发现的本地包，不改变仓库工具边界，也不授予任意文件访问或执行能力。
 10. 所有工具结果必须受文件大小、行数、匹配数和输出长度硬上限约束。
 11. 最终代码事实应来自本 Turn 获得的仓库证据；不得把未验证的实现、调用关系或配置说成事实。关键结论尽可能引用相对文件路径和行号，证据不足时明确说明无法确认，但不强制固定回答层级或逐句引用格式。
 12. 模型只返回完整回答且没有待处理调用时，可 Steer Turn 还须复查待输入，再完成收尾；普通单问题入口保持原结束行为。Turn 结束后 Thread 仍然存在。
@@ -138,7 +138,7 @@ History 拒绝记录 Call 时，不得执行对应工具；History 拒绝记录�
 1. 搜索候选、读取精确范围，并让关键结论尽可能带相对路径和行号。
 2. 模型请求不存在路径，收到错误后修正。
 3. 模型请求未知工具，Registry 拒绝且没有外部读取。
-4. `../secret.txt`、仓库外绝对路径和符号链接逃逸均被阻止。
+4. `../secret.txt`、作为相对文件参数提交的绝对路径、以及逃出调用根的链接均被阻止；显式 `cwd` 单独受宿主权限和根复验。
 5. 搜索命中过多和文件过大时返回有界结果与截断信息。
 6. Output 与 Call 使用相同的内部 `call_id`，ProviderCallId 作为独立协议身份保存在 Call 中，且顺序可审计。
 7. fixture 缺少答案时，最终输出明确表示证据不足。
