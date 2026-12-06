@@ -2083,3 +2083,117 @@ async fn fixed_tail_budget_keeps_short_error_and_shortens_large_unicode_output()
         .collect::<Vec<_>>();
     assert_eq!(fork_outputs, [(second_clipped, false), (SHORT, true)]);
 }
+
+#[tokio::test]
+async fn tail_pressure_shortens_large_output_before_touching_a_short_error() {
+    use crate::history::{
+        CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, ProviderCallId,
+    };
+    use crate::{
+        Agent, AgentLimits, JsonlThreadStore, ModelCompactor, RepositoryBinding, ScriptedTool,
+        SessionIdentity, ToolResult, TurnCancellation,
+    };
+    let route = Route::CustomResponses;
+    let long = "large-text".repeat(20_000);
+    let short = format!("short error {}", "e".repeat(108));
+    assert_eq!(short.len(), 120);
+    let call = |i, id| FunctionCall::new(CallId::new(i), ProviderCallId::new(id), "fixture", "{}");
+    let batch = FunctionCallBatch::new(vec![call(1, "large"), call(2, "short")]);
+    // Choose a real transcript whose remaining tail room can preserve a
+    // minimally excerpted large result plus this entire short error. At the
+    // old shared ceiling both results were excerpted even though not needed.
+    let minimum_group = vec![
+        HistoryEntry::FunctionCallBatch(batch),
+        HistoryEntry::FunctionCallOutput(
+            FunctionCallOutput::success(CallId::new(1), &long)
+                .portable(CallId::new(1), Some((5, 5)))
+                .unwrap(),
+        ),
+        HistoryEntry::FunctionCallOutput(FunctionCallOutput::failure(CallId::new(2), &short)),
+    ];
+    let size = |reply_len: usize| {
+        let mut entries = minimum_group.clone();
+        entries.push(HistoryEntry::AssistantMessage("r".repeat(reply_len)));
+        fixture_request(entries, Vec::new()).estimated_history_tokens()
+    };
+    let mut lower = 0;
+    let mut upper = 70_000usize;
+    while lower < upper {
+        let middle = lower + (upper - lower).div_ceil(2);
+        if size(middle) <= 20_000 {
+            lower = middle;
+        } else {
+            upper = middle - 1;
+        }
+    }
+    assert_eq!(size(lower), 20_000);
+    let text = |id: &str, value: &str| {
+        sse(json!({"type":"response.completed","response":{
+            "id":id,"status":"completed","output":[{"type":"message","id":format!("item-{id}"),
+            "role":"assistant","content":[{"type":"output_text","text":value}]}]
+        }}))
+    };
+    let root = tempfile::tempdir().unwrap();
+    let repository = root.path().join("repo");
+    std::fs::create_dir(&repository).unwrap();
+    let repo = RepositoryBinding::new(repository).unwrap();
+    let log = root.path().join("thread.jsonl");
+    let (base, peer) = mock_sse_sequence(vec![
+        text("older", &"old context ".repeat(20_000)),
+        sse(json!({"type":"response.completed","response":{
+            "id":"two-calls","status":"completed","output":[
+                {"type":"function_call","id":"item-large","call_id":"large","name":"fixture","arguments":"{}"},
+                {"type":"function_call","id":"item-short","call_id":"short","name":"fixture","arguments":"{}"}
+            ]
+        }})),
+        text("recent-near-cap", &"r".repeat(lower)),
+        text("summary", "Old facts summarized."),
+        text("resumed", "The next task completed."),
+    ]);
+    let mut agent = Agent::with_tool_executor(
+        route.model(&base),
+        ScriptedTool::from_results([ToolResult::success(&long), ToolResult::failure(&short)]),
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
+        SessionIdentity::new(ROOT_THREAD, "tail-priority").unwrap(),
+    )
+    .with_auto_compactor(ModelCompactor::new(route.model(&base)), 850 * 1024)
+    .unwrap()
+    .with_thread_store(JsonlThreadStore::create(&log, ROOT_THREAD, &repo).unwrap())
+    .unwrap();
+    agent.run_turn("Older context.").await.unwrap();
+    agent.run_turn("Read the pair.").await.unwrap();
+    agent
+        .run_compaction(&TurnCancellation::new())
+        .await
+        .unwrap();
+    agent.run_turn("Continue.").await.unwrap();
+    let (_, tools, _, _) = agent.into_components();
+    assert_eq!(tools.received_invocations().len(), 2);
+    let captured = read_capture(route, peer);
+    let first_resume = item_slots(route, &captured[4]);
+    let paired = |id| {
+        first_resume
+            .iter()
+            .filter(|item| item["call_id"] == id)
+            .map(|item| item["type"].as_str().unwrap())
+            .collect::<Vec<_>>()
+    };
+    for id in ["large", "short"] {
+        assert_eq!(paired(id), ["function_call", "function_call_output"]);
+    }
+    let seen = |id| {
+        first_resume
+            .iter()
+            .find(|item| item["type"] == "function_call_output" && item["call_id"] == id)
+            .and_then(|item| item["output"].as_str())
+            .unwrap()
+    };
+    assert!(seen("large").contains("bytes omitted"));
+    println!(
+        "TAIL_PRIORITY short_orig_B={} short_resume_B={} short_contains_marker={}",
+        short.len(),
+        seen("short").len(),
+        seen("short").contains("bytes omitted")
+    );
+    assert_eq!(seen("short"), short);
+}

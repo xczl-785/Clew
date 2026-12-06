@@ -543,36 +543,61 @@ where
                 prepared.request.history()[boundary[0]],
                 HistoryEntry::FunctionCallBatch(_)
             ) {
-                let largest = boundary
+                let mut outputs = boundary
                     .iter()
                     .filter_map(|i| match &prepared.request.history()[*i] {
-                        HistoryEntry::FunctionCallOutput(output) => Some(output.content().len()),
+                        HistoryEntry::FunctionCallOutput(output) => {
+                            Some((*i, output.content().len()))
+                        }
                         _ => None,
                     })
-                    .max()
-                    .unwrap_or(0);
-                // A common ceiling only shrinks outputs that exceed it;
-                // fitting short outputs are never replaced by an excerpt.
-                let mut low = 0;
-                let mut high = largest;
-                let mut shortened = None;
-                while low < high {
-                    let limit = low + (high - low) / 2;
-                    let Ok(window) = source.window_with_output_limit(
-                        selected,
-                        self.next_call_id,
-                        boundary,
-                        limit,
-                    ) else {
-                        break;
-                    };
-                    if fits(&window) {
-                        if window.has_excerpts() {
-                            shortened = Some(window);
-                        }
-                        low = limit + 1;
+                    .collect::<Vec<_>>();
+                // Shorten the fewest results possible, longest UTF-8 body
+                // first. Equal lengths use original output order. In
+                // particular, a short error stays exact whenever all longer
+                // siblings can yield enough room first.
+                outputs.sort_unstable_by_key(|&(index, bytes)| (std::cmp::Reverse(bytes), index));
+                let largest = outputs.first().map_or(0, |(_, bytes)| *bytes);
+                let order = outputs
+                    .into_iter()
+                    .map(|(index, _)| index)
+                    .collect::<Vec<_>>();
+                let fit_cut = |count, limit| {
+                    source
+                        .window_with_output_limit(
+                            selected,
+                            self.next_call_id,
+                            &order[..count],
+                            limit,
+                        )
+                        .ok()
+                        .filter(&fits)
+                        .filter(CompactionToolWindow::has_excerpts)
+                };
+                let mut count = 1;
+                let mut high = order.len() + 1;
+                while count < high {
+                    let probe = count + (high - count) / 2;
+                    if fit_cut(probe, 0).is_some() {
+                        high = probe;
                     } else {
-                        high = limit;
+                        count = probe + 1;
+                    }
+                }
+                let mut shortened = None;
+                if count <= order.len() {
+                    // Spend any remaining room on the chosen long results
+                    // without clipping another (shorter) complete result.
+                    let mut low = 0;
+                    let mut high = largest;
+                    while low < high {
+                        let limit = low + (high - low) / 2;
+                        if let Some(window) = fit_cut(count, limit) {
+                            shortened = Some(window);
+                            low = limit + 1;
+                        } else {
+                            high = limit;
+                        }
                     }
                 }
                 if let Some(window) = shortened {

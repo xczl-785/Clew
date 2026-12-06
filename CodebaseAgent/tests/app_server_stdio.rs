@@ -1225,7 +1225,19 @@ async fn context_projection_follows_real_preflight_compaction_and_usage_stays_se
         answer(request, write, "SYNTHETIC_COMPACTED_SUMMARY", 55_000).await;
         let (request, write) = model_request(&listener).await;
         assert!(request.to_string().contains("SYNTHETIC_COMPACTED_SUMMARY"));
-        assert!(!request.to_string().contains("SYNTHETIC_CONTEXT_SECOND"));
+        // OPT-01 retains original user intent by source; don't use its absence
+        // as proof that the checkpoint was installed or usurp the usage test.
+        let messages = request["messages"].as_array().expect("chat messages");
+        for original in ["SYNTHETIC_CONTEXT_SECOND", "SYNTHETIC_CONTEXT_STEER"] {
+            assert_eq!(
+                messages
+                    .iter()
+                    .filter(|item| item["role"] == "user" && item["content"] == original)
+                    .count(),
+                1,
+                "each genuine input survives as its own user message"
+            );
+        }
         answer(request, write, "Third answer, using compressed context", 73).await;
     });
 
