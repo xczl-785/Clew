@@ -29,7 +29,7 @@ const fact = (extra = {}) => ({
   process_id: "p1",
   state: "running",
   exit_code: null,
-  stop_reason: "completed",
+  stop_reason: null,
   resources_reclaimed: false,
   continuation: "notify",
   ...extra,
@@ -72,7 +72,12 @@ test("fact changes original source card after another turn; no extra message, fo
     ev(
       6,
       "command_activity",
-      fact({ state: "exited", resources_reclaimed: true, exit_code: 7 }),
+      fact({
+        state: "exited",
+        stop_reason: "completed",
+        resources_reclaimed: true,
+        exit_code: 7,
+      }),
     ),
   );
   assert.equal(s.messages.length, 1);
@@ -92,7 +97,12 @@ test("late tool output cannot overwrite confirmed terminal; wait is recognizable
     ev(
       3,
       "command_activity",
-      fact({ state: "exited", resources_reclaimed: true, exit_code: 0 }),
+      fact({
+        state: "exited",
+        stop_reason: "completed",
+        resources_reclaimed: true,
+        exit_code: 0,
+      }),
     ),
   );
   s = fromWire(
@@ -123,6 +133,7 @@ test("cold facts merge original cards and are not duplicate visible status rows"
       state: "failure",
       command: fact({
         state: "exited",
+        stop_reason: "completed",
         exit_code: 9,
         resources_reclaimed: true,
       }),
@@ -138,7 +149,11 @@ test("lost connection is unknown, not live or completed; unconfirmed exit is rej
   s = fromWire(s, ev(3, "command_activity", fact()));
   s = fromWire(
     s,
-    ev(4, "command_activity", fact({ state: "exited", exit_code: 0 })),
+    ev(
+      4,
+      "command_activity",
+      fact({ state: "exited", stop_reason: "completed", exit_code: 0 }),
+    ),
   );
   assert.equal(s.messages[0].activity.state, "running");
   s = fromWire(s, { kind: "disconnected" });

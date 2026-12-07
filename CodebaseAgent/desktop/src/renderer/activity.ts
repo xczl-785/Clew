@@ -21,8 +21,14 @@ export function toolStatusLabel(
     if (c.state === "unknown")
       return t("命令状态未知", "Command state unknown", "命令狀態未知");
     if (c.stop_reason === "cancelled") return t("已停止", "Stopped", "已停止");
-    if (c.stop_reason === "timed_out") return t("命令已超时", "Command timed out", "命令已逾時");
-    if (c.stop_reason === "helper_lost") return t("命令监控中断", "Command monitoring interrupted", "命令監控中斷");
+    if (c.stop_reason === "timed_out")
+      return t("命令已超时", "Command timed out", "命令已逾時");
+    if (c.stop_reason === "helper_lost")
+      return t(
+        "命令监控中断",
+        "Command monitoring interrupted",
+        "命令監控中斷",
+      );
     if (c.exit_code !== null && c.exit_code !== 0)
       return t(
         `失败 · 退出码 ${c.exit_code}`,

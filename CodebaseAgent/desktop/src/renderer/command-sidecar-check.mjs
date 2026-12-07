@@ -203,9 +203,23 @@ async function open() {
 }
 let cold;
 await page.exposeFunction("commandBridge", async (method, args) => {
-  if(method==="ui") return {theme:"light",drafts:{},followUp:"queue",...(cold?{lastView:{projectId:"fixture",threadId:cold.id}}:{})};
-  if(method==="threads")return {threads:cold?[{id:cold.id,title:"Recorded command fixture",archived:false}]:[],nextOffset:null};
-  if(method==="history")return cold.history;
+  if (method === "ui")
+    return {
+      theme: "light",
+      drafts: {},
+      followUp: "queue",
+      ...(cold
+        ? { lastView: { projectId: "fixture", threadId: cold.id } }
+        : {}),
+    };
+  if (method === "threads")
+    return {
+      threads: cold
+        ? [{ id: cold.id, title: "Recorded command fixture", archived: false }]
+        : [],
+      nextOffset: null,
+    };
+  if (method === "history") return cold.history;
   if (method === "open") return open();
   const p = peers.find((p) => p.sid === args[0]);
   assert(p);
@@ -222,15 +236,15 @@ await page.addInitScript(() => {
     projects: async () => [
       { id: "fixture", name: "Command fixture", path: "/isolated" },
     ],
-    readUI: ()=>window.commandBridge("ui",[]),
+    readUI: () => window.commandBridge("ui", []),
     saveUI: async () => {},
     onBeforeClose: () => () => {},
     onFrame: (f) => {
       window.commandReceiver = f;
       return () => {};
     },
-    threads: ()=>window.commandBridge("threads",[]),
-    history: ()=>window.commandBridge("history",[]),
+    threads: () => window.commandBridge("threads", []),
+    history: () => window.commandBridge("history", []),
     catalogRevision: async () => ({ catalog: "same", project: "same" }),
     fileCandidates: async () => ({ status: "empty", items: [] }),
     messageActions: async () => [],
@@ -294,7 +308,17 @@ try {
   await page.getByTestId("composer-input").fill("OTHER conversation");
   await page.getByTestId("send").click();
   await page.getByText("OTHER_CONVERSATION_DONE", { exact: true }).waitFor();
+  const otherEnd = Date.now() + 15000;
+  while (!peers[1].frames.some((f) => f.event?.type === "turn_result")) {
+    assert(Date.now() < otherEnd);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  await page.getByTestId("stop").waitFor({ state: "hidden" });
   await page.getByTestId("composer-input").fill("UNSENT_OTHER_DRAFT");
+  assert.equal(
+    await page.getByTestId("composer-input").inputValue(),
+    "UNSENT_OTHER_DRAFT",
+  );
   await writeFile(path.join(repo, ".command-release"), "release");
   const until = Date.now() + 15000;
   while (
@@ -364,26 +388,63 @@ try {
         terminal: terminals[0].event,
         otherDraftPreserved: true,
         nativeWindow: false,
+        sidecarPids: peers.map((p) => p.child.pid),
+        httpPort: http.address().port,
       },
       null,
       2,
     ),
   );
-  const read=spawn(bin,["desktop-data","--config",config],{cwd:repo,env,stdio:["pipe","pipe","pipe"]});
-  let readOut="",readErr="";read.stdout.on("data",b=>readOut+=b);read.stderr.on("data",b=>readErr+=b);
-  const readExit=new Promise(resolve=>read.once("close",resolve));
-  read.stdin.end(JSON.stringify({op:"read",repo,id:original.thread,limit:120}));
-  assert.equal(await readExit,0,readErr);cold={id:original.thread,history:JSON.parse(readOut)};
-  await writeFile(path.join(root,"cold-history.json"),JSON.stringify(cold.history,null,2));
-  const requestCount=requests.length;await page.reload();
-  await page.locator('.message-activity').filter({hasText:'run_command'}).getByText('失败 · 退出码 7',{exact:true}).waitFor();
-  assert.equal(requests.length,requestCount);assert.equal(peers.length,2,'cold read does not create another writer');
-  await page.screenshot({path:path.join(root,"cold-terminal.png")});assert.deepEqual(errors,[]);
-  console.log("PASS real renderer+two STDIO sidecars + persisted cold card", mode, root);
-} catch(error) {
-  await writeFile(path.join(root,"failed-frames.json"),JSON.stringify(peers.map(p=>p.frames),null,2));
-  await writeFile(path.join(root,"failed-ui.txt"),await page.locator("body").innerText());
-  await page.screenshot({path:path.join(root,"failed.png")});
+  const read = spawn(bin, ["desktop-data"], {
+    cwd: repo,
+    env,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let readOut = "",
+    readErr = "";
+  read.stdout.on("data", (b) => (readOut += b));
+  read.stderr.on("data", (b) => (readErr += b));
+  const readExit = new Promise((resolve) => read.once("close", resolve));
+  read.stdin.end(
+    JSON.stringify({ op: "read", repo, id: original.thread, limit: 60 }),
+  );
+  assert.equal(await readExit, 0, readErr + readOut);
+  cold = { id: original.thread, history: JSON.parse(readOut) };
+  await writeFile(
+    path.join(root, "cold-history.json"),
+    JSON.stringify(cold.history, null, 2),
+  );
+  const requestCount = requests.length;
+  await page.reload();
+  await page.getByTestId("thread-" + original.thread).click();
+  await page
+    .locator(".message-activity")
+    .filter({ hasText: "run_command" })
+    .getByText("失败 · 退出码 7", { exact: true })
+    .waitFor();
+  assert.equal(requests.length, requestCount);
+  assert.equal(peers.length, 2, "cold read does not create another writer");
+  await page.screenshot({ path: path.join(root, "cold-terminal.png") });
+  assert.deepEqual(errors, []);
+  console.log(
+    "PASS real renderer+two STDIO sidecars + persisted cold card",
+    mode,
+    root,
+  );
+} catch (error) {
+  await writeFile(
+    path.join(root, "failed-frames.json"),
+    JSON.stringify(
+      peers.map((p) => p.frames),
+      null,
+      2,
+    ),
+  );
+  await writeFile(
+    path.join(root, "failed-ui.txt"),
+    await page.locator("body").innerText(),
+  );
+  await page.screenshot({ path: path.join(root, "failed.png") });
   throw error;
 } finally {
   for (const p of peers) {

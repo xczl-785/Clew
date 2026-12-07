@@ -24,7 +24,8 @@ export function applyCommand<T extends Row>(row: T, fact: CommandActivity): T {
     fact.state === "exited"
       ? fact.stop_reason === "cancelled"
         ? "aborted"
-        : fact.exit_code === 0 && (!fact.stop_reason || fact.stop_reason === "completed")
+        : fact.exit_code === 0 &&
+            (!fact.stop_reason || fact.stop_reason === "completed")
           ? "success"
           : "failure"
       : fact.state === "unknown"
