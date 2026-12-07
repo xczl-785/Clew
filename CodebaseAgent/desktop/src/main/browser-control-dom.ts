@@ -190,6 +190,7 @@ function browserProgram(input: ProgramCall) {
   }
   if (
     publicPage &&
+    action.action !== "screenshot" &&
     ((!publicPath(new URL(location.href)) &&
       input.ordinaryDocument !== location.href) ||
       document.querySelector(
@@ -211,16 +212,25 @@ function browserProgram(input: ProgramCall) {
       scrollX,
       scrollY,
     ].join("\n");
-    // Source/credential checks are made by the host. Exclude surfaces whose
-    // visible input, embedded document or media pixels this gate can't inspect.
+    // Host verifies source, credentials, current GET and native presentation.
+    // Keep separate documents/media and editable or sensitive surfaces out of
+    // pixels; the mere presence of a drawing or discrete display control is
+    // not evidence of a credential flow or of an independent document.
+    if (document.readyState !== "complete") return { status: "page_loading" };
+    if (!publicPath(new URL(location.href)))
+      return { status: "restricted_page", reason: "address_policy" };
+    if (document.querySelector("iframe,frame,object,embed,video"))
+      return { status: "restricted_page", reason: "embedded_or_media_surface" };
     if (
-      document.readyState !== "complete" ||
-      !publicPath(new URL(location.href)) ||
       document.querySelector(
-        "iframe,frame,object,embed,form,input,textarea,select,canvas,video,dialog[open],[contenteditable]",
-      )
+        'form,input:not([type="range" i]),textarea,dialog[open],[contenteditable],[autocomplete="one-time-code" i],[autocomplete^="cc-" i]',
+      ) ||
+      Array.from(document.querySelectorAll("input,select")).some(secretField)
     )
-      return { status: "restricted_page" };
+      return {
+        status: "restricted_page",
+        reason: "editable_or_sensitive_surface",
+      };
     if (input.kind === "perform")
       return {
         status:

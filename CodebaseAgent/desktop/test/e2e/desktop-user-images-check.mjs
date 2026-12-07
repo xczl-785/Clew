@@ -12,6 +12,7 @@ import {
   readdir,
   realpath,
   rename,
+  rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -26,6 +27,7 @@ const option = (name) => {
 };
 const fixtureBin = option("--fixture-sidecar");
 const fixtureModel = option("--model") ?? "gpt-5.4";
+const captureOnly = process.argv.includes("--capture-only");
 assert(
   path.isAbsolute(fixtureBin ?? ""),
   "explicit --fixture-sidecar required",
@@ -83,7 +85,24 @@ let failure = null;
 const guest = createServer((_req, res) => {
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.end(
-    "<title>Image capability fixture</title><style>html,body{margin:0;background:rgb(220,10,0)}</style><main>Anonymous local preview</main>",
+    `<!doctype html><title>Image capability fixture</title>
+      <style>html,body{margin:0;background:#fff}
+      canvas{position:fixed;inset:0;width:100vw;height:100vh}
+      main{position:relative}</style>
+      <canvas width="120" height="120"></canvas>
+      <main><button>Next frame</button>
+        <input type="range" aria-label="Animation frame" min="0" max="120">
+        <select aria-label="Camera"><option>Overview</option><option>Details</option></select>
+      </main>
+      <script>
+        const view=document.querySelector("canvas").getContext("2d");
+        const draw=(background,marker)=>{
+          view.fillStyle=background;view.fillRect(0,0,120,120);
+          view.fillStyle=marker;view.fillRect(34,34,50,50);
+        };
+        draw("#d00","#f80");
+        document.querySelector("button").addEventListener("click",()=>draw("#04c","#08f"));
+      </script>`,
   );
 });
 await new Promise((r) => guest.listen(0, "127.0.0.1", r));
@@ -91,7 +110,8 @@ const guestOrigin = `http://127.0.0.1:${guest.address().port}`;
 const captureQuestion = "检查项目页面的排版和视觉效果。";
 let captureStep = 0,
   captureTab,
-  receivedCapture = false;
+  frameRef;
+const receivedFrames = [];
 async function captureOutput(body) {
   const spec = body.tools.find((t) => t.name === "browser_control");
   assert(spec.parameters.properties.action.enum.includes("screenshot"));
@@ -124,10 +144,41 @@ async function captureOutput(body) {
     args = { action: "observe", tab: captureTab };
   } else if (captureStep === 2) {
     assert.equal(receipt.status, "observed");
+    frameRef = receipt.controls.find(
+      (x) => x.label === "Next frame",
+    )?.reference;
+    assert(Number.isInteger(frameRef));
+    name = "browser_control";
+    args = { action: "screenshot" };
+  } else if (captureStep === 4) {
+    assert.equal(receipt.status, "action_issued");
+    // Production pointer marker removes its own DOM element. Wait for the
+    // normal animation to settle, never modify Guest content from the test.
+    await until(
+      () =>
+        app.evaluate(
+          ({ webContents }, url) =>
+            webContents
+              .getAllWebContents()
+              .find((w) => w.getURL() === url)
+              .executeJavaScript(
+                "!document.querySelector('[data-cba-agent-pointer]')",
+              ),
+          guestOrigin + "/",
+        ),
+      "click marker animation finished",
+    );
     name = "browser_control";
     args = { action: "screenshot" };
   } else {
-    assert.equal(receipt.status, "captured");
+    assert.equal(receipt.status, "captured", JSON.stringify(receipt));
+    const sourceCall = body.input.find(
+      (entry) =>
+        entry.type === "function_call" && entry.call_id === last.call_id,
+    );
+    assert.equal(sourceCall?.name, "browser_control");
+    assert.equal(JSON.parse(sourceCall.arguments).action, "screenshot");
+    assert(Array.isArray(last.output), "capture receipt without typed image");
     const images = last.output.filter((x) => x.type === "input_image");
     assert.equal(images.length, 1);
     assert.match(images[0].image_url, /^data:image\/png;base64,/);
@@ -149,10 +200,11 @@ async function captureOutput(body) {
     }, images[0].image_url);
     assert(pixels.size.width > 0 && pixels.size.height > 0);
     // Native capture color management is not an exact CSS-byte round trip.
-    assert(
-      pixels.center[2] > pixels.center[0] + 100 &&
-        pixels.center[2] > pixels.center[1] + 100,
-    );
+    const first = captureStep === 3;
+    assert(first || captureStep === 5);
+    const expected = first ? pixels.center[2] : pixels.center[0];
+    const other = first ? pixels.center[0] : pixels.center[2];
+    assert(expected > other + 100, JSON.stringify(pixels));
     assert.equal(pixels.center[3], 255);
     const viewport = await app.evaluate(({ BrowserWindow }, url) => {
       const win = BrowserWindow.getAllWindows()[0];
@@ -175,8 +227,11 @@ async function captureOutput(body) {
           x.content.some((p) => p.type === "input_image"),
       ),
     );
-    receivedCapture = true;
-    return null;
+    assert(!receivedFrames.some((frame) => frame.call_id === last.call_id));
+    receivedFrames.push({ call_id: last.call_id, ...pixels });
+    if (!first) return null;
+    name = "browser_control";
+    args = { action: "click", reference: frameRef };
   }
   captureStep++;
   return [
@@ -321,7 +376,7 @@ const cfg = {
         context_window_tokens: 65536,
         max_output_tokens: 1024,
         output_reserve_tokens: 1024,
-        compact_threshold_tokens: 20000,
+        compact_threshold_tokens: 45000,
         connect_timeout_seconds: 4,
         wait_notice_seconds: 5,
         read_timeout_seconds: 15,
@@ -458,10 +513,29 @@ const imageRecords = async () => {
   }
   return rows;
 };
-try {
-  await launch();
-  await by("project-open").click();
-  await input().waitFor();
+async function runCapture() {
+  await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    win.setContentSize(1320, 840);
+    win.isFocused = () => true;
+  });
+  await input().fill("");
+  await sendText(captureQuestion);
+  await until(
+    () => receivedFrames.length === 2,
+    "received both actual tool PNG frames",
+  );
+  await endTurn(observations.length);
+  await imageRecords(); // no data:image in durable history
+  await writeFile(
+    path.join(artifacts, "browser-current-frames.json"),
+    JSON.stringify(receivedFrames, null, 2),
+  );
+  mark(
+    "two real Canvas frames reach original typed function_call_output after an ordinary Guest action",
+  );
+}
+async function runAttachmentChecks() {
   const synthetic = await page.evaluate(() => {
     const canvas = document.createElement("canvas");
     canvas.width = 3840;
@@ -981,18 +1055,13 @@ try {
   mark(
     "cold reopen with one missing blob retains text/draft and unaffected image; all viewing and failures send zero model requests",
   );
-  await app.evaluate(({ BrowserWindow }) => {
-    const win = BrowserWindow.getAllWindows()[0];
-    win.setContentSize(1320, 840);
-    win.isFocused = () => true;
-  });
-  await input().fill("");
-  await sendText(captureQuestion);
-  await until(() => receivedCapture, "received actual tool PNG");
-  await endTurn(observations.length);
-  mark(
-    "same resolved model accepts real Guest PNG in original function_call_output, not user-image content",
-  );
+}
+try {
+  await launch();
+  await by("project-open").click();
+  await input().waitFor();
+  if (!captureOnly) await runAttachmentChecks();
+  await runCapture();
   assert.deepEqual(errors, []);
   await writeFile(
     path.join(artifacts, "results.json"),
@@ -1021,6 +1090,14 @@ try {
   await new Promise((resolve) => guest.close(resolve));
   response.closeAllConnections?.();
   await new Promise((resolve) => response.close(resolve));
-  // Only this synthetic fixture remains for evidence review; no user paths were read.
-  console.log("ISOLATED_FIXTURE", f.root);
+  if (
+    captureOnly &&
+    option("--artifacts") &&
+    path.relative(f.root, artifacts).startsWith(".." + path.sep)
+  ) {
+    await rm(f.root, { recursive: true, force: true });
+  } else {
+    // Keep original attachment diagnostics unless expressly running the focused, externally archived fixture.
+    console.log("ISOLATED_FIXTURE", f.root);
+  }
 }

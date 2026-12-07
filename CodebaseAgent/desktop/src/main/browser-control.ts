@@ -626,7 +626,11 @@ export class BrowserControl {
           lease.target.zone === "public" ||
           lease.target.captureSource(binding.task);
         if (action.action === "screenshot") {
-          if (!captureSource()) return { status: "capture_source_ineligible" };
+          if (!captureSource())
+            return {
+              status: "capture_source_ineligible",
+              tab: lease.target.tab,
+            };
           if (!lease.target.visible())
             return {
               status: "capture_not_presented",
@@ -634,7 +638,7 @@ export class BrowserControl {
               next: "workspace_control.activate",
             };
           if (!lease.target.captureCurrent())
-            return { status: "capture_ineligible" };
+            return { status: "capture_ineligible", tab: lease.target.tab };
         }
         const checked = await runBrowserProgram(lease.target.contents, {
           ...args,
@@ -647,7 +651,19 @@ export class BrowserControl {
               ? "browser_stopped"
               : "revoked_before_dispatch",
           };
-        if (checked.status !== "ready") return { status: checked.status };
+        if (checked.status !== "ready") {
+          if (action.action !== "screenshot") return { status: checked.status };
+          return {
+            status: checked.status,
+            tab: lease.target.tab,
+            ...(checked.status === "restricted_page" &&
+            (checked.reason === "address_policy" ||
+              checked.reason === "embedded_or_media_surface" ||
+              checked.reason === "editable_or_sensitive_surface")
+              ? { reason: checked.reason }
+              : {}),
+          };
+        }
         if (action.action === "screenshot") {
           const safe = () =>
             live() &&
