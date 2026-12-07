@@ -36,6 +36,7 @@ pub struct SubagentInfo {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SubagentCreationError {
     CapacityReached,
+    ResidentsPinned,
     InvalidName,
     DuplicateIdentity,
     DuplicateName,
@@ -45,6 +46,7 @@ pub enum SubagentCreationError {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SubagentMessageError {
+    CapacityReached,
     UnknownChild,
     Unavailable,
     Inbox(CollaborationError),
@@ -70,6 +72,7 @@ impl SubagentCloseReceipt {
 struct Child {
     info: SubagentInfo,
     read_handle: Option<crate::ThreadReadHandle>,
+    unload_check: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     state: Arc<Mutex<ChildState>>,
     changed: Arc<Notify>,
     inbox: CollaborationInbox,
@@ -83,6 +86,8 @@ struct ChildState {
     runnable: bool,
     notification_delivered: Option<bool>,
     active_turn: Option<TurnCancellation>,
+    terminal_durable: bool,
+    local_delivery_pending: bool,
 }
 /// Registration is short-lived. Drivers and inbox subscriptions do not borrow this owner.
 pub struct SubagentRuntime<M: Send + 'static, T: Send + 'static, C: Send + 'static> {
@@ -90,7 +95,9 @@ pub struct SubagentRuntime<M: Send + 'static, T: Send + 'static, C: Send + 'stat
     maximum: usize,
     tools: ToolExecutionRuntime,
     children: BTreeMap<String, Child>,
+    unloaded_notifications: BTreeMap<String, bool>,
     parent_inbox: CollaborationInbox,
+    admission: Mutex<()>,
     types: PhantomData<fn() -> (M, T, C)>,
 }
 impl<M, T, C> SubagentRuntime<M, T, C>
@@ -109,7 +116,9 @@ where
             maximum,
             tools,
             children: BTreeMap::new(),
+            unloaded_notifications: BTreeMap::new(),
             parent_inbox: CollaborationInbox::default(),
+            admission: Mutex::new(()),
             types: PhantomData,
         }
     }
@@ -128,18 +137,92 @@ where
         id: &str,
         message: CollaborationMessage,
     ) -> Result<(), SubagentMessageError> {
+        let _admission = self.admission.lock().unwrap();
         let child = self
             .children
             .get(id)
             .ok_or(SubagentMessageError::UnknownChild)?;
-        if !child.state.lock().unwrap().runnable || child.cancellation.is_cancelled() {
-            return Err(SubagentMessageError::Unavailable);
+        let needs_seat = {
+            let state = child.state.lock().unwrap();
+            if !state.runnable || child.cancellation.is_cancelled() {
+                return Err(SubagentMessageError::Unavailable);
+            }
+            message.kind == CollaborationKind::Trigger
+                && state.active_turn.is_none()
+                && !child.inbox.has_pending_trigger()
+        };
+        if needs_seat && self.execution_seats() >= self.maximum {
+            return Err(SubagentMessageError::CapacityReached);
         }
         child
             .inbox
             .send(message)
             .map_err(SubagentMessageError::Inbox)
     }
+
+    fn execution_seats(&self) -> usize {
+        self.children
+            .values()
+            .filter(|child| {
+                let state = child.state.lock().unwrap();
+                state.active_turn.is_some() || child.inbox.has_pending_trigger()
+            })
+            .count()
+    }
+
+    /// Admit new work, then reclaim one cold-restorable resident if the existing
+    /// memory ceiling is reached. Called with the owner registry exclusive:
+    /// no caller can resolve a second writer while the selected worker joins.
+    #[doc(hidden)]
+    pub async fn make_room_for_child_turn(&mut self) -> Result<(), SubagentCreationError> {
+        self.reap_finished();
+        if self.execution_seats() >= self.maximum {
+            return Err(SubagentCreationError::CapacityReached);
+        }
+        if self.children.len() < self.maximum {
+            return Ok(());
+        }
+        let (candidate, worker, notification) = self
+            .children
+            .iter()
+            .find_map(|(id, child)| {
+                let mut state = child.state.lock().unwrap();
+                if !state.terminal_durable
+                    || state.local_delivery_pending
+                    || !state.runnable
+                    || state.active_turn.is_some()
+                    || self.tools.has_retained_work_for(id)
+                    || !child.unload_check.as_ref().is_some_and(|check| check())
+                    || !child.inbox.close_if_empty()
+                {
+                    return None;
+                }
+                state.runnable = false;
+                child.cancellation.cancel();
+                Some((
+                    id.clone(),
+                    child.worker.clone(),
+                    state.notification_delivered,
+                ))
+            })
+            .ok_or(SubagentCreationError::ResidentsPinned)?;
+        // Both the sealed resident and its cold view agree about the most
+        // recent delivery result, even if this eviction waiter is cancelled.
+        if let Some(notification) = notification {
+            self.unloaded_notifications
+                .insert(candidate.clone(), notification);
+        }
+        worker.await;
+        self.children.remove(&candidate);
+        Ok(())
+    }
+
+    /// A same-group observation only: no result replay or restart guarantee.
+    #[doc(hidden)]
+    pub fn unloaded_notification(&self, id: &str) -> Option<bool> {
+        self.unloaded_notifications.get(id).copied()
+    }
+
     pub fn list(&self) -> Vec<SubagentInfo> {
         self.children
             .values()
@@ -174,7 +257,11 @@ where
         input: TurnInput,
         factory: impl FnOnce(SessionIdentity, CollaborationInbox) -> Result<Agent<M, T, C>, String>,
     ) -> Result<SubagentInfo, SubagentCreationError> {
-        let (id, receiver) = self.register(name.into(), identity, Some(input), factory)?;
+        let name = name.into();
+        self.reap_finished();
+        self.validate_registration(&name, &identity, true)?;
+        self.make_room_for_child_turn().await?;
+        let (id, receiver) = self.register(name, identity, Some(input), factory)?;
         let child = self.children.get_mut(&id).unwrap();
         let committed = tokio::select! {
             biased;
@@ -202,6 +289,25 @@ where
         let (id, _) = self.register(name.into(), identity, None, factory)?;
         Ok(self.children.get(&id).unwrap().info.clone())
     }
+    fn validate_registration(
+        &self,
+        name: &str,
+        identity: &SessionIdentity,
+        fresh: bool,
+    ) -> Result<(), SubagentCreationError> {
+        if name.trim().is_empty() {
+            return Err(SubagentCreationError::InvalidName);
+        }
+        let id = identity.thread_id().as_str();
+        if id == self.parent_thread_id || self.children.contains_key(id) {
+            return Err(SubagentCreationError::DuplicateIdentity);
+        }
+        if fresh && self.children.values().any(|child| child.info.name == name) {
+            return Err(SubagentCreationError::DuplicateName);
+        }
+        Ok(())
+    }
+
     fn register(
         &mut self,
         name: String,
@@ -210,16 +316,8 @@ where
         factory: impl FnOnce(SessionIdentity, CollaborationInbox) -> Result<Agent<M, T, C>, String>,
     ) -> Result<(String, oneshot::Receiver<()>), SubagentCreationError> {
         self.reap_finished();
-        if name.trim().is_empty() {
-            return Err(SubagentCreationError::InvalidName);
-        }
+        self.validate_registration(&name, &identity, initial.is_some())?;
         let id = identity.thread_id().as_str().to_owned();
-        if id == self.parent_thread_id || self.children.contains_key(&id) {
-            return Err(SubagentCreationError::DuplicateIdentity);
-        }
-        if initial.is_some() && self.children.values().any(|child| child.info.name == name) {
-            return Err(SubagentCreationError::DuplicateName);
-        }
         if self.children.len() >= self.maximum {
             return Err(SubagentCreationError::CapacityReached);
         }
@@ -233,6 +331,7 @@ where
             .with_tool_execution_runtime(self.tools.clone())
             .with_collaboration_inbox(inbox.clone());
         let read_handle = agent.thread_read_handle();
+        let unload_check = agent.idle_child_unload_check();
         let phase = if initial.is_some() {
             SubagentState::Creating
         } else {
@@ -243,8 +342,10 @@ where
             phase,
             committed: initial.is_none(),
             runnable: true,
-            notification_delivered: None,
+            notification_delivered: self.unloaded_notifications.remove(&id),
             active_turn: initial_cancellation.clone(),
+            terminal_durable: initial.is_none() && read_handle.is_some(),
+            local_delivery_pending: false,
         }));
         let changed = Arc::new(Notify::new());
         let cancellation = TurnCancellation::new();
@@ -298,7 +399,10 @@ where
                 state.notification_delivered = Some(delivered);
             }
             worker_inbox.close();
-            worker_state.lock().unwrap().runnable = false;
+            let mut state = worker_state.lock().unwrap();
+            state.runnable = false;
+            state.active_turn = None;
+            drop(state);
             worker_changed.notify_waiters();
         });
         let abort = worker.abort_handle();
@@ -318,6 +422,7 @@ where
             id.clone(),
             Child {
                 read_handle,
+                unload_check,
                 info,
                 state,
                 changed,
@@ -522,28 +627,43 @@ async fn drive_child<M, T, C>(
         let panicked = outcome.is_err();
         let result = outcome.unwrap_or(Err(TurnError::SessionUnavailableAfterPersistenceFailure));
         notification_sequence += 1;
-        let mut trigger_ids = inbox.take_sampled_trigger_ids();
-        // Keep initial input's existing request boundary. Later mailbox inputs
-        // are covered only when the model's first sampling attempt begins.
-        let request_covered = !trigger_ids.is_empty()
-            || (initial_trigger.is_some() && receipt.model_request_prepared());
+        let mut sampled_ids = inbox.take_sampled_trigger_ids();
+        let request_covered = !sampled_ids.is_empty()
+            || (initial_trigger.is_some() && receipt.model_sampling_started());
+        let mut recorded_ids = sampled_ids.clone();
+        let mut trigger_ids = sampled_ids.clone();
         if let Some(id) = initial_trigger {
+            if state.lock().unwrap().committed {
+                recorded_ids.insert(0, id.clone());
+            }
+            if receipt.model_sampling_started() {
+                sampled_ids.insert(0, id.clone());
+            }
             trigger_ids.insert(0, id);
         }
         let unavailable = panicked || agent.is_unavailable();
+        let recorded_unsampled = || {
+            inbox
+                .recorded_unsampled_positions()
+                .into_iter()
+                .filter(|(_, msg)| msg.kind == CollaborationKind::Trigger)
+                .map(|(_, msg)| msg.id)
+        };
         if unavailable {
+            recorded_ids.extend(recorded_unsampled());
             trigger_ids.extend(close_failed_input(&state, &inbox));
         } else if result.is_err()
             && !matches!(result, Err(TurnError::Cancelled))
             && !request_covered
         {
+            recorded_ids.extend(recorded_unsampled());
             trigger_ids.extend(inbox.fail_pending_triggers());
         }
         let turn_id = receipt.started_turn().map(crate::TurnId::value);
         let notification_key = turn_id
             .map(|id| id.to_string())
             .unwrap_or_else(|| format!("not-started-{notification_sequence}"));
-        let content = match &result {
+        let mut content = match &result {
             Ok(answer) => serde_json::json!({"status":"completed","content":answer.content()}),
             Err(TurnError::Cancelled) => serde_json::json!({"status":"cancelled"}),
             Err(error) => {
@@ -560,29 +680,35 @@ async fn drive_child<M, T, C>(
                 }
                 result
             }
+        };
+        if !recorded_ids.is_empty() {
+            content["recorded_trigger_ids"] = serde_json::json!(recorded_ids);
         }
-        .to_string();
-        let delivered = parent
-            .send(CollaborationMessage {
-                id: format!(
-                    "{}:{}:turn:{}",
-                    identity.thread_id().as_str(),
-                    identity.session_id().as_str(),
-                    notification_key
-                ),
-                source: CollaborationSource {
-                    thread_id: identity.thread_id().as_str().into(),
-                    session_id: identity.session_id().as_str().into(),
-                    turn_id,
-                },
-                kind: CollaborationKind::Result,
-                content,
-                trigger_ids,
-            })
-            .is_ok();
+        if !sampled_ids.is_empty() {
+            content["sampled_trigger_ids"] = serde_json::json!(sampled_ids);
+        }
+        let notification = CollaborationMessage {
+            id: format!(
+                "{}:{}:turn:{}",
+                identity.thread_id().as_str(),
+                identity.session_id().as_str(),
+                notification_key
+            ),
+            source: CollaborationSource {
+                thread_id: identity.thread_id().as_str().into(),
+                session_id: identity.session_id().as_str().into(),
+                turn_id,
+            },
+            kind: CollaborationKind::Result,
+            content: content.to_string(),
+            trigger_ids,
+        };
         {
             let mut state = state.lock().unwrap();
             state.active_turn = None;
+            // Failure before Start does not invalidate a previous durable boundary.
+            state.terminal_durable = !unavailable && (turn_id.is_some() || state.terminal_durable);
+            state.local_delivery_pending = agent.has_pending_child_command_delivery();
             state.phase = if cancellation.is_cancelled() {
                 SubagentState::Closing
             } else if result.is_ok() || matches!(result, Err(TurnError::Cancelled)) {
@@ -591,11 +717,44 @@ async fn drive_child<M, T, C>(
                 SubagentState::Failed
             };
             state.runnable = !unavailable && !cancellation.is_cancelled();
-            state.notification_delivered = Some(delivered);
+            // A parent awakened by the terminal notice must see the seat
+            // already released (or the legitimately reserved successor).
+            state.notification_delivered = Some(parent.send(notification).is_ok());
         }
         changed.notify_waiters();
         if unavailable || cancellation.is_cancelled() {
             break;
+        }
+    }
+    if cancellation.is_cancelled() {
+        let recorded_ids: Vec<_> = inbox
+            .recorded_unsampled_positions()
+            .into_iter()
+            .filter(|(_, msg)| msg.kind == CollaborationKind::Trigger)
+            .map(|(_, msg)| msg.id)
+            .collect();
+        let trigger_ids = inbox.fail_pending_triggers();
+        if !trigger_ids.is_empty() {
+            let mut detail =
+                serde_json::json!({"status":"failed","error_code":"child_closed_before_sampling"});
+            if !recorded_ids.is_empty() {
+                detail["recorded_trigger_ids"] = serde_json::json!(recorded_ids);
+            }
+            let _ = parent.send(CollaborationMessage {
+                id: format!(
+                    "{}:{}:closed-pending",
+                    identity.thread_id().as_str(),
+                    identity.session_id().as_str()
+                ),
+                source: CollaborationSource {
+                    thread_id: identity.thread_id().as_str().to_owned(),
+                    session_id: identity.session_id().as_str().to_owned(),
+                    turn_id: None,
+                },
+                kind: CollaborationKind::Result,
+                content: detail.to_string(),
+                trigger_ids,
+            });
         }
     }
 }
@@ -828,7 +987,8 @@ mod tests {
             );
             assert_eq!(
                 serde_json::from_str::<serde_json::Value>(&notice.content).unwrap(),
-                serde_json::json!({"status":"failed","error_code":"worker_failed"})
+                serde_json::json!({"status":"failed","error_code":"worker_failed",
+                    "recorded_trigger_ids":notice.trigger_ids,"sampled_trigger_ids":notice.trigger_ids})
             );
             assert_eq!(runtime.list()[0].state, SubagentState::Failed);
             assert_eq!(
@@ -898,6 +1058,8 @@ mod tests {
             runnable: true,
             notification_delivered: None,
             active_turn: Some(attempt.clone()),
+            terminal_durable: false,
+            local_delivery_pending: false,
         }));
         drive_child(
             agent,
@@ -980,6 +1142,8 @@ mod tests {
             runnable: true,
             notification_delivered: None,
             active_turn: None,
+            terminal_durable: false,
+            local_delivery_pending: false,
         });
         let inbox = CollaborationInbox::default();
         let trigger = |id: &str| CollaborationMessage {
@@ -1101,5 +1265,112 @@ mod tests {
             "new work must complete in a fresh Turn after cancellation"
         );
         runtime.shutdown().await;
+    }
+    #[tokio::test]
+    async fn rejected_preparation_does_not_pin_a_prior_durable_child() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        struct PreparationGate(Arc<AtomicBool>);
+        impl ToolExecutor for PreparationGate {
+            fn refresh_project_instructions(
+                &mut self,
+            ) -> Result<(), crate::project_instructions::InstructionLoadError> {
+                if self.0.load(Ordering::SeqCst) {
+                    return Err(crate::project_instructions::InstructionLoadError {
+                        path: "AGENTS.md".into(),
+                        cause: crate::repository::RepositoryError::AccessDenied,
+                    });
+                }
+                Ok(())
+            }
+            fn idle_child_unload_check(&self) -> Option<Arc<dyn Fn() -> bool + Send + Sync>> {
+                Some(Arc::new(|| true))
+            }
+            fn prepare(&mut self, _: &str, _: &str) -> crate::ToolJob {
+                panic!("this fixture uses no tools")
+            }
+        }
+        let root = std::env::temp_dir().join(crate::logging::new_operation_id());
+        std::fs::create_dir_all(root.join("repo")).unwrap();
+        let repo = RepositoryBinding::new(root.join("repo")).unwrap();
+        let mut runtime = SubagentRuntime::<AnswerModel, PreparationGate, NoCompactor>::new(
+            "parent",
+            1,
+            ToolExecutionRuntime::new(1),
+        );
+        let failure = Arc::new(AtomicBool::new(false));
+        for id in ["a", "b"] {
+            let path = root.join(format!("{id}.jsonl"));
+            let gate = if id == "a" {
+                failure.clone()
+            } else {
+                Arc::new(AtomicBool::new(false))
+            };
+            runtime
+                .create(
+                    id,
+                    SessionIdentity::new(id, format!("{id}-session")).unwrap(),
+                    TurnInput::new("initial", "test").unwrap(),
+                    |identity| {
+                        let store = JsonlThreadStore::create(&path, id, &repo).unwrap();
+                        Ok(Agent::with_tool_executor(
+                            AnswerModel,
+                            PreparationGate(gate),
+                            AgentLimits::new(2, 100_000).unwrap(),
+                            identity,
+                        )
+                        .with_thread_store(store)
+                        .unwrap())
+                    },
+                )
+                .await
+                .unwrap();
+            runtime.wait_for_turn(id).await.unwrap();
+            if id == "a" {
+                failure.store(true, Ordering::SeqCst);
+                runtime
+                    .send(
+                        "a",
+                        CollaborationMessage {
+                            id: "fails-before-start".into(),
+                            source: CollaborationSource {
+                                thread_id: "parent".into(),
+                                session_id: "p-session".into(),
+                                turn_id: Some(1),
+                            },
+                            kind: CollaborationKind::Trigger,
+                            content: "second task".into(),
+                            trigger_ids: vec![],
+                        },
+                    )
+                    .unwrap();
+                runtime.wait_for_turn("a").await.unwrap();
+                let messages = runtime.parent_inbox().unrecorded();
+                let rejected = messages
+                    .iter()
+                    .find(|m| m.trigger_ids == ["fails-before-start"])
+                    .unwrap();
+                assert_eq!(rejected.source.turn_id, None);
+                let content: serde_json::Value = serde_json::from_str(&rejected.content).unwrap();
+                assert_eq!(content["status"], "failed");
+                assert!(
+                    content.get("sampled_trigger_ids").is_none()
+                        && content.get("recorded_trigger_ids").is_none()
+                );
+            }
+        }
+        assert!(runtime.read_handle("a").is_none());
+        assert_eq!(
+            persisted_turn_facts(&root.join("a.jsonl"))
+                .iter()
+                .filter(|(_, kind)| kind == "turn_started")
+                .count(),
+            1
+        );
+        assert!(
+            JsonlThreadStore::open(root.join("a.jsonl")).is_ok(),
+            "old writer joined"
+        );
+        runtime.shutdown().await;
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -600,6 +600,18 @@ impl ApprovalSession {
         &self.inner.session_id
     }
 
+    pub(crate) fn has_pending(&self) -> bool {
+        self.inner
+            .broker
+            .shared
+            .state
+            .lock()
+            .unwrap()
+            .pending
+            .values()
+            .any(|entry| entry.session_key == self.inner.key && !entry.cancellation.is_cancelled())
+    }
+
     pub fn close(&self) {
         let broker = &self.inner.broker;
         let mut state = broker.shared.state.lock().unwrap();

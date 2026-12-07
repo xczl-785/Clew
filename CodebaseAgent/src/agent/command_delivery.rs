@@ -69,6 +69,10 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         Ok(())
     }
 
+    pub(crate) fn has_pending_child_command_delivery(&self) -> bool {
+        !self.command_deliveries.admitted.is_empty() || !self.command_deliveries.pending.is_empty()
+    }
+
     pub fn has_command_followup(&self) -> bool {
         !self.persistence_failed
             && self.command_deliveries.pending.iter().any(|fact| {

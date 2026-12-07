@@ -1194,6 +1194,13 @@ where
     }
 
     /// A read-only boundary over this writer's successfully committed records.
+    pub(crate) fn idle_child_unload_check(
+        &self,
+    ) -> Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>> {
+        self.thread_store.as_ref()?;
+        self.tool_executor.idle_child_unload_check()
+    }
+
     pub fn thread_read_handle(&self) -> Option<crate::thread_store::ThreadReadHandle> {
         self.thread_store
             .as_ref()
@@ -1681,7 +1688,10 @@ where
             pending_tool_prefix = None;
             *step_sequence += 1;
             let step_id = StepId(*step_sequence);
-            task.receipt.model_request_prepared = true;
+            #[cfg(test)]
+            {
+                task.receipt.model_request_prepared = true;
+            }
             self.record_trace(
                 turn_id,
                 Some(step_id),
@@ -1692,7 +1702,7 @@ where
 
             let legacy_tools = prepared.request.frozen_mcp_declarations();
             let (response, assistant_state) = self
-                .sample_step(turn_id, step_id, prepared, cancellation)
+                .sample_step(turn_id, step_id, prepared, cancellation, task.receipt)
                 .await?;
             match response {
                 ModelResponse::WithState { .. } => unreachable!("assistant state normalized"),

@@ -271,6 +271,14 @@ impl CommandSessions {
         self.start_job_with_activity(adapter, request, options, yield_time, owner, None)
     }
 
+    pub(crate) fn blocks_idle_unload(&self) -> bool {
+        self.0.activity.has_unsettled()
+            || self.0.entries.lock().unwrap().values().any(|command| {
+                let data = command.data.lock().unwrap();
+                !data.terminal || data.stdout.unread() || data.stderr.unread()
+            })
+    }
+
     pub(crate) fn activity_handle(&self) -> CommandActivityHandle {
         self.0.activity.clone()
     }

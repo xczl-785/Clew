@@ -34,7 +34,9 @@ pub(super) struct TaskContext<'a> {
 #[derive(Default)]
 pub(crate) struct TurnExecutionReceipt {
     started: Option<TurnId>,
+    #[cfg(test)]
     pub(super) model_request_prepared: bool,
+    pub(super) model_sampling_started: bool,
     pub(super) last_persisted_tool_step: Option<StepId>,
 }
 
@@ -49,9 +51,15 @@ impl TurnExecutionReceipt {
         self.last_persisted_tool_step
     }
 
-    /// The normal request passed admission, not proof of a sampling attempt.
+    #[cfg(test)]
     pub(crate) fn model_request_prepared(&self) -> bool {
         self.model_request_prepared
+    }
+
+    /// The adapter started an ordinary sampling attempt, not proof the provider
+    /// received the bytes, understood them, or finished the assignment.
+    pub(crate) fn model_sampling_started(&self) -> bool {
+        self.model_sampling_started
     }
 }
 

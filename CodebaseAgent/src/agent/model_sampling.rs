@@ -13,6 +13,7 @@ where
         step_id: StepId,
         prepared: PreparedModelRequest,
         cancellation: &TurnCancellation,
+        receipt: &mut tasks::TurnExecutionReceipt,
     ) -> Result<(ModelResponse, crate::history::AssistantState), TurnError> {
         let request = prepared.request;
         let request_tokens = prepared.estimated_tokens;
@@ -35,6 +36,7 @@ where
         let run_observer = &mut self.run_observer;
         let model_request = sample_model(model, request, timing, retry_policy, |event| {
             if matches!(event, ModelSamplingEvent::Started(1)) {
+                receipt.model_sampling_started = true;
                 if let Some(inbox) = &collaboration_inbox {
                     inbox.sampled();
                 }

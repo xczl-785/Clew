@@ -123,6 +123,11 @@ impl CommandActivityHandle {
         self.inner.1.notify_waiters();
     }
 
+    #[cfg(any(windows, target_os = "macos"))]
+    pub(crate) fn has_unsettled(&self) -> bool {
+        !self.inner.0.lock().unwrap().commands.is_empty()
+    }
+
     pub(crate) fn snapshot(&self, thread: &str, session: &str) -> Vec<CommandActivity> {
         let state = self.inner.0.lock().unwrap();
         let mut facts = state

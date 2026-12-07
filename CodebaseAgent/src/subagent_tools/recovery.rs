@@ -54,13 +54,25 @@ impl SubagentSession {
     }
 
     pub(super) async fn list_with_history(&self) -> ToolResult {
-        // Snapshot runtime state, then release its lock before filesystem work.
-        let live = self.children.lock().await.list();
+        // Observe storage without holding the live registry. Take loaded and
+        // same-group delivery facts in one snapshot after that I/O.
         let catalog = SubagentCatalog::new(&self.catalog);
         let parent = self.parent.clone();
         let records = match tokio::task::spawn_blocking(move || catalog.list(&parent)).await {
             Ok(Ok(records)) => records,
             _ => return failed("SubagentDiscoveryFailed"),
+        };
+        let (live, unloaded) = {
+            let children = self.children.lock().await;
+            let unloaded = records
+                .iter()
+                .filter_map(|record| {
+                    children
+                        .unloaded_notification(&record.thread_id)
+                        .map(|delivered| (record.thread_id.as_str(), delivered))
+                })
+                .collect::<std::collections::BTreeMap<_, _>>();
+            (children.list(), unloaded)
         };
         let agents = view::merge_children(&live, &records, &Default::default())
             .into_iter()
@@ -69,7 +81,8 @@ impl SubagentSession {
                 let mut value = json!({
                     "agent_id":entry.child.id, "task_name":entry.child.name,
                     "state":format!("{:?}",entry.child.state), "loaded":entry.loaded,
-                    "last_notification_delivered":entry.last_notification_delivered,
+                    "last_notification_delivered":entry.last_notification_delivered
+                        .or_else(|| unloaded.get(entry.child.id.as_str()).copied()),
                 });
                 if !entry.loaded {
                     value["unavailable_reason"] = json!(entry.unavailable_reason);
@@ -80,12 +93,13 @@ impl SubagentSession {
         ToolResult::success(json!({"agents":agents}).to_string())
     }
 
-    pub(super) fn restore_child(
+    pub(super) async fn restore_child(
         &self,
         children: &mut Children,
         entry: SubagentCatalogEntry,
         settings: &AppConfig,
         accounts_root: std::path::PathBuf,
+        cancellation: &TurnCancellation,
     ) -> Result<(String, Option<serde_json::Value>), ToolResult> {
         ensure_restorable(&entry)?;
         let saved = entry
@@ -116,6 +130,20 @@ impl SubagentSession {
         let parent_inbox = self.inbox();
         let mut instruction_truncation = None;
         let mut initial_task = None;
+        children.make_room_for_child_turn().await.map_err(|error| {
+            use codebase_agent::subagents::SubagentCreationError::*;
+            failed(match error {
+                CapacityReached => "SubagentCapacityReached",
+                ResidentsPinned => "SubagentResidentsPinned",
+                _ => "SubagentRestoreFailed",
+            })
+        })?;
+        if cancellation.is_cancelled() {
+            return Err(failed("ToolCancelled"));
+        }
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(failed("SubagentSessionClosed"));
+        }
         children
             .restore_with_inbox(entry.name, identity, |identity, inbox| {
                 let child_identity = identity.clone();

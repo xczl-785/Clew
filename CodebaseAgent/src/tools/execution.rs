@@ -388,6 +388,16 @@ impl ToolExecutionRuntime {
             .is_some_and(|admission| admission.exclusive)
     }
 
+    /// Actual owner work, including yields and quarantined workers after a Turn returned.
+    pub(crate) fn has_retained_work_for(&self, owner: &str) -> bool {
+        self.state
+            .lock()
+            .expect("execution state lock poisoned")
+            .owners
+            .values()
+            .any(|current| current == owner)
+    }
+
     fn admission_scope(&self, owner: &str) -> AdmissionScope {
         if self.capacity.is_some() {
             AdmissionScope::Shared

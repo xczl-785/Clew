@@ -254,6 +254,13 @@ pub trait ToolExecutor {
         None
     }
 
+    /// Opt in to idle child unloading, exposing only a query of resources
+    /// whose Session would be lost. None means the owner cannot certify it.
+    #[doc(hidden)]
+    fn idle_child_unload_check(&self) -> Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>> {
+        None
+    }
+
     fn approval_session(&self) -> Option<&crate::approvals::ApprovalSession> {
         None
     }
@@ -1106,6 +1113,32 @@ impl ToolExecutor for ToolRegistry {
     fn effective_permissions_snapshot(&self) -> Option<crate::permissions::EffectivePermissions> {
         Some(self.current_permissions())
     }
+    fn idle_child_unload_check(&self) -> Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>> {
+        // Children do not install MCP today. Do not assume that a future
+        // session with a catalog or owned server is disposable.
+        if self.mcp.is_some() {
+            return None;
+        }
+        let approvals = self.approvals.clone();
+        #[cfg(any(windows, target_os = "macos"))]
+        let commands = self
+            .command_execution
+            .as_ref()
+            .map(|c| c.retained_command_sessions());
+        Some(std::sync::Arc::new(move || {
+            #[cfg(any(windows, target_os = "macos"))]
+            if commands
+                .as_ref()
+                .is_some_and(|sessions| sessions.blocks_idle_unload())
+            {
+                return false;
+            }
+            approvals
+                .as_ref()
+                .is_none_or(|session| !session.has_pending())
+        }))
+    }
+
     fn approval_session(&self) -> Option<&crate::approvals::ApprovalSession> {
         self.approvals.as_ref()
     }

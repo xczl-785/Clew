@@ -364,6 +364,7 @@ async fn a_prepared_request_receipt_does_not_mark_mailbox_inputs_sampled() {
     ));
     assert_eq!(receipt.started_turn(), Some(TurnId(1)));
     assert!(receipt.model_request_prepared());
+    assert!(!receipt.model_sampling_started());
     assert!(calls.lock().unwrap().is_empty());
     assert!(inbox.take_sampled_trigger_ids().is_empty());
     assert!(inbox.has_pending_trigger());
@@ -377,4 +378,5 @@ async fn a_prepared_request_receipt_does_not_mark_mailbox_inputs_sampled() {
     ));
     assert_eq!(receipt.started_turn(), None);
     assert!(!receipt.model_request_prepared());
+    assert!(!receipt.model_sampling_started());
 }

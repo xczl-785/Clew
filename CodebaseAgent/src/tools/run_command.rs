@@ -107,6 +107,10 @@ impl CommandExecution {
         }
     }
 
+    pub(super) fn retained_command_sessions(&self) -> CommandSessions {
+        self.sessions.clone()
+    }
+
     pub(super) fn activity_handle(&self) -> crate::command_activity::CommandActivityHandle {
         self.sessions.activity_handle()
     }
