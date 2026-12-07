@@ -66,6 +66,7 @@ type SteerPlacement = {
   text: string;
   afterId?: string;
   recordedId?: string;
+  attachments?: Item["attachments"];
 };
 
 export type Live = {
@@ -133,13 +134,17 @@ export function previewSteer(
   turn: number,
   inputId: string,
   text: string,
+  attachments?: Item["attachments"],
 ): Live {
   if (s.status !== "running" || s.turn !== turn || !s.observedModel) return s;
   const placed = new Set(s.steerPlacements.map((entry) => entry.recordedId));
   const afterId = s.messages.findLast((row) => !placed.has(row.id))?.id;
   return {
     ...s,
-    steerPlacements: [...s.steerPlacements, { inputId, text, afterId }],
+    steerPlacements: [
+      ...s.steerPlacements,
+      { inputId, text, afterId, attachments },
+    ],
   };
 }
 
@@ -169,7 +174,13 @@ export function liveTranscript(s: Live): Item[] {
     at.push(
       recorded
         ? { ...recorded, id }
-        : { id, kind: "user", text: entry.text, pendingSteer: true },
+        : {
+            id,
+            kind: "user",
+            text: entry.text,
+            attachments: entry.attachments,
+            pendingSteer: true,
+          },
     );
     after.set(entry.afterId, at);
   }

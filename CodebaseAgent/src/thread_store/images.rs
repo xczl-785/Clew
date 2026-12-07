@@ -47,8 +47,20 @@ pub(super) fn validate_event(event: &ThreadEvent) -> Result<(), ThreadStoreError
                 && pending_collaboration
                     .iter()
                     .all(|m| m.is_valid() && ids.insert(&m.id))
-                && preserved_images.len() == 1
+                && !preserved_images.is_empty()
+                && preserved_images.len() <= MAX_IMAGES_PER_INPUT
                 && preserved_images.iter().all(|m| valid_refs(&m.attachments))
+                && preserved_images
+                    .iter()
+                    .map(|m| m.attachments.len())
+                    .sum::<usize>()
+                    <= MAX_IMAGES_PER_INPUT
+                && preserved_images
+                    .iter()
+                    .flat_map(|m| &m.attachments)
+                    .map(|r| r.byte_len)
+                    .sum::<usize>()
+                    <= MAX_INPUT_IMAGE_BYTES
         }
         _ => true,
     };
@@ -345,6 +357,26 @@ mod tests {
                 .unwrap();
         }
         PreparedUserImage::prepare(&bytes).unwrap()
+    }
+
+    #[test]
+    fn image_checkpoint_preserves_multiple_inputs_without_expanding_turn_budget() {
+        let input = |count| PreservedImageInput {
+            content: "same text".into(),
+            attachments: vec![image(1).reference().clone(); count],
+        };
+        let event = |preserved_images| ThreadEvent::ImageCompactionCheckpoint {
+            compacted_through_sequence: 1,
+            summary: "summary".into(),
+            model_context: None,
+            pending_collaboration: vec![],
+            skill_usage: Default::default(),
+            world_state: None,
+            preserved_images,
+        };
+        assert!(validate_event(&event(vec![input(1), input(3)])).is_ok());
+        assert!(validate_event(&event(vec![input(2), input(3)])).is_err());
+        assert!(validate_event(&event(vec![])).is_err());
     }
 
     #[test]

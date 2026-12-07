@@ -95,7 +95,8 @@ pub enum SteerError {
     ExpectedTurnMismatch { expected: TurnId, actual: TurnId },
     ActiveTurnNotSteerable { task_kind: super::TaskKind },
     DuplicateInput,
-    ImagesRequireNewTurn,
+    ImagesUnsupported,
+    TurnImageBudgetExceeded,
 }
 
 #[derive(Default)]
@@ -109,6 +110,9 @@ struct ActiveInput {
     kind: super::TaskKind,
     accepting: bool,
     steerable: bool,
+    images_supported: bool,
+    image_count: usize,
+    image_bytes: usize,
     pending: VecDeque<TurnInput>,
     ids: HashSet<String>,
 }
@@ -167,9 +171,6 @@ impl TurnInputHandle {
 
     /// Success acknowledges admission only, not persistence or model visibility.
     pub fn steer(&self, expected: TurnId, input: TurnInput) -> Result<TurnId, SteerError> {
-        if !input.images().is_empty() {
-            return Err(SteerError::ImagesRequireNewTurn);
-        }
         let mut state = self.state.lock().unwrap();
         let active = state
             .active
@@ -187,9 +188,29 @@ impl TurnInputHandle {
                 task_kind: active.kind,
             });
         }
-        if !active.ids.insert(input.id.clone()) {
+        if !input.images().is_empty() && !active.images_supported {
+            return Err(SteerError::ImagesUnsupported);
+        }
+        if active.ids.contains(input.id()) {
             return Err(SteerError::DuplicateInput);
         }
+        // All live images remain available to later Steps, even after pending
+        // input is consumed. Admission owns the cumulative per-Turn budget.
+        let image_count = active.image_count + input.images().len();
+        let image_bytes = active.image_bytes
+            + input
+                .images()
+                .iter()
+                .map(|image| image.bytes().len())
+                .sum::<usize>();
+        if image_count > crate::user_image::MAX_IMAGES_PER_INPUT
+            || image_bytes > crate::user_image::MAX_INPUT_IMAGE_BYTES
+        {
+            return Err(SteerError::TurnImageBudgetExceeded);
+        }
+        active.ids.insert(input.id.clone());
+        active.image_count = image_count;
+        active.image_bytes = image_bytes;
         active.pending.push_back(input);
         let turn_id = active.turn_id;
         state.generation += 1;
@@ -203,6 +224,8 @@ impl TurnInputHandle {
         initial_id: Option<&str>,
         steerable: bool,
         kind: super::TaskKind,
+        images_supported: bool,
+        initial_images: &[crate::user_image::PreparedUserImage],
     ) -> ActiveTurnInput {
         let mut state = self.state.lock().unwrap();
         assert!(state.active.is_none(), "one active Turn per Agent");
@@ -211,6 +234,9 @@ impl TurnInputHandle {
             kind,
             accepting: true,
             steerable,
+            images_supported,
+            image_count: initial_images.len(),
+            image_bytes: initial_images.iter().map(|image| image.bytes().len()).sum(),
             pending: VecDeque::new(),
             ids: initial_id.into_iter().map(str::to_owned).collect(),
         });

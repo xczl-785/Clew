@@ -14,7 +14,8 @@ import { projectPathIdentity } from "./identity.ts";
 import { editOperationId } from "../edit-input-facts.ts";
 import { checkedLastView } from "../continuity.ts";
 import { checkedDraftSkills, type DraftSkill } from "../draft-skills.ts";
-import type { Project, ShellUI } from "../shared.ts";
+import { isImageRef, MAX_IMAGES_PER_INPUT } from "./image-attachment-facts.ts";
+import type { ImageAttachmentRef, Project, ShellUI } from "../shared.ts";
 
 type Disk = { projects: Project[]; removedProjects: string[]; ui: ShellUI };
 const MAX_STATE_BYTES = 3 * 1024 * 1024;
@@ -133,6 +134,37 @@ export function checkedUI(v: unknown, includeNotifications = true): ShellUI {
     }
     out.queuedDrafts = q;
   }
+  const imageRefs = (raw: unknown): ImageAttachmentRef[] | undefined => {
+    if (raw === undefined) return undefined;
+    if (
+      !Array.isArray(raw) ||
+      raw.length > MAX_IMAGES_PER_INPUT ||
+      !raw.every(isImageRef)
+    )
+      throw Error("invalid_input_images");
+    return raw.map(({ id, mime, width, height, byte_len }) => ({
+      id,
+      mime,
+      width,
+      height,
+      byte_len,
+    }));
+  };
+  if (o.queuedImages !== undefined) {
+    const value = o.queuedImages;
+    if (!value || typeof value !== "object" || Array.isArray(value))
+      throw Error("invalid_queue_images");
+    out.queuedImages = Object.create(null);
+    for (const [key, refs] of Object.entries(value)) {
+      if (
+        !safeKey(key) ||
+        !Array.isArray(refs) ||
+        refs.length !== out.queuedDrafts?.[key]?.length
+      )
+        throw Error("invalid_queue_images");
+      out.queuedImages![key] = refs.map((images) => imageRefs(images) ?? []);
+    }
+  }
   if (o.queuedKinds !== undefined) {
     const value = o.queuedKinds;
     if (!value || typeof value !== "object" || Array.isArray(value))
@@ -231,6 +263,7 @@ export function checkedUI(v: unknown, includeNotifications = true): ShellUI {
           sessionId: item.sessionId,
           text: item.text,
           isSteer: item.isSteer === true,
+          images: imageRefs(item.images),
           skills: item.skills
             ? checkedDraftSkills(item.text, item.skills)
             : undefined,

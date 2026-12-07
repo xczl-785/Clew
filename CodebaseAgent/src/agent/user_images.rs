@@ -6,58 +6,86 @@ use std::collections::HashMap;
 
 #[derive(Default)]
 pub(super) struct UserTurnImages {
+    inputs: Vec<LiveImageInput>,
+}
+
+struct LiveImageInput {
     history_index: usize,
     input_id: String,
     images: Vec<PreparedUserImage>,
 }
 
 impl UserTurnImages {
-    pub(super) fn new(
-        history_index: usize,
-        input_id: &str,
-        images: Vec<PreparedUserImage>,
-    ) -> Self {
-        Self {
-            history_index,
-            input_id: input_id.to_owned(),
-            images,
+    pub(super) fn new(index: usize, id: &str, images: Vec<PreparedUserImage>) -> Self {
+        let mut owner = Self::default();
+        owner.insert(index, id, images);
+        owner
+    }
+
+    // Called only after this exact input occurrence is durably recorded.
+    pub(super) fn insert(&mut self, index: usize, id: &str, images: Vec<PreparedUserImage>) {
+        if !images.is_empty() {
+            self.inputs.push(LiveImageInput {
+                history_index: index,
+                input_id: id.into(),
+                images,
+            });
         }
     }
 
-    pub(super) fn input_id(&self) -> &str {
-        &self.input_id
+    pub(super) fn input_id(&self, index: usize) -> &str {
+        &self
+            .inputs
+            .iter()
+            .find(|input| input.history_index == index)
+            .expect("live image occurrence")
+            .input_id
     }
 
     pub(super) fn attach(&self, request: ModelRequest) -> ModelRequest {
-        if self.images.is_empty() {
-            return request;
-        }
-        request.with_user_images(HashMap::from([(self.history_index, self.images.clone())]))
+        request.with_user_images(
+            self.inputs
+                .iter()
+                .map(|input| (input.history_index, input.images.clone()))
+                .collect::<HashMap<_, _>>(),
+        )
     }
 
     pub(super) fn preserved(
         &self,
         request: &ModelRequest,
-    ) -> Option<(usize, crate::thread_store::PreservedImageInput)> {
-        request.user_images_at(self.history_index)?;
-        let HistoryEntry::UserMessageWithImages {
-            content,
-            attachments,
-        } = &request.history()[self.history_index]
-        else {
-            return None;
-        };
-        Some((
-            self.history_index,
-            crate::thread_store::PreservedImageInput {
-                content: content.clone(),
-                attachments: attachments.clone(),
-            },
-        ))
+    ) -> Vec<(usize, crate::thread_store::PreservedImageInput)> {
+        self.inputs
+            .iter()
+            .filter_map(|input| {
+                let index = input.history_index;
+                request.user_images_at(index)?;
+                let HistoryEntry::UserMessageWithImages {
+                    content,
+                    attachments,
+                } = &request.history()[index]
+                else {
+                    return None;
+                };
+                Some((
+                    index,
+                    crate::thread_store::PreservedImageInput {
+                        content: content.clone(),
+                        attachments: attachments.clone(),
+                    },
+                ))
+            })
+            .collect()
     }
 
-    pub(super) fn rebase(&mut self, index: usize) {
-        self.history_index = index;
+    pub(super) fn rebase(&mut self, moved: &[(usize, usize)]) {
+        for input in &mut self.inputs {
+            input.history_index = moved
+                .iter()
+                .find(|(old, _)| *old == input.history_index)
+                .expect("all live image occurrences retained")
+                .1;
+        }
     }
 }
 
@@ -72,11 +100,15 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         estimate: Option<u64>,
         images: &UserTurnImages,
     ) -> Result<PreparedModelRequest, TurnError> {
-        if images.images.is_empty() {
+        if images.inputs.is_empty() {
             return Ok(plain);
         }
         let request = images.attach(plain.request);
-        if !request.has_user_images() {
+        if images
+            .inputs
+            .iter()
+            .any(|input| request.user_images_at(input.history_index).is_none())
+        {
             return Err(ModelError::new(
                 ModelErrorKind::RequestRejected,
                 "current image input no longer matches its history occurrence",

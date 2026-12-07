@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  withQueue,
+  queueItems,
   reserveInput,
   recordInput,
   recoverDelivery,
@@ -163,4 +165,85 @@ test("queued delivery never consumes identical later typing; recovery preserves 
   assert.equal(restored.draftSkills?.a?.length, 40);
   assert.equal(restored.queuedSkills?.a?.[0].length, 40);
   checkedUI(restored);
+});
+
+test("image queue and pending recovery retain one input identity and never silently turn into text", () => {
+  const images = [
+    {
+      id: "a".repeat(64),
+      mime: "image/png",
+      width: 1,
+      height: 1,
+      byte_len: 10,
+    },
+  ];
+  const original = { drafts: {} };
+  const queued = withQueue(original, "p:t", [
+    { id: "q", text: "", kind: "text", images },
+  ]);
+  assert.deepEqual(queueItems(queued, "p:t")[0].images, images);
+  const pending = reserveInput(queued, "p:t", {
+    id: "s",
+    sessionId: "connection",
+    text: "look",
+    isSteer: true,
+    images,
+  });
+  assert.equal(cancelledSteer(pending, "connection", "retry"), undefined);
+  const recovered = recoverDelivery(pending, "connection", "p:t");
+  assert.deepEqual(
+    queueItems(recovered, "p:t").map((q) => q.id),
+    ["s", "q"],
+  );
+  assert.deepEqual(queueItems(recovered, "p:t")[0].images, images);
+  assert.equal(recovered.drafts["p:t"], undefined);
+});
+
+test("ordinary image Steer cancellation rescues only complete prepared payload once", () => {
+  const images = [
+    {
+      id: "b".repeat(64),
+      mime: "image/png",
+      width: 1,
+      height: 1,
+      byte_len: 10,
+    },
+  ];
+  const state = reserveInput({ drafts: { k: "" } }, "k", {
+    id: "image",
+    sessionId: "s",
+    text: "",
+    images,
+    isSteer: true,
+  });
+  assert.equal(
+    cancelledSteer(state, "s", "new", () => false),
+    undefined,
+  );
+  const rescued = cancelledSteer(state, "s", "new", () => true)!;
+  assert.equal(rescued.input.id, "image");
+  assert.deepEqual(rescued.input.images, images);
+  assert.equal(rescued.input.text, "");
+  assert.equal(
+    cancelledSteer(rescued.state, "s", "again", () => true),
+    undefined,
+  );
+  assert.equal(
+    cancelledSteer(recordInput(state, "s", "image"), "s", "again", () => true),
+    undefined,
+  );
+  const checked = checkedUI(
+    withQueue({ drafts: {} }, "p:t", [
+      { id: "q", kind: "text", text: "", images },
+    ]),
+  );
+  assert.deepEqual(checked.queuedImages?.["p:t"], [images]);
+  assert.throws(
+    () =>
+      checkedUI({
+        ...checked,
+        queuedImages: { "p:t": [[{ ...images[0], key: "expired" }]] },
+      }),
+    /invalid_input_images/,
+  );
 });

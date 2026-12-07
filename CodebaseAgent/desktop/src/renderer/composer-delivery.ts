@@ -1,6 +1,15 @@
-import type { ShellUI, PendingDesktopInput, QueuedSteerClaim } from "../shared";
+import type {
+  ShellUI,
+  PendingDesktopInput,
+  QueuedSteerClaim,
+  ImageAttachmentRef,
+} from "../shared";
 import type { DraftSkill } from "../draft-skills";
-export type ComposerDraft = { text: string; skills?: DraftSkill[] };
+export type ComposerDraft = {
+  text: string;
+  skills?: DraftSkill[];
+  images?: ImageAttachmentRef[];
+};
 
 export type DesktopQueueItem = ComposerDraft & {
   id: string;
@@ -21,6 +30,7 @@ export function queueItems(state: ShellUI, key: string): DesktopQueueItem[] {
     id: state.queuedIds![key][i],
     text,
     skills: state.queuedSkills?.[key]?.[i],
+    images: state.queuedImages?.[key]?.[i],
     kind: state.queuedKinds?.[key]?.[i] ?? "text",
   }));
 }
@@ -34,6 +44,7 @@ export function withQueue(
   const queuedSkills = { ...state.queuedSkills };
   const queuedKinds = { ...state.queuedKinds };
   const queuedIds = { ...state.queuedIds };
+  const queuedImages = { ...state.queuedImages };
   if (rows.length) {
     queuedDrafts[key] = rows.map((row) => row.text);
     if (rows.some((row) => row.skills?.length))
@@ -41,13 +52,24 @@ export function withQueue(
     else delete queuedSkills[key];
     queuedKinds[key] = rows.map((row) => row.kind);
     queuedIds[key] = rows.map((row) => row.id);
+    if (rows.some((row) => row.images?.length))
+      queuedImages[key] = rows.map((row) => row.images ?? []);
+    else delete queuedImages[key];
   } else {
     delete queuedDrafts[key];
     delete queuedSkills[key];
     delete queuedKinds[key];
     delete queuedIds[key];
+    delete queuedImages[key];
   }
-  return { ...state, queuedDrafts, queuedSkills, queuedKinds, queuedIds };
+  return {
+    ...state,
+    queuedDrafts,
+    queuedSkills,
+    queuedKinds,
+    queuedIds,
+    queuedImages,
+  };
 }
 
 export function claimQueueSteer(
@@ -163,22 +185,46 @@ export function recoverDelivery(
   queueKey?: string,
   onlyId?: string,
 ): ShellUI {
+  for (const [key, list] of Object.entries(state.pendingInputs ?? {})) {
+    const images = list.filter(
+      (item) =>
+        item.sessionId === sessionId &&
+        (!onlyId || item.id === onlyId) &&
+        item.images?.length,
+    );
+    if (!images.length) continue;
+    const queue = queueItems(state, key);
+    // Preserve each image-bearing input as a unit and keep FIFO, including pure images.
+    // A full queue leaves the pending copies recoverable rather than truncating.
+    if (queue.length + images.length > 32) continue;
+    state = withQueue(state, key, [
+      ...images.map((item) => ({ ...item, kind: "text" as const })),
+      ...queue,
+    ]);
+    for (const item of images) state = recordInput(state, sessionId!, item.id);
+  }
   const pendingInputs = { ...state.pendingInputs },
     drafts = { ...state.drafts },
     draftSkills = { ...state.draftSkills },
     queuedDrafts = { ...state.queuedDrafts },
     queuedSkills = { ...state.queuedSkills },
     queuedKinds = { ...state.queuedKinds },
-    queuedIds = { ...state.queuedIds };
+    queuedIds = { ...state.queuedIds },
+    queuedImages = { ...state.queuedImages };
   const keys = new Set(Object.keys(pendingInputs));
   if (queueKey) keys.add(queueKey);
   for (const key of keys) {
     const list = pendingInputs[key] ?? [];
     const match = list.filter(
-      (x) => x.sessionId === sessionId && (!onlyId || x.id === onlyId),
+      (x) =>
+        x.sessionId === sessionId &&
+        (!onlyId || x.id === onlyId) &&
+        !x.images?.length,
     );
     const queued =
-      key === queueKey && !state.queuedSteers?.[key]
+      key === queueKey &&
+      !state.queuedSteers?.[key] &&
+      !state.queuedImages?.[key]?.some((refs) => refs.length)
         ? (queuedDrafts[key] ?? []).flatMap((text, i) =>
             queuedKinds[key]?.[i] === "compact"
               ? []
@@ -221,6 +267,10 @@ export function recoverDelivery(
         queuedKinds[key] = indices.map(
           (i) => state.queuedKinds?.[key]?.[i] ?? "text",
         );
+        if (queuedImages[key])
+          queuedImages[key] = indices.map(
+            (i) => state.queuedImages?.[key]?.[i] ?? [],
+          );
         queuedSkills[key] = indices.map(
           (i) => state.queuedSkills?.[key]?.[i] ?? [],
         );
@@ -229,6 +279,7 @@ export function recoverDelivery(
         delete queuedKinds[key];
         delete queuedSkills[key];
         delete queuedIds[key];
+        delete queuedImages[key];
       }
     }
   }
@@ -241,6 +292,7 @@ export function recoverDelivery(
     queuedSkills,
     queuedKinds,
     queuedIds,
+    queuedImages,
   };
 }
 export function recoverAfterRestart(state: ShellUI): ShellUI {
@@ -259,17 +311,25 @@ export function cancelledSteer(
   state: ShellUI,
   sessionId: string,
   newId: string,
+  canResendImages: (input: PendingDesktopInput) => boolean = () => false,
 ) {
   for (const [key, list] of Object.entries(state.pendingInputs ?? {})) {
     const candidates = list.filter(
       (x) => x.sessionId === sessionId && x.isSteer,
     );
     if (!candidates.length) continue;
+    const images = candidates.flatMap((item) => item.images ?? []);
+    if (
+      images.length > 4 ||
+      candidates.some((item) => item.images?.length && !canResendImages(item))
+    )
+      return;
     const draft = joinDrafts(candidates);
     if (draft.text.length > 128 * 1024 || (draft.skills?.length ?? 0) > 64)
       return; // safely recover rather than send an oversized combined command
     const input: PendingDesktopInput = {
       ...draft,
+      ...(images.length ? { images } : {}),
       id: candidates.length === 1 ? candidates[0].id : newId,
       sessionId,
       isSteer: false,
@@ -284,6 +344,6 @@ export function cancelledSteer(
         [key]: [...(next.pendingInputs?.[key] ?? []), input],
       },
     };
-    return { state: next, key, input };
+    return { state: next, key, input, sources: candidates };
   }
 }

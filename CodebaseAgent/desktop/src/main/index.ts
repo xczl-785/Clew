@@ -1738,13 +1738,30 @@ function routes() {
         startingSessions.delete(p);
       }
     },
-    steer: async (id, t, s, selectedSkills, inputId) => {
+    steer: async (id, t, s, selectedSkills, inputId, imageKeys) => {
+      const p = peer(id);
+      const images = userImageDrafts.payload(
+        workbenchDocument,
+        sessionProjects.get(p),
+        sessionThreads.get(p),
+        id,
+        false,
+        imageKeys,
+      );
+      const input =
+        images.length &&
+        typeof s === "string" &&
+        s.length <= 260000 &&
+        !s.trim()
+          ? ""
+          : text(s, 260000);
       const skills = skillReferences(selectedSkills);
-      await peer(id).ask({
-        method: "steer",
+      await p.ask({
+        method: images.length ? "steer_images" : "steer",
+        ...(images.length ? { images } : {}),
         turn: integer(t),
         input_id: inputId === undefined ? randomUUID() : text(inputId, 160),
-        text: text(s, 260000),
+        text: input,
         ...(skills.length ? { skills } : {}),
       });
     },

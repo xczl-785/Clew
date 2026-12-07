@@ -938,3 +938,6 @@ async fn image_pending_is_local_admission_not_send_permission_and_turn_rechecks(
         time(host).await.unwrap().unwrap();
     }
 }
+
+#[path = "image_steering_tests.rs"]
+mod image_steering_tests;

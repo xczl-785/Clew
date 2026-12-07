@@ -359,3 +359,105 @@ fn image_capability_comes_from_exact_provider_metadata_not_three_model_names() {
         ));
     }
 }
+
+#[tokio::test]
+async fn steered_images_real_http_appear_once_at_next_request_not_initial_or_next_turn() {
+    use super::super::configured::wire_tests::serve_response_using;
+    let fixture = Fixture::new();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/custom/v1", listener.local_addr().unwrap());
+    let mut agent = Agent::new(
+        model(&base),
+        AgentLimits::new(1, 16 * 1024 * 1024).unwrap(),
+        SessionIdentity::new("visual-thread", "session").unwrap(),
+    )
+    .with_thread_store(fixture.store())
+    .unwrap();
+    let steer = agent.turn_input_handle();
+    let worker = std::thread::spawn(move || {
+        let first = serve_response_using(&listener, 200, "text/event-stream", |request| {
+            assert!(!sdk_stream::has_images(request));
+            let turn = steer.active_turn_id().unwrap();
+            steer
+                .steer(
+                    turn,
+                    TurnInput::with_attachments("image-only", "", vec![image()]).unwrap(),
+                )
+                .unwrap();
+            steer
+                .steer(
+                    turn,
+                    TurnInput::with_attachments(
+                        "image-text",
+                        "same image, new occurrence",
+                        vec![image()],
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+            terminal("first")
+        });
+        vec![
+            first,
+            serve_response(
+                &listener,
+                terminal("after-images"),
+                200,
+                "text/event-stream",
+            ),
+            serve_response(&listener, terminal("new-turn"), 200, "text/event-stream"),
+        ]
+    });
+    let result = agent
+        .run_turn_with_steering(
+            TurnInput::new("first", "work first").unwrap(),
+            &TurnCancellation::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.content(), "after-images");
+    agent.run_turn("ordinary later text").await.unwrap();
+    drop(agent);
+    let captures = worker.join().unwrap();
+    assert_eq!(captures.len(), 3);
+    assert!(!sdk_stream::has_images(&captures[0].1));
+    let body = &captures[1].1;
+    let image_rows = body["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| {
+            row["content"].is_array()
+                && row["content"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|part| part["type"] == "input_image")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(image_rows.len(), 2);
+    for row in &image_rows {
+        let images = row["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|part| part["type"] == "input_image")
+            .collect::<Vec<_>>();
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0]["image_url"], image().data_url());
+    }
+    assert!(!sdk_stream::has_images(&captures[2].1));
+    let log = std::fs::read_to_string(fixture.0.join("thread.jsonl")).unwrap();
+    assert_eq!(log.matches("image_user_message_submitted").count(), 2);
+    assert!(!log.contains("base64"));
+    assert_eq!(
+        fixture
+            .reopen()
+            .restored_history()
+            .entries()
+            .iter()
+            .filter(|e| matches!(e, HistoryEntry::UserMessageWithImages { .. }))
+            .count(),
+        2
+    );
+}
