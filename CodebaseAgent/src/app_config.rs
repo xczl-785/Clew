@@ -632,11 +632,14 @@ impl ResolvedModel {
         &self,
         credentials: &impl crate::credentials::CredentialStore,
     ) -> Result<codebase_agent::ProductionModelConfig, Text> {
-        if matches!(
-            self.reasoning,
-            codebase_agent::ReasoningPolicy::Enabled { .. }
-        ) {
+        let unavailable = || Text::from(messages::config_reasoning_reselect(&self.profile_name));
+        let mut google_thinking = None;
+        if self.reasoning != codebase_agent::ReasoningPolicy::ServiceDefault {
             let actual = self.scoped_catalog_model(credentials);
+            let snapshot = self
+                .config_source
+                .as_deref()
+                .and_then(crate::models_dev::read_reference);
             let protocol = match self.protocol {
                 codebase_agent::ModelProtocol::ChatCompletions => "chat_completions",
                 codebase_agent::ModelProtocol::Responses => "responses",
@@ -648,18 +651,19 @@ impl ResolvedModel {
                 protocol,
                 &self.responses_reasoning_levels,
                 actual.as_ref(),
+                snapshot.as_ref(),
             );
-            // Refresh may have invalidated a previously valid explicit pick.
-            // Keep the ordinary setup-failure/draft path; do not send another effort.
             if !crate::model_capabilities::admits_reasoning(
                 &capability,
                 actual.as_ref(),
                 &self.reasoning,
             ) {
-                return Err(messages::config_profile_error(
-                    "Selected reasoning effort is no longer supported; reselect an available effort",
-                    &self.profile_name,
-                ).into());
+                return Err(unavailable());
+            }
+            if self.backend().is_google() {
+                google_thinking = capability
+                    .native_google_thinking(&self.reasoning, self.max_output_tokens)
+                    .map_err(|_| unavailable())?;
             }
         }
         if self.backend() == ServiceBackend::ChatgptSiwc {
@@ -694,12 +698,6 @@ impl ResolvedModel {
             else {
                 return Err(messages::config_sdk_key(&self.service_id).into());
             };
-            let thinking = lower_gemini_thinking(
-                self.backend(),
-                &self.model,
-                &self.reasoning,
-                self.max_output_tokens,
-            );
             return codebase_agent::GeminiProviderConfig::developer(
                 &self.service_id,
                 &self.model,
@@ -708,17 +706,11 @@ impl ResolvedModel {
                 Duration::from_secs(self.read_timeout_seconds),
                 self.max_output_tokens,
             )
-            .and_then(|cfg| cfg.with_thinking(thinking))
+            .and_then(|cfg| cfg.with_thinking(google_thinking))
             .map(codebase_agent::ProductionModelConfig::Gemini)
             .map_err(|error| Text::from(messages::config_model_invalid(error)));
         }
         if self.backend() == ServiceBackend::GoogleVertex {
-            let thinking = lower_gemini_thinking(
-                self.backend(),
-                &self.model,
-                &self.reasoning,
-                self.max_output_tokens,
-            );
             if matches!(
                 self.service.auth,
                 Authentication::LocalCredential { .. } | Authentication::BearerEnv { .. }
@@ -735,7 +727,7 @@ impl ResolvedModel {
                     Duration::from_secs(self.read_timeout_seconds),
                     self.max_output_tokens,
                 )
-                .and_then(|cfg| cfg.with_thinking(thinking))
+                .and_then(|cfg| cfg.with_thinking(google_thinking))
                 .map(codebase_agent::ProductionModelConfig::Gemini)
                 .map_err(|error| Text::from(messages::config_model_invalid(error)));
             }
@@ -753,7 +745,7 @@ impl ResolvedModel {
                 Duration::from_secs(self.read_timeout_seconds),
                 self.max_output_tokens,
             )
-            .and_then(|cfg| cfg.with_thinking(thinking))
+            .and_then(|cfg| cfg.with_thinking(google_thinking))
             .map(codebase_agent::ProductionModelConfig::Gemini)
             .map_err(|error| Text::from(messages::config_model_invalid(error)));
         }
@@ -792,58 +784,6 @@ impl ResolvedModel {
             Duration::from_secs(self.request_deadline_seconds),
         )
         .expect("validated model timing")
-    }
-}
-
-fn lower_gemini_thinking(
-    backend: ServiceBackend,
-    model_id: &str,
-    policy: &codebase_agent::ReasoningPolicy,
-    max_output_tokens: u64,
-) -> Option<codebase_agent::GeminiThinkingConfig> {
-    use codebase_agent::{GeminiThinkingConfig, ReasoningPolicy};
-    let cap = crate::models_dev::lookup(backend, model_id).map(|(m, _)| m.reasoning);
-    match policy {
-        ReasoningPolicy::ServiceDefault => None,
-        ReasoningPolicy::Off => {
-            if cap
-                .as_ref()
-                .is_some_and(|c| c.effort.iter().any(|l| l == "none"))
-            {
-                Some(GeminiThinkingConfig::Level("none".to_owned()))
-            } else {
-                Some(GeminiThinkingConfig::Budget {
-                    tokens: 0,
-                    include_thoughts: false,
-                })
-            }
-        }
-        ReasoningPolicy::Enabled { effort: None } => Some(GeminiThinkingConfig::Budget {
-            tokens: -1,
-            include_thoughts: true,
-        }),
-        ReasoningPolicy::Enabled {
-            effort: Some(level),
-        } => {
-            if let Some(c) = cap.as_ref()
-                && c.effort.is_empty()
-                && let Some(budget) = &c.budget
-            {
-                let output_ceiling = max_output_tokens.saturating_sub(1).min(i32::MAX as u64);
-                let max_tokens = budget.max.unwrap_or(output_ceiling).min(output_ceiling);
-                let min_tokens = budget.min.unwrap_or(512).min(max_tokens);
-                let chosen = if level == "max" {
-                    max_tokens
-                } else {
-                    ((max_tokens + 1) / 2).max(min_tokens)
-                };
-                return Some(GeminiThinkingConfig::Budget {
-                    tokens: chosen as i32,
-                    include_thoughts: true,
-                });
-            }
-            Some(GeminiThinkingConfig::Level(level.clone()))
-        }
     }
 }
 

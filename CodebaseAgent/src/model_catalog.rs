@@ -147,6 +147,7 @@ pub(crate) fn parse(body: &Value) -> Result<Vec<CatalogModel>, Text> {
             context,
             output,
             effort,
+            google_thinking: None,
             context_source,
             output_source,
             metadata: crate::model_facts::ModelMetadata {
@@ -200,6 +201,7 @@ fn glm_reference_catalog(scope: &CatalogScope) -> Vec<CatalogModel> {
                 context: None,
                 output: None,
                 effort: None,
+                google_thinking: None,
                 context_source: String::new(),
                 output_source: String::new(),
                 metadata,

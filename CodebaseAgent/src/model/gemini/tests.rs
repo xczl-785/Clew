@@ -52,7 +52,7 @@ fn google_request_is_native_stateless_and_preserves_schema() {
 }
 
 #[test]
-fn google_thinking_config_lowers_level_and_clamped_budget() {
+fn google_thinking_config_serializes_frozen_controls_without_rewriting_budget() {
     let request = ModelRequest::new(
         "rules".into(),
         vec![HistoryEntry::UserMessage("inspect".into())],
@@ -77,17 +77,16 @@ fn google_thinking_config_lowers_level_and_clamped_budget() {
         json!({"thinkingBudget": 0, "includeThoughts": false})
     );
 
-    let mut clamped_cfg = config();
-    clamped_cfg.max_output_tokens = 4096;
-    clamped_cfg.thinking = Some(GeminiThinkingConfig::Budget {
+    let mut oversize = config();
+    oversize.max_output_tokens = 4096;
+    oversize.thinking = Some(GeminiThinkingConfig::Budget {
         tokens: 99_999,
         include_thoughts: true,
     });
-    let clamped_body = clamped_cfg.request_body(&request).unwrap();
-    assert_eq!(
-        clamped_body["generationConfig"]["thinkingConfig"],
-        json!({"thinkingBudget": 4095, "includeThoughts": true})
-    );
+    assert!(oversize.request_body(&request).is_err());
+    let mut not_an_enum = config();
+    not_an_enum.thinking = Some(GeminiThinkingConfig::Level("none".into()));
+    assert!(not_an_enum.request_body(&request).is_err());
 
     let mut low_cfg = config();
     low_cfg.thinking = Some(GeminiThinkingConfig::Budget {
@@ -97,7 +96,7 @@ fn google_thinking_config_lowers_level_and_clamped_budget() {
     let low_body = low_cfg.request_body(&request).unwrap();
     assert_eq!(
         low_body["generationConfig"]["thinkingConfig"],
-        json!({"thinkingBudget": 512, "includeThoughts": true})
+        json!({"thinkingBudget": 100, "includeThoughts": true})
     );
 }
 #[test]

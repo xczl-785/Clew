@@ -1790,7 +1790,7 @@ async fn catalog_effort_refresh_is_seen_by_next_stdio_turn_without_sending_obsol
         .unwrap();
     client
         .request(Wire::SelectModel {
-            profile,
+            profile: profile.clone(),
             revision: first["version"].as_str().unwrap().into(),
             reasoning: Some(codebase_agent::ReasoningPolicy::Enabled {
                 effort: Some("low".into()),
@@ -1832,6 +1832,21 @@ async fn catalog_effort_refresh_is_seen_by_next_stdio_turn_without_sending_obsol
         .try_recv()
         .ok()
         .map(|x| x["reasoning_effort"].clone());
+    client
+        .request(Wire::SelectModel {
+            profile,
+            revision: updated["version"].as_str().unwrap().into(),
+            reasoning: Some(codebase_agent::ReasoningPolicy::Enabled {
+                effort: Some("high".into()),
+            }),
+        })
+        .await
+        .unwrap();
+    let recovered = sample(&mut client, "confirmed current effort").await;
+    let recovered_wire = wire_rx
+        .try_recv()
+        .ok()
+        .map(|x| x["reasoning_effort"].clone());
     client.request(Wire::Close).await.unwrap();
     client.close().await.unwrap();
     finish_tx.send(()).unwrap();
@@ -1843,6 +1858,9 @@ async fn catalog_effort_refresh_is_seen_by_next_stdio_turn_without_sending_obsol
         "outdated explicit effort must not reach the provider"
     );
     assert_eq!(after_refresh["outcome"], "failed", "{after_refresh}");
+    assert_eq!(after_refresh["failure_kind"], "reasoning_selection_stale");
+    assert_eq!(recovered["outcome"], "completed", "{recovered}");
+    assert_eq!(recovered_wire, Some(json!("high")));
 }
 
 #[tokio::test(flavor = "multi_thread")]

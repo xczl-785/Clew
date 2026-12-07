@@ -528,6 +528,7 @@ impl ModelManagement {
         reasoning: Option<codebase_agent::ReasoningPolicy>,
     ) -> Result<ModelChoice, &'static str> {
         self.poll();
+        self.reload_committed_catalogs();
         if self.snapshot.desktop_revision() != revision {
             return Err("version_conflict");
         }
@@ -556,6 +557,7 @@ impl ModelManagement {
 
     pub fn resolve_choice(&mut self, choice: &ModelChoice) -> Result<ResolvedModel, Text> {
         self.poll();
+        self.reload_committed_catalogs();
         if self.snapshot.version() != choice.version {
             return Err(messages::management_choice_stale().into());
         }
@@ -718,6 +720,33 @@ impl ModelManagement {
             .map(|_| messages::management_memory_unsaved().into());
     }
 
+    /// Consume an already committed refresh from another process at a
+    /// selection/refresh boundary, without restarting or re-owning preferences.
+    fn reload_committed_catalogs(&mut self) {
+        let Some(state) = self
+            .store
+            .load_model_state()
+            .ok()
+            .flatten()
+            .and_then(|bytes| crate::model_memory::ModelMemory::decode(&bytes).ok())
+        else {
+            return;
+        };
+        if !self.memory.matches_catalog_scope_owner(&state) {
+            return;
+        }
+        if let Ok(bytes) = self.store.load_model_cache()
+            && bytes != self.cache_bytes
+        {
+            match bytes.as_deref() {
+                None => self.memory.catalogs.clear(),
+                Some(content) if self.memory.restore_cache(content).is_ok() => {}
+                Some(_) => return, // Keep the previous accepted cache on a malformed read.
+            }
+            self.cache_bytes = bytes;
+        }
+    }
+
     pub fn poll(&mut self) -> bool {
         let version = self.snapshot.version();
         let error = self.file_error.clone();
@@ -847,6 +876,7 @@ impl ModelManagement {
         let mut rows = Vec::new();
         let mut capabilities = BTreeMap::new();
         let mut access = BTreeMap::new();
+        let reference = crate::models_dev::read_reference(self.store.path());
         if let Some(document) = &self.accepted {
             for (id, service) in &document.models.services {
                 access.insert(
@@ -867,27 +897,48 @@ impl ModelManagement {
                     record.models.iter().find(|model| model.id == profile.model)
                 });
                 let unavailable = service_error.clone();
-                let metadata = crate::model_metadata::project(service, &profile.model, actual);
+                let evidence = crate::models_dev::lookup_from(
+                    reference.as_ref(),
+                    service.backend,
+                    &profile.model,
+                );
+                let metadata = crate::model_metadata::project_with_reference(
+                    service,
+                    &profile.model,
+                    actual,
+                    evidence.as_ref(),
+                );
                 let unavailable = unavailable.or_else(|| metadata.refusal_for(&profile.protocol));
-                let capability = Self::capability_for(service, profile, actual);
-                let reasoning_available = (capability.available
-                    || (matches!(
-                        service.backend,
-                        crate::app_config::ServiceBackend::OpenaiSdk
-                            | crate::app_config::ServiceBackend::OpencodeGo
-                    ) && metadata.thinking.state == crate::model_metadata::Support::Unknown))
-                    && (profile.protocol == "chat_completions"
-                        || (profile.protocol == "responses" && service.backend.is_custom())
-                        || matches!(
+                let capability = Self::capability_for_with_reference(
+                    service,
+                    profile,
+                    actual,
+                    reference.as_ref(),
+                );
+                let reasoning_available = if service.backend.is_google() {
+                    capability.google_has_controls(profile.max_output_tokens)
+                        || profile.reasoning != codebase_agent::ReasoningPolicy::ServiceDefault
+                } else {
+                    (capability.available
+                        || (matches!(
                             service.backend,
-                            crate::app_config::ServiceBackend::ChatgptSiwc
-                                | crate::app_config::ServiceBackend::OpenaiSdk
-                                | crate::app_config::ServiceBackend::DeepseekSdk
-                                | crate::app_config::ServiceBackend::MimoApiSdk
-                                | crate::app_config::ServiceBackend::MimoTokenPlanSdk
+                            crate::app_config::ServiceBackend::OpenaiSdk
                                 | crate::app_config::ServiceBackend::OpencodeGo
-                                | crate::app_config::ServiceBackend::KimiSdk
-                        ));
+                        ) && metadata.thinking.state
+                            == crate::model_metadata::Support::Unknown))
+                        && (profile.protocol == "chat_completions"
+                            || (profile.protocol == "responses" && service.backend.is_custom())
+                            || matches!(
+                                service.backend,
+                                crate::app_config::ServiceBackend::ChatgptSiwc
+                                    | crate::app_config::ServiceBackend::OpenaiSdk
+                                    | crate::app_config::ServiceBackend::DeepseekSdk
+                                    | crate::app_config::ServiceBackend::MimoApiSdk
+                                    | crate::app_config::ServiceBackend::MimoTokenPlanSdk
+                                    | crate::app_config::ServiceBackend::OpencodeGo
+                                    | crate::app_config::ServiceBackend::KimiSdk
+                            ))
+                };
                 let policy = self
                     .remembered_policy(id, credentials)
                     .unwrap_or_else(|| profile.reasoning.clone());
@@ -1900,8 +1951,9 @@ impl ModelManagement {
                         }
                     }
                     self.catalog_errors.remove(&job.service);
-                    self.memory.catalogs.insert(
-                        job.service,
+                    let service = job.service;
+                    let old = self.memory.catalogs.insert(
+                        service.clone(),
                         crate::model_memory::Catalog {
                             updated_at_unix_seconds: std::time::SystemTime::now()
                                 .duration_since(std::time::UNIX_EPOCH)
@@ -1912,7 +1964,17 @@ impl ModelManagement {
                         },
                     );
                     self.persist_cache();
-                    tracing::info!(event = "catalog_result_accepted");
+                    if self.memory_notice.is_some() {
+                        if let Some(previous) = old {
+                            self.memory.catalogs.insert(service, previous);
+                        } else {
+                            self.memory.catalogs.remove(&service);
+                        }
+                        self.reload_committed_catalogs();
+                        tracing::warn!(event = "catalog_result_discarded", reason = "cache_commit");
+                    } else {
+                        tracing::info!(event = "catalog_result_accepted");
+                    }
                 }
                 Err(error) => {
                     if !silent {
@@ -1962,25 +2024,41 @@ impl ModelManagement {
         let Some(profile) = document.models.profiles.get(id) else {
             return Default::default();
         };
-        crate::model_metadata::project(
-            &document.models.services[&profile.service],
+        let service = &document.models.services[&profile.service];
+        let snapshot = crate::models_dev::read_reference(self.store.path());
+        let evidence =
+            crate::models_dev::lookup_from(snapshot.as_ref(), service.backend, &profile.model);
+        crate::model_metadata::project_with_reference(
+            service,
             &profile.model,
             self.catalog_model(id, credentials),
+            evidence.as_ref(),
         )
     }
     fn capability(&self, id: &str, credentials: &impl CredentialStore) -> CapabilityView {
         let document = self.accepted.as_ref().expect("accepted configuration");
         let profile = &document.models.profiles[id];
-        Self::capability_for(
+        let reference = crate::models_dev::read_reference(self.store.path());
+        Self::capability_for_with_reference(
             &document.models.services[&profile.service],
             profile,
             self.catalog_model(id, credentials),
+            reference.as_ref(),
         )
     }
+    #[cfg(test)]
     pub(crate) fn capability_for(
         service: &ServiceSettings,
         profile: &ProfileSettings,
         actual: Option<&crate::model_catalog::CatalogModel>,
+    ) -> CapabilityView {
+        Self::capability_for_with_reference(service, profile, actual, None)
+    }
+    pub(crate) fn capability_for_with_reference(
+        service: &ServiceSettings,
+        profile: &ProfileSettings,
+        actual: Option<&crate::model_catalog::CatalogModel>,
+        reference: Option<&crate::models_dev::ModelsDevSnapshot>,
     ) -> CapabilityView {
         crate::model_capabilities::effective_reasoning(
             service,
@@ -1988,6 +2066,7 @@ impl ModelManagement {
             &profile.protocol,
             &profile.responses_reasoning_levels,
             actual,
+            reference,
         )
     }
     pub fn set_permission_default(
@@ -2396,10 +2475,11 @@ impl ModelManagement {
         true
     }
     pub(crate) fn refresh_stale_catalogs(&mut self, ttl: std::time::Duration) -> usize {
+        self.reload_committed_catalogs();
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            let config_path = self.store.path().to_path_buf();
+            let store = self.store.clone();
             handle.spawn(async move {
-                crate::models_dev::refresh_if_stale(config_path).await;
+                crate::models_dev::refresh_if_stale(store).await;
             });
         }
         self.refresh_stale_catalogs_with_credentials(ttl, &SystemCredentials)

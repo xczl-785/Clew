@@ -30,6 +30,7 @@ config-profile-required = Profile { $name }: nonempty name/model and an existing
 config-protocol-unsupported = Profile { $name }: unsupported protocol { $protocol }; use chat_completions or responses
 config-protocol-mismatch = Profile { $name }: SDK protocol does not match its provider
 config-profile-siwc = Profile { $name }: invalid SIWC Responses/effort setting
+config-reasoning-reselect = Profile { $name }: choose a supported reasoning setting before retrying. Your message was not sent.
 config-profile-error = Profile { $name }: { $error }
 config-responses-reasoning = Profile { $name }: Responses reasoning/replay is unsupported
 config-effort-declaration = Profile { $name }: custom effort requires an explicit supported_levels declaration

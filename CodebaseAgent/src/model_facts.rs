@@ -146,6 +146,9 @@ pub(crate) struct CatalogModel {
     pub context: Option<u64>,
     pub output: Option<u64>,
     pub effort: Option<CapabilityMetadata>,
+    /// Native Google wire shape, only when explicitly declared by the row's source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub google_thinking: Option<crate::models_dev::ReasoningCapability>,
     pub context_source: String,
     pub output_source: String,
     #[serde(default)]

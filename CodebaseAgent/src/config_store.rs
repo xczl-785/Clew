@@ -195,6 +195,62 @@ impl ConfigStore {
         Some(memory)
     }
 
+    pub(crate) fn model_reference_bytes(&self) -> Option<Vec<u8>> {
+        self.read_desktop_file(".models-dev-v2.json", 32 * 1024 * 1024)
+    }
+
+    /// Public reference data is independent of the config contents, but still
+    /// uses the application config lock and the existing atomic replace path.
+    pub(crate) fn publish_model_reference(
+        &self,
+        expected: Option<&[u8]>,
+        body: &[u8],
+    ) -> Result<(), String> {
+        let path = self.auxiliary(".models-dev-v2.json");
+        let temporary = self.auxiliary(".models-dev-v2.tmp");
+        let validate = || -> Result<(), String> {
+            self.check_write_boundary().map_err(|e| e.to_string())?;
+            for path in [&path, &temporary] {
+                if resolve_path(path)? != *path
+                    || self
+                        .repository
+                        .as_ref()
+                        .is_some_and(|root| path.starts_with(root))
+                {
+                    return Err("model reference location is protected".to_owned());
+                }
+            }
+            Ok(())
+        };
+        validate()?;
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.auxiliary(".lock"))
+            .map_err(|_| "cannot open reference coordination lock")?;
+        lock.try_lock()
+            .map_err(|_| "model reference is being saved elsewhere")?;
+        validate()?;
+        if self.model_reference_bytes().as_deref() != expected {
+            return Err(
+                "model reference refreshed elsewhere; retaining the accepted version".into(),
+            );
+        }
+        match fs::remove_file(&temporary) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(_) => return Err("cannot recover model reference temporary file".into()),
+        }
+        write_new_temporary(&temporary, body)?;
+        let result = replace_file(&temporary, &path);
+        if result.is_err() {
+            let _ = fs::remove_file(temporary);
+        }
+        result
+    }
+
     pub(crate) fn desktop_can_restore(&self) -> bool {
         self.desktop_backup().is_some()
     }
@@ -518,6 +574,8 @@ impl ConfigStore {
                     ".model-state.tmp",
                     ".model-cache.json",
                     ".model-cache.tmp",
+                    ".models-dev-v2.json",
+                    ".models-dev-v2.tmp",
                 ]
                 .into_iter()
                 .map(|suffix| self.auxiliary(suffix)),

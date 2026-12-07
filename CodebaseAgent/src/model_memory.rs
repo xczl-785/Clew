@@ -111,6 +111,9 @@ impl ModelMemory {
         self.catalogs = cache.catalogs;
         Ok(())
     }
+    pub(crate) fn matches_catalog_scope_owner(&self, other: &Self) -> bool {
+        self.salt == other.salt
+    }
     pub fn encode_cache(&self) -> Result<Vec<u8>, String> {
         #[derive(Serialize)]
         struct Cache<'a> {

@@ -335,21 +335,23 @@ fn parse_models_dev_vertex(body: &Value) -> Result<Vec<CatalogModel>, Text> {
     }
 
     let mut models = parse(&json!({"data": items}))?;
-    let origin = EvidenceOrigin::Catalog {
-        path: "/google-vertex/models".into(),
-        valid: true,
+    let origin = EvidenceOrigin::OfficialReference {
+        url: MODELS_DEV_CATALOG_URL.to_owned(),
+        reviewed: "models.dev v2".to_owned(),
     };
     for (model, reasoning) in models.iter_mut().zip(reasonings) {
         model.membership_origin = Some(origin.clone());
         if model.context.is_some() {
-            model.context_source = "/google-vertex/models/*/limit/context".into();
+            model.context_source = "models.dev/google-vertex/limit/context".into();
         }
         if model.output.is_some() {
-            model.output_source = "/google-vertex/models/*/limit/output".into();
+            model.output_source = "models.dev/google-vertex/limit/output".into();
         }
-        if let Some(cap) = reasoning {
+        if let Some(cap) = reasoning
+            && let Some(supported) = cap.supported
+        {
             model.metadata.thinking = Evidence::new(
-                if cap.supported {
+                if supported {
                     Support::Supported
                 } else {
                     Support::Unsupported
@@ -358,16 +360,12 @@ fn parse_models_dev_vertex(body: &Value) -> Result<Vec<CatalogModel>, Text> {
             )
             .with_origin(origin.clone());
             model.effort = cap.to_capability_metadata();
+            model.google_thinking = Some(cap);
         }
-        for field in [
-            &mut model.metadata.gemini,
-            &mut model.metadata.text_input,
-            &mut model.metadata.text_output,
-            &mut model.metadata.tools,
-        ] {
-            *field = Evidence::new(Support::Supported, "models.dev google-vertex")
-                .with_origin(origin.clone());
-        }
+        // It is a reference to the native transport, not account capability.
+        // Do not claim missing modalities or tool support were reported.
+        model.metadata.gemini = Evidence::new(Support::Supported, "models.dev google-vertex")
+            .with_origin(origin.clone());
     }
     Ok(models)
 }
@@ -454,15 +452,6 @@ async fn fetch_models_dev_vertex(url: &str) -> Result<Vec<CatalogModel>, Request
             "model_access_invalid_response",
         )
     })?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    if url == MODELS_DEV_CATALOG_URL
-        && let Ok(snapshot) = crate::models_dev::parse_v2_catalog(&body, None, now)
-    {
-        crate::models_dev::install_runtime_snapshot(snapshot);
-    }
     parse_models_dev_vertex(&body).map_err(RequestFailure::from)
 }
 

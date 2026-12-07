@@ -211,6 +211,13 @@
     "context": "Application configuration validation, errors and budget initialization",
     "max_columns": null
   },
+  "config-reasoning-reselect": {
+    "args": {
+      "name": "text"
+    },
+    "context": "Selected reasoning option has become unavailable. Do not send or replace it.",
+    "max_columns": null
+  },
   "config-profile-error": {
     "args": {
       "error": "text",

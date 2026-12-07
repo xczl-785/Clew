@@ -345,6 +345,7 @@ const failureHints = new Map([
     "model_configuration_unavailable",
     "当前模型配置或凭据不可用。本次未发送到模型服务，请核对模型和接入。",
   ],
+  ["reasoning_selection_stale", "当前思考档位不可用。请选择可用档位后重试；消息未发送到模型。"],
   ["siwc_usage_limit", "ChatGPT 共享用量已达上限。"],
   ["model_auth", "模型服务未接受当前认证。请检查模型接入。"],
   ["model_rate_limited", "模型服务限制了本次请求。请稍后再试。"],

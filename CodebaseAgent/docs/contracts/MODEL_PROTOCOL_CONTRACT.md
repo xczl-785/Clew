@@ -18,7 +18,7 @@
 
 ## Gemini 原生 GenerateContent
 
-- 使用无状态 GenerateContent REST/SSE，不使用供应商云端对话指针。固定基础指令进入 `systemInstruction`，宿主事实与独立规则按原历史位置投影；工具契约使用原生 function declaration。首版不提交图像；思考控制按模型能力下沉为 `generationConfig.thinkingConfig`（`ServiceDefault` 省略该字段；离散档位模型发送 `thinkingLevel` + `includeThoughts: true`；预算型模型按输出上限裁剪发送 `thinkingBudget`，关闭发送 `thinkingBudget: 0`）。
+- 使用无状态 GenerateContent REST/SSE，不使用供应商云端对话指针。固定基础指令进入 `systemInstruction`，宿主事实与独立规则按原历史位置投影；工具契约使用原生 function declaration。首版不提交图像；思考政策在回合准备时按有效能力确定为 `generationConfig.thinkingConfig`；适配器验证并序列化，不重查参考或修改数值。`ServiceDefault` 省略该字段；离散档位用 `thinkingLevel` + `includeThoughts: true`，没有通用的 Level Off；预算型用在已声明范围和输出上限内得到的 `thinkingBudget`，明确支持关闭才发送 `thinkingBudget: 0`。
 - 仅接受已闭合的成功样本。截断、拦截、未知终态或未知原生内容不返回成功或部分 Call；本地取消不重试本采样。用量按一次 HTTP 采样的最后累积快照计入，已缓存输入不另加到普通输入。
 - `thoughtSignature` 留在原有序模型 Part；原生状态同已接受批次或最终正文一并持久化。工具结果按来源 Part／CBA Call 身份匹配，以原调用顺序发回，只在供应商确实给出 ID 时回传该 ID。签名不会写入展示或日志。模型、接入、路由和凭据来源等价时才复用；否则由可移植可见正文和真实工具事实继续，不补造签名、参数或历史调用。
 

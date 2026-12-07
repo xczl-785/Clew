@@ -587,8 +587,10 @@ impl Selector {
                                             | crate::app_config::ServiceBackend::MimoTokenPlanSdk
                                     )
                                 });
+                        let google_native = row.protocol == "gemini_generate_content";
                         let native_reasoning =
-                            (row.uses_chatgpt_plan || row.protocol == "responses") && !mimo_toggle;
+                            (google_native || row.uses_chatgpt_plan || row.protocol == "responses")
+                                && !mimo_toggle;
                         let custom_responses = row.protocol == "responses"
                             && self
                                 .view
@@ -630,6 +632,7 @@ impl Selector {
                             );
                         }
                         if native_reasoning
+                            && !google_native
                             && capability.is_none_or(|capability| capability.levels.is_empty())
                             && !options.contains(&choice.reasoning)
                         {
@@ -652,6 +655,20 @@ impl Selector {
                                     options.push(policy);
                                 }
                             }
+                        }
+                        if google_native
+                            && let Some(profile) = self
+                                .view
+                                .document
+                                .as_ref()
+                                .and_then(|d| d.models.profiles.get(&row.id))
+                        {
+                            options.retain(|policy| {
+                                capability.is_some_and(|cap| {
+                                    cap.native_google_thinking(policy, profile.max_output_tokens)
+                                        .is_ok()
+                                })
+                            });
                         }
                         if let Some((provider, model)) = sdk_model {
                             let protocol = if row.protocol == "responses" {
@@ -1770,6 +1787,7 @@ mod tests {
                     default_level: None,
                     source: "test".into(),
                     note: None,
+                    google_thinking: None,
                 },
             );
             let mut selector = Selector::new(view);
@@ -1810,6 +1828,7 @@ mod tests {
                     default_level: Some("high".to_owned()),
                     source: "当前账号目录".into(),
                     note: None,
+                    google_thinking: None,
                 },
             );
             let mut selector = Selector::new(view);

@@ -30,6 +30,7 @@ config-profile-required = 模型設定 { $name }：名稱與模型不可為空�
 config-protocol-unsupported = 模型設定 { $name }：不支援協定 { $protocol }；請用 chat_completions 或 responses
 config-protocol-mismatch = 模型設定 { $name }：SDK 協定與供應商不符
 config-profile-siwc = 模型設定 { $name }：SIWC Responses/effort 設定無效
+config-reasoning-reselect = 模型設定 { $name }：目前思考檔位不可用，請改選後再試。訊息尚未送出。
 config-profile-error = 模型設定 { $name }：{ $error }
 config-responses-reasoning = 模型設定 { $name }：不支援 Responses 思考／重播
 config-effort-declaration = 模型設定 { $name }：自訂 effort 需要明確宣告 supported_levels

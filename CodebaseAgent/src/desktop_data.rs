@@ -1270,6 +1270,7 @@ fn settings_with_credentials(
         .map_err(|_| "settings_unavailable")?
         .clone();
     let memory = desktop_model_memory(&doc, &store);
+    let reference = crate::models_dev::read_reference(store.path());
     if let Some((setting, version)) = change {
         if version != base.desktop_revision() {
             return Err("version_conflict");
@@ -1293,7 +1294,7 @@ fn settings_with_credentials(
                         scoped_desktop_catalog(&store, memory, &settings.service, service, vault)?;
                     catalog_model(catalog, &settings.model)
                 });
-                let choice = reasoning(&doc, &profile, actual)
+                let choice = reasoning(&doc, &profile, actual, reference.as_ref())
                     .1
                     .into_iter()
                     .find(|choice| choice.value == effort)
@@ -1455,6 +1456,7 @@ fn reasoning(
     doc: &ConfigFile,
     id: &str,
     actual: Option<&CatalogModel>,
+    reference: Option<&crate::models_dev::ModelsDevSnapshot>,
 ) -> (ReasoningSource, Vec<DesktopReasoningChoice>) {
     use crate::model_facts::{CatalogField, Support};
     use ReasoningPolicy::{Enabled, Off, ServiceDefault};
@@ -1471,17 +1473,27 @@ fn reasoning(
         };
         (ReasoningSource::Unknown, choices)
     };
+    let evidence = crate::models_dev::lookup_from(reference, service.backend, &profile.model);
     if service.backend.provider().is_some()
         && (actual.is_some_and(|entry| {
             entry.metadata.thinking.state == Support::Unsupported
                 || (entry.effort.is_none() && entry.has_issue(CatalogField::EffortLevels))
-        }) || crate::model_metadata::project(service, &profile.model, actual)
-            .applicability_for(&profile.protocol)
+        }) || crate::model_metadata::project_with_reference(
+            service,
+            &profile.model,
+            actual,
+            evidence.as_ref(),
+        )
+        .applicability_for(&profile.protocol)
             == Support::Unsupported)
     {
         return default_only();
     }
-    let capability = ModelManagement::capability_for(service, profile, actual);
+    let capability =
+        ModelManagement::capability_for_with_reference(service, profile, actual, reference);
+    if service.backend.is_google() && !capability.google_has_controls(profile.max_output_tokens) {
+        return default_only();
+    }
     let native = profile.protocol == "responses";
     let has_chat_switch = !native
         && (service
@@ -1492,6 +1504,17 @@ fn reasoning(
             || service.reasoning.is_some());
     let mimo_switch = native && matches!(service.backend, MimoApiSdk | MimoTokenPlanSdk);
     let source = match service.backend {
+        backend
+            if backend.is_google()
+                && actual.is_some_and(|row| {
+                    matches!(
+                        row.metadata.thinking.origin,
+                        Some(crate::model_facts::EvidenceOrigin::OfficialReference { .. })
+                    )
+                }) =>
+        {
+            ReasoningSource::OfficialReference
+        }
         ChatgptSiwc
             if actual.and_then(|model| model.effort.as_ref()).is_some()
                 && !capability.levels.is_empty() =>
@@ -1530,7 +1553,8 @@ fn reasoning(
     }
     for level in capability
         .levels
-        .into_iter()
+        .iter()
+        .cloned()
         .filter(|level| !matches!(level.as_str(), "none" | "service_default" | "enabled"))
     {
         let policy = Enabled {
@@ -1542,7 +1566,13 @@ fn reasoning(
     }
     let choices = policies
         .into_iter()
-        .filter(|policy| compatible_reasoning(service, profile, policy))
+        .filter(|policy| {
+            compatible_reasoning(service, profile, policy)
+                && (!service.backend.is_google()
+                    || capability
+                        .native_google_thinking(policy, profile.max_output_tokens)
+                        .is_ok())
+        })
         .map(DesktopReasoningChoice::new)
         .collect();
     (source, choices)
@@ -1663,6 +1693,7 @@ fn view_profiles(
         .as_ref()
         .map_err(|_| "settings_unavailable")?;
     let mut catalogs = BTreeMap::new();
+    let reference = crate::models_dev::read_reference(store.path());
     let service_labels = doc.models.service_labels();
     let profiles = doc
         .models
@@ -1677,7 +1708,7 @@ fn view_profiles(
                 });
                 catalog.and_then(|catalog| catalog_model(catalog, &p.model))
             });
-            let (reasoning_source, choices) = reasoning(doc, id, actual);
+            let (reasoning_source, choices) = reasoning(doc, id, actual, reference.as_ref());
             let levels: Vec<_> = choices
                 .iter()
                 .filter_map(|choice| match &choice.policy {
@@ -1822,7 +1853,7 @@ mod reasoning_tests {
         service.backend = ServiceBackend::OpenaiSdk;
         service.base_url.clear();
         let choices = |actual| {
-            reasoning(&doc, "strata-responses", actual)
+            reasoning(&doc, "strata-responses", actual, None)
                 .1
                 .into_iter()
                 .map(|choice| choice.value)

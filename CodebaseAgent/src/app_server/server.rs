@@ -1951,7 +1951,7 @@ fn completed_with_model_preparation(
     // prepare() sets this on failed local resolution and clears it on every
     // successful preparation, before any provider request. Do not serialize
     // the diagnostic, or relabel cancellation/manual compaction/remote errors.
-    let preparation_failed = matches!(
+    let preparation_failure = matches!(
         completion,
         TurnCompletion::Regular(Err(TurnError::Model {
             kind: ModelErrorKind::RequestRejected,
@@ -1959,11 +1959,29 @@ fn completed_with_model_preparation(
             facts: None,
             ..
         }))
-    ) && turn_model
-        .is_some_and(|state| state.error.lock().unwrap().is_some());
+    )
+    .then(|| {
+        turn_model.and_then(|state| {
+            state
+                .error
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|error| match error {
+                    // Export a stable category, never configuration details.
+                    codebase_agent::i18n::Text::Message(message)
+                        if message.key() == "config-reasoning-reselect" =>
+                    {
+                        "reasoning_selection_stale"
+                    }
+                    _ => "model_configuration_unavailable",
+                })
+        })
+    })
+    .flatten();
     let mut event = completed(completion);
-    if preparation_failed {
-        event["failure_kind"] = json!("model_configuration_unavailable");
+    if let Some(failure) = preparation_failure {
+        event["failure_kind"] = json!(failure);
     } else if let Some(kind) = event["failure_kind"].as_str()
         && (kind.starts_with("google_") || kind.starts_with("vertex_adc_"))
         && let Some(turn_model) = turn_model

@@ -69,6 +69,23 @@ pub(crate) fn project(
     id: &str,
     actual: Option<&CatalogModel>,
 ) -> ModelMetadata {
+    let reference = crate::models_dev::lookup(service.backend, id);
+    project_with_reference(service, id, actual, reference.as_ref())
+}
+
+pub(crate) fn project_with_reference(
+    service: &ServiceSettings,
+    id: &str,
+    actual: Option<&CatalogModel>,
+    reference: Option<&(crate::models_dev::ModelsDevModel, String)>,
+) -> ModelMetadata {
+    fn support(value: Option<bool>) -> Support {
+        match value {
+            Some(true) => Support::Supported,
+            Some(false) => Support::Unsupported,
+            None => Support::Unknown,
+        }
+    }
     use Support::{Supported, Unknown, Unsupported};
     let mut result = actual
         .map(|model| model.metadata.clone())
@@ -93,19 +110,16 @@ pub(crate) fn project(
         return result;
     }
     if service.backend.is_google() {
-        if let Some((entry, reviewed)) = crate::models_dev::lookup(service.backend, id) {
+        if let Some((entry, reviewed)) = reference {
             let url = crate::models_dev::MODELS_DEV_V2_URL;
             let source = format!("models.dev 参考（{reviewed}）：{url}");
             let origin = EvidenceOrigin::OfficialReference {
                 url: url.to_owned(),
-                reviewed,
+                reviewed: reviewed.clone(),
             };
-            let thinking_state = if entry.reasoning.supported {
-                Supported
-            } else {
-                Unsupported
-            };
-            if result.thinking.state == Unknown
+            let thinking_state = support(entry.reasoning.supported);
+            if thinking_state != Unknown
+                && result.thinking.state == Unknown
                 && !actual.is_some_and(|model| {
                     model.has_issue(crate::model_facts::CatalogField::EffortLevels)
                 })
@@ -121,14 +135,12 @@ pub(crate) fn project(
         context,
         AccessContext::Generic | AccessContext::Siwc | AccessContext::OpenCodeGo
     );
-    if official_context
-        && let Some((entry, reviewed)) = crate::models_dev::lookup(service.backend, id)
-    {
+    if official_context && let Some((entry, reviewed)) = reference {
         let url = crate::models_dev::MODELS_DEV_V2_URL;
         let source = format!("models.dev 参考（{reviewed}）：{url}");
         let origin = EvidenceOrigin::OfficialReference {
             url: url.to_owned(),
-            reviewed,
+            reviewed: reviewed.clone(),
         };
         let protocol_supported = if context == AccessContext::Openai {
             &mut result.responses
@@ -136,22 +148,10 @@ pub(crate) fn project(
             &mut result.chat
         };
         let states = [
-            if entry.text_input {
-                Supported
-            } else {
-                Unsupported
-            },
-            if entry.text_output {
-                Supported
-            } else {
-                Unsupported
-            },
-            if entry.tools { Supported } else { Unsupported },
-            if entry.reasoning.supported {
-                Supported
-            } else {
-                Unsupported
-            },
+            support(entry.text_input),
+            support(entry.text_output),
+            support(entry.tools),
+            support(entry.reasoning.supported),
             Supported,
         ];
         for ((field, catalog_field), supported) in [
@@ -173,7 +173,8 @@ pub(crate) fn project(
         .into_iter()
         .zip(states)
         {
-            if field.state == Support::Unknown
+            if supported != Unknown
+                && field.state == Support::Unknown
                 && !matches!(
                     field.origin,
                     Some(EvidenceOrigin::Catalog { valid: false, .. })
@@ -406,13 +407,22 @@ pub(crate) fn reference_effort(
     service: &ServiceSettings,
     id: &str,
 ) -> Option<crate::model_facts::CapabilityMetadata> {
+    let reference = crate::models_dev::lookup(service.backend, id);
+    reference_effort_from(service, id, reference.as_ref().map(|entry| &entry.0))
+}
+
+pub(crate) fn reference_effort_from(
+    service: &ServiceSettings,
+    id: &str,
+    reference: Option<&crate::models_dev::ModelsDevModel>,
+) -> Option<crate::model_facts::CapabilityMetadata> {
     let context = AccessContext::new(service.backend, service.effective_url());
     let allowed = service.backend.is_google()
         || !matches!(
             context,
             AccessContext::Generic | AccessContext::Siwc | AccessContext::OpenCodeGo
         );
-    if allowed && let Some((entry, _)) = crate::models_dev::lookup(service.backend, id) {
+    if allowed && let Some(entry) = reference {
         if let Some(mut meta) = entry.reasoning.to_capability_metadata() {
             // Preserve OpenAI gpt-5.4 documented default when models.dev omits it.
             if context == AccessContext::Openai

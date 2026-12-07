@@ -15,6 +15,7 @@ pub(crate) struct CapabilityView {
     pub default_level: Option<String>,
     pub source: codebase_agent::i18n::Text,
     pub note: Option<codebase_agent::i18n::Text>,
+    pub google_thinking: Option<crate::models_dev::ReasoningCapability>,
 }
 impl CapabilityView {
     pub fn message(&self) -> codebase_agent::i18n::Message {
@@ -51,10 +52,13 @@ pub(crate) fn effective_reasoning(
     protocol: &str,
     responses_reasoning_levels: &[String],
     actual: Option<&crate::model_catalog::CatalogModel>,
+    snapshot: Option<&crate::models_dev::ModelsDevSnapshot>,
 ) -> CapabilityView {
     use crate::model_metadata::Support;
     use codebase_agent::i18n::messages;
-    let metadata = crate::model_metadata::project(service, model, actual);
+    let reference = crate::models_dev::lookup_from(snapshot, service.backend, model);
+    let metadata =
+        crate::model_metadata::project_with_reference(service, model, actual, reference.as_ref());
     let mut view = CapabilityView {
         available: metadata.thinking.state == Support::Supported,
         levels: Vec::new(),
@@ -65,9 +69,22 @@ pub(crate) fn effective_reasoning(
             metadata.thinking.source_message()
         },
         note: None,
+        google_thinking: service
+            .backend
+            .is_google()
+            .then(|| {
+                actual
+                    .and_then(|entry| entry.google_thinking.clone())
+                    .or_else(|| reference.as_ref().map(|(entry, _)| entry.reasoning.clone()))
+            })
+            .flatten(),
     };
     if view.available
-        && let Some(reference) = crate::model_metadata::reference_effort(service, model)
+        && let Some(reference) = crate::model_metadata::reference_effort_from(
+            service,
+            model,
+            reference.as_ref().map(|(entry, _)| entry),
+        )
     {
         view.levels = reference.levels;
         view.default_level = reference.default_level;
@@ -78,19 +95,28 @@ pub(crate) fn effective_reasoning(
         view.available = !effort.levels.is_empty();
         view.levels = effort.levels.clone();
         view.default_level = effort.default_level.clone();
-        view.source = messages::management_thinking_catalog().into();
+        view.source = if service.backend.is_google()
+            && actual.google_thinking.is_some()
+            && matches!(
+                actual.metadata.thinking.origin,
+                Some(crate::model_facts::EvidenceOrigin::OfficialReference { .. })
+            ) {
+            metadata.thinking.source_message()
+        } else {
+            messages::management_thinking_catalog().into()
+        };
     }
     if actual
         .is_some_and(|model| model.has_issue(crate::model_catalog::CatalogField::EffortDefault))
     {
         view.default_level = None;
     }
-    if service.backend == crate::app_config::ServiceBackend::OpencodeGo
-        && metadata.thinking.state == Support::Unsupported
-    {
+    if actual.is_some_and(|entry| entry.metadata.thinking.state == Support::Unsupported) {
         view.available = false;
         view.levels.clear();
         view.default_level = None;
+        view.google_thinking = None;
+        return view;
     }
     if service.backend == crate::app_config::ServiceBackend::DeepseekSdk
         && protocol == "responses"
@@ -154,6 +180,91 @@ pub(crate) fn effective_reasoning(
         }
     }
     view
+}
+
+impl CapabilityView {
+    /// Google Levels and budget controls are different wire contracts.
+    /// Pick and lower once; the adapter just serializes this value.
+    pub(crate) fn native_google_thinking(
+        &self,
+        policy: &codebase_agent::ReasoningPolicy,
+        max_output: u64,
+    ) -> Result<Option<codebase_agent::GeminiThinkingConfig>, ()> {
+        use codebase_agent::{GeminiThinkingConfig as Config, ReasoningPolicy as Policy};
+        if *policy == Policy::ServiceDefault {
+            return Ok(None);
+        }
+        let cap = self
+            .google_thinking
+            .as_ref()
+            .filter(|c| c.supported == Some(true))
+            .ok_or(())?;
+        let wants = |value: &str| self.levels.iter().any(|level| level == value);
+        if !cap.effort.is_empty() {
+            // GenerateContent's enum has no NONE; Off is only represented
+            // by a zero budget on a declared toggle-capable budget model.
+            return match policy {
+                Policy::Enabled {
+                    effort: Some(level),
+                } if matches!(
+                    level.as_str(),
+                    "minimal" | "low" | "medium" | "high" | "xhigh"
+                ) && wants(level)
+                    && cap.effort.contains(level) =>
+                {
+                    Ok(Some(Config::Level(level.clone())))
+                }
+                _ => Err(()),
+            };
+        }
+        if let Some(budget) = &cap.budget {
+            let ceiling = max_output.saturating_sub(1).min(i32::MAX as u64);
+            let max = budget.max.unwrap_or(ceiling).min(ceiling);
+            let min = budget.min.unwrap_or(1).max(1);
+            return match policy {
+                Policy::Off if wants("none") => Ok(Some(Config::Budget {
+                    tokens: 0,
+                    include_thoughts: false,
+                })),
+                Policy::Enabled { effort: None } => Ok(Some(Config::Budget {
+                    tokens: -1,
+                    include_thoughts: true,
+                })),
+                Policy::Enabled {
+                    effort: Some(level),
+                } if min <= max && wants(level) => {
+                    let tokens = match level.as_str() {
+                        "high" => max.div_ceil(2).max(min),
+                        "max" => max,
+                        _ => return Err(()),
+                    };
+                    Ok(Some(Config::Budget {
+                        tokens: tokens as i32,
+                        include_thoughts: true,
+                    }))
+                }
+                _ => Err(()),
+            };
+        }
+        // A boolean or a missing shape alone does not identify a Gemini field.
+        Err(())
+    }
+    pub(crate) fn google_has_controls(&self, max_output: u64) -> bool {
+        use codebase_agent::ReasoningPolicy as Policy;
+        self.levels.iter().any(|effort| {
+            self.native_google_thinking(
+                &if effort == "none" {
+                    Policy::Off
+                } else {
+                    Policy::Enabled {
+                        effort: Some(effort.clone()),
+                    }
+                },
+                max_output,
+            )
+            .is_ok()
+        })
+    }
 }
 
 /// A catalog omission is not an explicit refusal. A declared current list,
