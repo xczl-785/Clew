@@ -1338,7 +1338,7 @@ function ModelVisibilityGroup({
             </button>
           </div>
         ) : null}
-        {isCustom ? (
+        {isCustom || service.backend === "google_vertex" ? (
           <button
             type="button"
             className="secondary"

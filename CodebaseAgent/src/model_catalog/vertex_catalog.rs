@@ -51,53 +51,103 @@ impl Reference {
         location: &str,
         publisher_page: Option<&Value>,
     ) -> Result<Vec<CatalogModel>, Text> {
-        let advertised = publisher_page.map(publisher_members).transpose()?;
-        let entries = self
+        let mut seen = std::collections::HashSet::new();
+        self.models_dedup(location, publisher_page, &mut seen)
+    }
+
+    fn models_dedup(
+        &self,
+        location: &str,
+        publisher_page: Option<&Value>,
+        seen_across_pages: &mut std::collections::HashSet<String>,
+    ) -> Result<Vec<CatalogModel>, Text> {
+        let Some(page) = publisher_page else {
+            let entries = self
+                .models
+                .iter()
+                .filter(|entry| {
+                    entry
+                        .vertex_locations
+                        .iter()
+                        .any(|region| region == location)
+                })
+                .collect::<Vec<_>>();
+            let items = entries
+                .iter()
+                .map(|model| json!({"id": model.id, "display_name": model.display_name}))
+                .collect::<Vec<_>>();
+            let mut models = parse(&json!({"data": items}))?;
+            for (model, entry) in models.iter_mut().zip(entries) {
+                let source = entry.source.as_deref().unwrap_or(&self.source);
+                let official = EvidenceOrigin::OfficialReference {
+                    url: source.into(),
+                    reviewed: self.reviewed_at.as_ref().unwrap_or(&self.version).clone(),
+                };
+                model.membership_origin = Some(official.clone());
+                for field in [
+                    &mut model.metadata.gemini,
+                    &mut model.metadata.text_input,
+                    &mut model.metadata.text_output,
+                    &mut model.metadata.tools,
+                ] {
+                    *field =
+                        Evidence::new(Support::Supported, source).with_origin(official.clone());
+                }
+            }
+            return Ok(models);
+        };
+
+        let advertised = publisher_members(page)?;
+        let by_id = self
             .models
             .iter()
-            .filter(|entry| {
-                entry
-                    .vertex_locations
-                    .iter()
-                    .any(|region| region == location)
-                    && advertised
-                        .as_ref()
-                        .is_none_or(|models| models.contains(entry.id.as_str()))
-            })
-            .collect::<Vec<_>>();
-        let items = entries
+            .map(|entry| (entry.id.as_str(), entry))
+            .collect::<std::collections::HashMap<_, _>>();
+        let mut selected: Vec<(String, String, Option<&NativeModel>)> = Vec::new();
+        for id in advertised {
+            let known = by_id.get(id).copied();
+            if known.is_none() && !is_vertex_generative_gemini(id) {
+                continue;
+            }
+            if !seen_across_pages.insert(id.to_owned()) {
+                continue;
+            }
+            let display = known
+                .map(|entry| entry.display_name.clone())
+                .unwrap_or_else(|| format_gemini_display_name(id));
+            selected.push((id.to_owned(), display, known));
+        }
+        let items = selected
             .iter()
-            .map(|model| {
-                json!({
-                    "id":model.id, "display_name":model.display_name,
-                })
-            })
+            .map(|(id, display, _)| json!({"id": id, "display_name": display}))
             .collect::<Vec<_>>();
-        let mut models = parse(&json!({"data":items}))?;
-        for (model, entry) in models.iter_mut().zip(entries) {
-            let source = entry.source.as_deref().unwrap_or(&self.source);
-            let official = EvidenceOrigin::OfficialReference {
-                url: source.into(),
-                reviewed: self.reviewed_at.as_ref().unwrap_or(&self.version).clone(),
-            };
-            model.membership_origin = Some(if advertised.is_none() {
-                official.clone()
+        let mut models = parse(&json!({"data": items}))?;
+        let catalog_origin = EvidenceOrigin::Catalog {
+            path: "/publisherModels/*/name".into(),
+            valid: true,
+        };
+        for (model, (_, _, known)) in models.iter_mut().zip(selected) {
+            let (source, cap_origin) = if let Some(entry) = known {
+                let src = entry.source.as_deref().unwrap_or(&self.source);
+                (
+                    src,
+                    EvidenceOrigin::OfficialReference {
+                        url: src.into(),
+                        reviewed: self.reviewed_at.as_ref().unwrap_or(&self.version).clone(),
+                    },
+                )
             } else {
-                EvidenceOrigin::Catalog {
-                    path: "/publisherModels/*/name".into(),
-                    valid: true,
-                }
-            });
+                ("Vertex AI publisherModels", catalog_origin.clone())
+            };
+            model.membership_origin = Some(catalog_origin.clone());
             for field in [
                 &mut model.metadata.gemini,
                 &mut model.metadata.text_input,
                 &mut model.metadata.text_output,
                 &mut model.metadata.tools,
             ] {
-                *field = Evidence::new(Support::Supported, source).with_origin(official.clone());
+                *field = Evidence::new(Support::Supported, source).with_origin(cap_origin.clone());
             }
-            // Publisher listing does not supply token/modality/effort facts.
-            // Keep reference budgets and their origin independent of membership.
         }
         Ok(models)
     }
@@ -117,7 +167,40 @@ pub(crate) fn capacity(id: &str) -> Option<(u64, u64, &'static str, &'static str
     ))
 }
 
-fn publisher_members(body: &Value) -> Result<std::collections::HashSet<&str>, Text> {
+fn is_vertex_generative_gemini(id: &str) -> bool {
+    let lower = id.to_ascii_lowercase();
+    lower.starts_with("gemini-")
+        && !lower.contains("embedding")
+        && !lower.contains("-tts")
+        && !lower.contains("-live")
+        && !lower.contains("-image")
+        && !lower.contains("-robotics")
+        && !lower.contains("vision-001")
+        && !lower.contains("bisection")
+}
+
+fn format_gemini_display_name(id: &str) -> String {
+    let mut parts = Vec::new();
+    for segment in id.split('-') {
+        if segment.is_empty() {
+            continue;
+        }
+        let mut chars = segment.chars();
+        if let Some(first) = chars.next() {
+            let mut word = String::new();
+            word.extend(first.to_uppercase());
+            word.push_str(chars.as_str());
+            parts.push(word);
+        }
+    }
+    if parts.is_empty() {
+        id.to_owned()
+    } else {
+        parts.join(" ")
+    }
+}
+
+fn publisher_members(body: &Value) -> Result<Vec<&str>, Text> {
     // Protobuf JSON may omit an empty repeated field.
     let entries = match body.get("publisherModels") {
         Some(Value::Array(entries)) => entries.as_slice(),
@@ -132,7 +215,9 @@ fn publisher_members(body: &Value) -> Result<std::collections::HashSet<&str>, Te
     if entries.len() > 10000 {
         return Err(messages::catalog_too_many().into());
     }
-    Ok(entries
+    let mut seen = std::collections::HashSet::new();
+    let mut result = Vec::new();
+    for id in entries
         .iter()
         .filter(|entry| {
             !matches!(
@@ -142,8 +227,6 @@ fn publisher_members(body: &Value) -> Result<std::collections::HashSet<&str>, Te
         })
         .filter_map(|entry| {
             let name = entry["name"].as_str()?.strip_prefix(RESOURCE_PREFIX)?;
-            // Google may return a versioned PublisherModel resource. The
-            // local data only admits separately documented native aliases.
             if let Some((id, version)) = name.split_once('@') {
                 return (!version.is_empty() && version.bytes().all(|b| b.is_ascii_digit()))
                     .then_some(id);
@@ -151,7 +234,12 @@ fn publisher_members(body: &Value) -> Result<std::collections::HashSet<&str>, Te
             Some(name)
         })
         .filter(|id| crate::app_config::valid_google_resource(id))
-        .collect())
+    {
+        if seen.insert(id) {
+            result.push(id);
+        }
+    }
+    Ok(result)
 }
 
 pub(super) async fn fetch(scope: &CatalogScope) -> Result<Vec<CatalogModel>, RequestFailure> {
@@ -182,8 +270,9 @@ pub(super) async fn fetch(scope: &CatalogScope) -> Result<Vec<CatalogModel>, Req
         codebase_agent::vertex_publisher_catalog_endpoint(&route.project, &route.location)
             .ok_or_else(messages::catalog_invalid_url)?;
     let url = reqwest::Url::parse(&endpoint).map_err(|_| messages::catalog_invalid_url())?;
+    let seen = std::sync::Mutex::new(std::collections::HashSet::new());
     fetch_google_pages(url, headers, |body| {
-        source.models(&route.location, Some(body))
+        source.models_dedup(&route.location, Some(body), &mut seen.lock().unwrap())
     })
     .await
 }
@@ -262,8 +351,10 @@ mod tests {
                             {"name":"publishers/google/models/native-fixture-2"},
                             {"name":"publishers/google/models/native-fixture-3"},
                             {"name":"publishers/other/models/native-fixture-5"},
-                            {"name":"publishers/google/models/region-only"},
                             {"name":"publishers/google/models/an-embedding"},
+                            {"name":"publishers/google/models/gemini-2.5-pro"},
+                            {"name":"publishers/google/models/gemini-embedding-001"},
+                            {"name":"publishers/google/models/gemini-2.5-flash-tts"},
                         ],"nextPageToken":"page +two"}),
                         )
                     } else {
@@ -274,6 +365,7 @@ mod tests {
                                 json!({"publisherModels":[
                                     {"name":"publishers/google/models/native-fixture-4"},
                                     {"name":"publishers/google/models/native-fixture-5@001"},
+                                    {"name":"publishers/google/models/gemini-2.5-pro@001"},
                                 ]}),
                             )
                         } else {
@@ -296,17 +388,25 @@ mod tests {
                 "x-goog-user-project",
                 reqwest::header::HeaderValue::from_static("quota-project"),
             );
+            let seen = std::sync::Mutex::new(std::collections::HashSet::new());
             let result =
                 fetch_google_pages(reqwest::Url::parse(&endpoint).unwrap(), headers, |page| {
-                    snapshot.models("global", Some(page))
+                    snapshot.models_dedup("us-central1", Some(page), &mut seen.lock().unwrap())
                 })
                 .await;
             if second_status == 200 {
                 let rows = result.unwrap();
-                assert_eq!(rows.len(), 5);
-                assert_eq!(rows[4].id, "native-fixture-5");
+                assert_eq!(rows.len(), 6);
+                assert!(rows.iter().any(|row| row.id == "gemini-2.5-pro"));
+                assert!(rows.iter().any(|row| row.id == "native-fixture-5"));
+                assert!(!rows.iter().any(|row| row.id == "gemini-embedding-001"));
+                assert!(!rows.iter().any(|row| row.id == "gemini-2.5-flash-tts"));
+                assert!(!rows.iter().any(|row| row.id == "an-embedding"));
                 assert!(matches!(
-                    rows[4].membership_origin,
+                    rows.iter()
+                        .find(|row| row.id == "gemini-2.5-pro")
+                        .unwrap()
+                        .membership_origin,
                     Some(EvidenceOrigin::Catalog { .. })
                 ));
             } else {
