@@ -27,6 +27,7 @@ const state = {
   read: [],
   open: [],
   sent: [],
+  sentInputIds: [],
 };
 await page.exposeFunction("fixtureProjects", () =>
   state.removed ? [alpha] : projects,
@@ -101,6 +102,7 @@ await page.addInitScript(
       }),
       fileCandidates: async () => ({ status: "empty", items: [] }),
       childAgents: async () => ({ items: [] }),
+      messageActions: async () => [],
       onFrame: (notify) => {
         receive = notify;
         return () => {
@@ -114,7 +116,10 @@ await page.addInitScript(
           throw Error("thread_already_active");
         return { id: "writer", projectId: project, threadId: id };
       },
-      send: async (id, text) => window.recordFixture("sent", [id, text]),
+      send: async (sid, text, _skills, _permission, inputId) => {
+        await window.recordFixture("sent", [sid, text]);
+        await window.recordFixture("sentInputIds", inputId);
+      },
     };
   },
   { a: alpha.id, b: beta.id },
@@ -167,25 +172,33 @@ try {
     "PASS persistent final project + original thread/draft/queue; explicit send only; other writer protected",
   );
 
-  await page.evaluate((received) => {
-    const event = (seq, type, more = {}) =>
-      window.fixtureEmit({
-        kind: "event",
-        seq,
-        event: {
-          type,
-          thread: "beta-thread",
-          session: "main",
-          turn: 9,
-          ...more,
-        },
+  const [sentId] = state.sentInputIds;
+  assert.match(sentId, /^[a-f0-9-]{36}$/);
+  assert.equal(state.saved.pendingInputs[threadKey][0].id, sentId);
+  await page.evaluate(
+    ({ received, sentId }) => {
+      const event = (seq, type, more = {}) =>
+        window.fixtureEmit({
+          kind: "event",
+          seq,
+          event: {
+            type,
+            thread: "beta-thread",
+            session: "main",
+            turn: 9,
+            ...more,
+          },
+        });
+      event(1, "turn_started");
+      event(2, "input_recorded", { content: received, input_id: sentId });
+      event(3, "input_recorded", {
+        input_id: "a3cf00ce-320b-4551-a293-fc85bbdd3993",
+        content: "A later steer, not the first input",
       });
-    event(1, "turn_started");
-    event(2, "input_recorded", { content: received });
-    event(3, "input_recorded", {
-      content: "A later steer, not the first input",
-    });
-  }, draft);
+    },
+    { received: draft, sentId },
+  );
+  await waitSave((ui) => !ui.pendingInputs?.[threadKey]);
   const newer = "Do not overwrite what I just wrote";
   await input.fill(newer);
   await page.evaluate(() => {
@@ -213,7 +226,9 @@ try {
   await page.getByText("模型服务未接受当前认证", { exact: false }).waitFor();
   assert.equal(await page.getByText("DO-NOT-SHOW-SECRET-FIXTURE").count(), 0);
   assert.equal(await by("recall-failed-input").count(), 0);
-  assert.equal(await input.inputValue(), newer);
+  // A failed run puts still-queued text before newly typed text; its exact
+  // recorded first input must not be restored or submitted again.
+  assert.equal(await input.inputValue(), queued + "\n" + newer);
   await input.fill("");
   await by("recall-failed-input").click();
   assert.equal(await input.inputValue(), draft);
@@ -234,11 +249,10 @@ try {
   await reopen();
   await by("archived-readonly").waitFor();
   assert.equal(await input.isDisabled(), true);
-  await by("thread-beta-thread").waitFor();
-  assert.equal(
-    await by("thread-beta-thread").getAttribute("aria-current"),
-    "page",
-  );
+  // An archive can be the selected read-only view without appearing among
+  // active sidebar rows. The archives settings has its own catalog checks.
+  await page.getByText("Saved history beta-thread", { exact: true }).waitFor();
+  assert.equal(await by("thread-beta-thread").count(), 0);
   assert.equal(state.open.length, 2);
   console.log(
     "PASS archived last conversation remains readable but no write or implicit restore",
