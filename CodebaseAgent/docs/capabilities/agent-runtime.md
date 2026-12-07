@@ -29,7 +29,7 @@
   - `AR-006`、`AR-012`、`AR-015`：模型等待阈值、请求期限、重试或实时观察投递变化。
   - `AR-014`、`AR-016`：取消后 worker、运行中输入、回执与逐消息完成。
   - 协作输入、请求覆盖反馈或协调工具变更时，同时复核[subagents验证入口](subagents.md#验证入口与影响面)，避免只覆盖单Agent路径。
-- **verification**: 2026-09-29 是并行调度与恢复专项的既有记录，不覆盖后来新增全部能力；M0.5 的全库及定向执行范围见 [交付记录](../archive/2026-10-21-steer-delivery-and-experience.md)和 [TUI 验证边界](tui-conversation.md#verification-limits-and-history)。文档整理不构成重验。
+- **verification**: 2026-09-29 是并行调度与恢复专项的既有记录，不覆盖后来新增全部能力；M0.5 的全库及定向执行范围见 交付记录和 [TUI 验证边界](tui-conversation.md#verification-limits-and-history)。文档整理不构成重验。
 
 ## Entries
 
@@ -205,7 +205,7 @@ Windows 内部受限进程接入通过 `MxcExecutionAdapter` 和资源拥有型 
 - implementation: `src/agent/turn_input.rs`; `src/agent/mod.rs` — `run_turn_input`, `run_turn_steps`, `record_turn_input`
 - tests: `tests/turn_steering.rs`（工具 gate、目标拒绝、去重、极晚记录、重试快照与压缩交界）；`tests/steer_runtime_edges.rs`（回答后续跑、取消与失败）
 - test: `agent::tests::steer_submission_and_answer_receipts_follow_durable_commit_and_fail_stop`（输入/回答/终态提交失败）
-- 验证范围：库入口与 TUI 集成证据见 [M0.5 交付记录](../archive/2026-10-21-steer-delivery-and-experience.md)；客户端后续合并重提的 26 项定向测试不冒充运行时全库重验。
+- 验证范围：库入口与 TUI 集成证据见 M0.5 交付记录；客户端后续合并重提的 26 项定向测试不冒充运行时全库重验。
 
 
 ## Impact Surface

@@ -1,6 +1,6 @@
 # Subagent 协作契约
 
-本文拥有已确认的直接子方协作行为。当前能力和验证入口见[Subagent能力](../capabilities/subagents.md)，工作状态只见[STATUS](../STATUS.md)，原阶段方案与交付证据见[归档](../archive/2026-10-22-subagent-delivery.md)。参考为Codex MultiAgent V2，不要求复制内部实现。
+本文拥有已确认的直接子方协作行为。当前能力和验证入口见[Subagent能力](../capabilities/subagents.md)，工作状态只见[STATUS](../STATUS.md)，原阶段方案与交付证据见归档。参考为Codex MultiAgent V2，不要求复制内部实现。
 
 ## 身份与创建
 

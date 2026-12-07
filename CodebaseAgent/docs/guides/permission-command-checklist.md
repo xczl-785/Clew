@@ -1,6 +1,6 @@
 # 0009 受限命令试用清单
 
-用于Agent试用受限资源基线下的`run_command`，验证权限→执行→结果闭环；它是原生沙箱/进程事实的专项清单，不是全部三档审批功能的验收表，也不是已通过报告。三档切换、人工摘要/详情、Auto非模态和策略禁止的操作另见[审批指南](permission-approval.md)，当前授权规则见[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)。路径与编码的历史问题见[反馈定位](../archive/2026-10-29-command-feedback-diagnosis.md)和[兼容修复记录](../archive/2026-10-29-command-compatibility-fix.md)。
+用于Agent试用受限资源基线下的`run_command`，验证权限→执行→结果闭环；它是原生沙箱/进程事实的专项清单，不是全部三档审批功能的验收表，也不是已通过报告。三档切换、人工摘要/详情、Auto非模态和策略禁止的操作另见[审批指南](permission-approval.md)，当前授权规则见[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)。路径与编码的历史问题见反馈定位和兼容修复记录。
 
 ## 准备与记录
 
@@ -34,7 +34,7 @@
 
 范围依据为 [`metadata_paths`](../../src/permissions.rs)。每个正向保护用例使用独立夹具会话，不配置覆盖该路径的显式权限；写入失败还必须核对目标未改变。
 
-用户确认沿用当前 Codex 实测行为：缺失 readonly 路径允许首次创建和写入，已有对象只读。不增加缺失 readonly 转 deny 的额外限制；这与显式 deny 是两种不同情况，见[调查记录](../archive/2026-10-29-permission-migration-native-gap.md)。
+用户确认沿用当前 Codex 实测行为：缺失 readonly 路径允许首次创建和写入，已有对象只读。不增加缺失 readonly 转 deny 的额外限制；这与显式 deny 是两种不同情况，见调查记录。
 
 | 场景 | 宿主准备与会话时点 | 当前预期与判定 |
 | --- | --- | --- |

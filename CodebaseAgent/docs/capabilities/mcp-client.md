@@ -7,7 +7,7 @@
 - **summary**: 从受信任的 CBA 用户配置连接明确允许的 MCP 工具与资源，纳入同会话的原审批、调度和持久结果。
 - **entry_points**: `mcp.servers`、CLI `mcp`、TUI `/mcp`、桌面「设置 → MCP 服务」、`McpSession::discover`、普通根会话（含桌面使用的 `app-server --stdio`）；不是 CBA 作为 MCP 服务端。
 - **shared_with**: `agent-runtime`、`restricted-commands`、`durable-thread-recovery`、`app-server-stdio`
-- **verification**: [匿名 HTTP 实证](evidence/mcp-http.md) · [受管 STDIO 与管理入口](evidence/mcp-stdio.md) · [真实桌面验收](evidence/mcp-desktop.md) · [OAuth 分层验收](evidence/mcp-oauth.md) · [会话资源实证](evidence/mcp-resources.md) · [类型化图片](evidence/mcp-images.md)；合成服务不证明任意第三方兼容。
+- **verification**: 匿名 HTTP 实证 · 受管 STDIO 与管理入口 · 真实桌面验收 · OAuth 分层验收 · 会话资源实证 · 类型化图片；合成服务不证明任意第三方兼容。
 
 [外部工具契约](../contracts/MCP_CONTRACT.md)规定行为；[网页检索](web-retrieval.md)的固定 Parallel 客户端仍独立。
 
@@ -57,11 +57,11 @@ TUI 的 `/mcp` 分别列出保存状态和当前会话实际发布的模型工�
 
 **Evidence**:
 - `src/mcp_management.rs`、`src/mcp_cli.rs`、`src/tui/mcp_panel.rs` — 同源读取、事务和显示边界。
-- `src/mcp/probe.rs`、`src/mcp/stdio.rs` — 独立诊断、实际协议管道和本地组收尾；[实际入口核验](evidence/mcp-stdio.md)。
+- `src/mcp/probe.rs`、`src/mcp/stdio.rs` — 独立诊断、实际协议管道和本地组收尾；实际入口核验。
 
 ### MCP-005: 桌面设置是同一配置入口
 
-设置页单列「当前会话已发布的工具」：从实际连接读取当下可调用目录，不按保存配置推测、不发起连接或发现。没有当前连接则明确不可读，切会话/配置版本变化丢弃旧结果。该目录不是已经发送到当前模型采样的声明全集；Custom Chat 仍可使用固定 `call_mcp_tool` 声明和宿主 World State 中的精确目标。见[运行态证据](evidence/desktop-tui-parity-settings.md)。
+设置页单列「当前会话已发布的工具」：从实际连接读取当下可调用目录，不按保存配置推测、不发起连接或发现。没有当前连接则明确不可读，切会话/配置版本变化丢弃旧结果。该目录不是已经发送到当前模型采样的声明全集；Custom Chat 仍可使用固定 `call_mcp_tool` 声明和宿主 World State 中的精确目标。见运行态证据。
 
 从「设置 → MCP 服务」添加 STDIO 或 Streamable HTTP 服务。保存后仍停用；选中已主动登记的工作区，打开服务详情，显式检查并保存经发现的工具或按 MCP-007 开放资源，最后在列表开启。配置允许和会话内实际审批不是同一件事。诊断只说明上一次在该版本的结果，不显示成当前已连接。硬权限、传输适用范围或工作区不满足时不自动提权。
 
@@ -69,7 +69,7 @@ TUI 的 `/mcp` 分别列出保存状态和当前会话实际发布的模型工�
 
 **Evidence**:
 - `desktop/src/renderer/McpSettingsPane.tsx`、`desktop/src/main/mcp-settings.ts`、`src/desktop_data.rs` — 设置与当前共享配置的映射。
-- [桌面实际入口、同态状态与边界](evidence/mcp-desktop.md)。
+- 桌面实际入口、同态状态与边界。
 
 ### MCP-006: HTTP OAuth 显式授权
 
@@ -81,7 +81,7 @@ macOS 可对已保存的公共 HTTPS Streamable HTTP 服务主动选择 OAuth。
 
 **Evidence**:
 - `src/mcp/oauth/`、`src/mcp_auth.rs`、`src/model_runtime.rs` — 协议、保护凭据与实际会话接入。
-- [OAuth 分层验收](evidence/mcp-oauth.md) — 区分合成协议、平台接入和真实第三方认证。
+- OAuth 分层验收 — 区分合成协议、平台接入和真实第三方认证。
 
 ### MCP-007: 使用已登记服务的文本资源
 
@@ -91,7 +91,7 @@ macOS 可对已保存的公共 HTTPS Streamable HTTP 服务主动选择 OAuth。
 
 **Evidence**:
 - `src/mcp/resource.rs`、`src/tools/mcp_resources.rs` — 已声明能力、按服务隔离的目录引用、逐次审批和真实执行。
-- [会话资源的管理和数据面实证](evidence/mcp-resources.md)。
+- 会话资源的管理和数据面实证。
 
 ### MCP-008: 将 MCP 图片作为原工具结果送给已知模型
 
@@ -101,7 +101,7 @@ macOS 可对已保存的公共 HTTPS Streamable HTTP 服务主动选择 OAuth。
 
 **Evidence**:
 - `src/mcp/image.rs`、`src/agent/tool_batch.rs`、`src/model/history_projection.rs` — PNG 验证、当前轮关联及最终请求。
-- [类型化图片实证](evidence/mcp-images.md) — 真请求协议、仅文字回退及未通过第三方真实模型的边界。
+- 类型化图片实证 — 真请求协议、仅文字回退及未通过第三方真实模型的边界。
 
 ### MCP-009 根会话在下一轮刷新
 

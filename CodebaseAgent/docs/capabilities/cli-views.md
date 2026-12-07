@@ -36,7 +36,7 @@
 - `codebase-agent thread archive --id <id>` 和 `thread restore --id <id>` 只接受受管根会话的完整 ID，自动使用该会话原有的工作区绑定；不支持交给维护入口任意路径。动作不会新建会话、移动聊天日志、改变权限或中止其他进程；有写者则拒绝，无写者时重复同一操作幂等。
 - 直接 `--resume <id>` 与 `app-server --stdio --resume <id>` 均拒绝已归档会话，并提示显式恢复。TUI 也不能用过期列表绕过：取得日志写锁后、打开可写句柄或修复前再次检查归档状态。恢复后原 ID、历史和权限继续使用。只读 `thread show --state <file>` 仍可检查，不将归档当作恢复。
 
-**归档证据**：`tests/app_server_stdio.rs::archived_managed_id_is_hidden_and_never_resumes_until_explicit_restore`，真实子进程、并发写锁、隔离本机假模型及原历史字节核对；[独立原生 TUI/stdio 验收](../practice/session-lifecycle-plan.md#共享阶段验收记录)不需要真实凭据。
+**归档证据**：`tests/app_server_stdio.rs::archived_managed_id_is_hidden_and_never_resumes_until_explicit_restore`，真实子进程、并发写锁、隔离本机假模型及原历史字节核对；[独立原生 TUI/stdio 验收](../archive/plans/session-lifecycle-plan.md#共享阶段验收记录)不需要真实凭据。
 
 ### CV-008: Explicit checkpoint commands accept operator-provided summaries
 

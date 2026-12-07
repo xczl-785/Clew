@@ -26,7 +26,7 @@
   - `DTR-007`、`DTR-008`、`DTR-009`：写权、只读查看或恢复报告变化。
   - `DTR-011`、`DTR-012`：取消终态、逐消息提交及旧事件兼容变化。
   - 子来源schema、协作消息、inspect/open或写权变化时，同步复核[subagents验证入口](subagents.md#验证入口与影响面)，尤其只读发现与显式恢复的分界。
-- **verification**: 2026-10-22 write/flush/sync故障注入及失败writer修正已验证，默认并行完整回归729通过；范围与限制见[故障注入交付](../archive/2026-10-22-persistence-fault-injection.md)。此前逐消息提交证据见 DTR-012，历史全库范围见 [M0.5 交付记录](../archive/2026-10-21-steer-delivery-and-experience.md)。
+- **verification**: 2026-10-22 write/flush/sync故障注入及失败writer修正已验证，默认并行完整回归729通过；范围与限制见故障注入交付。此前逐消息提交证据见 DTR-012，历史全库范围见 M0.5 交付记录。
 
 ## Entries
 
