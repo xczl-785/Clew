@@ -103,7 +103,8 @@ import {
   watchBrowsers,
 } from "./BrowserPreview";
 import type { TurnReview } from "./TurnReview";
-import { ConversationFindBar, useConversationFind } from "./conversation-find";
+import { ConversationFindBar } from "./conversation-find";
+import { useTranscriptViewport } from "./transcript-viewport";
 import { UsagePanel } from "./UsagePanel";
 import { ManageSiwcUsage } from "./rich";
 import {
@@ -300,47 +301,6 @@ const cssTheme = (theme: ShellUI["theme"]) => {
     document.documentElement.dataset.theme = theme;
   else delete document.documentElement.dataset.theme;
 };
-type TranscriptAnchor = {
-  top: number;
-  height: number;
-  element?: HTMLElement;
-  offset?: number;
-};
-
-function transcriptSelection(box: HTMLElement) {
-  const selection = box.ownerDocument.getSelection();
-  return (
-    !!selection &&
-    !selection.isCollapsed &&
-    (box.contains(selection.anchorNode) || box.contains(selection.focusNode))
-  );
-}
-
-function captureTranscriptAnchor(box: HTMLElement): TranscriptAnchor {
-  const viewport = box.getBoundingClientRect();
-  const isVisible = (row: HTMLElement) => {
-    const bounds = row.getBoundingClientRect();
-    return bounds.bottom > viewport.top && bounds.top < viewport.bottom;
-  };
-  const match = box.querySelector<HTMLElement>(
-    '[data-conversation-find-active="true"]',
-  );
-  const element =
-    match && isVisible(match)
-      ? match
-      : Array.from(
-          box.querySelectorAll<HTMLElement>("[data-transcript-entry]"),
-        ).find(isVisible);
-  return {
-    top: box.scrollTop,
-    height: box.scrollHeight,
-    element,
-    offset: element
-      ? element.getBoundingClientRect().top - viewport.top
-      : undefined,
-  };
-}
-
 function removeQueuedLabel(position: number) {
   return translate(
     `移除第 ${position} 条待发消息`,
@@ -511,7 +471,6 @@ function Conversation({
   recoverPending?: () => void;
 }) {
   const s = useLive(v?.sid),
-    [visible, setVisible] = useState(64),
     [approving, setApproving] = useState<number[]>([]),
     [localErr, showErr] = useState(""),
     [showAllQueued, setShowAllQueued] = useState(false),
@@ -525,14 +484,9 @@ function Conversation({
     [setupNeeded, setSetupNeeded] = useState<"first" | "credential" | null>(
       null,
     );
-  const near = useRef(true),
-    sc = useRef<HTMLDivElement>(null),
-    input = useRef<HTMLTextAreaElement>(null),
+  const input = useRef<HTMLTextAreaElement>(null),
     inputRange = useRef<DraftRange | undefined>(undefined),
-    composing = useRef(false),
-    content = useRef<HTMLDivElement>(null),
-    pinnedFirst = useRef<number | null>(null),
-    beforeLoad = useRef<TranscriptAnchor | null>(null);
+    composing = useRef(false);
   useEffect(() => {
     const editor = input.current;
     if (!editor) return;
@@ -577,8 +531,6 @@ function Conversation({
     ],
     [history, currentRows],
   );
-  const normalFirst = Math.max(0, count - visible);
-  const baseFirst = Math.min(normalFirst, pinnedFirst.current ?? normalFirst);
   const state = s.asks.length
     ? "approval"
     : s.status === "closed"
@@ -661,32 +613,34 @@ function Conversation({
   const [slashDismissed, dismissSlash] = useState("");
   const [editorFocused, setEditorFocused] = useState(false);
   const candidates = slashDismissed === draft ? [] : commandCandidates(draft);
-  const find = useConversationFind(
+  useLayoutEffect(() => {
+    if (composeFocus && input.current) {
+      input.current.focus({ preventScroll: true });
+      consumeComposeFocus();
+    }
+  }, [composeFocus]);
+  const {
     sc,
-    !empty,
+    content,
+    baseFirst,
+    find,
+    older,
+    loadOlder,
+    jumpLatest,
+    onTimelineScroll,
+  } = useTranscriptViewport({
+    viewKey: v?.key,
+    empty,
+    count,
+    preview: s.preview,
+    process: s.process,
+    activePhase,
+    historyBusy,
+    hasOlderPage: v?.base?.before != null,
+    prev,
     findBlocked,
-    () => {
-      near.current = false;
-      pinnedFirst.current = baseFirst;
-    },
     prepareFind,
-  );
-  const jumpLatest = () => {
-    beforeLoad.current = null;
-    find.pinned.current = false;
-    near.current = true;
-    pinnedFirst.current = null;
-    if (sc.current) sc.current.scrollTop = sc.current.scrollHeight;
-  };
-  const older = baseFirst > 0 || v?.base?.before != null;
-  const loadOlder = () => {
-    if (historyBusy || !older) return;
-    if (sc.current) beforeLoad.current = captureTranscriptAnchor(sc.current);
-    near.current = false;
-    pinnedFirst.current = baseFirst;
-    setVisible((value) => Math.max(value + 64, count - baseFirst + 64));
-    if (baseFirst === 0) prev();
-  };
+  });
   useEffect(() => {
     if (edit && !activityItems.some((item) => item.id === edit.rowKey))
       setEdit(undefined);
@@ -838,62 +792,6 @@ function Conversation({
       </div>
     );
   };
-  useLayoutEffect(() => {
-    if (composeFocus && input.current) {
-      input.current.focus({ preventScroll: true });
-      consumeComposeFocus();
-    }
-  }, [composeFocus]);
-  useLayoutEffect(() => {
-    const box = sc.current;
-    if (!box) return;
-    const anchor = beforeLoad.current;
-    if (anchor && !historyBusy) {
-      beforeLoad.current = null;
-      const { top, height, element, offset } = anchor;
-      // The whole-height delta can include streaming appended *after* the
-      // viewport while an earlier page was loading. Use the same surviving
-      // visible entry first; retain height compensation only as fallback.
-      if (element && box.contains(element) && offset !== undefined)
-        box.scrollTop +=
-          element.getBoundingClientRect().top -
-          box.getBoundingClientRect().top -
-          offset;
-      else box.scrollTop = top + (box.scrollHeight - height);
-    } else if (near.current && !transcriptSelection(box)) {
-      box.scrollTop = box.scrollHeight;
-    }
-  }, [count, s.preview, s.process, activePhase, visible, historyBusy, v?.key]);
-  useEffect(() => {
-    const box = content.current;
-    const timeline = sc.current;
-    if (!box || !timeline) return;
-    // Markdown and the dock can resize without changing the event log.
-    const resize = new ResizeObserver(() => {
-      if (near.current && !transcriptSelection(timeline))
-        timeline.scrollTop = timeline.scrollHeight;
-    });
-    resize.observe(box);
-    resize.observe(timeline);
-    return () => resize.disconnect();
-  }, [empty]);
-  useEffect(() => {
-    const timeline = sc.current;
-    if (!timeline) return;
-    const preserveSelection = () => {
-      if (transcriptSelection(timeline)) pinnedFirst.current ??= baseFirst;
-      else if (near.current && !find.pinned.current) pinnedFirst.current = null;
-    };
-    timeline.ownerDocument.addEventListener(
-      "selectionchange",
-      preserveSelection,
-    );
-    return () =>
-      timeline.ownerDocument.removeEventListener(
-        "selectionchange",
-        preserveSelection,
-      );
-  }, [baseFirst, empty, find.pinned]);
   const mac = /mac/i.test(navigator.platform);
   const sendHint = tr(sendKeyLabel(sendKey, mac));
   const primaryFollowUp =
@@ -1242,19 +1140,7 @@ function Conversation({
             ref={sc}
             className="timeline"
             aria-label={tr("会话记录")}
-            onScroll={(e) => {
-              const a = e.currentTarget;
-              if (beforeLoad.current && historyBusy)
-                beforeLoad.current = captureTranscriptAnchor(a);
-              const atTail =
-                !find.pinned.current &&
-                a.scrollHeight - a.scrollTop - a.clientHeight < 80;
-              near.current = atTail;
-              pinnedFirst.current =
-                atTail && !transcriptSelection(a)
-                  ? null
-                  : (pinnedFirst.current ?? baseFirst);
-            }}
+            onScroll={(event) => onTimelineScroll(event.currentTarget)}
           >
             <div className="transcript" ref={content}>
               {v?.base?.forkOrigin && (
