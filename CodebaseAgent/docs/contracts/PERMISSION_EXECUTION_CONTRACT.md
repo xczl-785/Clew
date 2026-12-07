@@ -2,7 +2,7 @@
 
 本契约拥有宿主权限、三档审批与命令执行的已确认行为；当前工作与独立验证边界只看[STATUS](../STATUS.md)。仓库读取工具通过独立访问层消费同一有效权限，具体入口限制遵守[仓库契约](REPOSITORY_CONTRACT.md)。固定Codex来源、原阶段取舍与演进证据见[权限历史包](../archive/permissions/README.md)，原计划不覆盖本契约的现行语义。
 
-Windows沿用用户确认的 Codex/MXC 实测边界：启动时不存在的 readonly 目标允许首次创建并写入；启动前已存在的目标受只读限制。权限层保留只读规则，后端不额外将缺失 readonly 转成 deny，不承诺首次创建保护。显式 deny 另行生效。对照与决定见[调查记录](../archive/2026-10-29-permission-migration-native-gap.md)。
+Windows沿用用户确认的 Codex/MXC 实测边界：启动时不存在的 readonly 目标允许首次创建并写入；启动前已存在的目标受只读限制。权限层保留只读规则，后端不额外将缺失 readonly 转成 deny，不承诺首次创建保护。显式 deny 另行生效。对照与决定见调查记录。
 
 ## 权限来源与范围
 
@@ -56,4 +56,4 @@ macOS使用固定来源Codex提取的Seatbelt后端，不依赖MXC。宿主对Ma
 - 部分成功后的越界失败或取消不回滚已完成写入；恢复不自动重放旧命令。只恢复专门保存的Thread模式，不从普通历史、旧审批receipt或工具结果恢复具体动作权限。
 - 无PTY、跨应用持久后台会话、追加输入、持久授权规则或跨重启审批恢复。stdin和PTY沿后续方案安排，不因续接或通用审批宣称支持。
 
-固定版本依据与原方案差异见[历史提案](../archive/2026-10-29-permission-execution-proposal.md)，复测方法见[操作清单](../guides/permission-command-checklist.md)，已结束实践的证据与边界见[收口回顾](../archive/2026-11-02-permission-practice-closure.md)。
+固定版本依据与原方案差异见历史提案，复测方法见[操作清单](../guides/permission-command-checklist.md)，已结束实践的证据与边界见[收口回顾](../archive/2026-11-02-permission-practice-closure.md)。

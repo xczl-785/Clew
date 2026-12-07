@@ -37,4 +37,4 @@
 - 默认路径解析在不同平台采用注入环境单测；本轮实际进程、锁和存储验证在 Windows，其他平台仍需当地运行验证。
 - 修改日志字段需同时检查允许列表、数据源和核心集成敏感标记；修改路径需回归显式配置/SIWC身份/仓库只读；修改异步装配需回归旧任务迟到关联。
 
-日志 24 项、数据根 3 项及相关 CLI/核心集成已验证；该交付阶段全库回归为 652 通过、0 失败、7 忽略，不表示当前最新结果。分阶段证据与本地输出限制见[交付记录](../archive/2026-10-16-diagnostics-ui-and-chat-closure.md)。复跑入口为 `cargo test --lib logging::`、`cargo test --test logging_cli --test core_logging`；本能力文件不表示用户已经验收。
+日志 24 项、数据根 3 项及相关 CLI/核心集成已验证；该交付阶段全库回归为 652 通过、0 失败、7 忽略，不表示当前最新结果。分阶段证据与本地输出限制见交付记录。复跑入口为 `cargo test --lib logging::`、`cargo test --test logging_cli --test core_logging`；本能力文件不表示用户已经验收。

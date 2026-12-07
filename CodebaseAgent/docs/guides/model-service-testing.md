@@ -1,6 +1,6 @@
 # 本地模型接入与人工测试流程
 
-本文负责当前接入操作与人工验收步骤。当前工作见[STATUS](../STATUS.md)，字段见[`config.example.json`](../../config.example.json)，协议边界见[模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md)；已结束的真实样本和阶段结果见[验收归档](../archive/2026-10-10-model-access-closure.md#真实服务样本原文)。
+本文负责当前接入操作与人工验收步骤。当前工作见[STATUS](../STATUS.md)，字段见[`config.example.json`](../../config.example.json)，协议边界见[模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md)；已结束的真实样本和阶段结果见验收归档。
 
 ## 清理与准备
 
@@ -171,7 +171,7 @@ $manualConfig = (Resolve-Path tmp/manual-model-test/config.json).Path
 
 真实端点专项核对DeepSeek缺失思考时的请求空字段、异源可读思考的接受情况，以及SIWC混合原生/可移植工具历史；HTTP失败应保留所选模型并报告该请求失败，不自动改为其他服务。容量阈值触发压缩时，含原生历史使用明确new_context checkpoint，旧日志保留密文；纯Chat历史保持旧checkpoint语义。人工测试不要把正文、思考或凭据加入诊断输出。
 
-SIWC正文流检查：先在新建纯GPT会话验证首次及后续回复完整交付，再复测跨模型续接；附加元数据不能作为成功终态，仍需收到有效完成事件。已结束的故障与验收记录见[收束记录](../archive/2026-10-16-conversation-and-model-closure.md)。
+SIWC正文流检查：先在新建纯GPT会话验证首次及后续回复完整交付，再复测跨模型续接；附加元数据不能作为成功终态，仍需收到有效完成事件。已结束的故障与验收记录见收束记录。
 
 会话列表的搜索、改名与删除验收另见[会话操作检查](conversation-testing.md)，无需在每次模型接入验收时重复执行。
 

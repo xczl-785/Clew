@@ -1,7 +1,0 @@
-{
-  "note": "last verified package before final inline-only catalog error presentation; final deliverable is source, user requested no further packaging",
-  "files": {
-    "app.asar": "51696ba5748b6a269400d42fefde3015ff17fcc1a6ab512d3b401cb6abe990c7",
-    "bin/codebase-agent": "2a03451cb8647c3132314cfc33195e114542132a8d5b7d951cb9d34d16bcaa3c"
-  }
-}

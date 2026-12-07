@@ -4,7 +4,7 @@ Windows和Mac应用会话提供`run_command`、`poll_command`、`stop_command`�
 
 ## 命令准入
 
-Ask／Auto对普通命令直接在当前沙箱执行；已识别危险操作分别交人工／独立模型，Full Access对它们返回政策禁止。显式额外写根／联网等请求仍走资源审批，命令免审不等于无沙箱。PowerShell／POSIX常见复合与包装按有限规则分析，未知程序或无法完整解析的脚本保持完整调用fallback；可识别包装超过8层保守进入审批／Full拒绝。不提供持久前缀规则、规则绕沙箱或失败自动提权。政策原因与实际启动可在工具详情回执核对，已有会话批准不能覆盖Forbidden。当前具名验证入口见[准入证据](evidence/restricted-commands.md#命令准入与资源申请)，规则权威仍为[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)。
+Ask／Auto对普通命令直接在当前沙箱执行；已识别危险操作分别交人工／独立模型，Full Access对它们返回政策禁止。显式额外写根／联网等请求仍走资源审批，命令免审不等于无沙箱。PowerShell／POSIX常见复合与包装按有限规则分析，未知程序或无法完整解析的脚本保持完整调用fallback；可识别包装超过8层保守进入审批／Full拒绝。不提供持久前缀规则、规则绕沙箱或失败自动提权。政策原因与实际启动可在工具详情回执核对，已有会话批准不能覆盖Forbidden。当前具名验证入口见准入证据，规则权威仍为[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)。
 
 ## 使用与配置
 
@@ -36,7 +36,7 @@ Ask／Auto对普通命令直接在当前沙箱执行；已识别危险操作分�
 
 配置须位于目标工作区之外，宿主资源基线仍由配置与绑定工作区生成；模式归属和恢复以[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md#权限来源与范围)为准，不将全局新建初值或审批receipt当作已有Thread的模式来源。`/permissions`保存Thread自身选择并更新进程临时默认，退出不写全局配置；恢复已有Thread不改临时默认。`/settings` → “新对话默认权限”独立保存全局`permissions.mode`，不覆盖临时默认、空白页显式选择或已有Thread档位；Full仍需确认，保存失败不发布新值。模式切换使用同父子broker的版本化快照，旧待审请求和缓存失效，已接纳启动沿原快照运行。父会话重建后资源基线不同，先关闭旧协作组；仅同父模型切换可保留broker并更新reviewer。普通History和审批receipt不恢复具体动作授权。
 
-选档、人工审批摘要/详情、Auto工具节点审查状态及回执细分标签由[TUI权限呈现](tui-conversation.md#权限选择与审批呈现)提供，操作见[审批指南](../guides/permission-approval.md)。ToolRegistry把与执行准备同源的`PermissionRequestScope`和宿主命令风险附给显示层；这些呈现数据不产生授权，不能以脚本用途或原始扩权字段代替实际资源范围。实现与回归见[审批呈现来源](evidence/restricted-commands.md#审批呈现与执行来源)。
+选档、人工审批摘要/详情、Auto工具节点审查状态及回执细分标签由[TUI权限呈现](tui-conversation.md#权限选择与审批呈现)提供，操作见[审批指南](../guides/permission-approval.md)。ToolRegistry把与执行准备同源的`PermissionRequestScope`和宿主命令风险附给显示层；这些呈现数据不产生授权，不能以脚本用途或原始扩权字段代替实际资源范围。实现与回归见审批呈现来源。
 
 Windows 原生读取实际范围可能涵盖启动后新建的目录；“启动快照”指生成授权集合的时点，不构成新目录拒读承诺。只读、deny 与写范围分别由后端限制。只读目录不是保密目录；需要拒读时使用显式 deny。
 
@@ -48,7 +48,7 @@ Mac后端为[独立Seatbelt crate](../../crates/restricted-execution-seatbelt/RE
 
 - 仓库工具保持只读及仓库范围限制，通过 RepositoryAccess 消费与命令相同的有效权限；无命令时同样检查 deny。不再按 `.env`、key/pem 等名称独立禁读，元数据只读也允许读取。命令由平台沙箱限制进程，宿主读取由访问层落实权限，二者执行机制不同。
 - 同步输出保持每流2048字节头部；续接每次每流最多2048字节，stdout_chunk/stderr_chunk提供起止offset、available_end_offset和dropped区间，output_pending提示继续取。每层每流缓冲 64 KiB，溢出明确报告缺口；已交付字节若仍在同一保留区可按 ID 复读。退出与回收分开，停止不回滚副作用；最多保留32个身份，未取完终态不驱逐，满额需先排空输出。
-- UTF-8 初始化先于用户脚本解析，中文 ParserError 也纳入回归；末语句退出状态先保存，待对象格式化管线排空后才退出，避免命令退出0却仅有换行。截断显示省略末尾半个 UTF-8 字符，其他非法字节不隐藏。编码与截断的历史证据见[解析与截断修复](../archive/2026-10-29-parser-output-fix.md)。
+- UTF-8 初始化先于用户脚本解析，中文 ParserError 也纳入回归；末语句退出状态先保存，待对象格式化管线排空后才退出，避免命令退出0却仅有换行。截断显示省略末尾半个 UTF-8 字符，其他非法字节不隐藏。编码与截断的历史证据见解析与截断修复。
 - 取消、超时、helper 丢失沿既有执行域监管；清理未确认保留占位。恢复不重放旧命令。
 - 后端支持Windows MXC和macOS Seatbelt及同生命周期的显式无沙箱启动。支持严格Session授权复用及独立只读模型reviewer；无PTY、交互输入、持久规则或跨应用后台／审批恢复。Session替换请求停止，应用退出有界等待回收；取消续接观察不等于停止进程。独立编辑入口见[文件编辑与差异](coding-edits.md)。
 - 畸形/无法安全解析的 gitdir 指针会拒绝建立权限，而非忽略保护。deny 子树内重新开放，以及不能证明同对象的歧义大小写规则不支持。
@@ -56,9 +56,9 @@ Mac后端为[独立Seatbelt crate](../../crates/restricted-execution-seatbelt/RE
 
 ## 责任与验证入口
 
-审批控制面为`src/approvals.rs`，工具资源计划为`src/tools/approval.rs`，实际启动门禁为`src/tools/execution.rs`；模型reviewer复用Agent／Model／四只读工具，父子包装器转发授权准备。按主题定位的[实现与具名回归](evidence/restricted-commands.md)覆盖准入、资源申请、最终门禁、模式持久与呈现来源；测试入口存在不表示本轮执行，也不能代替所有Provider真实判断质量或跨平台原生验证。
+审批控制面为`src/approvals.rs`，工具资源计划为`src/tools/approval.rs`，实际启动门禁为`src/tools/execution.rs`；模型reviewer复用Agent／Model／四只读工具，父子包装器转发授权准备。按主题定位的实现与具名回归覆盖准入、资源申请、最终门禁、模式持久与呈现来源；测试入口存在不表示本轮执行，也不能代替所有Provider真实判断质量或跨平台原生验证。
 
-受限资源基线的人工/Agent试用按[0009命令测试清单](../guides/permission-command-checklist.md)记录；三档与审批交互另见[审批指南](../guides/permission-approval.md)。cwd表示与中文异常编码的历史复现见[反馈分析](../archive/2026-10-29-command-feedback-diagnosis.md)，对应修复及验证见[兼容修复记录](../archive/2026-10-29-command-compatibility-fix.md)。
+受限资源基线的人工/Agent试用按[0009命令测试清单](../guides/permission-command-checklist.md)记录；三档与审批交互另见[审批指南](../guides/permission-approval.md)。cwd表示与中文异常编码的历史复现见反馈分析，对应修复及验证见兼容修复记录。
 
 permissions负责规则，SessionFactory负责配置/继承，tools/run_command负责参数与请求，windows_powershell负责解释器/环境/UTF-8与cwd兼容。restricted_execution复用Worker；其command_sessions子模块拥有宿主身份、有界输出和续接通知，worker继续唯一持有底层Execution。内置MXC crate拥有进程及增量捕获，helper协议不变。共享执行域独占时，Skills已有目录的自动重新发现延至回收后，确保父子后续Turn协调入口可达；显式读包仍受Worker限制。
 
@@ -70,4 +70,4 @@ Mac验证入口：`cargo test --locked -p restricted-execution-seatbelt`（含�
 
 长命令回归入口：`restricted_execution::command_sessions::tests`（身份、保留上限、增量/UTF-8、停止/取消/超时/宿主丢弃、观察异常与结果容量）、`tools::execution::managed_tests::shutdown_waits_for_the_real_worker_exit`、`tests/command_skill_continuation.rs`（跨Turn、另一registry共享独占、压缩及回收后重新发现）、TUI activity两项command测试。原生`native_long_command_continuation_stop_and_incremental_output`包括125秒跨Turn、两段输出、真实停止、非零退出、活动期间读取及真实回收。
 
-现行行为归[权限执行契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)，固定版本来源与原方案差异见[历史提案](../archive/2026-10-29-permission-execution-proposal.md)，模块原生证据见[只读卷快照报告](../../crates/restricted-execution-mxc/docs/readonly-volume-snapshot.md)。当前交付进度和待用户复核项归 [STATUS](../STATUS.md)。
+现行行为归[权限执行契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)，固定版本来源与原方案差异见历史提案，模块原生证据见[只读卷快照报告](../../crates/restricted-execution-mxc/docs/readonly-volume-snapshot.md)。当前交付进度和待用户复核项归 [STATUS](../STATUS.md)。

@@ -21,4 +21,4 @@ Renderer 装配仍按窗口拥有一次事件订阅、原会话/写端映射、S
 
 V3 的刷新和截图仍属于原主进程 浏览器 Guest / 手动源会话路由。刷新依赖宿主记录的主文档 HTTP 事实，不依赖模型参数；截图不把像素发送给 renderer 或通用日志，独立的一次性 STDIO 回复跟随原调用，Rust 复用已验证的 PNG 与同轮 CallId 媒体投影。持久结果和模型实际收到的媒体是两件事；支持性由实际模型配置与现有管道判断。
 
-[可观察契约](../contracts/DESKTOP_CONTRACT.md) · [能力和验证](../capabilities/desktop-local.md) · [项目范围](../practice/cba-desktop-gui.md)
+[可观察契约](../contracts/DESKTOP_CONTRACT.md) · [能力和验证](../capabilities/desktop-local.md) · [项目范围](../archive/plans/cba-desktop-gui.md)
