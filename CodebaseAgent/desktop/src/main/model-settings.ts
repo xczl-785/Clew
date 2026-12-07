@@ -646,18 +646,6 @@ export function createModelSetupHandlers(input: {
               endpoint)
         )
           throw Error("credential_scope_changed");
-        const affected = setup.profiles.filter(
-          (profile) => profile.service === previous?.id,
-        );
-        await confirm(
-          "保存服务连接？",
-          endpoint +
-            "\n只保存连接，不发送网络请求。" +
-            (affected.length
-              ? "\n影响已有模型：" +
-                affected.map((p) => p.displayName || p.model).join("、")
-              : ""),
-        );
         let auth: RecordValue = draft.auth,
           savedSuccessfully = false;
         try {
