@@ -271,3 +271,131 @@ test("another saved provider cannot be remapped into a Vertex protected scope", 
     /credential_scope_changed/,
   );
 });
+
+for (const { label, backend, authKind, catalogSource, baseUrl } of [
+  {
+    label: "Vertex Key (models_dev)",
+    backend: "google_vertex",
+    authKind: "protected",
+    catalogSource: "models_dev",
+    baseUrl: "https://aiplatform.googleapis.com/v1/",
+  },
+  {
+    label: "Vertex ADC (vertex_publisher)",
+    backend: "google_vertex",
+    authKind: "google_adc",
+    catalogSource: "vertex_publisher",
+    baseUrl: "https://aiplatform.googleapis.com/v1/",
+  },
+  {
+    label: "GLM official (bundled_reference)",
+    backend: "glm_sdk",
+    authKind: "protected",
+    catalogSource: "bundled_reference",
+    baseUrl: "https://open.bigmodel.cn/api/paas/v4/",
+  },
+])
+  test(`${label} refresh forwards directly to backend without probe_destination`, async () => {
+    const calls = [];
+    const confirmations = [];
+    const service = {
+      id: "svc-managed-catalog",
+      backend,
+      displayName: label,
+      baseUrl,
+      authKind,
+      credentialStatus:
+        authKind === "google_adc" ? "adc_configured" : "protected_configured",
+      connected: true,
+      visible: true,
+      probeAvailable: false,
+      catalogAvailable: true,
+      catalogSource,
+    };
+    const state = {
+      version: "v1",
+      status: "configured",
+      profiles: [],
+      services: [service],
+      providers: [],
+      protectedStorage: true,
+      canRestore: false,
+      defaultProfile: null,
+      permission: "ask",
+    };
+    const handlers = createModelSetupHandlers({
+      resolveRepo: () => undefined,
+      query: async (body) => {
+        calls.push(structuredClone(body));
+        return body.op === "modelServiceAction"
+          ? { ...state, version: "v2" }
+          : state;
+      },
+      confirm: async (...args) => confirmations.push(args),
+      requestProtectedSecret: async () => {
+        throw Error("refresh must not request secrets");
+      },
+      protectedSupported: true,
+    });
+    const updated = await handlers.modelServiceAction(undefined, "v1", {
+      serviceId: service.id,
+      action: "refresh",
+    });
+    assert.equal(updated.version, "v2");
+    assert.equal(confirmations.length, 0);
+    assert.deepEqual(
+      calls.map((c) => c.op),
+      ["modelSettings", "modelServiceAction"],
+    );
+    assert.equal(calls[1].action, "refresh");
+    assert.equal(calls[1].serviceId, service.id);
+  });
+
+for (const catalogSource of ["endpoint", undefined])
+  test(`endpoint refresh still rejects unsafe baseUrl with probe_destination (catalogSource=${String(catalogSource)})`, async () => {
+    const calls = [];
+    const service = {
+      id: "svc-unsafe-endpoint",
+      backend: "custom",
+      displayName: "Unsafe",
+      baseUrl: "https://api.example.com/v1?bad=1",
+      authKind: "none",
+      connected: true,
+      visible: true,
+      probeAvailable: false,
+      catalogAvailable: true,
+      ...(catalogSource ? { catalogSource } : {}),
+    };
+    const state = {
+      version: "v1",
+      status: "configured",
+      profiles: [],
+      services: [service],
+      providers: [],
+      protectedStorage: true,
+      canRestore: false,
+      defaultProfile: null,
+      permission: "ask",
+    };
+    const handlers = createModelSetupHandlers({
+      resolveRepo: () => undefined,
+      query: async (body) => {
+        calls.push(structuredClone(body));
+        return state;
+      },
+      confirm: async () => {},
+      requestProtectedSecret: async () => "",
+      protectedSupported: true,
+    });
+    await assert.rejects(
+      handlers.modelServiceAction(undefined, "v1", {
+        serviceId: service.id,
+        action: "refresh",
+      }),
+      /probe_destination/,
+    );
+    assert.deepEqual(
+      calls.map((c) => c.op),
+      ["modelSettings"],
+    );
+  });
