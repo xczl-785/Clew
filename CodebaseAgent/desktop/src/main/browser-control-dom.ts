@@ -11,6 +11,13 @@ export type BrowserControlAction =
   | { action: "type"; reference: number; text: string }
   | { action: "set_range"; reference: number; value: number }
   | { action: "select_option"; reference: number; index: number }
+  | {
+      action: "canvas_wheel";
+      reference: number;
+      x: number;
+      y: number;
+      delta_y: number;
+    }
   | { action: "scroll"; direction: "up" | "down" };
 type ProgramCall =
   | { kind: "clear" | "invalidate"; token: string }
@@ -290,7 +297,8 @@ function browserProgram(input: ProgramCall) {
     publicPage &&
     (action.action === "type" ||
       action.action === "set_range" ||
-      action.action === "select_option")
+      action.action === "select_option" ||
+      action.action === "canvas_wheel")
   )
     return { status: "public_read_only" };
 
@@ -371,6 +379,9 @@ function browserProgram(input: ProgramCall) {
       if (!options.length) return null;
       optionsLimited = el.options.length > 12;
       role = "combobox";
+    } else if (el instanceof HTMLCanvasElement) {
+      if (secretField(el)) return null;
+      role = "canvas";
     } else if (el instanceof HTMLButtonElement) {
       // Do not treat submitting/resetting a form as an ordinary widget action.
       if (el.form && el.type !== "button") return null;
@@ -398,7 +409,9 @@ function browserProgram(input: ProgramCall) {
               .map((label) => visibleText(label, 80))
               .join(" ") ||
             (el.getAttribute("placeholder") ?? "")
-          : visibleText(el, 100)),
+          : el instanceof HTMLCanvasElement
+            ? el.getAttribute("title") || "Canvas"
+            : visibleText(el, 100)),
       100,
     );
     if (!label || disallowedLabel(label)) return null;
@@ -495,7 +508,7 @@ function browserProgram(input: ProgramCall) {
       if (!(next instanceof Element)) continue;
       if (
         controls.length < 24 &&
-        next.matches("button,a[href],input,select,summary,[role=button]")
+        next.matches("button,a[href],input,select,canvas,summary,[role=button]")
       ) {
         const found = control(next, true);
         if (found) {
@@ -567,6 +580,35 @@ function browserProgram(input: ProgramCall) {
     identity.href !== ref.href
   )
     return { status: "stale_reference" };
+  if (action.action === "canvas_wheel") {
+    if (!(element instanceof HTMLCanvasElement) || identity.role !== "canvas")
+      return { status: "unsupported_target" };
+    const bounds = element.getBoundingClientRect();
+    const point = {
+      x: bounds.left + bounds.width * action.x,
+      y: bounds.top + bounds.height * action.y,
+    };
+    if (document.elementFromPoint(point.x, point.y) !== element)
+      return { status: "target_obscured" };
+    if (input.kind === "check") return { status: "ready" };
+    current.refs.clear();
+    if (input.visible) paintPointer(point);
+    // One wheel event scoped to the observed element. No trusted user gesture,
+    // focus, pointer press or default workbench/document scroll.
+    element.dispatchEvent(
+      new WheelEvent("wheel", {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        view: window,
+        clientX: point.x,
+        clientY: point.y,
+        deltaY: action.delta_y,
+        deltaMode: 0,
+      }),
+    );
+    return { status: "action_issued", observation_required: true };
+  }
   const point = inView(element, true);
   if (!point) return { status: "target_obscured" };
   let valueControl: (() => void) | undefined;

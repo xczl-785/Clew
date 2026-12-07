@@ -168,6 +168,32 @@ function parsedAction(raw: unknown): RequestedAction | undefined {
       };
   }
   if (
+    raw.action === "canvas_wheel" &&
+    keys.length === 5 &&
+    "reference" in raw &&
+    positiveRef(raw.reference) &&
+    "x" in raw &&
+    typeof raw.x === "number" &&
+    raw.x >= 0 &&
+    raw.x < 1 &&
+    "y" in raw &&
+    typeof raw.y === "number" &&
+    raw.y >= 0 &&
+    raw.y < 1 &&
+    "delta_y" in raw &&
+    typeof raw.delta_y === "number" &&
+    Number.isInteger(raw.delta_y) &&
+    raw.delta_y !== 0 &&
+    Math.abs(raw.delta_y) <= 600
+  )
+    return {
+      action: "canvas_wheel",
+      reference: raw.reference,
+      x: raw.x,
+      y: raw.y,
+      delta_y: raw.delta_y,
+    };
+  if (
     raw.action === "scroll" &&
     keys.length === 2 &&
     "direction" in raw &&
@@ -869,7 +895,7 @@ function boundedResult(
       if (!entry || typeof entry !== "object") return [];
       const e = entry as Record<string, unknown>;
       if (
-        !["button", "link", "textbox", "slider", "combobox"].includes(
+        !["button", "link", "textbox", "slider", "combobox", "canvas"].includes(
           String(e.role),
         ) ||
         typeof e.label !== "string" ||

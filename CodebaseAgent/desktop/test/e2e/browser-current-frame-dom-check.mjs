@@ -186,6 +186,45 @@ try {
   console.log(
     "PASS native range/select DOM semantics: numeric bounds, equal raw options, exact action, readback, stale identity and public read-only",
   );
+  await open(`<canvas aria-label="Orbit view" style="display:block;width:240px;height:160px"></canvas>
+    <button>Other control</button><output>Initial camera</output><script>
+    document.querySelector("canvas").addEventListener("wheel",e=>{
+      document.querySelector("output").textContent = "Zoom "+e.deltaY+" @ "+e.clientX+","+e.clientY;
+    });
+    </script>`);
+  const canvas = (await scan()).find((item) => item.role === "canvas");
+  assert(canvas, "interactive Canvas was not observed");
+  const zoom = {
+    action: "canvas_wheel",
+    reference: canvas.reference,
+    x: 0.25,
+    y: 0.25,
+    delta_y: -60,
+  };
+  assert.equal((await action("check", zoom)).status, "ready");
+  assert.equal(await page.locator("output").textContent(), "Initial camera");
+  assert.equal((await action("perform", zoom)).status, "action_issued");
+  assert.equal(await page.locator("output").textContent(), "Zoom -60 @ 68,48");
+  const occluded = (await scan()).find((item) => item.role === "canvas");
+  await page.evaluate(() => {
+    const overlay = document.createElement("div");
+    overlay.style.cssText =
+      "position:absolute;left:38px;top:16px;width:62px;height:68px;z-index:2";
+    document.body.append(overlay);
+  });
+  assert.equal(
+    (await action("perform", { ...zoom, reference: occluded.reference }))
+      .status,
+    "target_obscured",
+  );
+  assert.equal(
+    (await action("perform", zoom, "public")).status,
+    "public_read_only",
+  );
+  assert.equal(await page.locator("output").textContent(), "Zoom -60 @ 68,48");
+  console.log(
+    "PASS bounded Canvas wheel dispatch, exact point hit-testing, scoped readback and public read-only",
+  );
 } finally {
   await browser.close();
 }

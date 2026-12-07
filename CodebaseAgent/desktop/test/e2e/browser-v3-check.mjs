@@ -57,12 +57,15 @@ const guest = createServer(async (req, res) => {
       <label>Timeline <input type="range" min="0" max="100" step=".5" value="0"></label>
       <label>Camera <select><option value="same">Top</option>
         <option value="same">Side</option><option disabled>Hidden</option></select></label>
-      <output>Initial settings</output><script>
+      <canvas aria-label="Orbit view" style="display:block;width:240px;height:160px"></canvas>
+      <output>Initial settings</output><p id="zoom">Camera is still</p><script>
       const state = () => document.querySelector("output").textContent =
         "Frame " + document.querySelector("input").value + ", View " +
         document.querySelector("select").selectedOptions[0].label;
       document.querySelector("input").addEventListener("input", state);
       document.querySelector("select").addEventListener("change", state);
+      document.querySelector("canvas").addEventListener("wheel", e =>
+        document.querySelector("#zoom").textContent = "Camera wheel delta " + e.deltaY);
       </script>`);
     return;
   }
@@ -351,7 +354,20 @@ const widgets = add("QA 让时间轴到 25.5，查看侧视状态", [
       r.controls.find((item) => item.role === "combobox").options[1].selected,
       true,
     );
+    const canvas = r.controls.find((item) => item.role === "canvas");
+    return control({
+      action: "canvas_wheel",
+      reference: canvas.reference,
+      x: 0.25,
+      y: 0.25,
+      delta_y: -36,
+    });
   },
+  (ctx, r) => {
+    assert.equal(r.status, "action_issued");
+    return control({ action: "observe", tab: ctx.tab });
+  },
+  (_ctx, r) => assert(r.visible.includes("Camera wheel delta -36")),
 ]);
 const failed = add("QA V3 fail " + origin, [
   open("/failed"),
