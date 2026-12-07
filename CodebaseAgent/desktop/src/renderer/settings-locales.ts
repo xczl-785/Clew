@@ -252,7 +252,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "Could not update the model catalog.",
     "模型目錄更新失敗。",
   ],
-  思考选项: ["Reasoning options", "思考選項"],
   使用自动预算: ["Use automatic budget", "使用自動預算"],
   "与 TUI 一致，按该服务的可信模型容量采用自动上下文与压缩阈值；不发送模型请求。":
     [

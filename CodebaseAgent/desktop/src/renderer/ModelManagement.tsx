@@ -13,7 +13,6 @@ import {
   accountCredentialProblem,
   launchableCredential,
 } from "../model-credential";
-import { reasoningLabel, reasoningOptions } from "./composer-reasoning";
 import { Dialog } from "./parts";
 import { ProtectedKeyField } from "./ProtectedKeyField";
 import { ManageSiwcUsage } from "./rich";
@@ -1358,9 +1357,6 @@ function ModelVisibilityGroup({
         {profiles.length ? (
           <ul>
             {profiles.map((profile) => {
-              const levels = reasoningOptions(profile)
-                .filter((value) => value !== "service_default")
-                .map(reasoningLabel);
               const label = profile.displayName || profile.model;
               return (
                 <li
@@ -1368,15 +1364,7 @@ function ModelVisibilityGroup({
                   data-testid="model-setup-row"
                   data-profile={profile.id}
                 >
-                  <div>
-                    <span title={profile.model}>{label}</span>
-                    {levels.length ? (
-                      <small className="model-visibility-effort">
-                        {st("思考选项") + " "}
-                        {levels.join(" / ")}
-                      </small>
-                    ) : null}
-                  </div>
+                  <span title={profile.model}>{label}</span>
                   <div className="model-row-actions">
                     {!isCustom && (
                       <button

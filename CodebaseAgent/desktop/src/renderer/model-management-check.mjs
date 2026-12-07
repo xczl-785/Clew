@@ -397,6 +397,14 @@ try {
   await form.waitFor({ state: "hidden" });
   await showSegment("模型");
   await by("model-setup-row").waitFor();
+  assert.equal(
+    await management.locator(".model-visibility-effort").count(),
+    0,
+  );
+  assert.equal(
+    await management.getByText("思考选项", { exact: false }).count(),
+    0,
+  );
   let seen = await stats();
   assert.equal(seen.save[0].pid, "fixture");
   assert.equal(seen.save[0].draft.baseUrl, "http://127.0.0.1:29119/v1");

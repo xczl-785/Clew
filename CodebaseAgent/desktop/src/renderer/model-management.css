@@ -221,10 +221,6 @@
   font-size: 12px;
   white-space: nowrap;
 }
-.model-management .model-visibility-effort {
-  display: block;
-  color: var(--model-muted);
-}
 .model-management .model-visibility-switch {
   position: relative;
   flex: none;

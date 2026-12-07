@@ -298,8 +298,10 @@ try {
   const visibility = page.getByRole("switch", {
     name: "在模型选择中显示 Fixture Model",
   });
-  assert(
-    await page.getByText("思考选项 高 / 最高", { exact: true }).isVisible(),
+  assert.equal(await page.locator(".model-visibility-effort").count(), 0);
+  assert.equal(
+    await page.getByText("思考选项", { exact: false }).count(),
+    0,
   );
   await visibility.click();
   await settled();
