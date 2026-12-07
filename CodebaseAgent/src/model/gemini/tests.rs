@@ -190,7 +190,7 @@ fn routes_reject_url_escape_and_use_global_vertex_host() {
     };
     assert_eq!(
         c.endpoint().unwrap(),
-        "https://aiplatform.googleapis.com/v1/projects/project-1/locations/global/publishers/google/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+        "https://aiplatform.googleapis.com/v1beta1/projects/project-1/locations/global/publishers/google/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
     );
     for name in [
         "../private",
@@ -555,7 +555,7 @@ async fn vertex_uses_same_native_codec_and_retains_full_adc_headers() {
         project: "resource-project".into(),
         location: "us-central1".into(),
     };
-    assert!(cfg.endpoint().unwrap().starts_with("https://us-central1-aiplatform.googleapis.com/v1/projects/resource-project/locations/us-central1/"));
+    assert!(cfg.endpoint().unwrap().starts_with("https://us-central1-aiplatform.googleapis.com/v1beta1/projects/resource-project/locations/us-central1/"));
     assert!(GeminiModel::developer(cfg.clone(), "not-vertex-auth").is_err());
     let mut model = GeminiModel::new(cfg, Arc::new(VertexHeaders))
         .unwrap()
@@ -735,7 +735,7 @@ async fn vertex_key_uses_global_publisher_stream_no_oauth_or_fallback() {
     let fixed = renewed.wire.endpoint().unwrap();
     assert_eq!(
         fixed,
-        "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+        "https://aiplatform.googleapis.com/v1beta1/publishers/google/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
     );
     let suffix = fixed
         .strip_prefix("https://aiplatform.googleapis.com")
@@ -852,7 +852,7 @@ fn vertex_adc_routes_keep_project_and_location_on_official_global_regional_and_m
         assert_eq!(
             cfg.endpoint().unwrap(),
             format!(
-                "https://{host}/v1/projects/fixture-project/locations/{location}/publishers/google/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+                "https://{host}/v1beta1/projects/fixture-project/locations/{location}/publishers/google/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
             )
         );
     }
@@ -893,7 +893,7 @@ async fn google_catalog_choices_send_text_on_each_native_route() {
             GeminiRoute::VertexApiKey,
             vertex_key_id,
             "https://aiplatform.googleapis.com",
-            "/v1/publishers/google/models/",
+            "/v1beta1/publishers/google/models/",
             Some("test-vertex-key"),
         ),
         (
@@ -903,7 +903,7 @@ async fn google_catalog_choices_send_text_on_each_native_route() {
             },
             "gemini-3.5-flash-lite",
             "https://aiplatform.eu.rep.googleapis.com",
-            "/v1/projects/resource-project/locations/eu/publishers/google/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse",
+            "/v1beta1/projects/resource-project/locations/eu/publishers/google/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse",
             None,
         ),
     ] {

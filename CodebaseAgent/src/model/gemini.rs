@@ -176,13 +176,13 @@ impl GeminiModelConfig {
                 self.model_name
             ),
             GeminiRoute::VertexApiKey => format!(
-                "{VERTEX_BASE_URL}publishers/google/models/{}:streamGenerateContent?alt=sse",
+                "https://aiplatform.googleapis.com/v1beta1/publishers/google/models/{}:streamGenerateContent?alt=sse",
                 self.model_name
             ),
             GeminiRoute::Vertex { project, location } => {
                 let host = vertex_host(location);
                 format!(
-                    "https://{host}/v1/projects/{project}/locations/{location}/publishers/google/models/{}:streamGenerateContent?alt=sse",
+                    "https://{host}/v1beta1/projects/{project}/locations/{location}/publishers/google/models/{}:streamGenerateContent?alt=sse",
                     self.model_name
                 )
             }
