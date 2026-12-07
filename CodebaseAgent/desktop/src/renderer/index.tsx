@@ -109,6 +109,7 @@ import { ManageSiwcUsage } from "./rich";
 import { Epochs } from "./thread-catalog";
 import { useActiveThreadCatalog } from "./active-thread-catalog";
 import { createShellUIPersistence } from "./shell-ui-persistence";
+import { createDeliveryCoordinator } from "./delivery-coordinator";
 import {
   frame,
   runtimeStatusLabel,
@@ -149,7 +150,6 @@ import {
   withQueue,
   type DesktopQueueItem,
   reserveInput,
-  recordInput,
   recoverDelivery,
   recoverAfterRestart,
   cancelledSteer,
@@ -2584,25 +2584,6 @@ function App() {
   const compactInFlight = useRef(new Set<string>());
   const compactQueued = useRef(new Map<string, string>());
   const ackCompact = useRef<(sid: string) => void>(() => {});
-  const deliveryWaiting = useRef(new Set<string>());
-  // The recovery copy for an active manual Start is not an abandoned input.
-  // A command ACK still does not settle it; only input_recorded does.
-  // Keep the display exclusion local to this window and exact input/writer.
-  const manualStarts = useRef(new Map<string, string>());
-  const isManualStart = (item: { id: string; sessionId: string }) =>
-    manualStarts.current.get(item.id) === item.sessionId;
-  const clearManualStarts = (sid: string) => {
-    let cleared = false;
-    for (const [id, source] of manualStarts.current) {
-      if (source !== sid) continue;
-      manualStarts.current.delete(id);
-      cleared = true;
-    }
-    if (cleared) revision((value) => value + 1);
-  };
-  const deliveryTerminal = useRef(
-    new Map<string, { success: boolean; cancelled: boolean }>(),
-  );
   const [uiPersistence] = useState(() =>
     createShellUIPersistence(
       () => uiCurrent.current,
@@ -2618,6 +2599,30 @@ function App() {
     uiPersistence.scheduleDraftSave();
   };
   const persistDelivery = uiPersistence.persistBeforeDelivery;
+  const [inputDelivery] = useState(() =>
+    createDeliveryCoordinator({
+      read: () => uiCurrent.current,
+      update: setLocal,
+      persistReceipt: () =>
+        void persistDelivery().catch((error) => fail(apiError(error))),
+      attachSteeredSkills: (sid, input) =>
+        steeredSkills.current.set(sid, [
+          ...(steeredSkills.current.get(sid) ?? []),
+          input,
+        ]),
+      recordImages: (sid, inputId) => imageDrafts.record(sid, inputId),
+      holdQueueOnTerminal: (sid) => {
+        armed.current.delete(sid);
+        queueDue.current.delete(sid);
+        holdQueueOnTerminal.current.add(sid);
+      },
+    }),
+  );
+  const isManualStart = inputDelivery.isManualStart;
+  const clearManualStarts = (sid: string) => {
+    if (inputDelivery.clearManualStarts(sid)) revision((value) => value + 1);
+  };
+
   useEffect(() => {
     if (!hydrated) return;
     const next =
@@ -3043,74 +3048,8 @@ function App() {
           f.event.task_kind === "compact"
         )
           ackCompact.current(id);
-        if (
-          f.kind === "event" &&
-          f.seq > prev &&
-          f.event.type === "input_recorded" &&
-          f.event.input_id
-        ) {
-          const recorded = Object.values(uiCurrent.current.pendingInputs ?? {})
-            .flat()
-            .find(
-              (item) => item.sessionId === id && item.id === f.event.input_id,
-            );
-          if (recorded?.isSteer && recorded.skills?.length)
-            steeredSkills.current.set(id, [
-              ...(steeredSkills.current.get(id) ?? []),
-              recorded,
-            ]);
-          if (manualStarts.current.get(f.event.input_id) === id)
-            manualStarts.current.delete(f.event.input_id);
-          imageDrafts.record(id, f.event.input_id!);
-          setLocal((state) => recordInput(state, id, f.event.input_id!));
-          void persistDelivery().catch((error) => fail(apiError(error)));
-        }
-        if (f.kind === "event" && f.seq > prev) {
-          const event = f.event;
-          const matched = Object.entries(
-            uiCurrent.current.queuedSteers ?? {},
-          ).find(
-            ([, claim]) =>
-              claim.connection === id &&
-              claim.thread === event.thread &&
-              claim.session === event.session &&
-              claim.turn === event.turn,
-          );
-          if (matched) {
-            const [key, claim] = matched;
-            if (
-              event.type === "input_recorded" &&
-              event.input_id === claim.id
-            ) {
-              const queued = queueItems(uiCurrent.current, key).find(
-                (item) => item.id === claim.id,
-              );
-              if (queued?.skills?.length)
-                steeredSkills.current.set(id, [
-                  ...(steeredSkills.current.get(id) ?? []),
-                  queued,
-                ]);
-              setLocal((state) =>
-                settleQueueSteer(state, key, claim, "recorded"),
-              );
-              void persistDelivery().catch((error) => fail(apiError(error)));
-            } else if (
-              ["turn_completed", "turn_cancelled", "turn_failed"].includes(
-                event.type,
-              )
-            ) {
-              // This scoped durable terminal is ordered after all input receipts.
-              // No receipt for this claim is now a definite non-delivery.
-              armed.current.delete(id);
-              queueDue.current.delete(id);
-              holdQueueOnTerminal.current.add(id);
-              setLocal((state) =>
-                settleQueueSteer(state, key, claim, "not_recorded"),
-              );
-              void persistDelivery().catch((error) => fail(apiError(error)));
-            }
-          }
-        }
+        if (f.kind === "event" && f.seq > prev)
+          inputDelivery.acceptDurableEvent(id, f.event);
         if (!old.thread && next.thread) {
           const v = Object.values(viewRefs.current).find((v) => v.sid === id);
           if (v && !v.tid) {
@@ -3871,7 +3810,7 @@ function App() {
       !!(
         origin.sid &&
         (queueLocks.current.has(origin.sid) ||
-          deliveryWaiting.current.has(origin.sid))
+          inputDelivery.isWaiting(origin.sid))
       ) ||
       pendingSentEdit(project.id, threadId) ||
       archiveJobs.current.has(byThread(project.id, threadId)) ||
@@ -4084,8 +4023,7 @@ function App() {
         if (input.isSteer)
           put(sid, previewSteer(live(sid), l.turn!, inputId, text));
         const imageKeys = hasImages ? imageDrafts.reserve(k, sid, inputId) : [];
-        if (!input.isSteer) manualStarts.current.set(inputId, sid);
-        deliveryWaiting.current.add(sid);
+        inputDelivery.beginAttempt(sid, input.isSteer ? undefined : inputId);
         try {
           await persistDelivery();
           if (input.isSteer)
@@ -4109,15 +4047,13 @@ function App() {
           if (skills?.length && !input.isSteer)
             submittedSkills.current.set(sid, { text, skills });
         } catch (error) {
-          if (!input.isSteer) manualStarts.current.delete(inputId);
+          if (!input.isSteer) inputDelivery.forgetManualStart(sid, inputId);
           imageDrafts.failed(sid, inputId);
           if (input.isSteer) put(sid, removePendingSteer(live(sid), inputId));
           setLocal((state) => recoverDelivery(state, sid, undefined, inputId));
           throw error;
         } finally {
-          deliveryWaiting.current.delete(sid);
-          const terminal = deliveryTerminal.current.get(sid);
-          deliveryTerminal.current.delete(sid);
+          const terminal = inputDelivery.finishAttempt(sid);
           if (terminal !== undefined)
             onTerminal.current(sid, terminal.success, terminal.cancelled);
         }
@@ -4278,7 +4214,7 @@ function App() {
     queueLocks.current.add(sid);
     revision((x) => x + 1);
     const inputId = first.id;
-    deliveryWaiting.current.add(sid);
+    inputDelivery.beginAttempt(sid);
     try {
       if (first.kind !== "compact")
         setLocal((state) =>
@@ -4318,10 +4254,8 @@ function App() {
       setLocal((state) => recoverDelivery(state, sid, key));
       fail(apiError(e));
     } finally {
-      deliveryWaiting.current.delete(sid);
+      const terminal = inputDelivery.finishAttempt(sid);
       queueLocks.current.delete(sid);
-      const terminal = deliveryTerminal.current.get(sid);
-      deliveryTerminal.current.delete(sid);
       if (terminal !== undefined)
         onTerminal.current(sid, terminal.success, terminal.cancelled);
       revision((x) => x + 1);
@@ -4361,7 +4295,7 @@ function App() {
       state.stopping ||
       commandClaims.current.has(sid) ||
       queueLocks.current.has(sid) ||
-      deliveryWaiting.current.has(sid) ||
+      inputDelivery.isWaiting(sid) ||
       cancelRequested.current.has(sid) ||
       pendingSentEdit(owner.pid, state.thread) ||
       (key &&
@@ -4391,10 +4325,7 @@ function App() {
   };
   onTerminal.current = (sid, success, cancelled = false) => {
     if (cancelled) display.cancel(sid);
-    if (deliveryWaiting.current.has(sid)) {
-      deliveryTerminal.current.set(sid, { success, cancelled });
-      return;
-    }
+    if (inputDelivery.bufferTerminal(sid, success, cancelled)) return;
     clearManualStarts(sid);
     imageDrafts.failed(sid); // Only still-unrecorded image input is retained for a deliberate retry.
     if (live(sid).failureKind !== "skills") steeredSkills.current.delete(sid);
