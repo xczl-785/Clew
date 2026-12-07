@@ -153,16 +153,24 @@ impl ModelMemory {
         if model.backend() != crate::app_config::ServiceBackend::OpenaiSdk {
             return None;
         }
-        let record = self.catalogs.get(&model.service_id)?;
-        if record.scope != self.catalog_scope(source, &model.service_id, &scope) {
-            return None;
-        }
-        record
-            .models
-            .iter()
-            .find(|entry| entry.id == model.model)?
+        self.catalog_model_for_scope(source, model, scope)?
             .metadata
             .image_input
+    }
+
+    pub(crate) fn catalog_model_for_scope(
+        &self,
+        source: &Path,
+        model: &ResolvedModel,
+        scope: &CatalogScope,
+    ) -> Option<&CatalogModel> {
+        let record = self.catalogs.get(&model.service_id)?;
+        if record.scope != self.catalog_scope(source, &model.service_id, scope) {
+            return None;
+        }
+        let mut matches = record.models.iter().filter(|entry| entry.id == model.model);
+        let selected = matches.next()?;
+        matches.next().is_none().then_some(selected)
     }
 
     pub fn catalog_scope(&self, source: &Path, service: &str, scope: &CatalogScope) -> String {

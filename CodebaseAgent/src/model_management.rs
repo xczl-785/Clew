@@ -1982,113 +1982,13 @@ impl ModelManagement {
         profile: &ProfileSettings,
         actual: Option<&crate::model_catalog::CatalogModel>,
     ) -> CapabilityView {
-        use crate::model_metadata::Support;
-        let model = &profile.model;
-        let metadata = crate::model_metadata::project(service, model, actual);
-        let mut view = CapabilityView {
-            available: metadata.thinking.state == Support::Supported,
-            levels: Vec::new(),
-            default_level: None,
-            source: if metadata.thinking.source.is_empty() {
-                messages::management_thinking_unknown().into()
-            } else {
-                metadata.thinking.source_message()
-            },
-            note: None,
-        };
-        if view.available
-            && let Some(reference) = crate::model_metadata::reference_effort(service, model)
-        {
-            view.levels = reference.levels;
-            view.default_level = reference.default_level;
-        }
-        if let Some(actual) = actual
-            && let Some(effort) = &actual.effort
-        {
-            view.available = !effort.levels.is_empty();
-            view.levels = effort.levels.clone();
-            view.default_level = effort.default_level.clone();
-            view.source = messages::management_thinking_catalog().into();
-        }
-        if actual
-            .is_some_and(|model| model.has_issue(crate::model_catalog::CatalogField::EffortDefault))
-        {
-            view.default_level = None;
-        }
-        if service.backend == crate::app_config::ServiceBackend::OpencodeGo
-            && metadata.thinking.state == Support::Unsupported
-        {
-            view.available = false;
-            view.levels.clear();
-            view.default_level = None;
-        }
-        if service.backend == crate::app_config::ServiceBackend::DeepseekSdk
-            && profile.protocol == "responses"
-            && view.available
-        {
-            view.levels
-                .retain(|level| matches!(level.as_str(), "none" | "low" | "high" | "max"));
-            if crate::access_diagnostics::AccessContext::new(
-                service.backend,
-                service.effective_url(),
-            ) == crate::access_diagnostics::AccessContext::Deepseek
-                && !view.levels.iter().any(|level| level == "none")
-            {
-                view.levels.insert(0, "none".to_owned());
-            }
-            if view
-                .default_level
-                .as_ref()
-                .is_some_and(|level| !view.levels.contains(level))
-            {
-                view.default_level = None;
-            }
-        }
-        if profile.protocol == "responses"
-            && matches!(
-                service.backend,
-                crate::app_config::ServiceBackend::MimoApiSdk
-                    | crate::app_config::ServiceBackend::MimoTokenPlanSdk
-            )
-        {
-            // MiMo accepts non-none efforts as the same on switch, not strengths.
-            view.levels.clear();
-            view.default_level = None;
-        }
-        if service.backend == crate::app_config::ServiceBackend::Custom
-            && profile.protocol == "responses"
-        {
-            // The Responses wire contract is explicit; a Chat dialect is irrelevant.
-            view.available = metadata.thinking.state != Support::Unsupported;
-            if actual
-                .and_then(|model| model.effort.as_ref())
-                .is_none_or(|effort| effort.levels.is_empty())
-                && !profile.responses_reasoning_levels.is_empty()
-            {
-                view.levels = profile.responses_reasoning_levels.clone();
-                view.default_level = None;
-                view.source = messages::management_thinking_responses_declared().into();
-                view.available = true;
-            }
-            if view.levels.is_empty() && view.available {
-                view.note = Some(messages::management_thinking_responses_unverified().into());
-            }
-        } else if service.backend == crate::app_config::ServiceBackend::Custom {
-            let declaration = service.reasoning.as_ref();
-            if let Some(declaration) = declaration {
-                view.available = true;
-                view.levels = declaration.supported_levels.clone();
-                view.default_level = None;
-                view.source =
-                    messages::management_thinking_declared(format!("{:?}", declaration.dialect))
-                        .into();
-            } else {
-                // Metadata does not supply the custom wire dialect needed for execution.
-                view.available = false;
-                view.source = messages::management_thinking_custom_unknown().into();
-            }
-        }
-        view
+        crate::model_capabilities::effective_reasoning(
+            service,
+            &profile.model,
+            &profile.protocol,
+            &profile.responses_reasoning_levels,
+            actual,
+        )
     }
     pub fn set_permission_default(
         &mut self,

@@ -1674,6 +1674,178 @@ fn explicit_sdk_catalog_populates_real_profiles_and_keeps_them_on_empty_failure_
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn catalog_effort_refresh_is_seen_by_next_stdio_turn_without_sending_obsolete_effort() {
+    use codebase_agent::app_server_client::{
+        Client,
+        wire::{Command as Wire, Frame, VERSION},
+    };
+    use std::{
+        io::{BufRead, BufReader, Read},
+        net::TcpListener,
+        time::Duration,
+    };
+    let c = Case::new();
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap();
+    let env = [("CBA_CAPABILITY_KEY", "synthetic-key")];
+    let (wire_tx, wire_rx) = std::sync::mpsc::channel();
+    let (finish_tx, finish_rx) = std::sync::mpsc::channel::<()>();
+    let remote = std::thread::spawn(move || {
+        server.set_nonblocking(true).unwrap();
+        let mut gets = 0;
+        loop {
+            let (mut socket, _) = match server.accept() {
+                Ok(pair) => pair,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    match finish_rx.recv_timeout(Duration::from_millis(10)) {
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                        _ => break,
+                    }
+                }
+                Err(e) => panic!("{e}"),
+            };
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(&socket);
+            let mut first = String::new();
+            reader.read_line(&mut first).unwrap();
+            let mut len = 0;
+            loop {
+                let mut line = String::new();
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':')
+                    && name.eq_ignore_ascii_case("content-length")
+                {
+                    len = value.trim().parse().unwrap();
+                }
+            }
+            let (kind, body) = if first.starts_with("GET /v1/models ") {
+                let level = if gets == 0 { "low" } else { "high" };
+                gets += 1;
+                (
+                    "application/json",
+                    json!({"data":[{"id":"deepseek-flash",
+                    "effort":{"supported_levels":[level],"default_level":level}}]})
+                    .to_string(),
+                )
+            } else {
+                assert!(first.starts_with("POST /v1/chat/completions "), "{first}");
+                let mut bytes = vec![0; len];
+                reader.read_exact(&mut bytes).unwrap();
+                let body: Value = serde_json::from_slice(&bytes).unwrap();
+                let _ = wire_tx.send(body);
+                let delta = json!({"id":"fixture","object":"chat.completion.chunk","created":1,
+                    "model":"deepseek-flash","choices":[{"index":0,"delta":{"role":"assistant",
+                    "reasoning_content":"fixture rationale","content":"fixture answer"},"finish_reason":"stop"}]});
+                (
+                    "text/event-stream",
+                    format!("data: {delta}\n\ndata: [DONE]\n\n"),
+                )
+            };
+            drop(reader);
+            write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        }
+        gets
+    });
+    let empty = c.call(json!({"op":"modelSettings"}), true);
+    let saved = c.call_with_env(
+        json!({"op":"saveModelService","version":empty["version"],"draft":{
+        "backend":"deepseek_sdk","auth":{"kind":"environment","variable":env[0].0}}}),
+        true,
+        &env,
+    );
+    let service = saved["savedServiceId"].as_str().unwrap();
+    let mut raw: Value = serde_json::from_slice(&fs::read(c.root.config_path()).unwrap()).unwrap();
+    raw["models"]["services"][service]["base_url"] = json!(format!("http://{address}/v1"));
+    fs::write(c.root.config_path(), raw.to_string()).unwrap();
+    let refresh = |base: &Value| {
+        c.call_with_env(
+            json!({"op":"modelServiceAction",
+        "version":base["version"],"serviceId":service,"action":"refresh"}),
+            true,
+            &env,
+        )
+    };
+    let ready = c.call_with_env(json!({"op":"modelSettings"}), true, &env);
+    let first = refresh(&ready);
+    let profile = first["profiles"][0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        first["profiles"][0]["reasoningLevels"],
+        json!(["none", "low"])
+    );
+    let mut command = tokio::process::Command::from(c.command());
+    command
+        .envs(env)
+        .args(["app-server", "--stdio", "--profile", &profile, "--repo"])
+        .arg(&c.repo)
+        .kill_on_drop(true);
+    let mut client = Client::spawn(command, 32).unwrap();
+    client
+        .request(Wire::HelloIdentity { version: VERSION })
+        .await
+        .unwrap();
+    client
+        .request(Wire::SelectModel {
+            profile,
+            revision: first["version"].as_str().unwrap().into(),
+            reasoning: Some(codebase_agent::ReasoningPolicy::Enabled {
+                effort: Some("low".into()),
+            }),
+        })
+        .await
+        .unwrap();
+    async fn sample(client: &mut Client, input: &str) -> Value {
+        client
+            .request(Wire::Start {
+                input_id: input.into(),
+                text: input.into(),
+                skills: vec![],
+                desktop_user: false,
+            })
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                if let Some(Frame::Event { event, .. }) = client.next_event().await
+                    && event["type"] == "turn_result"
+                {
+                    break event;
+                }
+            }
+        })
+        .await
+        .unwrap()
+    }
+    let initial = sample(&mut client, "initial catalog").await;
+    let initial_wire = wire_rx.try_recv().ok();
+    let updated = refresh(&first);
+    assert_eq!(
+        updated["profiles"][0]["reasoningLevels"],
+        json!(["none", "high"])
+    );
+    let after_refresh = sample(&mut client, "new catalog").await;
+    let unexpected_wire = wire_rx
+        .try_recv()
+        .ok()
+        .map(|x| x["reasoning_effort"].clone());
+    client.request(Wire::Close).await.unwrap();
+    client.close().await.unwrap();
+    finish_tx.send(()).unwrap();
+    assert_eq!(remote.join().unwrap(), 2);
+    assert_eq!(initial["outcome"], "completed", "{initial}");
+    assert_eq!(initial_wire.unwrap()["reasoning_effort"], "low");
+    assert_eq!(
+        unexpected_wire, None,
+        "outdated explicit effort must not reach the provider"
+    );
+    assert_eq!(after_refresh["outcome"], "failed", "{after_refresh}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn same_sdk_endpoint_and_slug_keep_catalog_sampling_and_detach_scoped_to_instance() {
     use codebase_agent::app_server_client::{
         Client,

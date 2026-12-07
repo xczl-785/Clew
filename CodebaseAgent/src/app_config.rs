@@ -422,6 +422,7 @@ pub(crate) struct ResolvedModel {
     protocol: codebase_agent::ModelProtocol,
     pub reasoning: codebase_agent::ReasoningPolicy,
     pub(crate) configured_reasoning: codebase_agent::ReasoningPolicy,
+    responses_reasoning_levels: Vec<String>,
     service: ServiceSettings,
     pub context_window_tokens: u64,
     pub max_output_tokens: u64,
@@ -432,7 +433,7 @@ pub(crate) struct ResolvedModel {
     wait_notice_seconds: u64,
     request_deadline_seconds: u64,
     accounts_root: Option<std::path::PathBuf>,
-    image_source: Option<std::path::PathBuf>,
+    config_source: Option<std::path::PathBuf>,
     image_prepared: bool,
     image_input: Option<codebase_agent::ImageInputFormats>,
 }
@@ -440,7 +441,7 @@ pub(crate) struct ResolvedModel {
 impl ResolvedModel {
     pub(crate) fn with_config_source(mut self, source: &std::path::Path) -> Self {
         self.accounts_root = Some(crate::siwc_management::accounts_root(source));
-        self.image_source = Some(source.to_owned());
+        self.config_source = Some(source.to_owned());
         self
     }
     fn image_input_with_auth(
@@ -450,7 +451,7 @@ impl ResolvedModel {
         if self.backend() != ServiceBackend::OpenaiSdk {
             return None;
         }
-        let source = self.image_source.as_ref()?;
+        let source = self.config_source.as_ref()?;
         let memory = crate::config_store::ConfigStore::new(source, None)
             .ok()?
             .desktop_model_memory()?;
@@ -463,6 +464,23 @@ impl ResolvedModel {
             vertex: None,
         };
         memory.image_input_for_scope(source, self, &scope)
+    }
+    fn scoped_catalog_model(
+        &self,
+        credentials: &impl crate::credentials::CredentialStore,
+    ) -> Option<crate::model_catalog::CatalogModel> {
+        let store =
+            crate::config_store::ConfigStore::new(self.config_source.as_ref()?, None).ok()?;
+        let memory = store.desktop_model_memory()?;
+        let scope = crate::model_catalog::CatalogScope::of_at(
+            &self.service,
+            credentials,
+            crate::siwc_management::accounts_root(store.path()),
+        )
+        .ok()?;
+        memory
+            .catalog_model_for_scope(store.path(), self, &scope)
+            .cloned()
     }
     pub(crate) fn with_prepared_image_input(
         mut self,
@@ -614,6 +632,36 @@ impl ResolvedModel {
         &self,
         credentials: &impl crate::credentials::CredentialStore,
     ) -> Result<codebase_agent::ProductionModelConfig, Text> {
+        if matches!(
+            self.reasoning,
+            codebase_agent::ReasoningPolicy::Enabled { .. }
+        ) {
+            let actual = self.scoped_catalog_model(credentials);
+            let protocol = match self.protocol {
+                codebase_agent::ModelProtocol::ChatCompletions => "chat_completions",
+                codebase_agent::ModelProtocol::Responses => "responses",
+                codebase_agent::ModelProtocol::GeminiGenerateContent => "gemini_generate_content",
+            };
+            let capability = crate::model_capabilities::effective_reasoning(
+                &self.service,
+                &self.model,
+                protocol,
+                &self.responses_reasoning_levels,
+                actual.as_ref(),
+            );
+            // Refresh may have invalidated a previously valid explicit pick.
+            // Keep the ordinary setup-failure/draft path; do not send another effort.
+            if !crate::model_capabilities::admits_reasoning(
+                &capability,
+                actual.as_ref(),
+                &self.reasoning,
+            ) {
+                return Err(messages::config_profile_error(
+                    "Selected reasoning effort is no longer supported; reselect an available effort",
+                    &self.profile_name,
+                ).into());
+            }
+        }
         if self.backend() == ServiceBackend::ChatgptSiwc {
             let Authentication::SiwcAccount { registration } = &self.service.auth else {
                 return Err(messages::config_account_registration().into());
@@ -1301,6 +1349,7 @@ impl AppConfig {
                 service: self.models.services[&profile.service].clone(),
                 reasoning: profile.reasoning.clone(),
                 configured_reasoning: profile.reasoning.clone(),
+                responses_reasoning_levels: profile.responses_reasoning_levels.clone(),
                 context_window_tokens: profile.context_window_tokens,
                 max_output_tokens: profile.max_output_tokens,
                 output_reserve_tokens: profile.output_reserve_tokens,
@@ -1310,7 +1359,7 @@ impl AppConfig {
                 wait_notice_seconds: profile.wait_notice_seconds,
                 request_deadline_seconds: profile.request_deadline_seconds,
                 accounts_root: None,
-                image_source: None,
+                config_source: None,
                 image_input: None,
                 image_prepared: false,
             });

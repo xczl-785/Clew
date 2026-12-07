@@ -42,6 +42,140 @@ impl CapabilityView {
         )
     }
 }
+
+/// The same selected route and exact model facts drive both selectors and
+/// execution. This function never discovers, changes, or upgrades a service.
+pub(crate) fn effective_reasoning(
+    service: &crate::app_config::ServiceSettings,
+    model: &str,
+    protocol: &str,
+    responses_reasoning_levels: &[String],
+    actual: Option<&crate::model_catalog::CatalogModel>,
+) -> CapabilityView {
+    use crate::model_metadata::Support;
+    use codebase_agent::i18n::messages;
+    let metadata = crate::model_metadata::project(service, model, actual);
+    let mut view = CapabilityView {
+        available: metadata.thinking.state == Support::Supported,
+        levels: Vec::new(),
+        default_level: None,
+        source: if metadata.thinking.source.is_empty() {
+            messages::management_thinking_unknown().into()
+        } else {
+            metadata.thinking.source_message()
+        },
+        note: None,
+    };
+    if view.available
+        && let Some(reference) = crate::model_metadata::reference_effort(service, model)
+    {
+        view.levels = reference.levels;
+        view.default_level = reference.default_level;
+    }
+    if let Some(actual) = actual
+        && let Some(effort) = &actual.effort
+    {
+        view.available = !effort.levels.is_empty();
+        view.levels = effort.levels.clone();
+        view.default_level = effort.default_level.clone();
+        view.source = messages::management_thinking_catalog().into();
+    }
+    if actual
+        .is_some_and(|model| model.has_issue(crate::model_catalog::CatalogField::EffortDefault))
+    {
+        view.default_level = None;
+    }
+    if service.backend == crate::app_config::ServiceBackend::OpencodeGo
+        && metadata.thinking.state == Support::Unsupported
+    {
+        view.available = false;
+        view.levels.clear();
+        view.default_level = None;
+    }
+    if service.backend == crate::app_config::ServiceBackend::DeepseekSdk
+        && protocol == "responses"
+        && view.available
+    {
+        view.levels
+            .retain(|level| matches!(level.as_str(), "none" | "low" | "high" | "max"));
+        if crate::access_diagnostics::AccessContext::new(service.backend, service.effective_url())
+            == crate::access_diagnostics::AccessContext::Deepseek
+            && !view.levels.iter().any(|level| level == "none")
+        {
+            view.levels.insert(0, "none".to_owned());
+        }
+        if view
+            .default_level
+            .as_ref()
+            .is_some_and(|level| !view.levels.contains(level))
+        {
+            view.default_level = None;
+        }
+    }
+    if protocol == "responses"
+        && matches!(
+            service.backend,
+            crate::app_config::ServiceBackend::MimoApiSdk
+                | crate::app_config::ServiceBackend::MimoTokenPlanSdk
+        )
+    {
+        // MiMo accepts non-none efforts as the same on switch, not strengths.
+        view.levels.clear();
+        view.default_level = None;
+    }
+    if service.backend == crate::app_config::ServiceBackend::Custom && protocol == "responses" {
+        // The Responses wire contract is explicit; a Chat dialect is irrelevant.
+        view.available = metadata.thinking.state != Support::Unsupported;
+        if actual
+            .and_then(|model| model.effort.as_ref())
+            .is_none_or(|effort| effort.levels.is_empty())
+            && !responses_reasoning_levels.is_empty()
+        {
+            view.levels = responses_reasoning_levels.to_vec();
+            view.default_level = None;
+            view.source = messages::management_thinking_responses_declared().into();
+            view.available = true;
+        }
+        if view.levels.is_empty() && view.available {
+            view.note = Some(messages::management_thinking_responses_unverified().into());
+        }
+    } else if service.backend == crate::app_config::ServiceBackend::Custom {
+        let declaration = service.reasoning.as_ref();
+        if let Some(declaration) = declaration {
+            view.available = true;
+            view.levels = declaration.supported_levels.clone();
+            view.default_level = None;
+            view.source =
+                messages::management_thinking_declared(format!("{:?}", declaration.dialect)).into();
+        } else {
+            // Metadata does not supply the custom wire dialect needed for execution.
+            view.available = false;
+            view.source = messages::management_thinking_custom_unknown().into();
+        }
+    }
+    view
+}
+
+/// A catalog omission is not an explicit refusal. A declared current list,
+/// however, cannot be interpreted as a request to send obsolete settings.
+pub(crate) fn admits_reasoning(
+    capability: &CapabilityView,
+    actual: Option<&crate::model_catalog::CatalogModel>,
+    policy: &codebase_agent::ReasoningPolicy,
+) -> bool {
+    use codebase_agent::ReasoningPolicy;
+    let ReasoningPolicy::Enabled { effort } = policy else {
+        return true;
+    };
+    if actual.is_some_and(|row| {
+        row.metadata.thinking.state == crate::model_metadata::Support::Unsupported
+    }) {
+        return false;
+    }
+    effort
+        .as_ref()
+        .is_none_or(|effort| capability.levels.is_empty() || capability.levels.contains(effort))
+}
 #[cfg(test)]
 pub(crate) fn parse(body: &Value, model: &str) -> Result<CapabilityMetadata, String> {
     let item = body["data"]
