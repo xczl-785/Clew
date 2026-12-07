@@ -5,6 +5,8 @@ pub mod app_server_client;
 pub mod application_settings;
 pub mod approvals;
 pub mod collaboration_input;
+pub mod command_activity;
+
 mod compaction;
 mod conversation_catalog;
 pub mod desktop_display;

@@ -1,6 +1,16 @@
 import type { Entry, MessageAction } from "../shared";
 import { positiveSequence, sameEditInput } from "../edit-input-facts.ts";
-import type { PatchDetails, ToolActivity } from "../transcript-facts";
+import {
+  commandFact,
+  commandKey,
+  projectCommands,
+  disconnectedCommands,
+} from "./command-activity.ts";
+import type {
+  CommandActivity,
+  PatchDetails,
+  ToolActivity,
+} from "../transcript-facts";
 import {
   activityHintLabel,
   type ActivityHint,
@@ -68,6 +78,8 @@ export type Live = {
   turn: number | null;
   status: "idle" | "running" | "finishing" | "closed";
   messages: Item[];
+  commandActivities: Record<string, CommandActivity>;
+  commandResumeReady: boolean;
   steerPlacements: SteerPlacement[];
   preview: string;
   process: string;
@@ -95,6 +107,8 @@ export const initial = (): Live => ({
   turn: null,
   status: "idle",
   messages: [],
+  commandActivities: {},
+  commandResumeReady: false,
   steerPlacements: [],
   preview: "",
   process: "",
@@ -368,6 +382,20 @@ export function fromWire(s: Live, input: unknown): Live {
     return {
       ...s,
       status: "closed",
+      commandResumeReady: false,
+      messages: disconnectedCommands(s.messages),
+      commandActivities: Object.fromEntries(
+        Object.entries(s.commandActivities).map(([k, c]) => [
+          k,
+          c.resources_reclaimed
+            ? c
+            : {
+                ...c,
+                state: "unknown" as const,
+                continuation: "notify" as const,
+              },
+        ]),
+      ),
       stopping: false,
       steerPlacements: committedSteers(s),
       activityHint: null,
@@ -489,6 +517,26 @@ export function fromWire(s: Live, input: unknown): Live {
     ],
   });
   switch (t) {
+    case "command_activity": {
+      const fact = commandFact(e);
+      if (
+        !seq ||
+        !fact ||
+        (next.observedModel && fact.session !== next.observedModel.session)
+      )
+        return next;
+      const old = next.commandActivities[commandKey(fact)];
+      if (old?.resources_reclaimed && !fact.resources_reclaimed) return next;
+      const commandActivities = {
+        ...next.commandActivities,
+        [commandKey(fact)]: fact,
+      };
+      return {
+        ...next,
+        commandActivities,
+        messages: projectCommands(next.messages, commandActivities),
+      };
+    }
     case "edit_committed":
       // Rust appends the replacement before issuing this barrier and emits
       // the replacement turn's normal events after it. Drop only the old
@@ -522,6 +570,7 @@ export function fromWire(s: Live, input: unknown): Live {
       return {
         ...next,
         status: "running",
+        commandResumeReady: false,
         stopping: false,
         taskKind:
           e.task_kind === "compact" || e.task_kind === "regular"
@@ -826,9 +875,44 @@ export function fromWire(s: Live, input: unknown): Live {
         detail: txt(e.content),
         error: !!(e.is_error ?? e.error),
       };
+      let commandActivities = next.commandActivities;
+      // The bounded observation returned by run_command is not process completion.
+      // Only a host activity fact can promise automatic continuation.
+      if (
+        messages[ix].text === "run_command" &&
+        !messages[ix].activity?.command
+      ) {
+        try {
+          const output = JSON.parse(txt(e.content));
+          if (
+            output.status === "running" &&
+            typeof output.process_id === "string"
+          ) {
+            const fact = commandFact({
+              thread: e.thread,
+              session: e.session,
+              source_turn: turn,
+              source_step: e.step,
+              source_call_id: e.call,
+              process_id: output.process_id,
+              state: "running",
+              exit_code: null,
+              stop_reason: null,
+              resources_reclaimed: false,
+              continuation: "notify",
+            });
+            if (fact)
+              commandActivities = {
+                ...commandActivities,
+                [commandKey(fact)]: fact,
+              };
+          }
+        } catch {}
+      }
       return {
         ...next,
-        messages,
+        commandActivities,
+        messages: projectCommands(messages, commandActivities),
         // A matching observed tool output tells us to reread the shared
         // catalog, never to infer that a child exists or is still executing.
         childCatalogRevision: changesChildCatalog(messages[ix].text)
@@ -842,6 +926,7 @@ export function fromWire(s: Live, input: unknown): Live {
       return {
         ...next,
         status: "idle",
+        commandResumeReady: false,
         stopping: false,
         steerPlacements: committedSteers(s),
         activityHint: null,
@@ -878,6 +963,7 @@ export function fromWire(s: Live, input: unknown): Live {
         ...next,
         messages,
         status: "idle",
+        commandResumeReady: e.outcome === "completed",
         stopping: false,
         steerPlacements: committedSteers(s),
         activityHint: null,

@@ -6,6 +6,30 @@ export function toolStatusLabel(
   a: ToolActivity,
   t: Translate = chinese,
 ): string {
+  const c = a.command;
+  if (c) {
+    if (c.state === "running")
+      return c.continuation === "resume"
+        ? t(
+            "后台运行中 · 完成后继续",
+            "Running in background · Will continue when done",
+            "背景執行中 · 完成後繼續",
+          )
+        : t("后台运行中", "Running in background", "背景執行中");
+    if (c.state === "stopping")
+      return t("正在停止命令", "Stopping command", "正在停止命令");
+    if (c.state === "unknown")
+      return t("命令状态未知", "Command state unknown", "命令狀態未知");
+    if (c.stop_reason === "cancelled") return t("已停止", "Stopped", "已停止");
+    if (c.stop_reason === "timed_out") return t("命令已超时", "Command timed out", "命令已逾時");
+    if (c.stop_reason === "helper_lost") return t("命令监控中断", "Command monitoring interrupted", "命令監控中斷");
+    if (c.exit_code !== null && c.exit_code !== 0)
+      return t(
+        `失败 · 退出码 ${c.exit_code}`,
+        `Failed · Exit code ${c.exit_code}`,
+        `失敗 · 退出碼 ${c.exit_code}`,
+      );
+  }
   const failure = a.approval?.failure ?? a.approval?.decision;
   if (failure === "timed_out")
     return t("审查超时", "Review timed out", "審查逾時");
@@ -271,6 +295,7 @@ export function activityMustStayVisible(item: {
   if (item.kind !== "tool") return false;
   if (
     item.error ||
+    item.activity?.command ||
     (item.activity &&
       [
         "failure",
@@ -295,6 +320,13 @@ export function toolPresentation(
   t: Translate = chinese,
 ) {
   const labels: Record<string, [string, string, string]> = {
+    wait_command: [
+      "等待命令结束",
+      "Wait for command completion",
+      "等待命令結束",
+    ],
+    poll_command: ["读取命令进展", "Read command progress", "讀取命令進展"],
+    stop_command: ["停止命令", "Stop command", "停止命令"],
     run_command: ["运行命令", "Run command", "執行命令"],
     read_file: ["读取文件", "Read file", "讀取檔案"],
     list_files: ["列出文件", "List files", "列出檔案"],

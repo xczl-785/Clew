@@ -14,6 +14,7 @@ type Turn = {
   started: boolean;
   sealed: boolean;
   completed: boolean;
+  automatic?: boolean;
 };
 type Binding<Window> = {
   projectId: string;
@@ -184,6 +185,8 @@ export class BackgroundNotifications<Peer, Window> {
         if (turn <= binding.lastTurn) return;
         this.beginTurn(binding, thread, session, turn, true);
       }
+      if (binding.turn)
+        binding.turn.automatic = event.trigger === "command_completion";
       binding.arm = undefined;
       return;
     }
@@ -199,7 +202,10 @@ export class BackgroundNotifications<Peer, Window> {
       )
         return;
       const success =
-        active.started && active.completed && event.outcome === "completed";
+        !active.automatic &&
+        active.started &&
+        active.completed &&
+        event.outcome === "completed";
       this.endTurn(binding);
       if (success) this.present(binding);
       return;

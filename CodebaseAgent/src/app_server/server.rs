@@ -680,6 +680,7 @@ where
     // client happens to issue the next Start.
     let mut title_eligible = false;
     let mut workbench = false;
+    let mut coordinates_user_queue = false;
     let mut pending_edit: Option<AdmittedEdit> = None;
     let mut check = tokio::time::interval(Duration::from_millis(15));
     check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -716,13 +717,48 @@ where
             }
             continue;
         }
+        let activity = port.as_ref().and_then(SessionPort::command_activity_handle);
+        let generation = activity.as_ref().map(|handle| handle.activity());
+        if transport.initialized
+            && let Some(current) = port.as_mut()
+        {
+            // The single writer, not a transport listener, reconciles the
+            // worker facts, even when no model is active.
+            let _ = current.reconcile_command_activity();
+            while let Some(Some(event)) = current.observations().next().now_or_never() {
+                if let Some((body, _)) = project(&transport, event, current.turn_model().as_ref()) {
+                    transport.enqueue_required(body).await?;
+                }
+            }
+        }
+        let auto = transport.initialized
+            && !coordinates_user_queue
+            && port.as_mut().is_some_and(SessionPort::has_command_followup);
         let request = tokio::select! {
+            biased;
+            incoming = transport.command() => incoming?,
+            _ = std::future::ready(()), if auto => {
+                let result = active(&mut transport, port.as_mut().unwrap(),
+                    TurnRequest::CommandCompletion, &mut approvals,
+                    lifecycle.collaboration_view()).await?;
+                match result {
+                    ActiveEnd::Closed => return Ok(()),
+                    ActiveEnd::Finished { edit, .. } => pending_edit = edit,
+                }
+                continue;
+            }
+            _ = async {
+                if let (Some(handle), Some(generation)) = (activity.as_ref(),generation) {
+                    handle.changed(generation).await
+                } else {
+                    std::future::pending::<()>().await
+                }
+            }, if transport.initialized => continue,
             _ = check.tick(), if transport.initialized && port.is_some() => {
                 let approval = port.as_ref().and_then(SessionPort::approvals);
                 publish_approvals(&transport, approval.as_ref(), &mut approvals)?;
                 continue;
             }
-            incoming = transport.command() => incoming?,
         };
         let Some(request) = request else {
             return Ok(());
@@ -732,6 +768,7 @@ where
                 if !transport.initialized && version == wire::VERSION =>
             {
                 let metadata_only = matches!(request.command, Command::HelloIdentity { .. });
+                coordinates_user_queue = metadata_only;
                 transport.initialized = true;
                 let restored = port.as_mut().and_then(SessionPort::take_initial_view);
                 title_eligible = crate::conversation_title::eligible(restored.as_ref());
@@ -789,6 +826,27 @@ where
             } => {
                 let result = transport.files.poll(query, include_ignored);
                 transport.response(request.id, result)?;
+            }
+            Command::ResumeCommandCompletion { session } => {
+                let ready = coordinates_user_queue
+                    && port.as_mut().is_some_and(|current| {
+                        current.command_session_id() == session && current.has_command_followup()
+                    });
+                transport.response(request.id, Ok(json!({"accepted":ready})))?;
+                if ready {
+                    match active(
+                        &mut transport,
+                        port.as_mut().unwrap(),
+                        TurnRequest::CommandCompletion,
+                        &mut approvals,
+                        lifecycle.collaboration_view(),
+                    )
+                    .await?
+                    {
+                        ActiveEnd::Closed => return Ok(()),
+                        ActiveEnd::Finished { edit, .. } => pending_edit = edit,
+                    }
+                }
             }
             Command::Ping => transport.response(request.id, Ok(json!({"busy":false})))?,
             observation @ (Command::EditInput { .. }
@@ -1168,6 +1226,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
         _ => None,
     };
     let supports_images = port.supports_user_images();
+    let command_completion = matches!(request, TurnRequest::CommandCompletion);
     let (turn, events, steer, _) = port.start(request);
     let mut turn = Box::pin(turn);
     let mut check = tokio::time::interval(Duration::from_millis(15));
@@ -1185,6 +1244,11 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
     // from provider output, renderer navigation or the browser's contents.
     let manual_input = display.as_ref().and_then(|(owner, _)| owner.manual_input());
     let tagged = |mut body: Value| {
+        if command_completion
+            && matches!(body["type"].as_str(), Some("turn_started" | "turn_result"))
+        {
+            body["trigger"] = json!("command_completion");
+        }
         if let Some(id) = manual_input.as_ref()
             && matches!(
                 body["type"].as_str(),
@@ -1250,6 +1314,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                 let result = match request.command {
                     Command::FileCandidates {query,..} => Ok(json!({"items":[],"status":if query.is_empty(){"empty"}else{"deferred"}})),
                     Command::Ping => Ok(json!({"busy":true})),
+                    Command::ResumeCommandCompletion { .. } => Ok(json!({"accepted":false})) ,
                     Command::ForkPoints => {
                         transport.start_fork(request.id, fork_handle.clone(), ForkRequest::Points)?;
                         continue;
@@ -1698,6 +1763,9 @@ fn event_data(
 ) -> Projection {
     use Projection::{Preview, Required};
     match event {
+        RunObservation::CommandActivity { activity } => {
+            Required(super::activity::command_activity(&activity))
+        }
         RunObservation::ContentSnapshot { scope, text } => {
             Preview(json!({"type":"preview","turn":scope.turn_id.value(),"text":text}))
         }
@@ -2027,6 +2095,7 @@ fn snapshot_item(item: codebase_agent::RestoredConversationEntry) -> Value {
         Interrupted => json!({"type":"interrupted"}),
         CompactionBoundary { .. } => json!({"type":"compaction"}),
         CollaborationMessage(_) => json!({"type":"collaboration"}),
+        CommandActivity(activity) => super::activity::command_activity(&activity),
         ToolCalls { count } => json!({"type":"tool_calls","count":count}),
         ToolOutput { is_error } => json!({"type":"tool_output","is_error":is_error}),
         ToolCall(_) => json!({"type":"tool_call"}),

@@ -214,6 +214,9 @@ fn event_names(path: &Path) -> Result<Vec<String>, String> {
 
 fn history_entry_json(entry: &HistoryEntry) -> Value {
     match entry {
+        HistoryEntry::CommandCompletions(commands) => {
+            json!({"kind":"command_completions","count":commands.len()})
+        }
         HistoryEntry::WorldState(_) => json!({ "kind": "world_state" }),
         HistoryEntry::SkillContext(context) => {
             json!({"kind":"skill_context","content":context.model_content()})

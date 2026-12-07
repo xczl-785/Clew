@@ -64,7 +64,13 @@ export type EditInputCommit = {
 };
 export type Entry = {
   id: string;
-  kind: "user" | "assistant" | "tool" | "status" | "subagent_feedback";
+  kind:
+    | "user"
+    | "assistant"
+    | "tool"
+    | "status"
+    | "subagent_feedback"
+    | "command_activity";
   text: string;
   feedback?: SubagentFeedbackKind | null;
   detail?: string;
@@ -984,6 +990,10 @@ export interface DesktopAPI {
     skills?: DesktopSkillReference[],
     inputId?: string,
   ): Promise<void>;
+  resumeCommandCompletion(
+    id: string,
+    session: string,
+  ): Promise<{ accepted: boolean }>;
   compact(id: string): Promise<void>;
   interrupt(id: string, turn: number): Promise<void>;
   approve(id: string, requestId: number, decision: Decision): Promise<void>;

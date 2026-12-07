@@ -117,3 +117,8 @@ patch-error = 錯誤 { $code }：{ $reason }
 
 patch-scope-note = 差異僅涵蓋 apply_patch，不包含命令或外部變更。
 
+
+tool-wait-command = 等待命令結束
+command-background-running = 背景執行中
+command-background-resume = 背景執行中 · 完成後繼續
+command-process-unknown = 最終狀態未確認

@@ -36,6 +36,7 @@ struct Arguments {
     cwd: Option<PathBuf>,
     timeout: Option<u64>,
     yield_time_ms: Option<u64>,
+    completion: Option<crate::command_activity::CommandContinuation>,
 }
 
 #[derive(Deserialize)]
@@ -43,6 +44,13 @@ struct Arguments {
 struct ControlArguments {
     process_id: String,
     yield_time_ms: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WaitArguments {
+    process_id: String,
+    timeout_ms: Option<u64>,
 }
 
 const MINIMUM_INSPECTION_BYTES: usize = 4;
@@ -99,6 +107,10 @@ impl CommandExecution {
         }
     }
 
+    pub(super) fn activity_handle(&self) -> crate::command_activity::CommandActivityHandle {
+        self.sessions.activity_handle()
+    }
+
     pub(super) fn permissions(&self) -> &EffectivePermissions {
         &self.permissions
     }
@@ -123,7 +135,7 @@ impl CommandExecution {
         #[cfg(windows)]
         return "run_command executes host-authorized Windows PowerShell. The current host mode determines sandbox and approval behavior; permission metadata requests a decision, never grants access itself. Full Access is explicitly unsandboxed, not a fallback after sandbox failure. Changing cwd alone does not grant access. Supply yield_time_ms for a short observation and process_id continuation with poll_command/stop_command; timeout remains the total execution limit. Once an ongoing command has been confirmed and yielded, other tools may run while the session still owns the command. Commands may remain active across Turns in the same Session; stop them when no longer needed. Session replacement and application shutdown request cleanup. No automatic retry, rollback or PTY is available. Completed writes may remain after a later failure. Repository tools remain limited to their bound repository.";
         #[cfg(target_os = "macos")]
-        "run_command executes host-authorized /bin/sh -c on macOS. The current host mode determines Seatbelt and approval behavior; permission metadata only requests authorization. Full Access explicitly omits Seatbelt and is not a sandbox-error fallback. Changing cwd alone does not grant access. Supply yield_time_ms for short observations and poll_command/stop_command for continuation; timeout is the total execution limit. Once an ongoing command has been confirmed and yielded, other tools may run while the session still owns the command. Commands may span Turns in the same Session. Stop them when no longer needed. No automatic retry, rollback, stdin or PTY is available. Reclamation covers the original process group and captured streams; detached descendants and host hard-exit cleanup are not guaranteed. Inspect reclamation_scope. Completed writes remain after failure. Repository tools retain their repository scope."
+        "run_command executes host-authorized /bin/sh -c on macOS. The current host mode determines Seatbelt and approval behavior; permission metadata only requests authorization. Full Access explicitly omits Seatbelt and is not a sandbox-error fallback. Changing cwd alone does not grant access. Supply yield_time_ms for short observations and wait_command for completion or poll_command/stop_command for continuation; timeout is the total execution limit. Once an ongoing command has been confirmed and yielded, other tools may run while the session still owns the command. Commands may span Turns in the same Session. Stop them when no longer needed. No automatic retry, rollback, stdin or PTY is available. Reclamation covers the original process group and captured streams; detached descendants and host hard-exit cleanup are not guaranteed. Inspect reclamation_scope. Completed writes remain after failure. Repository tools retain their repository scope."
     }
 
     pub(super) fn prepare(
@@ -135,12 +147,27 @@ impl CommandExecution {
             Ok((request, options)) => {
                 let args: Arguments = serde_json::from_str(arguments).expect("request validated");
                 match args.yield_time_ms {
-                    Some(ms) => self.sessions.start_job(
+                    Some(ms) => self.sessions.start_job_with_activity(
                         &self.adapter,
                         request,
                         options,
                         Duration::from_millis(ms),
                         owner(context),
+                        context.map(|context| crate::command_activity::CommandActivity {
+                            thread_id: context.identity.thread_id().as_str().to_owned(),
+                            session_id: context.identity.session_id().as_str().to_owned(),
+                            origin_turn: context.turn_id.value(),
+                            origin_step: context.step_id.value(),
+                            origin_call: context.call_id.value(),
+                            process_id: String::new(),
+                            state: crate::command_activity::CommandActivityState::Running,
+                            exit_code: None,
+                            stop_reason: None,
+                            resources_reclaimed: false,
+                            continuation: args
+                                .completion
+                                .unwrap_or(crate::command_activity::CommandContinuation::Resume),
+                        }),
                     ),
                     None => self.adapter.job(request, options),
                 }
@@ -148,7 +175,7 @@ impl CommandExecution {
             Err(code) => Box::new(move |_, mut publisher| {
                 let message = match code {
                     "InvalidArguments" => {
-                        "Command was not started: supply a nonempty command, optional cwd, timeout from 1 to 86400 seconds and optional yield_time_ms from 1 to 30000; other fields are not supported."
+                        "Command was not started: supply a nonempty command, optional cwd, timeout from 1 to 86400 seconds and optional yield_time_ms from 1 to 30000, and completion resume or notify; other fields are not supported."
                     }
                     "InvalidCommandCwd" => {
                         "Command was not started: cwd must resolve to an existing directory outside denied paths. Changing cwd does not grant access."
@@ -172,6 +199,28 @@ impl CommandExecution {
         context: &ToolCallContext<'_>,
         cancellation: crate::TurnCancellation,
     ) -> ToolFuture {
+        if name == "wait_command" {
+            return match serde_json::from_str::<WaitArguments>(arguments) {
+                Ok(args)
+                    if valid_process_id(&args.process_id)
+                        && (1..=3_600_000).contains(&args.timeout_ms.unwrap_or(30_000)) =>
+                {
+                    Box::pin(self.sessions.wait(
+                        &args.process_id,
+                        &owner(Some(context)),
+                        Duration::from_millis(args.timeout_ms.unwrap_or(30_000)),
+                        context.turn_input.clone(),
+                        cancellation,
+                    ))
+                }
+                _ => Box::pin(async {
+                    failure(
+                        "InvalidArguments",
+                        "Supply process_id and optional timeout_ms from 1 to 3600000.",
+                    )
+                }),
+            };
+        }
         if name == READ_COMMAND_OUTPUT {
             let args = serde_json::from_str::<OutputArguments>(arguments);
             let sessions = self.sessions.clone();
@@ -306,7 +355,7 @@ pub(super) fn specification() -> ToolSpec {
     #[cfg(target_os = "macos")]
     let platform = "/bin/sh command on macOS";
     let description = format!(
-        "Run a non-interactive {platform} with host-authorized permissions and sandbox mode. Optional yield_time_ms returns after a short observation, with a process_id if ongoing; continue with poll_command or stop_command. Without yield_time_ms, wait for completion. timeout is the total execution limit, not the observation budget. A confirmed yielded command does not block other tools; the session still owns its process until cleanup. Same-Session continuation survives Turn completion; replacing the Session requests cleanup. The host prepares cwd and a filtered environment; cwd alone never grants access. No automatic retry or implicit unsandboxed fallback. Output is bounded; inspect byte offsets, gaps, diagnostic, reclamation_scope and resource facts. A nonzero exit is not proof of sandbox denial. A failure does not undo completed writes."
+        "Run a non-interactive {platform} with host-authorized permissions and sandbox mode. Optional yield_time_ms returns after a short observation, with a process_id if ongoing; continue with wait_command for the final result, poll_command for new output, or stop_command. Without yield_time_ms, wait for completion. timeout is the total execution limit, not the observation budget. A confirmed yielded command does not block other tools; the session still owns its process until cleanup. Same-Session continuation survives Turn completion; replacing the Session requests cleanup. The host prepares cwd and a filtered environment; cwd alone never grants access. No automatic retry or implicit unsandboxed fallback. Output is bounded; inspect byte offsets, gaps, diagnostic, reclamation_scope and resource facts. A nonzero exit is not proof of sandbox denial. A failure does not undo completed writes."
     );
     ToolSpec::new(
         "run_command",
@@ -317,7 +366,8 @@ pub(super) fn specification() -> ToolSpec {
                 "command": {"type": "string", "minLength": 1},
                 "cwd": {"type": "string"},
                 "timeout": {"type": "integer", "minimum": 1, "maximum": 86400, "default": 30},
-                "yield_time_ms": {"type": "integer", "minimum": 1, "maximum": 30000}
+                "yield_time_ms": {"type": "integer", "minimum": 1, "maximum": 30000},
+                "completion": {"type":"string","enum":["resume","notify"],"default":"resume","description":"For a yielded command: resume permits its result to continue the original live session; notify only updates its activity without starting a new turn."}
             },
             "required": ["command"],
             "additionalProperties": false
@@ -331,6 +381,13 @@ pub(super) fn control_specifications() -> Vec<ToolSpec> {
     .into_iter().map(|(name, description)| ToolSpec::new(name, description,
         json!({"type":"object","properties":{"process_id":{"type":"string","minLength":1,"maxLength":128},"yield_time_ms":{"type":"integer","minimum":1,"maximum":30000,"default":1000}},"required":["process_id"],"additionalProperties":false}))
         .with_concurrency(ToolConcurrency::Shared).with_execution_kind(ToolExecutionKind::Coordination))
+    .chain(std::iter::once(ToolSpec::new("wait_command",
+        "Wait for your existing command to finish, or for accepted user input or the wait deadline. Ordinary output does not end this wait. Does not restart or stop the command; timeout_ms is only the wait budget. Returns actual exit/reclamation facts and a bounded non-consuming output tail on completion; use read_command_output for other ranges. An observation error can return before reclamation is confirmed.",
+        json!({"type":"object","properties":{
+            "process_id":{"type":"string","minLength":1,"maxLength":128},
+            "timeout_ms":{"type":"integer","minimum":1,"maximum":3600000,"default":30000}
+        },"required":["process_id"],"additionalProperties":false}))
+        .with_concurrency(ToolConcurrency::Shared).with_execution_kind(ToolExecutionKind::Coordination)))
     .chain(std::iter::once(ToolSpec::new(READ_COMMAND_OUTPUT,
         "Immediately inspect the retained stdout or stderr of your existing command ID, even after exit. Omit start_offset for the tail, or give an absolute byte offset. This never starts a command, waits for output, or advances poll/stop's cursor. Each response describes its actual byte range and retained bounds; older bytes can be missing. Exit and reclamation are independent of reading success.",
         json!({"type":"object","properties":{
@@ -346,6 +403,30 @@ pub(super) fn control_specifications() -> Vec<ToolSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_wait_is_shared_coordination_with_distinct_deadline() {
+        let spec = control_specifications()
+            .into_iter()
+            .find(|s| s.name() == "wait_command")
+            .expect("terminal-only command waiting is a published capability");
+        assert_eq!(spec.concurrency(), ToolConcurrency::Shared);
+        assert_eq!(spec.execution_kind(), ToolExecutionKind::Coordination);
+        assert_eq!(
+            spec.parameters()["properties"]["timeout_ms"]["default"],
+            30_000
+        );
+        assert_eq!(
+            spec.parameters()["properties"]["timeout_ms"]["maximum"],
+            3_600_000
+        );
+        assert_eq!(spec.parameters()["properties"]["timeout_ms"]["minimum"], 1);
+        assert!(
+            spec.parameters()["properties"]
+                .get("yield_time_ms")
+                .is_none()
+        );
+    }
 
     #[test]
     fn full_access_request_has_no_leftover_sandbox_policy_or_inherited_environment() {

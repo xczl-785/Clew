@@ -142,6 +142,7 @@ pub(super) enum RegularTask {
     },
     Edited(Box<crate::thread_store::PreparedEdit>),
     Collaboration,
+    CommandCompletion,
 }
 
 impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for RegularTask {
@@ -156,10 +157,13 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
         }
     }
     fn accepts_steering(&self, has_inbox: bool) -> bool {
-        matches!(self, Self::Submitted { .. } | Self::Edited(_)) || has_inbox
+        matches!(
+            self,
+            Self::Submitted { .. } | Self::Edited(_) | Self::CommandCompletion
+        ) || has_inbox
     }
     fn user_started(&self) -> bool {
-        !matches!(self, Self::Collaboration)
+        !matches!(self, Self::Collaboration | Self::CommandCompletion)
     }
     fn prepare(&self, agent: &mut Agent<M, T, C>) -> Result<(), TurnError> {
         let submitted = match self {
@@ -184,7 +188,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
                 Self::Submitted { input, .. } => (input.content(), input.skills()),
                 Self::Edited(prepared) => (prepared.input.content(), prepared.input.skills()),
                 Self::Question(question) => (question.as_str(), &[][..]),
-                Self::Collaboration => ("", &[][..]),
+                Self::Collaboration | Self::CommandCompletion => ("", &[][..]),
             };
             session
                 .select_input(text, choices)
@@ -200,6 +204,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
         sampled_model_context: Option<crate::SampledModelContext>,
     ) -> Result<(), TurnError> {
         if let Self::Edited(prepared) = self {
+            agent.fence_command_followups(turn_id.value().saturating_sub(1));
             agent.commit_edited_input(turn_id, prepared, sampled_model_context)
         } else {
             agent.persist_event(
@@ -226,7 +231,8 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
             ..
         } = context;
         let mut initial_prefix_len =
-            (!matches!(self, Self::Collaboration)).then_some(agent.history.entries().len());
+            (!matches!(self, Self::Collaboration | Self::CommandCompletion))
+                .then_some(agent.history.entries().len());
         let mut user_images = UserTurnImages::default();
         match self {
             Self::Submitted { input, committed } => {
@@ -305,7 +311,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
                     initial_prefix_len = None;
                 }
             }
-            Self::Collaboration => {}
+            Self::Collaboration | Self::CommandCompletion => {}
         }
         let mut initial_input_range =
             initial_prefix_len.map(|start| start..agent.history.entries().len());

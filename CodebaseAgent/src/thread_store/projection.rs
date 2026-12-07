@@ -434,6 +434,29 @@ fn project_history(
                 }
                 discovery_seen = true;
             }
+            ThreadEvent::CommandActivity { activity } => {
+                if !activity.is_valid()
+                    || activity.thread_id != record.thread_id
+                    || Some(activity.session_id.as_str()) != record.session_id.as_deref()
+                    || record.turn_id.is_some()
+                    || record.step_id.is_some()
+                {
+                    return Err(ThreadStoreError::InvalidRecord);
+                }
+            }
+            ThreadEvent::CommandCompletions { commands } => {
+                ensure_active_scope(record, active_turn.as_ref())?;
+                if record.step_id.is_some()
+                    || !crate::command_activity::valid_delivery(
+                        commands,
+                        &record.thread_id,
+                        record.session_id.as_deref(),
+                    )
+                {
+                    return Err(ThreadStoreError::InvalidRecord);
+                }
+                pending.push(record.clone());
+            }
             ThreadEvent::ThreadCreated { .. } => return Err(ThreadStoreError::InvalidRecord),
             _ => {
                 ensure_active_scope(record, active_turn.as_ref())?;
@@ -598,6 +621,10 @@ pub(super) fn project_display_details(
             ThreadEvent::CollaborationMessage { message } => {
                 entries.push(ThreadDisplayEntry::CollaborationMessage(message.clone()))
             }
+            ThreadEvent::CommandActivity { activity } => {
+                entries.push(ThreadDisplayEntry::CommandActivity(activity.clone()));
+            }
+            ThreadEvent::CommandCompletions { .. } => {}
             ThreadEvent::AssistantMessageCommitted { content, .. } => {
                 entries.push(ThreadDisplayEntry::AssistantMessage {
                     content: content.clone(),
@@ -850,7 +877,11 @@ pub(super) fn pre_sampling_input(
             {
                 retained.extend(contexts.iter().cloned().map(HistoryEntry::SkillContext));
             }
+            ThreadEvent::CommandCompletions { commands } => {
+                retained.push(HistoryEntry::CommandCompletions(commands.clone()));
+            }
             ThreadEvent::CollaborationMessage { .. }
+            | ThreadEvent::CommandActivity { .. }
             | ThreadEvent::DownshiftUsageRecorded { .. } => {}
             _ => return Err(ThreadStoreError::InvalidRecord),
         }
@@ -872,6 +903,9 @@ pub(crate) fn append_retained_inputs(history: &mut InMemoryHistory, retained: Ve
                 history.append_user_message_with_images(content, attachments);
             }
             HistoryEntry::SkillContext(context) => history.append_skill_context(context),
+            HistoryEntry::CommandCompletions(commands) => {
+                history.append_command_completions(commands)
+            }
             _ => unreachable!("only validated user inputs or skill contexts can be retained"),
         }
     }
@@ -903,6 +937,10 @@ fn replay_turn(
             ThreadEvent::CollaborationMessage { message } => {
                 history.append_user_message(message.model_content())
             }
+            ThreadEvent::CommandCompletions { commands } => {
+                history.append_command_completions(commands.clone())
+            }
+            ThreadEvent::CommandActivity { .. } => {}
             ThreadEvent::WorldState { update } => {
                 if !update.is_valid() {
                     return Err(ThreadStoreError::InvalidRecord);
@@ -1062,6 +1100,7 @@ fn replay_turn(
                 | ThreadEvent::SkillUserMessageSubmitted { .. }
                 | ThreadEvent::ImageUserMessageSubmitted { .. }
                 | ThreadEvent::CollaborationMessage { .. }
+                | ThreadEvent::CommandCompletions { .. }
                 | ThreadEvent::FunctionCallBatch { .. }
                 | ThreadEvent::FunctionCallOutput { .. }
                 | ThreadEvent::AssistantMessageCommitted { .. }

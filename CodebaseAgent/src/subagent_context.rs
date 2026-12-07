@@ -122,7 +122,9 @@ impl SubagentOrigin {
                                 }),
                             });
                         }
-                        HistoryEntry::FunctionCallBatch(_) | HistoryEntry::WorldState(_) => {
+                        HistoryEntry::CommandCompletions(_)
+                        | HistoryEntry::FunctionCallBatch(_)
+                        | HistoryEntry::WorldState(_) => {
                             return None;
                         }
                     };

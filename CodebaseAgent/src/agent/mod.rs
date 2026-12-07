@@ -1,3 +1,4 @@
+mod command_delivery;
 use crate::compaction::{CompactionError, Compactor, NoCompactor};
 use crate::history::{
     CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, HistoryEntry, HistoryError,
@@ -103,6 +104,7 @@ pub enum RestoredConversationEntry {
         attachments: Vec<crate::user_image::ImageAttachmentRef>,
     },
     CollaborationMessage(crate::collaboration_input::CollaborationMessage),
+    CommandActivity(crate::command_activity::CommandActivity),
     AssistantMessage {
         content: String,
         delivered: bool,
@@ -685,6 +687,9 @@ pub struct ProcessContent {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunObservation {
+    CommandActivity {
+        activity: crate::command_activity::CommandActivity,
+    },
     /// Sampling has ended; admission is about to close and remaining input will
     /// be recorded without a model-read guarantee.
     TurnFinishing {
@@ -854,6 +859,7 @@ struct DownshiftModels<M> {
 
 pub struct Agent<M, T = NoTools, C = NoCompactor> {
     collaboration_inbox: Option<crate::collaboration_input::CollaborationInbox>,
+    command_deliveries: command_delivery::CommandDeliveries,
     turn_input: TurnInputHandle,
     model: M,
     tool_executor: T,
@@ -894,6 +900,7 @@ where
         Self {
             model,
             collaboration_inbox: None,
+            command_deliveries: Default::default(),
             turn_input: TurnInputHandle::default(),
             tool_executor: NoTools,
             tool_runner: ToolExecutionRuntime::with_capacity(None),
@@ -943,6 +950,7 @@ where
         Self {
             model,
             collaboration_inbox: None,
+            command_deliveries: Default::default(),
             turn_input: TurnInputHandle::default(),
             tool_executor,
             tool_runner: ToolExecutionRuntime::with_capacity(None),
@@ -978,6 +986,7 @@ where
     pub fn map_tool_executor<U: ToolExecutor>(self, map: impl FnOnce(T) -> U) -> Agent<M, U, C> {
         Agent {
             collaboration_inbox: self.collaboration_inbox,
+            command_deliveries: self.command_deliveries,
             turn_input: self.turn_input,
             model: self.model,
             tool_executor: map(self.tool_executor),
@@ -1067,6 +1076,7 @@ where
         let limits = self.limits.with_auto_compact_threshold(threshold_bytes)?;
         Ok(Agent {
             collaboration_inbox: self.collaboration_inbox,
+            command_deliveries: self.command_deliveries,
             turn_input: self.turn_input,
             model: self.model,
             tool_executor: self.tool_executor,
@@ -1227,6 +1237,11 @@ where
                                 delivered: true,
                             }
                         }
+                        HistoryEntry::CommandCompletions(commands) => commands
+                            .last()
+                            .cloned()
+                            .map(RestoredConversationEntry::CommandActivity)
+                            .expect("nonempty command completion batch"),
                         HistoryEntry::FunctionCallBatch(batch) => {
                             RestoredConversationEntry::ToolCalls {
                                 count: batch.calls().len(),
@@ -1272,6 +1287,13 @@ where
                             content: content.clone(),
                             attachments: attachments.clone(),
                         },
+                        ThreadDisplayEntry::CommandActivity(activity) => {
+                            let mut activity = activity.clone();
+                            if activity.session_id != self.identity.session_id.as_str() {
+                                activity.forget_live_state();
+                            }
+                            RestoredConversationEntry::CommandActivity(activity)
+                        }
                         ThreadDisplayEntry::CollaborationMessage(message) => {
                             RestoredConversationEntry::CollaborationMessage(message.clone())
                         }
@@ -1573,12 +1595,13 @@ where
                 self.refresh_authorized_skills(cancellation).await?;
             }
             self.record_collaboration_input(turn_id)?;
+            self.reconcile_command_activity()?;
             let (plain, plain_estimate) = self.build_model_request(
                 self.history.entries().to_vec(),
                 pending_tool_prefix.as_deref(),
             )?;
-            let plain = self.user_image_request(plain, plain_estimate, user_images)?;
-            let plain_estimate = if plain.request.has_user_images() {
+            let mut plain = self.user_image_request(plain, plain_estimate, user_images)?;
+            let mut plain_estimate = if plain.request.has_user_images() {
                 self.model.estimate_request_tokens(&plain.request)
             } else {
                 plain_estimate
@@ -1621,6 +1644,23 @@ where
                 pending_tool_prefix = None;
                 use_compacted_request_once = true;
                 continue;
+            }
+            // A compaction is not a delivery of a new background result. Take
+            // pending facts only once an ordinary request will be prepared.
+            if cancellation.is_cancelled() {
+                return Err(TurnError::Cancelled);
+            }
+            if self.record_command_completions(turn_id)? {
+                let (request, estimate) = self.build_model_request(
+                    self.history.entries().to_vec(),
+                    pending_tool_prefix.as_deref(),
+                )?;
+                plain = self.user_image_request(request, estimate, user_images)?;
+                plain_estimate = if plain.request.has_user_images() {
+                    self.model.estimate_request_tokens(&plain.request)
+                } else {
+                    estimate
+                };
             }
             let mut prepared = self
                 .mcp_image_request(
@@ -2347,6 +2387,12 @@ where
         step_id: Option<StepId>,
         event: ThreadEvent,
     ) -> Result<(), TurnError> {
+        if matches!(
+            event,
+            ThreadEvent::TurnFailed { .. } | ThreadEvent::TurnCancelled
+        ) {
+            self.fence_command_followups(turn_id.value());
+        }
         if matches!(
             event,
             ThreadEvent::TurnCompleted { .. }
@@ -4106,6 +4152,7 @@ mod tests {
             .with_token_context(TokenContextPolicy::new(1_000, 100, 800).unwrap());
         let agent = Agent {
             collaboration_inbox: None,
+            command_deliveries: Default::default(),
             turn_input: super::TurnInputHandle::default(),
             model: EstimatingModel,
             tool_executor: ScriptedTool::respond_with(ToolResult::success("unused")),
@@ -4174,6 +4221,7 @@ mod tests {
         let tool = ScriptedTool::respond_with(ToolResult::success("must not be used"));
         let mut agent = Agent {
             collaboration_inbox: None,
+            command_deliveries: Default::default(),
             turn_input: super::TurnInputHandle::default(),
             model,
             tool_executor: tool,

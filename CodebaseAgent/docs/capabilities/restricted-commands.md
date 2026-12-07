@@ -1,6 +1,6 @@
 # 受限命令与权限
 
-Windows和Mac应用会话提供`run_command`、`poll_command`、`stop_command`、`read_command_output`及三档权限审批。受限路径由宿主配置和绑定工作区决定，Windows经MXC helper、Mac经Seatbelt执行；Full Access明确使用无沙箱启动但保留执行监管。纯库默认仍只读，须显式注入命令与审批能力；平台实测限制只看STATUS和交付证据。
+Windows和Mac应用会话提供`run_command`、`poll_command`、`stop_command`、`read_command_output`、`wait_command`及三档权限审批。受限路径由宿主配置和绑定工作区决定，Windows经MXC helper、Mac经Seatbelt执行；Full Access明确使用无沙箱启动但保留执行监管。纯库默认仍只读，须显式注入命令与审批能力；平台实测限制只看STATUS和交付证据。
 
 ## 命令准入
 
@@ -11,6 +11,8 @@ Ask／Auto对普通命令直接在当前沙箱执行；已识别危险操作分�
 `run_command`接收command、可选cwd、timeout（总执行秒数，默认30，上限86400）及yield_time_ms（单次观察1–30000毫秒）。未传yield保持同步；传入可返回process_id，后续poll/stop接收该身份及yield_time_ms（默认1000）。身份绑定Thread/Session，同Session跨Turn可续接，不是系统PID，不在重启后恢复。应用装配后的权限申请参数及`/permissions`操作见[审批指南](../guides/permission-approval.md)，稳定规则见[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)。
 
 长检查示例：`{"command":"cargo test","timeout":1800,"yield_time_ms":1000}`。取得process_id后以poll_command续取输出/终态，或stop_command请求停止。已确认启动并返回可续接身份的命令不占用普通工具许可，Agent 可在它运行时读取、编辑或验证；同步命令和未确认启动仍保留原保护，poll/stop不占普通Worker槽。三语活动摘要区分工具调用完成和进程仍在运行，详情保留原结果。
+
+只需要等结束，用 `wait_command({"process_id":"command-…"})`。等待中不会因为没日志而反复打断当前轮。它返回确认终态或结束等待的原因；超时不杀命令。已经在后台、本轮有独立工作时可以先做其它事；正常结束后，符合条件的完成事实会回到原会话。长期开发服务可在启动时选 `completion: "notify"`：只更新后台活动，不因这条结果启动模型。
 
 若只想立即对照原命令已有的结果，用 `read_command_output`。传 `{"process_id":"command-…","stream":"stderr"}` 看尾，或加 `"start_offset":4096` 从该位置读。每次最多 2048 原字节；读取区间和保留区间随回执返回，不推进 poll，也不改变原命令状态。普通同步命令既有回执不变；无需把输出先写进工作区。
 

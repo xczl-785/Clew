@@ -1,6 +1,9 @@
 //! Session-owned command handles; supervised workers retain actual process ownership.
 use super::backend::execution::{IncrementalOutput, OutputChunk};
 use super::*;
+use crate::command_activity::{
+    CommandActivity, CommandActivityHandle, CommandActivityState, CommandContinuation,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
@@ -20,6 +23,7 @@ pub(crate) struct CommandSessions(Arc<Host>);
 #[derive(Default)]
 struct Host {
     entries: Mutex<BTreeMap<String, Arc<Command>>>,
+    activity: CommandActivityHandle,
 }
 
 impl Drop for Host {
@@ -43,6 +47,70 @@ struct Command {
     stop: TurnCancellation,
     data: Mutex<Data>,
     changed: Notify,
+    activity: CommandActivityHandle,
+    publication: Mutex<Option<CommandPublication>>,
+}
+
+struct CommandPublication {
+    fact: CommandActivity,
+    yielded: bool,
+}
+
+impl Command {
+    fn publish_activity(&self, data: &Data, yielded_now: bool) {
+        let mut publication = self.publication.lock().unwrap();
+        let Some(current) = publication.as_mut() else {
+            return;
+        };
+        current.yielded |= yielded_now;
+        if !current.yielded {
+            return;
+        }
+        let mut fact = current.fact.clone();
+        fact.state = if data.terminal {
+            CommandActivityState::Exited
+        } else if data.stopping {
+            CommandActivityState::Stopping
+        } else {
+            CommandActivityState::Running
+        };
+        fact.resources_reclaimed = data.terminal;
+        fact.exit_code = data.snapshot.as_ref().and_then(|snapshot| {
+            if data.terminal {
+                execution_fact_fields(snapshot.fact).1
+            } else {
+                None
+            }
+        });
+        fact.stop_reason = data
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.stop_reason.as_ref())
+            .map(|reason| {
+                match reason {
+                    StopReason::Cancelled => "cancelled",
+                    StopReason::TimedOut => "timed_out",
+                    StopReason::Completed => "completed",
+                    StopReason::HelperLost => "helper_lost",
+                }
+                .to_owned()
+            });
+        // publish coalesces identical facts and never carries captured output.
+        self.activity.publish(fact.clone());
+        current.fact = fact;
+    }
+
+    fn explicit_stop(&self) {
+        self.stop.cancel();
+        let mut data = self.data.lock().unwrap();
+        data.stopping = true;
+        if let Some(current) = self.publication.lock().unwrap().as_mut() {
+            current.fact.continuation = CommandContinuation::Notify;
+        }
+        if !data.terminal {
+            self.publish_activity(&data, false);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -191,6 +259,7 @@ fn complete_utf8_prefix(bytes: &[u8]) -> usize {
 }
 
 impl CommandSessions {
+    #[cfg(test)]
     pub(crate) fn start_job(
         &self,
         adapter: &ExecutionAdapter,
@@ -198,6 +267,22 @@ impl CommandSessions {
         options: ExecutionOptions,
         yield_time: Duration,
         owner: String,
+    ) -> ManagedToolJob {
+        self.start_job_with_activity(adapter, request, options, yield_time, owner, None)
+    }
+
+    pub(crate) fn activity_handle(&self) -> CommandActivityHandle {
+        self.0.activity.clone()
+    }
+
+    pub(crate) fn start_job_with_activity(
+        &self,
+        adapter: &ExecutionAdapter,
+        request: ExecutionRequest,
+        options: ExecutionOptions,
+        yield_time: Duration,
+        owner: String,
+        activity: Option<CommandActivity>,
     ) -> ManagedToolJob {
         // Reserve only in the admitted worker, after execution-time authorization.
         // The worker must not keep the Session host alive after its owner drops it.
@@ -219,6 +304,13 @@ impl CommandSessions {
                     return;
                 }
             };
+            if let Some(mut fact) = activity {
+                fact.process_id = id.clone();
+                *command.publication.lock().unwrap() = Some(CommandPublication {
+                    fact,
+                    yielded: false,
+                });
+            }
             if cancel.is_cancelled() || command.stop.is_cancelled() {
                 command.data.lock().unwrap().terminal = true;
                 publisher.complete(failure("RestrictedExecutionSkipped", true));
@@ -275,6 +367,8 @@ impl CommandSessions {
             stop: TurnCancellation::new(),
             data: Mutex::new(Data::default()),
             changed: Notify::new(),
+            activity: self.0.activity.clone(),
+            publication: Mutex::new(None),
         });
         entries.insert(id.clone(), command.clone());
         Ok((id, command))
@@ -337,6 +431,56 @@ impl CommandSessions {
         ToolResult::success(value.to_string())
     }
 
+    /// A terminal wait observes facts without claiming output delivery. In particular,
+    /// cancelling its future before the Agent commits its result cannot eat bytes.
+    pub(crate) fn wait(
+        &self,
+        process_id: &str,
+        owner: &str,
+        timeout: Duration,
+        input: crate::TurnInputHandle,
+        cancellation: TurnCancellation,
+    ) -> impl std::future::Future<Output = ToolResult> + Send + 'static {
+        let command = self.find_owned(process_id, owner);
+        let id = process_id.to_owned();
+        async move {
+            let Some(command) = command else {
+                return unknown_command();
+            };
+            let deadline = tokio::time::Instant::now() + timeout;
+            loop {
+                let changed = command.changed.notified();
+                tokio::pin!(changed);
+                changed.as_mut().enable();
+                let input_generation = input.activity();
+                if cancellation.is_cancelled() {
+                    return control_cancelled();
+                }
+                {
+                    let data = command.data.lock().unwrap();
+                    if data.terminal {
+                        return wait_response(&id, &data, "completed");
+                    }
+                    if input.has_pending_input() {
+                        return wait_response(&id, &data, "user_input");
+                    }
+                    if data.error.is_some() {
+                        return wait_response(&id, &data, "observation_unconfirmed");
+                    }
+                    if tokio::time::Instant::now() >= deadline {
+                        return wait_response(&id, &data, "wait_timeout");
+                    }
+                }
+                tokio::select! { biased;
+                    () = cancellation.cancelled() => return control_cancelled(),
+                    () = input.changed(input_generation) => {},
+                    () = &mut changed => {},
+                    () = tokio::time::sleep_until(deadline) => {},
+                }
+            }
+        }
+    }
+
     pub(crate) fn control(
         &self,
         process_id: &str,
@@ -355,8 +499,7 @@ impl CommandSessions {
                 return control_cancelled();
             }
             if stop {
-                command.stop.cancel();
-                command.data.lock().unwrap().stopping = true;
+                command.explicit_stop();
             }
             let deadline = tokio::time::Instant::now() + yield_time;
             loop {
@@ -419,6 +562,51 @@ fn command_state(data: &Data) -> &'static str {
         "starting"
     } else {
         "running"
+    }
+}
+
+fn wait_response(id: &str, data: &Data, reason: &str) -> ToolResult {
+    let mut value = data
+        .snapshot
+        .as_ref()
+        .map(|snapshot| serde_json::from_str::<Value>(outcome(snapshot).content()).unwrap())
+        .unwrap_or_else(|| {
+            json!({"fact":"unknown","exit_code":null,
+            "resources_reclaimed":false,"reclamation_scope":RECLAMATION_SCOPE})
+        });
+    value["process_id"] = json!(id);
+    value["status"] = json!(if data.terminal {
+        "completed"
+    } else {
+        "running"
+    });
+    value["state"] = json!(command_state(data));
+    value["reason"] = json!(reason);
+    // Do not inherit the backend head-capture text: a wait is a non-consuming
+    // inspection of retained bytes, never an incremental poll.
+    value["stdout"] = json!("");
+    value["stderr"] = json!("");
+    value["output_pending"] = json!(data.stdout.unread() || data.stderr.unread());
+    if data.terminal {
+        for (name, output) in [("stdout", &data.stdout), ("stderr", &data.stderr)] {
+            let mut chunk = output
+                .inspect(None, STREAM_BYTES, true)
+                .expect("tail is retained");
+            value[name] = chunk["text"].clone();
+            chunk.as_object_mut().unwrap().remove("text");
+            value[format!("{name}_chunk")] = chunk;
+        }
+        value["output_mode"] = json!("retained_tail");
+    }
+    if let Some(error) = &data.error {
+        value["error"] = error.clone();
+    }
+    if data.error.is_some()
+        || data.terminal && data.snapshot.as_ref().is_none_or(|s| outcome(s).is_error())
+    {
+        ToolResult::failure(value.to_string())
+    } else {
+        ToolResult::success(value.to_string())
     }
 }
 
@@ -537,6 +725,7 @@ fn run_session(
                     publisher.release_command_admission();
                     continued = true;
                 }
+                command.publish_activity(&data, continued);
                 if !published && (terminal || observation_due) {
                     let result = response(id, &mut data);
                     if terminal {
@@ -557,6 +746,7 @@ fn run_session(
                 data.stopping = true;
                 data.error = Some(json!({"code":"RestrictedExecutionObservationUnconfirmed",
                     "message":"Execution observation and resource reclamation are unconfirmed; the owner continues stopping this command."}));
+                command.publish_activity(&data, false);
                 if !published {
                     publisher.publish(response(id, &mut data));
                     published = true;
@@ -575,6 +765,367 @@ fn run_session(
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
+
+    fn completed_snapshot(code: i32) -> Snapshot {
+        Snapshot {
+            fact: ExecutionFact::RootExited(code),
+            stop_reason: Some(StopReason::Completed),
+            resources_reclaimed: true,
+            stdout: Default::default(),
+            stderr: Default::default(),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn command_wait_m0_fourteen_empty_polls_versus_one_terminal_wait() {
+        let sessions = CommandSessions::default();
+        let (id, command) = sessions.reserve("owner".into()).unwrap();
+        let mut empty = 0;
+        for _ in 0..14 {
+            let result = sessions
+                .control(
+                    &id,
+                    "owner",
+                    false,
+                    Duration::from_secs(1),
+                    TurnCancellation::new(),
+                )
+                .await;
+            let value: Value = serde_json::from_str(result.content()).unwrap();
+            assert_eq!(value["state"], "running");
+            assert_eq!(value["stdout"], "");
+            assert_eq!(value["stderr"], "");
+            empty += 1;
+        }
+        let waiting = sessions.wait(
+            &id,
+            "owner",
+            Duration::from_secs(30),
+            crate::TurnInputHandle::default(),
+            TurnCancellation::new(),
+        );
+        tokio::pin!(waiting);
+        for _ in 0..14 {
+            assert!(futures::poll!(&mut waiting).is_pending());
+            tokio::time::advance(Duration::from_secs(1)).await;
+            // Even nonterminal bytes and host observation signals do not end a final wait.
+            command.changed.notify_waiters();
+        }
+        {
+            let mut data = command.data.lock().unwrap();
+            data.snapshot = Some(completed_snapshot(0));
+            data.terminal = true;
+        }
+        command.changed.notify_waiters();
+        let result = waiting.await;
+        let value: Value = serde_json::from_str(result.content()).unwrap();
+        assert_eq!(empty, 14);
+        assert_eq!(value["reason"], "completed");
+        assert_eq!(value["resources_reclaimed"], true);
+        println!(
+            "M0: legacy empty tool results=14; terminal wait intermediate results=0; terminal result=1 (host-level, not model request count)"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn command_wait_ignores_output_and_root_exit_until_reclaimed_then_keeps_cursor() {
+        let sessions = CommandSessions::default();
+        let (id, command) = sessions.reserve("owner".into()).unwrap();
+        {
+            let mut data = command.data.lock().unwrap();
+            let bytes = vec![b'x'; STREAM_BYTES + 25];
+            data.stderr.append(OutputChunk {
+                bytes,
+                end_offset: (STREAM_BYTES + 25) as u64,
+                ..Default::default()
+            });
+            let mut snapshot = completed_snapshot(7);
+            snapshot.resources_reclaimed = false;
+            data.snapshot = Some(snapshot);
+        }
+        let waiting = sessions.wait(
+            &id,
+            "owner",
+            Duration::from_secs(30),
+            crate::TurnInputHandle::default(),
+            TurnCancellation::new(),
+        );
+        tokio::pin!(waiting);
+        assert!(futures::poll!(&mut waiting).is_pending());
+        tokio::time::advance(Duration::from_secs(14)).await;
+        command.changed.notify_waiters();
+        assert!(futures::poll!(&mut waiting).is_pending());
+        {
+            let mut data = command.data.lock().unwrap();
+            data.snapshot = Some(completed_snapshot(7));
+            data.terminal = true;
+        }
+        command.changed.notify_waiters();
+        let output = waiting.await;
+        assert!(output.is_error());
+        let value: Value = serde_json::from_str(output.content()).unwrap();
+        assert_eq!(value["reason"], "completed");
+        assert_eq!(value["exit_code"], 7);
+        assert_eq!(value["stderr"].as_str().unwrap().len(), STREAM_BYTES);
+        assert_eq!(value["stderr_chunk"]["start_offset"], 25);
+        assert_eq!(command.data.lock().unwrap().stderr.consumed, 0);
+        let output = sessions
+            .control(&id, "owner", false, Duration::ZERO, TurnCancellation::new())
+            .await;
+        let value: Value = serde_json::from_str(output.content()).unwrap();
+        assert_eq!(value["stderr_chunk"]["start_offset"], 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn command_wait_live_cancel_and_uncommitted_result_keep_final_output() {
+        let sessions = CommandSessions::default();
+        let (id, command) = sessions.reserve("owner".into()).unwrap();
+        let cancellation = TurnCancellation::new();
+        let waiting = sessions.wait(
+            &id,
+            "owner",
+            Duration::from_secs(30),
+            crate::TurnInputHandle::default(),
+            cancellation.clone(),
+        );
+        tokio::pin!(waiting);
+        assert!(futures::poll!(&mut waiting).is_pending());
+        cancellation.cancel();
+        assert!(
+            waiting
+                .await
+                .content()
+                .contains("CommandObservationCancelled")
+        );
+        assert!(!command.stop.is_cancelled());
+        {
+            let mut data = command.data.lock().unwrap();
+            data.stderr.append(OutputChunk {
+                bytes: b"late final".to_vec(),
+                end_offset: 10,
+                ..Default::default()
+            });
+            data.snapshot = Some(completed_snapshot(0));
+            data.terminal = true;
+        }
+        command.changed.notify_waiters();
+        // A completed future is still not a durable Agent output. Discarding
+        // that result must leave all retained bytes available to the real owner.
+        let uncommitted = sessions
+            .wait(
+                &id,
+                "owner",
+                Duration::from_secs(30),
+                crate::TurnInputHandle::default(),
+                TurnCancellation::new(),
+            )
+            .await;
+        drop(uncommitted);
+        assert_eq!(command.data.lock().unwrap().stderr.consumed, 0);
+        let read = sessions.read_output(
+            &id,
+            "owner",
+            CommandOutputStream::Stderr,
+            Some(0),
+            STREAM_BYTES,
+            &TurnCancellation::new(),
+        );
+        assert!(read.content().contains("late final"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn command_wait_timeout_fault_and_cancel_never_consume_or_stop() {
+        let sessions = CommandSessions::default();
+        let (id, command) = sessions.reserve("owner".into()).unwrap();
+        command.data.lock().unwrap().stdout.append(OutputChunk {
+            bytes: b"kept".to_vec(),
+            end_offset: 4,
+            ..Default::default()
+        });
+        let output = sessions
+            .wait(
+                &id,
+                "owner",
+                Duration::from_millis(10),
+                crate::TurnInputHandle::default(),
+                TurnCancellation::new(),
+            )
+            .await;
+        let value: Value = serde_json::from_str(output.content()).unwrap();
+        assert_eq!(value["reason"], "wait_timeout");
+        assert_eq!(value["stdout"], "");
+        assert_eq!(value["state"], "running");
+        command.data.lock().unwrap().error =
+            Some(json!({"code":"RestrictedExecutionObservationUnconfirmed"}));
+        let output = sessions
+            .wait(
+                &id,
+                "owner",
+                Duration::from_secs(30),
+                crate::TurnInputHandle::default(),
+                TurnCancellation::new(),
+            )
+            .await;
+        assert!(output.is_error());
+        assert!(output.content().contains("observation_unconfirmed"));
+        let cancel = TurnCancellation::new();
+        cancel.cancel();
+        let output = sessions
+            .wait(
+                &id,
+                "owner",
+                Duration::from_secs(30),
+                crate::TurnInputHandle::default(),
+                cancel,
+            )
+            .await;
+        assert!(output.content().contains("CommandObservationCancelled"));
+        let output = sessions
+            .wait(
+                &id,
+                "other",
+                Duration::ZERO,
+                crate::TurnInputHandle::default(),
+                TurnCancellation::new(),
+            )
+            .await;
+        assert!(output.content().contains("UnknownCommandSession"));
+        assert_eq!(command.data.lock().unwrap().stdout.consumed, 0);
+        assert!(!command.stop.is_cancelled());
+    }
+
+    fn activity_seed() -> CommandActivity {
+        CommandActivity {
+            thread_id: "thread".into(),
+            session_id: "session".into(),
+            origin_turn: 1,
+            origin_step: 1,
+            origin_call: 1,
+            process_id: "seed".into(),
+            state: CommandActivityState::Running,
+            exit_code: None,
+            stop_reason: None,
+            resources_reclaimed: false,
+            continuation: CommandContinuation::Resume,
+        }
+    }
+
+    #[test]
+    fn command_wait_activity_only_after_yield_and_reclaimed_terminal() {
+        let sessions = CommandSessions::default();
+        let (id, command) = sessions.reserve("owner".into()).unwrap();
+        let mut fact = activity_seed();
+        fact.process_id = id.clone();
+        *command.publication.lock().unwrap() = Some(CommandPublication {
+            fact,
+            yielded: false,
+        });
+        let handle = sessions.activity_handle();
+        command.publish_activity(&command.data.lock().unwrap(), false);
+        assert_eq!(
+            handle.activity(),
+            0,
+            "never-yielded short commands have no notices"
+        );
+        command.publish_activity(&command.data.lock().unwrap(), true);
+        assert_eq!(handle.activity(), 1);
+        command.publish_activity(&command.data.lock().unwrap(), false);
+        assert_eq!(
+            handle.activity(),
+            1,
+            "observation ticks do not generate duplicate facts"
+        );
+        command.explicit_stop();
+        let facts = handle.snapshot("thread", "session");
+        assert_eq!(facts[0].state, CommandActivityState::Stopping);
+        assert_eq!(facts[0].continuation, CommandContinuation::Notify);
+        {
+            let mut data = command.data.lock().unwrap();
+            let mut root_only = completed_snapshot(7);
+            root_only.resources_reclaimed = false;
+            data.snapshot = Some(root_only);
+            command.publish_activity(&data, false);
+        }
+        assert!(handle.snapshot("thread", "session")[0].exit_code.is_none());
+        {
+            let mut data = command.data.lock().unwrap();
+            data.snapshot = Some(completed_snapshot(7));
+            data.terminal = true;
+            command.publish_activity(&data, false);
+        }
+        let final_fact = handle.snapshot("thread", "session").pop().unwrap();
+        assert_eq!(final_fact.state, CommandActivityState::Exited);
+        assert_eq!(final_fact.exit_code, Some(7));
+        assert!(final_fact.resources_reclaimed);
+        assert_eq!(final_fact.continuation, CommandContinuation::Notify);
+        assert!(handle.snapshot("other", "session").is_empty());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn command_wait_real_process_final_stderr_is_visible_without_polling() {
+        let sessions = CommandSessions::default();
+        let request = ExecutionRequest {
+            argv: vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                "sleep 0.15; printf final-stderr >&2; exit 7".into(),
+            ],
+            cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+            environment: Environment::Explicit(vec!["PATH=/usr/bin:/bin".into()]),
+            filesystem: FileSystemPolicy::default(),
+            network: NetworkMode::Allow,
+        };
+        let job = sessions.start_job(
+            &ExecutionAdapter::unrestricted(),
+            request,
+            ExecutionOptions::default(),
+            Duration::from_millis(1),
+            "owner".into(),
+        );
+        let runtime = crate::ToolExecutionRuntime::new(1);
+        let mut executor = Managed(Some(job));
+        let first = runtime
+            .start(
+                &mut executor,
+                "owner",
+                "run_command",
+                "{}",
+                crate::ToolConcurrency::Exclusive,
+                TurnCancellation::new(),
+            )
+            .unwrap()
+            .await
+            .unwrap();
+        let first: Value = serde_json::from_str(first.content()).unwrap();
+        assert_eq!(first["state"], "running");
+        let id = first["process_id"].as_str().unwrap();
+        let result = sessions
+            .wait(
+                id,
+                "owner",
+                Duration::from_secs(5),
+                crate::TurnInputHandle::default(),
+                TurnCancellation::new(),
+            )
+            .await;
+        let value: Value = serde_json::from_str(result.content()).unwrap();
+        assert!(result.is_error());
+        assert_eq!(value["reason"], "completed");
+        assert_eq!(value["resources_reclaimed"], true);
+        assert_eq!(value["stderr"], "final-stderr");
+        assert_eq!(value["exit_code"], 7);
+        let peek = sessions.read_output(
+            id,
+            "owner",
+            CommandOutputStream::Stderr,
+            Some(0),
+            STREAM_BYTES,
+            &TurnCancellation::new(),
+        );
+        assert!(peek.content().contains("final-stderr"));
+        assert!(runtime.shutdown_and_wait(Duration::from_secs(2)).await);
+    }
 
     #[cfg(windows)]
     #[test]

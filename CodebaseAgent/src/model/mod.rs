@@ -565,6 +565,7 @@ impl ModelRequest {
                 HistoryEntry::CompactionSummary(content) => {
                     json!({ "kind": "compaction_summary", "content": content })
                 }
+                HistoryEntry::CommandCompletions(commands) => json!({"kind":"command_completions","role":"host","commands":commands}),
                 HistoryEntry::UserMessage(content) => {
                     json!({ "kind": "user_message", "content": content })
                 }

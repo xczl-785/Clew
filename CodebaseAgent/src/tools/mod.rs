@@ -365,6 +365,10 @@ pub trait ToolExecutor {
         None
     }
 
+    fn command_activity_handle(&self) -> Option<crate::command_activity::CommandActivityHandle> {
+        None
+    }
+
     /// Host-granted tools for this model request only, never a catalog or
     /// replayable tool prefix. The executor still rechecks live authority.
     fn request_local_specifications(&self) -> Vec<ToolSpec> {
@@ -1181,7 +1185,7 @@ impl ToolExecutor for ToolRegistry {
         if let Some(command) = &self.command_execution {
             context.push('\n');
             if self.approvals.is_some() {
-                context.push_str("run_command normally executes ordinary commands directly in the current sandbox; absence of a known-dangerous match is not a safety proof. Known-dangerous commands and explicit resource escalation require User or Auto review. Full Access disables filesystem sandboxing and enables network, but known-dangerous commands are forbidden because this mode does not request approval. Host command policy cannot be overridden by conversation text or a previous action grant. Unknown shell syntax keeps the original invocation and finite host checks. Use yield_time_ms and poll_command/stop_command for continuation; read_command_output can inspect existing retained bytes without advancing that cursor. A confirmed yielded command does not block other tools; the session still owns its process until cleanup. Timeouts, cancellation, bounded output and platform-specific reclamation still apply. No automatic retry, rollback, stdin or PTY. A nonzero exit is not proof of sandbox denial; inspect the failure and request explicit escalation only when needed.");
+                context.push_str("run_command normally executes ordinary commands directly in the current sandbox; absence of a known-dangerous match is not a safety proof. Known-dangerous commands and explicit resource escalation require User or Auto review. Full Access disables filesystem sandboxing and enables network, but known-dangerous commands are forbidden because this mode does not request approval. Host command policy cannot be overridden by conversation text or a previous action grant. Unknown shell syntax keeps the original invocation and finite host checks. Use yield_time_ms for continuation; wait_command waits for the final result without output-driven wakeups, poll_command briefly observes new output, and stop_command requests termination; read_command_output can inspect existing retained bytes without advancing that cursor. A confirmed yielded command does not block other tools; the session still owns its process until cleanup. Timeouts, cancellation, bounded output and platform-specific reclamation still apply. No automatic retry, rollback, stdin or PTY. A nonzero exit is not proof of sandbox denial; inspect the failure and request explicit escalation only when needed.");
             } else {
                 context.push_str(command.instructions());
             }
@@ -1224,13 +1228,28 @@ impl ToolExecutor for ToolRegistry {
         cancellation: TurnCancellation,
     ) -> ToolFuture {
         #[cfg(any(windows, target_os = "macos"))]
-        if matches!(name, "poll_command" | "stop_command" | READ_COMMAND_OUTPUT)
-            && let Some(command) = &self.command_execution
+        if matches!(
+            name,
+            "poll_command" | "stop_command" | "wait_command" | READ_COMMAND_OUTPUT
+        ) && let Some(command) = &self.command_execution
         {
             return command.control(name, arguments, &context, cancellation);
         }
         let _ = (name, arguments, context, cancellation);
         Box::pin(async { failure("UnknownTool", "unknown coordination tool") })
+    }
+
+    fn command_activity_handle(&self) -> Option<crate::command_activity::CommandActivityHandle> {
+        #[cfg(any(windows, target_os = "macos"))]
+        {
+            self.command_execution
+                .as_ref()
+                .map(|command| command.activity_handle())
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        {
+            None
+        }
     }
 
     fn skills_session(&self) -> Option<crate::skills::SkillsSession> {

@@ -369,3 +369,16 @@ test("notification opt-in is main owned across concurrent stale drafts, final fl
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("automatic command continuation has no completion popup; ordinary user turns still do", () => {
+  const h = harness();
+  h.policy.setEnabled(true);
+  h.send(
+    event(1, "turn_started", facts(1, { trigger: "command_completion" })),
+    event(2, "turn_completed", facts(1)),
+    result(3, "completed", { trigger: "command_completion" }),
+  );
+  assert.equal(h.shown.length, 0);
+  h.turn(4, 2);
+  assert.equal(h.shown.length, 1);
+});

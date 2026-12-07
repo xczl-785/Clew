@@ -257,6 +257,7 @@ pub(crate) enum TurnCompletion {
 pub(crate) enum TurnRequest {
     Question(String),
     Steered(TurnInput),
+    CommandCompletion,
     Edit(codebase_agent::EditRequest),
     Compact,
 }
@@ -303,7 +304,6 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
             .then(|| self.agent.restored_session_view())
     }
 
-    #[cfg(test)]
     pub(crate) fn observations(&mut self) -> &mut content_channel::ObservationReceiver {
         &mut self.observations
     }
@@ -364,6 +364,24 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
         self.agent.shutdown_tool_catalog()
     }
 
+    pub(crate) fn command_session_id(&self) -> &str {
+        self.agent.command_session_id()
+    }
+
+    pub(crate) fn command_activity_handle(
+        &self,
+    ) -> Option<codebase_agent::command_activity::CommandActivityHandle> {
+        self.agent.command_activity_handle()
+    }
+
+    pub(crate) fn reconcile_command_activity(&mut self) -> Result<(), TurnError> {
+        self.agent.reconcile_command_activity()
+    }
+
+    pub(crate) fn has_command_followup(&mut self) -> bool {
+        self.agent.has_command_followup()
+    }
+
     pub(crate) fn cancel_route(&self) -> EscapePort {
         EscapePort::new(self.active_cancel.clone(), self.approvals())
     }
@@ -393,6 +411,9 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
                 ),
                 TurnRequest::Steered(input) => {
                     TurnCompletion::Regular(agent.run_turn_with_steering(input, &token).await)
+                }
+                TurnRequest::CommandCompletion => {
+                    TurnCompletion::Regular(agent.run_command_completion_turn(&token).await)
                 }
                 TurnRequest::Edit(request) => {
                     TurnCompletion::Regular(agent.run_edited_turn(request, &token).await)

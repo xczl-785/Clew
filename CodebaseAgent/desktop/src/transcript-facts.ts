@@ -1,3 +1,17 @@
+/** A scoped host observation, not execution authority or model input. */
+export type CommandActivity = {
+  thread: string;
+  session: string;
+  source_turn: number;
+  source_step: number;
+  source_call_id: number;
+  process_id: string;
+  state: "running" | "stopping" | "exited" | "unknown";
+  exit_code: number | null;
+  stop_reason: string | null;
+  resources_reclaimed: boolean;
+  continuation: "resume" | "notify";
+};
 /** Display-only transcript facts exchanged with the desktop UI. No execution authority. */
 export type ToolActivity = {
   state:
@@ -11,6 +25,7 @@ export type ToolActivity = {
     | "skipped"
     | "aborted"
     | "unknown";
+  command?: CommandActivity;
   arguments?: string;
   approval?: {
     mode: string;

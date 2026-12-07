@@ -1,3 +1,4 @@
+import { commandFact } from "../command-activity-facts.ts";
 // The Rust v1 live-notice boundary. Snapshots, response bodies, and arbitrary
 // tool/preview payloads are not new authority. Unknown event kinds remain open.
 import { editOperationId } from "../edit-input-facts.ts";
@@ -49,6 +50,8 @@ function validBody(event: WireObject, seq: number): boolean {
   const scopedFact = () =>
     seq > 0 && scoped(event) && (task === undefined || id(task));
   switch (event.type) {
+    case "command_activity":
+      return seq > 0 && scoped(event) && commandFact(event) !== null;
     case "turn_started":
     case "turn_finishing":
     case "turn_completed":

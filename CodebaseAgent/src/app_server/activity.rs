@@ -1,6 +1,19 @@
 //! Display-only metadata. No trace payload or receipt becomes authority.
+use codebase_agent::command_activity::{
+    CommandActivity, CommandActivityState, CommandContinuation,
+};
 use codebase_agent::{ThreadDisplayEntry, ToolOutcome, TraceEvent};
 use serde_json::{Value, json};
+
+pub(super) fn command_activity(activity: &CommandActivity) -> Value {
+    json!({
+        "type":"command_activity", "thread":activity.thread_id, "session":activity.session_id,
+        "turn":activity.origin_turn, "source_turn":activity.origin_turn, "source_step":activity.origin_step,
+        "source_call_id":activity.origin_call, "process_id":activity.process_id, "state":activity.state,
+        "exit_code":activity.exit_code,"stop_reason":activity.stop_reason,
+        "resources_reclaimed":activity.resources_reclaimed,"continuation":activity.continuation,
+    })
+}
 
 pub(super) fn enrich_trace(data: &mut Value, event: &TraceEvent) {
     match event {
@@ -38,6 +51,23 @@ pub(crate) fn history_page(entries: &[ThreadDisplayEntry], from: usize, end: usi
     let mut values = (from..end)
         .map(|i| crate::desktop_data::display(i, &entries[i]))
         .collect::<Vec<_>>();
+    let commands: std::collections::HashMap<_, _> = entries
+        .iter()
+        .filter_map(|entry| {
+            let ThreadDisplayEntry::CommandActivity(activity) = entry else {
+                return None;
+            };
+            Some((
+                (
+                    activity.session_id.as_str(),
+                    activity.origin_turn,
+                    activity.origin_step,
+                    activity.origin_call,
+                ),
+                activity,
+            ))
+        })
+        .collect();
     // The display page may start mid-turn. A previously persisted scope is the
     // only authority for associating an answer's timing with its tool rows.
     let mut scope = entries[..from]
@@ -49,6 +79,20 @@ pub(crate) fn history_page(entries: &[ThreadDisplayEntry], from: usize, end: usi
     // the next turn or an estimated wall clock. Only the last delivered answer.
     for (offset, value) in values.iter_mut().enumerate() {
         let i = from + offset;
+        if let ThreadDisplayEntry::ToolCall(tool) = &entries[i]
+            && tool.tool_name == "run_command"
+            && let Some(step) = tool.step_id
+            && let Some(found) =
+                commands.get(&(tool.session_id.as_str(), tool.turn_id, step, tool.call_id))
+        {
+            let mut activity = (**found).clone();
+            // This is read-only cold history, not a claim that this Session is alive.
+            if !activity.resources_reclaimed {
+                activity.state = CommandActivityState::Unknown;
+                activity.continuation = CommandContinuation::Notify;
+            }
+            value["activity"]["command"] = command_activity(&activity);
+        }
         if let Some(boundary) = turn_boundary(&entries[i]) {
             scope = boundary;
         }
@@ -154,6 +198,59 @@ pub(crate) fn patch_details(tool: &str, output: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn original_command_card_uses_the_correct_session_and_cold_retention_is_honest() {
+        let mut tool = codebase_agent::ThreadToolCall {
+            sequence: 1,
+            session_id: "first".into(),
+            turn_id: 1,
+            step_id: Some(1),
+            call_id: 1,
+            tool_name: "run_command".into(),
+            arguments: "{}".into(),
+            output: Some(r#"{"status":"running","process_id":"command-1"}"#.into()),
+            is_error: false,
+            outcome_unknown: false,
+            approval: None,
+        };
+        let fact = CommandActivity {
+            thread_id: "thread".into(),
+            session_id: "first".into(),
+            origin_turn: 1,
+            origin_step: 1,
+            origin_call: 1,
+            process_id: "command-1".into(),
+            state: CommandActivityState::Exited,
+            exit_code: Some(7),
+            stop_reason: None,
+            resources_reclaimed: true,
+            continuation: CommandContinuation::Resume,
+        };
+        let mut rows = vec![
+            ThreadDisplayEntry::ToolCall(tool.clone()),
+            ThreadDisplayEntry::CommandActivity(fact.clone()),
+        ];
+        tool.session_id = "second".into();
+        let mut other = fact;
+        other.session_id = "second".into();
+        other.exit_code = None;
+        other.state = CommandActivityState::Running;
+        other.resources_reclaimed = false;
+        rows.extend([
+            ThreadDisplayEntry::ToolCall(tool),
+            ThreadDisplayEntry::CommandActivity(other),
+        ]);
+        let oldest = history_page(&rows, 0, 1);
+        assert_eq!(oldest[0]["activity"]["command"]["session"], "first");
+        assert_eq!(oldest[0]["activity"]["command"]["state"], "exited");
+        assert_eq!(oldest[0]["activity"]["command"]["exit_code"], 7);
+        let cold = history_page(&rows, 2, 3);
+        assert_eq!(cold[0]["activity"]["command"]["session"], "second");
+        assert_eq!(cold[0]["activity"]["command"]["state"], "unknown");
+        assert_eq!(cold[0]["activity"]["command"]["continuation"], "notify");
+        assert!(cold[0]["activity"]["command"]["exit_code"].is_null());
+    }
+
     #[test]
     fn elapsed_is_only_recorded_success_last_answer_even_at_page_edge() {
         use ThreadDisplayEntry::*;

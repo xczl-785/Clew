@@ -609,6 +609,7 @@ where
     state.managed_commands = managed.is_some();
     state.management_available = managed.is_some_and(|context| context.model_management.is_some());
     let fork_read = session.thread_read_handle();
+    let command_activity = session.command_activity_handle();
     let mut input = EventReader::new(session.cancel_route());
     let edit_stop = session.cancel_route();
     let mut activity_tick = tokio::time::interval(Duration::from_millis(50));
@@ -626,6 +627,15 @@ where
     interaction_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut redraw = true;
     loop {
+        // The SessionPort remains the only durable writer. Draining UI facts
+        // does not acknowledge or consume command output for the model.
+        let command_generation = command_activity.as_ref().map(|handle| handle.activity());
+        if let Err(error) = session.reconcile_command_activity() {
+            state.report_input_feedback(ComposerFeedback::Submission(
+                user_error_message(&error, state.access_context).into(),
+            ));
+        }
+        redraw |= drain_ready_observations(&mut state, session.observations(), 128) > 0;
         redraw |= state.sync_permissions();
         input.update_cancel_route(state.escape_cancels_turn());
         redraw |= state.service_clipboard(clipboard);
@@ -659,6 +669,12 @@ where
         } else {
             state.next_queued_request()
         };
+        let command_followup = state.edit_input.is_none()
+            && state.edit_query.is_none()
+            && !state.permissions_modal_open()
+            && state.mcp_panel.is_none()
+            && !state.skill_initialization_pending()
+            && session.has_command_followup();
         let action = if let Some(request) = edit_input::take_request(&mut state) {
             UiAction::StartEdit(request)
         } else if let Some(request) = &queued_start {
@@ -678,6 +694,7 @@ where
             UiAction::Submit(question)
         } else {
             tokio::select! {
+                biased;
                 event = input.events.next() => {
                     redraw = true;
                     let event = event.ok_or_else(|| state.locale.format(&messages::terminal_closed()))?.map_err(|error| state.locale.format(&messages::terminal_input(error.to_string())))?;
@@ -688,6 +705,8 @@ where
                 _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() || state.paste_burst.is_active() => { redraw |= state.flush_paste_burst_if_due(Instant::now()); redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); input.update_cancel_route(state.escape_cancels_turn()); UiAction::Continue }
                 _ = activity_tick.tick(), if edit_input::work_pending(&state) || state.fork_work.is_some() || state.title_activity().is_animated() || state.activity_animation_visible() || state.file_popup.is_open() || state.skills.is_some() || state.approval_broker.is_some() => { redraw |= state.activity_animation_visible() || state.file_popup.is_open(); UiAction::Continue }
                 _ = configuration_tick.tick() => { redraw |= refresh_configuration(&mut state, managed, true); UiAction::Continue }
+                _ = async { command_activity.as_ref().unwrap().changed(command_generation.unwrap()).await }, if command_activity.is_some() => { UiAction::Continue }
+                _ = std::future::ready(()), if command_followup => UiAction::CommandCompletion,
             }
         };
         let action = settings_action(action, &mut state, language.as_ref(), managed);
@@ -764,11 +783,15 @@ where
                 None,
                 session.supports_user_images(),
             ),
-            action @ (UiAction::Submit(_) | UiAction::Compact | UiAction::StartEdit(_)) => {
-                let (compact, question, edit) = match action {
-                    UiAction::Compact => (true, String::new(), None),
-                    UiAction::Submit(question) => (false, question, None),
-                    UiAction::StartEdit(request) => (false, String::new(), Some(request)),
+            action @ (UiAction::Submit(_)
+            | UiAction::Compact
+            | UiAction::StartEdit(_)
+            | UiAction::CommandCompletion) => {
+                let (compact, question, edit, command_followup) = match action {
+                    UiAction::Compact => (true, String::new(), None, false),
+                    UiAction::Submit(question) => (false, question, None, false),
+                    UiAction::StartEdit(request) => (false, String::new(), Some(request), false),
+                    UiAction::CommandCompletion => (false, String::new(), None, true),
                     _ => unreachable!(),
                 };
                 let queued_compact = compact && queued_start.is_some();
@@ -779,7 +802,7 @@ where
                 let existing_input = queued_start
                     .as_ref()
                     .or_else(|| state.delivery.pending_inputs.starting_input());
-                let selected = match if compact || edit.is_some() {
+                let selected = match if compact || edit.is_some() || command_followup {
                     Ok(Vec::new())
                 } else if let Some(input) = existing_input {
                     state.skills.as_ref().map_or_else(
@@ -816,9 +839,11 @@ where
                     }
                 };
                 let title_question =
-                    (title_eligible && !compact && edit.is_none()).then(|| question.clone());
-                if let Some(controller) =
-                    managed.and_then(|context| context.model_management.as_ref())
+                    (title_eligible && !compact && edit.is_none() && !command_followup)
+                        .then(|| question.clone());
+                if !command_followup
+                    && let Some(controller) =
+                        managed.and_then(|context| context.model_management.as_ref())
                 {
                     let mut controller = controller.lock().unwrap();
                     controller.poll();
@@ -857,24 +882,27 @@ where
                         continue;
                     }
                 }
-                let steering_input =
-                    if edit.is_none() && !compact && state.delivery.steering_enabled {
-                        let input = queued_start
-                            .or_else(|| state.delivery.pending_inputs.starting_input().cloned())
-                            .unwrap_or_else(|| {
-                                state
-                                    .delivery
-                                    .pending_inputs
-                                    .create(question.clone())
-                                    .expect("nonempty submission")
-                            });
-                        Some(input.with_skills(selected))
-                    } else {
-                        None
-                    };
+                let steering_input = if edit.is_none()
+                    && !compact
+                    && !command_followup
+                    && state.delivery.steering_enabled
+                {
+                    let input = queued_start
+                        .or_else(|| state.delivery.pending_inputs.starting_input().cloned())
+                        .unwrap_or_else(|| {
+                            state
+                                .delivery
+                                .pending_inputs
+                                .create(question.clone())
+                                .expect("nonempty submission")
+                        });
+                    Some(input.with_skills(selected))
+                } else {
+                    None
+                };
                 state.cancel_skill_refresh();
                 state.quiesce_file_search().await;
-                if edit.is_some() {
+                if edit.is_some() || command_followup {
                     state.begin_task(false);
                 } else if compact {
                     state.begin_compaction();
@@ -886,6 +914,8 @@ where
                 }
                 let request = if let Some(edit) = edit {
                     TurnRequest::Edit(edit)
+                } else if command_followup {
+                    TurnRequest::CommandCompletion
                 } else if compact {
                     TurnRequest::Compact
                 } else if let Some(input) = steering_input {
@@ -1005,7 +1035,7 @@ where
                             }
                             if let TurnCompletion::Regular(Ok(answer)) = &result
                                 && title_eligible
-                                && edit_identity.is_none() {
+                                && edit_identity.is_none() && !command_followup {
                                 title_eligible = false;
                                 if let (Some(context), Some(question)) = (managed, title_question)
                                     && let Some(path) = &context.current_path {
@@ -1366,7 +1396,7 @@ async fn run_blank_loop(
             UiAction::Management(command) => execute_management(&mut state, Some(managed), command),
             UiAction::OpenSessions => refresh_sessions(&mut state, Some(managed)),
             UiAction::OpenEdit => edit_input::no_source(&mut state),
-            UiAction::ConfirmEdit | UiAction::StartEdit(_) => {}
+            UiAction::ConfirmEdit | UiAction::StartEdit(_) | UiAction::CommandCompletion => {}
             UiAction::Fork(request) => {
                 if let Some(path) = fork_picker::execute(&mut state, Some(managed), None, request) {
                     state.cancel_skill_refresh();
@@ -1713,6 +1743,7 @@ impl ScrollViewport {
 
 enum UiAction {
     Continue,
+    CommandCompletion,
     Skills(String),
     OpenMcpCatalog,
     ChangeLanguage(String),
@@ -1770,6 +1801,8 @@ struct ModelPopup {
 
 #[derive(Default, Clone)]
 struct ToolDetail {
+    command_activity: Option<codebase_agent::command_activity::CommandActivity>,
+    command_state_unknown: bool,
     tool_name: String,
     arguments: Option<String>,
     output: Option<String>,
@@ -3764,6 +3797,11 @@ impl TuiState {
     }
     fn observe(&mut self, observation: RunObservation) {
         match observation {
+            RunObservation::CommandActivity { activity } => {
+                if activity.thread_id == self.thread_id && activity.session_id == self.session_id {
+                    self.conversation.observe_command_activity(activity);
+                }
+            }
             RunObservation::ProcessSnapshot { scope, messages } => {
                 if self.running
                     && self.process_scope.as_ref() == Some(&scope)
@@ -4453,12 +4491,28 @@ fn project_restored_conversation(
                         output: tool.output.clone(),
                         approval: tool.approval.clone(),
                         is_error: tool.is_error,
+                        command_state_unknown: !live,
+                        ..ToolDetail::default()
                     },
                 );
                 continue;
             }
             RestoredConversationEntry::ToolCalls { .. }
             | RestoredConversationEntry::ToolOutput { .. } => continue,
+            RestoredConversationEntry::CommandActivity(activity) => {
+                let mut activity = activity.clone();
+                if !live
+                    && activity.state
+                        != codebase_agent::command_activity::CommandActivityState::Exited
+                {
+                    activity.state =
+                        codebase_agent::command_activity::CommandActivityState::Unknown;
+                    activity.continuation =
+                        codebase_agent::command_activity::CommandContinuation::Notify;
+                }
+                conversation.observe_command_activity(activity);
+                continue;
+            }
             RestoredConversationEntry::CollaborationMessage(message) => {
                 if live {
                     conversation.push_product(

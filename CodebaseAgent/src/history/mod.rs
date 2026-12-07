@@ -396,6 +396,7 @@ pub enum HistoryEntry {
     SkillContext(SkillContext),
     SkillUsageManifest(SkillUsageManifest),
     CompactionSummary(String),
+    CommandCompletions(Vec<crate::command_activity::CommandActivity>),
     UserMessage(String),
     UserMessageWithImages {
         content: String,
@@ -449,6 +450,14 @@ impl InMemoryHistory {
 
     pub(crate) fn has_pending_calls(&self) -> bool {
         self.output_recorded.values().any(|recorded| !recorded)
+    }
+
+    pub(crate) fn append_command_completions(
+        &mut self,
+        commands: Vec<crate::command_activity::CommandActivity>,
+    ) {
+        self.entries
+            .push(HistoryEntry::CommandCompletions(commands));
     }
 
     pub(crate) fn append_skill_context(&mut self, context: SkillContext) {

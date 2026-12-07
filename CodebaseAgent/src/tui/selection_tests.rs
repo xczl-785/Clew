@@ -397,6 +397,7 @@ fn tool_summary_drag_selects_but_stationary_click_toggles_disclosure() {
             output: Some("contents".into()),
             approval: None,
             is_error: false,
+            ..ToolDetail::default()
         },
     );
     render(&mut state, 80);

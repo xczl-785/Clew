@@ -488,6 +488,11 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         specs.push(control_spec("close_agent", "Close a direct child by ID or task_name. Rejects further input, stops its driver and releases its resident slot after cleanup; preserves history. Returns after driver cleanup, not proof remote requests or underlying tool work stopped. Cancelling this wait does not undo an accepted close. Create a new child for later collaboration."));
         specs
     }
+    fn command_activity_handle(
+        &self,
+    ) -> Option<codebase_agent::command_activity::CommandActivityHandle> {
+        self.repository_tools.command_activity_handle()
+    }
     fn repository_binding(&self) -> Option<&RepositoryBinding> {
         self.repository_tools.repository_binding()
     }
@@ -933,6 +938,11 @@ impl ToolExecutor for ChildTools {
         specs.push(message_spec("send_message", "Send information to your parent (target: parent). This never starts an idle parent. Return your final answer normally for automatic result notification."));
         specs.push(wait_spec());
         specs
+    }
+    fn command_activity_handle(
+        &self,
+    ) -> Option<codebase_agent::command_activity::CommandActivityHandle> {
+        self.repository_tools.command_activity_handle()
     }
     fn repository_binding(&self) -> Option<&RepositoryBinding> {
         self.repository_tools.repository_binding()

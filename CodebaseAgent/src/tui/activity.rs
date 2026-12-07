@@ -114,6 +114,29 @@ impl ToolNode {
 
     fn display_status(&self, detail: Option<&ToolDetail>) -> ToolStatus {
         use codebase_agent::approvals::ApprovalError;
+        if let Some(detail) = detail.filter(|detail| detail.tool_name == "run_command") {
+            use codebase_agent::command_activity::CommandActivityState as S;
+            if let Some(activity) = &detail.command_activity {
+                return match activity.state {
+                    S::Running | S::Stopping => ToolStatus::Running,
+                    S::Unknown => ToolStatus::Unknown,
+                    S::Exited if !activity.resources_reclaimed => ToolStatus::Unknown,
+                    S::Exited
+                        if activity.exit_code == Some(0) && activity.stop_reason.is_none() =>
+                    {
+                        ToolStatus::Success
+                    }
+                    S::Exited => ToolStatus::Failure,
+                };
+            }
+            if pending_command(detail) {
+                return if detail.command_state_unknown {
+                    ToolStatus::Unknown
+                } else {
+                    ToolStatus::Running
+                };
+            }
+        }
         if matches!(self.status, ToolStatus::Rejected | ToolStatus::Failure) {
             match detail
                 .and_then(|detail| detail.approval.as_ref())
@@ -463,7 +486,8 @@ impl ActivityGroup {
                     .shift(unicode_width::UnicodeWidthStr::width(&line.text[..skip]) as u16)
             };
         }
-        if !self.expanded {
+        let background_only = !self.expanded && !self.manual;
+        if !self.expanded && self.manual {
             return lines;
         }
         // Presentation order may become known after the first snapshot. Keep the
@@ -472,6 +496,12 @@ impl ActivityGroup {
             .nodes
             .iter()
             .filter(|node| node.segment == entry)
+            .filter(|node| {
+                !background_only
+                    || matches!(&node.content, ActivityNode::Tool(tool)
+                if tools.get(&(self.session_id.clone(), tool.call_id)).is_some_and(|detail|
+                    detail.command_activity.is_some() || pending_command(detail)))
+            })
             .map(|node| (node.id, &node.content))
             .collect();
         for chunk in ordered.chunk_by_mut(|(_, left), (_, right)| {
@@ -627,6 +657,24 @@ impl ActivityGroup {
         lines
     }
 }
+fn pending_command(detail: &ToolDetail) -> bool {
+    detail.tool_name == "run_command"
+        && detail
+            .output
+            .as_deref()
+            .and_then(|output| serde_json::from_str::<serde_json::Value>(output).ok())
+            .is_some_and(|value| {
+                value
+                    .get("process_id")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some()
+                    && matches!(
+                        value.get("state").and_then(serde_json::Value::as_str),
+                        Some("running" | "stopping")
+                    )
+            })
+}
+
 fn describe(detail: &ToolDetail, locale: &LocaleSnapshot) -> (String, Option<String>) {
     if let Some(summary) = super::patch_details::summary(detail, locale) {
         return summary;
@@ -640,6 +688,7 @@ fn describe(detail: &ToolDetail, locale: &LocaleSnapshot) -> (String, Option<Str
         "run_command" => locale.format(&messages::tool_run_command()),
         "poll_command" => locale.format(&messages::tool_poll_command()),
         "stop_command" => locale.format(&messages::tool_stop_command()),
+        "wait_command" => locale.format(&messages::tool_wait_command()),
         "web_search" => locale.format(&messages::tool_web_search()),
         "web_open" => locale.format(&messages::tool_web_open()),
         "web_find" => locale.format(&messages::tool_web_find()),
@@ -647,8 +696,49 @@ fn describe(detail: &ToolDetail, locale: &LocaleSnapshot) -> (String, Option<Str
     };
     if matches!(
         detail.tool_name.as_str(),
-        "run_command" | "poll_command" | "stop_command"
+        "run_command" | "poll_command" | "stop_command" | "wait_command"
     ) {
+        if detail.tool_name == "run_command"
+            && let Some(activity) = &detail.command_activity
+        {
+            use codebase_agent::command_activity::{
+                CommandActivityState as S, CommandContinuation as C,
+            };
+            let state = match activity.state {
+                S::Running if activity.continuation == C::Resume => {
+                    messages::command_background_resume()
+                }
+                S::Running => messages::command_background_running(),
+                S::Stopping => messages::command_process_stopping(),
+                S::Exited if activity.resources_reclaimed => messages::command_process_exited(),
+                S::Exited | S::Unknown => messages::command_process_unknown(),
+            };
+            let suffix = activity
+                .exit_code
+                .map(|code| format!(" · exit={code}"))
+                .unwrap_or_default();
+            return (
+                name,
+                Some(format!(
+                    "{} · {}{}",
+                    activity.process_id,
+                    locale.format(&state),
+                    suffix
+                )),
+            );
+        }
+        if detail.command_state_unknown && pending_command(detail) {
+            let value: serde_json::Value =
+                serde_json::from_str(detail.output.as_deref().unwrap()).unwrap();
+            return (
+                name,
+                Some(format!(
+                    "{} · {}",
+                    value["process_id"].as_str().unwrap(),
+                    locale.format(&messages::command_process_unknown())
+                )),
+            );
+        }
         let output = detail
             .output
             .as_deref()
@@ -801,6 +891,20 @@ mod command_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn explicit_command_wait_is_named_without_showing_a_raw_tool_id() {
+        let detail = ToolDetail {
+            tool_name: "wait_command".into(),
+            arguments: Some(r#"{"process_id":"command-17"}"#.into()),
+            ..ToolDetail::default()
+        };
+        let locale = LocaleSnapshot::new("zh-Hans").unwrap();
+        assert_eq!(
+            describe(&detail, &locale),
+            ("等待命令结束".into(), Some("command-17".into()))
+        );
     }
 
     #[test]
@@ -1219,6 +1323,7 @@ mod tests {
                 output: Some(output.to_string()),
                 is_error: true,
                 approval: None,
+                ..ToolDetail::default()
             },
         )]);
         (group, tools)
@@ -1368,6 +1473,7 @@ mod tests {
                         output: Some("raw output".into()),
                         is_error: status == ToolStatus::Failure,
                         approval: None,
+                        ..ToolDetail::default()
                     },
                 )]);
                 let lines = group.lines_localized(0, 100, &tools, None, false, &locale);

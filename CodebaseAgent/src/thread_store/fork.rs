@@ -412,7 +412,9 @@ fn portable_records(
             | ThreadEvent::DownshiftUsageRecorded { .. }
             | ThreadEvent::CompactionUsageRecorded { .. }
             | ThreadEvent::PostCompactionUsageUnreported { .. }
-            | ThreadEvent::SkillsDiscoveryDirectory { .. } => continue,
+            | ThreadEvent::SkillsDiscoveryDirectory { .. }
+            | ThreadEvent::CommandActivity { .. }
+            | ThreadEvent::CommandCompletions { .. } => continue,
             ThreadEvent::TurnStarted {
                 sampled_model_context,
                 ..

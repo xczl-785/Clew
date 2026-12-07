@@ -1153,6 +1153,7 @@ fn snapshot_view(snapshot: &codebase_agent::ThreadDisplaySnapshot) -> RestoredSe
                 is_error: *is_error,
             },
             E::ToolCall(tool) => R::ToolCall(tool.clone()),
+            E::CommandActivity(activity) => R::CommandActivity(activity.clone()),
             E::CallOutcomeUnknown => R::CallOutcomeUnknown,
             E::TurnFailed { kind } => R::TurnFailed(kind.clone()),
             E::TurnCancelled => R::TurnCancelled,

@@ -253,6 +253,7 @@ pub enum ThreadDisplayEntry {
         attachments: Vec<ImageAttachmentRef>,
     },
     CollaborationMessage(crate::collaboration_input::CollaborationMessage),
+    CommandActivity(crate::command_activity::CommandActivity),
     AssistantMessage {
         content: String,
         delivered: bool,
@@ -493,6 +494,12 @@ pub(crate) enum ThreadEvent {
     },
     CollaborationMessage {
         message: crate::collaboration_input::CollaborationMessage,
+    },
+    CommandActivity {
+        activity: crate::command_activity::CommandActivity,
+    },
+    CommandCompletions {
+        commands: Vec<crate::command_activity::CommandActivity>,
     },
     UserMessageSubmitted {
         input_id: String,
@@ -1417,6 +1424,21 @@ impl JsonlThreadStore {
         self.append_scoped(Some(session_id.to_owned()), Some(turn_id), step_id, event)
     }
 
+    pub(crate) fn append_command_activity(
+        &mut self,
+        activity: crate::command_activity::CommandActivity,
+    ) -> Result<(), ThreadStoreError> {
+        if activity.thread_id != self.thread_id || !activity.is_valid() {
+            return Err(ThreadStoreError::InvalidRecord);
+        }
+        self.append_scoped(
+            Some(activity.session_id.clone()),
+            None,
+            None,
+            ThreadEvent::CommandActivity { activity },
+        )
+    }
+
     #[cfg(test)]
     pub(crate) fn fail_after_successful_appends(&mut self, count: usize) {
         self.successful_appends_before_failure = Some(count);
@@ -1463,6 +1485,8 @@ impl JsonlThreadStore {
             ThreadEvent::InputReplacement { .. } => "input_replacement",
             ThreadEvent::TurnRevised => return Err(ThreadStoreError::InvalidRecord),
             ThreadEvent::CollaborationMessage { .. } => "collaboration_message",
+            ThreadEvent::CommandActivity { .. } => "command_activity",
+            ThreadEvent::CommandCompletions { .. } => "command_completions",
             ThreadEvent::FunctionCallBatch { .. } => "call_batch",
             ThreadEvent::FunctionCallOutput { .. } => "tool_output",
             ThreadEvent::AssistantMessage { .. } => "assistant_message",
@@ -1555,6 +1579,17 @@ impl JsonlThreadStore {
         } else {
             None
         };
+        if let ThreadEvent::CommandCompletions { commands } = &event
+            && (!active_usage_scope
+                || step_id.is_some()
+                || !crate::command_activity::valid_delivery(
+                    commands,
+                    &self.thread_id,
+                    session_id.as_deref(),
+                ))
+        {
+            return Err(ThreadStoreError::InvalidRecord);
+        }
         if matches!(&event, ThreadEvent::CollaborationMessage { message } if !message.is_valid()) {
             return Err(ThreadStoreError::InvalidRecord);
         }
@@ -2185,6 +2220,7 @@ fn find_incomplete_turn(
                     return Err(ThreadStoreError::InvalidRecord);
                 }
             }
+            ThreadEvent::CommandActivity { .. } => {}
             ThreadEvent::ThreadCreated { .. } => return Err(ThreadStoreError::InvalidRecord),
             _ => {
                 if repair_started {
@@ -2255,6 +2291,8 @@ fn unresolved_call_ids(
             | ThreadEvent::ImageUserMessageSubmitted { .. }
             | ThreadEvent::UserMessageSubmitted { .. }
             | ThreadEvent::CollaborationMessage { .. }
+            | ThreadEvent::CommandCompletions { .. }
+            | ThreadEvent::CommandActivity { .. }
             | ThreadEvent::AssistantMessage { .. }
             | ThreadEvent::AssistantMessageCommitted { .. } => {}
             ThreadEvent::TurnStarted { .. }

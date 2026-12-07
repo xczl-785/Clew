@@ -130,6 +130,7 @@ fn tools(state: &mut TuiState) -> usize {
                 ),
                 is_error: false,
                 approval: None,
+                ..ToolDetail::default()
             },
         );
     }
@@ -1126,6 +1127,7 @@ fn export_conversation_design() {
                                     output: None,
                                     is_error: status == ToolStatus::Failure,
                                     approval: None,
+                                    ..ToolDetail::default()
                                 },
                             );
                         }
@@ -1175,6 +1177,7 @@ fn export_conversation_design() {
                                 ),
                                 is_error: failed,
                                 approval: None,
+                                ..ToolDetail::default()
                             },
                         );
                     }
@@ -1258,4 +1261,187 @@ fn export_conversation_design() {
             .unwrap();
         }
     }
+}
+
+fn command_card_fixture() -> (
+    TuiState,
+    usize,
+    codebase_agent::command_activity::CommandActivity,
+) {
+    use codebase_agent::command_activity::*;
+    let mut state = state();
+    let group = state
+        .conversation
+        .push_activity(ActivityGroup::new(state.session_id.clone(), Some(1)));
+    state
+        .conversation
+        .group_mut(group)
+        .unwrap()
+        .add_tool(7)
+        .status = ToolStatus::Success;
+    state.conversation.tools.insert(
+        (state.session_id.clone(), 7),
+        ToolDetail {
+            tool_name: "run_command".into(),
+            output: Some(r#"{"process_id":"command-1","state":"running"}"#.into()),
+            ..Default::default()
+        },
+    );
+    let activity = CommandActivity {
+        thread_id: state.thread_id.clone(),
+        session_id: state.session_id.clone(),
+        origin_turn: 1,
+        origin_step: 1,
+        origin_call: 7,
+        process_id: "command-1".into(),
+        state: CommandActivityState::Running,
+        exit_code: None,
+        stop_reason: None,
+        resources_reclaimed: false,
+        continuation: CommandContinuation::Resume,
+    };
+    (state, group, activity)
+}
+fn command_card_lines(state: &TuiState, group: usize) -> String {
+    state
+        .conversation
+        .group(group)
+        .unwrap()
+        .lines_localized(
+            group,
+            140,
+            &state.conversation.tools,
+            None,
+            false,
+            &state.locale,
+        )
+        .into_iter()
+        .map(|line| line.text)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+#[test]
+fn background_command_card_survives_normal_turn_and_updates_in_place() {
+    use codebase_agent::command_activity::*;
+    let (mut state, group, mut fact) = command_card_fixture();
+    let source = state.conversation.tools[&(state.session_id.clone(), 7)]
+        .output
+        .clone();
+    state.observe(RunObservation::CommandActivity {
+        activity: fact.clone(),
+    });
+    state
+        .conversation
+        .group_mut(group)
+        .unwrap()
+        .finish(GroupOutcome::Completed, false);
+    assert!(!state.conversation.group(group).unwrap().expanded);
+    let running = command_card_lines(&state, group);
+    assert!(running.contains("后台运行中 · 完成后继续"), "{running}");
+    let count = state.conversation.len();
+    let revision = state.conversation.messages[0].revision;
+    fact.state = CommandActivityState::Exited;
+    fact.exit_code = Some(17);
+    fact.resources_reclaimed = true;
+    state.observe(RunObservation::CommandActivity {
+        activity: fact.clone(),
+    });
+    assert_eq!(state.conversation.len(), count);
+    assert!(state.conversation.messages[0].revision > revision);
+    let final_text = command_card_lines(&state, group);
+    assert!(
+        final_text.contains("exit=17") && final_text.contains('×'),
+        "{final_text}"
+    );
+    assert!(!final_text.contains("后台运行中"));
+    let revision = state.conversation.messages[0].revision;
+    state.observe(RunObservation::CommandActivity {
+        activity: fact.clone(),
+    });
+    fact.state = CommandActivityState::Running;
+    fact.exit_code = None;
+    fact.resources_reclaimed = false;
+    state.observe(RunObservation::CommandActivity { activity: fact });
+    assert_eq!(state.conversation.messages[0].revision, revision);
+    assert_eq!(
+        state.conversation.tools[&(state.session_id.clone(), 7)].output,
+        source
+    );
+}
+#[test]
+fn command_activity_identity_rejects_cross_turn_process_and_session() {
+    let (mut state, group, fact) = command_card_fixture();
+    for bad in 0..4 {
+        let mut event = fact.clone();
+        match bad {
+            0 => event.session_id.push_str("-other"),
+            1 => event.origin_turn += 1,
+            2 => event.process_id.push_str("-other"),
+            _ => event.thread_id.push_str("-other"),
+        }
+        state.observe(RunObservation::CommandActivity { activity: event });
+        assert!(
+            state.conversation.tools[&(state.session_id.clone(), 7)]
+                .command_activity
+                .is_none()
+        );
+    }
+    state
+        .conversation
+        .group_mut(group)
+        .unwrap()
+        .set_expanded(false);
+    state.observe(RunObservation::CommandActivity { activity: fact });
+    assert!(
+        !command_card_lines(&state, group).contains("后台运行中"),
+        "Manual collapse is respected"
+    );
+}
+#[test]
+fn notify_only_command_never_promises_resume_and_unknown_is_not_success() {
+    use codebase_agent::command_activity::*;
+    let (mut state, group, mut fact) = command_card_fixture();
+    fact.continuation = CommandContinuation::Notify;
+    state.observe(RunObservation::CommandActivity {
+        activity: fact.clone(),
+    });
+    let text = command_card_lines(&state, group);
+    assert!(
+        text.contains("后台运行中") && !text.contains("完成后继续"),
+        "{text}"
+    );
+    fact.state = CommandActivityState::Unknown;
+    state.observe(RunObservation::CommandActivity { activity: fact });
+    let text = command_card_lines(&state, group);
+    assert!(
+        text.contains("最终状态未确认") && !text.contains('✓'),
+        "{text}"
+    );
+}
+#[test]
+fn cold_legacy_running_receipt_is_unknown_not_a_completed_command() {
+    let (mut state, group, _) = command_card_fixture();
+    state
+        .conversation
+        .tools
+        .get_mut(&(state.session_id.clone(), 7))
+        .unwrap()
+        .command_state_unknown = true;
+    let text = command_card_lines(&state, group);
+    assert!(
+        text.contains("最终状态未确认") && !text.contains('✓'),
+        "{text}"
+    );
+}
+#[test]
+fn command_followup_begin_does_not_add_a_user_message_or_clear_draft() {
+    let mut state = state();
+    state.input = String::from("unsent draft").into();
+    let before = state.input.clone();
+    let count = state.conversation.len();
+    state.begin_task(false);
+    assert_eq!(state.input.text, before.text);
+    assert_eq!(state.input.cursor_byte, before.cursor_byte);
+    assert_eq!(state.conversation.len(), count);
+    assert!(state.running);
 }

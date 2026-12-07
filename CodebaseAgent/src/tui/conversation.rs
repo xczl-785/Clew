@@ -46,6 +46,52 @@ pub(super) struct Conversation {
 }
 
 impl Conversation {
+    /// Reconcile a host fact into the original command card, never a new message.
+    pub fn observe_command_activity(
+        &mut self,
+        activity: codebase_agent::command_activity::CommandActivity,
+    ) {
+        let key = (activity.session_id.clone(), activity.origin_call);
+        let Some(detail) = self.tools.get(&key) else {
+            return;
+        };
+        if detail.tool_name != "run_command" {
+            return;
+        }
+        let Some(group_id) = self.groups.iter().find_map(|(id, group)| {
+            (group.session_id == activity.session_id && group.turn_id == Some(activity.origin_turn)
+                && group.nodes.iter().any(|node| matches!(&node.content,
+                    super::activity::ActivityNode::Tool(tool) if tool.call_id == activity.origin_call)))
+                .then_some(*id)
+        }) else { return };
+        let recorded_process = detail
+            .output
+            .as_deref()
+            .and_then(|output| serde_json::from_str::<serde_json::Value>(output).ok());
+        if recorded_process
+            .as_ref()
+            .and_then(|output| output.get("process_id"))
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|id| id != activity.process_id)
+        {
+            return;
+        }
+        if detail.command_activity.as_ref().is_some_and(|old| {
+            old == &activity
+                || old.process_id != activity.process_id
+                || (old.state == codebase_agent::command_activity::CommandActivityState::Exited
+                    && old.resources_reclaimed)
+        }) {
+            return;
+        }
+        self.tools.get_mut(&key).unwrap().command_activity = Some(activity);
+        for message in &mut self.messages {
+            if message.activity == Some(group_id) {
+                message.revision += 1;
+            }
+        }
+    }
+
     /// Older test fixtures adapt role labels at insertion; production uses typed entries.
     #[cfg(test)]
     pub fn push(&mut self, source: String) {

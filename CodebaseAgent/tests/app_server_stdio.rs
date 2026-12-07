@@ -2497,6 +2497,532 @@ mod explicit_tool_target {
         exercise(false).await;
     }
 
+    async fn command_completion_config(f: &Fixture) -> TcpListener {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        fs::write(f.0.join("config.json"), json!({"permissions":{"mode":"ask","include_temp":false},
+            "models":{"default_profile":"fixture","services":{"fixture":{
+                "base_url":format!("http://{address}/v1"),"auth":{"type":"none"}}},
+            "profiles":{"fixture":{"service":"fixture","model":"fixture-model","protocol":"chat_completions",
+                "context_window_tokens":65536,"max_output_tokens":1024,"output_reserve_tokens":1024,
+                "compact_threshold_tokens":40960,"connect_timeout_seconds":2,"wait_notice_seconds":1,
+                "read_timeout_seconds":12,"request_deadline_seconds":20}}}}).to_string()).unwrap();
+        listener
+    }
+
+    async fn command_completion_event(
+        client: &mut Client,
+        predicate: impl Fn(&Value) -> bool,
+    ) -> Value {
+        bounded(async {
+            loop {
+                match client.next_event().await.expect("stdio event stream") {
+                    Frame::Event { event, .. } if predicate(&event) => break event,
+                    Frame::Event { .. } => {}
+                    other => panic!("unexpected command fixture transport: {other:?}"),
+                }
+            }
+        })
+        .await
+    }
+
+    async fn launch_gated_completion(
+        client: &mut Client,
+        listener: &TcpListener,
+        mode: &str,
+    ) -> (String, OwnedWriteHalf) {
+        bounded(client.request(Command::Start {
+            desktop_user: false,
+            skills: vec![],
+            input_id: "original-user".into(),
+            text: "Start the fixture build.".into(),
+        }))
+        .await
+        .unwrap();
+        let (_, write) = sample(listener).await;
+        answer(write, 0, Some(&("run_command", json!({
+            "command":"while [ ! -f .command-release ]; do /bin/sleep 0.02; done; printf 'FINAL_STDERR_DATA_ONLY\n' >&2; exit 7",
+            "timeout":20,"yield_time_ms":25,"completion":mode
+        })))).await;
+        let (request, write) = sample(listener).await;
+        let result = returned_tool(&request, 0);
+        assert_eq!(result["status"], "running", "{result}");
+        (result["process_id"].as_str().unwrap().to_owned(), write)
+    }
+
+    #[tokio::test]
+    async fn stdio_command_completion_silent_wait_samples_only_when_the_command_finishes() {
+        let f = Fixture::new();
+        let listener = command_completion_config(&f).await;
+        let mut client = Client::spawn(f.process(), 256).unwrap();
+        bounded(client.request(Command::Hello { version: VERSION }))
+            .await
+            .unwrap();
+        let (id, write) = launch_gated_completion(&mut client, &listener, "resume").await;
+        answer(
+            write,
+            1,
+            Some(&("wait_command", json!({"process_id":id,"timeout_ms":4500}))),
+        )
+        .await;
+        command_completion_event(&mut client, |event| {
+            event["type"] == "tool_invocation" && event["tool"] == "wait_command"
+        })
+        .await;
+        assert!(
+            timeout(Duration::from_millis(1150), listener.accept())
+                .await
+                .is_err(),
+            "silence while running produced another provider request"
+        );
+        fs::write(f.0.join("repo/.command-release"), b"allow exit").unwrap();
+        let (request, write) = sample(&listener).await;
+        let result = returned_tool(&request, 1);
+        assert_eq!(result["status"], "completed", "{result}");
+        assert_eq!(result["reason"], "completed");
+        assert_eq!(result["exit_code"], 7);
+        assert_eq!(result["resources_reclaimed"], true);
+        assert!(result.to_string().contains("FINAL_STDERR_DATA_ONLY"));
+        assert!(
+            !request.to_string().contains("host-command-completions"),
+            "active wait already delivered"
+        );
+        answer(write, 2, None).await;
+        command_completion_event(&mut client, |event| event["type"] == "turn_result").await;
+        assert!(
+            timeout(Duration::from_millis(350), listener.accept())
+                .await
+                .is_err(),
+            "terminal wait was followed by duplicate automatic delivery"
+        );
+        bounded(client.request(Command::Close)).await.unwrap();
+        bounded(client.close()).await.unwrap();
+    }
+
+    async fn idle_completion_path(mode: &str, managed: bool, user_first: bool) {
+        let f = Fixture::new();
+        let listener = command_completion_config(&f).await;
+        let mut client = Client::spawn(f.process(), 256).unwrap();
+        let hello = if managed {
+            Command::HelloIdentity { version: VERSION }
+        } else {
+            Command::Hello { version: VERSION }
+        };
+        bounded(client.request(hello)).await.unwrap();
+        let (id, write) = launch_gated_completion(&mut client, &listener, mode).await;
+        answer(write, 1, None).await;
+        let started = command_completion_event(&mut client, |e| e["type"] == "turn_started").await;
+        let thread = started["thread"].as_str().unwrap().to_owned();
+        let session = started["session"].as_str().unwrap().to_owned();
+        command_completion_event(&mut client, |e| e["type"] == "turn_result").await;
+        fs::write(f.0.join("repo/.command-release"), b"allow exit").unwrap();
+        let terminal = command_completion_event(&mut client, |e| {
+            e["type"] == "command_activity" && e["state"] == "exited"
+        })
+        .await;
+        assert_eq!(terminal["process_id"], id);
+        assert_eq!(terminal["thread"], thread);
+        assert_eq!(terminal["session"], session);
+        assert_eq!(terminal["source_turn"], started["turn"]);
+        assert_eq!(terminal["exit_code"], 7);
+        assert_eq!(terminal["resources_reclaimed"], true);
+        assert_eq!(terminal["continuation"], mode);
+        assert!(!terminal.to_string().contains("FINAL_STDERR_DATA_ONLY"));
+        if managed || mode == "notify" {
+            assert!(
+                timeout(Duration::from_millis(350), listener.accept())
+                    .await
+                    .is_err(),
+                "unclaimed Desktop or notify-only path started a request"
+            );
+        }
+        if mode == "resume" {
+            if user_first {
+                bounded(client.request(Command::Start {
+                    desktop_user: false,
+                    skills: vec![],
+                    input_id: "real-user-next".into(),
+                    text: "USER_OWNS_NEXT_TURN".into(),
+                }))
+                .await
+                .unwrap();
+            } else if managed {
+                let wrong = bounded(client.request(Command::ResumeCommandCompletion {
+                    session: "other-session".into(),
+                }))
+                .await
+                .unwrap();
+                assert_eq!(wrong["accepted"], false);
+                let claim = bounded(client.request(Command::ResumeCommandCompletion {
+                    session: session.clone(),
+                }))
+                .await
+                .unwrap();
+                assert_eq!(claim["accepted"], true);
+            }
+            let (request, write) = sample(&listener).await;
+            let messages = request["messages"].as_array().unwrap();
+            let receipts: Vec<_> = messages
+                .iter()
+                .filter(|m| {
+                    m["content"]
+                        .as_str()
+                        .is_some_and(|s| s.contains("<host-command-completions>"))
+                })
+                .collect();
+            assert_eq!(receipts.len(), 1);
+            assert_eq!(receipts[0]["role"], "system");
+            assert!(receipts[0]["content"].as_str().unwrap().contains(&id));
+            // The launch tool declaration/arguments legitimately contain the
+            // shell source. Only the automatic host fact must not contain logs.
+            assert!(
+                !receipts[0]["content"]
+                    .as_str()
+                    .unwrap()
+                    .contains("FINAL_STDERR_DATA_ONLY")
+            );
+            assert_eq!(returned_tool(&request, 0)["stderr"], "");
+            assert_eq!(
+                messages
+                    .iter()
+                    .filter(|m| m["role"] == "user" && m["content"] == "USER_OWNS_NEXT_TURN")
+                    .count(),
+                usize::from(user_first)
+            );
+            answer(write, 2, None).await;
+            let second =
+                command_completion_event(&mut client, |e| e["type"] == "turn_started").await;
+            assert_eq!(second["session"], session);
+            assert_eq!(second["thread"], thread);
+            assert_ne!(second["turn"], started["turn"]);
+            assert_eq!(second["trigger"] == "command_completion", !user_first);
+            command_completion_event(&mut client, |e| e["type"] == "turn_result").await;
+            if managed {
+                let duplicate = bounded(client.request(Command::ResumeCommandCompletion {
+                    session: session.clone(),
+                }))
+                .await
+                .unwrap();
+                assert_eq!(duplicate["accepted"], false);
+            }
+            assert!(
+                timeout(Duration::from_millis(300), listener.accept())
+                    .await
+                    .is_err()
+            );
+        }
+        bounded(client.request(Command::Close)).await.unwrap();
+        bounded(client.close()).await.unwrap();
+        let local = LocalDataRoot::new(f.0.join("home/.cba"));
+        let found = ConversationCatalog::find_thread(&local, &thread).unwrap();
+        let snapshot = JsonlThreadStore::read_display_snapshot(found.path()).unwrap();
+        let final_activity: Vec<_> = snapshot
+            .entries
+            .iter()
+            .filter_map(|entry| {
+                if let codebase_agent::ThreadDisplayEntry::CommandActivity(activity) = entry {
+                    activity.resources_reclaimed.then_some(activity)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(final_activity.len(), 1);
+        assert_eq!(final_activity[0].process_id, id);
+        assert_eq!(final_activity[0].exit_code, Some(7));
+        let inspect = JsonlThreadStore::inspect(found.path()).unwrap();
+        assert_eq!(
+            inspect.user_messages().len(),
+            if user_first { 2 } else { 1 }
+        );
+    }
+
+    #[tokio::test]
+    async fn stdio_command_completion_idle_returns_to_original_thread() {
+        idle_completion_path("resume", false, false).await;
+    }
+
+    #[tokio::test]
+    async fn stdio_command_completion_notify_only_records_final_fact_without_model() {
+        idle_completion_path("notify", false, false).await;
+    }
+
+    #[tokio::test]
+    async fn stdio_command_completion_desktop_claim_uses_the_existing_writer() {
+        idle_completion_path("resume", true, false).await;
+    }
+
+    #[tokio::test]
+    async fn stdio_command_completion_desktop_user_start_consumes_ready_fact_without_auto_turn() {
+        idle_completion_path("resume", true, true).await;
+    }
+
+    #[tokio::test]
+    async fn stdio_command_completion_later_turn_stop_releases_wait_without_reviving_the_session() {
+        let f = Fixture::new();
+        let listener = command_completion_config(&f).await;
+        let mut client = Client::spawn(f.process(), 256).unwrap();
+        bounded(client.request(Command::Hello { version: VERSION }))
+            .await
+            .unwrap();
+        let (id, write) = launch_gated_completion(&mut client, &listener, "resume").await;
+        answer(write, 1, None).await;
+        command_completion_event(&mut client, |e| e["type"] == "turn_result").await;
+        bounded(client.request(Command::Start {
+            desktop_user: false,
+            skills: vec![],
+            input_id: "later-user".into(),
+            text: "Wait for the original process.".into(),
+        }))
+        .await
+        .unwrap();
+        let (_, write) = sample(&listener).await;
+        answer(
+            write,
+            2,
+            Some(&("wait_command", json!({"process_id":id,"timeout_ms":3000}))),
+        )
+        .await;
+        let waiting = command_completion_event(&mut client, |e| {
+            e["type"] == "tool_invocation" && e["tool"] == "wait_command"
+        })
+        .await;
+        let turn = waiting["turn"].as_u64().unwrap();
+        bounded(client.request(Command::Interrupt { turn }))
+            .await
+            .unwrap();
+        let stopped = command_completion_event(&mut client, |e| e["type"] == "turn_result").await;
+        assert_eq!(stopped["outcome"], "cancelled", "{stopped}");
+        fs::write(
+            f.0.join("repo/.command-release"),
+            b"allow actual process to exit",
+        )
+        .unwrap();
+        let terminal = command_completion_event(&mut client, |e| {
+            e["type"] == "command_activity" && e["state"] == "exited"
+        })
+        .await;
+        assert_eq!(terminal["process_id"], id);
+        assert_eq!(
+            terminal["exit_code"], 7,
+            "later Turn Stop must not kill the previous Turn's process"
+        );
+        assert_eq!(terminal["continuation"], "notify");
+        assert!(
+            timeout(Duration::from_millis(350), listener.accept())
+                .await
+                .is_err(),
+            "stopped thread resumed itself"
+        );
+        bounded(client.request(Command::Close)).await.unwrap();
+        bounded(client.close()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn stdio_command_completion_only_admitted_steer_releases_wait() {
+        let f = Fixture::new();
+        let listener = command_completion_config(&f).await;
+        let mut client = Client::spawn(f.process(), 256).unwrap();
+        bounded(client.request(Command::Hello { version: VERSION }))
+            .await
+            .unwrap();
+        let (id, write) = launch_gated_completion(&mut client, &listener, "notify").await;
+        answer(
+            write,
+            1,
+            Some(&("wait_command", json!({"process_id":id,"timeout_ms":3000}))),
+        )
+        .await;
+        let waiting = command_completion_event(&mut client, |e| {
+            e["type"] == "tool_invocation" && e["tool"] == "wait_command"
+        })
+        .await;
+        let turn = waiting["turn"].as_u64().unwrap();
+        let new_turn = bounded(client.request(Command::Start {
+            desktop_user: false,
+            skills: vec![],
+            input_id: "not-a-steer".into(),
+            text: "NOT_STEER_INPUT".into(),
+        }))
+        .await;
+        assert_eq!(new_turn.unwrap_err(), "turn_busy");
+        assert!(
+            timeout(Duration::from_millis(350), listener.accept())
+                .await
+                .is_err()
+        );
+        bounded(client.request(Command::Steer {
+            turn,
+            input_id: "accepted-steer".into(),
+            text: "REAL_STEER_INPUT".into(),
+            skills: vec![],
+        }))
+        .await
+        .unwrap();
+        let (request, write) = sample(&listener).await;
+        let released = returned_tool(&request, 1);
+        assert_eq!(released["reason"], "user_input");
+        assert_eq!(released["status"], "running");
+        let messages = request["messages"].as_array().unwrap();
+        assert_eq!(
+            messages
+                .iter()
+                .filter(|m| m["role"] == "user" && m["content"] == "REAL_STEER_INPUT")
+                .count(),
+            1
+        );
+        assert!(!request.to_string().contains("NOT_STEER_INPUT"));
+        answer(write, 2, None).await;
+        command_completion_event(&mut client, |e| e["type"] == "turn_result").await;
+        fs::write(f.0.join("repo/.command-release"), b"late completion").unwrap();
+        let terminal = command_completion_event(&mut client, |e| {
+            e["type"] == "command_activity" && e["state"] == "exited"
+        })
+        .await;
+        assert_eq!(terminal["exit_code"], 7);
+        assert!(
+            timeout(Duration::from_millis(350), listener.accept())
+                .await
+                .is_err()
+        );
+        bounded(client.request(Command::Close)).await.unwrap();
+        bounded(client.close()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn stdio_command_completion_busy_joins_the_next_step_not_a_new_turn() {
+        let f = Fixture::new();
+        let listener = command_completion_config(&f).await;
+        let mut client = Client::spawn(f.process(), 256).unwrap();
+        bounded(client.request(Command::Hello { version: VERSION }))
+            .await
+            .unwrap();
+        let (id, write) = launch_gated_completion(&mut client, &listener, "resume").await;
+        let started = command_completion_event(&mut client, |e| e["type"] == "turn_started").await;
+        fs::write(
+            f.0.join("repo/.command-release"),
+            b"finish whilst model is already active",
+        )
+        .unwrap();
+        // The response to the currently open provider operation remains under
+        // its owner; completion does not request another sample in parallel.
+        assert!(
+            timeout(Duration::from_millis(350), listener.accept())
+                .await
+                .is_err()
+        );
+        answer(write, 1, Some(&("repository_info", json!({})))).await;
+        let (request, write) = sample(&listener).await;
+        let receipts: Vec<_> = request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| {
+                m["content"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("<host-command-completions>"))
+            })
+            .collect();
+        assert_eq!(receipts.len(), 1);
+        assert!(receipts[0]["content"].as_str().unwrap().contains(&id));
+        assert!(
+            request["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["tool_call_id"] == "target-call-1")
+        );
+        answer(write, 2, None).await;
+        let terminal = command_completion_event(&mut client, |e| {
+            e["type"] == "command_activity" && e["state"] == "exited"
+        })
+        .await;
+        assert_eq!(terminal["source_turn"], started["turn"]);
+        let result = command_completion_event(&mut client, |e| e["type"] == "turn_result").await;
+        assert_ne!(result["trigger"], "command_completion");
+        assert!(
+            timeout(Duration::from_millis(350), listener.accept())
+                .await
+                .is_err()
+        );
+        bounded(client.request(Command::Close)).await.unwrap();
+        bounded(client.close()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn stdio_command_completion_two_ready_commands_share_one_notification_sample() {
+        let f = Fixture::new();
+        let listener = command_completion_config(&f).await;
+        let mut client = Client::spawn(f.process(), 256).unwrap();
+        bounded(client.request(Command::Hello { version: VERSION }))
+            .await
+            .unwrap();
+        bounded(client.request(Command::Start {
+            desktop_user: false,
+            skills: vec![],
+            input_id: "coalesced-source".into(),
+            text: "Start both fixture checks.".into(),
+        }))
+        .await
+        .unwrap();
+        let (_, mut write) = sample(&listener).await;
+        let calls: Vec<_> = [7, 8].into_iter().enumerate().map(|(index, code)| json!({
+            "index":index,"id":format!("coalesce-{index}"),"type":"function",
+            "function":{"name":"run_command","arguments":json!({
+                "command":format!("while [ ! -f .command-release ]; do /bin/sleep 0.02; done; exit {code}"),
+                "timeout":12,"yield_time_ms":30
+            }).to_string()}
+        })).collect();
+        let chunk = json!({"id":"coalesce-start","object":"chat.completion.chunk","created":1,
+            "model":"fixture-model","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":calls},"finish_reason":"tool_calls"}]});
+        let body = format!("data: {chunk}\n\ndata: [DONE]\n\n");
+        write.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+        let (request, write) = sample(&listener).await;
+        let ids: Vec<_> = request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|m| {
+                if m["role"] != "tool" {
+                    return None;
+                }
+                let output: Value = serde_json::from_str(m["content"].as_str()?).unwrap();
+                assert_eq!(output["status"], "running");
+                Some(output["process_id"].as_str().unwrap().to_owned())
+            })
+            .collect();
+        assert_eq!(ids.len(), 2);
+        assert_ne!(ids[0], ids[1]);
+        fs::write(f.0.join("repo/.command-release"), b"same release").unwrap();
+        assert!(
+            timeout(Duration::from_millis(550), listener.accept())
+                .await
+                .is_err()
+        );
+        answer(write, 1, Some(&("repository_info", json!({})))).await;
+        let (request, write) = sample(&listener).await;
+        let contexts: Vec<_> = request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|m| m["content"].as_str())
+            .filter(|s| s.contains("<host-command-completions>"))
+            .collect();
+        assert_eq!(contexts.len(), 1);
+        assert!(ids.iter().all(|id| contexts[0].contains(id)));
+        assert!(contexts[0].contains(r#""exit_code":7"#));
+        assert!(contexts[0].contains(r#""exit_code":8"#));
+        answer(write, 2, None).await;
+        command_completion_event(&mut client, |e| e["type"] == "turn_result").await;
+        assert!(
+            timeout(Duration::from_millis(350), listener.accept())
+                .await
+                .is_err()
+        );
+        bounded(client.request(Command::Close)).await.unwrap();
+        bounded(client.close()).await.unwrap();
+    }
+
     #[tokio::test]
     async fn stdio_command_output_tail_and_absolute_reread_preserve_incremental_cursor() {
         let f = Fixture::new();

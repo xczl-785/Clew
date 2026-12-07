@@ -148,6 +148,7 @@ const api: DesktopAPI = {
   selectModel: (...a) => call("selectModel", ...a),
   send: (...a) => call("send", ...a),
   steer: (...a) => call("steer", ...a),
+  resumeCommandCompletion: (...a) => call("resumeCommandCompletion", ...a),
   compact: (...a) => call("compact", ...a),
   interrupt: (...a) => call("interrupt", ...a),
   approve: (...a) => call("approve", ...a),

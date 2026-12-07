@@ -243,6 +243,32 @@ fn project_with_rules(
                 summary_seen = true;
                 projected.push(Entry::Summary(text.clone()));
             }
+            HistoryEntry::CommandCompletions(commands) => {
+                if commands.is_empty()
+                    || commands
+                        .iter()
+                        .any(|cmd| !cmd.is_valid() || !cmd.is_terminal())
+                {
+                    return Err(invalid("invalid host command completion"));
+                }
+                let facts = commands
+                    .iter()
+                    .map(|cmd| {
+                        json!({
+                            "process_id": cmd.process_id,
+                            "source_turn": cmd.origin_turn,
+                            "source_call": cmd.origin_call,
+                            "exit_code": cmd.exit_code,
+                            "stop_reason": cmd.stop_reason,
+                            "resources_reclaimed": cmd.resources_reclaimed,
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                projected.push(Entry::Host(format!(
+                    "<host-command-completions>\n{facts}\n</host-command-completions>",
+                    facts = json!(facts)
+                )));
+            }
             HistoryEntry::UserMessage(text) => projected.push(Entry::User(text.clone())),
             HistoryEntry::UserMessageWithImages {
                 content,

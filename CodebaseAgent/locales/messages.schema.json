@@ -391,6 +391,26 @@
     "context": "Observe a previously started command and read incremental output",
     "max_columns": null
   },
+  "tool-wait-command": {
+    "args": {},
+    "context": "Wait for host-confirmed command termination",
+    "max_columns": null
+  },
+  "command-background-running": {
+    "args": {},
+    "context": "Background command running; notification only, no promised continuation",
+    "max_columns": null
+  },
+  "command-background-resume": {
+    "args": {},
+    "context": "Background command running; host currently permits resuming after completion",
+    "max_columns": null
+  },
+  "command-process-unknown": {
+    "args": {},
+    "context": "Cold recorded process has no confirmed terminal state",
+    "max_columns": null
+  },
   "tool-stop-command": {
     "args": {},
     "context": "Request command termination; the result separately reports resource reclamation",

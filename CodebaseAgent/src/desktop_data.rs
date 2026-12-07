@@ -676,7 +676,8 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
                 return Err("invalid_cursor");
             }
             let from = end.saturating_sub(limit(n)?);
-            let mut entries = crate::app_server::activity::history_page(&s.entries, from, end);
+            let mut entries =
+                crate::app_server::activity::history_page(&s.entries[..ceiling], from, end);
             for action in s
                 .actions
                 .iter()
@@ -690,6 +691,7 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
                     row["forkCutoff"] = json!(cutoff);
                 }
             }
+            entries.retain(|entry| entry["kind"] != "command_activity");
             Ok(
                 json!({"entries":entries, "before":(from>0).then_some(from), "partialTail":s.partial_tail,
                 "authority":"read_only_snapshot","sequence":s.sequence,
@@ -1173,6 +1175,7 @@ pub(crate) fn display(i: usize, e: &Entry) -> Value {
             }
             ("status", format!("Agent message: {}", m.content))
         }
+        Entry::CommandActivity(_) => ("command_activity", String::new()),
         Entry::SessionBoundary { .. } => ("status", "Session opened".into()),
         Entry::TurnStarted { .. } => ("status", "Turn started".into()),
         Entry::TurnCompleted { .. } => ("status", "Turn completed".into()),

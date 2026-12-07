@@ -1728,6 +1728,21 @@ function routes() {
         ...(skills.length ? { skills } : {}),
       });
     },
+    resumeCommandCompletion: async (id, session) => {
+      const p = peer(id);
+      if (startingSessions.has(p)) return { accepted: false };
+      const result = await p.ask({
+        method: "resume_command_completion",
+        session: text(session, 256),
+      });
+      return {
+        accepted:
+          !!result &&
+          typeof result === "object" &&
+          "accepted" in result &&
+          result.accepted === true,
+      };
+    },
     compact: async (id) => {
       await peer(id).ask({ method: "compact" });
     },

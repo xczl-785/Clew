@@ -121,3 +121,8 @@ patch-error = Error { $code }: { $reason }
 
 patch-scope-note = Diffs cover apply_patch only, excluding commands and external edits.
 
+
+tool-wait-command = Wait for command completion
+command-background-running = Running in background
+command-background-resume = Running in background · will continue when finished
+command-process-unknown = Final state not confirmed

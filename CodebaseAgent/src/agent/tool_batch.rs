@@ -318,6 +318,9 @@ where
                 debug_assert_eq!(next, calls.len());
                 break;
             }
+            let activity = self.command_activity_handle();
+            let generation = activity.as_ref().map(|handle| handle.activity());
+            self.reconcile_command_activity()?;
             tokio::select! {
                 biased;
                 _ = cancellation.cancelled() => continue,
@@ -333,6 +336,13 @@ where
                         self.commit_batch_slot(turn_id, step_id, &calls[index], &mut states[index], cancellation, mcp_images)?;
                     }
                 }
+                _ = async {
+                    if let (Some(handle), Some(generation)) = (activity.as_ref(), generation) {
+                        handle.changed(generation).await
+                    } else {
+                        std::future::pending::<()>().await
+                    }
+                } => {}
             }
         }
 
@@ -345,6 +355,7 @@ where
         if cancellation.is_cancelled() {
             return Err(TurnError::Cancelled);
         }
+        self.reconcile_command_activity()?;
         Ok(())
     }
 
@@ -417,6 +428,7 @@ where
             None => output,
         };
         self.commit_tool_output(turn_id, step_id, output)?;
+        self.command_tool_output_committed(call.tool_name(), result.content());
         if !cancellation.is_cancelled() && !result.is_error() {
             mcp_images.admit_committed(call.id(), result.mcp_images());
         }

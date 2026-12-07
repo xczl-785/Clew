@@ -1,3 +1,4 @@
+import { commandHistory } from "./command-activity";
 import { ForkDialog } from "./ConversationFork";
 import {
   EditSentMessage,
@@ -554,10 +555,10 @@ function Conversation({
   );
   const history = React.useMemo(
       () =>
-        (v?.base?.entries || [])
+        commandHistory(v?.base?.entries || [], s.commandActivities)
           .map(historyItem)
           .filter((r): r is Item => r !== null),
-      [v?.base],
+      [v?.base, s.commandActivities],
     ),
     hasOwner = !!v?.sid && s.status !== "closed",
     archived = v?.archiveState === "archived",
@@ -2208,6 +2209,9 @@ function App() {
     submittedSkills = useRef(new Map<string, QueuedDraft>()),
     steeredSkills = useRef(new Map<string, QueuedDraft[]>()),
     dispatch = useRef<(sid: string) => void>(() => {}),
+    resumeCommands = useRef<(sid: string) => void>(() => {}),
+    commandClaims = useRef(new Set<string>()),
+    commandOffersHandled = useRef(new Set<string>()),
     onTerminal = useRef<
       (sid: string, success: boolean, cancelled?: boolean) => void
     >(() => {});
@@ -3325,6 +3329,12 @@ function App() {
               });
           }
         }
+        if (
+          f.kind === "event" &&
+          f.event.type === "command_activity" &&
+          f.seq > prev
+        )
+          queueMicrotask(() => resumeCommands.current(id));
         const action = dispatchPolicy(f, prev);
         if (action !== "none")
           onTerminal.current(
@@ -4529,6 +4539,57 @@ function App() {
     }
   };
   dispatch.current = (sid) => void submitQueued(sid);
+  resumeCommands.current = (sid) => {
+    const state = live(sid);
+    const owner = Object.values(viewRefs.current).find(
+      (view) => view.sid === sid,
+    );
+    const key = owner && sourceDraftKey({ ...owner, sid });
+    const offered = Object.entries(state.commandActivities)
+      .filter(
+        ([key, c]) =>
+          c.session === state.observedModel?.session &&
+          c.resources_reclaimed &&
+          c.continuation === "resume" &&
+          !commandOffersHandled.current.has(key),
+      )
+      .map(([key]) => key);
+    if (
+      !owner ||
+      !state.observedModel ||
+      !state.commandResumeReady ||
+      state.status !== "idle" ||
+      state.stopping ||
+      commandClaims.current.has(sid) ||
+      queueLocks.current.has(sid) ||
+      deliveryWaiting.current.has(sid) ||
+      cancelRequested.current.has(sid) ||
+      pendingSentEdit(owner.pid, state.thread) ||
+      (key &&
+        (queueFor(key).length > 0 || uiCurrent.current.queuedSteers?.[key])) ||
+      Object.values(uiCurrent.current.pendingInputs ?? {}).some((items) =>
+        items.some((item) => item.sessionId === sid),
+      ) ||
+      !offered.length
+    )
+      return;
+    commandClaims.current.add(sid);
+    // This is only admission to the existing writer. The host checks pending
+    // committed facts, original Stop/authority and creates the real turn.
+    void api
+      .resumeCommandCompletion(sid, state.observedModel.session)
+      .then(() =>
+        offered.forEach((key) => commandOffersHandled.current.add(key)),
+      )
+      .catch((error) => {
+        offered.forEach((key) => commandOffersHandled.current.add(key));
+        if (live(sid).status !== "closed") fail(apiError(error));
+      })
+      .finally(() => {
+        commandClaims.current.delete(sid);
+        queueMicrotask(() => resumeCommands.current(sid));
+      });
+  };
   onTerminal.current = (sid, success, cancelled = false) => {
     if (cancelled) display.cancel(sid);
     if (deliveryWaiting.current.has(sid)) {
@@ -4601,6 +4662,7 @@ function App() {
     }
     submittedSkills.current.delete(sid);
     if (armed.current.has(sid)) dispatch.current(sid);
+    queueMicrotask(() => resumeCommands.current(sid));
   };
   const enqueue = (text: string, kind: "text" | "compact" = "text") => {
     if (!v?.sid || !dk || !text.trim()) return;

@@ -30,6 +30,10 @@ pub enum Command {
     HelloIdentity {
         version: u64,
     },
+    /// Idle claim for the single Desktop writer behind its existing user outbox.
+    ResumeCommandCompletion {
+        session: String,
+    },
     EnableDesktopDisplay {
         /// The Electron workbench supplies a real matching task for each
         /// manual Start; autonomous delivery has no presentation owner.
