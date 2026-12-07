@@ -23,7 +23,7 @@
 
 ---
 
-## 阶段 1：公共目录链路统一（Desktop + TUI）
+## 阶段 1：公共目录链路统一（Desktop + TUI）— 已完成（`549890f`）
 
 ### 1.1 Desktop 侧改造
 1. **保存服务后自动刷新（两段解耦）**：
@@ -57,28 +57,23 @@
 
 ---
 
-## 阶段 2：Google Vertex AI 独立改造
-
-（待阶段 1 完成并交付后，开工前先对齐以下 2 个关键策略再实施）
+## 阶段 2：Google Vertex AI 独立改造 — 已完成（`0f7a942`、`ccb4444`）
 
 1. **Vertex ADC 模式**：
-   - 现状：[vertex_catalog.rs](../../src/model_catalog/vertex_catalog.rs) 拉回 `/v1beta1/publishers/google/models` 后，被强制与 6 条静态白名单 [google-vertex-key-catalog.json](../../assets/google-vertex-key-catalog.json) 取交集，导致线上模型被大量丢弃、非列表区域甚至刷出 0 个。
-   - 方向：改为以线上 Publisher API 返回的有效生成模型为准（静态资料仅用于补全已知模型的容量/展示名，不再作为成员准入白名单截断线上模型）。
+   - 已改为以 Google 官方 `publishers/google/models` 返回的有效生成式 `gemini-*` 模型为准（跨页去重 `@<digits>` 别名，过滤 embedding/tts/live/image 等非对话模型，不再由 6 条静态白名单或静态区域列表截断）。
 2. **Vertex API Key 模式**：
-   - 现状：不发网络请求、不验 Key，直接吐出编译期写死的 6 条 JSON。
-   - 方向：核查 Google Vertex Express / API Key 路线是否存在可用的动态列模型接口或校验方式；若官方无列模型接口，则明确更新/扩充参考模型集合策略，并区分“参考目录”与“线上目录”的清晰提示。
-3. **验证与交付**：补齐 Vertex 单元与集成测试，单独提交并推送到 `fix/wip`。
+   - 因 Google Vertex Express API Key 无服务端列模型接口，且静态手写列表会迅速过时，已改为无密钥在线拉取公开 `https://models.dev/api.json` 的 `google-vertex` 目录（`gzip` 压缩 + `flate2` 解压，自动过滤 `deprecated` 与非 `gemini-*`/非文本工具模型），并在桌面「模型」页为 `google_vertex` 开放「添加模型」手动补充入口。
+3. **验证与交付**：`cargo test --bin codebase-agent vertex_catalog` 3/3 通过（含 gzip 回环测试），已提交推送到 `origin/fix/wip`。
 
 ---
 
-## 阶段 3：契约与文档清洗
+## 阶段 3：契约与文档清洗 — 已完成
 
-- 同步修订 [MODEL_SERVICE_CONTRACT.md](../contracts/MODEL_SERVICE_CONTRACT.md) 中过时的“Desktop 保存不自动拉目录 / 刷新必须确认”等条款，统一描述 Desktop 与 TUI 的刷新生命周期与 Vertex 目录规则。
-- 按需更新受影响的能力文档与测试指引，保持 `docs/STATUS.md` 状态一致。
+- 已规范化 [model-services.md](../capabilities/model-services.md)、[desktop-local.md](../capabilities/desktop-local.md)、[MODEL_SERVICE_CONTRACT.md](../contracts/MODEL_SERVICE_CONTRACT.md) 与 [STATUS.md](../STATUS.md)。
 
 ---
 
-## 阶段 4：深入根因复盘
+## 阶段 4：深入根因复盘 — 待进行
 
 - 在功能与文档收口后，集中复盘以下问题：
   1. Desktop 与 TUI 为什么在 `save_service` vs `SaveProvider` 处出现双轨分裂；
