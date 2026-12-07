@@ -1,35 +1,53 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 export function Divider({
   side,
   value,
   save,
+  expand,
 }: {
   side: "nav" | "review";
   value: number | undefined;
   save: (n: number) => void;
+  expand?: () => void;
 }) {
   const el = useRef<HTMLDivElement>(null),
-    drag = useRef(false),
+    drag = useRef<{ x: number; width: number } | null>(null),
     [preview, setPreview] = useState<number | null>(null);
-  const bounds = () =>
-    side === "nav"
-      ? [156, Math.max(156, Math.min(390, window.innerWidth - 540))]
-      : [
-          250,
-          Math.max(250, Math.min(660, Math.floor(window.innerWidth * 0.52))),
-        ];
+  const shell = () => el.current?.closest<HTMLElement>(".app");
+  const bounds = () => {
+    if (side === "nav")
+      return [156, Math.max(156, Math.min(390, window.innerWidth - 540))];
+    const root = shell();
+    const width = root?.clientWidth || window.innerWidth;
+    const sidebar =
+      root?.querySelector(".sidebar")?.getBoundingClientRect().width ?? 0;
+    const chatMinimum = root
+      ? parseFloat(getComputedStyle(root).getPropertyValue("--review-chat-min"))
+      : 280;
+    return [250, Math.max(250, Math.min(4000, width - sidebar - chatMinimum))];
+  };
   const clamp = (n: number) => {
     const [lo, hi] = bounds();
     return Math.max(lo, Math.min(hi, Math.round(n)));
   };
   const write = (n: number) => {
-    el.current
-      ?.closest<HTMLElement>(".app")
-      ?.style.setProperty(
-        side === "nav" ? "--usernav" : "--userreview",
-        clamp(n) + "px",
-      );
+    shell()?.style.setProperty(
+      side === "nav" ? "--usernav" : "--userreview",
+      (side === "nav" ? clamp(n) : n) + "px",
+    );
   };
+  const writePreview = (n: number) => {
+    if (side === "nav") write(n);
+    else shell()?.style.setProperty("--previewreview", n + "px");
+  };
+  const clearPreview = () => shell()?.style.removeProperty("--previewreview");
+  useLayoutEffect(() => {
+    if (side !== "review") return;
+    const root = shell();
+    return () => {
+      root?.style.removeProperty("--previewreview");
+    };
+  }, [side]);
   const current = () => {
     const g = el.current
       ?.closest(".app")
@@ -45,8 +63,13 @@ export function Divider({
     window.addEventListener("resize", sync);
     return () => window.removeEventListener("resize", sync);
   }, [value]);
-  const fromX = (x: number) =>
-    clamp(side === "nav" ? x : window.innerWidth - x);
+  const fromX = (x: number, start: { x: number; width: number }) =>
+    side === "nav" ? x : start.width + start.x - x;
+  // Leave a small overshoot so merely touching the last usable split width
+  // does not put the user in full screen. No split preference is saved here:
+  // the normal Exit Full Screen button restores the previous split width.
+  const expands = (n: number, x: number, start: { x: number }) =>
+    !!expand && x < start.x && n > bounds()[1] + 12;
   return (
     <div
       className={"splitter " + side}
@@ -60,31 +83,48 @@ export function Divider({
       ref={el}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
-        drag.current = true;
+        const width = current();
+        drag.current = { x: e.clientX, width };
         e.currentTarget.setPointerCapture(e.pointerId);
-        setPreview(current());
+        setPreview(width);
       }}
       onPointerMove={(e) => {
-        if (drag.current) {
-          const n = fromX(e.clientX);
-          write(n);
-          setPreview(n);
+        const start = drag.current;
+        if (!start) return;
+        const wanted = fromX(e.clientX, start);
+        if (expands(wanted, e.clientX, start)) {
+          drag.current = null;
+          clearPreview();
+          if (e.currentTarget.hasPointerCapture(e.pointerId))
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          expand?.();
+          return;
         }
+        const n = clamp(wanted);
+        writePreview(n);
+        setPreview(n);
       }}
       onPointerUp={(e) => {
-        if (!drag.current) return;
-        drag.current = false;
-        const n = fromX(e.clientX);
-        write(n);
-        save(n);
-        setPreview(null);
+        const start = drag.current;
+        if (!start) return;
+        drag.current = null;
+        const wanted = fromX(e.clientX, start);
+        clearPreview();
         if (e.currentTarget.hasPointerCapture(e.pointerId))
           e.currentTarget.releasePointerCapture(e.pointerId);
+        setPreview(null);
+        if (expands(wanted, e.clientX, start)) expand?.();
+        else {
+          const n = clamp(wanted);
+          write(n);
+          save(n);
+        }
       }}
       onPointerCancel={() => {
-        drag.current = false;
+        drag.current = null;
+        clearPreview();
         setPreview(null);
-        if (value) write(value);
+        if (side === "nav" && value) write(value);
       }}
       onKeyDown={(e) => {
         if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;

@@ -2730,9 +2730,9 @@ function App() {
     if (window.innerWidth <= 750) openNav(false);
     return v.key;
   };
-  const newThread = () => {
-    if (!p) return;
-    const key = navigateProject(p, true);
+  const newThread = (project = p) => {
+    if (!project) return;
+    const key = navigateProject(project, true);
     setFocusConversation((old) => ({
       key,
       revision: (old?.revision || 0) + 1,
@@ -4912,6 +4912,7 @@ function App() {
         <Divider
           side="review"
           value={ui.reviewWidth}
+          expand={() => workspace.setExpanded(true)}
           save={(reviewWidth) => setLocal((old) => ({ ...old, reviewWidth }))}
         />
       )}
@@ -5006,7 +5007,11 @@ function App() {
               void discoverProjects(true);
               if (pid) refreshProject(pid, true);
             }}
-            onNew={newThread}
+            onNew={() => newThread()}
+            onNewInProject={(id) => {
+              const project = projects.find((entry) => entry.id === id);
+              if (project && canReadProject(id)) newThread(project);
+            }}
             onSearch={openSearch}
             onSettings={() => {
               openSettings(

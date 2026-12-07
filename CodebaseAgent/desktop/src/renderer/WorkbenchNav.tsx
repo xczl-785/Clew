@@ -1,4 +1,4 @@
-import { tr } from "./i18n";
+import { tr, translate } from "./i18n";
 import {
   type ReactNode,
   type KeyboardEvent as ReactKeyEvent,
@@ -49,6 +49,7 @@ type NavProps = {
   onMore: (id: string) => void;
   onProjectAction: (id: string, action: ProjectAction) => void;
   onNew: () => void;
+  onNewInProject: (id: string) => void;
   onOpen: () => void;
   onRefreshProjects: () => void;
   onSearch: () => void;
@@ -350,6 +351,7 @@ export function WorkbenchNav({
   onMore,
   onProjectAction,
   onNew,
+  onNewInProject,
   onOpen,
   onRefreshProjects,
   onSearch,
@@ -413,6 +415,14 @@ export function WorkbenchNav({
         {projects.map((p) => {
           const current = p.id === activeId;
           const panel = "project-sessions-" + p.id;
+          const newLabel =
+            translate(
+              "在项目中创建对话",
+              "New conversation in project",
+              "在專案中建立對話",
+            ) +
+            ": " +
+            p.label;
           return (
             <section className="project-group" key={p.id}>
               <div className="nav-project-wrap">
@@ -444,6 +454,16 @@ export function WorkbenchNav({
                     </button>
                   )}
                 />
+                <button
+                  type="button"
+                  className="ib nav-thread-more"
+                  data-testid={"project-new-" + p.id}
+                  aria-label={newLabel}
+                  title={newLabel}
+                  onClick={() => onNewInProject(p.id)}
+                >
+                  <Icon n="compose" size={15} />
+                </button>
               </div>
               <div id={panel} hidden={!p.expanded}>
                 {p.expanded && (

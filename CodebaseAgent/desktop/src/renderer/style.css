@@ -1179,7 +1179,17 @@ dialog::backdrop {
 
 .app {
   --navw: var(--usernav, var(--desk-nav));
-  --revieww: var(--userreview, clamp(360px, 30vw, 420px));
+  --review-default: clamp(360px, 30vw, 420px);
+  --review-chat-min: 280px;
+  --review-max: min(4000px, calc(100% - var(--review-chat-min)));
+  --revieww: clamp(
+    250px,
+    var(--previewreview, var(--userreview, var(--review-default))),
+    var(--review-max)
+  );
+}
+.app.nav-on {
+  --review-max: min(4000px, calc(100% - var(--navw) - var(--review-chat-min)));
 }
 .splitter {
   position: absolute;
@@ -1211,7 +1221,7 @@ dialog::backdrop {
 @media (max-width: 1050px) {
   .app {
     --navw: var(--usernav, 192px);
-    --revieww: var(--userreview, 300px);
+    --review-default: 300px;
   }
 }
 @media (max-width: 750px) {

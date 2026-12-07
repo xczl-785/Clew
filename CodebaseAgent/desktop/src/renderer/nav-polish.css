@@ -101,7 +101,7 @@
   border-radius: var(--nav-row-radius);
 }
 .nav-workbench .nav-project-wrap {
-  grid-template-columns: minmax(0, 1fr) var(--nav-action-width);
+  grid-template-columns: minmax(0, 1fr) repeat(2, var(--nav-action-width));
 }
 .nav-workbench .nav-project-wrap:is(:hover, :focus-within),
 .nav-workbench .nav-thread-wrap:not(.active):is(:hover, :focus-within) {
