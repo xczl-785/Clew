@@ -22,7 +22,7 @@ DeepSeek固定接入已支持精确Flash/Pro的Responses：新建官方目录pro
 
 `/configure`也提供Kimi国际、GLM国内、MiniMax国内标准API入口。新profile默认服务思考策略，按精确模型限制关闭与effort；GLM列表明确展示官方参考来源，Kimi/MiniMax走正式目录。工具、明文思考或Responses summary均完整保存和回放；真实端点体验尚待验证，百炼未接入。
 
-Gemini Developer API（Key）与 Google Vertex AI（标准 ADC、项目及位置，或 Cloud Console 绑定服务账号的 API Key）是两个独立接入，共享原生无状态文本／工具路线。Vertex ADC 通过官方 `publishers/google/models` 动态拉取当前区域的生成式 `gemini-*` 模型（跨页去重 `@<digits>` 版本别名，不再由内置静态列表截断）；Vertex API Key 无 Google 侧列模型接口，改为无密钥在线拉取 `https://models.dev/api.json` 的 `google-vertex` 公开目录（`gzip` 压缩，自动过滤 `deprecated` 与非文本/合作方模型），桌面「模型」页同时支持为 Vertex 手动添加模型。桌面与 TUI 均支持保存后自动刷新、打开模型管理/选择器时 24h TTL 后台静默刷新及手动刷新；保存不运行生成探测、不替换默认；[使用及实测边界](evidence/gemini-native.md)。
+Gemini Developer API（Key）与 Google Vertex AI（标准 ADC、项目及位置，或 Cloud Console 绑定服务账号的 API Key）是两个独立接入，共享原生无状态文本／工具路线。Vertex ADC 通过官方 `publishers/google/models` 动态拉取当前区域的生成式 `gemini-*` 模型（跨页去重 `@<digits>` 版本别名，不再由内置静态列表截断）；Vertex API Key 无 Google 侧列模型接口，改为无密钥在线拉取 `https://models.dev/api.json` 的 `google-vertex` 公开目录（`gzip` 压缩，自动过滤 `deprecated` 与非文本/合作方模型）。桌面与 TUI 均支持保存后自动刷新、打开模型管理/选择器时 24h TTL 后台静默刷新及手动刷新；保存不运行生成探测、不替换默认；[使用及实测边界](evidence/gemini-native.md)。
 
 **Evidence**:
 - 实现：`src/model_catalog/vertex_catalog.rs` — `fetch`、`fetch_models_dev_vertex`、`parse_models_dev_vertex`；`src/desktop_data/model_setup.rs` — `snapshot`。

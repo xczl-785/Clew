@@ -62,7 +62,7 @@
 1. **Vertex ADC 模式**：
    - 已改为以 Google 官方 `publishers/google/models` 返回的有效生成式 `gemini-*` 模型为准（跨页去重 `@<digits>` 别名，过滤 embedding/tts/live/image 等非对话模型，不再由 6 条静态白名单或静态区域列表截断）。
 2. **Vertex API Key 模式**：
-   - 因 Google Vertex Express API Key 无服务端列模型接口，且静态手写列表会迅速过时，已改为无密钥在线拉取公开 `https://models.dev/api.json` 的 `google-vertex` 目录（`gzip` 压缩 + `flate2` 解压，自动过滤 `deprecated` 与非 `gemini-*`/非文本工具模型），并在桌面「模型」页为 `google_vertex` 开放「添加模型」手动补充入口。
+   - 因 Google Vertex Express API Key 无服务端列模型接口，且静态手写列表会迅速过时，已改为无密钥在线拉取公开 `https://models.dev/api.json` 的 `google-vertex` 目录（`gzip` 压缩 + `flate2` 解压，自动过滤 `deprecated` 与非 `gemini-*`/非文本工具模型）。
 3. **验证与交付**：`cargo test --bin codebase-agent vertex_catalog` 3/3 通过（含 gzip 回环测试），已提交推送到 `origin/fix/wip`。
 
 ---
