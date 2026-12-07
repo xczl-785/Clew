@@ -9,6 +9,8 @@ export type BrowserControlAction =
   | { action: "screenshot" }
   | { action: "click"; reference: number }
   | { action: "type"; reference: number; text: string }
+  | { action: "set_range"; reference: number; value: number }
+  | { action: "select_option"; reference: number; index: number }
   | { action: "scroll"; direction: "up" | "down" };
 type ProgramCall =
   | { kind: "clear" | "invalidate"; token: string }
@@ -24,7 +26,27 @@ type ProgramCall =
       visible: boolean;
     };
 type Position = { x: number; y: number };
-type Ref = { element: Element; role: string; label: string; href?: string };
+type RangeInfo = {
+  min: number;
+  max: number;
+  step: number | "any";
+  value: number;
+};
+type OptionInfo = {
+  index: number;
+  element: HTMLOptionElement;
+  label: string;
+  value: string;
+};
+type Ref = {
+  element: Element;
+  role: string;
+  label: string;
+  href?: string;
+  range?: RangeInfo;
+  options?: OptionInfo[];
+  optionsLimited?: boolean;
+};
 type GuestState = {
   owner: string;
   page: string;
@@ -264,23 +286,91 @@ function browserProgram(input: ProgramCall) {
       return { status: "restricted_page" };
     return { status: "ready" };
   }
-  if (publicPage && action.action === "type")
+  if (
+    publicPage &&
+    (action.action === "type" ||
+      action.action === "set_range" ||
+      action.action === "select_option")
+  )
     return { status: "public_read_only" };
+
+  function rangeInfo(el: HTMLInputElement): RangeInfo | undefined {
+    const attr = (name: string, fallback: number) => {
+      const raw = el.getAttribute(name);
+      if (
+        !raw ||
+        !/^-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(raw)
+      )
+        return fallback;
+      const value = Number(raw);
+      return Number.isFinite(value) ? value : fallback;
+    };
+    const min = attr("min", 0);
+    const max = attr("max", 100);
+    const step = attr("step", 1);
+    const value = el.valueAsNumber;
+    if (min > max || !Number.isFinite(value)) return;
+    return {
+      min,
+      max,
+      step: el.step.toLowerCase() === "any" ? "any" : step > 0 ? step : 1,
+      value,
+    };
+  }
+
+  function ordinaryValueControl(el: Element) {
+    return (
+      !secretField(el) &&
+      !el.matches('[autocomplete="one-time-code" i],[autocomplete^="cc-" i]')
+    );
+  }
+
+  function selectOptions(el: HTMLSelectElement): OptionInfo[] {
+    const options: OptionInfo[] = [];
+    for (let index = 0; index < Math.min(12, el.options.length); index++) {
+      const item = el.options[index]!;
+      if (
+        item.hidden ||
+        item.matches(":disabled,[aria-disabled=true]") ||
+        inert(item)
+      )
+        continue;
+      const label = compact(item.label, 60);
+      if (label && !secretField(item) && !disallowedLabel(label))
+        options.push({ index, element: item, label, value: item.value });
+    }
+    return options;
+  }
+
+  function disallowedLabel(label: string) {
+    return /dangerous|sign[ -]?(?:in|out)|log[ -]?(?:in|out)|register account|delete|remove all|place order|buy now|charge payment|pay now|登录|登錄|注册|註冊|删除|刪除|清空|付款|下单|下單/iu.test(
+      label,
+    );
+  }
 
   function control(el: Element, exact: boolean) {
     if (!inView(el, exact) || el.matches(":disabled,[aria-disabled=true]"))
       return null;
     const explicit = el.getAttribute("role");
     let role: string;
+    let range: RangeInfo | undefined;
+    let options: OptionInfo[] | undefined;
+    let optionsLimited: boolean | undefined;
     if (publicPage && !(el instanceof HTMLAnchorElement)) return null;
     if (el instanceof HTMLInputElement) {
-      if (
-        !["text", "search"].includes(el.type) ||
-        el.readOnly ||
-        secretField(el)
-      )
-        return null;
-      role = "textbox";
+      if (el.readOnly || !ordinaryValueControl(el)) return null;
+      if (el.type === "range") {
+        range = rangeInfo(el);
+        if (!range) return null;
+        role = "slider";
+      } else if (["text", "search"].includes(el.type)) role = "textbox";
+      else return null;
+    } else if (el instanceof HTMLSelectElement) {
+      if (el.multiple || el.size > 1 || !ordinaryValueControl(el)) return null;
+      options = selectOptions(el);
+      if (!options.length) return null;
+      optionsLimited = el.options.length > 12;
+      role = "combobox";
     } else if (el instanceof HTMLButtonElement) {
       // Do not treat submitting/resetting a form as an ordinary widget action.
       if (el.form && el.type !== "button") return null;
@@ -302,7 +392,7 @@ function browserProgram(input: ProgramCall) {
     } else return null;
     const label = compact(
       el.getAttribute("aria-label") ||
-        (el instanceof HTMLInputElement
+        (el instanceof HTMLInputElement || el instanceof HTMLSelectElement
           ? Array.from(el.labels ?? [])
               .slice(0, 2)
               .map((label) => visibleText(label, 80))
@@ -311,17 +401,14 @@ function browserProgram(input: ProgramCall) {
           : visibleText(el, 100)),
       100,
     );
-    if (
-      !label ||
-      /dangerous|sign[ -]?(?:in|out)|log[ -]?(?:in|out)|register account|delete|remove all|place order|buy now|charge payment|pay now|登录|登錄|注册|註冊|删除|刪除|清空|付款|下单|下單/iu.test(
-        label,
-      )
-    )
-      return null;
+    if (!label || disallowedLabel(label)) return null;
     return {
       role,
       label,
       href: el instanceof HTMLAnchorElement ? el.href : undefined,
+      range,
+      options,
+      optionsLimited,
     };
   }
 
@@ -388,9 +475,19 @@ function browserProgram(input: ProgramCall) {
       document.body,
       NodeFilter.SHOW_ELEMENT,
     );
-    const controls: { reference: number; role: string; label: string }[] = [];
+    const controls: {
+      reference: number;
+      role: string;
+      label: string;
+      range?: RangeInfo;
+      options?: { index: number; label: string; selected: boolean }[];
+      options_limited?: boolean;
+    }[] = [];
     const visible: string[] = [];
     let visited = 0;
+    let controlsBytes = 0;
+    let limited = false;
+    const encoder = new TextEncoder();
     let nextReference = input.referenceStart;
     for (; visited < 1200; visited++) {
       const next = walker.nextNode();
@@ -398,17 +495,34 @@ function browserProgram(input: ProgramCall) {
       if (!(next instanceof Element)) continue;
       if (
         controls.length < 24 &&
-        next.matches("button,a[href],input,summary,[role=button]")
+        next.matches("button,a[href],input,select,summary,[role=button]")
       ) {
         const found = control(next, true);
         if (found) {
-          const ref = nextReference++;
-          current.refs.set(ref, { element: next, ...found });
-          controls.push({
-            reference: ref,
+          const item = {
+            reference: nextReference,
             role: found.role,
             label: found.label,
-          });
+            ...(found.range ? { range: found.range } : {}),
+            ...(found.options
+              ? {
+                  options: found.options.map(({ index, label, element }) => ({
+                    index,
+                    label,
+                    selected: element.selected,
+                  })),
+                  options_limited: found.optionsLimited,
+                }
+              : {}),
+          };
+          const bytes = encoder.encode(JSON.stringify(item)).byteLength + 1;
+          // Reserve room for the existing eight text snippets in the 12KiB
+          // host receipt. Never make an omitted reference actionable.
+          if (controlsBytes + bytes <= 7_500) {
+            controlsBytes += bytes;
+            current.refs.set(nextReference++, { element: next, ...found });
+            controls.push(item);
+          } else limited = true;
         }
       } else if (
         visible.length < 8 &&
@@ -430,7 +544,7 @@ function browserProgram(input: ProgramCall) {
       status: "observed",
       controls,
       visible,
-      limited: visited === 1200 || controls.length === 24,
+      limited: limited || visited === 1200 || controls.length === 24,
     };
   }
   if (action.action === "scroll") {
@@ -455,12 +569,74 @@ function browserProgram(input: ProgramCall) {
     return { status: "stale_reference" };
   const point = inView(element, true);
   if (!point) return { status: "target_obscured" };
-  if (
-    action.action === "type"
-      ? !(element instanceof HTMLInputElement) ||
-        identity.role !== "textbox" ||
-        (element.maxLength >= 0 && action.text.length > element.maxLength)
-      : !(element instanceof HTMLElement) || identity.role === "textbox"
+  let valueControl: (() => void) | undefined;
+  if (action.action === "set_range") {
+    if (
+      !(element instanceof HTMLInputElement) ||
+      identity.role !== "slider" ||
+      !identity.range ||
+      !ref.range
+    )
+      return { status: "unsupported_target" };
+    if (
+      identity.range.min !== ref.range.min ||
+      identity.range.max !== ref.range.max ||
+      identity.range.step !== ref.range.step
+    )
+      return { status: "stale_reference" };
+    // Reuse Chromium's own range and step sanitization without writing to the
+    // live element. Auto-clamp/round is not the value the Agent requested.
+    const probe = document.createElement("input");
+    probe.type = "range";
+    for (const name of ["min", "max", "step", "value"])
+      if (element.hasAttribute(name))
+        probe.setAttribute(name, element.getAttribute(name)!);
+    probe.valueAsNumber = action.value;
+    if (probe.valueAsNumber !== action.value || !probe.validity.valid)
+      return { status: "invalid_range_value" };
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "valueAsNumber",
+    )?.set;
+    if (!setter) return { status: "unsupported_target" };
+    valueControl = () => setter.call(element, action.value);
+  } else if (action.action === "select_option") {
+    if (!(element instanceof HTMLSelectElement) || identity.role !== "combobox")
+      return { status: "unsupported_target" };
+    const observed = ref.options?.find((entry) => entry.index === action.index);
+    if (!observed) return { status: "unknown_option" };
+    const valid = identity.options?.find(
+      (entry) => entry.index === action.index,
+    );
+    if (
+      !valid ||
+      valid.element !== observed.element ||
+      valid.value !== observed.value ||
+      valid.label !== observed.label
+    )
+      return { status: "stale_reference" };
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLSelectElement.prototype,
+      "selectedIndex",
+    )?.set;
+    if (!setter) return { status: "unsupported_target" };
+    valueControl = () => setter.call(element, action.index);
+  } else if (action.action === "type") {
+    if (
+      !(element instanceof HTMLInputElement) ||
+      identity.role !== "textbox" ||
+      (element.maxLength >= 0 && action.text.length > element.maxLength)
+    )
+      return { status: "unsupported_target" };
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    if (!setter) return { status: "unsupported_target" };
+    valueControl = () => setter.call(element, action.text);
+  } else if (
+    !(element instanceof HTMLElement) ||
+    !["button", "link"].includes(identity.role)
   )
     return { status: "unsupported_target" };
   if (input.kind === "check") return { status: "ready" };
@@ -499,13 +675,8 @@ function browserProgram(input: ProgramCall) {
   // injection, native focus changes, synthetic drag trajectory or key hooks.
   if (input.visible) paintPointer(point);
   if (action.action === "click") (element as HTMLElement).click();
-  else {
-    const setter = Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      "value",
-    )?.set;
-    if (!setter) return { status: "unsupported_target" };
-    setter.call(element, action.text);
+  else if (valueControl) {
+    valueControl();
     element.dispatchEvent(
       new Event("input", { bubbles: true, composed: true }),
     );

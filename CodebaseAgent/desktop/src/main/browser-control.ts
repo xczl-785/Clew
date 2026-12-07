@@ -141,6 +141,32 @@ function parsedAction(raw: unknown): RequestedAction | undefined {
     !/\p{Cc}/u.test(raw.text)
   )
     return { action: "type", reference: raw.reference, text: raw.text };
+  if (keys.length === 3 && "reference" in raw && positiveRef(raw.reference)) {
+    if (
+      raw.action === "set_range" &&
+      "value" in raw &&
+      typeof raw.value === "number" &&
+      Number.isFinite(raw.value)
+    )
+      return {
+        action: "set_range",
+        reference: raw.reference,
+        value: raw.value,
+      };
+    if (
+      raw.action === "select_option" &&
+      "index" in raw &&
+      typeof raw.index === "number" &&
+      Number.isInteger(raw.index) &&
+      raw.index >= 0 &&
+      raw.index < 12
+    )
+      return {
+        action: "select_option",
+        reference: raw.reference,
+        index: raw.index,
+      };
+  }
   if (
     raw.action === "scroll" &&
     keys.length === 2 &&
@@ -817,6 +843,8 @@ function boundedResult(
     "stale_reference",
     "target_obscured",
     "unsupported_target",
+    "invalid_range_value",
+    "unknown_option",
     "page_changed",
     "page_loading",
     "restricted_page",
@@ -833,17 +861,76 @@ function boundedResult(
     !Array.isArray(raw.visible)
   )
     return { status: "unavailable" };
-  const controls = raw.controls.slice(0, 24).flatMap((entry: unknown) => {
-    if (!entry || typeof entry !== "object") return [];
-    const e = entry as Record<string, unknown>;
-    return ["button", "link", "textbox"].includes(String(e.role)) &&
-      typeof e.label === "string" &&
-      typeof e.reference === "number" &&
-      Number.isSafeInteger(e.reference) &&
-      e.reference > 0
-      ? [{ role: e.role, label: e.label.slice(0, 100), reference: e.reference }]
-      : [];
-  });
+  const finite = (value: unknown) =>
+    typeof value === "number" && Number.isFinite(value);
+  const controls = raw.controls
+    .slice(0, 24)
+    .flatMap<Record<string, unknown>>((entry: unknown) => {
+      if (!entry || typeof entry !== "object") return [];
+      const e = entry as Record<string, unknown>;
+      if (
+        !["button", "link", "textbox", "slider", "combobox"].includes(
+          String(e.role),
+        ) ||
+        typeof e.label !== "string" ||
+        typeof e.reference !== "number" ||
+        !Number.isSafeInteger(e.reference) ||
+        e.reference <= 0
+      )
+        return [];
+      const base = {
+        role: e.role,
+        label: e.label.slice(0, 100),
+        reference: e.reference,
+      };
+      if (e.role === "slider") {
+        const range = e.range as Record<string, unknown> | undefined;
+        if (
+          !range ||
+          !finite(range.min) ||
+          !finite(range.max) ||
+          !finite(range.value) ||
+          (range.step !== "any" && !finite(range.step))
+        )
+          return [];
+        return [
+          {
+            ...base,
+            range: {
+              min: range.min,
+              max: range.max,
+              step: range.step,
+              value: range.value,
+            },
+          },
+        ];
+      }
+      if (e.role === "combobox") {
+        if (!Array.isArray(e.options)) return [];
+        const options = e.options.slice(0, 12).flatMap((entry: unknown) => {
+          if (!entry || typeof entry !== "object") return [];
+          const option = entry as Record<string, unknown>;
+          return typeof option.index === "number" &&
+            Number.isInteger(option.index) &&
+            option.index >= 0 &&
+            option.index < 12 &&
+            typeof option.label === "string" &&
+            typeof option.selected === "boolean"
+            ? [
+                {
+                  index: option.index,
+                  label: option.label.slice(0, 60),
+                  selected: option.selected,
+                },
+              ]
+            : [];
+        });
+        return [
+          { ...base, options, options_limited: e.options_limited === true },
+        ];
+      }
+      return [base];
+    });
   const visible = raw.visible
     .slice(0, 8)
     .flatMap((item: unknown) =>

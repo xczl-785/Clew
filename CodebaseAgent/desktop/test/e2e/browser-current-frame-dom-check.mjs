@@ -99,6 +99,93 @@ try {
   console.log(
     "PASS screenshot DOM screening: ordinary canvas/range/select, navigation/mutation and sensitive/embedded surfaces",
   );
+  await open(`<label>Timeline <input type="range" value="10" min="0" max="40" step=".5"></label>
+    <label>Camera <select><option value="same">Top</option><option value="same">Side</option>
+       <option disabled>Oblique</option></select></label>
+    <label>Private selection <select name="access_token"><option>Hidden</option></select></label>
+    <button>Ordinary button</button><output></output>
+    <script>document.querySelector("input").addEventListener("input", e=>{
+      document.querySelector("output").textContent='Frame '+e.target.value;
+    });
+    document.querySelector("select").addEventListener("change", e=>{
+      document.querySelector("output").textContent='View '+e.target.selectedOptions[0].label;
+    });</script>`);
+  const action = (kind, action, zone = "local") =>
+    runBrowserProgram(contents, { ...args, kind, zone, action });
+  const scan = async () =>
+    (await action("perform", { action: "observe" })).controls;
+  const slider = (await scan()).find((item) => item.role === "slider");
+  assert(slider, "ordinary range slider was not observed");
+  assert.deepEqual(slider.range, { value: 10, min: 0, max: 40, step: 0.5 });
+  const invalid = {
+    action: "set_range",
+    reference: slider.reference,
+    value: 13.3,
+  };
+  assert.equal((await action("check", invalid)).status, "invalid_range_value");
+  assert.equal(await page.locator("input").inputValue(), "10");
+  const valid = { ...invalid, value: 13.5 };
+  assert.equal((await action("check", valid)).status, "ready");
+  assert.equal((await action("perform", valid)).status, "action_issued");
+  assert.equal(await page.locator("output").textContent(), "Frame 13.5");
+  const next = (await scan()).find((item) => item.role === "slider");
+  assert.equal(next.range.value, 13.5);
+  const choice = (await scan()).find((item) => item.role === "combobox");
+  assert.deepEqual(choice.options, [
+    { index: 0, label: "Top", selected: true },
+    { index: 1, label: "Side", selected: false },
+  ]);
+  assert.equal(
+    (await scan()).filter((item) => item.role === "combobox").length,
+    1,
+  );
+  assert.equal(
+    (
+      await action("check", {
+        action: "select_option",
+        reference: choice.reference,
+        index: 2,
+      })
+    ).status,
+    "unknown_option",
+  );
+  const select = {
+    action: "select_option",
+    reference: choice.reference,
+    index: 1,
+  };
+  assert.equal((await action("check", select)).status, "ready");
+  assert.equal((await action("perform", select)).status, "action_issued");
+  assert.equal(await page.locator("output").textContent(), "View Side");
+  const changed = (await scan()).find((item) => item.role === "combobox");
+  assert.equal(changed.options[1].selected, true);
+  await page
+    .locator("option")
+    .first()
+    .evaluate((e) => (e.label = "Changed title"));
+  assert.equal(
+    (
+      await action("check", {
+        ...select,
+        reference: changed.reference,
+        index: 0,
+      })
+    ).status,
+    "stale_reference",
+  );
+  const publicScan = await action("perform", { action: "observe" }, "public");
+  assert(
+    !publicScan.controls.some((item) =>
+      ["slider", "combobox"].includes(item.role),
+    ),
+  );
+  assert.equal(
+    (await action("check", valid, "public")).status,
+    "public_read_only",
+  );
+  console.log(
+    "PASS native range/select DOM semantics: numeric bounds, equal raw options, exact action, readback, stale identity and public read-only",
+  );
 } finally {
   await browser.close();
 }

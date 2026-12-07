@@ -52,6 +52,20 @@ const guest = createServer(async (req, res) => {
     );
     return;
   }
+  if (req.url === "/widgets") {
+    res.end(`<!doctype html><title>Timeline fixture</title>
+      <label>Timeline <input type="range" min="0" max="100" step=".5" value="0"></label>
+      <label>Camera <select><option value="same">Top</option>
+        <option value="same">Side</option><option disabled>Hidden</option></select></label>
+      <output>Initial settings</output><script>
+      const state = () => document.querySelector("output").textContent =
+        "Frame " + document.querySelector("input").value + ", View " +
+        document.querySelector("select").selectedOptions[0].label;
+      document.querySelector("input").addEventListener("input", state);
+      document.querySelector("select").addEventListener("change", state);
+      </script>`);
+    return;
+  }
   if (req.url === "/disclosure") {
     res.end(`<!doctype html><title>Disclosure fixture</title>
       <details id="report"><summary>Show report details</summary>
@@ -281,6 +295,64 @@ const disclosed = add("QA 确认详细内容能展开与收起", [
     assert(!r.visible.includes("Details body is now visible"));
   },
 ]);
+const widgets = add("QA 让时间轴到 25.5，查看侧视状态", [
+  open("/widgets"), // operation capability is independent of presentation
+  async (ctx, r) => {
+    await ready("/widgets");
+    ctx.tab = r.tab_id;
+    return control({ action: "observe", tab: ctx.tab });
+  },
+  (ctx, r) => {
+    const slider = r.controls.find((item) => item.role === "slider");
+    const select = r.controls.find((item) => item.role === "combobox");
+    assert.deepEqual(slider.range, { value: 0, min: 0, max: 100, step: 0.5 });
+    assert.deepEqual(
+      select.options.map(({ index, label }) => [index, label]),
+      [
+        [0, "Top"],
+        [1, "Side"],
+      ],
+    );
+    ctx.slider = slider.reference;
+    return control({
+      action: "set_range",
+      reference: slider.reference,
+      value: 25.3,
+    });
+  },
+  (ctx, r) => {
+    assert.equal(r.status, "invalid_range_value");
+    return control({ action: "set_range", reference: ctx.slider, value: 25.5 });
+  },
+  (ctx, r) => {
+    assert.equal(r.status, "action_issued");
+    return control({ action: "observe", tab: ctx.tab });
+  },
+  (_ctx, r) => {
+    assert.equal(
+      r.controls.find((item) => item.role === "slider").range.value,
+      25.5,
+    );
+    assert(r.visible.includes("Frame 25.5, View Top"));
+    const select = r.controls.find((item) => item.role === "combobox");
+    return control({
+      action: "select_option",
+      reference: select.reference,
+      index: 1,
+    });
+  },
+  (ctx, r) => {
+    assert.equal(r.status, "action_issued");
+    return control({ action: "observe", tab: ctx.tab });
+  },
+  (_ctx, r) => {
+    assert(r.visible.includes("Frame 25.5, View Side"));
+    assert.equal(
+      r.controls.find((item) => item.role === "combobox").options[1].selected,
+      true,
+    );
+  },
+]);
 const failed = add("QA V3 fail " + origin, [
   open("/failed"),
   async (ctx, r) => {
@@ -353,6 +425,10 @@ const f = await newFixture({
         (t) => t.function?.name === "browser_control",
       ).function;
       assert(browser.parameters.properties.action.enum.includes("refresh"));
+      assert(browser.parameters.properties.action.enum.includes("set_range"));
+      assert(
+        browser.parameters.properties.action.enum.includes("select_option"),
+      );
       assert(!browser.parameters.properties.action.enum.includes("screenshot"));
       if (toolReply) {
         const r = JSON.parse(msgs.at(-1).content);
@@ -447,6 +523,8 @@ try {
   await finish(anchored);
   await begin(disclosed);
   await finish(disclosed);
+  await begin(widgets);
+  await finish(widgets);
   await begin(failed);
   await finish(failed);
   await begin(redirected);
