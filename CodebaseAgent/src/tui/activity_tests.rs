@@ -1068,7 +1068,7 @@ fn tool_group_and_answer_have_a_separate_visual_boundary() {
 #[ignore = "exports conversation design comparison fixtures"]
 fn export_conversation_design() {
     let examples: serde_json::Value = serde_json::from_str(include_str!(
-        "../../docs/assets/conversation-design/scenarios.json"
+        "../../tests/fixtures/tui/conversation-design-scenarios.json"
     ))
     .unwrap();
     let directory = std::path::PathBuf::from("docs/assets/conversation-design/implemented");
