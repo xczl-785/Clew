@@ -1258,11 +1258,11 @@ impl SdkProvider {
         }
         if self == Self::MiniMax
             && policy.effort().is_some_and(|effort| {
-                model != "MiniMax-M3.1-Flash"
+                model == "MiniMax-M3"
                     || !matches!(effort, "low" | "medium" | "high" | "xhigh" | "max")
             })
         {
-            return Err("MiniMax effort levels are supported only by M3.1 Flash");
+            return Err("MiniMax effort levels are not supported for this model");
         }
         Ok(())
     }

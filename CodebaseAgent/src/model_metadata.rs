@@ -93,23 +93,99 @@ pub(crate) fn project(
         return result;
     }
     if service.backend.is_google() {
+        if let Some((entry, reviewed)) = crate::models_dev::lookup(service.backend, id) {
+            let url = crate::models_dev::MODELS_DEV_V2_URL;
+            let source = format!("models.dev 参考（{reviewed}）：{url}");
+            let origin = EvidenceOrigin::OfficialReference {
+                url: url.to_owned(),
+                reviewed,
+            };
+            let thinking_state = if entry.reasoning.supported {
+                Supported
+            } else {
+                Unsupported
+            };
+            if result.thinking.state == Unknown
+                && !actual.is_some_and(|model| {
+                    model.has_issue(crate::model_facts::CatalogField::EffortLevels)
+                })
+            {
+                result.thinking = Evidence::new(thinking_state, source).with_origin(origin);
+            }
+        }
         return result;
     }
     let context = AccessContext::new(service.backend, service.effective_url());
     let go = service.backend == crate::app_config::ServiceBackend::OpencodeGo;
+    let official_context = !matches!(
+        context,
+        AccessContext::Generic | AccessContext::Siwc | AccessContext::OpenCodeGo
+    );
+    if official_context
+        && let Some((entry, reviewed)) = crate::models_dev::lookup(service.backend, id)
+    {
+        let url = crate::models_dev::MODELS_DEV_V2_URL;
+        let source = format!("models.dev 参考（{reviewed}）：{url}");
+        let origin = EvidenceOrigin::OfficialReference {
+            url: url.to_owned(),
+            reviewed,
+        };
+        let protocol_supported = if context == AccessContext::Openai {
+            &mut result.responses
+        } else {
+            &mut result.chat
+        };
+        let states = [
+            if entry.text_input {
+                Supported
+            } else {
+                Unsupported
+            },
+            if entry.text_output {
+                Supported
+            } else {
+                Unsupported
+            },
+            if entry.tools { Supported } else { Unsupported },
+            if entry.reasoning.supported {
+                Supported
+            } else {
+                Unsupported
+            },
+            Supported,
+        ];
+        for ((field, catalog_field), supported) in [
+            (
+                &mut result.text_input,
+                Some(crate::model_facts::CatalogField::InputModalities),
+            ),
+            (
+                &mut result.text_output,
+                Some(crate::model_facts::CatalogField::OutputModalities),
+            ),
+            (&mut result.tools, None),
+            (
+                &mut result.thinking,
+                Some(crate::model_facts::CatalogField::EffortLevels),
+            ),
+            (protocol_supported, None),
+        ]
+        .into_iter()
+        .zip(states)
+        {
+            if field.state == Support::Unknown
+                && !matches!(
+                    field.origin,
+                    Some(EvidenceOrigin::Catalog { valid: false, .. })
+                )
+                && !catalog_field.is_some_and(|f| actual.is_some_and(|model| model.has_issue(f)))
+            {
+                *field = Evidence::new(supported, source.clone()).with_origin(origin.clone());
+            }
+        }
+    }
+    // Non-chat / legacy entries omitted from the chat-only models.dev v2 slice.
     let reference = match (context, id) {
-        (AccessContext::Openai, "gpt-6.1-sol") => Some((
-            [Supported, Supported, Supported, Supported, Supported],
-            "https://developers.openai.com/api/docs/guides/deployment-checklist",
-        )),
-        (AccessContext::Openai, "gpt-5.4" | "gpt-5.4-2026-03-05") => Some((
-            [Supported, Supported, Supported, Supported, Supported],
-            "https://developers.openai.com/api/docs/models/gpt-5.4",
-        )),
-        (AccessContext::Openai, "gpt-4.1" | "gpt-4.1-2025-04-14") => Some((
-            [Supported, Supported, Supported, Unsupported, Supported],
-            "https://developers.openai.com/api/docs/models/gpt-4.1",
-        )),
         (AccessContext::Openai, "text-embedding-3-small") => Some((
             [
                 Supported,
@@ -120,37 +196,12 @@ pub(crate) fn project(
             ],
             "https://developers.openai.com/api/docs/models/text-embedding-3-small",
         )),
-        (AccessContext::Deepseek, "deepseek-flash" | "deepseek-v4-pro") => Some((
-            [Supported, Supported, Supported, Supported, Supported],
-            "https://api-docs.deepseek.com/quick_start/pricing/",
-        )),
-        (AccessContext::Kimi, "kimi-k3.1-pro" | "kimi-k3.1-pro-highspeed" | "kimi-k3") => Some((
-            [Supported, Supported, Supported, Supported, Supported],
-            "https://platform.kimi.ai/docs/api/chat",
-        )),
-        (AccessContext::Glm, "glm-5.3") => Some((
-            [Supported, Supported, Supported, Supported, Supported],
-            "https://docs.bigmodel.cn/cn/guide/models/text/glm-5.3",
-        )),
-        (AccessContext::Glm, "glm-5.3-flash" | "glm-5.3-flashx") => Some((
-            [Supported, Supported, Supported, Supported, Supported],
-            "https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash",
-        )),
-        (AccessContext::MiniMax, "MiniMax-M3.1-Flash" | "MiniMax-M3") => Some((
-            [Supported, Supported, Supported, Supported, Supported],
-            "https://platform.minimax.cn/docs/api-reference/text-openai-api",
-        )),
-        (
-            AccessContext::MimoApi | AccessContext::MimoTokenPlan,
-            "mimo-v2.6-pro"
-            | "mimo-v2.6-flash"
-            | "mimo-v2.6-pro-ultraspeed"
-            | "mimo-v2.5"
-            | "mimo-v2.5-pro",
-        ) => Some((
-            [Supported, Supported, Supported, Supported, Supported],
-            "https://mimo.mi.com/docs/en-US/quick-start/summary/model",
-        )),
+        (AccessContext::MimoApi | AccessContext::MimoTokenPlan, "mimo-v2.5" | "mimo-v2.5-pro") => {
+            Some((
+                [Supported, Supported, Supported, Supported, Supported],
+                "https://mimo.mi.com/docs/en-US/quick-start/summary/model",
+            ))
+        }
         (AccessContext::MimoApi | AccessContext::MimoTokenPlan, "mimo-v2.5-asr") => Some((
             [Unsupported, Supported, Unknown, Unknown, Supported],
             "https://mimo.mi.com/docs/en-US/api/audio/Speech-Recognition",
@@ -356,45 +407,26 @@ pub(crate) fn reference_effort(
     id: &str,
 ) -> Option<crate::model_facts::CapabilityMetadata> {
     let context = AccessContext::new(service.backend, service.effective_url());
-    let standard_levels: Option<&[&str]> = match (context, id) {
-        (AccessContext::Kimi, "kimi-k3.1-pro" | "kimi-k3.1-pro-highspeed" | "kimi-k3")
-        | (AccessContext::Glm, "glm-5.3" | "glm-5.3-flash" | "glm-5.3-flashx") => {
-            Some(&["low", "high", "max"])
-        }
-        (AccessContext::MiniMax, "MiniMax-M3.1-Flash") => {
-            Some(&["low", "medium", "high", "xhigh", "max"])
-        }
-        _ => None,
-    };
-    if let Some(levels) = standard_levels {
-        return Some(crate::model_facts::CapabilityMetadata {
-            levels: levels.iter().map(|level| (*level).to_owned()).collect(),
-            default_level: Some("max".to_owned()),
-        });
-    }
-    if AccessContext::new(service.backend, service.effective_url()) == AccessContext::Openai {
-        let (levels, default_level): (&[&str], Option<&str>) = match id {
-            "gpt-6.1-sol" => (&["low", "medium", "high", "xhigh", "max"], None),
-            "gpt-5.4" | "gpt-5.4-2026-03-05" => {
-                (&["none", "low", "medium", "high", "xhigh"], Some("none"))
+    let allowed = service.backend.is_google()
+        || !matches!(
+            context,
+            AccessContext::Generic | AccessContext::Siwc | AccessContext::OpenCodeGo
+        );
+    if allowed && let Some((entry, _)) = crate::models_dev::lookup(service.backend, id) {
+        if let Some(mut meta) = entry.reasoning.to_capability_metadata() {
+            // Preserve OpenAI gpt-5.4 documented default when models.dev omits it.
+            if context == AccessContext::Openai
+                && meta.default_level.is_none()
+                && matches!(id, "gpt-5.4" | "gpt-5.4-2026-03-05")
+                && meta.levels.iter().any(|l| l == "none")
+            {
+                meta.default_level = Some("none".to_owned());
             }
-            _ => return None,
-        };
-        return Some(crate::model_facts::CapabilityMetadata {
-            levels: levels.iter().map(|level| (*level).to_owned()).collect(),
-            default_level: default_level.map(str::to_owned),
-        });
+            return Some(meta);
+        }
+        return None;
     }
-    if AccessContext::new(service.backend, service.effective_url()) == AccessContext::Deepseek
-        && project(service, id, None).thinking.state == Support::Supported
-    {
-        Some(crate::model_facts::CapabilityMetadata {
-            levels: vec!["low".to_owned(), "high".to_owned(), "max".to_owned()],
-            default_level: Some("high".to_owned()),
-        })
-    } else {
-        None
-    }
+    None
 }
 
 pub(crate) fn field_issues(

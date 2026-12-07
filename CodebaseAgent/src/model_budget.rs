@@ -46,88 +46,49 @@ pub(crate) fn capacity(
             CapacityOrigin::Unknown
         },
     });
-    let official = match (
-        AccessContext::new(service.backend, service.effective_url()),
-        id,
-    ) {
-        (AccessContext::Openai, "gpt-5.4" | "gpt-5.4-2026-03-05") => Some((
-            1_050_000,
-            128_000,
-            "https://developers.openai.com/api/docs/models/gpt-5.4",
-        )),
-        (AccessContext::Openai, "gpt-6.1-sol") => Some((
-            1_050_000,
-            128_000,
-            "https://developers.openai.com/api/docs/models/gpt-6.1-sol",
-        )),
-        (AccessContext::Openai, "gpt-4.1" | "gpt-4.1-2025-04-14") => Some((
-            1_047_576,
-            32_768,
-            "https://developers.openai.com/api/docs/models/gpt-4.1",
-        )),
-        (AccessContext::Deepseek, "deepseek-flash" | "deepseek-v4-pro") => Some((
-            1_048_576,
-            393_216,
-            "https://api-docs.deepseek.com/api/list-models/",
-        )),
-        (
-            AccessContext::MimoApi | AccessContext::MimoTokenPlan,
-            "mimo-v2.6-pro" | "mimo-v2.6-flash",
-        ) => Some((
-            1_048_576,
-            131_072,
-            "https://mimo.mi.com/docs/en-US/tokenplan/integration/opencode",
-        )),
-        (AccessContext::Kimi, "kimi-k3.1-pro" | "kimi-k3.1-pro-highspeed" | "kimi-k3") => Some((
-            1_000_000,
-            1_048_576,
-            "https://platform.kimi.ai/docs/api/responses",
-        )),
-        (AccessContext::Glm, "glm-5.3") => Some((
-            1_000_000,
-            131_072,
-            "https://docs.bigmodel.cn/cn/guide/models/text/glm-5.3",
-        )),
-        (AccessContext::Glm, "glm-5.3-flash" | "glm-5.3-flashx") => Some((
-            1_000_000,
-            131_072,
-            "https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash",
-        )),
-        (AccessContext::MiniMax, "MiniMax-M3.1-Flash" | "MiniMax-M3") => Some((
-            1_000_000,
-            524_288,
-            "https://platform.minimax.cn/docs/api-reference/text-chat",
-        )),
-        _ => None,
-    };
+    let access = AccessContext::new(service.backend, service.effective_url());
+    let models_dev_entry = (service.backend.is_google()
+        || !matches!(
+            access,
+            AccessContext::Generic | AccessContext::Siwc | AccessContext::OpenCodeGo
+        ))
+    .then(|| crate::models_dev::lookup(service.backend, id))
+    .flatten();
+    if let Some((entry, reviewed)) = models_dev_entry {
+        let source = format!(
+            "官方参考（models.dev {reviewed}；非实时API）：{}",
+            crate::models_dev::MODELS_DEV_V2_URL
+        );
+        if let Some(context) = entry.context
+            && facts.context.is_none()
+            && !actual
+                .is_some_and(|model| model.has_issue(crate::model_facts::CatalogField::Context))
+        {
+            facts.context = Some(context);
+            facts.context_source = source.clone();
+            facts.context_origin = CapacityOrigin::Official;
+        }
+        if let Some(output) = entry.output
+            && facts.output.is_none()
+            && !actual
+                .is_some_and(|model| model.has_issue(crate::model_facts::CatalogField::Output))
+        {
+            facts.output = Some(output);
+            facts.output_source = source;
+            facts.output_origin = CapacityOrigin::Official;
+        }
+    }
     let vertex = (service.backend == crate::app_config::ServiceBackend::GoogleVertex)
         .then(|| crate::model_catalog::vertex_catalog::capacity(id))
         .flatten();
-    if let Some((context, output, url)) =
-        official.or_else(|| vertex.map(|(context, output, url, _)| (context, output, url)))
-    {
-        let access = AccessContext::new(service.backend, service.effective_url());
-        let reviewed = if let Some((_, _, _, version)) = vertex {
-            version
-        } else if matches!(
-            access,
-            AccessContext::Kimi | AccessContext::Glm | AccessContext::MiniMax
-        ) {
-            "2026-11-09"
-        } else {
-            "2026-10-13"
-        };
-        let source = format!("官方参考（核对{reviewed}；非实时API）：{url}");
+    if let Some((context, output, url, version)) = vertex {
+        let source = format!("官方参考（核对{version}；非实时API）：{url}");
         if facts.context.is_none()
             && !actual
                 .is_some_and(|model| model.has_issue(crate::model_facts::CatalogField::Context))
         {
             facts.context = Some(context);
-            facts.context_source = if matches!(access, AccessContext::Kimi | AccessContext::Glm) {
-                format!("{source}；文档1M的保守投影1,000,000")
-            } else {
-                source.clone()
-            };
+            facts.context_source = source.clone();
             facts.context_origin = CapacityOrigin::Official;
         }
         if facts.output.is_none()
@@ -364,12 +325,12 @@ mod tests {
         let facts = capacity(&service, "kimi-k3.1-pro", None);
         assert_eq!(
             (facts.context, facts.output),
-            (Some(1_000_000), Some(1_048_576))
+            (Some(1_048_576), Some(1_048_576))
         );
         assert_eq!(facts.context_origin, CapacityOrigin::Official);
-        assert!(facts.context_source.contains("1M"));
+        assert!(facts.context_source.contains("models.dev"));
         let budget = initial_sdk(&service, "kimi-k3.1-pro", &facts).unwrap();
-        assert_eq!((budget.context, budget.output), (1_000_000, 131_072));
+        assert_eq!((budget.context, budget.output), (1_048_576, 131_072));
         let actual = crate::model_catalog::parse(
             &serde_json::json!({"data":[{"id":"kimi-k3.1-pro","context_length":1_048_576}]}),
         )
@@ -427,7 +388,7 @@ mod tests {
         let mixed = capacity(&service, "deepseek-flash", Some(&catalog[0]));
         assert_eq!(mixed.context, Some(8192));
         assert!(mixed.context_source.starts_with("目录"));
-        assert!(mixed.output_source.contains("2026-10-13"));
+        assert!(mixed.output_source.contains("models.dev"));
         assert!(
             capacity(&service, "deepseek-future", None)
                 .context

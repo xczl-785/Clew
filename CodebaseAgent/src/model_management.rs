@@ -327,6 +327,7 @@ impl ModelManagement {
     }
 
     fn with_desktop(store: ConfigStore, snapshot: ConfigSnapshot, desktop: bool) -> Self {
+        crate::models_dev::load_persisted_cache(store.path());
         let accepted = snapshot.document.as_ref().ok().cloned();
         let file_error = snapshot.document.as_ref().err().cloned();
         let startup_tool_settings = accepted
@@ -1982,15 +1983,6 @@ impl ModelManagement {
         actual: Option<&crate::model_catalog::CatalogModel>,
     ) -> CapabilityView {
         use crate::model_metadata::Support;
-        if service.backend.is_google() {
-            return CapabilityView {
-                available: false,
-                levels: Vec::new(),
-                default_level: None,
-                source: "Google native thinking controls are not exposed in this version".into(),
-                note: None,
-            };
-        }
         let model = &profile.model;
         let metadata = crate::model_metadata::project(service, model, actual);
         let mut view = CapabilityView {
@@ -2504,6 +2496,12 @@ impl ModelManagement {
         true
     }
     pub(crate) fn refresh_stale_catalogs(&mut self, ttl: std::time::Duration) -> usize {
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let config_path = self.store.path().to_path_buf();
+            handle.spawn(async move {
+                crate::models_dev::refresh_if_stale(config_path).await;
+            });
+        }
         self.refresh_stale_catalogs_with_credentials(ttl, &SystemCredentials)
     }
 

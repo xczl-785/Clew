@@ -67,14 +67,14 @@ pub use history::{
 };
 pub use model::{
     ConfiguredModel, ConfiguredModelConfig, ConfiguredModelConfigError, GeminiFailureReason,
-    GeminiHeaders, GeminiProviderConfig, ImageCapabilities, ImageInputFormats, Model, ModelAuth,
-    ModelContentObserver, ModelContentUpdate, ModelError, ModelErrorKind, ModelErrorReason,
-    ModelFailureFacts, ModelProcessMessage, ModelProtocol, ModelRequest, ModelResponse,
-    ModelSample, ModelTransportKind, ProductionModel, ProductionModelConfig, ReasoningDeclaration,
-    ReasoningOptions, ReasoningPolicy, SdkModelConfig, SdkProvider, SiwcModel, SiwcModelConfig,
-    TokenUsage, ToolCallBatch, ToolCallBatchError, ToolCallIntent, VertexAdcCredentials,
-    VertexAdcError, accept_responses_reply, gemini_request_error, replay_responses_history,
-    vertex_publisher_catalog_endpoint,
+    GeminiHeaders, GeminiProviderConfig, GeminiThinkingConfig, ImageCapabilities,
+    ImageInputFormats, Model, ModelAuth, ModelContentObserver, ModelContentUpdate, ModelError,
+    ModelErrorKind, ModelErrorReason, ModelFailureFacts, ModelProcessMessage, ModelProtocol,
+    ModelRequest, ModelResponse, ModelSample, ModelTransportKind, ProductionModel,
+    ProductionModelConfig, ReasoningDeclaration, ReasoningOptions, ReasoningPolicy, SdkModelConfig,
+    SdkProvider, SiwcModel, SiwcModelConfig, TokenUsage, ToolCallBatch, ToolCallBatchError,
+    ToolCallIntent, VertexAdcCredentials, VertexAdcError, accept_responses_reply,
+    gemini_request_error, replay_responses_history, vertex_publisher_catalog_endpoint,
 };
 pub use repository::{
     RepositoryBinding, RepositoryEntry, RepositoryEntryKind, RepositoryError, RepositoryFile,

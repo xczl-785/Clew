@@ -1404,7 +1404,13 @@ fn compatible_reasoning(
 ) -> bool {
     if service.backend.is_google() {
         return profile.protocol == "gemini_generate_content"
-            && *policy == ReasoningPolicy::ServiceDefault;
+            && policy.effort().is_none_or(|level| {
+                !level.is_empty()
+                    && level.len() <= 32
+                    && level
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            });
     }
     if service.backend == ServiceBackend::ChatgptSiwc {
         return profile.protocol == "responses"
@@ -1499,7 +1505,7 @@ fn reasoning(
             ReasoningSource::Declared
         }
         backend
-            if backend.provider().is_some()
+            if (backend.provider().is_some() || backend.is_google())
                 && !mimo_switch
                 && actual.and_then(|model| model.effort.as_ref()).is_some()
                 && !capability.levels.is_empty() =>

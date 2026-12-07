@@ -7,6 +7,7 @@ fn config() -> GeminiModelConfig {
         connect_timeout: Duration::from_secs(1),
         read_timeout: Duration::from_secs(2),
         replay_scope: "a".repeat(64),
+        thinking: None,
     }
 }
 fn event(parts: Value, finish: Option<&str>) -> Value {
@@ -47,6 +48,57 @@ fn google_request_is_native_stateless_and_preserves_schema() {
     ] {
         assert!(body.get(absent).is_none());
     }
+    assert!(body["generationConfig"].get("thinkingConfig").is_none());
+}
+
+#[test]
+fn google_thinking_config_lowers_level_and_clamped_budget() {
+    let request = ModelRequest::new(
+        "rules".into(),
+        vec![HistoryEntry::UserMessage("inspect".into())],
+        Vec::new(),
+    );
+    let mut level_cfg = config();
+    level_cfg.thinking = Some(GeminiThinkingConfig::Level("xhigh".into()));
+    let body = level_cfg.request_body(&request).unwrap();
+    assert_eq!(
+        body["generationConfig"]["thinkingConfig"],
+        json!({"thinkingLevel": "xhigh", "includeThoughts": true})
+    );
+
+    let mut off_cfg = config();
+    off_cfg.thinking = Some(GeminiThinkingConfig::Budget {
+        tokens: 0,
+        include_thoughts: false,
+    });
+    let off_body = off_cfg.request_body(&request).unwrap();
+    assert_eq!(
+        off_body["generationConfig"]["thinkingConfig"],
+        json!({"thinkingBudget": 0, "includeThoughts": false})
+    );
+
+    let mut clamped_cfg = config();
+    clamped_cfg.max_output_tokens = 4096;
+    clamped_cfg.thinking = Some(GeminiThinkingConfig::Budget {
+        tokens: 99_999,
+        include_thoughts: true,
+    });
+    let clamped_body = clamped_cfg.request_body(&request).unwrap();
+    assert_eq!(
+        clamped_body["generationConfig"]["thinkingConfig"],
+        json!({"thinkingBudget": 4095, "includeThoughts": true})
+    );
+
+    let mut low_cfg = config();
+    low_cfg.thinking = Some(GeminiThinkingConfig::Budget {
+        tokens: 100,
+        include_thoughts: true,
+    });
+    let low_body = low_cfg.request_body(&request).unwrap();
+    assert_eq!(
+        low_body["generationConfig"]["thinkingConfig"],
+        json!({"thinkingBudget": 512, "includeThoughts": true})
+    );
 }
 #[test]
 fn signed_parts_and_same_named_calls_are_exact_and_batch_local() {

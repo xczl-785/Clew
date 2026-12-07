@@ -1,7 +1,7 @@
 //! Account-bound settings for the native Google transport. No settings-time network.
 use super::{
-    GeminiModel, GeminiModelConfig, GeminiRoute, ModelAuth, ModelError, ModelErrorKind,
-    ModelProtocol,
+    GeminiModel, GeminiModelConfig, GeminiRoute, GeminiThinkingConfig, ModelAuth, ModelError,
+    ModelErrorKind, ModelProtocol,
 };
 use std::time::Duration;
 
@@ -95,6 +95,7 @@ impl GeminiProviderConfig {
                 model,
                 &key,
             ),
+            thinking: None,
         };
         wire.validate()
             .map_err(|_| "invalid Gemini model or request settings")?;
@@ -146,6 +147,7 @@ impl GeminiProviderConfig {
                 model,
                 credentials.credential_scope(),
             ),
+            thinking: None,
         };
         wire.validate()
             .map_err(|_| "invalid Vertex model or request settings")?;
@@ -153,6 +155,17 @@ impl GeminiProviderConfig {
             wire,
             auth: GeminiProviderAuth::Vertex(credentials),
         })
+    }
+
+    pub fn with_thinking(
+        mut self,
+        thinking: Option<GeminiThinkingConfig>,
+    ) -> Result<Self, &'static str> {
+        self.wire.thinking = thinking;
+        self.wire
+            .validate()
+            .map_err(|_| "invalid Gemini thinking configuration")?;
+        Ok(self)
     }
 
     pub(super) fn can_reopen_captured_identity(&self) -> bool {

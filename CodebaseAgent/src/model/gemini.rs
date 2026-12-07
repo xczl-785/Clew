@@ -19,6 +19,15 @@ pub enum GeminiRoute {
 }
 
 pub(super) const VERTEX_BASE_URL: &str = "https://aiplatform.googleapis.com/v1/";
+const MIN_THINKING_BUDGET: u32 = 512;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GeminiThinkingConfig {
+    /// Discrete thinking level for Gemini 3 / Gemini 4 models (e.g. `minimal`, `low`, `medium`, `high`, `xhigh`).
+    Level(String),
+    /// Token budget for Gemini 2.5 models (`0` = off, `-1` = dynamic, `> 0` = clamped positive budget).
+    Budget { tokens: i32, include_thoughts: bool },
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GeminiModelConfig {
@@ -29,6 +38,8 @@ pub struct GeminiModelConfig {
     pub read_timeout: Duration,
     /// Opaque route + service + credential identity, frozen by the host.
     pub replay_scope: String,
+    /// Optional native thinking configuration; `None` means `ServiceDefault` (omit `thinkingConfig`).
+    pub thinking: Option<GeminiThinkingConfig>,
 }
 
 /// Only stable classifications leave this adapter. Never an upstream message.
@@ -79,6 +90,25 @@ impl GeminiModelConfig {
         {
             return Err(rejected("invalid Vertex project or location"));
         }
+        if let Some(thinking) = &self.thinking {
+            match thinking {
+                GeminiThinkingConfig::Level(level) => {
+                    if level.is_empty()
+                        || level.len() > 32
+                        || !level
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    {
+                        return Err(rejected("invalid Gemini thinking level"));
+                    }
+                }
+                GeminiThinkingConfig::Budget { tokens, .. } => {
+                    if *tokens < -1 {
+                        return Err(rejected("invalid Gemini thinking budget"));
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -92,9 +122,46 @@ impl GeminiModelConfig {
             ));
         }
         let contents = project_history(request, &self.replay_scope)?;
+        let mut generation_config = json!({
+            "maxOutputTokens": self.max_output_tokens,
+            "candidateCount": 1
+        });
+        if let Some(thinking) = &self.thinking {
+            generation_config["thinkingConfig"] = match thinking {
+                GeminiThinkingConfig::Level(level) => json!({
+                    "thinkingLevel": level,
+                    "includeThoughts": true
+                }),
+                GeminiThinkingConfig::Budget {
+                    tokens,
+                    include_thoughts,
+                } => {
+                    if *tokens == 0 {
+                        json!({
+                            "thinkingBudget": 0,
+                            "includeThoughts": false
+                        })
+                    } else if *tokens == -1 {
+                        json!({
+                            "thinkingBudget": -1,
+                            "includeThoughts": *include_thoughts
+                        })
+                    } else {
+                        let ceiling = self.max_output_tokens.saturating_sub(1);
+                        let fitted = (*tokens as u32)
+                            .min(ceiling)
+                            .max(MIN_THINKING_BUDGET.min(ceiling));
+                        json!({
+                            "thinkingBudget": fitted,
+                            "includeThoughts": *include_thoughts
+                        })
+                    }
+                }
+            };
+        }
         let mut body = json!({
             "contents": contents,
-            "generationConfig": {"maxOutputTokens": self.max_output_tokens, "candidateCount":1}
+            "generationConfig": generation_config
         });
         if !request.instructions().is_empty() {
             body["systemInstruction"] = json!({"parts":[{"text": request.instructions()}]});

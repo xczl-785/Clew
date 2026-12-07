@@ -42,6 +42,7 @@ mod model_memory;
 mod model_metadata;
 mod model_probe;
 mod model_runtime;
+mod models_dev;
 mod runtime_entry;
 mod siwc_management;
 mod subagent_tools;

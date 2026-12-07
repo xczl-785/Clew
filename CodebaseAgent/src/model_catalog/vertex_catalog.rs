@@ -16,7 +16,7 @@ use std::io::Read;
 use std::time::Duration;
 
 const RESOURCE_PREFIX: &str = "publishers/google/models/";
-const MODELS_DEV_CATALOG_URL: &str = "https://models.dev/api.json";
+const MODELS_DEV_CATALOG_URL: &str = crate::models_dev::MODELS_DEV_V2_URL;
 const MAX_MODELS_DEV_COMPRESSED_BYTES: usize = 16 * 1024 * 1024;
 const MAX_MODELS_DEV_JSON_BYTES: u64 = 32 * 1024 * 1024;
 
@@ -284,6 +284,7 @@ fn parse_models_dev_vertex(body: &Value) -> Result<Vec<CatalogModel>, Text> {
 
     let mut seen = std::collections::HashSet::new();
     let mut items = Vec::new();
+    let mut reasonings = Vec::new();
     for (id, entry) in entries {
         if !crate::app_config::valid_google_resource(id) || !is_vertex_generative_gemini(id) {
             continue;
@@ -291,7 +292,9 @@ fn parse_models_dev_vertex(body: &Value) -> Result<Vec<CatalogModel>, Text> {
         if entry["status"].as_str() == Some("deprecated") {
             continue;
         }
-        if entry["tool_call"].as_bool() == Some(false) {
+        if entry["tool_call"].as_bool() == Some(false)
+            || entry["capabilities"]["tools"]["supported"].as_bool() == Some(false)
+        {
             continue;
         }
         if let Some(inputs) = entry["modalities"]["input"].as_array()
@@ -323,6 +326,11 @@ fn parse_models_dev_vertex(body: &Value) -> Result<Vec<CatalogModel>, Text> {
         if let Some(output) = entry["limit"]["output"].as_u64().filter(|&n| n > 0) {
             row["max_output_tokens"] = json!(output);
         }
+        let reasoning = entry
+            .pointer("/capabilities/reasoning")
+            .filter(|v| v.is_object())
+            .map(crate::models_dev::parse_v2_reasoning);
+        reasonings.push(reasoning);
         items.push(row);
     }
 
@@ -331,13 +339,25 @@ fn parse_models_dev_vertex(body: &Value) -> Result<Vec<CatalogModel>, Text> {
         path: "/google-vertex/models".into(),
         valid: true,
     };
-    for model in &mut models {
+    for (model, reasoning) in models.iter_mut().zip(reasonings) {
         model.membership_origin = Some(origin.clone());
         if model.context.is_some() {
             model.context_source = "/google-vertex/models/*/limit/context".into();
         }
         if model.output.is_some() {
             model.output_source = "/google-vertex/models/*/limit/output".into();
+        }
+        if let Some(cap) = reasoning {
+            model.metadata.thinking = Evidence::new(
+                if cap.supported {
+                    Support::Supported
+                } else {
+                    Support::Unsupported
+                },
+                "models.dev google-vertex",
+            )
+            .with_origin(origin.clone());
+            model.effort = cap.to_capability_metadata();
         }
         for field in [
             &mut model.metadata.gemini,
@@ -434,6 +454,15 @@ async fn fetch_models_dev_vertex(url: &str) -> Result<Vec<CatalogModel>, Request
             "model_access_invalid_response",
         )
     })?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if url == MODELS_DEV_CATALOG_URL
+        && let Ok(snapshot) = crate::models_dev::parse_v2_catalog(&body, None, now)
+    {
+        crate::models_dev::install_runtime_snapshot(snapshot);
+    }
     parse_models_dev_vertex(&body).map_err(RequestFailure::from)
 }
 
