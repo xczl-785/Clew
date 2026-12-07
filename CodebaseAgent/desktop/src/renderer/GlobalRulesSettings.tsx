@@ -1,0 +1,276 @@
+import { useEffect, useState } from "react";
+import type { GlobalRuleFile } from "../shared";
+import { useI18n } from "./i18n";
+import "./global-rules-settings.css";
+
+export function GlobalRulesSettings() {
+  const t = useI18n();
+  const [file, setFile] = useState<GlobalRuleFile>();
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const [needsReload, setNeedsReload] = useState(false);
+  const [notice, setNotice] = useState<"saved" | "changed" | "reloaded">();
+  const [otherSource, setOtherSource] = useState<GlobalRuleFile>();
+  const dirty = file !== undefined && file.content !== draft;
+  const inputId = "cba-global-rules-text";
+
+  function report(error: unknown) {
+    const message = error instanceof Error ? error.message : "";
+    const code =
+      /(?:^|[^a-z_])(version_conflict|busy|global_rules_[a-z_]+)$/.exec(
+        message,
+      )?.[1] ?? "global_rules_unavailable";
+    if (code === "version_conflict" || code === "global_rules_saved_reload") {
+      setNeedsReload(true);
+    }
+    setProblem(code);
+  }
+
+  function useFile(value: GlobalRuleFile) {
+    setNeedsReload(false);
+    setFile(value);
+    setDraft(value.content);
+    setOtherSource(undefined);
+    setProblem("");
+  }
+
+  async function reload() {
+    setBusy(true);
+    setProblem("");
+    setNotice(undefined);
+    try {
+      const latest = await window.cba.globalRules();
+      if (dirty && latest.path !== file.path) {
+        // An old draft must never be attached to a different effective source.
+        setOtherSource(latest);
+        setProblem("source_changed");
+      } else if (dirty) {
+        setNeedsReload(false);
+        setOtherSource(undefined);
+        setFile(latest);
+        setNotice("reloaded");
+      } else useFile(latest);
+    } catch (error) {
+      report(error);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    void reload();
+  }, []);
+
+  async function save() {
+    if (!file || !dirty || busy || needsReload || otherSource) return;
+    setBusy(true);
+    setProblem("");
+    setNotice(undefined);
+    try {
+      const saved = await window.cba.saveGlobalRules(file.version, draft);
+      useFile(saved);
+      setNotice(file.path === saved.path ? "saved" : "changed");
+    } catch (error) {
+      report(error);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const errorText = () => {
+    switch (problem) {
+      case "version_conflict":
+        return t(
+          "文件或生效来源在外部变更了。草稿仍在，请先重新读取。",
+          "The file or effective source changed elsewhere. Your draft is kept. Reload before saving.",
+          "檔案或生效來源已在外部變更。草稿仍在，請先重新讀取。",
+        );
+      case "source_changed":
+        return t(
+          "生效文件已切换。可先复制草稿，再载入当前文件。",
+          "A different file is now effective. Copy your draft before loading it.",
+          "生效檔案已切換。可先複製草稿，再載入目前檔案。",
+        );
+      case "global_rules_saved_reload":
+        return t(
+          "已写入文件，但未能确认当前生效来源，请重新读取。",
+          "The file was saved, but the effective source could not be confirmed. Reload it.",
+          "已寫入檔案，但無法確認目前生效來源，請重新讀取。",
+        );
+      case "global_rules_invalid":
+        return t(
+          "规则必须是 UTF-8 纯文本，不含空字符，最多 32 KiB。",
+          "Rules must be UTF-8 text without NUL, at most 32 KiB.",
+          "規則必須是 UTF-8 純文字，不含空字元，最多 32 KiB。",
+        );
+      case "global_rules_protected":
+        return t(
+          "此处只能编辑 CBA 用户目录中的普通规则文件，不能编辑链接或目录。",
+          "Only regular rule files in the CBA user directory can be edited here, not links or directories.",
+          "此處只能編輯 CBA 使用者目錄中的一般規則檔案，不能編輯連結或目錄。",
+        );
+      case "global_rules_write_failed":
+      case "busy":
+        return t(
+          "未能保存。草稿仍在，请检查文件是否可写后重试。",
+          "Could not save. Your draft is kept. Check that the file is writable and retry.",
+          "無法儲存。草稿仍在，請檢查檔案是否可寫後再試。",
+        );
+      default:
+        return t(
+          "未能读取全局规则，请检查文件或权限后重试。",
+          "Could not read global rules. Check the file or its permissions and retry.",
+          "無法讀取全域規則，請檢查檔案或權限後再試。",
+        );
+    }
+  };
+  const valid =
+    new TextEncoder().encode(draft).byteLength <= 32 * 1024 &&
+    !draft.includes("\0");
+
+  return (
+    <section
+      className="cba-settings-area cba-global-rules"
+      aria-labelledby="cba-global-rules-title"
+      aria-busy={busy || undefined}
+    >
+      <div className="cba-settings-group-head">
+        <h3 id="cba-global-rules-title">
+          {t("全局 AGENTS.md", "Global AGENTS.md", "全域 AGENTS.md")}
+        </h3>
+        <p>
+          {t(
+            "适用于本机 CBA 的所有项目，保存后从下一轮读取，不改变正在运行的一轮。",
+            "Applies to all CBA projects on this computer. Changes are read on the next turn, not during a running turn.",
+            "適用於本機 CBA 的所有專案，儲存後從下一輪讀取，不改變正在執行的一輪。",
+          )}
+        </p>
+      </div>
+      <div className="cba-settings-card cba-global-rules-editor">
+        {file && (
+          <>
+            <label htmlFor={inputId}>
+              {file.active
+                ? t("当前生效文件", "Effective file", "目前生效檔案")
+                : file.exists
+                  ? t("规则为空", "No active rules", "規則為空")
+                  : t("保存时新建文件", "Created on save", "儲存時建立檔案")}
+            </label>
+            <code className="cba-settings-path">{file.path}</code>
+            <textarea
+              id={inputId}
+              aria-label={t("全局规则正文", "Global rule text", "全域規則正文")}
+              rows={12}
+              wrap="soft"
+              spellCheck={false}
+              disabled={busy}
+              value={draft}
+              onChange={(event) => {
+                setDraft(event.target.value);
+                if (notice !== "reloaded") setNotice(undefined);
+              }}
+            />
+          </>
+        )}
+        <div className="cba-global-rules-footer">
+          <p role="status" className="cba-global-rules-status">
+            {busy
+              ? t("正在处理…", "Working…", "處理中…")
+              : dirty
+                ? t("有未保存的修改", "Unsaved changes", "有未儲存的變更")
+                : notice === "saved"
+                  ? t(
+                      "已保存，下轮读取。",
+                      "Saved. Read on the next turn.",
+                      "已儲存，下一輪讀取。",
+                    )
+                  : notice === "changed"
+                    ? t(
+                        "已保存。下轮按上方文件状态读取。",
+                        "Saved. The next turn uses the source shown above.",
+                        "已儲存。下一輪依上方檔案狀態讀取。",
+                      )
+                    : null}
+          </p>
+          <div className="cba-global-rules-actions">
+            <button
+              type="button"
+              className="cba-settings-secondary"
+              disabled={busy}
+              onClick={() => void reload()}
+            >
+              {dirty
+                ? t(
+                    "重新读取（保留草稿）",
+                    "Reload, keep draft",
+                    "重新讀取（保留草稿）",
+                  )
+                : t("重新读取", "Reload", "重新讀取")}
+            </button>
+            {file && (
+              <button
+                type="button"
+                className="cba-settings-secondary cba-global-rules-save"
+                disabled={
+                  busy ||
+                  !dirty ||
+                  !valid ||
+                  needsReload ||
+                  Boolean(otherSource)
+                }
+                onClick={() => void save()}
+              >
+                {t("保存规则", "Save rules", "儲存規則")}
+              </button>
+            )}
+          </div>
+        </div>
+        {(!valid || problem || (notice === "reloaded" && dirty)) && (
+          <div className="cba-global-rules-feedback">
+            {!valid && (
+              <p className="cba-settings-error" role="alert">
+                {t(
+                  "最多 32 KiB，不含空字符。",
+                  "Maximum 32 KiB, without NUL.",
+                  "最多 32 KiB，不含空字元。",
+                )}
+              </p>
+            )}
+            {problem && (
+              <p className="cba-settings-error" role="alert">
+                {errorText()}
+              </p>
+            )}
+            {otherSource && (
+              <button
+                type="button"
+                className="cba-settings-secondary"
+                disabled={busy}
+                onClick={() => useFile(otherSource)}
+              >
+                {t(
+                  "丢弃草稿并载入当前文件",
+                  "Discard draft and load current file",
+                  "捨棄草稿並載入目前檔案",
+                )}
+              </button>
+            )}
+            {notice === "reloaded" && dirty && file && (
+              <details>
+                <summary>
+                  {t(
+                    "查看磁盘上的最新版",
+                    "View the latest saved text",
+                    "檢視磁碟上的最新版本",
+                  )}
+                </summary>
+                <pre>{file.content}</pre>
+              </details>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

@@ -630,6 +630,14 @@ export type WorkspaceFileSnapshot = Readonly<{
   preview: WorkspaceFilePreview;
 }>;
 
+export type GlobalRuleFile = {
+  path: string;
+  content: string;
+  version: string;
+  exists: boolean;
+  active: boolean;
+};
+
 export interface DesktopAPI {
   pickImages(scope: ImageDraftScope): Promise<DraftImage[]>;
   prepareImage(scope: ImageDraftScope, bytes: ArrayBuffer): Promise<DraftImage>;
@@ -714,6 +722,8 @@ export interface DesktopAPI {
     threadId: string,
   ): Promise<{ deleted: boolean; cleanupWarning?: boolean }>;
   language(): Promise<LanguageState>;
+  globalRules(): Promise<GlobalRuleFile>;
+  saveGlobalRules(version: string, content: string): Promise<GlobalRuleFile>;
   setLanguage(preference: string, version: string): Promise<LanguageState>;
   archiveState(projectId: string, threadId: string): Promise<ArchiveState>;
   archiveThread(projectId: string, threadId: string): Promise<void>;

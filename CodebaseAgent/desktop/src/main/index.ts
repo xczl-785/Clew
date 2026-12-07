@@ -1504,6 +1504,26 @@ function routes() {
       return query(bin, { op: "setPermission", repo, mode, version: v });
     },
     settings: (k) => query(bin, { op: "settings", repo: project(k).path }),
+    globalRules: () => query(bin, { op: "globalRules" }),
+    saveGlobalRules: (version: unknown, content: unknown) => {
+      if (
+        typeof version !== "string" ||
+        !/^[a-f0-9]{64}$/.test(version) ||
+        typeof content !== "string" ||
+        Buffer.byteLength(content, "utf8") > 32 * 1024 ||
+        content.includes("\0")
+      )
+        throw Error("global_rules_invalid");
+      const bytes = Buffer.from(content, "utf8");
+      if (bytes.toString("utf8") !== content)
+        throw Error("global_rules_invalid");
+      // A full 32 KiB UTF-8 file still fits the bounded desktop-data frame.
+      return query(bin, {
+        op: "saveGlobalRules",
+        version,
+        contentBase64: bytes.toString("base64"),
+      });
+    },
     setProfile: (k, profile, version) =>
       query(bin, {
         op: "setProfile",

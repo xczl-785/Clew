@@ -177,6 +177,12 @@ enum Query {
     Settings {
         repo: PathBuf,
     },
+    GlobalRules,
+    SaveGlobalRules {
+        version: String,
+        #[serde(rename = "contentBase64")]
+        content_base64: String,
+    },
     SetReasoning {
         repo: Option<PathBuf>,
         profile: String,
@@ -469,6 +475,17 @@ fn write_reply(result: Reply) -> ExitCode {
         Err(code) => {
             let msg = match code {
                 "version_conflict" => "Settings changed. Reload before trying again.",
+                "global_rules_unreadable" => "The CBA global rules file could not be read.",
+                "global_rules_invalid" => {
+                    "CBA global rules must be valid UTF-8 text (at most 32 KiB, without NUL)."
+                }
+                "global_rules_protected" => {
+                    "The CBA global rules path is not a regular editable file."
+                }
+                "global_rules_write_failed" => "The CBA global rules file could not be saved.",
+                "global_rules_saved_reload" => {
+                    "CBA saved the file but could not re-read the effective rules."
+                }
                 "thread_not_found" => "This thread is no longer available in the selected project.",
                 "thread_active" => {
                     "A client owns this thread. Release it before changing its archive status."
@@ -918,6 +935,22 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             Some((Setting::Permission(mode), version)),
         ),
         Query::Settings { repo } => settings(root, Some(&repo), None),
+        Query::GlobalRules => Ok(json!(codebase_agent::project_instructions::editor::read(
+            root
+        )?)),
+        Query::SaveGlobalRules {
+            version,
+            content_base64,
+        } => {
+            use base64::{Engine, engine::general_purpose::STANDARD};
+            let bytes = STANDARD
+                .decode(content_base64)
+                .map_err(|_| "global_rules_invalid")?;
+            let content = std::str::from_utf8(&bytes).map_err(|_| "global_rules_invalid")?;
+            Ok(json!(codebase_agent::project_instructions::editor::save(
+                root, &version, content
+            )?))
+        }
         Query::SetProfile {
             repo,
             profile,
