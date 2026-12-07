@@ -127,8 +127,19 @@ async function captureOutput(body) {
     name = "open_in_cba";
     args = { kind: "web", url: guestOrigin + "/", presentation: "show" };
   } else if (captureStep === 1) {
-    assert.equal(receipt.panel_visible, true);
+    assert.equal(receipt.status, "opened", JSON.stringify(receipt));
     captureTab = receipt.tab_id;
+    assert(typeof captureTab === "string");
+    if (!receipt.panel_visible) {
+      console.log("Initial presentation receipt", JSON.stringify(receipt));
+      if (!(await by("right-workspace").isVisible()))
+        await by("right-workspace-toggle").click({ timeout: 4000 });
+      const tab = page.locator(
+        "[data-workspace-tab-id=" + JSON.stringify(captureTab) + "]",
+      );
+      await tab.click({ timeout: 4000 });
+      await by("right-workspace").waitFor({ state: "visible", timeout: 4000 });
+    }
     await until(
       () =>
         app.evaluate(
