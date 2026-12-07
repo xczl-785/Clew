@@ -1585,7 +1585,9 @@ where
                 let pending = active.take_pending();
                 // Persist every admitted input before a failed method can terminate the Turn.
                 for input in &pending {
+                    let index = self.history.entries().len();
                     self.record_turn_input(turn_id, input.clone())?;
+                    user_images.insert(index, input.id(), input.images().to_vec());
                 }
                 if !pending.is_empty() {
                     self.refresh_authorized_skills(cancellation).await?;

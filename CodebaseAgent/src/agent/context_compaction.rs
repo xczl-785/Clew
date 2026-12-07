@@ -85,7 +85,7 @@ where
         );
         // Pending Steer keeps its exact occurrence outside the summary. Another
         // message with identical text is not the same admitted input.
-        let preserved_image = user_images.preserved(request);
+        let preserved_images = user_images.preserved(request);
         let (users, source) = match &self.thread_store {
             Some(store) => store.compaction_inputs_and_source().map_err(|error| {
                 self.persistence_failed = true;
@@ -109,10 +109,10 @@ where
             .as_ref()
             .filter(|source| source.aligns_with(request.history()))
             .and_then(|source| {
-                let image_source = match &preserved_image {
-                    Some((index, _)) => Some((*index, source.marker(*index)?)),
-                    None => None,
-                };
+                let image_source = preserved_images
+                    .iter()
+                    .map(|(index, _)| Some((*index, source.marker(*index)?)))
+                    .collect::<Option<Vec<_>>>()?;
                 self.choose_compaction_window(
                     prepared,
                     &users,
@@ -120,7 +120,7 @@ where
                     &pending_positions,
                     &pending_collaboration,
                     &exact_pins,
-                    image_source,
+                    &image_source,
                 )
             });
         let mut summarized_history = request
@@ -129,9 +129,9 @@ where
             .enumerate()
             .filter(|(index, _)| {
                 !pending_positions.contains(index)
-                    && preserved_image
-                        .as_ref()
-                        .is_none_or(|(preserved, _)| preserved != index)
+                    && !preserved_images
+                        .iter()
+                        .any(|(preserved, _)| preserved == index)
                     && tool_window.as_ref().is_none_or(|(_, indices)| {
                         indices.binary_search(index).is_err()
                             && source
@@ -302,7 +302,8 @@ where
             &prepared.request,
             user_images
                 .preserved(&prepared.request)
-                .and_then(|(index, _)| {
+                .into_iter()
+                .filter_map(|(index, _)| {
                     initial_input_range
                         .contains(&index)
                         .then(|| (index, index - initial_input_range.start))
@@ -458,7 +459,7 @@ where
         pending: &HashSet<usize>,
         pending_collaboration: &[crate::collaboration_input::CollaborationMessage],
         exact_pins: &HashSet<u64>,
-        image_source: Option<(usize, u64)>,
+        image_source: &[(usize, u64)],
     ) -> Option<(CompactionToolWindow, Vec<usize>)> {
         let (indices, cuts) = source.suffix(pending);
         // Preflight the shape and minimum overhead, not a guessed fraction of
@@ -479,16 +480,14 @@ where
             }
             let mut history = minimum_replacement.clone();
             let retained = compaction_window::merge_entries(inputs, Some(window));
-            let moved_image = match image_source {
-                Some((old_index, sequence)) => {
-                    let Some(index) = retained.iter().position(|(source, _)| *source == sequence)
-                    else {
-                        return false;
-                    };
-                    Some((old_index, history.len() + index))
-                }
-                None => None,
-            };
+            let mut moved_image = Vec::new();
+            for &(old_index, sequence) in image_source {
+                let Some(index) = retained.iter().position(|(source, _)| *source == sequence)
+                else {
+                    return false;
+                };
+                moved_image.push((old_index, history.len() + index));
+            }
             history.extend(retained.into_iter().map(|(_, entry)| entry));
             history.extend(
                 pending_collaboration
@@ -694,7 +693,7 @@ where
             retained_user_inputs,
             tool_window,
         } = input;
-        let preserved_image = user_images.preserved(request);
+        let preserved_images = user_images.preserved(request);
         let summary = match summary_result {
             Ok(summary) if !summary.trim().is_empty() => summary,
             Ok(_) => {
@@ -772,15 +771,15 @@ where
         // The attached source was frozen before the tool-free request; inputs
         // arriving during sampling still belong to the existing pending inbox.
         let mut retained_user_inputs = retained_user_inputs;
-        let mut moved_image = None;
+        let mut moved_image = Vec::new();
         if let Some(inputs) = &retained_user_inputs {
             let retained = compaction_window::merge_entries(inputs, tool_window.as_ref());
-            if let Some((old_index, _)) = &preserved_image {
+            for (old_index, _) in &preserved_images {
                 let sequence = inputs
                     .references
                     .iter()
                     .rfind(|reference| {
-                        reference.input_id.as_deref() == Some(user_images.input_id())
+                        reference.input_id.as_deref() == Some(user_images.input_id(*old_index))
                     })
                     .map(|reference| reference.sequence)
                     .ok_or(TurnError::ThreadStore(ThreadStoreError::InvalidRecord))?;
@@ -788,15 +787,15 @@ where
                     .iter()
                     .position(|(source, _)| *source == sequence)
                     .ok_or(TurnError::ThreadStore(ThreadStoreError::InvalidRecord))?;
-                moved_image = Some((*old_index, replacement.len() + index));
+                moved_image.push((*old_index, replacement.len() + index));
             }
             replacement.extend(retained.into_iter().map(|(_, entry)| entry));
         }
         let retained_initial_input = initial_input_range.as_ref().map(|range| {
-            if let Some((old_index, _)) = &preserved_image
-                && range.contains(old_index)
-            {
-                moved_image = Some((*old_index, replacement.len() + *old_index - range.start));
+            for (old_index, _) in &preserved_images {
+                if range.contains(old_index) {
+                    moved_image.push((*old_index, replacement.len() + *old_index - range.start));
+                }
             }
             let retained = request.history()[range.clone()].to_vec();
             replacement.extend(retained.iter().cloned());
@@ -815,10 +814,13 @@ where
         );
         // For downshift the original durable input is already in the retained slice.
         // Ordinary compaction has no retained slice, and records a separate image tail.
-        let preserved_image = preserved_image
-            .filter(|_| initial_input_range.is_none() && retained_user_inputs.is_none());
-        if let Some((old_index, input)) = &preserved_image {
-            moved_image = Some((*old_index, replacement.len()));
+        let preserved_images = if initial_input_range.is_none() && retained_user_inputs.is_none() {
+            preserved_images
+        } else {
+            Vec::new()
+        };
+        for (old_index, input) in &preserved_images {
+            moved_image.push((*old_index, replacement.len()));
             replacement.push(HistoryEntry::UserMessageWithImages {
                 content: input.content.clone(),
                 attachments: input.attachments.clone(),
@@ -827,7 +829,7 @@ where
         let compacted_request = reproject_images(
             self.model_request_from_history(replacement),
             request,
-            moved_image,
+            moved_image.iter().copied(),
         );
         let compacted_bytes = compacted_request.encoded_size_bytes();
         let compacted_tokens = self.model.estimate_request_tokens(&compacted_request);
@@ -958,7 +960,7 @@ where
                 pending_collaboration.clone(),
                 skill_usage.clone(),
                 world_state.clone(),
-                preserved_image
+                preserved_images
                     .iter()
                     .map(|(_, input)| input.clone())
                     .collect(),
@@ -1010,16 +1012,14 @@ where
                 }
                 self.history.append_user_message(message.model_content());
             }
-            if let Some((_, input)) = preserved_image {
+            for (_, input) in preserved_images {
                 self.history
                     .append_user_message_with_images(input.content, input.attachments);
             }
         }
         // Do not update the live pixel owner's position until the checkpoint and
         // in-memory replacement agree on the new occurrence.
-        if let Some((_, new_index)) = moved_image {
-            user_images.rebase(new_index);
-        }
+        user_images.rebase(&moved_image);
         self.token_anchor = None;
         tracing::debug!(
             event = "request_baseline_rebuilt",
@@ -1046,20 +1046,22 @@ where
 fn reproject_images(
     target: ModelRequest,
     source: &ModelRequest,
-    moved_image: Option<(usize, usize)>,
+    moved_images: impl IntoIterator<Item = (usize, usize)>,
 ) -> ModelRequest {
-    match moved_image {
-        Some((old_index, new_index)) => {
-            target.with_user_images(std::collections::HashMap::from([(
-                new_index,
-                source
-                    .user_images_at(old_index)
-                    .expect("verified source image")
-                    .to_vec(),
-            )]))
-        }
-        None => target,
-    }
+    target.with_user_images(
+        moved_images
+            .into_iter()
+            .map(|(old_index, new_index)| {
+                (
+                    new_index,
+                    source
+                        .user_images_at(old_index)
+                        .expect("verified source image")
+                        .to_vec(),
+                )
+            })
+            .collect(),
+    )
 }
 
 fn compaction_usage_sample(model: Option<UsageModelIdentity>, usage: TokenUsage) -> UsageSample {

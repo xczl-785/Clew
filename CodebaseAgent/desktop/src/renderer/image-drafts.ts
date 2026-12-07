@@ -1,4 +1,4 @@
-import type { DraftImage } from "../shared";
+import type { DraftImage, ImageAttachmentRef } from "../shared";
 
 export const MAX_DRAFT_IMAGES = 4;
 export const MAX_IMAGE_SOURCE_BYTES = 16 * 1024 * 1024;
@@ -89,6 +89,50 @@ export class ImageDrafts {
     );
     this.put(scope, []);
     return keys;
+  }
+  move(from: string, to: string) {
+    if (this.rows(to).length) throw Error("image_draft_in_use");
+    const rows = this.rows(from);
+    if (rows.some((row) => row.status !== "ready"))
+      throw Error("images_not_ready");
+    this.put(from, []);
+    this.put(to, rows);
+  }
+  merge(from: string[], to: string) {
+    const rows = from.flatMap((scope) => this.rows(scope));
+    if (
+      rows.length > MAX_DRAFT_IMAGES ||
+      rows.some((row) => row.status !== "ready")
+    )
+      throw Error("images_not_ready");
+    if (!from.includes(to) && this.rows(to).length)
+      throw Error("image_draft_in_use");
+    for (const scope of from) this.put(scope, []);
+    this.put(to, rows);
+  }
+  restore(from: string, to: string, refs: ImageAttachmentRef[], error: string) {
+    if (this.rows(to).length) throw Error("image_draft_in_use");
+    const rows = this.rows(from);
+    if (rows.length) this.move(from, to);
+    else
+      this.put(
+        to,
+        refs.map(() => ({
+          id: `image-${++this.serial}`,
+          name: "",
+          status: "failed",
+          error,
+        })),
+      );
+  }
+  ready(scope: string, refs: ImageAttachmentRef[]): boolean {
+    const rows = this.rows(scope);
+    return (
+      rows.length === refs.length &&
+      rows.every(
+        (row, i) => row.status === "ready" && row.image?.ref.id === refs[i].id,
+      )
+    );
   }
   reserve(scope: string, session: string, input: string): string[] {
     const rows = this.rows(scope);

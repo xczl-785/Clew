@@ -193,3 +193,24 @@ test("only temporary native thumbnail queue saturation should be retried", () =>
   assert.equal(thumbnailReadBusy(Error("image_invalid")), false);
   assert.equal(thumbnailReadBusy(Error("data_query_timeout")), false);
 });
+
+test("queued and steered image inputs move out of the composer without losing scoped receipts", () => {
+  const drafts = new ImageDrafts();
+  const id = drafts.begin("view", "first.png")!;
+  drafts.complete("view", id, [image("one")]);
+  drafts.move("view", "input:one");
+  assert.equal(drafts.rows("view").length, 0);
+  assert.deepEqual(drafts.reserve("input:one", "s", "one"), ["one"]);
+  const next = drafts.begin("view", "second.png")!;
+  drafts.complete("view", next, [image("two")]);
+  assert.deepEqual(drafts.record("s", "one"), ["one"]);
+  assert.equal(drafts.rows("view")[0].image?.key, "two");
+});
+
+test("cold image recovery produces a removable unavailable row, never reusable staging keys", () => {
+  const drafts = new ImageDrafts();
+  drafts.restore("input:cold", "view", [image("a").ref], "select original");
+  assert.equal(drafts.rows("view")[0].status, "failed");
+  assert.equal(drafts.rows("view")[0].image, undefined);
+  assert.throws(() => drafts.reserve("view", "s", "i"), /images_not_ready/);
+});

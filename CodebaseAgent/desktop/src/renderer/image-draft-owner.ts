@@ -1,5 +1,9 @@
 import { useState } from "react";
-import type { DesktopAPI, ImageDraftScope } from "../shared";
+import type {
+  DesktopAPI,
+  ImageDraftScope,
+  ImageAttachmentRef,
+} from "../shared";
 import {
   ImageDrafts,
   MAX_DRAFT_IMAGES,
@@ -24,6 +28,17 @@ export function createImageDraftOwner(
   };
   return {
     rows: (view: string) => drafts.rows(view),
+    move: (from: string, to: string) => drafts.move(from, to),
+    merge: (from: string[], to: string) => drafts.merge(from, to),
+    ready: (scope: string, refs: ImageAttachmentRef[]) =>
+      drafts.ready(scope, refs),
+    restore: (from: string, to: string, refs: ImageAttachmentRef[]) =>
+      drafts.restore(
+        from,
+        to,
+        refs,
+        imageError(Error("image_draft_unavailable")),
+      ),
     reserve: (view: string, connection: string, input: string) =>
       drafts.reserve(view, connection, input),
     record: (connection: string, input: string) =>

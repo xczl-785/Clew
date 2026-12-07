@@ -66,6 +66,9 @@ impl TurnExecutionReceipt {
 trait SessionTask<M: Model + Send, T: ToolExecutor, C: Compactor>: Send {
     fn kind(&self) -> TaskKind;
     fn initial_input_id(&self) -> Option<&str>;
+    fn initial_images(&self) -> &[crate::user_image::PreparedUserImage] {
+        &[]
+    }
     fn accepts_steering(&self, has_inbox: bool) -> bool;
     fn user_started(&self) -> bool {
         false
@@ -162,6 +165,13 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
             Self::Submitted { input, .. } => Some(input.id()),
             Self::Edited(prepared) => Some(prepared.input.id()),
             _ => None,
+        }
+    }
+    fn initial_images(&self) -> &[crate::user_image::PreparedUserImage] {
+        match self {
+            Self::Submitted { input, .. } => input.images(),
+            Self::Edited(prepared) => prepared.input.images(),
+            _ => &[],
         }
     }
     fn accepts_steering(&self, has_inbox: bool) -> bool {
@@ -503,9 +513,14 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         let started = std::time::Instant::now();
         let turn_id = self.allocate_turn_id();
         let steerable = task.accepts_steering(self.collaboration_inbox.is_some());
-        let active =
-            self.turn_input
-                .begin(turn_id, task.initial_input_id(), steerable, task.kind());
+        let active = self.turn_input.begin(
+            turn_id,
+            task.initial_input_id(),
+            steerable,
+            task.kind(),
+            self.supports_user_images() && self.thread_store.is_some(),
+            task.initial_images(),
+        );
         tracing::Span::current().record("turn_id", turn_id.value());
         let task_kind = task.kind();
         let sampled_model_context = if task.user_started()

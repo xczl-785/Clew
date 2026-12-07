@@ -221,10 +221,7 @@ export type ModelSetup = Omit<Settings, "profiles"> & {
     vertex?: { project: string; location: string } | null;
     catalogAvailable?: boolean;
     catalogSource?:
-      | "endpoint"
-      | "bundled_reference"
-      | "vertex_publisher"
-      | "models_dev";
+      "endpoint" | "bundled_reference" | "vertex_publisher" | "models_dev";
     probeAvailable: boolean;
     credentialStatus?: Settings["profiles"][number]["credentialStatus"];
     visible: boolean;
@@ -313,6 +310,8 @@ export type PendingDesktopInput = {
   sessionId: string;
   text: string;
   isSteer?: boolean;
+  /** References only; staging keys and image bytes never enter ShellUI. */
+  images?: ImageAttachmentRef[];
   skills?: import("./draft-skills").DraftSkill[];
 };
 /** The original queue row remains the only recoverable copy until settlement. */
@@ -345,6 +344,7 @@ export type ShellUI = {
   queuedSteers?: Record<string, QueuedSteerClaim>;
   pendingInputs?: Record<string, PendingDesktopInput[]>;
   queuedKinds?: Record<string, ("text" | "compact")[]>;
+  queuedImages?: Record<string, ImageAttachmentRef[][]>;
   /** Navigation only: never a running session, permission, or execution request. */
   lastView?: LastView;
   drafts: Record<string, string>;
@@ -1002,6 +1002,7 @@ export interface DesktopAPI {
     text: string,
     skills?: DesktopSkillReference[],
     inputId?: string,
+    imageKeys?: string[],
   ): Promise<void>;
   resumeCommandCompletion(
     id: string,

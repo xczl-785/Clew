@@ -224,6 +224,12 @@ const apiError = (e: unknown) => {
       "User images are not supported by this model. Switch models, or remove images to send text.",
       "此模型尚未支援使用者圖片。請切換模型，或移除圖片後傳送文字。",
     );
+  if (s === "turn_image_budget_exceeded")
+    return translate(
+      "本轮图片已达到上限（4 张 / 2 MiB）。这条消息已保留，可排到下一轮发送。",
+      "This turn has reached its image limit (4 images / 2 MiB). Your message is preserved and can be queued for the next turn.",
+      "本輪圖片已達上限（4 張 / 2 MiB）。這則訊息已保留，可排到下一輪傳送。",
+    );
   if (s === "pending_input_capacity")
     return composerCopy("此会话有过多尚未确认的输入，请等待回执。");
   if (/\bmodel_unavailable\b/.test(s))
@@ -364,6 +370,7 @@ function Conversation({
   queue,
   queueItem,
   unqueue,
+  restoreQueued,
   startQueue,
   queueBusy,
   queueClaim,
@@ -443,9 +450,10 @@ function Conversation({
   ) => Promise<void>;
   prev: () => void;
   historyBusy: boolean;
-  queue: DesktopQueueItem[];
+  queue: (DesktopQueueItem & { imagesUnavailable?: boolean })[];
   queueItem: (s: string) => void;
   unqueue: (id: string) => void;
+  restoreQueued: (id: string) => void;
   queueClaim?: { id: string; uncertain?: true };
   canPromoteQueued: boolean;
   promoteQueued: (id: string) => void;
@@ -575,14 +583,14 @@ function Conversation({
   const imageModel = hasOwner ? v?.workingModel : workbenchModel;
   const imageBlocked =
     imageRows.length > 0 &&
-    (running ||
-      imageRows.some((row) => row.status !== "ready") ||
-      (!!imageModel &&
+    (imageRows.some((row) => row.status !== "ready") ||
+      (!(running && followUp !== "queue") &&
+        !!imageModel &&
         imageModel.userImages !== true &&
         imageModel.userImagesPending !== true));
   const [imageDrag, setImageDrag] = useState(false);
   const imageInputDisabled =
-    !project || lockedHistory || running || waiting || historyBusy;
+    !project || lockedHistory || waiting || historyBusy;
   const canSubmit =
     !!project &&
     !lockedHistory &&
@@ -722,21 +730,35 @@ function Conversation({
           searchable && find.current === key ? "true" : undefined
         }
       >
-        {!!m.attachments?.length && project && (v?.tid || s.thread) && (
-          <HistoryImages
-            key={JSON.stringify([project.id, v?.tid || s.thread])}
-            project={project.id}
-            thread={(v?.tid || s.thread)!}
-            images={m.attachments}
-            reattach={
-              !imageInputDisabled && imageRows.length < MAX_DRAFT_IMAGES
-                ? reattachImage
-                : undefined
-            }
-            focusComposer={() => input.current?.focus({ preventScroll: true })}
-          />
+        {m.pendingSteer && !!m.attachments?.length && (
+          <p className="image-note">
+            {translate(
+              `${m.attachments.length} 张图片`,
+              `${m.attachments.length} image(s)`,
+              `${m.attachments.length} 張圖片`,
+            )}
+          </p>
         )}
-        {(m.text || !m.attachments?.length || canEdit) && (
+        {!m.pendingSteer &&
+          !!m.attachments?.length &&
+          project &&
+          (v?.tid || s.thread) && (
+            <HistoryImages
+              key={JSON.stringify([project.id, v?.tid || s.thread])}
+              project={project.id}
+              thread={(v?.tid || s.thread)!}
+              images={m.attachments}
+              reattach={
+                !imageInputDisabled && imageRows.length < MAX_DRAFT_IMAGES
+                  ? reattachImage
+                  : undefined
+              }
+              focusComposer={() =>
+                input.current?.focus({ preventScroll: true })
+              }
+            />
+          )}
+        {(m.pendingSteer || m.text || !m.attachments?.length || canEdit) && (
           <Message
             item={m}
             transcript
@@ -1437,6 +1459,22 @@ function Conversation({
                               </span>
                               <span className="queued-text" title={q.text}>
                                 {q.text}
+                                {!!q.images?.length && (
+                                  <small>
+                                    {translate(
+                                      ` · ${q.images.length} 张图片`,
+                                      ` · ${q.images.length} image(s)`,
+                                      ` · ${q.images.length} 張圖片`,
+                                    )}
+                                    {q.imagesUnavailable
+                                      ? translate(
+                                          " · 请取回并重新选择原图",
+                                          " · Restore and select the images again",
+                                          " · 請取回並重新選擇原圖",
+                                        )
+                                      : ""}
+                                  </small>
+                                )}
                               </span>
                               <div className="queued-actions">
                                 {claimed && queueClaim?.uncertain && (
@@ -1487,6 +1525,27 @@ function Conversation({
                                     onClick={startQueue}
                                   >
                                     {tr("发送下一条")}
+                                  </button>
+                                )}
+                                {!!q.images?.length && (
+                                  <button
+                                    type="button"
+                                    className="link"
+                                    data-testid="queue-restore"
+                                    disabled={queueBusy || claimed || waiting}
+                                    onClick={() => restoreQueued(q.id)}
+                                    title={translate(
+                                      "取回到输入框",
+                                      "Restore to composer",
+                                      "取回到輸入框",
+                                    )}
+                                    aria-label={translate(
+                                      "取回到输入框",
+                                      "Restore to composer",
+                                      "取回到輸入框",
+                                    )}
+                                  >
+                                    <Icon n="pencil" size={14} />
                                   </button>
                                 )}
                                 <button
@@ -1592,22 +1651,16 @@ function Conversation({
                   disabled={waiting}
                 />
                 {imageRows.length > 0 &&
-                  (running ||
-                    (!!imageModel &&
-                      !imageModel.userImages &&
-                      !imageModel.userImagesPending)) && (
+                  !(running && followUp !== "queue") &&
+                  !!imageModel &&
+                  !imageModel.userImages &&
+                  !imageModel.userImagesPending && (
                     <p className="image-note" role="status">
-                      {running
-                        ? translate(
-                            "图片保留在草稿中，任务结束后才能发送；不加入队列或插话。",
-                            "Images remain in the draft until this task ends; they cannot be queued or inserted into a running turn.",
-                            "圖片保留在草稿中，任務結束後才能傳送；不加入佇列或插話。",
-                          )
-                        : translate(
-                            "此模型尚未支持用户图片。请选择支持图片的模型，或移除图片后发送文字。",
-                            "User images are not supported by this model. Choose a supported model, or remove images to send text.",
-                            "此模型尚未支援使用者圖片。請選擇支援圖片的模型，或移除圖片後傳送文字。",
-                          )}
+                      {translate(
+                        "此模型尚未支持用户图片。请选择支持图片的模型，或移除图片后发送文字。",
+                        "User images are not supported by this model. Choose a supported model, or remove images to send text.",
+                        "此模型尚未支援使用者圖片。請選擇支援圖片的模型，或移除圖片後傳送文字。",
+                      )}
                     </p>
                   )}
                 <span className="desktop-sr-only" id="compose-hint">
@@ -3554,8 +3607,6 @@ function App() {
     )
       return;
     const state = v.sid && live(v.sid);
-    if (state && (state.status === "running" || state.status === "finishing"))
-      return;
     const key = v.key;
     await imageDrafts.prepare(
       key,
@@ -3699,12 +3750,7 @@ function App() {
       originalVersion = draftVersions.current.get(sourceDraftKey(origin));
     const skills = uiCurrent.current.draftSkills?.[storedKey];
     const hasImages = text !== undefined && imageDrafts.rows(k).length > 0;
-    if (
-      hasImages &&
-      (imageDrafts.rows(k).some((row) => row.status !== "ready") ||
-        (origin.sid &&
-          ["running", "finishing"].includes(live(origin.sid).status)))
-    )
+    if (hasImages && imageDrafts.rows(k).some((row) => row.status !== "ready"))
       return;
     if (origin.tid) clearArchiveFailure(origin.pid, origin.tid, true);
     locks.current.add(k);
@@ -3751,6 +3797,7 @@ function App() {
       if (text !== undefined) {
         if (
           hasImages &&
+          live(sid).status !== "running" &&
           submissionModel?.userImages !== true &&
           submissionModel?.userImagesPending !== true
         )
@@ -3770,6 +3817,9 @@ function App() {
           text,
           skills,
           isSteer: l.turn !== null && l.status === "running",
+          images: hasImages
+            ? imageDrafts.rows(k).map((row) => row.image!.ref)
+            : undefined,
         };
         setLocal((state) => {
           const reserved = reserveInput(state, actual, input);
@@ -3792,8 +3842,14 @@ function App() {
               : state,
           );
         if (input.isSteer)
-          put(sid, previewSteer(live(sid), l.turn!, inputId, text));
-        const imageKeys = hasImages ? imageDrafts.reserve(k, sid, inputId) : [];
+          put(
+            sid,
+            previewSteer(live(sid), l.turn!, inputId, text, input.images),
+          );
+        if (hasImages) imageDrafts.move(k, "input:" + inputId);
+        const imageKeys = hasImages
+          ? imageDrafts.reserve("input:" + inputId, sid, inputId)
+          : [];
         inputDelivery.beginAttempt(sid, input.isSteer ? undefined : inputId);
         try {
           await persistDelivery();
@@ -3804,6 +3860,7 @@ function App() {
               text,
               draftSkillReferences(skills),
               inputId,
+              imageKeys.length ? imageKeys : undefined,
             );
           else
             await api.send(
@@ -3982,6 +4039,14 @@ function App() {
     )
       return;
     const first = queueFor(key)[0];
+    if (
+      first.images?.length &&
+      !imageDrafts.ready("input:" + first.id, first.images)
+    ) {
+      armed.current.delete(sid);
+      fail(imageError(Error("image_draft_unavailable")));
+      return;
+    }
     queueLocks.current.add(sid);
     revision((x) => x + 1);
     const inputId = first.id;
@@ -3997,6 +4062,7 @@ function App() {
               sessionId: sid,
               text: first.text,
               skills: first.skills,
+              images: first.images,
             },
             false,
           ),
@@ -4014,6 +4080,10 @@ function App() {
           draftSkillReferences(first.skills),
           undefined,
           inputId,
+          undefined,
+          first.images?.length
+            ? imageDrafts.reserve("input:" + inputId, sid, inputId)
+            : undefined,
         );
         if (first.skills?.length) submittedSkills.current.set(sid, first);
       }
@@ -4022,6 +4092,7 @@ function App() {
       queueDue.current.delete(sid);
       compactInFlight.current.delete(sid);
       compactQueued.current.delete(sid);
+      imageDrafts.failed(sid, inputId);
       setLocal((state) => recoverDelivery(state, sid, key));
       fail(apiError(e));
     } finally {
@@ -4134,9 +4205,24 @@ function App() {
       queueDue.current.delete(sid);
       const salvage =
         !wasCompact && cancelled
-          ? cancelledSteer(uiCurrent.current, sid, crypto.randomUUID())
+          ? cancelledSteer(
+              uiCurrent.current,
+              sid,
+              crypto.randomUUID(),
+              (item) =>
+                owner?.workingModel?.userImages === true &&
+                imageDrafts.ready("input:" + item.id, item.images ?? []),
+            )
           : undefined;
       if (salvage) {
+        const images = salvage.input.images;
+        if (images?.length)
+          imageDrafts.merge(
+            salvage.sources
+              .filter((item) => item.images?.length)
+              .map((item) => "input:" + item.id),
+            "input:" + salvage.input.id,
+          );
         setLocal(() => recoverDelivery(salvage.state, null, key));
         // Do not mix queued tasks or later typing into the one permitted replacement start.
         queueLocks.current.add(sid);
@@ -4148,9 +4234,18 @@ function App() {
               draftSkillReferences(salvage.input.skills),
               undefined,
               salvage.input.id,
+              undefined,
+              images?.length
+                ? imageDrafts.reserve(
+                    "input:" + salvage.input.id,
+                    sid,
+                    salvage.input.id,
+                  )
+                : undefined,
             ),
           )
           .catch((error) => {
+            imageDrafts.failed(sid, salvage.input.id);
             setLocal((state) => recoverDelivery(state, sid, key));
             fail(apiError(error));
           })
@@ -4166,7 +4261,10 @@ function App() {
     queueMicrotask(() => resumeCommands.current(sid));
   };
   const enqueue = (text: string, kind: "text" | "compact" = "text") => {
-    if (!v?.sid || !dk || !text.trim()) return;
+    if (!v?.sid || !dk || (!text.trim() && !imageDrafts.rows(v.key).length))
+      return;
+    const rows = kind === "text" ? imageDrafts.rows(v.key) : [];
+    if (rows.some((row) => row.status !== "ready")) return;
     const sid = v.sid;
     if (!live(sid).thread || live(sid).status !== "running") return;
     if (queueFor(dk).length >= 32) {
@@ -4175,14 +4273,18 @@ function App() {
     }
     if (!uiCurrent.current.queuedSteers?.[dk]) armed.current.set(sid, dk);
     const skills = uiCurrent.current.draftSkills?.[dk];
+    const id = crypto.randomUUID();
+    const images = rows.length ? rows.map((row) => row.image!.ref) : undefined;
+    if (images) imageDrafts.move(v.key, "input:" + id);
     setQueue(
       dk,
       (q) => [
         ...q,
         {
-          id: crypto.randomUUID(),
+          id,
           text,
           skills: kind === "compact" ? undefined : skills,
+          images,
           kind,
         },
       ],
@@ -4196,7 +4298,44 @@ function App() {
       (v?.sid && queueLocks.current.has(v.sid))
     )
       return;
+    imageDrafts.discard("input:" + id);
     setQueue(dk, (q) => q.filter((item) => item.id !== id));
+  };
+  const restoreQueued = (id: string) => {
+    if (
+      !v ||
+      !dk ||
+      v.busy ||
+      uiCurrent.current.queuedSteers?.[dk] ||
+      (v.sid && queueLocks.current.has(v.sid))
+    )
+      return;
+    if (uiCurrent.current.drafts[dk] || imageDrafts.rows(v.key).length) {
+      fail(
+        translate(
+          "请先处理当前草稿，再取回待发消息。",
+          "Finish the current draft before restoring this message.",
+          "請先處理目前草稿，再取回待傳送訊息。",
+        ),
+      );
+      return;
+    }
+    const item = queueFor(dk).find((q) => q.id === id);
+    if (!item) return;
+    if (item.images?.length)
+      imageDrafts.restore("input:" + id, v.key, item.images);
+    setLocal((state) =>
+      withDraft(
+        withQueue(
+          state,
+          dk,
+          queueItems(state, dk).filter((q) => q.id !== id),
+        ),
+        dk,
+        item.text,
+        item.skills,
+      ),
+    );
   };
   const activeSteerScope = (connection: string) => {
     const state = live(connection);
@@ -4236,6 +4375,13 @@ function App() {
     );
     const scope = activeSteerScope(sid);
     if (!target || !scope || key !== byThread(origin.pid, scope.thread)) return;
+    if (
+      target.images?.length &&
+      !imageDrafts.ready("input:" + id, target.images)
+    ) {
+      fail(imageError(Error("image_draft_unavailable")));
+      return;
+    }
     const claim = { ...scope, id };
     queueLocks.current.add(sid);
     setLocal((state) => claimQueueSteer(state, key, id, scope));
@@ -4253,7 +4399,10 @@ function App() {
       ) {
         throw Error("queued_steer_not_started");
       }
-      put(sid, previewSteer(live(sid), claim.turn, id, target.text));
+      put(
+        sid,
+        previewSteer(live(sid), claim.turn, id, target.text, target.images),
+      );
       attempted = true;
       await api.steer(
         sid,
@@ -4261,6 +4410,9 @@ function App() {
         target.text,
         draftSkillReferences(target.skills),
         id,
+        target.images?.length
+          ? imageDrafts.reserve("input:" + id, sid, id)
+          : undefined,
       );
       // ACK only means the input was admitted. The row remains until the scoped fact.
     } catch (error) {
@@ -4277,7 +4429,12 @@ function App() {
           "skill_selection_unavailable",
           "input_too_large",
           "requests_in_flight",
+          "model_images_unsupported",
+          "turn_image_budget_exceeded",
+          "image_draft_unavailable",
+          "invalid_image_input",
         ].includes(errText(error));
+      if (rejected) imageDrafts.failed(sid, id);
       if (rejected) put(sid, removePendingSteer(live(sid), id));
       else if (live(sid).status === "closed")
         put(sid, removePendingSteer(live(sid), id));
@@ -5342,13 +5499,20 @@ function App() {
                   return state;
                 })
         }
-        queue={queueItems(ui, dk)}
+        queue={queueItems(ui, dk).map((item) => ({
+          ...item,
+          imagesUnavailable:
+            !!item.images?.length &&
+            !imageDrafts.ready("input:" + item.id, item.images) &&
+            ui.queuedSteers?.[dk]?.id !== item.id,
+        }))}
         queueClaim={ui.queuedSteers?.[dk]}
         canPromoteQueued={!!(v?.sid && activeSteerScope(v.sid))}
         promoteQueued={(id) => void promoteQueued(id)}
         reconcileQueued={() => void reconcileQueued()}
         queueItem={enqueue}
         unqueue={unqueue}
+        restoreQueued={restoreQueued}
         startQueue={() => void manualQueue()}
         queueBusy={
           receiptChecks.current.has(dk) ||

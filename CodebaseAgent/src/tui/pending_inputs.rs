@@ -324,7 +324,8 @@ impl PendingInputs {
             }
             SteerError::ActiveTurnNotSteerable { .. }
             | SteerError::DuplicateInput
-            | SteerError::ImagesRequireNewTurn => return None,
+            | SteerError::ImagesUnsupported
+            | SteerError::TurnImageBudgetExceeded => return None,
         };
         item.retried = true;
         item.status = PendingStatus::AwaitingRecord;

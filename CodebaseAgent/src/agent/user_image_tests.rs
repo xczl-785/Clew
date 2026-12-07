@@ -121,12 +121,6 @@ fn explicit_image_input_supports_empty_text_and_rejects_empty_or_excessive() {
         TurnInput::with_attachments("id", "", vec![image(); 5]),
         Err(TurnInputError::TooManyImages)
     );
-    let handle = TurnInputHandle::default();
-    let _active = handle.begin(TurnId(1), Some("first"), true, TaskKind::Regular);
-    assert_eq!(
-        handle.steer(TurnId(1), input()),
-        Err(SteerError::ImagesRequireNewTurn)
-    );
 }
 
 #[tokio::test]
@@ -580,4 +574,377 @@ async fn downshift_with_old_and_new_user_images_keeps_only_current_live_pixels()
         );
         assert!(!captures.lock().unwrap().last().unwrap().1.has_user_images());
     }
+}
+
+#[tokio::test]
+async fn image_steer_keeps_each_input_in_next_safe_request_and_compaction() {
+    struct SteeredModel {
+        captures: Arc<Mutex<Vec<ModelRequest>>>,
+        entered: Arc<tokio::sync::Notify>,
+        release: Arc<tokio::sync::Notify>,
+    }
+    impl Model for SteeredModel {
+        fn supports_user_images(&self) -> bool {
+            true
+        }
+        fn estimate_request_tokens(&self, r: &ModelRequest) -> Option<u64> {
+            Some(r.encoded_size_bytes() as u64)
+        }
+        async fn sample(&mut self, r: ModelRequest) -> Result<ModelResponse, ModelError> {
+            self.captures.lock().unwrap().push(r);
+            if self.captures.lock().unwrap().len() == 1 {
+                self.entered.notify_one();
+                self.release.notified().await;
+                Ok(tool())
+            } else {
+                Ok(ModelResponse::final_text("done"))
+            }
+        }
+    }
+    let fixture = Fixture::new();
+    let captures = Arc::default();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let summarized = Arc::default();
+    let mut agent = Agent::with_tool_executor(
+        SteeredModel {
+            captures: Arc::clone(&captures),
+            entered: entered.clone(),
+            release: release.clone(),
+        },
+        ScriptedTool::respond_with(ToolResult::success("long tool text".repeat(400))),
+        AgentLimits::new(1, 100_000).unwrap(),
+        identity(),
+    )
+    .with_auto_compactor(
+        CaptureCompactor {
+            requests: Arc::clone(&summarized),
+            fail: false,
+            cancel: None,
+        },
+        1,
+    )
+    .unwrap()
+    .with_thread_store(fixture.store())
+    .unwrap();
+    let steer = agent.turn_input_handle();
+    let token = TurnCancellation::new();
+    let running = agent.run_turn_with_steering(input(), &token);
+    let insert = async {
+        entered.notified().await;
+        let turn = steer.active_turn_id().unwrap();
+        assert_eq!(
+            steer.steer(
+                turn,
+                TurnInput::with_attachments("pure-image", "", vec![image_with_red(20)]).unwrap()
+            ),
+            Ok(turn)
+        );
+        assert_eq!(
+            steer.steer(
+                turn,
+                TurnInput::with_attachments("mixed", "compare", vec![image_with_red(30)]).unwrap()
+            ),
+            Ok(turn)
+        );
+        assert_eq!(
+            steer.steer(turn, TurnInput::new("text", "also explain").unwrap()),
+            Ok(turn)
+        );
+        release.notify_one();
+    };
+    let (result, ()) = tokio::join!(running, insert);
+    result.unwrap();
+    let requests = captures.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].projected_user_images().count(), 1);
+    assert_eq!(requests[1].projected_user_images().count(), 3);
+    for (text, red) in [("inspect current image", 1), ("", 20), ("compare", 30)] {
+        let index = requests[1]
+            .history()
+            .iter()
+            .position(
+                |e| matches!(e,HistoryEntry::UserMessageWithImages{content,..} if content==text),
+            )
+            .unwrap();
+        assert_eq!(
+            requests[1].user_images_at(index).unwrap(),
+            [image_with_red(red)]
+        );
+    }
+    assert_eq!(summarized.lock().unwrap().len(), 1);
+    assert!(
+        !summarized.lock().unwrap()[0]
+            .history()
+            .iter()
+            .any(|e| matches!(e, HistoryEntry::UserMessageWithImages { .. }))
+    );
+    drop(requests);
+    drop(agent);
+    let restored = JsonlThreadStore::open(fixture.0.join("thread.jsonl")).unwrap();
+    assert_eq!(
+        restored
+            .restored_history()
+            .entries()
+            .iter()
+            .filter(|e| matches!(e, HistoryEntry::UserMessageWithImages { .. }))
+            .count(),
+        3
+    );
+    let log = std::fs::read_to_string(fixture.0.join("thread.jsonl")).unwrap();
+    assert_eq!(log.matches("image_user_message_submitted").count(), 3);
+    assert!(!log.contains("base64"));
+}
+
+#[test]
+fn image_steer_admission_checks_turn_capability_and_duplicate_before_consumption() {
+    let handle = TurnInputHandle::default();
+    assert_eq!(
+        handle.steer(TurnId(1), input()),
+        Err(SteerError::NoActiveTurn)
+    );
+    {
+        let _active = handle.begin(
+            TurnId(1),
+            Some("initial"),
+            true,
+            TaskKind::Regular,
+            false,
+            &[],
+        );
+        assert!(matches!(
+            handle.steer(TurnId(2), input()),
+            Err(SteerError::ExpectedTurnMismatch { .. })
+        ));
+        assert_eq!(
+            handle.steer(TurnId(1), input()),
+            Err(SteerError::ImagesUnsupported)
+        );
+        assert!(!handle.has_pending_input());
+    }
+    let active = handle.begin(
+        TurnId(2),
+        Some("initial"),
+        true,
+        TaskKind::Regular,
+        true,
+        &[],
+    );
+    assert_eq!(handle.steer(TurnId(2), input()), Ok(TurnId(2)));
+    assert_eq!(
+        handle.steer(TurnId(2), input()),
+        Err(SteerError::DuplicateInput)
+    );
+    assert_eq!(active.take_pending(), vec![input()]);
+}
+
+#[tokio::test]
+async fn cancelled_unrecorded_image_steer_is_not_sampled_committed_or_replayed() {
+    struct CancelModel {
+        handle: TurnInputHandle,
+        token: TurnCancellation,
+        requests: Arc<Mutex<Vec<ModelRequest>>>,
+    }
+    impl Model for CancelModel {
+        fn supports_user_images(&self) -> bool {
+            true
+        }
+        async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
+            self.requests.lock().unwrap().push(request);
+            if self.requests.lock().unwrap().len() == 1 {
+                self.handle
+                    .steer(self.handle.active_turn_id().unwrap(), input())
+                    .unwrap();
+                self.token.cancel();
+                std::future::pending().await
+            } else {
+                Ok(ModelResponse::final_text("next"))
+            }
+        }
+    }
+    let fixture = Fixture::new();
+    let token = TurnCancellation::new();
+    let requests = Arc::default();
+    let mut agent = Agent::new(
+        CancelModel {
+            handle: TurnInputHandle::default(),
+            token: token.clone(),
+            requests: Arc::clone(&requests),
+        },
+        AgentLimits::new(1, 100_000).unwrap(),
+        identity(),
+    )
+    .with_thread_store(fixture.store())
+    .unwrap();
+    agent.model.handle = agent.turn_input_handle();
+    assert!(matches!(
+        agent
+            .run_turn_with_steering(TurnInput::new("first", "start").unwrap(), &token)
+            .await,
+        Err(TurnError::Cancelled)
+    ));
+    agent.run_turn("next text").await.unwrap();
+    assert_eq!(requests.lock().unwrap().len(), 2);
+    assert!(
+        requests
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|request| !request.has_user_images())
+    );
+    drop(agent);
+    let log = std::fs::read_to_string(fixture.0.join("thread.jsonl")).unwrap();
+    assert_eq!(log.matches("image_user_message_submitted").count(), 0);
+    assert!(JsonlThreadStore::open(fixture.0.join("thread.jsonl")).is_ok());
+}
+
+#[tokio::test]
+async fn image_steer_during_compaction_keeps_new_and_rebased_occurrences_separate() {
+    struct InsertDuringSummary(TurnInputHandle);
+    impl Compactor for InsertDuringSummary {
+        async fn compact(&mut self, request: &ModelRequest) -> Result<String, CompactionError> {
+            assert!(!request.has_user_images());
+            self.0
+                .steer(
+                    self.0.active_turn_id().unwrap(),
+                    TurnInput::with_attachments(
+                        "during-summary",
+                        "same text",
+                        vec![image_with_red(22)],
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+            Ok("summary".into())
+        }
+    }
+    let fixture = Fixture::new();
+    let model = CaptureModel::new(vec![tool(), ModelResponse::final_text("done")]);
+    let captures = model.requests.clone();
+    let agent = Agent::with_tool_executor(
+        model,
+        ScriptedTool::respond_with(ToolResult::success("large result".repeat(500))),
+        AgentLimits::new(1, 100_000).unwrap(),
+        identity(),
+    );
+    let steer = agent.turn_input_handle();
+    let mut agent = agent
+        .with_auto_compactor(InsertDuringSummary(steer), 1)
+        .unwrap()
+        .with_thread_store(fixture.store())
+        .unwrap();
+    agent
+        .run_turn_with_steering(
+            TurnInput::with_attachments("initial-image", "same text", vec![image_with_red(11)])
+                .unwrap(),
+            &TurnCancellation::new(),
+        )
+        .await
+        .unwrap();
+    let requests = captures.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    let images = requests[1]
+        .history()
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entry)| {
+            matches!(entry, HistoryEntry::UserMessageWithImages { .. })
+                .then(|| requests[1].user_images_at(index).unwrap().to_vec())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        images,
+        vec![vec![image_with_red(11)], vec![image_with_red(22)]]
+    );
+    drop(requests);
+    drop(agent);
+    assert!(JsonlThreadStore::open(fixture.0.join("thread.jsonl")).is_ok());
+    assert_eq!(
+        std::fs::read_to_string(fixture.0.join("thread.jsonl"))
+            .unwrap()
+            .matches("image_user_message_submitted")
+            .count(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn image_steer_turn_budget_counts_initial_and_pending_but_resets_next_turn() {
+    struct BudgetModel {
+        handle: TurnInputHandle,
+        captures: Arc<Mutex<Vec<ModelRequest>>>,
+    }
+    impl Model for BudgetModel {
+        fn supports_user_images(&self) -> bool {
+            true
+        }
+        async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
+            self.captures.lock().unwrap().push(request);
+            if self.captures.lock().unwrap().len() == 1 {
+                let turn = self.handle.active_turn_id().unwrap();
+                self.handle
+                    .steer(
+                        turn,
+                        TurnInput::with_attachments("three-more", "three", vec![image(); 3])
+                            .unwrap(),
+                    )
+                    .unwrap();
+                let fifth = self.handle.steer(
+                    turn,
+                    TurnInput::with_attachments("rejected-id", "fifth", vec![image()]).unwrap(),
+                );
+                assert_eq!(
+                    fifth,
+                    Err(SteerError::TurnImageBudgetExceeded),
+                    "initial + 3 pending images must exhaust this Turn budget"
+                );
+                // A rejected image does not claim the id or stop ordinary text.
+                self.handle
+                    .steer(
+                        turn,
+                        TurnInput::new("rejected-id", "keep working with text").unwrap(),
+                    )
+                    .unwrap();
+            }
+            Ok(ModelResponse::final_text("done"))
+        }
+    }
+    let fixture = Fixture::new();
+    let captures = Arc::default();
+    let mut agent = Agent::new(
+        BudgetModel {
+            handle: TurnInputHandle::default(),
+            captures: Arc::clone(&captures),
+        },
+        AgentLimits::new(1, 1_000_000).unwrap(),
+        identity(),
+    )
+    .with_thread_store(fixture.store())
+    .unwrap();
+    agent.model.handle = agent.turn_input_handle();
+    agent
+        .run_turn_with_steering(input(), &TurnCancellation::new())
+        .await
+        .unwrap();
+    agent
+        .run_turn_with_steering(
+            TurnInput::with_attachments("next-four", "next", vec![image(); 4]).unwrap(),
+            &TurnCancellation::new(),
+        )
+        .await
+        .unwrap();
+    let requests = captures.lock().unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .map(|r| r.projected_user_images().count())
+            .collect::<Vec<_>>(),
+        [1, 4, 4]
+    );
+    assert!(
+        requests[1]
+            .history()
+            .iter()
+            .any(|e| matches!(e,HistoryEntry::UserMessage(text) if text=="keep working with text"))
+    );
 }

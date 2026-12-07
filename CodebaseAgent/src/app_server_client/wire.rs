@@ -125,6 +125,15 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         skills: Vec<SkillReference>,
     },
+    /// Explicit images for the next safe request of this exact active Turn.
+    SteerImages {
+        turn: u64,
+        input_id: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        skills: Vec<SkillReference>,
+        images: Vec<WireUserImage>,
+    },
     Interrupt {
         turn: u64,
     },

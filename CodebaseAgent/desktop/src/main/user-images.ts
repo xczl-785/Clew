@@ -151,15 +151,8 @@ export class UserImageDrafts {
     scope: ImageDraftScope,
     image: ImageAttachmentPreview,
   ): DraftImage {
-    const current = [...this.files.values()].filter(
-      (row) =>
-        row.document === document &&
-        row.scope.projectId === scope.projectId &&
-        row.scope.threadId === scope.threadId &&
-        row.scope.editId === scope.editId,
-    );
-    if (current.length >= MAX_IMAGES_PER_INPUT)
-      throw Error("image_count_limit");
+    // Several pending inputs may share one thread. Per-input count is enforced
+    // when resolving payload; the existing aggregate staging budget stays bounded.
     const total = [...this.files.values()].reduce(
       (bytes, item) => bytes + item.ref.byte_len,
       image.ref.byte_len,

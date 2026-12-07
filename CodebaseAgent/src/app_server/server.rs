@@ -1382,8 +1382,13 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                             })
                         }
                     }
-                    Command::Steer { .. } if pending_edit.is_some() => Err("edit_pending_turn"),
-                    Command::Steer {turn,input_id,text,skills} => input_for_turn(&steer, turn, input_id, text, &skills, skills_session.as_ref()),
+                    Command::Steer { .. } | Command::SteerImages { .. } if pending_edit.is_some() => Err("edit_pending_turn"),
+                    Command::Steer {turn,input_id,text,skills} => input_for_turn(&steer, turn, input(input_id, text), &skills, skills_session.as_ref()),
+                    Command::SteerImages {turn,input_id,text,skills,images} => {
+                        let prepared = tokio::task::spawn_blocking(move || image_input(input_id,text,images))
+                            .await.unwrap_or(Err("invalid_image_attachment"));
+                        input_for_turn(&steer, turn, prepared, &skills, skills_session.as_ref())
+                    },
                     Command::Interrupt {turn} =>
                         interrupt(&steer, &escape, turn),
                     Command::PermissionState => permission_state(approval.as_ref()),
@@ -1470,8 +1475,7 @@ fn answer_display(
 fn input_for_turn(
     steer: &crate::application_host::SteerPort,
     turn: u64,
-    id: String,
-    text: String,
+    prepared: Result<TurnInput, &'static str>,
     choices: &[SkillReference],
     skills_session: Option<&SkillsSession>,
 ) -> Result<Value, &'static str> {
@@ -1485,8 +1489,12 @@ fn input_for_turn(
         // It cannot wait for discovery while a turn holds the relevant workers.
         return Err("skill_catalog_unavailable");
     }
-    let input = attach_skill_choices(input(id, text)?, choices, skills_session)?;
-    steer.steer(active, input).map_err(|_| "steer_rejected")?;
+    let input = attach_skill_choices(prepared?, choices, skills_session)?;
+    steer.steer(active, input).map_err(|error| match error {
+        codebase_agent::SteerError::ImagesUnsupported => "model_images_unsupported",
+        codebase_agent::SteerError::TurnImageBudgetExceeded => "turn_image_budget_exceeded",
+        _ => "steer_rejected",
+    })?;
     Ok(json!({"accepted":true}))
 }
 

@@ -182,3 +182,53 @@ test("an edit's prepared image can never be used as a normal draft or in another
   assert.deepEqual(send(normal.key), [received.preview]);
   assert.deepEqual(send(two.key, "edit-b"), [received.preview]);
 });
+
+test("multiple runtime inputs may stage images in one thread but each payload stays bounded and scoped", () => {
+  const drafts = new UserImageDrafts();
+  const images = Array.from({ length: 8 }, () =>
+    drafts.stage(1, { projectId: "p", threadId: "t" }, imagePreview(received)),
+  );
+  assert.equal(
+    drafts.payload(
+      1,
+      "p",
+      "t",
+      "peer",
+      false,
+      images.slice(0, 4).map((r) => r.key),
+    ).length,
+    4,
+  );
+  assert.equal(
+    drafts.payload(
+      1,
+      "p",
+      "t",
+      "peer",
+      false,
+      images.slice(4).map((r) => r.key),
+    ).length,
+    4,
+  );
+  assert.throws(
+    () =>
+      drafts.payload(
+        1,
+        "p",
+        "t",
+        "peer",
+        false,
+        images.slice(0, 5).map((r) => r.key),
+      ),
+    /invalid_image_drafts/,
+  );
+  assert.throws(
+    () =>
+      drafts.payload(1, "p", "another-thread", "peer", false, [images[4].key]),
+    /image_draft_unavailable/,
+  );
+  assert.throws(
+    () => drafts.payload(2, "p", "t", "peer", false, [images[4].key]),
+    /image_draft_unavailable/,
+  );
+});
