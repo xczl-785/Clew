@@ -3016,10 +3016,16 @@ fn google_service_save_and_picker_are_local_like_other_sdk_services() {
             "endpoint",
         ),
         (
+            "glm_sdk",
+            json!({"kind":"environment","variable":"CBA_GEMINI_CHOICE_KEY"}),
+            None,
+            "bundled_reference",
+        ),
+        (
             "google_vertex",
             json!({"kind":"environment","variable":"CBA_VERTEX_CHOICE_KEY"}),
             None,
-            "bundled_reference",
+            "models_dev",
         ),
         (
             "google_vertex",
@@ -3049,7 +3055,10 @@ fn google_service_save_and_picker_are_local_like_other_sdk_services() {
         assert_eq!(row["connected"], true);
         if row["authKind"] == "environment" {
             assert_eq!(row["credentialStatus"], "unverified");
-            assert_eq!(row["probeAvailable"], backend == "openai_sdk");
+            assert_eq!(
+                row["probeAvailable"],
+                backend == "openai_sdk" || backend == "glm_sdk"
+            );
             let absent = c.call(json!({"op":"modelSettings"}), true);
             let absent = absent["services"]
                 .as_array()

@@ -121,20 +121,19 @@ for (const kind of ["keep", "protected"])
     assert.equal(f.consumed.length, kind === "protected" ? 1 : 0);
   });
 
-test("Vertex Key cancelled save never consumes or commits credential", async () => {
+test("Vertex Key save commits directly without a redundant confirmation dialog", async () => {
   const f = fixture(false, true);
-  await assert.rejects(
-    f.handlers.saveModelService(undefined, "v1", {
-      backend: "google_vertex",
-      auth: { kind: "protected" },
-    }),
-    /confirmation_cancelled/,
-  );
+  const result = await f.handlers.saveModelService(undefined, "v1", {
+    backend: "google_vertex",
+    auth: { kind: "protected" },
+  });
+  assert.equal(f.confirmations.length, 0);
   assert.deepEqual(
     f.calls.map((c) => c.op),
-    ["modelSettings"],
+    ["modelSettings", "saveModelService"],
   );
-  assert.equal(f.consumed.length, 0);
+  assert.equal(f.consumed.length, 1);
+  assert.equal(result.services[0].authKind, "protected");
 });
 
 test("Vertex Key disconnect uses existing exact service confirmation and does not touch ADC", async () => {

@@ -23,7 +23,9 @@ import { modelAccessFeedback } from "./model-access-feedback";
 import { serviceCondition } from "./model-service-condition";
 
 // Source: the user's Ariadne ModelServices / ModelSettings components. Desktop
-// adapts IPC and protected input; saving never implicitly starts network work.
+// adapts IPC and protected input; saving commits configuration first, then
+// refreshes SDK model catalogs asynchronously without blocking the modal.
+const CATALOG_REFRESH_TTL_MS = 24 * 60 * 60 * 1000;
 type Snapshot = ModelSetup;
 type Service = Snapshot["services"][number];
 type Provider = Snapshot["providers"][number];
@@ -136,7 +138,7 @@ function Feedback({ notice }: { notice?: Notice }) {
   ) : null;
 }
 
-function ServiceEditor({
+function ServiceDialog({
   service,
   provider,
   snapshot,
@@ -148,6 +150,8 @@ function ServiceEditor({
   onSaved,
   onCancel,
   onQuery,
+  onToggleVisibility,
+  onAddCatalogModel,
 }: {
   service?: Service;
   provider?: Provider;
@@ -157,10 +161,16 @@ function ServiceEditor({
   simple: boolean;
   run: Run;
   reload: () => Promise<Snapshot | undefined>;
-  onSaved: () => void;
+  onSaved: (saved?: { serviceId?: string; snapshot?: Snapshot }) => void;
   onCancel: () => void;
   onQuery?: () => void;
+  onToggleVisibility?: () => void;
+  onAddCatalogModel?: (
+    candidate: NonNullable<Service["catalogModels"]>[number],
+  ) => void;
 }) {
+  const dialog = useRef<HTMLDialogElement>(null),
+    titleId = useId();
   const [name, setName] = useState(service?.displayName ?? "");
   const [baseUrl, setBaseUrl] = useState(
     service?.baseUrl ?? provider?.baseUrl ?? "",
@@ -195,6 +205,16 @@ function ServiceEditor({
       (item) =>
         item.id !== service?.id && item.displayName?.trim() === name.trim(),
     );
+  const heading = service
+    ? `${st("编辑")} ${serviceName(service, snapshot.providers)}`
+    : `${st("连接")} ${provider!.label.replace(/ SDK$/, "")}`;
+  useLayoutEffect(() => {
+    const node = dialog.current;
+    if (node && !node.open) node.showModal();
+    return () => {
+      if (node?.open) node.close();
+    };
+  }, []);
   useEffect(() => {
     if (dirty || conflict) return;
     setVersion(snapshot.version);
@@ -234,8 +254,19 @@ function ServiceEditor({
         kind: isVertexAdc ? "google_adc" : showKey ? "protected" : "keep",
       },
     };
+    let savedServiceId: string | undefined;
+    let savedSnapshot: Snapshot | undefined;
     const result = await run(
-      () => window.cba.saveModelService(projectId, version, draft),
+      async () => {
+        const saved = await window.cba.saveModelService(
+          projectId,
+          version,
+          draft,
+        );
+        savedServiceId = saved.savedServiceId ?? service?.id;
+        savedSnapshot = saved;
+        return saved;
+      },
       st(service ? "服务配置已保存。" : "服务已接入。"),
       (error) => {
         if (errorCode(error) === "version_conflict") setConflict(true);
@@ -243,227 +274,278 @@ function ServiceEditor({
         return true;
       },
     );
-    if (result.ok) onSaved();
+    if (result.ok)
+      onSaved({ serviceId: savedServiceId, snapshot: savedSnapshot });
   }
   return (
-    <form
-      data-testid="model-service-form"
-      onSubmit={(e) => {
+    <dialog
+      ref={dialog}
+      className="model-custom-dialog"
+      data-testid="model-service-dialog"
+      aria-labelledby={titleId}
+      onCancel={(e) => {
         e.preventDefault();
-        void save();
+        if (!busy) onCancel();
       }}
-      onChangeCapture={changed}
     >
-      <fieldset className="model-configuration" disabled={busy || retired}>
-        {simple ? (
-          <>
-            <label className="model-field">
-              {st("接入名称")}
-              <input
-                autoComplete="off"
-                maxLength={512}
-                value={name}
-                placeholder={provider?.label || service?.label}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </label>
-            {duplicateName && (
-              <p className="model-help" role="status">
-                {st("已有同名接入，保存不会覆盖它。")}
+      <header>
+        <h3 id={titleId}>{heading}</h3>
+      </header>
+      <form
+        data-testid="model-service-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+        onChangeCapture={changed}
+      >
+        <div className="model-custom-dialog-body">
+          <fieldset className="model-configuration" disabled={busy || retired}>
+            {simple ? (
+              <>
+                <label className="model-field">
+                  {st("接入名称")}
+                  <input
+                    autoComplete="off"
+                    maxLength={512}
+                    value={name}
+                    placeholder={provider?.label || service?.label}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                </label>
+                {duplicateName && (
+                  <p className="model-help" role="status">
+                    {st("已有同名接入，保存不会覆盖它。")}
+                  </p>
+                )}
+                {!isVertexAdc && !needsKey && !showKey && (
+                  <button
+                    type="button"
+                    className="plain"
+                    onClick={() => {
+                      setCredential("key");
+                      changed();
+                    }}
+                  >
+                    {st("更换密钥")}
+                  </button>
+                )}
+              </>
+            ) : (
+              <p className="model-help">
+                {serviceName(service!, snapshot.providers)}
               </p>
             )}
-            {!isVertexAdc && !needsKey && !showKey && (
+            {isVertex && !service ? (
+              <label className="model-field">
+                {st("认证方式")}
+                <select
+                  value={vertexAuth}
+                  onChange={(e) => {
+                    setVertexAuth(e.target.value as typeof vertexAuth);
+                    setKeyReady(false);
+                  }}
+                >
+                  <option value="google_adc">Google ADC</option>
+                  <option value="protected">API Key</option>
+                </select>
+              </label>
+            ) : null}
+            {isVertex && !isVertexAdc ? (
+              <p className="model-help">
+                {st("使用 Google Cloud Console 中绑定服务账号的 API Key。")}
+              </p>
+            ) : null}
+            {isVertexAdc ? (
+              <>
+                <label className="model-field">
+                  {st("资源项目 ID")}
+                  <input
+                    required
+                    maxLength={128}
+                    value={vertexProject}
+                    onChange={(e) => setVertexProject(e.target.value)}
+                    autoComplete="off"
+                  />
+                </label>
+                <label className="model-field">
+                  {st("位置")}
+                  <input
+                    required
+                    maxLength={128}
+                    value={vertexLocation}
+                    onChange={(e) => setVertexLocation(e.target.value)}
+                    autoComplete="off"
+                  />
+                </label>
+                <p className="model-help">{st("使用本机标准 Google ADC。")}</p>
+                <p className="model-help">
+                  {st(
+                    "本机需要先配置应用默认凭据。如果使用 gcloud，可在终端运行：",
+                  )}{" "}
+                  <code>gcloud auth application-default login</code>
+                </p>
+              </>
+            ) : null}
+            {!simple ? (
+              <>
+                <label className="model-field">
+                  {st("API 端点")}
+                  <input
+                    type="url"
+                    required
+                    autoComplete="off"
+                    data-testid="model-setup-endpoint"
+                    value={baseUrl}
+                    onChange={(e) => setBaseUrl(e.target.value)}
+                  />
+                </label>
+                <label className="model-field">
+                  {st("凭据")}
+                  <select
+                    value={credential}
+                    onChange={(e) =>
+                      setCredential(e.target.value as typeof credential)
+                    }
+                  >
+                    <option value="keep">{st("保留已有凭据")}</option>
+                    <option value="key">{st("设置 API Key")}</option>
+                  </select>
+                </label>
+                {credential === "keep" &&
+                service?.authKind === "environment" ? (
+                  <p className="model-help">
+                    {st(
+                      "保留已有环境变量凭据。若需替换，请选择「设置 API Key」。",
+                    )}
+                  </p>
+                ) : null}
+              </>
+            ) : null}
+            {showKey ? (
+              <div className="model-field">
+                <span>API Key</span>
+                <ProtectedKeyField
+                  api={window.cba}
+                  projectId={projectId}
+                  version={version}
+                  draft={
+                    service
+                      ? {
+                          serviceId: service.id,
+                          ...(!simple ? { baseUrl } : {}),
+                        }
+                      : { backend: provider!.backend }
+                  }
+                  disabled={busy || retired}
+                  onChange={(ready) => {
+                    setKeyReady(ready);
+                    if (ready) changed();
+                  }}
+                />
+              </div>
+            ) : null}
+          </fieldset>
+          {!simple && service?.catalogModels && onAddCatalogModel ? (
+            <CustomCatalog
+              service={service}
+              profiles={snapshot.profiles.filter(
+                (profile) => profile.service === service.id,
+              )}
+              onAdd={onAddCatalogModel}
+            />
+          ) : null}
+        </div>
+        <footer>
+          <Feedback notice={feedback} />
+          {conflict ? (
+            <div className="model-shared-warning" role="alert">
+              <p>{st("服务配置已在其他客户端更新，草稿仍保留。")}</p>
+              <button
+                className="secondary"
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  const fresh = await reload();
+                  if (!fresh) return;
+                  const current =
+                    service && fresh.services.find((s) => s.id === service.id);
+                  if (fresh.status === "invalid" || (service && !current)) {
+                    setRetired(true);
+                    setConflict(false);
+                    setFeedback({
+                      kind: "error",
+                      text: st("原服务已不可编辑，请返回列表重新开始。"),
+                    });
+                    return;
+                  }
+                  setVersion(fresh.version);
+                  if (simple)
+                    setBaseUrl(current?.baseUrl ?? provider?.baseUrl ?? "");
+                  setConflict(false);
+                  setFeedback({
+                    kind: "info",
+                    text: showKey
+                      ? st(
+                          "设置已更新，其他草稿仍保留；请重新输入 API Key 后保存。",
+                        )
+                      : st("已读取最新配置，请核对草稿后再次保存。"),
+                  });
+                }}
+              >
+                {st("读取最新配置并保留草稿")}
+              </button>
+            </div>
+          ) : null}
+          <div className="model-actions">
+            {onToggleVisibility && service ? (
+              <button
+                className="plain"
+                type="button"
+                disabled={busy || retired}
+                onClick={onToggleVisibility}
+              >
+                {service.visible === false
+                  ? st("显示此服务")
+                  : st("隐藏此服务")}
+              </button>
+            ) : null}
+            {onQuery && (
               <button
                 type="button"
                 className="plain"
-                onClick={() => {
-                  setCredential("key");
-                  changed();
-                }}
+                disabled={busy || retired || dirty || conflict}
+                onClick={onQuery}
               >
-                {st("更换密钥")}
+                {st("查询模型")}
               </button>
             )}
-          </>
-        ) : (
-          <p className="model-help">
-            {serviceName(service!, snapshot.providers)}
-          </p>
-        )}
-        {isVertex && !service ? (
-          <label className="model-field">
-            {st("认证方式")}
-            <select
-              value={vertexAuth}
-              onChange={(e) => {
-                setVertexAuth(e.target.value as typeof vertexAuth);
-                setKeyReady(false);
-              }}
-            >
-              <option value="google_adc">Google ADC</option>
-              <option value="protected">API Key</option>
-            </select>
-          </label>
-        ) : null}
-        {isVertex && !isVertexAdc ? (
-          <p className="model-help">
-            {st("使用 Google Cloud Console 中绑定服务账号的 API Key。")}
-          </p>
-        ) : null}
-        {isVertexAdc ? (
-          <>
-            <label className="model-field">
-              {st("资源项目 ID")}
-              <input
-                required
-                maxLength={128}
-                value={vertexProject}
-                onChange={(e) => setVertexProject(e.target.value)}
-                autoComplete="off"
-              />
-            </label>
-            <label className="model-field">
-              {st("位置")}
-              <input
-                required
-                maxLength={128}
-                value={vertexLocation}
-                onChange={(e) => setVertexLocation(e.target.value)}
-                autoComplete="off"
-              />
-            </label>
-            <p className="model-help">{st("使用本机标准 Google ADC。")}</p>
-            <p className="model-help">
-              {st(
-                "本机需要先配置应用默认凭据。如果使用 gcloud，可在终端运行：",
-              )}{" "}
-              <code>gcloud auth application-default login</code>
-            </p>
-          </>
-        ) : null}
-        {!simple ? (
-          <>
-            <label className="model-field">
-              {st("API 端点")}
-              <input
-                type="url"
-                required
-                autoComplete="off"
-                data-testid="model-setup-endpoint"
-                value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
-              />
-            </label>
-            <label className="model-field">
-              {st("凭据")}
-              <select
-                value={credential}
-                onChange={(e) =>
-                  setCredential(e.target.value as typeof credential)
-                }
-              >
-                <option value="keep">{st("保留已有凭据")}</option>
-                <option value="key">{st("设置 API Key")}</option>
-              </select>
-            </label>
-            {credential === "keep" && service?.authKind === "environment" ? (
-              <p className="model-help">
-                {st("保留已有环境变量凭据。若需替换，请选择「设置 API Key」。")}
-              </p>
-            ) : null}
-          </>
-        ) : null}
-        {showKey ? (
-          <div className="model-field">
-            <span>API Key</span>
-            <ProtectedKeyField
-              api={window.cba}
-              projectId={projectId}
-              version={version}
-              draft={
-                service
-                  ? { serviceId: service.id, ...(!simple ? { baseUrl } : {}) }
-                  : { backend: provider!.backend }
-              }
-              disabled={busy || retired}
-              onChange={(ready) => {
-                setKeyReady(ready);
-                if (ready) changed();
-              }}
-            />
-          </div>
-        ) : null}
-        <div className="model-actions">
-          {onQuery && (
             <button
               type="button"
-              className="plain"
-              disabled={dirty || conflict}
-              onClick={onQuery}
+              className="secondary"
+              disabled={busy}
+              onClick={onCancel}
             >
-              {st("查询模型")}
+              {st("取消")}
             </button>
-          )}
-          <button type="button" className="plain" onClick={onCancel}>
-            {st("取消")}
-          </button>
-          <button
-            className="secondary"
-            type="submit"
-            data-testid="model-service-save"
-            disabled={conflict || (showKey && !keyReady)}
-          >
-            {busy
-              ? st("处理中…")
-              : isVertex
-                ? st("保存接入")
-                : service
-                  ? st("保存连接设置")
-                  : st("连接服务")}
-          </button>
-        </div>
-      </fieldset>
-      {conflict ? (
-        <div className="model-shared-warning" role="alert">
-          <p>{st("服务配置已在其他客户端更新，草稿仍保留。")}</p>
-          <button
-            className="secondary"
-            type="button"
-            disabled={busy}
-            onClick={async () => {
-              const fresh = await reload();
-              if (!fresh) return;
-              const current =
-                service && fresh.services.find((s) => s.id === service.id);
-              if (fresh.status === "invalid" || (service && !current)) {
-                setRetired(true);
-                setConflict(false);
-                setFeedback({
-                  kind: "error",
-                  text: st("原服务已不可编辑，请返回列表重新开始。"),
-                });
-                return;
-              }
-              setVersion(fresh.version);
-              if (simple)
-                setBaseUrl(current?.baseUrl ?? provider?.baseUrl ?? "");
-              setConflict(false);
-              setFeedback({
-                kind: "info",
-                text: showKey
-                  ? st(
-                      "设置已更新，其他草稿仍保留；请重新输入 API Key 后保存。",
-                    )
-                  : st("已读取最新配置，请核对草稿后再次保存。"),
-              });
-            }}
-          >
-            {st("读取最新配置并保留草稿")}
-          </button>
-        </div>
-      ) : null}
-      <Feedback notice={feedback} />
-    </form>
+            <button
+              className="primary"
+              type="submit"
+              data-testid="model-service-save"
+              disabled={busy || retired || conflict || (showKey && !keyReady)}
+            >
+              {busy
+                ? st("处理中…")
+                : isVertex
+                  ? st("保存接入")
+                  : service
+                    ? st("保存连接设置")
+                    : st("连接服务")}
+            </button>
+          </div>
+        </footer>
+      </form>
+    </dialog>
   );
 }
 
@@ -1188,8 +1270,8 @@ function ModelVisibilityGroup({
   profiles,
   searchKey,
   busy,
+  refreshing,
   catalogError,
-  focusRefresh,
   refresh,
   toggle,
   manage,
@@ -1201,8 +1283,8 @@ function ModelVisibilityGroup({
   profiles: Profile[];
   searchKey: string;
   busy: boolean;
+  refreshing?: boolean;
   catalogError?: string | null;
-  focusRefresh: boolean;
   refresh: () => void;
   toggle: (profile: Profile) => void;
   manage: (profile?: Profile) => void;
@@ -1210,10 +1292,6 @@ function ModelVisibilityGroup({
   automaticBudget: (profile: Profile) => void;
 }) {
   const id = useId();
-  const refreshButton = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    if (focusRefresh) refreshButton.current?.focus();
-  }, [focusRefresh]);
   const [collapsedAt, setCollapsedAt] = useState<string>();
   const expanded = collapsedAt !== searchKey;
   const isCustom = service.backend === "custom";
@@ -1222,6 +1300,7 @@ function ModelVisibilityGroup({
     service.authKind !== "account" &&
     service.catalogAvailable !== false &&
     connected(service);
+  const loading = Boolean(service.catalogLoading || refreshing);
   return (
     <section
       className="model-visibility-group"
@@ -1251,12 +1330,11 @@ function ModelVisibilityGroup({
             <button
               type="button"
               className="secondary"
-              disabled={busy || service.catalogLoading}
-              ref={refreshButton}
+              disabled={busy || loading}
               aria-label={st("刷新模型：") + title + ""}
               onClick={refresh}
             >
-              {service.catalogLoading ? st("正在刷新模型…") : st("刷新模型")}
+              {loading ? st("正在刷新模型…") : st("刷新模型")}
             </button>
           </div>
         ) : null}
@@ -1271,7 +1349,7 @@ function ModelVisibilityGroup({
           </button>
         ) : null}
       </div>
-      {catalogError && !service.catalogLoading ? (
+      {catalogError && !loading ? (
         <p className="model-catalog-message model-error" role="status">
           {catalogError}
         </p>
@@ -1412,11 +1490,17 @@ export function ModelManagement({
   useLanguage();
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [section, setSection] = useState<"models" | "services">("models");
-  const [catalogJump, setCatalogJump] = useState<string>();
-  const [expanded, setExpanded] = useState<{
-    id: string;
-    action: "edit";
+  const [serviceTarget, setServiceTarget] = useState<{
+    serviceId?: string;
+    backend?: string;
   }>();
+  const serviceOrigin = useRef<HTMLElement | null>(null);
+  const closeService = () => {
+    setServiceTarget(undefined);
+    requestAnimationFrame(
+      () => serviceOrigin.current?.isConnected && serviceOrigin.current.focus(),
+    );
+  };
   const initialRepairShown = useRef(false);
   useEffect(() => {
     if (!initialServiceId || !snapshot || initialRepairShown.current) return;
@@ -1425,7 +1509,7 @@ export function ModelManagement({
     const service = snapshot.services.find(
       (item) => item.id === initialServiceId,
     );
-    if (service) setExpanded({ id: service.id, action: "edit" });
+    if (service) setServiceTarget({ serviceId: service.id });
     else
       setNotice({
         kind: "error",
@@ -1453,13 +1537,83 @@ export function ModelManagement({
     text: string;
   }>();
   const [busy, setBusy] = useState(true);
+  const [refreshingIds, setRefreshingIds] = useState<string[]>([]);
+  const refreshingRef = useRef<Set<string>>(new Set());
+  const ttlCheckedRef = useRef<Set<string>>(new Set());
+  const latestSnapshot = useRef<Snapshot | undefined>(undefined);
   const alive = useRef(true),
     active = useRef(false),
     refreshSeen = useRef(refreshVersion);
   const addButton = useRef<HTMLButtonElement>(null);
   const display = (value: Snapshot) => {
+    latestSnapshot.current = value;
     setSnapshot(value);
     accepted(value);
+  };
+  const canAutoRefresh = (service: Service) =>
+    service.backend !== "custom" &&
+    service.authKind !== "account" &&
+    service.catalogAvailable !== false &&
+    connected(service);
+  const refreshInBackground = async (
+    serviceId: string,
+    { silent }: { silent: boolean },
+  ) => {
+    if (!alive.current || refreshingRef.current.has(serviceId)) return;
+    const current = latestSnapshot.current;
+    if (!current || current.status === "invalid") return;
+    const target = current.services.find((item) => item.id === serviceId);
+    if (!target || !canAutoRefresh(target)) return;
+    refreshingRef.current.add(serviceId);
+    setRefreshingIds(Array.from(refreshingRef.current));
+    if (!silent) {
+      setCatalogRequestError((prev) =>
+        prev?.serviceId === serviceId ? undefined : prev,
+      );
+    }
+    try {
+      const value = await window.cba.modelServiceAction(
+        projectId,
+        current.version,
+        { serviceId, action: "refresh" },
+      );
+      if (alive.current) display(value);
+    } catch (error) {
+      if (!alive.current || silent) return;
+      const code = errorCode(error);
+      if (code === "model_setup_busy" || code === "version_conflict") return;
+      if (code?.startsWith("catalog_")) {
+        setCatalogRequestError({
+          serviceId,
+          version: latestSnapshot.current?.version ?? current.version,
+          text: issue(error).text,
+        });
+      }
+    } finally {
+      refreshingRef.current.delete(serviceId);
+      if (alive.current) setRefreshingIds(Array.from(refreshingRef.current));
+    }
+  };
+  const scheduleStaleRefreshes = (setup: Snapshot) => {
+    if (setup.status === "invalid") return;
+    const now = Date.now();
+    const staleIds = setup.services
+      .filter((service) => {
+        if (!canAutoRefresh(service) || ttlCheckedRef.current.has(service.id))
+          return false;
+        if (!service.catalogAt) return true;
+        const parsed = Date.parse(service.catalogAt);
+        return Number.isNaN(parsed) || now - parsed >= CATALOG_REFRESH_TTL_MS;
+      })
+      .map((service) => service.id);
+    if (!staleIds.length) return;
+    for (const id of staleIds) ttlCheckedRef.current.add(id);
+    void (async () => {
+      for (const id of staleIds) {
+        if (!alive.current) return;
+        await refreshInBackground(id, { silent: true });
+      }
+    })();
   };
   const run: Run = async (action, message, onError) => {
     if (active.current) return { ok: false };
@@ -1506,7 +1660,10 @@ export function ModelManagement({
   }
   useEffect(() => {
     alive.current = true;
-    void reload();
+    ttlCheckedRef.current.clear();
+    void reload().then((value) => {
+      if (alive.current && value) scheduleStaleRefreshes(value);
+    });
     return () => {
       alive.current = false;
     };
@@ -1522,15 +1679,13 @@ export function ModelManagement({
     refreshSeen.current = refreshVersion;
     if (snapshot?.version !== refreshVersion) void reload();
   }, [refreshVersion, busy]);
-  const isOpen = (id: string, action: "edit") =>
-    expanded?.id === id && expanded.action === action;
-  const toggle = (id: string, action: "edit") => {
+  const openServiceDialog = (target: {
+    serviceId?: string;
+    backend?: string;
+  }) => {
     setNotice(undefined);
-    setExpanded((current) =>
-      current?.id === id && current.action === action
-        ? undefined
-        : { id, action },
-    );
+    serviceOrigin.current = document.activeElement as HTMLElement;
+    setServiceTarget(target);
   };
   const closeCustom = () => {
     setAddingCustom(false);
@@ -1606,7 +1761,7 @@ export function ModelManagement({
         : undefined,
     );
     if (!alive.current) return;
-    if (result.ok && type !== "refresh") setExpanded(undefined);
+    if (result.ok && type !== "refresh") closeService();
     if (serviceCleanupPending)
       setNotice({
         kind: "error",
@@ -1633,10 +1788,10 @@ export function ModelManagement({
     const title = service
       ? serviceName(service, snapshot!.providers)
       : provider!.label.replace(/ SDK$/, "");
-    const count = snapshot!.profiles.filter(
-      (p) => p.service === service?.id,
-    ).length;
     const catalogError = service ? catalogErrorFor(service) : undefined;
+    const serviceLoading = Boolean(
+      service && (service.catalogLoading || refreshingIds.includes(service.id)),
+    );
     const accountProblem = accountCredentialProblem(
       service?.credentialStatus,
       tr,
@@ -1672,8 +1827,14 @@ export function ModelManagement({
               <button
                 type="button"
                 className={service ? "plain" : "secondary"}
-                aria-expanded={isOpen(id, "edit")}
-                onClick={() => toggle(id, "edit")}
+                aria-haspopup="dialog"
+                onClick={() =>
+                  openServiceDialog(
+                    service
+                      ? { serviceId: service.id }
+                      : { backend: provider!.backend },
+                  )
+                }
               >
                 {st(service ? "编辑" : "连接")}
               </button>
@@ -1696,12 +1857,12 @@ export function ModelManagement({
             {service.vertex.location}
           </p>
         ) : null}
-        {service?.catalogLoading ? (
+        {serviceLoading ? (
           <p className="model-service-note" role="status">
             {st("正在读取模型列表…")}
           </p>
         ) : null}
-        {ready && service && catalogError && !service.catalogLoading ? (
+        {ready && service && catalogError && !serviceLoading ? (
           <div className="model-service-note">
             <span className="model-error" role="status">
               {catalogError}
@@ -1717,87 +1878,10 @@ export function ModelManagement({
             ) : null}
           </div>
         ) : null}
-        {ready &&
-        service &&
-        !custom &&
-        !account &&
-        service.visible !== false &&
-        !count &&
-        !catalogError &&
-        !service.catalogLoading ? (
-          <div className="model-service-note">
-            <button
-              className="plain"
-              type="button"
-              onClick={() => {
-                setQuery("");
-                setCatalogJump(service.id);
-                setSection("models");
-              }}
-            >
-              {st("查看模型")}
-            </button>
-          </div>
-        ) : null}
         {!ready && catalogError ? (
           <p className="model-service-note model-error" role="status">
             {catalogError}
           </p>
-        ) : null}
-        {!account && isOpen(id, "edit") ? (
-          <div className="model-service-detail">
-            <ServiceEditor
-              key={id}
-              service={service}
-              provider={provider}
-              snapshot={snapshot!}
-              projectId={projectId}
-              busy={busy}
-              simple={!custom}
-              run={run}
-              reload={reload}
-              onSaved={() => setExpanded(undefined)}
-              onCancel={() => setExpanded(undefined)}
-              onQuery={
-                custom && service?.probeAvailable
-                  ? () => void action(service, "refresh")
-                  : undefined
-              }
-            />
-            {custom && service?.catalogModels && (
-              <CustomCatalog
-                service={service}
-                profiles={snapshot!.profiles.filter(
-                  (profile) => profile.service === service.id,
-                )}
-                onAdd={(candidate) => {
-                  profileOrigin.current = document.activeElement as HTMLElement;
-                  setProfileTarget({ service, candidate });
-                }}
-              />
-            )}
-            {service ? (
-              <>
-                <div className="model-actions">
-                  <button
-                    className="plain"
-                    type="button"
-                    onClick={() =>
-                      void action(
-                        service,
-                        "visibility",
-                        service.visible === false,
-                      )
-                    }
-                  >
-                    {service.visible === false
-                      ? st("显示此服务")
-                      : st("隐藏此服务")}
-                  </button>
-                </div>
-              </>
-            ) : null}
-          </div>
         ) : null}
       </ServiceRow>
     );
@@ -1918,7 +2002,6 @@ export function ModelManagement({
                 key={id}
                 aria-pressed={section === id}
                 onClick={() => {
-                  setCatalogJump(undefined);
                   setSection(id);
                 }}
               >
@@ -1945,10 +2028,8 @@ export function ModelManagement({
                 {...group}
                 searchKey={words.join(" ")}
                 busy={busy || !canManage}
+                refreshing={refreshingIds.includes(group.service.id)}
                 catalogError={catalogErrorFor(group.service)}
-                focusRefresh={
-                  section === "models" && catalogJump === group.service.id
-                }
                 refresh={() => void action(group.service, "refresh")}
                 manage={(profile) => {
                   profileOrigin.current = document.activeElement as HTMLElement;
@@ -2050,6 +2131,66 @@ export function ModelManagement({
               </div>
             </section>
           </fieldset>
+          {(() => {
+            if (!serviceTarget) return null;
+            const activeService = serviceTarget.serviceId
+              ? snapshot.services.find((s) => s.id === serviceTarget.serviceId)
+              : undefined;
+            const activeProvider = serviceTarget.backend
+              ? snapshot.providers.find(
+                  (p) => p.backend === serviceTarget.backend,
+                )
+              : undefined;
+            if (!activeService && !activeProvider) return null;
+            const isCustom = activeService?.backend === "custom";
+            return (
+              <ServiceDialog
+                key={activeService?.id ?? `provider:${activeProvider!.backend}`}
+                service={activeService}
+                provider={activeProvider}
+                snapshot={snapshot}
+                projectId={projectId}
+                busy={busy}
+                simple={!isCustom}
+                run={run}
+                reload={reload}
+                onSaved={(saved) => {
+                  closeService();
+                  if (saved?.serviceId) {
+                    ttlCheckedRef.current.add(saved.serviceId);
+                    void refreshInBackground(saved.serviceId, {
+                      silent: false,
+                    });
+                  }
+                }}
+                onCancel={closeService}
+                onQuery={
+                  isCustom && activeService?.probeAvailable
+                    ? () => void action(activeService, "refresh")
+                    : undefined
+                }
+                onToggleVisibility={
+                  activeService
+                    ? () =>
+                        void action(
+                          activeService,
+                          "visibility",
+                          activeService.visible === false,
+                        )
+                    : undefined
+                }
+                onAddCatalogModel={
+                  activeService
+                    ? (candidate) => {
+                        profileOrigin.current =
+                          document.activeElement as HTMLElement;
+                        setProfileTarget({ service: activeService, candidate });
+                      }
+                    : undefined
+                }
+              />
+            );
+          })()}
           {profileTarget ? (
             <ModelProfileDialog
               snapshot={snapshot}
@@ -2087,6 +2228,7 @@ export function ModelManagement({
         if (!active.current) {
           if (addingCustom) closeCustom();
           else if (profileTarget) closeProfile();
+          else if (serviceTarget) closeService();
           else close();
         }
       }}

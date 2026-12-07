@@ -560,14 +560,6 @@ export function createModelSetupHandlers(input: {
         ) {
           throw Error("credential_scope_changed");
         }
-        await confirm(
-          "保存模型设置？",
-          endpoint.origin +
-            "\n" +
-            endpoint.pathname +
-            "\n这是配置绑定的模型服务。保存不会发起网络请求。" +
-            (previous ? "\n同服务的其他模型也可能受到更改影响。" : ""),
-        );
         let auth: RecordValue = draft.auth;
         const scope =
           draft.auth.kind === "protected"
@@ -646,18 +638,6 @@ export function createModelSetupHandlers(input: {
               endpoint)
         )
           throw Error("credential_scope_changed");
-        const affected = setup.profiles.filter(
-          (profile) => profile.service === previous?.id,
-        );
-        await confirm(
-          "保存服务连接？",
-          endpoint +
-            "\n只保存连接，不发送网络请求。" +
-            (affected.length
-              ? "\n影响已有模型：" +
-                affected.map((p) => p.displayName || p.model).join("、")
-              : ""),
-        );
         let auth: RecordValue = draft.auth,
           savedSuccessfully = false;
         try {
@@ -740,24 +720,7 @@ export function createModelSetupHandlers(input: {
         if (action === "refresh") {
           if (service.catalogAvailable === false)
             throw Error("invalid_model_setup");
-          const endpoint = checkedModelEndpoint(
-            service.catalogEndpoint || service.baseUrl,
-          );
-          // SDK directory requests retain confirmation; a bundled public
-          // directory is local data and does not use the saved Key at all.
-          if (
-            service.backend !== "custom" &&
-            service.catalogSource !== "bundled_reference"
-          )
-            await confirm(
-              "刷新服务的模型列表？",
-              endpoint.origin +
-                "\n" +
-                endpoint.pathname +
-                (service.catalogSource === "vertex_publisher"
-                  ? "\n会使用 Google ADC 请求官方模型目录。不发送对话或项目内容。"
-                  : "\n会使用已保存凭据请求模型目录。不发送对话或项目内容。"),
-            );
+          checkedModelEndpoint(service.catalogEndpoint || service.baseUrl);
         } else if (
           action === "disconnect" ||
           action === "delete" ||

@@ -20,6 +20,7 @@
 
 | 主题 | 已有证据与下一项检查 |
 | --- | --- |
+| 模型目录统一与 Vertex 接入 | 独立 `fix/wip`：桌面服务接入/编辑改为模态弹窗、移除保存/刷新多余确认与「查看模型」链路；Desktop/TUI 统一支持保存后自动刷新与 24h TTL 静默刷新，修正官方 `glm_sdk` 目录源标注；Vertex ADC 解除 6 条静态白名单截断，Vertex API Key 改为无密钥在线拉取 `models.dev` 动态目录；修复模型设置回调清空输入框当前模型与思考等级的问题。Rust 单测、全目标编译与桌面壳/模型单测已过；真实 Google Cloud ADC、真实 `models.dev` 拉取及 Windows GUI 实机交互待验。[分阶段计划](practice/model-catalog-and-vertex-fix-plan.md) |
 | 编辑已发送输入 | GUI 行内编辑最后已提交输入（含纯图、插话），以及已结束轮最终答复旁直接分叉；TUI 支持 `/edit`/Alt+↑。真实 Mac Electron/PTY、回环模型与重启回执已验，Windows 待验。[入口与证据](capabilities/evidence/edit-sent-input.md) |
 | 正式会话分叉 | GUI 会话菜单与 TUI `/fork` 使用同一持久边界，在原项目从最近或指定的已结束轮创建独立会话；不复制当前执行、权限或文件，不触发模型。Mac Electron/Rust 和终端回归；Windows 待验。[入口与证据](capabilities/evidence/conversation-fork.md) |
 | 07a：工作区外任务的工具目标 | 留在原会话时，读搜工具与补丁可逐次指定 `cwd`，缺省仍原工作区。Mac 真 STDIO／原生沙箱受控模型完成 B 查找、读取、补丁及测试；拒绝 B 写权时两边不误写。Windows 原生与真实模型自主选择待验。[方案与验收](practice/explicit-tool-target-plan.md) |

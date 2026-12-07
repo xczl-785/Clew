@@ -1445,8 +1445,10 @@ fn open_configuration(state: &mut TuiState, managed: Option<&ManagedTuiContext>)
 
 fn open_management(state: &mut TuiState, managed: Option<&ManagedTuiContext>) {
     if let Some(controller) = managed.and_then(|context| context.model_management.as_ref()) {
+        let mut controller = controller.lock().unwrap();
+        controller.refresh_stale_catalogs(crate::model_management::CATALOG_REFRESH_TTL);
         state.management = Some(model_management::ManagementState::selection(
-            controller.lock().unwrap().view(),
+            controller.view(),
         ));
         state.models = None;
         state.sessions = None;

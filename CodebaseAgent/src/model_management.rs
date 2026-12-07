@@ -17,6 +17,8 @@ use std::path::PathBuf;
 use tracing::Instrument;
 
 pub(crate) const DEBUG_OUTPUT_RESERVE_TOKENS: u64 = 4 * 1024;
+pub(crate) const CATALOG_REFRESH_TTL: std::time::Duration =
+    std::time::Duration::from_secs(24 * 60 * 60);
 
 pub(crate) fn apply_debug_model(mut model: ResolvedModel, debug_compact: bool) -> ResolvedModel {
     if debug_compact {
@@ -266,6 +268,7 @@ pub(crate) struct ModelManagement {
     cache_bytes: Option<Vec<u8>>,
     memory_notice: Option<Text>,
     catalog_errors: BTreeMap<String, crate::access_diagnostics::RequestFailure>,
+    silent_catalog_services: std::collections::HashSet<String>,
     catalog_job: Option<CatalogJob>,
     background_catalogs: Vec<CatalogJob>,
     draft_probe: Option<DraftProbeView>,
@@ -386,6 +389,7 @@ impl ModelManagement {
             cache_bytes,
             memory_notice,
             catalog_errors: BTreeMap::new(),
+            silent_catalog_services: std::collections::HashSet::new(),
             catalog_job: None,
             background_catalogs: Vec::new(),
             draft_probe: None,
@@ -1146,9 +1150,11 @@ impl ModelManagement {
                     let id = self.save_service(service, credentials)?;
                     // Fixed SDKs retain their existing background discovery.
                     // A custom service can be saved without a model or a request.
-                    if fixed_sdk && let Err(error) = self.start_background_catalog(&id, credentials)
-                    {
-                        self.catalog_errors.insert(id, error.into());
+                    if fixed_sdk {
+                        self.silent_catalog_services.remove(&id);
+                        if let Err(error) = self.start_background_catalog(&id, credentials) {
+                            self.catalog_errors.insert(id, error.into());
+                        }
                     }
                 }
                 Ok(Effect::ProviderSaved)
@@ -1371,6 +1377,7 @@ impl ModelManagement {
                     }
                     .in_current_span(),
                 );
+                self.silent_catalog_services.remove(&id);
                 self.catalog_job = Some(CatalogJob {
                     span: tracing::Span::current(),
                     populate: !service.backend.is_custom(),
@@ -1817,6 +1824,7 @@ impl ModelManagement {
             Err(_) => Err(messages::management_catalog_no_result().into()),
         };
         let _span = job.span.clone().entered();
+        let silent = self.silent_catalog_services.remove(&job.service);
         // Re-read before accepting a completed result. This change is external
         // and must never be propagated as an owned population version advance.
         if self.reload_file().is_err() {
@@ -1824,10 +1832,12 @@ impl ModelManagement {
                 event = "catalog_result_discarded",
                 reason = "configuration_unavailable"
             );
-            self.catalog_errors.insert(
-                job.service,
-                messages::management_catalog_config_unavailable().into(),
-            );
+            if !silent {
+                self.catalog_errors.insert(
+                    job.service,
+                    messages::management_catalog_config_unavailable().into(),
+                );
+            }
             return Ok(None);
         }
         let mut advance = None;
@@ -1845,12 +1855,16 @@ impl ModelManagement {
             });
         if job.cancellation.is_cancelled() {
             tracing::info!(event = "catalog_result_discarded", reason = "cancelled");
-            self.catalog_errors
-                .insert(job.service, messages::management_catalog_cancelled().into());
+            if !silent {
+                self.catalog_errors
+                    .insert(job.service, messages::management_catalog_cancelled().into());
+            }
         } else if self.snapshot.version() != job.version || current.as_ref() != Some(&job.scope) {
             tracing::info!(event = "catalog_result_discarded", reason = "scope_changed");
-            self.catalog_errors
-                .insert(job.service, messages::management_catalog_stale().into());
+            if !silent {
+                self.catalog_errors
+                    .insert(job.service, messages::management_catalog_stale().into());
+            }
         } else {
             match result {
                 Ok(models) => {
@@ -1874,7 +1888,9 @@ impl ModelManagement {
                                 event = "catalog_result_commit_failed",
                                 reason = "configuration_commit"
                             );
-                            self.catalog_errors.insert(job.service, error.into());
+                            if !silent {
+                                self.catalog_errors.insert(job.service, error.into());
+                            }
                             return Ok(None);
                         }
                         let after = self.snapshot.version();
@@ -1898,7 +1914,9 @@ impl ModelManagement {
                     tracing::info!(event = "catalog_result_accepted");
                 }
                 Err(error) => {
-                    self.catalog_errors.insert(job.service, error.into());
+                    if !silent {
+                        self.catalog_errors.insert(job.service, error.into());
+                    }
                 }
             }
         }
@@ -2485,6 +2503,67 @@ impl ModelManagement {
         });
         true
     }
+    pub(crate) fn refresh_stale_catalogs(&mut self, ttl: std::time::Duration) -> usize {
+        self.refresh_stale_catalogs_with_credentials(ttl, &SystemCredentials)
+    }
+
+    pub(crate) fn refresh_stale_catalogs_with_credentials(
+        &mut self,
+        ttl: std::time::Duration,
+        credentials: &impl CredentialStore,
+    ) -> usize {
+        self.collect_catalog_with_credentials(credentials);
+        if self.file_error.is_some() {
+            return 0;
+        }
+        let Some(document) = &self.accepted else {
+            return 0;
+        };
+        let now_unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|duration| duration.as_secs());
+        let candidates = document
+            .models
+            .services
+            .iter()
+            .filter_map(|(id, service)| {
+                if service.backend.is_custom()
+                    || service.backend == crate::app_config::ServiceBackend::ChatgptSiwc
+                    || matches!(service.auth, Authentication::None)
+                {
+                    return None;
+                }
+                if self
+                    .catalog_job
+                    .as_ref()
+                    .is_some_and(|job| job.service == *id)
+                    || self
+                        .background_catalogs
+                        .iter()
+                        .any(|job| job.service == *id)
+                {
+                    return None;
+                }
+                let fresh = self
+                    .catalog_for_service(id, credentials)
+                    .and_then(|record| record.updated_at_unix_seconds)
+                    .is_some_and(|updated| {
+                        now_unix.is_some_and(|now| now.saturating_sub(updated) < ttl.as_secs())
+                    });
+                (!fresh).then(|| id.clone())
+            })
+            .collect::<Vec<_>>();
+        let mut started = 0;
+        for id in candidates {
+            if self.start_background_catalog(&id, credentials).is_ok() {
+                self.silent_catalog_services.insert(id);
+                started += 1;
+            }
+        }
+        started
+    }
+
     fn start_background_catalog(
         &mut self,
         id: &str,
@@ -7134,5 +7213,111 @@ mod tests {
                 .model
                 .contains("qwen3.8")
         );
+    }
+
+    #[tokio::test]
+    async fn refresh_stale_catalogs_respects_ttl_deduplicates_and_keeps_errors_silent() {
+        let fixture = Fixture::new(Some(
+            r#"{
+                "models": {
+                    "services": {
+                        "glm": {
+                            "backend": "glm_sdk",
+                            "auth": { "type": "local_credential", "reference": "glm-ref" }
+                        },
+                        "custom": {
+                            "backend": "custom",
+                            "base_url": "https://example.invalid/v1",
+                            "auth": { "type": "none" }
+                        }
+                    },
+                    "profiles": {}
+                }
+            }"#,
+        ));
+        let credentials = FakeCredentials::default();
+        credentials
+            .0
+            .borrow_mut()
+            .insert("glm-ref".to_owned(), "sk-test".to_owned());
+        let mut manager = fixture.management();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let service = manager.accepted.as_ref().unwrap().models.services["glm"].clone();
+        let scope_obj = crate::model_catalog::CatalogScope::of(&service, &credentials).unwrap();
+        let scope = manager
+            .memory
+            .catalog_scope(manager.store.path(), "glm", &scope_obj);
+
+        // Fresh cache (< TTL) should not trigger refresh.
+        manager.memory.catalogs.insert(
+            "glm".to_owned(),
+            crate::model_memory::Catalog {
+                updated_at_unix_seconds: Some(now),
+                scope: scope.clone(),
+                models: Vec::new(),
+            },
+        );
+        assert_eq!(
+            manager.refresh_stale_catalogs_with_credentials(CATALOG_REFRESH_TTL, &credentials),
+            0
+        );
+
+        // Expired cache (>= TTL) triggers one silent background refresh and deduplicates.
+        manager
+            .memory
+            .catalogs
+            .get_mut("glm")
+            .unwrap()
+            .updated_at_unix_seconds = Some(now.saturating_sub(CATALOG_REFRESH_TTL.as_secs() + 10));
+        assert_eq!(
+            manager.refresh_stale_catalogs_with_credentials(CATALOG_REFRESH_TTL, &credentials),
+            1
+        );
+        assert_eq!(
+            manager.refresh_stale_catalogs_with_credentials(CATALOG_REFRESH_TTL, &credentials),
+            0
+        );
+        assert!(manager.silent_catalog_services.contains("glm"));
+
+        // Wait for GLM bundled catalog job to complete and populate profiles.
+        for _ in 0..50 {
+            if manager.collect_catalog_with_credentials(&credentials) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(!manager.silent_catalog_services.contains("glm"));
+        assert!(manager.catalog_errors.is_empty());
+        assert!(
+            !manager
+                .accepted
+                .as_ref()
+                .unwrap()
+                .models
+                .profiles
+                .is_empty()
+        );
+
+        // Silent failure does not populate catalog_errors.
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let _ = tx.send(Err(crate::access_diagnostics::RequestFailure::new(
+            "network down",
+            "model_access_network",
+        )));
+        manager.silent_catalog_services.insert("glm".to_owned());
+        manager.background_catalogs.push(CatalogJob {
+            span: tracing::Span::none(),
+            populate: true,
+            service: "glm".to_owned(),
+            version: manager.snapshot.version(),
+            scope: scope_obj,
+            cancellation: TurnCancellation::new(),
+            receiver: rx,
+        });
+        assert!(manager.collect_catalog_with_credentials(&credentials));
+        assert!(manager.catalog_errors.is_empty());
     }
 }

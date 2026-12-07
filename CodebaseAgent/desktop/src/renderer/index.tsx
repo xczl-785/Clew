@@ -6231,25 +6231,40 @@ function App() {
                     profiles,
                   } = snapshot;
                   // The permission panel loads independently on entry; a
-                  // model snapshot must not replace its in-flight CAS base.
-                  setComposerSettings({
-                    projectId: settingsRoute.projectId,
-                    value: {
-                      version,
-                      diagnostic,
-                      permission,
-                      defaultProfile,
-                      // Model management includes hidden rows; the composer
-                      // must keep the same visibility filter as Settings.
-                      profiles: profiles.filter(
-                        (profile) =>
-                          profile.visible !== false &&
-                          snapshot.services.some(
-                            (service) =>
-                              service.id === profile.service && service.visible,
-                          ),
+                  // model snapshot must not replace its in-flight CAS base,
+                  // and ModelSetup omits workingModel so preserve the current
+                  // composer selection while its profile remains visible.
+                  const nextProfiles = profiles.filter(
+                    (profile) =>
+                      profile.visible !== false &&
+                      snapshot.services.some(
+                        (service) =>
+                          service.id === profile.service && service.visible,
                       ),
-                    },
+                  );
+                  setComposerSettings((prev) => {
+                    const previousWorking =
+                      prev && prev.projectId === settingsRoute.projectId
+                        ? prev.value.workingModel
+                        : undefined;
+                    const workingModel =
+                      previousWorking &&
+                      nextProfiles.some(
+                        (profile) => profile.id === previousWorking.profile,
+                      )
+                        ? previousWorking
+                        : undefined;
+                    return {
+                      projectId: settingsRoute.projectId!,
+                      value: {
+                        version,
+                        diagnostic,
+                        permission,
+                        defaultProfile,
+                        workingModel,
+                        profiles: nextProfiles,
+                      },
+                    };
                   });
                 }
               }}

@@ -285,7 +285,6 @@ export const settingsCatalog: Record<string, [string, string]> = {
   密钥已保存: ["Key saved", "金鑰已儲存"],
   "· 模型列表读取失败": ["· Could not load models", "· 模型清單讀取失敗"],
   重试: ["Retry", "重試"],
-  查看模型: ["View models", "查看模型"],
   隐藏此服务: ["Hide service", "隱藏此服務"],
   移除此服务: ["Remove service", "移除此服務"],
   "同时移除该服务下的模型配置。历史对话会保留。": [

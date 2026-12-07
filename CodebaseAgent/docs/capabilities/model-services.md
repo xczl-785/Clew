@@ -22,7 +22,11 @@ DeepSeek固定接入已支持精确Flash/Pro的Responses：新建官方目录pro
 
 `/configure`也提供Kimi国际、GLM国内、MiniMax国内标准API入口。新profile默认服务思考策略，按精确模型限制关闭与effort；GLM列表明确展示官方参考来源，Kimi/MiniMax走正式目录。工具、明文思考或Responses summary均完整保存和回放；真实端点体验尚待验证，百炼未接入。
 
-Gemini Developer API（Key）与 Google Vertex AI（标准 ADC、项目及位置，或 Cloud Console 绑定服务账号的 API Key）是两个独立接入，共享原生无状态文本／工具路线。通过通用模型目录及常用选择器发现与选择当前路由的候选，仍可手填准确型号。桌面走原模型页刷新，TUI 沿后台发现；实际失败可回原接入修复。保存不探测、不替换默认；[使用及实测边界](evidence/gemini-native.md)。
+Gemini Developer API（Key）与 Google Vertex AI（标准 ADC、项目及位置，或 Cloud Console 绑定服务账号的 API Key）是两个独立接入，共享原生无状态文本／工具路线。Vertex ADC 通过官方 `publishers/google/models` 动态拉取当前区域的生成式 `gemini-*` 模型（跨页去重 `@<digits>` 版本别名，不再由内置静态列表截断）；Vertex API Key 无 Google 侧列模型接口，改为无密钥在线拉取 `https://models.dev/api.json` 的 `google-vertex` 公开目录（`gzip` 压缩，自动过滤 `deprecated` 与非文本/合作方模型）。桌面与 TUI 均支持保存后自动刷新、打开模型管理/选择器时 24h TTL 后台静默刷新及手动刷新；保存不运行生成探测、不替换默认；[使用及实测边界](evidence/gemini-native.md)。
+
+**Evidence**:
+- 实现：`src/model_catalog/vertex_catalog.rs` — `fetch`、`fetch_models_dev_vertex`、`parse_models_dev_vertex`；`src/desktop_data/model_setup.rs` — `snapshot`。
+- 测试：`src/model_catalog/vertex_catalog.rs` — `vertex_key_catalog_fetches_models_dev_gzip_filters_non_gemini_and_deprecated`、`vertex_oauth_publisher_catalog_paginates_filters_and_keeps_no_partial_error_snapshot`。
 
 服务接入类型、profile、默认选择及配置时机遵循[模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md)。SDK与自定义在同一列表管理，不按模型名推断；MiMo API与Token Plan有独立类型、默认端点和认证。新Thread创建前验证选择与认证，托管空白页不要求预先提供未使用服务的key；压缩跟随当前profile与backend。
 
@@ -140,9 +144,9 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 
 [证据：适用性与预算](evidence/model-services.md#适用性与预算)。
 
-### MS-012: SDK资料显式刷新与成功时间
+### MS-012: SDK资料刷新、TTL静默更新与成功时间
 
-选中已有SDK模型可F5刷新所属服务；缺模型SDK仍可显式获取；Custom只在接入编辑中查询，不改工作模型选择器。相同服务获取中不重复请求，保存新接入版本取代同服务旧任务。
+TUI 与桌面均支持三类 SDK 目录刷新时机：保存非 `custom` 已连接服务后自动触发后台/异步刷新；打开 TUI `/models` 或桌面模型管理时，对缓存缺失或距今超过 24 小时（`CATALOG_REFRESH_TTL`）的已连接非 `custom` SDK 后台静默刷新（先展示本地缓存不阻塞界面，静默失败保留旧资料且不污染错误状态）；随时可通过 TUI `F5` 或桌面「刷新模型」一键手动刷新（不再弹冗余确认）。`custom` 仅在接入编辑中手动查询，不自动建 profile；官方端点 `glm_sdk` 标注为本地 `bundled_reference`。相同服务获取中不重复请求，保存新接入版本取代同服务旧任务。
 
 成功快照记录客户端接受时间；失败、取消、配置/凭据/端点变化保留旧资料与时间。
 
@@ -154,7 +158,10 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 
 多服务队列仅传播自身成功补profile事务的版本推进，外部修改与认证/地址保护继续有效；Provider草稿版本不推进。
 
-[证据：目录刷新与版本](evidence/model-services.md#目录刷新与版本)。
+**Evidence**:
+- 实现：`src/model_management.rs` — `CATALOG_REFRESH_TTL`、`ModelManagement::refresh_stale_catalogs`；`src/tui.rs` — `open_management`；`desktop/src/renderer/ModelManagement.tsx` — `refreshInBackground`、`scheduleStaleRefreshes`。
+- 测试：`src/model_management.rs` — `refresh_stale_catalogs_respects_ttl_deduplicates_and_keeps_errors_silent`；`desktop/test/model-service-parity.test.mjs`、`desktop/test/vertex-key-settings.test.mjs`。
+- [证据：目录刷新与版本](evidence/model-services.md#目录刷新与版本)。
 
 ### MS-013: 可选字段隔离与来源差异
 
@@ -227,5 +234,6 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 - Custom Responses与普通API按策略支持ResponsesOff或Native，SIWC使用Native；原生reasoning/message/function_call状态受严格准入，其他输出类型明确拒绝，不宣称所有模型兼容。
 - OpenAI API的自动化证据采用离线替身；用户已有真实对话与故障复测反馈，具体范围和待验证项由[STATUS](../STATUS.md)及交付记录维护，未完成全模型或满窗口质量验收。未知ID不推断协议、工具、容量或none支持；精确官网资料不增加账号权限。用户已反馈SIWC真实登录通过，首次线上协议错误已离线复现/修复，用户确认修复后验证通过，进度归STATUS；首版使用本地摘要建立新上下文，远端压缩Deferred。
 - 用户已报告MiMo自定义测试通过，并确认共存及首项调整验收通过；此前MiMo Token Plan SDK工具与同Thread回切真实通过，严格391问答样本未通过。MiMo API SDK和DeepSeek SDK不宣称真实生成验收；本轮思考云端样本以人工测试记录为准，满窗口质量未完成。
+- Google Vertex AI 的动态 ADC Publisher 目录拉取、API Key 经 `models.dev` 动态目录拉取、Desktop/TUI 24h TTL 静默刷新及桌面服务模态弹窗当前仅具本机回环/单元回归证据，真实 Google Cloud 线上调用与 Windows 桌面实机 GUI 交互仍待验证。
 
 运行步骤见[人工测试流程](../guides/model-service-testing.md)，结束的真实样本见[验收归档](../archive/2026-10-10-model-access-closure.md#真实服务样本原文)，进度只看STATUS。
