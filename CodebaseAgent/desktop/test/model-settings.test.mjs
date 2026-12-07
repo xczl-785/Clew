@@ -212,7 +212,7 @@ test("saving never probes and cannot retain credentials across an unconfirmed ne
   );
   assert.equal(f.dialogs.length, 0);
   await f.handlers.saveModelSetup(undefined, "v1", draft);
-  assert.equal(f.dialogs.length, 1);
+  assert.equal(f.dialogs.length, 0);
   assert.ok(f.operations.every(([op]) => op.op !== "probeModel"));
   assert.deepEqual(f.operations.at(-1)[0].draft.auth, { kind: "keep" });
   assert.equal(f.operations.at(-1)[0].draft.confirmShared, true);

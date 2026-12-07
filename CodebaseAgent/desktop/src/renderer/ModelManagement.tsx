@@ -23,7 +23,9 @@ import { modelAccessFeedback } from "./model-access-feedback";
 import { serviceCondition } from "./model-service-condition";
 
 // Source: the user's Ariadne ModelServices / ModelSettings components. Desktop
-// adapts IPC and protected input; saving never implicitly starts network work.
+// adapts IPC and protected input; saving commits configuration first, then
+// refreshes SDK model catalogs asynchronously without blocking the modal.
+const CATALOG_REFRESH_TTL_MS = 24 * 60 * 60 * 1000;
 type Snapshot = ModelSetup;
 type Service = Snapshot["services"][number];
 type Provider = Snapshot["providers"][number];
@@ -159,7 +161,7 @@ function ServiceDialog({
   simple: boolean;
   run: Run;
   reload: () => Promise<Snapshot | undefined>;
-  onSaved: () => void;
+  onSaved: (saved?: { serviceId?: string; snapshot?: Snapshot }) => void;
   onCancel: () => void;
   onQuery?: () => void;
   onToggleVisibility?: () => void;
@@ -252,8 +254,19 @@ function ServiceDialog({
         kind: isVertexAdc ? "google_adc" : showKey ? "protected" : "keep",
       },
     };
+    let savedServiceId: string | undefined;
+    let savedSnapshot: Snapshot | undefined;
     const result = await run(
-      () => window.cba.saveModelService(projectId, version, draft),
+      async () => {
+        const saved = await window.cba.saveModelService(
+          projectId,
+          version,
+          draft,
+        );
+        savedServiceId = saved.savedServiceId ?? service?.id;
+        savedSnapshot = saved;
+        return saved;
+      },
       st(service ? "服务配置已保存。" : "服务已接入。"),
       (error) => {
         if (errorCode(error) === "version_conflict") setConflict(true);
@@ -261,7 +274,8 @@ function ServiceDialog({
         return true;
       },
     );
-    if (result.ok) onSaved();
+    if (result.ok)
+      onSaved({ serviceId: savedServiceId, snapshot: savedSnapshot });
   }
   return (
     <dialog
@@ -1256,6 +1270,7 @@ function ModelVisibilityGroup({
   profiles,
   searchKey,
   busy,
+  refreshing,
   catalogError,
   refresh,
   toggle,
@@ -1268,6 +1283,7 @@ function ModelVisibilityGroup({
   profiles: Profile[];
   searchKey: string;
   busy: boolean;
+  refreshing?: boolean;
   catalogError?: string | null;
   refresh: () => void;
   toggle: (profile: Profile) => void;
@@ -1284,6 +1300,7 @@ function ModelVisibilityGroup({
     service.authKind !== "account" &&
     service.catalogAvailable !== false &&
     connected(service);
+  const loading = Boolean(service.catalogLoading || refreshing);
   return (
     <section
       className="model-visibility-group"
@@ -1313,11 +1330,11 @@ function ModelVisibilityGroup({
             <button
               type="button"
               className="secondary"
-              disabled={busy || service.catalogLoading}
+              disabled={busy || loading}
               aria-label={st("刷新模型：") + title + ""}
               onClick={refresh}
             >
-              {service.catalogLoading ? st("正在刷新模型…") : st("刷新模型")}
+              {loading ? st("正在刷新模型…") : st("刷新模型")}
             </button>
           </div>
         ) : null}
@@ -1332,7 +1349,7 @@ function ModelVisibilityGroup({
           </button>
         ) : null}
       </div>
-      {catalogError && !service.catalogLoading ? (
+      {catalogError && !loading ? (
         <p className="model-catalog-message model-error" role="status">
           {catalogError}
         </p>
@@ -1520,13 +1537,83 @@ export function ModelManagement({
     text: string;
   }>();
   const [busy, setBusy] = useState(true);
+  const [refreshingIds, setRefreshingIds] = useState<string[]>([]);
+  const refreshingRef = useRef<Set<string>>(new Set());
+  const ttlCheckedRef = useRef<Set<string>>(new Set());
+  const latestSnapshot = useRef<Snapshot | undefined>(undefined);
   const alive = useRef(true),
     active = useRef(false),
     refreshSeen = useRef(refreshVersion);
   const addButton = useRef<HTMLButtonElement>(null);
   const display = (value: Snapshot) => {
+    latestSnapshot.current = value;
     setSnapshot(value);
     accepted(value);
+  };
+  const canAutoRefresh = (service: Service) =>
+    service.backend !== "custom" &&
+    service.authKind !== "account" &&
+    service.catalogAvailable !== false &&
+    connected(service);
+  const refreshInBackground = async (
+    serviceId: string,
+    { silent }: { silent: boolean },
+  ) => {
+    if (!alive.current || refreshingRef.current.has(serviceId)) return;
+    const current = latestSnapshot.current;
+    if (!current || current.status === "invalid") return;
+    const target = current.services.find((item) => item.id === serviceId);
+    if (!target || !canAutoRefresh(target)) return;
+    refreshingRef.current.add(serviceId);
+    setRefreshingIds(Array.from(refreshingRef.current));
+    if (!silent) {
+      setCatalogRequestError((prev) =>
+        prev?.serviceId === serviceId ? undefined : prev,
+      );
+    }
+    try {
+      const value = await window.cba.modelServiceAction(
+        projectId,
+        current.version,
+        { serviceId, action: "refresh" },
+      );
+      if (alive.current) display(value);
+    } catch (error) {
+      if (!alive.current || silent) return;
+      const code = errorCode(error);
+      if (code === "model_setup_busy" || code === "version_conflict") return;
+      if (code?.startsWith("catalog_")) {
+        setCatalogRequestError({
+          serviceId,
+          version: latestSnapshot.current?.version ?? current.version,
+          text: issue(error).text,
+        });
+      }
+    } finally {
+      refreshingRef.current.delete(serviceId);
+      if (alive.current) setRefreshingIds(Array.from(refreshingRef.current));
+    }
+  };
+  const scheduleStaleRefreshes = (setup: Snapshot) => {
+    if (setup.status === "invalid") return;
+    const now = Date.now();
+    const staleIds = setup.services
+      .filter((service) => {
+        if (!canAutoRefresh(service) || ttlCheckedRef.current.has(service.id))
+          return false;
+        if (!service.catalogAt) return true;
+        const parsed = Date.parse(service.catalogAt);
+        return Number.isNaN(parsed) || now - parsed >= CATALOG_REFRESH_TTL_MS;
+      })
+      .map((service) => service.id);
+    if (!staleIds.length) return;
+    for (const id of staleIds) ttlCheckedRef.current.add(id);
+    void (async () => {
+      for (const id of staleIds) {
+        if (!alive.current) return;
+        await refreshInBackground(id, { silent: true });
+      }
+    })();
   };
   const run: Run = async (action, message, onError) => {
     if (active.current) return { ok: false };
@@ -1573,7 +1660,10 @@ export function ModelManagement({
   }
   useEffect(() => {
     alive.current = true;
-    void reload();
+    ttlCheckedRef.current.clear();
+    void reload().then((value) => {
+      if (alive.current && value) scheduleStaleRefreshes(value);
+    });
     return () => {
       alive.current = false;
     };
@@ -1699,6 +1789,9 @@ export function ModelManagement({
       ? serviceName(service, snapshot!.providers)
       : provider!.label.replace(/ SDK$/, "");
     const catalogError = service ? catalogErrorFor(service) : undefined;
+    const serviceLoading = Boolean(
+      service && (service.catalogLoading || refreshingIds.includes(service.id)),
+    );
     const accountProblem = accountCredentialProblem(
       service?.credentialStatus,
       tr,
@@ -1764,12 +1857,12 @@ export function ModelManagement({
             {service.vertex.location}
           </p>
         ) : null}
-        {service?.catalogLoading ? (
+        {serviceLoading ? (
           <p className="model-service-note" role="status">
             {st("正在读取模型列表…")}
           </p>
         ) : null}
-        {ready && service && catalogError && !service.catalogLoading ? (
+        {ready && service && catalogError && !serviceLoading ? (
           <div className="model-service-note">
             <span className="model-error" role="status">
               {catalogError}
@@ -1935,6 +2028,7 @@ export function ModelManagement({
                 {...group}
                 searchKey={words.join(" ")}
                 busy={busy || !canManage}
+                refreshing={refreshingIds.includes(group.service.id)}
                 catalogError={catalogErrorFor(group.service)}
                 refresh={() => void action(group.service, "refresh")}
                 manage={(profile) => {
@@ -2060,7 +2154,15 @@ export function ModelManagement({
                 simple={!isCustom}
                 run={run}
                 reload={reload}
-                onSaved={closeService}
+                onSaved={(saved) => {
+                  closeService();
+                  if (saved?.serviceId) {
+                    ttlCheckedRef.current.add(saved.serviceId);
+                    void refreshInBackground(saved.serviceId, {
+                      silent: false,
+                    });
+                  }
+                }}
                 onCancel={closeService}
                 onQuery={
                   isCustom && activeService?.probeAvailable

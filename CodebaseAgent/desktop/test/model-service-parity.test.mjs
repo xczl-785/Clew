@@ -158,6 +158,7 @@ test("catalog failure/retry is independent of successful key save", async () => 
     1,
     "retry uses stored credential; never asks for Key again",
   );
+  assert.equal(f.dialogs.length, 0);
   assert.equal(f.calls.filter((c) => c.op === "saveModelService").length, 1);
 });
 

@@ -249,6 +249,14 @@ fn snapshot(store: &ConfigStore, state: &ConfigSnapshot) -> Reply {
                 "catalogSource":match (service.backend, &service.auth) {
                     (ServiceBackend::GoogleVertex, Authentication::GoogleAdc) => "vertex_publisher",
                     (ServiceBackend::GoogleVertex, _) => "bundled_reference",
+                    (ServiceBackend::GlmSdk, _)
+                        if crate::access_diagnostics::AccessContext::new(
+                            service.backend,
+                            endpoint,
+                        ) == crate::access_diagnostics::AccessContext::Glm =>
+                    {
+                        "bundled_reference"
+                    }
                     _ => "endpoint",
                 },
                 "catalogEndpoint":service.vertex.as_ref()
