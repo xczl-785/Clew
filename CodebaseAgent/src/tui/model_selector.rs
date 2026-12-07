@@ -1788,6 +1788,7 @@ mod tests {
                     source: "test".into(),
                     note: None,
                     google_thinking: None,
+                    catalog_denies_thinking: false,
                 },
             );
             let mut selector = Selector::new(view);
@@ -1829,6 +1830,7 @@ mod tests {
                     source: "当前账号目录".into(),
                     note: None,
                     google_thinking: None,
+                    catalog_denies_thinking: false,
                 },
             );
             let mut selector = Selector::new(view);

@@ -918,6 +918,11 @@ impl ModelManagement {
                 let reasoning_available = if service.backend.is_google() {
                     capability.google_has_controls(profile.max_output_tokens)
                         || profile.reasoning != codebase_agent::ReasoningPolicy::ServiceDefault
+                        || self.current_model.as_ref().is_some_and(|current| {
+                            current.profile_name == *id
+                                && current.reasoning
+                                    != codebase_agent::ReasoningPolicy::ServiceDefault
+                        })
                 } else {
                     (capability.available
                         || (matches!(
@@ -945,7 +950,13 @@ impl ModelManagement {
                 let working_reasoning = Self::working_policy_for(service, policy, &capability);
                 capabilities.insert(id.clone(), capability);
                 rows.push(ModelRow {
-                    membership_origin: actual.and_then(|model| model.membership_origin.clone()),
+                    membership_origin: actual.and_then(|model| {
+                        if crate::model_catalog::vertex_catalog::is_public_key_catalog(service) {
+                            Some(crate::model_catalog::vertex_catalog::membership_reference())
+                        } else {
+                            model.membership_origin.clone()
+                        }
+                    }),
                     field_issues: crate::model_metadata::field_issues(
                         service,
                         &profile.model,
@@ -1412,14 +1423,13 @@ impl ModelManagement {
                 let token = cancellation.clone();
                 let captured = scope.clone();
                 let desktop = self.desktop;
+                let store = self.store.clone();
                 let (sender, receiver) = tokio::sync::oneshot::channel();
                 tokio::spawn(
                     async move {
-                        let result = if desktop {
-                            crate::model_catalog::fetch_desktop(captured, token).await
-                        } else {
-                            crate::model_catalog::fetch(captured, token).await
-                        };
+                        let result =
+                            crate::model_catalog::fetch_managed(captured, token, desktop, store)
+                                .await;
                         if sender.send(result).is_err() {
                             tracing::info!(
                                 event = "catalog_result_discarded",
@@ -2589,11 +2599,12 @@ impl ModelManagement {
         let cancellation = TurnCancellation::new();
         let token = cancellation.clone();
         let captured = scope.clone();
+        let store = self.store.clone();
         let (sender, receiver) = tokio::sync::oneshot::channel();
         runtime.spawn(
             async move {
                 if sender
-                    .send(crate::model_catalog::fetch(captured, token).await)
+                    .send(crate::model_catalog::fetch_managed(captured, token, false, store).await)
                     .is_err()
                 {
                     tracing::info!(

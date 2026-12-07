@@ -16,6 +16,7 @@ pub(crate) struct CapabilityView {
     pub source: codebase_agent::i18n::Text,
     pub note: Option<codebase_agent::i18n::Text>,
     pub google_thinking: Option<crate::models_dev::ReasoningCapability>,
+    pub catalog_denies_thinking: bool,
 }
 impl CapabilityView {
     pub fn message(&self) -> codebase_agent::i18n::Message {
@@ -57,8 +58,12 @@ pub(crate) fn effective_reasoning(
     use crate::model_metadata::Support;
     use codebase_agent::i18n::messages;
     let reference = crate::models_dev::lookup_from(snapshot, service.backend, model);
+    let actual =
+        actual.filter(|_| !crate::model_catalog::vertex_catalog::is_public_key_catalog(service));
     let metadata =
         crate::model_metadata::project_with_reference(service, model, actual, reference.as_ref());
+    let explicit_denial =
+        actual.is_some_and(|entry| entry.metadata.thinking.state == Support::Unsupported);
     let mut view = CapabilityView {
         available: metadata.thinking.state == Support::Supported,
         levels: Vec::new(),
@@ -72,22 +77,19 @@ pub(crate) fn effective_reasoning(
         google_thinking: service
             .backend
             .is_google()
-            .then(|| {
-                actual
-                    .and_then(|entry| entry.google_thinking.clone())
-                    .or_else(|| reference.as_ref().map(|(entry, _)| entry.reasoning.clone()))
-            })
+            .then(|| reference.as_ref().map(|(entry, _)| entry.reasoning.clone()))
             .flatten(),
+        catalog_denies_thinking: explicit_denial,
     };
     if view.available
-        && let Some(reference) = crate::model_metadata::reference_effort_from(
+        && let Some(projected) = crate::model_metadata::reference_effort_from(
             service,
             model,
             reference.as_ref().map(|(entry, _)| entry),
         )
     {
-        view.levels = reference.levels;
-        view.default_level = reference.default_level;
+        view.levels = projected.levels;
+        view.default_level = projected.default_level;
     }
     if let Some(actual) = actual
         && let Some(effort) = &actual.effort
@@ -95,23 +97,14 @@ pub(crate) fn effective_reasoning(
         view.available = !effort.levels.is_empty();
         view.levels = effort.levels.clone();
         view.default_level = effort.default_level.clone();
-        view.source = if service.backend.is_google()
-            && actual.google_thinking.is_some()
-            && matches!(
-                actual.metadata.thinking.origin,
-                Some(crate::model_facts::EvidenceOrigin::OfficialReference { .. })
-            ) {
-            metadata.thinking.source_message()
-        } else {
-            messages::management_thinking_catalog().into()
-        };
+        view.source = messages::management_thinking_catalog().into();
     }
     if actual
         .is_some_and(|model| model.has_issue(crate::model_catalog::CatalogField::EffortDefault))
     {
         view.default_level = None;
     }
-    if actual.is_some_and(|entry| entry.metadata.thinking.state == Support::Unsupported) {
+    if explicit_denial {
         view.available = false;
         view.levels.clear();
         view.default_level = None;
@@ -271,16 +264,13 @@ impl CapabilityView {
 /// however, cannot be interpreted as a request to send obsolete settings.
 pub(crate) fn admits_reasoning(
     capability: &CapabilityView,
-    actual: Option<&crate::model_catalog::CatalogModel>,
     policy: &codebase_agent::ReasoningPolicy,
 ) -> bool {
     use codebase_agent::ReasoningPolicy;
     let ReasoningPolicy::Enabled { effort } = policy else {
         return true;
     };
-    if actual.is_some_and(|row| {
-        row.metadata.thinking.state == crate::model_metadata::Support::Unsupported
-    }) {
+    if capability.catalog_denies_thinking {
         return false;
     }
     effort

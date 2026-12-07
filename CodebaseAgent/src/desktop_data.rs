@@ -1464,7 +1464,7 @@ fn reasoning(
     let profile = &doc.models.profiles[id];
     let service = &doc.models.services[&profile.service];
     let default_only = || {
-        let choices = if profile.reasoning != ServiceDefault
+        let choices = if (service.backend.is_google() || profile.reasoning != ServiceDefault)
             && compatible_reasoning(service, profile, &ServiceDefault)
         {
             vec![DesktopReasoningChoice::new(ServiceDefault)]
@@ -1504,15 +1504,7 @@ fn reasoning(
             || service.reasoning.is_some());
     let mimo_switch = native && matches!(service.backend, MimoApiSdk | MimoTokenPlanSdk);
     let source = match service.backend {
-        backend
-            if backend.is_google()
-                && actual.is_some_and(|row| {
-                    matches!(
-                        row.metadata.thinking.origin,
-                        Some(crate::model_facts::EvidenceOrigin::OfficialReference { .. })
-                    )
-                }) =>
-        {
+        _ if crate::model_catalog::vertex_catalog::is_public_key_catalog(service) => {
             ReasoningSource::OfficialReference
         }
         ChatgptSiwc
@@ -1839,6 +1831,28 @@ mod subagent_feedback_tests {
 mod reasoning_tests {
     use super::*;
     use codebase_agent::ModelAuth;
+
+    #[test]
+    fn native_google_all_levels_withdrawn_still_offers_explicit_service_default() {
+        let doc: ConfigFile = serde_json::from_value(json!({"models":{
+            "services":{"test":{"backend":"google_vertex","auth":{"type":"local_credential","reference":"fixture"}}},
+            "profiles":{"test":{"service":"test","model":"gemini-4-neon","protocol":"gemini_generate_content",
+                "reasoning":{"mode":"service_default"},"context_window_tokens":65536,
+                "max_output_tokens":8192,"output_reserve_tokens":8192,"compact_threshold_tokens":40960}}
+        }})).unwrap();
+        let snapshot = crate::models_dev::parse_v2_catalog(
+            &json!({"google-vertex":{"models":{
+                "gemini-4-neon":{"capabilities":{"reasoning":{"supported":false}}}
+            }}}),
+            None,
+            10,
+        )
+        .unwrap();
+        let (_, choices) = reasoning(&doc, "test", None, Some(&snapshot));
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].value, "service_default");
+        assert_eq!(choices[0].policy, ReasoningPolicy::ServiceDefault);
+    }
 
     #[test]
     fn desktop_sdk_directory_levels_beat_official_fallback_and_explicit_denials() {

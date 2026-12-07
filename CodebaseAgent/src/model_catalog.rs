@@ -23,6 +23,14 @@ pub(crate) struct CatalogScope {
 }
 impl CatalogScope {
     pub fn of(service: &ServiceSettings, credentials: &impl CredentialStore) -> Result<Self, Text> {
+        Self::of_with_resolved_auth(service, credentials, None)
+    }
+
+    pub(crate) fn of_with_resolved_auth(
+        service: &ServiceSettings,
+        credentials: &impl CredentialStore,
+        resolved_auth: Option<&ModelAuth>,
+    ) -> Result<Self, Text> {
         let vertex = if service.auth == Authentication::GoogleAdc {
             let route = service
                 .vertex
@@ -45,6 +53,8 @@ impl CatalogScope {
                 ServiceBackend::ChatgptSiwc | ServiceBackend::GoogleVertex
             ) {
                 ModelAuth::None
+            } else if let Some(auth) = resolved_auth {
+                auth.clone()
             } else {
                 service.resolve_auth_text(credentials)?
             },
@@ -147,7 +157,6 @@ pub(crate) fn parse(body: &Value) -> Result<Vec<CatalogModel>, Text> {
             context,
             output,
             effort,
-            google_thinking: None,
             context_source,
             output_source,
             metadata: crate::model_facts::ModelMetadata {
@@ -201,7 +210,6 @@ fn glm_reference_catalog(scope: &CatalogScope) -> Vec<CatalogModel> {
                 context: None,
                 output: None,
                 effort: None,
-                google_thinking: None,
                 context_source: String::new(),
                 output_source: String::new(),
                 metadata,
@@ -495,29 +503,33 @@ fn modality(
         valid: true,
     })
 }
+#[cfg(test)]
 pub(crate) async fn fetch(
     scope: CatalogScope,
     cancellation: TurnCancellation,
 ) -> Result<Vec<CatalogModel>, RequestFailure> {
-    fetch_with_transport(scope, cancellation, false).await
+    fetch_with_transport(scope, cancellation, false, None).await
 }
 
-/// The Desktop authorizes one exact endpoint, not a redirect destination.
-pub(crate) async fn fetch_desktop(
+/// Production discovery publishes public Vertex references to the same
+/// accepted store read by settings and Turn preparation.
+pub(crate) async fn fetch_managed(
     scope: CatalogScope,
     cancellation: TurnCancellation,
+    desktop: bool,
+    store: crate::config_store::ConfigStore,
 ) -> Result<Vec<CatalogModel>, RequestFailure> {
-    fetch_with_transport(scope, cancellation, true).await
+    fetch_with_transport(scope, cancellation, desktop, Some(&store)).await
 }
-
 async fn fetch_with_transport(
     scope: CatalogScope,
     cancellation: TurnCancellation,
     desktop: bool,
+    store: Option<&crate::config_store::ConfigStore>,
 ) -> Result<Vec<CatalogModel>, RequestFailure> {
     let started = std::time::Instant::now();
     tracing::info!(event = "catalog_fetch_started");
-    let result = fetch_inner(scope, cancellation.clone(), desktop).await;
+    let result = fetch_inner(scope, cancellation.clone(), desktop, store).await;
     let elapsed_ms = started.elapsed().as_millis() as u64;
     match &result {
         Ok(models) => tracing::info!(
@@ -545,6 +557,7 @@ async fn fetch_inner(
     scope: CatalogScope,
     cancellation: TurnCancellation,
     desktop: bool,
+    store: Option<&crate::config_store::ConfigStore>,
 ) -> Result<Vec<CatalogModel>, RequestFailure> {
     let context = AccessContext::new(scope.backend, &scope.endpoint);
     if scope.backend.is_google() {
@@ -554,7 +567,7 @@ async fn fetch_inner(
                 match scope.backend {
                     ServiceBackend::GeminiDeveloper if scope.endpoint == "https://generativelanguage.googleapis.com/v1beta/" =>
                         fetch_google_models(&scope.endpoint, &scope.auth).await,
-                    ServiceBackend::GoogleVertex => vertex_catalog::fetch(&scope).await,
+                    ServiceBackend::GoogleVertex => vertex_catalog::fetch(&scope, store).await,
                     _ => Err(messages::catalog_invalid_url().into()),
                 }
             }) => result.map_err(|_| RequestFailure::new("Google model list timed out; existing models are retained", "model_access_timeout"))?,

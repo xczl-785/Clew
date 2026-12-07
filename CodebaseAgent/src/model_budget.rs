@@ -30,18 +30,23 @@ pub(crate) fn capacity(
     actual: Option<&crate::model_facts::CatalogModel>,
 ) -> CapacityFacts {
     use crate::access_diagnostics::AccessContext;
+    let reported_origin = if crate::model_catalog::vertex_catalog::is_public_key_catalog(service) {
+        CapacityOrigin::Official
+    } else {
+        CapacityOrigin::Catalog
+    };
     let mut facts = actual.map_or_else(CapacityFacts::default, |model| CapacityFacts {
         context: model.context,
         output: model.output,
         context_source: model.context_source.clone(),
         output_source: model.output_source.clone(),
         context_origin: if model.context.is_some() {
-            CapacityOrigin::Catalog
+            reported_origin
         } else {
             CapacityOrigin::Unknown
         },
         output_origin: if model.output.is_some() {
-            CapacityOrigin::Catalog
+            reported_origin
         } else {
             CapacityOrigin::Unknown
         },

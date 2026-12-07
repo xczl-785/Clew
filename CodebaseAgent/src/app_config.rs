@@ -468,14 +468,21 @@ impl ResolvedModel {
     fn scoped_catalog_model(
         &self,
         credentials: &impl crate::credentials::CredentialStore,
+        resolved_auth: Option<&codebase_agent::ModelAuth>,
     ) -> Option<crate::model_catalog::CatalogModel> {
+        // Native Google endpoints do not report adjustable reasoning shape in
+        // their authenticated model lists; their only source is the scoped
+        // reference, not another credential preparation or a public row.
+        if self.backend().is_google() {
+            return None;
+        }
         let store =
             crate::config_store::ConfigStore::new(self.config_source.as_ref()?, None).ok()?;
         let memory = store.desktop_model_memory()?;
-        let scope = crate::model_catalog::CatalogScope::of_at(
+        let scope = crate::model_catalog::CatalogScope::of_with_resolved_auth(
             &self.service,
             credentials,
-            crate::siwc_management::accounts_root(store.path()),
+            resolved_auth,
         )
         .ok()?;
         memory
@@ -632,10 +639,18 @@ impl ResolvedModel {
         &self,
         credentials: &impl crate::credentials::CredentialStore,
     ) -> Result<codebase_agent::ProductionModelConfig, Text> {
+        let resolved_auth = if matches!(
+            self.service.auth,
+            Authentication::SiwcAccount { .. } | Authentication::GoogleAdc
+        ) {
+            None
+        } else {
+            Some(self.resolve_auth_text(credentials)?)
+        };
         let unavailable = || Text::from(messages::config_reasoning_reselect(&self.profile_name));
         let mut google_thinking = None;
         if self.reasoning != codebase_agent::ReasoningPolicy::ServiceDefault {
-            let actual = self.scoped_catalog_model(credentials);
+            let actual = self.scoped_catalog_model(credentials, resolved_auth.as_ref());
             let snapshot = self
                 .config_source
                 .as_deref()
@@ -653,11 +668,7 @@ impl ResolvedModel {
                 actual.as_ref(),
                 snapshot.as_ref(),
             );
-            if !crate::model_capabilities::admits_reasoning(
-                &capability,
-                actual.as_ref(),
-                &self.reasoning,
-            ) {
+            if !crate::model_capabilities::admits_reasoning(&capability, &self.reasoning) {
                 return Err(unavailable());
             }
             if self.backend().is_google() {
@@ -694,8 +705,7 @@ impl ResolvedModel {
             .map_err(|error| Text::from(messages::config_model_invalid(error)));
         }
         if self.backend() == ServiceBackend::GeminiDeveloper {
-            let codebase_agent::ModelAuth::Bearer(key) = self.resolve_auth_text(credentials)?
-            else {
+            let Some(codebase_agent::ModelAuth::Bearer(key)) = resolved_auth else {
                 return Err(messages::config_sdk_key(&self.service_id).into());
             };
             return codebase_agent::GeminiProviderConfig::developer(
@@ -715,8 +725,7 @@ impl ResolvedModel {
                 self.service.auth,
                 Authentication::LocalCredential { .. } | Authentication::BearerEnv { .. }
             ) {
-                let codebase_agent::ModelAuth::Bearer(key) = self.resolve_auth_text(credentials)?
-                else {
+                let Some(codebase_agent::ModelAuth::Bearer(key)) = resolved_auth else {
                     return Err(messages::config_sdk_key(&self.service_id).into());
                 };
                 return codebase_agent::GeminiProviderConfig::vertex_api_key(
@@ -749,7 +758,7 @@ impl ResolvedModel {
             .map(codebase_agent::ProductionModelConfig::Gemini)
             .map_err(|error| Text::from(messages::config_model_invalid(error)));
         }
-        let auth = self.resolve_auth_text(credentials)?;
+        let auth = resolved_auth.ok_or_else(messages::config_dynamic_auth)?;
         let image_input = self.image_input_with_auth(&auth);
         codebase_agent::ConfiguredModelConfig::new(
             self.model.clone(),

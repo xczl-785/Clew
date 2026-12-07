@@ -391,7 +391,11 @@ test("failure recovery is scoped to the first accepted input and a safe terminal
   assert.match(failureHint(local.failureKind), /本次未发送到模型服务/);
   assert(!JSON.stringify(local).includes("private configuration detail"));
   const staleEffort = fromWire(
-    trace, ev(7, "turn_result", { outcome: "failed", failure_kind: "reasoning_selection_stale" }),
+    trace,
+    ev(7, "turn_result", {
+      outcome: "failed",
+      failure_kind: "reasoning_selection_stale",
+    }),
   );
   assert.equal(staleEffort.failureKind, "reasoning_selection_stale");
   assert.match(failureHint(staleEffort.failureKind), /请选择可用档位/);

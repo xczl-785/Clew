@@ -196,7 +196,7 @@ impl ConfigStore {
     }
 
     pub(crate) fn model_reference_bytes(&self) -> Option<Vec<u8>> {
-        self.read_desktop_file(".models-dev-v2.json", 32 * 1024 * 1024)
+        self.read_desktop_file(".models-dev-reference-v3.json", 32 * 1024 * 1024)
     }
 
     /// Public reference data is independent of the config contents, but still
@@ -206,8 +206,8 @@ impl ConfigStore {
         expected: Option<&[u8]>,
         body: &[u8],
     ) -> Result<(), String> {
-        let path = self.auxiliary(".models-dev-v2.json");
-        let temporary = self.auxiliary(".models-dev-v2.tmp");
+        let path = self.auxiliary(".models-dev-reference-v3.json");
+        let temporary = self.auxiliary(".models-dev-reference-v3.tmp");
         let validate = || -> Result<(), String> {
             self.check_write_boundary().map_err(|e| e.to_string())?;
             for path in [&path, &temporary] {
@@ -574,8 +574,8 @@ impl ConfigStore {
                     ".model-state.tmp",
                     ".model-cache.json",
                     ".model-cache.tmp",
-                    ".models-dev-v2.json",
-                    ".models-dev-v2.tmp",
+                    ".models-dev-reference-v3.json",
+                    ".models-dev-reference-v3.tmp",
                 ]
                 .into_iter()
                 .map(|suffix| self.auxiliary(suffix)),

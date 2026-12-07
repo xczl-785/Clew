@@ -87,6 +87,8 @@ pub(crate) fn project_with_reference(
         }
     }
     use Support::{Supported, Unknown, Unsupported};
+    let actual =
+        actual.filter(|_| !crate::model_catalog::vertex_catalog::is_public_key_catalog(service));
     let mut result = actual
         .map(|model| model.metadata.clone())
         .unwrap_or_default();

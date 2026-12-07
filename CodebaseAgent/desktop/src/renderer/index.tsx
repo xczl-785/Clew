@@ -1908,6 +1908,11 @@ function Conversation({
                   project={project}
                   projects={composerProjects}
                   sharedSettings={composerSettings}
+                  staleReasoningRequest={
+                    hasOwner && s.failureKind === "reasoning_selection_stale"
+                      ? `${s.thread}:${s.initialInput ?? "local"}`
+                      : undefined
+                  }
                   showContext={showContext}
                   onManageModels={openModelManagement}
                   onModelSetupState={setSetupNeeded}

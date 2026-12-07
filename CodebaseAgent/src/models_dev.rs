@@ -149,7 +149,7 @@ pub(crate) fn cache_path_for(config_path: &Path) -> PathBuf {
         .file_name()
         .map(|n| n.to_os_string())
         .unwrap_or_else(|| "config.json".into());
-    name.push(".models-dev-v2.json");
+    name.push(".models-dev-reference-v3.json");
     config_path.with_file_name(name)
 }
 
@@ -278,22 +278,32 @@ pub(crate) fn parse_v2_catalog(
         .ok_or("models.dev v2 root is not an object")?;
     let mut providers = BTreeMap::new();
     for &provider in KNOWN_PROVIDERS {
-        let Some(models_obj) = root
-            .get(provider)
-            .and_then(|entry| entry.get("models"))
-            .and_then(Value::as_object)
-        else {
+        let Some(models) = root.get(provider).and_then(|entry| entry.get("models")) else {
             continue;
         };
-        if models_obj.len() > 10_000 {
-            return Err("models.dev provider exceeds model limit");
-        }
         let mut parsed_models = BTreeMap::new();
-        for (key, value) in models_obj {
-            let Some(model) = parse_v2_model(key, value) else {
-                continue;
-            };
-            parsed_models.insert(model.id.clone(), model);
+        let mut keep = |key, value: &Value| {
+            if let Some(model) = parse_v2_model(key, value) {
+                parsed_models.entry(model.id.clone()).or_insert(model);
+            }
+        };
+        match models {
+            Value::Object(rows) if rows.len() <= 10_000 => {
+                for (key, value) in rows {
+                    keep(key.as_str(), value);
+                }
+            }
+            Value::Array(rows) if rows.len() <= 10_000 => {
+                for value in rows {
+                    if let Some(id) = value["id"].as_str() {
+                        keep(id, value);
+                    }
+                }
+            }
+            Value::Object(_) | Value::Array(_) => {
+                return Err("models.dev provider exceeds model limit");
+            }
+            _ => continue,
         }
         if !parsed_models.is_empty() {
             providers.insert(provider.to_owned(), parsed_models);
@@ -317,7 +327,7 @@ fn parse_v2_model(key: &str, value: &Value) -> Option<ModelsDevModel> {
     if id.trim().is_empty() || id.len() > 512 || id.chars().any(char::is_control) {
         return None;
     }
-    let capabilities = value.get("capabilities").and_then(Value::as_object)?;
+    let capabilities = &value["capabilities"];
     let name = value["name"]
         .as_str()
         .map(str::trim)
@@ -514,13 +524,22 @@ pub(crate) async fn refresh_if_stale(store: crate::config_store::ConfigStore) {
         }
         (None, None) => return,
     };
+    publish_reference(&store, previous.as_deref(), snapshot);
+}
+
+pub(crate) fn publish_reference(
+    store: &crate::config_store::ConfigStore,
+    expected: Option<&[u8]>,
+    snapshot: ModelsDevSnapshot,
+) -> bool {
     if let Ok(encoded) = serde_json::to_vec(&snapshot)
         && encoded.len() as u64 <= MAX_JSON_BYTES
-        && store
-            .publish_model_reference(previous.as_deref(), &encoded)
-            .is_ok()
+        && store.publish_model_reference(expected, &encoded).is_ok()
     {
         install_runtime_snapshot(snapshot);
+        true
+    } else {
+        false
     }
 }
 
@@ -563,6 +582,18 @@ mod tests {
                 "fixture-model-2026-01-01"
             )
             .is_none()
+        );
+        // A late older process can still write its old file, but cannot
+        // replace the accepted v3 snapshot (or collide with its temporary file).
+        std::fs::write(
+            fixture.path().join("config.json.models-dev-v2.json"),
+            &first,
+        )
+        .unwrap();
+        std::fs::write(fixture.path().join("config.json.models-dev-v2.tmp"), &first).unwrap();
+        assert_eq!(
+            read_reference(&config).unwrap().etag.as_deref(),
+            Some("second")
         );
         assert_eq!(std::fs::read(cache_path_for(&config)).unwrap(), second);
     }
@@ -647,8 +678,39 @@ mod tests {
             }},"profiles":{"fixture":{"service":"svc","model":"gemini-4-neon",
                 "protocol":"gemini_generate_content","reasoning":{"mode":"enabled","effort":"high"},
                 "context_window_tokens":65536,"max_output_tokens":8192,"output_reserve_tokens":8192,"compact_threshold_tokens":40960}}}});
+        std::fs::write(&config, raw.to_string()).unwrap();
         let settings = AppConfig::parse(&raw.to_string()).unwrap();
         let service = serde_json::from_value(raw["models"]["services"]["svc"].clone()).unwrap();
+        // Older Vertex Key placed an unversioned public row in the service
+        // cache, with an apparently explicit low-only endpoint declaration.
+        let mut legacy = crate::model_catalog::parse(&json!({"data":[{
+            "id":"gemini-4-neon", "input_modalities":["audio"],
+            "effort":{"supported_levels":["low"],"default_level":"low"}
+        }]}))
+        .unwrap();
+        legacy[0].metadata.thinking = crate::model_facts::Evidence::new(
+            crate::model_facts::Support::Unsupported,
+            "legacy public-derived row",
+        );
+        let store = crate::config_store::ConfigStore::new(&config, None).unwrap();
+        let mut memory = crate::model_memory::ModelMemory::empty().unwrap();
+        let scope = crate::model_catalog::CatalogScope::of(&service, &FixtureKey).unwrap();
+        let scope = memory.catalog_scope(store.path(), "svc", &scope);
+        memory.catalogs.insert(
+            "svc".into(),
+            crate::model_memory::Catalog {
+                scope,
+                models: legacy.clone(),
+                updated_at_unix_seconds: None,
+            },
+        );
+        let store_snapshot = store.load().unwrap();
+        store
+            .save_model_state(&store_snapshot, None, &memory.encode().unwrap())
+            .unwrap();
+        store
+            .save_model_cache(&store_snapshot, None, &memory.encode_cache().unwrap())
+            .unwrap();
         let policy = ReasoningPolicy::Enabled {
             effort: Some("high".into()),
         };
@@ -673,7 +735,7 @@ mod tests {
                 "gemini-4-neon",
                 "gemini_generate_content",
                 &[],
-                None,
+                (path == &config).then_some(&legacy[0]),
                 reference.as_ref(),
             );
             assert_eq!(capabilities.levels, levels);

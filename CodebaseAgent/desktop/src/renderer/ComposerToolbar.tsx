@@ -58,6 +58,7 @@ type Props = {
   waiting: boolean;
   opening: boolean;
   workingModel?: WorkingModel;
+  staleReasoningRequest?: string;
   running: boolean;
   permissionMode?: PermissionMode;
   permissionThread: boolean;
@@ -290,6 +291,7 @@ export function ComposerToolbar({
   waiting,
   opening,
   workingModel,
+  staleReasoningRequest,
   running,
   permissionMode,
   permissionThread,
@@ -368,6 +370,9 @@ export function ComposerToolbar({
       if (!sharedSettings) void readSettings();
     }
   }, [locked, connected, readSettings, sharedSettings]);
+  useEffect(() => {
+    if (staleReasoningRequest && !locked) void readSettings();
+  }, [staleReasoningRequest, locked, readSettings]);
   const close = (focus = false) => {
     const anchor = opened?.anchor;
     show(undefined);
@@ -377,7 +382,16 @@ export function ComposerToolbar({
   const choice =
     workingModel ?? (connected ? undefined : settings?.workingModel);
   const sharedProfile = profileEntries.find((p) => p.id === choice?.profile);
-  const effortOptions = reasoningOptions(sharedProfile);
+  const projectedOptions = reasoningOptions(sharedProfile);
+  const onlyDefault =
+    projectedOptions.length === 1 && projectedOptions[0] === "service_default";
+  const recoveringEffort = !!staleReasoningRequest && !!sharedProfile;
+  const effortOptions =
+    recoveringEffort && projectedOptions.length === 0
+      ? ["service_default"]
+      : onlyDefault && reasoningValue(choice?.reasoning) === "service_default"
+        ? []
+        : projectedOptions;
   const shown = activeModel ?? choice;
   const effort = reasoningValue(shown?.reasoning);
   const effortLabel =
@@ -864,6 +878,13 @@ export function ComposerToolbar({
                           void applyChoice(sharedProfile.id, {
                             mode: policy.mode,
                             effort: policy.effort,
+                          });
+                        else if (
+                          recoveringEffort &&
+                          level === "service_default"
+                        )
+                          void applyChoice(sharedProfile.id, {
+                            mode: "service_default",
                           });
                       }}
                     />
