@@ -36,14 +36,14 @@ Agent每Turn补扫、失效后的Step边界刷新及压缩最终核对服从同�
 
 `SkillsRefreshUi`持有单个可取消Future，空闲tick轮询而不await扫描；活动Turn交Agent处理，忙时排队。只有实际接纳后提示完成，不完整/失败同revision不反复提交；切换、重绑定及开始Turn取消旧UI任务，runtime继续监督worker。last-good、not-ready和unverified状态及刷新反馈有简繁英文案。新会话自动首条与队列启动在首次目录扫描完成后再预检，已有目录的后台刷新不阻塞自动提交；不完整扫描仍按原错误处理。
 
-Desktop `desktop-data` 的 `skills` 查询走相同 catalog，不返回正文。输入框 `$` 候选携带精确身份；目录弹窗的普通 `$name` 快捷插入仅允许唯一可用名称，两者不能混称。目录内按完整身份启停并写入 TUI 同一策略，配置版本不匹配拒绝；同名包不会一起禁用。「清除草稿技能引用」只移除仍与已绑定范围匹配的引用，普通文本保留。目录重读不代表会话接纳；「刷新当前会话技能」在空闲时使用原会话执行域刷新，运行中记为待安全边界采用，不假报完成。保存策略成功但会话更新失败时明确显示「已保存、当前会话未采用」，不假称回滚。见[桌面设置对齐证据](evidence/desktop-tui-parity-settings.md)。
+Desktop `desktop-data` 的 `skills` 查询走相同 catalog，不返回正文。输入框 `$` 候选携带精确身份；目录弹窗的普通 `$name` 快捷插入仅允许唯一可用名称，两者不能混称。目录内按完整身份启停并写入 TUI 同一策略，配置版本不匹配拒绝；同名包不会一起禁用。「清除草稿技能引用」只移除仍与已绑定范围匹配的引用，普通文本保留。目录重读不代表会话接纳；「刷新当前会话技能」在空闲时使用原会话执行域刷新，运行中记为待安全边界采用，不假报完成。保存策略成功但会话更新失败时明确显示「已保存、当前会话未采用」，不假称回滚。见桌面设置对齐证据。
 
 ## 证据入口与限制
 
 以下列出实现与测试身份，不宣称本轮执行结果或测试数量：
 
 - `src/skills/system.rs`：干净home发现、按需正文、同名/按路径禁用、重复启动不写、版本/缺失恢复、并发初始化、无权限/外部占用隔离与链接拒绝测试。
-- `tests/system_skills.rs`：实际Agent工具调用前只有元数据，`read_skill`后正文成为工具事实，`read_skill_resource`后参考文档才成为工具事实；显式`$cba-docs`按原链路加载；JSONL恢复不伪造第二次读取。`src/model_runtime.rs::system_skills_share_cli_tui_desktop_factory_and_survive_reopen_and_child_creation`覆盖共同Factory、恢复和子代理入口；`src/desktop_extensions.rs`覆盖GUI元数据投影与同名来源。本轮外部对照和实际运行限制见[系统Skill证据](evidence/system-skills.md)。
+- `tests/system_skills.rs`：实际Agent工具调用前只有元数据，`read_skill`后正文成为工具事实，`read_skill_resource`后参考文档才成为工具事实；显式`$cba-docs`按原链路加载；JSONL恢复不伪造第二次读取。`src/model_runtime.rs::system_skills_share_cli_tui_desktop_factory_and_survive_reopen_and_child_creation`覆盖共同Factory、恢复和子代理入口；`src/desktop_extensions.rs`覆盖GUI元数据投影与同名来源。本轮外部对照和实际运行限制见系统Skill证据。
 - `src/skills/session.rs`：`refresh_revision_rejects_stale_catalog_without_consuming_dirty_request`、`discovery_revision_is_independent_of_turn_authorization_and_session_identity`、`incomplete_scan_preserves_last_complete_model_view_and_current_disable`、`no_complete_view_is_unavailable_rather_than_empty_complete`、`catalog_budget_keeps_identity_before_description_and_marks_omission_separately`、`shared_capacity_defers_refresh_without_accepting_and_retries_after_reclamation`及取消/扫描许可测试。
 - `src/skills/watch.rs`：`native_add_edit_rename_delete_invalidate`、`missing_root_appears_is_deleted_and_recreated`、`access_is_ignored_error_and_rescan_invalidate_and_late_callback_is_inert`、`burst_is_coalesced_and_drop_discards_pending_notification`及根/链接重建测试；平台条件以源码cfg为准。
 - `tests/skills_sync.rs`：`catalog_changes_append_host_state_and_leave_prior_prefix_untouched`、`native_watcher_updates_the_next_step_without_injecting_new_body`。
@@ -51,4 +51,4 @@ Desktop `desktop-data` 的 `skills` 查询走相同 catalog，不返回正文。
 - `src/model/history_projection_tests.rs`：方法正文/线索及宿主状态的Chat/Responses实际wire投影；`src/subagent_context.rs`守住父状态过滤与正文/使用线索继承。
 - `src/tui/skills_interaction.rs`：后台poll后接纳、活动Turn排队、重绑定取消、同revision不完整抑制重试、繁忙执行域和首次未就绪测试；`src/model_runtime.rs`可定位监控装配。
 
-历史人工样本及原交互交付保留于[真实接入记录](../archive/2026-10-26-skills-integration-delivery.md)、[输入交互记录](../archive/2026-10-26-skills-composer-delivery.md)，不作为本轮同步机制已验收的证据。取消不保证立即中断宿主I/O；普通本地文件系统非对抗性并发变化假设未扩大为防恶意路径替换能力。动态ToolSpec、远端Skills、脚本安装/执行、角色策略仍由各自延期项管理。
+历史人工样本及原交互交付保留于真实接入记录、输入交互记录，不作为本轮同步机制已验收的证据。取消不保证立即中断宿主I/O；普通本地文件系统非对抗性并发变化假设未扩大为防恶意路径替换能力。动态ToolSpec、远端Skills、脚本安装/执行、角色策略仍由各自延期项管理。

@@ -42,4 +42,4 @@
 
 固定编码指令保留在 `ModelRequest.instructions`；权限和能力仍来自宿主 [World State](WORLD_STATE_CONTRACT.md)。在真正接纳的新规则位置，最终 Chat/Responses 只投影一条独立 **user** 指引或撤回提示；规则不是 system/developer，不是用户实际交谈，也不是 Host 宿主权限。普通路径的旧前置 `instruction_context` 不再存在。
 
-真实采样、Skills 预检、压缩候选和本地容量读回使用同一套规则投影。规范字节上限及 adapter 容量估算计入本次确实发送的正文；容量不足按既有行为拒绝或压缩，不以静默省略当前授权规则来放行。兼容边界及试验证据见 [请求前缀专项](../practice/request-prefix-integrity.md)。回环请求证明编码、顺序和权限效力，不证明远端缓存命中或模型一定遵守规则。
+真实采样、Skills 预检、压缩候选和本地容量读回使用同一套规则投影。规范字节上限及 adapter 容量估算计入本次确实发送的正文；容量不足按既有行为拒绝或压缩，不以静默省略当前授权规则来放行。兼容边界及试验证据见 [请求前缀专项](../archive/plans/request-prefix-integrity.md)。回环请求证明编码、顺序和权限效力，不证明远端缓存命中或模型一定遵守规则。

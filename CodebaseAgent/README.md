@@ -1,8 +1,8 @@
 # CodebaseAgent
 
-CodebaseAgent 是一个面向任意本地代码库的编码 Agent，使用 Rust 实现，并持续通过实践验证 Agent Harness 核心机制。
+CodebaseAgent（CBA）是一个面向任意本地代码库、用于个人本地日常开发的通用编码 Agent。核心 Agent Harness 使用 Rust 实现，**Desktop（Electron/React）与 TUI 不分主副，同为本地 Rust `app-server` 控制面的表现层**，共享配置、凭据、会话历史、工具执行域与权限语义。
 
-它在绑定工作区内理解代码、修改文件、执行适当检查并解释结果；分析或问答按用户要求完成，明确要求暂不修改时遵守该范围。工具调用受宿主权限约束，并保留可审计的执行事实。Codex 是架构对照样本，不是本项目的运行依赖或硬编码服务对象。
+它在绑定工作区内理解代码、修改文件、执行适当检查并解释结果；分析或问答按用户要求完成，明确要求暂不修改时遵守该范围。工具调用受宿主权限约束，并保留可审计的执行事实。长期只面向个人本地使用，不建设服务端或云端多租户。
 
 ## 当前状态
 
@@ -39,20 +39,19 @@ CodebaseAgent/
 ├─ AGENTS.md
 ├─ README.md
 ├─ Cargo.toml
-├─ desktop/                # 可选的本地 Electron/React 应用及匹配 sidecar 的装配
+├─ desktop/                # Electron/React 桌面端表现层及匹配 sidecar 的装配
 ├─ scripts/                # 开发构建、安装更新与脚本回归
 ├─ docs/
 │  ├─ README.md
 │  ├─ MISSION.md
 │  ├─ STATUS.md
-│  ├─ PRACTICE_PLAN.md
+│  ├─ DEFERRED.md
 │  ├─ contracts/            # 行为契约总入口与领域规则
 │  ├─ architecture/         # 系统总览与模型/交互详细设计
-│  ├─ guides/               # 接入、人工验收与日志排障
-│  ├─ capabilities/         # 已实现能力及回归证据
-│  ├─ archive/              # 阶段总结、已结束方案/调研与验证快照
-│  ├─ assets/               # 辅助图片及用途说明
-│  └─ CODEX_RELATIONSHIP.md
+│  ├─ guides/               # 接入、操作与日志排障指南
+│  ├─ capabilities/         # 已实现能力及回归入口
+│  ├─ research/             # 仍有参考价值的外部调研与架构评估
+│  └─ archive/              # 保留用于回溯实现决策与收口边界的历史记录
 ├─ crates/responses-protocol/ # 独立 Responses 流校验库
 ├─ crates/coding-patch/      # 固定版本复用的补丁引擎与Turn差异算法
 ├─ crates/restricted-execution-mxc/ # Windows MXC 请求、受管执行与 helper

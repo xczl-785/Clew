@@ -10,7 +10,7 @@
 
 `thread_store`保存更新及一条完整状态checkpoint，纯projection负责恢复，已接纳宿主事实不受Turn后续失败影响。`agent/turn_context`的compactor可以读取prepared旧候选；最终Skills清单刷新/核对后单次捕获当前状态，供replacement容量、checkpoint和安装共同使用。`SubagentOrigin`排除父状态，子方从自身装配建立状态。持久细节归[持久契约](../contracts/PERSISTENCE_CONTRACT.md#宿主状态与checkpoint)。
 
-Skills目录的来源及刷新见[Skills能力](skills-local-packages.md)。工具目录的有类型增量从保留历史投影成 Responses 输入项。受支持的新窗口或自动压缩窗口启用增量。已采用稳定 MCP 入口的窗口保持入口，已接纳的旧直声明路由在实际 MCP 定义变化时更新顶层新基线，混合旧路由仍依其原编码。持久层回放验证目录差异，MCP 运行时拥有实际调用绑定。其他来源监控及持久存储优化见[Deferred](../DEFERRED.md)与[Skills延期登记](../SKILLS_DEFERRED.md)。
+Skills目录的来源及刷新见[Skills能力](skills-local-packages.md)。工具目录的有类型增量从保留历史投影成 Responses 输入项。受支持的新窗口或自动压缩窗口启用增量。已采用稳定 MCP 入口的窗口保持入口，已接纳的旧直声明路由在实际 MCP 定义变化时更新顶层新基线，混合旧路由仍依其原编码。持久层回放验证目录差异，MCP 运行时拥有实际调用绑定。其他来源监控及持久存储优化见[Deferred](../DEFERRED.md)与[Skills延期登记](../DEFERRED.md)。
 
 ## 回归证据入口
 

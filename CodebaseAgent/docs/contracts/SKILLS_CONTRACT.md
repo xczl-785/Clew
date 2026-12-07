@@ -1,6 +1,6 @@
 # Skills 接入契约
 
-本文维护 Skills 的行为约束；实现与验证入口见[能力文档](../capabilities/skills-local-packages.md)，活动状态只看 [STATUS](../STATUS.md)。原范围选择见[历史功能比较](../archive/skills/skills-scope-comparison.md)，未实现增强见[延期登记](../SKILLS_DEFERRED.md)；契约要求与实验证据分别判断。
+本文维护 Skills 的行为约束；实现与验证入口见[能力文档](../capabilities/skills-local-packages.md)，活动状态只看 [STATUS](../STATUS.md)。原范围选择见[历史功能比较](../archive/skills/skills-scope-comparison.md)，未实现增强见[延期登记](../DEFERRED.md)；契约要求与实验证据分别判断。
 
 ## 默认来源与身份
 

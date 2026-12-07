@@ -28,7 +28,7 @@ Turn运行或Exclusive期间复用缓存或延后读盘，原命令观察／停�
 
 `InputEditor` 拥有折叠粘贴块：显示UTF-8范围、标签和独立正文，复用已有技能引用的原子范围编辑。`text`/光标/选区仍使用显示坐标；`expanded_text`和`expanded_range`在提交、复制边界还原正文。渲染只投影标签和高亮，selection负责单击与拖选的区分，TuiState负责Alt+Enter及交付。展开将正文替换回普通文本并移除块元数据；clone/草稿恢复保留未展开的块。不改变终端传输或Agent消息类型。
 
-Windows 明确粘贴传输由固定版本 crossterm 补丁负责：协议启停与 VT 模式成对恢复，ANSI 解析在依赖内部，不进入编辑器或 Agent。初始化只对 Unsupported 保留兼容回退；其他启用失败清理后终止，退出仍尝试所有清理并报告粘贴模式恢复错误。实际 Ctrl+V 键由 selection/clipboard 的现有请求所有者处理，显式 Paste 与异步剪贴板结果共用编辑入口。依赖来源、升级退出条件及实机证据见[交付记录](../archive/2026-10-29-paste-burst.md)。
+Windows 明确粘贴传输由固定版本 crossterm 补丁负责：协议启停与 VT 模式成对恢复，ANSI 解析在依赖内部，不进入编辑器或 Agent。初始化只对 Unsupported 保留兼容回退；其他启用失败清理后终止，退出仍尝试所有清理并报告粘贴模式恢复错误。实际 Ctrl+V 键由 selection/clipboard 的现有请求所有者处理，显式 Paste 与异步剪贴板结果共用编辑入口。依赖来源、升级退出条件及实机证据见交付记录。
 
 `tui/paste_burst.rs` 复用固定版本 Codex 的纯输入识别状态机，仅判断时间窗口、字符缓冲和释放，不认识 Agent、权限或消息提交。`TuiState` 拥有当前编辑上下文的识别状态，在快捷键分发前处理、事件循环 tick 时释放；`InputEditor` 负责字素边界和引用安全的文本操作。显式 Paste 与识别出的粘贴共用编辑入口，视图/光标切换前释放旧缓冲，避免跨编辑目标误投。来源与许可见根目录第三方声明。
 
@@ -62,7 +62,7 @@ Windows 明确粘贴传输由固定版本 crossterm 补丁负责：协议启停�
 
 `tui/input_editor.rs` 拥有原始草稿、字素光标、视觉行与编辑选区；主绘制器给出实际输入几何并按同一范围高亮。`ConversationLine::copy` 由正文投影生成可复制语义文本和单元格映射，独立于阅读锚点和视觉装饰。`tui/selection.rs` 的 `SelectionState`、`CopyDocument` 协调选择、工具点击释放、快照重排和只读详情区域；显示快照不成为第二份运行事实，实时 Conversation 继续更新。
 
-`tui/clipboard.rs::ClipboardWorker` 只拥有有界异步读写及结果，不持有草稿/选区。Windows 通过 arboard 读写原生纯文本，后台线程按需启动并复用；读写共用一个在途槽位，退出不等待阻塞 OS 调用。TuiState 以请求身份、选区或输入文本/光标及操作代数接收结果，旧完成不能操作新选择或新草稿；粘贴结果经 `Event::Paste` 复用输入清理，不触发提交。空闲、运行和收尾事件路径均先处理有效选区复制，再判断 Ctrl+C 退出；EventReader 在每个事件被UI处理后接收 `escape_cancels_turn` 判定；存在弹窗或候选时Esc只由前台消费，无前台层时才请求Turn取消。候选状态在确认下一事件前同步，快速连续按键无需等待绘制。当前交互规则见[选择能力](../capabilities/tui-conversation.md#选择与纯文本复制)，取舍和后续验证边界见[复制方案](mouse-selection-copy-plan.md)。
+`tui/clipboard.rs::ClipboardWorker` 只拥有有界异步读写及结果，不持有草稿/选区。Windows 通过 arboard 读写原生纯文本，后台线程按需启动并复用；读写共用一个在途槽位，退出不等待阻塞 OS 调用。TuiState 以请求身份、选区或输入文本/光标及操作代数接收结果，旧完成不能操作新选择或新草稿；粘贴结果经 `Event::Paste` 复用输入清理，不触发提交。空闲、运行和收尾事件路径均先处理有效选区复制，再判断 Ctrl+C 退出；EventReader 在每个事件被UI处理后接收 `escape_cancels_turn` 判定；存在弹窗或候选时Esc只由前台消费，无前台层时才请求Turn取消。候选状态在确认下一事件前同步，快速连续按键无需等待绘制。当前交互规则见[选择能力](../capabilities/tui-conversation.md#选择与纯文本复制)，取舍和后续验证边界见[复制方案](../archive/plans/mouse-selection-copy-plan.md)。
 
 ## Process messages and elapsed time
 

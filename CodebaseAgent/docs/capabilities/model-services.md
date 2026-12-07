@@ -22,7 +22,7 @@ DeepSeek固定接入已支持精确Flash/Pro的Responses：新建官方目录pro
 
 `/configure`也提供Kimi国际、GLM国内、MiniMax国内标准API入口。新profile默认服务思考策略，按精确模型限制关闭与effort；GLM列表明确展示官方参考来源，Kimi/MiniMax走正式目录。工具、明文思考或Responses summary均完整保存和回放；真实端点体验尚待验证，百炼未接入。
 
-Gemini Developer API（Key）与 Google Vertex AI（标准 ADC、项目及位置，或 Cloud Console 绑定服务账号的 API Key）是两个独立接入，共享原生无状态文本／工具路线。Vertex ADC 通过官方 `publishers/google/models` 动态拉取当前区域的生成式 `gemini-*` 模型（跨页去重 `@<digits>` 版本别名，不再由内置静态列表截断）；Vertex API Key 无 Google 侧列模型接口，改为无密钥在线拉取 `https://models.dev/api.json` 的 `google-vertex` 公开目录（`gzip` 压缩，自动过滤 `deprecated` 与非文本/合作方模型）。桌面与 TUI 均支持保存后自动刷新、打开模型管理/选择器时 24h TTL 后台静默刷新及手动刷新；保存不运行生成探测、不替换默认；[使用及实测边界](evidence/gemini-native.md)。
+Gemini Developer API（Key）与 Google Vertex AI（标准 ADC、项目及位置，或 Cloud Console 绑定服务账号的 API Key）是两个独立接入，共享原生无状态文本／工具路线。Vertex ADC 通过官方 `publishers/google/models` 动态拉取当前区域的生成式 `gemini-*` 模型（跨页去重 `@<digits>` 版本别名，不再由内置静态列表截断）；Vertex API Key 无 Google 侧列模型接口，改为无密钥在线拉取 `https://models.dev/api.json` 的 `google-vertex` 公开目录（`gzip` 压缩，自动过滤 `deprecated` 与非文本/合作方模型）。桌面与 TUI 均支持保存后自动刷新、打开模型管理/选择器时 24h TTL 后台静默刷新及手动刷新；保存不运行生成探测、不替换默认；使用及实测边界。
 
 **Evidence**:
 - 实现：`src/model_catalog/vertex_catalog.rs` — `fetch`、`fetch_models_dev_vertex`、`parse_models_dev_vertex`；`src/desktop_data/model_setup.rs` — `snapshot`。
@@ -30,7 +30,7 @@ Gemini Developer API（Key）与 Google Vertex AI（标准 ADC、项目及位置
 
 服务接入类型、profile、默认选择及配置时机遵循[模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md)。SDK与自定义在同一列表管理，不按模型名推断；MiMo API与Token Plan有独立类型、默认端点和认证。新Thread创建前验证选择与认证，托管空白页不要求预先提供未使用服务的key；压缩跟随当前profile与backend。
 
-[证据：配置与启动](evidence/model-services.md#配置与启动)。
+证据：配置与启动。
 
 ### MS-003: 托管TUI空闲切换模型
 
@@ -42,9 +42,9 @@ Gemini Developer API（Key）与 Google Vertex AI（标准 ADC、项目及位置
 
 整个Turn共享一次解析的配置与认证；原工具执行域、草稿及历史阅读继续保留。
 
-[证据：模型切换与回退](evidence/model-services.md#模型切换与回退)。
+证据：模型切换与回退。
 
-历史不兼容原因经`ModelErrorReason`、`SessionPreparationError`、`ModelSelectionError`传至选择器，区分候选失败后恢复成功和双重失败；未分类错误保守展示，恢复失败不宣称原模型可用。用户已验收错误反馈；`native_history_projection_admission_keeps_durable_facts`、`selection_feedback_renders_reasons_and_actual_recovery_outcome`有既有离线回归证据。历史投影及验证边界见[收束记录](../archive/2026-10-16-conversation-and-model-closure.md)。
+历史不兼容原因经`ModelErrorReason`、`SessionPreparationError`、`ModelSelectionError`传至选择器，区分候选失败后恢复成功和双重失败；未分类错误保守展示，恢复失败不宣称原模型可用。用户已验收错误反馈；`native_history_projection_admission_keeps_durable_facts`、`selection_feedback_renders_reasons_and_actual_recovery_outcome`有既有离线回归证据。历史投影及验证边界见收束记录。
 
 ### MS-004: 单一配置提交与独立凭据基础
 
@@ -52,7 +52,7 @@ Gemini Developer API（Key）与 Google Vertex AI（标准 ADC、项目及位置
 
 **Evidence**:
 - 实现：`src/credentials.rs` — `CredentialStore`；`src/desktop_data/model_setup.rs`。
-- [配置事务与凭据](evidence/model-services.md#配置事务与凭据)；[桌面密钥隔离实测与未验证范围](evidence/model-connection-astra6-delivery.md#已验证--未验证)。
+- 配置事务与凭据；桌面密钥隔离实测与未验证范围。
 
 ### MS-005: 托管模型管理与修复
 
@@ -62,27 +62,27 @@ Gemini Developer API（Key）与 Google Vertex AI（标准 ADC、项目及位置
 
 首次提问缺凭据保留未发送草稿且不创建Thread。旧高级表单、裸管理列表和专属命令退役，文件中的高级设置继续有效。
 
-[证据：管理修复与草稿](evidence/model-services.md#管理修复与草稿)。
+证据：管理修复与草稿。
 
 模型/思考选择与接入配置采用共享模态弹窗布局，原对话背景保留并弱化；页面尺寸适配宽、窄、短终端，背景输入光标隐藏。只调整呈现，既有管理按键、业务命令及选择/保存语义保持。
 
-[证据：管理弹窗呈现](evidence/model-services.md#管理弹窗呈现)。
+证据：管理弹窗呈现。
 
 工作模型弹窗的搜索框显示原生编辑光标，键入和粘贴即时过滤，中文长输入保持光标可见；模型与思考列表支持视口滚轮、悬停反馈及左键沿Enter路径选择。鼠标行映射取自真实绘制区域与ListState offset，分组标题不可选，单行视口可跨分组滚动。
 
-[证据：搜索、鼠标与终端光标](evidence/model-services.md#搜索鼠标与终端光标)。
+证据：搜索、鼠标与终端光标。
 
 模型搜索字段回归：`search_matches_model_and_connection_names_without_protocol_details` 验证仅模型/接入显示名称参与匹配，协议字段不导致误匹配，大小写、清空及可见性规则保持。
 
 `/configure` 提供 OpenAI API SDK 的密钥表单，普通 API 认证与订阅登录分开；目录补缺 profile 采用 Responses/ServiceDefault，不换默认或当前模型。OpenAI模型可选有证据的effort，普通API已接通Native思考状态保存与回放；精确官网资料、旧预算保护及认证/端点缓存作用域沿既有规则。未知能力保留原策略并标未确认，不静默关闭。
 
-[证据：OpenAI API SDK 接入](evidence/model-services.md#openai-api-sdk-接入)。
+证据：OpenAI API SDK 接入。
 
 ### MS-006: Custom草稿连接验证
 
 验证作用域、期限、取消与结果有效性遵循[模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md)。管理owner记录带revision的Custom草稿连接结果；旧已保存profile的问答/工具测试任务及结果投影退役。测试不改变当前模型、默认或研究Thread。新key在草稿探针中只存在内存，认证准备仅冻结一次。工具调用的协议能力仍由正式请求与wire测试覆盖。
 
-[证据：Custom 草稿验证](evidence/model-services.md#custom-草稿验证)。
+证据：Custom 草稿验证。
 
 ### MS-008: Provider配置与后台目录补全
 
@@ -96,7 +96,7 @@ Custom Responses与OpenAI Responses一样默认在请求体发送根ThreadId的`
 
 旧高级目录/参数向导移除，高级参数通过配置文件设置。默认值不冒充服务实际容量。
 
-[证据：Provider 保存与目录补缺](evidence/model-services.md#provider-保存与目录补缺)。
+证据：Provider 保存与目录补缺。
 
 ### MS-009: 跨重启模型接入记忆
 
@@ -106,9 +106,9 @@ Custom Responses与OpenAI Responses一样默认在请求体发送根ThreadId的`
 
 取消/失败不提交，损坏与写失败不破坏有效配置或模型；验证结果仍进程内。
 
-[证据：接入记忆与作用域](evidence/model-services.md#接入记忆与作用域)。
+证据：接入记忆与作用域。
 
-[证据：启动选择优先级](evidence/model-services.md#启动选择优先级)。
+证据：启动选择优先级。
 
 ### MS-010: 接入操作的安全错误提示
 
@@ -126,9 +126,9 @@ SDK、Custom Chat/Responses保留有界HTTP状态或稳定网络类别，经Agen
 
 共享确认按模型服务契约绑定当前草稿，实际编辑或显式重载后重新确认，未变化输入及导航保留确认。
 
-[证据：网络与操作错误](evidence/model-services.md#网络与操作错误)。
+证据：网络与操作错误。
 
-[证据：配置提交与共享确认](evidence/model-services.md#配置提交与共享确认)。
+证据：配置提交与共享确认。
 
 ### MS-011: 模型适用性与预算资料
 
@@ -142,7 +142,7 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 
 选择器保留三字段详情，空闲提示行区分预算/上限及目录、官网参考、未确认；错误优先，窄窗口按列宽省略。
 
-[证据：适用性与预算](evidence/model-services.md#适用性与预算)。
+证据：适用性与预算。
 
 ### MS-012: SDK资料刷新、TTL静默更新与成功时间
 
@@ -161,7 +161,7 @@ TUI 与桌面均支持三类 SDK 目录刷新时机：保存非 `custom` 已连�
 **Evidence**:
 - 实现：`src/model_management.rs` — `CATALOG_REFRESH_TTL`、`ModelManagement::refresh_stale_catalogs`；`src/tui.rs` — `open_management`；`desktop/src/renderer/ModelManagement.tsx` — `refreshInBackground`、`scheduleStaleRefreshes`。
 - 测试：`src/model_management.rs` — `refresh_stale_catalogs_respects_ttl_deduplicates_and_keeps_errors_silent`；`desktop/test/model-service-parity.test.mjs`、`desktop/test/vertex-key-settings.test.mjs`。
-- [证据：目录刷新与版本](evidence/model-services.md#目录刷新与版本)。
+- 证据：目录刷新与版本。
 
 ### MS-013: 可选字段隔离与来源差异
 
@@ -171,7 +171,7 @@ TUI 与桌面均支持三类 SDK 目录刷新时机：保存非 `custom` 已连�
 
 旧cache缺issues仍读取last和偏好，问题范围/重复/类别校验保持。所选模型问题可PgUp/PgDn逐条查看，不改模型或搜索；正常高度保留预算、问题及时间，错误优先。
 
-[证据：可选字段与来源差异](evidence/model-services.md#可选字段与来源差异)。
+证据：可选字段与来源差异。
 
 ### MS-016: ChatGPT账号授权与生产模型接入
 
@@ -181,9 +181,9 @@ TUI 与桌面均支持三类 SDK 目录刷新时机：保存非 `custom` 已连�
 
 账号列表只接纳已签发client和已验证身份的注册，失败/取消attempt保留代数但不作为账号；UI编号明确区分身份。技术回归不代替真实OAuth和订阅资格验收。
 
-[证据：SIWC 授权与生产接入](evidence/model-services.md#siwc-授权与生产接入)。
+证据：SIWC 授权与生产接入。
 
-[证据：登录端口隔离](evidence/model-services.md#登录端口隔离)。
+证据：登录端口隔离。
 
 ### 切换到更小窗口的首轮压缩
 
@@ -191,7 +191,7 @@ TUI 与桌面均支持三类 SDK 目录刷新时机：保存非 `custom` 已连�
 
 来源是最近实际普通采样关联的内部 `profile/service/model`、协议、思考和已知输入预算，不是显示名或全局默认。重新解析走现有凭据路径；不存密钥/端点、不做新指纹。已在同进程知道旧配置原地改动时拒绝；跨重启只能核现有稳定 ID 和已存字段，不能证明同 ID 的端点从未编辑。旧日志缺可验证身份、上一配置消失或凭据失效、旧 SIWC 涉及续期、或从日志重开后无法辨明协作已采样时，不尝试隐式摘要并保留原事实。小模型仍装不下摘要或终止时不静默截尾。
 
-[证据与复验边界](evidence/model-services.md#缩窗轮前压缩) · [持久恢复契约](../contracts/PERSISTENCE_CONTRACT.md#宿主状态与checkpoint)
+证据与复验边界 · [持久恢复契约](../contracts/PERSISTENCE_CONTRACT.md#宿主状态与checkpoint)
 
 ### MS-019: 模型用量与缓存命中观测
 
@@ -210,8 +210,8 @@ TUI 与桌面均支持三类 SDK 目录刷新时机：保存非 `custom` 已连�
 `/configure` 已配置接入F4与桌面「服务 → 断开」都移除选定本地接入及关联模型，不保留主动断开条目；只清命中的默认、目录及偏好，不动历史、其他接入或可能共享的系统密钥/账号授权。SDK换Key在编辑，Custom Ctrl+K清认证不等于断开；F8隐藏只影响日常列表。当前轮不取消，各主/子方新轮前按既有规则读取，不需要手动应用或重启。
 
 **Evidence**:
-- [模型接入实例、精确断开及Custom目录](evidence/model-intake.md)。
-- [生命周期与按轮读取](evidence/model-services.md#生命周期与按轮读取)。
+- 模型接入实例、精确断开及Custom目录。
+- 生命周期与按轮读取。
 
 ## Impact Surface
 
@@ -236,4 +236,4 @@ TUI 与桌面均支持三类 SDK 目录刷新时机：保存非 `custom` 已连�
 - 用户已报告MiMo自定义测试通过，并确认共存及首项调整验收通过；此前MiMo Token Plan SDK工具与同Thread回切真实通过，严格391问答样本未通过。MiMo API SDK和DeepSeek SDK不宣称真实生成验收；本轮思考云端样本以人工测试记录为准，满窗口质量未完成。
 - Google Vertex AI 的动态 ADC Publisher 目录拉取、API Key 经 `models.dev` 动态目录拉取、Desktop/TUI 24h TTL 静默刷新及桌面服务模态弹窗当前仅具本机回环/单元回归证据，真实 Google Cloud 线上调用与 Windows 桌面实机 GUI 交互仍待验证。
 
-运行步骤见[人工测试流程](../guides/model-service-testing.md)，结束的真实样本见[验收归档](../archive/2026-10-10-model-access-closure.md#真实服务样本原文)，进度只看STATUS。
+运行步骤见[人工测试流程](../guides/model-service-testing.md)，结束的真实样本见验收归档，进度只看STATUS。
