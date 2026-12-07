@@ -10,7 +10,7 @@ test("workspace requests use original manual scope and return typed tab receipts
     projectId: "p",
     valid: () => true,
     windowVisible: () => true,
-    route: (input) => (input === "manual" ? "scope-a" : undefined),
+    workspaceScope: "scope-a",
     verify: async () => true,
     offer: (n) => notices.push(n),
     reply: async (id, outcome) => replies.push(outcome),
@@ -28,6 +28,7 @@ test("workspace requests use original manual scope and return typed tab receipts
         ...event,
       },
     });
+  assert(owner.beginStart("manual", "scope-a", "t"));
   emit({ type: "turn_started" });
   emit({
     type: "desktop_display_request",
