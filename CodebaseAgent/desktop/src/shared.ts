@@ -220,8 +220,11 @@ export type ModelSetup = Omit<Settings, "profiles"> & {
     authKind: ModelServiceAuth;
     vertex?: { project: string; location: string } | null;
     catalogAvailable?: boolean;
-    catalogSource?: "endpoint" | "bundled_reference" | "vertex_publisher";
-    catalogEndpoint?: string | null;
+    catalogSource?:
+      | "endpoint"
+      | "bundled_reference"
+      | "vertex_publisher"
+      | "models_dev";
     probeAvailable: boolean;
     credentialStatus?: Settings["profiles"][number]["credentialStatus"];
     visible: boolean;

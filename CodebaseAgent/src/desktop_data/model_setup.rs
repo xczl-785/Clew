@@ -259,12 +259,6 @@ fn snapshot(store: &ConfigStore, state: &ConfigSnapshot) -> Reply {
                     }
                     _ => "endpoint",
                 },
-                "catalogEndpoint":service.vertex.as_ref()
-                    .and_then(|route| codebase_agent::vertex_publisher_catalog_endpoint(&route.project, &route.location))
-                    .or_else(|| (service.backend == ServiceBackend::GoogleVertex)
-                        .then(|| crate::models_dev::MODELS_DEV_V2_URL.to_owned()))
-                    .or_else(|| (service.backend == ServiceBackend::GeminiDeveloper)
-                        .then(|| "https://generativelanguage.googleapis.com/v1beta/models".to_owned())),
                 "visible":service.visible,
                 "authKind":auth_kind(&service.auth),
                 "credentialStatus":credential_status,

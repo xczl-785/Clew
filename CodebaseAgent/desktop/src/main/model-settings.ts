@@ -368,7 +368,6 @@ export function checkedSetup(raw: unknown): ModelSetup {
         "catalogLoading",
         "catalogAvailable",
         "catalogSource",
-        "catalogEndpoint",
       ]),
       ...(object(service.vertex)
         ? { vertex: details(service.vertex, ["project", "location"]) }
@@ -720,7 +719,11 @@ export function createModelSetupHandlers(input: {
         if (action === "refresh") {
           if (service.catalogAvailable === false)
             throw Error("invalid_model_setup");
-          checkedModelEndpoint(service.catalogEndpoint || service.baseUrl);
+          if (
+            service.catalogSource === undefined ||
+            service.catalogSource === "endpoint"
+          )
+            checkedModelEndpoint(service.baseUrl);
         } else if (
           action === "disconnect" ||
           action === "delete" ||
