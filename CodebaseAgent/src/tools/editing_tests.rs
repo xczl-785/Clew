@@ -111,3 +111,72 @@ async fn patch_obeys_call_before_effect_and_fail_stop_after_output_persistence_f
         assert_eq!(binding.root().join("marker.txt").exists(), expected_file);
     }
 }
+
+#[test]
+fn patch_model_receipt_preserves_the_bound_errors_and_unknown_without_diff_fragments() {
+    use serde_json::{Value, json};
+    let id = CallId::new(1);
+    let approval = FunctionCallOutput::failure(
+        id,
+        json!({"error":{"code":"ApprovalRejected","reason":"Denied"},"started":false}).to_string(),
+    );
+    assert_eq!(super::patch_model_receipt(&approval), approval.content());
+    let unknown = FunctionCallOutput::failure(id, "Tool call outcome unknown");
+    assert_eq!(super::patch_model_receipt(&unknown), unknown.content());
+
+    let raw = json!({
+        "operation": "apply_patch",
+        "status": "failed",
+        "paths": ["changed.txt"],
+        "changed_count": 1,
+        "write_attempted": true,
+        "exact": false,
+        "truncated": false,
+        "diff": "UNNECESSARY_PATCH_BYTES".repeat(800),
+        "turn_diff": null,
+        "turn_diff_exact": false,
+        "error": {"code":"PatchConflict","message":"required context not found"}
+    });
+    let failure = FunctionCallOutput::failure(id, raw.to_string());
+    let compact = super::patch_model_receipt(&failure);
+    let receipt: Value = serde_json::from_str(&compact).unwrap();
+    assert_eq!(receipt["status"], "failed");
+    assert_eq!(receipt["paths"], raw["paths"]);
+    assert_eq!(receipt["error"], raw["error"]);
+    assert_eq!(receipt["partial"], true);
+    assert_eq!(receipt["net_change"], "unknown");
+    assert!(receipt.get("diff").is_none());
+    assert!(receipt.get("turn_diff").is_none());
+
+    let cut = failure.excerpt_at_most(200).unwrap();
+    let clipped = failure.portable(id, Some(cut)).unwrap();
+    let receipt = super::patch_model_receipt(&clipped);
+    let receipt: Value = serde_json::from_str(&receipt).unwrap();
+    assert_eq!(receipt["status"], "failed");
+    assert_eq!(receipt["exact"], false);
+    assert!(
+        receipt.get("error").is_none(),
+        "cannot invent the lost error evidence"
+    );
+    assert!(
+        receipt.get("paths").is_none(),
+        "cannot infer the confirmed paths"
+    );
+
+    let mut very_many = raw;
+    very_many["paths"] = json!(vec!["directory/".repeat(60) + "name.txt"; 90]);
+    very_many["diff"] = json!("");
+    very_many["changed_count"] = json!(90);
+    very_many["status"] = json!("applied");
+    very_many["exact"] = json!(true);
+    very_many["error"] = Value::Null;
+    let bounded = super::bounded_result(very_many, false);
+    let output = FunctionCallOutput::success(id, bounded.content());
+    let compact = super::patch_model_receipt(&output);
+    assert!(compact.len() <= crate::tools::MAXIMUM_OUTPUT_BYTES);
+    let receipt: Value = serde_json::from_str(&compact).unwrap();
+    assert_eq!(receipt["truncated"], true);
+    assert_eq!(receipt["changed_count"], 90);
+    assert_eq!(receipt["net_change"], "unknown");
+    assert!(receipt["paths"].as_array().unwrap().len() < 90);
+}

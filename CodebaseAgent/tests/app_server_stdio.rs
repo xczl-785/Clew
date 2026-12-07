@@ -2249,6 +2249,230 @@ mod explicit_tool_target {
         }
     }
 
+    #[tokio::test]
+    async fn patch_model_receipts_leave_full_live_and_cold_diff_for_review() {
+        let f = Fixture::new();
+        let repo = fs::canonicalize(f.0.join("repo")).unwrap();
+        fs::write(repo.join("exists.txt"), "actual line\n").unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let config = json!({"permissions":{"mode":"ask","include_temp":false},
+            "models":{"default_profile":"fixture","services":{"fixture":{
+                "base_url":format!("http://{addr}/v1"),"auth":{"type":"none"}}},
+            "profiles":{"fixture":{"service":"fixture","model":"fixture-model","protocol":"chat_completions",
+                "context_window_tokens":65536,"max_output_tokens":1024,"output_reserve_tokens":1024,
+                "compact_threshold_tokens":40960,"connect_timeout_seconds":2,"wait_notice_seconds":1,
+                "read_timeout_seconds":12,"request_deadline_seconds":20}}}});
+        fs::write(f.0.join("config.json"), config.to_string()).unwrap();
+        let block = |title| {
+            (0..45)
+                .map(|n| format!("+{title} {n:02} 0123456789 ABCDEFGHIJKL\n"))
+                .collect::<String>()
+        };
+        let calls = vec![
+            (
+                "apply_patch",
+                json!({"patch":format!("*** Begin Patch\n*** Add File: first.txt\n{}*** End Patch",block("CONFIRMED_FIRST"))}),
+            ),
+            (
+                "apply_patch",
+                json!({"patch":format!("*** Begin Patch\n*** Add File: second.txt\n{}*** End Patch",block("CONFIRMED_SECOND"))}),
+            ),
+            (
+                "apply_patch",
+                json!({"patch":"*** Begin Patch\n*** Update File: exists.txt\n@@\n-actual line\n+actual line\n*** End Patch"}),
+            ),
+            (
+                "apply_patch",
+                json!({"patch":format!("*** Begin Patch\n*** Add File: prefix.txt\n{}*** Update File: exists.txt\n@@\n-missing expected\n+not written\n*** End Patch",block("CONFIRMED_PREFIX"))}),
+            ),
+            ("get_turn_diff", json!({})),
+        ];
+        let provider = tokio::spawn(async move {
+            let mut captured = Vec::new();
+            for step in 0..=calls.len() {
+                let (request, write) = sample(&listener).await;
+                if step > 0 {
+                    let value = returned_tool(&request, step - 1);
+                    let tool = request["messages"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|m| m["tool_call_id"] == format!("target-call-{}", step - 1))
+                        .unwrap();
+                    captured.push((value, tool["content"].as_str().unwrap().len()));
+                }
+                answer(write, step, calls.get(step)).await;
+            }
+            let (request, write) = sample(&listener).await;
+            let cold: Vec<_> = (0..5).map(|step| returned_tool(&request, step)).collect();
+            answer(write, 6, None).await;
+            (captured, cold)
+        });
+        let mut client = Client::spawn(f.process(), 128).unwrap();
+        bounded(client.request(Command::HelloIdentity { version: VERSION }))
+            .await
+            .unwrap();
+        bounded(client.request(Command::Start {
+            desktop_user: false,
+            skills: vec![],
+            input_id: "patch-receipt-first".into(),
+            text: "Run the isolated patch fixture.".into(),
+        }))
+        .await
+        .unwrap();
+        let mut live = Vec::new();
+        let thread = bounded(async {
+            let mut thread = String::new();
+            loop {
+                let frame = client.next_event().await.unwrap();
+                match frame {
+                    Frame::Approval { request } => {
+                        panic!("fixture unexpectedly requires approval: {request}")
+                    }
+                    Frame::Event { event, .. } if event["type"] == "turn_started" => {
+                        thread = event["thread"].as_str().unwrap().to_owned()
+                    }
+                    Frame::Event { event, .. } if event["type"] == "tool_output" => {
+                        live.push(event)
+                    }
+                    Frame::Event { event, .. } if event["type"] == "turn_result" => {
+                        assert_eq!(event["outcome"], "completed", "{event}");
+                        break thread;
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await;
+        bounded(client.close()).await.unwrap();
+        let mut reopened = Client::spawn(f.process_for(Some(&thread)), 128).unwrap();
+        let hello = bounded(reopened.request(Command::HelloIdentity { version: VERSION }))
+            .await
+            .unwrap();
+        assert_eq!(hello["thread"], thread);
+        bounded(reopened.request(Command::Start {
+            desktop_user: false,
+            skills: vec![],
+            input_id: "patch-receipt-cold".into(),
+            text: "Check restored receipt history without running any tool.".into(),
+        }))
+        .await
+        .unwrap();
+        let cold_event = bounded(async {
+            loop {
+                if let Frame::Event { event, .. } = reopened.next_event().await.unwrap()
+                    && event["type"] == "turn_result"
+                {
+                    break event;
+                }
+            }
+        })
+        .await;
+        assert_eq!(cold_event["outcome"], "completed");
+        bounded(reopened.close()).await.unwrap();
+        let (captured, cold) = bounded(provider).await.unwrap();
+        assert_eq!(live.len(), 5);
+        let (values, counts): (Vec<_>, Vec<_>) = captured.into_iter().unzip();
+        println!(
+            "actual model Tool Output UTF-8 bytes per call (three successes, partial failure, requested diff): {counts:?}"
+        );
+        assert_eq!(values, cold);
+        assert_eq!(
+            fs::read_to_string(repo.join("exists.txt")).unwrap(),
+            "actual line\n"
+        );
+        for (path, needle) in [
+            ("first.txt", "CONFIRMED_FIRST"),
+            ("second.txt", "CONFIRMED_SECOND"),
+            ("prefix.txt", "CONFIRMED_PREFIX"),
+        ] {
+            assert!(
+                fs::read_to_string(repo.join(path))
+                    .unwrap()
+                    .contains(needle)
+            );
+        }
+        assert_eq!(values[0]["status"], "applied");
+        assert_eq!(values[0]["paths"], json!(["first.txt"]));
+        assert_eq!(values[1]["paths"], json!(["second.txt"]));
+        assert_eq!(values[3]["status"], "failed");
+        assert_eq!(values[3]["paths"], json!(["prefix.txt"]));
+        assert_eq!(values[3]["error"]["code"], "PatchConflict");
+        assert!(
+            values[4]["diff"]
+                .as_str()
+                .unwrap()
+                .contains("CONFIRMED_FIRST")
+        );
+        assert!(
+            values[4]["diff"]
+                .as_str()
+                .unwrap()
+                .contains("CONFIRMED_SECOND")
+        );
+        assert!(
+            values[4]["diff"]
+                .as_str()
+                .unwrap()
+                .contains("CONFIRMED_PREFIX")
+        );
+        let local = LocalDataRoot::new(f.0.join("home/.cba"));
+        let found = ConversationCatalog::find_thread(&local, &thread).unwrap();
+        let persisted = JsonlThreadStore::open(found.path()).unwrap();
+        let raw: Vec<Value> = persisted
+            .display_history()
+            .iter()
+            .filter_map(|entry| {
+                if let codebase_agent::ThreadDisplayEntry::ToolCall(tool) = entry {
+                    tool.output
+                        .as_deref()
+                        .and_then(|content| serde_json::from_str(content).ok())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(raw.len(), 5);
+        let live_receipts: Vec<Value> = live
+            .iter()
+            .map(|event| serde_json::from_str(event["content"].as_str().unwrap()).unwrap())
+            .collect();
+        assert_eq!(
+            live_receipts, raw,
+            "live and cold UI receive the original review facts"
+        );
+        assert_eq!(live[3]["is_error"], true);
+
+        assert!(raw[0]["diff"].as_str().unwrap().contains("CONFIRMED_FIRST"));
+        assert!(
+            raw[1]["turn_diff"]
+                .as_str()
+                .unwrap()
+                .contains("CONFIRMED_FIRST")
+        );
+        assert!(
+            raw[3]["diff"]
+                .as_str()
+                .unwrap()
+                .contains("CONFIRMED_PREFIX")
+        );
+        assert!(
+            raw[3]["turn_diff"]
+                .as_str()
+                .unwrap()
+                .contains("CONFIRMED_SECOND")
+        );
+        for receipt in &values[..4] {
+            assert!(
+                receipt.get("diff").is_none() && receipt.get("turn_diff").is_none(),
+                "ordinary model receipt re-echoes a diff"
+            );
+        }
+        assert_eq!(values[2]["net_change"], "none");
+        assert_eq!(values[3]["partial"], true);
+    }
+
     async fn exercise(writable: bool) {
         let f = Fixture::new();
         let a = fs::canonicalize(f.0.join("repo")).unwrap();

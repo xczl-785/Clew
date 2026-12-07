@@ -469,6 +469,52 @@ impl PatchFileSystem for ControlledFileSystem {
     }
 }
 
+/// Project one paired apply_patch Output into model text without changing the
+/// original review receipt. An old compacted slice may not be valid JSON and
+/// must not reintroduce unlabelled fragments of its former diff.
+pub(crate) fn patch_model_receipt(output: &crate::FunctionCallOutput) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    let raw = output.content();
+    if output.is_historical_excerpt() {
+        return Cow::Owned(
+            json!({
+                "operation": "apply_patch",
+                "status": if output.is_error() { "failed" } else { "result_unavailable" },
+                "receipt": "historical excerpt cannot establish exact paths or edit status",
+                "exact": false,
+            })
+            .to_string(),
+        );
+    }
+    let Ok(Value::Object(mut receipt)) = serde_json::from_str(raw) else {
+        // Preserve other failures, including the durable unknown-result message.
+        return Cow::Borrowed(raw);
+    };
+    if receipt.get("operation").and_then(Value::as_str) != Some("apply_patch") {
+        // Approval, argument and admission failures already carry their own
+        // codes and were not produced by the patch engine.
+        return Cow::Borrowed(raw);
+    }
+    let diff = receipt.remove("diff");
+    if diff.is_none() {
+        return Cow::Borrowed(raw);
+    }
+    receipt.remove("turn_diff");
+    let changed = receipt.get("changed_count").and_then(Value::as_u64);
+    let exact = receipt.get("exact").and_then(Value::as_bool) == Some(true);
+    let truncated = receipt.get("truncated").and_then(Value::as_bool) == Some(true);
+    let net_change = match (exact, diff.as_ref().and_then(Value::as_str)) {
+        (true, Some(text)) if !text.is_empty() => "changed",
+        (true, Some(_)) if !truncated || changed == Some(0) => "none",
+        _ => "unknown",
+    };
+    receipt.insert("net_change".into(), json!(net_change));
+    if output.is_error() && changed.is_some_and(|count| count > 0) {
+        receipt.insert("partial".into(), json!(true));
+    }
+    Cow::Owned(bounded_result(Value::Object(receipt), output.is_error()).content)
+}
+
 fn bounded_result(mut value: Value, is_error: bool) -> ToolResult {
     loop {
         let content = value.to_string();

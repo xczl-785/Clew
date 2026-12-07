@@ -317,10 +317,15 @@ fn project_with_rules(
                 let (id, name) = pending
                     .remove(&output.call_id())
                     .ok_or_else(|| invalid("tool Output has no pending Call"))?;
+                let content = if name == "apply_patch" {
+                    crate::tools::patch_model_receipt(output).into_owned()
+                } else {
+                    output.content().to_owned()
+                };
                 projected.push(Entry::Output {
                     id,
                     name,
-                    content: output.content().to_owned(),
+                    content,
                     successful_call_id: (!output.is_error()).then(|| output.call_id()),
                 });
             }

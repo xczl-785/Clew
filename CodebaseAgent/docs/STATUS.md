@@ -26,6 +26,7 @@
 | 07a：工作区外任务的工具目标 | 留在原会话时，读搜工具与补丁可逐次指定 `cwd`，缺省仍原工作区。Mac 真 STDIO／原生沙箱受控模型完成 B 查找、读取、补丁及测试；拒绝 B 写权时两边不误写。Windows 原生与真实模型自主选择待验。[方案与验收](practice/explicit-tool-target-plan.md) |
 | 05：后台命令闭环 | 原有读与短观察保留；显式等终态、宿主更新原活动卡，忙时合并至下一普通 Step、正常空闲时原会话接续。Mac 原生命令、STDIO 请求计数、TUI PTY 和隔离桌面渲染定向验证；Windows 原生与真实模型待验。[契约](contracts/PERMISSION_EXECUTION_CONTRACT.md#工具入口) · [桌面边界](contracts/DESKTOP_CONTRACT.md#后台命令活动) |
 | 07b：按命令 ID 回看输出 | 同一命令可独立看尾/按字节复读，增量游标及退出不变；单流最多保留 64 KiB，旧范围及过期明确反馈。Mac 无窗口受管 STDIO，Windows 和真实模型待验。[方案](practice/command-output-inspection-plan.md) |
+| OPT-09：补丁回执 | 普通模型回执保留实际路径、状态和失败，单次与本轮净差异不自动回传；原审阅事实及显式本轮查询不变。Mac 定向 STDIO 冷热和无窗桌面渲染通过，真 Windows / 真供应商未验。[方案与证据](practice/compact-patch-receipt-plan.md) |
 | 待发消息转为插话 | 单条明确转换、原队列身份与回执、未知对账；Mac 同源 Electron/Rust 已分开核对真实用户路径与投递事实，Windows 待验。[入口与证据](capabilities/evidence/desktop-queued-steer.md) |
 | 图片能力解析 | 独立 feature 以Models.dev OpenAI API 服务条目的全量相关字段离线快照取代用户图/MCP 图的三型号条件；Pending 与真实已准备 snapshot 分离，未知/代理/SIWC 不开放。Mac 合成图片、历史和原生 Guest 真实 typed PNG 路径已核，Windows/真实模型待验。[来源、规则与验证](practice/image-capability-resolution.md) |
 | 输入候选字体 | `/`、`@`、`$` 共享排版局部统一；同态 Mac Electron 前后复验通过，Windows 字体与显示缩放待实机。[测量与入口](capabilities/evidence/desktop-composer-pickers.md#候选字号字重与说明层级) |

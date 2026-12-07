@@ -17,6 +17,7 @@ pub(crate) const READ_COMMAND_OUTPUT: &str = "read_command_output";
 mod approval;
 mod command_policy;
 mod editing;
+pub(crate) use editing::patch_model_receipt;
 mod execution;
 mod find_files;
 mod mcp_resources;

@@ -307,6 +307,10 @@ impl FunctionCallOutput {
             .then_some((head, tail))
     }
 
+    pub(crate) fn is_historical_excerpt(&self) -> bool {
+        self.historical_excerpt.is_some()
+    }
+
     fn excerpt_extents(&self) -> HistoricalOutputExcerpt {
         self.historical_excerpt.unwrap_or(HistoricalOutputExcerpt {
             original_bytes: self.content.len(),

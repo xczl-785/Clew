@@ -538,6 +538,7 @@ impl ModelRequest {
     }
 
     fn encoded_history(&self) -> Vec<Value> {
+        let mut patch_calls = std::collections::HashSet::new();
         self.history
             .iter()
             .enumerate()
@@ -576,22 +577,35 @@ impl ModelRequest {
                     json!({ "kind": "assistant_message", "content": content })
                 }
                 HistoryEntry::AssistantMessageWithState { content, state } => json!({ "kind":"assistant_message", "content":content, "assistant_state":state }),
-                HistoryEntry::FunctionCallBatch(batch) => json!({
-                    "assistant_state":batch.assistant_state(),
-                    "kind": "function_call_batch",
-                    "calls": batch.calls().iter().map(|call| json!({
-                        "call_id": call.id().value(),
-                        "provider_call_id": call.provider_call_id().as_str(),
-                        "tool_name": call.tool_name(),
-                        "arguments": call.arguments()
-                    })).collect::<Vec<_>>()
-                }),
-                HistoryEntry::FunctionCallOutput(output) => json!({
-                    "kind": "function_call_output",
-                    "call_id": output.call_id().value(),
-                    "content": output.content(),
-                    "is_error": output.is_error(), "skill_use":output.skill_use()
-                }),
+                HistoryEntry::FunctionCallBatch(batch) => {
+                    patch_calls.clear();
+                    patch_calls.extend(
+                        batch.calls().iter().filter(|call| call.tool_name() == "apply_patch").map(|call| call.id())
+                    );
+                    json!({
+                        "assistant_state":batch.assistant_state(),
+                        "kind": "function_call_batch",
+                        "calls": batch.calls().iter().map(|call| json!({
+                            "call_id": call.id().value(),
+                            "provider_call_id": call.provider_call_id().as_str(),
+                            "tool_name": call.tool_name(),
+                            "arguments": call.arguments()
+                        })).collect::<Vec<_>>()
+                    })
+                }
+                HistoryEntry::FunctionCallOutput(output) => {
+                    let content = if patch_calls.remove(&output.call_id()) {
+                        crate::tools::patch_model_receipt(output)
+                    } else {
+                        std::borrow::Cow::Borrowed(output.content())
+                    };
+                    json!({
+                        "kind": "function_call_output",
+                        "call_id": output.call_id().value(),
+                        "content": content,
+                        "is_error": output.is_error(), "skill_use":output.skill_use()
+                    })
+                }
             })
             .collect()
     }
@@ -1042,6 +1056,56 @@ mod tests {
     use super::ModelRequest;
     use crate::history::HistoryEntry;
     use crate::tools::ToolSpec;
+
+    #[test]
+    fn compact_patch_projection_is_paired_by_call_in_wire_and_request_budget() {
+        use super::history_projection;
+        use crate::CallId;
+        let patch_id = CallId::new(1);
+        let unrelated_id = CallId::new(2);
+        let name = |id, provider_id, tool| {
+            crate::FunctionCall::new(id, crate::ProviderCallId::new(provider_id), tool, "{}")
+        };
+        let batch = crate::FunctionCallBatch::new(vec![
+            name(patch_id, "patch-1", "apply_patch"),
+            name(unrelated_id, "read-2", "read_file"),
+        ]);
+        let raw = json!({"operation":"apply_patch","status":"applied",
+            "paths":["actual.txt"],"changed_count":1,"exact":true,"truncated":false,
+            "diff":"diff payload".repeat(100), "turn_diff":"cumulative body"})
+        .to_string();
+        let request = ModelRequest::new(
+            String::new(),
+            vec![
+                HistoryEntry::FunctionCallBatch(batch),
+                HistoryEntry::FunctionCallOutput(crate::FunctionCallOutput::success(
+                    unrelated_id,
+                    &raw,
+                )),
+                HistoryEntry::FunctionCallOutput(crate::FunctionCallOutput::success(
+                    patch_id, &raw,
+                )),
+            ],
+            Vec::new(),
+        );
+        let canonical = request.encoded_history();
+        assert_eq!(canonical[1]["content"], raw);
+        let wire = history_projection::project_request(&request, None).unwrap();
+        let values = wire
+            .iter()
+            .filter_map(|entry| {
+                if let history_projection::Entry::Output { name, content, .. } = entry {
+                    Some((name.as_str(), content.as_str()))
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(values[0], ("read_file", raw.as_str()));
+        assert_eq!(values[1].0, "apply_patch");
+        assert_eq!(canonical[2]["content"].as_str(), Some(values[1].1));
+        assert!(!values[1].1.contains("diff payload"));
+    }
 
     #[test]
     fn request_cache_root_identity_is_opt_in() {
