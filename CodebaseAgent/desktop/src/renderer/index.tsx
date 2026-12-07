@@ -108,6 +108,7 @@ import { UsagePanel } from "./UsagePanel";
 import { ManageSiwcUsage } from "./rich";
 import { Epochs } from "./thread-catalog";
 import { useActiveThreadCatalog } from "./active-thread-catalog";
+import { createShellUIPersistence } from "./shell-ui-persistence";
 import {
   frame,
   runtimeStatusLabel,
@@ -2002,7 +2003,6 @@ function App() {
   const [ui, setUi] = useState<ShellUI>({ drafts: {}, theme: "system" }),
     uiLoaded = useRef(false),
     uiCurrent = useRef(ui),
-    saveTail = useRef(Promise.resolve()),
     [reviews, setReviews] = useState(false),
     [rightScope, setRightScope] = useState(""),
     [rightNarrowExplicit, setRightNarrowExplicit] = useState(false),
@@ -2081,8 +2081,7 @@ function App() {
     select(key);
   };
   const locks = useRef(new Set<string>()),
-    settingReq = useRef(0),
-    deb = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    settingReq = useRef(0);
   const armed = useRef(new Map<string, string>()),
     queueLocks = useRef(new Set<string>()),
     queueDue = useRef(new Set<string>()),
@@ -2604,26 +2603,21 @@ function App() {
   const deliveryTerminal = useRef(
     new Map<string, { success: boolean; cancelled: boolean }>(),
   );
+  const [uiPersistence] = useState(() =>
+    createShellUIPersistence(
+      () => uiCurrent.current,
+      () => uiLoaded.current,
+      (snapshot) => api.saveUI(snapshot),
+      (error) => fail(apiError(error)),
+    ),
+  );
   const setLocal = (change: (old: ShellUI) => ShellUI) => {
     const u = change(uiCurrent.current);
     uiCurrent.current = u;
     setUi(u);
-    if (!uiLoaded.current) return;
-    clearTimeout(deb.current);
-    deb.current = setTimeout(() => {
-      const state = uiCurrent.current;
-      saveTail.current = saveTail.current
-        .then(() => api.saveUI(state))
-        .catch((e) => fail(apiError(e)));
-    }, 180);
+    uiPersistence.scheduleDraftSave();
   };
-  const persistDelivery = () => {
-    clearTimeout(deb.current);
-    const state = uiCurrent.current;
-    const saved = saveTail.current.then(() => api.saveUI(state));
-    saveTail.current = saved.catch(() => {});
-    return saved;
-  };
+  const persistDelivery = uiPersistence.persistBeforeDelivery;
   useEffect(() => {
     if (!hydrated) return;
     const next =
@@ -3247,16 +3241,8 @@ function App() {
       .finally(() => {
         if (mounted) setHydrated(true);
       });
-    const beforeClose = api.onBeforeClose(() =>
-      uiLoaded.current ? uiCurrent.current : null,
-    );
-    const flush = () => {
-      if (deb.current && uiLoaded.current) {
-        clearTimeout(deb.current);
-        deb.current = undefined;
-        void api.saveUI(uiCurrent.current).catch(() => {});
-      }
-    };
+    const beforeClose = api.onBeforeClose(uiPersistence.snapshotForClose);
+    const flush = uiPersistence.flushOnPageHide;
     window.addEventListener("pagehide", flush);
     return () => {
       mounted = false;

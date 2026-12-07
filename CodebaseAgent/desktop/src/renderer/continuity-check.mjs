@@ -28,6 +28,8 @@ const state = {
   open: [],
   sent: [],
   sentInputIds: [],
+  failNextReservation: false,
+  failedWrites: 0,
 };
 await page.exposeFunction("fixtureProjects", () =>
   state.removed ? [alpha] : projects,
@@ -46,10 +48,19 @@ await page.exposeFunction("loadSaved", () => {
   return state.saved;
 });
 await page.exposeFunction("saveFixture", (ui) => {
+  if (state.failNextReservation && ui.pendingInputs?.[threadKey]?.length) {
+    state.failNextReservation = false;
+    state.failedWrites++;
+    throw Error("synthetic local write failure before delivery");
+  }
   state.saved = ui;
 });
 await page.exposeFunction("recordFixture", (kind, args) => {
   state[kind].push(args);
+});
+await page.exposeFunction("recordSent", (sid, text, inputId) => {
+  state.sent.push([sid, text]);
+  state.sentInputIds.push(inputId);
 });
 await page.addInitScript(
   ({ a, b }) => {
@@ -116,10 +127,8 @@ await page.addInitScript(
           throw Error("thread_already_active");
         return { id: "writer", projectId: project, threadId: id };
       },
-      send: async (sid, text, _skills, _permission, inputId) => {
-        await window.recordFixture("sent", [sid, text]);
-        await window.recordFixture("sentInputIds", inputId);
-      },
+      send: (sid, text, _skills, _permission, inputId) =>
+        window.recordSent(sid, text, inputId),
     };
   },
   { a: alpha.id, b: beta.id },
@@ -160,6 +169,19 @@ try {
   await by("writer-conflict").waitFor();
   assert.equal(await input.inputValue(), draft);
   state.externalWriter = false;
+  state.failNextReservation = true;
+  await by("send").click();
+  await page
+    .getByText("synthetic local write failure before delivery", {
+      exact: false,
+    })
+    .waitFor();
+  assert.equal(state.failedWrites, 1);
+  assert.equal(await input.inputValue(), draft);
+  assert.deepEqual(state.sent, []);
+  console.log(
+    "PASS failed local save restores the draft without a provider send",
+  );
   await by("send").click();
   await waitSave((ui) => !ui.drafts[threadKey]);
   assert.deepEqual(state.open, [
