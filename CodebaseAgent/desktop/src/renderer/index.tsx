@@ -34,7 +34,6 @@ import React, {
 import { createRoot } from "react-dom/client";
 import type {
   Project,
-  Page,
   History,
   Session,
   Settings,
@@ -107,12 +106,8 @@ import { ConversationFindBar } from "./conversation-find";
 import { useTranscriptViewport } from "./transcript-viewport";
 import { UsagePanel } from "./UsagePanel";
 import { ManageSiwcUsage } from "./rich";
-import {
-  appendThreadPages,
-  Epochs,
-  refreshThreadPages,
-  THREAD_PAGE_SIZE,
-} from "./thread-catalog";
+import { Epochs } from "./thread-catalog";
+import { useActiveThreadCatalog } from "./active-thread-catalog";
 import {
   frame,
   runtimeStatusLabel,
@@ -1970,8 +1965,6 @@ function App() {
     [pid, setPid] = useState(""),
     [sel, select] = useState(""),
     [views, setViews] = useState<Record<string, View>>({}),
-    [pages, setPages] = useState<Record<string, Page>>({}),
-    [pendingPages, setPendingPages] = useState<Record<string, boolean>>({}),
     [expandedProjects, setExpandedProjects] = useState<Set<string>>(
       () => new Set(),
     ),
@@ -2057,15 +2050,11 @@ function App() {
     [, revision] = useState(0);
   const removedProjects = useRef(new Set<string>()),
     removing = useRef<string | null>(null),
-    listFlights = useRef(new Set<string>()),
-    catalogEpoch = useRef(new Epochs()),
     stateEpoch = useRef(new Epochs()),
     projectLifecycle = useRef(new Map<string, number>()),
     registryEpoch = useRef(0),
     discovery = useRef<{ at: number; busy: boolean }>({ at: 0, busy: false }),
-    refreshingAt = useRef(new Map<string, number>()),
     archiveJobs = useRef(new Set<string>()),
-    pageRefs = useRef<Record<string, Page>>({}),
     liveSelection = useRef({ pid, sel, settingsRoute, reviews, dlg }),
     observedCatalog = useRef<{
       catalog?: { value: string; confirmed: boolean };
@@ -2106,6 +2095,15 @@ function App() {
     onTerminal = useRef<
       (sid: string, success: boolean, cancelled?: boolean) => void
     >(() => {});
+  const canReadProject = (id: string) =>
+    !removedProjects.current.has(id) && removing.current !== id;
+  const catalog = useActiveThreadCatalog(
+    canReadProject,
+    (id, offset, limit) => api.threads(id, offset, limit, false),
+    (error) => fail(apiError(error)),
+  );
+  const { pages, pendingPages, page, invalidateList, removeActiveRow } =
+    catalog;
   const titleInCatalog = (projectId: string, threadId?: string) =>
     threadId
       ? pages[projectId]?.threads.find((thread) => thread.id === threadId)
@@ -2671,40 +2669,6 @@ function App() {
       return withDraft(old, key, text, skills);
     });
   };
-  const updatePages = (
-    fn: (old: Record<string, Page>) => Record<string, Page>,
-  ) => {
-    const next = fn(pageRefs.current);
-    pageRefs.current = next;
-    setPages(next);
-  };
-  const invalidateList = (id: string) => {
-    catalogEpoch.current.invalidate(id);
-    listFlights.current.delete(id);
-    refreshingAt.current.delete(id);
-    setPendingPages((old) => {
-      const next = { ...old };
-      delete next[id];
-      return next;
-    });
-  };
-  const removeActiveRow = (id: string, tid: string) => {
-    // Invalidate pre-mutation replies before removing the stale row. Keeping
-    // the rest of the page preserves active entries and pagination depth.
-    invalidateList(id);
-    updatePages((old) => {
-      const data = old[id];
-      return data
-        ? {
-            ...old,
-            [id]: {
-              ...data,
-              threads: data.threads.filter((row) => row.id !== tid),
-            },
-          }
-        : old;
-    });
-  };
   const settleSentEdit = async (operation: PendingSentEdit) => {
     setLocal((state) => ({
       ...state,
@@ -2816,49 +2780,10 @@ function App() {
     if (origin)
       void syncCommittedEdit(origin, operation, receipt.sequence, sid);
   };
-  const canReadProject = (id: string) =>
-    !removedProjects.current.has(id) && removing.current !== id;
   const knownLifetime = (id: string) => {
     const value = projectLifecycle.current.get(id) || 0;
     return () =>
       canReadProject(id) && (projectLifecycle.current.get(id) || 0) === value;
-  };
-  // The workbench owns only the active list. SettingsArchives owns its
-  // separately scoped archive query, including paging and invalidation.
-  const page = async (id: string, offset = 0, quiet = false) => {
-    if (!canReadProject(id)) return;
-    const key = id;
-    if (listFlights.current.has(key)) return;
-    const current = catalogEpoch.current.begin(key);
-    const valid = () => current() && canReadProject(id);
-    listFlights.current.add(key);
-    refreshingAt.current.set(key, Date.now());
-    setPendingPages((ps) => ({ ...ps, [key]: true }));
-    try {
-      const read = (cursor: number) =>
-        api.threads(id, cursor, THREAD_PAGE_SIZE, false);
-      const next = offset
-        ? await read(offset)
-        : await refreshThreadPages(
-            pageRefs.current[key]?.threads.length || 0,
-            read,
-            valid,
-          );
-      if (valid() && next) {
-        updatePages((old) => ({
-          ...old,
-          [key]: offset ? appendThreadPages(old[key], next) : next,
-        }));
-        return true;
-      }
-    } catch (e) {
-      if (valid() && !quiet) fail(apiError(e));
-    } finally {
-      if (current()) {
-        listFlights.current.delete(key);
-        setPendingPages((ps) => ({ ...ps, [key]: false }));
-      }
-    }
   };
   const toggleProject = (id: string) => {
     if (!canReadProject(id)) return;
@@ -2885,10 +2810,7 @@ function App() {
     try {
       const archiveState = await api.archiveState(id, tid);
       if (!current() || !valid()) return false;
-      if (
-        archiveState === "archived" &&
-        pageRefs.current[id]?.threads.some((row) => row.id === tid)
-      ) {
+      if (archiveState === "archived" && catalog.findThread(id, tid)) {
         removeActiveRow(id, tid);
         void page(id, 0, true);
       }
@@ -2905,7 +2827,7 @@ function App() {
     }
   };
   const refreshProject = (id: string, force = false) => {
-    const last = refreshingAt.current.get(id) || 0;
+    const last = catalog.lastRefresh(id);
     if (!force && Date.now() - last < 1250) return;
     void page(id);
     const selected = liveSelection.current;
@@ -2973,7 +2895,7 @@ function App() {
       const sameProject = stamp.project === previousProject?.value;
       if (
         !(sameProject && previousProject?.confirmed) &&
-        !listFlights.current.has(key) &&
+        !catalog.isReading(key) &&
         (await page(id, 0, true)) &&
         stillRegistered()
       ) {
@@ -4810,19 +4732,7 @@ function App() {
           ]),
         ),
       );
-      updatePages((ps) =>
-        ps[projectId]
-          ? {
-              ...ps,
-              [projectId]: {
-                ...ps[projectId],
-                threads: ps[projectId].threads.map((t) =>
-                  t.id === tid ? { ...t, title: r.title } : t,
-                ),
-              },
-            }
-          : ps,
-      );
+      catalog.renameThread(projectId, tid, r.title);
       dialog("");
     } catch (e) {
       flagMeta(apiError(e));
@@ -5012,11 +4922,7 @@ function App() {
       recentView.current.delete(id);
       setProjectExpanded(id, false);
       setArchiveFailure((old) => (old?.projectId === id ? null : old));
-      updatePages((old) => {
-        const copy = { ...old };
-        delete copy[id];
-        return copy;
-      });
+      catalog.forgetProject(id);
       setProjects(next);
       if (liveSelection.current.pid === id) {
         setReviews(false);
@@ -5199,9 +5105,7 @@ function App() {
       }
       const known = matching[0];
       if (known?.key === liveSelection.current.sel) return;
-      const activeRow = pageRefs.current[projectId]?.threads.find(
-        (row) => row.id === threadId,
-      );
+      const activeRow = catalog.findThread(projectId, threadId);
       // Normal local history navigation: no resume, approval, or execution.
       void openHistorical(
         project,
