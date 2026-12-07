@@ -1,4 +1,6 @@
 //! Host-prepared user and project guidance, independent of permissions and History.
+pub mod editor;
+
 use crate::RepositoryError;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, Metadata};

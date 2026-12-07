@@ -332,6 +332,38 @@ async fn same_step_retry_freezes_a_but_new_turn_appends_b_then_no_op() {
 }
 
 #[tokio::test]
+async fn desktop_editor_save_reaches_next_turn_in_same_live_thread() {
+    use codebase_agent::{
+        local_data_root::LocalDataRoot,
+        project_instructions::{GlobalInstructionSource, editor},
+    };
+
+    let fixture = RepositoryFixture::new();
+    let home = LocalDataRoot::new(fixture.root.path().join(".cba"));
+    let initial = editor::read(&home).unwrap();
+    let saved = editor::save(&home, &initial.version, RULE_A).unwrap();
+    let peer = Loopback::start(FirstReply::Normal).await;
+    let registry = fixture
+        .registry()
+        .with_global_instruction_source(GlobalInstructionSource::Directory(home.path().to_owned()))
+        .unwrap();
+    let mut agent = fixture.agent_with(&peer, "live", registry);
+    agent.run_turn("First synthetic task.").await.unwrap();
+    editor::save(&home, &saved.version, RULE_B).unwrap();
+    agent.run_turn("After saving.").await.unwrap();
+    agent.run_turn("Without another edit.").await.unwrap();
+
+    let requests = peer.requests();
+    assert_eq!(requests.len(), 3);
+    assert_rule_user_item(input(&requests[0]), RULE_A);
+    let first_tail = assert_extends(&requests[0], &requests[1]);
+    assert_rule_user_item(&input(&requests[1])[first_tail..], RULE_B);
+    let second_tail = assert_extends(&requests[1], &requests[2]);
+    assert_eq!(marker_count(&input(&requests[2])[second_tail..], RULE_B), 0);
+    fixture.assert_unpersisted();
+}
+
+#[tokio::test]
 async fn cold_reopen_recovers_single_a_but_never_resends_an_unrecoverable_b() {
     let fixture = RepositoryFixture::new();
     fs::write(fixture.rules(), RULE_A).unwrap();

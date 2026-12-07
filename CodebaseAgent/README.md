@@ -83,6 +83,8 @@ CodebaseAgent/
 
 当前保留两条主要路径：离线确定性验证用于检查 Harness 行为，托管 TUI 用于绑定真实仓库进行交互和压力测试。普通启动与显式 `tui` 共用受管界面；早期 `ask`、`trace` 已退役。需要按ID恢复对话、Thread文件检查或显式checkpoint时，从[CLI Views Capability](docs/capabilities/cli-views.md)查找相应操作入口。
 
+桌面可在「设置 → 工作区与目录 → 全局 AGENTS.md」保存本机全局规则；已有会话下一轮读取，不改变正在运行的一轮。
+
 规则按“CBA全局 → 项目根到有效工作目录”的顺序加载。全局目录默认为用户主目录下的`~/.cba`；项目默认从绑定工作区根向上寻找最近的`.git`标记，没有标记时只检查绑定根。每目录优先`AGENTS.override.md`，其次`AGENTS.md`；项目空override不会再加载同目录默认文件，全局空override则可回退。发现上层规则不扩大工作区写权限，某条Shell命令的`cwd`或`cd`也不改变会话规则范围。
 
 用户级配置可通过 `project_instructions.root_markers` 定义项目规则发现根标记（默认 `[".git"]`，显式列表替换默认，空列表只检查绑定工作区根），通过 `project_instructions.fallback_filenames` 定义标准规则文件之后的备用名称（默认空）。每目录只选 `AGENTS.override.md`、`AGENTS.md`、备用列表中的首个普通文件，空文件也遮蔽后续候选；全局规则仍只使用两种标准名。名称只允许简单文件名，配置错误明确失败；发现根不扩大工具权限。示例见 [config.example.json](config.example.json)，完整边界见[项目规则契约](docs/contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)。新Session捕获当前配置，子Agent继承父方已应用的发现策略。

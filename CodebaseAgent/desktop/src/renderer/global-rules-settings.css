@@ -1,0 +1,97 @@
+.cba-global-rules .cba-global-rules-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 14px 16px;
+}
+
+.cba-global-rules .cba-global-rules-editor label {
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.cba-global-rules .cba-settings-path {
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cba-global-rules textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 13rem;
+  max-height: 70vh;
+  resize: vertical;
+  padding: 12px;
+  font: var(--code-size, 12px) / 1.6 var(--mono, monospace);
+  tab-size: 4;
+  color: var(--settings-row-ink);
+  background: var(--settings-control-fill);
+  border: 1px solid var(--settings-row-line);
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+}
+
+.cba-global-rules textarea:focus-visible {
+  border-color: var(--accent-ring);
+  outline: 1px solid var(--accent-ring);
+}
+
+.cba-global-rules .cba-global-rules-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap-reverse;
+  gap: 6px 12px;
+  min-height: 32px;
+}
+
+.cba-global-rules .cba-global-rules-status {
+  flex: 1 1 content;
+  margin: 0;
+  color: var(--settings-row-muted);
+  font-size: 12px;
+}
+
+.cba-global-rules .cba-global-rules-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+.cba-settings-page .cba-global-rules .cba-global-rules-save:not(:disabled) {
+  color: var(--settings-page-fill);
+  background: var(--settings-row-ink);
+}
+
+.cba-settings-page
+  .cba-global-rules
+  .cba-global-rules-save:hover:not(:disabled) {
+  opacity: 0.86;
+}
+
+.cba-global-rules .cba-global-rules-feedback {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--settings-divider);
+  font-size: 13px;
+}
+
+.cba-settings-page
+  .cba-global-rules
+  .cba-global-rules-feedback
+  .cba-settings-error {
+  margin: 0;
+  color: var(--intent-danger);
+}
+
+.cba-global-rules pre {
+  max-height: 16rem;
+  overflow: auto;
+  font: var(--code-size, 12px) / 1.6 var(--mono, monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
