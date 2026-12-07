@@ -1,17 +1,24 @@
 //! Vertex exposes two different sources through the same catalog job. The Key
-//! route has no published list method; the ADC route lists publisher models,
-//! not the project's registered/deployed Models or all entitled models.
+//! route has no Google-side list method, so it queries the public models.dev
+//! `google-vertex` catalog (without sending the user's API key). The ADC route
+//! lists live publisher models from Google Cloud directly.
 
 use super::{CatalogModel, CatalogScope, RequestFailure, fetch_google_pages, parse};
 use crate::model_facts::{Evidence, EvidenceOrigin, Support};
 use codebase_agent::{
-    VertexAdcCredentials,
+    ModelErrorKind, ModelFailureFacts, ModelTransportKind, VertexAdcCredentials,
     i18n::{Text, messages},
 };
+use flate2::read::GzDecoder;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::io::Read;
+use std::time::Duration;
 
 const RESOURCE_PREFIX: &str = "publishers/google/models/";
+const MODELS_DEV_CATALOG_URL: &str = "https://models.dev/api.json";
+const MAX_MODELS_DEV_COMPRESSED_BYTES: usize = 16 * 1024 * 1024;
+const MAX_MODELS_DEV_JSON_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(Deserialize)]
 struct Reference {
@@ -242,11 +249,199 @@ fn publisher_members(body: &Value) -> Result<Vec<&str>, Text> {
     Ok(result)
 }
 
-pub(super) async fn fetch(scope: &CatalogScope) -> Result<Vec<CatalogModel>, RequestFailure> {
-    let source = Reference::bundled()?;
-    let Some((route, fingerprint)) = &scope.vertex else {
-        return Ok(source.models("global", None)?);
+fn parse_models_dev_vertex(body: &Value) -> Result<Vec<CatalogModel>, Text> {
+    let provider = body
+        .get("google-vertex")
+        .and_then(Value::as_object)
+        .ok_or_else(messages::catalog_missing_models)?;
+    let raw_models = provider
+        .get("models")
+        .ok_or_else(messages::catalog_missing_models)?;
+    let mut entries: Vec<(&str, &Value)> = Vec::new();
+    match raw_models {
+        Value::Object(map) => {
+            if map.len() > 10000 {
+                return Err(messages::catalog_too_many().into());
+            }
+            for (key, value) in map {
+                let id = value["id"].as_str().unwrap_or(key.as_str());
+                entries.push((id, value));
+            }
+        }
+        Value::Array(list) => {
+            if list.len() > 10000 {
+                return Err(messages::catalog_too_many().into());
+            }
+            for value in list {
+                let Some(id) = value["id"].as_str() else {
+                    continue;
+                };
+                entries.push((id, value));
+            }
+        }
+        _ => return Err(messages::catalog_missing_models().into()),
+    }
+
+    let mut seen = std::collections::HashSet::new();
+    let mut items = Vec::new();
+    for (id, entry) in entries {
+        if !crate::app_config::valid_google_resource(id) || !is_vertex_generative_gemini(id) {
+            continue;
+        }
+        if entry["status"].as_str() == Some("deprecated") {
+            continue;
+        }
+        if entry["tool_call"].as_bool() == Some(false) {
+            continue;
+        }
+        if let Some(inputs) = entry["modalities"]["input"].as_array()
+            && !inputs.iter().any(|m| m.as_str() == Some("text"))
+        {
+            continue;
+        }
+        if let Some(outputs) = entry["modalities"]["output"].as_array()
+            && !outputs.iter().any(|m| m.as_str() == Some("text"))
+        {
+            continue;
+        }
+        if !seen.insert(id) {
+            continue;
+        }
+        let display_name = entry["name"]
+            .as_str()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| format_gemini_display_name(id));
+        let mut row = json!({
+            "id": id,
+            "display_name": display_name,
+        });
+        if let Some(context) = entry["limit"]["context"].as_u64().filter(|&n| n > 0) {
+            row["context_window_tokens"] = json!(context);
+        }
+        if let Some(output) = entry["limit"]["output"].as_u64().filter(|&n| n > 0) {
+            row["max_output_tokens"] = json!(output);
+        }
+        items.push(row);
+    }
+
+    let mut models = parse(&json!({"data": items}))?;
+    let origin = EvidenceOrigin::Catalog {
+        path: "/google-vertex/models".into(),
+        valid: true,
     };
+    for model in &mut models {
+        model.membership_origin = Some(origin.clone());
+        if model.context.is_some() {
+            model.context_source = "/google-vertex/models/*/limit/context".into();
+        }
+        if model.output.is_some() {
+            model.output_source = "/google-vertex/models/*/limit/output".into();
+        }
+        for field in [
+            &mut model.metadata.gemini,
+            &mut model.metadata.text_input,
+            &mut model.metadata.text_output,
+            &mut model.metadata.tools,
+        ] {
+            *field = Evidence::new(Support::Supported, "models.dev google-vertex")
+                .with_origin(origin.clone());
+        }
+    }
+    Ok(models)
+}
+
+async fn fetch_models_dev_vertex(url: &str) -> Result<Vec<CatalogModel>, RequestFailure> {
+    let parsed = reqwest::Url::parse(url).map_err(|_| messages::catalog_invalid_url())?;
+    let mut builder = codebase_agent::http_client_builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(5))
+        .read_timeout(Duration::from_secs(15));
+    if matches!(
+        parsed.host_str(),
+        Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
+    ) {
+        builder = builder.no_proxy();
+    }
+    let client = builder
+        .build()
+        .map_err(|_| messages::catalog_http_initialization())?;
+    let mut response = client
+        .get(parsed)
+        .header(reqwest::header::ACCEPT, "application/json")
+        .header(reqwest::header::ACCEPT_ENCODING, "gzip")
+        .send()
+        .await
+        .map_err(|error| {
+            RequestFailure::model(
+                "Vertex model catalog could not be read from models.dev; existing models are retained",
+                ModelErrorKind::Unavailable,
+                Some(ModelFailureFacts::Transport(
+                    ModelTransportKind::from_reqwest(&error),
+                )),
+            )
+        })?;
+    if !response.status().is_success() {
+        let status = response.status().as_u16();
+        let kind = match status {
+            429 => ModelErrorKind::RateLimited,
+            400..=499 => ModelErrorKind::RequestRejected,
+            _ => ModelErrorKind::Unavailable,
+        };
+        return Err(RequestFailure::model(
+            "Vertex model catalog request to models.dev failed; existing models are retained",
+            kind,
+            Some(ModelFailureFacts::HttpStatus(status)),
+        ));
+    }
+    let is_gzip = response
+        .headers()
+        .get(reqwest::header::CONTENT_ENCODING)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.eq_ignore_ascii_case("gzip"));
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| {
+        RequestFailure::new(
+            "Vertex model catalog could not be read from models.dev",
+            "model_access_network",
+        )
+    })? {
+        if bytes.len() + chunk.len() > MAX_MODELS_DEV_COMPRESSED_BYTES {
+            return Err(messages::catalog_too_many().into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let json_bytes = if is_gzip {
+        let mut decoder = GzDecoder::new(bytes.as_slice()).take(MAX_MODELS_DEV_JSON_BYTES + 1);
+        let mut decoded = Vec::new();
+        decoder.read_to_end(&mut decoded).map_err(|_| {
+            RequestFailure::new(
+                "Vertex model catalog response from models.dev could not be decoded",
+                "model_access_invalid_response",
+            )
+        })?;
+        if decoded.len() as u64 > MAX_MODELS_DEV_JSON_BYTES {
+            return Err(messages::catalog_too_many().into());
+        }
+        decoded
+    } else {
+        bytes
+    };
+    let body: Value = serde_json::from_slice(&json_bytes).map_err(|_| {
+        RequestFailure::new(
+            "Vertex model catalog from models.dev is invalid JSON",
+            "model_access_invalid_response",
+        )
+    })?;
+    parse_models_dev_vertex(&body).map_err(RequestFailure::from)
+}
+
+pub(super) async fn fetch(scope: &CatalogScope) -> Result<Vec<CatalogModel>, RequestFailure> {
+    let Some((route, fingerprint)) = &scope.vertex else {
+        return fetch_models_dev_vertex(MODELS_DEV_CATALOG_URL).await;
+    };
+    let source = Reference::bundled()?;
     let failure = |error: codebase_agent::VertexAdcError| {
         let error = error.into_model_error();
         RequestFailure::model(
@@ -415,5 +610,90 @@ mod tests {
             }
             worker.join().unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn vertex_key_catalog_fetches_models_dev_gzip_filters_non_gemini_and_deprecated() {
+        use flate2::{Compression, write::GzEncoder};
+        use std::io::{Read, Write};
+
+        let payload = json!({
+            "openai": { "id": "openai", "models": { "gpt-6": { "id": "gpt-6", "name": "GPT-6" } } },
+            "google-vertex": {
+                "id": "google-vertex",
+                "models": {
+                    "gemini-4-neon": {
+                        "id": "gemini-4-neon",
+                        "name": "Gemini 4 Neon",
+                        "tool_call": true,
+                        "modalities": { "input": ["text", "image"], "output": ["text"] },
+                        "limit": { "context": 1048576, "output": 65536 }
+                    },
+                    "gemini-3.8-flash": {
+                        "id": "gemini-3.8-flash",
+                        "name": "Gemini 3.8 Flash",
+                        "tool_call": true,
+                        "modalities": { "input": ["text"], "output": ["text"] },
+                        "limit": { "context": 1048576, "output": 65536 }
+                    },
+                    "gemini-2.5-pro": {
+                        "id": "gemini-2.5-pro",
+                        "name": "Gemini 2.5 Pro",
+                        "status": "deprecated",
+                        "tool_call": true,
+                        "modalities": { "input": ["text"], "output": ["text"] }
+                    },
+                    "claude-opus-5": {
+                        "id": "claude-opus-5",
+                        "name": "Claude Opus 5",
+                        "tool_call": true,
+                        "modalities": { "input": ["text"], "output": ["text"] }
+                    },
+                    "gemini-embedding-2": {
+                        "id": "gemini-embedding-2",
+                        "name": "Gemini Embedding 2",
+                        "tool_call": false,
+                        "modalities": { "input": ["text"], "output": ["embedding"] }
+                    }
+                }
+            }
+        });
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(payload.to_string().as_bytes()).unwrap();
+        let compressed = encoder.finish().unwrap();
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}/api.json", listener.local_addr().unwrap());
+        let worker = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+                .unwrap();
+            let mut bytes = [0; 4096];
+            let n = stream.read(&mut bytes).unwrap();
+            let request = String::from_utf8_lossy(&bytes[..n]).to_ascii_lowercase();
+            assert!(request.starts_with("get /api.json"));
+            assert!(!request.contains("x-goog-api-key"));
+            assert!(!request.contains("authorization:"));
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                compressed.len()
+            )
+            .unwrap();
+            stream.write_all(&compressed).unwrap();
+        });
+
+        let models = fetch_models_dev_vertex(&endpoint).await.unwrap();
+        worker.join().unwrap();
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, vec!["gemini-4-neon", "gemini-3.8-flash"]);
+        assert_eq!(models[0].label, "Gemini 4 Neon");
+        assert_eq!(models[0].context, Some(1_048_576));
+        assert_eq!(models[0].output, Some(65_536));
+        assert!(matches!(
+            models[0].membership_origin,
+            Some(EvidenceOrigin::Catalog { .. })
+        ));
     }
 }

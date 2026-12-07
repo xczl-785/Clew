@@ -3025,7 +3025,7 @@ fn google_service_save_and_picker_are_local_like_other_sdk_services() {
             "google_vertex",
             json!({"kind":"environment","variable":"CBA_VERTEX_CHOICE_KEY"}),
             None,
-            "bundled_reference",
+            "models_dev",
         ),
         (
             "google_vertex",

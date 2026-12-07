@@ -248,7 +248,7 @@ fn snapshot(store: &ConfigStore, state: &ConfigSnapshot) -> Reply {
                 "catalogAvailable":safe_endpoint,
                 "catalogSource":match (service.backend, &service.auth) {
                     (ServiceBackend::GoogleVertex, Authentication::GoogleAdc) => "vertex_publisher",
-                    (ServiceBackend::GoogleVertex, _) => "bundled_reference",
+                    (ServiceBackend::GoogleVertex, _) => "models_dev",
                     (ServiceBackend::GlmSdk, _)
                         if crate::access_diagnostics::AccessContext::new(
                             service.backend,
@@ -261,6 +261,8 @@ fn snapshot(store: &ConfigStore, state: &ConfigSnapshot) -> Reply {
                 },
                 "catalogEndpoint":service.vertex.as_ref()
                     .and_then(|route| codebase_agent::vertex_publisher_catalog_endpoint(&route.project, &route.location))
+                    .or_else(|| (service.backend == ServiceBackend::GoogleVertex)
+                        .then(|| "https://models.dev/api.json".to_owned()))
                     .or_else(|| (service.backend == ServiceBackend::GeminiDeveloper)
                         .then(|| "https://generativelanguage.googleapis.com/v1beta/models".to_owned())),
                 "visible":service.visible,
