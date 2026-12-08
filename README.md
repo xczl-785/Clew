@@ -13,6 +13,8 @@ Rust 核心控制面 · TUI 与 Desktop 双端独立分发 · 全部数据留在
 [![Desktop](https://img.shields.io/badge/Desktop-Electron%20%2B%20React-2F3241?style=flat-square&logo=electron)](desktop/README.md)
 [![Platform](https://img.shields.io/badge/Release-Windows%20%7C%20macOS-4B5563?style=flat-square)](#安装与更新)
 
+**中文** · [English](README.en.md)
+
 [安装与更新](#安装与更新) · [核心能力](#核心能力) · [快速上手](#快速上手) · [平台与边界](#平台与边界) · [从源码开发](#从源码开发)
 
 </div>
