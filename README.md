@@ -1,6 +1,30 @@
 # Clew
 
-Clew（Clew）是一个面向任意本地代码库、用于个人本地日常开发的通用编码 Agent。核心 Agent Harness 使用 Rust 实现，**Desktop（Electron/React）与 TUI 不分主副，同为本地 Rust `app-server` 控制面的表现层**，共享配置、凭据、会话历史、工具执行域与权限语义。
+Clew 是一个面向任意本地代码库、用于个人本地日常开发的通用编码 Agent。核心 Agent Harness 使用 Rust 实现，**Clew Desktop（Electron/React）与 TUI 不分主副，同为本地 Rust `app-server` 控制面的表现层**，共享配置、凭据、会话历史、工具执行域与权限语义。
+
+## 安装与更新（TUI / Desktop 分离分发）
+
+**安装或更新 Clew TUI**（无需 Rust 环境，重复执行即可更新到最新版本）：
+
+Windows PowerShell：
+
+```powershell
+irm https://raw.githubusercontent.com/xczl-785/Clew/master/scripts/install.ps1 | iex
+```
+
+macOS：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/xczl-785/Clew/master/scripts/install.sh | bash
+```
+
+本地从源码打包独立 TUI 压缩包（产物输出至 `dist/`，可用 `scripts/install.ps1 -Archive <zip>` 离线安装）：
+- Windows：双击 [package-clew-tui.cmd](package-clew-tui.cmd) 或运行 `powershell -File scripts/package-tui.ps1 -AlsoLatestAlias`
+- macOS：运行 [package-clew-tui.command](package-clew-tui.command) 或 `bash scripts/package-tui.sh --also-latest-alias`
+
+本地打包 **Clew Desktop** 桌面端安装包：
+- Windows：双击 [package-clew-desktop.cmd](package-clew-desktop.cmd)（产物位于 `desktop/release/`）
+- macOS：运行 [package-clew-desktop.command](package-clew-desktop.command)（产物位于 `desktop/release/`）
 
 它在绑定工作区内理解代码、修改文件、执行适当检查并解释结果；分析或问答按用户要求完成，明确要求暂不修改时遵守该范围。工具调用受宿主权限约束，并保留可审计的执行事实。长期只面向个人本地使用，不建设服务端或云端多租户。
 
@@ -19,7 +43,7 @@ Clew（Clew）是一个面向任意本地代码库、用于个人本地日常开
 - 搜索公开资料和阅读网页：使用[网页检索工具](docs/capabilities/web-retrieval.md)，需宿主network=allow。完整正文仅在Session内存，重开或淘汰后引用失效；摘录与来源仍保存在对话中。
 - 使用多文件补丁、查看Turn差异：[编辑能力](docs/capabilities/coding-edits.md)；真实模型体验见[编码检查指南](docs/guides/coding-edits-testing.md)。
 - 调整默认编码指引：[系统提示词](src/prompts/coding.md)；与压缩提示词一样编译时嵌入，修改后需重新构建安装。任务范围与交付要求见[默认编码行为契约](docs/contracts/BEHAVIOR_CONTRACT.md#default-coding-behavior)。
-- 使用全局与项目规则：支持CBA用户目录规则、项目祖先目录链和`AGENTS.override.md`；来源、预算、作用域与生效时机见[项目规则契约](docs/contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)。
+- 使用全局与项目规则：支持 Clew 用户目录规则、项目祖先目录链和`AGENTS.override.md`；来源、预算、作用域与生效时机见[项目规则契约](docs/contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)。
 - 在输入中指定文件或目录：键入`@`及路径片段，上／下选择、Tab或Enter确认；选中后插入可编辑的相对路径文字，不自动附加文件正文。运行中可使用已取得候选缓存，新扫描在Turn空闲时执行；完整边界见[文件路径引用](docs/contracts/FILE_REFERENCES_CONTRACT.md)，实现与回归入口见[TUI能力](docs/capabilities/tui-conversation.md#文件路径引用)。
 - 切换界面语言、维护翻译或新增语言：[国际化](docs/capabilities/internationalization.md)。
 - 复跑超大历史恢复与绘制测量：[TUI 性能基准](docs/guides/tui-performance.md)。
