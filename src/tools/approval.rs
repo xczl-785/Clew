@@ -605,6 +605,20 @@ impl ToolRegistry {
         }
     }
 
+    pub(super) fn invalid_patch_arguments(
+        &self,
+        name: &str,
+        arguments: &str,
+    ) -> Option<ToolResult> {
+        if self.editing.is_none() || name != "apply_patch" {
+            return None;
+        }
+        // Permission metadata still belongs to admission. Only a valid envelope
+        // may produce this pure syntax failure; it cannot perform filesystem I/O.
+        let request = request(arguments).ok()?;
+        editing::validate_patch_arguments(&request.clean.to_string()).err()
+    }
+
     pub(super) fn invalid_web_arguments(
         &self,
         name: &str,
@@ -624,9 +638,11 @@ impl ToolRegistry {
         cancellation: TurnCancellation,
     ) -> Option<ToolAuthorizationFuture> {
         let session = self.approvals.clone()?;
-        // Web syntax errors are local ToolResults, not requests for authority.
-        // The matching unapproved worker can only return InvalidArguments.
-        if self.invalid_web_arguments(name, arguments).is_some() {
+        // Syntax errors are local ToolResults, not requests for authority.
+        // The matching unapproved worker can only return the validation error.
+        if self.invalid_web_arguments(name, arguments).is_some()
+            || self.invalid_patch_arguments(name, arguments).is_some()
+        {
             return None;
         }
         let (mode, version) = session.broker().mode_snapshot();

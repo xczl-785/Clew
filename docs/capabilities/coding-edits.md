@@ -38,6 +38,7 @@ Turn差异只跟踪确认的patch delta；不精确结果、累计预算耗尽�
 
 | 变更主题 | 相关检查 |
 | --- | --- |
+| 补丁格式错误与审批分类 | [editing_tests.rs](../../src/tools/editing_tests.rs)：`malformed_patch_reports_parse_reason_before_approval_and_can_be_corrected`，覆盖 Ask/Auto/Full Access 的具体解析错误、无写入及纠正后继续执行；结果语义见[编辑契约](../contracts/EDITING_CONTRACT.md#结果部分失败与容量) |
 | 工具注册、宿主显式启用及权限 | [coding_tools.rs](../../tests/coding_tools.rs)：`defaults_remain_readonly_and_editing_requires_explicit_host_opt_in`、`readonly_target_rejects_all_files_before_any_write_and_cancelled_job_does_not_start` |
 | 多文件、用户修改、操作预拒绝和部分失败 | 同文件：`multi_file_patch_preserves_user_changes_and_exposes_actual_diff`、`outside_source_or_move_target_rejects_the_whole_patch_before_writing`、`later_conflict_keeps_completed_file_and_turn_diff_cancels_reverted_changes` |
 | 删除、移动、覆盖及别名保护 | 同文件：`delete_and_move_report_actual_changes_and_preserve_overwritten_target_in_diff`、`added_then_moved_then_deleted_file_leaves_no_turn_diff`、`delete_and_move_require_source_and_destination_permissions_before_any_write`、`move_with_delete_locked_source_keeps_written_target_and_reports_precise_partial_failure`、`failed_delete_preserves_completed_prefix_and_never_removes_a_directory_tree`及两个`move_to_*`别名测试 |

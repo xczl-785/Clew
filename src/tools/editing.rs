@@ -192,7 +192,7 @@ pub(super) fn specifications() -> Vec<ToolSpec> {
     vec![
         ToolSpec::new(
             "apply_patch",
-            "Apply a standard *** Begin Patch / *** End Patch patch to repository UTF-8 text files. Supports Add File, Update File, Delete File and Update with Move to, including multiple files per call. Moves require distinct source and destination files; same-file aliases and case-only renames are rejected. A move can overwrite an existing target and can partially fail after writing the target. Context matching follows the patch format; reread on conflict. Paths must be relative to this call's cwd, which defaults to the session workspace. Files and patch input are limited to 1 MiB. Results report actual changes and partial failures; failure or cancellation does not undo edits. Turn diff excludes shell and external changes.",
+            "Apply a standard *** Begin Patch / *** End Patch patch to repository UTF-8 text files. Supports Add File, Update File, Delete File and Update with Move to, including multiple files per call. Every Add File content line, including blank lines, must start with +. Moves require distinct source and destination files; same-file aliases and case-only renames are rejected. A move can overwrite an existing target and can partially fail after writing the target. Context matching follows the patch format; reread on conflict. Paths must be relative to this call's cwd, which defaults to the session workspace. Files and patch input are limited to 1 MiB. Results report actual changes and partial failures; failure or cancellation does not undo edits. Turn diff excludes shell and external changes.",
             json!({"type":"object","properties":{"cwd":tool_cwd_schema(),"patch":{"type":"string","description":"Complete apply_patch text, including Begin Patch and End Patch markers."}},"required":["patch"],"additionalProperties":false}),
         ),
         ToolSpec::new(
@@ -203,6 +203,35 @@ pub(super) fn specifications() -> Vec<ToolSpec> {
     ]
 }
 
+/// Pure input validation shared by approval preflight and the editing worker.
+pub(super) fn validate_patch_arguments(
+    arguments: &str,
+) -> Result<(PatchArguments, Vec<Hunk>), ToolResult> {
+    let args: PatchArguments = match parse_arguments(arguments) {
+        Ok(args) => args,
+        Err(error) => return Err(error),
+    };
+    if args.patch.len() > MAXIMUM_PATCH_BYTES {
+        return Err(failure("PatchTooLarge", "patch input exceeds 1 MiB"));
+    }
+    let parsed = match coding_patch::parse_patch(&args.patch) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            return Err(failure(
+                "InvalidPatch",
+                &truncate_utf8(&error.to_string(), 1024),
+            ));
+        }
+    };
+    if parsed.hunks.is_empty() || parsed.workdir.is_some() || parsed.environment_id.is_some() {
+        return Err(failure(
+            "InvalidPatch",
+            "patch must contain local repository file operations without environment or cwd overrides",
+        ));
+    }
+    Ok((args, parsed.hunks))
+}
+
 fn apply_patch(
     repository: RepositoryAccess,
     approved_cwd: Option<PathBuf>,
@@ -211,23 +240,10 @@ fn apply_patch(
     arguments: &str,
     cancellation: TurnCancellation,
 ) -> ToolResult {
-    let args: PatchArguments = match parse_arguments(arguments) {
-        Ok(args) => args,
+    let (args, hunks) = match validate_patch_arguments(arguments) {
+        Ok(parsed) => parsed,
         Err(error) => return error,
     };
-    if args.patch.len() > MAXIMUM_PATCH_BYTES {
-        return failure("PatchTooLarge", "patch input exceeds 1 MiB");
-    }
-    let parsed = match coding_patch::parse_patch(&args.patch) {
-        Ok(parsed) => parsed,
-        Err(error) => return failure("InvalidPatch", &truncate_utf8(&error.to_string(), 1024)),
-    };
-    if parsed.hunks.is_empty() || parsed.workdir.is_some() || parsed.environment_id.is_some() {
-        return failure(
-            "InvalidPatch",
-            "patch must contain local repository file operations without environment or cwd overrides",
-        );
-    }
     let repository = match repository.for_tool_cwd(args.cwd.as_deref()) {
         Ok(repository) => repository,
         Err(error) => return repository_failure(error),
@@ -246,7 +262,7 @@ fn apply_patch(
         Ok(access) => access,
         Err(error) => return repository_failure(error),
     };
-    for hunk in &parsed.hunks {
+    for hunk in &hunks {
         if let Err(error) = access.validate_write(hunk.path()) {
             return repository_failure(error);
         }
@@ -280,7 +296,7 @@ fn apply_patch(
     };
     let mut delta = AppliedPatchDelta::default();
     let mut error = None;
-    for hunk in &parsed.hunks {
+    for hunk in &hunks {
         // Earlier hunks can create a source or destination alias. Recheck before
         // the engine writes the destination, while preserving the prior prefix.
         if let Hunk::UpdateFile {

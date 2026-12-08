@@ -180,3 +180,78 @@ fn patch_model_receipt_preserves_the_bound_errors_and_unknown_without_diff_fragm
     assert_eq!(receipt["net_change"], "unknown");
     assert!(receipt["paths"].as_array().unwrap().len() < 90);
 }
+
+#[tokio::test]
+async fn malformed_patch_reports_parse_reason_before_approval_and_can_be_corrected() {
+    use crate::approvals::{ApprovalBroker, ApprovalMode};
+    use serde_json::{Value, json};
+
+    let malformed = "*** Begin Patch\n*** Add File: marker.txt\nmissing plus\n*** End Patch";
+    let reason = coding_patch::parse_patch(malformed)
+        .unwrap_err()
+        .to_string();
+    for mode in [
+        ApprovalMode::Ask,
+        ApprovalMode::Auto,
+        ApprovalMode::FullAccess,
+    ] {
+        let f = Fixture::new();
+        let binding = RepositoryBinding::new(f.0.join("repo")).unwrap();
+        let permissions = PermissionSettings {
+            include_temp: false,
+            ..Default::default()
+        }
+        .resolve(binding.root(), &[])
+        .unwrap();
+        let broker = ApprovalBroker::new(mode, 8);
+        let registry = ToolRegistry::new(binding.clone())
+            .with_permissions(permissions)
+            .unwrap()
+            .with_file_editing()
+            .with_approvals(broker.session("thread", "session"));
+        let patch_call = |id: &str, patch: &str| {
+            ModelResponse::tool_call(ToolCallIntent::new(
+                ProviderCallId::new(id),
+                "apply_patch",
+                json!({"patch":patch}).to_string(),
+            ))
+        };
+        let model = ModelScript(VecDeque::from([
+            patch_call("bad", malformed),
+            patch_call(
+                "good",
+                "*** Begin Patch\n*** Add File: corrected.txt\n+written\n*** End Patch",
+            ),
+            ModelResponse::final_text("done"),
+        ]));
+        let mut agent = Agent::with_tool_executor(
+            model,
+            registry,
+            AgentLimits::new(1, 2 * 1024 * 1024).unwrap(),
+            SessionIdentity::new("thread", "session").unwrap(),
+        );
+        agent.run_turn("write file").await.unwrap();
+        let (_, _, history) = agent.into_parts();
+        let outputs: Vec<_> = history
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                HistoryEntry::FunctionCallOutput(output) => Some(output),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(outputs.len(), 2);
+        assert!(outputs[0].is_error());
+        let error: Value = serde_json::from_str(outputs[0].content()).unwrap();
+        assert_eq!(error["error"]["code"], "InvalidPatch", "{mode:?}: {error}");
+        assert_eq!(error["error"]["message"], reason);
+        assert!(outputs[0].approval().is_none());
+        assert!(!binding.root().join("marker.txt").exists());
+        assert!(!outputs[1].is_error(), "{}", outputs[1].content());
+        assert_eq!(
+            std::fs::read_to_string(binding.root().join("corrected.txt")).unwrap(),
+            "written\n"
+        );
+        assert!(broker.pending().is_empty());
+    }
+}

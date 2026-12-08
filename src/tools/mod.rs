@@ -1367,6 +1367,9 @@ impl ToolExecutor for ToolRegistry {
         context: ToolCallContext<'_>,
     ) -> ToolJob {
         if self.approvals.is_some() {
+            if let Some(error) = self.invalid_patch_arguments(tool_name, arguments) {
+                return Box::new(move |_| error);
+            }
             if let Some(message) = self.invalid_web_arguments(tool_name, arguments) {
                 return Box::new(move |_| web::invalid(message));
             }
