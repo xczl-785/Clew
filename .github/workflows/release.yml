@@ -1,4 +1,4 @@
-name: Release Clew TUI
+name: Release Clew
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.1.0)"
+        description: "Release tag (e.g. v0.1.2)"
         required: true
         type: string
 
@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 jobs:
-  build-tui:
+  build-release:
     strategy:
       fail-fast: false
       matrix:
@@ -36,6 +36,13 @@ jobs:
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: desktop/package-lock.json
 
       - name: Determine release version
         id: ver
@@ -61,14 +68,57 @@ jobs:
         run: |
           bash scripts/package-tui.sh --version "${{ steps.ver.outputs.version }}" --also-latest-alias
 
+      - name: Install Desktop dependencies
+        working-directory: desktop
+        shell: bash
+        run: npm ci
+
+      - name: Package Desktop (Windows)
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        shell: pwsh
+        run: |
+          npm.cmd run package:win
+          $installer = Get-ChildItem -LiteralPath release -Filter 'Clew-Desktop-Setup-*.exe' -File | Select-Object -First 1
+          if (-not $installer) { throw 'Windows Desktop installer not found in desktop/release.' }
+          $dest = Join-Path (Resolve-Path ..\dist) $installer.Name
+          Copy-Item -LiteralPath $installer.FullName -Destination $dest -Force
+          $sha256 = [Security.Cryptography.SHA256]::Create()
+          try {
+            $stream = [IO.File]::OpenRead($dest)
+            try {
+              $hash = ([BitConverter]::ToString($sha256.ComputeHash($stream)) -replace '-', '').ToLowerInvariant()
+            } finally { $stream.Dispose() }
+          } finally { $sha256.Dispose() }
+          [IO.File]::WriteAllText("$dest.sha256", "$hash  $($installer.Name)`n", [Text.UTF8Encoding]::new($false))
+
+      - name: Package Desktop (macOS)
+        if: runner.os == 'macOS'
+        working-directory: desktop
+        shell: bash
+        run: |
+          npm run package:mac
+          shopt -s nullglob
+          zips=(release/Clew-Desktop-*.zip)
+          if [[ "${#zips[@]}" -eq 0 ]]; then
+            echo "macOS Desktop zip not found in desktop/release." >&2
+            exit 1
+          fi
+          for f in "${zips[@]}"; do
+            name="$(basename "$f")"
+            cp -f "$f" "../dist/$name"
+            hash="$(shasum -a 256 "../dist/$name" | awk '{print $1}')"
+            printf '%s  %s\n' "$hash" "$name" > "../dist/${name}.sha256"
+          done
+
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: clew-tui-${{ matrix.platform }}
+          name: clew-${{ matrix.platform }}
           path: dist/*
 
   publish-release:
-    needs: build-tui
+    needs: build-release
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
