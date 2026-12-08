@@ -526,9 +526,7 @@ export function SettingsPane({
                     input="settings-background-notifications"
                     description={
                       <span id="settings-notification-description">
-                        {tr(
-                          "窗口未获焦时提醒回合完成或待审批。通知只显示提醒类型，可能被系统屏蔽；关闭应用后不在后台继续运行。",
-                        )}
+                        {tr("应用在后台时，提醒回合完成或待审批。")}
                       </span>
                     }
                   >
@@ -655,9 +653,7 @@ export function SettingsPane({
                   <SettingRow
                     title={tr("在输入框显示上下文用量")}
                     input="settings-context-usage"
-                    description={tr(
-                      "只隐藏显示，不改变上下文容量、压缩或用量统计。",
-                    )}
+                    description={tr("在输入框旁显示当前上下文占用进度。")}
                   >
                     <input
                       id="settings-context-usage"
@@ -690,7 +686,6 @@ export function SettingsPane({
                 )}
                 value={shortcutQuery}
                 onChange={setShortcutQuery}
-                describedBy="settings-shortcut-scope"
               />
               <div className="cba-settings-shortcut-results">
                 <table className="cba-settings-shortcuts">
@@ -736,9 +731,6 @@ export function SettingsPane({
                   </p>
                 )}
               </div>
-              <p className="cba-settings-footnote" id="settings-shortcut-scope">
-                {tr("按命令或当前键序查找，不改变按键绑定。")}
-              </p>
             </section>,
           )}
           {panel("archives", section === "archives" ? archiveContent : null)}

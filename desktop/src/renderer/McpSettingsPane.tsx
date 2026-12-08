@@ -1345,9 +1345,9 @@ export function McpSettingsPane({
           </h3>
           <p>
             {t(
-              "这是运行时已发布的可调用目录，不等于模型此刻上下文中可见的全部声明；审批和权限仍按实际调用判断。查看不会连接、发现或执行工具。",
-              "This is the runtime-published callable catalog, not a record of every declaration in the model’s current context. Approval and permission checks still apply. Viewing it does not connect, discover or execute tools.",
-              "這是執行時已發布的可呼叫目錄，不等於模型此刻上下文中可見的全部宣告；審批和權限仍按實際呼叫判斷。查看不會連接、探索或執行工具。",
+              "当前会话已加载的 MCP 工具。",
+              "MCP tools currently loaded in this session.",
+              "目前工作階段已載入的 MCP 工具。",
             )}
           </p>
           {runtime?.sessionId !== sessionId ||

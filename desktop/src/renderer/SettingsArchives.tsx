@@ -359,11 +359,6 @@ export function SettingsArchives({
           )}
         </div>
       </div>
-      <p className="cba-settings-footnote">
-        {tr(
-          "可只读打开或恢复。永久删除需要再次确认，且不能删除正在使用的会话。",
-        )}
-      </p>
     </section>
   );
 }

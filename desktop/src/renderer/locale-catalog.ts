@@ -322,11 +322,10 @@ export const catalog: Record<string, [string, string]> = {
   排到下一轮: ["Queue for next turn", "排到下一輪"],
   通知: ["Notifications", "通知"],
   后台通知: ["Background notifications", "背景通知"],
-  "窗口未获焦时提醒回合完成或待审批。通知只显示提醒类型，可能被系统屏蔽；关闭应用后不在后台继续运行。":
-    [
-      "Notify when a turn finishes or needs approval while the window is unfocused. Notifications omit content and may be blocked by the OS. No background work continues after quitting.",
-      "視窗未聚焦時提醒回合完成或待審批。通知只顯示提醒類型，可能被系統封鎖；關閉應用程式後不在背景繼續執行。",
-    ],
+  "应用在后台时，提醒回合完成或待审批。": [
+    "Notify when a turn finishes or needs approval while the app is in the background.",
+    "應用程式在背景時，提醒回合完成或待審批。",
+  ],
   "正在保存通知设置…": ["Saving notification settings…", "正在儲存通知設定…"],
   主题预览: ["Theme preview", "主題預覽"],
   主题: ["Theme", "主題"],
@@ -354,9 +353,9 @@ export const catalog: Record<string, [string, string]> = {
     "Show context usage in composer",
     "在輸入框顯示上下文用量",
   ],
-  "只隐藏显示，不改变上下文容量、压缩或用量统计。": [
-    "Hides the indicator only, not context capacity, compaction or usage accounting.",
-    "只隱藏顯示，不改變上下文容量、壓縮或用量統計。",
+  "在输入框旁显示当前上下文占用进度。": [
+    "Show the context usage indicator next to the input.",
+    "在輸入框旁顯示目前上下文佔用進度。",
   ],
   本机快捷键: ["Local shortcuts", "本機快捷鍵"],
   查找快捷键: ["Find shortcuts", "尋找快捷鍵"],

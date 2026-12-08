@@ -10,7 +10,7 @@ type Result =
 
 const number = new Intl.NumberFormat();
 const tokens = (value: string | null) =>
-  value === null ? "未报告" : number.format(BigInt(value));
+  value === null ? "—" : number.format(BigInt(value));
 
 function Metrics({ summary }: { summary: UsageTokens }) {
   return (
@@ -68,7 +68,7 @@ export function UsagePanel({ projectId, threadId, close }: Props) {
   return (
     <Dialog
       label="用量"
-      description="只显示当前对话主线程已记录的 token，不代表费用、余额或订阅额度。当前连接有上下文测量时，可在输入框旁查看最近估算；不计入此处的累计用量。"
+      description="当前对话主线程已记录的 token 用量（不含费用估算）。"
       size="regular"
       close={close}
     >
@@ -99,7 +99,7 @@ export function UsagePanel({ projectId, threadId, close }: Props) {
                 <section aria-label="最近一次已记录请求">
                   <h3>
                     最近一次已记录请求{" "}
-                    <small>{current.usage.last.model ?? "模型未报告"}</small>
+                    <small>{current.usage.last.model ?? "—"}</small>
                   </h3>
                   <Metrics summary={current.usage.last} />
                 </section>

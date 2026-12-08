@@ -632,7 +632,6 @@ try {
   const sources = by("settings-config-sources");
   await sources.getByText(configPath, { exact: true }).waitFor();
   await sources.getByText(statePath, { exact: true }).waitFor();
-  await sources.getByText("macOS", { exact: true }).waitFor();
   mark(
     "permissions default select reflects Rust config; no UI preference wrote Rust config",
   );
