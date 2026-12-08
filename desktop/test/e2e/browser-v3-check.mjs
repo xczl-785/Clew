@@ -94,7 +94,7 @@ const add = (name, steps) => (
   name
 );
 const open = (suffix, show = false) => ({
-  name: "open_in_cba",
+  name: "open_in_clew",
   args: {
     kind: "web",
     url: origin + suffix,

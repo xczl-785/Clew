@@ -40,7 +40,7 @@ const f = await newFixture({
                 id: "qa-manual-display",
                 type: "function",
                 function: {
-                  name: "open_in_cba",
+                  name: "open_in_clew",
                   arguments: JSON.stringify({
                     kind: "file",
                     path: "review.txt",
@@ -110,7 +110,7 @@ try {
   releaseStart();
   await page.getByText(finished.get(queued), { exact: true }).waitFor();
 
-  const desktopTools = ["open_in_cba", "workspace_control", "browser_control"];
+  const desktopTools = ["open_in_clew", "workspace_control", "browser_control"];
   assert(desktopTools.every((name) => declared.get(start).includes(name)));
   assert.deepEqual(
     declared.get(queued).filter((name) => desktopTools.includes(name)),

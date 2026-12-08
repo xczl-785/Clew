@@ -24,7 +24,7 @@ const consult = (action, extra = {}) => ({
   args: { action, ...extra },
 });
 const file = (path, line, presentation = "show") => ({
-  name: "open_in_cba",
+  name: "open_in_clew",
   args: { kind: "file", path, line, presentation },
 });
 const artifacts = (r) => r.tabs.filter((tab) => tab.kind === "external_file");
@@ -88,7 +88,7 @@ const f = await newFixture({
     const task = cases.get(user);
     if (!task) return false;
     try {
-      assert(body.tools?.some((item) => item.function?.name === "open_in_cba"));
+      assert(body.tools?.some((item) => item.function?.name === "open_in_clew"));
       let receipt;
       if (toolReply) {
         const output = msgs.at(-1).content;

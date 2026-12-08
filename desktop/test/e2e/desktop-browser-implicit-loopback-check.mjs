@@ -72,7 +72,7 @@ try {
       if (!task) return false;
       const names = (body.tools ?? []).map(({ function: tool }) => tool?.name);
       assert(
-        names.includes("browser_control") && names.includes("open_in_cba"),
+        names.includes("browser_control") && names.includes("open_in_clew"),
       );
       const value = toolReply ? JSON.parse(msgs.at(-1).content) : undefined;
       if (value?.status) task.history.push(value.status);
@@ -97,7 +97,7 @@ try {
       const browser = (step, action, fields = {}) =>
         issue(step, "browser_control", { action, ...fields });
       const open = (step) =>
-        issue(step, "open_in_cba", { kind: "web", url: task.url });
+        issue(step, "open_in_clew", { kind: "web", url: task.url });
       const proceedToTarget = () => {
         if (task.label === "already-running") {
           task.url = existingUrl;

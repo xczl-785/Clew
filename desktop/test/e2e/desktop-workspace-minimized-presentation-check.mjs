@@ -110,7 +110,7 @@ async function check(mode) {
       id,
     );
   const open = (presentation) => ({
-    name: "open_in_cba",
+    name: "open_in_clew",
     args: { kind: "web", url, presentation },
   });
   const workspace = (action, args = {}) => ({

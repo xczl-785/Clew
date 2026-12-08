@@ -115,16 +115,16 @@ const f = await newFixture({
       ].includes(user)
     )
       return false;
-    assert((body.tools ?? []).some((t) => t.function?.name === "open_in_cba"));
+    assert((body.tools ?? []).some((t) => t.function?.name === "open_in_clew"));
     if (toolReply) {
       if (user === diff && msgs.at(-1).tool_call_id === "qa-recorded-patch") {
-        emitTool(emit, "open_in_cba", { kind: "turn_diff" });
+        emitTool(emit, "open_in_clew", { kind: "turn_diff" });
         return true;
       }
       if (user === diff && msgs.at(-1).tool_call_id === "qa-display-tool") {
         emitTool(
           emit,
-          "open_in_cba",
+          "open_in_clew",
           { kind: "turn_diff" },
           "qa-repeat-recorded",
         );
@@ -135,7 +135,7 @@ const f = await newFixture({
         await nextAfterStop.wait;
         emitTool(
           emit,
-          "open_in_cba",
+          "open_in_clew",
           { kind: "web", url: origin + "/after-stop" },
           "after-stop",
         );
@@ -192,7 +192,7 @@ const f = await newFixture({
       : user === changes
         ? { kind: "changes", presentation: "show" }
         : { kind: "file", path: user === bad ? "escape.txt" : "review.txt" };
-    emitTool(emit, "open_in_cba", target);
+    emitTool(emit, "open_in_clew", target);
     return true;
   },
 });

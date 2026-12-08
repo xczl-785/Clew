@@ -15,7 +15,7 @@ assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
 const evidence = process.env.CLEW_QA_EVIDENCE_DIR;
 const local = (path, presentation = "show") => ({
-  name: "open_in_cba",
+  name: "open_in_clew",
   args: { kind: "local_page", path, presentation },
 });
 const control = (action, tab_id) => ({
@@ -251,7 +251,7 @@ const f = await newFixture({
     if (!current) return false;
     try {
       const declaration = body.tools?.find(
-        (t) => t.function?.name === "open_in_cba",
+        (t) => t.function?.name === "open_in_clew",
       );
       assert(declaration);
       if (!toolReply && current.cursor === 0) {
@@ -420,7 +420,7 @@ try {
   const representations = task(
     "QA compare the page, the same file source, and Git",
     {
-      name: "open_in_cba",
+      name: "open_in_clew",
       args: { kind: "file", path: report, line, presentation: "show" },
     },
     async (r) => {
@@ -481,7 +481,7 @@ try {
       assert.equal(state.id, nativeId);
       assert.equal(state.counter, "计数 1");
       return {
-        name: "open_in_cba",
+        name: "open_in_clew",
         args: {
           kind: "file",
           path: "review.txt",
@@ -499,7 +499,7 @@ try {
         "Genuine worktree QA difference.",
       );
       return {
-        name: "open_in_cba",
+        name: "open_in_clew",
         args: { kind: "changes", presentation: "show" },
       };
     },

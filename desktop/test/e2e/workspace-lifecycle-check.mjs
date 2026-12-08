@@ -35,7 +35,7 @@ const origin = `http://127.0.0.1:${guest.address().port}`;
 const cases = new Map();
 let app, page, failure;
 const issues = [];
-const open = (args) => ({ name: "open_in_cba", args });
+const open = (args) => ({ name: "open_in_clew", args });
 const control = (args) => ({ name: "workspace_control", args });
 const browser = (args) => ({ name: "browser_control", args });
 const by = (id) => page.getByTestId(id);
