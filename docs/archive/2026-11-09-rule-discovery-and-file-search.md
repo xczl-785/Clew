@@ -6,8 +6,8 @@
 
 用户明确选择按两份固定Codex调查的建议推进：
 
-- [根标记与fallback方案](../research/2026-11-09-project-rule-discovery.md)：用户级配置、最近根、显式列表替换、空列表禁用向上发现，以及标准规则之后的有序fallback；保留CBA权限、严格文本、预算、全局来源和Session快照。
-- [文件候选方案C](../research/2026-11-09-at-file-ignore-policy.md)：默认过滤不变，同一候选框显式包含忽略文件，仅本次搜索生效；切换取消旧扫描和候选，活动Turn不新扫描，继续既有资源与权限边界。
+- [根标记与fallback方案](research/2026-11-09-project-rule-discovery.md)：用户级配置、最近根、显式列表替换、空列表禁用向上发现，以及标准规则之后的有序fallback；保留CBA权限、严格文本、预算、全局来源和Session快照。
+- [文件候选方案C](research/2026-11-09-at-file-ignore-policy.md)：默认过滤不变，同一候选框显式包含忽略文件，仅本次搜索生效；切换取消旧扫描和候选，活动Turn不新扫描，继续既有资源与权限边界。
 
 不实施项目trust、全局规则fallback、规则热刷新、明确路径直达、改变非Git目录默认策略或任何审批策略调整。全局权限设置入口的先前交付仍见[独立记录](2026-11-09-deferred-review.md)。
 

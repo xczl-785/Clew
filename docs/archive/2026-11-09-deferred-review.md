@@ -39,5 +39,5 @@
 
 ## 两项只读调查
 
-- [Codex 项目规则发现与 CBA 候选方案](../research/2026-11-09-project-rule-discovery.md)：自定义根标记和 fallback 名称，仅调查与提案，未实施。
-- [Codex @ 文件候选忽略策略](../research/2026-11-09-at-file-ignore-policy.md)：区分候选过滤、路径引用与读取权限，仅调查与建议，未改变 CBA 行为。
+- [Codex 项目规则发现与 CBA 候选方案](research/2026-11-09-project-rule-discovery.md)：自定义根标记和 fallback 名称，仅调查与提案，未实施。
+- [Codex @ 文件候选忽略策略](research/2026-11-09-at-file-ignore-policy.md)：区分候选过滤、路径引用与读取权限，仅调查与建议，未改变 CBA 行为。

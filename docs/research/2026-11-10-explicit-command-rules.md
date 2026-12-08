@@ -1,6 +1,6 @@
 # 显式命令规则与持久前缀授权：Codex 对照与 CBA 裁剪
 
-本文记录显式命令规则的行为模型、固定源码证据和 CBA 未移植部分，供后续选择范围时使用；不是已批准的实施方案。延期理由与重新启动条件唯一维护在 [Deferred 专题入口](../DEFERRED.md#显式命令规则与持久前缀授权)，当前活动与门禁仍看 [STATUS](../STATUS.md)。现行行为以[权限执行契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)为准。
+本文记录显式命令规则的行为模型、固定源码证据和 CBA 未移植部分，供后续选择范围时使用；不是已批准的实施方案。延期理由与重新启动条件唯一维护在 [Deferred 专题入口](../DEFERRED.md#权限命令与编辑候选)，当前活动与门禁仍看 [STATUS](../STATUS.md)。现行行为以[权限执行契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)为准。
 
 ## 调查来源与证据边界
 
@@ -104,7 +104,7 @@ Codex 从有效配置层的 `rules/*.rules` 加载规则，跳过禁用的项目
 
 CBA 的现行实现入口为 [command_policy.rs](../../src/tools/command_policy.rs)、[tools/approval.rs](../../src/tools/approval.rs) 和 [approvals.rs](../../src/approvals.rs)。例如批准一次 `cargo test` 不等于批准后续所有 `cargo test …`；修改参数、权限或策略版本、重开 Session 不能自动沿用旧动作批准。
 
-这些裁剪已在[原命令策略计划](../archive/permissions/command-execution-policy-plan.md#对照codex做与不做)和[交付记录](../archive/permissions/2026-11-06-command-execution-policy-delivery.md)明确记录，不把本次整理追认为现行交付缺陷或待补齐承诺。独立 `request_permissions` 与完整细粒度授权平台仍是[其他延期候选](../DEFERRED.md#三级权限审批的范围外增强)，不随本专题绑定启动。
+这些裁剪已在[原命令策略计划](../archive/permissions/command-execution-policy-plan.md#对照codex做与不做)和[交付记录](../archive/permissions/2026-11-06-command-execution-policy-delivery.md)明确记录，不把本次整理追认为现行交付缺陷或待补齐承诺。独立 `request_permissions` 与完整细粒度授权平台仍是[其他延期候选](../DEFERRED.md#权限命令与编辑候选)，不随本专题绑定启动。
 
 ## 启动设计前需要决定的边界
 

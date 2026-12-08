@@ -1,6 +1,6 @@
 # S22-D Skills同步：参考核对与行为草案
 
-本记录保留S22-D形成方案时的问题简述、固定源码证据、比较和建议，不作为现行实现状态。用户已接受方案并授权按[渐进计划](../../archive/skills/skills-sync-plan.md)实施，现行行为归[Skills契约](../../contracts/SKILLS_CONTRACT.md)。当前阶段归[STATUS](../../STATUS.md)；原完整范围归[Skills S22-D](../../SKILLS_DEFERRED.md#s22-dskills环境同步全盘核对与改造)。用户2026-11-05明确启动本专题调查与方案；World State已技术交付，其用户体验验收仍单独保留。
+本记录保留S22-D形成方案时的问题简述、固定源码证据、比较和建议，不作为现行实现状态。用户已接受方案并授权按[渐进计划](../../archive/skills/skills-sync-plan.md)实施，现行行为归[Skills契约](../../contracts/SKILLS_CONTRACT.md)。当前阶段归[STATUS](../../STATUS.md)；原完整范围归[Skills S22-D](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/SKILLS_DEFERRED.md#s22-dskills环境同步全盘核对与改造)。用户2026-11-05明确启动本专题调查与方案；World State已技术交付，其用户体验验收仍单独保留。
 
 ## 问题与完成条件
 

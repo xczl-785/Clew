@@ -33,14 +33,14 @@
    - 移除点击「刷新模型」时的「刷新服务的模型列表？」确认弹窗（**保留「刷新模型」按钮本身**，点一下直接刷）。
    - 移除 `saveModelSetup` 的「保存模型设置？」确认弹窗。
 3. **修复 `glm_sdk` 错标**：
-   - 在 [model_setup.rs](../../src/desktop_data/model_setup.rs) 将官方端点下的 `glm_sdk` 的 `catalogSource` 正确标为 `bundled_reference`（与底层不联网的本地参考目录一致）。
+   - 在 [model_setup.rs](../../../src/desktop_data/model_setup.rs) 将官方端点下的 `glm_sdk` 的 `catalogSource` 正确标为 `bundled_reference`（与底层不联网的本地参考目录一致）。
 4. **打开模型管理时的 TTL 静默刷新（stale-while-revalidate）**：
    - 打开「模型与接入」时先立即展示本地缓存；若已连接的非 `custom` 服务 `catalogAt` 缺失或距今超过 **24 小时**，后台静默触发一次刷新（不阻塞 UI、不阻止关闭设置页、失败静默保留旧列表，避免打扰）。
 
 ### 1.2 TUI 侧同步增强
 1. **保留既有能力**：保存内置服务后自动 `start_background_catalog`；`/models` 中按 `F5` 手动刷新。
 2. **新增打开 `/models` 时的 TTL 静默刷新**：
-   - 在 [model_management.rs](../../src/model_management.rs) 提供统一的 `refresh_stale_catalogs(ttl)` 能力（默认 TTL 24 小时），打开 `/models` 时先秒开旧缓存，对缓存缺失或过期的已连接非 `custom` 服务后台静默触发 `start_background_catalog`。
+   - 在 [model_management.rs](../../../src/model_management.rs) 提供统一的 `refresh_stale_catalogs(ttl)` 能力（默认 TTL 24 小时），打开 `/models` 时先秒开旧缓存，对缓存缺失或过期的已连接非 `custom` 服务后台静默触发 `start_background_catalog`。
    - 失败静默保留旧缓存与上次更新时间，不打断用户当前选择与搜索输入；手动 `F5` 仍展示完整加载/错误反馈。
 
 ### 1.3 共享通道与并发仲裁规则
@@ -69,7 +69,7 @@
 
 ## 阶段 3：契约与文档清洗 — 已完成
 
-- 已规范化 [model-services.md](../capabilities/model-services.md)、[desktop-local.md](../capabilities/desktop-local.md)、[MODEL_SERVICE_CONTRACT.md](../contracts/MODEL_SERVICE_CONTRACT.md) 与 [STATUS.md](../STATUS.md)。
+- 已规范化 [model-services.md](../../capabilities/model-services.md)、[desktop-local.md](../../capabilities/desktop-local.md)、[MODEL_SERVICE_CONTRACT.md](../../contracts/MODEL_SERVICE_CONTRACT.md) 与 [STATUS.md](../../STATUS.md)。
 
 ---
 

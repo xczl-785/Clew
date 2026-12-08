@@ -41,7 +41,7 @@ P4保留取消、迟到决定、父子／Session批准隔离、原始参数核�
 
 ## 保留边界
 
-本机验证Windows；POSIX分析矩阵虽已运行，不据此宣称macOS原生shell／Seatbelt或TUI验收。未调用真实模型，独立reviewer实际接入质量／成本仍待体验。危险判定是有限规则，不证明任意脚本／程序安全；普通程序失败不是自动扩权理由。技术交付不替代用户实际对话与理解验收，范围外能力仍由[Deferred](../../DEFERRED.md#三级权限审批的范围外增强)维护。
+本机验证Windows；POSIX分析矩阵虽已运行，不据此宣称macOS原生shell／Seatbelt或TUI验收。未调用真实模型，独立reviewer实际接入质量／成本仍待体验。危险判定是有限规则，不证明任意脚本／程序安全；普通程序失败不是自动扩权理由。技术交付不替代用户实际对话与理解验收，范围外能力仍由[Deferred](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/DEFERRED.md#三级权限审批的范围外增强)维护。
 
 ## 安装指纹
 

@@ -1,12 +1,12 @@
 # 官方接入扩展与协议选择：实施前建议
 
-本报告记录2026-11-09的官方资料核查、CBA现状和建议范围，不是已完成实现或用户已接受的整批厂商清单。用户已选择SDK专题、明确要求支持OpenCode Go，并要求在实施前先由一个subagent核实Chat协议是否仍必要。当前动作归[STATUS](../STATUS.md)，其他Agent的固定源码证据见[协议求证](2026-11-09-model-protocol-evidence.md)。本轮不修改生产代码、不调用真实模型、不读取凭据。随后用户已确认官方接入自动确定协议、Custom显示两格式；执行顺序及DeepSeek/MiMo后续核对统一见[渐进计划](../practice/model-provider-expansion-plan.md)。
+本报告记录2026-11-09的官方资料核查、CBA现状和建议范围，不是已完成实现或用户已接受的整批厂商清单。用户已选择SDK专题、明确要求支持OpenCode Go，并要求在实施前先由一个subagent核实Chat协议是否仍必要。当前动作归[STATUS](../../STATUS.md)，其他Agent的固定源码证据见[协议求证](2026-11-09-model-protocol-evidence.md)。本轮不修改生产代码、不调用真实模型、不读取凭据。随后用户已确认官方接入自动确定协议、Custom显示两格式；执行顺序及DeepSeek/MiMo后续核对统一见[渐进计划](../plans/model-provider-expansion-plan.md)。
 
 ## 问题与当前工程
 
 需要区分三个维度：服务商/订阅接入、客户端SDK库、线上协议。用户没有感知协议选择，可以来自客户端预设，也可以来自网关翻译，不能据此判断线上没有Chat。
 
-CBA当前`ServiceBackend`覆盖Custom、OpenAI、DeepSeek、MiMo API/Token Plan及SIWC；`ModelProtocol`只有Chat Completions/Responses。历史命名中的SDK接入由工程自己的HTTP/SSE适配发送，`genai`目前在该路径用于模型名和思考后缀辅助，并不表示每个厂商由其官方Rust客户端发送。现行责任见[模型接入架构](../architecture/model-access.md)、[模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md)。扩展建议按官方服务预设理解，不预先承诺引入一批官方库或新编排框架。
+CBA当前`ServiceBackend`覆盖Custom、OpenAI、DeepSeek、MiMo API/Token Plan及SIWC；`ModelProtocol`只有Chat Completions/Responses。历史命名中的SDK接入由工程自己的HTTP/SSE适配发送，`genai`目前在该路径用于模型名和思考后缀辅助，并不表示每个厂商由其官方Rust客户端发送。现行责任见[模型接入架构](../../architecture/model-access.md)、[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)。扩展建议按官方服务预设理解，不预先承诺引入一批官方库或新编排框架。
 
 原2026-11-04 Deferred方案是放宽固定SDK协议校验、沿用profile显式协议、默认不变，估计生产改动150–250行。该估计只属于原窄范围，不能套用到本次新增多厂商、Go会话元数据及原生Messages/Gemini协议。旧模型目录清理属于独立核对，不凭旧文档直接删除当前模型。旧范围、厂商限制及目录备注完整保存在[68e8ac4的Deferred基线](https://github.com/xczl-785/AgentLab/blob/68e8ac4/CodebaseAgent/docs/DEFERRED.md#sdk-双协议支持调研完成未启动)；它只用于追溯，不作为当日厂商能力保证。
 

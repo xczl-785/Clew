@@ -126,9 +126,9 @@ ToolRegistry 持有这一访问视图，无命令时也有明确权限快照；�
 
 `src/project_instructions.rs`拥有全局/项目来源发现、每目录候选选择、有效读取权限校验、预算与文本读取，以及带来源、作用域和截断状态的`InstructionSnapshot`。会话有效工作目录采用绑定工作区根，规则发现可按最近.git祖先标记向上扩展，但不改变RepositoryBinding或写权限。规则读取因此不借普通仓库工具扩大其根内访问契约，也不复制一套权限优先级。
 
-应用在宿主Session配置阶段装配规则，ToolRegistry持有固定快照，通过独立的`ToolExecutor::project_instructions`访问器提供给Agent；`permission_context`只提供宿主能力与权限事实。SessionFactory覆盖普通新建、软件内恢复、按ID的resume、模型重建及子方装配；全局来源位于CBA自己的LocalDataRoot。子方继承父方已应用的全局文本，项目部分按子方环境重新加载。SubagentTools与ChildTools转发快照访问器，不共享活provider。
+应用在宿主 Session 配置阶段装配来源和发现策略；每个新任务轮在输入持久接纳和采样前重读规则，Agent 固定本轮快照。ToolRegistry 及子方包装转发既有规则来源，不把 `permission_context` 的宿主权限事实混入规则正文。SessionFactory 覆盖新建、恢复、resume、模型重建与子方装配；全局来源位于 CBA 的 LocalDataRoot。直接子方首轮复验并继承父轮已应用的全局快照，项目规则在自身目录加载；后续独立子轮按继承策略和权限重读。
 
-规则加载不创建工具Call或Worker；同Session后续请求只读内存，不为刷新阻断长命令poll/stop。ModelRequest独立携带规则，适配器负责user角色请求投影；History与Thread store仍只拥有真实提交事实，不记录规则消息或动态版本。规则快照不承诺与并发文件写入之间的原子一致性。稳定行为见[项目规则契约](../contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)。
+规则加载不创建工具 Call 或 Worker；同一轮后续 Step、steer 和同一步重试使用冻结快照。请求投影在正常编辑时追加完整替代版本，在撤回或无法等价冷恢复时建立当前合法基线。World State 与 Thread 保存版本身份、投影作用域及基线代次，不保存规则正文或虚构用户交谈。规则快照不承诺与并发文件写入之间的原子一致性。来源错误、预算、继承和恢复的唯一语义见[项目规则契约](../contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)。
 
 ### `src/tools/`
 

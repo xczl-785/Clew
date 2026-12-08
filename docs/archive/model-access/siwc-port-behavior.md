@@ -2,7 +2,7 @@
 
 本材料对应的实施阶段已结束，保留调研基线、取舍和历史验证依据（traceback-only）。当前行为以[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)及[架构](../../architecture/ARCHITECTURE.md)为准，启停只看[STATUS](../../STATUS.md)；下文旧计划不构成当前任务。
 
-本文是独立于实现语言的行为重建和等价验收依据，不是 CodebaseAgent 当前能力契约，也不是生产接入批准。当前动作与门禁只看 [STATUS](../../STATUS.md)。实验入口是 [.scratch/siwc-port-lab](../../../.scratch/siwc-port-lab/README.md)。
+本文是独立于实现语言的行为重建和等价验收依据，不是 CodebaseAgent 当前能力契约，也不是生产接入批准。当前动作与门禁只看 [STATUS](../../STATUS.md)。实验入口是 `.scratch/siwc-port-lab`（当时本地实验目录，未随仓库交付，不是可复跑入口）。
 
 ## 证据与观察边界
 
@@ -158,7 +158,7 @@ Responses 传输现增加单独的冻结 `fixtures/transport-scenarios.json`：8
 
 ## Rust 投影与切片建议
 
-独立Rust实现的使用接口、职责和接入缺口由[模块入口](../../../.scratch/siwc-port-lab/rust/README.md)维护。默认库只包含功能模块；原场景路由、假凭据/模型、脚本回调和模拟HTTP服务器置于可选fixtures。模块只返回登录/刷新凭据，保存、刷新触发与并发仍由调用方负责；本文件继续拥有原行为与上游缺口，不因结构整理改写原协议事实。
+独立Rust实现的使用接口、职责和接入缺口当时由 `.scratch/siwc-port-lab/rust/README.md` 维护（本地实验文件，未随仓库交付）。默认库只包含功能模块；原场景路由、假凭据/模型、脚本回调和模拟HTTP服务器置于可选fixtures。模块只返回登录/刷新凭据，保存、刷新触发与并发仍由调用方负责；本文件继续拥有原行为与上游缺口，不因结构整理改写原协议事实。
 
 先冻结以上事实及 fixtures，不重新设计 Agent。内部可用惯用 Rust 表达，只要保留边界语义。
 

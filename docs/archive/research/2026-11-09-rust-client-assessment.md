@@ -1,6 +1,6 @@
 # Rust 客户端复用评估（2026-11-09）
 
-本文为[渐进计划](../practice/model-provider-expansion-plan.md)的 P0 决策提供源码证据；只评估，不表示已决定迁移或已通过运行验收。证据为 crates.io 发布包及其 `.cargo_vcs_info.json` 指向的上游 commit；未编译 SDK，未发送模型请求，未修改生产依赖。
+本文为[渐进计划](../plans/model-provider-expansion-plan.md)的 P0 决策提供源码证据；只评估，不表示已决定迁移或已通过运行验收。证据为 crates.io 发布包及其 `.cargo_vcs_info.json` 指向的上游 commit；未编译 SDK，未发送模型请求，未修改生产依赖。
 
 ## 判断
 
@@ -44,7 +44,7 @@
 
 [Responses create_stream](https://github.com/64bit/async-openai/blob/e4daebb3ef3f4b89df9fbab5fb319bff077dcfce/async-openai/src/responses/responses_.rs#L45)使用 BYOT 宏提供泛型请求和输出；底层 [client.rs:769–887](https://github.com/64bit/async-openai/blob/e4daebb3ef3f4b89df9fbab5fb319bff077dcfce/async-openai/src/client.rs#L769)将每个 SSE `event.data` 反序列化为输出类型。因此选 Value 可保留任意 JSON 的字段、reasoning content/summary/encrypted_content、output_item.done 以及 completed.output，不需要等待 SDK 类型更新。BYOT 请求应明确携带 stream:true，不能依赖普通类型入口替请求补该字段。
 
-通用流没有暴露 SSE event 名/id/retry，跳过 keepalive 并把 [DONE] 当结束符。**这本身不是淘汰理由**：CBA 当前 [SseDecoder](../../src/model/chat_wire.rs)也只提取 data，Responses 协议实际以 JSON 的 type 分发。采用前应固定“需要保留 JSON，不需要保留原始 wire 字节”的边界。Value 解析后再序列化交 Session 在结构语义上可行，但精确原文、数值边界与解析错误分类需夹具验证。
+通用流没有暴露 SSE event 名/id/retry，跳过 keepalive 并把 [DONE] 当结束符。**这本身不是淘汰理由**：CBA 当前 [SseDecoder](../../../src/model/chat_wire.rs)也只提取 data，Responses 协议实际以 JSON 的 type 分发。采用前应固定“需要保留 JSON，不需要保留原始 wire 字节”的边界。Value 解析后再序列化交 Session 在结构语义上可行，但精确原文、数值边界与解析错误分类需夹具验证。
 
 [typed ResponseStreamEvent](https://github.com/64bit/async-openai/blob/e4daebb3ef3f4b89df9fbab5fb319bff077dcfce/async-openai/src/types/responses/stream.rs#L8)包含 reasoning summary/text、output_item.done 等，并不做 CBA 所需的整流一致性验证。默认强类型反序列化不是未知字段保存机制。不能把它当作完整 replay 状态。
 

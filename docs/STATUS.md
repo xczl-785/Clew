@@ -1,29 +1,28 @@
 # Current Status
 
-本文记录 Clew 当前主线状态、活跃专项和开放的实机确认事项。行为规则见[契约总入口](contracts/BEHAVIOR_CONTRACT.md)，已实现能力见[能力索引](capabilities/README.md)，历史实现回溯见[归档索引](archive/README.md)。
+本文只记录 Clew 主线交付、当前工作与待验状态，不取代[行为契约](contracts/BEHAVIOR_CONTRACT.md)或[能力索引](capabilities/README.md)。核对基线：2026-12-08（仓库已压扁并更名为 Clew，补齐独立 TUI 打包与安装/发版闭环）。后续提交以 Git 为准，以下不是分支准入或新任务授权。
 
-## Current
+## 当前交付边界
 
-| 字段 | 当前值 |
-| --- | --- |
-| 主线 | `master` 是主线。Desktop 与 TUI 同为本地 Rust `app-server` 的表现层，共享配置、历史、凭据与权限语义。 |
-| 交付约束 | 桌面独立安装，使用同源 Rust；不同会话可并行，同一 Thread 保持单写者；不因验证重启用户现有应用。[桌面契约](contracts/DESKTOP_CONTRACT.md) |
-| 验证边界 | 自动化测试（单测、回环 wire、夹具、DOM/PTY）与真实模型 / Windows 实机体验分别记账，不互相替代。 |
-| 文档治理（当前分支） | `docs/cba-governance`：确立“个人本地编码 Agent、Desktop/TUI 双表现层”新定位，清理过期历史过程物与截图，精简 `DEFERRED` 与 `practice/`，保留可回溯的关键实现归档。 |
+- 本批已同意实施的修复与能力已合入 `master`；本次只收拢文档与冗余分支，不新开功能。已结束的 `docs/cba-governance` 不再是活跃专项。
+- **已合入不等于用户已验收。** 确定性测试、回环请求与 Mac 隔离验证只证明各自覆盖范围；Windows 原生界面、真实供应商与用户最终体验仍按下表核对。
+- Desktop 与 TUI 共享本地 Rust 核心、配置、历史、凭据和权限语义；同一 Thread 保持单写者。验证不重启用户现有应用，不以文档治理触发全量构建或全量测试。
+- 明确延期项和未决故障保留在 [DEFERRED.md](DEFERRED.md)。普通模型提前结束、子目录规则等不因本批技术交付而算作已实现。
 
-## 近期已合主、待实机体验确认
+## 已合主线与仍待确认
 
-| 主题 | 状态与待确认项 |
-| --- | --- |
-| 统一思考能力层与 Vertex/Gemini `thinkingConfig` | 已合主（`829e3b7` / `d5b4ac5`）：引入 `models.dev` v2 离线快照 + 24h `ETag` 无密钥后台刷新，替换源码型号白名单；补齐 Gemini/Vertex `thinkingLevel` 与裁剪后的 `thinkingBudget`；移除模型管理页多余的「思考选项」副标题。Rust 153 项单测与桌面 typecheck/shell 通过；待重新打包后实机验证 Vertex 真实调用与思考档位切换。 |
-| 模型目录统一与 Vertex 接入 | 已合主：桌面服务接入/编辑改为模态弹窗，Desktop/TUI 统一保存后自动刷新与 24h TTL 静默刷新；Vertex ADC 解除静态白名单截断，Vertex API Key 走 `models.dev` 动态目录。待真实 Google Cloud ADC 与 Windows GUI 实机交互复验。 |
-| 右侧工作区呈现（V1/V2/V3 + 本机 HTML） | 已合主：标签闭环、外部只读文件预览、本机 HTML 展示、浏览器刷新/截图/Stop 与窄窗自动收起。Mac 隔离实测通过；Windows 实机待验。 |
-| 工具执行生命周期与后台命令 | 已合主：后台命令显式等终态、按命令 ID 回看输出（07b）、工作区外显式 `cwd`（07a）、父子执行席位分离与恢复、补丁回执精简。自动化回归通过；Windows 原生与真实模型自主选择待验。 |
-| 会话编辑、分叉、插话与图片附件 | 已合主：行内编辑最后输入、正式会话分叉（GUI + `/fork`）、待发消息转插话、桌面图片附件/历史查看、源码跳行与小窗口续接。Mac 自动化与回环已验；Windows 实机待集中试用。 |
-| 请求前缀完整性与上下文压缩保真 | 已合主：项目规则新轮生效、压缩保留窗口与原用户/工具来源归属、压缩用量独立计量。Mac 回归通过；Windows 与真实服务缓存指标待验。 |
-| Windows 安装包构建 | 根脚本 `package-clew-desktop.cmd` 已通过 Windows x64 构建验证（NSIS 安装包生成、`cargo check --all-targets`、桌面 typecheck 通过）；新包安装向导与实机 GUI 待验。 |
+| 主题 | 已交付及证据入口 | 未覆盖 / 后续验收 |
+| --- | --- | --- |
+| 模型目录、有效能力与 Google 接入 | `829e3b7` 的公共资料层之后，`73dc4fb` / `9c5a54c` 已将工作模型的能力与真实 route 对齐，`14c49bf` 调整 Vertex GenerateContent 版本；服务接入/编辑弹窗、保存后刷新、24h TTL、API Key 动态目录及 ADC 接入见[模型服务](capabilities/model-services.md)。 | 真实 Vertex/ADC 权限、网络、模型可用性与 Windows 交互仍需实际场景验证；公共目录不是账号可调用清单。历史[错误观察](research/2026-12-07-error-handling-observations.md)不是已修复结论。 |
+| 后台命令与工具结果（05、07b、09） | `65cbf6b` 的后台命令生命周期、按 ID 非消费回读，`3624c00` 的普通补丁回执/显式差异分离；见[命令能力](capabilities/restricted-commands.md)、[编辑能力](capabilities/coding-edits.md)。 | 已有回归不等于每个平台和模型都正确自主选择等待/回读。命令仍运行不代表模型轮次必然结束；界面按真实 Turn 状态展示。 |
+| 子 Agent 与目录工具（06、07a） | `882cbae` 执行席位与驻留分离、同 ID 续派恢复；工作区外显式 cwd 不改变权限或绑定根。见[子 Agent](capabilities/subagents.md)、[仓库访问](capabilities/bounded-repository-access.md)。 | Mac 定向生命周期证据保留；Windows 原生与真实模型协作体验待验。 |
+| 上下文压缩与项目规则 | 压缩保留窗口、用户/工具来源和独立计量已合；全局与项目规则新轮重读、轮内冻结、正常编辑追加替代版本。`1ba66bd` 已交付设置中的全局 AGENTS.md 编辑器。见[执行循环](capabilities/agent-runtime.md)、[项目规则契约](contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)。 | 不把回环请求保真当作真实供应商前缀缓存命中。子目录自动规则接纳仍延期，不等于新轮正文刷新未做。 |
+| 会话输入、编辑与附图 | 行内编辑/分叉、Queue/Steer 投递已合；`33da721` 接入运行中图文/纯图，实际图片准入仍受当前模型及每轮预算约束。见[桌面能力](capabilities/desktop-local.md)、[输入契约](contracts/INTERFACE_CONTRACT.md)。 | Mac 自动化与回环已覆盖相应输入链；Windows 原生输入、剪贴板和用户体验待集中验收。 |
+| 右侧工作区、浏览器与桌面结构 | `66064af` 项目行新对话与拖动扩大；`0be23d0` / `d1ae1cd` / `9d61082` 的 Canvas 截图资格、range/select 及有界滚轮，`546754a` 的截图夹具修正已合。桌面目录、输入持久化/投递和视口责任拆分见[桌面架构](architecture/desktop.md)。 | 截图已产生、已展示、已送达模型是不同事实；不承诺任意页面/控件。Mac 既有隔离证据不替代 Windows 焦点、窗口与真实视觉任务验收。 |
+| 仓库产品化、更名与独立 TUI/Desktop 打包 | 已压扁仓库并归档移除 `PermissionSandboxLab`（tag `archive/permission-sandbox-lab`），全量更名为 `Clew` / `Clew Desktop`（数据根 `~/.clew`）；新增独立 TUI 打包（`scripts/package-tui.ps1`/`.sh`）、用户安装/更新脚本（`scripts/install.ps1`/`.sh`）及 `.github/workflows/release-tui.yml`，Windows 本机打包、首次安装与重复更新实测通过。 | macOS Actions 实跑与 GitHub 仓库更名公开后的在线 `install.ps1`/`install.sh` 实测待验；新名 Clew Desktop 安装向导待验。 |
 
-## 延期与历史入口
+## 接下来从哪里继续
 
-- [DEFERRED.md](DEFERRED.md)：所有延期主题、理由与重启条件（唯一延期登记表）。
-- [archive/README.md](archive/README.md)：保留用于回溯实现决策与收口边界的历史记录。
+- 用户体验反馈：按上表对应能力复现，再补最小定向验证；本文件不要求重新遍历已验证全部场景。
+- 新需求与未决故障：[DEFERRED.md](DEFERRED.md)，重启条件成立后再定范围。
+- 追溯原始方案、固定证据或取舍：[归档索引](archive/README.md)；历史计划不作为当前待办。

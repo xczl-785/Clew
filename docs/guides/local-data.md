@@ -18,7 +18,7 @@
 | 技能、全局规则 | 应用根下`skills/`、`AGENTS.md`及`AGENTS.override.md`，作者内容不可当作缓存删除 |
 | 系统内置技能缓存 | `skills/.system/`，由内嵌包和所有权marker管理；程序升级或文件缺失时恢复，不在这里编辑用户技能。失败仅诊断隔离系统来源，见[Skills契约](../contracts/SKILLS_CONTRACT.md#系统内置包) |
 
-旧 `model-memory.json` 不读取或转换。macOS Keychain 须由系统为当前进程提供无交互访问；锁定、无权限或无法读取会保持失败，不自动退回明文、放宽权限或解锁。Linux 可使用环境认证，暂无持久化 API key 系统后端；原 Windows 专属账号凭据不在本轮迁移，见[Deferred](../DEFERRED.md#非windows受保护凭据后端)。保留配置备份时，其旧系统引用不会因换 key 被自动删除。
+旧 `model-memory.json` 不读取或转换。macOS Keychain 须由系统为当前进程提供无交互访问；锁定、无权限或无法读取会保持失败，不自动退回明文、放宽权限或解锁。Linux 可使用环境认证，暂无持久化 API key 系统后端；原 Windows 专属账号凭据不在本轮迁移，见[Deferred](../DEFERRED.md#模型接入协议与上下文候选)。保留配置备份时，其旧系统引用不会因换 key 被自动删除。
 
 ## Windows一次性维护
 

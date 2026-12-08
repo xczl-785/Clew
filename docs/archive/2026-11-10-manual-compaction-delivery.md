@@ -1,6 +1,6 @@
 # 独立手动压缩交付（S4–S5）
 
-本记录保存[渐进计划](../practice/session-task-compaction-plan.md)第二交付段的实现与验证快照。前置结构段已通过回归、安装并以`87f86ff`推送，证据见[结构交付](2026-11-10-session-task-structure-delivery.md)。本次不扩大为用户体验或理解复核通过，当前状态归[STATUS](../STATUS.md)。
+本记录保存[渐进计划](plans/session-task-compaction-plan.md)第二交付段的实现与验证快照。前置结构段已通过回归、安装并以`87f86ff`推送，证据见[结构交付](2026-11-10-session-task-structure-delivery.md)。本次不扩大为用户体验或理解复核通过，当前状态归[STATUS](../STATUS.md)。
 
 ## 已交付范围
 
@@ -29,7 +29,7 @@ cargo test --locked --bin codebase-agent --test manual_compaction --test turn_el
 
 ## 与Codex的交付边界
 
-任务划分、独立手动压缩、内嵌自动压缩、统一生命周期及Compact不可插话的方向已落实。未实现ReviewTask、远端原生压缩、TokenBudget特殊路径、压缩Hooks/插件或通用调度平台。核心不提供自动替换活动任务，不照搬强制abort；新版本可读旧日志，不承诺旧二进制理解新Compact日志。重新启动条件仍见[计划保留差异](../practice/session-task-compaction-plan.md#明确保留的差异和延期)。
+任务划分、独立手动压缩、内嵌自动压缩、统一生命周期及Compact不可插话的方向已落实。未实现ReviewTask、远端原生压缩、TokenBudget特殊路径、压缩Hooks/插件或通用调度平台。核心不提供自动替换活动任务，不照搬强制abort；新版本可读旧日志，不承诺旧二进制理解新Compact日志。重新启动条件仍见[计划保留差异](plans/session-task-compaction-plan.md#明确保留的差异和延期)。
 
 ## 安装与试用
 

@@ -2,7 +2,7 @@
 
 ## 目标与范围
 
-依据用户通过的[精简版 H5](../assets/subagent-collaboration/index.html)和[U1–U5 计划](subagent-collaboration-ui-plan.md)，实现当前主对话内的直接子方只读查看。当前阶段与待验收项只在[STATUS](../STATUS.md)维护。
+依据用户通过的[精简版 H5](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/assets/subagent-collaboration/index.html)和[U1–U5 计划](subagent-collaboration-ui-plan.md)，实现当前主对话内的直接子方只读查看。当前阶段与待验收项只在[STATUS](../STATUS.md)维护。
 
 入口为底部子方摘要整行（含 `▸`）、`/agents`、Ctrl+G。列表可搜索、选择和刷新；详情复用原生对话、工作过程与工具展示，完整任务、模型、ID、活动序号及错误诊断按需展开。Esc 从详情返回列表，再返回主方；Ctrl+G 和返回主方行直接返回。
 
@@ -14,7 +14,7 @@
 - 主方 `TuiState` 与执行 Future 保留原所有权；子方只有独立的展示、折叠、选择和阅读状态。刷新同一时刻最多一个后台作业，父 ID、子 ID 和代次阻止迟到结果覆盖当前视图。
 - 未记录结果与真实未知结果分别展示；列表缺席不能推断已关闭。只有持久关闭事实才显示已关闭；读取失败保留最后快照并显示不可用。查看不消费邮箱、不占驻留名额、不加载模型或发送请求。
 
-不增加直接输入、创建、派工、恢复执行、中断、关闭、多窗口控制或跨根会话后台运行。人工控制边界归[协作契约](../contracts/SUBAGENT_CONTRACT.md#界面与证据)，多窗口与后台生命周期仍是[独立延期专题](../DEFERRED.md#多窗口与切换对话时的-subagent-生命周期调研deferred)。
+不增加直接输入、创建、派工、恢复执行、中断、关闭、多窗口控制或跨根会话后台运行。人工控制边界归[协作契约](../contracts/SUBAGENT_CONTRACT.md#界面与证据)，多窗口与后台生命周期仍是[独立延期专题](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/DEFERRED.md#多窗口与切换对话时的-subagent-生命周期调研deferred)。
 
 ## 验证与安装
 
@@ -26,7 +26,7 @@
 | `export_collaboration_buffers --ignored` | 显式导出测试1通过；三语×40/100列×5种视图，共30份生产字符缓冲 |
 | `cargo check --locked --tests --quiet`、`cargo fmt --all -- --check`、差异及文档链接检查 | 通过；变更文档的本地链接无缺失目标 |
 
-原生字符缓冲经本机既有Chromium无头栅格化；[代表图及复现入口](../assets/subagent-collaboration/native/README.md)保存列表、详情、窄屏信息和错误样例。独立复核发现并修正了键盘展开、返回/搜索导航、首次读失败身份、Ctrl+C前景归属及纯展示切换误增未读；最后限定跟进通过。子方未读现在按真实提交序号增长显示“新记录”，初次快照、信息/诊断开关和重排不计数。来源文案使用真实Thread/Session的中性标签，避免把父方触发错误称作子方。
+原生字符缓冲经本机既有Chromium无头栅格化；[代表图及复现入口](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/assets/subagent-collaboration/native/README.md)保存列表、详情、窄屏信息和错误样例。独立复核发现并修正了键盘展开、返回/搜索导航、首次读失败身份、Ctrl+C前景归属及纯展示切换误增未读；最后限定跟进通过。子方未读现在按真实提交序号增长显示“新记录”，初次快照、信息/诊断开关和重排不计数。来源文案使用真实Thread/Session的中性标签，避免把父方触发错误称作子方。
 
 首轮焦点失败来自测试样本缺失权限sidecar，按既有准备契约补全fixture；完整应用回归另暴露旧菜单断言未包含`/agents`，已更新并完成最终整组回归。没有为通过测试放宽生产校验。本记录不将H5原型58项浏览器检查重复计入正式Rust测试。
 

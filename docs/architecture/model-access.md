@@ -30,7 +30,7 @@
 
 ## Catalog, budgets and remembered preferences
 
-`model_catalog`拥有无需完整profile的目录请求与严格rich/id-only解析；`model_capabilities`拥有模型effort元数据规则；管理层按接入类型、端点、模型、协议与认证快照缓存并拒绝过期结果，界面显示来源，不把SDK枚举当作厂商能力。目录与工作偏好由管理owner持有，`model_memory`维持内存聚合及带盐SHA256作用域指纹，不持有明文认证。磁盘state独占salt、preferences和last_selection，cache只存catalogs；旧model-memory不读取或转换。`config_store`以load/save_model_state和load/save_model_cache分别比较文件版本，复用配置锁、来源及路径保护，不把cache当设置或Thread事实。缓存坏/缺失不改state，state失去身份基础时不采用旧cache；目录刷新仅在state尚未持久化或变化时先保存state。只有root选择成功分支用实际冻结快照提交偏好，last与偏好同批提交；普通current投影发布不写。托管启动按显式profile、显式默认、最后有效工作profile的顺序，恢复模型有效偏好；文件原reasoning更新使旧偏好失效。存储失败提示并降级，不改启动默认；跨文件部分提交和Custom清理重试归管理owner，目录不持有Agent或研究Thread。
+`model_catalog`拥有无需完整profile的目录请求与严格rich/id-only解析；`models_dev` 持有和刷新公共参考，`model_capabilities::effective_reasoning` 消费所选配置快照与同范围实际目录，统一计算桌面/TUI 选项和运行准备采用的 effort 档位。计算绑定所选配置、接入和实际 route，同范围实际目录优先、公共参考只按适用范围补缺；Google `thinkingConfig` 在准备时确定，适配器验证与编码而不另维护型号白名单；管理层按接入类型、端点、模型、协议与认证快照缓存并拒绝过期结果，界面显示来源，不把SDK枚举当作厂商能力。目录与工作偏好由管理owner持有，`model_memory`维持内存聚合及带盐SHA256作用域指纹，不持有明文认证。磁盘state独占salt、preferences和last_selection，cache只存catalogs；旧model-memory不读取或转换。`config_store`以load/save_model_state和load/save_model_cache分别比较文件版本，复用配置锁、来源及路径保护，不把cache当设置或Thread事实。缓存坏/缺失不改state，state失去身份基础时不采用旧cache；目录刷新仅在state尚未持久化或变化时先保存state。只有root选择成功分支用实际冻结快照提交偏好，last与偏好同批提交；普通current投影发布不写。托管启动按显式profile、显式默认、最后有效工作profile的顺序，恢复模型有效偏好；文件原reasoning更新使旧偏好失效。存储失败提示并降级，不改启动默认；跨文件部分提交和Custom清理重试归管理owner，目录不持有Agent或研究Thread。
 
 `model_metadata`拥有字段级三态证据及当前文本Agent适用性投影：实际资料留在目录，精确官方SDK端点/ID的资料只补缺，来源带URL和核对日期，不制造发现成员或账号权限。管理层用投影决定是否补缺工作profile以及拒绝新候选；当前运行实例仍归运行owner，不因资料变化强停。`model_budget`拥有服务容量资料投影、新profile初始预算及auto/manual预算同步计算；管理层协调同作用域资料、配置事务和F6明确采用。上限不直接写成输出请求预算，旧配置缺省manual，已采用auto的窗口/阈值按可靠资料同步；下一Turn自动采用新预算，活动Turn不变；Enter仍可明确选择模型。选择器只呈现预算/上限和各自来源，保留原三字段详情及错误优先级。
 
@@ -46,7 +46,7 @@
 
 ## Lifecycle management and Turn preparation
 
-Provider命令拥有SDK清认证、Custom关联删除与服务级visible；不建立停用/启用或使用者查询。管理层负责版本化确认、事务与sidecar精确清理，UI只发命令。system credential物理删除不归单个service移除。
+Provider 命令拥有接入及关联模型的一次性断开、SDK 换密钥和服务级 visible；不建立停用/启用或使用者查询。管理层负责版本化确认、事务与sidecar精确清理，UI只发命令。system credential物理删除不归单个service移除。
 
 `turn_model::TurnModelSource`拥有原profile绑定、文件原reasoning与工作策略、每轮文件/认证读取及低敏感错误；`TurnModelState`向主界面与标题发布本轮实际快照。`SessionFactory::bind_turn_model`在主/子方装配后安装准备闭包；`Agent::run_turn_input`是主方、初始子方、collaboration新轮的唯一执行边界，入队/内部Step不刷新。无变化可复用模型，但每轮仍解析认证值；有变化清token anchor并更新当轮参数。共享执行域、Thread与历史由原owner持有。无效最新文件不得借last-good运行新轮。
 

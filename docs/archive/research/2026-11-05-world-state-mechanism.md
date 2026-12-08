@@ -1,6 +1,6 @@
 # World State 机制：问题边界与参考核对
 
-本文保留World State机制形成方案时的一手依据与比较，不作为现行能力说明。用户已接受整体方案并授权按[渐进计划](../practice/world-state-plan.md)实施；现行行为归[World State契约](../contracts/WORLD_STATE_CONTRACT.md)，当前阶段只看[STATUS](../STATUS.md)。推进顺序为通用机制先行、Skills随后；Skills监控、目录发现及S22-D后续接入不混入机制阶段。
+本文保留World State机制形成方案时的一手依据与比较，不作为现行能力说明。用户已接受整体方案并授权按[渐进计划](../plans/world-state-plan.md)实施；现行行为归[World State契约](../../contracts/WORLD_STATE_CONTRACT.md)，当前阶段只看[STATUS](../../STATUS.md)。推进顺序为通用机制先行、Skills随后；Skills监控、目录发现及S22-D后续接入不混入机制阶段。
 
 ## 问题简述
 
@@ -71,7 +71,7 @@ DSH主要入口（路径相对其仓库）：
 
 ## 四方对照：当前实现与推荐方案
 
-以下保留形成方案时的四方对照，不以建议直接推导实现事实。推荐以Codex的分区和生命周期为主线，采用DSH的简单全量替换作为首版变化表达；不搬入任一仓库的编排框架。首轮实际以保留History中的完整快照导出基线，无精确基线统一完整建立，不额外维护Unknown枚举；当前执行和验证证据归[交付记录](../archive/2026-11-05-world-state-delivery.md)。
+以下保留形成方案时的四方对照，不以建议直接推导实现事实。推荐以Codex的分区和生命周期为主线，采用DSH的简单全量替换作为首版变化表达；不搬入任一仓库的编排框架。首轮实际以保留History中的完整快照导出基线，无精确基线统一完整建立，不额外维护Unknown枚举；当前执行和验证证据归[交付记录](../2026-11-05-world-state-delivery.md)。
 
 | 维度 | CBA当前 | DSH | Codex | CBA推荐 |
 | --- | --- | --- | --- | --- |

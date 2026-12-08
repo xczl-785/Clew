@@ -18,7 +18,7 @@
 | 模型当前可见 | 当前明确提交的图片只为该 Turn 及必要后续工具步携带，限制张数、模型估算和实际出站字节，分别核算原帧、16 MiB 规范请求与 token 容量。重开/后续纯文字只有真实不可见说明和已写文字结果；不把历史缩略图、旧图 ID 字面或 Base64 字符串误给模型。图片接纳失败不悄悄改成成功的纯文字提交。 |
 | 压缩 | 旧图不进入自动/手动摘要体，不以 Base64 落盘/复制到 checkpoint；本轮尚未采样的内容保留，连同同一轮有界已明确提交的图按真实结果继续。保留现有无图路径、一次有效 checkpoint、失败不安装及正常文本继续，不提高超时掩盖体积、不引入服务端压缩/切旧模型。 |
 
-参考：Codex [提交前固定附件](https://github.com/openai/codex/pull/61962)、[保留图像预算](https://github.com/openai/codex/pull/40280)、[手动压缩大请求现场](https://github.com/openai/codex/issues/60106)；OpenCode [附件处理](https://opencode.ai/docs/attachments)、[固定请求端旧图预算](https://github.com/anomalyco/opencode/blob/cbe71595e1f370ff91b3081872b96bbe56519c41/packages/core/src/session/model-request.ts)。CBA 复用 [MCP PNG](../capabilities/evidence/mcp-images.md) 的受限解码和 wire 思路，**不**套原 Call 语义、MCP 限额或假装所有用户模型都有视觉。规范化依赖只选经核验的图片编解码器，不移植外部应用框架。
+参考：Codex [提交前固定附件](https://github.com/openai/codex/pull/61962)、[保留图像预算](https://github.com/openai/codex/pull/40280)、[手动压缩大请求现场](https://github.com/openai/codex/issues/60106)；OpenCode [附件处理](https://opencode.ai/docs/attachments)、[固定请求端旧图预算](https://github.com/anomalyco/opencode/blob/cbe71595e1f370ff91b3081872b96bbe56519c41/packages/core/src/session/model-request.ts)。CBA 复用 [MCP PNG](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/capabilities/evidence/mcp-images.md) 的受限解码和 wire 思路，**不**套原 Call 语义、MCP 限额或假装所有用户模型都有视觉。规范化依赖只选经核验的图片编解码器，不移植外部应用框架。
 
 ## 阶段门
 

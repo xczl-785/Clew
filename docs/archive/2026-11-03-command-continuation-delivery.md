@@ -1,6 +1,6 @@
 # 长命令与续接：第一批技术交付
 
-2026-11-03。[统一方案](coding-followups-plan.md)的第3项第一批；用户明确选择保留执行域独占。当前进度只看[STATUS](../STATUS.md)，现行语义见[权限执行契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)。本记录不将第一批等同stdin、PTY或全部四项完成。
+2026-11-03。[统一方案](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/archive/coding-followups-plan.md)的第3项第一批；用户明确选择保留执行域独占。当前进度只看[STATUS](../STATUS.md)，现行语义见[权限执行契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)。本记录不将第一批等同stdin、PTY或全部四项完成。
 
 ## 行为与责任
 

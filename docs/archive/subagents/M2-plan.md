@@ -1,6 +1,6 @@
 # Subagent M2 渐进式计划
 
-本阶段实施计划已结束，原场景、取舍和当时限制保留供追溯，不作为当前开工或安装指令。阶段证据见[交付记录](../2026-10-22-subagent-delivery.md)，当前状态见[STATUS](../../STATUS.md)，现行规则见[协作契约](../../contracts/SUBAGENT_CONTRACT.md)。
+本阶段实施计划已结束，原场景、取舍和当时限制保留供追溯，不作为当前开工或安装指令。阶段证据见[交付记录](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/archive/2026-10-22-subagent-delivery.md)，当前状态见[STATUS](../../STATUS.md)，现行规则见[协作契约](../../contracts/SUBAGENT_CONTRACT.md)。
 
 本文件拥有M2行为核对、架构选择与实施顺序；当前门禁见[STATUS](../../STATUS.md)，已确认目标见[协作契约](../../contracts/SUBAGENT_CONTRACT.md)，M1现有能力见[能力说明](../../capabilities/subagents.md)。按software-architecture分析形成；每个M阶段一份计划，内部增量不递归建立计划或审批。
 

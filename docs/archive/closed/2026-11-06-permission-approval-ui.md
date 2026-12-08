@@ -15,6 +15,6 @@
 
 现行规则归[权限契约](../../contracts/PERMISSION_EXECUTION_CONTRACT.md)、[持久化契约](../../contracts/PERSISTENCE_CONTRACT.md#thread权限模式)、[界面契约](../../contracts/INTERFACE_CONTRACT.md#permissions-and-approvals)；日常操作见[指南](../../guides/permission-approval.md)，回归入口见[命令能力](../../capabilities/restricted-commands.md)与[TUI能力](../../capabilities/tui-conversation.md)。
 
-- 全局设置、规则DSL/prefix、额外profile/策略、网络域名/代理和专属reviewer平台继续按[Deferred](../../DEFERRED.md#三级权限审批的范围外增强)选择，不是本轮必须补完的欠项。
-- Mac原生、更多模型的reviewer质量/成本及原P5集中理解复核没有独立完整确认，归[专项验证与理解复核](../../DEFERRED.md#权限审批专项验证与理解复核)。不据Windows离线结果宣布全覆盖，也不据这些保留项撤销体验验收。
+- 全局设置、规则DSL/prefix、额外profile/策略、网络域名/代理和专属reviewer平台继续按[Deferred](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/DEFERRED.md#三级权限审批的范围外增强)选择，不是本轮必须补完的欠项。
+- Mac原生、更多模型的reviewer质量/成本及原P5集中理解复核没有独立完整确认，归[专项验证与理解复核](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/DEFERRED.md#权限审批专项验证与理解复核)。不据Windows离线结果宣布全覆盖，也不据这些保留项撤销体验验收。
 - 不兼容缺少有效权限旁路元数据的旧根Thread、不恢复批准缓存/活动请求、不因沙箱失败自动扩权，仍是现行边界，不作为新缺陷重做。

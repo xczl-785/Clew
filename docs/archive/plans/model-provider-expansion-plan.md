@@ -1,6 +1,6 @@
 # 官方接入与 Responses 渐进实施计划
 
-本文定义本专题的建议行为、职责映射、实施顺序和验收切片；当前进度及是否进入实现只看[STATUS](../STATUS.md)。现行行为仍归[模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md)和[协议契约](../contracts/MODEL_PROTOCOL_CONTRACT.md)，不因计划存在宣称已实现。方案依据见[完整接入评估](../research/2026-11-09-sdk-integration-assessment.md)、[协议求证](../research/2026-11-09-model-protocol-evidence.md)与[厂商扩展建议](../research/2026-11-09-provider-expansion-proposal.md)。
+本文定义本专题的建议行为、职责映射、实施顺序和验收切片；当前进度及是否进入实现只看[STATUS](../../STATUS.md)。现行行为仍归[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)和[协议契约](../../contracts/MODEL_PROTOCOL_CONTRACT.md)，不因计划存在宣称已实现。方案依据见[完整接入评估](../research/2026-11-09-sdk-integration-assessment.md)、[协议求证](../research/2026-11-09-model-protocol-evidence.md)与[厂商扩展建议](../research/2026-11-09-provider-expansion-proposal.md)。
 
 ## 目标与范围
 
@@ -48,7 +48,7 @@ P0结束后首个功能交付为P1；公共调整与DeepSeek同一闭环完成�
 3. 在既有Git交付授权范围内，按明确路径形成独立文档提交；没有相应授权时保留并记录差异，待授权归档，不自行推送。提交不代表技术或体验验收。
 4. 记录准确commit、仍保留差异和来源。若出现不属于本专题且与目标文件重叠的改动，先确定边界再编辑；若不重叠，可保留原样继续，不要求整个AgentLab工作树全局干净。
 
-退出条件是功能实现有明确比较基点、每份保留差异有归属；不以`git status`为空作为唯一标准。实际盘点、归档提交与后续验证结果见[交付记录](../archive/2026-11-09-provider-expansion-delivery.md)。
+退出条件是功能实现有明确比较基点、每份保留差异有归属；不以`git status`为空作为唯一标准。实际盘点、归档提交与后续验证结果见[交付记录](../2026-11-09-provider-expansion-delivery.md)。
 
 ### P1：用DeepSeek打通最小完整链路
 
@@ -154,6 +154,6 @@ SDK对请求类型、编码、流解析和错误处理有实质复用价值。[�
 
 ## 执行记录和未决范围
 
-当前切片只由STATUS指定，阶段完成证据统一见[交付记录](../archive/2026-11-09-provider-expansion-delivery.md)。用户已确认按计划开始；协议选择方式不重新提问。P4产品/地区已按上文选定；其他地区、套餐及旧profile升级不在本批自动范围。
+当前切片只由STATUS指定，阶段完成证据统一见[交付记录](../2026-11-09-provider-expansion-delivery.md)。用户已确认按计划开始；协议选择方式不重新提问。P4产品/地区已按上文选定；其他地区、套餐及旧profile升级不在本批自动范围。
 
 执行先P0归档基线，再P1协议选择与DeepSeek闭环；P2/P3按依赖连续推进。真实服务调用另有指定范围，不自动读取凭据或调用付费服务。

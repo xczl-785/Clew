@@ -4,4 +4,4 @@
 
 关闭日期：2026-09-29
 
-关闭结论分别见[阶段快照](../2026-09-28-closed-stage-facts.md)、[0004](../2026-09-28-practice-0004-closure.md)、[0005](../2026-09-29-practice-0005-closure.md)
+关闭结论分别见[阶段快照](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/archive/2026-09-28-closed-stage-facts.md)、[0004](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/archive/2026-09-28-practice-0004-closure.md)、[0005](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/archive/2026-09-29-practice-0005-closure.md)

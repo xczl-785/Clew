@@ -4,9 +4,9 @@
 
 以 Codex 的会话任务划分为参照，先完成 CBA 当前执行结构的调整，再添加独立手动压缩任务。结构交付需要保持已有普通对话、自动压缩、输入、取消、协作和恢复行为；功能交付才新增用户主动请求模型压缩的入口。
 
-用户已确定上述方向与先后顺序，并要求按工作节奏启动。本文件维护实施路径；当前阶段、启动范围及验证状态只看 [STATUS](../STATUS.md)。通用节奏见 [WORKFLOW](../../../WORKFLOW.md)：范围内连续推进，每两个切片集中轻量复核，必要验证随片进行。
+用户已确定上述方向与先后顺序，并要求按工作节奏启动。本文件维护实施路径；当前阶段、启动范围及验证状态只看 [STATUS](../../STATUS.md)。通用节奏见 [WORKFLOW](../../../../WORKFLOW.md)：范围内连续推进，每两个切片集中轻量复核，必要验证随片进行。
 
-现行规则仍由 [Turn 控制](../contracts/TURN_CONTROL_CONTRACT.md)、[持久恢复](../contracts/PERSISTENCE_CONTRACT.md)、[协作](../contracts/SUBAGENT_CONTRACT.md)、[架构](../architecture/ARCHITECTURE.md)拥有。实施时随实际落地更新相应所有者，不提前把计划写成现行能力。
+现行规则仍由 [Turn 控制](../../contracts/TURN_CONTROL_CONTRACT.md)、[持久恢复](../../contracts/PERSISTENCE_CONTRACT.md)、[协作](../../contracts/SUBAGENT_CONTRACT.md)、[架构](../../architecture/ARCHITECTURE.md)拥有。实施时随实际落地更新相应所有者，不提前把计划写成现行能力。
 
 ## 参考事实与当前差距
 
@@ -19,10 +19,10 @@
 
 CBA 启动时对应位置（S1前基线）：
 
-- [Agent](../../src/agent/mod.rs) 的 `run_turn_input` 同时承担配置准备、输入事实、活动登记和普通循环；成功终态也有内外层分支，不能仅在外面包一层任务类型。
-- [输入准入](../../src/agent/turn_input.rs) 已有单活动 Turn、身份和去重边界；`steerable` 同时保护普通单输入兼容入口，不可用“Regular 一律可插话”替换。
-- [TUI](../../src/tui.rs) 直接驱动普通 Turn Future；CLI 与子方执行也须纳入调用方迁移。
-- [压缩阶段](../../src/agent/turn_context.rs) 已有完整提交机制，但失败/取消处理与普通 Turn 耦合；[Compactor](../../src/compaction.rs)只负责生成候选摘要。
+- [Agent](../../../src/agent/mod.rs) 的 `run_turn_input` 同时承担配置准备、输入事实、活动登记和普通循环；成功终态也有内外层分支，不能仅在外面包一层任务类型。
+- [输入准入](../../../src/agent/turn_input.rs) 已有单活动 Turn、身份和去重边界；`steerable` 同时保护普通单输入兼容入口，不可用“Regular 一律可插话”替换。
+- [TUI](../../../src/tui.rs) 直接驱动普通 Turn Future；CLI 与子方执行也须纳入调用方迁移。
+- [压缩阶段](../../../src/agent/turn_context.rs) 已有完整提交机制，但失败/取消处理与普通 Turn 耦合；[Compactor](../../../src/compaction.rs)只负责生成候选摘要。
 - `thread compact --summary-file` 是提交操作者提供摘要的维护入口，不是模型压缩任务；本计划保留其独立用途。
 
 ## 目标责任与设计取舍

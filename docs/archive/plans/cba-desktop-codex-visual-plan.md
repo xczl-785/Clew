@@ -1,7 +1,7 @@
 # CBA 桌面：Codex 主界面视觉对齐计划
 
-状态：**设置、侧栏与标题、正文与输入、常用表单、查找、路径与审阅已验证；[首启、真实占用与审批](../capabilities/evidence/codex-gui-closeout.md)通过 Mac 开发版独立复验，按用户授权合主收尾，待本机体验**。历史起点：macOS，
-`feature/cba-desktop-gui` @ `5b3bc91`。用户已认可的 [Codex 设置视觉](../capabilities/evidence/codex-settings-visual.md)与 [Ariadne 模型接入](../capabilities/evidence/model-connection-astra6-delivery.md)保留。原[桌面能力范围](cba-desktop-gui.md)与行为契约优先。这里只记录有证据的视觉调整，不代表复制了 Codex 功能。
+状态：**设置、侧栏与标题、正文与输入、常用表单、查找、路径与审阅已验证；[首启、真实占用与审批](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/capabilities/evidence/codex-gui-closeout.md)通过 Mac 开发版独立复验，按用户授权合主收尾，待本机体验**。历史起点：macOS，
+`feature/cba-desktop-gui` @ `5b3bc91`。用户已认可的 [Codex 设置视觉](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/capabilities/evidence/codex-settings-visual.md)与 [Ariadne 模型接入](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/capabilities/evidence/model-connection-astra6-delivery.md)保留。原[桌面能力范围](cba-desktop-gui.md)与行为契约优先。这里只记录有证据的视觉调整，不代表复制了 Codex 功能。
 
 ## 一、设置优先
 
@@ -25,7 +25,7 @@
 | [R3 OpenAI 归档操作与会话行截图](https://help.openai.com/en/articles/20001333-archiving-and-deleting-codex-chats-in-the-chatgpt-app) | S：低强调组名、整行 hover 底、标题与固定的右侧操作槽、贴近的提示。归档列表以标题为第一视觉层，动作从右侧操作。 | Codex 有时归档会停止运行，且支持永久删；CBA 共享归档不是删除，已有写者时仍拒绝，不复制动作与提示。 |
 | [R4 ChatGPT Learn：7 月 23 日项目对话框原图](https://learn.chatgpt.com/docs/whats-new#july-20-24-2026) | S：明确标题、正文、表单分组与底部动作；把该布局用作同族对话框骨架。 | 是创建项目的多文件夹样例，不是 CBA 原生文件选择器、改名、移除的同态图。 |
 | [R5 Codex 审阅说明](https://learn.chatgpt.com/docs/code-review?surface=app#review-pane)；[R6 DevDay 2026 展示](https://openai.com/index/devday-2026-recap/) | V，部分视觉参考：文件范围、文件身份和差异码块的优先级；可以据此分出列表与阅读区。 | PR/评论、最后一轮、暂存和恢复等口径并不同；不能声称已经找到 CBA 对应场景的完整 Codex 本机实拍。 |
-| [R7 Codex 功能说明](https://learn.chatgpt.com/docs/features)、[CBA 行为及既有 Electron 实测索引](../capabilities/desktop-local.md) | V：产品行为分界与 CBA 基线；据已有测试选回归入口。 | 目录、开源 App Server、内部文件名都不证明桌面是怎样摆的。不打开用户私人 Codex 会话取证。 |
+| [R7 Codex 功能说明](https://learn.chatgpt.com/docs/features)、[CBA 行为及既有 Electron 实测索引](../../capabilities/desktop-local.md) | V：产品行为分界与 CBA 基线；据已有测试选回归入口。 | 目录、开源 App Server、内部文件名都不证明桌面是怎样摆的。不打开用户私人 Codex 会话取证。 |
 | [R8 OpenAI 四月 Mac 示范](https://openai.com/index/codex-for-almost-everything/)；[八月新对话附参考图实景](https://learn.chatgpt.com/docs/whats-new#august-17-21-2026) | S：标题、项目标记与尾部动作各有权重；输入为一张卡，加号与权限在左，模型／发送在右。 | 前者是在生成物页面，后者是附参考图的新会话；不得拼出不存在的日常输入状态。 |
 | [R9 公开较新 Mac 本地 Review 实拍](https://images.flaviocopes.com/codex-guide/review-diff.webp) | S（第三方）：三栏真实窗，侧栏低权重、会话标题与右侧工作区分开；文件名和增删数独立，代码占主体。 | 构建版本与缩放无法确定；CBA 没有 Last turn、提交或开 PR 能力，B10 只借结构。 |
 
@@ -33,7 +33,7 @@
 
 ### 现有 CBA 实机基线
 
-新开发副本真实运行 npm run dev。用两个合成工作区和三条真实持久会话，在独立 HOME、应用数据和本地模拟服务下采集 [1200×800 浅色宽窗](../capabilities/evidence/codex-main-visual-baseline/01-wide-light.png)及 [680×700 深色窄窗](../capabilities/evidence/codex-main-visual-baseline/05-narrow-dark.png)。宽窗侧栏 232 逻辑 px，正文标题行 48 px，活动行的状态文字确实占用标题空间；窄窗关侧栏后仍保留独立内容标题。这已经使用无框答复、单输入卡与整行选中，不重造，只修层级和密度。截图是 Electron 内容区，不涵盖 OS 窗框；退出阶段有 saveUI 来源检查日志，不能外推为关闭持久化完整通过。此处保留规划时基线；主界面批 1 的 Mac 同态前后及功能复验另见[侧栏、会话行和标题](../capabilities/evidence/codex-main-visual-stage1.md)。
+新开发副本真实运行 npm run dev。用两个合成工作区和三条真实持久会话，在独立 HOME、应用数据和本地模拟服务下采集 [1200×800 浅色宽窗](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/capabilities/evidence/codex-main-visual-baseline/01-wide-light.png)及 [680×700 深色窄窗](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/capabilities/evidence/codex-main-visual-baseline/05-narrow-dark.png)。宽窗侧栏 232 逻辑 px，正文标题行 48 px，活动行的状态文字确实占用标题空间；窄窗关侧栏后仍保留独立内容标题。这已经使用无框答复、单输入卡与整行选中，不重造，只修层级和密度。截图是 Electron 内容区，不涵盖 OS 窗框；退出阶段有 saveUI 来源检查日志，不能外推为关闭持久化完整通过。此处保留规划时基线；主界面批 1 的 Mac 同态前后及功能复验另见[侧栏、会话行和标题](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/capabilities/evidence/codex-main-visual-stage1.md)。
 
 ### 可直接对齐可见版式的 6 个场景
 
@@ -43,7 +43,7 @@
 | A2 会话行、选中与 hover | 标题和尾部状态/菜单各占一块，调整为原版的整行形状、标题左、固定尾槽，已选/悬停不叠底，运行/待批不推挤标题；CBA 有的真实状态保留。R3 | 长中文/短英文，同三行分别普通/选中/悬停，焦点明确且鼠标移出不会掉选中；列宽变化标题省略、按钮不遮。 |
 | A3 对话标题区 | `.thread-head` 把项目图标/身份与标题并列、右侧动作有不同外形。直接对齐一个内容标题带的信息强弱，左会话标题、弱化项目、右侧统一动作槽，视觉节奏不抢主标题。R1/R2/R8 | 两窗口宽度、长中英文标题、有无更改，右侧确实可达；保留折侧栏键与原生窗口控件。 |
 | A4 对话正文 | 统一用户轻气泡/助手无卡片正文、短长段落、链接与普通代码块的视线节拍；当前正文容器与工具状态之间的过度装饰从属于内容。R1/R2/R8 | 同一轮包含短问题、长中文 Markdown、列表和长代码行；宽窄不横滚整窗，复制原文，加载旧页、选字和阅读落点不漂。 |
-| A5 正常输入卡 | 当前 placeholder、底部条及左右控件仍可挪齐。采用原版可见卡片分区与对齐，权限保持左下，Ariadne 圆环留右；不把权限档位、模型和发送语义照搬。R2/R8 与已通过的[输入证据](../capabilities/evidence/desktop-composer-settings.md) | 空、单行、多行、长路径、中文 IME；右侧发送位置、左侧入口及无样本/有样本环占位都不顶输入。 |
+| A5 正常输入卡 | 当前 placeholder、底部条及左右控件仍可挪齐。采用原版可见卡片分区与对齐，权限保持左下，Ariadne 圆环留右；不把权限档位、模型和发送语义照搬。R2/R8 与已通过的[输入证据](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/capabilities/evidence/desktop-composer-settings.md) | 空、单行、多行、长路径、中文 IME；右侧发送位置、左侧入口及无样本/有样本环占位都不顶输入。 |
 | A6 常用会话行提示与操作承载 | 对齐已证实的触发器锚点、固定位置的尾槽、轻提示/局部浮层；不用一张图片推断 Codex 全菜单和动效。菜单表单/项目移除属 B5。R3 | hover、键盘打开/关闭、Esc 后回焦同一触发；无持久会话 ID 时不造假入口，置顶/归档仍走 CBA 调用。 |
 
 ### 只借结构的 12 个场景
@@ -79,7 +79,7 @@
 | 批次 | 界面范围 | 视觉与功能的完成证据 |
 | --- | --- | --- |
 | 1. 找到工作、立即知道在哪 | A1–A3/A6 | Mac 同态整窗：2 项目，3 条会话，长中英文，选中、hover 与真实运行状态。宽 1200×800 及窄窗 680×700，另测深色代表。核对焦点、宽窄切换、并列展开、动态刷新、不可误发原有测试。可独立交付后再动正文。 |
-| 2. 读和写 | A4/A5、B3/B4/B12 | 新建/有历史保持同一轴；眼见短长对话、真正流式、Markdown、代码、长草稿与队列。实测切换草稿、停、插话、排队、中文 IME 和键盘发送；保持圆环有无样本及权限原路径。见[实测前后](../capabilities/evidence/codex-main-visual-stage2.md)。 |
+| 2. 读和写 | A4/A5、B3/B4/B12 | 新建/有历史保持同一轴；眼见短长对话、真正流式、Markdown、代码、长草稿与队列。实测切换草稿、停、插话、排队、中文 IME 和键盘发送；保持圆环有无样本及权限原路径。见[实测前后](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/capabilities/evidence/codex-main-visual-stage2.md)。 |
 | 3. 找内容和操作 | B1/B2/B5/B6/B7/B8 | 新目录/取消、搜索命中/无结果、项目真实移除回位、改名/归档/恢复、TUI 占用→释放、模型和引用面板，缩小不剪且 Esc 可退。设置/Ariadne 的相邻回归图同批做，不开发新功能。 |
 | 4. 高风险判断和工作台 | B9/B10/B11 | 真确认允许和拒绝，只在允许时合成文件落盘；按钮与工作树真实状态一致；异常、空态、长 diff、窄窗与跨任务切换、同名子代理证据。只读范围由真实 Rust/本机 Git 验，图不替代行为。 |
 | 5. 全链路复查 | 不加新表面 | 从启动→项目→会话→流式→审批→审阅→归档→恢复完成一轮；宽窄、亮暗和减少动态各有代表。同态对照不要用手机截图或不同缩放充数；只记录真实剩余差异，剪掉本轮不值得继续追的一次性细节。 |
@@ -94,6 +94,6 @@
 
 ## 本轮止点
 
-按原计划收口有可见依据且能验收的局部：设置、侧栏和标题、正文与输入、常用表单、标题查找、同名路径候选、审阅读区。B9、B11、系统目录选择器、TUI 占用、归档共享语义、Ariadne 接入及悬浮模型/思考结构保留，并非漏做 Codex 功能；未找到可比状态、当前已合理或超出 CBA 数据边界的，不为仿制继续扩大。[跨页面回归](../capabilities/evidence/codex-main-visual-stage4.md#本轮跨页面回归)记录已通过的隔离 Mac 组合、旧测试选择器与真实平台边界，技术闭环不代替用户体验。
+按原计划收口有可见依据且能验收的局部：设置、侧栏和标题、正文与输入、常用表单、标题查找、同名路径候选、审阅读区。B9、B11、系统目录选择器、TUI 占用、归档共享语义、Ariadne 接入及悬浮模型/思考结构保留，并非漏做 Codex 功能；未找到可比状态、当前已合理或超出 CBA 数据边界的，不为仿制继续扩大。[跨页面回归](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/capabilities/evidence/codex-main-visual-stage4.md#本轮跨页面回归)记录已通过的隔离 Mac 组合、旧测试选择器与真实平台边界，技术闭环不代替用户体验。
 
-按用户批准的最后一波复核，首启空态、真实 TUI/CLI 占用提示与审批信息层级已完成。仍不监听占用、不改变普通来源交互或审批决策；本轮现从原 `AgentLab` 验收目录用 `master` 上的 `npm run dev` 体验。详情见[收尾验收](../capabilities/evidence/codex-gui-closeout.md)。
+按用户批准的最后一波复核，首启空态、真实 TUI/CLI 占用提示与审批信息层级已完成。仍不监听占用、不改变普通来源交互或审批决策；本轮现从原 `AgentLab` 验收目录用 `master` 上的 `npm run dev` 体验。详情见[收尾验收](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/capabilities/evidence/codex-gui-closeout.md)。
