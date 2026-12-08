@@ -6,7 +6,7 @@
 #[allow(dead_code)] // W1 also uses the HTTP fixture's held-socket support.
 mod http;
 
-use codebase_agent::app_server_client::{
+use clew::app_server_client::{
     Client,
     wire::{Command, Frame, HumanDecision, VERSION},
 };
@@ -40,7 +40,7 @@ struct Case {
 impl Case {
     async fn new(provider: Option<&Server>) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let root = std::env::var_os("CBA_MCP_STDIO_QA_TMPDIR")
+        let root = std::env::var_os("CLEW_MCP_STDIO_QA_TMPDIR")
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir)
             .join(format!(
@@ -53,7 +53,7 @@ impl Case {
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
         assert!(root.is_absolute());
-        for name in ["home/.cba", "repo", "temp", "fixture-tools"] {
+        for name in ["home/.clew", "repo", "temp", "fixture-tools"] {
             fs::create_dir_all(root.join(name)).unwrap();
         }
         #[cfg(target_os = "macos")]
@@ -77,11 +77,7 @@ impl Case {
             let staged_helper = case.root.join("bin/mxc/0.1.0/mxc-helper.exe");
             fs::create_dir_all(staged_helper.parent().unwrap()).unwrap();
             fs::copy(helper, staged_helper).unwrap();
-            fs::copy(
-                env!("CARGO_BIN_EXE_codebase-agent"),
-                case.root.join("bin/codebase-agent.exe"),
-            )
-            .unwrap();
+            fs::copy(env!("CARGO_BIN_EXE_clew"), case.root.join("bin/clew.exe")).unwrap();
         }
         let mut config = provider.map_or_else(
             || json!({}),
@@ -137,7 +133,7 @@ impl Case {
     }
 
     fn config(&self) -> PathBuf {
-        self.root.join("home/.cba/config.json")
+        self.root.join("home/.clew/config.json")
     }
     fn repo(&self) -> PathBuf {
         self.root.join("repo")
@@ -148,14 +144,14 @@ impl Case {
 
     fn command(&self) -> Process {
         #[cfg(target_os = "macos")]
-        let mut command = Process::new(env!("CARGO_BIN_EXE_codebase-agent"));
+        let mut command = Process::new(env!("CARGO_BIN_EXE_clew"));
         #[cfg(windows)]
-        let mut command = Process::new(self.root.join("bin/codebase-agent.exe"));
+        let mut command = Process::new(self.root.join("bin/clew.exe"));
         let home = self.root.join("home");
         let temp = self.root.join("temp");
         command
             .env_clear()
-            .env("CODEBASE_AGENT_LANG", "en")
+            .env("CLEW_LANG", "en")
             .env("HOME", &home)
             .env("XDG_DATA_HOME", &home)
             .env("XDG_CONFIG_HOME", &home)
@@ -294,7 +290,7 @@ impl Case {
                         #[cfg(target_os = "macos")]
                         {
                             assert_eq!(child["group"], root["group"]);
-                            assert_eq!(root["group"], parent, "CBA started an isolated new group");
+                            assert_eq!(root["group"], parent, "Clew started an isolated new group");
                         }
                         assert_eq!(root["unselectedEnv"], false, "not inherited by default");
                         assert_eq!(
@@ -315,7 +311,7 @@ impl Case {
     fn assert_safe_app_record(&self, thread: &str) -> Vec<Value> {
         assert_private(&fs::read_to_string(self.root.join("app.stderr")).unwrap());
         let name = format!("{thread}.jsonl");
-        let paths: Vec<_> = fs::read_dir(self.root.join("home/.cba/threads"))
+        let paths: Vec<_> = fs::read_dir(self.root.join("home/.clew/threads"))
             .unwrap()
             .flatten()
             .map(|e| e.path().join(&name))

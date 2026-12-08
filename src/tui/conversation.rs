@@ -1,6 +1,6 @@
 //! Display-only messages. Source text is never substituted into model History.
 use super::{MessagePresentation, ToolDetail, activity::ActivityGroup};
-use codebase_agent::i18n::Text;
+use clew::i18n::Text;
 use std::collections::BTreeMap;
 #[cfg(test)]
 use std::ops::Index;
@@ -47,10 +47,7 @@ pub(super) struct Conversation {
 
 impl Conversation {
     /// Reconcile a host fact into the original command card, never a new message.
-    pub fn observe_command_activity(
-        &mut self,
-        activity: codebase_agent::command_activity::CommandActivity,
-    ) {
+    pub fn observe_command_activity(&mut self, activity: clew::command_activity::CommandActivity) {
         let key = (activity.session_id.clone(), activity.origin_call);
         let Some(detail) = self.tools.get(&key) else {
             return;
@@ -79,7 +76,7 @@ impl Conversation {
         if detail.command_activity.as_ref().is_some_and(|old| {
             old == &activity
                 || old.process_id != activity.process_id
-                || (old.state == codebase_agent::command_activity::CommandActivityState::Exited
+                || (old.state == clew::command_activity::CommandActivityState::Exited
                     && old.resources_reclaimed)
         }) {
             return;

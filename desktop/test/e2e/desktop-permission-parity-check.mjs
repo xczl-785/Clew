@@ -12,8 +12,8 @@ import { longQuestion, modelProbeQuestion, newFixture } from "./fixture.mjs";
 const require = createRequire(import.meta.url);
 const desktop = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const fixture = await newFixture();
-const config = path.join(fixture.home, ".cba", "config.json");
-const threads = path.join(fixture.home, ".cba", "threads");
+const config = path.join(fixture.home, ".clew", "config.json");
+const threads = path.join(fixture.home, ".clew", "threads");
 const originalConfig = await readFile(config, "utf8");
 let app;
 

@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
 import { newFixture, receipt } from "./fixture.mjs";
 
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const simulated = process.argv.includes("--collapsed-client-size");
 const hide = process.argv.includes("--hide");
 const prompt = "检查这个项目的标题和确认按钮。";

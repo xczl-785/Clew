@@ -1,8 +1,6 @@
 //! Approval waiting must precede real worker admission, including cancellation.
-use codebase_agent::approvals::{
-    Action, ApprovalBroker, ApprovalMode, ApprovalSession, Decision, Identity,
-};
-use codebase_agent::{
+use clew::approvals::{Action, ApprovalBroker, ApprovalMode, ApprovalSession, Decision, Identity};
+use clew::{
     Agent, AgentLimits, ModelResponse, ProviderCallId, SessionIdentity, ToolAuthorizationFuture,
     ToolCallContext, ToolCallIntent, ToolExecutionRuntime, ToolExecutor, ToolJob, ToolResult,
     TurnCancellation, TurnError,
@@ -127,7 +125,7 @@ async fn cancel_waiting_approval_never_starts_worker_or_accepts_late_reply() {
 
 #[tokio::test]
 async fn cache_capacity_downgrade_is_reflected_in_the_actual_worker_receipt() {
-    use codebase_agent::approvals::{ApprovalRequest, ApprovalReviewer};
+    use clew::approvals::{ApprovalRequest, ApprovalReviewer};
     struct SessionReviewer;
     impl ApprovalReviewer for SessionReviewer {
         fn review<'a>(
@@ -170,7 +168,7 @@ async fn cache_capacity_downgrade_is_reflected_in_the_actual_worker_receipt() {
         .entries()
         .iter()
         .filter_map(|entry| match entry {
-            codebase_agent::HistoryEntry::FunctionCallOutput(output) => output.approval(),
+            clew::HistoryEntry::FunctionCallOutput(output) => output.approval(),
             _ => None,
         })
         .collect();
@@ -208,11 +206,11 @@ impl Drop for Workspace {
 
 #[tokio::test]
 async fn exact_patch_approval_writes_readonly_target_and_session_reuse_is_not_restored() {
-    use codebase_agent::{RepositoryBinding, ToolRegistry};
+    use clew::{RepositoryBinding, ToolRegistry};
     let fixture = Workspace::new();
     let file = fixture.root().join("locked.txt");
     std::fs::write(&file, "old\n").unwrap();
-    let permissions = codebase_agent::permissions::PermissionSettings {
+    let permissions = clew::permissions::PermissionSettings {
         readonly: vec![file.clone()],
         include_temp: false,
         ..Default::default()
@@ -294,10 +292,10 @@ async fn exact_patch_approval_writes_readonly_target_and_session_reuse_is_not_re
 #[cfg(windows)]
 #[tokio::test]
 async fn full_access_command_writes_outside_workspace_without_helper_and_stays_supervised() {
-    use codebase_agent::{RepositoryBinding, ToolRegistry};
+    use clew::{RepositoryBinding, ToolRegistry};
     let fixture = Workspace::new();
     let outside = fixture.0.join("outside.txt");
-    let permissions = codebase_agent::permissions::PermissionSettings {
+    let permissions = clew::permissions::PermissionSettings {
         include_temp: false,
         ..Default::default()
     }
@@ -310,7 +308,7 @@ async fn full_access_command_writes_outside_workspace_without_helper_and_stays_s
         .unwrap()
         .with_command_execution(
             permissions,
-            codebase_agent::restricted_execution::ExecutionAdapter::unrestricted(),
+            clew::restricted_execution::ExecutionAdapter::unrestricted(),
         )
         .unwrap()
         .with_approvals(broker.session("thread", "full"));
@@ -346,14 +344,14 @@ async fn full_access_command_writes_outside_workspace_without_helper_and_stays_s
 #[tokio::test]
 #[ignore = "requires MXC_TEST_HELPER on a native Windows host; isolated temporary fixture only"]
 async fn native_approved_grant_preserves_denied_read_and_partial_side_effects() {
-    use codebase_agent::{HistoryEntry, RepositoryBinding, ToolRegistry};
+    use clew::{HistoryEntry, RepositoryBinding, ToolRegistry};
     let fixture = Workspace::new();
     let write_root = fixture.0.join("approved");
     std::fs::create_dir(&write_root).unwrap();
     let outside = write_root.join("result.txt");
     let secret = fixture.0.join("private.txt");
     std::fs::write(&secret, "fixture-private-content").unwrap();
-    let permissions = codebase_agent::permissions::PermissionSettings {
+    let permissions = clew::permissions::PermissionSettings {
         denied: vec![secret.clone()],
         include_temp: false,
         ..Default::default()
@@ -366,7 +364,7 @@ async fn native_approved_grant_preserves_denied_read_and_partial_side_effects() 
         .unwrap()
         .with_command_execution(
             permissions,
-            codebase_agent::restricted_execution::ExecutionAdapter::from_helper(
+            clew::restricted_execution::ExecutionAdapter::from_helper(
                 std::env::var_os("MXC_TEST_HELPER")
                     .expect("native test helper")
                     .into(),

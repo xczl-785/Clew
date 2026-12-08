@@ -1103,7 +1103,7 @@ fn flat_stdio_config_is_explicit_without_rewriting_w1_http() {
         "/opt/cba-fixture/bin/service"
     };
     let config: McpConfig = serde_yaml_ng::from_str(&format!(
-        "servers:\n  local:\n    transport: stdio\n    command: {executable}\n    args: [literal argument]\n    cwd: subdirectory\n    env_vars: [CBA_FIXTURE_SYNTHETIC]\n  remote:\n    transport: streamable_http\n    url: http://127.0.0.1:9876/mcp\n",
+        "servers:\n  local:\n    transport: stdio\n    command: {executable}\n    args: [literal argument]\n    cwd: subdirectory\n    env_vars: [CLEW_FIXTURE_SYNTHETIC]\n  remote:\n    transport: streamable_http\n    url: http://127.0.0.1:9876/mcp\n",
     )).unwrap();
     assert!(config.validate().is_ok());
     assert!(!config.has_enabled_servers());

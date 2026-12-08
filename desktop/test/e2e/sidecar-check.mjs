@@ -30,7 +30,7 @@ export function peer(bin, args, f) {
     child.once("close", (code, signal) => {
       dead = true;
       const cause = new Error(
-        "CBA child closed " + JSON.stringify({ code, signal, stderr }),
+        "Clew child closed " + JSON.stringify({ code, signal, stderr }),
       );
       for (const { reject } of pending.values()) reject(cause);
       for (const watcher of watchers) watcher.reject(cause);
@@ -199,6 +199,6 @@ if (
   path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   const bin = process.argv[2];
-  assert(bin && path.isAbsolute(bin), "pass absolute CBA executable");
+  assert(bin && path.isAbsolute(bin), "pass absolute Clew executable");
   console.log(await preflight(bin));
 }

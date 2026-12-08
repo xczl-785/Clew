@@ -7,7 +7,7 @@ import path from "node:path";
 import { readFile } from "node:fs/promises";
 import { _electron } from "playwright-core";
 import { newFixture, deniedQuestion } from "./fixture.mjs";
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
 const f = await newFixture();
 let app, page;
@@ -77,7 +77,7 @@ try {
   }, f.repo);
   await page.evaluate(() => {
     window.qaFrames = [];
-    window.cba.onFrame((f) => window.qaFrames.push(f));
+    window.clew.onFrame((f) => window.qaFrames.push(f));
   });
   await by("project-open").click();
   await page.locator(".nav-project-row[aria-current=true]").waitFor();

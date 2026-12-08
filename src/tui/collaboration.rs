@@ -1104,9 +1104,9 @@ fn copy_disclosure(from: &Conversation, to: &mut Conversation) {
     }
 }
 
-fn snapshot_view(snapshot: &codebase_agent::ThreadDisplaySnapshot) -> RestoredSessionView {
+fn snapshot_view(snapshot: &clew::ThreadDisplaySnapshot) -> RestoredSessionView {
     use RestoredConversationEntry as R;
-    use codebase_agent::ThreadDisplayEntry as E;
+    use clew::ThreadDisplayEntry as E;
     let conversation = snapshot
         .entries
         .iter()

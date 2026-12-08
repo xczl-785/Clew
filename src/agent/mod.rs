@@ -4050,7 +4050,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let root = std::env::temp_dir().join(format!(
-            "codebase-agent-persistence-failure-{}-{unique}-{}",
+            "clew-persistence-failure-{}-{unique}-{}",
             std::process::id(),
             NEXT_CASE_ID.fetch_add(1, Ordering::Relaxed)
         ));

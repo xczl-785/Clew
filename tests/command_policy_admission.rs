@@ -1,12 +1,12 @@
 //! Real registry authorization and Agent admission; the spy never invokes a shell.
 #![cfg(any(windows, target_os = "macos"))]
 
-use codebase_agent::approvals::{
+use clew::approvals::{
     ApprovalBroker, ApprovalError, ApprovalMode, ApprovalRequest, ApprovalReviewer,
     ApprovalSession, ApprovalSource, Authorization, Decision,
 };
-use codebase_agent::permissions::{EffectivePermissions, NetworkPermission, PermissionSettings};
-use codebase_agent::{
+use clew::permissions::{EffectivePermissions, NetworkPermission, PermissionSettings};
+use clew::{
     Agent, AgentLimits, HistoryEntry, ModelResponse, ProviderCallId, RepositoryBinding,
     SessionIdentity, ToolAuthorizationFuture, ToolCallContext, ToolCallIntent,
     ToolExecutionRuntime, ToolExecutor, ToolJob, ToolRegistry, ToolResult, ToolSpec,
@@ -172,7 +172,7 @@ fn agent(
     let permissions = fixture.permissions();
     // An absolute, nonexistent helper is valid configuration. It is never invoked:
     // the spy intercepts preparation, independently of authorization correctness.
-    let adapter = codebase_agent::restricted_execution::ExecutionAdapter::from_helper(
+    let adapter = clew::restricted_execution::ExecutionAdapter::from_helper(
         fixture.0.join("must-never-be-started-helper"),
     )
     .unwrap();
@@ -515,7 +515,7 @@ async fn native_ordinary_ask_and_auto_keep_denied_files_and_do_not_retry_partial
         let broker = ApprovalBroker::new(mode, 8);
         // No reviewer is installed: ordinary Auto must not require one.
         let permissions = fixture.permissions();
-        let adapter = codebase_agent::restricted_execution::ExecutionAdapter::from_helper(
+        let adapter = clew::restricted_execution::ExecutionAdapter::from_helper(
             std::env::var_os("MXC_TEST_HELPER")
                 .expect("native test helper")
                 .into(),

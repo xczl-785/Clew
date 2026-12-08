@@ -72,7 +72,7 @@ installer_text() {
 }
 
 installer_initialize_language() {
-    local explicit=$1 has_explicit=$2 preference=${CODEBASE_AGENT_LANG:-} candidate matched choices=
+    local explicit=$1 has_explicit=$2 preference=${CLEW_LANG:-} candidate matched choices=
     installer_locale=en
     while IFS= read -r candidate; do
         matched=$(installer_match_locale "$candidate")

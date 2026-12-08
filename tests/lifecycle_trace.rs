@@ -1,4 +1,4 @@
-use codebase_agent::{Agent, AgentLimits, ModelResponse, SessionIdentity, TraceEvent};
+use clew::{Agent, AgentLimits, ModelResponse, SessionIdentity, TraceEvent};
 
 mod support;
 use support::ScriptedModel;

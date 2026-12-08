@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, HistoryEntry, JsonlThreadStore, RepositoryBinding,
     RestoredConversationEntry, SessionIdentity, ThreadDisplayEntry, ThreadStoreError, TraceEvent,
     TurnError, TurnFailureKind,
@@ -23,10 +23,8 @@ impl TemporaryCase {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "codebase-agent-m3-3-{name}-{}-{unique}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("clew-m3-3-{name}-{}-{unique}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         Self { root }
     }

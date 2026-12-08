@@ -1,5 +1,5 @@
-//! Real one-shot process; never inherit a real CBA home or provider credentials.
-use codebase_agent::{ConversationCatalog, RepositoryBinding, local_data_root::LocalDataRoot};
+//! Real one-shot process; never inherit a real Clew home or provider credentials.
+use clew::{ConversationCatalog, RepositoryBinding, local_data_root::LocalDataRoot};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -20,7 +20,7 @@ impl Case {
         static CASE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
         // Multiple tests on macOS may observe the same wall-clock nanosecond.
         let dir = std::env::temp_dir().join(format!(
-            "cba-desktop-data-{}-{}-{}",
+            "clew-desktop-data-{}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -35,7 +35,7 @@ impl Case {
         Self {
             repo: dir.join("repo"),
             other: dir.join("other"),
-            root: LocalDataRoot::new(dir.join("home/.cba")),
+            root: LocalDataRoot::new(dir.join("home/.clew")),
             dir,
         }
     }
@@ -43,7 +43,7 @@ impl Case {
         self.call_with_env(req, success, &[])
     }
     fn command(&self) -> Command {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_codebase-agent"));
+        let mut c = Command::new(env!("CARGO_BIN_EXE_clew"));
         c.env_clear()
             .env("HOME", self.dir.join("home"))
             .env("USERPROFILE", self.dir.join("home"))
@@ -569,14 +569,14 @@ fn usage_projects_existing_main_thread_facts_without_mutating_or_joining_session
     let child = cat.workspace_dir().join("subagents/usage-child.jsonl");
     fs::create_dir(child.parent().unwrap()).unwrap();
     drop(
-        codebase_agent::JsonlThreadStore::create_subagent(
+        clew::JsonlThreadStore::create_subagent(
             &child,
             "usage-child",
             cat.repository(),
-            codebase_agent::subagent_context::SubagentOrigin::from_history(
+            clew::subagent_context::SubagentOrigin::from_history(
                 "usage-root",
                 "fixture-reader",
-                codebase_agent::subagent_context::ForkHistory::None,
+                clew::subagent_context::ForkHistory::None,
                 &[],
             )
             .unwrap(),
@@ -681,7 +681,7 @@ fn archive_bridge_respects_writer_and_can_preview_then_restore_original_history(
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), time);
     let read = json!({"op":"read","repo":c.repo,"id":id});
     assert_eq!(c.call(read.clone(), true)["archiveState"], "active");
-    assert!(codebase_agent::JsonlThreadStore::open(&path).is_ok());
+    assert!(clew::JsonlThreadStore::open(&path).is_ok());
     fs::write(&marker, b"bad marker").unwrap();
     let available_read = c.call(read, true);
     assert_eq!(available_read["archiveState"], "unavailable");
@@ -1158,27 +1158,27 @@ fn standalone_provider_forms_allow_env_reference_but_never_reveal_secret_or_move
     let cfg = c.call_with_env(
         json!({"op":"saveModelSetup","version":first["version"],"draft":{
             "backend":"openai_sdk","model":"gpt-6.1-sol","protocol":"responses",
-            "auth":{"kind":"environment","variable":"CBA_FAKE_AUTH_ENV"}
+            "auth":{"kind":"environment","variable":"CLEW_FAKE_AUTH_ENV"}
         }}),
         true,
-        &[("CBA_FAKE_AUTH_ENV", raw)],
+        &[("CLEW_FAKE_AUTH_ENV", raw)],
     );
     assert_eq!(cfg["services"][0]["baseUrl"], "https://api.openai.com/v1/");
     assert_eq!(cfg["services"][0]["authKind"], "environment");
     assert_eq!(cfg["profiles"][0]["credentialStatus"], "unverified");
-    for undisclosed in [raw, "CBA_FAKE_AUTH_ENV"] {
+    for undisclosed in [raw, "CLEW_FAKE_AUTH_ENV"] {
         assert!(!cfg.to_string().contains(undisclosed));
     }
     let old = fs::read(c.root.config_path()).unwrap();
     assert!(!String::from_utf8_lossy(&old).contains(raw));
     let wrong=c.call(json!({"op":"saveModelSetup","version":cfg["version"],"draft":{
         "backend":"openai_sdk","baseUrl":"https://not-the-official.invalid/v1","model":"gpt-6.1-sol","protocol":"responses",
-        "auth":{"kind":"environment","variable":"CBA_FAKE_AUTH_ENV"}
+        "auth":{"kind":"environment","variable":"CLEW_FAKE_AUTH_ENV"}
     }}),false);
     assert_eq!(wrong["error"]["code"], "invalid_model_setup");
     let custom=c.call(json!({"op":"saveModelSetup","version":cfg["version"],"draft":{
         "backend":"custom","baseUrl":"https://existing.invalid/v1","model":"custom-local-label","protocol":"responses",
-        "auth":{"kind":"environment","variable":"CBA_FAKE_AUTH_ENV"}
+        "auth":{"kind":"environment","variable":"CLEW_FAKE_AUTH_ENV"}
     }}),true);
     let edit = |base_url: &str, protocol: &str| {
         json!({"op":"saveModelSetup","version":custom["version"],"draft":{
@@ -1333,14 +1333,14 @@ fn standalone_setup_probe_uses_real_bounded_model_exchange_and_never_follows_red
     });
     let state = c.call(json!({"op":"modelSettings"}), true);
     let saved=c.call(json!({"op":"saveModelSetup","version":state["version"],"draft":{
-        "backend":"custom","baseUrl":format!("http://{address}/v1"),"model":"probe-fixture","protocol":"chat_completions","auth":{"kind":"environment","variable":"CBA_PROBE_FIXTURE_TOKEN"}
+        "backend":"custom","baseUrl":format!("http://{address}/v1"),"model":"probe-fixture","protocol":"chat_completions","auth":{"kind":"environment","variable":"CLEW_PROBE_FIXTURE_TOKEN"}
     }}),true);
     let id = saved["savedProfileId"].as_str().unwrap();
     let before = fs::read(c.root.config_path()).unwrap();
     let probe = |version: &Value| json!({"op":"probeModel","version":version,"profileId":id});
     let poison_proxy = format!("http://{redirect}");
     let env = [
-        ("CBA_PROBE_FIXTURE_TOKEN", fake_key),
+        ("CLEW_PROBE_FIXTURE_TOKEN", fake_key),
         ("HTTP_PROXY", poison_proxy.as_str()),
         ("ALL_PROXY", poison_proxy.as_str()),
     ];
@@ -1370,7 +1370,7 @@ fn standalone_setup_probe_uses_real_bounded_model_exchange_and_never_follows_red
 fn service_first_save_keeps_zero_models_and_failed_catalog_separate_from_connection() {
     let c = Case::new();
     let empty = c.call(json!({"op":"modelSettings"}), true);
-    let draft = json!({"backend":"openai_sdk","auth":{"kind":"environment","variable":"CBA_SERVICE_FIXTURE_TOKEN"}});
+    let draft = json!({"backend":"openai_sdk","auth":{"kind":"environment","variable":"CLEW_SERVICE_FIXTURE_TOKEN"}});
     let saved = c.call(
         json!({"op":"saveModelService","version":empty["version"],"draft":draft}),
         true,
@@ -1479,7 +1479,7 @@ fn forget_saved_configuration_requires_a_disconnected_sdk_and_current_version() 
         "backend":"custom","baseUrl":"http://127.0.0.1:49123/v1","model":"unrelated","protocol":"chat_completions","auth":{"kind":"none"},"makeDefault":true
     }}), true);
     let sdk = c.call(json!({"op":"saveModelService","version":custom["version"],"draft":{
-        "backend":"openai_sdk","auth":{"kind":"environment","variable":"CBA_QA_UNSET_MODEL_SERVICE_REFERENCE"}
+        "backend":"openai_sdk","auth":{"kind":"environment","variable":"CLEW_QA_UNSET_MODEL_SERVICE_REFERENCE"}
     }}), true);
     let id = sdk["savedServiceId"].as_str().unwrap();
     let action = |version: &Value, target: &Value| {
@@ -1527,7 +1527,7 @@ fn service_disconnect_reports_incomplete_cache_cleanup_after_committing_configur
     let c = Case::new();
     let empty = c.call(json!({"op":"modelSettings"}), true);
     let sdk = c.call(json!({"op":"saveModelService","version":empty["version"],"draft":{
-        "backend":"openai_sdk","auth":{"kind":"environment","variable":"CBA_QA_UNSET_MODEL_SERVICE_REFERENCE"}
+        "backend":"openai_sdk","auth":{"kind":"environment","variable":"CLEW_QA_UNSET_MODEL_SERVICE_REFERENCE"}
     }}), true);
     let id = &sdk["savedServiceId"];
     let config = c.root.config_path();
@@ -1619,7 +1619,7 @@ fn explicit_sdk_catalog_populates_real_profiles_and_keeps_them_on_empty_failure_
         }
     });
     let empty = c.call(json!({"op":"modelSettings"}), true);
-    let saved = c.call(json!({"op":"saveModelService","version":empty["version"],"draft":{"backend":"openai_sdk","auth":{"kind":"environment","variable":"CBA_CATALOG_FIXTURE_TOKEN"}}}), true);
+    let saved = c.call(json!({"op":"saveModelService","version":empty["version"],"draft":{"backend":"openai_sdk","auth":{"kind":"environment","variable":"CLEW_CATALOG_FIXTURE_TOKEN"}}}), true);
     let id = saved["savedServiceId"].as_str().unwrap();
     // Existing fixed-provider overrides remain supported, but Desktop never
     // creates one. This isolated fixture is the already-saved legacy config.
@@ -1630,7 +1630,7 @@ fn explicit_sdk_catalog_populates_real_profiles_and_keeps_them_on_empty_failure_
     assert_eq!(ready["profiles"], json!([]));
     let poison_proxy = format!("http://{redirect}");
     let env = [
-        ("CBA_CATALOG_FIXTURE_TOKEN", fake_key),
+        ("CLEW_CATALOG_FIXTURE_TOKEN", fake_key),
         ("HTTP_PROXY", poison_proxy.as_str()),
         ("ALL_PROXY", poison_proxy.as_str()),
     ];
@@ -1675,7 +1675,7 @@ fn explicit_sdk_catalog_populates_real_profiles_and_keeps_them_on_empty_failure_
 
 #[tokio::test(flavor = "multi_thread")]
 async fn catalog_effort_refresh_is_seen_by_next_stdio_turn_without_sending_obsolete_effort() {
-    use codebase_agent::app_server_client::{
+    use clew::app_server_client::{
         Client,
         wire::{Command as Wire, Frame, VERSION},
     };
@@ -1687,7 +1687,7 @@ async fn catalog_effort_refresh_is_seen_by_next_stdio_turn_without_sending_obsol
     let c = Case::new();
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = server.local_addr().unwrap();
-    let env = [("CBA_CAPABILITY_KEY", "synthetic-key")];
+    let env = [("CLEW_CAPABILITY_KEY", "synthetic-key")];
     let (wire_tx, wire_rx) = std::sync::mpsc::channel();
     let (finish_tx, finish_rx) = std::sync::mpsc::channel::<()>();
     let remote = std::thread::spawn(move || {
@@ -1792,7 +1792,7 @@ async fn catalog_effort_refresh_is_seen_by_next_stdio_turn_without_sending_obsol
         .request(Wire::SelectModel {
             profile: profile.clone(),
             revision: first["version"].as_str().unwrap().into(),
-            reasoning: Some(codebase_agent::ReasoningPolicy::Enabled {
+            reasoning: Some(clew::ReasoningPolicy::Enabled {
                 effort: Some("low".into()),
             }),
         })
@@ -1836,7 +1836,7 @@ async fn catalog_effort_refresh_is_seen_by_next_stdio_turn_without_sending_obsol
         .request(Wire::SelectModel {
             profile,
             revision: updated["version"].as_str().unwrap().into(),
-            reasoning: Some(codebase_agent::ReasoningPolicy::Enabled {
+            reasoning: Some(clew::ReasoningPolicy::Enabled {
                 effort: Some("high".into()),
             }),
         })
@@ -1865,7 +1865,7 @@ async fn catalog_effort_refresh_is_seen_by_next_stdio_turn_without_sending_obsol
 
 #[tokio::test(flavor = "multi_thread")]
 async fn same_sdk_endpoint_and_slug_keep_catalog_sampling_and_detach_scoped_to_instance() {
-    use codebase_agent::app_server_client::{
+    use clew::app_server_client::{
         Client,
         wire::{Command as Wire, Frame, VERSION},
     };
@@ -1878,8 +1878,8 @@ async fn same_sdk_endpoint_and_slug_keep_catalog_sampling_and_detach_scoped_to_i
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = server.local_addr().unwrap();
     let env = [
-        ("CBA_INTAKE_FIXTURE_A", "synthetic-intake-A"),
-        ("CBA_INTAKE_FIXTURE_B", "synthetic-intake-B"),
+        ("CLEW_INTAKE_FIXTURE_A", "synthetic-intake-A"),
+        ("CLEW_INTAKE_FIXTURE_B", "synthetic-intake-B"),
     ];
     let (hold_a, a_in_flight) = tokio::sync::oneshot::channel();
     let (release_a, resume_a) = std::sync::mpsc::channel();
@@ -2272,7 +2272,7 @@ fn catalog_refresh_discards_result_after_external_configuration_change() {
     let remote = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = remote.local_addr().unwrap();
     let empty = c.call(json!({"op":"modelSettings"}), true);
-    let saved = c.call(json!({"op":"saveModelService","version":empty["version"],"draft":{"backend":"openai_sdk","auth":{"kind":"environment","variable":"CBA_STALE_FIXTURE_TOKEN"}}}), true);
+    let saved = c.call(json!({"op":"saveModelService","version":empty["version"],"draft":{"backend":"openai_sdk","auth":{"kind":"environment","variable":"CLEW_STALE_FIXTURE_TOKEN"}}}), true);
     let id = saved["savedServiceId"].as_str().unwrap();
     let mut doc: Value = serde_json::from_slice(&fs::read(c.root.config_path()).unwrap()).unwrap();
     doc["models"]["services"][id]["base_url"] = json!(format!("http://{address}/v1"));
@@ -2315,7 +2315,7 @@ fn catalog_refresh_discards_result_after_external_configuration_change() {
         write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
         changed
     });
-    let failed = c.call_with_env(json!({"op":"modelServiceAction","version":ready["version"],"serviceId":id,"action":"refresh"}), true, &[("CBA_STALE_FIXTURE_TOKEN","synthetic-stale-token")]);
+    let failed = c.call_with_env(json!({"op":"modelServiceAction","version":ready["version"],"serviceId":id,"action":"refresh"}), true, &[("CLEW_STALE_FIXTURE_TOKEN","synthetic-stale-token")]);
     let changed = worker.join().unwrap();
     assert_eq!(failed["services"][0]["catalogErrorCode"], "catalog_failed");
     assert_eq!(
@@ -2544,7 +2544,7 @@ async fn mcp_resources_config_cli_and_probe_only_report_confirmed_declarations()
                 .args(args)
                 .arg("--repo")
                 .arg(&c.repo)
-                .env("CODEBASE_AGENT_LANG", "en")
+                .env("CLEW_LANG", "en")
                 .current_dir(&c.repo)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
@@ -2845,7 +2845,7 @@ fn gemini_developer_setup_is_local_explicit_and_service_scoped() {
             .iter()
             .any(|p| p["backend"] == "gemini_developer")
     );
-    let draft = json!({"backend":"gemini_developer","serviceName":"Gemini fixture","auth":{"kind":"environment","variable":"CBA_GEMINI_FIXTURE_KEY"}});
+    let draft = json!({"backend":"gemini_developer","serviceName":"Gemini fixture","auth":{"kind":"environment","variable":"CLEW_GEMINI_FIXTURE_KEY"}});
     let saved = c.call(
         json!({"op":"saveModelService","version":first["version"],"draft":draft}),
         true,
@@ -2903,7 +2903,7 @@ fn gemini_setup_rejects_cross_protocol_endpoint_and_identity_injection_without_w
         json!({"vertex":{"project":"other","location":"global"}}),
         json!({"reasoningLevels":["high"]}),
     ] {
-        let mut draft = json!({"backend":"gemini_developer","model":"gemini-2.5-flash","protocol":"gemini_generate_content","auth":{"kind":"environment","variable":"CBA_GEMINI_FIXTURE_KEY"}});
+        let mut draft = json!({"backend":"gemini_developer","model":"gemini-2.5-flash","protocol":"gemini_generate_content","auth":{"kind":"environment","variable":"CLEW_GEMINI_FIXTURE_KEY"}});
         draft
             .as_object_mut()
             .unwrap()
@@ -3098,7 +3098,7 @@ fn vertex_api_key_saves_and_reopens_without_project_location_probe_or_network() 
     let proxy = format!("http://{}", trap.local_addr().unwrap());
     let env = [
         (
-            "CBA_VERTEX_TEST_AUTHORIZATION_KEY",
+            "CLEW_VERTEX_TEST_AUTHORIZATION_KEY",
             "fixture-vertex-not-a-real-key",
         ),
         ("HTTPS_PROXY", proxy.as_str()),
@@ -3110,7 +3110,7 @@ fn vertex_api_key_saves_and_reopens_without_project_location_probe_or_network() 
     let saved = call(
         json!({"op":"saveModelService","version":before["version"],"draft":{
             "backend":"google_vertex","serviceName":"Vertex Key fixture",
-            "auth":{"kind":"environment","variable":"CBA_VERTEX_TEST_AUTHORIZATION_KEY"}
+            "auth":{"kind":"environment","variable":"CLEW_VERTEX_TEST_AUTHORIZATION_KEY"}
         }}),
         true,
     );
@@ -3176,8 +3176,8 @@ fn google_service_save_and_picker_are_local_like_other_sdk_services() {
     let trap = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let proxy = format!("http://{}", trap.local_addr().unwrap());
     let env = [
-        ("CBA_GEMINI_CHOICE_KEY", "fixture-developer-key"),
-        ("CBA_VERTEX_CHOICE_KEY", "fixture-vertex-key"),
+        ("CLEW_GEMINI_CHOICE_KEY", "fixture-developer-key"),
+        ("CLEW_VERTEX_CHOICE_KEY", "fixture-vertex-key"),
         ("HTTPS_PROXY", proxy.as_str()),
         ("https_proxy", proxy.as_str()),
         ("GCE_METADATA_HOST", "127.0.0.1:9"),
@@ -3195,25 +3195,25 @@ fn google_service_save_and_picker_are_local_like_other_sdk_services() {
     for (backend, auth, vertex, source) in [
         (
             "openai_sdk",
-            json!({"kind":"environment","variable":"CBA_GEMINI_CHOICE_KEY"}),
+            json!({"kind":"environment","variable":"CLEW_GEMINI_CHOICE_KEY"}),
             None,
             "endpoint",
         ),
         (
             "gemini_developer",
-            json!({"kind":"environment","variable":"CBA_GEMINI_CHOICE_KEY"}),
+            json!({"kind":"environment","variable":"CLEW_GEMINI_CHOICE_KEY"}),
             None,
             "endpoint",
         ),
         (
             "glm_sdk",
-            json!({"kind":"environment","variable":"CBA_GEMINI_CHOICE_KEY"}),
+            json!({"kind":"environment","variable":"CLEW_GEMINI_CHOICE_KEY"}),
             None,
             "bundled_reference",
         ),
         (
             "google_vertex",
-            json!({"kind":"environment","variable":"CBA_VERTEX_CHOICE_KEY"}),
+            json!({"kind":"environment","variable":"CLEW_VERTEX_CHOICE_KEY"}),
             None,
             "models_dev",
         ),
@@ -3344,13 +3344,13 @@ fn existing_vertex_refresh_keeps_default_hidden_handsaved_model_and_scopes_the_r
 #[test]
 fn vertex_key_uses_the_normal_catalog_job_after_local_service_save() {
     let c = Case::new();
-    let env = [("CBA_VERTEX_PARITY_KEY", "not-a-real-key")];
+    let env = [("CLEW_VERTEX_PARITY_KEY", "not-a-real-key")];
     let call = |request, success| c.call_with_env(request, success, &env);
     let before = call(json!({"op":"modelSettings"}), true);
     let saved = call(
         json!({"op":"saveModelService","version":before["version"],"draft":{
             "backend":"google_vertex","serviceName":"Vertex catalog parity",
-            "auth":{"kind":"environment","variable":"CBA_VERTEX_PARITY_KEY"}
+            "auth":{"kind":"environment","variable":"CLEW_VERTEX_PARITY_KEY"}
         }}),
         true,
     );

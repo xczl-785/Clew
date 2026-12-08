@@ -1,11 +1,11 @@
 #![cfg(windows)]
 mod support;
 
-use codebase_agent::restricted_execution::{
+use clew::restricted_execution::{
     Environment, ExecutionOptions, ExecutionRequest, FileSystemPolicy, MxcExecutionAdapter,
     NetworkMode,
 };
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, HistoryEntry, ManagedToolJob, ModelResponse, ProviderCallId,
     SessionIdentity, ToolCallContext, ToolCallIntent, ToolConcurrency, ToolExecutionRuntime,
     ToolExecutor, ToolJob,

@@ -1,7 +1,7 @@
 //! File repair subpage; the parent retains the provider draft.
 use super::theme;
 use crate::model_management::{Command, Effect, ManagementError, ManagementErrorKind, View};
-use codebase_agent::i18n::{LocaleSnapshot, Text, messages};
+use clew::i18n::{LocaleSnapshot, Text, messages};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::{layout::Rect, style::Style, widgets::Paragraph};
 pub(super) enum Action {

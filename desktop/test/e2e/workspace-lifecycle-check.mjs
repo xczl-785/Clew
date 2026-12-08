@@ -8,7 +8,7 @@ import { writeFile } from "node:fs/promises";
 import { _electron } from "playwright-core";
 import { newFixture } from "./fixture.mjs";
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 const networkOpens = [];
 let resumeFirst;

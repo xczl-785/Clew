@@ -1,5 +1,5 @@
 //! oauth2 5 supplies the typed code/PKCE, token and revocation requests.
-//! The CBA HTTP adapter supplies destination/failure policy and body limits.
+//! The Clew HTTP adapter supplies destination/failure policy and body limits.
 
 use super::{
     OAuthBinding, OAuthError, OAuthGrant,

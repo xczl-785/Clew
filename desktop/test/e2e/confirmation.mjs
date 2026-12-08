@@ -7,7 +7,7 @@ export async function observeConfirmations(
 ) {
   const seen = [];
   if (legacy) {
-    // The frozen comparison build predates the CBA window.
+    // The frozen comparison build predates the Clew window.
     await app.evaluate(({ dialog }) => {
       globalThis.qaLegacyConfirmations = [];
       dialog.showMessageBox = async (_owner, options) => {

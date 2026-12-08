@@ -11,9 +11,9 @@ import { crc32, deflateSync } from "node:zlib";
 import { _electron } from "playwright-core";
 import { newFixture } from "./fixture.mjs";
 
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
-const evidence = process.env.CBA_QA_EVIDENCE_DIR;
+const evidence = process.env.CLEW_QA_EVIDENCE_DIR;
 const local = (path, presentation = "show") => ({
   name: "open_in_cba",
   args: { kind: "local_page", path, presentation },
@@ -161,7 +161,7 @@ const guestState = (heading, click = false) =>
         trusted: counter?.dataset.trusted,
         network: performance.getEntriesByType("resource")
           .map((r) => new URL(r.name).protocol).filter((p) => p !== "cba-local-page:"),
-        desktopBridge: typeof window.cba,
+        desktopBridge: typeof window.clew,
         nativeRequire: typeof require,
       };
     })()`);
@@ -371,7 +371,7 @@ try {
       "Genuine worktree QA difference.\n",
     ),
   ]);
-  const configPath = path.join(f.home, ".cba", "config.json");
+  const configPath = path.join(f.home, ".clew", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
   config.permissions.readwrite = [external];
   config.permissions.denied = [denied, privateImage];
@@ -700,12 +700,12 @@ try {
       };
       // Source preview's authorized, separate renderer route intentionally carries
       // its own text. Neither ordinary events nor local-page state carry it.
-      window.cba.onFrame((value) => inspect("public frame", value));
-      window.cba.onLocalPage?.((value) => {
+      window.clew.onFrame((value) => inspect("public frame", value));
+      window.clew.onLocalPage?.((value) => {
         globalThis.localStateEvents++;
         inspect("page state", value);
       });
-      window.cba.onDesktopDisplay((value) => {
+      window.clew.onDesktopDisplay((value) => {
         if (value.target?.kind !== "local_page") return;
         globalThis.localOffers++;
         // Existing project route is allowed. The local page target is only
@@ -750,7 +750,7 @@ try {
   assert((await page.evaluate(() => globalThis.localStateEvents)) > 0);
   assert((await page.evaluate(() => globalThis.localOffers)) > 0);
   for (const folder of ["threads", "logs"]) {
-    const dir = path.join(f.home, ".cba", folder);
+    const dir = path.join(f.home, ".clew", folder);
     for (const child of await readdir(dir, {
       recursive: true,
       withFileTypes: true,

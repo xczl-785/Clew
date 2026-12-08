@@ -10,10 +10,10 @@ cli-subagent-managed = 子 Agent 记录由父会话管理，不能作为普通�
 cli-repository-binding = 仓库绑定失败：{ $error }
 cli-catalog-failed = 会话目录不可用：{ $error }
 cli-no-model = 未选择模型
-cli-thread-usage = 用法：codebase-agent thread <create|show|compact> --state <thread.jsonl> [--repo <repository-root> | --summary-file <summary.md>]
-    codebase-agent thread list --repo <repository-root> [--archived]
-    codebase-agent thread <archive|restore> --id <conversation-id>
-cli-thread-archived = 此对话已归档。请先运行 codebase-agent thread restore --id <conversation-id>，再继续对话。
+cli-thread-usage = 用法：clew thread <create|show|compact> --state <thread.jsonl> [--repo <repository-root> | --summary-file <summary.md>]
+    clew thread list --repo <repository-root> [--archived]
+    clew thread <archive|restore> --id <conversation-id>
+cli-thread-archived = 此对话已归档。请先运行 clew thread restore --id <conversation-id>，再继续对话。
 cli-thread-managed-id = --id 需要完整受管对话 ID，不支持文件路径
 cli-archive-active = 此对话正在另一个进程中打开。请先关闭该会话，再归档或恢复。
 cli-thread-option = 未知会话选项：{ $option }
@@ -25,8 +25,8 @@ cli-repo-create-only = --repo 仅适用于 thread create
 cli-summary-read = 无法读取压缩摘要：{ $error }
 cli-thread-compact = 会话压缩失败：{ $error }
 cli-thread-action = 会话命令必须为 create、show、compact、list、archive 或 restore
-cli-command-retired = { $command } 命令已移除；请使用 codebase-agent 进入交互会话
-cli-command-unknown = 未知命令；请使用 codebase-agent [tui]、thread、config、mcp 或 logs
+cli-command-retired = { $command } 命令已移除；请使用 clew 进入交互会话
+cli-command-unknown = 未知命令；请使用 clew [tui]、thread、config、mcp 或 logs
 cli-config-value = --config 需要文件路径
 cli-profile-value = --profile 需要模型配置名称
 cli-repo-value = --repo 需要仓库根目录
@@ -38,13 +38,13 @@ cli-option-unknown = 未知选项：{ $option }
 cli-target-repeated = 启动目标选项只能指定一次：{ $option }
 cli-binding-exclusive = --repo 与 --resume 不能同时使用
 cli-interactive-question = 请在交互界面中输入问题，移除命令末尾的问题文本
-cli-config-usage = 用法：codebase-agent config <path|restore> [--config <file>] [--repo <read-only-root>]
+cli-config-usage = 用法：clew config <path|restore> [--config <file>] [--repo <read-only-root>]
 cli-config-restored = 应用配置已恢复：{ $path }
 cli-logging-inside-workspace = 日志目录位于所选工作区内，已停用诊断日志。
-cli-workspace-contains-data = 所选工作区包含 CodebaseAgent 的数据目录。请先进入具体项目目录再运行 codebase-agent，或使用 codebase-agent --repo "<项目目录>"。
+cli-workspace-contains-data = 所选工作区包含 Clew 的数据目录。请先进入具体项目目录再运行 clew，或使用 clew --repo "<项目目录>"。
 
 # MCP 命令；保留命令名称、参数和机器可读字段。
-cli-mcp-usage = 用法：codebase-agent mcp [--config PATH] [--repo DIR] <命令>
+cli-mcp-usage = 用法：clew mcp [--config PATH] [--repo DIR] <命令>
     list [--json]
     add ID --url URL [--oauth [--issuer URL] [--client-id ID]]
     add ID [--cwd RELATIVE_DIR] [--env-var NAME]... -- ABSOLUTE_PROGRAM [ARG]...

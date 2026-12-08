@@ -1,7 +1,7 @@
 use std::future::{Future, pending};
 use std::time::Duration;
 
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, Model, ModelErrorKind, ModelRequest, ModelRequestTiming,
     ModelRequestTimingError, SessionIdentity, TraceEvent, TurnError,
 };
@@ -15,8 +15,7 @@ impl Model for PendingModel {
     fn sample(
         &mut self,
         _request: ModelRequest,
-    ) -> impl Future<Output = Result<codebase_agent::ModelResponse, codebase_agent::ModelError>> + Send
-    {
+    ) -> impl Future<Output = Result<clew::ModelResponse, clew::ModelError>> + Send {
         pending()
     }
 }

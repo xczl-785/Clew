@@ -1,5 +1,5 @@
 // Copyright 2025 OpenAI. Licensed under Apache-2.0.
-// Modified for CodebaseAgent: synchronous injected I/O and std paths; see UPSTREAM.md.
+// Modified for Clew: synchronous injected I/O and std paths; see UPSTREAM.md.
 //! This module is responsible for parsing & validating a patch into a list of "hunks".
 //! (It does not attempt to actually check that the patch can be applied to the filesystem.)
 //!

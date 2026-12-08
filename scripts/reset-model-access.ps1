@@ -16,7 +16,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'storage-maintenance-common.ps1')
 if (-not $ConfigPath) {
     if (-not $env:LOCALAPPDATA) { throw 'LOCALAPPDATA is unavailable; specify -ConfigPath.' }
-    $ConfigPath = Join-Path $env:LOCALAPPDATA 'CodebaseAgent/config.json'
+    $ConfigPath = Join-Path $env:LOCALAPPDATA 'Clew/config.json'
 }
 $config = Get-StorageAbsolutePath $ConfigPath
 $root = [IO.Path]::GetDirectoryName($config)

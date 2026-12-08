@@ -36,8 +36,8 @@ assert.equal(
   "requires native macOS PTY + graphical session",
 );
 assert(
-  path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""),
-  "set a dedicated CBA_QA_TMPDIR",
+  path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""),
+  "set a dedicated CLEW_QA_TMPDIR",
 );
 assert(
   exe && path.isAbsolute(exe) && bin && path.isAbsolute(bin),
@@ -46,7 +46,7 @@ assert(
 assert.notEqual(await realpath(exe), await realpath(bin));
 assert.notEqual(
   await realpath(bin),
-  await realpath(path.resolve(exe, "../../Resources/bin/codebase-agent")),
+  await realpath(path.resolve(exe, "../../Resources/bin/clew")),
   "CLI must be outside the app bundle",
 );
 const { _electron } = createRequire(path.join(desktop, "package.json"))(
@@ -92,7 +92,7 @@ const takeover = "QA continued the exact CLI id in Desktop.";
 const restored = "QA continued the original archived and restored id.";
 const freshDesktop = "QA Desktop-created thread for neutral preview parity.";
 const actualConflict =
-  /另一个(?:进程|客户端| CBA)|另一個(?:處理程序|用戶端)|会话.*占用|thread_active|thread_already_active/;
+  /另一个(?:进程|客户端| Clew)|另一個(?:處理程序|用戶端)|会话.*占用|thread_active|thread_already_active/;
 
 async function start() {
   app = await _electron.launch({
@@ -217,7 +217,7 @@ async function parkNewCli(text, repo) {
 }
 async function partitionNames() {
   return (
-    await readdir(path.join(f.home, ".cba", "threads"), { withFileTypes: true })
+    await readdir(path.join(f.home, ".clew", "threads"), { withFileTypes: true })
   )
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
@@ -234,7 +234,7 @@ async function observeVisible(read, label) {
   return Math.round(performance.now() - started);
 }
 async function record(id) {
-  const base = path.join(f.home, ".cba", "threads");
+  const base = path.join(f.home, ".clew", "threads");
   for (const part of await readdir(base, { withFileTypes: true }))
     if (part.isDirectory()) {
       const file = path.join(base, part.name, id + ".jsonl");
@@ -256,14 +256,14 @@ async function record(id) {
   throw Error("missing durable fixture thread " + id);
 }
 async function threadIds() {
-  const dirs = await readdir(path.join(f.home, ".cba", "threads"), {
+  const dirs = await readdir(path.join(f.home, ".clew", "threads"), {
     withFileTypes: true,
   });
   return (
     await Promise.all(
       dirs
         .filter((x) => x.isDirectory())
-        .map((x) => readdir(path.join(f.home, ".cba", "threads", x.name))),
+        .map((x) => readdir(path.join(f.home, ".clew", "threads", x.name))),
     )
   )
     .flat()

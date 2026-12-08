@@ -941,7 +941,7 @@ export function McpSettingsPane({
   onWriting: (writing: boolean) => void;
 }) {
   const t = useI18n();
-  const api = window.cba;
+  const api = window.clew;
   const [snapshot, setSnapshot] = useState<McpSettings>();
   const [pending, setPending] = useState<Pending | undefined>("read");
   const [problem, setProblem] = useState("");

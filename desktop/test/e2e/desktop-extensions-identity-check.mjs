@@ -13,8 +13,8 @@ function arg(flag) {
 // This entry checks the native macOS startup route; native Windows has a separate matrix.
 assert.equal(process.platform, "darwin", "This packaged fixture checks macOS");
 assert(
-  path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""),
-  "Set an absolute, isolated CBA_QA_TMPDIR before running the fixture",
+  path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""),
+  "Set an absolute, isolated CLEW_QA_TMPDIR before running the fixture",
 );
 const fixtures = arg("--fixtures");
 const packaged = arg("--packaged");
@@ -27,8 +27,8 @@ const { newFixture, receipt } = await import(
   pathToFileURL(path.join(fixtures, "fixture.mjs")).href
 );
 const f = await newFixture();
-const root = path.join(f.home, ".cba", "threads");
-const configFile = path.join(f.home, ".cba", "config.json");
+const root = path.join(f.home, ".clew", "threads");
+const configFile = path.join(f.home, ".clew", "config.json");
 const skillFile = path.join(
   f.repo,
   ".agents",

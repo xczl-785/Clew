@@ -2,7 +2,7 @@
 //! record per (data root, configuration, server). Coordination files contain
 //! no keys, native account identifiers, endpoint data, codes, or tokens.
 use crate::config_store::ConfigStore;
-use codebase_agent::{
+use clew::{
     TurnCancellation,
     local_data_root::LocalDataRoot,
     mcp::oauth::{

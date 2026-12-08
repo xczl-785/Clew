@@ -1,6 +1,6 @@
 mod support;
 
-use codebase_agent::{Compactor, ConfiguredModel, HistoryEntry, ModelCompactor, ModelRequest};
+use clew::{Compactor, ConfiguredModel, HistoryEntry, ModelCompactor, ModelRequest};
 use serde_json::json;
 
 const REQUIRED_FACTS: &[&str] = &[

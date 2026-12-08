@@ -4,9 +4,9 @@
 //! No GUI, vendor credentials or external service is used.
 #![cfg(target_os = "macos")]
 
-use codebase_agent::permissions::{NetworkPermission, PermissionSettings};
-use codebase_agent::restricted_execution::ExecutionAdapter;
-use codebase_agent::{
+use clew::permissions::{NetworkPermission, PermissionSettings};
+use clew::restricted_execution::ExecutionAdapter;
+use clew::{
     Agent, AgentLimits, HistoryEntry, JsonlThreadStore, Model, ModelError, ModelRequest,
     ModelResponse, ProviderCallId, RepositoryBinding, SessionIdentity, ToolCallIntent,
     ToolExecutionRuntime, ToolRegistry,

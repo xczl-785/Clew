@@ -137,7 +137,7 @@ try {
         explicitAvailable = false;
       },
     };
-    window.cba = {
+    window.clew = {
       projects: async () => [project, linked],
       chooseProject: async () => linked,
       threads: async (pid, _start, _limit, archived) => ({

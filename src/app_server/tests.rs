@@ -1,6 +1,6 @@
 #![cfg(unix)]
 use super::*;
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, Model, ModelError, ModelRequest, ModelResponse, NoTools, ProviderCallId,
     SessionIdentity, ToolAuthorizationFuture, ToolCallContext, ToolCallIntent, ToolExecutor,
     ToolJob, ToolResult, TurnCancellation,
@@ -288,7 +288,7 @@ async fn eof_during_real_pending_ask_closes_broker_and_does_not_start_worker() {
     assert!(broker.pending().is_empty());
     assert!(
         broker
-            .respond(id, codebase_agent::approvals::Decision::Approved)
+            .respond(id, clew::approvals::Decision::Approved)
             .is_err()
     );
 }
@@ -340,9 +340,9 @@ async fn oversized_approval_is_not_silently_approved_and_does_not_strand_turn() 
 
 #[tokio::test]
 async fn only_valid_live_web_request_reaches_stdio_approval() {
-    use codebase_agent::permissions::{NetworkPermission, PermissionSettings};
-    use codebase_agent::web::{PageInput, SearchResult, WebError, WebRetrieval};
-    use codebase_agent::{RepositoryBinding, ToolRegistry};
+    use clew::permissions::{NetworkPermission, PermissionSettings};
+    use clew::web::{PageInput, SearchResult, WebError, WebRetrieval};
+    use clew::{RepositoryBinding, ToolRegistry};
 
     #[derive(Default)]
     struct FixtureWeb(AtomicUsize);
@@ -673,9 +673,8 @@ async fn physical_saturation(end: SaturationEnd) {
     });
     let free_slots = transport.facts_probe();
     let fixture = DurableFixture::new();
-    let repo = codebase_agent::RepositoryBinding::new(fixture.0.join("repo")).unwrap();
-    let store =
-        codebase_agent::JsonlThreadStore::create(fixture.log(), "fixture-thread", &repo).unwrap();
+    let repo = clew::RepositoryBinding::new(fixture.0.join("repo")).unwrap();
+    let store = clew::JsonlThreadStore::create(fixture.log(), "fixture-thread", &repo).unwrap();
     let body = "x".repeat(2 * 1024 * 1024);
     let agent = Agent::new(
         ModelFixture([ModelResponse::final_text(body.clone())].into()),
@@ -779,10 +778,12 @@ async fn physical_saturation(end: SaturationEnd) {
         peer.response(close).await;
     }
     time(host).await.unwrap().unwrap();
-    let log = codebase_agent::JsonlThreadStore::open(fixture.log()).unwrap();
-    assert!(log.restored_history().entries().iter().any(
-        |entry| matches!(entry, codebase_agent::HistoryEntry::AssistantMessage(text) if text==&body)
-    ));
+    let log = clew::JsonlThreadStore::open(fixture.log()).unwrap();
+    assert!(
+        log.restored_history().entries().iter().any(
+            |entry| matches!(entry, clew::HistoryEntry::AssistantMessage(text) if text==&body)
+        )
+    );
 }
 
 #[tokio::test]
@@ -806,7 +807,7 @@ mod activity_tests;
 #[tokio::test]
 async fn image_pending_is_local_admission_not_send_permission_and_turn_rechecks() {
     use base64::{Engine, engine::general_purpose::STANDARD};
-    use codebase_agent::{JsonlThreadStore, NoCompactor, PreparedTurn, RepositoryBinding};
+    use clew::{JsonlThreadStore, NoCompactor, PreparedTurn, RepositoryBinding};
     struct ImagesModel {
         supported: bool,
         samples: Arc<AtomicUsize>,

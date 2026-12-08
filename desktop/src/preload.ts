@@ -218,4 +218,4 @@ const api: DesktopAPI = {
     };
   },
 };
-contextBridge.exposeInMainWorld("cba", Object.freeze(api));
+contextBridge.exposeInMainWorld("clew", Object.freeze(api));

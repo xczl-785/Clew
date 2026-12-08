@@ -7,9 +7,9 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 const cwd = fileURLToPath(new URL("../../", import.meta.url));
-const out = process.env.CBA_RENDERER_OUTPUT;
+const out = process.env.CLEW_RENDERER_OUTPUT;
 if (!out)
-  throw Error("CBA_RENDERER_OUTPUT must be an isolated evidence directory");
+  throw Error("CLEW_RENDERER_OUTPUT must be an isolated evidence directory");
 const bundle = path.join(out, "locale-renderer");
 await mkdir(bundle, { recursive: true });
 await build({
@@ -54,7 +54,7 @@ try {
     window.executionFixture = {
       emit: (frame) => receiver?.({ id: "fixture-session", frame }),
     };
-    window.cba = {
+    window.clew = {
       projects: async () => [p],
       readUI: async () => ({ theme: "light", drafts: {} }),
       saveUI: async () => {},

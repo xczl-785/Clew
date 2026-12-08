@@ -5,7 +5,7 @@ use crate::model_facts::CatalogModel;
 
 use crate::model_facts::EvidenceOrigin;
 pub(crate) use crate::model_facts::{Evidence, ModelMetadata, Support};
-use codebase_agent::i18n::{Text, messages};
+use clew::i18n::{Text, messages};
 impl ModelMetadata {
     fn protocol(&self, protocol: &str) -> &Evidence {
         match protocol {
@@ -39,7 +39,7 @@ impl ModelMetadata {
     #[cfg(test)]
     pub fn refusal(&self) -> Option<String> {
         self.refusal_for("chat_completions").map(|text| {
-            codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+            clew::i18n::LocaleSnapshot::new("zh-Hans")
                 .unwrap()
                 .text(&text)
         })
@@ -937,7 +937,7 @@ mod tests {
             "profile".to_owned(),
             crate::model_memory::Preference {
                 scope: "scope".to_owned(),
-                policy: codebase_agent::ReasoningPolicy::Off,
+                policy: clew::ReasoningPolicy::Off,
             },
         );
         memory.last_selection = Some(crate::model_memory::LastSelection {

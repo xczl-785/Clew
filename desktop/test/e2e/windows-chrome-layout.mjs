@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
 
-const bin = process.env.CBA_CHROME_BIN;
-if (!bin) throw Error("Set CBA_CHROME_BIN to an installed Chromium or Chrome.");
+const bin = process.env.CLEW_CHROME_BIN;
+if (!bin) throw Error("Set CLEW_CHROME_BIN to an installed Chromium or Chrome.");
 const css = await readFile(
   new URL("../../dist/renderer/index.css", import.meta.url),
   "utf8",
@@ -34,7 +34,7 @@ try {
       body: `<div id="root"><div class="app nav-on" style="--userreview:250px">
       <button class="sidebar-toggle ib">侧栏</button>
       <div class="splitter nav" role="separator"></div>
-      <nav class="sidebar nav-workbench"><div class="nav-chrome">CBA</div></nav>
+      <nav class="sidebar nav-workbench"><div class="nav-chrome">Clew</div></nav>
       <main class="conversation"><div class="thread-head">
         <div class="title-block"><span class="thread-title-icon">□</span><h1>当前会话</h1><span class="active-project">Project</span></div>
         <div class="thread-actions"><button class="ib">查找</button><button class="ib" aria-label="查看差异">◇</button><div class="thread-owner-actions"><button class="nav-thread-more ib">⋯</button></div></div>

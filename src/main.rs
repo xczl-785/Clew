@@ -5,12 +5,12 @@ use std::process::ExitCode;
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use codebase_agent::i18n::{LocaleSnapshot, messages};
-use codebase_agent::{
+use clew::i18n::{LocaleSnapshot, messages};
+use clew::{
     AgentLimits, ConversationArchiveFilter, ConversationCatalog, ConversationCatalogError,
     JsonlThreadStore, RepositoryBinding, TokenContextPolicy,
 };
-use codebase_agent::{local_data_root::LocalDataRoot, logging};
+use clew::{local_data_root::LocalDataRoot, logging};
 #[cfg(test)]
 mod skills_live_check;
 use model_management::{DEBUG_OUTPUT_RESERVE_TOKENS, apply_debug_model};
@@ -142,7 +142,7 @@ impl From<String> for ApplicationFailure {
 
 // Private contract with the bundled Desktop sidecar. A regular stdio v1
 // client never opts in, and neither its framing nor its exit status changes.
-const DESKTOP_STARTUP_STATUS_ENV: &str = "CODEBASE_AGENT_DESKTOP_STARTUP_STATUS";
+const DESKTOP_STARTUP_STATUS_ENV: &str = "CLEW_DESKTOP_STARTUP_STATUS";
 const DESKTOP_RESUME_WRITER_ACTIVE: u8 = 45;
 
 async fn application_main() -> ExitCode {
@@ -165,24 +165,23 @@ async fn application_main() -> ExitCode {
         return desktop_data::run_chatgpt_login(data_root.as_ref().ok()).await;
     }
 
-    let environment_language = env::var("CODEBASE_AGENT_LANG").ok();
-    let system_languages = codebase_agent::application_settings::system_language::detect();
-    let fallback = codebase_agent::application_settings::LanguageController::new(
+    let environment_language = env::var("CLEW_LANG").ok();
+    let system_languages = clew::application_settings::system_language::detect();
+    let fallback = clew::application_settings::LanguageController::new(
         data_root.as_ref().ok(),
         None,
         environment_language.as_deref(),
         &system_languages,
     )
     .expect("implicit language resolution always has English fallback");
-    let global =
-        match codebase_agent::application_settings::startup::parse_prefix(&mut raw_arguments) {
-            Ok(global) => global,
-            Err(error) => {
-                eprintln!("{}", fallback.selection.locale.format(&error));
-                return ExitCode::FAILURE;
-            }
-        };
-    let controller = match codebase_agent::application_settings::LanguageController::new(
+    let global = match clew::application_settings::startup::parse_prefix(&mut raw_arguments) {
+        Ok(global) => global,
+        Err(error) => {
+            eprintln!("{}", fallback.selection.locale.format(&error));
+            return ExitCode::FAILURE;
+        }
+    };
+    let controller = match clew::application_settings::LanguageController::new(
         data_root.as_ref().ok(),
         global.language.as_deref(),
         environment_language.as_deref(),
@@ -199,9 +198,7 @@ async fn application_main() -> ExitCode {
     }
     let locale = controller.selection.locale.clone();
     let language = std::sync::Arc::new(std::sync::Mutex::new(controller));
-    let filter = global
-        .log_filter
-        .or_else(|| env::var("CODEBASE_AGENT_LOG").ok());
+    let filter = global.log_filter.or_else(|| env::var("CLEW_LOG").ok());
     // Read-only diagnostics must remain available when log writes have failed.
     if raw_arguments.as_slice() == ["logs"] {
         let Ok(root) = &data_root else {
@@ -209,7 +206,8 @@ async fn application_main() -> ExitCode {
             return ExitCode::FAILURE;
         };
         let directory = root.logs_dir();
-        let mut report = json!({"directory": directory, "filter": filter.as_deref().unwrap_or("codebase_agent=info")});
+        let mut report =
+            json!({"directory": directory, "filter": filter.as_deref().unwrap_or("clew=info")});
         match logging::completed_runs(&directory) {
             Ok(completed) => {
                 report["completed_runs"] = json!(completed);
@@ -280,10 +278,9 @@ async fn application_main() -> ExitCode {
         }
     };
     let operation_id = logging::new_operation_id();
-    let operation = tracing::info_span!(target: "codebase_agent::application", "command", operation_id = operation_id.as_str(), command);
-    operation.in_scope(
-        || tracing::info!(target: "codebase_agent::application", event = "application_started"),
-    );
+    let operation = tracing::info_span!(target: "clew::application", "command", operation_id = operation_id.as_str(), command);
+    operation
+        .in_scope(|| tracing::info!(target: "clew::application", event = "application_started"));
     let started = std::time::Instant::now();
     // Keep the dispatch future out of the outer application's state and its
     // debug-build construction/move temporaries.
@@ -299,9 +296,9 @@ async fn application_main() -> ExitCode {
     )
     .await;
     if result.is_ok() {
-        operation.in_scope(|| tracing::info!(target: "codebase_agent::application", event = "application_finished", result = "completed", elapsed_ms = started.elapsed().as_millis() as u64));
+        operation.in_scope(|| tracing::info!(target: "clew::application", event = "application_finished", result = "completed", elapsed_ms = started.elapsed().as_millis() as u64));
     } else {
-        operation.in_scope(|| tracing::error!(target: "codebase_agent::application", event = "application_finished", result = "failed", elapsed_ms = started.elapsed().as_millis() as u64));
+        operation.in_scope(|| tracing::error!(target: "clew::application", event = "application_finished", result = "failed", elapsed_ms = started.elapsed().as_millis() as u64));
     }
     let locale = language.lock().unwrap().selection.locale.clone();
     if let Ok(guard) = &mut log {
@@ -385,7 +382,7 @@ async fn run(
     local_stdio: bool,
     startup: Option<Result<StartupTarget, String>>,
     data_root: Option<&LocalDataRoot>,
-    language: codebase_agent::application_settings::SharedLanguage,
+    language: clew::application_settings::SharedLanguage,
 ) -> Result<(), ApplicationFailure> {
     let locale = language.lock().unwrap().selection.locale.clone();
     if !local_stdio && raw_arguments.first().map(String::as_str) == Some("thread") {
@@ -439,7 +436,7 @@ async fn run_managed_tui(
     management: model_management::ModelManagement,
     selected_model: Option<app_config::ResolvedModel>,
     data_root: Option<&LocalDataRoot>,
-    language: codebase_agent::application_settings::SharedLanguage,
+    language: clew::application_settings::SharedLanguage,
 ) -> Result<(), ApplicationFailure> {
     let locale = language.lock().unwrap().selection.locale.clone();
     let StartupTarget {
@@ -779,7 +776,7 @@ fn run_thread_command(
             let summary = fs::read_to_string(&summary_file)
                 .map_err(|error| locale.format(&messages::cli_summary_read(error.to_string())))?;
             let mut store = JsonlThreadStore::open(&state).map_err(|error| match error {
-                codebase_agent::ThreadStoreError::ThreadArchived => {
+                clew::ThreadStoreError::ThreadArchived => {
                     locale.format(&messages::cli_thread_archived())
                 }
                 other => locale.format(&messages::cli_thread_recovery(format!("{other:?}"))),
@@ -954,7 +951,7 @@ struct CliArguments {
     resume_id: Option<String>,
     debug_compact: bool,
     config_path: Option<String>,
-    initial_permission_mode: Option<codebase_agent::approvals::ApprovalMode>,
+    initial_permission_mode: Option<clew::approvals::ApprovalMode>,
 }
 
 struct StartupTarget {
@@ -1086,7 +1083,7 @@ impl CliArguments {
                     index += 1;
                 }
                 "--permission-mode" if local_stdio => {
-                    use codebase_agent::approvals::ApprovalMode;
+                    use clew::approvals::ApprovalMode;
                     if initial_permission_mode.is_some() {
                         return Err("duplicate_initial_permission_mode".into());
                     }
@@ -1192,7 +1189,7 @@ fn run_config_command(
 mod tests {
     use std::collections::VecDeque;
 
-    use codebase_agent::{
+    use clew::{
         Agent, Model, ModelError, ModelRequest, ModelResponse, ProviderCallId, ScriptedTool,
         SessionIdentity, ToolCallIntent, ToolResult,
     };
@@ -1206,7 +1203,7 @@ mod tests {
             ("zh-Hans", "未知选项：--provider"),
             ("zh-Hant", "未知選項：--provider"),
         ] {
-            let locale = codebase_agent::i18n::LocaleSnapshot::new(id).unwrap();
+            let locale = clew::i18n::LocaleSnapshot::new(id).unwrap();
             let error = CliArguments::parse_localized(vec!["--provider".into()], &locale)
                 .err()
                 .unwrap();
@@ -1240,7 +1237,7 @@ mod tests {
         let config =
             super::app_config::AppConfig::parse(include_str!("../config.example.json")).unwrap();
         let runtime = config.execution_runtime();
-        let repository = codebase_agent::RepositoryBinding::new(
+        let repository = clew::RepositoryBinding::new(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/fixtures/repositories/rust-sample"),
         )
@@ -1249,11 +1246,11 @@ mod tests {
         std::fs::create_dir(&directory).unwrap();
         let path = directory.join("thread.jsonl");
         let initial_store =
-            codebase_agent::JsonlThreadStore::create(&path, "same-thread", &repository).unwrap();
+            clew::JsonlThreadStore::create(&path, "same-thread", &repository).unwrap();
         drop(initial_store);
         for (index, name) in ["strata", "deepseek", "strata"].into_iter().enumerate() {
             let selected = config.resolve_model(Some(name)).unwrap();
-            let store = codebase_agent::JsonlThreadStore::open(&path).unwrap();
+            let store = clew::JsonlThreadStore::open(&path).unwrap();
             assert_eq!(store.thread_id(), "same-thread");
             assert_eq!(store.history_len(), index * 4 + usize::from(index > 0));
             assert_eq!(
@@ -1261,7 +1258,7 @@ mod tests {
                     .restored_history()
                     .entries()
                     .iter()
-                    .filter(|entry| matches!(entry, codebase_agent::HistoryEntry::WorldState(_)))
+                    .filter(|entry| matches!(entry, clew::HistoryEntry::WorldState(_)))
                     .count(),
                 usize::from(index > 0)
             );
@@ -1277,7 +1274,7 @@ mod tests {
                 SessionIdentity::new("same-thread", format!("model-session-{index}")).unwrap();
             let mut agent = Agent::with_tool_executor(
                 model,
-                codebase_agent::ToolRegistry::new(repository.clone()),
+                clew::ToolRegistry::new(repository.clone()),
                 super::execution_limits_for_model(&config, false, &selected),
                 identity,
             )
@@ -1296,14 +1293,14 @@ mod tests {
             assert_eq!(runtime.snapshot().running, 0);
             drop(agent);
         }
-        let store = codebase_agent::JsonlThreadStore::open(&path).unwrap();
+        let store = clew::JsonlThreadStore::open(&path).unwrap();
         assert_eq!(store.history_len(), 13);
         assert_eq!(
             store
                 .restored_history()
                 .entries()
                 .iter()
-                .filter(|entry| matches!(entry, codebase_agent::HistoryEntry::WorldState(_)))
+                .filter(|entry| matches!(entry, clew::HistoryEntry::WorldState(_)))
                 .count(),
             1
         );
@@ -1319,7 +1316,7 @@ mod tests {
 
     #[tokio::test]
     async fn managed_cli_target_preserves_two_turns_through_full_id_recovery() {
-        use codebase_agent::{AgentLimits, HistoryEntry, JsonlThreadStore};
+        use clew::{AgentLimits, HistoryEntry, JsonlThreadStore};
 
         let directory = std::env::temp_dir().join(super::new_runtime_id("cli-lifecycle"));
         std::fs::create_dir(&directory).unwrap();
@@ -1332,8 +1329,8 @@ mod tests {
         let _cleanup = Cleanup(directory.clone());
         let workspace = directory.join("workspace");
         std::fs::create_dir(&workspace).unwrap();
-        let data = codebase_agent::local_data_root::LocalDataRoot::new(directory.join("data"));
-        let locale = codebase_agent::i18n::LocaleSnapshot::new("en").unwrap();
+        let data = clew::local_data_root::LocalDataRoot::new(directory.join("data"));
+        let locale = clew::i18n::LocaleSnapshot::new("en").unwrap();
         let startup = CliArguments::parse(vec!["--repo".into(), workspace.display().to_string()])
             .unwrap()
             .resolve(Some(&data), &locale)
@@ -1342,8 +1339,7 @@ mod tests {
         assert!(!data.path().exists());
 
         let catalog =
-            codebase_agent::ConversationCatalog::with_data_root(&data, startup.repository.clone())
-                .unwrap();
+            clew::ConversationCatalog::with_data_root(&data, startup.repository.clone()).unwrap();
         let id = "thread-Lifecycle_01";
         let store = catalog.create(id).unwrap();
         let original_path = std::fs::canonicalize(store.path()).unwrap();
@@ -1488,14 +1484,13 @@ mod tests {
     fn resumed_logging_scope_uses_persisted_repository() {
         let directory = std::env::temp_dir().join(super::new_runtime_id("resume-scope"));
         std::fs::create_dir(&directory).unwrap();
-        let repository = codebase_agent::RepositoryBinding::new(
+        let repository = clew::RepositoryBinding::new(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/fixtures/repositories/rust-sample"),
         )
         .unwrap();
-        let root = codebase_agent::local_data_root::LocalDataRoot::new(directory.clone());
-        let catalog =
-            codebase_agent::ConversationCatalog::with_data_root(&root, repository.clone()).unwrap();
+        let root = clew::local_data_root::LocalDataRoot::new(directory.clone());
+        let catalog = clew::ConversationCatalog::with_data_root(&root, repository.clone()).unwrap();
         let store = catalog.create("resume-scope").unwrap();
         let expected_path = std::fs::canonicalize(store.path()).unwrap();
         drop(store);
@@ -1504,10 +1499,7 @@ mod tests {
             arguments.extend(["--resume", "resume-scope"]);
             let target = CliArguments::parse(arguments.into_iter().map(str::to_owned).collect())
                 .unwrap()
-                .resolve(
-                    Some(&root),
-                    &codebase_agent::i18n::LocaleSnapshot::new("en").unwrap(),
-                )
+                .resolve(Some(&root), &clew::i18n::LocaleSnapshot::new("en").unwrap())
                 .unwrap();
             assert_eq!(target.repository.root(), repository.root());
             assert_eq!(target.resume_path.as_deref(), Some(expected_path.as_path()));
@@ -1553,7 +1545,7 @@ mod tests {
                 .trace_records()
                 .iter()
                 .filter_map(|record| match record.event() {
-                    codebase_agent::TraceEvent::ToolQueued {
+                    clew::TraceEvent::ToolQueued {
                         parallel_limit,
                         execution_capacity,
                         ..
@@ -1646,8 +1638,8 @@ mod tests {
 fn model_profile_selection_reaches_each_cli_entry() {
     let config = app_config::AppConfig::parse(include_str!("../config.example.json")).unwrap();
     for (profile, protocol) in [
-        ("strata", codebase_agent::ModelProtocol::ChatCompletions),
-        ("strata-responses", codebase_agent::ModelProtocol::Responses),
+        ("strata", clew::ModelProtocol::ChatCompletions),
+        ("strata-responses", clew::ModelProtocol::Responses),
     ] {
         for binding in ["--repo", "--resume"] {
             let args = vec![
@@ -1711,7 +1703,7 @@ fn missing_model_or_credentials_never_create_a_managed_thread() {
     let catalog = ConversationCatalog::at(fixture.join("app-data"), repository).unwrap();
     assert!(create_managed_conversation(&catalog, None).is_err());
     assert!(catalog.list().unwrap().is_empty());
-    let variable = format!("CODEBASE_AGENT_ABSENT_TEST_KEY_{stamp}");
+    let variable = format!("CLEW_ABSENT_TEST_KEY_{stamp}");
     let text = include_str!("../config.example.json").replace("DEEPSEEK_API_KEY", &variable);
     let model = app_config::AppConfig::parse(&text)
         .unwrap()

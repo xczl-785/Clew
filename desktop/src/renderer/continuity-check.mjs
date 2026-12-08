@@ -70,7 +70,7 @@ await page.addInitScript(
       if (!receive) throw Error("Expected a live frame subscription");
       receive({ id: "writer", frame });
     };
-    window.cba = {
+    window.clew = {
       readUI: () => window.loadSaved(),
       saveUI: (ui) => window.saveFixture(ui),
       projects: () => window.fixtureProjects(),

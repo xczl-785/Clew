@@ -51,7 +51,7 @@ show_usage() {
         other_kb=0
     fi
     echo "  target total       : $(kb_to_gb "$total_kb") GB"
-    echo "  target/dev-install : $(kb_to_gb "$pkg_kb") GB (used by package-codebaseagent.command)"
+    echo "  target/dev-install : $(kb_to_gb "$pkg_kb") GB (used by package-clew-desktop.command)"
     echo "  other caches       : $(kb_to_gb "$other_kb") GB (debug/tests/temp)"
 }
 
@@ -63,7 +63,7 @@ finish() {
 }
 
 echo "========================================================"
-echo " CodebaseAgent Build Cache Cleaner"
+echo " Clew Build Cache Cleaner"
 echo "========================================================"
 show_usage
 

@@ -1,7 +1,5 @@
 use super::*;
-use codebase_agent::{
-    RepositoryBinding, ThreadDisplayEntry as E, ThreadDisplaySnapshot, ThreadToolCall,
-};
+use clew::{RepositoryBinding, ThreadDisplayEntry as E, ThreadDisplaySnapshot, ThreadToolCall};
 use ratatui::backend::TestBackend;
 
 fn state() -> TuiState {
@@ -78,19 +76,17 @@ fn snapshot(id: &str) -> ChildViewSnapshot {
                     turn_id: 1,
                     task_kind: TaskKind::Regular,
                 },
-                E::CollaborationMessage(
-                    codebase_agent::collaboration_input::CollaborationMessage {
-                        id: "initial".into(),
-                        source: codebase_agent::collaboration_input::CollaborationSource {
-                            thread_id: "parent-source".into(),
-                            session_id: "parent-session".into(),
-                            turn_id: Some(1),
-                        },
-                        kind: codebase_agent::collaboration_input::CollaborationKind::Trigger,
-                        content: "Inspect committed records.".into(),
-                        trigger_ids: vec![],
+                E::CollaborationMessage(clew::collaboration_input::CollaborationMessage {
+                    id: "initial".into(),
+                    source: clew::collaboration_input::CollaborationSource {
+                        thread_id: "parent-source".into(),
+                        session_id: "parent-session".into(),
+                        turn_id: Some(1),
                     },
-                ),
+                    kind: clew::collaboration_input::CollaborationKind::Trigger,
+                    content: "Inspect committed records.".into(),
+                    trigger_ids: vec![],
+                }),
                 E::AssistantProcessMessage {
                     session_id: "child-session".into(),
                     turn_id: 1,

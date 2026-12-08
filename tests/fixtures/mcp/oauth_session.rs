@@ -382,7 +382,7 @@ async fn pending(broker: &ApprovalBroker) -> ApprovalRequest {
         }
     })
     .await
-    .expect("real CBA Ask did not become visible")
+    .expect("real Clew Ask did not become visible")
 }
 
 fn live_agent(

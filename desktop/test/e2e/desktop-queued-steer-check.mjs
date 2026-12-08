@@ -1,5 +1,5 @@
 // Actual Electron + Rust sidecar, isolated desktop state and loopback provider.
-// CBA_QA_BASELINE_DESKTOP optionally points to a pre-feature dev app (expected red).
+// CLEW_QA_BASELINE_DESKTOP optionally points to a pre-feature dev app (expected red).
 import { releaseSession, releaseState } from "./thread-menu.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -11,10 +11,10 @@ import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
 import { newFixture } from "./fixture.mjs";
 
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
-const baseline = process.env.CBA_QA_BASELINE_DESKTOP;
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
+const baseline = process.env.CLEW_QA_BASELINE_DESKTOP;
 const desktop = baseline ?? fileURLToPath(new URL("../..", import.meta.url));
-const output = process.env.CBA_RENDERER_OUTPUT;
+const output = process.env.CLEW_RENDERER_OUTPUT;
 const original = "QA: keep the original turn open.";
 const same = "QA: two queued items have exactly this text.";
 const tail = "QA: tail must follow the remaining first item.";
@@ -111,7 +111,7 @@ async function until(read, accept, description) {
   });
 }
 async function trail(thread) {
-  const dir = path.join(f.home, ".cba", "threads");
+  const dir = path.join(f.home, ".clew", "threads");
   const files = await readdir(dir, { recursive: true });
   const file = files.find((name) => path.basename(name) === thread + ".jsonl");
   assert(file, "Missing synthetic Thread journal: " + thread);
@@ -206,7 +206,7 @@ async function start() {
   );
   await page.evaluate(() => {
     window.__qaQueueNotices = [];
-    window.cba.onFrame((notice) => window.__qaQueueNotices.push(notice));
+    window.clew.onFrame((notice) => window.__qaQueueNotices.push(notice));
   });
 }
 async function shot(name) {
@@ -266,7 +266,7 @@ function disconnectFixtureSidecar() {
         row &&
         Number(row[2]) === host &&
         row[3].startsWith(
-          path.join(desktop, "resources/bin/codebase-agent") +
+          path.join(desktop, "resources/bin/clew") +
             " app-server --stdio",
         ),
     );

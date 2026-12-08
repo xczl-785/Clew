@@ -1,8 +1,8 @@
 // Actual npm run dev: isolated macOS Electron, real Rust and a loopback fixture.
-// From a separate development clone's CodebaseAgent directory, with dependencies
+// From a separate development clone's Clew directory, with dependencies
 // already installed and offline toolchain caches copied to a disposable directory:
-// CBA_QA_DEV_ROOT="$PWD" CBA_QA_TMPDIR=/absolute/scratch/runs \
-// CBA_QA_NPM="$(command -v npm)" node desktop/test/e2e/settings-s1-dev.mjs \
+// CLEW_QA_DEV_ROOT="$PWD" CLEW_QA_TMPDIR=/absolute/scratch/runs \
+// CLEW_QA_NPM="$(command -v npm)" node desktop/test/e2e/settings-s1-dev.mjs \
 //   /absolute/scratch/artifacts /absolute/scratch/cargo-home /absolute/toolchain/bin
 // The native picker and clipboard destinations are intercepted in this fixture
 // only; no real Pasteboard, model credentials, account, or project is touched.
@@ -25,7 +25,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
 const root = path.dirname(desktop);
 const [out, cargo, toolchain] = process.argv.slice(2);
-for (const p of [root, out, cargo, toolchain, process.env.CBA_QA_TMPDIR])
+for (const p of [root, out, cargo, toolchain, process.env.CLEW_QA_TMPDIR])
   assert(path.isAbsolute(p ?? ""));
 assert.equal(
   process.platform,
@@ -34,18 +34,18 @@ assert.equal(
 );
 assert.equal(
   root,
-  process.env.CBA_QA_DEV_ROOT,
+  process.env.CLEW_QA_DEV_ROOT,
   "explicitly authorize an independent dev clone (npm dev writes its build output)",
 );
 const npm =
-  process.env.CBA_QA_NPM ?? path.join(path.dirname(process.execPath), "npm");
+  process.env.CLEW_QA_NPM ?? path.join(path.dirname(process.execPath), "npm");
 assert(path.isAbsolute(npm));
 const { _electron } = createRequire(path.join(desktop, "package.json"))(
   "playwright-core",
 );
 const { newFixture, receipt } = await import("./fixture.mjs");
 const f = await newFixture();
-const config = path.join(f.home, ".cba/config.json"),
+const config = path.join(f.home, ".clew/config.json"),
   state = path.join(f.userData, "desktop-state-v1.json");
 const wrapper = path.join(f.root, "npm-dev");
 const env = {
@@ -65,7 +65,7 @@ const env = {
   npm_config_cache: path.join(f.root, "npm-cache"),
   CI: "1",
 };
-const cli = path.join(desktop, "resources/bin/codebase-agent");
+const cli = path.join(desktop, "resources/bin/clew");
 const checks = [],
   faults = [];
 let app, page;
@@ -178,7 +178,7 @@ async function sendAndRelease(text) {
   await by("composer-input").fill("");
 }
 async function findThread(text) {
-  const p = path.join(f.home, ".cba", "threads");
+  const p = path.join(f.home, ".clew", "threads");
   for (const part of await readdir(p, { withFileTypes: true })) {
     if (!part.isDirectory()) continue;
     const d = path.join(p, part.name);
@@ -464,7 +464,7 @@ async function run() {
     await page.getByRole("dialog", { name: "查找会话", exact: true }).waitFor();
     await page.keyboard.press("Escape");
     check(
-      "shortcut matches CBA names + typed platform key aliases, empty clears; focused physical shortcut inert, ordinary Meta+K still works outside settings",
+      "shortcut matches Clew names + typed platform key aliases, empty clears; focused physical shortcut inert, ordinary Meta+K still works outside settings",
     );
 
     await section("archives");

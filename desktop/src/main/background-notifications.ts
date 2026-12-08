@@ -3,7 +3,7 @@ import type { PublicFrame } from "../shared.ts";
 
 export type NotificationRoute = { projectId: string; threadId: string };
 type Copy = {
-  title: "CBA Desktop";
+  title: "Clew Desktop";
   body: "本轮已完成" | "有操作等待审批";
   silent: true;
 };
@@ -293,7 +293,7 @@ export class BackgroundNotifications<Peer, Window> {
       try {
         const native = this.deps.create(
           {
-            title: "CBA Desktop",
+            title: "Clew Desktop",
             body: request === undefined ? "本轮已完成" : "有操作等待审批",
             silent: true,
           },

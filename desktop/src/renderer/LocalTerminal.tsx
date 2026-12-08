@@ -51,14 +51,14 @@ export class TerminalTab {
         for (let start = 0; start < data.length;) {
           let end = Math.min(data.length, start + 65536);
           if (end < data.length && /[\uD800-\uDBFF]/.test(data[end - 1])) end--;
-          await window.cba.terminalInput(id, data.slice(start, end));
+          await window.clew.terminalInput(id, data.slice(start, end));
           start = end;
         }
       };
       this.input = this.input.then(send).catch((error) => this.fail(error));
     });
     this.terminal.onResize(({ cols, rows }) => {
-      void window.cba
+      void window.clew
         .terminalResize(id, cols, rows)
         .catch((error) => this.fail(error));
     });
@@ -94,7 +94,7 @@ export class TerminalTab {
     } else {
       this.terminal.write(event.data, () => {
         // An acknowledgement after a close is normal; it has no other target.
-        void window.cba.terminalConsumed(this.id, event.seq).catch(() => {});
+        void window.clew.terminalConsumed(this.id, event.seq).catch(() => {});
       });
     }
   }
@@ -162,19 +162,19 @@ const tabs = new Map<string, TerminalTab>();
 let observe: (() => void) | undefined;
 
 export async function openTerminal(project: string) {
-  observe ??= window.cba.onTerminal((event) =>
+  observe ??= window.clew.onTerminal((event) =>
     tabs.get(event.id)?.accept(event),
   );
-  const { id, shell } = await window.cba.terminalOpen(project);
+  const { id, shell } = await window.clew.terminalOpen(project);
   const tab = new TerminalTab(id, shell, project);
   tabs.set(id, tab);
   // Begin output only after the unique frontend tab is listening.
-  void window.cba.terminalReady(id).catch((error) => tab.fail(error));
+  void window.clew.terminalReady(id).catch((error) => tab.fail(error));
   return tab;
 }
 
 export async function closeTerminal(tab: TerminalTab) {
-  await window.cba.terminalClose(tab.id);
+  await window.clew.terminalClose(tab.id);
   tabs.delete(tab.id);
   tab.dispose();
 }

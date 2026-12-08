@@ -171,7 +171,7 @@ impl McpToolSnapshot {
         &self.0.tool_name
     }
 
-    /// Whether the CBA client opens an HTTP connection. A local service
+    /// Whether the Clew client opens an HTTP connection. A local service
     /// inherits its own actual sandbox network permission; this is not a grant.
     pub fn uses_network(&self) -> bool {
         self.0.uses_network
@@ -222,7 +222,7 @@ struct Inner {
     operation: tokio::sync::Mutex<()>,
 }
 
-/// One owner per actual CBA Session. Clone shares the owner; it does not connect.
+/// One owner per actual Clew Session. Clone shares the owner; it does not connect.
 #[derive(Clone)]
 pub struct McpSession(Arc<Inner>);
 

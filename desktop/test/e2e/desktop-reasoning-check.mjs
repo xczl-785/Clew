@@ -10,8 +10,8 @@ assert.equal(
   "This evidence verifies the Mac package",
 );
 assert(
-  path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""),
-  "Set an absolute, isolated CBA_QA_TMPDIR before running the fixture",
+  path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""),
+  "Set an absolute, isolated CLEW_QA_TMPDIR before running the fixture",
 );
 const arg = (key) => {
   const i = process.argv.indexOf(key);
@@ -29,7 +29,7 @@ const { newFixture, receipt } = await import(
   pathToFileURL(path.join(fixtures, "fixture.mjs"))
 );
 const f = await newFixture();
-const cp = path.join(f.home, ".cba", "config.json"),
+const cp = path.join(f.home, ".clew", "config.json"),
   cfg = async () => JSON.parse(await readFile(cp, "utf8"));
 const sentinel = "qa-isolated-present-env-value-not-a-secret";
 let app, page;
@@ -52,11 +52,11 @@ try {
   });
   data.models.services["missing"] = {
     ...data.models.services.qa,
-    auth: { type: "bearer_env", variable: "CBA_QA_REASONING_ABSENT" },
+    auth: { type: "bearer_env", variable: "CLEW_QA_REASONING_ABSENT" },
   };
   data.models.services["present"] = {
     ...data.models.services.qa,
-    auth: { type: "bearer_env", variable: "CBA_QA_REASONING_PRESENT" },
+    auth: { type: "bearer_env", variable: "CLEW_QA_REASONING_PRESENT" },
   };
   data.models.profiles["proof-saved-only"] = proofProfile(
     "Synthetic Saved Only",
@@ -75,7 +75,7 @@ try {
   };
   data.models.services["official"] = {
     backend: "openai_sdk",
-    auth: { type: "bearer_env", variable: "CBA_QA_REASONING_ABSENT" },
+    auth: { type: "bearer_env", variable: "CLEW_QA_REASONING_ABSENT" },
   };
   data.models.profiles["official"] = {
     ...proofProfile("Synthetic Official Native", "official"),
@@ -83,7 +83,7 @@ try {
   };
   data.models.default_profile = missing ? "proof-missing" : "proof-saved-only";
   await writeFile(cp, JSON.stringify(data));
-  assert.equal(f.env.CBA_QA_REASONING_ABSENT, undefined);
+  assert.equal(f.env.CLEW_QA_REASONING_ABSENT, undefined);
   app = await _electron.launch({
     executablePath: exe,
     args: ["--user-data-dir=" + f.userData],
@@ -92,7 +92,7 @@ try {
     env: {
       ...f.env,
       PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
-      CBA_QA_REASONING_PRESENT: sentinel,
+      CLEW_QA_REASONING_PRESENT: sentinel,
     },
   });
   page = await app.firstWindow({ timeout: 17000 });
@@ -122,13 +122,13 @@ try {
   await by("project-open").click();
   await by("composer-input").waitFor();
   const safeSettings = await page.evaluate(async () => {
-    const all = await window.cba.projects();
+    const all = await window.clew.projects();
     const { id } = all.find((x) => x.name === "demo-repo");
-    return window.cba.settings(id);
+    return window.clew.settings(id);
   });
   assert.doesNotMatch(
     JSON.stringify(safeSettings),
-    new RegExp(sentinel + "|CBA_QA_REASONING_"),
+    new RegExp(sentinel + "|CLEW_QA_REASONING_"),
   );
   const p = (id) => safeSettings.profiles.find((x) => x.id === id);
   const values = (id) => p(id).reasoningChoices.map((x) => x.value);

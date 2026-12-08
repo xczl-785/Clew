@@ -32,7 +32,7 @@ export function SessionSearch({
         try {
           do {
             if (cancelled) return;
-            const page = await window.cba.searchThreads(
+            const page = await window.clew.searchThreads(
               project.id,
               query,
               cursor,

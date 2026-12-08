@@ -11,12 +11,12 @@ import {
   navHistoryTitle,
 } from "./fixture.mjs";
 const desktop =
-  process.env.CBA_QA_DESKTOP ??
+  process.env.CLEW_QA_DESKTOP ??
   fileURLToPath(new URL("../..", import.meta.url));
 const require = createRequire(path.join(desktop, "package.json"));
 const { _electron } = require("playwright-core");
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
-const artifacts = process.env.CBA_QA_ARTIFACTS;
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
+const artifacts = process.env.CLEW_QA_ARTIFACTS;
 if (artifacts) await mkdir(artifacts, { recursive: true });
 const first = "Fork QA first completed question",
   second = "Fork QA later excluded question",
@@ -95,9 +95,9 @@ try {
   await row(first).waitFor();
   sourceId = (await row(first).getAttribute("data-testid")).slice(7);
   const projectId = await page.evaluate(
-    async () => (await window.cba.projects())[0].id,
+    async () => (await window.clew.projects())[0].id,
   );
-  const threadRoot = path.join(f.home, ".cba", "threads");
+  const threadRoot = path.join(f.home, ".clew", "threads");
   const shard = (await readdir(threadRoot)).find((x) => !x.startsWith("."));
   const sourcePath = path.join(threadRoot, shard, sourceId + ".jsonl");
   const original = await readFile(sourcePath);
@@ -137,7 +137,7 @@ try {
     .waitFor({ state: "attached" });
   const points = await page.evaluate(
     async ({ projectId, sourceId }) =>
-      window.cba.forkChoices(projectId, sourceId),
+      window.clew.forkChoices(projectId, sourceId),
     { projectId, sourceId },
   );
   assert(points.active);
@@ -171,8 +171,8 @@ try {
   const op = "51d67eb8-180a-42d1-84ee-4a628999a187";
   const same = await page.evaluate(
     async ({ projectId, sourceId, op, earliest }) => {
-      const a = await window.cba.forkThread(projectId, sourceId, op, earliest);
-      const b = await window.cba.forkThread(projectId, sourceId, op, earliest);
+      const a = await window.clew.forkThread(projectId, sourceId, op, earliest);
+      const b = await window.clew.forkThread(projectId, sourceId, op, earliest);
       return [a, b];
     },
     { projectId, sourceId, op, earliest },
@@ -239,7 +239,7 @@ try {
     "thread-fork-" + op,
   );
   assert.equal(
-    (await page.evaluate(() => window.cba.readUI())).pendingForks?.length || 0,
+    (await page.evaluate(() => window.clew.readUI())).pendingForks?.length || 0,
     0,
   );
   const header = JSON.parse(original.toString().split("\n")[0]);
@@ -254,7 +254,7 @@ try {
   await page.getByTestId("thread-" + navHistoryId).click();
   await page.getByTestId("thread-history-more").waitFor();
   const hist = await page.evaluate(
-    ({ projectId, id }) => window.cba.history(projectId, id, undefined, 60),
+    ({ projectId, id }) => window.clew.history(projectId, id, undefined, 60),
     { projectId, id: navHistoryId },
   );
   assert(hist.before !== null);

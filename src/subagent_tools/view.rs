@@ -1,8 +1,8 @@
 //! Parent-bound display access. This facade cannot restore or control a child.
 use super::*;
-use codebase_agent::subagent_catalog::SubagentCatalogEntry;
-use codebase_agent::subagents::{SubagentInfo, SubagentState};
-use codebase_agent::{JsonlThreadStore, ThreadDisplaySnapshot};
+use clew::subagent_catalog::SubagentCatalogEntry;
+use clew::subagents::{SubagentInfo, SubagentState};
+use clew::{JsonlThreadStore, ThreadDisplaySnapshot};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,7 +49,7 @@ struct ReadPause {
 #[derive(Clone)]
 struct ReadSource {
     resident: bool,
-    handle: Option<codebase_agent::ThreadReadHandle>,
+    handle: Option<clew::ThreadReadHandle>,
 }
 impl ReadSource {
     fn same_writer(&self, other: &Self) -> bool {
@@ -368,7 +368,7 @@ fn validate_snapshot(
 mod tests {
     use super::super::tests::Fixture;
     use super::*;
-    use codebase_agent::{Agent, AgentLimits, Model, ModelError, ModelRequest, ModelResponse};
+    use clew::{Agent, AgentLimits, Model, ModelError, ModelRequest, ModelResponse};
     use std::io::Write;
     use std::path::PathBuf;
 
@@ -388,18 +388,14 @@ mod tests {
         let directory = catalog.workspace_dir().join("subagents");
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join(format!("{id}.jsonl"));
-        let background = vec![codebase_agent::HistoryEntry::UserMessage(
+        let background = vec![clew::HistoryEntry::UserMessage(
             "inherited parent task".into(),
         )];
         let origin =
             SubagentOrigin::from_history(parent, "reader", ForkHistory::All, &background).unwrap();
         let store =
             JsonlThreadStore::create_subagent(&path, id, catalog.repository(), origin).unwrap();
-        codebase_agent::ThreadPermissionStore::create(
-            &store,
-            codebase_agent::approvals::ApprovalMode::Ask,
-        )
-        .unwrap();
+        clew::ThreadPermissionStore::create(&store, clew::approvals::ApprovalMode::Ask).unwrap();
         let mut agent = Agent::new(
             Reply,
             AgentLimits::new(1, 100_000).unwrap(),

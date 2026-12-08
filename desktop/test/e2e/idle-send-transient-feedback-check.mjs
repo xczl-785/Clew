@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { _electron } from "playwright-core";
 import { newFixture } from "./fixture.mjs";
 
-const out = process.env.CBA_QA_TMPDIR;
+const out = process.env.CLEW_QA_TMPDIR;
 assert(path.isAbsolute(out ?? ""));
 const provider = [];
 let release;
@@ -200,7 +200,7 @@ try {
       requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
-    window.cba.onFrame(({ id, frame }) => {
+    window.clew.onFrame(({ id, frame }) => {
       const { event, kind, seq } = frame;
       if (
         event &&

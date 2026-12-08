@@ -1,6 +1,6 @@
 //! The matching desktop may give this short-lived helper one image from an
 //! explicit user action. This process never takes a path or contacts a model.
-use codebase_agent::user_image::{MAX_SOURCE_BYTES, PreparedUserImage};
+use clew::user_image::{MAX_SOURCE_BYTES, PreparedUserImage};
 use std::{
     io::{Read, Write},
     process::ExitCode,

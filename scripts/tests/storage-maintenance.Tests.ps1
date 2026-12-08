@@ -10,7 +10,7 @@ $global:cbaStorageFixtureRunning = $false
 # Test the process refusal without depending on the user's running application.
 function Get-Process {
     param($Name, $ErrorAction)
-    if ($global:cbaStorageFixtureRunning) { [pscustomobject]@{ ProcessName = 'codebase-agent' } }
+    if ($global:cbaStorageFixtureRunning) { [pscustomobject]@{ ProcessName = 'clew' } }
 }
 function Assert-True([bool]$Condition, [string]$Message) {
     if (-not $Condition) { throw "Assertion failed: $Message" }
@@ -58,7 +58,7 @@ try {
     Assert-True (Test-Path -LiteralPath $config) 'reset preview must not delete configuration'
     Assert-True (-not (($preview -join '') -match 'fake-secret|fake-token')) 'preview must not display contents'
     $global:cbaStorageFixtureRunning = $true
-    Assert-Rejected { & $resetScript -ConfigPath $config -Apply } 'reset must refuse a running CBA'
+    Assert-Rejected { & $resetScript -ConfigPath $config -Apply } 'reset must refuse a running Clew'
     Assert-True (Test-Path -LiteralPath $config) 'running refusal must not delete anything'
     $global:cbaStorageFixtureRunning = $false
     & $resetScript -ConfigPath $config -Apply | Out-Null
@@ -93,7 +93,7 @@ try {
     & $moveScript -SourceRoot $source -DestinationRoot $destination | Out-Null
     Assert-True (-not (Test-Path -LiteralPath $destination)) 'move preview must not create a destination'
     $global:cbaStorageFixtureRunning = $true
-    Assert-Rejected { & $moveScript -SourceRoot $source -DestinationRoot $destination -Apply } 'move must refuse a running CBA'
+    Assert-Rejected { & $moveScript -SourceRoot $source -DestinationRoot $destination -Apply } 'move must refuse a running Clew'
     $global:cbaStorageFixtureRunning = $false
     & $moveScript -SourceRoot $source -DestinationRoot $destination -Apply | Out-Null
     $movedValue = [IO.File]::ReadAllText((Join-Path $destination 'config.json')) | ConvertFrom-Json

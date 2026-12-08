@@ -2,8 +2,8 @@
 use super::{
     ManagedTuiContext, MessagePresentation, TuiState, UiAction, modal, theme, wrap_conversation,
 };
-use codebase_agent::i18n::{LocaleSnapshot, Text, messages};
-use codebase_agent::{
+use clew::i18n::{LocaleSnapshot, Text, messages};
+use clew::{
     ConversationCatalog, ConversationFork, ConversationForkError, ForkPoint, ForkPoints,
     JsonlThreadStore, ThreadReadHandle,
 };
@@ -454,7 +454,7 @@ pub(super) fn show_origin(state: &mut TuiState, managed: Option<&ManagedTuiConte
 mod tests {
     use super::super::{SessionPort, TurnRequest, draw};
     use super::*;
-    use codebase_agent::{
+    use clew::{
         Agent, AgentLimits, ConversationCatalog, HistoryEntry, Model, ModelError, ModelRequest,
         ModelResponse, RepositoryBinding, SessionIdentity,
     };

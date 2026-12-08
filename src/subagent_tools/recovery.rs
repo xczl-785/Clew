@@ -1,9 +1,7 @@
 //! Read-only relationship discovery and explicit rehydration of direct children.
 use super::*;
-use codebase_agent::subagent_catalog::{
-    SubagentCatalog, SubagentCatalogEntry, SubagentRecordState,
-};
-use codebase_agent::subagents::SubagentInfo;
+use clew::subagent_catalog::{SubagentCatalog, SubagentCatalogEntry, SubagentRecordState};
+use clew::subagents::SubagentInfo;
 
 pub(super) enum ChildTarget {
     Live(SubagentInfo),
@@ -118,11 +116,8 @@ impl SubagentSession {
                     .bind_model_source(model.with_accounts_root(accounts_root))
             })
             .and_then(|model| {
-                ModelSnapshot::prepare(model).map_err(|text| {
-                    codebase_agent::i18n::LocaleSnapshot::new("en")
-                        .unwrap()
-                        .text(&text)
-                })
+                ModelSnapshot::prepare(model)
+                    .map_err(|text| clew::i18n::LocaleSnapshot::new("en").unwrap().text(&text))
             })
             .map_err(|_| failed("SubagentModelUnavailable"))?;
         let identity = SessionIdentity::new(&entry.thread_id, crate::new_runtime_id("session"))
@@ -131,7 +126,7 @@ impl SubagentSession {
         let mut instruction_truncation = None;
         let mut initial_task = None;
         children.make_room_for_child_turn().await.map_err(|error| {
-            use codebase_agent::subagents::SubagentCreationError::*;
+            use clew::subagents::SubagentCreationError::*;
             failed(match error {
                 CapacityReached => "SubagentCapacityReached",
                 ResidentsPinned => "SubagentResidentsPinned",
@@ -158,9 +153,7 @@ impl SubagentSession {
                             .conversation
                             .into_iter()
                             .find_map(|entry| {
-                                if let codebase_agent::RestoredConversationEntry::UserMessage(
-                                    content,
-                                ) = entry
+                                if let clew::RestoredConversationEntry::UserMessage(content) = entry
                                 {
                                     Some(content)
                                 } else {
@@ -182,7 +175,7 @@ impl SubagentSession {
                     .map_err(|error| error.to_string())
             })
             .map_err(|error| {
-                use codebase_agent::subagents::SubagentCreationError::*;
+                use clew::subagents::SubagentCreationError::*;
                 failed(match error {
                     CapacityReached => "SubagentCapacityReached",
                     DuplicateIdentity | DuplicateName => "DuplicateSubagent",

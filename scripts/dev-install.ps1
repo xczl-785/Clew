@@ -18,7 +18,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'installer-language.ps1')
-$languageContext = New-InstallerLanguage $Language $PSBoundParameters.ContainsKey('Language') $env:CODEBASE_AGENT_LANG @(Get-InstallerSystemLanguages)
+$languageContext = New-InstallerLanguage $Language $PSBoundParameters.ContainsKey('Language') $env:CLEW_LANG @(Get-InstallerSystemLanguages)
 function Text([string]$Key, [hashtable]$Values = @{}) { Get-InstallerText $languageContext ('installer-' + $Key) $Values }
 if ($Help) {
     Write-Host (Text 'help-windows')
@@ -32,7 +32,7 @@ if (-not $InstallRoot) {
 }
 $InstallRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallRoot)
 $binDir = Join-Path $InstallRoot 'bin'
-$destination = Join-Path $binDir 'codebase-agent.exe'
+$destination = Join-Path $binDir 'clew.exe'
 $profile = if ($Release) { 'release' } else { 'debug' }
 $mxcRoot = Join-Path $sourceRoot 'crates/restricted-execution-mxc'
 $mxcManifest = Join-Path $mxcRoot 'Cargo.toml'
@@ -64,7 +64,7 @@ try {
     if (-not $hostLine) { throw (Text 'target') }
     $nativeTarget = $hostLine.Substring(6).Trim()
     $targetDir = Join-Path $sourceRoot 'target/dev-install'
-    $artifact = Join-Path $targetDir "$nativeTarget/$profile/codebase-agent.exe"
+    $artifact = Join-Path $targetDir "$nativeTarget/$profile/clew.exe"
     $mxcTargetDir = Join-Path $targetDir 'mxc'
     $mxcArtifact = Join-Path $mxcTargetDir "$nativeTarget/$profile/mxc-helper.exe"
     foreach ($required in @($mxcManifest) + @($mxcNotices | ForEach-Object { Join-Path $mxcRoot $_ }) + @($patchNotices | ForEach-Object { Join-Path $patchRoot $_ })) {
@@ -73,7 +73,7 @@ try {
         }
     }
     if (-not $SkipBuild) {
-        $cargoArgs = @('build', '--locked', '--package', 'codebase-agent', '--bin', 'codebase-agent', '--target', $nativeTarget, '--target-dir', $targetDir)
+        $cargoArgs = @('build', '--locked', '--package', 'clew', '--bin', 'clew', '--target', $nativeTarget, '--target-dir', $targetDir)
         if ($Release) { $cargoArgs += '--release' }
         & cargo @cargoArgs
         if ($LASTEXITCODE -ne 0) { throw (Text 'build') }
@@ -89,7 +89,7 @@ try {
     }
     [IO.Directory]::CreateDirectory($binDir) | Out-Null
     [IO.Directory]::CreateDirectory($mxcParent) | Out-Null
-    $staged = Join-Path $binDir ('.codebase-agent-' + [guid]::NewGuid().ToString('N') + '.exe')
+    $staged = Join-Path $binDir ('.clew-' + [guid]::NewGuid().ToString('N') + '.exe')
     $mxcStaged = Join-Path $mxcParent ('.mxc-stage-' + [guid]::NewGuid().ToString('N'))
     $mxcBackup = Join-Path $mxcParent ('.mxc-backup-' + [guid]::NewGuid().ToString('N'))
     $mxcReplaced = $false
@@ -166,7 +166,7 @@ if (-not $NoPathUpdate) {
         Write-Warning ((Text 'path-failed' @{ path = $binDir }) + ' ' + $_.Exception.Message)
     }
 }
-$resolved = Get-Command codebase-agent -ErrorAction SilentlyContinue | Select-Object -First 1
+$resolved = Get-Command clew -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $resolved) {
     Write-Warning (Text 'path-missing' @{ path = $binDir })
 } elseif ($resolved.Source -ne $destination) {

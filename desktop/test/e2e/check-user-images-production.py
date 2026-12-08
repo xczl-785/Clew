@@ -19,14 +19,14 @@ with tempfile.TemporaryDirectory(prefix="cba-production-image-", dir=args.scratc
     root = Path(temporary)
     home, repo = root / "home", root / "project"
     repo.mkdir()
-    config = home / ".cba"
+    config = home / ".clew"
     config.mkdir(parents=True)
     environment = {
         "PATH": os.environ["PATH"],
         "HOME": str(home),
         "TMPDIR": str(root),
         "LANG": "en_US.UTF-8",
-        "CBA_QA_OPENAI_KEY": "fixture-value-never-sent-to-an-api",
+        "CLEW_QA_OPENAI_KEY": "fixture-value-never-sent-to-an-api",
     }
 
     def prepare(raw: bytes):
@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory(prefix="cba-production-image-", dir=args.scratc
     def exchange(backend, url=None, model="gpt-4.1"):
         service = {
             "backend": backend,
-            "auth": {"type": "bearer_env", "variable": "CBA_QA_OPENAI_KEY"},
+            "auth": {"type": "bearer_env", "variable": "CLEW_QA_OPENAI_KEY"},
         }
         if url:
             service["base_url"] = url

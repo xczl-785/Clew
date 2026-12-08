@@ -1,9 +1,9 @@
-//! Real W4b App Server + CBA model-request path with synthetic loopback peers.
+//! Real W4b App Server + Clew model-request path with synthetic loopback peers.
 //! No user config, credentials, browser or model service is used.
 #[path = "fixtures/mcp/http.rs"]
 mod http;
 
-use codebase_agent::app_server_client::{
+use clew::app_server_client::{
     Client,
     wire::{Command, Frame, HumanDecision, VERSION},
 };
@@ -33,7 +33,7 @@ const URI_MARKER: &str = "private-fixture-uri-marker";
 const SERVER_META: &str = "fixture-metadata-not-a-trusted-instruction";
 const PAGE_CURSOR: &str = "fixture-private-cursor";
 const NAME: &str = "synthetic-note.txt";
-const CONTENT: &str = "CBA read the test note over the approved MCP connection.";
+const CONTENT: &str = "Clew read the test note over the approved MCP connection.";
 const FORGED: &str = "r_00000000000000000000000000000000";
 const WAIT: Duration = Duration::from_secs(8);
 
@@ -86,7 +86,7 @@ async fn peer(uri: String, resources: bool, tools: bool) -> Server {
                     caps["tools"] = json!({});
                 }
                 rpc(req, json!({"protocolVersion":WIRE,"capabilities":caps,
-                    "serverInfo":{"name":"CBA synthetic resource peer","version":"1"}}))
+                    "serverInfo":{"name":"Clew synthetic resource peer","version":"1"}}))
                     .with_header("Mcp-Session-Id", current())
             }
             "notifications/initialized" | "notifications/cancelled" => Reply::status("202 Accepted", ""),
@@ -222,7 +222,7 @@ struct Case(PathBuf);
 impl Case {
     fn new(model: &Server, mcp: &Server, resources: bool, tools: bool, network: &str) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let base = std::env::var_os("CBA_MCP_QA_TMPDIR")
+        let base = std::env::var_os("CLEW_MCP_QA_TMPDIR")
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
         assert!(
@@ -238,7 +238,7 @@ impl Case {
                 .as_nanos(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        let home = root.join("home/.cba");
+        let home = root.join("home/.clew");
         fs::create_dir_all(&home).unwrap();
         fs::create_dir(root.join("repo")).unwrap();
         fs::create_dir(root.join("temp")).unwrap();
@@ -259,12 +259,12 @@ impl Case {
     }
 
     fn process(&self, resume: Option<&str>) -> Process {
-        let mut cmd = Process::new(env!("CARGO_BIN_EXE_codebase-agent"));
+        let mut cmd = Process::new(env!("CARGO_BIN_EXE_clew"));
         let home = self.0.join("home");
         let temp = self.0.join("temp");
         let repo = self.0.join("repo");
         cmd.env_clear()
-            .env("CODEBASE_AGENT_LANG", "en")
+            .env("CLEW_LANG", "en")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", home.join("no-global-git-config"))
             .env("NO_PROXY", "127.0.0.1")
@@ -300,7 +300,7 @@ impl Case {
 
     fn history(&self, thread: &str) -> Vec<Value> {
         let name = format!("{thread}.jsonl");
-        let found: Vec<_> = fs::read_dir(self.0.join("home/.cba/threads"))
+        let found: Vec<_> = fs::read_dir(self.0.join("home/.clew/threads"))
             .unwrap()
             .flatten()
             .map(|entry| entry.path().join(&name))

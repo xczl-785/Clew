@@ -1,6 +1,6 @@
 //! Real executable startup, with synthetic homes and no provider or GUI window.
 //! Unit tests cover ConfigStore failure injection; these guard its entry-point ownership.
-use codebase_agent::app_server_client::{
+use clew::app_server_client::{
     Client,
     wire::{Command, VERSION},
 };
@@ -33,7 +33,7 @@ impl Fixture {
         let repo = root.join("repo");
         fs::create_dir(&home).unwrap();
         fs::create_dir(&repo).unwrap();
-        let config = home.join(".cba/config.json");
+        let config = home.join(".clew/config.json");
         if let Some(bytes) = contents {
             fs::create_dir(config.parent().unwrap()).unwrap();
             fs::write(&config, bytes).unwrap();
@@ -51,7 +51,7 @@ impl Fixture {
     }
 
     fn command(&self) -> Process {
-        let mut command = Process::new(env!("CARGO_BIN_EXE_codebase-agent"));
+        let mut command = Process::new(env!("CARGO_BIN_EXE_clew"));
         // No inherited API keys, vendor config roots, proxies, or real application home.
         command
             .env_clear()
@@ -60,7 +60,7 @@ impl Fixture {
             .env("LOCALAPPDATA", &self.home)
             .env("XDG_CONFIG_HOME", self.home.join("config"))
             .env("XDG_DATA_HOME", self.home.join("data"))
-            .env("CODEBASE_AGENT_LANG", "en")
+            .env("CLEW_LANG", "en")
             .current_dir(&self.repo)
             .kill_on_drop(true);
         #[cfg(windows)]

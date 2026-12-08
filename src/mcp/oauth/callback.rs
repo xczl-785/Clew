@@ -203,11 +203,11 @@ fn state_matches(received: &str, expected: &CsrfToken) -> bool {
 
 async fn reply(peer: &mut TcpStream, valid: bool) {
     let (status, body) = if valid {
-        ("200 OK", "Response received. Return to CodebaseAgent.")
+        ("200 OK", "Response received. Return to Clew.")
     } else {
         (
             "400 Bad Request",
-            "This response could not be accepted. Return to CodebaseAgent.",
+            "This response could not be accepted. Return to Clew.",
         )
     };
     let reply = format!(

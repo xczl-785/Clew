@@ -1,6 +1,6 @@
 # Documentation Guide
 
-本目录按唯一职责组织 CodebaseAgent 的文档资产。这里是职责索引，不是强制阅读链；Agent 任务路由以工程根目录 [AGENTS.md](../AGENTS.md) 为准。
+本目录按唯一职责组织 Clew 的文档资产。这里是职责索引，不是强制阅读链；Agent 任务路由以工程根目录 [AGENTS.md](../AGENTS.md) 为准。
 
 ## 目录职责
 

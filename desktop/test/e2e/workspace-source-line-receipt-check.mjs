@@ -8,9 +8,9 @@ import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
 import { newFixture } from "./fixture.mjs";
 
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
-const evidence = process.env.CBA_QA_EVIDENCE_DIR;
+const evidence = process.env.CLEW_QA_EVIDENCE_DIR;
 const open = (path, line, presentation = "show") => ({
   name: "open_in_cba",
   args: { kind: "file", path, line, presentation },
@@ -115,7 +115,7 @@ try {
     writeFile(path.join(f.repo, named[6]), marked + " delayed"),
     writeFile(external, marked + " external"),
   ]);
-  const cfgPath = path.join(f.home, ".cba", "config.json");
+  const cfgPath = path.join(f.home, ".clew", "config.json");
   const cfg = JSON.parse(await readFile(cfgPath, "utf8"));
   cfg.permissions.readonly.push(external);
   await writeFile(cfgPath, JSON.stringify(cfg));

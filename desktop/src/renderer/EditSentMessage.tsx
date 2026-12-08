@@ -15,7 +15,7 @@ import { errText } from "./review";
 import "./edit-sent-message.css";
 
 type Scope = { projectId: string; threadId: string };
-const api = window.cba;
+const api = window.clew;
 
 export function editInputFailure(error: unknown) {
   const code = errText(error);

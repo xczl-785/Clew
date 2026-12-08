@@ -24,7 +24,7 @@ cp -R "$(dirname -- "$installer")/../third_party/models-dev" "$source_root/third
 cp "$installer" "$source_root/scripts/"
 cp "$(dirname -- "$installer")/installer-language.sh" "$source_root/scripts/"
 cp -R "$(dirname -- "$installer")/generated" "$source_root/scripts/"
-export CODEBASE_AGENT_LANG=en
+export CLEW_LANG=en
 cat > "$test_root/tools/rustc" <<'RUSTC'
 #!/usr/bin/env bash
 printf 'host: %s\n' "${TEST_NATIVE_TARGET:-test-native-target}"
@@ -48,13 +48,13 @@ while (($#)); do
 done
 [[ "$native_target" == "${TEST_NATIVE_TARGET:-test-native-target}" && $locked == true ]] || exit 3
 mkdir -p "$target_dir/$native_target/$profile"
-printf '#!/usr/bin/env bash\nprintf "%%s" "%s"\n' "$PAYLOAD" > "$target_dir/$native_target/$profile/codebase-agent"
+printf '#!/usr/bin/env bash\nprintf "%%s" "%s"\n' "$PAYLOAD" > "$target_dir/$native_target/$profile/clew"
 CARGO
 chmod +x "$test_root/tools/"*
 export PATH="$test_root/tools:$PATH" CALL_LOG="$test_root/calls" PAYLOAD=first
 export CARGO_BUILD_TARGET=wasm32-unknown-unknown
 installer="$source_root/scripts/dev-install.sh"
-destination="$install_root/bin/codebase-agent"
+destination="$install_root/bin/clew"
 cd "$test_root"
 bash "$installer" --install-root "$install_root"
 [[ $("$destination") == first && -x "$destination" ]]
@@ -85,9 +85,9 @@ if FAIL_BUILD=true bash "$installer" --install-root "$install_root"; then exit 1
 export PAYLOAD=release
 bash "$installer" --release --install-root "$install_root"
 [[ $("$destination") == release ]]
-mkdir -p "$test_root/conflict/bin/codebase-agent"
+mkdir -p "$test_root/conflict/bin/clew"
 if bash "$installer" --skip-build --install-root "$test_root/conflict"; then exit 1; fi
-[[ -z $(find "$install_root/bin" -name '.codebase-agent.*' -print) ]]
+[[ -z $(find "$install_root/bin" -name '.clew.*' -print) ]]
 mkdir -p "$source_root/crates/restricted-execution-seatbelt"
 mkdir -p "$source_root/crates/restricted-execution-seatbelt/licenses/dependencies/example"
 printf 'dependency license' > "$source_root/crates/restricted-execution-seatbelt/licenses/dependencies/example/LICENSE"

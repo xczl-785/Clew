@@ -92,7 +92,7 @@ try {
       ],
     });
     window.settingsRouteFixture = { refs, thread, projectId: project.id };
-    window.cba = {
+    window.clew = {
       projects: async () => [project],
       catalogRevision: async () => ({ catalog: "steady", project: "steady" }),
       threads: async () => ({

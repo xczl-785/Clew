@@ -49,7 +49,7 @@ try {
     };
     window.fixture = fixture;
     let saved = { drafts: {}, archivedThreads: ["p:legacy-hidden"] };
-    window.cba = {
+    window.clew = {
       catalogRevision: async (id) => ({
         catalog: [fixture.known, fixture.catalogTick].join(":"),
         project: id ? [fixture.newSession, fixture.archived].join(":") : null,

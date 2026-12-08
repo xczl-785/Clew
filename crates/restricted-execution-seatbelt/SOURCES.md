@@ -3,7 +3,7 @@
 This crate follows the Windows extraction method: fix a source revision, identify the
 necessary behavior and dependencies, extract neutral components, verify module and
 application separately, and preserve provenance. Its current delivery/acceptance state
-belongs to [CBA STATUS](../../docs/STATUS.md), not this source inventory.
+belongs to [Clew STATUS](../../docs/STATUS.md), not this source inventory.
 
 ## Fixed source
 
@@ -41,15 +41,15 @@ The following SHA-256 values hash `git show REV:path` bytes, not working-tree fi
 | `src/policy.rs` request assembly | `seatbelt.rs`, scratch policy behavior | Host-owned read/write/deny lists replace Codex policy expansion and metadata discovery. Additional final restrictions stop platform defaults reopening explicit deny/readonly. Native red/green showed wildcard deny alone loses to a more specific baseline grant; final deny therefore names file-write-data, file-read-data and file-read-metadata explicitly. A strictly deeper explicit write may override readonly; deny cannot be reopened. Missing readonly paths remain protected on Mac. |
 | `src/policy.rs` path resolution | `seatbelt.rs` normalize function | Resolve the existing ancestor of missing paths as well; upstream's whole-path canonicalization fallback otherwise leaves a missing symbolic alias unresolved. Relative, star/question-mark pattern, and parent traversal inputs are rejected; brackets/braces/quotes/Unicode remain literal path characters. |
 | `src/process.rs` | `utils/pty/src/{posix_child,process_group,process}.rs` | Finite Mac posix_spawn/setsid/CLOEXEC/file-actions/RAII/reap and signal-group extraction. Removes PATH lookup, Tokio fallback, PTY, preservation options and Linux setup helper. Local lifecycle correction uses waitid(WNOWAIT) to retain the leader PID/PGID identity until the original group has no other live members; permanently retires the group before waitpid reaps the leader, and never signals that PGID after reap. This differs from upstream NativeChild early-waitpid ordering and prevents later PID/PGID reuse from targeting unrelated processes. Root exit first checks whether the original group has no other live members; an empty leader-only group is retired/reaped without unnecessary signal. Reader completion is observed separately. Signals use killpg only while the leader identity is retained; EPERM remains an error and does not claim termination. |
-| `src/execution.rs` | Local execution owner; output capture adapted from existing CBA MXC execution | Owns direct child, original group and reader threads; reports process facts separately from original-group/readers completion. It is not Windows Job or all-descendant cleanup equivalence. |
-| `src/protocol.rs` | Existing CBA execution fact vocabulary | No helper transport protocol; fixed system sandbox-exec is the direct child executable. |
+| `src/execution.rs` | Local execution owner; output capture adapted from existing Clew MXC execution | Owns direct child, original group and reader threads; reports process facts separately from original-group/readers completion. It is not Windows Job or all-descendant cleanup equivalence. |
+| `src/protocol.rs` | Existing Clew execution fact vocabulary | No helper transport protocol; fixed system sandbox-exec is the direct child executable. |
 | `tests/policy.rs` | Local fixture tests covering upstream policy scenarios | Includes writable-root replacement/ancestor rename, symlink denial, first-time readonly protection, nested read/write precedence and descendant inheritance. Not a wholesale migration of upstream tests. |
 
 ## Intentionally omitted branches
 
 - Codex legacy/symbolic permission model, glob compiler, full protocol crate and global configuration.
 - `allow_symlinked_codex_home` exception and hard-coded Codex home semantics.
-- `codex_uds` privileged daemon socket location. CBA passes its own protected paths;
+- `codex_uds` privileged daemon socket location. Clew passes its own protected paths;
   explicit denied socket paths also deny outbound Unix socket access.
 - Managed proxy/environment-proxy inference, proxy-only loopback, host filters and extra Unix socket lists.
   `Deny` opens no IP or general Unix socket access; `Allow` uses upstream's unproxied full-network branch.
@@ -83,7 +83,7 @@ controlled commands; no ACL mutation, privileged installation, ordinary executio
 or output-keyword inference is allowed. See README for validation commands.
 
 For updates, compare the fixed upstream blobs and delivered mapping first. Reapply only
-recorded local changes; run policy, file/symlink, network and lifecycle fixtures plus CBA
+recorded local changes; run policy, file/symlink, network and lifecycle fixtures plus Clew
 integration before changing the fixed revision. No unrelated Codex update is implied.
 
 ## Resolved dependency attribution
@@ -93,5 +93,5 @@ The locked Mac consumer graph and retained third-party attribution are in
 scoped Mac host `unicode-normalization` closure in
 [licenses/consumer-extra-inventory.json](licenses/consumer-extra-inventory.json).
 See [license inventory scope](licenses/README.md) for feature unification, checksums and update rules.
-The copied notices cover the actually resolved package graph; this is not a promise that all CBA
+The copied notices cover the actually resolved package graph; this is not a promise that all Clew
 application dependencies, every upstream optional branch or binary contents were inventoried.

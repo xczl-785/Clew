@@ -106,7 +106,7 @@ const developmentIcon = app.isPackaged
   : path.join(app.getAppPath(), "assets", "icon.png");
 let viewURL = pathToFileURL(html).href;
 const exe =
-  process.platform === "win32" ? "codebase-agent.exe" : "codebase-agent";
+  process.platform === "win32" ? "clew.exe" : "clew";
 const bin = app.isPackaged
   ? path.join(process.resourcesPath, "bin", exe)
   : path.join(__dirname, "..", "resources", "bin", exe);
@@ -1820,7 +1820,7 @@ function routes() {
         platform: process.platform,
         sharedConfig:
           home && path.isAbsolute(home)
-            ? path.join(home, ".cba", "config.json")
+            ? path.join(home, ".clew", "config.json")
             : null,
         desktopState: store.file,
       };
@@ -2103,7 +2103,7 @@ function createWindow() {
     minWidth: 680,
     minHeight: 510,
     show: false,
-    title: "CBA Desktop",
+    title: "Clew Desktop",
     icon: developmentIcon,
     // Keep application menu roles/Alt distinct from the native caption buttons.
     ...(windows ? { autoHideMenuBar: true } : {}),
@@ -2322,7 +2322,7 @@ if (!app.requestSingleInstanceLock()) {
     })
     .catch((e) => {
       dialog.showErrorBox(
-        "CBA Desktop",
+        "Clew Desktop",
         "Unable to start the local workspace: " +
           String(e.message).slice(0, 180),
       );

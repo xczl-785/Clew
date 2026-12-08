@@ -3,8 +3,8 @@ use super::{
     ConversationLine, ConversationPosition, MessagePresentation, ToolDetail, theme,
     wrap_conversation,
 };
-use codebase_agent::i18n::{LocaleSnapshot, Message, Text, messages};
-use codebase_agent::{ToolOutcome, TraceEvent};
+use clew::i18n::{LocaleSnapshot, Message, Text, messages};
+use clew::{ToolOutcome, TraceEvent};
 use ratatui::{
     style::{Color, Style},
     text::Span,
@@ -113,9 +113,9 @@ impl ToolNode {
     }
 
     fn display_status(&self, detail: Option<&ToolDetail>) -> ToolStatus {
-        use codebase_agent::approvals::ApprovalError;
+        use clew::approvals::ApprovalError;
         if let Some(detail) = detail.filter(|detail| detail.tool_name == "run_command") {
-            use codebase_agent::command_activity::CommandActivityState as S;
+            use clew::command_activity::CommandActivityState as S;
             if let Some(activity) = &detail.command_activity {
                 return match activity.state {
                     S::Running | S::Stopping => ToolStatus::Running,
@@ -155,7 +155,7 @@ impl ToolNode {
     }
 
     fn display_label(&self, detail: Option<&ToolDetail>, locale: &LocaleSnapshot) -> String {
-        use codebase_agent::approvals::ApprovalError;
+        use clew::approvals::ApprovalError;
         if self.status == ToolStatus::Queued && self.reviewing {
             return locale.format(&messages::tool_reviewing());
         }
@@ -184,20 +184,20 @@ pub(super) enum ActivityNode {
     ProcessMessage {
         message_id: String,
         content: String,
-        stream_order: Option<(codebase_agent::ContentScope, u64)>,
+        stream_order: Option<(clew::ContentScope, u64)>,
     },
     ProcessPreview {
-        scope: codebase_agent::ContentScope,
+        scope: clew::ContentScope,
         output_index: u64,
         message_id: Option<String>,
         content: String,
         audit: bool,
     },
     Tool(ToolNode),
-    Checkpoint(codebase_agent::i18n::Text),
+    Checkpoint(clew::i18n::Text),
 }
 impl ActivityNode {
-    fn stream_order(&self) -> Option<(&codebase_agent::ContentScope, u64)> {
+    fn stream_order(&self) -> Option<(&clew::ContentScope, u64)> {
         match self {
             Self::ProcessPreview {
                 scope,
@@ -260,8 +260,8 @@ impl ActivityGroup {
     }
     pub fn has_process_preview(
         &self,
-        scope: &codebase_agent::ContentScope,
-        message: &codebase_agent::ProcessContent,
+        scope: &clew::ContentScope,
+        message: &clew::ProcessContent,
     ) -> bool {
         message.message_id.as_deref().is_some_and(|id| self.has_process_message(id)) || self.nodes.iter().any(|node| matches!(&node.content,
             ActivityNode::ProcessPreview { scope: existing, output_index, .. } if existing == scope && *output_index == message.output_index))
@@ -296,8 +296,8 @@ impl ActivityGroup {
     }
     pub fn reconcile_process_preview(
         &mut self,
-        scope: &codebase_agent::ContentScope,
-        messages: &[codebase_agent::ProcessContent],
+        scope: &clew::ContentScope,
+        messages: &[clew::ProcessContent],
     ) {
         // Snapshots are authoritative for this attempt, including an empty
         // terminal replacement. Never let a discarded candidate become Audit.
@@ -310,8 +310,8 @@ impl ActivityGroup {
     }
     pub fn update_process_preview(
         &mut self,
-        scope: &codebase_agent::ContentScope,
-        message: codebase_agent::ProcessContent,
+        scope: &clew::ContentScope,
+        message: clew::ProcessContent,
     ) {
         if message.content.trim().is_empty() || message.message_id.as_ref().is_some_and(|id|
             self.nodes.iter().any(|node| matches!(&node.content, ActivityNode::ProcessMessage { message_id, .. } if message_id == id))) {
@@ -701,9 +701,7 @@ fn describe(detail: &ToolDetail, locale: &LocaleSnapshot) -> (String, Option<Str
         if detail.tool_name == "run_command"
             && let Some(activity) = &detail.command_activity
         {
-            use codebase_agent::command_activity::{
-                CommandActivityState as S, CommandContinuation as C,
-            };
+            use clew::command_activity::{CommandActivityState as S, CommandContinuation as C};
             let state = match activity.state {
                 S::Running if activity.continuation == C::Resume => {
                     messages::command_background_resume()
@@ -1181,7 +1179,7 @@ impl RunActivity {
         }
         match event {
             TraceEvent::TurnStarted { task_kind } => {
-                self.phase = if *task_kind == codebase_agent::TaskKind::Compact {
+                self.phase = if *task_kind == clew::TaskKind::Compact {
                     RunPhase::Request { compaction: true }
                 } else {
                     RunPhase::Processing(messages::activity_running())
@@ -1241,7 +1239,7 @@ mod tests {
 
     #[test]
     fn approval_result_labels_use_receipt_facts_and_keep_review_distinct_from_execution() {
-        use codebase_agent::approvals::{ApprovalError, ApprovalMode, ApprovalSource, Receipt};
+        use clew::approvals::{ApprovalError, ApprovalMode, ApprovalSource, Receipt};
         for language in ["zh-Hans", "zh-Hant", "en"] {
             let locale = LocaleSnapshot::new(language).unwrap();
             let mut node = ToolNode::new(1);

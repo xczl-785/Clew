@@ -6,7 +6,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
     />
-    <title>CBA Windows Chrome Lab</title>
+    <title>Clew Windows Chrome Lab</title>
     <style>
       body {
         margin: 0;
@@ -79,7 +79,7 @@
         overlay.hidden = !data.overlayVisible || !rect?.width || !rect.height;
         const raw = JSON.stringify(data);
         geometry.textContent = raw;
-        console.info("CBA_CHROME_LAB " + raw);
+        console.info("CLEW_CHROME_LAB " + raw);
       }
       control.addEventListener("click", () => {
         control.textContent = "按钮点击 " + ++clicks;

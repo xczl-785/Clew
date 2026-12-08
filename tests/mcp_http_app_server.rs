@@ -1,10 +1,10 @@
-//! Black-box W1 proof: real CBA app-server, real host admission and storage,
+//! Black-box W1 proof: real Clew app-server, real host admission and storage,
 //! one synthetic model and one synthetic MCP Streamable HTTP loopback peer.
-//! Run with CBA_MCP_QA_TMPDIR pointing to a disposable fixture directory.
+//! Run with CLEW_MCP_QA_TMPDIR pointing to a disposable fixture directory.
 #[path = "fixtures/mcp/http.rs"]
 mod http;
 
-use codebase_agent::app_server_client::{
+use clew::app_server_client::{
     Client,
     wire::{Command, Frame, HumanDecision, VERSION},
 };
@@ -86,7 +86,7 @@ async fn mcp_with_schema(behavior: Behavior, input_schema: Value) -> Server {
                 rpc(req, json!({
                     "protocolVersion": WIRE,
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "CBA synthetic MCP fixture", "version": "1"}
+                    "serverInfo": {"name": "Clew synthetic MCP fixture", "version": "1"}
                 }))
                 .with_header("Mcp-Session-Id", SESSION_CANARY)
             }
@@ -156,7 +156,7 @@ async fn model_with_schema(
     Server::listen(move |req| {
         assert_eq!(req.method, "POST");
         assert_eq!(req.path, "/v1/chat/completions");
-        assert_eq!(req.body["stream"], true, "real CBA default streaming shape");
+        assert_eq!(req.body["stream"], true, "real Clew default streaming shape");
         let messages = req.body["messages"].as_array().unwrap();
         let for_tool = messages.iter().rev().find(|m| m["role"] != "system").is_some_and(|m| m["role"] == "tool");
         let names: Vec<_> = req.body["tools"]
@@ -219,7 +219,7 @@ struct Case {
 impl Case {
     fn new(model: &Server, mcp: &Server, enabled: bool, network: &str) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let base = std::env::var_os("CBA_MCP_QA_TMPDIR")
+        let base = std::env::var_os("CLEW_MCP_QA_TMPDIR")
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
         assert!(base.is_absolute());
@@ -233,11 +233,11 @@ impl Case {
             NEXT.fetch_add(1, Ordering::Relaxed),
         ));
         let home = root.join("home");
-        fs::create_dir_all(home.join(".cba")).unwrap();
+        fs::create_dir_all(home.join(".clew")).unwrap();
         fs::create_dir(root.join("repo")).unwrap();
         fs::create_dir(root.join("temp")).unwrap();
         fs::write(
-            home.join(".cba/config.json"),
+            home.join(".clew/config.json"),
             json!({
                 "permissions":{"mode":"ask","network":network,"include_temp":false},
                 "mcp":{"servers":{"fixture":{
@@ -264,12 +264,12 @@ impl Case {
     }
 
     fn process(&self, resume: Option<&str>) -> Process {
-        let mut cmd = Process::new(env!("CARGO_BIN_EXE_codebase-agent"));
+        let mut cmd = Process::new(env!("CARGO_BIN_EXE_clew"));
         let home = self.root.join("home");
         let temp = self.root.join("temp");
         let repo = self.root.join("repo");
         cmd.env_clear()
-            .env("CODEBASE_AGENT_LANG", "en")
+            .env("CLEW_LANG", "en")
             .env("HOME", &home)
             .env("USERPROFILE", &home)
             .env("XDG_DATA_HOME", &home)
@@ -301,7 +301,7 @@ impl Case {
 
     fn transcript(&self, thread: &str) -> Vec<Value> {
         let target = format!("{thread}.jsonl");
-        let root = self.root.join("home/.cba/threads");
+        let root = self.root.join("home/.clew/threads");
         let paths: Vec<_> = fs::read_dir(root)
             .unwrap()
             .flatten()
@@ -394,7 +394,7 @@ async fn approved_frame(client: &mut Client) -> Value {
                     panic!("real Ask couldn't be delivered: {reason}")
                 }
                 Frame::Event { event, .. } if event["type"] == "turn_result" => {
-                    panic!("CBA should Ask before execution under global Auto: {event}")
+                    panic!("Clew should Ask before execution under global Auto: {event}")
                 }
                 _ => {}
             }

@@ -1,6 +1,6 @@
 //! Composer completion owns display selection only; insertion keeps the package identity.
 use super::{theme, truncate_columns};
-use codebase_agent::{
+use clew::{
     i18n::{LocaleSnapshot, messages},
     skills::{SkillEntry, SkillSelection, SkillSource},
 };

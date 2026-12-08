@@ -1,5 +1,5 @@
 //! Shared model evidence and catalog records; no discovery, reference or budget policy.
-use codebase_agent::i18n::{Message, Text, messages};
+use clew::i18n::{Message, Text, messages};
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CapabilityMetadata {
@@ -68,7 +68,7 @@ pub(crate) struct ModelMetadata {
     pub text_input: Evidence,
     /// Only an actual input-modalities field, not inferred from the model name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub image_input: Option<codebase_agent::ImageInputFormats>,
+    pub image_input: Option<clew::ImageInputFormats>,
     pub text_output: Evidence,
     pub tools: Evidence,
     pub thinking: Evidence,
@@ -162,7 +162,7 @@ impl CatalogModel {
 #[cfg(test)]
 mod localization_tests {
     use super::*;
-    use codebase_agent::i18n::LocaleSnapshot;
+    use clew::i18n::LocaleSnapshot;
 
     #[test]
     fn field_issue_uses_semantic_fields_and_localized_reason() {

@@ -20,7 +20,7 @@ import { newFixture } from "./fixture.mjs";
 const fixtureBin = process.argv[2];
 assert(path.isAbsolute(fixtureBin ?? ""), "explicit marked QA binary required");
 assert(
-  path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""),
+  path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""),
   "isolated QA root required",
 );
 assert.equal(
@@ -31,7 +31,7 @@ assert.equal(
   "cba-image-loopback-test-only",
 );
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
-const artifacts = process.env.CBA_QA_ARTIFACTS;
+const artifacts = process.env.CLEW_QA_ARTIFACTS;
 if (artifacts) await mkdir(artifacts, { recursive: true });
 const f = await newFixture();
 const observations = [],
@@ -113,7 +113,7 @@ try {
   );
   await symlink(
     fixtureBin,
-    path.join(shell, "resources", "bin", "codebase-agent"),
+    path.join(shell, "resources", "bin", "clew"),
   );
   await writeFile(
     path.join(shell, "package.json"),
@@ -126,7 +126,7 @@ try {
       services: {
         openai: {
           backend: "openai_sdk",
-          auth: { type: "bearer_env", variable: "CBA_QA_OPENAI_KEY" },
+          auth: { type: "bearer_env", variable: "CLEW_QA_OPENAI_KEY" },
         },
       },
       profiles: {
@@ -147,7 +147,7 @@ try {
     },
   };
   await writeFile(
-    path.join(f.home, ".cba", "config.json"),
+    path.join(f.home, ".clew", "config.json"),
     JSON.stringify(config),
   );
   const launch = async () => {
@@ -156,8 +156,8 @@ try {
       cwd: f.repo,
       env: {
         ...f.env,
-        CBA_QA_OPENAI_KEY: "edit-only-test-secret",
-        CBA_IMAGES_QA_LOOPBACK_BASE: `http://127.0.0.1:${provider.address().port}/v1/`,
+        CLEW_QA_OPENAI_KEY: "edit-only-test-secret",
+        CLEW_IMAGES_QA_LOOPBACK_BASE: `http://127.0.0.1:${provider.address().port}/v1/`,
       },
     });
     page = await app.firstWindow();
@@ -270,7 +270,7 @@ try {
     normalPreview,
   );
 
-  const threads = path.join(f.home, ".cba", "threads");
+  const threads = path.join(f.home, ".clew", "threads");
   const names = await readdir(threads, { recursive: true });
   const journal = names.find((name) => name.endsWith(".jsonl"));
   assert(journal);

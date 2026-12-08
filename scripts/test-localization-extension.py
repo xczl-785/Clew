@@ -4,7 +4,7 @@ Run after cargo check; Python is needed only for developer validation.
 from pathlib import Path
 import json,os,shutil,subprocess,tempfile
 root=Path(__file__).resolve().parents[1]
-executables=list((root/'target'/'debug'/'build').glob('codebase-agent-*/build-script-build.exe'))+list((root/'target'/'debug'/'build').glob('codebase-agent-*/build-script-build'))
+executables=list((root/'target'/'debug'/'build').glob('clew-*/build-script-build.exe'))+list((root/'target'/'debug'/'build').glob('clew-*/build-script-build'))
 if not executables:raise SystemExit('Run cargo check before this validation.')
 builder=max(executables,key=lambda path:path.stat().st_mtime).resolve()
 def run_case(name,edit,success):

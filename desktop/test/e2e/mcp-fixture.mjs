@@ -7,7 +7,7 @@ import { newFixture, receipt } from "./fixture.mjs";
 
 export const invokeQuestion = "QA: include the MCP fixture receipt.";
 export const rejectQuestion = "QA: attempt the same tool but reject it.";
-export const toolResult = "CBA_MCP_SYNTHETIC_RECEIPT";
+export const toolResult = "CLEW_MCP_SYNTHETIC_RECEIPT";
 export const rejectedResult = "QA: no MCP invocation was allowed.";
 const sessionId = "qa-synthetic-private-mcp-session";
 const toolName = "numbered_receipt";
@@ -190,7 +190,7 @@ export async function newMcpDesktopFixture() {
         return sendChat(res, { role: "assistant", content: receipt }, "stop");
       if (tool) {
         if (user === invokeQuestion)
-          assert.match(tool.content, /CBA_MCP_SYNTHETIC_RECEIPT/);
+          assert.match(tool.content, /CLEW_MCP_SYNTHETIC_RECEIPT/);
         else assert(!tool.content.includes(toolResult));
         return sendChat(
           res,
@@ -244,7 +244,7 @@ export async function newMcpDesktopFixture() {
       server.listen(0, "127.0.0.1", resolve);
     });
     const origin = `http://127.0.0.1:${server.address().port}`;
-    const configPath = path.join(app.home, ".cba", "config.json");
+    const configPath = path.join(app.home, ".clew", "config.json");
     const config = JSON.parse(await readFile(configPath, "utf8"));
     config.models.services.qa.base_url = origin + "/v1";
     config.permissions.network = "allow";

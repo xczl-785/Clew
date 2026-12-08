@@ -267,7 +267,7 @@ pub(crate) fn valid_effort_token(level: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
-/// Parses a `models.dev` v2 JSON payload, retaining only the known CBA providers and bounded fields.
+/// Parses a `models.dev` v2 JSON payload, retaining only the known Clew providers and bounded fields.
 pub(crate) fn parse_v2_catalog(
     body: &Value,
     etag: Option<String>,
@@ -419,7 +419,7 @@ pub(crate) async fn fetch_v2_catalog(
     etag: Option<&str>,
 ) -> Result<Option<ModelsDevSnapshot>, String> {
     let parsed = reqwest::Url::parse(url).map_err(|_| "invalid models.dev URL".to_owned())?;
-    let mut builder = codebase_agent::http_client_builder()
+    let mut builder = clew::http_client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(5))
         .read_timeout(Duration::from_secs(15));
@@ -641,7 +641,7 @@ mod tests {
     fn scoped_native_google_reference_drives_both_choices_and_concrete_wire_config() {
         use crate::app_config::AppConfig;
         use crate::credentials::CredentialStore;
-        use codebase_agent::{
+        use clew::{
             GeminiProviderConfig, GeminiThinkingConfig, ProductionModelConfig, ReasoningPolicy,
         };
         struct FixtureKey;
@@ -840,7 +840,7 @@ mod tests {
     fn capability_and_lowering_cover_vertex_gemini_and_new_openai_models() {
         use crate::app_config::{AppConfig, ProfileSettings, ServiceSettings};
         use crate::model_management::ModelManagement;
-        use codebase_agent::ReasoningPolicy;
+        use clew::ReasoningPolicy;
 
         let vertex_service: ServiceSettings = serde_json::from_value(json!({
             "backend": "google_vertex",

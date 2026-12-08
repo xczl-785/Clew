@@ -21,13 +21,11 @@ fn fixture() -> PathBuf {
 }
 fn command(root: &Path) -> Command {
     let mut command = application_command();
-    command
-        .env("USERPROFILE", root)
-        .env_remove("CODEBASE_AGENT_LOG");
+    command.env("USERPROFILE", root).env_remove("CLEW_LOG");
     command
 }
 fn logs(root: &Path) -> String {
-    fs::read_dir(root.join(".cba/logs"))
+    fs::read_dir(root.join(".clew/logs"))
         .unwrap()
         .filter_map(Result::ok)
         .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "jsonl"))
@@ -42,7 +40,7 @@ fn config_command_is_logged_and_stdout_keeps_its_path_contract() {
     assert!(output.status.success());
     assert_eq!(
         PathBuf::from(String::from_utf8(output.stdout).unwrap().trim()),
-        fs::canonicalize(root.join(".cba"))
+        fs::canonicalize(root.join(".clew"))
             .unwrap()
             .join("config.json")
     );
@@ -58,9 +56,9 @@ fn startup_config_failure_is_logged_without_config_body() {
     let root = fixture();
     let repo = root.join("repo");
     fs::create_dir(&repo).unwrap();
-    let binding = codebase_agent::RepositoryBinding::new(&repo).unwrap();
-    let catalog = codebase_agent::ConversationCatalog::with_data_root(
-        &codebase_agent::local_data_root::LocalDataRoot::new(root.join(".cba")),
+    let binding = clew::RepositoryBinding::new(&repo).unwrap();
+    let catalog = clew::ConversationCatalog::with_data_root(
+        &clew::local_data_root::LocalDataRoot::new(root.join(".clew")),
         binding,
     )
     .unwrap();
@@ -92,12 +90,12 @@ fn repository_boundary_disables_logs_without_changing_config_command() {
         .output()
         .unwrap();
     assert!(output.status.success());
-    assert!(!root.join(".cba").exists());
+    assert!(!root.join(".clew").exists());
     assert!(
         String::from_utf8(output.stderr).unwrap().contains(
-            &codebase_agent::i18n::LocaleSnapshot::new("en")
+            &clew::i18n::LocaleSnapshot::new("en")
                 .unwrap()
-                .format(&codebase_agent::i18n::messages::cli_logging_inside_workspace(),)
+                .format(&clew::i18n::messages::cli_logging_inside_workspace(),)
         )
     );
     fs::remove_dir_all(root).unwrap();
@@ -107,16 +105,16 @@ fn repository_boundary_disables_logs_without_changing_config_command() {
 fn diagnostics_reports_effective_prefix_filter_and_run_path() {
     let root = fixture();
     let output = command(&root)
-        .env("CODEBASE_AGENT_LOG", "invalid[=")
-        .args(["--log-filter", "codebase_agent=debug", "logs"])
+        .env("CLEW_LOG", "invalid[=")
+        .args(["--log-filter", "clew=debug", "logs"])
         .output()
         .unwrap();
     assert!(output.status.success());
     let health: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(health["filter"], "codebase_agent=debug");
+    assert_eq!(health["filter"], "clew=debug");
     assert!(health["completed_runs"].is_array());
     assert!(health["directory"].as_str().unwrap().ends_with("logs"));
-    assert!(!root.join(".cba").exists());
+    assert!(!root.join(".clew").exists());
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -131,13 +129,13 @@ fn diagnostics_reads_completed_health_even_when_business_logging_is_off() {
     let recorded = logs(&root);
     assert!(recorded.contains("logging_health"));
     assert!(!recorded.contains("application_started"));
-    let count_before = fs::read_dir(root.join(".cba/logs")).unwrap().count();
+    let count_before = fs::read_dir(root.join(".clew/logs")).unwrap().count();
     let output = command(&root).arg("logs").output().unwrap();
     let health: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(health["completed_runs"].as_array().unwrap().len(), 1);
     assert_eq!(health["completed_runs"][0]["write_failures"], 0);
     assert_eq!(
-        fs::read_dir(root.join(".cba/logs")).unwrap().count(),
+        fs::read_dir(root.join(".clew/logs")).unwrap().count(),
         count_before
     );
     fs::remove_dir_all(root).unwrap();
@@ -145,7 +143,7 @@ fn diagnostics_reads_completed_health_even_when_business_logging_is_off() {
 
 // Pin product language so host preferences cannot change CLI contract assertions.
 fn application_command() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_codebase-agent"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_clew"));
     command.args(["--lang", "en"]);
     command
 }

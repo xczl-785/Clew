@@ -132,7 +132,7 @@ test("renderer MCP edit accepts only bounded saved-settings DTOs, not launch aut
       transport: "stdio",
       command: "/synthetic/exe",
       args: ["literal;argument", ""],
-      envVars: ["CBA_SYNTHETIC_NAME"],
+      envVars: ["CLEW_SYNTHETIC_NAME"],
     },
   };
   assert.deepEqual(JSON.parse(JSON.stringify(checkedMcpEdit(add))), add);

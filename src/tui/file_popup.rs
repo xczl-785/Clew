@@ -1,6 +1,6 @@
 //! File completion inserts ordinary path text; this popup never reads file contents.
 use super::{theme, truncate_columns};
-use codebase_agent::{
+use clew::{
     file_search::FileMatch,
     i18n::{LocaleSnapshot, messages},
 };

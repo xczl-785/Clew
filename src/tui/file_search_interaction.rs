@@ -2,7 +2,7 @@
 use super::*;
 pub(super) use crate::file_completion_ui::FileSearchUi;
 #[cfg(test)]
-use codebase_agent::file_search::FileMatch;
+use clew::file_search::FileMatch;
 #[cfg(test)]
 use file_popup::FilePopupStatus;
 #[cfg(test)]

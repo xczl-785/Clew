@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, HistoryEntry, JsonlThreadStore, Model, ModelError, ModelRequest,
     ModelResponse, RepositoryBinding, SessionIdentity, ThreadRecoveryEvent,
 };
@@ -139,7 +139,7 @@ impl WalkthroughCase {
             .unwrap_or_default()
             .as_nanos();
         let root = std::env::temp_dir().join(format!(
-            "codebase-agent-m3-2-walkthrough-{}-{unique}",
+            "clew-m3-2-walkthrough-{}-{unique}",
             std::process::id()
         ));
         let repository = root.join("repository");

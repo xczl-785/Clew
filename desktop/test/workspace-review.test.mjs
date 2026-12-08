@@ -23,7 +23,7 @@ const git = (root, args) =>
     "git",
     [
       "-c",
-      "user.name=CBA test",
+      "user.name=Clew test",
       "-c",
       "user.email=fixture@invalid.test",
       "-c",

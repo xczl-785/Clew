@@ -1,8 +1,6 @@
 //! Display-only metadata. No trace payload or receipt becomes authority.
-use codebase_agent::command_activity::{
-    CommandActivity, CommandActivityState, CommandContinuation,
-};
-use codebase_agent::{ThreadDisplayEntry, ToolOutcome, TraceEvent};
+use clew::command_activity::{CommandActivity, CommandActivityState, CommandContinuation};
+use clew::{ThreadDisplayEntry, ToolOutcome, TraceEvent};
 use serde_json::{Value, json};
 
 pub(super) fn command_activity(activity: &CommandActivity) -> Value {
@@ -200,7 +198,7 @@ mod tests {
     use super::*;
     #[test]
     fn original_command_card_uses_the_correct_session_and_cold_retention_is_honest() {
-        let mut tool = codebase_agent::ThreadToolCall {
+        let mut tool = clew::ThreadToolCall {
             sequence: 1,
             session_id: "first".into(),
             turn_id: 1,
@@ -287,7 +285,7 @@ mod tests {
             TurnStarted {
                 session_id: "actual-session".into(),
                 turn_id: 9,
-                task_kind: codebase_agent::TaskKind::Regular,
+                task_kind: clew::TaskKind::Regular,
             },
             AssistantProcessMessage {
                 session_id: "actual-session".into(),
@@ -328,7 +326,7 @@ mod tests {
             (
                 TraceEvent::CompactionRetryScheduled {
                     failed_attempt: 1,
-                    kind: codebase_agent::ModelErrorKind::Unavailable,
+                    kind: clew::ModelErrorKind::Unavailable,
                     delay_millis: 1000,
                 },
                 json!({"failed_attempt":1,"delay_millis":1000}),
@@ -351,7 +349,7 @@ mod tests {
             &mut value,
             &TraceEvent::ModelRetryScheduled {
                 failed_attempt: 1,
-                kind: codebase_agent::ModelErrorKind::Unavailable,
+                kind: clew::ModelErrorKind::Unavailable,
                 delay_millis: 500,
             },
         );
@@ -367,11 +365,11 @@ mod display_tests {
     use super::*;
     #[test]
     fn saved_tools_preserve_receipts_unknown_status_and_bounded_structured_patches() {
-        use codebase_agent::approvals::{ApprovalMode, ApprovalSource, Decision, Receipt};
+        use clew::approvals::{ApprovalMode, ApprovalSource, Decision, Receipt};
         let mut receipt = Receipt::new(ApprovalMode::Ask, 4, Decision::Denied);
         receipt.source = ApprovalSource::User;
         let output=json!({"operation":"apply_patch","paths":["actual.md"],"diff":"x".repeat(17000),"exact":true,"turn_diff":null,"turn_diff_exact":false}).to_string();
-        let tool = codebase_agent::ThreadToolCall {
+        let tool = clew::ThreadToolCall {
             sequence: 1,
             session_id: "original".into(),
             turn_id: 2,

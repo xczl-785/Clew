@@ -59,7 +59,7 @@ try {
           },
         }),
     };
-    window.cba = {
+    window.clew = {
       projects: async () => [p],
       chooseProject: async () => p,
       readUI: async () => ({ drafts: {}, theme: "dark" }),

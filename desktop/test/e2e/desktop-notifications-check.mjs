@@ -1,9 +1,9 @@
 // macOS Dev Electron + real Rust + loopback. Intercepts Notification.show in
 // this test process; does NOT exercise macOS permission, banners, or delivery.
 // From an independent development checkout with npm dependencies installed:
-//   CBA_QA_ALLOW_DEV_BUILD=1 CBA_QA_TMPDIR=/absolute/scratch/runs \
-//   CBA_QA_CARGO_HOME=/absolute/isolated/cargo-cache \
-//   CBA_QA_RUST_BIN=/absolute/native/toolchain/bin \
+//   CLEW_QA_ALLOW_DEV_BUILD=1 CLEW_QA_TMPDIR=/absolute/scratch/runs \
+//   CLEW_QA_CARGO_HOME=/absolute/isolated/cargo-cache \
+//   CLEW_QA_RUST_BIN=/absolute/native/toolchain/bin \
 //   node test/e2e/desktop-notifications-check.mjs [--artifacts /absolute/scratch/results]
 // Cargo cache must already contain the locked registry and Git dependencies.
 import { releaseSession, releaseState } from "./thread-menu.mjs";
@@ -17,11 +17,11 @@ import { _electron } from "playwright-core";
 import { beforeText, newFixture, question, receipt } from "./fixture.mjs";
 
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
-const scratch = process.env.CBA_QA_TMPDIR;
-const cargo = process.env.CBA_QA_CARGO_HOME;
-const rustBin = process.env.CBA_QA_RUST_BIN;
+const scratch = process.env.CLEW_QA_TMPDIR;
+const cargo = process.env.CLEW_QA_CARGO_HOME;
+const rustBin = process.env.CLEW_QA_RUST_BIN;
 const npm =
-  process.env.CBA_QA_NPM ?? path.join(path.dirname(process.execPath), "npm");
+  process.env.CLEW_QA_NPM ?? path.join(path.dirname(process.execPath), "npm");
 const arg = process.argv.indexOf("--artifacts");
 const artifacts = arg < 0 ? undefined : process.argv[arg + 1];
 assert.equal(
@@ -30,7 +30,7 @@ assert.equal(
   "this fixture qualifies the macOS Dev app only",
 );
 assert.equal(
-  process.env.CBA_QA_ALLOW_DEV_BUILD,
+  process.env.CLEW_QA_ALLOW_DEV_BUILD,
   "1",
   "npm run dev builds ignored output in this independent development checkout",
 );
@@ -67,7 +67,7 @@ const backgroundPrompt =
   "QA NOTICE PRIVATE TITLE: second project handles the successful turn.";
 const failurePrompt = "QA NOTICE PRIVATE TITLE: backend refused the turn.";
 const failureCanary = "QA_RESPONDER_FAILURE_PRIVATE_CANARY";
-const configPath = path.join(f.home, ".cba", "config.json");
+const configPath = path.join(f.home, ".clew", "config.json");
 const localPath = path.join(f.userData, "desktop-state-v1.json");
 let gateway, app, page;
 const note = (name, evidence = {}) => {
@@ -243,7 +243,7 @@ async function modal() {
       },
     });
     q.modal = owned;
-    await owned.loadURL("data:text/plain,CBA%20QA%20isolated%20child%20window");
+    await owned.loadURL("data:text/plain,Clew%20QA%20isolated%20child%20window");
     owned.show();
     owned.focus();
   });
@@ -372,7 +372,7 @@ async function emitPrompt(prompt) {
   );
 }
 async function durable(prompt, terminal) {
-  const root = path.join(f.home, ".cba", "threads");
+  const root = path.join(f.home, ".clew", "threads");
   return until(
     async () => {
       for (const part of await readdir(root, { withFileTypes: true })) {
@@ -433,7 +433,7 @@ async function notice(index, body, privateValues) {
   const { payload, ownedFocused, mainVisible, mainFocused } = notices[index];
   assert.deepEqual(
     [payload.title, payload.body, payload.silent],
-    ["CBA Desktop", body, true],
+    ["Clew Desktop", body, true],
   );
   assert.equal(ownedFocused, false);
   assert.equal(mainVisible, false);

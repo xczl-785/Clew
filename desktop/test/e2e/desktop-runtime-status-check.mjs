@@ -7,8 +7,8 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { _electron } from "playwright-core";
 import { newFixture } from "./fixture.mjs";
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
-const out = process.env.CBA_RENDERER_OUTPUT;
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
+const out = process.env.CLEW_RENDERER_OUTPUT;
 if (out) await mkdir(out, { recursive: true });
 const gate = () => {
   let release;
@@ -92,7 +92,7 @@ const f = await newFixture({
     return true;
   },
 });
-const configPath = path.join(f.home, ".cba/config.json");
+const configPath = path.join(f.home, ".clew/config.json");
 const config = JSON.parse(await readFile(configPath, "utf8"));
 config.models.profiles.qa.wait_notice_seconds = 1;
 await writeFile(configPath, JSON.stringify(config));
@@ -172,7 +172,7 @@ try {
   );
   await page.evaluate(() => {
     window.qaFrames = [];
-    window.cba.onFrame((f) => window.qaFrames.push(f));
+    window.clew.onFrame((f) => window.qaFrames.push(f));
   });
   await by("project-open").click();
   await page.locator(".nav-project-row[aria-current=true]").waitFor();

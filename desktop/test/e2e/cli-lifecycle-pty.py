@@ -20,7 +20,7 @@ def main():
     assert len(resume) <= 1
     home, workspace = Path(os.environ["HOME"]).resolve(), Path(repo).resolve()
     assert home.name == "home" and home.parent.name.startswith("cba-qa-")
-    assert home.parent == workspace.parent and Path(binary).name == "codebase-agent"
+    assert home.parent == workspace.parent and Path(binary).name == "clew"
     pick = os.environ.get("QA_TUI_SELECT_PROFILE")
     if pick:
         assert re.fullmatch(r"[A-Za-z0-9_-]+", pick) and not resume and not text
@@ -32,7 +32,7 @@ def main():
         assert hold.parent == home.parent and resume and submit is None
     if submit is not None:
         assert submit.parent == home.parent and not resume and text
-    thread_logs = home / ".cba" / "threads"
+    thread_logs = home / ".clew" / "threads"
     original = set(thread_logs.glob("*/*.jsonl"))
     original_bytes = b""
     if resume:
@@ -104,7 +104,7 @@ def main():
             key(b"\r")  # select the profile's current effort in its second page
 
             def remembered():
-                files = list((home / ".cba").glob("*.model-state.json"))
+                files = list((home / ".clew").glob("*.model-state.json"))
                 if len(files) != 1:
                     return False
                 state = json.loads(files[0].read_text())

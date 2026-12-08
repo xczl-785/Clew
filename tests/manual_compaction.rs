@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, CompactionError, CompactionOutcome, Compactor, HistoryEntry,
     JsonlThreadStore, ModelRequest, ModelResponse, NoTools, RepositoryBinding, SessionIdentity,
     SteerError, TaskKind, TraceEvent, TurnCancellation, TurnError, TurnInput,
@@ -304,12 +304,12 @@ async fn compact_task_rejects_steer_and_cancellation_preserves_the_old_history()
 
 struct CancelAfterCheckpoint(TurnCancellation);
 
-impl codebase_agent::RunObserver for CancelAfterCheckpoint {
+impl clew::RunObserver for CancelAfterCheckpoint {
     fn observe(
         &mut self,
-        observation: &codebase_agent::RunObservation,
-    ) -> Result<(), codebase_agent::ObservationDeliveryError> {
-        if matches!(observation, codebase_agent::RunObservation::Trace(record)
+        observation: &clew::RunObservation,
+    ) -> Result<(), clew::ObservationDeliveryError> {
+        if matches!(observation, clew::RunObservation::Trace(record)
             if matches!(record.event(), TraceEvent::CompactionSucceeded { .. }))
         {
             self.0.cancel();

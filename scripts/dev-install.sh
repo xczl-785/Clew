@@ -70,9 +70,9 @@ case "$native_target" in
         ;;
 esac
 target_dir="$source_root/target/dev-install"
-artifact="$target_dir/$native_target/$profile/codebase-agent"
+artifact="$target_dir/$native_target/$profile/clew"
 if ! $skip_build; then
-    cargo_args=(build --locked --bin codebase-agent --target "$native_target" --target-dir "$target_dir")
+    cargo_args=(build --locked --bin clew --target "$native_target" --target-dir "$target_dir")
     $release && cargo_args+=(--release)
     if ! cargo "${cargo_args[@]}"; then
         installer_text build >&2; printf '\n' >&2
@@ -85,7 +85,7 @@ if [[ ! -f "$artifact" ]]; then
 fi
 mkdir -p -- "$install_root/bin"
 bin_dir=$(cd -- "$install_root/bin" && pwd -P)
-destination="$bin_dir/codebase-agent"
+destination="$bin_dir/clew"
 if [[ -d "$destination" ]]; then installer_text destination-directory "path=$destination" >&2; printf '\n' >&2; exit 1; fi
 # Ship bundled patch attribution before replacing the application binary.
 mkdir -p -- "$bin_dir/licenses/models-dev"
@@ -115,7 +115,7 @@ case "$native_target" in
         done < <(find "$license_root" -type f ! -name '._*' -print0)
         ;;
 esac
-staged=$(mktemp "$bin_dir/.codebase-agent.XXXXXXXX")
+staged=$(mktemp "$bin_dir/.clew.XXXXXXXX")
 trap 'rm -f -- "$staged"' EXIT
 if ! cp -- "$artifact" "$staged" || ! chmod 755 "$staged" || ! mv -f -- "$staged" "$destination"; then
     installer_text replace-unix >&2; printf '\n' >&2
@@ -126,7 +126,7 @@ case ":$PATH:" in
     *":$bin_dir:"*) ;;
     *) installer_text path-instruction; printf '\n  export PATH=%q:"$PATH"\n' "$bin_dir" ;;
 esac
-resolved=$(command -v codebase-agent || true)
+resolved=$(command -v clew || true)
 if [[ -n "$resolved" && "$resolved" != "$destination" ]]; then
     installer_text path-conflict "command=$resolved" "path=$destination" >&2; printf '\n' >&2
 fi

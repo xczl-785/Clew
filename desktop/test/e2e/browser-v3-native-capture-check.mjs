@@ -9,9 +9,9 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const slot = await mkdtemp(
-  path.join(process.env.CBA_QA_TMPDIR, "native-capture-"),
+  path.join(process.env.CLEW_QA_TMPDIR, "native-capture-"),
 );
 const entry = path.join(slot, "capture.cjs");
 try {
@@ -47,7 +47,7 @@ const server = createServer((req,res)=>{
 let owner;
 (async()=>{
   await app.whenReady();
-  assert.equal(app.getPath("userData"),process.env.CBA_QA_NATIVE_USER_DATA);
+  assert.equal(app.getPath("userData"),process.env.CLEW_QA_NATIVE_USER_DATA);
   await new Promise(r=>server.listen(0,"127.0.0.1",r));
   await new Promise(r=>outside.listen(0,"127.0.0.1",r));
   outsideURL="http://127.0.0.1:"+outside.address().port+"/";
@@ -261,7 +261,7 @@ let owner;
         HOME: slot,
         USERPROFILE: slot,
         TMPDIR: slot,
-        CBA_QA_NATIVE_USER_DATA: path.join(slot, "app-state"),
+        CLEW_QA_NATIVE_USER_DATA: path.join(slot, "app-state"),
       },
       stdio: "inherit",
     },

@@ -1,8 +1,8 @@
 {
   "target": "aarch64-apple-darwin",
   "root_package": "restricted-execution-seatbelt",
-  "scope": "Shared CodebaseAgent workspace locked Mac metadata dependency closure rooted at restricted-execution-seatbelt, including build/proc-macro dependencies and the root crate; features reflect workspace feature unification. Not the full application or a binary link map.",
-  "lock_file": "Cargo.lock (CodebaseAgent workspace)",
+  "scope": "Shared Clew workspace locked Mac metadata dependency closure rooted at restricted-execution-seatbelt, including build/proc-macro dependencies and the root crate; features reflect workspace feature unification. Not the full application or a binary link map.",
+  "lock_file": "Cargo.lock (Clew workspace)",
   "cargo_lock_sha256": "04485e4f7014d9ea0a76a7f5c0e054ee91a65d7c89a5569a8cea81e7fc1ba03d",
   "root_manifest_sha256": "54629974c589f7c7bddaff6a93b59aef82b1f5812478fcc46f27f7de6b98eb17",
   "metadata_sha256": "90896adb4012775805da7b013f15b27142a2e88ab34466aae1d463c72ba6a95c",

@@ -76,7 +76,7 @@ mod tests {
                 context: None,
                 conversation: vec![
                     RestoredConversationEntry::TurnStarted {
-                        task_kind: codebase_agent::TaskKind::Regular,
+                        task_kind: clew::TaskKind::Regular,
                         session_id: "old".into(),
                         turn_id: 1,
                     },
@@ -109,9 +109,9 @@ mod tests {
     impl Model for Reply {
         async fn sample(
             &mut self,
-            _: codebase_agent::ModelRequest,
-        ) -> Result<codebase_agent::ModelResponse, codebase_agent::ModelError> {
-            Ok(codebase_agent::ModelResponse::final_text("last"))
+            _: clew::ModelRequest,
+        ) -> Result<clew::ModelResponse, clew::ModelError> {
+            Ok(clew::ModelResponse::final_text("last"))
         }
     }
 
@@ -123,8 +123,8 @@ mod tests {
             ui.begin_turn("question".into());
             let mut agent = Agent::new(
                 Reply,
-                codebase_agent::AgentLimits::new(1, 1_000_000).unwrap(),
-                codebase_agent::SessionIdentity::new("thread", "session").unwrap(),
+                clew::AgentLimits::new(1, 1_000_000).unwrap(),
+                clew::SessionIdentity::new("thread", "session").unwrap(),
             );
             let result = agent.run_turn("question").await;
             let turn = agent.trace_records()[0].turn_id();

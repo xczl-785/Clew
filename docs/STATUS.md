@@ -1,6 +1,6 @@
 # Current Status
 
-本文记录 CodebaseAgent 当前主线状态、活跃专项和开放的实机确认事项。行为规则见[契约总入口](contracts/BEHAVIOR_CONTRACT.md)，已实现能力见[能力索引](capabilities/README.md)，历史实现回溯见[归档索引](archive/README.md)。
+本文记录 Clew 当前主线状态、活跃专项和开放的实机确认事项。行为规则见[契约总入口](contracts/BEHAVIOR_CONTRACT.md)，已实现能力见[能力索引](capabilities/README.md)，历史实现回溯见[归档索引](archive/README.md)。
 
 ## Current
 
@@ -21,7 +21,7 @@
 | 工具执行生命周期与后台命令 | 已合主：后台命令显式等终态、按命令 ID 回看输出（07b）、工作区外显式 `cwd`（07a）、父子执行席位分离与恢复、补丁回执精简。自动化回归通过；Windows 原生与真实模型自主选择待验。 |
 | 会话编辑、分叉、插话与图片附件 | 已合主：行内编辑最后输入、正式会话分叉（GUI + `/fork`）、待发消息转插话、桌面图片附件/历史查看、源码跳行与小窗口续接。Mac 自动化与回环已验；Windows 实机待集中试用。 |
 | 请求前缀完整性与上下文压缩保真 | 已合主：项目规则新轮生效、压缩保留窗口与原用户/工具来源归属、压缩用量独立计量。Mac 回归通过；Windows 与真实服务缓存指标待验。 |
-| Windows 安装包构建 | 根脚本 `package-codebaseagent.cmd` 已通过 Windows x64 构建验证（NSIS 安装包生成、`cargo check --all-targets`、桌面 typecheck 通过）；新包安装向导与实机 GUI 待验。 |
+| Windows 安装包构建 | 根脚本 `package-clew-desktop.cmd` 已通过 Windows x64 构建验证（NSIS 安装包生成、`cargo check --all-targets`、桌面 typecheck 通过）；新包安装向导与实机 GUI 待验。 |
 
 ## 延期与历史入口
 

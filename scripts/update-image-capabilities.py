@@ -79,7 +79,7 @@ def generate(archive):
             if response is not None:
                 npm = response.get("sdk", {}).get("aisdk", provider["npm"])
                 route = response.get("base_url", provider.get("api", npm_defaults.get(npm, ""))).rstrip("/")
-                # Nonstandard paths are recorded as unavailable for CBA's serializer.
+                # Nonstandard paths are recorded as unavailable for Clew's serializer.
                 if response.get("path") not in (None, "/responses"):
                     route = None
             modalities = value.get("modalities", {}).get("input")

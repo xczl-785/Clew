@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use codebase_agent::{RepositoryBinding, ToolExecutor, ToolRegistry};
+use clew::{RepositoryBinding, ToolExecutor, ToolRegistry};
 use serde_json::Value;
 
 static NEXT_TEMP_DIRECTORY: AtomicU64 = AtomicU64::new(1);
@@ -184,7 +184,7 @@ fn find_files_preserves_repository_safety_and_skips_links() {
     fs::write(repository.root.join("src/visible.rs"), "").unwrap();
     fs::write(repository.root.join(".env"), "secret").unwrap();
     create_directory_link(&repository.root.join("src"), &repository.root.join("alias"));
-    let permissions = codebase_agent::permissions::PermissionSettings {
+    let permissions = clew::permissions::PermissionSettings {
         denied: vec![repository.root.join(".env")],
         include_temp: false,
         ..Default::default()
@@ -267,10 +267,8 @@ struct TempRepository {
 impl TempRepository {
     fn new() -> Self {
         let unique = NEXT_TEMP_DIRECTORY.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!(
-            "codebase-agent-tools-test-{}-{unique}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("clew-tools-test-{}-{unique}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         Self { root }
     }
@@ -294,7 +292,7 @@ fn bulk_tools_skip_denied_files_and_bound_search_matches() {
         )
         .unwrap();
     }
-    let permissions = codebase_agent::permissions::PermissionSettings {
+    let permissions = clew::permissions::PermissionSettings {
         denied: vec![
             repository.root.join(".env"),
             repository.root.join("CERT.PEM"),
@@ -337,7 +335,7 @@ fn tools_reject_aliases_to_denied_targets_after_canonicalization() {
     let config_alias = repository.root.join("safe-config");
     create_directory_link(&config_directory, &config_alias);
 
-    let permissions = codebase_agent::permissions::PermissionSettings {
+    let permissions = clew::permissions::PermissionSettings {
         denied: vec![metadata.clone(), config_directory.join(".ENV.local")],
         include_temp: false,
         ..Default::default()
@@ -407,7 +405,7 @@ fn read_permissions_apply_without_commands_and_filter_before_pagination() {
         &repository.root.join("private"),
         &repository.root.join("alias"),
     );
-    let permissions = codebase_agent::permissions::PermissionSettings {
+    let permissions = clew::permissions::PermissionSettings {
         denied: vec![
             repository.root.join("private"),
             repository.root.join("a-denied.txt"),
@@ -464,7 +462,7 @@ fn external_read_grants_do_not_expand_repository_tools() {
     let outside = TempRepository::new();
     fs::write(outside.root.join("outside.txt"), "outside\n").unwrap();
     create_directory_link(&outside.root, &repository.root.join("outside-link"));
-    let permissions = codebase_agent::permissions::PermissionSettings {
+    let permissions = clew::permissions::PermissionSettings {
         readonly: vec![outside.root.clone()],
         include_temp: false,
         ..Default::default()
@@ -513,7 +511,7 @@ fn default_read_view_has_a_snapshot_and_rejects_another_workspace() {
         permissions.readonly(),
         &[fs::canonicalize(&repository.root).unwrap()]
     );
-    let other = codebase_agent::permissions::PermissionSettings {
+    let other = clew::permissions::PermissionSettings {
         include_temp: false,
         ..Default::default()
     }
@@ -526,7 +524,7 @@ fn default_read_view_has_a_snapshot_and_rejects_another_workspace() {
 #[test]
 fn installed_commands_cannot_drift_from_repository_permissions() {
     let repository = TempRepository::new();
-    let settings = codebase_agent::permissions::PermissionSettings {
+    let settings = clew::permissions::PermissionSettings {
         include_temp: false,
         ..Default::default()
     };
@@ -534,7 +532,7 @@ fn installed_commands_cannot_drift_from_repository_permissions() {
     let registry = ToolRegistry::new(RepositoryBinding::new(&repository.root).unwrap())
         .with_command_execution(
             permissions.clone(),
-            codebase_agent::restricted_execution::MxcExecutionAdapter::from_helper(
+            clew::restricted_execution::MxcExecutionAdapter::from_helper(
                 fs::canonicalize(&repository.root)
                     .unwrap()
                     .join("missing-helper.exe"),
@@ -543,7 +541,7 @@ fn installed_commands_cannot_drift_from_repository_permissions() {
         )
         .unwrap();
     assert_eq!(registry.effective_permissions(), Some(&permissions));
-    let changed = codebase_agent::permissions::PermissionSettings {
+    let changed = clew::permissions::PermissionSettings {
         denied: vec![repository.root.join("future-secret")],
         ..settings
     }

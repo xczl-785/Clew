@@ -142,7 +142,7 @@ mod tests {
         let rendered = run(snapshot(&url), ProbeKind::Text, TurnCancellation::new())
             .await
             .unwrap_err();
-        let rendered = codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+        let rendered = clew::i18n::LocaleSnapshot::new("zh-Hans")
             .unwrap()
             .text(&rendered);
         server.join().unwrap();
@@ -184,7 +184,7 @@ mod tests {
             )
             .await
             .unwrap_err();
-            let result = codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+            let result = clew::i18n::LocaleSnapshot::new("zh-Hans")
                 .unwrap()
                 .text(&result);
             assert!(
@@ -198,7 +198,7 @@ mod tests {
 
     #[tokio::test]
     async fn sdk_api_and_token_plan_probes_keep_cancellation_and_outer_deadline() {
-        use codebase_agent::{
+        use clew::{
             ConfiguredModelConfig, ModelAuth, ProductionModelConfig, SdkModelConfig, SdkProvider,
         };
         for provider in [SdkProvider::MimoApi, SdkProvider::MimoTokenPlan] {
@@ -246,7 +246,7 @@ mod tests {
                 )
                 .await
                 .unwrap_err();
-                let result = codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+                let result = clew::i18n::LocaleSnapshot::new("zh-Hans")
                     .unwrap()
                     .text(&result);
                 assert!(result.contains(if cancel { "取消" } else { "超时" }));
@@ -258,8 +258,8 @@ mod tests {
 
 use crate::access_diagnostics::RequestFailure;
 use crate::model_runtime::ModelSnapshot;
-use codebase_agent::i18n::{Message, Text, messages};
-use codebase_agent::{
+use clew::i18n::{Message, Text, messages};
+use clew::{
     Agent, AgentLimits, ModelRequestTiming, ProductionModel, SessionIdentity, TokenContextPolicy,
     ToolExecutor, ToolJob, ToolResult, ToolSpec, TurnCancellation, TurnError,
 };

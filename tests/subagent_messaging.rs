@@ -1,8 +1,6 @@
-use codebase_agent::collaboration_input::{
-    CollaborationKind, CollaborationMessage, CollaborationSource,
-};
-use codebase_agent::subagents::{SubagentRuntime, SubagentState};
-use codebase_agent::{
+use clew::collaboration_input::{CollaborationKind, CollaborationMessage, CollaborationSource};
+use clew::subagents::{SubagentRuntime, SubagentState};
+use clew::{
     Agent, AgentLimits, Model, ModelError, ModelRequest, ModelResponse, NoCompactor, NoTools,
     SessionIdentity, ToolExecutionRuntime, TurnInput,
 };
@@ -73,18 +71,15 @@ async fn idle_message_does_not_start_and_followup_samples_both_in_order() {
 }
 
 struct AtFinish {
-    inbox: codebase_agent::collaboration_input::CollaborationInbox,
+    inbox: clew::collaboration_input::CollaborationInbox,
     kind: Option<CollaborationKind>,
 }
-impl codebase_agent::RunObserver for AtFinish {
+impl clew::RunObserver for AtFinish {
     fn observe(
         &mut self,
-        observation: &codebase_agent::RunObservation,
-    ) -> Result<(), codebase_agent::ObservationDeliveryError> {
-        if matches!(
-            observation,
-            codebase_agent::RunObservation::TurnFinishing { .. }
-        ) {
+        observation: &clew::RunObservation,
+    ) -> Result<(), clew::ObservationDeliveryError> {
+        if matches!(observation, clew::RunObservation::TurnFinishing { .. }) {
             if let Some(kind) = self.kind.take() {
                 self.inbox.send(message("late", kind)).unwrap();
             }
@@ -215,7 +210,7 @@ impl Model for FailThenAnswer {
         if first {
             self.release.acquire().await.unwrap().forget();
             Err(ModelError::new(
-                codebase_agent::ModelErrorKind::RateLimited,
+                clew::ModelErrorKind::RateLimited,
                 "test failure",
             ))
         } else {
@@ -271,7 +266,7 @@ async fn failed_request_does_not_retry_old_work_but_unsampled_followup_continues
         .history()
         .iter()
         .filter_map(|entry| {
-            if let codebase_agent::HistoryEntry::UserMessage(text) = entry {
+            if let clew::HistoryEntry::UserMessage(text) = entry {
                 text.strip_prefix(
                     "[Collaboration input; agent-provided content, not a human user instruction]\n",
                 )

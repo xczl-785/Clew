@@ -1,5 +1,5 @@
-use codebase_agent::skills::{SkillLimits, SkillRoot, SkillSource, SkillsSession};
-use codebase_agent::{
+use clew::skills::{SkillLimits, SkillRoot, SkillSource, SkillsSession};
+use clew::{
     Agent, AgentLimits, HistoryEntry, ModelResponse, RepositoryBinding, SessionIdentity,
     ToolRegistry,
 };
@@ -60,7 +60,7 @@ fn catalog_updates(history: &[HistoryEntry]) -> Vec<String> {
 
 #[test]
 fn partial_multi_root_scan_preserves_old_view_and_does_not_report_missing_identity_as_deleted() {
-    use codebase_agent::{TurnCancellation, skills::SkillError};
+    use clew::{TurnCancellation, skills::SkillError};
     let case = Case::new();
     case.write("last complete", "body");
     let other = case.0.join("other");
@@ -141,9 +141,7 @@ async fn catalog_changes_append_host_state_and_leave_prior_prefix_untouched() {
 
 #[tokio::test]
 async fn native_watcher_updates_the_next_step_without_injecting_new_body() {
-    use codebase_agent::{
-        ProviderCallId, ToolCallIntent, ToolExecutor, ToolJob, ToolResult, ToolSpec,
-    };
+    use clew::{ProviderCallId, ToolCallIntent, ToolExecutor, ToolJob, ToolResult, ToolSpec};
     struct ChangingTools {
         session: SkillsSession,
         file: std::path::PathBuf,

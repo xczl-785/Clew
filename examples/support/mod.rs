@@ -1,4 +1,4 @@
-use codebase_agent::{ConfiguredModelConfig, ModelAuth, ModelProtocol};
+use clew::{ConfiguredModelConfig, ModelAuth, ModelProtocol};
 use std::{env, time::Duration};
 pub fn configuration() -> Result<ConfiguredModelConfig, String> {
     let required = |name| env::var(name).map_err(|_| format!("{name} is required"));

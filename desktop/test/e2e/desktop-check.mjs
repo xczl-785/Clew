@@ -74,7 +74,7 @@ async function cli(bin, f, id, locked, hold = false) {
   }
 }
 async function threadOf(f, msg) {
-  const root = path.join(f.home, ".cba", "threads");
+  const root = path.join(f.home, ".clew", "threads");
   for (const shard of await readdir(root, { withFileTypes: true })) {
     if (!shard.isDirectory()) continue;
     for (const name of await readdir(path.join(root, shard.name))) {
@@ -377,7 +377,7 @@ try {
   }
   const id = await threadOf(f, question);
   const sidecarName =
-    process.platform === "win32" ? "codebase-agent.exe" : "codebase-agent";
+    process.platform === "win32" ? "clew.exe" : "clew";
   const bundled =
     packageIdx < 0
       ? path.join(desktop, "resources", "bin", sidecarName)
@@ -575,7 +575,7 @@ try {
   }
   // Seed a historical child (not a live worker). The sole patch intentionally
   // never appends to, overwrites or acquires the already-owned parent thread.
-  const root = path.join(f.home, ".cba", "threads"),
+  const root = path.join(f.home, ".clew", "threads"),
     shards = await readdir(root, { withFileTypes: true });
   const shard = (
     await Promise.all(
@@ -759,7 +759,7 @@ try {
   await settingsSurface(page).waitFor();
   await visualShot("11-settings-narrow-dark");
   const cfg = () =>
-    readFile(path.join(f.home, ".cba", "config.json"), "utf8").then(JSON.parse);
+    readFile(path.join(f.home, ".clew", "config.json"), "utf8").then(JSON.parse);
   assert.equal((await cfg()).models.default_profile, "qa");
   const model = page.getByRole("combobox", {
     name: verifyPolish ? /^(共享)?默认模型/ : /^默认模型配置/,

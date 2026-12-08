@@ -1,4 +1,4 @@
-// Isolated acceptance against the built CBA settings page, with a fake bridge.
+// Isolated acceptance against the built Clew settings page, with a fake bridge.
 // Run after npm run build. CHROME_BIN may select an installed headless Chromium.
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -22,7 +22,7 @@ try {
     const unexpected = [];
     const rules = {
       ordinary: {
-        path: "/fixture/.cba/AGENTS.md",
+        path: "/fixture/.clew/AGENTS.md",
         content: "# 工程方式\n\n- 改动前核对现状。\n- 用真实结果确认行为。\n",
         version: "1",
       },
@@ -37,7 +37,7 @@ try {
       return { ...selected, exists: true, active: !!selected.content.trim() };
     }
     window.settingsRouteFixture = { rules, unexpected };
-    window.cba = {
+    window.clew = {
       projects: async () => [],
       catalogRevision: async () => ({ catalog: "fixture", project: "fixture" }),
       readUI: async () => ui,
@@ -83,14 +83,14 @@ try {
   const save = rules.getByRole("button", { name: "保存规则" });
   const status = rules.getByRole("status");
   const screenshot = async (name) => {
-    if (process.env.CBA_GLOBAL_RULES_EVIDENCE) {
+    if (process.env.CLEW_GLOBAL_RULES_EVIDENCE) {
       await rules.screenshot({
-        path: join(process.env.CBA_GLOBAL_RULES_EVIDENCE, name + ".png"),
+        path: join(process.env.CLEW_GLOBAL_RULES_EVIDENCE, name + ".png"),
         animations: "disabled",
       });
     }
   };
-  await rules.getByText("/fixture/.cba/AGENTS.md", { exact: true }).waitFor();
+  await rules.getByText("/fixture/.clew/AGENTS.md", { exact: true }).waitFor();
   assert.match(await editor.inputValue(), /改动前核对现状/);
   assert.equal(await save.isDisabled(), true);
   const rulesDraft = (await editor.inputValue()) + "- 保存后只由下一轮读取。\n";
@@ -132,7 +132,7 @@ try {
 
   await page.evaluate(() => {
     window.settingsRouteFixture.rules.override = {
-      path: "/fixture/.cba/AGENTS.override.md",
+      path: "/fixture/.clew/AGENTS.override.md",
       content: "# 覆盖文件",
       version: "9",
     };
@@ -155,7 +155,7 @@ try {
   await editor.fill("");
   await save.click();
   await status.getByText(/下轮按上方文件/).waitFor();
-  await rules.getByText("/fixture/.cba/AGENTS.md", { exact: true }).waitFor();
+  await rules.getByText("/fixture/.clew/AGENTS.md", { exact: true }).waitFor();
   assert.equal(await editor.inputValue(), rulesDraft);
 
   await page.setViewportSize({ width: 680, height: 510 });
@@ -163,7 +163,7 @@ try {
   await settingsPage.getByRole("button", { name: "深色", exact: true }).click();
   assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
   await category("工作区与目录").click();
-  await rules.getByText("/fixture/.cba/AGENTS.md", { exact: true }).waitFor();
+  await rules.getByText("/fixture/.clew/AGENTS.md", { exact: true }).waitFor();
   const longDraft =
     rulesDraft + "long-line-".repeat(65) + "\n" + "\n继续编辑。".repeat(25);
   await editor.fill(longDraft);

@@ -1,5 +1,5 @@
 // Copyright 2025 OpenAI. Licensed under Apache-2.0.
-// Modified for CodebaseAgent: synchronous injected I/O and std paths; see UPSTREAM.md.
+// Modified for Clew: synchronous injected I/O and std paths; see UPSTREAM.md.
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::time::Duration;

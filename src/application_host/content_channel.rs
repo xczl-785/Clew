@@ -1,5 +1,5 @@
 //! Ordered lifecycle facts plus replaceable answer and cumulative process snapshots.
-use codebase_agent::{ObservationDeliveryError, RunObservation, RunObserver, TraceEvent};
+use clew::{ObservationDeliveryError, RunObservation, RunObserver, TraceEvent};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures::{Stream, task::AtomicWaker};
 use std::pin::Pin;
@@ -8,9 +8,9 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 #[derive(Default)]
 struct PreviewState {
-    scope: Option<codebase_agent::ContentScope>,
+    scope: Option<clew::ContentScope>,
     latest: Option<RunObservation>,
-    process_scope: Option<codebase_agent::ContentScope>,
+    process_scope: Option<clew::ContentScope>,
     process_latest: Option<RunObservation>,
 }
 #[derive(Default)]

@@ -2,7 +2,7 @@
 //! Bundled skills are initialized by the shared catalog discovery entry.
 //! No watcher, writer, execution handle, credential or inherited replay prompt is exposed.
 use crate::config_store::ConfigStore;
-use codebase_agent::{
+use clew::{
     ConversationCatalog, JsonlThreadStore, RepositoryBinding, TurnCancellation, desktop_catalog,
     local_data_root::LocalDataRoot,
     skills::{self, SkillCatalog, SkillSelection, SkillSource},
@@ -200,7 +200,7 @@ pub(crate) fn child_history(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+    use clew::subagent_context::{ForkHistory, SubagentOrigin};
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
     struct Fixture {
@@ -218,7 +218,7 @@ mod tests {
             ));
             fs::create_dir_all(base.join("project")).unwrap();
             let home = base.join("fixture-home");
-            let root = LocalDataRoot::new(home.join(".cba"));
+            let root = LocalDataRoot::new(home.join(".clew"));
             fs::create_dir_all(root.path()).unwrap();
             let repo = RepositoryBinding::new(base.join("project")).unwrap();
             Self {
@@ -404,7 +404,7 @@ mod tests {
 // Presentation adapter; the worker, cache, search ranking and cancellation are
 // shared with the terminal. Keep the selected popup data inside this live binding.
 use crate::file_completion_ui::{FilePopupStatus, FileResults, FileSearchUi};
-use codebase_agent::{
+use clew::{
     ToolExecutionRuntime,
     file_search::{FileIndex, FileMatch, FileSearchSource},
 };
@@ -454,7 +454,7 @@ impl FileSuggestions {
         self.worker.service(&mut self.view, false);
     }
     pub(crate) fn poll(&mut self, query: String, include: bool) -> Result<Value, &'static str> {
-        if query.chars().count() > codebase_agent::file_search::MAXIMUM_QUERY_CHARACTERS
+        if query.chars().count() > clew::file_search::MAXIMUM_QUERY_CHARACTERS
             || query
                 .chars()
                 .any(|ch| ch.is_control() || ch.is_whitespace())

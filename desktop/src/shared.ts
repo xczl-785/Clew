@@ -1066,6 +1066,6 @@ export interface DesktopAPI {
 }
 declare global {
   interface Window {
-    cba: DesktopAPI;
+    clew: DesktopAPI;
   }
 }

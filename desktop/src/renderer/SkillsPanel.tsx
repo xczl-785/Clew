@@ -24,7 +24,7 @@ export function Skills({
     [q, query] = useState(""),
     [insertProblem, setInsertProblem] = useState(false);
   const retry = () => refresh((n) => n + 1),
-    res = useLoad<Catalog>(() => window.cba.skills(pid), [pid, epoch]);
+    res = useLoad<Catalog>(() => window.clew.skills(pid), [pid, epoch]);
   const data = "value" in res ? res.value : null,
     needle = q.trim().toLocaleLowerCase(),
     rows =
@@ -97,7 +97,7 @@ export function Skills({
             disabled={pending}
             onClick={() =>
               void act(async () => {
-                const result = await window.cba.refreshSessionSkills(sessionId);
+                const result = await window.clew.refreshSessionSkills(sessionId);
                 setNotice(
                   result.status === "queued"
                     ? t(
@@ -188,7 +188,7 @@ export function Skills({
                         disabled={pending || !data.version}
                         onClick={() =>
                           void act(async () => {
-                            const result = await window.cba.setSkillEnabled(
+                            const result = await window.clew.setSkillEnabled(
                               pid,
                               s.id,
                               !s.enabled,

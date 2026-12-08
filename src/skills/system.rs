@@ -9,7 +9,7 @@ use std::{
 };
 
 const OWNER: &str = "cba-system-skills-v1\n";
-const MARKER: &str = ".cba-system-skills.marker";
+const MARKER: &str = ".clew-system-skills.marker";
 const FILES: &[(&str, &[u8])] = &[
     (
         "cba-docs/SKILL.md",
@@ -47,7 +47,7 @@ pub(super) fn install_at(destination: &Path) -> Result<(), SkillError> {
     }
     let parent = destination.parent().ok_or(SkillError::UnsupportedPath)?;
     directory(parent)?;
-    let lock_path = parent.join(".cba-system-skills.lock");
+    let lock_path = parent.join(".clew-system-skills.lock");
     match fs::symlink_metadata(&lock_path) {
         Ok(meta) if !meta.is_file() || meta.file_type().is_symlink() => {
             return Err(SkillError::SystemCacheConflict);
@@ -79,7 +79,7 @@ pub(super) fn install_at(destination: &Path) -> Result<(), SkillError> {
             return Ok(());
         }
     }
-    let staging = parent.join(".cba-system-skills-staging");
+    let staging = parent.join(".clew-system-skills-staging");
     if owned_marker(&staging)?.is_some() {
         fs::remove_dir_all(&staging).map_err(io_error)?;
     }
@@ -187,7 +187,7 @@ mod tests {
             Self(path)
         }
         fn app(&self) -> LocalDataRoot {
-            LocalDataRoot::new(self.0.join("home/.cba"))
+            LocalDataRoot::new(self.0.join("home/.clew"))
         }
         fn catalog(&self, disabled: &[PathBuf]) -> SkillCatalog {
             let repo = RepositoryBinding::new(self.0.join("repo")).unwrap();
@@ -220,7 +220,7 @@ mod tests {
             .unwrap();
         assert_eq!(entry.source, SkillSource::System);
         assert_eq!(catalog.entries().len(), 1);
-        let body = "Use the bundled guides to explain CBA as a product.";
+        let body = "Use the bundled guides to explain Clew as a product.";
         assert!(!catalog.render_implicit_catalog().unwrap().contains(body));
         assert!(
             catalog
@@ -368,7 +368,7 @@ mod tests {
         assert!(
             !f.app()
                 .skills_dir()
-                .join(".cba-system-skills-staging")
+                .join(".clew-system-skills-staging")
                 .exists()
         );
     }

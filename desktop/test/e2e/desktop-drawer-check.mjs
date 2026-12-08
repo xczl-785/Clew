@@ -18,7 +18,7 @@ assert.equal(process.platform, "darwin", "repeat on the native graphical Mac");
 assert(
   path.isAbsolute(executablePath ?? "") && path.isAbsolute(fixtureDir ?? ""),
 );
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 assert(!artifacts || path.isAbsolute(artifacts));
 const req = createRequire(path.resolve(fixtureDir, "../../package.json"));
 const { _electron } = req("playwright-core");
@@ -115,7 +115,7 @@ async function submit(input) {
   await releaseState(page, "ready").waitFor();
 }
 async function durableId(input) {
-  const threads = path.join(f.home, ".cba", "threads");
+  const threads = path.join(f.home, ".clew", "threads");
   for (const shard of await readdir(threads, { withFileTypes: true })) {
     if (!shard.isDirectory()) continue;
     const matching = await readdir(path.join(threads, shard.name));

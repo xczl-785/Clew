@@ -1138,7 +1138,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn unrestricted_native_child() {
-        if std::env::var_os("CBA_FULL_SESSION_CHILD").is_none() {
+        if std::env::var_os("CLEW_FULL_SESSION_CHILD").is_none() {
             return;
         }
         println!("full-session-running");
@@ -1163,7 +1163,7 @@ mod tests {
                 "--nocapture".into(),
             ],
             cwd: std::env::temp_dir().to_string_lossy().into_owned(),
-            environment: Environment::Explicit(vec!["CBA_FULL_SESSION_CHILD=1".into()]),
+            environment: Environment::Explicit(vec!["CLEW_FULL_SESSION_CHILD=1".into()]),
             filesystem: FileSystemPolicy::default(),
             network: NetworkMode::Allow,
         };

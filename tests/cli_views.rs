@@ -41,7 +41,7 @@ fn startup_workspace_uses_process_directory_or_explicit_relative_override() {
         assert!(!output.status.success());
         let error = String::from_utf8_lossy(&output.stderr);
         assert!(
-            error.contains("selected workspace contains CodebaseAgent's data directory"),
+            error.contains("selected workspace contains Clew's data directory"),
             "{error}"
         );
         assert!(!data.exists(), "startup must not write into the workspace");
@@ -304,10 +304,8 @@ fn thread_create_and_show_keep_explicit_path_maintenance() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let state_root = std::env::temp_dir().join(format!(
-        "codebase-agent-cli-thread-{}-{unique}",
-        std::process::id()
-    ));
+    let state_root =
+        std::env::temp_dir().join(format!("clew-cli-thread-{}-{unique}", std::process::id()));
     fs::create_dir_all(&state_root).unwrap();
     let state = state_root.join("thread.jsonl");
     let repository =
@@ -349,10 +347,8 @@ fn thread_compact_writes_an_explicit_checkpoint_and_show_projects_the_summary() 
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let state_root = std::env::temp_dir().join(format!(
-        "codebase-agent-cli-compact-{}-{unique}",
-        std::process::id()
-    ));
+    let state_root =
+        std::env::temp_dir().join(format!("clew-cli-compact-{}-{unique}", std::process::id()));
     fs::create_dir_all(&state_root).unwrap();
     let state = state_root.join("thread.jsonl");
     let summary_file = state_root.join("summary.md");
@@ -445,7 +441,7 @@ fn resume_complete_id_from_another_directory_uses_the_managed_thread() {
             .output()
             .unwrap();
         assert_missing_thread_permissions(&output);
-        assert!(!cwd.join(".codebase-agent").exists());
+        assert!(!cwd.join(".clew").exists());
         assert_eq!(fs::read(&state).unwrap(), before);
     }
     fs::remove_dir_all(root).unwrap();
@@ -513,7 +509,7 @@ fn missing_damaged_locked_or_unavailable_workspace_never_creates_a_new_conversat
         let error = String::from_utf8(output.stderr).unwrap();
         assert!(error.contains(expected), "{error}");
     }
-    let held = codebase_agent::JsonlThreadStore::open(&state).unwrap();
+    let held = clew::JsonlThreadStore::open(&state).unwrap();
     let output = with_application_data(application_command(), &data)
         .arg("--config")
         .arg(&config)
@@ -659,22 +655,16 @@ fn temporary_directory(label: &str) -> PathBuf {
 
 fn create_managed_thread(data: &std::path::Path, workspace: &std::path::Path, id: &str) -> PathBuf {
     fs::create_dir_all(workspace).unwrap();
-    let binding = codebase_agent::RepositoryBinding::new(workspace).unwrap();
-    let catalog =
-        codebase_agent::ConversationCatalog::at(application_data_root(data), binding).unwrap();
+    let binding = clew::RepositoryBinding::new(workspace).unwrap();
+    let catalog = clew::ConversationCatalog::at(application_data_root(data), binding).unwrap();
     let store = catalog.create(id).unwrap();
-    codebase_agent::ThreadPermissionStore::create(
-        &store,
-        codebase_agent::approvals::ApprovalMode::Ask,
-    )
-    .unwrap();
+    clew::ThreadPermissionStore::create(&store, clew::approvals::ApprovalMode::Ask).unwrap();
     store.path().to_owned()
 }
 
 fn managed_jsonl_names(data: &std::path::Path, workspace: &std::path::Path) -> Vec<String> {
-    let binding = codebase_agent::RepositoryBinding::new(workspace).unwrap();
-    let catalog =
-        codebase_agent::ConversationCatalog::at(application_data_root(data), binding).unwrap();
+    let binding = clew::RepositoryBinding::new(workspace).unwrap();
+    let catalog = clew::ConversationCatalog::at(application_data_root(data), binding).unwrap();
     let mut names = fs::read_dir(catalog.workspace_dir())
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -689,7 +679,7 @@ fn managed_jsonl_names(data: &std::path::Path, workspace: &std::path::Path) -> V
 }
 
 fn application_data_root(data: &std::path::Path) -> PathBuf {
-    data.join(".cba")
+    data.join(".clew")
 }
 
 fn with_application_data(mut command: Command, data: &std::path::Path) -> Command {
@@ -712,7 +702,7 @@ fn assert_missing_thread_permissions(output: &std::process::Output) {
 
 // Pin product language so host preferences cannot change CLI contract assertions.
 fn application_command() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_codebase-agent"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_clew"));
     command.args(["--lang", "en"]);
     command
 }

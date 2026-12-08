@@ -24,7 +24,7 @@ try {
       sends: [],
       saved: { drafts: {}, theme: "light" },
     };
-    window.cba = {
+    window.clew = {
       projects: async () => projects,
       threads: async () => ({ threads: [], nextOffset: null }),
       catalogRevision: async () => ({ catalog: "fixed", project: "fixed" }),
@@ -60,7 +60,7 @@ try {
     };
   });
   await page.goto(
-    process.env.CBA_FIXTURE_RENDERER ??
+    process.env.CLEW_FIXTURE_RENDERER ??
       new URL("../../dist/renderer/index.html", import.meta.url).href,
   );
   const by = (name) => page.getByTestId(name);

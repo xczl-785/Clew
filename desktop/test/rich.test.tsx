@@ -277,7 +277,7 @@ test("real active work is expanded; completed work is folded with final and user
   );
   assert.match(
     complete,
-    /<\/details><div><article aria-label="CBA" class="message assistant">/,
+    /<\/details><div><article aria-label="Clew" class="message assistant">/,
   );
   assert.match(complete, /<strong>Done<\/strong>/);
 });

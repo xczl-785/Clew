@@ -586,8 +586,8 @@ mod tests {
         cmd.arg("--exact")
             .arg("model::vertex_adc::tests::isolated_standard_adc_child")
             .arg("--nocapture")
-            .env("CBA_VERTEX_ADC_TEST_MODE", mode)
-            .env("CBA_VERTEX_ADC_TEST_FILE", &path)
+            .env("CLEW_VERTEX_ADC_TEST_MODE", mode)
+            .env("CLEW_VERTEX_ADC_TEST_FILE", &path)
             .env("HOME", dir.path())
             .env("APPDATA", dir.path())
             .env("GCE_METADATA_HOST", address.to_string())
@@ -720,7 +720,7 @@ mod tests {
 
     #[tokio::test]
     async fn isolated_standard_adc_child() {
-        let Ok(mode) = std::env::var("CBA_VERTEX_ADC_TEST_MODE") else {
+        let Ok(mode) = std::env::var("CLEW_VERTEX_ADC_TEST_MODE") else {
             return;
         };
         if mode == "transport" {
@@ -777,7 +777,7 @@ mod tests {
             );
             return;
         }
-        let path = std::path::PathBuf::from(std::env::var_os("CBA_VERTEX_ADC_TEST_FILE").unwrap());
+        let path = std::path::PathBuf::from(std::env::var_os("CLEW_VERTEX_ADC_TEST_FILE").unwrap());
         let auth = VertexAdcCredentials::prepare_standard().unwrap();
         assert!(auth.0.sampling_cell().is_none());
         assert_eq!(

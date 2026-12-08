@@ -1,9 +1,9 @@
 //! Startup failure compatibility of the real executable, isolated from user data.
-use codebase_agent::app_server_client::{
+use clew::app_server_client::{
     Client,
     wire::{Command, VERSION},
 };
-use codebase_agent::approvals::ApprovalMode;
+use clew::approvals::ApprovalMode;
 use serde_json::json;
 use std::{fs, path::PathBuf, process::Stdio, time::Duration};
 use tokio::{process::Command as Process, time::timeout};
@@ -12,7 +12,7 @@ struct Fixture(PathBuf);
 
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(codebase_agent::logging::new_operation_id());
+        let root = std::env::temp_dir().join(clew::logging::new_operation_id());
         fs::create_dir(&root).unwrap();
         fs::create_dir(root.join("home")).unwrap();
         fs::create_dir(root.join("repo")).unwrap();
@@ -21,14 +21,14 @@ impl Fixture {
     }
 
     fn command(&self) -> Process {
-        let mut command = Process::new(env!("CARGO_BIN_EXE_codebase-agent"));
+        let mut command = Process::new(env!("CARGO_BIN_EXE_clew"));
         command
             .current_dir(self.0.join("home"))
             .env("HOME", self.0.join("home"))
             .env("USERPROFILE", self.0.join("home"))
             .env("LOCALAPPDATA", self.0.join("home"))
             .env("XDG_DATA_HOME", self.0.join("home"))
-            .env_remove("CODEBASE_AGENT_DESKTOP_STARTUP_STATUS")
+            .env_remove("CLEW_DESKTOP_STARTUP_STATUS")
             .kill_on_drop(true);
         command
     }
@@ -55,12 +55,12 @@ async fn bounded<T>(future: impl std::future::Future<Output = T>) -> T {
 
 #[tokio::test]
 async fn desktop_resume_lock_exit_status_is_opt_in_and_independent_of_locale() {
-    use codebase_agent::{
+    use clew::{
         ConversationCatalog, RepositoryBinding, ThreadPermissionStore,
         local_data_root::LocalDataRoot,
     };
     let f = Fixture::new();
-    let root = LocalDataRoot::new(f.0.join("home/.cba"));
+    let root = LocalDataRoot::new(f.0.join("home/.clew"));
     let repo = RepositoryBinding::new(f.0.join("repo")).unwrap();
     let catalog = ConversationCatalog::with_data_root(&root, repo).unwrap();
     let thread = "credential-named-fixture";
@@ -80,13 +80,11 @@ async fn desktop_resume_lock_exit_status_is_opt_in_and_independent_of_locale() {
         for locale in ["en", "zh-Hans", "zh-Hant"] {
             let start = |desktop: bool, id: &str| {
                 let mut child = f.process_for(id);
-                child
-                    .env("CODEBASE_AGENT_LANG", locale)
-                    .stderr(Stdio::piped());
+                child.env("CLEW_LANG", locale).stderr(Stdio::piped());
                 if desktop {
-                    child.env("CODEBASE_AGENT_DESKTOP_STARTUP_STATUS", "1");
+                    child.env("CLEW_DESKTOP_STARTUP_STATUS", "1");
                 } else {
-                    child.env_remove("CODEBASE_AGENT_DESKTOP_STARTUP_STATUS");
+                    child.env_remove("CLEW_DESKTOP_STARTUP_STATUS");
                 }
                 child
             };
@@ -112,11 +110,11 @@ async fn desktop_resume_lock_exit_status_is_opt_in_and_independent_of_locale() {
                 child
                     .args(["--resume", thread, "--config"])
                     .arg(f.0.join("config.json"))
-                    .env("CODEBASE_AGENT_LANG", locale);
+                    .env("CLEW_LANG", locale);
                 if desktop {
-                    child.env("CODEBASE_AGENT_DESKTOP_STARTUP_STATUS", "1");
+                    child.env("CLEW_DESKTOP_STARTUP_STATUS", "1");
                 } else {
-                    child.env_remove("CODEBASE_AGENT_DESKTOP_STARTUP_STATUS");
+                    child.env_remove("CLEW_DESKTOP_STARTUP_STATUS");
                 }
                 child
             };

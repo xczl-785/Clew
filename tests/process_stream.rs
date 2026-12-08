@@ -1,4 +1,4 @@
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, AssistantState, Model, ModelContentObserver, ModelContentUpdate,
     ModelError, ModelErrorKind, ModelProcessMessage, ModelRequest, ModelRequestTiming,
     ModelResponse, ModelRetryPolicy, ModelSample, ObservationDeliveryError, RunObservation,

@@ -1,6 +1,6 @@
 //! Mutually exclusive model selection and provider configuration overlays.
 use crate::model_management::{Command, Effect, ManagementError, ModelChoice, View};
-use codebase_agent::i18n::{LocaleSnapshot, messages};
+use clew::i18n::{LocaleSnapshot, messages};
 use crossterm::event::{KeyEvent, MouseEvent};
 pub(super) enum Action {
     Continue,
@@ -191,8 +191,8 @@ fn provider_action(action: super::provider_configuration::Action) -> Action {
 }
 
 /// Independent conditions remain structured until the terminal projects its locale.
-pub(super) fn configuration_details_message(view: &View) -> Option<codebase_agent::i18n::Text> {
-    use codebase_agent::i18n::Text;
+pub(super) fn configuration_details_message(view: &View) -> Option<clew::i18n::Text> {
+    use clew::i18n::Text;
     let mut issues = Vec::new();
     if let Some(error) = &view.session_error {
         issues.push(messages::panel_session_recovery(error).into());

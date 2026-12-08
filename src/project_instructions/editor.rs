@@ -199,7 +199,7 @@ mod tests {
     #[test]
     fn missing_creates_normal_and_enforces_expected_revision() {
         let temp = tempfile::tempdir().unwrap();
-        let root = LocalDataRoot::new(temp.path().join(".cba"));
+        let root = LocalDataRoot::new(temp.path().join(".clew"));
         let first = read(&root).unwrap();
         assert!(!root.path().exists());
         assert!(first.path.ends_with("AGENTS.md"));

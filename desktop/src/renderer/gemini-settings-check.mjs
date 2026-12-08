@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import fs from "node:fs/promises";
 const here = path.dirname(fileURLToPath(import.meta.url));
-const output = process.env.CBA_QA_OUTPUT;
+const output = process.env.CLEW_QA_OUTPUT;
 const result = await build({
   stdin: {
     resolveDir: here,
@@ -98,7 +98,7 @@ try {
       permission: "ask",
     });
     window.fixture = { calls, snapshot, keyPresent: true };
-    window.cba = {
+    window.clew = {
       modelSettings: async () => snapshot(),
       saveModelService: async (pid, v, d) => {
         calls.push({ op: "save", d });

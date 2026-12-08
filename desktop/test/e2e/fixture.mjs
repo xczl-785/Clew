@@ -79,7 +79,7 @@ export async function seedSearchTranscript(f, shard, header) {
   }
   const target = path.join(
     f.home,
-    ".cba",
+    ".clew",
     "threads",
     shard,
     navHistoryId + ".jsonl",
@@ -99,7 +99,7 @@ export async function newFixture({
   scriptTitle,
 } = {}) {
   const root = await realpath(
-    await mkdtemp(path.join(process.env.CBA_QA_TMPDIR || tmpdir(), "cba-qa-")),
+    await mkdtemp(path.join(process.env.CLEW_QA_TMPDIR || tmpdir(), "cba-qa-")),
   );
   const home = path.join(root, "home"),
     repo = path.join(root, "demo-repo"),
@@ -134,12 +134,12 @@ export async function newFixture({
     await rm(root, { recursive: true, force: true });
   };
   try {
-    for (const dir of [repo, userData, path.join(home, ".cba")])
+    for (const dir of [repo, userData, path.join(home, ".clew")])
       await mkdir(dir, { recursive: true });
     // Existing UI fixtures target Chinese copy; actual language cases override
     // this isolated shared preference, never production fallback or user state.
     await writeFile(
-      path.join(home, ".cba", "settings.json"),
+      path.join(home, ".clew", "settings.json"),
       JSON.stringify({ schema_version: 1, ui: { language: "zh-Hans" } }),
     );
     const env = {
@@ -180,7 +180,7 @@ export async function newFixture({
     git("add", "review.txt", "denied.txt");
     git(
       "-c",
-      "user.name=CBA QA",
+      "user.name=Clew QA",
       "-c",
       "user.email=qa@example.invalid",
       "commit",
@@ -197,7 +197,7 @@ export async function newFixture({
     git("add", ".agents");
     git(
       "-c",
-      "user.name=CBA QA",
+      "user.name=Clew QA",
       "-c",
       "user.email=qa@example.invalid",
       "commit",
@@ -487,7 +487,7 @@ export async function newFixture({
     };
     config.models.profiles["qa-alternate"] = { ...config.models.profiles.qa };
     await writeFile(
-      path.join(home, ".cba", "config.json"),
+      path.join(home, ".clew", "config.json"),
       JSON.stringify(config),
     );
     return {

@@ -463,9 +463,9 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "服務設定已移除，但相關快取或偏好未能清理。",
   ],
   模型与接入: ["Models and providers", "模型與接入"],
-  "模型和凭据与此电脑的 CBA 终端共用。": [
-    "Models and credentials are shared with CBA Terminal on this computer.",
-    "模型和憑據與此電腦的 CBA 終端共用。",
+  "模型和凭据与此电脑的 Clew 终端共用。": [
+    "Models and credentials are shared with Clew Terminal on this computer.",
+    "模型和憑據與此電腦的 Clew 終端共用。",
   ],
   "打开会话后可查看实际的 MCP 工具目录状态。": [
     "Open a conversation to inspect its actual MCP tool catalog status.",
@@ -921,9 +921,9 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "已有同名連線，儲存不會覆蓋它。",
   ],
   "服务已接入。": ["Service connected.", "服務已連接。"],
-  "CBA 接入已断开。共享授权未改动。": [
-    "CBA connection removed. Shared authorization was not changed.",
-    "CBA 連線已中斷。共用授權未變更。",
+  "Clew 接入已断开。共享授权未改动。": [
+    "Clew connection removed. Shared authorization was not changed.",
+    "Clew 連線已中斷。共用授權未變更。",
   ],
   "服务已断开，关联模型已移除。": [
     "Service disconnected and its models removed.",

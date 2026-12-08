@@ -116,7 +116,7 @@ try {
         );
       },
     };
-    window.cba = {
+    window.clew = {
       projects: async () => (visible ? [project] : []),
       chooseProject: async () => {
         visible = true;

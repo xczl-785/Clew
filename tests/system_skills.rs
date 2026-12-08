@@ -1,5 +1,5 @@
 //! Model-independent proof of the shared runtime's bundled-skill boundary.
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, HistoryEntry, JsonlThreadStore, ModelResponse, ProviderCallId,
     RepositoryBinding, SessionIdentity, ToolCallIntent, ToolRegistry,
     local_data_root::LocalDataRoot,
@@ -25,7 +25,7 @@ impl Fixture {
         Self(fs::canonicalize(path).unwrap())
     }
     fn app(&self) -> LocalDataRoot {
-        LocalDataRoot::new(self.0.join("home/.cba"))
+        LocalDataRoot::new(self.0.join("home/.clew"))
     }
     fn repo(&self) -> RepositoryBinding {
         RepositoryBinding::new(self.0.join("repo")).unwrap()
@@ -48,7 +48,7 @@ impl Drop for Fixture {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
-const BODY: &str = "Use the bundled guides to explain CBA as a product.";
+const BODY: &str = "Use the bundled guides to explain Clew as a product.";
 const RESOURCE_BODY: &str = "Create a direct child and submit its initial task.";
 
 #[tokio::test]
@@ -79,7 +79,7 @@ async fn bundled_skill_is_read_by_real_tool_call_not_eagerly_injected_and_reopen
     let store = JsonlThreadStore::create(&path, "system-thread", &f.repo()).unwrap();
     let mut agent = f.agent(model).with_thread_store(store).unwrap();
     agent
-        .run_turn("Find the CBA documentation entry.")
+        .run_turn("Find the Clew documentation entry.")
         .await
         .unwrap();
     agent

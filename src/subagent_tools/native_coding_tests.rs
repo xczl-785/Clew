@@ -6,7 +6,7 @@ use std::time::Duration;
 
 async fn call<T: ToolExecutor>(
     tools: T,
-    runtime: codebase_agent::ToolExecutionRuntime,
+    runtime: clew::ToolExecutionRuntime,
     name: &str,
     args: Value,
 ) -> (T, Value) {
@@ -44,11 +44,9 @@ async fn native_parent_detects_child_schema_mismatch_then_delegates_repair_and_r
     let registry = ToolRegistry::new(repository.clone())
         .with_command_execution(
             permissions,
-            codebase_agent::restricted_execution::MxcExecutionAdapter::from_helper(
-                std::path::PathBuf::from(
-                    std::env::var_os("MXC_TEST_HELPER").expect("MXC_TEST_HELPER"),
-                ),
-            )
+            clew::restricted_execution::MxcExecutionAdapter::from_helper(std::path::PathBuf::from(
+                std::env::var_os("MXC_TEST_HELPER").expect("MXC_TEST_HELPER"),
+            ))
             .unwrap(),
         )
         .unwrap()

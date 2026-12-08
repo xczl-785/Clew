@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, Model, ModelError, ModelErrorKind, ModelRequest, ModelRequestTiming,
     ModelResponse, ModelRetryPolicy, ModelRetryPolicyError, SessionIdentity, TraceEvent,
     TurnCancellation, TurnError,
@@ -18,7 +18,7 @@ fn retry_policy() -> ModelRetryPolicy {
 
 #[tokio::test]
 async fn safe_facts_reach_turn_error_without_changing_trace_or_history() {
-    use codebase_agent::ModelFailureFacts;
+    use clew::ModelFailureFacts;
     let model = ScriptedModel::fail_with(
         ModelError::new(ModelErrorKind::RequestRejected, "safe HTTP failure")
             .with_facts(ModelFailureFacts::HttpStatus(402)),
@@ -151,7 +151,7 @@ async fn retry_exhaustion_stops_after_three_attempts_and_one_failed_turn() {
 
 #[tokio::test]
 async fn rejected_reasoning_reason_reaches_turn_error_without_retry() {
-    use codebase_agent::{ModelErrorReason, ModelFailureFacts};
+    use clew::{ModelErrorReason, ModelFailureFacts};
     let model = ScriptedModel::fail_with(
         ModelError::with_reason(
             ModelErrorKind::RequestRejected,

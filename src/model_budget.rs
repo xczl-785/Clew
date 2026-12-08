@@ -112,9 +112,9 @@ impl CapacityFacts {
     pub fn detail_rows_localized(
         &self,
         profile: &crate::app_config::ProfileSettings,
-        locale: &codebase_agent::i18n::LocaleSnapshot,
+        locale: &clew::i18n::LocaleSnapshot,
     ) -> Vec<(String, String)> {
-        use codebase_agent::i18n::messages;
+        use clew::i18n::messages;
         fn tokens(value: u64) -> String {
             if value >= 1_000_000 {
                 format!("{:.2}M", value as f64 / 1_000_000.0)
@@ -203,17 +203,14 @@ pub(crate) fn initial_sdk(
     id: &str,
     capacity: &CapacityFacts,
 ) -> Result<InitialBudget, String> {
-    initial_sdk_text(service, id, capacity).map_err(|error| {
-        codebase_agent::i18n::LocaleSnapshot::new("en")
-            .unwrap()
-            .text(&error)
-    })
+    initial_sdk_text(service, id, capacity)
+        .map_err(|error| clew::i18n::LocaleSnapshot::new("en").unwrap().text(&error))
 }
 pub(crate) fn initial_sdk_text(
     service: &crate::app_config::ServiceSettings,
     id: &str,
     capacity: &CapacityFacts,
-) -> Result<InitialBudget, codebase_agent::i18n::Text> {
+) -> Result<InitialBudget, clew::i18n::Text> {
     use crate::access_diagnostics::AccessContext;
     // Initial request budgets are separate from capacity ceilings and from each
     // provider's profile reasoning default. Older references were checked 2026-10-13:
@@ -236,7 +233,7 @@ pub(crate) fn initial_sdk_text(
     };
     let context = capacity.context.unwrap_or(SDK_FALLBACK_CONTEXT_TOKENS);
     if context < 2 || capacity.output == Some(0) {
-        return Err(codebase_agent::i18n::messages::budget_insufficient().into());
+        return Err(clew::i18n::messages::budget_insufficient().into());
     }
     let output = output_default
         .min(capacity.output.unwrap_or(output_default))
@@ -254,12 +251,12 @@ pub(crate) fn synchronize(
     profile: &mut crate::app_config::ProfileSettings,
     facts: &CapacityFacts,
     scope: &str,
-) -> Result<bool, codebase_agent::i18n::Text> {
+) -> Result<bool, clew::i18n::Text> {
     use crate::app_config::BudgetMode;
     let mut next = profile.clone();
     if next.context_mode == BudgetMode::Auto {
         if facts.context.is_some_and(|value| value < 2) {
-            return Err(codebase_agent::i18n::messages::budget_insufficient().into());
+            return Err(clew::i18n::messages::budget_insufficient().into());
         }
         let same_scope = next.automatic_context_scope.as_deref() == Some(scope);
         let keep_catalog = same_scope
@@ -280,16 +277,16 @@ pub(crate) fn synchronize(
         .context_window_tokens
         .checked_sub(next.output_reserve_tokens)
         .filter(|available| *available > 0)
-        .ok_or_else(codebase_agent::i18n::messages::budget_insufficient)?;
+        .ok_or_else(clew::i18n::messages::budget_insufficient)?;
     if next.compact_threshold_mode == BudgetMode::Auto {
         next.compact_threshold_tokens = ((u128::from(available) * 4 / 5) as u64).max(1);
     }
-    codebase_agent::TokenContextPolicy::new(
+    clew::TokenContextPolicy::new(
         next.context_window_tokens,
         next.output_reserve_tokens,
         next.compact_threshold_tokens,
     )
-    .map_err(|_| codebase_agent::i18n::messages::budget_insufficient())?;
+    .map_err(|_| clew::i18n::messages::budget_insufficient())?;
     let changed = next != *profile;
     *profile = next;
     Ok(changed)
@@ -514,12 +511,8 @@ mod tests {
         for context in [2, 3, 100, 4096] {
             let budget = initial(Some(context), Some(8192)).unwrap();
             assert!(budget.output < budget.context);
-            codebase_agent::TokenContextPolicy::new(
-                budget.context,
-                budget.output,
-                budget.compact_threshold,
-            )
-            .unwrap();
+            clew::TokenContextPolicy::new(budget.context, budget.output, budget.compact_threshold)
+                .unwrap();
         }
         assert!(initial(Some(1), None).is_err());
         assert!(initial(Some(0), None).is_err());

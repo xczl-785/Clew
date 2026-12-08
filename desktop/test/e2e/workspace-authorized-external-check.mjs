@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
 import { newFixture } from "./fixture.mjs";
 
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
 const consult = (action, extra = {}) => ({
   name: "workspace_control",
@@ -143,12 +143,12 @@ try {
   ]);
   await link(hardlinkSource, hardlinkPath);
   if (process.platform !== "win32") await symlink(htmlPath, linkPath);
-  const configPath = path.join(f.home, ".cba", "config.json");
+  const configPath = path.join(f.home, ".clew", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
   config.permissions.readwrite = [dir];
   config.permissions.denied = [denied];
   await writeFile(configPath, JSON.stringify(config));
-  const evidence = process.env.CBA_QA_EVIDENCE_DIR;
+  const evidence = process.env.CLEW_QA_EVIDENCE_DIR;
   if (evidence) await mkdir(evidence, { recursive: true });
 
   const source = add("QA authorized external HTML", [
@@ -330,7 +330,7 @@ try {
   await page.locator(".nav-project-row[aria-current=true]").waitFor();
   await page.evaluate((marker) => {
     globalThis.externalGeneralEvents = [];
-    window.cba.onFrame((value) => {
+    window.clew.onFrame((value) => {
       const json = JSON.stringify(value);
       if (
         json.includes(marker) ||
@@ -352,7 +352,7 @@ try {
   const imageName = "预览 截图.png";
   const externalTab = (name) => pane().getByRole("tab", { name, exact: true });
   assert.equal(
-    await page.evaluate(() => "pickExternalWorkspaceFile" in window.cba),
+    await page.evaluate(() => "pickExternalWorkspaceFile" in window.clew),
     false,
     "the Agent result must not expose the retired picker bridge",
   );
@@ -382,7 +382,7 @@ try {
     [],
   );
   for (const folder of ["threads", "logs"]) {
-    const root = path.join(f.home, ".cba", folder);
+    const root = path.join(f.home, ".clew", folder);
     for (const child of await readdir(root, {
       recursive: true,
       withFileTypes: true,

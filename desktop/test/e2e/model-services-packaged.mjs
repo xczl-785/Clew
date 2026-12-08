@@ -22,11 +22,11 @@ const arg = (name) => {
 };
 const original = arg("--packaged"),
   artifacts = arg("--artifacts");
-assert(process.env.CBA_QA_TMPDIR, "explicit disposable scratch required");
+assert(process.env.CLEW_QA_TMPDIR, "explicit disposable scratch required");
 const root = await mkdtemp(
-  path.join(process.env.CBA_QA_TMPDIR, "packaged-parity-"),
+  path.join(process.env.CLEW_QA_TMPDIR, "packaged-parity-"),
 );
-const fixtureApp = path.join(root, "CBA Parity Fixture.app"),
+const fixtureApp = path.join(root, "Clew Parity Fixture.app"),
   home = path.join(root, "home"),
   tmp = path.join(root, "tmp"),
   appData = path.join(root, "app-data");
@@ -36,7 +36,7 @@ const copy = spawnSync("/bin/cp", ["-cR", original, fixtureApp], {
   encoding: "utf8",
 });
 assert.equal(copy.status, 0, copy.stderr);
-const sidecar = path.join(fixtureApp, "Contents/Resources/bin/codebase-agent");
+const sidecar = path.join(fixtureApp, "Contents/Resources/bin/clew");
 const fixtureState = path.join(home, "fixture-service-state.json");
 const fake = `#!${process.execPath}
 const fs=require('fs'),path=require('path');
@@ -81,7 +81,7 @@ const env = {
 };
 try {
   app = await _electron.launch({
-    executablePath: path.join(fixtureApp, "Contents/MacOS/CBA Desktop"),
+    executablePath: path.join(fixtureApp, "Contents/MacOS/Clew Desktop"),
     args: ["--user-data-dir=" + appData],
     env,
     cwd: root,
@@ -95,7 +95,7 @@ try {
     BrowserWindow.getAllWindows()[0].setContentSize(1280, 900);
   });
   await observeConfirmations(app, { accept: () => true });
-  await page.waitForFunction(() => !!window.cba);
+  await page.waitForFunction(() => !!window.clew);
   await page
     .getByRole("navigation", { name: "项目与会话" })
     .getByRole("button", { name: "设置", exact: true })
@@ -170,7 +170,7 @@ try {
       'document.querySelector("#api-key").value="FAKE-PACKAGED-ISOLATED-KEY";document.querySelector("#api-key").dispatchEvent(new Event("input"))',
     );
     return await input.executeJavaScript(
-      '({type:document.querySelector("#api-key").type,bridge:typeof window.cba})',
+      '({type:document.querySelector("#api-key").type,bridge:typeof window.clew})',
     );
   });
   assert.deepEqual(privateDetail, { type: "password", bridge: "undefined" });

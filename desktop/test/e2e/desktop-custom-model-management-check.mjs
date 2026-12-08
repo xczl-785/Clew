@@ -1,6 +1,6 @@
 // Native Desktop settings with the current Rust sidecar, an isolated
 // profile, a disposable loopback custom provider, and a fake SDK env key.
-// CBA_QA_TMPDIR=/absolute/disposable node test/e2e/desktop-custom-model-management-check.mjs
+// CLEW_QA_TMPDIR=/absolute/disposable node test/e2e/desktop-custom-model-management-check.mjs
 import assert from "node:assert/strict";
 import { observeConfirmations } from "./confirmation.mjs";
 import { readFile, writeFile } from "node:fs/promises";
@@ -10,10 +10,10 @@ import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
 import { modelProbeQuestion, newFixture } from "./fixture.mjs";
 
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const require = createRequire(import.meta.url);
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
-const packaged = process.env.CBA_QA_PACKAGED;
+const packaged = process.env.CLEW_QA_PACKAGED;
 const f = await newFixture();
 const sdkName = "Catalog Fixture";
 const legacyName = "Existing SDK Model";
@@ -21,14 +21,14 @@ const customName = "Fixture Custom";
 const extraName = "Second Custom Model";
 let app, page;
 try {
-  const configPath = path.join(f.home, ".cba", "config.json");
+  const configPath = path.join(f.home, ".clew", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
   config.models.services.qa.display_name = customName;
   config.models.services["sdk-fixture"] = {
     backend: "openai_sdk",
     display_name: sdkName,
     base_url: config.models.services.qa.base_url,
-    auth: { type: "bearer_env", variable: "CBA_QA_ONLY_SYNTHETIC_KEY" },
+    auth: { type: "bearer_env", variable: "CLEW_QA_ONLY_SYNTHETIC_KEY" },
   };
   config.models.profiles["legacy-manual"] = {
     ...config.models.profiles.qa,
@@ -48,7 +48,7 @@ try {
       "--disable-backgrounding-occluded-windows",
     ],
     cwd: f.repo,
-    env: { ...f.env, CBA_QA_ONLY_SYNTHETIC_KEY: "not-a-real-provider-key" },
+    env: { ...f.env, CLEW_QA_ONLY_SYNTHETIC_KEY: "not-a-real-provider-key" },
   });
   page = await app.firstWindow();
   page.setDefaultTimeout(9000);

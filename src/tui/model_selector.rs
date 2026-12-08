@@ -4,8 +4,8 @@ use super::{InputEditor, theme};
 #[cfg(test)]
 use crate::app_config::ServiceBackend;
 use crate::model_management::{ModelChoice, View};
-use codebase_agent::ReasoningPolicy;
-use codebase_agent::i18n::{LocaleSnapshot, Text, messages};
+use clew::ReasoningPolicy;
+use clew::i18n::{LocaleSnapshot, Text, messages};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     layout::Rect,
@@ -672,9 +672,9 @@ impl Selector {
                         }
                         if let Some((provider, model)) = sdk_model {
                             let protocol = if row.protocol == "responses" {
-                                codebase_agent::ModelProtocol::Responses
+                                clew::ModelProtocol::Responses
                             } else {
-                                codebase_agent::ModelProtocol::ChatCompletions
+                                clew::ModelProtocol::ChatCompletions
                             };
                             options.retain(|policy| {
                                 provider.validate_reasoning(model, protocol, policy).is_ok()
@@ -2664,7 +2664,7 @@ mod tests {
     #[test]
     fn selection_feedback_renders_reasons_and_actual_recovery_outcome() {
         use crate::model_runtime::{ModelSelectionError, SessionPreparationError};
-        use codebase_agent::ModelErrorReason;
+        use clew::ModelErrorReason;
         fn visible_text(buffer: &ratatui::buffer::Buffer) -> String {
             let mut text = String::new();
             for y in 0..buffer.area.height {

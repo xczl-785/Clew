@@ -1,6 +1,6 @@
-use codebase_agent::RepositoryError;
-use codebase_agent::permissions::{EffectivePermissions, PermissionSettings};
-use codebase_agent::project_instructions::{InstructionScope, load_global, load_project};
+use clew::RepositoryError;
+use clew::permissions::{EffectivePermissions, PermissionSettings};
+use clew::project_instructions::{InstructionScope, load_global, load_project};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -10,7 +10,7 @@ const PROJECT_BUDGET: usize = 32 * 1024;
 
 #[test]
 fn custom_markers_replace_defaults_and_use_the_nearest_root() {
-    use codebase_agent::project_instructions::{InstructionDiscovery, load_project_with_discovery};
+    use clew::project_instructions::{InstructionDiscovery, load_project_with_discovery};
     let f = Fixture::new();
     f.write("repo/.project-root", "");
     f.git("repo/src");
@@ -35,7 +35,7 @@ fn custom_markers_replace_defaults_and_use_the_nearest_root() {
 
 #[test]
 fn fallback_selection_preserves_standard_precedence_empty_shadowing_and_global_rules() {
-    use codebase_agent::project_instructions::{InstructionDiscovery, load_project_with_discovery};
+    use clew::project_instructions::{InstructionDiscovery, load_project_with_discovery};
     let f = Fixture::new();
     let discovery: InstructionDiscovery = serde_json::from_str(
         r#"{"root_markers":[],"fallback_filenames":["TEAM.md","TEAM.md","OTHER.md","AGENTS.md"]}"#,
@@ -64,7 +64,7 @@ fn fallback_selection_preserves_standard_precedence_empty_shadowing_and_global_r
 
 #[test]
 fn opted_in_registry_refreshes_an_initially_empty_snapshot_without_treating_errors_as_deletion() {
-    use codebase_agent::{RepositoryBinding, ToolExecutor, ToolRegistry};
+    use clew::{RepositoryBinding, ToolExecutor, ToolRegistry};
     let f = Fixture::new();
     let cwd = f.path("repo");
     let mut undiscovering = ToolRegistry::new(RepositoryBinding::new(&cwd).unwrap());
@@ -123,8 +123,8 @@ fn opted_in_registry_refreshes_an_initially_empty_snapshot_without_treating_erro
 #[cfg(unix)]
 #[test]
 fn provenance_records_the_selected_alias_and_exact_authorized_target_without_changing_rendering() {
-    use codebase_agent::project_instructions::GlobalInstructionSource;
-    use codebase_agent::{RepositoryBinding, ToolExecutor, ToolRegistry};
+    use clew::project_instructions::GlobalInstructionSource;
+    use clew::{RepositoryBinding, ToolExecutor, ToolRegistry};
     use std::os::unix::fs::symlink;
     let f = Fixture::new();
     let cwd = f.path("repo");
@@ -172,8 +172,8 @@ fn provenance_records_the_selected_alias_and_exact_authorized_target_without_cha
 
 #[test]
 fn children_use_frozen_first_task_then_check_the_live_host_source_on_followup() {
-    use codebase_agent::project_instructions::{FrozenGlobalInstructions, GlobalInstructionSource};
-    use codebase_agent::{RepositoryBinding, ToolExecutor, ToolRegistry};
+    use clew::project_instructions::{FrozenGlobalInstructions, GlobalInstructionSource};
+    use clew::{RepositoryBinding, ToolExecutor, ToolRegistry};
     let f = Fixture::new();
     let parent_root = f.path("repo");
     let child_root = f.path("repo/src");

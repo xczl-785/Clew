@@ -298,7 +298,7 @@ impl SkillCatalog {
                     && entry.file_name() == ".system")
                 || (source == SkillSource::Application
                     && depth == 0
-                    && entry.file_name() == ".cba-system-skills-staging")
+                    && entry.file_name() == ".clew-system-skills-staging")
             {
                 continue;
             }

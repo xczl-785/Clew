@@ -1,6 +1,6 @@
-# CodebaseAgent
+# Clew
 
-CodebaseAgent（CBA）是一个面向任意本地代码库、用于个人本地日常开发的通用编码 Agent。核心 Agent Harness 使用 Rust 实现，**Desktop（Electron/React）与 TUI 不分主副，同为本地 Rust `app-server` 控制面的表现层**，共享配置、凭据、会话历史、工具执行域与权限语义。
+Clew（Clew）是一个面向任意本地代码库、用于个人本地日常开发的通用编码 Agent。核心 Agent Harness 使用 Rust 实现，**Desktop（Electron/React）与 TUI 不分主副，同为本地 Rust `app-server` 控制面的表现层**，共享配置、凭据、会话历史、工具执行域与权限语义。
 
 它在绑定工作区内理解代码、修改文件、执行适当检查并解释结果；分析或问答按用户要求完成，明确要求暂不修改时遵守该范围。工具调用受宿主权限约束，并保留可审计的执行事实。长期只面向个人本地使用，不建设服务端或云端多租户。
 
@@ -10,7 +10,7 @@ CodebaseAgent（CBA）是一个面向任意本地代码库、用于个人本地�
 
 ## 从哪里开始
 
-- 使用桌面应用（独立于 CLI）：参见 [CBA Desktop 构建与使用](desktop/README.md)，覆盖可用能力和未接入项见 [桌面能力](docs/capabilities/desktop-local.md)。
+- 使用桌面应用（独立于 CLI）：参见 [Clew Desktop 构建与使用](desktop/README.md)，覆盖可用能力和未接入项见 [桌面能力](docs/capabilities/desktop-local.md)。
 - 第一次了解项目：继续阅读 [Mission](docs/MISSION.md)，再查看 [Current Status](docs/STATUS.md)。
 - Agent 或自动化工具准备工作：先遵守 [AGENTS.md](AGENTS.md)，由它按任务路由所需文档。
 - 日常开发、安装更新与启动：使用下方[构建并安装](#构建并安装日常开发主入口)。
@@ -30,12 +30,12 @@ CodebaseAgent（CBA）是一个面向任意本地代码库、用于个人本地�
 
 README 只提供项目入口，不维护一份与 `AGENTS.md` 竞争的强制阅读顺序。
 
-Windows 构建安装同时部署 MXC helper 到 `bin/mxc/0.1.0/`，附带来源和许可材料；源码位于本工程 [crates/restricted-execution-mxc](crates/restricted-execution-mxc/README.md)，不再需要兄弟工程目录。Windows应用会话的 `run_command` 按宿主权限在 MXC 中执行，默认工作区可写、网络禁止；原仓库读取工具仍保持只读过滤。配置和限制见[权限执行契约](docs/contracts/PERMISSION_EXECUTION_CONTRACT.md)，维护与复验入口见[模块接入说明](crates/restricted-execution-mxc/docs/codebase-agent-integration.md)。
+Windows 构建安装同时部署 MXC helper 到 `bin/mxc/0.1.0/`，附带来源和许可材料；源码位于本工程 [crates/restricted-execution-mxc](crates/restricted-execution-mxc/README.md)，不再需要兄弟工程目录。Windows应用会话的 `run_command` 按宿主权限在 MXC 中执行，默认工作区可写、网络禁止；原仓库读取工具仍保持只读过滤。配置和限制见[权限执行契约](docs/contracts/PERMISSION_EXECUTION_CONTRACT.md)，维护与复验入口见[模块接入说明](crates/restricted-execution-mxc/docs/clew-integration.md)。
 
 ## 目录职责
 
 ```text
-CodebaseAgent/
+Clew/
 ├─ AGENTS.md
 ├─ README.md
 ├─ Cargo.toml
@@ -79,13 +79,13 @@ CodebaseAgent/
 
 ## 当前使用方式
 
-下方相对脚本路径以`CodebaseAgent/`工程目录为基准；从AgentLab顶层先运行`cd .\CodebaseAgent`。脚本也可以通过完整路径从任何目录调用。安装后的程序可在目标目录直接启动；`--repo`指定工作区，不改变用户级应用配置位置。
+下方相对脚本路径以`Clew/`工程目录为基准；从AgentLab顶层先运行`cd .\Clew`。脚本也可以通过完整路径从任何目录调用。安装后的程序可在目标目录直接启动；`--repo`指定工作区，不改变用户级应用配置位置。
 
 当前保留两条主要路径：离线确定性验证用于检查 Harness 行为，托管 TUI 用于绑定真实仓库进行交互和压力测试。普通启动与显式 `tui` 共用受管界面；早期 `ask`、`trace` 已退役。需要按ID恢复对话、Thread文件检查或显式checkpoint时，从[CLI Views Capability](docs/capabilities/cli-views.md)查找相应操作入口。
 
 桌面可在「设置 → 工作区与目录 → 全局 AGENTS.md」保存本机全局规则；已有会话下一轮读取，不改变正在运行的一轮。
 
-规则按“CBA全局 → 项目根到有效工作目录”的顺序加载。全局目录默认为用户主目录下的`~/.cba`；项目默认从绑定工作区根向上寻找最近的`.git`标记，没有标记时只检查绑定根。每目录优先`AGENTS.override.md`，其次`AGENTS.md`；项目空override不会再加载同目录默认文件，全局空override则可回退。发现上层规则不扩大工作区写权限，某条Shell命令的`cwd`或`cd`也不改变会话规则范围。
+规则按“CBA全局 → 项目根到有效工作目录”的顺序加载。全局目录默认为用户主目录下的`~/.clew`；项目默认从绑定工作区根向上寻找最近的`.git`标记，没有标记时只检查绑定根。每目录优先`AGENTS.override.md`，其次`AGENTS.md`；项目空override不会再加载同目录默认文件，全局空override则可回退。发现上层规则不扩大工作区写权限，某条Shell命令的`cwd`或`cd`也不改变会话规则范围。
 
 用户级配置可通过 `project_instructions.root_markers` 定义项目规则发现根标记（默认 `[".git"]`，显式列表替换默认，空列表只检查绑定工作区根），通过 `project_instructions.fallback_filenames` 定义标准规则文件之后的备用名称（默认空）。每目录只选 `AGENTS.override.md`、`AGENTS.md`、备用列表中的首个普通文件，空文件也遮蔽后续候选；全局规则仍只使用两种标准名。名称只允许简单文件名，配置错误明确失败；发现根不扩大工具权限。示例见 [config.example.json](config.example.json)，完整边界见[项目规则契约](docs/contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)。新Session捕获当前配置，子Agent继承父方已应用的发现策略。
 
@@ -93,7 +93,7 @@ CodebaseAgent/
 
 在输入框输入 `$`（或 `/skills`）打开 Skill 候选，继续输入筛选，↑↓ 选择，Enter/Tab 插入；此时不会发送消息，继续写需求后再次 Enter 提交。选中引用整体编辑、删除，并携带具体包身份；Esc 关闭候选并保留文字。`/skills manage`（候选中 Ctrl+G）管理启用/禁用：空格切换、Enter 插入、R 刷新。`/skills refresh` 仍可显式刷新。选择不表示正文已读取；未知、歧义、失效或禁用的显式要求会保留草稿并提示修正，实际加载由运行时复验。
 
-默认发现用户 `~/.agents/skills`、应用根 `~/.cba/skills`，以及从发现目录向上至绑定仓库根之间各级 `.agents/skills`。应用配置中的 `skills.extra_roots` 可添加绝对目录，`skills.disabled` 保存禁用的绝对 `SKILL.md` 身份路径，示例见 [config.example.json](config.example.json)。Thread 保存发现目录，恢复时沿原目录复验；读取 Skill 不授予写入、Shell 或安装能力。
+默认发现用户 `~/.agents/skills`、应用根 `~/.clew/skills`，以及从发现目录向上至绑定仓库根之间各级 `.agents/skills`。应用配置中的 `skills.extra_roots` 可添加绝对目录，`skills.disabled` 保存禁用的绝对 `SKILL.md` 身份路径，示例见 [config.example.json](config.example.json)。Thread 保存发现目录，恢复时沿原目录复验；读取 Skill 不授予写入、Shell 或安装能力。
 
 可在 Skill 包内手工创建或更新 `agents/openai.yaml`，为候选提供友好名称和短描述，然后执行 `/skills refresh`：
 
@@ -149,13 +149,13 @@ Unix 对应 `bash scripts/dev-install.sh --skip-build [--release]`。该模式�
 
 ```powershell
 cd D:\path\to\repository
-codebase-agent
-codebase-agent --repo ..\another-repository
+clew
+clew --repo ..\another-repository
 ```
 
-从用户主目录（`~`）或磁盘根目录启动时，请显式指定项目，例如 `codebase-agent --repo "/path/to/project"`，或先 `cd` 到项目再启动。工作区不能包含应用自身的数据目录`~/.cba`，因此不能直接把整个主目录当作工作区。程序会说明冲突及选择项目的方法。
+从用户主目录（`~`）或磁盘根目录启动时，请显式指定项目，例如 `clew --repo "/path/to/project"`，或先 `cd` 到项目再启动。工作区不能包含应用自身的数据目录`~/.clew`，因此不能直接把整个主目录当作工作区。程序会说明冲突及选择项目的方法。
 
-普通启动未指定 `--repo` 时使用启动时的当前目录；相对 `--repo` 也从该目录解析，不自动向上查找 Git 根目录。安装位置与源码位置不参与工作区选择。`codebase-agent --resume <thread-id>` 与 `codebase-agent tui --resume <thread-id>` 同义，按完整对话ID跨工作区查找受管根对话，并使用该对话保存的工作区。`--repo` 与 `--resume` 严格互斥，即使目标目录相同也不能同时提供；重复提供任一目标参数同样报错。
+普通启动未指定 `--repo` 时使用启动时的当前目录；相对 `--repo` 也从该目录解析，不自动向上查找 Git 根目录。安装位置与源码位置不参与工作区选择。`clew --resume <thread-id>` 与 `clew tui --resume <thread-id>` 同义，按完整对话ID跨工作区查找受管根对话，并使用该对话保存的工作区。`--repo` 与 `--resume` 严格互斥，即使目标目录相同也不能同时提供；重复提供任一目标参数同样报错。
 
 `--resume`从应用数据`threads`下各工作区分区的直接根日志中定位ID，不递归查找子对话，不接受日志路径、ID前缀或外部文件导入。ID非法、找不到、重复匹配或目标不可恢复时明确报错，不回退到路径、当前目录或新对话。恢复后共用普通受管界面、模型管理、配置修复、网页工具和协作能力；模型配置问题保留恢复目标，修复后继续打开该对话。`/sessions`列出恢复工作区对应的受管会话。`thread create/show/compact --state <file>`仍是按文件操作的维护命令，不随`--resume`改成ID参数。
 
@@ -172,8 +172,8 @@ cargo test
 Windows 的受保护凭据及符号链接验证依赖宿主权限，默认明确忽略，不算通过。具备相应权限时可单独运行（不会使用真实凭据）：
 
 ```powershell
-cargo test --offline --bin codebase-agent credentials::tests::protected_store_roundtrip_uses_only_a_new_fake_credential -- --ignored --exact
-cargo test --offline --bin codebase-agent config_store::tests::repository_aliases_and_auxiliary_symlinks_cannot_bypass_write_guard -- --ignored --exact
+cargo test --offline --bin clew credentials::tests::protected_store_roundtrip_uses_only_a_new_fake_credential -- --ignored --exact
+cargo test --offline --bin clew config_store::tests::repository_aliases_and_auxiliary_symlinks_cannot_bypass_write_guard -- --ignored --exact
 cargo test --offline --test repository_binding allows_internal_symlinks_and_rejects_external_symlinks -- --ignored --exact
 ```
 
@@ -183,15 +183,15 @@ cargo test --offline --test repository_binding allows_internal_symlinks_and_reje
 
 ### 托管 TUI
 
-安装后在目标代码库目录运行 `codebase-agent`，或显式指定目标与模型：
+安装后在目标代码库目录运行 `clew`，或显式指定目标与模型：
 
 ```powershell
-codebase-agent --repo D:\path\to\repository --profile strata
+clew --repo D:\path\to\repository --profile strata
 ```
 
 首次使用，输入 `/configure` 配置接入，再输入 `/models` 选择模型与可用思考选项。普通 API key 与 ChatGPT 订阅账号使用各自的接入入口。接入、测试、选择及会话内来回切换步骤见[模型服务操作与测试指南](docs/guides/model-service-testing.md)；配置字段、凭据和启动选择顺序见[模型服务契约](docs/contracts/MODEL_SERVICE_CONTRACT.md)。密钥不写入配置 JSON。
 
-应用使用固定用户级配置，不从目标仓库搜索。`codebase-agent config path` 显示文件位置，`--config <文件>` 选择独立配置，`codebase-agent config restore` 明确恢复有效备份；模板见 [config.example.json](config.example.json)。工具并行和 Subagent 数量等限制也在同一配置中维护，取值与生效时机分别见[工具调度规则](docs/contracts/INTERFACE_CONTRACT.md#managed-tui-conversation-shell)及[Subagent 指南](docs/guides/subagent-testing.md)。
+应用使用固定用户级配置，不从目标仓库搜索。`clew config path` 显示文件位置，`--config <文件>` 选择独立配置，`clew config restore` 明确恢复有效备份；模板见 [config.example.json](config.example.json)。工具并行和 Subagent 数量等限制也在同一配置中维护，取值与生效时机分别见[工具调度规则](docs/contracts/INTERFACE_CONTRACT.md#managed-tui-conversation-shell)及[Subagent 指南](docs/guides/subagent-testing.md)。
 
 日常操作：
 
@@ -208,7 +208,7 @@ codebase-agent --repo D:\path\to\repository --profile strata
 
 新会话首个成功回合后，后台使用当前模型尝试生成一次会话标题，最多增加一次请求；失败保留本地标题，不阻塞对话。手动改名优先，清空标题恢复本地默认且不再自动生成。已完成回合的旧会话不批量补生成。
 
-工作过程展示模型实际给出的过程回复和工具活动，最终回答独立显示。正文不设常驻顶栏；输入框上方左侧显示项目短名，右侧集中模型、思考策略与已测量的上下文容量。终端标签页显示项目短名与会话名，未命名时使用CodebaseAgent。恢复会话可阅读旧消息和按需展开的历史工具详情，但可阅读的内容不等于当前模型上下文；checkpoint 摘要正文不在对话中展示。完整呈现与恢复边界见[对话能力](docs/capabilities/tui-conversation.md)。
+工作过程展示模型实际给出的过程回复和工具活动，最终回答独立显示。正文不设常驻顶栏；输入框上方左侧显示项目短名，右侧集中模型、思考策略与已测量的上下文容量。终端标签页显示项目短名与会话名，未命名时使用Clew。恢复会话可阅读旧消息和按需展开的历史工具详情，但可阅读的内容不等于当前模型上下文；checkpoint 摘要正文不在对话中展示。完整呈现与恢复边界见[对话能力](docs/capabilities/tui-conversation.md)。
 
 从源码直接运行可使用 `cargo cba <repository-path>`，等价于 `cargo run -- --repo <repository-path>`，不安装程序。快速验收自动压缩时加 `--debug-compact`，只向下收紧本进程预算；参数规则见[托管运行能力](docs/capabilities/tui-conversation.md#cv-010-managed-conversations-remain-outside-the-workspace)。
 

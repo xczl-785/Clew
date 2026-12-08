@@ -10,8 +10,8 @@ use crate::credentials::{CredentialStore, SystemCredentials};
 use crate::model_capabilities::CapabilityView;
 use crate::model_probe::ProbeKind;
 use crate::model_runtime::ModelSnapshot;
-use codebase_agent::TurnCancellation;
-use codebase_agent::i18n::{Text, messages};
+use clew::TurnCancellation;
+use clew::i18n::{Text, messages};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use tracing::Instrument;
@@ -126,7 +126,7 @@ impl From<ConfigStoreError> for ManagementError {
 pub(crate) struct ModelChoice {
     pub profile: String,
     pub version: ConfigVersion,
-    pub reasoning: codebase_agent::ReasoningPolicy,
+    pub reasoning: clew::ReasoningPolicy,
     pub new_thread: bool,
 }
 
@@ -157,7 +157,7 @@ pub(crate) struct ProviderEdit {
 pub(crate) struct DraftProbeView {
     pub revision: u64,
     pub running: bool,
-    pub result: Option<codebase_agent::i18n::Text>,
+    pub result: Option<clew::i18n::Text>,
 }
 pub(crate) enum Command {
     Siwc(crate::siwc_management::AccountCommand),
@@ -202,7 +202,7 @@ pub(crate) struct ModelRow {
     pub directory_order: Option<usize>,
     pub membership_origin: Option<crate::model_facts::EvidenceOrigin>,
     pub protocol: String,
-    pub working_reasoning: codebase_agent::ReasoningPolicy,
+    pub working_reasoning: clew::ReasoningPolicy,
     pub reasoning_available: bool,
     pub identity: String,
     pub current: bool,
@@ -235,14 +235,12 @@ pub(crate) struct View {
 struct DraftProbeJob {
     span: tracing::Span,
     auth_service: ServiceSettings,
-    auth: codebase_agent::ModelAuth,
+    auth: clew::ModelAuth,
     draft_secret: bool,
     revision: u64,
     version: ConfigVersion,
     cancellation: TurnCancellation,
-    receiver: tokio::sync::oneshot::Receiver<
-        Result<codebase_agent::i18n::Text, codebase_agent::i18n::Text>,
-    >,
+    receiver: tokio::sync::oneshot::Receiver<Result<clew::i18n::Text, clew::i18n::Text>>,
 }
 struct CatalogJob {
     span: tracing::Span,
@@ -306,12 +304,10 @@ pub(crate) fn desktop_working_model(model: &ResolvedModel) -> serde_json::Value 
 fn preference_auth(
     model: &ResolvedModel,
     credentials: &impl CredentialStore,
-) -> Result<codebase_agent::ModelAuth, Text> {
+) -> Result<clew::ModelAuth, Text> {
     let service = model.access_settings().0;
     match service.auth {
-        Authentication::SiwcAccount { .. } | Authentication::GoogleAdc => {
-            Ok(codebase_agent::ModelAuth::None)
-        }
+        Authentication::SiwcAccount { .. } | Authentication::GoogleAdc => Ok(clew::ModelAuth::None),
         _ => service.resolve_auth_text(credentials),
     }
 }
@@ -525,7 +521,7 @@ impl ModelManagement {
         &mut self,
         profile: String,
         revision: &str,
-        reasoning: Option<codebase_agent::ReasoningPolicy>,
+        reasoning: Option<clew::ReasoningPolicy>,
     ) -> Result<ModelChoice, &'static str> {
         self.poll();
         self.reload_committed_catalogs();
@@ -587,7 +583,7 @@ impl ModelManagement {
         &self,
         id: &str,
         credentials: &impl CredentialStore,
-    ) -> Option<codebase_agent::ReasoningPolicy> {
+    ) -> Option<clew::ReasoningPolicy> {
         let stored = self.memory.preferences.get(id)?;
         let model = self.resolve(id).ok()?;
         let auth = preference_auth(&model, credentials).ok()?;
@@ -622,9 +618,9 @@ impl ModelManagement {
     fn working_policy(
         &self,
         id: &str,
-        policy: codebase_agent::ReasoningPolicy,
+        policy: clew::ReasoningPolicy,
         credentials: &impl CredentialStore,
-    ) -> codebase_agent::ReasoningPolicy {
+    ) -> clew::ReasoningPolicy {
         let Some(document) = &self.accepted else {
             return policy;
         };
@@ -639,18 +635,18 @@ impl ModelManagement {
     }
     fn working_policy_for(
         service: &ServiceSettings,
-        policy: codebase_agent::ReasoningPolicy,
+        policy: clew::ReasoningPolicy,
         capability: &CapabilityView,
-    ) -> codebase_agent::ReasoningPolicy {
+    ) -> clew::ReasoningPolicy {
         if service.backend == crate::app_config::ServiceBackend::OpenaiSdk
-            && policy == codebase_agent::ReasoningPolicy::Off
+            && policy == clew::ReasoningPolicy::Off
         {
             if !capability.levels.is_empty()
                 && !capability.levels.iter().any(|level| level == "none")
             {
                 // Old API profiles were generated as Off even for models that cannot disable reasoning.
                 // Repair only the working selection; retain the saved profile and its preference scope.
-                return codebase_agent::ReasoningPolicy::ServiceDefault;
+                return clew::ReasoningPolicy::ServiceDefault;
             }
         }
         policy
@@ -752,7 +748,7 @@ impl ModelManagement {
         let error = self.file_error.clone();
         let _ = self.reload_file();
         if version != self.snapshot.version() || error != self.file_error {
-            let operation = codebase_agent::logging::new_operation_id();
+            let operation = clew::logging::new_operation_id();
             if self.file_error.is_some() {
                 tracing::warn!(
                     event = "configuration_external_change",
@@ -843,7 +839,7 @@ impl ModelManagement {
         match &service.auth {
             Authentication::SiwcAccount { registration } => {
                 match self.accounts.status(registration) {
-                    Some(codebase_agent::siwc_auth::ConnectionStatus::Ready) => None,
+                    Some(clew::siwc_auth::ConnectionStatus::Ready) => None,
                     Some(status) => Some(
                         messages::management_account_status(
                             crate::siwc_management::status_messages(status).1,
@@ -917,11 +913,10 @@ impl ModelManagement {
                 );
                 let reasoning_available = if service.backend.is_google() {
                     capability.google_has_controls(profile.max_output_tokens)
-                        || profile.reasoning != codebase_agent::ReasoningPolicy::ServiceDefault
+                        || profile.reasoning != clew::ReasoningPolicy::ServiceDefault
                         || self.current_model.as_ref().is_some_and(|current| {
                             current.profile_name == *id
-                                && current.reasoning
-                                    != codebase_agent::ReasoningPolicy::ServiceDefault
+                                && current.reasoning != clew::ReasoningPolicy::ServiceDefault
                         })
                 } else {
                     (capability.available
@@ -1122,7 +1117,7 @@ impl ModelManagement {
         command: Command,
         credentials: &impl CredentialStore,
     ) -> Result<Effect, ManagementError> {
-        let operation = codebase_agent::logging::new_operation_id();
+        let operation = clew::logging::new_operation_id();
         let command_name = match &command {
             Command::Siwc(_) => "account",
             Command::SaveProvider(_) => "save_provider",
@@ -2081,7 +2076,7 @@ impl ModelManagement {
     }
     pub fn set_permission_default(
         &mut self,
-        mode: codebase_agent::approvals::ApprovalMode,
+        mode: clew::approvals::ApprovalMode,
     ) -> Result<(), Text> {
         let mut document = self.document()?;
         document.permissions.mode = mode;
@@ -2219,7 +2214,7 @@ impl ModelManagement {
                 return Ok(Effect::SiwcBound(service));
             }
             AccountCommand::ManageUsage => {
-                crate::siwc_management::open_url(codebase_agent::siwc_auth::MANAGE_USAGE_URL)
+                crate::siwc_management::open_url(clew::siwc_auth::MANAGE_USAGE_URL)
                     .map_err(failure)?
             }
             AccountCommand::OpenLoginUrl => {
@@ -2258,7 +2253,7 @@ impl ModelManagement {
         {
             if matches!(
                 self.accounts.status(registration),
-                Some(codebase_agent::siwc_auth::ConnectionStatus::Ready)
+                Some(clew::siwc_auth::ConnectionStatus::Ready)
             ) {
                 let _ = self.start_background_catalog(&id, credentials);
             }
@@ -2289,7 +2284,7 @@ impl ModelManagement {
         // Directory discovery does not publish a working model or change defaults.
         if matches!(
             self.accounts.status(registration),
-            Some(codebase_agent::siwc_auth::ConnectionStatus::Ready)
+            Some(clew::siwc_auth::ConnectionStatus::Ready)
         ) && let Err(error) = self.start_background_catalog(&id, credentials)
         {
             self.catalog_errors.insert(id.clone(), error.into());
@@ -2333,7 +2328,7 @@ impl ModelManagement {
                     {
                         self.accounts.message(error.message());
                     }
-                    if status != codebase_agent::siwc_auth::ConnectionStatus::Ready {
+                    if status != clew::siwc_auth::ConnectionStatus::Ready {
                         self.accounts.message(messages::management_account_plan());
                     }
                 }
@@ -2456,13 +2451,13 @@ impl ModelManagement {
         let result = match job.receiver.try_recv() {
             Ok(result) => result,
             Err(tokio::sync::oneshot::error::TryRecvError::Empty) => return false,
-            Err(_) => Err(codebase_agent::i18n::messages::diagnostics_probe_no_result().into()),
+            Err(_) => Err(clew::i18n::messages::diagnostics_probe_no_result().into()),
         };
         let job = self.draft_probe_job.take().unwrap();
         let _span = job.span.clone().entered();
         let result = if job.cancellation.is_cancelled() {
             tracing::info!(event = "probe_result_discarded", reason = "cancelled");
-            Err(codebase_agent::i18n::messages::diagnostics_probe_discard_cancelled().into())
+            Err(clew::i18n::messages::diagnostics_probe_discard_cancelled().into())
         } else if job.version != self.snapshot.version()
             || (!job.draft_secret
                 && job
@@ -2473,7 +2468,7 @@ impl ModelManagement {
                     != Some(&job.auth))
         {
             tracing::info!(event = "probe_result_discarded", reason = "scope_changed");
-            Err(codebase_agent::i18n::messages::diagnostics_probe_stale().into())
+            Err(clew::i18n::messages::diagnostics_probe_stale().into())
         } else {
             result
         };
@@ -2557,7 +2552,7 @@ impl ModelManagement {
         id: &str,
         credentials: &impl CredentialStore,
     ) -> Result<(), Text> {
-        let operation = codebase_agent::logging::new_operation_id();
+        let operation = clew::logging::new_operation_id();
         let _span =
             tracing::info_span!("background_catalog", operation_id = operation.as_str()).entered();
         if self
@@ -2638,11 +2633,11 @@ impl ModelManagement {
             let settings = &document.models.services[service];
             let protocol = settings.backend.provider().map_or(
                 if settings.backend == crate::app_config::ServiceBackend::ChatgptSiwc {
-                    codebase_agent::ModelProtocol::Responses
+                    clew::ModelProtocol::Responses
                 } else if settings.backend.is_google() {
-                    codebase_agent::ModelProtocol::GeminiGenerateContent
+                    clew::ModelProtocol::GeminiGenerateContent
                 } else {
-                    codebase_agent::ModelProtocol::ChatCompletions
+                    clew::ModelProtocol::ChatCompletions
                 },
                 |provider| {
                     if crate::access_diagnostics::AccessContext::new(
@@ -2664,9 +2659,9 @@ impl ModelManagement {
                 continue;
             }
             let protocol = match protocol {
-                codebase_agent::ModelProtocol::Responses => "responses",
-                codebase_agent::ModelProtocol::ChatCompletions => "chat_completions",
-                codebase_agent::ModelProtocol::GeminiGenerateContent => "gemini_generate_content",
+                clew::ModelProtocol::Responses => "responses",
+                clew::ModelProtocol::ChatCompletions => "chat_completions",
+                clew::ModelProtocol::GeminiGenerateContent => "gemini_generate_content",
             };
             if crate::model_metadata::project(
                 &document.models.services[service],
@@ -2722,9 +2717,9 @@ impl ModelManagement {
                         | crate::app_config::ServiceBackend::GeminiDeveloper
                         | crate::app_config::ServiceBackend::GoogleVertex
                 ) {
-                    codebase_agent::ReasoningPolicy::ServiceDefault
+                    clew::ReasoningPolicy::ServiceDefault
                 } else {
-                    codebase_agent::ReasoningPolicy::Off
+                    clew::ReasoningPolicy::Off
                 },
                 responses_reasoning_levels: Vec::new(),
                 context_mode: crate::app_config::BudgetMode::Auto,
@@ -2848,7 +2843,7 @@ mod tests {
         profile.service = service_id.clone();
         profile.model = "gemini-3.8-flash".into();
         profile.protocol = "gemini_generate_content".into();
-        profile.reasoning = codebase_agent::ReasoningPolicy::ServiceDefault;
+        profile.reasoning = clew::ReasoningPolicy::ServiceDefault;
         let form = Command::SaveProvider(Box::new(ProviderEdit {
             service: ServiceEdit {
                 expected_version: manager.snapshot.version(),
@@ -2945,7 +2940,7 @@ mod tests {
         let mut profile = template.models.profiles["strata"].clone();
         profile.model = "fixture-vertex".into();
         profile.protocol = "gemini_generate_content".into();
-        profile.reasoning = codebase_agent::ReasoningPolicy::ServiceDefault;
+        profile.reasoning = clew::ReasoningPolicy::ServiceDefault;
         manager
             .save_model(
                 ModelEdit {
@@ -2973,7 +2968,7 @@ mod tests {
         // selection, without preparing a token or claiming request health.
         let model = manager.selection(Some(profile_id)).unwrap().unwrap();
         let auth = preference_auth(&model, &credentials).unwrap();
-        assert_eq!(auth, codebase_agent::ModelAuth::None);
+        assert_eq!(auth, clew::ModelAuth::None);
         let scope =
             manager
                 .memory
@@ -3163,7 +3158,7 @@ mod tests {
         let mut profile = template.models.profiles["strata"].clone();
         profile.model = "gemini-fixture".into();
         profile.protocol = "gemini_generate_content".into();
-        profile.reasoning = codebase_agent::ReasoningPolicy::ServiceDefault;
+        profile.reasoning = clew::ReasoningPolicy::ServiceDefault;
         save(&mut manager, None, adc.clone(), None, None, false).unwrap();
         manager
             .save_model(
@@ -3372,7 +3367,7 @@ mod tests {
                 id.into(),
                 crate::model_memory::Preference {
                     scope: id.into(),
-                    policy: codebase_agent::ReasoningPolicy::Off,
+                    policy: clew::ReasoningPolicy::Off,
                 },
             );
         }
@@ -3501,7 +3496,7 @@ mod tests {
                 id.into(),
                 crate::model_memory::Preference {
                     scope: id.into(),
-                    policy: codebase_agent::ReasoningPolicy::Off,
+                    policy: clew::ReasoningPolicy::Off,
                 },
             );
             manager.memory.catalogs.insert(
@@ -3568,7 +3563,7 @@ mod tests {
                 id.into(),
                 crate::model_memory::Preference {
                     scope: id.into(),
-                    policy: codebase_agent::ReasoningPolicy::Off,
+                    policy: clew::ReasoningPolicy::Off,
                 },
             );
         }
@@ -3604,8 +3599,8 @@ mod tests {
                 .is_empty()
         );
     }
-    fn test_text(text: impl Into<codebase_agent::i18n::Text>) -> String {
-        codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+    fn test_text(text: impl Into<clew::i18n::Text>) -> String {
+        clew::i18n::LocaleSnapshot::new("zh-Hans")
             .unwrap()
             .text(&text.into())
     }
@@ -3668,7 +3663,7 @@ mod tests {
         service.extra_body = serde_json::json!({});
         let profile = document.models.profiles.get_mut("deepseek").unwrap();
         profile.protocol = "responses".to_owned();
-        profile.reasoning = codebase_agent::ReasoningPolicy::ServiceDefault;
+        profile.reasoning = clew::ReasoningPolicy::ServiceDefault;
         fs::write(&fixture.path, serde_json::to_string(&document).unwrap()).unwrap();
         let store = ConfigStore::new(&fixture.path, Some(&fixture.directory)).unwrap();
         let snapshot = store.load().unwrap();
@@ -3680,7 +3675,7 @@ mod tests {
                 .resolve_choice(&ModelChoice {
                     profile: "deepseek".to_owned(),
                     version: manager.snapshot.version(),
-                    reasoning: codebase_agent::ReasoningPolicy::ServiceDefault,
+                    reasoning: clew::ReasoningPolicy::ServiceDefault,
                     new_thread: false
                 })
                 .is_err()
@@ -3723,7 +3718,7 @@ mod tests {
         manager.account_version = Some(manager.snapshot.version());
         manager.accounts.inject_login_result(
             "late-registration",
-            codebase_agent::siwc_auth::ConnectionStatus::Ready,
+            clew::siwc_auth::ConnectionStatus::Ready,
         );
         let mut changed = before.clone();
         changed
@@ -3746,7 +3741,7 @@ mod tests {
                 .any(|service| service.backend == crate::app_config::ServiceBackend::ChatgptSiwc)
         );
         assert!(
-            codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+            clew::i18n::LocaleSnapshot::new("zh-Hans")
                 .unwrap()
                 .text(&manager.accounts.view().message)
                 .contains("配置版本已变化")
@@ -3762,7 +3757,7 @@ mod tests {
         manager.account_version = Some(manager.snapshot.version());
         manager.accounts.inject_login_result(
             "identity-registration",
-            codebase_agent::siwc_auth::ConnectionStatus::IdentityOnly,
+            clew::siwc_auth::ConnectionStatus::IdentityOnly,
         );
         manager.collect_accounts();
         let after = manager.document().unwrap();
@@ -3779,7 +3774,7 @@ mod tests {
         assert!(manager.current_id.is_none());
         assert!(manager.background_catalogs.is_empty());
         assert!(
-            codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+            clew::i18n::LocaleSnapshot::new("zh-Hans")
                 .unwrap()
                 .text(&manager.accounts.view().message)
                 .contains("未授权")
@@ -3996,7 +3991,7 @@ mod tests {
             success_time
         );
         assert!(
-            codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+            clew::i18n::LocaleSnapshot::new("zh-Hans")
                 .unwrap()
                 .text(&manager.catalog_errors["deepseek"])
                 .contains("重复")
@@ -4193,7 +4188,7 @@ mod tests {
         );
         assert_eq!(manager.memory.catalogs["strata"].models[0].id, "old");
         assert!(
-            codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+            clew::i18n::LocaleSnapshot::new("zh-Hans")
                 .unwrap()
                 .text(&manager.catalog_errors["strata"])
                 .contains("过期")
@@ -4463,7 +4458,7 @@ mod tests {
         );
         assert!(!manager.memory.catalogs.contains_key("strata"));
         assert!(
-            codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+            clew::i18n::LocaleSnapshot::new("zh-Hans")
                 .unwrap()
                 .text(&manager.catalog_errors["strata"])
                 .contains("过期")
@@ -4508,7 +4503,7 @@ mod tests {
             assert!(manager.collect_catalog_with_credentials(&credentials));
             assert!(!manager.memory.catalogs.contains_key("strata"));
             assert!(
-                codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+                clew::i18n::LocaleSnapshot::new("zh-Hans")
                     .unwrap()
                     .text(&manager.catalog_errors["strata"])
                     .contains("不可用")
@@ -4613,7 +4608,7 @@ mod tests {
             .resolve_choice(&ModelChoice {
                 profile: unknown.id.clone(),
                 version: view.version.clone(),
-                reasoning: codebase_agent::ReasoningPolicy::Off,
+                reasoning: clew::ReasoningPolicy::Off,
                 new_thread: false,
             })
             .unwrap();
@@ -4623,7 +4618,7 @@ mod tests {
                 .resolve_choice(&ModelChoice {
                     profile: "deepseek".to_owned(),
                     version: view.version,
-                    reasoning: codebase_agent::ReasoningPolicy::Off,
+                    reasoning: clew::ReasoningPolicy::Off,
                     new_thread: false
                 })
                 .err()
@@ -4877,7 +4872,7 @@ mod tests {
             };
             let mut profile = document.models.profiles["deepseek"].clone();
             profile.protocol = "responses".into();
-            profile.reasoning = codebase_agent::ReasoningPolicy::ServiceDefault;
+            profile.reasoning = clew::ReasoningPolicy::ServiceDefault;
             document.models.services = BTreeMap::from([("deepseek".into(), service)]);
             document.models.profiles.clear();
             document.models.default_profile = None;
@@ -5112,31 +5107,25 @@ mod tests {
         manager.save_document(&document).unwrap();
         assert_eq!(
             manager.resolve_working("deepseek").unwrap().reasoning,
-            codebase_agent::ReasoningPolicy::ServiceDefault
+            clew::ReasoningPolicy::ServiceDefault
         );
         let view = manager.view_with_credentials(&FakeCredentials::default());
         let row = view.rows.iter().find(|row| row.id == "deepseek").unwrap();
         assert!(row.reasoning_available);
-        assert_eq!(
-            row.working_reasoning,
-            codebase_agent::ReasoningPolicy::ServiceDefault
-        );
+        assert_eq!(row.working_reasoning, clew::ReasoningPolicy::ServiceDefault);
         assert_eq!(
             manager.document().unwrap().models.profiles["deepseek"].reasoning,
-            codebase_agent::ReasoningPolicy::Off
+            clew::ReasoningPolicy::Off
         );
         let mut document = manager.document().unwrap();
         let profile = document.models.profiles.get_mut("deepseek").unwrap();
         profile.model = "unknown-openai-model".into();
-        profile.reasoning = codebase_agent::ReasoningPolicy::ServiceDefault;
+        profile.reasoning = clew::ReasoningPolicy::ServiceDefault;
         manager.save_document(&document).unwrap();
         let view = manager.view_with_credentials(&FakeCredentials::default());
         let row = view.rows.iter().find(|row| row.id == "deepseek").unwrap();
         assert!(row.reasoning_available);
-        assert_eq!(
-            row.working_reasoning,
-            codebase_agent::ReasoningPolicy::ServiceDefault
-        );
+        assert_eq!(row.working_reasoning, clew::ReasoningPolicy::ServiceDefault);
         assert!(view.capabilities["deepseek"].levels.is_empty());
     }
 
@@ -5181,7 +5170,7 @@ mod tests {
                 .collect();
             assert_eq!(profiles.len(), 2);
             assert!(profiles.iter().all(|p| p.protocol == "chat_completions"
-                && p.reasoning == codebase_agent::ReasoningPolicy::ServiceDefault));
+                && p.reasoning == clew::ReasoningPolicy::ServiceDefault));
         }
     }
 
@@ -5222,8 +5211,10 @@ mod tests {
             .filter(|p| p.service == "kimi")
             .collect();
         assert_eq!(profiles.len(), 3);
-        assert!(profiles.iter().all(|p| p.protocol == "responses"
-            && p.reasoning == codebase_agent::ReasoningPolicy::ServiceDefault));
+        assert!(
+            profiles.iter().all(|p| p.protocol == "responses"
+                && p.reasoning == clew::ReasoningPolicy::ServiceDefault)
+        );
     }
 
     #[test]
@@ -5265,10 +5256,7 @@ mod tests {
             .unwrap();
         assert_eq!(profile.model, "catalog-dynamic-text-model");
         assert_eq!(profile.protocol, "responses");
-        assert_eq!(
-            profile.reasoning,
-            codebase_agent::ReasoningPolicy::ServiceDefault
-        );
+        assert_eq!(profile.reasoning, clew::ReasoningPolicy::ServiceDefault);
         assert_eq!(
             after
                 .models
@@ -5349,7 +5337,7 @@ mod tests {
                     .find(|p| p.model == model)
                     .unwrap();
                 assert_eq!(profile.protocol, "responses");
-                assert_eq!(profile.reasoning, codebase_agent::ReasoningPolicy::Off);
+                assert_eq!(profile.reasoning, clew::ReasoningPolicy::Off);
                 let reported = crate::model_catalog::parse(&serde_json::json!({"data":[{
                     "id":model, "effort":{"supported_levels":["none","low","high"],"default_level":"high"}
                 }]})).unwrap();
@@ -5448,7 +5436,7 @@ mod tests {
             .find(|p| p.model == "deepseek-flash")
             .unwrap();
         assert_eq!(profile.protocol, "responses");
-        assert_eq!(profile.reasoning, codebase_agent::ReasoningPolicy::Off);
+        assert_eq!(profile.reasoning, clew::ReasoningPolicy::Off);
         assert_eq!(
             after
                 .models
@@ -5566,10 +5554,7 @@ mod tests {
         assert_eq!(added.protocol, "responses");
         assert_eq!(added.context_window_tokens, 1_047_576);
         assert_eq!(added.max_output_tokens, 8192);
-        assert_eq!(
-            added.reasoning,
-            codebase_agent::ReasoningPolicy::ServiceDefault
-        );
+        assert_eq!(added.reasoning, clew::ReasoningPolicy::ServiceDefault);
         let unknown = after
             .models
             .profiles
@@ -5577,10 +5562,7 @@ mod tests {
             .find(|p| p.model == "unknown-openai-model")
             .unwrap();
         assert_eq!(unknown.protocol, "responses");
-        assert_eq!(
-            unknown.reasoning,
-            codebase_agent::ReasoningPolicy::ServiceDefault
-        );
+        assert_eq!(unknown.reasoning, clew::ReasoningPolicy::ServiceDefault);
         assert_eq!(unknown.context_window_tokens, 262144);
         assert_eq!(
             crate::model_metadata::project(
@@ -5689,7 +5671,7 @@ mod tests {
         assert_eq!(defaults.compact_threshold_tokens, (262144 - 8192) * 4 / 5);
         assert_eq!(metadata.compact_threshold_tokens, (131072 - 8192) * 4 / 5);
         assert!(defaults.visible);
-        assert_eq!(defaults.reasoning, codebase_agent::ReasoningPolicy::Off);
+        assert_eq!(defaults.reasoning, clew::ReasoningPolicy::Off);
         assert!(manager.current_id.is_none());
         let bytes = fs::read(&fixture.path).unwrap();
         let invalid = crate::model_catalog::parse(&serde_json::json!({"data":[{"id":"invalid","context_length":1,"max_output_tokens":200}]})).unwrap();
@@ -5792,7 +5774,7 @@ mod tests {
         assert_eq!(result.revision, 42);
         assert!(!result.running);
         assert!(
-            codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+            clew::i18n::LocaleSnapshot::new("zh-Hans")
                 .unwrap()
                 .text(result.result.as_ref().unwrap())
                 .contains("通过"),
@@ -5886,7 +5868,7 @@ mod tests {
             manager.draft_probe_job = Some(DraftProbeJob {
                 span: tracing::Span::current(),
                 auth_service: service,
-                auth: codebase_agent::ModelAuth::Bearer("captured-key".to_owned()),
+                auth: clew::ModelAuth::Bearer("captured-key".to_owned()),
                 draft_secret: false,
                 revision: 99,
                 version: manager.snapshot.version(),
@@ -5910,7 +5892,7 @@ mod tests {
                     manager.save_document(&document).unwrap();
                     assert!(manager.collect_draft_probe_with_credentials(&credentials));
                     assert!(
-                        codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+                        clew::i18n::LocaleSnapshot::new("zh-Hans")
                             .unwrap()
                             .text(
                                 manager
@@ -5931,7 +5913,7 @@ mod tests {
                         .insert("probe-scope".to_owned(), "replacement-key".to_owned());
                     assert!(manager.collect_draft_probe_with_credentials(&credentials));
                     assert!(
-                        codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+                        clew::i18n::LocaleSnapshot::new("zh-Hans")
                             .unwrap()
                             .text(
                                 manager
@@ -6005,7 +5987,7 @@ mod tests {
                 .any(|p| p.model == "late-directory-model")
         );
         assert!(
-            codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+            clew::i18n::LocaleSnapshot::new("zh-Hans")
                 .unwrap()
                 .text(&manager.catalog_errors["deepseek"])
                 .contains("过期")
@@ -6057,7 +6039,7 @@ mod tests {
         assert_eq!(credentials.0.get(), 1);
         assert!(
             manager.draft_probe_job.as_ref().unwrap().auth
-                == codebase_agent::ModelAuth::Bearer("wire-key-1".to_owned())
+                == clew::ModelAuth::Bearer("wire-key-1".to_owned())
         );
         for _ in 0..100 {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -6067,7 +6049,7 @@ mod tests {
         }
         assert!(server.join().unwrap().contains("wire-key-1"));
         assert!(
-            codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+            clew::i18n::LocaleSnapshot::new("zh-Hans")
                 .unwrap()
                 .text(
                     manager
@@ -6250,14 +6232,14 @@ mod tests {
         service.auth = Authentication::LocalCredential {
             reference: "memory-ref".to_owned(),
         };
-        service.reasoning = Some(codebase_agent::ReasoningDeclaration {
-            dialect: codebase_agent::ReasoningDialect::Mimo,
+        service.reasoning = Some(clew::ReasoningDeclaration {
+            dialect: clew::ReasoningDialect::Mimo,
             supported_levels: Vec::new(),
         });
         manager.save_document(&document).unwrap();
         let config_bytes = fs::read(&fixture.path).unwrap();
         let mut model = manager.resolve("strata").unwrap();
-        model.reasoning = codebase_agent::ReasoningPolicy::Enabled { effort: None };
+        model.reasoning = clew::ReasoningPolicy::Enabled { effort: None };
         let snapshot =
             ModelSnapshot::prepare_with_credentials(model.clone(), &credentials).unwrap();
         manager.remember_selection(&snapshot);
@@ -6306,7 +6288,7 @@ mod tests {
         let failed = ModelChoice {
             profile: "strata".to_owned(),
             version: restarted.snapshot.version(),
-            reasoning: codebase_agent::ReasoningPolicy::Enabled {
+            reasoning: clew::ReasoningPolicy::Enabled {
                 effort: Some("high".to_owned()),
             },
             new_thread: false,
@@ -6399,7 +6381,7 @@ mod tests {
                 }
                 _ => {
                     changed.models.profiles.get_mut("strata").unwrap().reasoning =
-                        codebase_agent::ReasoningPolicy::ServiceDefault
+                        clew::ReasoningPolicy::ServiceDefault
                 }
             }
             if variant == 1 {
@@ -6474,7 +6456,7 @@ mod tests {
             "deepseek".into(),
             crate::model_memory::Preference {
                 scope: "scope".into(),
-                policy: codebase_agent::ReasoningPolicy::Off,
+                policy: clew::ReasoningPolicy::Off,
             },
         );
         manager.persist_memory();
@@ -6521,7 +6503,7 @@ mod tests {
             "strata".into(),
             crate::model_memory::Preference {
                 scope: "scope".into(),
-                policy: codebase_agent::ReasoningPolicy::Off,
+                policy: clew::ReasoningPolicy::Off,
             },
         );
         manager.memory.last_selection = Some(crate::model_memory::LastSelection {
@@ -6608,8 +6590,8 @@ mod tests {
             .services
             .get_mut("strata")
             .unwrap()
-            .reasoning = Some(codebase_agent::ReasoningDeclaration {
-            dialect: codebase_agent::ReasoningDialect::Mimo,
+            .reasoning = Some(clew::ReasoningDeclaration {
+            dialect: clew::ReasoningDialect::Mimo,
             supported_levels: Vec::new(),
         });
         manager.save_document(&document).unwrap();
@@ -6624,7 +6606,7 @@ mod tests {
         let choice = ModelChoice {
             profile: "strata".to_owned(),
             version: manager.snapshot.version(),
-            reasoning: codebase_agent::ReasoningPolicy::Enabled { effort: None },
+            reasoning: clew::ReasoningPolicy::Enabled { effort: None },
             new_thread: false,
         };
         let model = manager.resolve_choice(&choice).unwrap();
@@ -6679,7 +6661,7 @@ mod tests {
         document.models.profiles.get_mut("deepseek").unwrap().model = "deepseek-flash".to_owned();
         manager.save_document(&document).unwrap();
         let mut model = manager.resolve("deepseek").unwrap();
-        model.reasoning = codebase_agent::ReasoningPolicy::Enabled {
+        model.reasoning = clew::ReasoningPolicy::Enabled {
             effort: Some("high".to_owned()),
         };
         let snapshot = ModelSnapshot::prepare_with_credentials(model, &credentials).unwrap();
@@ -6761,9 +6743,7 @@ mod tests {
                 0 => {}
                 1 => token.cancel(),
                 2 => captured.endpoint.push_str("other"),
-                3 => {
-                    captured.auth = codebase_agent::ModelAuth::Bearer("changed-fake-key".to_owned())
-                }
+                3 => captured.auth = clew::ModelAuth::Bearer("changed-fake-key".to_owned()),
                 _ => {
                     configure_default(&mut manager, "strata").unwrap();
                 }
@@ -6818,7 +6798,7 @@ mod tests {
 
     #[test]
     fn global_permission_default_save_preserves_configuration_and_rejects_external_changes() {
-        use codebase_agent::approvals::ApprovalMode;
+        use clew::approvals::ApprovalMode;
         let fixture = Fixture::new(Some(include_str!("../config.example.json")));
         let mut manager = fixture.management();
         manager.set_current(Some("strata".to_owned()));
@@ -7187,7 +7167,7 @@ mod tests {
                 .resolve_choice(&ModelChoice {
                     profile: "strata-responses".to_owned(),
                     version,
-                    reasoning: codebase_agent::ReasoningPolicy::Off,
+                    reasoning: clew::ReasoningPolicy::Off,
                     new_thread: false,
                 })
                 .is_err()

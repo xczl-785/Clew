@@ -1,6 +1,6 @@
 # RestrictedExecutionSeatbelt
 
-CodebaseAgent's independent macOS Seatbelt backend, extracted from fixed Codex commit
+Clew's independent macOS Seatbelt backend, extracted from fixed Codex commit
 `013972416711fafcc05fee618d42d22d1a4e3c7c`. It depends on neither Codex nor MXC at build
 or runtime. Source and necessary changes are recorded in [SOURCES](SOURCES.md).
 
@@ -30,7 +30,7 @@ contract and acceptance record for the exact application-visible cleanup meaning
 
 ## Build and validation
 
-Run from the CodebaseAgent workspace:
+Run from the Clew workspace:
 
 ```sh
 cargo check --locked -p restricted-execution-seatbelt
@@ -42,7 +42,7 @@ using new temporary directories and controlled processes. A failing sandbox laun
 not an ignored success or permission to retry without sandboxing. Application installation remains
 owned by `scripts/dev-install.sh`; `.sbpl` assets are embedded at compile time.
 
-Current progress and remaining decisions belong to [CBA STATUS](../../docs/STATUS.md).
+Current progress and remaining decisions belong to [Clew STATUS](../../docs/STATUS.md).
 The extraction and platform-validation record is retained in
 [macOS sandbox delivery](../../docs/archive/2026-11-03-macos-sandbox-extraction.md);
 application-visible behavior belongs to the

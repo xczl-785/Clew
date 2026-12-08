@@ -40,7 +40,7 @@ export function GlobalRulesSettings() {
     setProblem("");
     setNotice(undefined);
     try {
-      const latest = await window.cba.globalRules();
+      const latest = await window.clew.globalRules();
       if (dirty && latest.path !== file.path) {
         // An old draft must never be attached to a different effective source.
         setOtherSource(latest);
@@ -68,7 +68,7 @@ export function GlobalRulesSettings() {
     setProblem("");
     setNotice(undefined);
     try {
-      const saved = await window.cba.saveGlobalRules(file.version, draft);
+      const saved = await window.clew.saveGlobalRules(file.version, draft);
       useFile(saved);
       setNotice(file.path === saved.path ? "saved" : "changed");
     } catch (error) {
@@ -106,9 +106,9 @@ export function GlobalRulesSettings() {
         );
       case "global_rules_protected":
         return t(
-          "此处只能编辑 CBA 用户目录中的普通规则文件，不能编辑链接或目录。",
-          "Only regular rule files in the CBA user directory can be edited here, not links or directories.",
-          "此處只能編輯 CBA 使用者目錄中的一般規則檔案，不能編輯連結或目錄。",
+          "此处只能编辑 Clew 用户目录中的普通规则文件，不能编辑链接或目录。",
+          "Only regular rule files in the Clew user directory can be edited here, not links or directories.",
+          "此處只能編輯 Clew 使用者目錄中的一般規則檔案，不能編輯連結或目錄。",
         );
       case "global_rules_write_failed":
       case "busy":
@@ -141,9 +141,9 @@ export function GlobalRulesSettings() {
         </h3>
         <p>
           {t(
-            "适用于本机 CBA 的所有项目，保存后从下一轮读取，不改变正在运行的一轮。",
-            "Applies to all CBA projects on this computer. Changes are read on the next turn, not during a running turn.",
-            "適用於本機 CBA 的所有專案，儲存後從下一輪讀取，不改變正在執行的一輪。",
+            "适用于本机 Clew 的所有项目，保存后从下一轮读取，不改变正在运行的一轮。",
+            "Applies to all Clew projects on this computer. Changes are read on the next turn, not during a running turn.",
+            "適用於本機 Clew 的所有專案，儲存後從下一輪讀取，不改變正在執行的一輪。",
           )}
         </p>
       </div>

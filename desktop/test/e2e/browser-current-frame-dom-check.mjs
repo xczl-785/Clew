@@ -16,7 +16,7 @@ new Function("module", "exports", outputFiles[0].text)(module, module.exports);
 const { runBrowserProgram } = module.exports;
 const browser = await chromium.launch({
   headless: true,
-  executablePath: process.env.CBA_QA_CHROMIUM_HEADLESS_SHELL,
+  executablePath: process.env.CLEW_QA_CHROMIUM_HEADLESS_SHELL,
 });
 const origin = "http://127.0.0.1:50887";
 try {

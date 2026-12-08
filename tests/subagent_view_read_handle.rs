@@ -1,5 +1,5 @@
-use codebase_agent::subagents::{SubagentRuntime, SubagentState};
-use codebase_agent::{
+use clew::subagents::{SubagentRuntime, SubagentState};
+use clew::{
     Agent, AgentLimits, JsonlThreadStore, Model, ModelError, ModelRequest, ModelResponse,
     NoCompactor, NoTools, RepositoryBinding, SessionIdentity, ThreadDisplayEntry, ThreadStoreError,
     ToolExecutionRuntime, TurnInput,
@@ -26,7 +26,7 @@ impl Model for GatedModel {
 async fn runtime_view_tracks_commits_without_owning_the_writer_or_starting_work() {
     let root = std::env::temp_dir().join(format!(
         "cba-child-view-{}",
-        codebase_agent::logging::new_operation_id()
+        clew::logging::new_operation_id()
     ));
     std::fs::create_dir_all(root.join("repo")).unwrap();
     let repository = RepositoryBinding::new(root.join("repo")).unwrap();

@@ -1,7 +1,7 @@
 //! UI delivery policy; the Agent remains the sole owner of conversation facts.
 use super::*;
 use crate::application_host::SteerPort;
-use codebase_agent::{SteerError, StepId, TurnId, TurnInput};
+use clew::{SteerError, StepId, TurnId, TurnInput};
 use pending_inputs::{PendingStatus, RetryInput};
 
 /// Client delivery bookkeeping. These identities are receipts and pending copies,
@@ -280,7 +280,7 @@ impl TuiState {
         if matches!(
             error,
             SteerError::ActiveTurnNotSteerable {
-                task_kind: codebase_agent::TaskKind::Compact
+                task_kind: clew::TaskKind::Compact
             }
         ) {
             // Retire the rejected pending copy before placing the same identity in Queue.
@@ -335,10 +335,7 @@ impl TuiState {
         )
     }
 
-    pub(super) fn finish_input_delivery(
-        &mut self,
-        result: &Result<codebase_agent::FinalAnswer, TurnError>,
-    ) {
+    pub(super) fn finish_input_delivery(&mut self, result: &Result<clew::FinalAnswer, TurnError>) {
         if result.is_err() {
             for item in self.delivery.pending_inputs.pending() {
                 if let Some(message) = item.display_message {
@@ -398,7 +395,7 @@ impl TuiState {
         }
     }
 
-    pub(super) fn fail_start_submission(&mut self, reason: impl Into<codebase_agent::i18n::Text>) {
+    pub(super) fn fail_start_submission(&mut self, reason: impl Into<clew::i18n::Text>) {
         for item in self.delivery.pending_inputs.pending() {
             if let Some(message) = item.display_message {
                 self.conversation
@@ -510,7 +507,7 @@ impl TuiState {
     }
 }
 
-fn steer_error_text(error: &SteerError) -> codebase_agent::i18n::Message {
+fn steer_error_text(error: &SteerError) -> clew::i18n::Message {
     match error {
         SteerError::NoActiveTurn => messages::pending_no_active_turn(),
         SteerError::ExpectedTurnMismatch { expected, actual } => {

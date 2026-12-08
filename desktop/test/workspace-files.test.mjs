@@ -18,8 +18,8 @@ import {
 } from "../src/main/workspace-files.ts";
 
 async function fixture(t) {
-  const base = process.env.CBA_QA_TMPDIR;
-  assert(base, "use an isolated CBA_QA_TMPDIR");
+  const base = process.env.CLEW_QA_TMPDIR;
+  assert(base, "use an isolated CLEW_QA_TMPDIR");
   const temp = await mkdtemp(join(base, "fs-"));
   t.after(() => rm(temp, { recursive: true, force: true }));
   const root = join(temp, "no-git");

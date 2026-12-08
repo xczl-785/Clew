@@ -451,9 +451,9 @@ mod unrestricted_tests {
             ],
             cwd: std::env::temp_dir().to_string_lossy().into_owned(),
             environment: Environment::Explicit(vec![
-                format!("CBA_FULL_CHILD={kind}"),
-                format!("CBA_FULL_TARGET={}", target.display()),
-                "CBA_FULL_EXPECT_ARG=space \"quote\" slash\\ emoji😀".into(),
+                format!("CLEW_FULL_CHILD={kind}"),
+                format!("CLEW_FULL_TARGET={}", target.display()),
+                "CLEW_FULL_EXPECT_ARG=space \"quote\" slash\\ emoji😀".into(),
             ]),
             filesystem: FileSystemPolicy::default(),
             network: NetworkMode::Allow,
@@ -462,15 +462,15 @@ mod unrestricted_tests {
 
     #[test]
     fn native_child() {
-        let Ok(kind) = std::env::var("CBA_FULL_CHILD") else {
+        let Ok(kind) = std::env::var("CLEW_FULL_CHILD") else {
             return;
         };
-        if let Ok(expected) = std::env::var("CBA_FULL_EXPECT_ARG") {
+        if let Ok(expected) = std::env::var("CLEW_FULL_EXPECT_ARG") {
             assert_eq!(std::env::args().last().unwrap(), expected);
         }
         if kind == "write" {
             std::fs::write(
-                std::env::var_os("CBA_FULL_TARGET").unwrap(),
+                std::env::var_os("CLEW_FULL_TARGET").unwrap(),
                 b"unrestricted",
             )
             .unwrap();
@@ -486,7 +486,7 @@ mod unrestricted_tests {
                     "--nocapture",
                 ])
                 .env_clear()
-                .env("CBA_FULL_CHILD", "sleep")
+                .env("CLEW_FULL_CHILD", "sleep")
                 .spawn()
                 .unwrap();
             println!("full-access-descendant={}", child.id());

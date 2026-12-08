@@ -341,7 +341,7 @@ impl ToolExecutionRuntime {
         );
         let (supervisor, events) = std::sync::mpsc::channel();
         std::thread::Builder::new()
-            .name("codebase-agent-tool-supervisor".to_owned())
+            .name("clew-tool-supervisor".to_owned())
             .spawn(move || supervise_workers(events))
             .expect("tool supervisor could not be started");
         Self {
@@ -628,7 +628,7 @@ impl ToolExecutionRuntime {
         let worker_span = span.clone();
         let started = std::time::Instant::now();
         let spawn = std::thread::Builder::new()
-            .name("codebase-agent-tool".to_owned())
+            .name("clew-tool".to_owned())
             .spawn(move || {
                 ready
                     .recv()

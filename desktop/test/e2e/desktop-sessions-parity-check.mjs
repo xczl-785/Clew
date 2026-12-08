@@ -14,12 +14,12 @@ const require = createRequire(import.meta.url);
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const cli = process.argv[process.argv.indexOf("--cli") + 1];
 assert(path.isAbsolute(cli));
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR || ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR || ""));
 const f = await newFixture(),
   stage = path.join(f.root, "app");
-const out = path.resolve(process.env.CBA_QA_TMPDIR, "d-evidence");
+const out = path.resolve(process.env.CLEW_QA_TMPDIR, "d-evidence");
 await mkdir(out, { recursive: true });
-const langPath = path.join(f.home, ".cba", "settings.json");
+const langPath = path.join(f.home, ".clew", "settings.json");
 await writeFile(
   langPath,
   JSON.stringify({ schema_version: 1, ui: { language: "zh-Hans" } }),
@@ -65,7 +65,7 @@ async function launch() {
   page = await app.firstWindow({ timeout: 18000 });
   page.setDefaultTimeout(12000);
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.waitForFunction(() => !!window.cba);
+  await page.waitForFunction(() => !!window.clew);
   confirmations = await observeConfirmations(app, {
     accept: () => acceptDelete,
   });
@@ -100,7 +100,7 @@ try {
   for (const dir of ["dist", "assets", "package.json"])
     await cp(path.join(root, dir), path.join(stage, dir), { recursive: true });
   await mkdir(path.join(stage, "resources/bin"), { recursive: true });
-  await cp(cli, path.join(stage, "resources/bin/codebase-agent"));
+  await cp(cli, path.join(stage, "resources/bin/clew"));
   const rawQuery = (q, env = f.env) =>
     JSON.parse(
       spawnSync(cli, ["desktop-data"], {
@@ -138,7 +138,7 @@ try {
     assert.equal(await readFile(langPath, "utf8"), invalid);
   }
   await writeFile(langPath, originalSettings);
-  const env = { ...f.env, CODEBASE_AGENT_LANG: "en" };
+  const env = { ...f.env, CLEW_LANG: "en" };
   const envState = rawQuery({ op: "language" }, env);
   assert.equal(envState.locale, "en");
   const immediate = rawQuery(
@@ -183,10 +183,10 @@ try {
   await screenshot("01-original-prompt-search");
   await page.keyboard.press("Escape");
   // Native archive presentation, irreversible action via main-owned confirmation.
-  const projects = await page.evaluate(() => window.cba.projects());
+  const projects = await page.evaluate(() => window.clew.projects());
   const p = projects.find((p) => p.path === f.repo);
   assert(p);
-  await page.evaluate(({ p, a }) => window.cba.archiveThread(p, a), {
+  await page.evaluate(({ p, a }) => window.clew.archiveThread(p, a), {
     p: p.id,
     a,
   });
@@ -220,7 +220,7 @@ try {
     .waitFor({ state: "hidden" });
   assert.equal(query({ op: "list", repo: f.repo }).threads[0].id, a);
   mark("restore still works and no permanent action on active list");
-  await page.evaluate(({ p, a }) => window.cba.archiveThread(p, a), {
+  await page.evaluate(({ p, a }) => window.clew.archiveThread(p, a), {
     p: p.id,
     a,
   });

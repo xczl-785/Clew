@@ -2,8 +2,8 @@
 //! An unauthenticated loopback Chat peer controls the disk edit boundary.
 use super::tests::{Fixture, http_answer, http_request};
 use super::*;
-use codebase_agent::project_instructions::GlobalInstructionSource;
-use codebase_agent::{Agent, AgentLimits, HistoryEntry, JsonlThreadStore};
+use clew::project_instructions::GlobalInstructionSource;
+use clew::{Agent, AgentLimits, HistoryEntry, JsonlThreadStore};
 use serde_json::Value;
 use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};

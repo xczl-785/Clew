@@ -75,7 +75,7 @@ fn configuration_poll_requests_redraw_only_on_a_change() {
     std::fs::write(&path, contents).unwrap();
     let store = crate::config_store::ConfigStore::new(&path, None).unwrap();
     let snapshot = store.load().unwrap();
-    let repository = codebase_agent::RepositoryBinding::new(root.join("repository")).unwrap();
+    let repository = clew::RepositoryBinding::new(root.join("repository")).unwrap();
     let managed = ManagedTuiContext {
         collaboration: None,
         catalog: ConversationCatalog::at(root.join("data"), repository).unwrap(),
@@ -122,9 +122,9 @@ async fn completed_empty_group_does_not_add_message_spacing() {
     impl Model for Answer {
         async fn sample(
             &mut self,
-            _: codebase_agent::ModelRequest,
-        ) -> Result<codebase_agent::ModelResponse, codebase_agent::ModelError> {
-            Ok(codebase_agent::ModelResponse::final_text("answer"))
+            _: clew::ModelRequest,
+        ) -> Result<clew::ModelResponse, clew::ModelError> {
+            Ok(clew::ModelResponse::final_text("answer"))
         }
     }
     let mut real = TuiState::new(tests::metadata());
@@ -132,8 +132,8 @@ async fn completed_empty_group_does_not_add_message_spacing() {
     let group = real.active_group.unwrap();
     let mut agent = Agent::new(
         Answer,
-        codebase_agent::AgentLimits::new(1, 1_000_000).unwrap(),
-        codebase_agent::SessionIdentity::new("thread", "session").unwrap(),
+        clew::AgentLimits::new(1, 1_000_000).unwrap(),
+        clew::SessionIdentity::new("thread", "session").unwrap(),
     );
     real.finish_turn(agent.run_turn("question").await);
     assert!(real.conversation.group(group).unwrap().nodes.is_empty());

@@ -1,4 +1,4 @@
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, CompactionError, Compactor, HistoryEntry, JsonlThreadStore, ModelRequest,
     ModelResponse, ProviderCallId, RepositoryBinding, SessionIdentity, ToolCallIntent,
     ToolExecutor, ToolJob, ToolResult,
@@ -57,7 +57,7 @@ impl Compactor for Summary {
         Ok("The tool completed its inspection.".into())
     }
 }
-fn states(history: &[HistoryEntry]) -> Vec<&codebase_agent::world_state::WorldStateUpdate> {
+fn states(history: &[HistoryEntry]) -> Vec<&clew::world_state::WorldStateUpdate> {
     history
         .iter()
         .filter_map(|e| match e {
@@ -69,7 +69,7 @@ fn states(history: &[HistoryEntry]) -> Vec<&codebase_agent::world_state::WorldSt
 
 #[test]
 fn equal_rule_counts_do_not_hide_changed_permission_paths_or_network_policy() {
-    use codebase_agent::permissions::{NetworkPermission, PermissionSettings};
+    use clew::permissions::{NetworkPermission, PermissionSettings};
     let case = Case::new();
     for directory in ["repo", "a", "b"] {
         std::fs::create_dir_all(case.0.join(directory)).unwrap();
@@ -84,7 +84,7 @@ fn equal_rule_counts_do_not_hide_changed_permission_paths_or_network_policy() {
         };
         let permissions = settings.resolve(repository.root(), &[]).unwrap();
         let summary = permissions.summary();
-        let registry = codebase_agent::ToolRegistry::new(repository.clone())
+        let registry = clew::ToolRegistry::new(repository.clone())
             .with_permissions(permissions)
             .unwrap();
         (summary, registry.world_state())
@@ -98,7 +98,7 @@ fn equal_rule_counts_do_not_hide_changed_permission_paths_or_network_policy() {
     let update = second.update_from(Some(&first)).unwrap();
     assert_eq!(
         update.changed,
-        vec![codebase_agent::world_state::WorldStateSectionId::Permissions]
+        vec![clew::world_state::WorldStateSectionId::Permissions]
     );
     let (_, allowed) = source("b", NetworkPermission::Allow);
     let update = allowed.update_from(Some(&second)).unwrap();
@@ -107,7 +107,7 @@ fn equal_rule_counts_do_not_hide_changed_permission_paths_or_network_policy() {
 
 #[tokio::test]
 async fn cancellation_after_preparation_does_not_accept_or_send_host_state() {
-    struct CancellingHost(codebase_agent::TurnCancellation);
+    struct CancellingHost(clew::TurnCancellation);
     impl ToolExecutor for CancellingHost {
         fn permission_context(&self) -> Option<String> {
             self.0.cancel();
@@ -117,7 +117,7 @@ async fn cancellation_after_preparation_does_not_accept_or_send_host_state() {
             panic!("no tools")
         }
     }
-    let token = codebase_agent::TurnCancellation::new();
+    let token = clew::TurnCancellation::new();
     let mut agent = Agent::with_tool_executor(
         ScriptedModel::respond_with("must not run"),
         CancellingHost(token.clone()),
@@ -126,7 +126,7 @@ async fn cancellation_after_preparation_does_not_accept_or_send_host_state() {
     );
     assert!(matches!(
         agent.run_turn_with_cancellation("question", &token).await,
-        Err(codebase_agent::TurnError::Cancelled)
+        Err(clew::TurnError::Cancelled)
     ));
     let (model, _, history) = agent.into_parts();
     assert!(model.received_requests().is_empty());
@@ -223,7 +223,7 @@ async fn administrative_compaction_preserves_state_and_reopen_appends_current_se
 
 #[tokio::test]
 async fn cancelled_first_preparation_does_not_freeze_next_turn_tool_prefix() {
-    use codebase_agent::{ToolSpec, TurnCancellation, TurnError};
+    use clew::{ToolSpec, TurnCancellation, TurnError};
     use std::sync::{Arc, Mutex};
 
     struct MutableToolCatalog {
@@ -240,8 +240,8 @@ async fn cancelled_first_preparation_does_not_freeze_next_turn_tool_prefix() {
             )]
         }
 
-        fn mcp_runtime_view(&self) -> Option<codebase_agent::mcp::McpRuntimeView> {
-            Some(Arc::new(|| codebase_agent::mcp::McpRuntimeStatus::Ready))
+        fn mcp_runtime_view(&self) -> Option<clew::mcp::McpRuntimeView> {
+            Some(Arc::new(|| clew::mcp::McpRuntimeStatus::Ready))
         }
 
         fn permission_context(&self) -> Option<String> {

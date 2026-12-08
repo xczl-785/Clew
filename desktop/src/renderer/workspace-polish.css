@@ -685,7 +685,7 @@
 }
 
 /* Transcript hierarchy follows the published Codex Desktop presentation.
- * CBA keeps its own shared reading width and accessible status semantics. */
+ * Clew keeps its own shared reading width and accessible status semantics. */
 .conversation .transcript .message.process {
   color: var(--text-muted);
   margin-block: 12px;

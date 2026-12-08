@@ -34,7 +34,7 @@ pub(super) fn title(root: &str, name: Option<&str>) -> String {
     let name = name
         .map(|name| safe_part(name, 48))
         .filter(|name| !name.is_empty());
-    format!("{project} · {}", name.as_deref().unwrap_or("CodebaseAgent"))
+    format!("{project} · {}", name.as_deref().unwrap_or("Clew"))
 }
 
 fn activity_title(root: &str, name: Option<&str>, activity: Activity, elapsed: Duration) -> String {
@@ -145,7 +145,7 @@ mod tests {
                     Activity::NeedsAction,
                     Duration::from_millis(millis)
                 ),
-                "[?] repo · CodebaseAgent"
+                "[?] repo · Clew"
             );
         }
         assert_eq!(
@@ -178,15 +178,12 @@ mod tests {
     }
     #[test]
     fn titles_use_project_and_optional_name_without_terminal_controls() {
-        assert_eq!(
-            title("D:/Program/CGraph-main/", None),
-            "CGraph-main · CodebaseAgent"
-        );
+        assert_eq!(title("D:/Program/CGraph-main/", None), "CGraph-main · Clew");
         assert_eq!(
             title("D:\\Program\\CGraph-main", Some("快捷键清理")),
             "CGraph-main · 快捷键清理"
         );
-        assert_eq!(title("repo", Some(" \n\t")), "repo · CodebaseAgent");
+        assert_eq!(title("repo", Some(" \n\t")), "repo · Clew");
         let value = title("repo", Some("task\x1b]2;bad\x07"));
         assert!(!value.chars().any(char::is_control));
         assert!(title("repo", Some(&"长".repeat(100))).chars().count() < 60);

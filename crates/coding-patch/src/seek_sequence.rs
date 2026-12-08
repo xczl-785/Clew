@@ -1,5 +1,5 @@
 // Copyright 2025 OpenAI. Licensed under Apache-2.0.
-// Modified for CodebaseAgent: synchronous injected I/O and std paths; see UPSTREAM.md.
+// Modified for Clew: synchronous injected I/O and std paths; see UPSTREAM.md.
 /// Attempt to find the sequence of `pattern` lines within `lines` beginning at or after `start`.
 /// Returns the starting index of the match or `None` if not found. Matches are attempted with
 /// decreasing strictness: exact match, then ignoring trailing whitespace, then ignoring leading

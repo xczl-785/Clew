@@ -13,7 +13,7 @@ use crate::{
     model_management::ModelManagement,
     model_memory::{Catalog, ModelMemory},
 };
-use codebase_agent::{
+use clew::{
     ConversationCatalog, ConversationCatalogError, JsonlThreadStore, ModelProtocol,
     ReasoningOptions, ReasoningPolicy, RepositoryBinding, ThreadDisplayEntry as Entry,
     ThreadDisplaySnapshot, ThreadPermissionStore, TurnCancellation, approvals::ApprovalMode,
@@ -80,7 +80,7 @@ enum Query {
     EditInput {
         repo: PathBuf,
         id: String,
-        anchor: Option<codebase_agent::EditInputAnchor>,
+        anchor: Option<clew::EditInputAnchor>,
     },
     EditReceipt {
         repo: PathBuf,
@@ -366,7 +366,7 @@ pub(crate) async fn run_mcp_login(root: Option<&LocalDataRoot>) -> ExitCode {
             root,
             &cancellation,
             |url| async move {
-                use codebase_agent::mcp::oauth::OAuthError;
+                use clew::mcp::oauth::OAuthError;
                 // This frame has a main-process-only consumer; it is never a
                 // desktop-data result, renderer IPC payload, argument or log.
                 let url = crate::mcp_auth::checked_browser_url(&url)?;
@@ -434,7 +434,7 @@ pub(crate) async fn run_chatgpt_login(root: Option<&LocalDataRoot>) -> ExitCode 
                 let mut reply = model_setup::inspect(root, repo)?;
                 // Account messages are fixed local copy; neither the authorization URL
                 // nor connection/token fields are included in this projection.
-                reply["accountNotice"] = json!(codebase_agent::i18n::LocaleSnapshot::new("en").unwrap().text(&view.message));
+                reply["accountNotice"] = json!(clew::i18n::LocaleSnapshot::new("en").unwrap().text(&view.message));
                 return Ok(reply);
             }
         }
@@ -475,16 +475,16 @@ fn write_reply(result: Reply) -> ExitCode {
         Err(code) => {
             let msg = match code {
                 "version_conflict" => "Settings changed. Reload before trying again.",
-                "global_rules_unreadable" => "The CBA global rules file could not be read.",
+                "global_rules_unreadable" => "The Clew global rules file could not be read.",
                 "global_rules_invalid" => {
-                    "CBA global rules must be valid UTF-8 text (at most 32 KiB, without NUL)."
+                    "Clew global rules must be valid UTF-8 text (at most 32 KiB, without NUL)."
                 }
                 "global_rules_protected" => {
-                    "The CBA global rules path is not a regular editable file."
+                    "The Clew global rules path is not a regular editable file."
                 }
-                "global_rules_write_failed" => "The CBA global rules file could not be saved.",
+                "global_rules_write_failed" => "The Clew global rules file could not be saved.",
                 "global_rules_saved_reload" => {
-                    "CBA saved the file but could not re-read the effective rules."
+                    "Clew saved the file but could not re-read the effective rules."
                 }
                 "thread_not_found" => "This thread is no longer available in the selected project.",
                 "thread_active" => {
@@ -505,14 +505,14 @@ fn write_reply(result: Reply) -> ExitCode {
                 "revision_limit" => {
                     "The number of catalog directories exceeds the revision probe limit."
                 }
-                "protected_path" => "The selected location is not a valid managed CBA path.",
+                "protected_path" => "The selected location is not a valid managed Clew path.",
                 "busy" => "Another process is saving configuration. Retry after it finishes.",
                 "invalid_model_setup" => "Check the model, provider, protocol and limits.",
                 "shared_service_confirmation" => {
                     "Other profiles use this service. Confirm its shared scope."
                 }
                 "protected_credential_unsupported" => {
-                    "This OS does not have a CBA protected credential store."
+                    "This OS does not have a Clew protected credential store."
                 }
                 "credential_storage" => "The protected credential could not be saved.",
                 "backup_unavailable" => "No valid configuration backup is available.",
@@ -573,9 +573,7 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             preference,
             version,
         } => {
-            use codebase_agent::application_settings::{
-                LanguageController, SettingsStore, system_language,
-            };
+            use clew::application_settings::{LanguageController, SettingsStore, system_language};
             let store = SettingsStore::new(root.path(), None);
             let baseline = store.load().map_err(|_| "language_settings_unavailable")?;
             if let Some(value) = preference.as_deref() {
@@ -585,13 +583,11 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
                 // save compares original bytes under its lock. Never overwrite
                 // a damaged/future or concurrently changed settings document.
                 store.save(&baseline, value).map_err(|e| match e {
-                    codebase_agent::application_settings::SettingsError::Conflict => {
-                        "version_conflict"
-                    }
+                    clew::application_settings::SettingsError::Conflict => "version_conflict",
                     _ => "language_settings_unavailable",
                 })?;
             }
-            let environment = std::env::var("CODEBASE_AGENT_LANG").ok();
+            let environment = std::env::var("CLEW_LANG").ok();
             let language = LanguageController::new(
                 Some(root),
                 preference.as_deref(),
@@ -736,9 +732,9 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
                     json!({"status":"committed","operationId":result.operation_id,"inputId":result.input_id,"sequence":result.sequence}),
                 ),
                 Ok(None) => Ok(json!({"status":"not_committed"})),
-                Err(
-                    codebase_agent::EditError::PendingTurn | codebase_agent::EditError::Storage,
-                ) => Ok(json!({"status":"unknown"})),
+                Err(clew::EditError::PendingTurn | clew::EditError::Storage) => {
+                    Ok(json!({"status":"unknown"}))
+                }
                 Err(error) => Err(error.code()),
             }
         }
@@ -935,9 +931,7 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             Some((Setting::Permission(mode), version)),
         ),
         Query::Settings { repo } => settings(root, Some(&repo), None),
-        Query::GlobalRules => Ok(json!(codebase_agent::project_instructions::editor::read(
-            root
-        )?)),
+        Query::GlobalRules => Ok(json!(clew::project_instructions::editor::read(root)?)),
         Query::SaveGlobalRules {
             version,
             content_base64,
@@ -947,7 +941,7 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
                 .decode(content_base64)
                 .map_err(|_| "global_rules_invalid")?;
             let content = std::str::from_utf8(&bytes).map_err(|_| "global_rules_invalid")?;
-            Ok(json!(codebase_agent::project_instructions::editor::save(
+            Ok(json!(clew::project_instructions::editor::save(
                 root, &version, content
             )?))
         }
@@ -1040,7 +1034,7 @@ fn project_file_candidates(
     query: &str,
     include_ignored: bool,
 ) -> Reply {
-    use codebase_agent::file_search::{FileSearchError, MAXIMUM_QUERY_CHARACTERS};
+    use clew::file_search::{FileSearchError, MAXIMUM_QUERY_CHARACTERS};
 
     if query.chars().count() > MAXIMUM_QUERY_CHARACTERS
         || query
@@ -1126,9 +1120,9 @@ enum ChildFeedbackResult {
 
 fn subagent_feedback(
     id: usize,
-    message: &codebase_agent::collaboration_input::CollaborationMessage,
+    message: &clew::collaboration_input::CollaborationMessage,
 ) -> Option<Value> {
-    use codebase_agent::collaboration_input::CollaborationKind;
+    use clew::collaboration_input::CollaborationKind;
     let raw = message.content.as_str();
     let (text, feedback) = match message.kind {
         CollaborationKind::Message => (clip(raw, MAX_VISIBLE_TEXT), Some("message")),
@@ -1647,7 +1641,7 @@ fn credential_statuses<'a>(
 }
 
 fn account_credential_status(root: &Path, registration: &str) -> CredentialStatus {
-    use codebase_agent::siwc_auth::{AuthErrorKind, ConnectionStatus, SiwcConnection};
+    use clew::siwc_auth::{AuthErrorKind, ConnectionStatus, SiwcConnection};
     match SiwcConnection::stored_status(root, registration) {
         Ok(ConnectionStatus::Ready) => CredentialStatus::SiwcReady,
         Ok(ConnectionStatus::SignedOut) => CredentialStatus::SiwcSignedOut,
@@ -1781,9 +1775,7 @@ fn view_profiles(
 #[cfg(test)]
 mod subagent_feedback_tests {
     use super::*;
-    use codebase_agent::collaboration_input::{
-        CollaborationKind, CollaborationMessage, CollaborationSource,
-    };
+    use clew::collaboration_input::{CollaborationKind, CollaborationMessage, CollaborationSource};
 
     fn entry(kind: CollaborationKind, content: &str) -> Entry {
         Entry::CollaborationMessage(CollaborationMessage {
@@ -1863,7 +1855,7 @@ mod subagent_feedback_tests {
 #[cfg(test)]
 mod reasoning_tests {
     use super::*;
-    use codebase_agent::ModelAuth;
+    use clew::ModelAuth;
 
     #[test]
     fn native_google_all_levels_withdrawn_still_offers_explicit_service_default() {
@@ -2199,7 +2191,7 @@ mod reasoning_tests {
 #[cfg(test)]
 mod user_image_metadata_tests {
     use super::*;
-    use codebase_agent::user_image::ImageAttachmentRef;
+    use clew::user_image::ImageAttachmentRef;
 
     #[test]
     fn history_image_projection_is_only_small_owned_metadata() {
@@ -2589,7 +2581,7 @@ mod archived_title_tests {
 
     #[tokio::test]
     async fn unknown_or_unreadable_archives_and_other_roots_do_not_become_rows() {
-        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        use clew::subagent_context::{ForkHistory, SubagentOrigin};
         let f = Fixture::new();
         let known = f.thread("known", Some("Known display title"), None, true, 2500);
         let part = known.parent().unwrap();

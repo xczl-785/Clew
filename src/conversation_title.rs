@@ -1,23 +1,23 @@
 //! Display metadata only: isolated model requests never enter research History.
-use codebase_agent::{
+use clew::{
     ConversationCatalog, HistoryEntry, Model, ModelRequest, ModelResponse, ProductionModel,
     ProductionModelConfig,
 };
 use std::path::PathBuf;
 use std::time::Duration;
 
-pub(crate) fn eligible(view: Option<&codebase_agent::RestoredSessionView>) -> bool {
+pub(crate) fn eligible(view: Option<&clew::RestoredSessionView>) -> bool {
     view.is_none_or(|view| {
-        let mut task_kind = codebase_agent::TaskKind::Regular;
+        let mut task_kind = clew::TaskKind::Regular;
         !view.conversation.iter().any(|entry| match entry {
-            codebase_agent::RestoredConversationEntry::TurnStarted {
+            clew::RestoredConversationEntry::TurnStarted {
                 task_kind: kind, ..
             } => {
                 task_kind = *kind;
                 false
             }
-            codebase_agent::RestoredConversationEntry::TurnCompleted { .. } => {
-                task_kind == codebase_agent::TaskKind::Regular
+            clew::RestoredConversationEntry::TurnCompleted { .. } => {
+                task_kind == clew::TaskKind::Regular
             }
             _ => false,
         })
@@ -135,7 +135,7 @@ impl TitleTasks {
         // Bounded across rapidly created conversations. Skipping auxiliary work
         // never prevents submission of the user's next task.
         if self.pending.len() >= 4 {
-            tracing::info!(target: "codebase_agent::conversation_title", outcome = "busy", "automatic title skipped");
+            tracing::info!(target: "clew::conversation_title", outcome = "busy", "automatic title skipped");
             return;
         }
         let thread_id = thread_id.to_owned();
@@ -151,18 +151,18 @@ impl TitleTasks {
                 Ok(Ok(true)) => {},
                 Ok(Ok(false)) => return,
                 _ => {
-                    tracing::warn!(target: "codebase_agent::conversation_title", outcome = "claim_failed", "automatic title unavailable");
+                    tracing::warn!(target: "clew::conversation_title", outcome = "claim_failed", "automatic title unavailable");
                     return;
                 }
             }
             let mut model = ProductionModel::new(config);
             let Some(title) = generate(&mut model, &thread_id, &question, &answer, Duration::from_secs(30)).await else {
-                tracing::info!(target: "codebase_agent::conversation_title", outcome = "generation_failed", "automatic title kept local fallback");
+                tracing::info!(target: "clew::conversation_title", outcome = "generation_failed", "automatic title kept local fallback");
                 return;
             };
             let outcome = tokio::task::spawn_blocking(move || catalog.finish_generated_title(&path, &request, &title)).await;
             let outcome = match outcome { Ok(Ok(true)) => "saved", Ok(Ok(false)) => "superseded", _ => "not_saved" };
-            tracing::info!(target: "codebase_agent::conversation_title", outcome, "automatic title completed");
+            tracing::info!(target: "clew::conversation_title", outcome, "automatic title completed");
         }));
     }
 }
@@ -178,13 +178,13 @@ impl Drop for TitleTasks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use codebase_agent::HistoryEntry;
+    use clew::HistoryEntry;
     struct Reply(ModelResponse);
     impl Model for Reply {
         async fn sample(
             &mut self,
             request: ModelRequest,
-        ) -> Result<ModelResponse, codebase_agent::ModelError> {
+        ) -> Result<ModelResponse, clew::ModelError> {
             assert_eq!(request.conversation_thread_id(), Some("thread"));
             assert!(request.tools().is_empty());
             assert_eq!(request.history().len(), 1);
@@ -240,10 +240,7 @@ mod tests {
     async fn slow_generation_times_out() {
         struct Slow;
         impl Model for Slow {
-            async fn sample(
-                &mut self,
-                _: ModelRequest,
-            ) -> Result<ModelResponse, codebase_agent::ModelError> {
+            async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, clew::ModelError> {
                 std::future::pending().await
             }
         }
@@ -262,7 +259,7 @@ mod tests {
 
     #[test]
     fn only_a_previously_successful_turn_prevents_the_first_automatic_attempt() {
-        use codebase_agent::{RestoredConversationEntry as Entry, RestoredSessionView};
+        use clew::{RestoredConversationEntry as Entry, RestoredSessionView};
         assert!(eligible(None));
         let mut view = RestoredSessionView {
             usage: Default::default(),
@@ -278,7 +275,7 @@ mod tests {
 
     #[test]
     fn completed_compaction_preserves_the_first_regular_title_attempt() {
-        use codebase_agent::{RestoredConversationEntry as Entry, RestoredSessionView, TaskKind};
+        use clew::{RestoredConversationEntry as Entry, RestoredSessionView, TaskKind};
         let mut view = RestoredSessionView {
             usage: Default::default(),
             history_entries: 0,
@@ -325,10 +322,10 @@ mod tests {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
-        let config = codebase_agent::ConfiguredModelConfig::new(
+        let config = clew::ConfiguredModelConfig::new(
             "fake-title-model",
             format!("http://{}/v1", listener.local_addr().unwrap()),
-            codebase_agent::ModelAuth::None,
+            clew::ModelAuth::None,
             Duration::from_secs(2),
             Duration::from_secs(3),
             512,
@@ -409,7 +406,7 @@ mod tests {
         std::fs::create_dir_all(&repository_path).unwrap();
         let catalog = ConversationCatalog::at(
             root.join("data"),
-            codebase_agent::RepositoryBinding::new(repository_path).unwrap(),
+            clew::RepositoryBinding::new(repository_path).unwrap(),
         )
         .unwrap();
         for reset in [false, true] {

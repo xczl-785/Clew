@@ -1,4 +1,4 @@
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, DownshiftSource, HistoryEntry, JsonlThreadStore, Model, ModelCompactor,
     ModelError, ModelErrorKind, ModelRequest, ModelResponse, ModelSample, PreparedTurn,
     ProviderCallId, RepositoryBinding, ScriptedTool, SessionIdentity, TokenContextPolicy,
@@ -102,8 +102,8 @@ fn limits(capacity: u64) -> AgentLimits {
         .unwrap()
         .with_token_context(TokenContextPolicy::new(capacity + 128, 128, capacity * 4 / 5).unwrap())
 }
-fn usage(service: &str) -> codebase_agent::usage::UsageModelIdentity {
-    codebase_agent::usage::UsageModelIdentity {
+fn usage(service: &str) -> clew::usage::UsageModelIdentity {
+    clew::usage::UsageModelIdentity {
         service: service.into(),
         model: format!("{service}-model"),
     }
@@ -118,14 +118,14 @@ async fn fixture(
     queue_collaboration: bool,
     borderline: bool,
 ) {
-    let collab = codebase_agent::collaboration_input::CollaborationMessage {
+    let collab = clew::collaboration_input::CollaborationMessage {
         id: "edge-original".into(),
-        source: codebase_agent::collaboration_input::CollaborationSource {
+        source: clew::collaboration_input::CollaborationSource {
             thread_id: "child".into(),
             session_id: "child-session".into(),
             turn_id: None,
         },
-        kind: codebase_agent::collaboration_input::CollaborationKind::Message,
+        kind: clew::collaboration_input::CollaborationKind::Message,
         content: "same text as an original human input".into(),
         trigger_ids: vec![],
     };
@@ -147,18 +147,18 @@ async fn fixture(
         borderline,
     };
     let mut starts = 0;
-    let prior_identity = |service: &str, input_capacity| codebase_agent::SampledModelContext {
-        model: codebase_agent::subagent_catalog::SavedModelIdentity {
+    let prior_identity = |service: &str, input_capacity| clew::SampledModelContext {
+        model: clew::subagent_catalog::SavedModelIdentity {
             profile_name: service.into(),
             service_id: service.into(),
             model: format!("{service}-model"),
-            protocol: codebase_agent::ModelProtocol::ChatCompletions,
-            reasoning: codebase_agent::ReasoningPolicy::ServiceDefault,
+            protocol: clew::ModelProtocol::ChatCompletions,
+            reasoning: clew::ReasoningPolicy::ServiceDefault,
         },
         input_capacity,
     };
     let old_summary = model(Role::OldSummary);
-    let resolve = move |previous: &codebase_agent::SampledModelContext, _| {
+    let resolve = move |previous: &clew::SampledModelContext, _| {
         assert_eq!(previous, &prior_identity("old", 32_768));
         source_capacity.map(|input_capacity| DownshiftSource {
             model: old_summary.clone(),
@@ -219,12 +219,12 @@ async fn fixture(
         .unwrap();
     }
     if queue_collaboration {
-        let inbox = codebase_agent::collaboration_input::CollaborationInbox::default();
+        let inbox = clew::collaboration_input::CollaborationInbox::default();
         inbox.send(collab.clone()).unwrap();
         agent = agent.with_collaboration_inbox(inbox);
     }
 
-    let cancellation = codebase_agent::TurnCancellation::new();
+    let cancellation = clew::TurnCancellation::new();
     if cancel {
         let c = cancellation.clone();
         let calls = calls.clone();
@@ -474,7 +474,7 @@ async fn fixture(
         );
         drop(observed);
         recovery
-            .run_compaction(&codebase_agent::TurnCancellation::new())
+            .run_compaction(&clew::TurnCancellation::new())
             .await
             .unwrap();
         drop(recovery);

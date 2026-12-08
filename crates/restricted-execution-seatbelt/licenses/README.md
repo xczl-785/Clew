@@ -27,7 +27,7 @@ artifacts from the exact cached packages, including every Unicode license requir
 SPDX expressions. No source code, tokens, runtime configuration, AppleDouble `._*` files, or
 irrelevant test-fixture licenses are included.
 
-To refresh, run the recorded metadata command from the CodebaseAgent root after finalizing the
+To refresh, run the recorded metadata command from the Clew root after finalizing the
 lockfile, identify the root package's resolve node and recursively traverse `deps[].pkg`, then
 collect package-level attribution from each resolved package's `manifest_path` directory. Check
 all preserved hashes and re-run the target graph boundary check before replacing these records.

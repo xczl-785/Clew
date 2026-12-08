@@ -9,7 +9,7 @@ fn child(case: &str) -> Output {
             "--ignored",
             "--nocapture",
         ])
-        .env("CBA_RUNTIME_TEST_CASE", case)
+        .env("CLEW_RUNTIME_TEST_CASE", case)
         .env("RUST_MIN_STACK", "1048576")
         .output()
         .unwrap()
@@ -39,7 +39,7 @@ fn runtime_resumes_panic_after_unwinding_application_resources() {
 #[test]
 #[ignore = "subprocess entry for runtime tests"]
 fn runtime_child() {
-    let case = std::env::var("CBA_RUNTIME_TEST_CASE").unwrap();
+    let case = std::env::var("CLEW_RUNTIME_TEST_CASE").unwrap();
     let code = run(move || {
         // The factory itself must run on the sized thread, before constructing F.
         assert_eq!(std::thread::current().name(), Some("cba-main"));
@@ -74,7 +74,7 @@ fn runtime_child() {
         }
     });
     // Return the application's actual code, rather than libtest's success code.
-    let expected = if std::env::var("CBA_RUNTIME_TEST_CASE").as_deref() == Ok("failure") {
+    let expected = if std::env::var("CLEW_RUNTIME_TEST_CASE").as_deref() == Ok("failure") {
         ExitCode::from(42)
     } else {
         ExitCode::SUCCESS

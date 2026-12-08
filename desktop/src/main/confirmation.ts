@@ -39,10 +39,10 @@ export async function askConfirmation(
     autoHideMenuBar: true,
     title:
       copy.locale === "en"
-        ? "CBA Desktop · Confirm action"
+        ? "Clew Desktop · Confirm action"
         : copy.locale === "zh-Hant"
-          ? "CBA Desktop · 確認操作"
-          : "CBA Desktop · 确认操作",
+          ? "Clew Desktop · 確認操作"
+          : "Clew Desktop · 确认操作",
     webPreferences: {
       preload: path.join(__dirname, "confirmation-preload.cjs"),
       partition: "cba-confirmation",

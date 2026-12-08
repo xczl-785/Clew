@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 const root = process.env.PROOF_DIR,
-  bin = process.env.CBA_BIN,
+  bin = process.env.CLEW_BIN,
   mode = process.env.COMPLETION_MODE || "resume";
 assert(path.isAbsolute(root));
 assert(path.isAbsolute(bin));
@@ -140,7 +140,7 @@ const env = {
   USERPROFILE: home,
   LOCALAPPDATA: home,
   XDG_DATA_HOME: home,
-  CODEBASE_AGENT_LANG: "en",
+  CLEW_LANG: "en",
   NO_PROXY: "127.0.0.1",
 };
 async function open() {
@@ -232,7 +232,7 @@ await page.exposeFunction("commandBridge", async (method, args) => {
   if (method === "interrupt") return p.request("interrupt", { turn: args[1] });
 });
 await page.addInitScript(() => {
-  window.cba = {
+  window.clew = {
     projects: async () => [
       { id: "fixture", name: "Command fixture", path: "/isolated" },
     ],

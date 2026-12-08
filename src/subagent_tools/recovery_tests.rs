@@ -1,8 +1,6 @@
 use super::tests::{Fixture, http_answer, http_request};
 use super::*;
-use codebase_agent::{
-    Agent, AgentLimits, HistoryEntry, ModelResponse, ProviderCallId, ToolCallIntent,
-};
+use clew::{Agent, AgentLimits, HistoryEntry, ModelResponse, ProviderCallId, ToolCallIntent};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -53,9 +51,7 @@ fn success(result: &ToolResult) -> Value {
 
 #[test]
 fn instruction_truncation_sources_are_bounded_and_preserve_order() {
-    use codebase_agent::project_instructions::{
-        InstructionDocument, InstructionScope, InstructionSnapshot,
-    };
+    use clew::project_instructions::{InstructionDocument, InstructionScope, InstructionSnapshot};
     struct SnapshotTools(InstructionSnapshot);
     impl ToolExecutor for SnapshotTools {
         fn project_instructions(&self) -> Option<&InstructionSnapshot> {
@@ -180,14 +176,14 @@ async fn recovery_preserves_effective_reasoning_instead_of_profile_default() {
         settings
             .resolve_model_with_reasoning(
                 "strata",
-                &codebase_agent::ReasoningPolicy::Enabled {
+                &clew::ReasoningPolicy::Enabled {
                     effort: Some("unsupported".into())
                 }
             )
             .is_err()
     );
     let mut effective = settings.resolve_model(Some("strata")).unwrap();
-    effective.reasoning = codebase_agent::ReasoningPolicy::Enabled {
+    effective.reasoning = clew::ReasoningPolicy::Enabled {
         effort: Some("high".into()),
     };
     let snapshot = ModelSnapshot::prepare(effective).unwrap();

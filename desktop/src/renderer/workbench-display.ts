@@ -86,8 +86,8 @@ export function useWorkbenchDisplay(projection: Projection) {
   const appearance = async (
     notice?: DesktopDisplayNotice,
   ): Promise<WorkbenchWindowPresentation> =>
-    window.cba.workbenchWindowPresentation
-      ? window.cba.workbenchWindowPresentation().catch(() => "hidden")
+    window.clew.workbenchWindowPresentation
+      ? window.clew.workbenchWindowPresentation().catch(() => "hidden")
       : notice?.windowVisible
         ? "visible"
         : "hidden";
@@ -141,7 +141,7 @@ export function useWorkbenchDisplay(projection: Projection) {
     // Native restore is authoritative even when document.visibilityState
     // does not change. A later visible document can finish that handoff.
     const attempt = () => void resume();
-    const off = window.cba.onWorkbenchRestored?.(attempt);
+    const off = window.clew.onWorkbenchRestored?.(attempt);
     document.addEventListener("visibilitychange", attempt);
     return () => {
       off?.();

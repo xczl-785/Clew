@@ -1,9 +1,9 @@
-use codebase_agent::TaskKind;
-use codebase_agent::{
+use clew::TaskKind;
+use clew::{
     Agent, AgentLimits, HistoryEntry, ModelResponse, ProviderCallId, SessionIdentity,
     ToolCallIntent, ToolExecutor, ToolJob, ToolResult, TurnCancellation, TurnInput,
 };
-use codebase_agent::{
+use clew::{
     Model, ModelError, ModelRequest, ObservationDeliveryError, RunObservation, RunObserver,
     SteerError, TurnInputHandle,
 };
@@ -273,16 +273,16 @@ async fn accepted_extremely_late_input_is_recorded_without_claiming_model_consum
         .filter(|record| {
             matches!(
                 record.event(),
-                codebase_agent::TraceEvent::TurnCompleted
-                    | codebase_agent::TraceEvent::TurnCancelled
-                    | codebase_agent::TraceEvent::TurnFailed { .. }
+                clew::TraceEvent::TurnCompleted
+                    | clew::TraceEvent::TurnCancelled
+                    | clew::TraceEvent::TurnFailed { .. }
             )
         })
         .collect::<Vec<_>>();
     assert_eq!(terminal.len(), 1);
     assert!(matches!(
         terminal[0].event(),
-        codebase_agent::TraceEvent::TurnCompleted
+        clew::TraceEvent::TurnCompleted
     ));
     assert_eq!(handle.active_task_kind(), None);
     let (model, _, history) = agent.into_parts();
@@ -299,10 +299,7 @@ struct SteerDuringRetry(TurnInputHandle);
 impl RunObserver for SteerDuringRetry {
     fn observe(&mut self, event: &RunObservation) -> Result<(), ObservationDeliveryError> {
         if let RunObservation::Trace(record) = event
-            && matches!(
-                record.event(),
-                codebase_agent::TraceEvent::ModelRetryScheduled { .. }
-            )
+            && matches!(record.event(), clew::TraceEvent::ModelRetryScheduled { .. })
         {
             self.0
                 .steer(record.turn_id(), input("retry-s", "later input"))
@@ -316,10 +313,7 @@ impl RunObserver for SteerDuringRetry {
 async fn input_during_retry_does_not_change_the_in_flight_step_snapshot() {
     let mut agent = Agent::new(
         ScriptedModel::from_results([
-            Err(ModelError::new(
-                codebase_agent::ModelErrorKind::RateLimited,
-                "retry",
-            )),
+            Err(ModelError::new(clew::ModelErrorKind::RateLimited, "retry")),
             Ok(ModelResponse::final_text("first")),
             Ok(ModelResponse::final_text("second")),
         ]),
@@ -327,12 +321,9 @@ async fn input_during_retry_does_not_change_the_in_flight_step_snapshot() {
         SessionIdentity::new("thread", "session").unwrap(),
     )
     .with_model_request_timing(
-        codebase_agent::ModelRequestTiming::new(Duration::from_secs(2), Duration::from_secs(10))
-            .unwrap(),
+        clew::ModelRequestTiming::new(Duration::from_secs(2), Duration::from_secs(10)).unwrap(),
     )
-    .with_model_retry_policy(
-        codebase_agent::ModelRetryPolicy::new(2, Duration::from_secs(1)).unwrap(),
-    )
+    .with_model_retry_policy(clew::ModelRetryPolicy::new(2, Duration::from_secs(1)).unwrap())
     .unwrap();
     let handle = agent.turn_input_handle();
     agent = agent.with_run_observer(SteerDuringRetry(handle));
@@ -359,7 +350,7 @@ impl RunObserver for SteerBeforeCompaction {
         if let RunObservation::Trace(record) = event
             && matches!(
                 record.event(),
-                codebase_agent::TraceEvent::ModelReturnedToolCalls { .. }
+                clew::TraceEvent::ModelReturnedToolCalls { .. }
             )
         {
             self.0
@@ -371,11 +362,8 @@ impl RunObserver for SteerBeforeCompaction {
 }
 
 struct SteerDuringCompaction(TurnInputHandle);
-impl codebase_agent::Compactor for SteerDuringCompaction {
-    async fn compact(
-        &mut self,
-        _: &ModelRequest,
-    ) -> Result<String, codebase_agent::CompactionError> {
+impl clew::Compactor for SteerDuringCompaction {
+    async fn compact(&mut self, _: &ModelRequest) -> Result<String, clew::CompactionError> {
         let turn = self.0.active_turn_id().unwrap();
         self.0.steer(turn, input("during", PAUSE)).unwrap();
         Ok("summary".to_owned())
@@ -398,9 +386,9 @@ async fn assert_steer_survives_compaction(expect_window: bool) {
         std::env::temp_dir().join(format!("steer-compaction-{}-{unique}", std::process::id()));
     let repository = root.join("repository");
     std::fs::create_dir_all(&repository).unwrap();
-    let binding = codebase_agent::RepositoryBinding::new(repository).unwrap();
+    let binding = clew::RepositoryBinding::new(repository).unwrap();
     let log = root.join("thread.jsonl");
-    let store = codebase_agent::JsonlThreadStore::create(&log, "thread", &binding).unwrap();
+    let store = clew::JsonlThreadStore::create(&log, "thread", &binding).unwrap();
     let mut replies = Vec::new();
     if expect_window {
         replies.push(ModelResponse::final_text("older reference ".repeat(2200)));
@@ -416,7 +404,7 @@ async fn assert_steer_survives_compaction(expect_window: bool) {
     ]);
     let agent = Agent::with_tool_executor(
         ScriptedModel::from_responses(replies),
-        codebase_agent::ScriptedTool::respond_with(ToolResult::success("evidence ".repeat(100))),
+        clew::ScriptedTool::respond_with(ToolResult::success("evidence ".repeat(100))),
         AgentLimits::new(1, 1_000_000).unwrap(),
         SessionIdentity::new("thread", "session").unwrap(),
     );
@@ -470,7 +458,7 @@ async fn assert_steer_survives_compaction(expect_window: bool) {
         },
         "same text with distinct submissions is not deduplicated"
     );
-    let restored = codebase_agent::JsonlThreadStore::open(&log).unwrap();
+    let restored = clew::JsonlThreadStore::open(&log).unwrap();
     assert_eq!(restored.restored_history().entries(), hot.entries());
     let records: Vec<serde_json::Value> = std::fs::read_to_string(&log)
         .unwrap()
@@ -495,7 +483,7 @@ async fn assert_steer_survives_compaction(expect_window: bool) {
             .display_history()
             .iter()
             .filter(|entry| matches!(entry,
-            codebase_agent::ThreadDisplayEntry::UserMessage(text) if text == PAUSE))
+            clew::ThreadDisplayEntry::UserMessage(text) if text == PAUSE))
             .count(),
         2
     );

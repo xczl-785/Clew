@@ -854,7 +854,7 @@ test("UI drafts and selected roots persist independently of agent data, rejected
     assert.deepEqual(await readFile(store.file), before);
     const next = new DesktopStore(dir);
     await next.load();
-    // CBA thread headers and the desktop file picker may spell one root differently.
+    // Clew thread headers and the desktop file picker may spell one root differently.
     next.discover(
       process.platform === "win32"
         ? path.toNamespacedPath(project.path)

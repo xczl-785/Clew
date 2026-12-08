@@ -1,4 +1,4 @@
-// Real CBA settings renderer in a headless Chromium shell. The Electron
+// Real Clew settings renderer in a headless Chromium shell. The Electron
 // window, native dialogs and OS credential store are deliberately not loaded.
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -48,8 +48,8 @@ let refreshCount = 0;
 assert.equal(outputFiles.length, 2);
 const browser = await chromium.launch({
   headless: true,
-  ...(process.env.CBA_QA_CHROMIUM_HEADLESS_SHELL
-    ? { executablePath: process.env.CBA_QA_CHROMIUM_HEADLESS_SHELL }
+  ...(process.env.CLEW_QA_CHROMIUM_HEADLESS_SHELL
+    ? { executablePath: process.env.CLEW_QA_CHROMIUM_HEADLESS_SHELL }
     : {}),
   args: ["--disable-background-networking"],
 });
@@ -142,7 +142,7 @@ try {
     return state;
   });
   await page.addInitScript(() => {
-    window.cba = {
+    window.clew = {
       desktopSources: async () => [],
       modelSettings: () => window.testSettings(),
       modelServiceAction: (_project, version, params) =>

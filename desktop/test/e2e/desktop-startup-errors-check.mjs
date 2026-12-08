@@ -7,16 +7,16 @@ import { _electron } from "playwright-core";
 import { newFixture, nextQuestion, receipt } from "./fixture.mjs";
 import { deadline, peer } from "./sidecar-check.mjs";
 
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 // Deliberately put a harmless credential-like word in real error paths.
-const staging = path.join(process.env.CBA_QA_TMPDIR, "api-key-diagnostic");
+const staging = path.join(process.env.CLEW_QA_TMPDIR, "api-key-diagnostic");
 await mkdir(staging, { recursive: true });
-process.env.CBA_QA_TMPDIR = staging;
+process.env.CLEW_QA_TMPDIR = staging;
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
 const bin = path.join(
   desktop,
   "resources/bin",
-  process.platform === "win32" ? "codebase-agent.exe" : "codebase-agent",
+  process.platform === "win32" ? "clew.exe" : "clew",
 );
 const f = await newFixture();
 const children = [];
@@ -25,7 +25,7 @@ const call = (page, method, ...args) =>
   page.evaluate(
     async ([method, args]) => {
       try {
-        return { value: await window.cba[method](...args) };
+        return { value: await window.clew[method](...args) };
       } catch (error) {
         return { error: error.message };
       }
@@ -58,7 +58,7 @@ try {
   const [broken, formerWriter] = await makeThread("broken");
   assert.notEqual(held, broken);
   await release(formerWriter);
-  const data = path.join(f.home, ".cba"),
+  const data = path.join(f.home, ".clew"),
     threads = path.join(data, "threads");
   const [shard] = await readdir(threads);
   const brokenPermissions = path.join(
@@ -73,7 +73,7 @@ try {
   const config = JSON.parse(await readFile(cfg, "utf8"));
   config.models.services["missing-env"] = {
     ...config.models.services.qa,
-    auth: { type: "bearer_env", variable: "CBA_QA_ABSENT_FIXTURE_KEY" },
+    auth: { type: "bearer_env", variable: "CLEW_QA_ABSENT_FIXTURE_KEY" },
   };
   config.models.profiles["missing-env"] = {
     ...config.models.profiles.qa,
@@ -92,12 +92,12 @@ try {
     app = await _electron.launch({
       args: [desktop, "--user-data-dir=" + f.userData],
       cwd: f.repo,
-      env: { ...f.env, CODEBASE_AGENT_LANG: locale },
+      env: { ...f.env, CLEW_LANG: locale },
     });
     const page = await app.firstWindow();
     await page.waitForFunction(
       async (repo) =>
-        (await window.cba.projects()).some((p) => p.path === repo),
+        (await window.clew.projects()).some((p) => p.path === repo),
       f.repo,
     );
     const project = (await call(page, "projects")).value.find(

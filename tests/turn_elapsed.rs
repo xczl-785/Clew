@@ -1,4 +1,4 @@
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, JsonlThreadStore, Model, ModelError, ModelRequest, ModelResponse,
     RepositoryBinding, SessionIdentity, TurnCancellation, TurnInput,
 };
@@ -68,7 +68,7 @@ async fn successful_turn_persists_elapsed_metadata_without_changing_answer() {
         );
         assert_eq!(completed[0]["elapsed_ms"].as_u64(), Some(elapsed_ms));
         let restored = JsonlThreadStore::open(&log).unwrap();
-        assert!(restored.display_history().iter().any(|entry| matches!(entry, codebase_agent::ThreadDisplayEntry::TurnCompleted { elapsed_ms: Some(value) } if *value == elapsed_ms)));
+        assert!(restored.display_history().iter().any(|entry| matches!(entry, clew::ThreadDisplayEntry::TurnCompleted { elapsed_ms: Some(value) } if *value == elapsed_ms)));
         drop(restored);
         let legacy = records
             .into_iter()
@@ -83,7 +83,7 @@ async fn successful_turn_persists_elapsed_metadata_without_changing_answer() {
         let restored = JsonlThreadStore::open(&log).unwrap();
         assert!(restored.display_history().iter().any(|entry| matches!(
             entry,
-            codebase_agent::ThreadDisplayEntry::TurnCompleted { elapsed_ms: None }
+            clew::ThreadDisplayEntry::TurnCompleted { elapsed_ms: None }
         )));
         drop(restored);
         std::fs::remove_dir_all(root).unwrap();

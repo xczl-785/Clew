@@ -3,13 +3,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-use codebase_agent::application_settings::{LanguageSelection, LanguageSource, SharedLanguage};
-use codebase_agent::i18n::{LocaleSnapshot, Text, messages};
-use codebase_agent::mcp::McpRuntimeStatus;
-use codebase_agent::usage::{UsageSample, UsageSnapshot, billed_input_tokens};
+use clew::application_settings::{LanguageSelection, LanguageSource, SharedLanguage};
+use clew::i18n::{LocaleSnapshot, Text, messages};
+use clew::mcp::McpRuntimeStatus;
+use clew::usage::{UsageSample, UsageSnapshot, billed_input_tokens};
 #[cfg(test)]
-use codebase_agent::{Agent, RunObserver};
-use codebase_agent::{
+use clew::{Agent, RunObserver};
+use clew::{
     CompactionOutcome, Compactor, ContextTokenSource, ConversationCatalog, Model,
     RestoredConversationEntry, RestoredSessionView, RunObservation, TaskKind, ThreadRecoveryEvent,
     ToolExecutor, TraceEvent, TurnCancellation, TurnError,
@@ -141,7 +141,7 @@ impl EventReader {
     fn from_stream_with_approvals<S>(
         source: S,
         active_cancellation: Arc<Mutex<Option<TurnCancellation>>>,
-        approvals: Option<codebase_agent::approvals::ApprovalBroker>,
+        approvals: Option<clew::approvals::ApprovalBroker>,
     ) -> Self
     where
         S: Stream<Item = io::Result<Event>> + Unpin + Send + 'static,
@@ -254,15 +254,12 @@ pub struct ManagedTuiContext {
 #[derive(Default)]
 pub struct TuiPreferences {
     /// Explicit choices for new conversations in this run, never restored from a Thread.
-    runtime_permission_mode: Arc<Mutex<Option<codebase_agent::approvals::ApprovalMode>>>,
+    runtime_permission_mode: Arc<Mutex<Option<clew::approvals::ApprovalMode>>>,
     file_search: Option<(
-        codebase_agent::file_search::FileSearchSource,
-        codebase_agent::ToolExecutionRuntime,
+        clew::file_search::FileSearchSource,
+        clew::ToolExecutionRuntime,
     )>,
-    workspace_skills: Option<(
-        codebase_agent::skills::SkillsSession,
-        codebase_agent::ToolExecutionRuntime,
-    )>,
+    workspace_skills: Option<(clew::skills::SkillsSession, clew::ToolExecutionRuntime)>,
     model_switch_view: Option<Box<TuiState>>,
     session_list_view: Option<SavedSessionList>,
     submission_error: Option<Text>,
@@ -281,7 +278,7 @@ enum SavedSessionList {
 }
 
 impl TuiPreferences {
-    pub fn initial_permission_mode(&self) -> Option<codebase_agent::approvals::ApprovalMode> {
+    pub fn initial_permission_mode(&self) -> Option<clew::approvals::ApprovalMode> {
         self.model_switch_view
             .as_ref()
             .and_then(|state| state.permission_initial_override)
@@ -289,8 +286,8 @@ impl TuiPreferences {
     }
     pub fn set_file_search(
         &mut self,
-        source: Option<codebase_agent::file_search::FileSearchSource>,
-        runtime: codebase_agent::ToolExecutionRuntime,
+        source: Option<clew::file_search::FileSearchSource>,
+        runtime: clew::ToolExecutionRuntime,
     ) {
         self.file_search = source.map(|source| (source, runtime));
     }
@@ -299,8 +296,8 @@ impl TuiPreferences {
     }
     pub fn set_workspace_skills(
         &mut self,
-        session: Option<codebase_agent::skills::SkillsSession>,
-        runtime: codebase_agent::ToolExecutionRuntime,
+        session: Option<clew::skills::SkillsSession>,
+        runtime: clew::ToolExecutionRuntime,
     ) {
         self.workspace_skills = session.map(|session| (session, runtime));
     }
@@ -375,7 +372,7 @@ impl SlashCommand {
     fn matches_prefix(&self, input: &str) -> bool {
         self.name.starts_with(input) || self.aliases.iter().any(|alias| alias.starts_with(input))
     }
-    fn description_message(&self) -> codebase_agent::i18n::Message {
+    fn description_message(&self) -> clew::i18n::Message {
         match self.name {
             "/sessions" => messages::ui_command_sessions(),
             "/fork" => messages::ui_command_fork(),
@@ -596,8 +593,8 @@ where
             messages::session_command_permissions(
                 permissions.denied().len() as u64,
                 match permissions.network() {
-                    codebase_agent::permissions::NetworkPermission::Deny => "deny",
-                    codebase_agent::permissions::NetworkPermission::Allow => "allow",
+                    clew::permissions::NetworkPermission::Deny => "deny",
+                    clew::permissions::NetworkPermission::Allow => "allow",
                 },
                 permissions.readonly().len() as u64,
                 permissions.readwrite().len() as u64,
@@ -1104,7 +1101,7 @@ fn settings_action(
         }
         result
     } else {
-        Err(codebase_agent::application_settings::SettingsError::Unreadable)
+        Err(clew::application_settings::SettingsError::Unreadable)
     };
     if let Some(panel) = state.app_settings.as_mut() {
         panel.error = result.err().map(|error| error.message());
@@ -1613,10 +1610,7 @@ fn refresh_sessions(state: &mut TuiState, managed: Option<&ManagedTuiContext>) {
     }
 }
 
-fn session_activity_message(
-    modified: Option<SystemTime>,
-    now: SystemTime,
-) -> codebase_agent::i18n::Message {
+fn session_activity_message(modified: Option<SystemTime>, now: SystemTime) -> clew::i18n::Message {
     let Some(elapsed) = modified.and_then(|value| now.duration_since(value).ok()) else {
         return messages::ui_time_unknown();
     };
@@ -1750,14 +1744,14 @@ enum UiAction {
     OpenMcpCatalog,
     ChangeLanguage(String),
     ReloadLanguage,
-    ChangeGlobalPermission(codebase_agent::approvals::ApprovalMode),
+    ChangeGlobalPermission(clew::approvals::ApprovalMode),
     Submit(String),
     Compact,
     OpenSessions,
     Fork(fork_picker::Request),
     OpenEdit,
     ConfirmEdit,
-    StartEdit(codebase_agent::EditRequest),
+    StartEdit(clew::EditRequest),
     NewConversation,
     SwitchConversation(PathBuf),
     SwitchModel(String),
@@ -1803,12 +1797,12 @@ struct ModelPopup {
 
 #[derive(Default, Clone)]
 struct ToolDetail {
-    command_activity: Option<codebase_agent::command_activity::CommandActivity>,
+    command_activity: Option<clew::command_activity::CommandActivity>,
     command_state_unknown: bool,
     tool_name: String,
     arguments: Option<String>,
     output: Option<String>,
-    approval: Option<codebase_agent::approvals::Receipt>,
+    approval: Option<clew::approvals::Receipt>,
     is_error: bool,
 }
 
@@ -2012,7 +2006,7 @@ enum ComposerFeedback {
 
 #[derive(Clone, Copy)]
 struct PermissionDefaults {
-    mode: codebase_agent::approvals::ApprovalMode,
+    mode: clew::approvals::ApprovalMode,
     auto_available: bool,
 }
 
@@ -2028,9 +2022,9 @@ struct TuiState {
     permission_approval: Option<permission_approval::PermissionApprovalPanel>,
     permission_modes: Option<permission_approval::PermissionModePanel>,
     permission_defaults: Option<PermissionDefaults>,
-    global_permission_default: Option<codebase_agent::approvals::ApprovalMode>,
-    permission_initial_override: Option<codebase_agent::approvals::ApprovalMode>,
-    runtime_permission_mode: Arc<Mutex<Option<codebase_agent::approvals::ApprovalMode>>>,
+    global_permission_default: Option<clew::approvals::ApprovalMode>,
+    permission_initial_override: Option<clew::approvals::ApprovalMode>,
+    runtime_permission_mode: Arc<Mutex<Option<clew::approvals::ApprovalMode>>>,
     access_context: crate::access_diagnostics::AccessContext,
     activity: RunActivity,
     thread_id: String,
@@ -2049,10 +2043,10 @@ struct TuiState {
     paste_burst: PasteBurst,
     pending_notices: Vec<display_messages::PendingMessage>,
     local_operations: display_messages::LocalOperations,
-    skills: Option<codebase_agent::skills::SkillsSession>,
+    skills: Option<clew::skills::SkillsSession>,
     skill_refresh: skills_interaction::SkillsRefreshUi,
     // Identity snapshot between clearing the composer and admitting its submission.
-    submitted_skill_choices: Vec<codebase_agent::skills::SkillSelection>,
+    submitted_skill_choices: Vec<clew::skills::SkillSelection>,
     submitted_draft: Option<InputEditor>,
     skill_popup: skill_popup::SkillPopup,
     file_popup: file_popup::FilePopup,
@@ -2060,14 +2054,14 @@ struct TuiState {
     skill_management_open: bool,
     skill_management_selection: usize,
     skill_management_feedback: Option<Text>,
-    skill_list: Vec<codebase_agent::skills::SkillEntry>,
+    skill_list: Vec<clew::skills::SkillEntry>,
     submission_blocked: Option<Text>,
     model_access_notice: Option<ModelAccessNotice>,
     conversation: Conversation,
     active_answer: Option<usize>,
-    process_scope: Option<codebase_agent::ContentScope>,
-    content_scope: Option<codebase_agent::ContentScope>,
-    last_content_scope: Option<codebase_agent::ContentScope>,
+    process_scope: Option<clew::ContentScope>,
+    content_scope: Option<clew::ContentScope>,
+    last_content_scope: Option<clew::ContentScope>,
     conversation_layout: ConversationLayoutCache,
     activity_clock: Instant,
     active_group: Option<usize>,
@@ -2132,7 +2126,7 @@ impl TuiState {
         }
     }
 
-    fn selected_permission_mode(&self) -> Option<codebase_agent::approvals::ApprovalMode> {
+    fn selected_permission_mode(&self) -> Option<clew::approvals::ApprovalMode> {
         self.approval_broker
             .as_ref()
             .map(|broker| broker.mode_snapshot().0)
@@ -2180,7 +2174,7 @@ impl TuiState {
                 && group.outcome == GroupOutcome::Running
                 && group.session_id == self.session_id
                 && pending.iter().any(|request| {
-                    request.mode == codebase_agent::approvals::ApprovalMode::Auto
+                    request.mode == clew::approvals::ApprovalMode::Auto
                         && request.identity.thread_id == self.thread_id
                         && request.identity.session_id == self.session_id
                         && group.turn_id == Some(request.identity.turn)
@@ -3623,7 +3617,7 @@ impl TuiState {
         }
     }
 
-    fn finish_turn(&mut self, result: Result<codebase_agent::FinalAnswer, TurnError>) {
+    fn finish_turn(&mut self, result: Result<clew::FinalAnswer, TurnError>) {
         self.finish_process_preview(false);
         self.model_access_notice = None;
         if let Some(id) = self.active_group {
@@ -4275,7 +4269,7 @@ fn user_error(error: &TurnError) -> String {
 fn user_error_message(
     error: &TurnError,
     context: crate::access_diagnostics::AccessContext,
-) -> codebase_agent::i18n::Message {
+) -> clew::i18n::Message {
     match error {
         TurnError::Cancelled => messages::ui_cancelled(),
         TurnError::Model {
@@ -4318,12 +4312,12 @@ fn user_error_message(
 mod access_feedback_regression {
     #[test]
     fn rejected_reasoning_keeps_http_evidence_and_guides_model_selection() {
-        let error = codebase_agent::ModelError::with_reason(
-            codebase_agent::ModelErrorKind::RequestRejected,
-            codebase_agent::ModelErrorReason::UnsupportedReasoningEffort,
+        let error = clew::ModelError::with_reason(
+            clew::ModelErrorKind::RequestRejected,
+            clew::ModelErrorReason::UnsupportedReasoningEffort,
             "private-key-and-prompt",
         )
-        .with_facts(codebase_agent::ModelFailureFacts::HttpStatus(400));
+        .with_facts(clew::ModelFailureFacts::HttpStatus(400));
         let rendered = super::user_error(&error.into());
         assert!(rendered.contains("HTTP 400"), "{rendered}");
         assert!(rendered.contains("思考参数"), "{rendered}");
@@ -4335,11 +4329,8 @@ mod access_feedback_regression {
         let mut metadata = super::tests::metadata();
         metadata.access_context = crate::access_diagnostics::AccessContext::Deepseek;
         let mut state = super::TuiState::new(metadata);
-        let error = codebase_agent::ModelError::new(
-            codebase_agent::ModelErrorKind::RequestRejected,
-            "private-key",
-        )
-        .with_facts(codebase_agent::ModelFailureFacts::HttpStatus(402));
+        let error = clew::ModelError::new(clew::ModelErrorKind::RequestRejected, "private-key")
+            .with_facts(clew::ModelFailureFacts::HttpStatus(402));
         state.finish_turn(Err(error.into()));
         let rendered = state
             .conversation
@@ -4359,8 +4350,8 @@ mod access_feedback_regression {
     }
     #[test]
     fn model_failure_is_actionable_and_never_echoes_raw_diagnostic() {
-        let error = codebase_agent::ModelError::new(
-            codebase_agent::ModelErrorKind::Authentication,
+        let error = clew::ModelError::new(
+            clew::ModelErrorKind::Authentication,
             "secret-key-and-private-prompt",
         );
         let rendered = super::user_error(&error.into());
@@ -4503,14 +4494,9 @@ fn project_restored_conversation(
             | RestoredConversationEntry::ToolOutput { .. } => continue,
             RestoredConversationEntry::CommandActivity(activity) => {
                 let mut activity = activity.clone();
-                if !live
-                    && activity.state
-                        != codebase_agent::command_activity::CommandActivityState::Exited
-                {
-                    activity.state =
-                        codebase_agent::command_activity::CommandActivityState::Unknown;
-                    activity.continuation =
-                        codebase_agent::command_activity::CommandContinuation::Notify;
+                if !live && activity.state != clew::command_activity::CommandActivityState::Exited {
+                    activity.state = clew::command_activity::CommandActivityState::Unknown;
+                    activity.continuation = clew::command_activity::CommandContinuation::Notify;
                 }
                 conversation.observe_command_activity(activity);
                 continue;
@@ -4656,7 +4642,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-    use codebase_agent::{
+    use clew::{
         ContextTokenSource, ConversationCatalog, RestoredContextState, RestoredConversationEntry,
         RestoredSessionView, TurnCancellation,
     };
@@ -5414,7 +5400,7 @@ mod tests {
         let mut state = state();
         state.running = true;
         state.delivery.steering_enabled = true;
-        let cancellation = codebase_agent::TurnCancellation::new();
+        let cancellation = clew::TurnCancellation::new();
         let (sender, source) = unbounded();
         let mut reader = super::EventReader::from_stream(
             source,
@@ -5587,7 +5573,7 @@ mod tests {
                 ("popup", 100, 32, 3, false),
             ] {
                 let mut state = state();
-                state.locale = codebase_agent::i18n::LocaleSnapshot::new(language).unwrap();
+                state.locale = clew::i18n::LocaleSnapshot::new(language).unwrap();
                 if matches!(scenario, "five_rows" | "six_rows") {
                     state.input.insert("a\nb\nc\nd\ne");
                     if scenario == "six_rows" {
@@ -5677,15 +5663,15 @@ mod tests {
         use unicode_width::UnicodeWidthStr;
         for (width, height) in [(100, 30), (40, 15), (24, 9), (12, 9)] {
             let mut state = state();
-            state.locale = codebase_agent::i18n::LocaleSnapshot::new("en").unwrap();
+            state.locale = clew::i18n::LocaleSnapshot::new("en").unwrap();
             state.model_presentation = Some(crate::app_config::ModelPresentation {
                 name: "deepseek-flash".to_owned(),
-                reasoning: codebase_agent::ReasoningPolicy::Enabled {
+                reasoning: clew::ReasoningPolicy::Enabled {
                     effort: Some("high".to_owned()),
                 },
             });
 
-            state.observe_context(&codebase_agent::TraceEvent::ContextTokensMeasured {
+            state.observe_context(&clew::TraceEvent::ContextTokensMeasured {
                 tokens: 18400,
                 input_capacity_tokens: 936000,
                 threshold_tokens: 800000,
@@ -5703,7 +5689,7 @@ mod tests {
                 }
                 text
             };
-            assert!(!row(0).contains("CodebaseAgent"));
+            assert!(!row(0).contains("Clew"));
             let status = row(state.input_region.y - 1);
             assert!(
                 !status.contains("Context")
@@ -5722,7 +5708,7 @@ mod tests {
 
     #[test]
     fn request_retry_compaction_and_cancel_keep_authoritative_phase() {
-        use codebase_agent::{ModelErrorKind, TraceEvent};
+        use clew::{ModelErrorKind, TraceEvent};
         let mut state = state();
         state.begin_turn("question".to_owned());
         for (event, expected) in [
@@ -5789,7 +5775,7 @@ mod tests {
             (TraceEvent::ModelRequested { history_len: 1 }, "正在思考中"),
             (
                 TraceEvent::CompactionFailed {
-                    reason: codebase_agent::CompactionFailureReason::RequestFailed,
+                    reason: clew::CompactionFailureReason::RequestFailed,
                     before_tokens: Some(90),
                     after_tokens: None,
                     before_bytes: 100,
@@ -5825,7 +5811,7 @@ mod tests {
         assert!(rendered_activity(&mut state, 40).contains("压缩失败"));
         // Cancellation request cannot override a real failure during persistence.
         state.activity.observe(&TraceEvent::TurnFailed {
-            kind: codebase_agent::TurnFailureKind::History,
+            kind: clew::TurnFailureKind::History,
         });
         assert!(rendered_activity(&mut state, 40).contains("本轮失败"));
         state.observe_cancellation(&cancellation);
@@ -5847,9 +5833,9 @@ mod tests {
 
     #[tokio::test]
     async fn tool_count_uses_started_calls_and_tool_failure_is_not_turn_failure() {
-        use codebase_agent::*;
+        use clew::*;
         struct Model(bool);
-        impl codebase_agent::Model for Model {
+        impl clew::Model for Model {
             async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
                 if self.0 {
                     return Ok(ModelResponse::final_text("done"));
@@ -5937,28 +5923,25 @@ mod tests {
     #[tokio::test]
     async fn model_request_fact_is_visible_with_observation_hidden() {
         struct Model;
-        impl codebase_agent::Model for Model {
+        impl clew::Model for Model {
             async fn sample(
                 &mut self,
-                _: codebase_agent::ModelRequest,
-            ) -> Result<codebase_agent::ModelResponse, codebase_agent::ModelError> {
-                Ok(codebase_agent::ModelResponse::final_text("answer"))
+                _: clew::ModelRequest,
+            ) -> Result<clew::ModelResponse, clew::ModelError> {
+                Ok(clew::ModelResponse::final_text("answer"))
             }
         }
-        let mut agent = codebase_agent::Agent::new(
+        let mut agent = clew::Agent::new(
             Model,
-            codebase_agent::AgentLimits::new(1, 1_000_000).unwrap(),
-            codebase_agent::SessionIdentity::new("thread", "session").unwrap(),
+            clew::AgentLimits::new(1, 1_000_000).unwrap(),
+            clew::SessionIdentity::new("thread", "session").unwrap(),
         );
         agent.run_turn("question").await.unwrap();
         let mut state = state();
         state.begin_turn("question".to_owned());
         for record in agent.trace_records() {
-            state.observe(codebase_agent::RunObservation::Trace(record.clone()));
-            if matches!(
-                record.event(),
-                codebase_agent::TraceEvent::ModelRequested { .. }
-            ) {
+            state.observe(clew::RunObservation::Trace(record.clone()));
+            if matches!(record.event(), clew::TraceEvent::ModelRequested { .. }) {
                 let mut terminal = Terminal::new(TestBackend::new(60, 24)).unwrap();
                 terminal.draw(|frame| draw(frame, &mut state)).unwrap();
                 let text = terminal
@@ -5977,7 +5960,7 @@ mod tests {
         batched.begin_turn("question".to_owned());
         for record in agent.trace_records() {
             sender
-                .unbounded_send(codebase_agent::RunObservation::Trace(record.clone()))
+                .unbounded_send(clew::RunObservation::Trace(record.clone()))
                 .unwrap();
         }
         assert_eq!(
@@ -6028,16 +6011,16 @@ mod tests {
         }
         state
             .activity
-            .observe(&codebase_agent::TraceEvent::ModelRetryScheduled {
+            .observe(&clew::TraceEvent::ModelRetryScheduled {
                 failed_attempt: 1,
-                kind: codebase_agent::ModelErrorKind::RateLimited,
+                kind: clew::ModelErrorKind::RateLimited,
                 delay_millis: 1000,
             });
         assert_eq!(state.activity.summary(&state.locale), "等待重试");
         assert!(!rendered_activity(&mut state, 150).contains("1000ms"));
         state
             .activity
-            .observe(&codebase_agent::TraceEvent::ModelRequested { history_len: 3 });
+            .observe(&clew::TraceEvent::ModelRequested { history_len: 3 });
         assert_eq!(state.activity.summary(&state.locale), "正在思考中");
     }
 
@@ -6259,7 +6242,7 @@ mod tests {
         state.begin_turn("question".to_owned());
         state.show_answer_preview("**partial**");
         let preview = state.active_answer.unwrap();
-        state.finish_turn(Err(codebase_agent::TurnError::Cancelled));
+        state.finish_turn(Err(clew::TurnError::Cancelled));
         assert!(state.active_answer.is_none());
         let message = state
             .conversation
@@ -6291,14 +6274,12 @@ mod tests {
     #[tokio::test]
     async fn successful_turn_replaces_preview_with_authoritative_final_text_once() {
         struct Model;
-        impl codebase_agent::Model for Model {
+        impl clew::Model for Model {
             async fn sample(
                 &mut self,
-                _: codebase_agent::ModelRequest,
-            ) -> Result<codebase_agent::ModelResponse, codebase_agent::ModelError> {
-                Ok(codebase_agent::ModelResponse::final_text(
-                    "**canonical final**",
-                ))
+                _: clew::ModelRequest,
+            ) -> Result<clew::ModelResponse, clew::ModelError> {
+                Ok(clew::ModelResponse::final_text("**canonical final**"))
             }
         }
         let mut state = state();
@@ -6315,10 +6296,10 @@ mod tests {
                 .count(),
             2
         );
-        let mut agent = codebase_agent::Agent::new(
+        let mut agent = clew::Agent::new(
             Model,
-            codebase_agent::AgentLimits::new(1, 1_000_000).unwrap(),
-            codebase_agent::SessionIdentity::new("thread", "session").unwrap(),
+            clew::AgentLimits::new(1, 1_000_000).unwrap(),
+            clew::SessionIdentity::new("thread", "session").unwrap(),
         );
         let result = agent.run_turn("question").await;
         state.finish_turn(result);
@@ -6384,7 +6365,7 @@ mod tests {
                 (ContextGaugePhase::CompactionFailed, "压缩失败"),
             ] {
                 let mut state = state();
-                state.observe_context(&codebase_agent::TraceEvent::ContextTokensMeasured {
+                state.observe_context(&clew::TraceEvent::ContextTokensMeasured {
                     tokens: 650000,
                     input_capacity_tokens: 936000,
                     threshold_tokens: 800000,
@@ -6448,13 +6429,13 @@ mod tests {
             let mut state = state();
             state.model_presentation = Some(crate::app_config::ModelPresentation {
                 name: "deepseek-flash".to_owned(),
-                reasoning: codebase_agent::ReasoningPolicy::Enabled {
+                reasoning: clew::ReasoningPolicy::Enabled {
                     effort: Some("high".to_owned()),
                 },
             });
             state.repository_root = "D:/Program/AgentLab/fixture-rust-sample".to_owned();
 
-            state.observe_context(&codebase_agent::TraceEvent::ContextTokensMeasured {
+            state.observe_context(&clew::TraceEvent::ContextTokensMeasured {
                 tokens: 18400,
                 input_capacity_tokens: 936000,
                 threshold_tokens: 800000,
@@ -6479,24 +6460,20 @@ mod tests {
 
                 state
                     .activity
-                    .observe(&codebase_agent::TraceEvent::ModelRequested { history_len: 2 });
+                    .observe(&clew::TraceEvent::ModelRequested { history_len: 2 });
             }
             if name == "failure" {
-                state
-                    .activity
-                    .observe(&codebase_agent::TraceEvent::TurnFailed {
-                        kind: codebase_agent::TurnFailureKind::Model,
-                    });
+                state.activity.observe(&clew::TraceEvent::TurnFailed {
+                    kind: clew::TurnFailureKind::Model,
+                });
                 state
                     .conversation
                     .push("Error\nmodel failed: RequestTimeout".to_owned());
             }
             if name == "narrow-warning" {
-                state
-                    .activity
-                    .observe(&codebase_agent::TraceEvent::TurnFailed {
-                        kind: codebase_agent::TurnFailureKind::Compaction,
-                    });
+                state.activity.observe(&clew::TraceEvent::TurnFailed {
+                    kind: clew::TurnFailureKind::Compaction,
+                });
                 state.context_gauge.as_mut().unwrap().phase = ContextGaugePhase::CompactionFailed;
             }
             if name.starts_with("multiline-") {
@@ -6504,9 +6481,7 @@ mod tests {
             }
             if name != "empty" && name != "running" && name != "failure" && name != "narrow-warning"
             {
-                state
-                    .activity
-                    .observe(&codebase_agent::TraceEvent::TurnCompleted);
+                state.activity.observe(&clew::TraceEvent::TurnCompleted);
             }
             if name.starts_with("recovery-") {
                 state = TuiState::new(recovered_tool_metadata());
@@ -6555,7 +6530,7 @@ mod tests {
                     state
                         .conversation
                         .push("Error\n模型请求失败，请稍后重试。".to_owned());
-                    state.observe_context(&codebase_agent::TraceEvent::ContextTokensMeasured {
+                    state.observe_context(&clew::TraceEvent::ContextTokensMeasured {
                         tokens: 850_000,
                         input_capacity_tokens: 936_000,
                         threshold_tokens: 800_000,
@@ -6681,7 +6656,7 @@ mod tests {
             repository_root: "repo".to_owned(),
             model_presentation: Some(crate::app_config::ModelPresentation {
                 name: "test-model".to_owned(),
-                reasoning: codebase_agent::ReasoningPolicy::Off,
+                reasoning: clew::ReasoningPolicy::Off,
             }),
             model_profiles: Vec::new(),
             restored_session: None,
@@ -6695,7 +6670,7 @@ mod tests {
     fn instruction_sources_notice_is_visible_without_becoming_conversation_history() {
         let mut metadata = metadata();
         metadata.instruction_notice = Some(
-            codebase_agent::i18n::messages::runtime_project_instructions_truncated(
+            clew::i18n::messages::runtime_project_instructions_truncated(
                 "src/AGENTS.override.md".to_owned(),
             )
             .into(),
@@ -6711,14 +6686,14 @@ mod tests {
     fn cancelled_turn_is_not_failed_and_clears_compacting_phase() {
         let mut state = state();
         state.begin_turn("question".to_owned());
-        state.observe_context(&codebase_agent::TraceEvent::ContextTokensMeasured {
+        state.observe_context(&clew::TraceEvent::ContextTokensMeasured {
             tokens: 80,
             input_capacity_tokens: 100,
             threshold_tokens: 75,
             source: ContextTokenSource::Estimated,
         });
         state.context_gauge.as_mut().unwrap().phase = ContextGaugePhase::Compacting;
-        state.finish_turn(Err(codebase_agent::TurnError::Cancelled));
+        state.finish_turn(Err(clew::TurnError::Cancelled));
         assert!(matches!(state.activity.phase, super::RunPhase::Cancelled));
         assert!(!state.conversation.last().unwrap().starts_with("Error"));
         assert_eq!(
@@ -6973,29 +6948,29 @@ mod tests {
     #[test]
     fn context_gauge_tracks_measurement_warning_and_compaction_states() {
         let mut state = state();
-        state.observe_context(&codebase_agent::TraceEvent::ContextTokensMeasured {
+        state.observe_context(&clew::TraceEvent::ContextTokensMeasured {
             tokens: 100_000,
             input_capacity_tokens: 936_000,
             threshold_tokens: 800_000,
-            source: codebase_agent::ContextTokenSource::Estimated,
+            source: clew::ContextTokenSource::Estimated,
         });
         assert_eq!(
             state.context_gauge.unwrap().phase,
             ContextGaugePhase::Normal
         );
 
-        state.observe_context(&codebase_agent::TraceEvent::ContextTokensMeasured {
+        state.observe_context(&clew::TraceEvent::ContextTokensMeasured {
             tokens: 650_000,
             input_capacity_tokens: 936_000,
             threshold_tokens: 800_000,
-            source: codebase_agent::ContextTokenSource::Hybrid,
+            source: clew::ContextTokenSource::Hybrid,
         });
         assert_eq!(
             state.context_gauge.unwrap().phase,
             ContextGaugePhase::Approaching
         );
 
-        state.observe_context(&codebase_agent::TraceEvent::CompactionStarted {
+        state.observe_context(&clew::TraceEvent::CompactionStarted {
             history_entries: 12,
             before_tokens: Some(810_000),
             before_bytes: 2_000_000,
@@ -7005,7 +6980,7 @@ mod tests {
             ContextGaugePhase::Compacting
         );
 
-        state.observe_context(&codebase_agent::TraceEvent::CompactionSucceeded {
+        state.observe_context(&clew::TraceEvent::CompactionSucceeded {
             history_entries_before: 12,
             history_entries_after: 1,
             before_tokens: Some(810_000),
@@ -7017,18 +6992,18 @@ mod tests {
         let gauge = state.context_gauge.unwrap();
         assert_eq!(gauge.tokens, 42_000);
         assert_eq!(gauge.phase, ContextGaugePhase::Normal);
-        assert_eq!(gauge.source, codebase_agent::ContextTokenSource::Estimated);
+        assert_eq!(gauge.source, clew::ContextTokenSource::Estimated);
     }
 
     #[test]
     fn composer_status_renders_context_capacity_and_percentage() {
         let mut state = state();
-        state.locale = codebase_agent::i18n::LocaleSnapshot::new("en").unwrap();
-        state.observe_context(&codebase_agent::TraceEvent::ContextTokensMeasured {
+        state.locale = clew::i18n::LocaleSnapshot::new("en").unwrap();
+        state.observe_context(&clew::TraceEvent::ContextTokensMeasured {
             tokens: 650_000,
             input_capacity_tokens: 936_000,
             threshold_tokens: 800_000,
-            source: codebase_agent::ContextTokenSource::Hybrid,
+            source: clew::ContextTokenSource::Hybrid,
         });
         let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
 
@@ -7480,7 +7455,7 @@ mod tests {
             repository_root: "repo".to_owned(),
             model_presentation: Some(crate::app_config::ModelPresentation {
                 name: "test-model".to_owned(),
-                reasoning: codebase_agent::ReasoningPolicy::Off,
+                reasoning: clew::ReasoningPolicy::Off,
             }),
             model_profiles: Vec::new(),
             restored_session: None,
@@ -7515,7 +7490,7 @@ mod tests {
     fn recovered_tool_metadata() -> TuiMetadata {
         let mut metadata = metadata();
         let tool = |session: &str, name: &str, output: &str, sequence, unknown| {
-            RestoredConversationEntry::ToolCall(codebase_agent::ThreadToolCall {
+            RestoredConversationEntry::ToolCall(clew::ThreadToolCall {
                 session_id: session.to_owned(),
                 sequence,
                 turn_id: 1,
@@ -7559,7 +7534,7 @@ mod tests {
             ],
             context: None,
         });
-        metadata.recovery_events = vec![codebase_agent::ThreadRecoveryEvent::InterruptedRecorded {
+        metadata.recovery_events = vec![clew::ThreadRecoveryEvent::InterruptedRecorded {
             interrupted_session_id: "old-two".to_owned(),
             interrupted_turn_id: 1,
         }];
@@ -7934,10 +7909,10 @@ mod tests {
 
     fn usage_text(locale: &str, samples: &[(u64, Option<u64>, Option<u64>, u64)]) -> String {
         let mut state = TuiState::new(metadata());
-        state.locale = codebase_agent::i18n::LocaleSnapshot::new(locale).unwrap();
+        state.locale = clew::i18n::LocaleSnapshot::new(locale).unwrap();
         for &(input_tokens, cached_input_tokens, cache_write_input_tokens, output_tokens) in samples
         {
-            state.observe_context(&codebase_agent::TraceEvent::ModelUsageMeasured {
+            state.observe_context(&clew::TraceEvent::ModelUsageMeasured {
                 model: None,
                 input_tokens,
                 cached_input_tokens,
@@ -7955,7 +7930,7 @@ mod tests {
 
     #[test]
     fn restored_usage_keeps_last_model_and_extends_totals_once() {
-        use codebase_agent::usage::{UsageModelIdentity, UsageSample, UsageSnapshot};
+        use clew::usage::{UsageModelIdentity, UsageSample, UsageSnapshot};
         let mut saved = UsageSnapshot::default();
         saved.record(UsageSample {
             model: Some(UsageModelIdentity {
@@ -7989,7 +7964,7 @@ mod tests {
             usage: saved,
         });
         let mut state = TuiState::new(metadata);
-        state.observe_context(&codebase_agent::TraceEvent::ModelUsageMeasured {
+        state.observe_context(&clew::TraceEvent::ModelUsageMeasured {
             model: Some(UsageModelIdentity {
                 service: "second-service".into(),
                 model: "new-model".into(),
@@ -8009,7 +7984,7 @@ mod tests {
 
     #[test]
     fn model_switch_uses_restored_usage_instead_of_the_previous_view() {
-        use codebase_agent::usage::{UsageSample, UsageSnapshot};
+        use clew::usage::{UsageSample, UsageSnapshot};
         let sample = |input_tokens| UsageSample {
             model: None,
             input_tokens,
@@ -8044,10 +8019,10 @@ mod tests {
             ("zh-Hant", "歷史統計不完整"),
         ] {
             let mut state = state();
-            state.locale = codebase_agent::i18n::LocaleSnapshot::new(language).unwrap();
+            state.locale = clew::i18n::LocaleSnapshot::new(language).unwrap();
             state.usage.history_incomplete = true;
             assert!(state.locale.text(&state.usage_notice()).contains(marker));
-            state.observe_context(&codebase_agent::TraceEvent::ModelUsageMeasured {
+            state.observe_context(&clew::TraceEvent::ModelUsageMeasured {
                 model: None,
                 input_tokens: 100,
                 cached_input_tokens: None,
@@ -8190,7 +8165,7 @@ mod tests {
 
     #[tokio::test]
     async fn session_usage_excludes_compaction_and_child_sessions() {
-        use codebase_agent::*;
+        use clew::*;
 
         struct UsageModel(std::collections::VecDeque<Result<ModelSample, ModelError>>);
         impl Model for UsageModel {
@@ -8490,7 +8465,7 @@ mod tests {
             assert_eq!(
                 permissions.description_localized(
                     "/permissions",
-                    &codebase_agent::i18n::LocaleSnapshot::new(language).unwrap()
+                    &clew::i18n::LocaleSnapshot::new(language).unwrap()
                 ),
                 expected
             );
@@ -8582,7 +8557,7 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(root.join("repository")).unwrap();
-        let repository = codebase_agent::RepositoryBinding::new(root.join("repository")).unwrap();
+        let repository = clew::RepositoryBinding::new(root.join("repository")).unwrap();
         let catalog = ConversationCatalog::at(root.join("data"), repository).unwrap();
         let store = catalog.create("test").unwrap();
         let path = store.path().to_owned();
@@ -9032,8 +9007,8 @@ mod tests {
     fn slash_paths_and_explicit_literal_input_submit_as_text() {
         for (input, expected) in [
             (
-                "/D:/Program/AgentLab/CodebaseAgent/docs/guides/subagent-testing.md 请介绍",
-                "/D:/Program/AgentLab/CodebaseAgent/docs/guides/subagent-testing.md 请介绍",
+                "/D:/Program/AgentLab/Clew/docs/guides/subagent-testing.md 请介绍",
+                "/D:/Program/AgentLab/Clew/docs/guides/subagent-testing.md 请介绍",
             ),
             (
                 "/Users/example/project/src/main.rs",
@@ -9148,7 +9123,7 @@ mod tests {
         assert!(state.management.is_none());
         assert!(state.model_access_notice.is_some());
         assert!(rendered_activity(&mut state, 100).contains("运行中无法切换模型"));
-        state.finish_turn(Err(codebase_agent::TurnError::Cancelled));
+        state.finish_turn(Err(clew::TurnError::Cancelled));
         assert!(state.model_access_notice.is_none());
     }
     #[test]
@@ -9220,7 +9195,7 @@ mod tests {
     fn recovery_actions_remain_public_without_a_diagnostic_panel() {
         let mut metadata = metadata();
         metadata.recovery_events =
-            vec![codebase_agent::ThreadRecoveryEvent::TailBytesDiscarded { bytes: 17 }];
+            vec![clew::ThreadRecoveryEvent::TailBytesDiscarded { bytes: 17 }];
         let mut state = TuiState::new(metadata);
         let feedback = state.public_feedback();
         assert!(feedback.contains("17"));
@@ -9252,7 +9227,7 @@ mod tests {
         state.activity.phase = super::RunPhase::Failed;
         state.model_presentation = Some(crate::app_config::ModelPresentation {
             name: "current-model".into(),
-            reasoning: codebase_agent::ReasoningPolicy::Off,
+            reasoning: clew::ReasoningPolicy::Off,
         });
         let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
         terminal.draw(|frame| draw(frame, &mut state)).unwrap();
@@ -9329,9 +9304,9 @@ mod tests {
 
 #[cfg(test)]
 pub(crate) fn application_port_projection_fixture(
-    view: codebase_agent::RestoredSessionView,
+    view: clew::RestoredSessionView,
     observations: Vec<RunObservation>,
-    answer: codebase_agent::FinalAnswer,
+    answer: clew::FinalAnswer,
 ) -> Vec<String> {
     let mut state = TuiState::new(TuiMetadata {
         access_context: Default::default(),
@@ -9346,9 +9321,7 @@ pub(crate) fn application_port_projection_fixture(
         initial_question: None,
     });
     state.delivery.steering_enabled = true;
-    state.begin_input_turn(
-        &codebase_agent::TurnInput::new("second-input", "second question").unwrap(),
-    );
+    state.begin_input_turn(&clew::TurnInput::new("second-input", "second question").unwrap());
     for observation in observations {
         state.observe(observation);
     }

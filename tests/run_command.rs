@@ -1,8 +1,8 @@
 #![cfg(windows)]
 
-use codebase_agent::permissions::PermissionSettings;
-use codebase_agent::restricted_execution::MxcExecutionAdapter;
-use codebase_agent::{
+use clew::permissions::PermissionSettings;
+use clew::restricted_execution::MxcExecutionAdapter;
+use clew::{
     Agent, AgentLimits, HistoryEntry, ModelResponse, ProviderCallId, RepositoryBinding,
     SessionIdentity, ToolCallIntent, ToolConcurrency, ToolExecutor, ToolRegistry,
 };
@@ -22,11 +22,11 @@ struct CommandContinuationModel {
     return_early: bool,
 }
 
-impl codebase_agent::Model for CommandContinuationModel {
+impl clew::Model for CommandContinuationModel {
     async fn sample(
         &mut self,
-        request: codebase_agent::ModelRequest,
-    ) -> Result<ModelResponse, codebase_agent::ModelError> {
+        request: clew::ModelRequest,
+    ) -> Result<ModelResponse, clew::ModelError> {
         use serde_json::{Value, json};
         self.steps += 1;
         assert!(self.steps < 160, "bounded native command observation");
@@ -138,7 +138,7 @@ async fn native_long_command_continuation_stop_and_incremental_output() {
                 .unwrap(),
             )
             .unwrap();
-        let runtime = codebase_agent::ToolExecutionRuntime::new(2);
+        let runtime = clew::ToolExecutionRuntime::new(2);
         let mut agent = Agent::with_tool_executor(
             CommandContinuationModel {
                 script: script.into(),
@@ -248,7 +248,7 @@ async fn native_long_command_continuation_stop_and_incremental_output() {
 #[tokio::test]
 #[ignore = "requires MXC_TEST_HELPER and MXC_TEST_PYTHON on a native Windows host"]
 async fn native_loopback_http_reports_network_policy_and_reclaims_server() {
-    use codebase_agent::permissions::NetworkPermission;
+    use clew::permissions::NetworkPermission;
     let fixture = Fixture::new();
     let python = PathBuf::from(std::env::var_os("MXC_TEST_PYTHON").expect("MXC_TEST_PYTHON"));
     let helper = PathBuf::from(std::env::var_os("MXC_TEST_HELPER").expect("MXC_TEST_HELPER"));
@@ -621,7 +621,7 @@ async fn native_shell_cwd_and_chinese_errors_are_usable_without_model_workaround
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires MXC_TEST_HELPER pointing to the freshly built helper on a supported Windows host"]
 async fn native_cancel_keeps_one_history_result_and_reclaims_execution() {
-    use codebase_agent::{ToolExecutionRuntime, TurnCancellation, TurnError};
+    use clew::{ToolExecutionRuntime, TurnCancellation, TurnError};
     use std::time::Duration;
     let fixture = Fixture::new();
     let marker = fixture.0.join("started.txt");

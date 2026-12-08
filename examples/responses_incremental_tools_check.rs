@@ -1,7 +1,7 @@
 //! Explicit live probe for append-only Responses function declarations.
 use std::{error::Error, path::PathBuf, time::Duration};
 
-use codebase_agent::siwc_auth::{ConnectionStatus, SiwcConnection, list_connections};
+use clew::siwc_auth::{ConnectionStatus, SiwcConnection, list_connections};
 use serde_json::{Value, json};
 
 #[path = "../src/credentials.rs"]
@@ -181,7 +181,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
 }
 
 fn probe_client() -> Result<reqwest::Client, reqwest::Error> {
-    codebase_agent::http_client_builder()
+    clew::http_client_builder()
         .timeout(Duration::from_secs(55))
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -268,8 +268,7 @@ async fn verify_sequence(
     )
     .await?;
     let call = require_call(&response, namespace, json!({"label":"first"}))?;
-    let result =
-        json!({"type":"function_call_output", "call_id":call["call_id"], "output":"CBA-PROBE-391"});
+    let result = json!({"type":"function_call_output", "call_id":call["call_id"], "output":"Clew-PROBE-391"});
     input.extend([
         call,
         result,
@@ -286,11 +285,11 @@ async fn verify_sequence(
             keep_top_level,
         )
         .await?,
-        "CBA-PROBE-391",
+        "Clew-PROBE-391",
     )?;
     println!("Appended declaration was called and its output consumed");
 
-    input.push(json!({"role":"assistant", "content":"CBA-PROBE-391"}));
+    input.push(json!({"role":"assistant", "content":"Clew-PROBE-391"}));
     input.push(declaration(namespace, TOOL, "revision", "second"));
     input.push(json!({"role":"user", "content":"Call incremental_probe again, using its latest definition. Set revision to second. Do not answer before the tool returns."}));
     let response = sample(
@@ -330,7 +329,7 @@ async fn verify_top_level_replacement(
     .await?;
     let call = require_call(&baseline, None, json!({"label":"first"}))?;
     let result =
-        json!({"type":"function_call_output","call_id":call["call_id"],"output":"CBA-PROBE-391"});
+        json!({"type":"function_call_output","call_id":call["call_id"],"output":"Clew-PROBE-391"});
     input.extend([
         call,
         result,
@@ -395,7 +394,7 @@ mod tests {
                 for output in [
                     answer("READY"),
                     call(namespace, "call_first", json!({"label":"first"})),
-                    answer("CBA-PROBE-391"),
+                    answer("Clew-PROBE-391"),
                     call(namespace, "call_second", json!({"revision":"second"})),
                 ] {
                     let (stream, _) = listener.accept().await.unwrap();

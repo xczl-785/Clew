@@ -3,9 +3,9 @@ import { build } from "esbuild";
 import { writeFile, mkdir } from "node:fs/promises";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import path from "node:path";
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
-const output = path.join(process.env.CBA_QA_TMPDIR, "fork-transport.mjs");
-await mkdir(process.env.CBA_QA_TMPDIR, { recursive: true });
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
+const output = path.join(process.env.CLEW_QA_TMPDIR, "fork-transport.mjs");
+await mkdir(process.env.CLEW_QA_TMPDIR, { recursive: true });
 await build({
   entryPoints: [
     fileURLToPath(new URL("../../src/main/transport.ts", import.meta.url)),

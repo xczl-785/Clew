@@ -4,15 +4,15 @@ import { fileURLToPath } from "node:url";
 import { newFixture } from "./fixture.mjs";
 import { deadline, peer } from "./sidecar-check.mjs";
 
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
 const bin =
-  process.env.CBA_QA_BIN ??
+  process.env.CLEW_QA_BIN ??
   path.join(
     desktop,
     "resources",
     "bin",
-    "codebase-agent" + (process.platform === "win32" ? ".exe" : ""),
+    "clew" + (process.platform === "win32" ? ".exe" : ""),
   );
 const published = new Map();
 const browserPublished = new Map();

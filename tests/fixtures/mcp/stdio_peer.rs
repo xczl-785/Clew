@@ -30,7 +30,7 @@ fn event(line: &str) {
 }
 
 // Only the compact RPC envelope scalars needed by this known synthetic peer.
-// The actual CBA implementation and assertions do not use this parser: the
+// The actual Clew implementation and assertions do not use this parser: the
 // fixture records complete request lines and the test parses them with serde.
 fn scalar<'a>(line: &'a str, field: &str) -> Option<&'a str> {
     let token = format!(r#""{field}""#);

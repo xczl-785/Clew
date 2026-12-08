@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, CompactionError, Compactor, ContextTokenSource, HistoryEntry,
     JsonlThreadStore, Model, ModelError, ModelRequest, ModelResponse, ModelSample, ProviderCallId,
     RepositoryBinding, ScriptedTool, SessionIdentity, TokenContextPolicy, TokenUsage,
@@ -50,7 +50,7 @@ async fn hybrid_token_threshold_triggers_compaction_and_resets_the_anchor() {
         .unwrap()
         .as_nanos();
     let root = std::env::temp_dir().join(format!(
-        "codebase-agent-token-context-{}-{unique}",
+        "clew-token-context-{}-{unique}",
         std::process::id()
     ));
     let repository_path = root.join("repository");

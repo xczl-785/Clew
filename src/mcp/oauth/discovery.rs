@@ -324,7 +324,7 @@ pub(super) async fn register(
         .as_ref()
         .ok_or(OAuthError::ClientRegistrationUnsupported)?;
     let mut document = json!({
-        "client_name": "CodebaseAgent",
+        "client_name": "Clew",
         "application_type": "native",
         "redirect_uris": [redirect],
         "grant_types": ["authorization_code", "refresh_token"],

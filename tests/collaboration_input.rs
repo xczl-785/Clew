@@ -1,5 +1,5 @@
-use codebase_agent::collaboration_input::*;
-use codebase_agent::{Agent, AgentLimits, SessionIdentity, TurnCancellation};
+use clew::collaboration_input::*;
+use clew::{Agent, AgentLimits, SessionIdentity, TurnCancellation};
 mod support;
 use support::ScriptedModel;
 #[tokio::test]
@@ -53,12 +53,12 @@ struct LateMessage {
     kind: CollaborationKind,
     sent: bool,
 }
-impl codebase_agent::RunObserver for LateMessage {
+impl clew::RunObserver for LateMessage {
     fn observe(
         &mut self,
-        event: &codebase_agent::RunObservation,
-    ) -> Result<(), codebase_agent::ObservationDeliveryError> {
-        if matches!(event, codebase_agent::RunObservation::TurnFinishing { .. }) && !self.sent {
+        event: &clew::RunObservation,
+    ) -> Result<(), clew::ObservationDeliveryError> {
+        if matches!(event, clew::RunObservation::TurnFinishing { .. }) && !self.sent {
             self.sent = true;
             self.inbox.send(message("late", self.kind)).unwrap();
         }
@@ -70,8 +70,8 @@ async fn extremely_late_ordinary_message_waits_for_next_explicit_turn() {
     let inbox = CollaborationInbox::default();
     let mut agent = Agent::new(
         ScriptedModel::from_responses([
-            codebase_agent::ModelResponse::final_text("first"),
-            codebase_agent::ModelResponse::final_text("second"),
+            clew::ModelResponse::final_text("first"),
+            clew::ModelResponse::final_text("second"),
         ]),
         AgentLimits::new(1, 100000).unwrap(),
         SessionIdentity::new("child", "cs").unwrap(),
@@ -96,8 +96,8 @@ async fn extremely_late_trigger_remains_a_continuation_obligation() {
     let inbox = CollaborationInbox::default();
     let mut agent = Agent::new(
         ScriptedModel::from_responses([
-            codebase_agent::ModelResponse::final_text("first"),
-            codebase_agent::ModelResponse::final_text("second"),
+            clew::ModelResponse::final_text("first"),
+            clew::ModelResponse::final_text("second"),
         ]),
         AgentLimits::new(1, 100000).unwrap(),
         SessionIdentity::new("child", "cs").unwrap(),
@@ -183,13 +183,13 @@ async fn mailbox_wait_observes_admission_before_registration_and_rejects_overflo
     );
 }
 
-struct CancelBeforeSampling(codebase_agent::TurnCancellation);
-impl codebase_agent::RunObserver for CancelBeforeSampling {
+struct CancelBeforeSampling(clew::TurnCancellation);
+impl clew::RunObserver for CancelBeforeSampling {
     fn observe(
         &mut self,
-        event: &codebase_agent::RunObservation,
-    ) -> Result<(), codebase_agent::ObservationDeliveryError> {
-        if matches!(event,codebase_agent::RunObservation::Trace(record) if matches!(record.event(),codebase_agent::TraceEvent::ModelRequested{..}))
+        event: &clew::RunObservation,
+    ) -> Result<(), clew::ObservationDeliveryError> {
+        if matches!(event,clew::RunObservation::Trace(record) if matches!(record.event(),clew::TraceEvent::ModelRequested{..}))
         {
             self.0.cancel();
         }
@@ -221,11 +221,11 @@ async fn cancellation_before_sampling_preserves_the_recorded_trigger_obligation(
 struct RetainingCompactor {
     inbox: CollaborationInbox,
 }
-impl codebase_agent::Compactor for RetainingCompactor {
+impl clew::Compactor for RetainingCompactor {
     async fn compact(
         &mut self,
-        request: &codebase_agent::ModelRequest,
-    ) -> Result<String, codebase_agent::CompactionError> {
+        request: &clew::ModelRequest,
+    ) -> Result<String, clew::CompactionError> {
         assert!(!format!("{:?}", request.history()).contains("content-retain-original"));
         self.inbox
             .send(message("during-compact", CollaborationKind::Message))
@@ -236,12 +236,12 @@ impl codebase_agent::Compactor for RetainingCompactor {
 struct SendAfterTool {
     inbox: CollaborationInbox,
 }
-impl codebase_agent::RunObserver for SendAfterTool {
+impl clew::RunObserver for SendAfterTool {
     fn observe(
         &mut self,
-        event: &codebase_agent::RunObservation,
-    ) -> Result<(), codebase_agent::ObservationDeliveryError> {
-        if matches!(event,codebase_agent::RunObservation::Trace(record) if matches!(record.event(),codebase_agent::TraceEvent::ModelReturnedToolCalls{..}))
+        event: &clew::RunObservation,
+    ) -> Result<(), clew::ObservationDeliveryError> {
+        if matches!(event,clew::RunObservation::Trace(record) if matches!(record.event(),clew::TraceEvent::ModelReturnedToolCalls{..}))
         {
             self.inbox
                 .send(message("retain-original", CollaborationKind::Trigger))
@@ -260,18 +260,18 @@ async fn compaction_preserves_unsampled_input_as_original_message_and_checkpoint
             .as_nanos()
     ));
     std::fs::create_dir_all(root.join("repo")).unwrap();
-    let repo = codebase_agent::RepositoryBinding::new(root.join("repo")).unwrap();
+    let repo = clew::RepositoryBinding::new(root.join("repo")).unwrap();
     let path = root.join("thread.jsonl");
-    let store = codebase_agent::JsonlThreadStore::create(&path, "child", &repo).unwrap();
+    let store = clew::JsonlThreadStore::create(&path, "child", &repo).unwrap();
     let inbox = CollaborationInbox::default();
     let model = ScriptedModel::from_responses([
-        codebase_agent::ModelResponse::tool_calls([codebase_agent::ToolCallIntent::new(
-            codebase_agent::ProviderCallId::new("call"),
+        clew::ModelResponse::tool_calls([clew::ToolCallIntent::new(
+            clew::ProviderCallId::new("call"),
             "unknown",
             "{}",
         )])
         .unwrap(),
-        codebase_agent::ModelResponse::final_text("done"),
+        clew::ModelResponse::final_text("done"),
     ]);
     let mut agent = Agent::new(
         model,
@@ -294,7 +294,7 @@ async fn compaction_preserves_unsampled_input_as_original_message_and_checkpoint
     agent.run_turn("large history ".repeat(500)).await.unwrap();
     let (model, _, _) = agent.into_parts();
     let second = model.received_requests()[1].history();
-    assert!(second.iter().any(|entry|matches!(entry,codebase_agent::HistoryEntry::UserMessage(text) if text.contains("content-retain-original"))),"original pending input must reach execution sampling outside the summary");
+    assert!(second.iter().any(|entry|matches!(entry,clew::HistoryEntry::UserMessage(text) if text.contains("content-retain-original"))),"original pending input must reach execution sampling outside the summary");
     assert_eq!(
         format!("{second:?}")
             .matches("content-retain-original")
@@ -308,7 +308,7 @@ async fn compaction_preserves_unsampled_input_as_original_message_and_checkpoint
         1
     );
     assert_eq!(inbox.take_sampled_trigger_ids(), ["retain-original"]);
-    let reopened = codebase_agent::JsonlThreadStore::open(&path).unwrap();
+    let reopened = clew::JsonlThreadStore::open(&path).unwrap();
     assert_eq!(
         format!("{:?}", reopened.restored_history().entries())
             .matches("content-retain-original")
@@ -327,19 +327,19 @@ async fn compaction_preserves_unsampled_input_as_original_message_and_checkpoint
 struct BusyFinalModel {
     started: std::sync::Arc<tokio::sync::Notify>,
     release: std::sync::Arc<tokio::sync::Semaphore>,
-    requests: Vec<codebase_agent::ModelRequest>,
+    requests: Vec<clew::ModelRequest>,
 }
-impl codebase_agent::Model for BusyFinalModel {
+impl clew::Model for BusyFinalModel {
     async fn sample(
         &mut self,
-        request: codebase_agent::ModelRequest,
-    ) -> Result<codebase_agent::ModelResponse, codebase_agent::ModelError> {
+        request: clew::ModelRequest,
+    ) -> Result<clew::ModelResponse, clew::ModelError> {
         self.requests.push(request);
         if self.requests.len() == 1 {
             self.started.notify_one();
             self.release.acquire().await.unwrap().forget();
         }
-        Ok(codebase_agent::ModelResponse::final_text("answer"))
+        Ok(clew::ModelResponse::final_text("answer"))
     }
 }
 #[tokio::test]
@@ -370,10 +370,7 @@ async fn followup_arriving_before_final_response_is_sampled_in_the_same_turn() {
         agent
             .trace_records()
             .iter()
-            .filter(|record| matches!(
-                record.event(),
-                codebase_agent::TraceEvent::TurnStarted { .. }
-            ))
+            .filter(|record| matches!(record.event(), clew::TraceEvent::TurnStarted { .. }))
             .count(),
         1
     );
@@ -384,12 +381,12 @@ async fn followup_arriving_before_final_response_is_sampled_in_the_same_turn() {
 }
 
 struct SendLargeAfterTool(CollaborationInbox);
-impl codebase_agent::RunObserver for SendLargeAfterTool {
+impl clew::RunObserver for SendLargeAfterTool {
     fn observe(
         &mut self,
-        event: &codebase_agent::RunObservation,
-    ) -> Result<(), codebase_agent::ObservationDeliveryError> {
-        if matches!(event,codebase_agent::RunObservation::Trace(record) if matches!(record.event(),codebase_agent::TraceEvent::ModelReturnedToolCalls{..}))
+        event: &clew::RunObservation,
+    ) -> Result<(), clew::ObservationDeliveryError> {
+        if matches!(event,clew::RunObservation::Trace(record) if matches!(record.event(),clew::TraceEvent::ModelReturnedToolCalls{..}))
         {
             let mut large = message("large-tail", CollaborationKind::Trigger);
             large.content = "x".repeat(20000);
@@ -408,16 +405,12 @@ async fn preserved_collaboration_tail_counts_toward_compaction_capacity() {
             .as_nanos()
     ));
     std::fs::create_dir_all(root.join("repo")).unwrap();
-    let repo = codebase_agent::RepositoryBinding::new(root.join("repo")).unwrap();
+    let repo = clew::RepositoryBinding::new(root.join("repo")).unwrap();
     let path = root.join("thread.jsonl");
-    let store = codebase_agent::JsonlThreadStore::create(&path, "child", &repo).unwrap();
+    let store = clew::JsonlThreadStore::create(&path, "child", &repo).unwrap();
     let inbox = CollaborationInbox::default();
-    let model = ScriptedModel::from_responses([codebase_agent::ModelResponse::tool_calls([
-        codebase_agent::ToolCallIntent::new(
-            codebase_agent::ProviderCallId::new("call"),
-            "unknown",
-            "{}",
-        ),
+    let model = ScriptedModel::from_responses([clew::ModelResponse::tool_calls([
+        clew::ToolCallIntent::new(clew::ProviderCallId::new("call"), "unknown", "{}"),
     ])
     .unwrap()]);
     let mut agent = Agent::new(
@@ -438,7 +431,7 @@ async fn preserved_collaboration_tail_counts_toward_compaction_capacity() {
     .unwrap();
     assert!(matches!(
         agent.run_turn("history ".repeat(700)).await,
-        Err(codebase_agent::TurnError::ContextLimitExceededAfterCompaction { .. })
+        Err(clew::TurnError::ContextLimitExceededAfterCompaction { .. })
     ));
     assert!(inbox.has_pending_trigger());
     assert!(inbox.take_sampled_trigger_ids().is_empty());

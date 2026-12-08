@@ -1,11 +1,9 @@
 use super::wire::{self, Command, Frame, HumanDecision, Request, SkillReference};
 use crate::application_host::{ApprovalPort, EscapePort, SessionPort, TurnCompletion, TurnRequest};
-use codebase_agent::approvals::{ApprovalMode, ApprovalRequest, Decision};
-use codebase_agent::desktop_display::{
-    DesktopDisplay, DesktopReply, DesktopRequest, DisplayOutcome,
-};
-use codebase_agent::skills::{SkillRefreshOutcome, SkillSelection, SkillsSession, skill_mentions};
-use codebase_agent::{
+use clew::approvals::{ApprovalMode, ApprovalRequest, Decision};
+use clew::desktop_display::{DesktopDisplay, DesktopReply, DesktopRequest, DisplayOutcome};
+use clew::skills::{SkillRefreshOutcome, SkillSelection, SkillsSession, skill_mentions};
+use clew::{
     Compactor, ContextTokenSource, FinalAnswer, Model, ModelErrorKind, ModelErrorReason,
     ModelFailureFacts, RunObservation, ToolExecutionRuntime, ToolExecutor, TraceEvent,
     TurnCancellation, TurnError, TurnInput,
@@ -53,7 +51,7 @@ pub struct Transport {
     write_started: Arc<Mutex<Option<std::time::Instant>>>,
     repo: Option<String>,
     thread: Option<String>,
-    fork_catalog: Option<codebase_agent::ConversationCatalog>,
+    fork_catalog: Option<clew::ConversationCatalog>,
     fork_pending: Arc<std::sync::atomic::AtomicBool>,
     files: crate::desktop_extensions::FileSuggestions,
     last_id: u64,
@@ -172,10 +170,7 @@ impl Transport {
         self
     }
 
-    pub(super) fn bind_fork_catalog(
-        mut self,
-        catalog: codebase_agent::ConversationCatalog,
-    ) -> Self {
+    pub(super) fn bind_fork_catalog(mut self, catalog: clew::ConversationCatalog) -> Self {
         self.fork_catalog = Some(catalog);
         self
     }
@@ -185,7 +180,7 @@ impl Transport {
     fn start_fork(
         &self,
         id: u64,
-        live: Option<codebase_agent::ThreadReadHandle>,
+        live: Option<clew::ThreadReadHandle>,
         work: ForkRequest,
     ) -> io::Result<()> {
         let (Some(catalog), Some(live)) = (self.fork_catalog.clone(), live) else {
@@ -205,9 +200,7 @@ impl Transport {
                         .map(|points| json!(points)),
                     ForkRequest::ReadLatestReceipt { target_id } => catalog
                         .fork_receipt(&thread, &target_id, None)
-                        .and_then(|receipt| {
-                            receipt.ok_or(codebase_agent::ConversationForkError::Busy)
-                        })
+                        .and_then(|receipt| receipt.ok_or(clew::ConversationForkError::Busy))
                         .map(|result| json!(result)),
                     ForkRequest::Create { target_id, cutoff } => catalog
                         .fork_conversation(&thread, &target_id, cutoff, Some(&live))
@@ -231,8 +224,8 @@ impl Transport {
     pub(super) fn bind_files(
         mut self,
         source: Option<(
-            codebase_agent::file_search::FileSearchSource,
-            codebase_agent::ToolExecutionRuntime,
+            clew::file_search::FileSearchSource,
+            clew::ToolExecutionRuntime,
         )>,
     ) -> Self {
         self.files = crate::desktop_extensions::FileSuggestions::new(source);
@@ -376,14 +369,14 @@ fn input(id: String, text: String) -> Result<TurnInput, &'static str> {
 }
 
 struct AdmittedEdit {
-    request: codebase_agent::EditRequest,
+    request: clew::EditRequest,
     desktop_user: bool,
 }
 
 fn admit_edit(
-    source: Option<&codebase_agent::ThreadReadHandle>,
+    source: Option<&clew::ThreadReadHandle>,
     edit: wire::EditStart,
-) -> Result<Result<AdmittedEdit, codebase_agent::EditReceipt>, &'static str> {
+) -> Result<Result<AdmittedEdit, clew::EditReceipt>, &'static str> {
     let source = source.ok_or("edit_invalid_source")?;
     if let Some(receipt) = source
         .edit_receipt(&edit.operation_id, &edit.input_id)
@@ -396,8 +389,7 @@ fn admit_edit(
         .map_err(|error| error.code())?
         .ok_or("edit_target_changed")?;
     if edit.text.len() > 128 * 1024
-        || edit.retained_indexes.len() + edit.images.len()
-            > codebase_agent::user_image::MAX_IMAGES_PER_INPUT
+        || edit.retained_indexes.len() + edit.images.len() > clew::user_image::MAX_IMAGES_PER_INPUT
         || (edit.text.trim().is_empty()
             && edit.retained_indexes.is_empty()
             && edit.images.is_empty())
@@ -424,7 +416,7 @@ fn admit_edit(
     };
     Ok(Ok(AdmittedEdit {
         desktop_user: edit.desktop_user,
-        request: codebase_agent::EditRequest {
+        request: clew::EditRequest {
             anchor: edit.anchor,
             operation_id: edit.operation_id,
             input_id: edit.input_id,
@@ -436,7 +428,7 @@ fn admit_edit(
     }))
 }
 
-fn edit_receipt_reply(result: Option<codebase_agent::EditReceipt>) -> Value {
+fn edit_receipt_reply(result: Option<clew::EditReceipt>) -> Value {
     match result {
         Some(result) => {
             json!({"status":"committed","operationId":result.operation_id,"inputId":result.input_id,"sequence":result.sequence})
@@ -446,7 +438,7 @@ fn edit_receipt_reply(result: Option<codebase_agent::EditReceipt>) -> Value {
 }
 
 fn edit_observation_query(
-    handle: Option<&codebase_agent::ThreadReadHandle>,
+    handle: Option<&clew::ThreadReadHandle>,
     command: Command,
 ) -> Result<Value, &'static str> {
     let handle = handle.ok_or("edit_invalid_source")?;
@@ -493,7 +485,7 @@ fn image_input(
     urls: Vec<wire::WireUserImage>,
 ) -> Result<TurnInput, &'static str> {
     use base64::{Engine, engine::general_purpose::STANDARD};
-    use codebase_agent::user_image::{
+    use clew::user_image::{
         MAX_IMAGE_BYTES, MAX_IMAGES_PER_INPUT, MAX_INPUT_IMAGE_BYTES, PreparedUserImage,
     };
     if id.len() > 160 || text.len() > 128 * 1024 {
@@ -612,7 +604,7 @@ pub(super) trait SessionLifecycle<M, T, C> {
         _port: &mut Option<SessionPort<M, T, C>>,
         _profile: String,
         _revision: String,
-        _reasoning: Option<codebase_agent::ReasoningPolicy>,
+        _reasoning: Option<clew::ReasoningPolicy>,
     ) -> Result<Value, &'static str> {
         Err("model_selection_unsupported")
     }
@@ -1087,9 +1079,8 @@ where
                 // Replace preview permissions with this attached session's immutable
                 // snapshot. A prior scan cannot outlive Start or carry candidates across policies.
                 let source = port.as_ref().and_then(|p| {
-                    let repo =
-                        codebase_agent::RepositoryBinding::new(transport.repo.as_deref()?).ok()?;
-                    let src = codebase_agent::file_search::FileSearchSource::new(
+                    let repo = clew::RepositoryBinding::new(transport.repo.as_deref()?).ok()?;
+                    let src = clew::file_search::FileSearchSource::new(
                         repo,
                         p.effective_permissions_snapshot()?,
                     )
@@ -1491,8 +1482,8 @@ fn input_for_turn(
     }
     let input = attach_skill_choices(prepared?, choices, skills_session)?;
     steer.steer(active, input).map_err(|error| match error {
-        codebase_agent::SteerError::ImagesUnsupported => "model_images_unsupported",
-        codebase_agent::SteerError::TurnImageBudgetExceeded => "turn_image_budget_exceeded",
+        clew::SteerError::ImagesUnsupported => "model_images_unsupported",
+        clew::SteerError::TurnImageBudgetExceeded => "turn_image_budget_exceeded",
         _ => "steer_rejected",
     })?;
     Ok(json!({"accepted":true}))
@@ -1569,9 +1560,7 @@ async fn refresh_skills(
     Ok(json!({"status":status}))
 }
 
-fn mcp_runtime_status(
-    view: Option<&codebase_agent::mcp::McpRuntimeView>,
-) -> Result<Value, &'static str> {
+fn mcp_runtime_status(view: Option<&clew::mcp::McpRuntimeView>) -> Result<Value, &'static str> {
     let view = view.ok_or("mcp_runtime_unavailable")?;
     serde_json::to_value(view()).map_err(|_| "mcp_runtime_unavailable")
 }
@@ -1977,7 +1966,7 @@ fn completed_with_model_preparation(
                 .as_ref()
                 .map(|error| match error {
                     // Export a stable category, never configuration details.
-                    codebase_agent::i18n::Text::Message(message)
+                    clew::i18n::Text::Message(message)
                         if message.key() == "config-reasoning-reselect" =>
                     {
                         "reasoning_selection_stale"
@@ -2020,7 +2009,7 @@ fn completed(completion: &TurnCompletion) -> Value {
             json!({"type":"turn_result","outcome":"failed","failure_kind":public_turn_failure(error)})
         }
         TurnCompletion::Compact(Ok(outcome)) => {
-            json!({"type":"turn_result","outcome":"completed","task_kind":"compact","compacted":matches!(outcome, codebase_agent::CompactionOutcome::Compacted(_))})
+            json!({"type":"turn_result","outcome":"completed","task_kind":"compact","compacted":matches!(outcome, clew::CompactionOutcome::Compacted(_))})
         }
         TurnCompletion::Compact(Err(TurnError::Cancelled)) => {
             json!({"type":"turn_result","outcome":"cancelled","task_kind":"compact"})
@@ -2088,8 +2077,8 @@ fn public_turn_failure(error: &TurnError) -> &'static str {
     }
 }
 
-fn snapshot_item(item: codebase_agent::RestoredConversationEntry) -> Value {
-    use codebase_agent::RestoredConversationEntry::*;
+fn snapshot_item(item: clew::RestoredConversationEntry) -> Value {
+    use clew::RestoredConversationEntry::*;
     match item {
         UserMessage(text) => json!({"type":"user","text":text}),
         UserMessageWithImages {
@@ -2132,12 +2121,12 @@ fn snapshot_item(item: codebase_agent::RestoredConversationEntry) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use codebase_agent::TurnCancellation;
-    use codebase_agent::approvals::{Action, ApprovalBroker, ApprovalError, Identity};
+    use clew::TurnCancellation;
+    use clew::approvals::{Action, ApprovalBroker, ApprovalError, Identity};
 
     #[test]
     fn mcp_status_response_reads_the_live_handle_and_distinguishes_missing_session() {
-        use codebase_agent::mcp::{McpRuntimeStatus, McpRuntimeView};
+        use clew::mcp::{McpRuntimeStatus, McpRuntimeView};
         let state = Arc::new(Mutex::new(McpRuntimeStatus::Pending));
         let held = state.clone();
         let view: McpRuntimeView = Arc::new(move || *held.lock().unwrap());
@@ -2200,7 +2189,7 @@ mod tests {
         broker: &ApprovalBroker,
     ) -> (
         u64,
-        tokio::task::JoinHandle<Result<codebase_agent::approvals::Authorization, ApprovalError>>,
+        tokio::task::JoinHandle<Result<clew::approvals::Authorization, ApprovalError>>,
     ) {
         let session = broker.session("thread", "session");
         let task = tokio::spawn(async move {
@@ -2425,7 +2414,7 @@ mod turn_failure_projection_tests {
             reason: None,
             facts: Some(ModelFailureFacts::Gemini {
                 status: Some(403),
-                reason: codebase_agent::GeminiFailureReason::ApiDisabled,
+                reason: clew::GeminiFailureReason::ApiDisabled,
             }),
             diagnostic: "private response with synthetic-key".into(),
         }));
@@ -2443,7 +2432,7 @@ mod turn_failure_projection_tests {
             kind: ModelErrorKind::Authentication,
             reason: None,
             facts: Some(ModelFailureFacts::VertexAdc(
-                codebase_agent::VertexAdcError::SourceUnavailable,
+                clew::VertexAdcError::SourceUnavailable,
             )),
             diagnostic: "private SDK credential details".into(),
         }));
@@ -2468,12 +2457,10 @@ mod turn_failure_projection_tests {
     fn terminal_failure_projects_only_the_existing_public_class() {
         assert_eq!(
             completed(&TurnCompletion::Regular(Err(
-                TurnError::ProjectInstructions(
-                    codebase_agent::project_instructions::InstructionLoadError {
-                        path: "/fixture/not-for-the-client/AGENTS.md".into(),
-                        cause: codebase_agent::RepositoryError::AccessDenied,
-                    }
-                )
+                TurnError::ProjectInstructions(clew::project_instructions::InstructionLoadError {
+                    path: "/fixture/not-for-the-client/AGENTS.md".into(),
+                    cause: clew::RepositoryError::AccessDenied,
+                })
             ))),
             json!({"type":"turn_result","outcome":"failed","failure_kind":"project_instructions"})
         );
@@ -2521,11 +2508,11 @@ mod turn_failure_projection_tests {
 #[cfg(test)]
 mod desktop_skill_policy_tests {
     use super::*;
-    use codebase_agent::skills::{SkillLimits, SkillRoot, SkillSource};
+    use clew::skills::{SkillLimits, SkillRoot, SkillSource};
     #[tokio::test]
     async fn exact_policy_marks_boundary_and_explicit_refresh_adopts_without_model() {
         let root = std::env::temp_dir().join(format!(
-            "cba-desktop-skill-policy-{}-{}",
+            "clew-desktop-skill-policy-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

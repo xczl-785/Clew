@@ -3,7 +3,7 @@
 This application-independent library owns one raw Responses stream state. Its
 public API includes `Session`, `Mode`, `Error`, `ContentPreview`, `ProcessPreview`
 and `validate_complete_response`. It has
-no dependency on CodebaseAgent, accounts, HTTP, UI, tool execution or `.scratch`.
+no dependency on Clew, accounts, HTTP, UI, tool execution or `.scratch`.
 
 A caller selects one fixed mode when creating a session:
 
@@ -56,7 +56,7 @@ Historical source hashes and the pinned upstream revision are recorded in
 The shared core was extracted from the native session and the application's
 existing Responses-Off stream checks, preserving their distinct dialect rules.
 
-Run from the CodebaseAgent directory:
+Run from the Clew directory:
 
 ```powershell
 cargo test --offline -p responses-protocol

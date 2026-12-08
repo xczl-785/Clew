@@ -1,8 +1,6 @@
-use codebase_agent::collaboration_input::{
-    CollaborationKind, CollaborationMessage, CollaborationSource,
-};
-use codebase_agent::subagents::{SubagentCreationError, SubagentRuntime, SubagentState};
-use codebase_agent::{
+use clew::collaboration_input::{CollaborationKind, CollaborationMessage, CollaborationSource};
+use clew::subagents::{SubagentCreationError, SubagentRuntime, SubagentState};
+use clew::{
     Agent, AgentLimits, HistoryEntry, JsonlThreadStore, Model, ModelError, ModelRequest,
     ModelResponse, NoCompactor, NoTools, RepositoryBinding, SessionIdentity, ToolExecutionRuntime,
 };
@@ -50,7 +48,7 @@ fn message(id: &str, kind: CollaborationKind) -> CollaborationMessage {
 async fn restoration_is_idle_and_only_explicit_followup_runs_with_new_session_source() {
     let root = std::env::temp_dir().join(format!(
         "subagent-restore-{}",
-        codebase_agent::logging::new_operation_id()
+        clew::logging::new_operation_id()
     ));
     std::fs::create_dir_all(root.join("repo")).unwrap();
     let binding = RepositoryBinding::new(root.join("repo")).unwrap();
@@ -236,7 +234,7 @@ async fn restored_names_may_collide_but_identity_remains_unambiguous() {
             .create(
                 "research",
                 SessionIdentity::new("new", "session").unwrap(),
-                codebase_agent::TurnInput::new("initial", "work").unwrap(),
+                clew::TurnInput::new("initial", "work").unwrap(),
                 |_| panic!("creation still rejects duplicate names")
             )
             .await,

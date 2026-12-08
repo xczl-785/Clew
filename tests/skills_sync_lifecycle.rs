@@ -1,6 +1,6 @@
-use codebase_agent::skills::{SkillLimits, SkillRoot, SkillSource, SkillsSession};
-use codebase_agent::world_state::{WorldStateSectionId, WorldStateSnapshot};
-use codebase_agent::{
+use clew::skills::{SkillLimits, SkillRoot, SkillSource, SkillsSession};
+use clew::world_state::{WorldStateSectionId, WorldStateSnapshot};
+use clew::{
     Agent, AgentLimits, CompactionError, Compactor, HistoryEntry, JsonlThreadStore, Model,
     ModelError, ModelRequest, ModelResponse, ProviderCallId, RepositoryBinding, SessionIdentity,
     TokenContextPolicy, ToolCallIntent, ToolRegistry, TurnCancellation,

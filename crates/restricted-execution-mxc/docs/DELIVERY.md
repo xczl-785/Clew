@@ -1,6 +1,6 @@
 # MXC 剥离接入交付清单
 
-> 历史资料：本文保留独立剥离阶段的方案、路径与验证语境；其中“当前”“下一步”不是内置 crate 的活动状态。当前结构与构建见[模块 README](../README.md)，当前工作只看[CBA STATUS](../../../docs/STATUS.md)。历史测试数字和旧产物路径不改写成迁移后的新验证事实。
+> 历史资料：本文保留独立剥离阶段的方案、路径与验证语境；其中“当前”“下一步”不是内置 crate 的活动状态。当前结构与构建见[模块 README](../README.md)，当前工作只看[Clew STATUS](../../../docs/STATUS.md)。历史测试数字和旧产物路径不改写成迁移后的新验证事实。
 
 2026-10-29 P0 增量：新增 `src/volume_snapshot.rs` 和 SDK 无关的 opt-in DTO；本机验证完成，源码/接口/限制见[只读卷快照](readonly-volume-snapshot.md)。主方统一构建部署及提交前，旧 staging 包不能当作含此能力的新交付。宿主与 helper 必须一起更新；旧 helper 明确拒绝新字段。
 
@@ -12,10 +12,10 @@
 | --- | --- |
 | 独立 Rust 模块 | `RestrictedExecutionMxc` 自有 manifest、lock、构建入口；不依赖 Codex 安装或源码目录 |
 | 执行与 helper | `src/execution.rs`、`src/bin/mxc-helper.rs`；显式策略、双路输出、取消、超时、进程树回收 |
-| 应用适配 | CodebaseAgent `src/restricted_execution.rs`，经已有 Agent/Worker/History 链调用；结果与资源生命周期分别管理 |
+| 应用适配 | Clew `src/restricted_execution.rs`，经已有 Agent/Worker/History 链调用；结果与资源生命周期分别管理 |
 | 部署 | 模块 `scripts/stage.ps1`；应用 `scripts/dev-install.ps1` 同时部署版本化 helper 与许可材料 |
 | 来源与许可 | [SOURCES](SOURCES.md)、[第三方声明](../THIRD_PARTY_NOTICES.md)、`licenses/`；分别记录独立 helper 与应用消费者的依赖闭包 |
-| 复验入口 | [模块 README](../README.md)、[应用接入说明](codebase-agent-integration.md)、[完整验证记录](validation-2026-10-28.md) |
+| 复验入口 | [模块 README](../README.md)、[应用接入说明](clew-integration.md)、[完整验证记录](validation-2026-10-28.md) |
 
 执行请求由宿主确定，模块不会自行批准权限或重跑业务。普通完成在资源确认后交付；超时等未确认结果可先反馈，但保留容量与冲突占位。启动不确定或 managed Worker panic 产生的 quarantine 不冒充清理成功。
 
@@ -41,4 +41,4 @@
 
 已验证范围及明确未覆盖场景详见[验证记录的最终交付部分](validation-2026-10-28.md#最终独立验证与-codebaseagent-接入覆盖前述对应缺口)。特别是外部网络/DNS/所有入站组合、UNC/junction、精确创建与恢复间父死竞态及非 Windows 执行，没有被算作验证通过；完整 Codex 权限语言、PTY 和后台服务也不属于当前承诺。
 
-CodebaseAgent 普通 Clippy 检查完成但保留原有警告，严格 `-D warnings` 未通过；未以本任务为由清扫无关代码。技术交付不代表完整权限产品或整个教学实践已关闭。后续仅按用户新安排开启能力扩展，不留默认自动推进队列。
+Clew 普通 Clippy 检查完成但保留原有警告，严格 `-D warnings` 未通过；未以本任务为由清扫无关代码。技术交付不代表完整权限产品或整个教学实践已关闭。后续仅按用户新安排开启能力扩展，不留默认自动推进队列。

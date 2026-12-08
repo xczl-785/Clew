@@ -1,7 +1,7 @@
 // Derived from OpenAI Codex 59cd242d5ea7464c8450b9f50a802ffdba0a7407.
 // Copyright 2025 OpenAI. Licensed under Apache-2.0.
 // Source: codex-rs/tui/src/bottom_pane/paste_burst.rs
-// CBA adaptation: use standard test assertions.
+// Clew adaptation: use standard test assertions.
 //! Paste-burst detection for terminals without bracketed paste.
 //!
 //! On some platforms (notably Windows), pastes often arrive as a rapid stream of

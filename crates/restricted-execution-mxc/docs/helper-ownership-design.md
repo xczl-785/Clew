@@ -1,10 +1,10 @@
 # 自有 helper 的 Windows 所有权与父死清理设计
 
-> 历史资料：本文保留独立剥离阶段的方案、路径与验证语境；其中“当前”“下一步”不是内置 crate 的活动状态。当前结构与构建见[模块 README](../README.md)，当前工作只看[CBA STATUS](../../../docs/STATUS.md)。历史测试数字和旧产物路径不改写成迁移后的新验证事实。
+> 历史资料：本文保留独立剥离阶段的方案、路径与验证语境；其中“当前”“下一步”不是内置 crate 的活动状态。当前结构与构建见[模块 README](../README.md)，当前工作只看[Clew STATUS](../../../docs/STATUS.md)。历史测试数字和旧产物路径不改写成迁移后的新验证事实。
 
 2026-10-29 来源修正：本文是早期设计记录，当时漏查了 Codex `windows-sandbox-rs/src/proc_thread_attr.rs` 已有的原子 JOB_LIST/HANDLE_LIST 封装。当前 launcher 已迁移该组件；原子纳管不是必须自写底层的理由。保留此处生命周期分析，完整取舍见[剥离忠实度复核](extraction-fidelity-review.md)，实际来源以 [SOURCES](SOURCES.md) 为准。
 
-2026-10-28，只读核查与实施建议；未运行探针、未修改源码或 CodebaseAgent。范围是普通管道 helper，不设计 PTY 或后台保活。依据 Codex 固定提交 `59cd242d5ea7464c8450b9f50a802ffdba0a7407`；下述三个参考文件工作树无差异。
+2026-10-28，只读核查与实施建议；未运行探针、未修改源码或 Clew。范围是普通管道 helper，不设计 PTY 或后台保活。依据 Codex 固定提交 `59cd242d5ea7464c8450b9f50a802ffdba0a7407`；下述三个参考文件工作树无差异。
 
 ## 推荐实现
 

@@ -174,7 +174,7 @@ export function ReviewPane({
   }, [review, file, patch, listProblem, patchProblem, onContent]);
   useEffect(() => {
     let ok = true;
-    void window.cba
+    void window.clew
       .reviewFiles(project.id)
       .then((r) => {
         if (!ok) return;
@@ -192,7 +192,7 @@ export function ReviewPane({
   useEffect(() => {
     let ok = true;
     if (file)
-      void window.cba
+      void window.clew
         .reviewPatch(project.id, file)
         .then((p) => {
           if (ok && p.path === file) setPatch(p);
@@ -284,7 +284,7 @@ export function ReviewPane({
     setEditorPending(true);
     const visit = ++editorSequence.current;
     try {
-      await window.cba.openReviewFile(project.id, selected.path);
+      await window.clew.openReviewFile(project.id, selected.path);
     } catch (e) {
       if (visit === editorSequence.current) failEditor(errText(e));
     } finally {
@@ -318,7 +318,7 @@ export function ReviewPane({
           <span
             className="review-scope-label"
             title={tx(
-              "整个本地工作树的未提交更改，包括你和 CBA 的改动，不只这一轮。",
+              "整个本地工作树的未提交更改，包括你和 Clew 的改动，不只这一轮。",
             )}
           >
             <Icon n="branch" size={16} />
@@ -363,7 +363,7 @@ export function ReviewPane({
           <ReviewEmpty
             icon="check"
             title={tx("没有未提交的更改")}
-            description={tx("你和 CBA 的本地改动都会显示在这里。")}
+            description={tx("你和 Clew 的本地改动都会显示在这里。")}
           />
         )}
         {!!review?.files.length && (
@@ -608,7 +608,7 @@ export function ReviewPane({
                               maxLength={8000}
                               autoFocus
                               value={note.body}
-                              placeholder={tx("告诉 CBA 这行有什么问题")}
+                              placeholder={tx("告诉 Clew 这行有什么问题")}
                               onChange={(e) =>
                                 noteAt({ ...note, body: e.target.value })
                               }

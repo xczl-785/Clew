@@ -3,7 +3,7 @@
 
 use crate::app_config::{AppConfig, Authentication, ConfigFile};
 use crate::credentials::CredentialStore;
-use codebase_agent::i18n::{Text, messages};
+use clew::i18n::{Text, messages};
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -41,8 +41,8 @@ pub(crate) struct ConfigStoreError {
     pub cleanup_failed: bool,
 }
 impl ConfigStoreError {
-    pub(crate) fn message(&self) -> codebase_agent::i18n::Message {
-        use codebase_agent::i18n::messages;
+    pub(crate) fn message(&self) -> clew::i18n::Message {
+        use clew::i18n::messages;
         let reason = match self.kind {
             ConfigStoreErrorKind::InvalidConfiguration => messages::diagnostics_config_invalid(),
             ConfigStoreErrorKind::Unreadable => messages::diagnostics_config_unreadable(),
@@ -432,7 +432,7 @@ impl ConfigStore {
     }
 
     pub fn load(&self) -> Result<ConfigSnapshot, Text> {
-        let operation = codebase_agent::logging::new_operation_id();
+        let operation = clew::logging::new_operation_id();
         let _span =
             tracing::info_span!("configuration", operation_id = operation.as_str()).entered();
         tracing::info!(event = "configuration_load_started");
@@ -503,7 +503,7 @@ impl ConfigStore {
         stage: &'static str,
         change: impl FnOnce() -> Result<ConfigSnapshot, ConfigStoreError>,
     ) -> Result<ConfigSnapshot, ConfigStoreError> {
-        let operation = codebase_agent::logging::new_operation_id();
+        let operation = clew::logging::new_operation_id();
         let _span = tracing::info_span!("configuration", operation_id = operation.as_str(), stage)
             .entered();
         let started = std::time::Instant::now();
@@ -808,7 +808,7 @@ fn replace_file(source: &Path, destination: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 pub(crate) fn default_config_path() -> Result<PathBuf, String> {
-    codebase_agent::local_data_root::LocalDataRoot::resolve()
+    clew::local_data_root::LocalDataRoot::resolve()
         .map(|root| root.config_path())
         .map_err(|error| format!("{error}; select a file with --config"))
 }
@@ -873,7 +873,7 @@ mod tests {
             ("zh-Hans", "草稿保留", "未引用凭据可能仍留"),
             ("zh-Hant", "草稿已保留", "未引用的憑證可能仍留"),
         ] {
-            let rendered = codebase_agent::i18n::LocaleSnapshot::new(locale)
+            let rendered = clew::i18n::LocaleSnapshot::new(locale)
                 .unwrap()
                 .format(&message);
             assert!(rendered.contains(draft), "{rendered}");

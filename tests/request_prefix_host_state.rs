@@ -3,7 +3,7 @@
 #[allow(dead_code)]
 mod http;
 
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, ConfiguredModel, ConfiguredModelConfig, HistoryEntry, JsonlThreadStore,
     Model, ModelAuth, ModelCompactor, ModelError, ModelProtocol, ModelRequest, ModelResponse,
     RepositoryBinding, SessionIdentity, ToolExecutor, ToolRegistry,

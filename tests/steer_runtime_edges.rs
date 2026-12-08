@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, HistoryEntry, JsonlThreadStore, Model, ModelError, ModelErrorKind,
     ModelRequest, ModelResponse, ObservationDeliveryError, RepositoryBinding, RunObservation,
     RunObserver, SessionIdentity, SteerError, ThreadDisplayEntry, TurnCancellation, TurnError,

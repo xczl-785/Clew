@@ -64,7 +64,7 @@ export function useWorkspaceFileSearch(project: string, input: string) {
     if (!project || !query) return;
     let valid = true;
     const timer = setTimeout(() => {
-      void window.cba.workspaceFilesSearch(project, query).then(
+      void window.clew.workspaceFilesSearch(project, query).then(
         (list) => valid && set({ project, query, list }),
         (error: unknown) => valid && set({ project, query, error }),
       );
@@ -260,7 +260,7 @@ function Directory({
   const [retry, refresh] = useState(0);
   useEffect(() => {
     let valid = true;
-    void window.cba.workspaceFilesList(project.id, dir).then(
+    void window.clew.workspaceFilesList(project.id, dir).then(
       (entries) => valid && load(entries),
       (error: unknown) => valid && setIssue(error),
     );
@@ -671,7 +671,7 @@ export function WorkspaceFileView({
       return;
     }
     let valid = true;
-    void window.cba.workspaceFilesPreview(project.id, path).then(
+    void window.clew.workspaceFilesPreview(project.id, path).then(
       (value) => {
         if (!valid) return;
         setBadImage(false);
@@ -729,7 +729,7 @@ export function WorkspaceFileView({
   };
   const reveal = () => {
     setRevealProblem("");
-    void window.cba
+    void window.clew
       .workspaceFilesReveal(project.id, path)
       .catch((error: unknown) => setRevealProblem(problem(error)));
   };

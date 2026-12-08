@@ -1,8 +1,8 @@
-use codebase_agent::i18n::{Text, messages};
+use clew::i18n::{Text, messages};
 // Concrete managed-session preparation and commit. One frozen configuration owns both clients.
 
 use crate::app_config::{AppConfig, ResolvedModel};
-use codebase_agent::{
+use clew::{
     Agent, ConversationCatalog, JsonlThreadStore, ModelCompactor, ModelRetryPolicy,
     ProductionModel, ProductionModelConfig, RepositoryBinding, SessionIdentity,
     ThreadPermissionStore, ToolExecutionRuntime, ToolExecutor, ToolRegistry,
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
 pub(crate) enum SessionPreparationError {
-    History(Option<codebase_agent::ModelErrorReason>),
+    History(Option<clew::ModelErrorReason>),
     ThreadAlreadyActive,
     Other(Text),
 }
@@ -34,7 +34,7 @@ impl ThreadSwitchFailure {
 /// file completion. Neither operation derives policy from repository config.
 fn managed_permission_settings(
     repository: &RepositoryBinding,
-    application: &codebase_agent::local_data_root::LocalDataRoot,
+    application: &clew::local_data_root::LocalDataRoot,
     config_path: &Path,
 ) -> Result<(AppConfig, Vec<PathBuf>), SessionPreparationError> {
     let store = crate::config_store::ConfigStore::new(config_path, Some(repository.root()))
@@ -58,7 +58,7 @@ fn resolve_session_permissions(
     settings: &AppConfig,
     history_path: &Path,
     mut protected: Vec<PathBuf>,
-) -> Result<codebase_agent::permissions::EffectivePermissions, SessionPreparationError> {
+) -> Result<clew::permissions::EffectivePermissions, SessionPreparationError> {
     if let Some(directory) = history_path.parent() {
         protected.push(directory.to_path_buf());
     }
@@ -68,7 +68,7 @@ fn resolve_session_permissions(
         protected.push(directory.to_path_buf());
     }
     let mut permissions = settings.permissions().clone();
-    permissions.mode = codebase_agent::approvals::ApprovalMode::Ask;
+    permissions.mode = clew::approvals::ApprovalMode::Ask;
     permissions
         .resolve(repository.root(), &protected)
         .map_err(|error| error.to_string().into())
@@ -76,9 +76,9 @@ fn resolve_session_permissions(
 
 pub(crate) fn preview_file_search_source(
     repository: RepositoryBinding,
-    application: &codebase_agent::local_data_root::LocalDataRoot,
+    application: &clew::local_data_root::LocalDataRoot,
     config_path: &Path,
-) -> Result<codebase_agent::file_search::FileSearchSource, SessionPreparationError> {
+) -> Result<clew::file_search::FileSearchSource, SessionPreparationError> {
     let (settings, protected) = managed_permission_settings(&repository, application, config_path)?;
     let permissions = resolve_session_permissions(
         &repository,
@@ -86,7 +86,7 @@ pub(crate) fn preview_file_search_source(
         &application.threads_dir().join("preview"),
         protected,
     )?;
-    codebase_agent::file_search::FileSearchSource::new(repository, permissions)
+    clew::file_search::FileSearchSource::new(repository, permissions)
         .map_err(|error| format!("{error:?}").into())
 }
 
@@ -102,12 +102,12 @@ impl From<Text> for SessionPreparationError {
     }
 }
 impl SessionPreparationError {
-    pub fn message(&self) -> codebase_agent::i18n::Text {
-        use codebase_agent::i18n::messages;
+    pub fn message(&self) -> clew::i18n::Text {
+        use clew::i18n::messages;
         match self {
             Self::Other(error) => error.into(),
             Self::ThreadAlreadyActive => self.to_string().into(),
-            Self::History(Some(codebase_agent::ModelErrorReason::HistoryProjectionInvalid)) => {
+            Self::History(Some(clew::ModelErrorReason::HistoryProjectionInvalid)) => {
                 messages::ui_selection_history_invalid().into()
             }
             Self::History(_) => messages::ui_selection_history_replay().into(),
@@ -116,7 +116,7 @@ impl SessionPreparationError {
 }
 impl std::fmt::Display for SessionPreparationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        use codebase_agent::ModelErrorReason;
+        use clew::ModelErrorReason;
         match self {
             Self::Other(Text::Literal(message)) => f.write_str(message),
             Self::Other(Text::Message(message)) => f.write_str(message.key()),
@@ -143,8 +143,8 @@ pub(crate) enum ModelSelectionError {
 }
 
 impl ModelSelectionError {
-    pub fn message(&self) -> codebase_agent::i18n::Message {
-        use codebase_agent::i18n::messages;
+    pub fn message(&self) -> clew::i18n::Message {
+        use clew::i18n::messages;
         match self {
             Self::Rejected(error) => messages::ui_selection_rejected(error.message()),
             Self::Restored(error) => messages::ui_selection_restored(error.message()),
@@ -239,8 +239,8 @@ mod tests {
 
     #[test]
     fn web_tools_are_injected_for_parent_child_and_reopened_sessions() {
-        use codebase_agent::ToolExecutor;
-        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        use clew::ToolExecutor;
+        use clew::subagent_context::{ForkHistory, SubagentOrigin};
 
         fn assert_web(tools: &ToolRegistry) {
             let specs = tools.specifications();
@@ -288,9 +288,9 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "Explicit live web check: requires CBA_WEB_LIVE_CONFIG, CBA_WEB_LIVE_URL and CBA_WEB_LIVE_PATTERN; uses existing model credentials and public search/fetch"]
+    #[ignore = "Explicit live web check: requires CLEW_WEB_LIVE_CONFIG, CLEW_WEB_LIVE_URL and CLEW_WEB_LIVE_PATTERN; uses existing model credentials and public search/fetch"]
     async fn live_web_search_open_find_and_citation() {
-        use codebase_agent::{HistoryEntry, ModelRequestTiming};
+        use clew::{HistoryEntry, ModelRequestTiming};
         use std::time::Duration;
 
         struct FailureSummary(Vec<serde_json::Value>);
@@ -305,12 +305,12 @@ mod tests {
             }
         }
 
-        let path = std::env::var_os("CBA_WEB_LIVE_CONFIG")
+        let path = std::env::var_os("CLEW_WEB_LIVE_CONFIG")
             .map(PathBuf::from)
-            .expect("set CBA_WEB_LIVE_CONFIG to the chosen existing configuration");
+            .expect("set CLEW_WEB_LIVE_CONFIG to the chosen existing configuration");
         let config = AppConfig::load(&path)
             .unwrap_or_else(|_| panic!("live configuration could not be loaded"));
-        let profile = std::env::var("CBA_WEB_LIVE_PROFILE").ok();
+        let profile = std::env::var("CLEW_WEB_LIVE_PROFILE").ok();
         let model = config
             .resolve_model(profile.as_deref())
             .unwrap_or_else(|_| panic!("live profile could not be resolved"))
@@ -318,9 +318,9 @@ mod tests {
         let snapshot = ModelSnapshot::prepare(model)
             .unwrap_or_else(|_| panic!("live model credentials or settings unavailable"));
         let url =
-            std::env::var("CBA_WEB_LIVE_URL").expect("set CBA_WEB_LIVE_URL to a public document");
-        let pattern = std::env::var("CBA_WEB_LIVE_PATTERN")
-            .expect("set CBA_WEB_LIVE_PATTERN to a known phrase near the document tail");
+            std::env::var("CLEW_WEB_LIVE_URL").expect("set CLEW_WEB_LIVE_URL to a public document");
+        let pattern = std::env::var("CLEW_WEB_LIVE_PATTERN")
+            .expect("set CLEW_WEB_LIVE_PATTERN to a known phrase near the document tail");
         let fixture = Fixture::new();
         let permissions = config
             .permissions()
@@ -328,7 +328,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             permissions.network(),
-            codebase_agent::permissions::NetworkPermission::Allow,
+            clew::permissions::NetworkPermission::Allow,
             "live test requires an explicitly network-enabled configuration"
         );
         let store = fixture.catalog.create("live-web").unwrap();
@@ -340,12 +340,12 @@ mod tests {
             .unwrap()
             .with_web_retrieval(
                 identity.session_id().as_str(),
-                std::sync::Arc::new(codebase_agent::web::ParallelClient::new()),
+                std::sync::Arc::new(clew::web::ParallelClient::new()),
             );
         let mut agent = Agent::with_tool_executor(
             ProductionModel::new(snapshot.config),
             tools,
-            codebase_agent::AgentLimits::new(2, crate::REQUEST_SIZE_SAFETY_LIMIT_BYTES).unwrap(),
+            clew::AgentLimits::new(2, crate::REQUEST_SIZE_SAFETY_LIMIT_BYTES).unwrap(),
             identity,
         )
         .with_tool_execution_runtime(ToolExecutionRuntime::new(2))
@@ -505,10 +505,10 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_commands_are_injected_for_parent_child_and_reopened_sessions() {
-        use codebase_agent::ToolExecutor;
-        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        use clew::ToolExecutor;
+        use clew::subagent_context::{ForkHistory, SubagentOrigin};
 
-        fn assert_commands(tools: &codebase_agent::ToolRegistry) {
+        fn assert_commands(tools: &clew::ToolRegistry) {
             let specs = tools.specifications();
             for name in ["run_command", "poll_command", "stop_command"] {
                 assert!(specs.iter().any(|spec| spec.name() == name), "{name}");
@@ -559,9 +559,9 @@ mod tests {
 
     #[test]
     fn instruction_sources_apply_to_parent_child_and_reopened_sessions() {
-        use codebase_agent::ToolExecutor;
-        use codebase_agent::project_instructions::{GlobalInstructionSource, InstructionScope};
-        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        use clew::ToolExecutor;
+        use clew::project_instructions::{GlobalInstructionSource, InstructionScope};
+        use clew::subagent_context::{ForkHistory, SubagentOrigin};
         let fixture = Fixture::new();
         let application = fixture
             .factory
@@ -629,8 +629,8 @@ mod tests {
 
     #[test]
     fn instruction_discovery_is_applied_and_inherited_independently_of_global_text() {
-        use codebase_agent::ToolExecutor;
-        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        use clew::ToolExecutor;
+        use clew::subagent_context::{ForkHistory, SubagentOrigin};
         let fixture = Fixture::new();
         let mut factory = fixture.factory.clone();
         factory.startup_settings = AppConfig::parse(
@@ -708,7 +708,7 @@ mod tests {
             .instruction_notice
             .expect("truncation must be visible");
         for language in ["en", "zh-Hans", "zh-Hant"] {
-            let locale = codebase_agent::i18n::LocaleSnapshot::new(language).unwrap();
+            let locale = clew::i18n::LocaleSnapshot::new(language).unwrap();
             let text = locale.text(&notice);
             assert!(text.contains("AGENTS.md"), "{text}");
             assert!(text.contains("32"), "{text}");
@@ -717,8 +717,8 @@ mod tests {
 
     #[test]
     fn project_rules_are_loaded_for_new_reopened_and_child_sessions() {
-        use codebase_agent::ToolExecutor;
-        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        use clew::ToolExecutor;
+        use clew::subagent_context::{ForkHistory, SubagentOrigin};
         let fixture = Fixture::new();
         let rules = fixture.factory.repository.root().join("AGENTS.md");
         fs::write(&rules, "RULES_V1").unwrap();
@@ -795,7 +795,7 @@ mod tests {
             .err()
             .expect("invalid project rules must stop preparation");
         for language in ["en", "zh-Hans", "zh-Hant"] {
-            let locale = codebase_agent::i18n::LocaleSnapshot::new(language).unwrap();
+            let locale = clew::i18n::LocaleSnapshot::new(language).unwrap();
             let message = locale.text(&error.message());
             assert!(message.contains("AGENTS.md"), "{message}");
             assert!(message.contains("BinaryFile"), "{message}");
@@ -813,7 +813,7 @@ mod tests {
             .factory
             .clone()
             .with_skill_environment(SkillEnvironment {
-                application: codebase_agent::local_data_root::LocalDataRoot::new(&app),
+                application: clew::local_data_root::LocalDataRoot::new(&app),
                 home: fixture.root.join("home"),
                 discovery_directory: fixture.factory.repository.root().to_path_buf(),
                 config_path: config_path.clone(),
@@ -828,14 +828,11 @@ mod tests {
             r#"{"permissions":{"include_temp":false,"network":"allow"}}"#,
         )
         .unwrap();
-        assert_eq!(
-            parent.network(),
-            codebase_agent::permissions::NetworkPermission::Deny
-        );
+        assert_eq!(parent.network(), clew::permissions::NetworkPermission::Deny);
         assert_eq!(child_factory.session_permissions(&history).unwrap(), parent);
         assert_eq!(
             factory.session_permissions(&history).unwrap().network(),
-            codebase_agent::permissions::NetworkPermission::Allow
+            clew::permissions::NetworkPermission::Allow
         );
         assert!(
             parent
@@ -852,7 +849,7 @@ mod tests {
         fs::remove_file(&config_path).unwrap();
         assert_eq!(
             factory.session_permissions(&history).unwrap().network(),
-            codebase_agent::permissions::NetworkPermission::Deny
+            clew::permissions::NetworkPermission::Deny
         );
         fs::write(&config_path, "malformed").unwrap();
         assert!(factory.session_permissions(&history).is_err());
@@ -861,8 +858,8 @@ mod tests {
 
     #[test]
     fn child_approval_group_observes_parent_mode_without_inheriting_action_grants() {
-        use codebase_agent::approvals::ApprovalMode;
-        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        use clew::approvals::ApprovalMode;
+        use clew::subagent_context::{ForkHistory, SubagentOrigin};
         let fixture = Fixture::new();
         let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
         let parent = fixture
@@ -932,7 +929,7 @@ mod tests {
 
     #[test]
     fn blank_initial_permission_choice_applies_to_created_session_without_replacing_baseline() {
-        use codebase_agent::approvals::ApprovalMode;
+        use clew::approvals::ApprovalMode;
         let fixture = Fixture::new();
         let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
         let factory = fixture
@@ -962,7 +959,7 @@ mod tests {
 
     #[test]
     fn thread_permission_mode_survives_reopen_and_global_default_changes() {
-        use codebase_agent::approvals::ApprovalMode;
+        use clew::approvals::ApprovalMode;
         let fixture = Fixture::new();
         let config_path = fixture.root.join("permission-config.json");
         fs::write(&config_path, r#"{"permissions":{"mode":"full_access"}}"#).unwrap();
@@ -970,9 +967,7 @@ mod tests {
             .factory
             .clone()
             .with_skill_environment(SkillEnvironment {
-                application: codebase_agent::local_data_root::LocalDataRoot::new(
-                    fixture.root.join("app"),
-                ),
+                application: clew::local_data_root::LocalDataRoot::new(fixture.root.join("app")),
                 home: fixture.root.join("home"),
                 discovery_directory: fixture.factory.repository.root().to_path_buf(),
                 config_path: config_path.clone(),
@@ -1011,7 +1006,7 @@ mod tests {
 
     #[test]
     fn changing_thread_permission_persists_without_changing_new_thread_default() {
-        use codebase_agent::approvals::ApprovalMode;
+        use clew::approvals::ApprovalMode;
         let fixture = Fixture::new();
         let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
         let store = fixture.catalog.create("changed-permission").unwrap();
@@ -1045,7 +1040,7 @@ mod tests {
 
     #[test]
     fn initial_permission_override_only_applies_to_new_threads() {
-        use codebase_agent::approvals::ApprovalMode;
+        use clew::approvals::ApprovalMode;
         let fixture = Fixture::new();
         let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
         let store = fixture.catalog.create("saved-ask-before-override").unwrap();
@@ -1124,9 +1119,7 @@ mod tests {
             .factory
             .clone()
             .with_skill_environment(SkillEnvironment {
-                application: codebase_agent::local_data_root::LocalDataRoot::new(
-                    fixture.root.join("app"),
-                ),
+                application: clew::local_data_root::LocalDataRoot::new(fixture.root.join("app")),
                 home: fixture.root.join("home"),
                 discovery_directory: fixture.factory.repository.root().to_path_buf(),
                 config_path,
@@ -1140,8 +1133,8 @@ mod tests {
 
     #[test]
     fn system_skills_share_cli_tui_desktop_factory_and_survive_reopen_and_child_creation() {
-        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
-        use codebase_agent::{
+        use clew::subagent_context::{ForkHistory, SubagentOrigin};
+        use clew::{
             TurnCancellation,
             skills::{SkillSource, SkillsSession},
         };
@@ -1166,7 +1159,7 @@ mod tests {
         }
         let f = Fixture::new();
         let factory = f.factory.clone().with_skill_environment(SkillEnvironment {
-            application: codebase_agent::local_data_root::LocalDataRoot::new(f.root.join("app")),
+            application: clew::local_data_root::LocalDataRoot::new(f.root.join("app")),
             home: f.root.join("clean-home"),
             discovery_directory: f.factory.repository.root().to_owned(),
             config_path: f.root.join("absent-config.json"),
@@ -1202,9 +1195,7 @@ mod tests {
         fs::create_dir_all(fixture.root.join("repo/module")).unwrap();
         let directory = fs::canonicalize(fixture.root.join("repo/module")).unwrap();
         let environment = SkillEnvironment {
-            application: codebase_agent::local_data_root::LocalDataRoot::new(
-                fixture.root.join("app"),
-            ),
+            application: clew::local_data_root::LocalDataRoot::new(fixture.root.join("app")),
             home: fixture.root.join("home"),
             discovery_directory: directory.clone(),
             config_path: fixture.root.join("absent-config.json"),
@@ -1241,9 +1232,7 @@ mod tests {
         let store = fixture.catalog.create("legacy-skills").unwrap();
         let identity = fixture.root.join("home/method/SKILL.md");
         let environment = SkillEnvironment {
-            application: codebase_agent::local_data_root::LocalDataRoot::new(
-                fixture.root.join("app"),
-            ),
+            application: clew::local_data_root::LocalDataRoot::new(fixture.root.join("app")),
             home: fixture.root.join("home"),
             discovery_directory: fixture.root.join("nonexistent"),
             config_path: fixture.root.join("skills-config.json"),
@@ -1261,8 +1250,8 @@ mod tests {
 
     #[test]
     fn subagent_crash_discovery_is_read_only_and_explicit_reopen_repairs_once() {
-        use codebase_agent::subagent_catalog::{SubagentCatalog, SubagentRecordState};
-        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        use clew::subagent_catalog::{SubagentCatalog, SubagentRecordState};
+        use clew::subagent_context::{ForkHistory, SubagentOrigin};
         use std::io::Write;
         let fixture = Fixture::new();
         let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
@@ -1318,9 +1307,9 @@ mod tests {
             )
             .unwrap();
         assert_eq!(resumed.recovery_events.len(), 2);
-        assert!(resumed.recovery_events.iter().any(|event|matches!(event,codebase_agent::ThreadRecoveryEvent::CallOutcomeUnknownRecorded{interrupted_session_id,call_id:2,..} if interrupted_session_id=="crashed")));
+        assert!(resumed.recovery_events.iter().any(|event|matches!(event,clew::ThreadRecoveryEvent::CallOutcomeUnknownRecorded{interrupted_session_id,call_id:2,..} if interrupted_session_id=="crashed")));
         let (_, _, history) = resumed.agent.into_parts();
-        assert!(history.entries().iter().any(|entry|matches!(entry,codebase_agent::HistoryEntry::FunctionCallOutput(output) if output.content()=="real evidence")));
+        assert!(history.entries().iter().any(|entry|matches!(entry,clew::HistoryEntry::FunctionCallOutput(output) if output.content()=="real evidence")));
         let repaired = fs::read(&path).unwrap();
         let again = fixture
             .factory
@@ -1364,8 +1353,8 @@ mod tests {
 
     #[test]
     fn subagent_reopen_preserves_thread_and_history_without_starting_a_turn() {
-        use codebase_agent::subagent_catalog::SubagentCatalog;
-        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        use clew::subagent_catalog::SubagentCatalog;
+        use clew::subagent_context::{ForkHistory, SubagentOrigin};
         let fixture = Fixture::new();
         let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
         let original = fixture
@@ -1378,7 +1367,7 @@ mod tests {
                     "parent",
                     "reader",
                     ForkHistory::All,
-                    &[codebase_agent::HistoryEntry::UserMessage("ancestor".into())],
+                    &[clew::HistoryEntry::UserMessage("ancestor".into())],
                 )
                 .unwrap(),
             )
@@ -1412,7 +1401,7 @@ mod tests {
         assert_eq!(reopened.thread_id, "child");
         assert_eq!(reopened.session_id, "new-session");
         assert_eq!(bytes, fs::read(&path).unwrap());
-        assert!(reopened.agent.into_parts().2.entries().iter().any(|entry|matches!(entry,codebase_agent::HistoryEntry::UserMessage(text) if text.contains("ancestor"))));
+        assert!(reopened.agent.into_parts().2.entries().iter().any(|entry|matches!(entry,clew::HistoryEntry::UserMessage(text) if text.contains("ancestor"))));
         let mut changed = snapshot.clone();
         changed.model.profile_name = "different-profile".into();
         assert!(
@@ -1455,16 +1444,14 @@ mod tests {
 
     #[test]
     fn subagent_preparation_uses_controlled_storage_and_exact_runtime_identity() {
-        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        use clew::subagent_context::{ForkHistory, SubagentOrigin};
         let fixture = Fixture::new();
         let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
         let origin = SubagentOrigin::from_history(
             "parent",
             "reader",
             ForkHistory::All,
-            &[codebase_agent::HistoryEntry::UserMessage(
-                "parent question".into(),
-            )],
+            &[clew::HistoryEntry::UserMessage("parent question".into())],
         )
         .unwrap();
         let prepared = fixture
@@ -1481,12 +1468,12 @@ mod tests {
         let (model, tools, history) = prepared.agent.into_parts();
         assert!(matches!(model, ProductionModel::Custom(_)));
         assert!(
-            !codebase_agent::ToolExecutor::specifications(&tools)
+            !clew::ToolExecutor::specifications(&tools)
                 .iter()
                 .any(|tool| tool.name().contains("agent"))
         );
         assert!(history.entries().iter().any(|entry| matches!(entry,
-            codebase_agent::HistoryEntry::UserMessage(text)
+            clew::HistoryEntry::UserMessage(text)
                 if text.contains("parent question") && text.contains("Inherited ancestor background"))));
         assert!(fixture.catalog.list().unwrap().is_empty());
         let store = JsonlThreadStore::open(
@@ -1505,7 +1492,7 @@ mod tests {
 
     #[test]
     fn subagent_preparation_rejects_unsafe_identity_before_creating_storage() {
-        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        use clew::subagent_context::{ForkHistory, SubagentOrigin};
         let fixture = Fixture::new();
         let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
         for id in ["../escaped", "child/name", "child.name"] {
@@ -1528,7 +1515,7 @@ mod tests {
 
     #[test]
     fn subagent_preparation_rejects_foreign_catalog_and_blocked_child_directory() {
-        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        use clew::subagent_context::{ForkHistory, SubagentOrigin};
         let fixture = Fixture::new();
         let foreign = Fixture::new();
         let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
@@ -1574,13 +1561,13 @@ mod tests {
             .create(
                 "reader",
                 SessionIdentity::new("child", "child-session").unwrap(),
-                codebase_agent::TurnInput::new("initial", "inspect repository").unwrap(),
+                clew::TurnInput::new("initial", "inspect repository").unwrap(),
                 |_| panic!("disabled creation must not prepare models or storage"),
             )
             .await;
         assert_eq!(
             result,
-            Err(codebase_agent::subagents::SubagentCreationError::CapacityReached)
+            Err(clew::subagents::SubagentCreationError::CapacityReached)
         );
         assert!(fixture.catalog.list().unwrap().is_empty());
     }
@@ -1668,22 +1655,21 @@ mod tests {
     #[tokio::test]
     async fn resume_without_model_retains_target_until_selection_restores_the_same_thread() {
         struct Reply;
-        impl codebase_agent::Model for Reply {
+        impl clew::Model for Reply {
             async fn sample(
                 &mut self,
-                _: codebase_agent::ModelRequest,
-            ) -> Result<codebase_agent::ModelResponse, codebase_agent::ModelError> {
-                Ok(codebase_agent::ModelResponse::final_text("saved answer"))
+                _: clew::ModelRequest,
+            ) -> Result<clew::ModelResponse, clew::ModelError> {
+                Ok(clew::ModelResponse::final_text("saved answer"))
             }
         }
         let fixture = Fixture::new();
         let store = fixture.catalog.create("resume-target").unwrap();
-        ThreadPermissionStore::create(&store, codebase_agent::approvals::ApprovalMode::Ask)
-            .unwrap();
+        ThreadPermissionStore::create(&store, clew::approvals::ApprovalMode::Ask).unwrap();
         let path = store.path().to_owned();
-        let mut agent = codebase_agent::Agent::new(
+        let mut agent = clew::Agent::new(
             Reply,
-            codebase_agent::AgentLimits::new(1, 1024 * 1024).unwrap(),
+            clew::AgentLimits::new(1, 1024 * 1024).unwrap(),
             SessionIdentity::new("resume-target", "original-session").unwrap(),
         )
         .with_thread_store(store)
@@ -1709,9 +1695,9 @@ mod tests {
         assert_ne!(prepared.session_id, "original-session");
         let history = prepared.agent.into_parts().2;
         assert!(history.entries().iter().any(|entry| matches!(entry,
-            codebase_agent::HistoryEntry::UserMessage(text) if text == "saved question")));
+            clew::HistoryEntry::UserMessage(text) if text == "saved question")));
         assert!(history.entries().iter().any(|entry| matches!(entry,
-            codebase_agent::HistoryEntry::AssistantMessage(text) if text == "saved answer")));
+            clew::HistoryEntry::AssistantMessage(text) if text == "saved answer")));
         assert_eq!(runtime.thread_path.as_deref(), Some(path.as_path()));
         assert_eq!(fs::read(&path).unwrap(), original);
         assert_eq!(fixture.catalog.list().unwrap().len(), 1);
@@ -1719,7 +1705,7 @@ mod tests {
 
     #[test]
     fn resume_rejects_missing_permission_metadata_and_child_threads_with_or_without_model() {
-        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        use clew::subagent_context::{ForkHistory, SubagentOrigin};
         let fixture = Fixture::new();
         let root = fixture.catalog.create("missing-permissions").unwrap();
         let root_path = root.path().to_owned();
@@ -1757,7 +1743,7 @@ mod tests {
 
     #[test]
     fn subagent_factory_inherits_root_cache_identity() {
-        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        use clew::subagent_context::{ForkHistory, SubagentOrigin};
 
         let fixture = Fixture::new();
         let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
@@ -1820,7 +1806,7 @@ mod tests {
             .unwrap();
         assert!(current_deleted);
         assert!(
-            codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+            clew::i18n::LocaleSnapshot::new("zh-Hans")
                 .unwrap()
                 .text(&warning.unwrap())
                 .contains("标题元数据清理失败")
@@ -1840,7 +1826,7 @@ mod tests {
             .delete_conversation(&fixture.factory, &fixture.catalog, &path)
             .unwrap_err();
         assert!(
-            codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+            clew::i18n::LocaleSnapshot::new("zh-Hans")
                 .unwrap()
                 .text(&error)
                 .contains("其他窗口")
@@ -1995,25 +1981,23 @@ mod tests {
     async fn reasoning_history_switches_between_sdk_custom_and_plain_history_without_rewriting_threads()
      {
         struct Reasoned;
-        impl codebase_agent::Model for Reasoned {
+        impl clew::Model for Reasoned {
             async fn sample(
                 &mut self,
-                _: codebase_agent::ModelRequest,
-            ) -> Result<codebase_agent::ModelResponse, codebase_agent::ModelError> {
-                Ok(
-                    codebase_agent::ModelResponse::final_text("saved answer").with_state(
-                        codebase_agent::AssistantState {
-                            reasoning: Some(codebase_agent::ReasoningState {
-                                dialect: codebase_agent::ReasoningDialect::Mimo,
-                                content: "durable private state".to_owned(),
-                            }),
-                            text: None,
-                            responses: None,
-                            gemini: None,
-                            process_messages: Vec::new(),
-                        },
-                    ),
-                )
+                _: clew::ModelRequest,
+            ) -> Result<clew::ModelResponse, clew::ModelError> {
+                Ok(clew::ModelResponse::final_text("saved answer").with_state(
+                    clew::AssistantState {
+                        reasoning: Some(clew::ReasoningState {
+                            dialect: clew::ReasoningDialect::Mimo,
+                            content: "durable private state".to_owned(),
+                        }),
+                        text: None,
+                        responses: None,
+                        gemini: None,
+                        process_messages: Vec::new(),
+                    },
+                ))
             }
         }
         struct Fake;
@@ -2030,12 +2014,11 @@ mod tests {
         }
         let fixture = Fixture::new();
         let store = fixture.catalog.create("reasoning-thread").unwrap();
-        ThreadPermissionStore::create(&store, codebase_agent::approvals::ApprovalMode::Ask)
-            .unwrap();
+        ThreadPermissionStore::create(&store, clew::approvals::ApprovalMode::Ask).unwrap();
         let path = store.path().to_path_buf();
-        let mut agent = codebase_agent::Agent::new(
+        let mut agent = clew::Agent::new(
             Reasoned,
-            codebase_agent::AgentLimits::new(1, 1024 * 1024).unwrap(),
+            clew::AgentLimits::new(1, 1024 * 1024).unwrap(),
             SessionIdentity::new("reasoning-thread", "first").unwrap(),
         )
         .with_thread_store(store)
@@ -2046,8 +2029,8 @@ mod tests {
         let mut document: crate::app_config::ConfigFile =
             serde_json::from_str(include_str!("../config.example.json")).unwrap();
         let service = document.models.services.get_mut("strata").unwrap();
-        service.reasoning = Some(codebase_agent::ReasoningDeclaration {
-            dialect: codebase_agent::ReasoningDialect::Mimo,
+        service.reasoning = Some(clew::ReasoningDeclaration {
+            dialect: clew::ReasoningDialect::Mimo,
             supported_levels: Vec::new(),
         });
         let custom = AppConfig::from_document(&document)
@@ -2070,7 +2053,7 @@ mod tests {
             .profiles
             .get_mut("strata")
             .unwrap()
-            .reasoning = codebase_agent::ReasoningPolicy::Enabled { effort: None };
+            .reasoning = clew::ReasoningPolicy::Enabled { effort: None };
         let sdk = AppConfig::from_document(&document)
             .unwrap()
             .resolve_model(Some("strata"))
@@ -2091,30 +2074,29 @@ mod tests {
         drop(runtime.take_prepared());
         assert_eq!(fs::read(&path).unwrap(), before);
         let store = fixture.catalog.create("old-thread").unwrap();
-        ThreadPermissionStore::create(&store, codebase_agent::approvals::ApprovalMode::Ask)
-            .unwrap();
+        ThreadPermissionStore::create(&store, clew::approvals::ApprovalMode::Ask).unwrap();
         let old_path = store.path().to_path_buf();
-        struct Plain(std::collections::VecDeque<codebase_agent::ModelResponse>);
-        impl codebase_agent::Model for Plain {
+        struct Plain(std::collections::VecDeque<clew::ModelResponse>);
+        impl clew::Model for Plain {
             async fn sample(
                 &mut self,
-                _: codebase_agent::ModelRequest,
-            ) -> Result<codebase_agent::ModelResponse, codebase_agent::ModelError> {
+                _: clew::ModelRequest,
+            ) -> Result<clew::ModelResponse, clew::ModelError> {
                 Ok(self.0.pop_front().unwrap())
             }
         }
         let model = Plain(std::collections::VecDeque::from([
-            codebase_agent::ModelResponse::tool_call(codebase_agent::ToolCallIntent::new(
-                codebase_agent::ProviderCallId::new("old-call"),
+            clew::ModelResponse::tool_call(clew::ToolCallIntent::new(
+                clew::ProviderCallId::new("old-call"),
                 "list_files",
                 "{}",
             )),
-            codebase_agent::ModelResponse::final_text("old answer"),
+            clew::ModelResponse::final_text("old answer"),
         ]));
-        let mut plain = codebase_agent::Agent::with_tool_executor(
+        let mut plain = clew::Agent::with_tool_executor(
             model,
-            codebase_agent::ToolRegistry::new(fixture.factory.repository.clone()),
-            codebase_agent::AgentLimits::new(1, 1024 * 1024).unwrap(),
+            clew::ToolRegistry::new(fixture.factory.repository.clone()),
+            clew::AgentLimits::new(1, 1024 * 1024).unwrap(),
             SessionIdentity::new("old-thread", "plain").unwrap(),
         )
         .with_thread_store(store)
@@ -2129,13 +2111,13 @@ mod tests {
     #[tokio::test]
     async fn native_history_projection_admission_keeps_durable_facts() {
         struct NativeReply;
-        impl codebase_agent::Model for NativeReply {
+        impl clew::Model for NativeReply {
             async fn sample(
                 &mut self,
-                _: codebase_agent::ModelRequest,
-            ) -> Result<codebase_agent::ModelResponse, codebase_agent::ModelError> {
-                codebase_agent::accept_responses_reply(
-                    codebase_agent::ResponsesReplayScope {
+                _: clew::ModelRequest,
+            ) -> Result<clew::ModelResponse, clew::ModelError> {
+                clew::accept_responses_reply(
+                    clew::ResponsesReplayScope {
                         connection: "fixture-account".to_owned(),
                         endpoint: "https://fixture.invalid/responses".to_owned(),
                         model: "fixture-model".to_owned(),
@@ -2149,12 +2131,11 @@ mod tests {
         }
         let fixture = Fixture::new();
         let store = fixture.catalog.create("native-history").unwrap();
-        ThreadPermissionStore::create(&store, codebase_agent::approvals::ApprovalMode::Ask)
-            .unwrap();
+        ThreadPermissionStore::create(&store, clew::approvals::ApprovalMode::Ask).unwrap();
         let path = store.path().to_owned();
-        let mut agent = codebase_agent::Agent::new(
+        let mut agent = clew::Agent::new(
             NativeReply,
-            codebase_agent::AgentLimits::new(1, 1024 * 1024).unwrap(),
+            clew::AgentLimits::new(1, 1024 * 1024).unwrap(),
             SessionIdentity::new("native-history", "first").unwrap(),
         )
         .with_thread_store(store)
@@ -2255,7 +2236,7 @@ mod tests {
             crate::model_probe::run(
                 ModelSnapshot::prepare(sdk.clone()).unwrap(),
                 crate::model_probe::ProbeKind::Tools,
-                codebase_agent::TurnCancellation::new(),
+                clew::TurnCancellation::new(),
             )
             .await
             .expect("live SDK tool roundtrip failed (safe diagnostic)");
@@ -2340,10 +2321,10 @@ mod tests {
                 &fixture.catalog,
                 SessionIdentity::new("sdk-child", "sdk-child-session").unwrap(),
                 &sdk,
-                codebase_agent::subagent_context::SubagentOrigin::from_history(
+                clew::subagent_context::SubagentOrigin::from_history(
                     "parent",
                     "sdk-reader",
-                    codebase_agent::subagent_context::ForkHistory::None,
+                    clew::subagent_context::ForkHistory::None,
                     &[],
                 )
                 .unwrap(),
@@ -2403,8 +2384,8 @@ mod tests {
 }
 
 impl ModelSnapshot {
-    pub fn saved_identity(&self) -> codebase_agent::subagent_catalog::SavedModelIdentity {
-        codebase_agent::subagent_catalog::SavedModelIdentity {
+    pub fn saved_identity(&self) -> clew::subagent_catalog::SavedModelIdentity {
+        clew::subagent_catalog::SavedModelIdentity {
             profile_name: self.model.profile_name.clone(),
             service_id: self.model.service_id.clone(),
             model: self.model.model.clone(),
@@ -2430,14 +2411,14 @@ pub(crate) struct PreparedSession {
     pub turn_model: crate::turn_model::TurnModelState,
     pub thread_id: String,
     pub session_id: String,
-    pub recovery_events: Vec<codebase_agent::ThreadRecoveryEvent>,
-    pub permissions: Option<codebase_agent::permissions::EffectivePermissions>,
+    pub recovery_events: Vec<clew::ThreadRecoveryEvent>,
+    pub permissions: Option<clew::permissions::EffectivePermissions>,
     pub instruction_notice: Option<Text>,
-    pub instruction_discovery: codebase_agent::project_instructions::InstructionDiscovery,
+    pub instruction_discovery: clew::project_instructions::InstructionDiscovery,
 }
 
 pub(crate) fn instruction_notice(
-    snapshot: Option<&codebase_agent::project_instructions::InstructionSnapshot>,
+    snapshot: Option<&clew::project_instructions::InstructionSnapshot>,
 ) -> Option<Text> {
     let paths = snapshot?
         .documents
@@ -2456,12 +2437,11 @@ pub(crate) struct SessionFactory {
     tool_runtime: ToolExecutionRuntime,
     debug_compact: bool,
     skill_environment: Option<SkillEnvironment>,
-    inherited_permissions: Option<codebase_agent::permissions::EffectivePermissions>,
-    inherited_approval_broker: Option<codebase_agent::approvals::ApprovalBroker>,
-    initial_approval_mode: Option<codebase_agent::approvals::ApprovalMode>,
-    global_instruction_source: codebase_agent::project_instructions::GlobalInstructionSource,
-    inherited_instruction_discovery:
-        Option<codebase_agent::project_instructions::InstructionDiscovery>,
+    inherited_permissions: Option<clew::permissions::EffectivePermissions>,
+    inherited_approval_broker: Option<clew::approvals::ApprovalBroker>,
+    initial_approval_mode: Option<clew::approvals::ApprovalMode>,
+    global_instruction_source: clew::project_instructions::GlobalInstructionSource,
+    inherited_instruction_discovery: Option<clew::project_instructions::InstructionDiscovery>,
     cache_root_thread_id: Option<String>,
     #[cfg(test)]
     faults: std::cell::RefCell<std::collections::VecDeque<BuildFault>>,
@@ -2469,7 +2449,7 @@ pub(crate) struct SessionFactory {
 
 #[derive(Clone)]
 pub(crate) struct SkillEnvironment {
-    pub application: codebase_agent::local_data_root::LocalDataRoot,
+    pub application: clew::local_data_root::LocalDataRoot,
     pub home: PathBuf,
     pub discovery_directory: PathBuf,
     pub config_path: PathBuf,
@@ -2480,7 +2460,7 @@ impl SkillEnvironment {
         &self,
         store: &JsonlThreadStore,
         settings: &AppConfig,
-    ) -> Result<codebase_agent::skills::SkillsSession, Text> {
+    ) -> Result<clew::skills::SkillsSession, Text> {
         let current = match std::fs::read_to_string(&self.config_path) {
             Ok(text) => Some(AppConfig::parse_text(&text)?),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -2498,7 +2478,7 @@ impl SkillEnvironment {
         {
             return Err(messages::skills_discovery_unavailable().into());
         }
-        let roots = codebase_agent::skills::discover_roots(
+        let roots = clew::skills::discover_roots(
             store.repository(),
             directory,
             &self.home,
@@ -2506,17 +2486,13 @@ impl SkillEnvironment {
             &settings.extra_roots,
         )
         .map_err(|error| Text::from(messages::skills_error(error.to_string())))?;
-        codebase_agent::skills::SkillsSession::new(
-            roots,
-            settings.disabled.clone(),
-            Default::default(),
-        )
-        .inspect(|session| {
-            if let Err(error) = session.start_watching() {
-                tracing::warn!(event = "skills_watcher_unavailable", reason = %error);
-            }
-        })
-        .map_err(|error| messages::skills_error(error.to_string()).into())
+        clew::skills::SkillsSession::new(roots, settings.disabled.clone(), Default::default())
+            .inspect(|session| {
+                if let Err(error) = session.start_watching() {
+                    tracing::warn!(event = "skills_watcher_unavailable", reason = %error);
+                }
+            })
+            .map_err(|error| messages::skills_error(error.to_string()).into())
     }
 }
 
@@ -2581,7 +2557,7 @@ impl SessionFactory {
             {
                 let config = model_state.snapshot.lock().unwrap().config.clone();
                 session.set_turn_reviewer(std::sync::Arc::new(
-                    codebase_agent::approvals::model_reviewer::ModelReviewer::new(
+                    clew::approvals::model_reviewer::ModelReviewer::new(
                         config,
                         repository.clone(),
                         permissions.read_only_view(),
@@ -2602,7 +2578,7 @@ impl SessionFactory {
         let agent = agent.with_downshift_source(
             move || {
                 let snapshot = current_state.snapshot.lock().unwrap();
-                codebase_agent::SampledModelContext {
+                clew::SampledModelContext {
                     model: snapshot.saved_identity(),
                     input_capacity: crate::execution_limits_for_model(
                         &current_startup,
@@ -2659,7 +2635,7 @@ impl SessionFactory {
 
     pub fn with_initial_approval_mode(
         mut self,
-        mode: Option<codebase_agent::approvals::ApprovalMode>,
+        mode: Option<clew::approvals::ApprovalMode>,
     ) -> Self {
         self.initial_approval_mode = mode;
         self
@@ -2667,7 +2643,7 @@ impl SessionFactory {
 
     pub fn with_global_instruction_source(
         mut self,
-        source: codebase_agent::project_instructions::GlobalInstructionSource,
+        source: clew::project_instructions::GlobalInstructionSource,
     ) -> Self {
         self.global_instruction_source = source;
         self
@@ -2675,9 +2651,9 @@ impl SessionFactory {
 
     pub(crate) fn with_initial_parent_global_rules(
         mut self,
-        initial: codebase_agent::project_instructions::FrozenGlobalInstructions,
+        initial: clew::project_instructions::FrozenGlobalInstructions,
     ) -> Self {
-        use codebase_agent::project_instructions::GlobalInstructionSource;
+        use clew::project_instructions::GlobalInstructionSource;
         if let GlobalInstructionSource::Directory(root) = self.global_instruction_source {
             self.global_instruction_source = GlobalInstructionSource::ChildStart { root, initial };
         }
@@ -2686,7 +2662,7 @@ impl SessionFactory {
 
     pub(crate) fn instruction_discovery(
         &self,
-    ) -> Result<codebase_agent::project_instructions::InstructionDiscovery, Text> {
+    ) -> Result<clew::project_instructions::InstructionDiscovery, Text> {
         if let Some(discovery) = &self.inherited_instruction_discovery {
             return Ok(discovery.clone());
         }
@@ -2704,7 +2680,7 @@ impl SessionFactory {
 
     pub(crate) fn with_parent_instruction_discovery(
         mut self,
-        discovery: codebase_agent::project_instructions::InstructionDiscovery,
+        discovery: clew::project_instructions::InstructionDiscovery,
     ) -> Self {
         self.inherited_instruction_discovery = Some(discovery);
         self
@@ -2712,7 +2688,7 @@ impl SessionFactory {
 
     pub fn with_parent_permissions(
         mut self,
-        permissions: Option<codebase_agent::permissions::EffectivePermissions>,
+        permissions: Option<clew::permissions::EffectivePermissions>,
     ) -> Self {
         self.inherited_permissions = permissions;
         self
@@ -2725,27 +2701,27 @@ impl SessionFactory {
         self
     }
 
-    pub fn parent_permissions(&self) -> Option<&codebase_agent::permissions::EffectivePermissions> {
+    pub fn parent_permissions(&self) -> Option<&clew::permissions::EffectivePermissions> {
         self.inherited_permissions.as_ref()
     }
 
     pub fn with_parent_approval_broker(
         mut self,
-        broker: Option<codebase_agent::approvals::ApprovalBroker>,
+        broker: Option<clew::approvals::ApprovalBroker>,
     ) -> Self {
         self.inherited_approval_broker = broker;
         self
     }
 
-    pub fn parent_approval_broker(&self) -> Option<codebase_agent::approvals::ApprovalBroker> {
+    pub fn parent_approval_broker(&self) -> Option<clew::approvals::ApprovalBroker> {
         self.inherited_approval_broker.clone()
     }
 
     pub fn reuse_approval_broker(
         &self,
         mut prepared: PreparedSession,
-        broker: codebase_agent::approvals::ApprovalBroker,
-        config: &codebase_agent::ProductionModelConfig,
+        broker: clew::approvals::ApprovalBroker,
+        config: &clew::ProductionModelConfig,
     ) -> Result<PreparedSession, SessionPreparationError> {
         if broker.mode_store_thread_id().as_deref() != Some(prepared.thread_id.as_str()) {
             return Err("approval permission owner does not match the active thread"
@@ -2754,7 +2730,7 @@ impl SessionFactory {
         }
         if let Some(permissions) = &prepared.permissions {
             broker.set_reviewer(Some(std::sync::Arc::new(
-                codebase_agent::approvals::model_reviewer::ModelReviewer::new(
+                clew::approvals::model_reviewer::ModelReviewer::new(
                     config.clone(),
                     self.repository.clone(),
                     permissions.read_only_view(),
@@ -2778,16 +2754,16 @@ impl SessionFactory {
         &self,
         tools: ToolRegistry,
         identity: &SessionIdentity,
-        mode: codebase_agent::approvals::ApprovalMode,
-        config: &codebase_agent::ProductionModelConfig,
-        permissions: &codebase_agent::permissions::EffectivePermissions,
+        mode: clew::approvals::ApprovalMode,
+        config: &clew::ProductionModelConfig,
+        permissions: &clew::permissions::EffectivePermissions,
         mode_store: ThreadPermissionStore,
     ) -> ToolRegistry {
         let broker = self.inherited_approval_broker.clone().unwrap_or_else(|| {
-            let broker = codebase_agent::approvals::ApprovalBroker::new(mode, 32);
+            let broker = clew::approvals::ApprovalBroker::new(mode, 32);
             broker.bind_mode_store(mode_store);
             broker.set_reviewer(Some(std::sync::Arc::new(
-                codebase_agent::approvals::model_reviewer::ModelReviewer::new(
+                clew::approvals::model_reviewer::ModelReviewer::new(
                     config.clone(),
                     self.repository.clone(),
                     permissions.read_only_view(),
@@ -2806,7 +2782,7 @@ impl SessionFactory {
     pub(crate) fn session_permissions(
         &self,
         history_path: &Path,
-    ) -> Result<codebase_agent::permissions::EffectivePermissions, SessionPreparationError> {
+    ) -> Result<clew::permissions::EffectivePermissions, SessionPreparationError> {
         self.session_policy(history_path)
             .map(|(permissions, _, _)| permissions)
     }
@@ -2814,7 +2790,7 @@ impl SessionFactory {
     pub(crate) fn session_initial_approval_mode(
         &self,
         history_path: &Path,
-    ) -> Result<codebase_agent::approvals::ApprovalMode, SessionPreparationError> {
+    ) -> Result<clew::approvals::ApprovalMode, SessionPreparationError> {
         self.session_policy(history_path).map(|(_, mode, _)| mode)
     }
 
@@ -2823,9 +2799,9 @@ impl SessionFactory {
         history_path: &Path,
     ) -> Result<
         (
-            codebase_agent::permissions::EffectivePermissions,
-            codebase_agent::approvals::ApprovalMode,
-            codebase_agent::mcp::McpConfig,
+            clew::permissions::EffectivePermissions,
+            clew::approvals::ApprovalMode,
+            clew::mcp::McpConfig,
         ),
         SessionPreparationError,
     > {
@@ -2854,7 +2830,7 @@ impl SessionFactory {
         Ok((permissions, mode, settings.mcp().clone()))
     }
 
-    pub fn workspace_skills(&self) -> Result<Option<codebase_agent::skills::SkillsSession>, Text> {
+    pub fn workspace_skills(&self) -> Result<Option<clew::skills::SkillsSession>, Text> {
         let Some(environment) = &self.skill_environment else {
             return Ok(None);
         };
@@ -2866,7 +2842,7 @@ impl SessionFactory {
             Err(_) => return Err(messages::skills_config_unavailable().into()),
         };
         let settings = current.skills();
-        let roots = codebase_agent::skills::discover_roots(
+        let roots = clew::skills::discover_roots(
             &self.repository,
             &environment.discovery_directory,
             &environment.home,
@@ -2874,18 +2850,14 @@ impl SessionFactory {
             &settings.extra_roots,
         )
         .map_err(|error| Text::from(messages::skills_error(error.to_string())))?;
-        codebase_agent::skills::SkillsSession::new(
-            roots,
-            settings.disabled.clone(),
-            Default::default(),
-        )
-        .inspect(|session| {
-            if let Err(error) = session.start_watching() {
-                tracing::warn!(event = "skills_watcher_unavailable", reason = %error);
-            }
-        })
-        .map(Some)
-        .map_err(|error| messages::skills_error(error.to_string()).into())
+        clew::skills::SkillsSession::new(roots, settings.disabled.clone(), Default::default())
+            .inspect(|session| {
+                if let Err(error) = session.start_watching() {
+                    tracing::warn!(event = "skills_watcher_unavailable", reason = %error);
+                }
+            })
+            .map(Some)
+            .map_err(|error| messages::skills_error(error.to_string()).into())
     }
 
     pub fn tool_runtime(&self) -> ToolExecutionRuntime {
@@ -2894,10 +2866,9 @@ impl SessionFactory {
 
     pub fn file_search_source(
         &self,
-        permissions: codebase_agent::permissions::EffectivePermissions,
-    ) -> Result<codebase_agent::file_search::FileSearchSource, codebase_agent::RepositoryError>
-    {
-        codebase_agent::file_search::FileSearchSource::new(self.repository.clone(), permissions)
+        permissions: clew::permissions::EffectivePermissions,
+    ) -> Result<clew::file_search::FileSearchSource, clew::RepositoryError> {
+        clew::file_search::FileSearchSource::new(self.repository.clone(), permissions)
     }
 
     pub fn open(
@@ -2912,10 +2883,10 @@ impl SessionFactory {
             return Err("injected thread reopen failure".to_owned().into());
         }
         let store = JsonlThreadStore::open(path).map_err(|error| match error {
-            codebase_agent::ThreadStoreError::ThreadArchived => {
+            clew::ThreadStoreError::ThreadArchived => {
                 SessionPreparationError::Other(messages::cli_thread_archived().into())
             }
-            codebase_agent::ThreadStoreError::ThreadAlreadyActive => {
+            clew::ThreadStoreError::ThreadAlreadyActive => {
                 SessionPreparationError::ThreadAlreadyActive
             }
             other => format!("thread reopen failed: {other:?}").into(),
@@ -2937,27 +2908,23 @@ impl SessionFactory {
     pub fn subagent_runtime(
         &self,
         parent_thread_id: &str,
-    ) -> codebase_agent::subagents::SubagentRuntime<
+    ) -> clew::subagents::SubagentRuntime<
         ProductionModel,
         ToolRegistry,
         ModelCompactor<ProductionModel>,
     > {
-        codebase_agent::subagents::SubagentRuntime::new(
+        clew::subagents::SubagentRuntime::new(
             parent_thread_id,
             self.startup_settings.max_subagents(),
             self.tool_runtime.clone(),
         )
     }
 
-    pub fn subagent_runtime_for<T: codebase_agent::ToolExecutor + Send + 'static>(
+    pub fn subagent_runtime_for<T: clew::ToolExecutor + Send + 'static>(
         &self,
         parent_thread_id: &str,
-    ) -> codebase_agent::subagents::SubagentRuntime<
-        ProductionModel,
-        T,
-        ModelCompactor<ProductionModel>,
-    > {
-        codebase_agent::subagents::SubagentRuntime::new(
+    ) -> clew::subagents::SubagentRuntime<ProductionModel, T, ModelCompactor<ProductionModel>> {
+        clew::subagents::SubagentRuntime::new(
             parent_thread_id,
             self.startup_settings.max_subagents(),
             self.tool_runtime.clone(),
@@ -2971,7 +2938,7 @@ impl SessionFactory {
         catalog: &ConversationCatalog,
         identity: SessionIdentity,
         snapshot: &ModelSnapshot,
-        origin: codebase_agent::subagent_context::SubagentOrigin,
+        origin: clew::subagent_context::SubagentOrigin,
     ) -> Result<PreparedSession, SessionPreparationError> {
         let id = identity.thread_id().as_str();
         if catalog.repository().root() != self.repository.root()
@@ -3011,7 +2978,7 @@ impl SessionFactory {
         // record remains truthful rather than being deleted as if it never existed.
         let prepared =
             self.assemble_with_identity(store, snapshot, identity, ThreadPermissionSource::Create)?;
-        codebase_agent::subagent_catalog::SubagentCatalog::new(catalog).register(
+        clew::subagent_catalog::SubagentCatalog::new(catalog).register(
             origin.parent_thread_id(),
             &prepared.thread_id,
             origin.name(),
@@ -3027,7 +2994,7 @@ impl SessionFactory {
         identity: SessionIdentity,
         snapshot: &ModelSnapshot,
     ) -> Result<PreparedSession, SessionPreparationError> {
-        use codebase_agent::subagent_catalog::{SubagentCatalog, SubagentRecordState};
+        use clew::subagent_catalog::{SubagentCatalog, SubagentRecordState};
         if catalog.repository() != &self.repository {
             return Err("subagent catalog repository mismatch".to_owned().into());
         }
@@ -3087,7 +3054,7 @@ impl SessionFactory {
         let recovery_events = store.recovery_events().to_vec();
         let session_id = identity.session_id().as_str().to_owned();
         let model = ProductionModel::new(snapshot.config.clone());
-        let usage_identity = codebase_agent::usage::UsageModelIdentity {
+        let usage_identity = clew::usage::UsageModelIdentity {
             service: snapshot.model.service_id.clone(),
             model: snapshot.model.model.clone(),
         };
@@ -3129,14 +3096,14 @@ impl SessionFactory {
             .map_err(|_| "repository permissions unavailable".to_owned())?
             .with_web_retrieval(
                 identity.session_id().as_str(),
-                std::sync::Arc::new(codebase_agent::web::ParallelClient::new()),
+                std::sync::Arc::new(clew::web::ParallelClient::new()),
             )
             .with_file_editing();
         #[cfg(any(windows, target_os = "macos"))]
         let tools = tools
             .with_command_execution(
                 permissions.clone(),
-                codebase_agent::restricted_execution::ExecutionAdapter::installed()
+                clew::restricted_execution::ExecutionAdapter::installed()
                     .map_err(|_| "restricted execution backend location unavailable".to_owned())?,
             )
             .map_err(|_| "command execution environment unavailable".to_owned())?;
@@ -3171,7 +3138,7 @@ impl SessionFactory {
                     &config,
                 ));
                 let source = std::sync::Arc::new(move || {
-                    use codebase_agent::mcp::McpError;
+                    use clew::mcp::McpError;
                     config
                         .ensure_writable()
                         .map_err(|_| McpError::InvalidConfig)?;
@@ -3294,7 +3261,7 @@ impl ModelRuntime {
         &mut self,
         candidate: Result<ResolvedModel, Text>,
     ) -> Result<(), ModelSelectionError> {
-        let operation = codebase_agent::logging::new_operation_id();
+        let operation = clew::logging::new_operation_id();
         let _span =
             tracing::info_span!("model_selection", operation_id = operation.as_str()).entered();
         tracing::info!(
@@ -3322,7 +3289,7 @@ impl ModelRuntime {
         factory: &SessionFactory,
         catalog: &ConversationCatalog,
     ) -> Result<(), Text> {
-        let operation = codebase_agent::logging::new_operation_id();
+        let operation = clew::logging::new_operation_id();
         let _span =
             tracing::info_span!("session_preparation", operation_id = operation.as_str()).entered();
         tracing::info!(event = "session_preparation_started");
@@ -3392,7 +3359,7 @@ impl ModelRuntime {
         factory: &SessionFactory,
         candidate: Result<ResolvedModel, Text>,
     ) -> Result<(), ModelSelectionError> {
-        let operation = codebase_agent::logging::new_operation_id();
+        let operation = clew::logging::new_operation_id();
         let _span =
             tracing::info_span!("model_selection", operation_id = operation.as_str()).entered();
         tracing::info!(event = "model_selection_started");
@@ -3503,7 +3470,7 @@ impl ModelRuntime {
             Err(Text::from(messages::runtime_tools_running()))
         } else {
             catalog.delete(path, None).map_err(|error| match error {
-                codebase_agent::ConversationCatalogError::ThreadAlreadyActive => {
+                clew::ConversationCatalogError::ThreadAlreadyActive => {
                     messages::runtime_other_window().into()
                 }
                 other => messages::runtime_delete_failed(format!("{other:?}")).into(),
@@ -3539,7 +3506,7 @@ impl ModelRuntime {
         factory: &SessionFactory,
         path: PathBuf,
     ) -> Result<(), ThreadSwitchFailure> {
-        let operation = codebase_agent::logging::new_operation_id();
+        let operation = clew::logging::new_operation_id();
         let _span =
             tracing::info_span!("conversation_switch", operation_id = operation.as_str()).entered();
         tracing::info!(event = "conversation_switch_started");
@@ -3574,10 +3541,9 @@ impl ModelRuntime {
                     if self.thread_path.is_none() {
                         self.thread_path = Some(path.clone());
                     }
-                    let already_active =
-                        error == codebase_agent::ThreadStoreError::ThreadAlreadyActive;
+                    let already_active = error == clew::ThreadStoreError::ThreadAlreadyActive;
                     let cause: Text = match error {
-                        codebase_agent::ThreadStoreError::ThreadArchived => {
+                        clew::ThreadStoreError::ThreadArchived => {
                             messages::cli_thread_archived().into()
                         }
                         other => format!("{other:?}").into(),

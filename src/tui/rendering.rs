@@ -687,16 +687,14 @@ pub(super) fn compact_model_label_localized(
         return truncate_columns(&locale.format(&messages::render_model_none()), width);
     };
     let policy = match &model.reasoning {
-        codebase_agent::ReasoningPolicy::Off => {
-            locale.format(&messages::render_reasoning_off()).to_owned()
-        }
-        codebase_agent::ReasoningPolicy::ServiceDefault => locale
+        clew::ReasoningPolicy::Off => locale.format(&messages::render_reasoning_off()).to_owned(),
+        clew::ReasoningPolicy::ServiceDefault => locale
             .format(&messages::render_reasoning_default())
             .to_owned(),
-        codebase_agent::ReasoningPolicy::Enabled { effort: None } => {
+        clew::ReasoningPolicy::Enabled { effort: None } => {
             locale.format(&messages::render_reasoning_on()).to_owned()
         }
-        codebase_agent::ReasoningPolicy::Enabled {
+        clew::ReasoningPolicy::Enabled {
             effort: Some(effort),
         } => locale.format(&messages::render_reasoning_effort(effort.to_string())),
     };
@@ -788,7 +786,7 @@ pub(super) fn draw_model_summary(frame: &mut ratatui::Frame<'_>, area: Rect, sta
         if spans.iter().any(|span| !span.content.is_empty()) {
             spans.push(Span::raw(" · "));
         }
-        let color = if mode == codebase_agent::approvals::ApprovalMode::FullAccess {
+        let color = if mode == clew::approvals::ApprovalMode::FullAccess {
             theme::WARNING
         } else {
             theme::ACCENT

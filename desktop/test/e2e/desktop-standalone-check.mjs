@@ -28,17 +28,17 @@ const bin = arg("--packaged");
 const out = arg("--artifacts");
 const recovery = process.argv.includes("--project-first");
 const P = "/usr/bin:/bin:/usr/sbin:/sbin";
-const scratch = process.env.CBA_QA_TMPDIR;
+const scratch = process.env.CLEW_QA_TMPDIR;
 assert(
   scratch && path.isAbsolute(scratch),
-  "Set an absolute disposable CBA_QA_TMPDIR",
+  "Set an absolute disposable CLEW_QA_TMPDIR",
 );
 const root = await mkdtemp(path.join(scratch, "cold-native-"));
 const home = path.join(root, "home"),
   gitRepo = path.join(root, "solo-demo"),
   appData = path.join(root, "app-data"),
   temp = path.join(root, "tmp"),
-  conf = path.join(home, ".cba", "config.json"),
+  conf = path.join(home, ".clew", "config.json"),
   review = path.join(gitRepo, "review.txt");
 const env = {
   HOME: home,
@@ -199,7 +199,7 @@ try {
   assert.deepEqual(await readdir(home), []);
   const lookup = spawnSync(
     "/bin/sh",
-    ["-c", "command -v codebase-agent || command -v cba"],
+    ["-c", "command -v clew || command -v cba"],
     { cwd: gitRepo, env },
   );
   assert.equal(lookup.status, 1);
@@ -281,7 +281,7 @@ try {
         const win = BrowserWindow.getAllWindows().find((candidate) =>
           candidate.webContents.getURL().includes("index.html"),
         );
-        if (!win) throw Error("CBA application window not found");
+        if (!win) throw Error("Clew application window not found");
         win.setContentSize(w, h);
       },
       [width, height],
@@ -459,7 +459,7 @@ try {
     return item;
   }
   async function scanJournal(needle) {
-    const dir = path.join(home, ".cba", "threads");
+    const dir = path.join(home, ".clew", "threads");
     const candidates = await readdir(dir, { recursive: true }).catch((e) => {
       if (e.code === "ENOENT") return [];
       throw e;
@@ -753,7 +753,7 @@ try {
   const nav = () => page.getByRole("navigation", { name: "项目与会话" });
   const project = async () =>
     page.evaluate(async () => {
-      const items = await window.cba.projects();
+      const items = await window.clew.projects();
       return items.find((x) => x.name === "solo-demo").id;
     });
   const pid = await project();

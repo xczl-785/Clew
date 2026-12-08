@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, JsonlThreadStore, RepositoryBinding, RestoredConversationEntry,
     SessionIdentity, ThreadDisplayEntry, ThreadToolCall,
 };

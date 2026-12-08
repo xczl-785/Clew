@@ -12,7 +12,7 @@ const browser = await chromium.launch({
     "--disable-sync",
   ],
 });
-const out = process.env.CBA_RENDERER_OUTPUT;
+const out = process.env.CLEW_RENDERER_OUTPUT;
 if (out) await mkdir(out, { recursive: true });
 try {
   const page = await browser.newPage({
@@ -102,7 +102,7 @@ try {
       complete: true,
       diagnosticCount: 0,
     });
-    window.cba = {
+    window.clew = {
       projects: async () => [project],
       catalogRevision: async () => ({ catalog: "1", project: "1" }),
       threads: async () => ({

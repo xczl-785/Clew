@@ -46,9 +46,9 @@ impl LocalDataRoot {
                 .ok_or(LocalDataRootError::EnvironmentUnavailable(name))
         };
         #[cfg(target_os = "windows")]
-        return environment_path("USERPROFILE").map(|path| Self::new(path.join(".cba")));
+        return environment_path("USERPROFILE").map(|path| Self::new(path.join(".clew")));
         #[cfg(unix)]
-        return environment_path("HOME").map(|path| Self::new(path.join(".cba")));
+        return environment_path("HOME").map(|path| Self::new(path.join(".clew")));
         #[allow(unreachable_code)]
         Err(LocalDataRootError::UnsupportedPlatform)
     }
@@ -97,10 +97,10 @@ mod tests {
     }
 
     #[test]
-    fn platform_layout_uses_dot_cba_under_user_home() {
+    fn platform_layout_uses_dot_clew_under_user_home() {
         let parent = PathBuf::from("platform-parent");
         let root = LocalDataRoot::resolve_with(|_| Some(parent.clone().into_os_string())).unwrap();
-        assert_eq!(root.path(), parent.join(".cba"));
+        assert_eq!(root.path(), parent.join(".clew"));
     }
 
     #[test]
@@ -111,7 +111,7 @@ mod tests {
             _ => None,
         })
         .unwrap();
-        assert_eq!(root.path(), Path::new("home/.cba"));
+        assert_eq!(root.path(), Path::new("home/.clew"));
         assert!(
             LocalDataRoot::resolve_with(|name| match name {
                 "LOCALAPPDATA" | "XDG_DATA_HOME" => Some(OsString::from("old-data")),

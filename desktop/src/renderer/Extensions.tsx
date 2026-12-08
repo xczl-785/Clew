@@ -254,8 +254,8 @@ export function InlineReferences({
   useEffect(() => {
     const search = (q: string, ignored?: boolean) =>
       sessionId
-        ? window.cba.fileCandidates(sessionId, q, ignored)
-        : window.cba.projectFileCandidates(projectId, q, ignored);
+        ? window.clew.fileCandidates(sessionId, q, ignored)
+        : window.clew.projectFileCandidates(projectId, q, ignored);
     if (!show || !query) {
       void Promise.resolve()
         .then(() => search(""))
@@ -290,9 +290,9 @@ export function InlineReferences({
   useEffect(
     () => () => {
       if (sessionId)
-        void window.cba.fileCandidates(sessionId, "").catch(() => {});
-      else if (window.cba.projectFileCandidates)
-        void window.cba.projectFileCandidates(projectId, "").catch(() => {});
+        void window.clew.fileCandidates(sessionId, "").catch(() => {});
+      else if (window.clew.projectFileCandidates)
+        void window.clew.projectFileCandidates(projectId, "").catch(() => {});
     },
     [projectId, sessionId],
   );

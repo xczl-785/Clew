@@ -351,7 +351,7 @@ export function ComposerToolbar({
       setReading(true);
       if (clearProblem) setProblem("");
       try {
-        const next = await window.cba.settings(project.id);
+        const next = await window.clew.settings(project.id);
         if (revision === seq.current) setSettings(next);
       } catch (e) {
         if (revision === seq.current) {
@@ -532,7 +532,7 @@ export function ComposerToolbar({
     chooseBusy(true);
     let inserted = false;
     try {
-      const path = await window.cba.chooseReference(project.id);
+      const path = await window.clew.chooseReference(project.id);
       if (path && mounted.current) {
         insert(formatReference(path));
         inserted = true;

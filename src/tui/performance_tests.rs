@@ -43,7 +43,7 @@ fn large_history_tui_benchmark() {
                 ));
             }
             conversation.push(RestoredConversationEntry::TurnStarted {
-                task_kind: codebase_agent::TaskKind::Regular,
+                task_kind: clew::TaskKind::Regular,
                 session_id: session_id.clone(),
                 turn_id: turn as u64 + 1,
             });
@@ -57,21 +57,19 @@ fn large_history_tui_benchmark() {
                     message_id: format!("process-{turn}"),
                     content: "检查调用关系和失败分支".into(),
                 });
-                conversation.push(RestoredConversationEntry::ToolCall(
-                    codebase_agent::ThreadToolCall {
-                        sequence: turn as u64 * 10 + 1,
-                        session_id,
-                        turn_id: turn as u64 + 1,
-                        step_id: Some(1),
-                        call_id: turn as u64 + 1,
-                        tool_name: "read_file".into(),
-                        arguments: r#"{"path":"src/main.rs"}"#.into(),
-                        output: Some("fn example() -> usize { 42 }".into()),
-                        is_error: false,
-                        outcome_unknown: false,
-                        approval: None,
-                    },
-                ));
+                conversation.push(RestoredConversationEntry::ToolCall(clew::ThreadToolCall {
+                    sequence: turn as u64 * 10 + 1,
+                    session_id,
+                    turn_id: turn as u64 + 1,
+                    step_id: Some(1),
+                    call_id: turn as u64 + 1,
+                    tool_name: "read_file".into(),
+                    arguments: r#"{"path":"src/main.rs"}"#.into(),
+                    output: Some("fn example() -> usize { 42 }".into()),
+                    is_error: false,
+                    outcome_unknown: false,
+                    approval: None,
+                }));
             }
             conversation.push(RestoredConversationEntry::AssistantMessage {
                 content: answer(turn),

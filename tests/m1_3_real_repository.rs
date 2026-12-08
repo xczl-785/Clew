@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, HistoryEntry, ModelResponse, ProviderCallId, RepositoryBinding,
     SessionIdentity, ToolCallIntent, ToolOutcome, ToolRegistry, TraceEvent,
 };

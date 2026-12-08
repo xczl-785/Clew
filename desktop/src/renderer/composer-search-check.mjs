@@ -32,7 +32,7 @@ const { outputFiles } = await build({
           items: query === "MiX" ? [{ path: "src/MixedCase.ts", isDirectory: false }] : [],
         };
       };
-      window.cba = {
+      window.clew = {
         skills: async () => {
           window.searchFixture.loaded++;
           return { items, complete: true, diagnosticCount: 0 };

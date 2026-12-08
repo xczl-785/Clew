@@ -45,7 +45,7 @@ mod tests {
             "--lang",
             "en",
             "--log-filter",
-            "codebase_agent=info",
+            "clew=info",
             "tui",
             "--repo",
             "--lang",

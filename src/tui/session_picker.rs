@@ -5,7 +5,7 @@ use super::{
     InputEditor, SessionListItem, UiAction, centered_rect, theme, truncate_columns,
     wrap_conversation,
 };
-use codebase_agent::i18n::{LocaleSnapshot, Text, messages};
+use clew::i18n::{LocaleSnapshot, Text, messages};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     layout::Rect,

@@ -1,6 +1,6 @@
 //! Application-owned startup configuration; never loaded from the target repository.
 
-use codebase_agent::i18n::{LocaleSnapshot, Text, messages};
+use clew::i18n::{LocaleSnapshot, Text, messages};
 use serde::{Deserialize, Serialize};
 fn english(error: Text) -> String {
     LocaleSnapshot::new("en")
@@ -21,9 +21,9 @@ pub(crate) struct AppConfig {
     max_subagents: usize,
     models: ModelSettings,
     skills: SkillSettings,
-    mcp: codebase_agent::mcp::McpConfig,
-    permissions: codebase_agent::permissions::PermissionSettings,
-    project_instructions: codebase_agent::project_instructions::InstructionDiscovery,
+    mcp: clew::mcp::McpConfig,
+    permissions: clew::permissions::PermissionSettings,
+    project_instructions: clew::project_instructions::InstructionDiscovery,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -34,12 +34,12 @@ pub(crate) struct ConfigFile {
     pub models: ModelSettings,
     pub skills: SkillSettings,
     #[serde(skip_serializing_if = "empty_mcp")]
-    pub mcp: codebase_agent::mcp::McpConfig,
-    pub permissions: codebase_agent::permissions::PermissionSettings,
-    pub project_instructions: codebase_agent::project_instructions::InstructionDiscovery,
+    pub mcp: clew::mcp::McpConfig,
+    pub permissions: clew::permissions::PermissionSettings,
+    pub project_instructions: clew::project_instructions::InstructionDiscovery,
 }
 
-fn empty_mcp(config: &codebase_agent::mcp::McpConfig) -> bool {
+fn empty_mcp(config: &clew::mcp::McpConfig) -> bool {
     config.servers.is_empty()
 }
 
@@ -177,7 +177,7 @@ pub(crate) struct ServiceSettings {
     #[serde(default = "empty_body")]
     pub extra_body: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reasoning: Option<codebase_agent::ReasoningDeclaration>,
+    pub reasoning: Option<clew::ReasoningDeclaration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vertex: Option<VertexSettings>,
 }
@@ -229,17 +229,17 @@ impl ServiceBackend {
             Self::GoogleVertex => "Google Vertex AI",
         }
     }
-    pub fn provider(self) -> Option<codebase_agent::SdkProvider> {
+    pub fn provider(self) -> Option<clew::SdkProvider> {
         match self {
-            Self::OpenaiSdk => Some(codebase_agent::SdkProvider::OpenAI),
+            Self::OpenaiSdk => Some(clew::SdkProvider::OpenAI),
             Self::Custom | Self::ChatgptSiwc | Self::GeminiDeveloper | Self::GoogleVertex => None,
-            Self::DeepseekSdk => Some(codebase_agent::SdkProvider::DeepSeek),
-            Self::MimoApiSdk => Some(codebase_agent::SdkProvider::MimoApi),
-            Self::MimoTokenPlanSdk => Some(codebase_agent::SdkProvider::MimoTokenPlan),
-            Self::OpencodeGo => Some(codebase_agent::SdkProvider::OpenCodeGo),
-            Self::KimiSdk => Some(codebase_agent::SdkProvider::Kimi),
-            Self::GlmSdk => Some(codebase_agent::SdkProvider::Glm),
-            Self::MinimaxSdk => Some(codebase_agent::SdkProvider::MiniMax),
+            Self::DeepseekSdk => Some(clew::SdkProvider::DeepSeek),
+            Self::MimoApiSdk => Some(clew::SdkProvider::MimoApi),
+            Self::MimoTokenPlanSdk => Some(clew::SdkProvider::MimoTokenPlan),
+            Self::OpencodeGo => Some(clew::SdkProvider::OpenCodeGo),
+            Self::KimiSdk => Some(clew::SdkProvider::Kimi),
+            Self::GlmSdk => Some(clew::SdkProvider::Glm),
+            Self::MinimaxSdk => Some(clew::SdkProvider::MiniMax),
         }
     }
 }
@@ -256,7 +256,7 @@ impl ServiceSettings {
     pub fn resolve_auth_text(
         &self,
         credentials: &impl crate::credentials::CredentialStore,
-    ) -> Result<codebase_agent::ModelAuth, Text> {
+    ) -> Result<clew::ModelAuth, Text> {
         match &self.auth {
             Authentication::GoogleAdc => {
                 Err("Google ADC is resolved only for a model request".into())
@@ -270,17 +270,17 @@ impl ServiceSettings {
             {
                 Err(messages::config_sdk_key(self.backend.label()).into())
             }
-            Authentication::None => Ok(codebase_agent::ModelAuth::None),
+            Authentication::None => Ok(clew::ModelAuth::None),
             Authentication::BearerEnv { variable } => std::env::var(variable)
                 .ok()
                 .filter(|key| !key.trim().is_empty())
-                .map(codebase_agent::ModelAuth::Bearer)
+                .map(clew::ModelAuth::Bearer)
                 .ok_or_else(|| Text::from(messages::config_env_credential(variable))),
             Authentication::LocalCredential { reference } => credentials
                 .read(reference)
                 .map_err(Text::from)?
                 .filter(|key| !key.trim().is_empty())
-                .map(codebase_agent::ModelAuth::Bearer)
+                .map(clew::ModelAuth::Bearer)
                 .ok_or_else(|| messages::config_local_credential().into()),
         }
     }
@@ -297,7 +297,7 @@ impl ServiceSettings {
         if self.base_url.is_empty() {
             self.backend
                 .provider()
-                .map_or("", codebase_agent::SdkProvider::endpoint)
+                .map_or("", clew::SdkProvider::endpoint)
         } else {
             &self.base_url
         }
@@ -360,7 +360,7 @@ pub(crate) struct ProfileSettings {
     #[serde(default = "chat_protocol")]
     pub protocol: String,
     #[serde(default)]
-    pub reasoning: codebase_agent::ReasoningPolicy,
+    pub reasoning: clew::ReasoningPolicy,
     /// User-declared standard efforts for this custom Responses model.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub responses_reasoning_levels: Vec<String>,
@@ -410,7 +410,7 @@ fn wait_notice() -> u64 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ModelPresentation {
     pub name: String,
-    pub reasoning: codebase_agent::ReasoningPolicy,
+    pub reasoning: clew::ReasoningPolicy,
 }
 
 #[derive(Clone)]
@@ -419,9 +419,9 @@ pub(crate) struct ResolvedModel {
     pub display_name: String,
     pub service_id: String,
     pub model: String,
-    protocol: codebase_agent::ModelProtocol,
-    pub reasoning: codebase_agent::ReasoningPolicy,
-    pub(crate) configured_reasoning: codebase_agent::ReasoningPolicy,
+    protocol: clew::ModelProtocol,
+    pub reasoning: clew::ReasoningPolicy,
+    pub(crate) configured_reasoning: clew::ReasoningPolicy,
     responses_reasoning_levels: Vec<String>,
     service: ServiceSettings,
     pub context_window_tokens: u64,
@@ -435,7 +435,7 @@ pub(crate) struct ResolvedModel {
     accounts_root: Option<std::path::PathBuf>,
     config_source: Option<std::path::PathBuf>,
     image_prepared: bool,
-    image_input: Option<codebase_agent::ImageInputFormats>,
+    image_input: Option<clew::ImageInputFormats>,
 }
 
 impl ResolvedModel {
@@ -444,10 +444,7 @@ impl ResolvedModel {
         self.config_source = Some(source.to_owned());
         self
     }
-    fn image_input_with_auth(
-        &self,
-        auth: &codebase_agent::ModelAuth,
-    ) -> Option<codebase_agent::ImageInputFormats> {
+    fn image_input_with_auth(&self, auth: &clew::ModelAuth) -> Option<clew::ImageInputFormats> {
         if self.backend() != ServiceBackend::OpenaiSdk {
             return None;
         }
@@ -468,7 +465,7 @@ impl ResolvedModel {
     fn scoped_catalog_model(
         &self,
         credentials: &impl crate::credentials::CredentialStore,
-        resolved_auth: Option<&codebase_agent::ModelAuth>,
+        resolved_auth: Option<&clew::ModelAuth>,
     ) -> Option<crate::model_catalog::CatalogModel> {
         // Native Google endpoints do not report adjustable reasoning shape in
         // their authenticated model lists; their only source is the scoped
@@ -491,7 +488,7 @@ impl ResolvedModel {
     }
     pub(crate) fn with_prepared_image_input(
         mut self,
-        input: Option<codebase_agent::ImageInputFormats>,
+        input: Option<clew::ImageInputFormats>,
     ) -> Self {
         self.image_input = input;
         self.image_prepared = true;
@@ -500,8 +497,8 @@ impl ResolvedModel {
     pub(crate) fn image_capability_prepared(&self) -> bool {
         self.image_prepared
     }
-    pub(crate) fn image_capabilities(&self) -> codebase_agent::ImageCapabilities {
-        codebase_agent::ImageCapabilities::resolve(
+    pub(crate) fn image_capabilities(&self) -> clew::ImageCapabilities {
+        clew::ImageCapabilities::resolve(
             self.backend().provider(),
             self.protocol,
             self.endpoint(),
@@ -525,22 +522,22 @@ impl ResolvedModel {
     pub fn endpoint(&self) -> &str {
         self.service.effective_url()
     }
-    pub(crate) fn access_settings(&self) -> (&ServiceSettings, codebase_agent::ModelProtocol) {
+    pub(crate) fn access_settings(&self) -> (&ServiceSettings, clew::ModelProtocol) {
         (&self.service, self.protocol)
     }
-    pub fn reasoning_options(&self) -> codebase_agent::ReasoningOptions {
-        if self.protocol == codebase_agent::ModelProtocol::Responses {
-            return codebase_agent::ReasoningOptions {
+    pub fn reasoning_options(&self) -> clew::ReasoningOptions {
+        if self.protocol == clew::ModelProtocol::Responses {
+            return clew::ReasoningOptions {
                 dialect: None,
                 policy: self.reasoning.clone(),
             };
         }
-        codebase_agent::ReasoningOptions {
+        clew::ReasoningOptions {
             dialect: self
                 .service
                 .backend
                 .provider()
-                .and_then(codebase_agent::SdkProvider::reasoning_dialect)
+                .and_then(clew::SdkProvider::reasoning_dialect)
                 .or_else(|| {
                     self.service
                         .reasoning
@@ -584,13 +581,13 @@ impl ResolvedModel {
     fn resolve_auth(
         &self,
         credentials: &impl crate::credentials::CredentialStore,
-    ) -> Result<codebase_agent::ModelAuth, String> {
+    ) -> Result<clew::ModelAuth, String> {
         self.resolve_auth_text(credentials).map_err(english)
     }
     fn resolve_auth_text(
         &self,
         credentials: &impl crate::credentials::CredentialStore,
-    ) -> Result<codebase_agent::ModelAuth, Text> {
+    ) -> Result<clew::ModelAuth, Text> {
         match &self.service.auth {
             Authentication::SiwcAccount { .. } | Authentication::GoogleAdc => {
                 Err(messages::config_dynamic_auth().into())
@@ -601,7 +598,7 @@ impl ResolvedModel {
             {
                 Err(messages::config_sdk_key(&self.service_id).into())
             }
-            Authentication::None => Ok(codebase_agent::ModelAuth::None),
+            Authentication::None => Ok(clew::ModelAuth::None),
             Authentication::BearerEnv { variable } => {
                 let key = std::env::var(variable)
                     .ok()
@@ -609,7 +606,7 @@ impl ResolvedModel {
                     .ok_or_else(|| {
                         Text::from(messages::config_profile_env(&self.profile_name, variable))
                     })?;
-                Ok(codebase_agent::ModelAuth::Bearer(key))
+                Ok(clew::ModelAuth::Bearer(key))
             }
             Authentication::LocalCredential { reference } => {
                 let key = credentials
@@ -619,26 +616,26 @@ impl ResolvedModel {
                     .ok_or_else(|| {
                         Text::from(messages::config_profile_local(&self.profile_name))
                     })?;
-                Ok(codebase_agent::ModelAuth::Bearer(key))
+                Ok(clew::ModelAuth::Bearer(key))
             }
         }
     }
     #[cfg(test)]
-    pub(crate) fn model_config(&self) -> Result<codebase_agent::ProductionModelConfig, String> {
+    pub(crate) fn model_config(&self) -> Result<clew::ProductionModelConfig, String> {
         self.model_config_with_credentials(&crate::credentials::SystemCredentials)
     }
     #[cfg(test)]
     pub(crate) fn model_config_with_credentials(
         &self,
         credentials: &impl crate::credentials::CredentialStore,
-    ) -> Result<codebase_agent::ProductionModelConfig, String> {
+    ) -> Result<clew::ProductionModelConfig, String> {
         self.model_config_with_credentials_text(credentials)
             .map_err(english)
     }
     pub(crate) fn model_config_with_credentials_text(
         &self,
         credentials: &impl crate::credentials::CredentialStore,
-    ) -> Result<codebase_agent::ProductionModelConfig, Text> {
+    ) -> Result<clew::ProductionModelConfig, Text> {
         let resolved_auth = if matches!(
             self.service.auth,
             Authentication::SiwcAccount { .. } | Authentication::GoogleAdc
@@ -649,16 +646,16 @@ impl ResolvedModel {
         };
         let unavailable = || Text::from(messages::config_reasoning_reselect(&self.profile_name));
         let mut google_thinking = None;
-        if self.reasoning != codebase_agent::ReasoningPolicy::ServiceDefault {
+        if self.reasoning != clew::ReasoningPolicy::ServiceDefault {
             let actual = self.scoped_catalog_model(credentials, resolved_auth.as_ref());
             let snapshot = self
                 .config_source
                 .as_deref()
                 .and_then(crate::models_dev::read_reference);
             let protocol = match self.protocol {
-                codebase_agent::ModelProtocol::ChatCompletions => "chat_completions",
-                codebase_agent::ModelProtocol::Responses => "responses",
-                codebase_agent::ModelProtocol::GeminiGenerateContent => "gemini_generate_content",
+                clew::ModelProtocol::ChatCompletions => "chat_completions",
+                clew::ModelProtocol::Responses => "responses",
+                clew::ModelProtocol::GeminiGenerateContent => "gemini_generate_content",
             };
             let capability = crate::model_capabilities::effective_reasoning(
                 &self.service,
@@ -686,29 +683,29 @@ impl ResolvedModel {
                 .clone()
                 .ok_or_else(|| Text::from(messages::config_account_root()))?;
             let connection = std::sync::Arc::new(
-                codebase_agent::siwc_auth::SiwcConnection::new(root, registration.clone())
+                clew::siwc_auth::SiwcConnection::new(root, registration.clone())
                     .map_err(|e| Text::from(messages::config_model_invalid(e.to_string())))?,
             );
             let effort = match &self.reasoning {
-                codebase_agent::ReasoningPolicy::Off => Some("none".to_owned()),
-                codebase_agent::ReasoningPolicy::ServiceDefault => None,
-                codebase_agent::ReasoningPolicy::Enabled { effort } => effort.clone(),
+                clew::ReasoningPolicy::Off => Some("none".to_owned()),
+                clew::ReasoningPolicy::ServiceDefault => None,
+                clew::ReasoningPolicy::Enabled { effort } => effort.clone(),
             };
-            return codebase_agent::SiwcModelConfig::new(
+            return clew::SiwcModelConfig::new(
                 self.model.clone(),
                 connection,
                 effort,
                 Duration::from_secs(self.connect_timeout_seconds),
                 Duration::from_secs(self.read_timeout_seconds),
             )
-            .map(codebase_agent::ProductionModelConfig::Siwc)
+            .map(clew::ProductionModelConfig::Siwc)
             .map_err(|error| Text::from(messages::config_model_invalid(error)));
         }
         if self.backend() == ServiceBackend::GeminiDeveloper {
-            let Some(codebase_agent::ModelAuth::Bearer(key)) = resolved_auth else {
+            let Some(clew::ModelAuth::Bearer(key)) = resolved_auth else {
                 return Err(messages::config_sdk_key(&self.service_id).into());
             };
-            return codebase_agent::GeminiProviderConfig::developer(
+            return clew::GeminiProviderConfig::developer(
                 &self.service_id,
                 &self.model,
                 key,
@@ -717,7 +714,7 @@ impl ResolvedModel {
                 self.max_output_tokens,
             )
             .and_then(|cfg| cfg.with_thinking(google_thinking))
-            .map(codebase_agent::ProductionModelConfig::Gemini)
+            .map(clew::ProductionModelConfig::Gemini)
             .map_err(|error| Text::from(messages::config_model_invalid(error)));
         }
         if self.backend() == ServiceBackend::GoogleVertex {
@@ -725,10 +722,10 @@ impl ResolvedModel {
                 self.service.auth,
                 Authentication::LocalCredential { .. } | Authentication::BearerEnv { .. }
             ) {
-                let Some(codebase_agent::ModelAuth::Bearer(key)) = resolved_auth else {
+                let Some(clew::ModelAuth::Bearer(key)) = resolved_auth else {
                     return Err(messages::config_sdk_key(&self.service_id).into());
                 };
-                return codebase_agent::GeminiProviderConfig::vertex_api_key(
+                return clew::GeminiProviderConfig::vertex_api_key(
                     &self.service_id,
                     &self.model,
                     key,
@@ -737,7 +734,7 @@ impl ResolvedModel {
                     self.max_output_tokens,
                 )
                 .and_then(|cfg| cfg.with_thinking(google_thinking))
-                .map(codebase_agent::ProductionModelConfig::Gemini)
+                .map(clew::ProductionModelConfig::Gemini)
                 .map_err(|error| Text::from(messages::config_model_invalid(error)));
             }
             let location = self.service.vertex.as_ref().ok_or_else(|| {
@@ -745,7 +742,7 @@ impl ResolvedModel {
                     "missing Vertex project or location",
                 ))
             })?;
-            return codebase_agent::GeminiProviderConfig::vertex(
+            return clew::GeminiProviderConfig::vertex(
                 &self.service_id,
                 &self.model,
                 &location.project,
@@ -755,12 +752,12 @@ impl ResolvedModel {
                 self.max_output_tokens,
             )
             .and_then(|cfg| cfg.with_thinking(google_thinking))
-            .map(codebase_agent::ProductionModelConfig::Gemini)
+            .map(clew::ProductionModelConfig::Gemini)
             .map_err(|error| Text::from(messages::config_model_invalid(error)));
         }
         let auth = resolved_auth.ok_or_else(messages::config_dynamic_auth)?;
         let image_input = self.image_input_with_auth(&auth);
-        codebase_agent::ConfiguredModelConfig::new(
+        clew::ConfiguredModelConfig::new(
             self.model.clone(),
             self.service.effective_url().to_owned(),
             auth,
@@ -781,14 +778,14 @@ impl ResolvedModel {
                 .map_err(|error| Text::from(messages::config_model_invalid(error)))
         })
         .and_then(|config| match self.service.backend.provider() {
-            None => Ok(codebase_agent::ProductionModelConfig::Custom(config)),
-            Some(provider) => codebase_agent::SdkModelConfig::new(provider, config)
-                .map(codebase_agent::ProductionModelConfig::Sdk)
+            None => Ok(clew::ProductionModelConfig::Custom(config)),
+            Some(provider) => clew::SdkModelConfig::new(provider, config)
+                .map(clew::ProductionModelConfig::Sdk)
                 .map_err(|error| Text::from(messages::config_model_invalid(error))),
         })
     }
-    pub(crate) fn timing(&self) -> codebase_agent::ModelRequestTiming {
-        codebase_agent::ModelRequestTiming::new(
+    pub(crate) fn timing(&self) -> clew::ModelRequestTiming {
+        clew::ModelRequestTiming::new(
             Duration::from_secs(self.wait_notice_seconds),
             Duration::from_secs(self.request_deadline_seconds),
         )
@@ -820,7 +817,7 @@ impl AppConfig {
             r#"{"project_instructions":{"root_markers":[],"fallback_filenames":["TEAM.md"]}}"#,
         )
         .unwrap();
-        document.permissions.mode = codebase_agent::approvals::ApprovalMode::Auto;
+        document.permissions.mode = clew::approvals::ApprovalMode::Auto;
         let saved = serde_json::to_value(&document).unwrap();
         assert_eq!(
             saved["project_instructions"]["root_markers"],
@@ -944,7 +941,7 @@ impl AppConfig {
                     ServiceBackend::GoogleVertex
                         if service.auth == Authentication::GoogleAdc
                             && service.vertex.as_ref().is_some_and(|v| {
-                                codebase_agent::GeminiProviderConfig::validate_vertex_route(
+                                clew::GeminiProviderConfig::validate_vertex_route(
                                     &v.project,
                                     &v.location,
                                 )
@@ -1090,9 +1087,9 @@ impl AppConfig {
                 && !provider.supports_protocol(
                     &profile.model,
                     if profile.protocol == "responses" {
-                        codebase_agent::ModelProtocol::Responses
+                        clew::ModelProtocol::Responses
                     } else {
-                        codebase_agent::ModelProtocol::ChatCompletions
+                        clew::ModelProtocol::ChatCompletions
                     },
                 )
             {
@@ -1102,14 +1099,14 @@ impl AppConfig {
             let dialect = service
                 .backend
                 .provider()
-                .and_then(codebase_agent::SdkProvider::reasoning_dialect)
+                .and_then(clew::SdkProvider::reasoning_dialect)
                 .or_else(|| {
                     service
                         .reasoning
                         .as_ref()
                         .map(|declaration| declaration.dialect)
                 });
-            let options = codebase_agent::ReasoningOptions {
+            let options = clew::ReasoningOptions {
                 dialect: if profile.protocol == "responses" {
                     None
                 } else {
@@ -1157,9 +1154,9 @@ impl AppConfig {
                     .validate_reasoning(
                         &profile.model,
                         if profile.protocol == "responses" {
-                            codebase_agent::ModelProtocol::Responses
+                            clew::ModelProtocol::Responses
                         } else {
-                            codebase_agent::ModelProtocol::ChatCompletions
+                            clew::ModelProtocol::ChatCompletions
                         },
                         &profile.reasoning,
                     )
@@ -1180,7 +1177,7 @@ impl AppConfig {
             if profile.max_output_tokens == 0
                 || profile.max_output_tokens > u32::MAX as u64
                 || profile.output_reserve_tokens < profile.max_output_tokens
-                || codebase_agent::TokenContextPolicy::new(
+                || clew::TokenContextPolicy::new(
                     profile.context_window_tokens,
                     profile.output_reserve_tokens,
                     profile.compact_threshold_tokens,
@@ -1192,7 +1189,7 @@ impl AppConfig {
             if profile.connect_timeout_seconds == 0
                 || profile.read_timeout_seconds == 0
                 || profile.connect_timeout_seconds > profile.request_deadline_seconds
-                || codebase_agent::ModelRequestTiming::new(
+                || clew::ModelRequestTiming::new(
                     Duration::from_secs(profile.wait_notice_seconds),
                     Duration::from_secs(profile.request_deadline_seconds),
                 )
@@ -1225,17 +1222,15 @@ impl AppConfig {
         &self.skills
     }
 
-    pub(crate) fn mcp(&self) -> &codebase_agent::mcp::McpConfig {
+    pub(crate) fn mcp(&self) -> &clew::mcp::McpConfig {
         &self.mcp
     }
 
-    pub(crate) fn project_instructions(
-        &self,
-    ) -> &codebase_agent::project_instructions::InstructionDiscovery {
+    pub(crate) fn project_instructions(&self) -> &clew::project_instructions::InstructionDiscovery {
         &self.project_instructions
     }
 
-    pub(crate) fn permissions(&self) -> &codebase_agent::permissions::PermissionSettings {
+    pub(crate) fn permissions(&self) -> &clew::permissions::PermissionSettings {
         &self.permissions
     }
 
@@ -1243,7 +1238,7 @@ impl AppConfig {
     pub(crate) fn resolve_model_with_reasoning(
         &self,
         profile: &str,
-        reasoning: &codebase_agent::ReasoningPolicy,
+        reasoning: &clew::ReasoningPolicy,
     ) -> Result<ResolvedModel, String> {
         self.resolve_model_with_reasoning_text(profile, reasoning)
             .map_err(english)
@@ -1251,7 +1246,7 @@ impl AppConfig {
     pub(crate) fn resolve_model_with_reasoning_text(
         &self,
         profile: &str,
-        reasoning: &codebase_agent::ReasoningPolicy,
+        reasoning: &clew::ReasoningPolicy,
     ) -> Result<ResolvedModel, Text> {
         let mut models = self.models.clone();
         models
@@ -1288,11 +1283,9 @@ impl AppConfig {
                 service_id: profile.service.clone(),
                 model: profile.model.clone(),
                 protocol: match profile.protocol.as_str() {
-                    "chat_completions" => codebase_agent::ModelProtocol::ChatCompletions,
-                    "responses" => codebase_agent::ModelProtocol::Responses,
-                    "gemini_generate_content" => {
-                        codebase_agent::ModelProtocol::GeminiGenerateContent
-                    }
+                    "chat_completions" => clew::ModelProtocol::ChatCompletions,
+                    "responses" => clew::ModelProtocol::Responses,
+                    "gemini_generate_content" => clew::ModelProtocol::GeminiGenerateContent,
                     _ => unreachable!("profile protocol validated while loading"),
                 },
                 service: self.models.services[&profile.service].clone(),
@@ -1327,8 +1320,8 @@ impl AppConfig {
     pub(crate) fn max_subagents(&self) -> usize {
         self.max_subagents
     }
-    pub(crate) fn execution_runtime(&self) -> codebase_agent::ToolExecutionRuntime {
-        codebase_agent::ToolExecutionRuntime::with_capacity(self.execution_capacity())
+    pub(crate) fn execution_runtime(&self) -> clew::ToolExecutionRuntime {
+        clew::ToolExecutionRuntime::with_capacity(self.execution_capacity())
     }
 }
 
@@ -1354,7 +1347,7 @@ mod tests {
         let config = super::AppConfig::parse(&sane.to_string()).unwrap();
         assert!(config.mcp().has_enabled_servers());
         let mut document: super::ConfigFile = serde_json::from_value(sane.clone()).unwrap();
-        document.permissions.mode = codebase_agent::approvals::ApprovalMode::Auto;
+        document.permissions.mode = clew::approvals::ApprovalMode::Auto;
         assert_eq!(serde_json::to_value(document).unwrap()["mcp"], sane["mcp"]);
 
         let mut unsafe_address = sane.clone();
@@ -1394,7 +1387,7 @@ mod tests {
             ("zh-Hans", "正整数"),
             ("zh-Hant", "正整數"),
         ] {
-            let locale = codebase_agent::i18n::LocaleSnapshot::new(id).unwrap();
+            let locale = clew::i18n::LocaleSnapshot::new(id).unwrap();
             let text = locale.text(&error);
             assert!(text.contains(expected));
             assert!(text.contains("tools.parallel_limit"));
@@ -1561,10 +1554,7 @@ mod tests {
             let model = parsed.resolve_model(Some("sdk")).unwrap();
             assert_eq!(model.service.backend.label(), label);
             assert_eq!(model.endpoint(), endpoint);
-            assert_eq!(
-                model.protocol,
-                codebase_agent::ModelProtocol::ChatCompletions
-            );
+            assert_eq!(model.protocol, clew::ModelProtocol::ChatCompletions);
             assert!(model.reasoning_options().dialect.is_some());
             document["models"]["profiles"]["sdk"]["protocol"] = json!("responses");
             assert!(AppConfig::parse(&document.to_string()).is_err());
@@ -1594,7 +1584,7 @@ mod tests {
             let model = parsed.resolve_model(Some("kimi")).unwrap();
             assert_eq!(model.service.backend.label(), "Kimi SDK");
             assert_eq!(model.endpoint(), "https://api.moonshot.ai/v1/");
-            assert_eq!(model.protocol, codebase_agent::ModelProtocol::Responses);
+            assert_eq!(model.protocol, clew::ModelProtocol::Responses);
             assert_eq!(model.reasoning_options().dialect, None);
         }
         document["models"]["profiles"]["kimi"]["model"] = json!("unknown-kimi");
@@ -1629,7 +1619,7 @@ mod tests {
         assert_eq!(model.service.backend.label(), "OpenCode Go");
         assert_eq!(model.endpoint(), "https://opencode.ai/inference/go/");
         assert_eq!(model.reasoning_options().dialect, None);
-        assert_eq!(model.protocol, codebase_agent::ModelProtocol::Responses);
+        assert_eq!(model.protocol, clew::ModelProtocol::Responses);
         document["models"]["profiles"]["go-model"]["protocol"] = json!("chat_completions");
         assert!(AppConfig::parse(&document.to_string()).is_err());
         document["models"]["profiles"]["go-model"]["protocol"] = json!("responses");
@@ -1747,7 +1737,7 @@ mod tests {
             .resolve_model(Some("deepseek"))
             .unwrap();
         assert_eq!(model.endpoint(), "https://api.openai.com/v1/");
-        assert!(model.protocol == codebase_agent::ModelProtocol::Responses);
+        assert!(model.protocol == clew::ModelProtocol::Responses);
         assert_eq!(model.reasoning_options().dialect, None);
         document["models"]["profiles"]["deepseek"]["protocol"] = json!("chat_completions");
         assert!(AppConfig::parse(&document.to_string()).is_err());
@@ -1829,20 +1819,14 @@ mod tests {
             .unwrap()
             .resolve_model(Some("deepseek"))
             .unwrap();
-        assert_eq!(
-            api.endpoint(),
-            codebase_agent::SdkProvider::MimoApi.endpoint()
-        );
+        assert_eq!(api.endpoint(), clew::SdkProvider::MimoApi.endpoint());
         document["models"]["services"]["deepseek"]["backend"] = json!("mimo_token_plan_sdk");
         let plan = AppConfig::parse(&document.to_string())
             .unwrap()
             .resolve_model(Some("deepseek"))
             .unwrap();
         assert!(plan.service.backend.label().contains("MiMo Token Plan SDK"));
-        assert_eq!(
-            plan.endpoint(),
-            codebase_agent::SdkProvider::MimoTokenPlan.endpoint()
-        );
+        assert_eq!(plan.endpoint(), clew::SdkProvider::MimoTokenPlan.endpoint());
         assert!(!api.same_runtime_settings(&plan));
         assert_ne!(
             api.model_config_with_credentials(&Fake).unwrap(),
@@ -1925,7 +1909,7 @@ mod tests {
             assert_eq!(model.reasoning_options().dialect, None);
             assert!(matches!(
                 model.model_config().unwrap(),
-                codebase_agent::ProductionModelConfig::Custom(_)
+                clew::ProductionModelConfig::Custom(_)
             ));
         }
         for levels in [json!(["low", "low"]), json!(["unsupported"])] {
@@ -1945,11 +1929,11 @@ mod tests {
         let config =
             AppConfig::parse(&example.replace("\"chat_completions\"", "\"responses\"")).unwrap();
         let selected = config.resolve_model(Some("strata")).unwrap();
-        assert_eq!(selected.protocol, codebase_agent::ModelProtocol::Responses);
+        assert_eq!(selected.protocol, clew::ModelProtocol::Responses);
         let main = selected.model_config().unwrap();
         let compact = selected.model_config().unwrap();
-        assert_eq!(main.protocol(), codebase_agent::ModelProtocol::Responses);
-        assert_eq!(compact.protocol(), codebase_agent::ModelProtocol::Responses);
+        assert_eq!(main.protocol(), clew::ModelProtocol::Responses);
+        assert_eq!(compact.protocol(), clew::ModelProtocol::Responses);
         assert_eq!(main, compact);
     }
 

@@ -20,7 +20,7 @@ export function ChatgptAccountPanel({
   useEffect(() => {
     alive.current = true;
     void Promise.resolve()
-      .then(() => window.cba.desktopSources())
+      .then(() => window.clew.desktopSources())
       .then((s) => {
         if (alive.current) setSupported(s.platform === "win32");
       })
@@ -29,7 +29,7 @@ export function ChatgptAccountPanel({
       });
     return () => {
       alive.current = false;
-      if (active.current) void window.cba.cancelChatgptLogin(active.current);
+      if (active.current) void window.clew.cancelChatgptLogin(active.current);
     };
   }, []);
   async function login(serviceId?: string) {
@@ -39,7 +39,7 @@ export function ChatgptAccountPanel({
     setAttempt(id);
     setNotice("");
     try {
-      const result = await window.cba.chatgptLogin(
+      const result = await window.clew.chatgptLogin(
         projectId,
         snapshot.version,
         serviceId,
@@ -108,7 +108,7 @@ export function ChatgptAccountPanel({
           </p>
           <button
             type="button"
-            onClick={() => void window.cba.cancelChatgptLogin(attempt)}
+            onClick={() => void window.clew.cancelChatgptLogin(attempt)}
           >
             {t("取消登录", "Cancel sign-in", "取消登入")}
           </button>

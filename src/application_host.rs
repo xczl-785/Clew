@@ -3,10 +3,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use codebase_agent::i18n::{LocaleSnapshot, messages};
-use codebase_agent::local_data_root::LocalDataRoot;
-use codebase_agent::project_instructions::GlobalInstructionSource;
-use codebase_agent::{ConversationCatalog, RepositoryBinding, ToolExecutionRuntime};
+use clew::i18n::{LocaleSnapshot, messages};
+use clew::local_data_root::LocalDataRoot;
+use clew::project_instructions::GlobalInstructionSource;
+use clew::{ConversationCatalog, RepositoryBinding, ToolExecutionRuntime};
 
 use crate::{app_config, model_management, model_runtime, subagent_tools};
 
@@ -19,7 +19,7 @@ pub(crate) struct StartupSession<'a> {
     pub factory: model_runtime::SessionFactory,
     pub management: Arc<Mutex<model_management::ModelManagement>>,
     pub runtime: model_runtime::ModelRuntime,
-    pub desktop_display: Option<codebase_agent::desktop_display::DesktopDisplay>,
+    pub desktop_display: Option<clew::desktop_display::DesktopDisplay>,
     pending_model_memory: bool,
 }
 
@@ -42,7 +42,7 @@ impl<'a> StartupSession<'a> {
             data_root.ok_or_else(|| locale.format(&messages::cli_data_unavailable()))?;
         let catalog = ConversationCatalog::with_data_root(application_root, repository.clone())
             .map_err(|error| {
-                if error == codebase_agent::ConversationCatalogError::StateInsideRepository {
+                if error == clew::ConversationCatalogError::StateInsideRepository {
                     locale.format(&messages::cli_workspace_contains_data())
                 } else {
                     locale.format(&messages::cli_catalog_failed(format!("{error:?}")))
@@ -196,17 +196,17 @@ impl<'a> StartupSession<'a> {
 }
 
 pub(crate) struct PresentedSession {
-    pub agent: codebase_agent::Agent<
-        codebase_agent::ProductionModel,
-        subagent_tools::SubagentTools<codebase_agent::ToolRegistry>,
-        codebase_agent::ModelCompactor<codebase_agent::ProductionModel>,
+    pub agent: clew::Agent<
+        clew::ProductionModel,
+        subagent_tools::SubagentTools<clew::ToolRegistry>,
+        clew::ModelCompactor<clew::ProductionModel>,
     >,
     pub turn_model: crate::turn_model::TurnModelState,
-    pub title_config: codebase_agent::ProductionModelConfig,
+    pub title_config: clew::ProductionModelConfig,
     pub thread_id: String,
     pub session_id: String,
-    pub recovery_events: Vec<codebase_agent::ThreadRecoveryEvent>,
-    pub instruction_notice: Option<codebase_agent::i18n::Text>,
+    pub recovery_events: Vec<clew::ThreadRecoveryEvent>,
+    pub instruction_notice: Option<clew::i18n::Text>,
 }
 
 pub(crate) async fn shutdown(
@@ -245,7 +245,7 @@ fn skill_environment(
 
 pub(crate) mod content_channel;
 
-use codebase_agent::{
+use clew::{
     Agent, CompactionOutcome, Compactor, FinalAnswer, Model, ToolExecutor, TurnCancellation,
     TurnError, TurnInput, TurnInputHandle,
 };
@@ -258,7 +258,7 @@ pub(crate) enum TurnRequest {
     Question(String),
     Steered(TurnInput),
     CommandCompletion,
-    Edit(codebase_agent::EditRequest),
+    Edit(clew::EditRequest),
     Compact,
 }
 
@@ -299,7 +299,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
     /// Before the first turn is polled this receiver has published no facts;
     /// committed history belongs to the snapshot, later facts to the stream.
     /// This is a one-shot handoff, not a reconnect API.
-    pub(crate) fn take_initial_view(&mut self) -> Option<codebase_agent::RestoredSessionView> {
+    pub(crate) fn take_initial_view(&mut self) -> Option<clew::RestoredSessionView> {
         std::mem::take(&mut self.initial_projection_open)
             .then(|| self.agent.restored_session_view())
     }
@@ -308,7 +308,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
         &mut self.observations
     }
 
-    pub(crate) fn thread_read_handle(&self) -> Option<codebase_agent::ThreadReadHandle> {
+    pub(crate) fn thread_read_handle(&self) -> Option<clew::ThreadReadHandle> {
         self.agent.thread_read_handle()
     }
 
@@ -332,7 +332,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
         self.agent.supports_user_images()
     }
 
-    pub(crate) fn skills_session(&self) -> Option<codebase_agent::skills::SkillsSession> {
+    pub(crate) fn skills_session(&self) -> Option<clew::skills::SkillsSession> {
         self.agent.skills_session()
     }
 
@@ -342,7 +342,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
 
     pub(crate) fn effective_permissions_snapshot(
         &self,
-    ) -> Option<codebase_agent::permissions::EffectivePermissions> {
+    ) -> Option<clew::permissions::EffectivePermissions> {
         self.agent.effective_permissions_snapshot()
     }
 
@@ -356,7 +356,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
         self.agent.mcp_published_tools()
     }
 
-    pub(crate) fn mcp_runtime_view(&self) -> Option<codebase_agent::mcp::McpRuntimeView> {
+    pub(crate) fn mcp_runtime_view(&self) -> Option<clew::mcp::McpRuntimeView> {
         self.agent.mcp_runtime_view()
     }
 
@@ -370,7 +370,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
 
     pub(crate) fn command_activity_handle(
         &self,
-    ) -> Option<codebase_agent::command_activity::CommandActivityHandle> {
+    ) -> Option<clew::command_activity::CommandActivityHandle> {
         self.agent.command_activity_handle()
     }
 
@@ -429,7 +429,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
         )
     }
 }
-pub(crate) struct ApprovalSessionGuard(Option<codebase_agent::approvals::ApprovalSession>);
+pub(crate) struct ApprovalSessionGuard(Option<clew::approvals::ApprovalSession>);
 impl Drop for ApprovalSessionGuard {
     fn drop(&mut self) {
         if let Some(session) = &self.0 {
@@ -455,14 +455,14 @@ impl RunningStatus {
 
 pub(crate) struct SteerPort(TurnInputHandle);
 impl SteerPort {
-    pub(crate) fn active_turn_id(&self) -> Option<codebase_agent::TurnId> {
+    pub(crate) fn active_turn_id(&self) -> Option<clew::TurnId> {
         self.0.active_turn_id()
     }
     pub(crate) fn steer(
         &self,
-        target: codebase_agent::TurnId,
+        target: clew::TurnId,
         input: TurnInput,
-    ) -> Result<codebase_agent::TurnId, codebase_agent::SteerError> {
+    ) -> Result<clew::TurnId, clew::SteerError> {
         self.0.steer(target, input)
     }
 }
@@ -473,9 +473,7 @@ impl From<TurnInputHandle> for SteerPort {
     }
 }
 
-use codebase_agent::approvals::{
-    ApprovalBroker, ApprovalError, ApprovalMode, ApprovalRequest, Decision,
-};
+use clew::approvals::{ApprovalBroker, ApprovalError, ApprovalMode, ApprovalRequest, Decision};
 
 #[derive(Clone)]
 pub(crate) struct ApprovalPort(ApprovalBroker);

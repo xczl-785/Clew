@@ -1,7 +1,7 @@
 //! Approval presentation owns selection, never the authority to execute an action.
 use super::{modal, theme, wrap_conversation};
 use crate::application_host::ApprovalPort;
-use codebase_agent::{
+use clew::{
     approvals::{ApprovalMode, ApprovalRequest, Decision},
     i18n::{LocaleSnapshot, Message, messages},
 };
@@ -844,7 +844,7 @@ impl PermissionModePanel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use codebase_agent::approvals::ApprovalBroker;
+    use clew::approvals::ApprovalBroker;
 
     fn panel_bounds(terminal: &Terminal<TestBackend>) -> Rect {
         let buffer = terminal.backend().buffer();
@@ -916,9 +916,8 @@ mod tests {
                 crate::config_store::ConfigStore::new(&path, Some(&root.join("repo"))).unwrap();
             let snapshot = store.load().unwrap();
             let management = crate::model_management::ModelManagement::new(store, snapshot);
-            let binding = codebase_agent::RepositoryBinding::new(root.join("repo")).unwrap();
-            let catalog =
-                codebase_agent::ConversationCatalog::at(root.join("data"), binding).unwrap();
+            let binding = clew::RepositoryBinding::new(root.join("repo")).unwrap();
+            let catalog = clew::ConversationCatalog::at(root.join("data"), binding).unwrap();
             Self {
                 root,
                 managed: super::super::ManagedTuiContext {
@@ -1088,8 +1087,7 @@ mod tests {
         let mut blank = fixture.state_with_preferences(&mut preferences);
         select_full_in_blank(&mut blank);
         let thread = fixture.managed.catalog.create("restored-ask").unwrap();
-        let saved =
-            codebase_agent::ThreadPermissionStore::create(&thread, ApprovalMode::Ask).unwrap();
+        let saved = clew::ThreadPermissionStore::create(&thread, ApprovalMode::Ask).unwrap();
         let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
         broker.bind_mode_store(saved);
         let mut restored = fixture.state_with_preferences(&mut preferences);
@@ -1197,8 +1195,7 @@ mod tests {
     fn conversation_mode_is_saved_without_changing_global_default() {
         let fixture = BlankFixture::new();
         let thread = fixture.managed.catalog.create("permissions-owned").unwrap();
-        let saved =
-            codebase_agent::ThreadPermissionStore::create(&thread, ApprovalMode::Ask).unwrap();
+        let saved = clew::ThreadPermissionStore::create(&thread, ApprovalMode::Ask).unwrap();
         let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
         broker.bind_mode_store(saved.clone());
         let mut state = fixture.state();
@@ -1215,9 +1212,7 @@ mod tests {
             Some(ApprovalMode::FullAccess)
         );
         assert_eq!(
-            codebase_agent::ThreadPermissionStore::open(&thread)
-                .unwrap()
-                .mode(),
+            clew::ThreadPermissionStore::open(&thread).unwrap().mode(),
             ApprovalMode::FullAccess
         );
         let global: crate::app_config::ConfigFile = serde_json::from_str(
@@ -1235,8 +1230,7 @@ mod tests {
             .catalog
             .create("permissions-failure")
             .unwrap();
-        let saved =
-            codebase_agent::ThreadPermissionStore::create(&thread, ApprovalMode::Ask).unwrap();
+        let saved = clew::ThreadPermissionStore::create(&thread, ApprovalMode::Ask).unwrap();
         let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
         broker.bind_mode_store(saved.clone());
         let mut state = fixture.state();
@@ -1258,7 +1252,7 @@ mod tests {
         );
         assert!(state.public_feedback().contains("权限未切换"));
     }
-    use codebase_agent::{
+    use clew::{
         TurnCancellation,
         approvals::{Action, ApprovalError, Identity},
     };
@@ -1391,7 +1385,7 @@ mod tests {
             .cancel_request(broker.pending()[0].request_id)
             .unwrap();
         assert_eq!(pending.await.unwrap(), Err(ApprovalError::Cancelled));
-        let pending = request_action_for_identity(&broker, Identity {thread_id:"long-fixture-thread-0a09a0000b0000cccc0000dddd0000eeee".into(),session_id:"long-fixture-session-0a09a0000b0000cccc0000dddd0000eeee".into(),turn:3,step:2,call_id:7}, Action::new("run_command",serde_json::json!({"command":format!("$report = @'\n{}\n'@; Set-Content D:\\Exports\\report.txt $report","public report fixture\n".repeat(40)),"cwd":".","additional_permissions":{"readwrite":["D:\\Exports\\permission-report"]},"justification":"将本轮验证报告保存到工作区之外的导出位置"}),None,true).with_permission_scope(codebase_agent::approvals::PermissionRequestScope{readwrite:vec!["D:\\Exports\\permission-report".into()],network:false,unrestricted:false})).await;
+        let pending = request_action_for_identity(&broker, Identity {thread_id:"long-fixture-thread-0a09a0000b0000cccc0000dddd0000eeee".into(),session_id:"long-fixture-session-0a09a0000b0000cccc0000dddd0000eeee".into(),turn:3,step:2,call_id:7}, Action::new("run_command",serde_json::json!({"command":format!("$report = @'\n{}\n'@; Set-Content D:\\Exports\\report.txt $report","public report fixture\n".repeat(40)),"cwd":".","additional_permissions":{"readwrite":["D:\\Exports\\permission-report"]},"justification":"将本轮验证报告保存到工作区之外的导出位置"}),None,true).with_permission_scope(clew::approvals::PermissionRequestScope{readwrite:vec!["D:\\Exports\\permission-report".into()],network:false,unrestricted:false})).await;
         for (width, height, suffix) in [(100, 32, "wide"), (40, 24, "narrow")] {
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             let mut approval = PermissionApprovalPanel::new(broker.clone().into());
@@ -1418,7 +1412,7 @@ mod tests {
         let path = "D:\\Exports\\permission-report";
         let args = serde_json::json!({"command":script,"cwd":".","additional_permissions":{"readwrite":[path]},"justification":"将报告保存到工作区之外的导出位置"});
         let action = Action::new("run_command", args, Some("Test request".into()), true)
-            .with_permission_scope(codebase_agent::approvals::PermissionRequestScope {
+            .with_permission_scope(clew::approvals::PermissionRequestScope {
                 readwrite: vec![path.into()],
                 network: false,
                 unrestricted: false,
@@ -1473,7 +1467,7 @@ mod tests {
 
     #[tokio::test]
     async fn trusted_scope_and_host_risk_define_summary_even_for_escalated_arguments() {
-        use codebase_agent::approvals::PermissionRequestScope;
+        use clew::approvals::PermissionRequestScope;
         let locale = LocaleSnapshot::new("zh-Hans").unwrap();
         let cases = [
             (Action::new("run_command",serde_json::json!({"command":"echo sandbox-stays-enabled","sandbox_permissions":"require_escalated","justification":"连接网络下载依赖"}),None,true).with_permission_scope(PermissionRequestScope{readwrite:vec![],network:true,unrestricted:false}), false),
@@ -1518,7 +1512,7 @@ mod tests {
 
     #[tokio::test]
     async fn long_summary_has_scroll_notice_and_blank_rows_before_choices_and_help() {
-        use codebase_agent::approvals::PermissionRequestScope;
+        use clew::approvals::PermissionRequestScope;
         let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
         let action = Action::new("run_command",serde_json::json!({"command":"long-script-hidden","justification":format!("{}summary-tail-proof","需要将导出结果保存到工作区外的位置。".repeat(40))}),None,true).with_permission_scope(PermissionRequestScope{readwrite:vec!["D:\\Exports".into()],network:false,unrestricted:false});
         let pending = request_action_for_identity(
@@ -1703,7 +1697,7 @@ mod tests {
 
     #[tokio::test]
     async fn forced_ask_hides_and_skips_the_session_grant_choice() {
-        use codebase_agent::approvals::{Action, AdmissionDecision, Identity};
+        use clew::approvals::{Action, AdmissionDecision, Identity};
         let broker = ApprovalBroker::new(ApprovalMode::Auto, 8);
         let session = broker.session("thread", "session");
         let cancellation = TurnCancellation::new();
@@ -1779,7 +1773,7 @@ mod tests {
 
     struct WaitingReviewer;
 
-    impl codebase_agent::approvals::ApprovalReviewer for WaitingReviewer {
+    impl clew::approvals::ApprovalReviewer for WaitingReviewer {
         fn review<'a>(
             &'a self,
             _: &'a ApprovalRequest,
@@ -1937,7 +1931,7 @@ mod tests {
     }
 
     struct ManualFallbackReviewer;
-    impl codebase_agent::approvals::ApprovalReviewer for ManualFallbackReviewer {
+    impl clew::approvals::ApprovalReviewer for ManualFallbackReviewer {
         fn review<'a>(
             &'a self,
             _: &'a ApprovalRequest,
@@ -2151,10 +2145,9 @@ mod tests {
 
     #[test]
     fn restored_receipt_is_visible_as_evidence_without_changing_raw_result() {
-        use codebase_agent::{RestoredConversationEntry, RestoredSessionView, ThreadToolCall};
-        let mut receipt =
-            codebase_agent::approvals::Receipt::new(ApprovalMode::Ask, 7, Decision::Approved);
-        receipt.source = codebase_agent::approvals::ApprovalSource::User;
+        use clew::{RestoredConversationEntry, RestoredSessionView, ThreadToolCall};
+        let mut receipt = clew::approvals::Receipt::new(ApprovalMode::Ask, 7, Decision::Approved);
+        receipt.source = clew::approvals::ApprovalSource::User;
         receipt.start_admitted = true;
         let mut metadata = super::super::tests::metadata();
         metadata.restored_session = Some(RestoredSessionView {

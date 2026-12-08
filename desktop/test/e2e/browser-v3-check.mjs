@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
 import { newFixture } from "./fixture.mjs";
 
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
 const hits = new Map();
 let breakRefresh = false,
@@ -513,11 +513,11 @@ try {
     {
       userData: f.userData,
       repo: f.repo,
-      foreground: process.env.CBA_QA_CONTROL_FOREGROUND === "1",
+      foreground: process.env.CLEW_QA_CONTROL_FOREGROUND === "1",
     },
   );
   await by("project-open").waitFor();
-  if (process.env.CBA_QA_CONTROL_FOREGROUND === "1")
+  if (process.env.CLEW_QA_CONTROL_FOREGROUND === "1")
     await page.evaluate(() =>
       Object.defineProperty(document, "hasFocus", { value: () => true }),
     );

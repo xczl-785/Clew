@@ -257,7 +257,7 @@ function ServiceDialog({
     let savedSnapshot: Snapshot | undefined;
     const result = await run(
       async () => {
-        const saved = await window.cba.saveModelService(
+        const saved = await window.clew.saveModelService(
           projectId,
           version,
           draft,
@@ -425,7 +425,7 @@ function ServiceDialog({
               <div className="model-field">
                 <span>API Key</span>
                 <ProtectedKeyField
-                  api={window.cba}
+                  api={window.clew}
                   projectId={projectId}
                   version={version}
                   draft={
@@ -633,8 +633,8 @@ function CustomServiceDialog({
           const result = await run(
             () =>
               model.trim()
-                ? window.cba.saveModelSetup(projectId, version, draft())
-                : window.cba.saveModelService(projectId, version, {
+                ? window.clew.saveModelSetup(projectId, version, draft())
+                : window.clew.saveModelService(projectId, version, {
                     backend: "custom",
                     serviceName: name,
                     baseUrl: url,
@@ -729,7 +729,7 @@ function CustomServiceDialog({
               <span>API Key</span>
               {endpointReady ? (
                 <ProtectedKeyField
-                  api={window.cba}
+                  api={window.clew}
                   projectId={projectId}
                   version={version}
                   draft={{ backend: "custom", baseUrl: url }}
@@ -847,7 +847,7 @@ function CustomServiceDialog({
               onClick={async () => {
                 setFeedback(undefined);
                 const result = await run(
-                  () => window.cba.probeModelSetup(projectId, version, draft()),
+                  () => window.clew.probeModelSetup(projectId, version, draft()),
                   undefined,
                   failure,
                 );
@@ -883,7 +883,7 @@ function CustomServiceDialog({
   );
 }
 
-// CBA retains manual profile management as a collapsed extension. It does not
+// Clew retains manual profile management as a collapsed extension. It does not
 // change the source service editor or require a first model to save a service.
 function CustomCatalog({
   service,
@@ -1043,7 +1043,7 @@ function ModelProfileDialog({
           if (busy || conflict || retired) return;
           const result = await run(
             () =>
-              window.cba.saveModelSetup(projectId, version, {
+              window.clew.saveModelSetup(projectId, version, {
                 serviceId: service.id,
                 ...(profile ? { profileId: profile.id } : {}),
                 model,
@@ -1560,7 +1560,7 @@ export function ModelManagement({
       );
     }
     try {
-      const value = await window.cba.modelServiceAction(
+      const value = await window.clew.modelServiceAction(
         projectId,
         current.version,
         { serviceId, action: "refresh" },
@@ -1636,7 +1636,7 @@ export function ModelManagement({
     active.current = true;
     setBusy(true);
     try {
-      const value = await window.cba.modelSettings(projectId);
+      const value = await window.clew.modelSettings(projectId);
       if (alive.current) display(value);
       return value;
     } catch (error) {
@@ -1698,7 +1698,7 @@ export function ModelManagement({
   }
   async function action(
     service: Service,
-    type: Parameters<typeof window.cba.modelServiceAction>[2]["action"],
+    type: Parameters<typeof window.clew.modelServiceAction>[2]["action"],
     visible?: boolean,
   ) {
     if (!snapshot || !canManage || active.current) return;
@@ -1706,7 +1706,7 @@ export function ModelManagement({
     const messages = {
       disconnect: st(
         service.authKind === "account"
-          ? "CBA 接入已断开。共享授权未改动。"
+          ? "Clew 接入已断开。共享授权未改动。"
           : "服务已断开，关联模型已移除。",
       ),
       visibility: st("接入可见性已更新。"),
@@ -1721,7 +1721,7 @@ export function ModelManagement({
     }
     const result = await run(
       async () => {
-        const value = await window.cba.modelServiceAction(
+        const value = await window.clew.modelServiceAction(
           projectId,
           snapshot.version,
           {
@@ -1960,7 +1960,7 @@ export function ModelManagement({
                     onClick={() =>
                       void run(
                         () =>
-                          window.cba.restoreModelConfig(
+                          window.clew.restoreModelConfig(
                             projectId,
                             snapshot.version,
                           ),
@@ -2026,7 +2026,7 @@ export function ModelManagement({
                 probe={(profile) =>
                   void run(
                     () =>
-                      window.cba.probeModel(
+                      window.clew.probeModel(
                         projectId,
                         profile.id,
                         snapshot.version,
@@ -2037,7 +2037,7 @@ export function ModelManagement({
                 automaticBudget={(profile) =>
                   void run(
                     () =>
-                      window.cba.modelProfileAction(
+                      window.clew.modelProfileAction(
                         projectId,
                         snapshot.version,
                         { profileId: profile.id, action: "automaticBudget" },
@@ -2047,7 +2047,7 @@ export function ModelManagement({
                 }
                 toggle={(profile) =>
                   void run(() =>
-                    window.cba.modelProfileAction(projectId, snapshot.version, {
+                    window.clew.modelProfileAction(projectId, snapshot.version, {
                       profileId: profile.id,
                       action: "visibility",
                       visible: profile.visible === false,
@@ -2211,7 +2211,7 @@ export function ModelManagement({
     <Dialog
       label={st("模型与接入")}
       size="wide"
-      description={st("模型和凭据与此电脑的 CBA 终端共用。")}
+      description={st("模型和凭据与此电脑的 Clew 终端共用。")}
       close={() => {
         if (!active.current) {
           if (addingCustom) closeCustom();

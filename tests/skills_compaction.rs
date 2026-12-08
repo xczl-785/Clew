@@ -1,9 +1,9 @@
-use codebase_agent::skills::{
+use clew::skills::{
     SkillError, SkillLimits, SkillRoot, SkillSource, SkillUsageManifest, SkillUsageStatus,
     SkillsSession,
 };
-use codebase_agent::world_state::WorldStateSectionId;
-use codebase_agent::{
+use clew::world_state::WorldStateSectionId;
+use clew::{
     Agent, AgentLimits, CompactionError, Compactor, HistoryEntry, JsonlThreadStore, Model,
     ModelError, ModelRequest, ModelResponse, ProviderCallId, RepositoryBinding, SessionIdentity,
     TokenContextPolicy, ToolCallIntent, ToolRegistry, TurnError,

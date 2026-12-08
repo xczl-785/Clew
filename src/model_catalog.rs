@@ -5,11 +5,9 @@ use crate::credentials::CredentialStore;
 pub(crate) use crate::model_facts::{
     CatalogField, CatalogModel, FieldIssue, FieldIssueKind, MAX_FIELD_ISSUES, add_issue,
 };
-use codebase_agent::VertexAdcCredentials;
-use codebase_agent::i18n::{Text, messages};
-use codebase_agent::{
-    ModelAuth, ModelErrorKind, ModelFailureFacts, ModelTransportKind, TurnCancellation,
-};
+use clew::VertexAdcCredentials;
+use clew::i18n::{Text, messages};
+use clew::{ModelAuth, ModelErrorKind, ModelFailureFacts, ModelTransportKind, TurnCancellation};
 use serde_json::Value;
 use std::time::Duration;
 #[derive(Clone, PartialEq)]
@@ -163,7 +161,7 @@ pub(crate) fn parse(body: &Value) -> Result<Vec<CatalogModel>, Text> {
                 text_input,
                 image_input: item
                     .get("input_modalities")
-                    .map(codebase_agent::ImageInputFormats::from_modalities),
+                    .map(clew::ImageInputFormats::from_modalities),
                 text_output,
                 ..Default::default()
             },
@@ -270,7 +268,7 @@ pub(crate) fn parse_go(body: &Value) -> Result<Vec<CatalogModel>, Text> {
         }
         model.metadata.image_input = item
             .pointer("/modalities/input")
-            .map(codebase_agent::ImageInputFormats::from_modalities);
+            .map(clew::ImageInputFormats::from_modalities);
         model.metadata.text_input = go_modality(
             item,
             "/modalities/input",
@@ -594,7 +592,7 @@ async fn fetch_inner(
     };
     let url = reqwest::Url::parse(&format!("{}/", scope.endpoint.trim_end_matches('/')))
         .map_err(|_| messages::catalog_invalid_url())?;
-    let mut builder = codebase_agent::http_client_builder()
+    let mut builder = clew::http_client_builder()
         .connect_timeout(Duration::from_secs(5))
         .read_timeout(Duration::from_secs(10));
     if matches!(
@@ -625,14 +623,14 @@ async fn fetch_inner(
         if scope.backend == ServiceBackend::OpencodeGo {
             request = request.header(
                 reqwest::header::USER_AGENT,
-                concat!("codebase-agent/", env!("CARGO_PKG_VERSION")),
+                concat!("clew/", env!("CARGO_PKG_VERSION")),
             );
         }
         if scope.backend == ServiceBackend::ChatgptSiwc {
             let Authentication::SiwcAccount { registration } = &scope.auth_source else {
                 return Err(messages::catalog_missing_account().into());
             };
-            let connection = codebase_agent::siwc_auth::SiwcConnection::new(
+            let connection = clew::siwc_auth::SiwcConnection::new(
                 scope
                     .accounts_root
                     .clone()
@@ -778,7 +776,7 @@ async fn fetch_google_pages(
     headers: reqwest::header::HeaderMap,
     parse_page: impl Fn(&Value) -> Result<Vec<CatalogModel>, Text>,
 ) -> Result<Vec<CatalogModel>, RequestFailure> {
-    let client = codebase_agent::http_client_builder()
+    let client = clew::http_client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(5))
         .read_timeout(Duration::from_secs(10))
@@ -822,7 +820,7 @@ async fn fetch_google_pages(
                     "google_catalog_unavailable",
                 ));
             }
-            let error = codebase_agent::gemini_request_error(status, &body);
+            let error = clew::gemini_request_error(status, &body);
             return Err(RequestFailure::model(
                 failure_message(
                     error.kind(),
@@ -989,7 +987,7 @@ mod tests {
             ("zh-Hans", "官方参考目录"),
             ("zh-Hant", "官方參考目錄"),
         ] {
-            let rendered = codebase_agent::i18n::LocaleSnapshot::new(language)
+            let rendered = clew::i18n::LocaleSnapshot::new(language)
                 .unwrap()
                 .text(&error);
             assert!(rendered.contains(expected), "{rendered}");
@@ -1083,10 +1081,7 @@ mod tests {
             }
             let headers = String::from_utf8(bytes).unwrap().to_ascii_lowercase();
             assert!(headers.starts_with("get /gateway/v1/models "));
-            assert!(headers.contains(concat!(
-                "user-agent: codebase-agent/",
-                env!("CARGO_PKG_VERSION")
-            )));
+            assert!(headers.contains(concat!("user-agent: clew/", env!("CARGO_PKG_VERSION"))));
             assert!(headers.contains("authorization: bearer fixture-go-key"));
             assert!(!headers.contains("x-opencode-session"));
             let body = r#"{"data":[{"id":"fixture-member","limit":{"context":1000000},"capabilities":{"tools":{"supported":true}}}]}"#;
@@ -1374,7 +1369,7 @@ mod tests {
             .err()
             .expect("HTTP failure");
             worker.join().unwrap();
-            let error = codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+            let error = clew::i18n::LocaleSnapshot::new("zh-Hans")
                 .unwrap()
                 .text(&error);
             assert!(error.contains(&format!("HTTP {status}")), "{error}");

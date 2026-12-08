@@ -4,7 +4,7 @@ import "./context-meter.css";
 import { useLanguage, translate } from "./i18n";
 
 /** Ariadne web/components/ConversationComposer.tsx#ConversationContextGauge.
- * Adapts CBA's scoped measurement to the source ring, not provider usage. */
+ * Adapts Clew's scoped measurement to the source ring, not provider usage. */
 export function ConversationContextGauge({
   sample,
   onFocusLost,

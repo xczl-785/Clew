@@ -234,8 +234,8 @@ fn compiled_schema_uses_ecmascript_patterns_without_automatic_anchoring() {
     }))
     .unwrap();
     assert!(board.arguments("{}").is_ok());
-    assert!(board.arguments(r#"{"project":"CBA_1-test"}"#).is_ok());
-    for project in ["", "Codebase Agent", "甲", "CBA\n"] {
+    assert!(board.arguments(r#"{"project":"CLEW_1-test"}"#).is_ok());
+    for project in ["", "Codebase Agent", "甲", "Clew\n"] {
         assert!(
             board
                 .arguments(&json!({"project": project}).to_string())

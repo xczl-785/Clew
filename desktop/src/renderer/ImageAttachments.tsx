@@ -159,7 +159,7 @@ function HistoryThumb({
     const request = () => {
       if (disposed || !visible || inFlight) return;
       inFlight = true;
-      void window.cba.attachmentThumbnail(project, thread, image.id).then(
+      void window.clew.attachmentThumbnail(project, thread, image.id).then(
         (value) => {
           if (disposed) return;
           observer.disconnect();
@@ -244,7 +244,7 @@ function GalleryPage({
   const [load, setLoad] = useState<ImageLoad>({ phase: "loading" });
   useEffect(() => {
     let disposed = false;
-    void window.cba.attachmentPreview(project, thread, image.id).then(
+    void window.clew.attachmentPreview(project, thread, image.id).then(
       (value) => {
         if (!disposed) setLoad({ phase: "ready", source: value.preview });
       },

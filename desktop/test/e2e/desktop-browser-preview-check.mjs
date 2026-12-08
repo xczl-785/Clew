@@ -12,12 +12,12 @@ import { _electron } from "playwright-core";
 import { newFixture, receipt } from "./fixture.mjs";
 
 assert(
-  path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""),
+  path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""),
   "Use an isolated test root",
 );
 const f = await newFixture();
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
-const packaged = process.env.CBA_BROWSER_PACKAGED_EXECUTABLE;
+const packaged = process.env.CLEW_BROWSER_PACKAGED_EXECUTABLE;
 const requests = [];
 const server = createServer((req, res) => {
   const route = new URL(req.url, "http://localhost");
@@ -75,7 +75,7 @@ const server = createServer((req, res) => {
   </script>`);
 });
 const sockets = new Set();
-// Minimal one-way WebSocket HMR fixture; not a CBA server or app dependency.
+// Minimal one-way WebSocket HMR fixture; not a Clew server or app dependency.
 server.on("upgrade", (request, socket) => {
   if (request.url !== "/hmr") return socket.destroy();
   const accept = createHash("sha1")
@@ -113,7 +113,7 @@ await new Promise((resolve) => dead.close(resolve));
 let tls,
   tlsPort,
   tlsConnections = 0;
-const testPublic = process.env.CBA_BROWSER_TEST_PUBLIC === "1";
+const testPublic = process.env.CLEW_BROWSER_TEST_PUBLIC === "1";
 const privateAlias = "cba-preview-private.invalid";
 const cases = [];
 const mark = (name) => {
@@ -299,7 +299,7 @@ try {
     await tab(n, true).waitFor();
   };
   const screenshot = async (name) => {
-    const dir = process.env.CBA_BROWSER_OUTPUT;
+    const dir = process.env.CLEW_BROWSER_OUTPUT;
     if (!dir) return;
     await mkdir(dir, { recursive: true });
     // The two native surfaces capture independently; a renderer screenshot is
@@ -357,7 +357,7 @@ try {
   assert.equal(a.preferences.webSecurity, true);
   assert.equal(a.preferences.preload, undefined);
   assert.equal(
-    await js(a.id, "typeof require + '/' + typeof window.cba"),
+    await js(a.id, "typeof require + '/' + typeof window.clew"),
     "undefined/undefined",
   );
   await guestClick(a.id, "increment");
@@ -472,7 +472,7 @@ try {
   await rb("刷新网页").click();
   await urlShows(retry);
   await alert.waitFor({ state: "hidden" });
-  if (testPublic || process.env.CBA_BROWSER_TEST_TLS === "1") {
+  if (testPublic || process.env.CLEW_BROWSER_TEST_TLS === "1") {
     const tlsDir = path.join(f.userData, "tls-test");
     await mkdir(tlsDir, { recursive: true });
     execFileSync(
@@ -706,7 +706,7 @@ try {
     assert(publicPage.isolated);
     assert.equal(publicPage.preferences.preload, undefined);
     assert.equal(
-      await js(publicPage.id, "typeof require + '/' + typeof window.cba"),
+      await js(publicPage.id, "typeof require + '/' + typeof window.clew"),
       "undefined/undefined",
     );
     assert.match(await js(publicPage.id, "document.title"), /Domain Name/);

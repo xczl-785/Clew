@@ -1,5 +1,5 @@
 use super::*;
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, Model, ModelContentObserver, ModelContentUpdate, ModelError,
     ModelErrorKind, ModelRequest, ModelResponse, ModelSample, SessionIdentity,
 };
@@ -39,12 +39,12 @@ async fn process_channel_coalesces_all_messages_and_flushes_before_acceptance() 
             .observe(&RunObservation::ProcessSnapshot {
                 scope: scope.clone(),
                 messages: vec![
-                    codebase_agent::ProcessContent {
+                    clew::ProcessContent {
                         output_index: 1,
                         content: "first".into(),
                         message_id: Some("step-1-process-0".into()),
                     },
-                    codebase_agent::ProcessContent {
+                    clew::ProcessContent {
                         output_index: 3,
                         content: format!("second {n}"),
                         message_id: Some("step-1-process-1".into()),
@@ -83,7 +83,7 @@ async fn steering_receipts_commit_messages_before_turn_finish_and_ignore_duplica
     );
     let mut ui = state();
     ui.delivery.steering_enabled = true;
-    let initial = codebase_agent::TurnInput::new("input-1", "question").unwrap();
+    let initial = clew::TurnInput::new("input-1", "question").unwrap();
     ui.begin_input_turn(&initial);
     let original = ui.conversation.messages.last().unwrap().id;
     assert_eq!(
@@ -289,12 +289,9 @@ async fn retry_discards_old_attempt_and_scopes_new_content() {
         sender,
     )
     .with_model_request_timing(
-        codebase_agent::ModelRequestTiming::new(Duration::from_secs(2), Duration::from_secs(10))
-            .unwrap(),
+        clew::ModelRequestTiming::new(Duration::from_secs(2), Duration::from_secs(10)).unwrap(),
     )
-    .with_model_retry_policy(
-        codebase_agent::ModelRetryPolicy::new(2, Duration::from_millis(1)).unwrap(),
-    )
+    .with_model_retry_policy(clew::ModelRetryPolicy::new(2, Duration::from_millis(1)).unwrap())
     .unwrap();
     let mut state = state();
     state.begin_turn("question".into());
@@ -333,13 +330,11 @@ async fn candidate_with_tools_is_withdrawn_before_next_step() {
     let (sender, mut receiver) = observation_channel();
     let mut agent = agent(
         script(vec![
-            Ok(ModelResponse::tool_call(
-                codebase_agent::ToolCallIntent::new(
-                    codebase_agent::ProviderCallId::new("call"),
-                    "unknown",
-                    "{}",
-                ),
-            )),
+            Ok(ModelResponse::tool_call(clew::ToolCallIntent::new(
+                clew::ProviderCallId::new("call"),
+                "unknown",
+                "{}",
+            ))),
             Ok(ModelResponse::final_text("answer")),
         ]),
         sender,
@@ -588,7 +583,7 @@ async fn process_stream_updates_in_place_promotes_and_preserves_manual_fold() {
     let id = ui.active_group.unwrap();
     let snapshot = |content: &str, message_id: Option<&str>| RunObservation::ProcessSnapshot {
         scope: scope.clone(),
-        messages: vec![codebase_agent::ProcessContent {
+        messages: vec![clew::ProcessContent {
             output_index: 3,
             content: content.into(),
             message_id: message_id.map(str::to_owned),
@@ -629,7 +624,7 @@ async fn process_stream_updates_in_place_promotes_and_preserves_manual_fold() {
     // An earlier output item can acquire its phase only at the terminal snapshot.
     group.update_process_preview(
         &scope,
-        codebase_agent::ProcessContent {
+        clew::ProcessContent {
             output_index: 0,
             content: "earlier".into(),
             message_id: Some("earlier-id".into()),
@@ -648,7 +643,7 @@ async fn process_stream_updates_in_place_promotes_and_preserves_manual_fold() {
     assert!(earlier < committed);
     assert_eq!(lines[committed].position.part, 1);
     for replacement in [
-        vec![codebase_agent::ProcessContent {
+        vec![clew::ProcessContent {
             output_index: 9,
             content: String::new(),
             message_id: Some("discarded".into()),
@@ -657,7 +652,7 @@ async fn process_stream_updates_in_place_promotes_and_preserves_manual_fold() {
     ] {
         ui.observe(RunObservation::ProcessSnapshot {
             scope: scope.clone(),
-            messages: vec![codebase_agent::ProcessContent {
+            messages: vec![clew::ProcessContent {
                 output_index: 9,
                 content: "candidate only".into(),
                 message_id: None,
@@ -687,12 +682,9 @@ async fn process_stream_retry_discards_attempt_and_failure_keeps_audit_without_l
         sender,
     )
     .with_model_request_timing(
-        codebase_agent::ModelRequestTiming::new(Duration::from_secs(2), Duration::from_secs(10))
-            .unwrap(),
+        clew::ModelRequestTiming::new(Duration::from_secs(2), Duration::from_secs(10)).unwrap(),
     )
-    .with_model_retry_policy(
-        codebase_agent::ModelRetryPolicy::new(2, Duration::from_millis(1)).unwrap(),
-    )
+    .with_model_retry_policy(clew::ModelRetryPolicy::new(2, Duration::from_millis(1)).unwrap())
     .unwrap();
     let mut ui = state();
     ui.begin_turn("question".into());
@@ -706,7 +698,7 @@ async fn process_stream_retry_discards_attempt_and_failure_keeps_audit_without_l
             starts += 1;
             ui.observe(RunObservation::ProcessSnapshot {
                 scope: scope.clone(),
-                messages: vec![codebase_agent::ProcessContent {
+                messages: vec![clew::ProcessContent {
                     output_index: 0,
                     content: format!("attempt {}", scope.attempt),
                     message_id: None,
@@ -719,7 +711,7 @@ async fn process_stream_retry_discards_attempt_and_failure_keeps_audit_without_l
             assert!(ui.conversation.group(id).unwrap().nodes.is_empty());
             ui.observe(RunObservation::ProcessSnapshot {
                 scope: old_scope.clone().unwrap(),
-                messages: vec![codebase_agent::ProcessContent {
+                messages: vec![clew::ProcessContent {
                     output_index: 0,
                     content: "stale".into(),
                     message_id: None,
@@ -732,7 +724,7 @@ async fn process_stream_retry_discards_attempt_and_failure_keeps_audit_without_l
     ui.finish_turn(result);
     ui.observe(RunObservation::ProcessSnapshot {
         scope: old_scope.unwrap(),
-        messages: vec![codebase_agent::ProcessContent {
+        messages: vec![clew::ProcessContent {
             output_index: 0,
             content: "late".into(),
             message_id: None,

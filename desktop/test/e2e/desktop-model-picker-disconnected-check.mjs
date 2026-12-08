@@ -10,7 +10,7 @@ import { _electron } from "playwright-core";
 import { newFixture, modelProbeQuestion } from "./fixture.mjs";
 import { settingsSection } from "./settings-navigation.mjs";
 
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
 const require = createRequire(import.meta.url);
 const f = await newFixture();
@@ -27,7 +27,7 @@ const refusal = createServer((req, res) => {
 });
 await new Promise((resolve) => refusal.listen(0, "127.0.0.1", resolve));
 const historyBytes = async () => {
-  const root = path.join(f.home, ".cba/threads");
+  const root = path.join(f.home, ".clew/threads");
   return Promise.all(
     (await readdir(root, { recursive: true }))
       .filter((p) => p.endsWith(".jsonl"))
@@ -37,7 +37,7 @@ const historyBytes = async () => {
 };
 let app, page;
 const faults = [];
-const configPath = path.join(f.home, ".cba/config.json");
+const configPath = path.join(f.home, ".clew/config.json");
 const output = path.resolve(desktop, "../local/qa-model-picker-disconnected");
 await mkdir(output, { recursive: true });
 try {
@@ -51,7 +51,7 @@ try {
   config.models.profiles["qa-alternate"].display_name = "Selected Model";
   config.models.services.missing = {
     ...config.models.services.qa,
-    auth: { type: "bearer_env", variable: "CBA_QA_NO_CREDENTIAL" },
+    auth: { type: "bearer_env", variable: "CLEW_QA_NO_CREDENTIAL" },
   };
   config.models.services.disconnectedSdk = {
     backend: "openai_sdk",
@@ -135,7 +135,7 @@ try {
       .first()
       .waitFor();
     await page
-      .getByRole("button", { name: "返回 CBA Desktop", exact: true })
+      .getByRole("button", { name: "返回 Clew Desktop", exact: true })
       .click();
     await by("composer-model").waitFor();
   };
@@ -164,7 +164,7 @@ try {
     .getByText("Old ChatGPT Fixture", { exact: true })
     .first()
     .waitFor();
-  const projection = await page.evaluate(() => window.cba.modelSettings());
+  const projection = await page.evaluate(() => window.clew.modelSettings());
   const old = projection.services.find((s) => s.id === "oldAccount");
   assert.equal(old.connected, false);
   assert.equal(
@@ -177,7 +177,7 @@ try {
   );
   assert.equal(await readFile(configPath, "utf8"), original);
   await page
-    .getByRole("button", { name: "返回 CBA Desktop", exact: true })
+    .getByRole("button", { name: "返回 Clew Desktop", exact: true })
     .click();
   await openPicker();
   await by("composer-model-search").fill("Selected Model");
@@ -216,7 +216,7 @@ try {
   // This is an isolated fixture mutation, not a live service/account operation.
   config.models.services.selected.auth = {
     type: "bearer_env",
-    variable: "CBA_QA_NO_CREDENTIAL",
+    variable: "CLEW_QA_NO_CREDENTIAL",
   };
   await writeFile(configPath, JSON.stringify(config));
   const disconnected = await readFile(configPath, "utf8");
@@ -312,11 +312,11 @@ try {
   // No usable candidates is setup-empty, not a misleading search miss.
   config.models.services.qa.auth = {
     type: "bearer_env",
-    variable: "CBA_QA_NO_CREDENTIAL",
+    variable: "CLEW_QA_NO_CREDENTIAL",
   };
   config.models.services.selected.auth = {
     type: "bearer_env",
-    variable: "CBA_QA_NO_CREDENTIAL",
+    variable: "CLEW_QA_NO_CREDENTIAL",
   };
   await writeFile(configPath, JSON.stringify(config));
   await acceptFreshSettings();

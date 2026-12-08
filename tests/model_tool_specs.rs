@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, HistoryEntry, ModelResponse, ProviderCallId, RepositoryBinding,
     SessionIdentity, ToolCallIntent, ToolRegistry,
 };
@@ -10,7 +10,7 @@ use support::ScriptedModel;
 
 #[tokio::test]
 async fn context_aware_tool_sees_committed_current_history_and_call_identity() {
-    use codebase_agent::{ToolCallContext, ToolExecutor, ToolJob, ToolResult};
+    use clew::{ToolCallContext, ToolExecutor, ToolJob, ToolResult};
     struct ContextTool;
     impl ToolExecutor for ContextTool {
         fn prepare(&mut self, _: &str, _: &str) -> ToolJob {
@@ -134,7 +134,7 @@ async fn agent_supplies_the_same_instructions_and_tool_view_to_each_model_step()
 
 #[tokio::test]
 async fn replacing_all_repository_tools_does_not_change_the_agent_loop() {
-    use codebase_agent::{ToolExecutor, ToolResult, ToolSpec};
+    use clew::{ToolExecutor, ToolResult, ToolSpec};
 
     struct ReplacementTools;
     impl ToolExecutor for ReplacementTools {
@@ -146,7 +146,7 @@ async fn replacing_all_repository_tools_does_not_change_the_agent_loop() {
             )]
         }
 
-        fn prepare(&mut self, name: &str, arguments: &str) -> codebase_agent::ToolJob {
+        fn prepare(&mut self, name: &str, arguments: &str) -> clew::ToolJob {
             assert_eq!(name, "lookup_symbol");
             assert_eq!(arguments, "{}");
             Box::new(|_| ToolResult::success("alternative backend evidence"))

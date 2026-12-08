@@ -47,7 +47,7 @@ This inventory describes the delivered explicit-policy Windows slice. It does no
 | `src/lib.rs` | New local composition | Exports independent module APIs and Windows-specific execution components |
 | `src/bin/mxc-parent-fixture.rs`, `tests/parent_death.rs` | New local controlled lifecycle fixtures | Exact process-handle observations after mock/native host hard exit; no added production capability |
 | `tests/deployment.rs`, `scripts/verify-deployment.ps1` | New local deployment verification | Explicit test-only staged helper path, complete payload hash check and real workload smoke |
-| CodebaseAgent `src/restricted_execution.rs`, `src/tools/execution.rs` managed extension | New application-owned integration | Host-approved immutable request, one result independent of resource ownership, quarantine on unconfirmed startup/panic; application authorization and public tool behavior belong to the CBA permission execution contract |
+| Clew `src/restricted_execution.rs`, `src/tools/execution.rs` managed extension | New application-owned integration | Host-approved immutable request, one result independent of resource ownership, quarantine on unconfirmed startup/panic; application authorization and public tool behavior belong to the Clew permission execution contract |
 
 The helper and lifecycle code are intentionally adapted/new behavior, not a claim to have transplanted the complete Codex execution stack. In particular, the selected implementation does not copy Codex's generic process fallback, preserve-descendants behavior, or entire `utils/pty` crate. No Ratatui/WezTerm utility implementation is listed as copied source in this checkpoint.
 
@@ -85,7 +85,7 @@ The original standalone helper checkpoint contained 94 dependencies (95 packages
 
 ## Consumer-resolved dependency source checkpoint
 
-CodebaseAgent resolves the host-only adapter with `default-features = false`. The retained Windows-filtered host checkpoint records 21 nodes including the adapter (20 dependencies), with no MXC SDK or TraceLogging nodes. The helper explicitly enables `helper-backend`; its retained workspace inventory records 101 packages including the adapter. These are resolved build snapshots, not binary link maps or measurements of build time. Optional packages in a lockfile alone do not establish active compilation.
+Clew resolves the host-only adapter with `default-features = false`. The retained Windows-filtered host checkpoint records 21 nodes including the adapter (20 dependencies), with no MXC SDK or TraceLogging nodes. The helper explicitly enables `helper-backend`; its retained workspace inventory records 101 packages including the adapter. These are resolved build snapshots, not binary link maps or measurements of build time. Optional packages in a lockfile alone do not establish active compilation.
 
 [consumer-inventory.json](../licenses/consumer-inventory.json) and [consumer-DEPENDENCIES.md](../licenses/consumer-DEPENDENCIES.md) record the checkpoint shared-lock/metadata hashes, actual features/edges and preserved notice hashes. All retained notice files were rechecked; previously preserved extra originals remain as historical material, not active dependency claims. The former 101-node consumer inventory is available in Git history. No new third-party dependency was introduced.
 
@@ -102,7 +102,7 @@ execution fallback. The unrestricted entry rejects leftover filesystem/network
 restrictions and non-explicit environments instead of silently discarding them.
 No additional upstream code or third-party dependency was copied. Native fixture
 coverage includes argv quoting/Unicode, environment filtering, isolated writing,
-timeouts, same-Job descendant cancellation and CBA long-command continuation.
+timeouts, same-Job descendant cancellation and Clew long-command continuation.
 
 The retained Windows host/helper inventories are snapshots of shared lock SHA-256
 `ea762462f6e63c0038a7d6c8c93087a3f7a6bffd10fc9cf593735ef1fd9b10dc`.

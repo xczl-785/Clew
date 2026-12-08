@@ -1,4 +1,4 @@
-// Manual Windows-only native-frame probe. Never shipped with CBA Desktop.
+// Manual Windows-only native-frame probe. Never shipped with Clew Desktop.
 if (process.platform !== "win32") throw Error("Requires a native Windows GUI");
 const path = require("node:path");
 const { app, BrowserWindow, Menu } = require("electron");
@@ -16,7 +16,7 @@ app.whenReady().then(async () => {
     Menu.buildFromTemplate([{ role: "editMenu" }, { role: "windowMenu" }]),
   );
   const win = (probeWindow = new BrowserWindow({
-    title: "CBA Windows Chrome Lab",
+    title: "Clew Windows Chrome Lab",
     width: 960,
     height: 620,
     minWidth: 680,
@@ -37,7 +37,7 @@ app.whenReady().then(async () => {
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (event) => event.preventDefault());
   win.webContents.on("console-message", ({ message }) => {
-    if (message.startsWith("CBA_CHROME_LAB ")) console.log(message);
+    if (message.startsWith("CLEW_CHROME_LAB ")) console.log(message);
   });
   await win.loadFile(path.join(__dirname, "index.html"), { query: { mode } });
 });

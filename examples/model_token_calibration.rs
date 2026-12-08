@@ -1,6 +1,6 @@
 mod support;
 
-use codebase_agent::{ConfiguredModel, HistoryEntry, Model, ModelRequest, ToolSpec};
+use clew::{ConfiguredModel, HistoryEntry, Model, ModelRequest, ToolSpec};
 use serde_json::json;
 
 #[tokio::main]

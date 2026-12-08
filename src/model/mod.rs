@@ -883,7 +883,7 @@ fn hash_project_rule_route(
         ModelProtocol::GeminiGenerateContent => "gemini_generate_content",
     };
     let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
-    digest.update(b"CBA project rule projection route v1\0");
+    digest.update(b"Clew project rule projection route v1\0");
     for field in [backend, protocol, endpoint, model, credential_identity] {
         digest.update(&(field.len() as u64).to_le_bytes());
         digest.update(field.as_bytes());

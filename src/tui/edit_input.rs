@@ -2,12 +2,12 @@
 //! anchor, acceptance receipt and effective history.
 use super::*;
 use crate::application_host::SteerPort;
-use codebase_agent::skills::SkillSelection;
-use codebase_agent::{EditInputAnchor, EditInputDraft, EditRequest, ThreadReadHandle, TurnId};
+use clew::skills::SkillSelection;
+use clew::{EditInputAnchor, EditInputDraft, EditRequest, ThreadReadHandle, TurnId};
 type Check = tokio::task::JoinHandle<Result<(), &'static str>>;
 
 pub(super) struct Query {
-    read: tokio::task::JoinHandle<Result<Option<EditInputDraft>, codebase_agent::EditError>>,
+    read: tokio::task::JoinHandle<Result<Option<EditInputDraft>, clew::EditError>>,
     pub(super) visible: bool,
 }
 
@@ -76,7 +76,7 @@ impl Draft {
         matches!(self.submission, Submission::WaitingStop(_))
     }
 
-    pub(super) fn status(&self) -> Option<codebase_agent::i18n::Message> {
+    pub(super) fn status(&self) -> Option<clew::i18n::Message> {
         match self.submission {
             Submission::Editing => None,
             Submission::WaitingStop(_) => Some(messages::edit_input_waiting_stop()),
@@ -315,7 +315,7 @@ pub(super) fn finish_unconfirmed(state: &mut TuiState, operation: &str, input: &
 
 pub(super) fn committed(
     state: &mut TuiState,
-    receipt: codebase_agent::EditReceipt,
+    receipt: clew::EditReceipt,
     retained: Vec<RestoredConversationEntry>,
 ) {
     if !state
@@ -391,7 +391,7 @@ mod tests {
             text: text.to_owned(),
             skills,
             attachments: (0..image_count)
-                .map(|index| codebase_agent::user_image::ImageAttachmentRef {
+                .map(|index| clew::user_image::ImageAttachmentRef {
                     id: format!("{index:064x}"),
                     mime: "image/png".to_owned(),
                     width: 1,
@@ -514,26 +514,26 @@ mod tests {
 
         async fn sample(
             &mut self,
-            request: codebase_agent::ModelRequest,
-        ) -> Result<codebase_agent::ModelResponse, codebase_agent::ModelError> {
+            request: clew::ModelRequest,
+        ) -> Result<clew::ModelResponse, clew::ModelError> {
             let latest_images = request
                 .history()
                 .iter()
                 .rev()
                 .find_map(|item| match item {
-                    codebase_agent::HistoryEntry::UserMessageWithImages { attachments, .. } => {
+                    clew::HistoryEntry::UserMessageWithImages { attachments, .. } => {
                         Some(attachments.len())
                     }
-                    codebase_agent::HistoryEntry::UserMessage(_) => Some(0),
+                    clew::HistoryEntry::UserMessage(_) => Some(0),
                     _ => None,
                 })
                 .unwrap_or(0);
             self.0.lock().unwrap().push(latest_images);
-            Ok(codebase_agent::ModelResponse::final_text("image receipt"))
+            Ok(clew::ModelResponse::final_text("image receipt"))
         }
     }
 
-    fn pixel(value: u8) -> codebase_agent::user_image::PreparedUserImage {
+    fn pixel(value: u8) -> clew::user_image::PreparedUserImage {
         let mut bytes = Vec::new();
         {
             let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
@@ -545,7 +545,7 @@ mod tests {
                 .write_image_data(&[value, 50, 130])
                 .unwrap();
         }
-        codebase_agent::user_image::PreparedUserImage::prepare(&bytes).unwrap()
+        clew::user_image::PreparedUserImage::prepare(&bytes).unwrap()
     }
 
     #[tokio::test]
@@ -553,7 +553,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let repo = temp.path().join("repository");
         std::fs::create_dir(&repo).unwrap();
-        let repository = codebase_agent::RepositoryBinding::new(&repo).unwrap();
+        let repository = clew::RepositoryBinding::new(&repo).unwrap();
         let catalog = ConversationCatalog::at(temp.path().join("data"), repository).unwrap();
         let store = catalog.create("edit-images").unwrap();
         let path = store.path().to_owned();
@@ -561,8 +561,8 @@ mod tests {
         let probe = model.clone();
         let mut agent = Agent::new(
             model,
-            codebase_agent::AgentLimits::new(4, 65_536).unwrap(),
-            codebase_agent::SessionIdentity::new("edit-images", "tui-owner").unwrap(),
+            clew::AgentLimits::new(4, 65_536).unwrap(),
+            clew::SessionIdentity::new("edit-images", "tui-owner").unwrap(),
         )
         .with_thread_store(store)
         .unwrap();
@@ -573,7 +573,7 @@ mod tests {
             .collect::<Vec<_>>();
         agent
             .run_turn_with_steering(
-                codebase_agent::TurnInput::with_attachments("original", "", images).unwrap(),
+                clew::TurnInput::with_attachments("original", "", images).unwrap(),
                 &TurnCancellation::new(),
             )
             .await

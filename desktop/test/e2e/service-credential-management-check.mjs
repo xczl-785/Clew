@@ -10,13 +10,13 @@ import { _electron } from "playwright-core";
 import { newFixture, receipt } from "./fixture.mjs";
 import { settingsSection } from "./settings-navigation.mjs";
 
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const f = await newFixture();
-const configPath = path.join(f.home, ".cba", "config.json");
+const configPath = path.join(f.home, ".clew", "config.json");
 const config = async () => JSON.parse(await readFile(configPath, "utf8"));
 const save = (data) => writeFile(configPath, JSON.stringify(data));
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
-const output = process.env.CBA_RENDERER_OUTPUT;
+const output = process.env.CLEW_RENDERER_OUTPUT;
 let app, page;
 try {
   const data = await config();
@@ -30,12 +30,12 @@ try {
     wrongEnvironment: {
       backend: "deepseek_sdk",
       display_name: "Missing environment",
-      auth: { type: "bearer_env", variable: "CBA_QA_NOT_SET" },
+      auth: { type: "bearer_env", variable: "CLEW_QA_NOT_SET" },
     },
     presentEnvironment: {
       backend: "mimo_api_sdk",
       display_name: "Present environment",
-      auth: { type: "bearer_env", variable: "CBA_QA_MODEL_SERVICE_PRESENT" },
+      auth: { type: "bearer_env", variable: "CLEW_QA_MODEL_SERVICE_PRESENT" },
     },
     protectedFixture: {
       backend: "kimi_sdk",
@@ -80,7 +80,7 @@ try {
       "--disable-background-timer-throttling",
       "--disable-backgrounding-occluded-windows",
     ],
-    env: { ...f.env, CBA_QA_MODEL_SERVICE_PRESENT: "fixture-only" },
+    env: { ...f.env, CLEW_QA_MODEL_SERVICE_PRESENT: "fixture-only" },
     cwd: f.repo,
   });
   page = await app.firstWindow();
@@ -106,7 +106,7 @@ try {
   await by("composer-input").fill("Retain this model history");
   await by("send").click();
   await page.getByText(receipt, { exact: true }).waitFor();
-  const historyRoot = path.join(f.home, ".cba", "threads");
+  const historyRoot = path.join(f.home, ".clew", "threads");
   const history = () =>
     readdir(historyRoot, { recursive: true }).then((files) =>
       Promise.all(
@@ -212,7 +212,7 @@ try {
       const changed = await config();
       changed.models.services.legacySdk.auth = {
         type: "bearer_env",
-        variable: "CBA_QA_NOT_SET",
+        variable: "CLEW_QA_NOT_SET",
       };
       changed.models.default_profile = "sdk-hidden";
       await save(changed);
@@ -285,7 +285,7 @@ try {
   );
   // Release the real fixture session before tearing down its settings UI.
   await page
-    .getByRole("button", { name: "返回 CBA Desktop", exact: true })
+    .getByRole("button", { name: "返回 Clew Desktop", exact: true })
     .click();
   await releaseSession(page);
   await releaseState(page).waitFor({ state: "hidden" });

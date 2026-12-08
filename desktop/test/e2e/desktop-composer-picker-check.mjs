@@ -21,7 +21,7 @@ const fixtures = arg("--fixtures"),
 const stage = process.argv.includes("--candidate") ? "after" : "before";
 assert.equal(process.platform, "darwin");
 assert(
-  [fixtures, executablePath, artifacts, process.env.CBA_QA_TMPDIR].every(
+  [fixtures, executablePath, artifacts, process.env.CLEW_QA_TMPDIR].every(
     (v) => v && path.isAbsolute(v),
   ),
 );
@@ -32,7 +32,7 @@ const { newFixture, receipt } = await import(
   pathToFileURL(path.join(fixtures, "fixture.mjs"))
 );
 const f = await newFixture();
-const configPath = path.join(f.home, ".cba", "config.json"),
+const configPath = path.join(f.home, ".clew", "config.json"),
   config = async () => JSON.parse(await readFile(configPath, "utf8"));
 const a = "qa",
   b = "qa-alternate";
@@ -214,7 +214,7 @@ async function seedHistory() {
   assert.equal((await config()).models.default_profile, a);
   await releaseSession(page);
   await releaseState(page).waitFor({ state: "hidden" });
-  const root = path.join(f.home, ".cba", "threads");
+  const root = path.join(f.home, ".clew", "threads");
   for (const part of await readdir(root)) {
     for (const file of await readdir(path.join(root, part))) {
       if (!file.endsWith(".jsonl")) continue;
@@ -226,7 +226,7 @@ async function seedHistory() {
   throw Error("genuine history not created");
 }
 async function threadFile(id) {
-  const root = path.join(f.home, ".cba", "threads");
+  const root = path.join(f.home, ".clew", "threads");
   for (const part of await readdir(root)) {
     const file = path.join(root, part, id + ".jsonl");
     const raw = await readFile(file).catch((e) =>
@@ -331,7 +331,7 @@ async function freshModel(label) {
         .sort(),
       ["", a, b].sort(),
     );
-    assert.doesNotMatch(await modelDialog().innerText(), /CBA_QA_UNSET_/);
+    assert.doesNotMatch(await modelDialog().innerText(), /CLEW_QA_UNSET_/);
     await shot(label + "-model-closed-native-select");
     const attempted = await attemptNativeSelectCapture(
       model(),
@@ -457,7 +457,7 @@ async function testPicker(label) {
   assert.equal(await isExpanded(), false);
   assert.match(await toggle.innerText(), new RegExp(String(unavailableCount)));
   assert.equal(await unavailable.filter({ visible: true }).count(), 0);
-  assert.doesNotMatch(await modelDialog().innerText(), /CBA_QA_UNSET_/);
+  assert.doesNotMatch(await modelDialog().innerText(), /CLEW_QA_UNSET_/);
   const rect = await modelDialog().boundingBox(),
     screen = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
   assert(
@@ -475,7 +475,7 @@ async function testPicker(label) {
     unavailableCount,
   );
   assert.equal(await model().getByRole("option").count(), 3);
-  assert.doesNotMatch(await details.innerText(), /CBA_QA_UNSET_/);
+  assert.doesNotMatch(await details.innerText(), /CLEW_QA_UNSET_/);
   await shot(label + "-model-unavailable-collapsed-by-default-opened");
 
   if (pressure && label.startsWith("02")) {
@@ -657,7 +657,7 @@ try {
       service = "qa-laboratory-" + String(i % 3);
     cfg.models.services[service] = {
       ...cfg.models.services.qa,
-      auth: { type: "bearer_env", variable: "CBA_QA_UNSET_" + String(i % 3) },
+      auth: { type: "bearer_env", variable: "CLEW_QA_UNSET_" + String(i % 3) },
     };
     cfg.models.profiles["fixture-unavailable-" + padded] = {
       ...cfg.models.profiles[a],
@@ -670,7 +670,7 @@ try {
           : ""),
       model: "mock-observatory-" + padded,
     };
-    assert.equal(f.env["CBA_QA_UNSET_" + String(i % 3)], undefined);
+    assert.equal(f.env["CLEW_QA_UNSET_" + String(i % 3)], undefined);
   }
   await writeFile(configPath, JSON.stringify(cfg));
   app = await _electron.launch({

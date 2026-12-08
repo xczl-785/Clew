@@ -10,9 +10,9 @@ import { _electron } from "playwright-core";
 import { newFixture } from "./fixture.mjs";
 
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
-const scratch = process.env.CBA_QA_TMPDIR;
+const scratch = process.env.CLEW_QA_TMPDIR;
 assert(path.isAbsolute(scratch ?? ""));
-const out = process.env.CBA_RENDERER_OUTPUT;
+const out = process.env.CLEW_RENDERER_OUTPUT;
 if (out) await mkdir(out, { recursive: true });
 
 const rootPrompt =
@@ -116,7 +116,7 @@ const appShot = (name) =>
 function readHistory(id) {
   return JSON.parse(
     execFileSync(
-      path.join(desktop, "resources/bin/codebase-agent"),
+      path.join(desktop, "resources/bin/clew"),
       ["desktop-data"],
       {
         cwd: f.repo,
@@ -159,7 +159,7 @@ try {
   await by("project-open").click();
   await by("new-thread").first().click();
   const project = await page.evaluate(
-    async () => (await window.cba.projects())[0],
+    async () => (await window.clew.projects())[0],
   );
   assert.equal(project.path, f.repo);
   await by("composer-input").fill(rootPrompt);
@@ -170,7 +170,7 @@ try {
   assert.deepEqual(f.errors, []);
   assert(received.some((id) => id !== "wait"));
   const thread = await page.evaluate(
-    async (project) => (await window.cba.threads(project, 0, 20)).threads[0],
+    async (project) => (await window.clew.threads(project, 0, 20)).threads[0],
     project.id,
   );
   assert(thread?.id);

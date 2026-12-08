@@ -1,6 +1,6 @@
 // Real isolated Electron + production Rust sidecar + loopback model fixture.
-// CBA_QA_TMPDIR=/absolute/disposable node test/e2e/settings-preferences-dev.mjs \\
-//   --cli /absolute/current/codebase-agent [--artifacts /absolute/disposable/screenshots]
+// CLEW_QA_TMPDIR=/absolute/disposable node test/e2e/settings-preferences-dev.mjs \\
+//   --cli /absolute/current/clew [--artifacts /absolute/disposable/screenshots]
 import {
   openThreadMenu,
   releaseSession,
@@ -36,7 +36,7 @@ const cliFlag = process.argv.indexOf("--cli");
 const outFlag = process.argv.indexOf("--artifacts");
 assert.equal(process.platform, "darwin", "macOS Dev Electron qualification");
 assert(
-  path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""),
+  path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""),
   "explicit disposable scratch required",
 );
 assert(
@@ -51,7 +51,7 @@ const f = await newFixture();
 const stage = path.join(f.root, "desktop-app"),
   trace = path.join(f.root, "sidecar-requests.jsonl");
 const statePath = path.join(f.userData, "desktop-state-v1.json");
-const configPath = path.join(f.home, ".cba", "config.json");
+const configPath = path.join(f.home, ".clew", "config.json");
 const checks = [],
   faults = [];
 let app, page;
@@ -121,7 +121,7 @@ async function launch() {
     BrowserWindow.getAllWindows()[0].setContentSize(1200, 790);
     nativeTheme.themeSource = "light";
   }, f.repo);
-  await page.waitForFunction(() => Boolean(window.cba));
+  await page.waitForFunction(() => Boolean(window.clew));
 }
 async function openProject(directory) {
   await app.evaluate((_electron, repo) => {
@@ -196,7 +196,7 @@ async function expectUnsent(text, key, next) {
   assert.equal(f.seen.length, count, "editor-only key emitted a model request");
 }
 async function transcriptFor(text) {
-  const root = path.join(f.home, ".cba", "threads");
+  const root = path.join(f.home, ".clew", "threads");
   for (const shard of await readdir(root, { withFileTypes: true })) {
     if (!shard.isDirectory()) continue;
     const dir = path.join(root, shard.name);
@@ -238,7 +238,7 @@ async function initStage() {
     `const fs=require('node:fs');const {spawnSync}=require('node:child_process');\nconst raw=fs.readFileSync(0);const q=JSON.parse(raw);\nfs.appendFileSync(${JSON.stringify(trace)},JSON.stringify({op:q.op,repo:q.repo,id:q.id,archived:q.archived,offset:q.offset,limit:q.limit})+'\\n');\nconst result=spawnSync(${JSON.stringify(cli)},['desktop-data'],{input:raw,stdio:['pipe','inherit','inherit']});\nprocess.exitCode=result.status??1;\n`,
   );
   const quote = (value) => "'" + value.replace(/'/g, "'\\''") + "'";
-  const sidecar = path.join(stage, "resources", "bin", "codebase-agent");
+  const sidecar = path.join(stage, "resources", "bin", "clew");
   await writeFile(
     sidecar,
     `#!/bin/sh\nif [ "$1" = desktop-data ]; then exec ${quote(process.execPath)} ${quote(observe)}; fi\nexec ${quote(cli)} "$@"\n`,

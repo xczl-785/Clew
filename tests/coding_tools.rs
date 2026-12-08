@@ -1,5 +1,5 @@
-use codebase_agent::permissions::PermissionSettings;
-use codebase_agent::{
+use clew::permissions::PermissionSettings;
+use clew::{
     Agent, AgentLimits, HistoryEntry, JsonlThreadStore, ModelResponse, ProviderCallId,
     RepositoryBinding, SessionIdentity, ToolCallIntent, ToolExecutor, ToolRegistry,
     TurnCancellation,
@@ -78,10 +78,7 @@ fn defaults_remain_readonly_and_editing_requires_explicit_host_opt_in() {
         .into_iter()
         .filter(|spec| matches!(spec.name(), "apply_patch" | "get_turn_diff"))
     {
-        assert_eq!(
-            spec.concurrency(),
-            codebase_agent::ToolConcurrency::Exclusive
-        );
+        assert_eq!(spec.concurrency(), clew::ToolConcurrency::Exclusive);
     }
 }
 
@@ -313,7 +310,7 @@ fn repeated_large_file_updates_stop_at_the_call_read_budget_with_actual_prefix_r
 #[tokio::test]
 #[ignore = "requires MXC_TEST_HELPER on a supported Windows host"]
 async fn native_patch_check_and_failure_keep_the_same_actual_changes() {
-    use codebase_agent::restricted_execution::MxcExecutionAdapter;
+    use clew::restricted_execution::MxcExecutionAdapter;
     let f = Fixture::new();
     std::fs::write(f.0.join("value.txt"), "old\n").unwrap();
     let permissions = PermissionSettings {

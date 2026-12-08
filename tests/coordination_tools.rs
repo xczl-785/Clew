@@ -1,9 +1,9 @@
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, HistoryEntry, ModelResponse, ProviderCallId, SessionIdentity,
     ToolCallContext, ToolCallIntent, ToolConcurrency, ToolExecutionRuntime, ToolExecutor, ToolJob,
     ToolResult, ToolSpec, TurnCancellation,
 };
-use codebase_agent::{ToolExecutionKind, ToolFuture};
+use clew::{ToolExecutionKind, ToolFuture};
 use std::sync::Arc;
 use tokio::sync::Notify;
 mod support;
@@ -157,7 +157,7 @@ async fn cancelling_coordination_drops_its_future_and_records_one_output() {
     assert_eq!(runtime.snapshot().running, 0);
     cancellation.cancel();
     let (agent, result) = task.await.unwrap();
-    assert!(matches!(result, Err(codebase_agent::TurnError::Cancelled)));
+    assert!(matches!(result, Err(clew::TurnError::Cancelled)));
     assert_eq!(dropped.load(Ordering::SeqCst), 1);
     let (_, _, history) = agent.into_parts();
     let outputs: Vec<_> = history

@@ -1,12 +1,12 @@
 //! Application settings UI; each setting delegates persistence to its owning service.
 use super::*;
-use codebase_agent::i18n::Message;
+use clew::i18n::Message;
 
 pub(super) struct SettingsPanel {
     pub language_page: bool,
     selected: usize,
     menu_selected: usize,
-    permission_default: Option<codebase_agent::approvals::ApprovalMode>,
+    permission_default: Option<clew::approvals::ApprovalMode>,
     permission_panel: Option<permission_approval::PermissionModePanel>,
     feedback: Option<Message>,
     pub error: Option<Message>,
@@ -15,7 +15,7 @@ pub(super) struct SettingsPanel {
 }
 impl SettingsPanel {
     pub fn new(direct: bool, preference: &str) -> Self {
-        let selected = codebase_agent::i18n::locales()
+        let selected = clew::i18n::locales()
             .iter()
             .position(|locale| locale.id == preference)
             .map_or(0, |index| index + 1);
@@ -31,17 +31,14 @@ impl SettingsPanel {
             error_scroll: 0,
         }
     }
-    pub fn with_permission_default(
-        mut self,
-        mode: Option<codebase_agent::approvals::ApprovalMode>,
-    ) -> Self {
+    pub fn with_permission_default(mut self, mode: Option<clew::approvals::ApprovalMode>) -> Self {
         self.permission_default = mode;
         self
     }
 
     pub fn permission_saved(
         &mut self,
-        mode: codebase_agent::approvals::ApprovalMode,
+        mode: clew::approvals::ApprovalMode,
         result: Result<(), Text>,
         locale: &LocaleSnapshot,
     ) {
@@ -112,7 +109,7 @@ impl SettingsPanel {
                 _ => {}
             }
         } else if self.language_page {
-            let count = codebase_agent::i18n::locales().len() + 1;
+            let count = clew::i18n::locales().len() + 1;
             match key.code {
                 KeyCode::Up => self.selected = self.selected.saturating_sub(1),
                 KeyCode::Down => self.selected = (self.selected + 1).min(count - 1),
@@ -120,9 +117,7 @@ impl SettingsPanel {
                     return Some(UiAction::ChangeLanguage(if self.selected == 0 {
                         "auto".to_owned()
                     } else {
-                        codebase_agent::i18n::locales()[self.selected - 1]
-                            .id
-                            .clone()
+                        clew::i18n::locales()[self.selected - 1].id.clone()
                     }));
                 }
                 _ => {}
@@ -174,7 +169,7 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         .or(panel.feedback.as_ref())
         .map(|error| wrap_conversation(&locale.format(error), content_width))
         .unwrap_or_default();
-    let option_count = (codebase_agent::i18n::locales().len() + 1).min(u16::MAX as usize) as u16;
+    let option_count = (clew::i18n::locales().len() + 1).min(u16::MAX as usize) as u16;
     let desired_error = error_lines.len().min(3) as u16;
     let desired_height = if panel.language_page {
         option_count.saturating_add(7 + desired_error)
@@ -259,7 +254,7 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     }
     let options = std::iter::once(("auto", locale.format(&messages::settings_follow_system())))
         .chain(
-            codebase_agent::i18n::locales()
+            clew::i18n::locales()
                 .iter()
                 .map(|value| (value.id.as_str(), value.name.clone())),
         )
@@ -369,7 +364,7 @@ mod tests {
     #[test]
     fn settings_second_entry_does_not_open_language_page() {
         let mut panel = SettingsPanel::new(false, "auto")
-            .with_permission_default(Some(codebase_agent::approvals::ApprovalMode::Ask));
+            .with_permission_default(Some(clew::approvals::ApprovalMode::Ask));
         panel.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         panel.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(
@@ -380,14 +375,14 @@ mod tests {
         assert!(matches!(
             panel.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
             Some(UiAction::ChangeGlobalPermission(
-                codebase_agent::approvals::ApprovalMode::Ask
+                clew::approvals::ApprovalMode::Ask
             ))
         ));
     }
 
     #[test]
     fn global_permission_panel_allows_auto_and_requires_full_confirmation_in_each_language() {
-        use codebase_agent::approvals::ApprovalMode;
+        use clew::approvals::ApprovalMode;
         for language in ["en", "zh-Hans", "zh-Hant"] {
             let mut state = TuiState::new(super::super::tests::metadata());
             state.locale = LocaleSnapshot::new(language).unwrap();
@@ -428,7 +423,7 @@ mod tests {
 
     #[test]
     fn returning_from_language_keeps_global_entry_clickable_in_short_windows() {
-        use codebase_agent::approvals::ApprovalMode;
+        use clew::approvals::ApprovalMode;
         for (width, height) in [(40, 12), (80, 28)] {
             let mut state = TuiState::new(super::super::tests::metadata());
             let mut panel =
@@ -514,7 +509,7 @@ mod tests {
                     modifiers: KeyModifiers::NONE,
                 });
                 assert!(matches!(action, UiAction::ChangeLanguage(id)
-                    if id == codebase_agent::i18n::locales()[index - 1].id));
+                    if id == clew::i18n::locales()[index - 1].id));
             }
         }
     }
@@ -585,7 +580,7 @@ mod tests {
                     selected_text.push_str(symbol);
                     x += UnicodeWidthStr::width(symbol).max(1) as u16;
                 }
-                let name = &codebase_agent::i18n::locales()[2].name;
+                let name = &clew::i18n::locales()[2].name;
                 let visible_name = name.chars().take(2).collect::<String>();
                 assert!(!visible_name.is_empty());
                 assert!(

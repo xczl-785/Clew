@@ -1,7 +1,7 @@
 //! Local HTTP exercises the actual parent/child application wiring and durable edits.
 use super::tests::{Fixture, http_answer, http_request};
 use super::*;
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, HistoryEntry, JsonlThreadStore, Model, ModelError, ModelRequest,
     ModelResponse, ProviderCallId, ThreadDisplayEntry, ToolCallIntent, ToolExecutionRuntime,
 };

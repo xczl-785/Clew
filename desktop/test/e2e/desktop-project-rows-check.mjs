@@ -19,7 +19,7 @@ assert(
   [
     fixtures,
     bin,
-    process.env.CBA_QA_TMPDIR,
+    process.env.CLEW_QA_TMPDIR,
     ...(appPath ? [appPath] : []),
   ].every((v) => v && path.isAbsolute(v)),
 );

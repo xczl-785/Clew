@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use codebase_agent::i18n::{Message, Text, messages};
-use codebase_agent::siwc_auth::{
+use clew::i18n::{Message, Text, messages};
+use clew::siwc_auth::{
     ConnectionStatus, LoginCancellation, LoginProgress, SavedConnection, SiwcConnection,
 };
 use tokio::sync::{mpsc, oneshot};
@@ -198,8 +198,7 @@ impl Accounts {
                     let span = tracing::Span::current();
                     move || {
                         let _entered = span.enter();
-                        codebase_agent::siwc_auth::list_connections(&root)
-                            .map_err(auth_error_message)
+                        clew::siwc_auth::list_connections(&root).map_err(auth_error_message)
                     }
                 })
                 .await
@@ -219,14 +218,14 @@ impl Accounts {
     }
 
     pub fn login(&mut self, registration: Option<String>) -> Result<(), Text> {
-        let operation = codebase_agent::logging::new_operation_id();
+        let operation = clew::logging::new_operation_id();
         let _span = tracing::info_span!("account_job", operation_id = operation.as_str()).entered();
         if self.busy() {
             return Err(messages::accounts_busy().into());
         }
         let registration = registration
             .map(Ok)
-            .unwrap_or_else(codebase_agent::siwc_auth::new_registration_id)
+            .unwrap_or_else(clew::siwc_auth::new_registration_id)
             .map_err(auth_error_message)?;
         let connection = Arc::new(
             SiwcConnection::new(self.root.clone(), registration.clone())
@@ -396,7 +395,7 @@ impl Accounts {
                         Ok(connections) => {
                             changed |= self.view.connections != connections;
                             if self.listing_last_report.take().is_some() {
-                                let operation = codebase_agent::logging::new_operation_id();
+                                let operation = clew::logging::new_operation_id();
                                 tracing::info!(
                                     event = "account_listing_recovered",
                                     operation_id = operation.as_str(),
@@ -422,7 +421,7 @@ impl Accounts {
                                 .listing_last_report
                                 .is_none_or(|last| last.elapsed() >= Duration::from_secs(30))
                             {
-                                let operation = codebase_agent::logging::new_operation_id();
+                                let operation = clew::logging::new_operation_id();
                                 tracing::warn!(
                                     event = "account_listing_failed",
                                     operation_id = operation.as_str(),
@@ -480,8 +479,8 @@ impl Drop for Accounts {
     }
 }
 
-pub(crate) fn auth_error_message(error: codebase_agent::siwc_auth::SiwcAuthError) -> Text {
-    use codebase_agent::siwc_auth::AuthErrorKind;
+pub(crate) fn auth_error_message(error: clew::siwc_auth::SiwcAuthError) -> Text {
+    use clew::siwc_auth::AuthErrorKind;
     match error.kind {
         AuthErrorKind::Cancelled => messages::accounts_auth_cancelled(),
         AuthErrorKind::Busy => messages::accounts_auth_busy(),

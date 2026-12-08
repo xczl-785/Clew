@@ -71,7 +71,7 @@ export function SettingsArchives({
       const rows = previous?.rows.slice() ?? [];
       const seen = new Set(rows.map(archiveKey));
       while (ids.length > 0 && count < depth) {
-        const next = await window.cba.archiveCatalog(ids, title, page.next);
+        const next = await window.clew.archiveCatalog(ids, title, page.next);
         if (epoch.current !== revision) return;
         for (const row of next.rows) {
           const identity = archiveKey(row);
@@ -151,7 +151,7 @@ export function SettingsArchives({
         }
         if (mounted.current) setNotice("会话已恢复到项目列表。");
       } else {
-        const result = await window.cba.deleteArchivedThread(
+        const result = await window.clew.deleteArchivedThread(
           row.projectId,
           row.id,
         );

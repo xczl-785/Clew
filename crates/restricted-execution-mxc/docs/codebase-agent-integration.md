@@ -1,6 +1,6 @@
-# CodebaseAgent 内置 MXC crate 接入
+# Clew 内置 MXC crate 接入
 
-本文件说明内置 `crates/restricted-execution-mxc` 与 CBA 的接口、构建和验证边界。模块底层来源和策略见 [SOURCES](SOURCES.md)/[README](../README.md)，当前产品 `run_command` 行为归 [CBA 权限执行契约](../../../docs/contracts/PERMISSION_EXECUTION_CONTRACT.md)，当前进度归 [CBA STATUS](../../../docs/STATUS.md)。最初独立剥离和内部夹具接入的历史证据保留在验证报告，不决定现在的源码布局。审批界面和完整 0009 后续能力仍未开放。
+本文件说明内置 `crates/restricted-execution-mxc` 与 Clew 的接口、构建和验证边界。模块底层来源和策略见 [SOURCES](SOURCES.md)/[README](../README.md)，当前产品 `run_command` 行为归 [Clew 权限执行契约](../../../docs/contracts/PERMISSION_EXECUTION_CONTRACT.md)，当前进度归 [Clew STATUS](../../../docs/STATUS.md)。最初独立剥离和内部夹具接入的历史证据保留在验证报告，不决定现在的源码布局。审批界面和完整 0009 后续能力仍未开放。
 
 ## 调用与资源所有权
 
@@ -16,20 +16,20 @@
 
 启动前校验、编码、限长及 helper 预检由模块唯一拥有。应用只检查自身超时选项，并按 `StartError` 映射结果：InvalidRequest/HelperUnavailable/NotStarted 完成一次失败并释放容量，Unconfirmed 保持 quarantine。消费者不再理解内部 JSON 上限。
 
-CodebaseAgent 在 Windows 引用本 workspace 的 `crates/restricted-execution-mxc`，显式 `default-features = false`；不引用 Codex 源码。应用、模块共用根 `Cargo.lock` 和 `target`，不维护第二份模块锁。Windows dev-install 分两次 Cargo 调用构建应用与 helper，只有后者启用 `helper-backend`，全部产物/许可齐备后安装。不要把两次构建合为一次 `--workspace --all-features` 调用：Cargo feature 统一会把 SDK 加入宿主构建，破坏依赖边界。
+Clew 在 Windows 引用本 workspace 的 `crates/restricted-execution-mxc`，显式 `default-features = false`；不引用 Codex 源码。应用、模块共用根 `Cargo.lock` 和 `target`，不维护第二份模块锁。Windows dev-install 分两次 Cargo 调用构建应用与 helper，只有后者启用 `helper-backend`，全部产物/许可齐备后安装。不要把两次构建合为一次 `--workspace --all-features` 调用：Cargo feature 统一会把 SDK 加入宿主构建，破坏依赖边界。
 
 helper 位于应用可执行文件旁 `mxc/0.1.0/mxc-helper.exe`，附带许可、来源和两套依赖库存。定位只按 `current_exe`，不搜索 PATH、cwd 或源码树。helper 缺失明确失败。共享锁文件保存统一解析结果，但应用与 helper 的实际依赖闭包仍不同，见 `licenses/consumer-DEPENDENCIES.md` 和 `licenses/DEPENDENCIES.md`。
 
 ## 验证入口
 
-在 CodebaseAgent 使用其可用 Cargo 缓存执行：
+在 Clew 使用其可用 Cargo 缓存执行：
 
 ```powershell
 cargo test --locked --offline --lib
 cargo test --locked --offline --test tool_execution_lifecycle --test turn_cancellation --test parallel_tool_scheduling --test coordination_tools
 ```
 
-真实受控测试需先构建本模块 `mxc-helper`、`mxc-fixture`，在 CodebaseAgent 以测试环境变量显式提供两个绝对路径：
+真实受控测试需先构建本模块 `mxc-helper`、`mxc-fixture`，在 Clew 以测试环境变量显式提供两个绝对路径：
 
 ```powershell
 # MXC_TEST_HELPER / MXC_TEST_FIXTURE 仅被 integration test 读取。
@@ -44,4 +44,4 @@ cargo test --locked --offline --test restricted_execution_mxc -- --ignored --tes
 
 原独立接入的网络证据覆盖本机 IPv4/IPv6 loopback 及本机网卡监听器；HostLoopback 是宿主通信能力，不是仅 127/8 或 ::1。外部目的地、所有入站/DNS组合未全面覆盖。后续只读卷根与 junction 的新增证据见[只读卷快照](readonly-volume-snapshot.md)，不以首轮报告推断这些增量是否完成。UNC、精确父死竞态和非 Windows 等未覆盖部分仍须明确记录。PTY、后台服务、glob、卷根写和自动平台授权不在当前接口承诺内。
 
-历史实际运行命令与结果见 [2026-10-28 验证](validation-2026-10-28.md)，当前完成情况见 [CBA STATUS](../../../docs/STATUS.md)。迁移布局不自动补齐原先未验证的场景。
+历史实际运行命令与结果见 [2026-10-28 验证](validation-2026-10-28.md)，当前完成情况见 [Clew STATUS](../../../docs/STATUS.md)。迁移布局不自动补齐原先未验证的场景。

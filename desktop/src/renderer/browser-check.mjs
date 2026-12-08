@@ -29,7 +29,7 @@ const page = await context.newPage(),
   errors = [];
 page.setDefaultTimeout(9000);
 page.on("pageerror", (e) => errors.push(String(e)));
-const artifacts = process.env.CBA_RENDERER_OUTPUT;
+const artifacts = process.env.CLEW_RENDERER_OUTPUT;
 if (artifacts) await mkdir(artifacts, { recursive: true });
 await page.addInitScript(() => {
   const projects = [
@@ -64,7 +64,7 @@ await page.addInitScript(() => {
     profiles: [
       {
         id: "local",
-        model: "CBA mock",
+        model: "Clew mock",
         service: "fixture",
         backend: "local",
         protocol: "responses",
@@ -201,7 +201,7 @@ await page.addInitScript(() => {
     resolveOlderHistory: () => finishOlderHistory?.(),
     ui: () => ui,
   };
-  window.cba = {
+  window.clew = {
     projects: async () => {
       if (new URLSearchParams(location.search).has("holdStartup"))
         await startupGate;
@@ -246,7 +246,7 @@ await page.addInitScript(() => {
     },
     desktopSources: async () => ({
       platform: "darwin",
-      sharedConfig: "/isolated/.cba/config.json",
+      sharedConfig: "/isolated/.clew/config.json",
       desktopState: "/isolated/desktop-state-v1.json",
     }),
     language: async () => ({
@@ -342,14 +342,14 @@ await page.addInitScript(() => {
     },
     collaborationView: async (sid, parent, child, before) =>
       child
-        ? window.cba.childHistory(
+        ? window.clew.childHistory(
             parent === "thread-b" ? "tools" : "orchard",
             parent,
             child,
             before,
             16,
           )
-        : window.cba.childAgents(
+        : window.clew.childAgents(
             parent === "thread-b" ? "tools" : "orchard",
             parent,
           ),

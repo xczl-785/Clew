@@ -213,10 +213,9 @@ pub(super) async fn send(
         .header("Accept", "text/event-stream")
         .json(body);
     if let Some(session) = go_session {
-        request = request.header("x-opencode-session", session).header(
-            "User-Agent",
-            concat!("codebase-agent/", env!("CARGO_PKG_VERSION")),
-        );
+        request = request
+            .header("x-opencode-session", session)
+            .header("User-Agent", concat!("clew/", env!("CARGO_PKG_VERSION")));
     }
     if let ModelAuth::Bearer(key) = auth {
         request = request.bearer_auth(key);

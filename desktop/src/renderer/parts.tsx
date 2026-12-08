@@ -455,7 +455,7 @@ export const Message = memo(function Message({
         <p className="turn-duration">{elapsedLabel(item.elapsedMs, t)}</p>
       )}
       <article
-        aria-label={item.kind === "user" ? "你" : "CBA"}
+        aria-label={item.kind === "user" ? "你" : "Clew"}
         className={"message " + item.kind}
         data-pending-steer={item.pendingSteer ? "true" : undefined}
       >

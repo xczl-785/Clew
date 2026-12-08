@@ -16,7 +16,7 @@ function Metrics({ summary }: { summary: UsageTokens }) {
   return (
     <dl className="usage-metrics">
       <div>
-        <dt title="按 CBA 已有用量口径">输入 token</dt>
+        <dt title="按 Clew 已有用量口径">输入 token</dt>
         <dd>{tokens(summary.input)}</dd>
       </div>
       <div>
@@ -39,7 +39,7 @@ function Metrics({ summary }: { summary: UsageTokens }) {
 
 function failure(error: unknown) {
   if (error instanceof Error && /snapshot_too_large/.test(error.message))
-    return "记录较大，桌面无法读取。可以在 CBA TUI 打开此会话后使用 /usage。";
+    return "记录较大，桌面无法读取。可以在 Clew TUI 打开此会话后使用 /usage。";
   return "无法读取当前对话的用量。可刷新重试。";
 }
 
@@ -52,7 +52,7 @@ export function UsagePanel({ projectId, threadId, close }: Props) {
   useEffect(() => {
     if (!threadId) return;
     let mounted = true;
-    void window.cba.usage(projectId, threadId).then(
+    void window.clew.usage(projectId, threadId).then(
       (usage) => {
         if (mounted) setResult({ key, usage });
       },

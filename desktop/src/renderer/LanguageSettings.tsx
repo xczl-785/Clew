@@ -9,7 +9,7 @@ export function LanguageSettings() {
     setBusy(true);
     setError("");
     try {
-      applyLanguage(await window.cba.language());
+      applyLanguage(await window.clew.language());
     } catch {
       setError(
         t(
@@ -29,7 +29,7 @@ export function LanguageSettings() {
     setBusy(true);
     setError("");
     try {
-      applyLanguage(await window.cba.setLanguage(value, language.version));
+      applyLanguage(await window.clew.setLanguage(value, language.version));
     } catch {
       setError(
         t(

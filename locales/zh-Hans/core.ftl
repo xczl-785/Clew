@@ -27,7 +27,7 @@ settings-write-failed = 设置保存失败，原选择未改变。
 
 language-invalid = 不支持的语言：{ $language }。请选择 { $choices }。
 
-language-invalid-env = CODEBASE_AGENT_LANG 无效，改用已保存的偏好或系统语言。
+language-invalid-env = CLEW_LANG 无效，改用已保存的偏好或系统语言。
 
 language-source-command = 启动参数
 

@@ -63,7 +63,7 @@ impl Http {
     }
 
     /// The system browser owns its own connection. Screen its destination
-    /// before returning the URL; only CBA's back-channel uses our resolver at connect.
+    /// before returning the URL; only Clew's back-channel uses our resolver at connect.
     pub(super) async fn check_browser_endpoint(&self, url: &Url) -> Result<(), OAuthError> {
         self.endpoint(url.as_str())?;
         #[cfg(test)]

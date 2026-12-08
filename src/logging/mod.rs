@@ -139,7 +139,7 @@ fn prepare(
     repositories: &[PathBuf],
     filter: Option<&str>,
 ) -> Result<(tracing::Dispatch, LogGuard), &'static str> {
-    let filter = filter.unwrap_or("codebase_agent=info");
+    let filter = filter.unwrap_or("clew=info");
     let env_filter = EnvFilter::builder()
         .with_default_directive(tracing::level_filters::LevelFilter::OFF.into())
         .parse(filter)
@@ -186,7 +186,7 @@ fn prepare(
     // A per-layer filter owns callsite interest caching. Keeping this allowlist
     // only in SafeLayer::enabled can be bypassed by a cached `always` interest.
     let event_filter = filter_fn(|metadata| {
-        metadata.target() == "codebase_agent" || metadata.target().starts_with("codebase_agent::")
+        metadata.target() == "clew" || metadata.target().starts_with("clew::")
     })
     .and(env_filter.or(filter_fn(|metadata| metadata.is_span())));
     let subscriber = tracing_subscriber::registry().with(layer.with_filter(event_filter));
@@ -261,7 +261,7 @@ fn write_loop(
     }
     let mut summary = serde_json::to_vec(&json!({
         "timestamp_ms": SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis(),
-        "run_id": run_id, "level": "INFO", "target": "codebase_agent::logging",
+        "run_id": run_id, "level": "INFO", "target": "clew::logging",
         "fields": {"event": "logging_health", "written": counters.written.load(Ordering::Relaxed),
             "dropped": counters.dropped.load(Ordering::Relaxed), "oversized": counters.oversized.load(Ordering::Relaxed),
             "write_failures": counters.write_failures.load(Ordering::Relaxed),
@@ -441,7 +441,7 @@ where
     S: Subscriber + for<'a> LookupSpan<'a>,
 {
     fn enabled(&self, metadata: &tracing::Metadata<'_>, _: Context<'_, S>) -> bool {
-        metadata.target() == "codebase_agent" || metadata.target().starts_with("codebase_agent::")
+        metadata.target() == "clew" || metadata.target().starts_with("clew::")
     }
     fn on_new_span(&self, attrs: &Attributes<'_>, id: &Id, ctx: Context<'_, S>) {
         let mut fields = SafeFields::default();

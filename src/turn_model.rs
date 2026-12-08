@@ -2,8 +2,8 @@
 use crate::app_config::AppConfig;
 use crate::credentials::{CredentialStore, SystemCredentials};
 use crate::model_runtime::ModelSnapshot;
-use codebase_agent::i18n::{Text, messages};
-use codebase_agent::{ModelCompactor, ModelError, ModelErrorKind, PreparedTurn, ProductionModel};
+use clew::i18n::{Text, messages};
+use clew::{ModelCompactor, ModelError, ModelErrorKind, PreparedTurn, ProductionModel};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -27,8 +27,8 @@ impl TurnModelState {
 pub(crate) struct TurnModelSource {
     path: PathBuf,
     profile: String,
-    file_reasoning: Option<codebase_agent::ReasoningPolicy>,
-    working_reasoning: codebase_agent::ReasoningPolicy,
+    file_reasoning: Option<clew::ReasoningPolicy>,
+    working_reasoning: clew::ReasoningPolicy,
     debug_compact: bool,
     pub state: TurnModelState,
 }
@@ -96,7 +96,7 @@ impl TurnModelSource {
         let mut current = self.state.snapshot.lock().unwrap();
         let changed = !snapshot.model.same_runtime_settings(&current.model)
             || snapshot.config != current.config;
-        let usage_identity = codebase_agent::usage::UsageModelIdentity {
+        let usage_identity = clew::usage::UsageModelIdentity {
             service: snapshot.model.service_id.clone(),
             model: snapshot.model.model.clone(),
         };
@@ -123,13 +123,13 @@ impl TurnModelSource {
 /// search or global preference. Never recover a removed account or cached key.
 pub(crate) fn resolve_downshift_source(
     path: &Path,
-    old: &codebase_agent::SampledModelContext,
+    old: &clew::SampledModelContext,
     selected: &ModelSnapshot,
     known_old: Option<&crate::app_config::ResolvedModel>,
     startup: &AppConfig,
     debug_compact: bool,
     credentials: &impl CredentialStore,
-) -> Option<codebase_agent::DownshiftSource<ProductionModel>> {
+) -> Option<clew::DownshiftSource<ProductionModel>> {
     if old.model.profile_name == selected.model.profile_name {
         return None;
     }
@@ -164,9 +164,9 @@ pub(crate) fn resolve_downshift_source(
     if capacity != old.input_capacity {
         return None;
     }
-    Some(codebase_agent::DownshiftSource {
+    Some(clew::DownshiftSource {
         model: ProductionModel::new_fixed_target(validated.config),
-        identity: codebase_agent::usage::UsageModelIdentity {
+        identity: clew::usage::UsageModelIdentity {
             service: old.model.service_id.clone(),
             model: old.model.model.clone(),
         },
@@ -219,7 +219,7 @@ mod tests {
         };
         let prior = prepare("prior");
         let selected = prepare("other");
-        let sampled = codebase_agent::SampledModelContext {
+        let sampled = clew::SampledModelContext {
             model: prior.saved_identity(),
             input_capacity: 64512,
         };
@@ -287,12 +287,12 @@ mod tests {
                 &keys,
             )
             .unwrap();
-            let previous = codebase_agent::SampledModelContext {
-                model: codebase_agent::subagent_catalog::SavedModelIdentity {
+            let previous = clew::SampledModelContext {
+                model: clew::subagent_catalog::SavedModelIdentity {
                     profile_name: old.profile_name,
                     service_id: old.service_id,
                     model: old.model,
-                    protocol: codebase_agent::ModelProtocol::GeminiGenerateContent,
+                    protocol: clew::ModelProtocol::GeminiGenerateContent,
                     reasoning: old.reasoning,
                 },
                 input_capacity: 64512,

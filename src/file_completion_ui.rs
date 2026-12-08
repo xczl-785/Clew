@@ -1,7 +1,7 @@
 //! Shared presentation-only file completion. TUI and Desktop share one bounded
 //! worker implementation; policy, I/O and admission remain owned by FileSearchSource and the tool runtime.
-use codebase_agent::file_search::{FileIndex, FileMatch, FileSearchSource};
-use codebase_agent::{ToolExecutionRuntime, TurnCancellation};
+use clew::file_search::{FileIndex, FileMatch, FileSearchSource};
+use clew::{ToolExecutionRuntime, TurnCancellation};
 use std::{sync::Arc, time::Duration};
 use tokio::sync::oneshot;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -117,7 +117,7 @@ impl FileSearchUi {
         let Some(query) = self.query.clone() else {
             return changed;
         };
-        if query.chars().count() > codebase_agent::file_search::MAXIMUM_QUERY_CHARACTERS {
+        if query.chars().count() > clew::file_search::MAXIMUM_QUERY_CHARACTERS {
             popup.set_status(FilePopupStatus::Limited);
             return changed;
         }
@@ -251,8 +251,8 @@ mod tests {
             Self(path)
         }
         fn source(&self) -> FileSearchSource {
-            let binding = codebase_agent::RepositoryBinding::new(&self.0).unwrap();
-            let permissions = codebase_agent::permissions::PermissionSettings::default()
+            let binding = clew::RepositoryBinding::new(&self.0).unwrap();
+            let permissions = clew::permissions::PermissionSettings::default()
                 .resolve(binding.root(), &[])
                 .unwrap();
             FileSearchSource::new(binding, permissions).unwrap()

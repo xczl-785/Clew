@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
 import { beforeText, newFixture, receipt } from "./fixture.mjs";
 
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
 const deferred = () => {
   let release;
@@ -247,9 +247,9 @@ const hideWorkspace = () =>
 try {
   app = await _electron.launch({
     executablePath:
-      process.env.CBA_QA_ELECTRON ?? createRequire(import.meta.url)("electron"),
+      process.env.CLEW_QA_ELECTRON ?? createRequire(import.meta.url)("electron"),
     args: [
-      ...(!process.env.CBA_QA_ELECTRON ? [desktop] : []),
+      ...(!process.env.CLEW_QA_ELECTRON ? [desktop] : []),
       "--user-data-dir=" + f.userData,
       "--disable-background-timer-throttling",
       "--disable-renderer-backgrounding",
@@ -534,7 +534,7 @@ try {
     "trusted Stop revokes direct navigation before any browser_control call and blocks next open without discarding unrelated tabs",
   );
 
-  if (process.env.CBA_QA_PUBLIC_HTTPS === "1") {
+  if (process.env.CLEW_QA_PUBLIC_HTTPS === "1") {
     await begin(tryPublic);
     await finish(tryPublic);
     assert.equal(requested.get(tryPublic).status, "opened");

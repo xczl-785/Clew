@@ -1,4 +1,4 @@
-use codebase_agent::skills::SkillSelection;
+use clew::skills::SkillSelection;
 use crossterm::event::KeyCode;
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -909,8 +909,8 @@ mod tests {
         assert_eq!(editor.text, "a\nb\nc");
     }
 
-    fn skill(name: &str, path: &str) -> codebase_agent::skills::SkillSelection {
-        codebase_agent::skills::SkillSelection {
+    fn skill(name: &str, path: &str) -> clew::skills::SkillSelection {
+        clew::skills::SkillSelection {
             id: path.into(),
             name: name.to_owned(),
             description: String::new(),

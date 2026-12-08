@@ -1,5 +1,5 @@
-use codebase_agent::skills::{SkillLimits, SkillRoot, SkillSource, SkillsSession};
-use codebase_agent::{
+use clew::skills::{SkillLimits, SkillRoot, SkillSource, SkillsSession};
+use clew::{
     Agent, AgentLimits, CompactionError, Compactor, JsonlThreadStore, ManagedToolJob, ModelRequest,
     ModelResponse, ProviderCallId, RepositoryBinding, SessionIdentity, ToolCallContext,
     ToolCallIntent, ToolConcurrency, ToolExecutionKind, ToolExecutionRuntime, ToolExecutor,

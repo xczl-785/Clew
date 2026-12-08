@@ -1,8 +1,6 @@
 use super::tests::{Fixture, http_answer, http_request};
 use super::*;
-use codebase_agent::{
-    Agent, AgentLimits, HistoryEntry, ModelResponse, ProviderCallId, ToolCallIntent,
-};
+use clew::{Agent, AgentLimits, HistoryEntry, ModelResponse, ProviderCallId, ToolCallIntent};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -862,7 +860,7 @@ async fn followup_replaces_task_scope_but_not_real_child_permissions() {
             .await
             .list()
             .iter()
-            .all(|i| i.state == codebase_agent::subagents::SubagentState::Idle)
+            .all(|i| i.state == clew::subagents::SubagentState::Idle)
     );
     let (_, followed) = call(tools,"parent","followup_task",json!({"target":child,"message":"WRITE_NOW_THIS_ASSIGNMENT: implement and report actual host denial separately."})).await;
     let followed = success(&followed);
@@ -897,11 +895,11 @@ async fn followup_replaces_task_scope_but_not_real_child_permissions() {
         "followup must persist its same trigger ID"
     );
     struct ReadResults(Arc<Mutex<Vec<CollaborationMessage>>>);
-    impl codebase_agent::Model for ReadResults {
+    impl clew::Model for ReadResults {
         async fn sample(
             &mut self,
-            request: codebase_agent::ModelRequest,
-        ) -> Result<ModelResponse, codebase_agent::ModelError> {
+            request: clew::ModelRequest,
+        ) -> Result<ModelResponse, clew::ModelError> {
             self.0
                 .lock()
                 .unwrap()

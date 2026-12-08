@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use codebase_agent::{RepositoryBinding, ToolExecutor, ToolRegistry};
+use clew::{RepositoryBinding, ToolExecutor, ToolRegistry};
 use serde_json::Value;
 
 static NEXT_TEMP_DIRECTORY: AtomicU64 = AtomicU64::new(1);
@@ -65,7 +65,7 @@ impl TempRepository {
     fn new() -> Self {
         let unique = NEXT_TEMP_DIRECTORY.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!(
-            "codebase-agent-read-file-test-{}-{unique}",
+            "clew-read-file-test-{}-{unique}",
             std::process::id()
         ));
         fs::create_dir_all(&root).unwrap();

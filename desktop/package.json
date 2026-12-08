@@ -1,8 +1,8 @@
 {
-  "name": "cba-desktop",
-  "productName": "CBA Desktop",
-  "description": "Local CBA agent desktop client",
-  "author": "AgentLab contributors",
+  "name": "clew-desktop",
+  "productName": "Clew Desktop",
+  "description": "Local Clew agent desktop client",
+  "author": "Clew contributors",
   "version": "0.1.0",
   "private": true,
   "main": "dist/main.cjs",
@@ -36,8 +36,8 @@
     "typescript": "5.9.3"
   },
   "build": {
-    "appId": "org.agentlab.cba.desktop",
-    "productName": "CBA Desktop",
+    "appId": "org.clew.desktop",
+    "productName": "Clew Desktop",
     "directories": {
       "output": "release"
     },
@@ -81,7 +81,7 @@
       "target": "dir"
     },
     "nsis": {
-      "artifactName": "CBA-Desktop-Setup-${version}-windows-${arch}.${ext}",
+      "artifactName": "Clew-Desktop-Setup-${version}-windows-${arch}.${ext}",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true
     }

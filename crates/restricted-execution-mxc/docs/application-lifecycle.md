@@ -1,8 +1,8 @@
-# 零阶段：未来 CodebaseAgent 消费者的生命周期兼容性
+# 零阶段：未来 Clew 消费者的生命周期兼容性
 
-> 历史资料：本文保留独立剥离阶段的方案、路径与验证语境；其中“当前”“下一步”不是内置 crate 的活动状态。当前结构与构建见[模块 README](../README.md)，当前工作只看[CBA STATUS](../../../docs/STATUS.md)。历史测试数字和旧产物路径不改写成迁移后的新验证事实。
+> 历史资料：本文保留独立剥离阶段的方案、路径与验证语境；其中“当前”“下一步”不是内置 crate 的活动状态。当前结构与构建见[模块 README](../README.md)，当前工作只看[Clew STATUS](../../../docs/STATUS.md)。历史测试数字和旧产物路径不改写成迁移后的新验证事实。
 
-调查日期：2026-10-28。只读分析，无代码修改、构建、测试执行或进程探针。本文说明未来消费者兼容性，不授权或安排当前接入，不修改 CodebaseAgent 的行为契约、生产工具或门禁。独立模块先独立开发。
+调查日期：2026-10-28。只读分析，无代码修改、构建、测试执行或进程探针。本文说明未来消费者兼容性，不授权或安排当前接入，不修改 Clew 的行为契约、生产工具或门禁。独立模块先独立开发。
 
 ## 结论
 
@@ -14,11 +14,11 @@
 
 ## 证据基线与定位说明
 
-- AgentLab HEAD：`cc6dc672e35ba5671dae21d9a5687a5c0e7868c0`；调查时 `git diff --name-only -- CodebaseAgent/src CodebaseAgent/tests CodebaseAgent/Cargo.toml` 无输出。文档存在先前未提交变更，契约依据是本次实际读取的工作树文本，不宣称与该提交完全一致。
+- AgentLab HEAD：`cc6dc672e35ba5671dae21d9a5687a5c0e7868c0`；调查时 `git diff --name-only -- Clew/src Clew/tests Clew/Cargo.toml` 无输出。文档存在先前未提交变更，契约依据是本次实际读取的工作树文本，不宣称与该提交完全一致。
 - 先调用 CodeGraph 定位。其命中符号的摘要行号与当前片段有偏移、部分结果截断，随后定向读取缺失段。以下源码行号以实际工作树为准。
 - 只将已有测试列为可复用的回归设计证据；本阶段没有运行它们，不重申历史测试通过数量。
 
-以下相对路径均以 `CodebaseAgent/` 为根。
+以下相对路径均以 `Clew/` 为根。
 
 ## 已确认的当前行为
 
@@ -68,7 +68,7 @@
 ## 未来接入的最小可审查结构（建议，未实现）
 
 1. 独立模块输入明确执行策略与参数，输出中立执行事实，并提供执行资源生命周期控制。
-2. CodebaseAgent 的薄适配持有中立请求快照，将现有 TurnCancellation 转发为模块终止请求，不把 Harness 类型塞入模块。
+2. Clew 的薄适配持有中立请求快照，将现有 TurnCancellation 转发为模块终止请求，不把 Harness 类型塞入模块。
 3. 内部集成夹具的专用 ToolExecutor 走 Worker 路径；默认按 Exclusive 验证，避免在没有业务并发证明时放大准入。
 4. 生产默认 ToolRegistry 的四个只读工具保持现状。内部夹具只证明候选接线；未来声明生产实际接入时还须证明生产使用同一个适配路径，不能把 test-only 自制执行器当成生产完成。
 
@@ -91,7 +91,7 @@
 
 ## 独立兄弟工程依赖方式
 
-当前 `CodebaseAgent/Cargo.toml:7` 拥有自己的 workspace，唯一额外 member 是 `crates/responses-protocol`。建议新模块拥有自己的 manifest、锁文件和独立构建入口，未来消费者可使用相对 `path = "../RestrictedExecutionMxc"`（若库位于工程根；实际布局确定后调整）作为本地开发依赖。该路径指向自己的独立库，不指向 Codex；不需要把两个工程并为一个 workspace。
+当前 `Clew/Cargo.toml:7` 拥有自己的 workspace，唯一额外 member 是 `crates/responses-protocol`。建议新模块拥有自己的 manifest、锁文件和独立构建入口，未来消费者可使用相对 `path = "../RestrictedExecutionMxc"`（若库位于工程根；实际布局确定后调整）作为本地开发依赖。该路径指向自己的独立库，不指向 Codex；不需要把两个工程并为一个 workspace。
 
 Cargo 官方文档允许本地 path 依赖，workspace 自动成员规则针对 workspace 目录内的 path 依赖；兄弟目录结构可保持独立。参考：[依赖说明](https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html)、[workspace 说明](https://doc.rust-lang.org/cargo/reference/workspaces.html)。实际 manifest、feature、锁文件和构建可用性尚未验证；未来以两个工程分别执行 metadata/构建与无 Codex 路径审计证明，不能只凭目录布局验收。库依赖也不会自动替应用安装 helper，部署流程必须单独覆盖。
 

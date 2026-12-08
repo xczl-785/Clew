@@ -1,5 +1,5 @@
 use super::*;
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, Model, ModelError, ModelRequest, ModelResponse, ProviderCallId,
     ScriptedTool, SessionIdentity, ToolCallIntent, ToolResult,
 };
@@ -151,7 +151,7 @@ async fn process_reply_is_readable_inside_work_group_before_tool_and_final_answe
                 "read_file",
                 "{}",
             ))
-            .with_state(codebase_agent::AssistantState {
+            .with_state(clew::AssistantState {
                 text: Some("先检查 **入口**，再核对配置。".into()),
                 ..Default::default()
             }))
@@ -282,7 +282,7 @@ async fn process_reply_without_tools_and_final_answer_have_separate_display_life
     impl Model for Script {
         async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
             Ok(
-                ModelResponse::final_text("最终结论").with_state(codebase_agent::AssistantState {
+                ModelResponse::final_text("最终结论").with_state(clew::AssistantState {
                     process_messages: vec!["已核对上下文中的证据。".into()],
                     ..Default::default()
                 }),
@@ -301,7 +301,7 @@ async fn process_reply_without_tools_and_final_answer_have_separate_display_life
     .with_run_observer(sender);
     let result = agent
         .run_turn_with_steering(
-            codebase_agent::TurnInput::new("input", "question").unwrap(),
+            clew::TurnInput::new("input", "question").unwrap(),
             &TurnCancellation::new(),
         )
         .await;
@@ -364,14 +364,14 @@ fn restored_process_replies_keep_turn_order_and_survive_cancel_failure_and_inter
             context: None,
             conversation: vec![
                 RestoredConversationEntry::TurnStarted {
-                    task_kind: codebase_agent::TaskKind::Regular,
+                    task_kind: clew::TaskKind::Regular,
                     session_id: "old".into(),
                     turn_id: 1,
                 },
                 RestoredConversationEntry::UserMessage("question".into()),
                 process.clone(),
                 process,
-                RestoredConversationEntry::ToolCall(codebase_agent::ThreadToolCall {
+                RestoredConversationEntry::ToolCall(clew::ThreadToolCall {
                     sequence: 1,
                     session_id: "old".into(),
                     turn_id: 1,
@@ -598,7 +598,7 @@ fn retired_activity_shortcut_is_absent_from_help_in_each_locale() {
     for language in ["en", "zh-Hans", "zh-Hant"] {
         for width in [24, 100] {
             let mut state = state();
-            state.locale = codebase_agent::i18n::LocaleSnapshot::new(language).unwrap();
+            state.locale = clew::i18n::LocaleSnapshot::new(language).unwrap();
             tools(&mut state);
             let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
             terminal.draw(|frame| draw(frame, &mut state)).unwrap();
@@ -669,12 +669,12 @@ fn restored_turn_scope_keeps_duplicate_call_ids_and_checkpoint_without_running_s
         entries.extend([
             RestoredConversationEntry::SessionBoundary(session.into()),
             RestoredConversationEntry::TurnStarted {
-                task_kind: codebase_agent::TaskKind::Regular,
+                task_kind: clew::TaskKind::Regular,
                 session_id: session.into(),
                 turn_id: 1,
             },
             RestoredConversationEntry::UserMessage("question".into()),
-            RestoredConversationEntry::ToolCall(codebase_agent::ThreadToolCall {
+            RestoredConversationEntry::ToolCall(clew::ThreadToolCall {
                 sequence: 1,
                 session_id: session.into(),
                 turn_id: 1,
@@ -701,7 +701,7 @@ fn restored_turn_scope_keeps_duplicate_call_ids_and_checkpoint_without_running_s
             entries.push(RestoredConversationEntry::Interrupted);
         }
     }
-    metadata.restored_session = Some(codebase_agent::RestoredSessionView {
+    metadata.restored_session = Some(clew::RestoredSessionView {
         usage: Default::default(),
         history_entries: 1,
         conversation: entries,
@@ -911,7 +911,7 @@ async fn export_tui_spacing_baseline() {
             .replace('>', "&gt;")
             .replace('"', "&quot;")
     }
-    let directory = std::env::var_os("CBA_TUI_SPACING_OUTPUT")
+    let directory = std::env::var_os("CLEW_TUI_SPACING_OUTPUT")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from("docs/assets/tui-spacing"));
     std::fs::create_dir_all(&directory).unwrap();
@@ -949,7 +949,7 @@ async fn export_tui_spacing_baseline() {
     );
     for (name, language, kind, width, height) in cases {
         let mut state = state();
-        state.locale = codebase_agent::i18n::LocaleSnapshot::new(language).unwrap();
+        state.locale = clew::i18n::LocaleSnapshot::new(language).unwrap();
         state.managed_commands = true;
         if kind == "answer" {
             state.begin_turn("Explain the entry / 解释入口".into());
@@ -1087,7 +1087,7 @@ fn export_conversation_design() {
     ] {
         for width in [64u16, 36] {
             let mut state = state();
-            state.locale = codebase_agent::i18n::LocaleSnapshot::new("zh-Hans").unwrap();
+            state.locale = clew::i18n::LocaleSnapshot::new("zh-Hans").unwrap();
             let fixture = &examples[kind];
             for message in fixture["messages"].as_array().unwrap() {
                 let role = message[0].as_str().unwrap();
@@ -1263,12 +1263,8 @@ fn export_conversation_design() {
     }
 }
 
-fn command_card_fixture() -> (
-    TuiState,
-    usize,
-    codebase_agent::command_activity::CommandActivity,
-) {
-    use codebase_agent::command_activity::*;
+fn command_card_fixture() -> (TuiState, usize, clew::command_activity::CommandActivity) {
+    use clew::command_activity::*;
     let mut state = state();
     let group = state
         .conversation
@@ -1322,7 +1318,7 @@ fn command_card_lines(state: &TuiState, group: usize) -> String {
 }
 #[test]
 fn background_command_card_survives_normal_turn_and_updates_in_place() {
-    use codebase_agent::command_activity::*;
+    use clew::command_activity::*;
     let (mut state, group, mut fact) = command_card_fixture();
     let source = state.conversation.tools[&(state.session_id.clone(), 7)]
         .output
@@ -1399,7 +1395,7 @@ fn command_activity_identity_rejects_cross_turn_process_and_session() {
 }
 #[test]
 fn notify_only_command_never_promises_resume_and_unknown_is_not_success() {
-    use codebase_agent::command_activity::*;
+    use clew::command_activity::*;
     let (mut state, group, mut fact) = command_card_fixture();
     fact.continuation = CommandContinuation::Notify;
     state.observe(RunObservation::CommandActivity {

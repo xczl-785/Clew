@@ -1,9 +1,9 @@
-use codebase_agent::permissions::{NetworkPermission, PermissionSettings};
-use codebase_agent::web::{
+use clew::permissions::{NetworkPermission, PermissionSettings};
+use clew::web::{
     PageInput, ParallelClient, SearchResult, SearchSource, SourceCompleteness, WebError,
     WebRetrieval,
 };
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, HistoryEntry, JsonlThreadStore, Model, ModelError, ModelRequest,
     ModelResponse, ProviderCallId, RepositoryBinding, SessionIdentity, ToolCallIntent,
     ToolRegistry, TurnCancellation,
@@ -102,8 +102,8 @@ impl WebRetrieval for Service {
 }
 
 async fn next_web_approval(
-    broker: &codebase_agent::approvals::ApprovalBroker,
-) -> codebase_agent::approvals::ApprovalRequest {
+    broker: &clew::approvals::ApprovalBroker,
+) -> clew::approvals::ApprovalRequest {
     loop {
         if let Some(request) = broker.pending().into_iter().next() {
             return request;
@@ -114,7 +114,7 @@ async fn next_web_approval(
 
 #[tokio::test]
 async fn denied_network_is_not_used_until_the_exact_search_is_approved() {
-    use codebase_agent::approvals::{ApprovalBroker, ApprovalMode, Decision};
+    use clew::approvals::{ApprovalBroker, ApprovalMode, Decision};
     let fixture = Fixture::new();
     let service = Arc::new(Service::default());
     let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
@@ -178,7 +178,7 @@ async fn denied_network_is_not_used_until_the_exact_search_is_approved() {
 
 #[tokio::test]
 async fn malformed_web_calls_return_argument_errors_without_enqueuing_approval() {
-    use codebase_agent::approvals::{ApprovalBroker, ApprovalMode};
+    use clew::approvals::{ApprovalBroker, ApprovalMode};
     let fixture = Fixture::new();
     let service = Arc::new(Service::default());
     let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
@@ -219,7 +219,7 @@ async fn malformed_web_calls_return_argument_errors_without_enqueuing_approval()
 
 #[tokio::test]
 async fn cached_read_rejects_irrelevant_resource_requests_without_enqueuing_approval() {
-    use codebase_agent::approvals::{ApprovalBroker, ApprovalMode};
+    use clew::approvals::{ApprovalBroker, ApprovalMode};
     let fixture = Fixture::new();
     let service = Arc::new(Service::default());
     let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
@@ -351,7 +351,7 @@ impl Model for Reader {
 
 #[tokio::test]
 async fn approved_url_fetch_does_not_request_network_for_cached_continuation() {
-    use codebase_agent::approvals::{ApprovalBroker, ApprovalMode, Decision};
+    use clew::approvals::{ApprovalBroker, ApprovalMode, Decision};
     let fixture = Fixture::new();
     let service = Arc::new(Service::default());
     let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);

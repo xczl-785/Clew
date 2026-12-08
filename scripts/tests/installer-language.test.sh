@@ -7,13 +7,13 @@ for pair in zh-CN=zh-Hans zh-SG=zh-Hans zh-HK=zh-Hant zh_TW.UTF-8=zh-Hant zh-Han
 done
 # Inject system candidates instead of depending on the test host.
 installer_system_languages() { printf '%s\n' fr zh-HK; }
-export CODEBASE_AGENT_LANG=zh-Hans
+export CLEW_LANG=zh-Hans
 installer_initialize_language en true; assert_equal "$installer_locale" en
 installer_initialize_language auto true; assert_equal "$installer_locale" zh-Hant
 installer_initialize_language '' false; assert_equal "$installer_locale" zh-Hans
-CODEBASE_AGENT_LANG=invalid installer_initialize_language '' false 2>/dev/null; assert_equal "$installer_locale" zh-Hant
+CLEW_LANG=invalid installer_initialize_language '' false 2>/dev/null; assert_equal "$installer_locale" zh-Hant
 if installer_initialize_language invalid true 2>/dev/null; then exit 1; fi
-unset CODEBASE_AGENT_LANG
+unset CLEW_LANG
 installer_initialize_language '' false; assert_equal "$installer_locale" zh-Hant
 payload='{profile} $(touch /tmp/cba-should-not-run) ` " '\'' ; & <script>'
 for language in en zh-Hans zh-Hant; do

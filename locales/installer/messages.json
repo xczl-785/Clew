@@ -54,9 +54,9 @@
       "retry"
     ],
     "translations": {
-      "en": "Install failed; the previous executable was not removed. Close running codebase-agent processes, then retry with {retry} and the same -InstallRoot.",
-      "zh-Hans": "安装失败，原程序未删除。请关闭运行中的 codebase-agent，再使用 {retry} 和原 -InstallRoot 重试。",
-      "zh-Hant": "安裝失敗，原程式未刪除。請關閉執行中的 codebase-agent，再以 {retry} 與原 -InstallRoot 重試。"
+      "en": "Install failed; the previous executable was not removed. Close running clew processes, then retry with {retry} and the same -InstallRoot.",
+      "zh-Hans": "安装失败，原程序未删除。请关闭运行中的 clew，再使用 {retry} 和原 -InstallRoot 重试。",
+      "zh-Hant": "安裝失敗，原程式未刪除。請關閉執行中的 clew，再以 {retry} 與原 -InstallRoot 重試。"
     }
   },
   "installer-replace-unix": {
@@ -106,9 +106,9 @@
       "path"
     ],
     "translations": {
-      "en": "codebase-agent is not on this process PATH. Add '{path}' to PATH.",
-      "zh-Hans": "当前进程的 PATH 中没有 codebase-agent。请将“{path}”加入 PATH。",
-      "zh-Hant": "目前處理程序的 PATH 找不到 codebase-agent。請將「{path}」加入 PATH。"
+      "en": "clew is not on this process PATH. Add '{path}' to PATH.",
+      "zh-Hans": "当前进程的 PATH 中没有 clew。请将“{path}”加入 PATH。",
+      "zh-Hant": "目前處理程序的 PATH 找不到 clew。請將「{path}」加入 PATH。"
     }
   },
   "installer-path-conflict": {
@@ -183,27 +183,27 @@
       "language"
     ],
     "translations": {
-      "en": "Ignoring unsupported CODEBASE_AGENT_LANG: {language}.",
-      "zh-Hans": "已忽略不支持的 CODEBASE_AGENT_LANG：{language}。",
-      "zh-Hant": "已忽略不支援的 CODEBASE_AGENT_LANG：{language}。"
+      "en": "Ignoring unsupported CLEW_LANG: {language}.",
+      "zh-Hans": "已忽略不支持的 CLEW_LANG：{language}。",
+      "zh-Hant": "已忽略不支援的 CLEW_LANG：{language}。"
     }
   },
   "installer-help-unix": {
     "context": "Bash help introduction followed by stable command syntax",
     "args": [],
     "translations": {
-      "en": "Build and install CodebaseAgent. --lang selects the installer language; auto follows the system.",
-      "zh-Hans": "构建并安装 CodebaseAgent。--lang 选择安装器语言，auto 跟随系统。",
-      "zh-Hant": "建置並安裝 CodebaseAgent。--lang 選擇安裝程式語言，auto 跟隨系統。"
+      "en": "Build and install Clew. --lang selects the installer language; auto follows the system.",
+      "zh-Hans": "构建并安装 Clew。--lang 选择安装器语言，auto 跟随系统。",
+      "zh-Hant": "建置並安裝 Clew。--lang 選擇安裝程式語言，auto 跟隨系統。"
     }
   },
   "installer-help-windows": {
     "context": "PowerShell help introduction followed by stable command syntax",
     "args": [],
     "translations": {
-      "en": "Build and install CodebaseAgent. -Language selects the installer language; auto follows the system.",
-      "zh-Hans": "构建并安装 CodebaseAgent。-Language 选择安装器语言，auto 跟随系统。",
-      "zh-Hant": "建置並安裝 CodebaseAgent。-Language 選擇安裝程式語言，auto 跟隨系統。"
+      "en": "Build and install Clew. -Language selects the installer language; auto follows the system.",
+      "zh-Hans": "构建并安装 Clew。-Language 选择安装器语言，auto 跟随系统。",
+      "zh-Hant": "建置並安裝 Clew。-Language 選擇安裝程式語言，auto 跟隨系統。"
     }
   }
 }

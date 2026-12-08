@@ -211,7 +211,7 @@ impl LocaleSnapshot {
             .unwrap()
             .insert((self.id(), message.key));
         if first {
-            tracing::warn!(target:"codebase_agent::i18n", locale = self.id(), key = message.key, reason="message_format_failed");
+            tracing::warn!(target:"clew::i18n", locale = self.id(), key = message.key, reason="message_format_failed");
         }
         let english = catalogs()
             .iter()

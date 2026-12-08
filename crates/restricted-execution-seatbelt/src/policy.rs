@@ -326,7 +326,7 @@ pub fn prepare(request: &ExecutionRequest) -> Result<PreparedCommand, RequestErr
     if denied.iter().any(|path| cwd.starts_with(path)) {
         return Err(RequestError::UnsupportedPolicy);
     }
-    // CBA does not support re-opening a denied tree. Reject rather than letting
+    // Clew does not support re-opening a denied tree. Reject rather than letting
     // a deeper writable grant or an implicit scratch grant change that intent.
     if explicit_writes
         .iter()

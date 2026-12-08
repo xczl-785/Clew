@@ -327,7 +327,7 @@ body:has(#root > .cba-settings-page) > .compose-popup {
   opacity: 1;
 }
 /* The reference preview is a small side-by-side code diff. Keep the current
- * CBA theme/typography variables so the sample changes with the real settings. */
+ * Clew theme/typography variables so the sample changes with the real settings. */
 .cba-settings-page .cba-settings-font-preview {
   container: cba-settings-preview / inline-size;
   display: grid;

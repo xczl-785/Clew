@@ -7,7 +7,7 @@ import path from "node:path";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
-const baseline = process.env.CBA_LOCALE_BASELINE === "1";
+const baseline = process.env.CLEW_LOCALE_BASELINE === "1";
 const bundle = await build({
   stdin: {
     contents: `
@@ -42,7 +42,7 @@ createRoot(document.getElementById('root')).render(<App/>);`,
                   "git",
                   [
                     "show",
-                    "e4d14ab:CodebaseAgent/" +
+                    "e4d14ab:Clew/" +
                       path.relative(path.dirname(desktop), args.path),
                   ],
                   { cwd: desktop, encoding: "utf8" },
@@ -119,7 +119,7 @@ try {
         },
       ],
     };
-    window.cba = {
+    window.clew = {
       modelSettings: async () => {
         state.reads++;
         return structuredClone(setup);
@@ -189,10 +189,10 @@ try {
     /Protocol/,
   );
   const snap = async (name) => {
-    if (process.env.CBA_RENDERER_OUTPUT) {
-      await mkdir(process.env.CBA_RENDERER_OUTPUT, { recursive: true });
+    if (process.env.CLEW_RENDERER_OUTPUT) {
+      await mkdir(process.env.CLEW_RENDERER_OUTPUT, { recursive: true });
       await page.screenshot({
-        path: process.env.CBA_RENDERER_OUTPUT + "/" + name + ".png",
+        path: process.env.CLEW_RENDERER_OUTPUT + "/" + name + ".png",
       });
     }
   };

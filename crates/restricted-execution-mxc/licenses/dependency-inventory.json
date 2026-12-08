@@ -1,7 +1,7 @@
 {
   "target": "x86_64-pc-windows-msvc",
-  "scope": "Shared CodebaseAgent workspace locked Windows metadata dependency closure rooted at restricted-execution-mxc; helper-backend enabled; includes build dependencies and adapter, not whole application or binary link map",
-  "lock_file": "CodebaseAgent/Cargo.lock",
+  "scope": "Shared Clew workspace locked Windows metadata dependency closure rooted at restricted-execution-mxc; helper-backend enabled; includes build dependencies and adapter, not whole application or binary link map",
+  "lock_file": "Clew/Cargo.lock",
   "cargo_lock_sha256": "ea762462f6e63c0038a7d6c8c93087a3f7a6bffd10fc9cf593735ef1fd9b10dc",
   "metadata_sha256": "3f5b72e626370df76d940271786c72243305d6d20ffac7b84c063d2955a22c52",
   "package_count": 101,

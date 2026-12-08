@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
 import { newFixture } from "./fixture.mjs";
 
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const dir = "product/module/src";
 const nestedRequest = "Inspect " + dir + " for QA.";
 const fileInFolder = "entry-in-folder.txt";
@@ -41,7 +41,7 @@ const f = await newFixture({
     return true;
   },
 });
-const out = process.env.CBA_RENDERER_OUTPUT;
+const out = process.env.CLEW_RENDERER_OUTPUT;
 let app, page, inspector;
 const typeMismatches = [];
 const picker = () => page.locator(".ext-candidate-card");
@@ -211,12 +211,12 @@ async function size(width, height, scheme) {
 try {
   await mkdir(path.join(f.repo, dir), { recursive: true });
   await writeFile(path.join(f.repo, dir, fileInFolder), "");
-  await mkdir(path.join(f.repo, "CodebaseAgent"));
+  await mkdir(path.join(f.repo, "Clew"));
   await mkdir(path.join(f.repo, "codebaseagent-cache"));
   await writeFile(path.join(f.repo, ".gitignore"), "codebaseagent-cache/\n");
   await mkdir(path.join(f.repo, "docs", "dev"), { recursive: true });
   await writeFile(
-    path.join(f.repo, "docs", "dev", "codebase-agent-integration.md"),
+    path.join(f.repo, "docs", "dev", "clew-integration.md"),
     "",
   );
   for (let n = 0; n < 14; n++) {
@@ -281,10 +281,10 @@ try {
     secondary: '[role="status"]',
   });
   await input().press("Escape");
-  await chooseAt("@codebase-agent-integration");
+  await chooseAt("@clew-integration");
   await paths()
     .getByRole("option", {
-      name: "docs/dev/codebase-agent-integration.md",
+      name: "docs/dev/clew-integration.md",
       exact: true,
     })
     .waitFor();
@@ -363,7 +363,7 @@ try {
 
   await chooseAt("@codebaseagent");
   await paths()
-    .getByRole("option", { name: "CodebaseAgent", exact: true })
+    .getByRole("option", { name: "Clew", exact: true })
     .waitFor();
   const visible = await placed();
   await shot("01-at-folder-wide-light");
@@ -412,7 +412,7 @@ try {
     await symlink(f.root, path.join(f.repo, "codebaseagent-link"), "dir");
   await chooseAt("@codebaseagent");
   await paths()
-    .getByRole("option", { name: "CodebaseAgent", exact: true })
+    .getByRole("option", { name: "Clew", exact: true })
     .waitFor();
   assert.equal(
     await paths()
@@ -434,7 +434,7 @@ try {
   await chooseAt("@");
   await chooseAt("@codebaseagent");
   await paths()
-    .getByRole("option", { name: "CodebaseAgent", exact: true })
+    .getByRole("option", { name: "Clew", exact: true })
     .waitFor();
   assert.equal(
     await paths()
@@ -558,7 +558,7 @@ try {
     "PASS narrow slash list scrolls, yields to drawer, preserves real text delivery and translates to English",
   );
 
-  await chooseAt("@codebase-agent-integration");
+  await chooseAt("@clew-integration");
   await page
     .getByRole("listbox", { name: "Project path suggestions" })
     .getByRole("option")

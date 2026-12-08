@@ -25,9 +25,9 @@ The inventory is a source/notice collection for the resolved Windows build, not 
 
 References: [Codex fixed source](https://github.com/openai/codex/tree/59cd242d5ea7464c8450b9f50a802ffdba0a7407), [MXC fixed license](https://raw.githubusercontent.com/microsoft/mxc/6cd3d58f05d3447e67109cfb75e042803b843ca4/LICENSE.md).
 
-## CodebaseAgent consumer inventory
+## Clew consumer inventory
 
-The Windows consumer and helper now resolve against the shared CodebaseAgent Cargo.lock in separate feature scopes. The retained workspace checkpoint is documented in [WORKSPACE-MIGRATION.md](licenses/WORKSPACE-MIGRATION.md). [consumer-DEPENDENCIES.md](licenses/consumer-DEPENDENCIES.md) and [consumer-inventory.json](licenses/consumer-inventory.json) record 21 packages including the adapter (20 dependencies), without MXC SDK or TraceLogging. The helper is built separately with `helper-backend`; its retained workspace inventory records 101 packages including the adapter, replacing the original standalone 94-dependency checkpoint above. Neither inventory is a binary link map or an inventory of the entire application.
+The Windows consumer and helper now resolve against the shared Clew Cargo.lock in separate feature scopes. The retained workspace checkpoint is documented in [WORKSPACE-MIGRATION.md](licenses/WORKSPACE-MIGRATION.md). [consumer-DEPENDENCIES.md](licenses/consumer-DEPENDENCIES.md) and [consumer-inventory.json](licenses/consumer-inventory.json) record 21 packages including the adapter (20 dependencies), without MXC SDK or TraceLogging. The helper is built separately with `helper-backend`; its retained workspace inventory records 101 packages including the adapter, replacing the original standalone 94-dependency checkpoint above. Neither inventory is a binary link map or an inventory of the entire application.
 
 At that checkpoint, consumer notice hashes were rechecked against preserved originals. Extra texts from the earlier SDK-inclusive consumer inventory remain under `licenses/consumer-dependencies/` as historical originals; their presence is not evidence of active dependencies. Preserve the appropriate inventories when distributing host and helper, and refresh them when lockfiles or features change. No new license text or interpretation was introduced.
 

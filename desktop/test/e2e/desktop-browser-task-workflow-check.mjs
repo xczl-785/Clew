@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
 import { beforeText, newFixture } from "./fixture.mjs";
 
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
 const local = "Improve my preview and verify it";
 const research = "Compare two public reference pages, then update the note";
@@ -274,11 +274,11 @@ try {
     "PASS real approved edit -> both ordinary URL shapes open and accept ordinary clicks without user naming them; unsupported refresh, sensitive query and LAN refuse",
   );
 
-  if (process.env.CBA_RENDERER_OUTPUT) {
+  if (process.env.CLEW_RENDERER_OUTPUT) {
     // UX evidence is captured from the actual selected native child, not
     // the renderer's placeholder. This is QA-only and doesn't call the
     // Agent screenshot action.
-    const out = process.env.CBA_RENDERER_OUTPUT;
+    const out = process.env.CLEW_RENDERER_OUTPUT;
     assert(path.isAbsolute(out));
     await mkdir(out, { recursive: true });
     await app.evaluate(({ BrowserWindow }) =>
@@ -329,7 +329,7 @@ try {
     }
   }
 
-  if (process.env.CBA_QA_PUBLIC_HTTPS === "1") {
+  if (process.env.CLEW_QA_PUBLIC_HTTPS === "1") {
     await by("new-thread").first().click();
     await begin(research);
     await pageLoaded(docs[0], "public-0");
@@ -363,7 +363,7 @@ try {
   // Exercise a lost optional browser scope at the real bridge, not the
   // rendered form. A root chat still runs but no browser can be guessed.
   await view.evaluate(async (text) => {
-    const api = window.cba;
+    const api = window.clew;
     const [project] = await api.projects();
     const writer = await api.openSession(project.id);
     let cleanup;

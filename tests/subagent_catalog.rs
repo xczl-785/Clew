@@ -1,6 +1,6 @@
-use codebase_agent::subagent_catalog::{SavedModelIdentity, SubagentCatalog, SubagentRecordState};
-use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
-use codebase_agent::{
+use clew::subagent_catalog::{SavedModelIdentity, SubagentCatalog, SubagentRecordState};
+use clew::subagent_context::{ForkHistory, SubagentOrigin};
+use clew::{
     ConversationCatalog, JsonlThreadStore, ModelProtocol, ReasoningPolicy, RepositoryBinding,
 };
 use std::{fs, path::PathBuf};

@@ -2,7 +2,7 @@
 #[cfg(test)]
 use crate::model_runtime::ModelSnapshot;
 #[cfg(test)]
-use codebase_agent::{ModelAuth, TurnCancellation};
+use clew::{ModelAuth, TurnCancellation};
 use serde_json::Value;
 #[cfg(test)]
 use std::time::Duration;
@@ -13,14 +13,14 @@ pub(crate) struct CapabilityView {
     pub available: bool,
     pub levels: Vec<String>,
     pub default_level: Option<String>,
-    pub source: codebase_agent::i18n::Text,
-    pub note: Option<codebase_agent::i18n::Text>,
+    pub source: clew::i18n::Text,
+    pub note: Option<clew::i18n::Text>,
     pub google_thinking: Option<crate::models_dev::ReasoningCapability>,
     pub catalog_denies_thinking: bool,
 }
 impl CapabilityView {
-    pub fn message(&self) -> codebase_agent::i18n::Message {
-        use codebase_agent::i18n::{Text, messages};
+    pub fn message(&self) -> clew::i18n::Message {
+        use clew::i18n::{Text, messages};
         if !self.available {
             return messages::panel_capability_unavailable(&self.source);
         }
@@ -56,7 +56,7 @@ pub(crate) fn effective_reasoning(
     snapshot: Option<&crate::models_dev::ModelsDevSnapshot>,
 ) -> CapabilityView {
     use crate::model_metadata::Support;
-    use codebase_agent::i18n::messages;
+    use clew::i18n::messages;
     let reference = crate::models_dev::lookup_from(snapshot, service.backend, model);
     let actual =
         actual.filter(|_| !crate::model_catalog::vertex_catalog::is_public_key_catalog(service));
@@ -180,10 +180,10 @@ impl CapabilityView {
     /// Pick and lower once; the adapter just serializes this value.
     pub(crate) fn native_google_thinking(
         &self,
-        policy: &codebase_agent::ReasoningPolicy,
+        policy: &clew::ReasoningPolicy,
         max_output: u64,
-    ) -> Result<Option<codebase_agent::GeminiThinkingConfig>, ()> {
-        use codebase_agent::{GeminiThinkingConfig as Config, ReasoningPolicy as Policy};
+    ) -> Result<Option<clew::GeminiThinkingConfig>, ()> {
+        use clew::{GeminiThinkingConfig as Config, ReasoningPolicy as Policy};
         if *policy == Policy::ServiceDefault {
             return Ok(None);
         }
@@ -243,7 +243,7 @@ impl CapabilityView {
         Err(())
     }
     pub(crate) fn google_has_controls(&self, max_output: u64) -> bool {
-        use codebase_agent::ReasoningPolicy as Policy;
+        use clew::ReasoningPolicy as Policy;
         self.levels.iter().any(|effort| {
             self.native_google_thinking(
                 &if effort == "none" {
@@ -264,9 +264,9 @@ impl CapabilityView {
 /// however, cannot be interpreted as a request to send obsolete settings.
 pub(crate) fn admits_reasoning(
     capability: &CapabilityView,
-    policy: &codebase_agent::ReasoningPolicy,
+    policy: &clew::ReasoningPolicy,
 ) -> bool {
-    use codebase_agent::ReasoningPolicy;
+    use clew::ReasoningPolicy;
     let ReasoningPolicy::Enabled { effort } = policy else {
         return true;
     };
@@ -409,7 +409,7 @@ async fn fetch_with_deadline(
 ) -> Result<CapabilityMetadata, String> {
     let (endpoint, auth) = snapshot.config.catalog_target();
     let url = reqwest::Url::parse(endpoint).map_err(|_| "能力获取URL无效")?;
-    let mut builder = codebase_agent::http_client_builder()
+    let mut builder = clew::http_client_builder()
         .connect_timeout(Duration::from_secs(5))
         .read_timeout(Duration::from_secs(10));
     if matches!(
@@ -456,7 +456,7 @@ mod tests {
             .resolve_model(Some("deepseek"))
             .unwrap();
         model.model = "metadata-model".to_owned();
-        let config = codebase_agent::ConfiguredModelConfig::new(
+        let config = clew::ConfiguredModelConfig::new(
             "metadata-model",
             url,
             ModelAuth::Bearer("fake-metadata-key".to_owned()),
@@ -468,9 +468,8 @@ mod tests {
         .unwrap();
         ModelSnapshot {
             model,
-            config: codebase_agent::ProductionModelConfig::Sdk(
-                codebase_agent::SdkModelConfig::new(codebase_agent::SdkProvider::DeepSeek, config)
-                    .unwrap(),
+            config: clew::ProductionModelConfig::Sdk(
+                clew::SdkModelConfig::new(clew::SdkProvider::DeepSeek, config).unwrap(),
             ),
         }
     }

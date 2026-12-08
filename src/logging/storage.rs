@@ -266,7 +266,7 @@ pub(super) fn is_log_name(name: &str) -> bool {
 }
 
 fn directory_lock(directory: &Path) -> io::Result<File> {
-    let path = directory.join(".cba-log-cleanup.lock");
+    let path = directory.join(".clew-log-cleanup.lock");
     match fs::symlink_metadata(&path) {
         Ok(metadata) if !metadata.is_file() || metadata.file_type().is_symlink() => {
             return Err(io::Error::new(

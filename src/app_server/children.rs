@@ -57,7 +57,7 @@ mod tests {
             app_config::AppConfig, model_runtime::SessionFactory,
             subagent_tools::CollaborationOwner,
         };
-        use codebase_agent::{ConversationCatalog, RepositoryBinding};
+        use clew::{ConversationCatalog, RepositoryBinding};
         let base = std::env::temp_dir().join(crate::new_runtime_id("child-view-read-test"));
         std::fs::create_dir_all(base.join("repo")).unwrap();
         let repository = RepositoryBinding::new(base.join("repo")).unwrap();

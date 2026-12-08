@@ -1,6 +1,6 @@
 // Isolated native macOS npm run dev + production Rust archive/restore.
-// CBA_QA_DEV_ROOT=/absolute/CodebaseAgent CBA_QA_TMPDIR=/absolute/runs \
-// CBA_QA_NPM=/absolute/npm node desktop/test/e2e/archive-current-dev.mjs \
+// CLEW_QA_DEV_ROOT=/absolute/Clew CLEW_QA_TMPDIR=/absolute/runs \
+// CLEW_QA_NPM=/absolute/npm node desktop/test/e2e/archive-current-dev.mjs \
 //   /absolute/artifacts /absolute/isolated-cargo-home /absolute/toolchain/bin
 // Add --expect-bug only when reproducing the unchanged pre-fix renderer.
 import { openThreadMenu, releaseState } from "./thread-menu.mjs";
@@ -15,11 +15,11 @@ import { newFixture, receipt } from "./fixture.mjs";
 
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
 const [out, cargo, toolchain] = process.argv.slice(2);
-const npm = process.env.CBA_QA_NPM;
+const npm = process.env.CLEW_QA_NPM;
 const expectBug = process.argv.includes("--expect-bug");
 assert.equal(process.platform, "darwin");
-assert.equal(path.dirname(desktop), process.env.CBA_QA_DEV_ROOT);
-for (const p of [out, cargo, toolchain, npm, process.env.CBA_QA_TMPDIR])
+assert.equal(path.dirname(desktop), process.env.CLEW_QA_DEV_ROOT);
+for (const p of [out, cargo, toolchain, npm, process.env.CLEW_QA_TMPDIR])
   assert(path.isAbsolute(p ?? ""));
 await mkdir(out, { recursive: true });
 const f = await newFixture();
@@ -34,7 +34,7 @@ const mark = (name) => {
 };
 const data = (q) => {
   const p = spawnSync(
-    path.join(desktop, "resources/bin/codebase-agent"),
+    path.join(desktop, "resources/bin/clew"),
     ["desktop-data"],
     {
       env: f.env,
@@ -48,7 +48,7 @@ const data = (q) => {
   return JSON.parse(p.stdout);
 };
 async function history(id) {
-  const root = path.join(f.home, ".cba/threads");
+  const root = path.join(f.home, ".clew/threads");
   for (const d of await readdir(root, { withFileTypes: true })) {
     if (!d.isDirectory()) continue;
     try {
@@ -115,7 +115,7 @@ try {
   await releaseState(page, "ready").waitFor();
   const thread = data({ op: "list", repo: f.repo }).threads[0];
   assert(thread?.id);
-  const projects = await page.evaluate(() => window.cba.projects());
+  const projects = await page.evaluate(() => window.clew.projects());
   const project = projects.find((p) => p.path === f.repo);
   assert(project);
   await by("new-thread").click();

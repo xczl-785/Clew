@@ -1,4 +1,4 @@
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, ModelError, ModelErrorKind, ModelErrorReason, SessionIdentity, TraceEvent,
     TurnError, TurnFailureKind,
 };
@@ -80,7 +80,7 @@ async fn agent_classifies_model_failure_and_preserves_diagnostics() {
             .collect::<Vec<_>>(),
         [
             TraceEvent::TurnStarted {
-                task_kind: codebase_agent::TaskKind::Regular
+                task_kind: clew::TaskKind::Regular
             },
             TraceEvent::ModelRequested { history_len: 1 },
             TraceEvent::ModelFailed {

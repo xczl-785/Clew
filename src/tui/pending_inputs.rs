@@ -1,6 +1,6 @@
 //! Client-owned input copies, kept separate from the durable conversation.
-use codebase_agent::i18n::Text;
-use codebase_agent::{SteerError, TurnId, TurnInput, TurnInputError};
+use clew::i18n::Text;
+use clew::{SteerError, TurnId, TurnInput, TurnInputError};
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -392,7 +392,7 @@ mod tests {
     #[test]
     fn merged_skills_selections_keep_identities_and_deduplicate() {
         let mut inputs = PendingInputs::default();
-        let skill = codebase_agent::skills::SkillSelection {
+        let skill = clew::skills::SkillSelection {
             id: std::env::temp_dir().join("SKILL.md"),
             name: "method".into(),
             description: "method description".into(),

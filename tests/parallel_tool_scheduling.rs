@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, HistoryEntry, ModelResponse, ObservationDeliveryError, ProviderCallId,
     RunObservation, RunObserver, SessionIdentity, ToolCallIntent, ToolExecutor, ToolJob,
     ToolResult, TraceEvent, TurnCancellation, TurnError,
@@ -34,10 +34,9 @@ impl DurableCase {
         self.0.join("thread.jsonl")
     }
 
-    fn store(&self) -> codebase_agent::JsonlThreadStore {
-        let repository = codebase_agent::RepositoryBinding::new(self.0.join("repository")).unwrap();
-        codebase_agent::JsonlThreadStore::create(self.path(), "durable-parallel", &repository)
-            .unwrap()
+    fn store(&self) -> clew::JsonlThreadStore {
+        let repository = clew::RepositoryBinding::new(self.0.join("repository")).unwrap();
+        clew::JsonlThreadStore::create(self.path(), "durable-parallel", &repository).unwrap()
     }
 }
 
@@ -69,11 +68,11 @@ struct GatedTools {
 }
 
 impl ToolExecutor for GatedTools {
-    fn concurrency(&self, tool_name: &str) -> codebase_agent::ToolConcurrency {
+    fn concurrency(&self, tool_name: &str) -> clew::ToolConcurrency {
         if self.exclusive.contains(tool_name) {
-            codebase_agent::ToolConcurrency::Exclusive
+            clew::ToolConcurrency::Exclusive
         } else {
-            codebase_agent::ToolConcurrency::Shared
+            clew::ToolConcurrency::Shared
         }
     }
 
@@ -189,7 +188,7 @@ fn limits(parallel: usize) -> AgentLimits {
 
 struct RegisteredTools {
     gated: GatedTools,
-    specs: Vec<codebase_agent::ToolSpec>,
+    specs: Vec<clew::ToolSpec>,
     active: Arc<AtomicUsize>,
     expect_exclusive: bool,
 }
@@ -203,7 +202,7 @@ impl Drop for PreparedCall {
 }
 
 impl ToolExecutor for RegisteredTools {
-    fn specifications(&self) -> Vec<codebase_agent::ToolSpec> {
+    fn specifications(&self) -> Vec<clew::ToolSpec> {
         self.specs.clone()
     }
 
@@ -244,9 +243,9 @@ async fn registered_capabilities_control_same_and_different_tool_names() {
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .map(|name| {
-                    let spec = codebase_agent::ToolSpec::new(name, "test", serde_json::json!({}));
+                    let spec = clew::ToolSpec::new(name, "test", serde_json::json!({}));
                     if shared {
-                        spec.with_concurrency(codebase_agent::ToolConcurrency::Shared)
+                        spec.with_concurrency(clew::ToolConcurrency::Shared)
                     } else {
                         spec
                     }
@@ -461,7 +460,7 @@ async fn cancellation_after_b_completion_preserves_b_and_does_not_start_c() {
                 execution_capacity,
             } => {
                 assert!(record.step_id().is_some());
-                assert_eq!(*concurrency, codebase_agent::ToolConcurrency::Shared);
+                assert_eq!(*concurrency, clew::ToolConcurrency::Shared);
                 assert_eq!((*parallel_limit, *execution_capacity), (Some(2), None));
                 Some((call_id.value(), *batch_position))
             }
@@ -659,11 +658,11 @@ async fn parallel_cancellation_persists_real_results_and_recovers_without_replay
     assert_eq!(expected[1], (2, "B result".to_owned(), false));
     assert!(expected[2].1.contains("CallSkippedDueToCancellation"));
     gates.finish("A", false);
-    let store = codebase_agent::JsonlThreadStore::open(case.path()).unwrap();
+    let store = clew::JsonlThreadStore::open(case.path()).unwrap();
     assert!(store.recovery_events().is_empty());
     let mut recovered = Agent::with_tool_executor(
         ScriptedModel::respond_with("new answer"),
-        codebase_agent::ScriptedTool::from_results([]),
+        clew::ScriptedTool::from_results([]),
         limits(2),
         SessionIdentity::new("durable-parallel", "recovered").unwrap(),
     )
@@ -675,7 +674,7 @@ async fn parallel_cancellation_persists_real_results_and_recovers_without_replay
     assert_eq!(outputs(model.received_requests()[0].history()), expected);
     assert_eq!(outputs(history.entries()), expected);
     assert!(
-        codebase_agent::JsonlThreadStore::open(case.path())
+        clew::JsonlThreadStore::open(case.path())
             .unwrap()
             .recovery_events()
             .is_empty()
@@ -716,14 +715,14 @@ async fn losing_parallel_agent_memory_recovers_even_completed_b_as_unknown() {
     assert!(turn.await.unwrap_err().is_cancelled());
     gates.finish("A", false);
     gates.finish("C", false);
-    let store = codebase_agent::JsonlThreadStore::open(case.path()).unwrap();
+    let store = clew::JsonlThreadStore::open(case.path()).unwrap();
     assert_eq!(
         store
             .recovery_events()
             .iter()
             .filter(|event| matches!(
                 event,
-                codebase_agent::ThreadRecoveryEvent::CallOutcomeUnknownRecorded { .. }
+                clew::ThreadRecoveryEvent::CallOutcomeUnknownRecorded { .. }
             ))
             .count(),
         3
@@ -748,7 +747,7 @@ async fn losing_parallel_agent_memory_recovers_even_completed_b_as_unknown() {
     }
     let repaired = std::fs::read_to_string(case.path()).unwrap();
     assert!(
-        codebase_agent::JsonlThreadStore::open(case.path())
+        clew::JsonlThreadStore::open(case.path())
             .unwrap()
             .recovery_events()
             .is_empty()
@@ -757,16 +756,17 @@ async fn losing_parallel_agent_memory_recovers_even_completed_b_as_unknown() {
 }
 
 impl ToolExecutor for BarrierTools {
-    fn specifications(&self) -> Vec<codebase_agent::ToolSpec> {
+    fn specifications(&self) -> Vec<clew::ToolSpec> {
         ["A", "B", "C", "D", "E"]
             .into_iter()
             .map(|name| {
-                codebase_agent::ToolSpec::new(name, "barrier test", serde_json::json!({}))
-                    .with_concurrency(if name == "C" {
-                        codebase_agent::ToolConcurrency::Exclusive
+                clew::ToolSpec::new(name, "barrier test", serde_json::json!({})).with_concurrency(
+                    if name == "C" {
+                        clew::ToolConcurrency::Exclusive
                     } else {
-                        codebase_agent::ToolConcurrency::Shared
-                    })
+                        clew::ToolConcurrency::Shared
+                    },
+                )
             })
             .collect()
     }
@@ -939,7 +939,7 @@ async fn default_checks_declared_exclusive_barrier_without_a_fixed_number() {
 async fn explicit_shared_capacity_alone_refills_workers_instead_of_rejecting_own_batch() {
     let names = ["A", "B", "C"];
     let (tools, mut gates) = Gates::new(&names);
-    let runtime = codebase_agent::ToolExecutionRuntime::new(1);
+    let runtime = clew::ToolExecutionRuntime::new(1);
     let mut agent = Agent::with_tool_executor(
         model(&names),
         tools,
@@ -976,7 +976,7 @@ async fn explicit_shared_capacity_alone_refills_workers_instead_of_rejecting_own
 async fn default_paired_agents_share_cleanup_not_a_parent_exclusive_slot() {
     let (mut tools, mut gates) = Gates::new(&["parent"]);
     tools.exclusive.insert("parent".to_owned());
-    let runtime = codebase_agent::ToolExecutionRuntime::with_capacity(None);
+    let runtime = clew::ToolExecutionRuntime::with_capacity(None);
     let limits = AgentLimits::with_tool_parallel_limit(None, 1024 * 1024).unwrap();
     let mut parent = Agent::with_tool_executor(
         model(&["parent"]),
@@ -992,9 +992,7 @@ async fn default_paired_agents_share_cleanup_not_a_parent_exclusive_slot() {
         for (thread, expected_failure) in [("child", false), ("parent", true)] {
             let mut peer = Agent::with_tool_executor(
                 model(&["check"]),
-                codebase_agent::ScriptedTool::respond_with(ToolResult::success(
-                    "child examined file",
-                )),
+                clew::ScriptedTool::respond_with(ToolResult::success("child examined file")),
                 limits,
                 SessionIdentity::new(thread, "other-session").unwrap(),
             )

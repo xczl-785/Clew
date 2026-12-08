@@ -1,15 +1,15 @@
 //! Application adapters; collaboration ownership lives outside a parent Turn.
 use crate::app_config::AppConfig;
 use crate::model_runtime::{ModelSnapshot, SessionFactory};
-use codebase_agent::collaboration_input::{
+use clew::collaboration_input::{
     CollaborationInbox, CollaborationKind, CollaborationMessage, CollaborationSource,
 };
-use codebase_agent::project_instructions::{
+use clew::project_instructions::{
     FrozenGlobalInstructions, InstructionLoadError, InstructionProvenance, InstructionSnapshot,
 };
-use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
-use codebase_agent::subagents::SubagentRuntime;
-use codebase_agent::{
+use clew::subagent_context::{ForkHistory, SubagentOrigin};
+use clew::subagents::SubagentRuntime;
+use clew::{
     ConversationCatalog, ModelCompactor, ProductionModel, RepositoryBinding, SessionIdentity,
     ToolCallContext, ToolConcurrency, ToolExecutionKind, ToolExecutor, ToolFuture, ToolJob,
     ToolRegistry, ToolResult, ToolSpec, TurnCancellation, TurnInput, TurnInputHandle,
@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 
 mod recovery;
 pub(crate) mod view;
-use codebase_agent::subagent_catalog::{SubagentCatalog, SubagentRecordState};
+use clew::subagent_catalog::{SubagentCatalog, SubagentRecordState};
 use recovery::{ChildTarget, ensure_restorable};
 
 type Children = SubagentRuntime<ProductionModel, ChildTools, ModelCompactor<ProductionModel>>;
@@ -37,10 +37,7 @@ impl CollaborationOwner {
             .filter(|session| session.parent() == parent)
             .map(|session| view::CollaborationView::new(session.clone()))
     }
-    pub fn approval_broker(
-        &self,
-        parent: &str,
-    ) -> Option<codebase_agent::approvals::ApprovalBroker> {
+    pub fn approval_broker(&self, parent: &str) -> Option<clew::approvals::ApprovalBroker> {
         self.session
             .as_ref()
             .filter(|session| session.parent() == parent)
@@ -49,7 +46,7 @@ impl CollaborationOwner {
     /// Rebuilt parent sessions cannot leave children running with older, broader grants.
     pub async fn retain_permissions(
         &mut self,
-        permissions: Option<&codebase_agent::permissions::EffectivePermissions>,
+        permissions: Option<&clew::permissions::EffectivePermissions>,
     ) {
         let changed = self.session.as_ref().is_some_and(|session| {
             session.factory.lock().unwrap().parent_permissions() != permissions
@@ -140,7 +137,7 @@ pub(crate) struct SubagentTools<T> {
     model: ModelSnapshot,
     settings: AppConfig,
     accounts_root: std::path::PathBuf,
-    desktop_display: Option<codebase_agent::desktop_display::DesktopDisplay>,
+    desktop_display: Option<clew::desktop_display::DesktopDisplay>,
 }
 impl<T> SubagentTools<T> {
     pub fn new(
@@ -161,7 +158,7 @@ impl<T> SubagentTools<T> {
     }
     pub fn with_desktop_display(
         mut self,
-        display: Option<codebase_agent::desktop_display::DesktopDisplay>,
+        display: Option<clew::desktop_display::DesktopDisplay>,
     ) -> Self {
         self.desktop_display = display;
         self
@@ -256,7 +253,7 @@ fn instruction_truncation_metadata(tools: &impl ToolExecutor) -> Option<serde_js
     }
     (!sources.is_empty() || omitted_sources > 0).then(|| {
         json!({
-            "project_budget_bytes": codebase_agent::project_instructions::PROJECT_INSTRUCTION_BYTES,
+            "project_budget_bytes": clew::project_instructions::PROJECT_INSTRUCTION_BYTES,
             "sources": sources,
             "omitted_sources": omitted_sources,
         })
@@ -361,7 +358,7 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         self.repository_tools.prepare_tool_catalog(cancellation)
     }
 
-    fn mcp_runtime_view(&self) -> Option<codebase_agent::mcp::McpRuntimeView> {
+    fn mcp_runtime_view(&self) -> Option<clew::mcp::McpRuntimeView> {
         self.repository_tools.mcp_runtime_view()
     }
 
@@ -379,12 +376,10 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         self.repository_tools.shutdown_tool_catalog()
     }
 
-    fn approval_session(&self) -> Option<&codebase_agent::approvals::ApprovalSession> {
+    fn approval_session(&self) -> Option<&clew::approvals::ApprovalSession> {
         self.repository_tools.approval_session()
     }
-    fn effective_permissions_snapshot(
-        &self,
-    ) -> Option<codebase_agent::permissions::EffectivePermissions> {
+    fn effective_permissions_snapshot(&self) -> Option<clew::permissions::EffectivePermissions> {
         self.repository_tools.effective_permissions_snapshot()
     }
     fn prepare_authorization(
@@ -393,15 +388,15 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         args: &str,
         context: &ToolCallContext<'_>,
         cancellation: TurnCancellation,
-    ) -> Option<codebase_agent::ToolAuthorizationFuture> {
+    ) -> Option<clew::ToolAuthorizationFuture> {
         // This typed presentation request has no command, sandbox or scope
         // arguments. Validate it in its own handler rather than interpreting
         // invalid model fields as a request for additional privileges.
         if matches!(
             name,
-            codebase_agent::desktop_display::NAME
-                | codebase_agent::desktop_display::BROWSER_NAME
-                | codebase_agent::desktop_display::WORKSPACE_NAME
+            clew::desktop_display::NAME
+                | clew::desktop_display::BROWSER_NAME
+                | clew::desktop_display::WORKSPACE_NAME
         ) {
             return None;
         }
@@ -413,8 +408,8 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         name: &str,
         args: &str,
         context: Option<&ToolCallContext<'_>>,
-        authorization: &codebase_agent::approvals::Authorization,
-    ) -> Option<codebase_agent::ManagedToolJob> {
+        authorization: &clew::approvals::Authorization,
+    ) -> Option<clew::ManagedToolJob> {
         self.repository_tools
             .prepare_authorized_managed(name, args, context, authorization)
     }
@@ -423,13 +418,13 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         name: &str,
         args: &str,
         context: ToolCallContext<'_>,
-        authorization: &codebase_agent::approvals::Authorization,
+        authorization: &clew::approvals::Authorization,
     ) -> ToolJob {
         self.repository_tools
             .prepare_authorized_in_context(name, args, context, authorization)
     }
 
-    fn effective_permissions(&self) -> Option<&codebase_agent::permissions::EffectivePermissions> {
+    fn effective_permissions(&self) -> Option<&clew::permissions::EffectivePermissions> {
         self.repository_tools.effective_permissions()
     }
     fn permission_context(&self) -> Option<String> {
@@ -449,10 +444,10 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         name: &str,
         args: &str,
         context: Option<&ToolCallContext<'_>>,
-    ) -> Option<codebase_agent::ManagedToolJob> {
+    ) -> Option<clew::ManagedToolJob> {
         self.repository_tools.prepare_managed(name, args, context)
     }
-    fn skills_session(&self) -> Option<codebase_agent::skills::SkillsSession> {
+    fn skills_session(&self) -> Option<clew::skills::SkillsSession> {
         self.repository_tools.skills_session()
     }
     fn execution_kind(&self, tool_name: &str) -> ToolExecutionKind {
@@ -460,9 +455,9 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         // authorization rejection, never a repo Worker or a second approval.
         if matches!(
             tool_name,
-            codebase_agent::desktop_display::NAME
-                | codebase_agent::desktop_display::BROWSER_NAME
-                | codebase_agent::desktop_display::WORKSPACE_NAME
+            clew::desktop_display::NAME
+                | clew::desktop_display::BROWSER_NAME
+                | clew::desktop_display::WORKSPACE_NAME
         ) && self.desktop_display.is_some()
         {
             return ToolExecutionKind::Coordination;
@@ -501,9 +496,7 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         specs.push(control_spec("close_agent", "Close a direct child by ID or task_name. Rejects further input, stops its driver and releases its resident slot after cleanup; preserves history. Returns after driver cleanup, not proof remote requests or underlying tool work stopped. Cancelling this wait does not undo an accepted close. Create a new child for later collaboration."));
         specs
     }
-    fn command_activity_handle(
-        &self,
-    ) -> Option<codebase_agent::command_activity::CommandActivityHandle> {
+    fn command_activity_handle(&self) -> Option<clew::command_activity::CommandActivityHandle> {
         self.repository_tools.command_activity_handle()
     }
     fn repository_binding(&self) -> Option<&RepositoryBinding> {
@@ -548,19 +541,19 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         if self.session.closed.load(Ordering::SeqCst) {
             return ready(failed("SubagentSessionClosed"));
         }
-        if name == codebase_agent::desktop_display::WORKSPACE_NAME {
+        if name == clew::desktop_display::WORKSPACE_NAME {
             return self.desktop_display.as_ref().map_or_else(
                 || ready(failed("DesktopWorkspaceUnavailable")),
                 |display| display.prepare_workspace(arguments, &context, cancellation),
             );
         }
-        if name == codebase_agent::desktop_display::BROWSER_NAME {
+        if name == clew::desktop_display::BROWSER_NAME {
             return self.desktop_display.as_ref().map_or_else(
                 || ready(failed("DesktopBrowserUnavailable")),
                 |display| display.prepare_browser(arguments, &context, cancellation),
             );
         }
-        if name == codebase_agent::desktop_display::NAME {
+        if name == clew::desktop_display::NAME {
             return self.desktop_display.as_ref().map_or_else(
                 || ready(failed("DesktopDisplayUnavailable")),
                 |display| {
@@ -747,7 +740,7 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
                         }
                         ToolResult::success(output.to_string())
                     }
-                    Err(codebase_agent::subagents::SubagentMessageError::CapacityReached) => {
+                    Err(clew::subagents::SubagentMessageError::CapacityReached) => {
                         failed("SubagentCapacityReached")
                     }
                     Err(error) => failed(&format!("{error:?}")),
@@ -890,18 +883,18 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
                     }
                     ToolResult::success(output.to_string())
                 }
-                Err(codebase_agent::subagents::SubagentCreationError::Preparation(_))
+                Err(clew::subagents::SubagentCreationError::Preparation(_))
                     if cancellation.is_cancelled() =>
                 {
                     failed("CreationCancelled")
                 }
-                Err(codebase_agent::subagents::SubagentCreationError::Preparation(_))
+                Err(clew::subagents::SubagentCreationError::Preparation(_))
                     if session.closed.load(Ordering::SeqCst) =>
                 {
                     failed("SubagentSessionClosed")
                 }
                 Err(error) => {
-                    use codebase_agent::subagents::SubagentCreationError::*;
+                    use clew::subagents::SubagentCreationError::*;
                     failed(match error {
                         CapacityReached => "SubagentCapacityReached",
                         ResidentsPinned => "SubagentResidentsPinned",
@@ -919,12 +912,10 @@ impl ToolExecutor for ChildTools {
         self.repository_tools.idle_child_unload_check()
     }
 
-    fn approval_session(&self) -> Option<&codebase_agent::approvals::ApprovalSession> {
+    fn approval_session(&self) -> Option<&clew::approvals::ApprovalSession> {
         self.repository_tools.approval_session()
     }
-    fn effective_permissions_snapshot(
-        &self,
-    ) -> Option<codebase_agent::permissions::EffectivePermissions> {
+    fn effective_permissions_snapshot(&self) -> Option<clew::permissions::EffectivePermissions> {
         self.repository_tools.effective_permissions_snapshot()
     }
     fn prepare_authorization(
@@ -933,7 +924,7 @@ impl ToolExecutor for ChildTools {
         args: &str,
         context: &ToolCallContext<'_>,
         cancellation: TurnCancellation,
-    ) -> Option<codebase_agent::ToolAuthorizationFuture> {
+    ) -> Option<clew::ToolAuthorizationFuture> {
         self.repository_tools
             .prepare_authorization(name, args, context, cancellation)
     }
@@ -942,8 +933,8 @@ impl ToolExecutor for ChildTools {
         name: &str,
         args: &str,
         context: Option<&ToolCallContext<'_>>,
-        authorization: &codebase_agent::approvals::Authorization,
-    ) -> Option<codebase_agent::ManagedToolJob> {
+        authorization: &clew::approvals::Authorization,
+    ) -> Option<clew::ManagedToolJob> {
         self.repository_tools
             .prepare_authorized_managed(name, args, context, authorization)
     }
@@ -952,13 +943,13 @@ impl ToolExecutor for ChildTools {
         name: &str,
         args: &str,
         context: ToolCallContext<'_>,
-        authorization: &codebase_agent::approvals::Authorization,
+        authorization: &clew::approvals::Authorization,
     ) -> ToolJob {
         self.repository_tools
             .prepare_authorized_in_context(name, args, context, authorization)
     }
 
-    fn effective_permissions(&self) -> Option<&codebase_agent::permissions::EffectivePermissions> {
+    fn effective_permissions(&self) -> Option<&clew::permissions::EffectivePermissions> {
         self.repository_tools.effective_permissions()
     }
     fn permission_context(&self) -> Option<String> {
@@ -978,10 +969,10 @@ impl ToolExecutor for ChildTools {
         name: &str,
         args: &str,
         context: Option<&ToolCallContext<'_>>,
-    ) -> Option<codebase_agent::ManagedToolJob> {
+    ) -> Option<clew::ManagedToolJob> {
         self.repository_tools.prepare_managed(name, args, context)
     }
-    fn skills_session(&self) -> Option<codebase_agent::skills::SkillsSession> {
+    fn skills_session(&self) -> Option<clew::skills::SkillsSession> {
         self.repository_tools.skills_session()
     }
     fn specifications(&self) -> Vec<ToolSpec> {
@@ -990,9 +981,7 @@ impl ToolExecutor for ChildTools {
         specs.push(wait_spec());
         specs
     }
-    fn command_activity_handle(
-        &self,
-    ) -> Option<codebase_agent::command_activity::CommandActivityHandle> {
+    fn command_activity_handle(&self) -> Option<clew::command_activity::CommandActivityHandle> {
         self.repository_tools.command_activity_handle()
     }
     fn repository_binding(&self) -> Option<&RepositoryBinding> {
@@ -1073,7 +1062,7 @@ mod coding_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use codebase_agent::{
+    use clew::{
         Agent, AgentLimits, HistoryEntry, JsonlThreadStore, ModelResponse, ProviderCallId,
         ToolCallIntent,
     };
@@ -1096,7 +1085,7 @@ mod tests {
             RepositoryBinding,
             ConversationCatalog,
             Arc<SubagentSession>,
-            codebase_agent::ToolExecutionRuntime,
+            clew::ToolExecutionRuntime,
         ) {
             let repository = RepositoryBinding::new(self.0.join("repo")).unwrap();
             let catalog =
@@ -1196,7 +1185,7 @@ mod tests {
 
     #[test]
     fn children_refresh_the_authorized_global_source_without_waiting_for_parent() {
-        use codebase_agent::project_instructions::GlobalInstructionSource;
+        use clew::project_instructions::GlobalInstructionSource;
         let fixture = Fixture::new();
         let (settings, snapshot, repository, catalog, _, runtime) =
             fixture.setup("127.0.0.1:9".parse().unwrap(), 2);
@@ -1332,12 +1321,12 @@ mod tests {
         assert!(waiting.await.content().contains("mailbox"));
     }
     struct WaitObserved(Arc<tokio::sync::Notify>);
-    impl codebase_agent::RunObserver for WaitObserved {
+    impl clew::RunObserver for WaitObserved {
         fn observe(
             &mut self,
-            event: &codebase_agent::RunObservation,
-        ) -> Result<(), codebase_agent::ObservationDeliveryError> {
-            if matches!(event,codebase_agent::RunObservation::ToolInvocation{tool_name,..} if tool_name=="wait_agent")
+            event: &clew::RunObservation,
+        ) -> Result<(), clew::ObservationDeliveryError> {
+            if matches!(event,clew::RunObservation::ToolInvocation{tool_name,..} if tool_name=="wait_agent")
             {
                 self.0.notify_one();
             }
@@ -1615,7 +1604,7 @@ mod tests {
             fixture.setup(listener.local_addr().unwrap(), 1);
         unused.shutdown().await;
         // Both parent and children share precisely one real worker slot.
-        let shared = codebase_agent::ToolExecutionRuntime::new(1);
+        let shared = clew::ToolExecutionRuntime::new(1);
         let factory =
             SessionFactory::new(repository.clone(), settings.clone(), shared.clone(), false);
         let session = SubagentSession::new("parent".into(), factory, catalog.clone());

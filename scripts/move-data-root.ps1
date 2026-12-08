@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Preview or move retained application data from the old Windows root to ~/.cba.
+Preview or move retained application data from the old Windows root to ~/.clew.
 .DESCRIPTION
 Only the named settings, conversations, logs, skills and instructions are moved.
 Non-model config fields are copied; model access stays at the old location for reset.
@@ -19,11 +19,11 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'storage-maintenance-common.ps1')
 if (-not $SourceRoot) {
     if (-not $env:LOCALAPPDATA) { throw 'LOCALAPPDATA is unavailable; specify -SourceRoot.' }
-    $SourceRoot = Join-Path $env:LOCALAPPDATA 'CodebaseAgent'
+    $SourceRoot = Join-Path $env:LOCALAPPDATA 'Clew'
 }
 if (-not $DestinationRoot) {
     if (-not $env:USERPROFILE) { throw 'USERPROFILE is unavailable; specify -DestinationRoot.' }
-    $DestinationRoot = Join-Path $env:USERPROFILE '.cba'
+    $DestinationRoot = Join-Path $env:USERPROFILE '.clew'
 }
 $source = Get-StorageAbsolutePath $SourceRoot
 $destination = Get-StorageAbsolutePath $DestinationRoot

@@ -1,8 +1,8 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use codebase_agent::world_state::{WorldStateSectionId, WorldStateUpdate};
-use codebase_agent::{
+use clew::world_state::{WorldStateSectionId, WorldStateUpdate};
+use clew::{
     Agent, AgentLimits, HistoryEntry, JsonlThreadStore, Model, ModelError, ModelErrorKind,
     ModelRequest, ModelRequestTiming, ModelResponse, ModelRetryPolicy, RepositoryBinding,
     RestoredConversationEntry, SessionIdentity, ToolExecutor, TurnError,
@@ -13,7 +13,7 @@ use support::ScriptedModel;
 
 struct MutableHost(Arc<Mutex<Option<String>>>);
 impl ToolExecutor for MutableHost {
-    fn prepare(&mut self, _: &str, _: &str) -> codebase_agent::ToolJob {
+    fn prepare(&mut self, _: &str, _: &str) -> clew::ToolJob {
         panic!("no tools in this scenario")
     }
     fn permission_context(&self) -> Option<String> {
@@ -26,9 +26,9 @@ async fn changing_host_state_preserves_fixed_instructions_and_prior_history() {
     let state = Arc::new(Mutex::new(Some("NETWORK_DENIED_TEST".to_owned())));
     let mut agent = Agent::with_tool_executor(
         ScriptedModel::from_responses([
-            codebase_agent::ModelResponse::final_text("first"),
-            codebase_agent::ModelResponse::final_text("second"),
-            codebase_agent::ModelResponse::final_text("third"),
+            clew::ModelResponse::final_text("first"),
+            clew::ModelResponse::final_text("second"),
+            clew::ModelResponse::final_text("third"),
         ]),
         MutableHost(state.clone()),
         AgentLimits::new(1, 1024 * 1024).unwrap(),

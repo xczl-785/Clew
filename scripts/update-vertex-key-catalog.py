@@ -109,7 +109,7 @@ def main():
             raw = (args.source_dir / (parsed.path.rsplit("/", 1)[-1] + ".html")).read_bytes()
         else:
             # Public documentation only. No Key/header/token/environment credentials.
-            request = urllib.request.Request(url, headers={"User-Agent": "CBA-public-catalog-maintenance/1"})
+            request = urllib.request.Request(url, headers={"User-Agent": "Clew-public-catalog-maintenance/1"})
             with urllib.request.urlopen(request, timeout=30) as response:
                 if urllib.parse.urlparse(response.url).netloc != "docs.cloud.google.com":
                     raise ValueError("Unexpected documentation redirect")

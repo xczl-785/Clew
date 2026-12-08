@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, Model, ModelError, ModelRequest, ModelRequestTiming, ModelResponse,
     ObservationDeliveryError, ProviderCallId, RunObservation, RunObserver, ScriptedTool,
     SessionIdentity, ToolCallIntent, ToolResult, TraceEvent,
@@ -162,7 +162,7 @@ async fn local_tool_details_are_observed_without_entering_the_core_trace() {
 #[tokio::test]
 async fn accepted_batch_details_precede_skipped_tools_and_are_published_once() {
     struct CancelOnDetails {
-        cancellation: codebase_agent::TurnCancellation,
+        cancellation: clew::TurnCancellation,
         observed: RecordingObserver,
     }
     impl RunObserver for CancelOnDetails {
@@ -177,7 +177,7 @@ async fn accepted_batch_details_precede_skipped_tools_and_are_published_once() {
             Ok(())
         }
     }
-    let cancellation = codebase_agent::TurnCancellation::new();
+    let cancellation = clew::TurnCancellation::new();
     let observed = RecordingObserver::default();
     let events = observed.0.clone();
     let model = DeterministicModel(VecDeque::from([ModelResponse::tool_calls([
@@ -199,7 +199,7 @@ async fn accepted_batch_details_precede_skipped_tools_and_are_published_once() {
         agent
             .run_turn_with_cancellation("question", &cancellation)
             .await,
-        Err(codebase_agent::TurnError::Cancelled)
+        Err(clew::TurnError::Cancelled)
     ));
     let events = events.lock().unwrap();
     let details = events

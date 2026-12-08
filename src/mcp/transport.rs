@@ -82,7 +82,7 @@ type ServerMessage = JsonRpcMessage<ServerMethod, Value, ServerMethod>;
 
 fn quiet() -> tracing::Dispatch {
     // Do not attach library-level spans/events containing URLs or remote data,
-    // even when CBA trace logging is in diagnostic mode.
+    // even when Clew trace logging is in diagnostic mode.
     tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default())
 }
 

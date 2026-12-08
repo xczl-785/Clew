@@ -4,7 +4,7 @@
 #[allow(dead_code)]
 mod http;
 
-use codebase_agent::app_server_client::{
+use clew::app_server_client::{
     Client,
     wire::{Command, Frame, HumanDecision, VERSION},
 };
@@ -359,7 +359,7 @@ struct Case(PathBuf);
 impl Case {
     fn new(wire: Wire, model: &Server, mcp: &Server) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let base = std::env::var_os("CBA_MCP_IMAGE_QA_TMPDIR")
+        let base = std::env::var_os("CLEW_MCP_IMAGE_QA_TMPDIR")
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
         assert!(base.is_absolute());
@@ -372,11 +372,11 @@ impl Case {
                 .as_nanos(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        for dir in ["home/.cba", "repo", "temp"] {
+        for dir in ["home/.clew", "repo", "temp"] {
             fs::create_dir_all(root.join(dir)).unwrap();
         }
         let root = root.canonicalize().unwrap();
-        fs::write(root.join("home/.cba/config.json"), json!({
+        fs::write(root.join("home/.clew/config.json"), json!({
             "permissions":{"mode":"ask","network":"allow","include_temp":false},
             "mcp":{"servers":{"fixture":{
                 "enabled":true,"transport":"streamable_http","url":mcp.url("/mcp"),"enabled_tools":["lookup"]
@@ -398,14 +398,14 @@ impl Case {
     }
 
     fn process(&self, resume: Option<&str>) -> Process {
-        let mut cmd = Process::new(env!("CARGO_BIN_EXE_codebase-agent"));
+        let mut cmd = Process::new(env!("CARGO_BIN_EXE_clew"));
         let (home, temp, repo) = (
             self.0.join("home"),
             self.0.join("temp"),
             self.0.join("repo"),
         );
         cmd.env_clear()
-            .env("CODEBASE_AGENT_LANG", "en")
+            .env("CLEW_LANG", "en")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env(
                 "GIT_CONFIG_GLOBAL",
@@ -451,7 +451,7 @@ impl Case {
 
     fn log(&self, thread: &str) -> Vec<Value> {
         let name = format!("{thread}.jsonl");
-        let paths: Vec<_> = fs::read_dir(self.0.join("home/.cba/threads"))
+        let paths: Vec<_> = fs::read_dir(self.0.join("home/.clew/threads"))
             .unwrap()
             .flatten()
             .map(|entry| entry.path().join(&name))

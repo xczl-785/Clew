@@ -66,7 +66,7 @@ try {
       ackSecond: () => acceptSecondSteer?.({ accepted: true }),
       rejectThird: () => rejectThirdSteer?.(new Error("steer_rejected")),
     };
-    window.cba = {
+    window.clew = {
       projects: async () => [project],
       readUI: async () => ({ theme: "light", drafts: {} }),
       saveUI: async () => {},
@@ -525,7 +525,7 @@ try {
   await dialog.getByText("Finished fixture audit", { exact: true }).waitFor();
   await dialog.locator(".message-activity summary").click();
   await dialog.getByText("调用参数", { exact: true }).waitFor();
-  const out = process.env.CBA_RENDERER_OUTPUT;
+  const out = process.env.CLEW_RENDERER_OUTPUT;
   if (out) {
     await mkdir(out, { recursive: true });
     await page.screenshot({ path: out + "/b-child-live.png" });

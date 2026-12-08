@@ -33,7 +33,7 @@ fn closed_turn_retry_cannot_overtake_an_earlier_queued_compact() {
     let mut ui = state();
     ui.begin_turn("first".into());
     ui.delivery.pending_inputs.enqueue_compact();
-    let handle = codebase_agent::TurnInputHandle::default();
+    let handle = clew::TurnInputHandle::default();
     ui.submit_steer(&handle.clone().into(), "closing input".into());
     let pending = ui.delivery.pending_inputs.pending()[0].input.clone();
     assert!(ui.next_queued_request().is_none());
@@ -88,7 +88,7 @@ fn compact_success_continues_queue_failure_preserves_it_and_cancel_restores_draf
         ui.delivery.pending_inputs.enqueue("later".into()).unwrap();
         ui.input = "draft".to_owned().into();
         match outcome {
-            0 => ui.finish_compaction(Ok(codebase_agent::CompactionOutcome::NothingToCompact)),
+            0 => ui.finish_compaction(Ok(clew::CompactionOutcome::NothingToCompact)),
             1 => ui.finish_compaction(Err(TurnError::Cancelled)),
             _ => ui.finish_compaction(Err(TurnError::SessionUnavailableAfterPersistenceFailure)),
         }
@@ -123,12 +123,12 @@ fn compact_rejection_preserves_identity_editor_and_does_not_repeat_late_rejectio
     ui.delivery
         .drafts
         .insert(input.id().to_owned(), "editor copy".to_owned().into());
-    let handle = codebase_agent::TurnInputHandle::default();
+    let handle = clew::TurnInputHandle::default();
     for _ in 0..2 {
         ui.resolve_steer_rejection(
             &handle.clone().into(),
             &input,
-            codebase_agent::SteerError::ActiveTurnNotSteerable {
+            clew::SteerError::ActiveTurnNotSteerable {
                 task_kind: TaskKind::Compact,
             },
         );
@@ -205,18 +205,18 @@ fn restored_compact_without_human_or_assistant_messages_keeps_activity_and_termi
 #[tokio::test]
 async fn compact_entry_rejects_late_ordinary_receipts_without_fabricating_messages() {
     struct Reply;
-    impl codebase_agent::Model for Reply {
+    impl clew::Model for Reply {
         async fn sample(
             &mut self,
-            _: codebase_agent::ModelRequest,
-        ) -> Result<codebase_agent::ModelResponse, codebase_agent::ModelError> {
-            Ok(codebase_agent::ModelResponse::final_text("answer"))
+            _: clew::ModelRequest,
+        ) -> Result<clew::ModelResponse, clew::ModelError> {
+            Ok(clew::ModelResponse::final_text("answer"))
         }
     }
     let mut agent = Agent::new(
         Reply,
-        codebase_agent::AgentLimits::new(1, 100_000).unwrap(),
-        codebase_agent::SessionIdentity::new("thread", "session").unwrap(),
+        clew::AgentLimits::new(1, 100_000).unwrap(),
+        clew::SessionIdentity::new("thread", "session").unwrap(),
     );
     agent.run_turn("question").await.unwrap();
     let step_record = agent
@@ -323,8 +323,8 @@ fn busy_literal_inputs_still_submit_and_safe_commands_stay_local() {
     }
 }
 
-fn selected_skill(path: &str) -> codebase_agent::skills::SkillSelection {
-    codebase_agent::skills::SkillSelection {
+fn selected_skill(path: &str) -> clew::skills::SkillSelection {
+    clew::skills::SkillSelection {
         id: std::path::PathBuf::from(path),
         name: "chosen".into(),
         description: "method".into(),
@@ -664,7 +664,7 @@ fn recovered_multi_message_turn_has_one_completed_activity_group() {
         context: None,
         conversation: vec![
             RestoredConversationEntry::TurnStarted {
-                task_kind: codebase_agent::TaskKind::Regular,
+                task_kind: clew::TaskKind::Regular,
                 session_id: "old".into(),
                 turn_id: 7,
             },

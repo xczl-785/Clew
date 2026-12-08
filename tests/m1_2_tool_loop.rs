@@ -1,4 +1,4 @@
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, HistoryEntry, ModelResponse, ProviderCallId, ScriptedTool, SessionIdentity,
     ToolCallIntent, ToolOutcome, ToolResult, TraceEvent,
 };
@@ -58,7 +58,7 @@ async fn agent_records_call_before_output_and_samples_again() {
             .collect::<Vec<_>>(),
         [
             TraceEvent::TurnStarted {
-                task_kind: codebase_agent::TaskKind::Regular
+                task_kind: clew::TaskKind::Regular
             },
             TraceEvent::ModelRequested { history_len: 1 },
             TraceEvent::ModelReturnedToolCalls { count: 1 },
@@ -70,7 +70,7 @@ async fn agent_records_call_before_output_and_samples_again() {
             TraceEvent::ToolQueued {
                 call_id,
                 batch_position: 1,
-                concurrency: codebase_agent::ToolConcurrency::Shared,
+                concurrency: clew::ToolConcurrency::Shared,
                 parallel_limit: Some(1),
                 execution_capacity: None,
             },

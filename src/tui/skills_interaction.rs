@@ -1,7 +1,7 @@
 //! Local discovery controls. Selection is an input intent, never proof of a body read.
 use super::*;
-use codebase_agent::ToolExecutionRuntime;
-use codebase_agent::skills::{SkillError, SkillRefreshOutcome, SkillSelection};
+use clew::ToolExecutionRuntime;
+use clew::skills::{SkillError, SkillRefreshOutcome, SkillSelection};
 use std::{future::Future, pin::Pin};
 
 type RefreshFuture = Pin<Box<dyn Future<Output = Result<SkillRefreshOutcome, SkillError>> + Send>>;
@@ -438,7 +438,7 @@ impl TuiState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use codebase_agent::skills::SkillsSession;
+    use clew::skills::SkillsSession;
 
     fn composer_fixture() -> (TuiState, std::path::PathBuf) {
         let root = std::env::temp_dir().join(crate::new_runtime_id("skill-composer"));
@@ -449,9 +449,9 @@ mod tests {
         )
         .unwrap();
         let session = SkillsSession::new(
-            vec![codebase_agent::skills::SkillRoot {
+            vec![clew::skills::SkillRoot {
                 path: root.clone(),
-                source: codebase_agent::skills::SkillSource::Extra,
+                source: clew::skills::SkillSource::Extra,
             }],
             vec![],
             Default::default(),
@@ -499,7 +499,7 @@ mod tests {
         let (mut state, root) = composer_fixture();
         let old = state.skills.as_ref().unwrap();
         state.skills = Some(SkillsSession::new(old.roots(), vec![], Default::default()).unwrap());
-        state.bind_skill_refresh(codebase_agent::ToolExecutionRuntime::new(1));
+        state.bind_skill_refresh(clew::ToolExecutionRuntime::new(1));
         state.delivery.steering_enabled = true;
         state.delivery.queue_ready = true;
         let input = state
@@ -535,16 +535,16 @@ mod tests {
         let mut state = TuiState::new(super::super::tests::metadata());
         state.skills = Some(
             SkillsSession::new(
-                vec![codebase_agent::skills::SkillRoot {
+                vec![clew::skills::SkillRoot {
                     path: root,
-                    source: codebase_agent::skills::SkillSource::Extra,
+                    source: clew::skills::SkillSource::Extra,
                 }],
                 vec![],
                 Default::default(),
             )
             .unwrap(),
         );
-        state.bind_skill_refresh(codebase_agent::ToolExecutionRuntime::new(1));
+        state.bind_skill_refresh(clew::ToolExecutionRuntime::new(1));
         state.service_skill_refresh();
         assert!(state.skill_initialization_pending());
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -571,7 +571,7 @@ mod tests {
     async fn refresh_polls_in_background_and_only_announces_an_accepted_result() {
         let (mut state, root) = composer_fixture();
         state.locale = LocaleSnapshot::new("en").unwrap();
-        state.bind_skill_refresh(codebase_agent::ToolExecutionRuntime::new(1));
+        state.bind_skill_refresh(clew::ToolExecutionRuntime::new(1));
         state.skills_command("/skills manage", None);
         std::fs::create_dir_all(root.join("new")).unwrap();
         std::fs::write(
@@ -620,7 +620,7 @@ mod tests {
     #[tokio::test]
     async fn running_turn_queues_refresh_without_starting_a_ui_scan() {
         let (mut state, root) = composer_fixture();
-        let runtime = codebase_agent::ToolExecutionRuntime::new(1);
+        let runtime = clew::ToolExecutionRuntime::new(1);
         state.bind_skill_refresh(runtime.clone());
         state.running = true;
         state.skills_command("/skills refresh", None);
@@ -642,7 +642,7 @@ mod tests {
     #[tokio::test]
     async fn occupied_runtime_keeps_one_queued_refresh_without_repeated_attempts() {
         let (mut state, root) = composer_fixture();
-        let runtime = codebase_agent::ToolExecutionRuntime::new(1);
+        let runtime = clew::ToolExecutionRuntime::new(1);
         let worker_runtime = runtime.clone();
         let (entered, ready) = tokio::sync::oneshot::channel();
         let (release, wait) = std::sync::mpsc::channel();
@@ -679,7 +679,7 @@ mod tests {
     #[tokio::test]
     async fn rebinding_session_cancels_old_refresh_without_polling_its_result() {
         let (mut state, root) = composer_fixture();
-        state.bind_skill_refresh(codebase_agent::ToolExecutionRuntime::new(1));
+        state.bind_skill_refresh(clew::ToolExecutionRuntime::new(1));
         state.skills_command("/skills refresh", None);
         state.service_skill_refresh();
         let token = state
@@ -689,7 +689,7 @@ mod tests {
             .unwrap()
             .cancellation
             .clone();
-        state.bind_skill_refresh(codebase_agent::ToolExecutionRuntime::new(1));
+        state.bind_skill_refresh(clew::ToolExecutionRuntime::new(1));
         assert!(token.is_cancelled());
         assert!(state.skill_refresh.job.is_none());
         assert!(!state.skill_refresh.force_requested);
@@ -699,7 +699,7 @@ mod tests {
     #[tokio::test]
     async fn incomplete_refresh_waits_for_a_new_revision_or_explicit_force() {
         let (mut state, root) = composer_fixture();
-        state.bind_skill_refresh(codebase_agent::ToolExecutionRuntime::new(1));
+        state.bind_skill_refresh(clew::ToolExecutionRuntime::new(1));
         state.skills_command("/skills manage", None);
         std::fs::remove_dir_all(&root).unwrap();
         state.skills_command("/skills refresh", None);
@@ -1097,9 +1097,9 @@ mod tests {
         )
         .unwrap();
         let session = SkillsSession::new(
-            vec![codebase_agent::skills::SkillRoot {
+            vec![clew::skills::SkillRoot {
                 path: root.clone(),
-                source: codebase_agent::skills::SkillSource::Extra,
+                source: clew::skills::SkillSource::Extra,
             }],
             vec![],
             Default::default(),

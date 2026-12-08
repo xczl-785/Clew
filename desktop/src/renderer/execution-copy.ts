@@ -11,9 +11,9 @@ const copy: Record<string, [string, string]> = {
   审阅工具: ["Review tools", "審閱工具"],
   刷新更改: ["Refresh changes", "重新整理變更"],
   关闭审阅: ["Close review", "關閉審閱"],
-  "整个本地工作树的未提交更改，包括你和 CBA 的改动，不只这一轮。": [
-    "Uncommitted changes across the local worktree, including yours and CBA’s, not just this turn.",
-    "整個本機工作樹的未提交變更，包括你和 CBA 的改動，不只這一輪。",
+  "整个本地工作树的未提交更改，包括你和 Clew 的改动，不只这一轮。": [
+    "Uncommitted changes across the local worktree, including yours and Clew’s, not just this turn.",
+    "整個本機工作樹的未提交變更，包括你和 Clew 的改動，不只這一輪。",
   ],
   整个本地工作树: ["Entire local worktree", "整個本機工作樹"],
   未提交: ["Uncommitted", "未提交"],
@@ -28,9 +28,9 @@ const copy: Record<string, [string, string]> = {
     "開啟現有 Git 工作區，即可查看未提交的變更。",
   ],
   没有未提交的更改: ["No uncommitted changes", "沒有未提交的變更"],
-  "你和 CBA 的本地改动都会显示在这里。": [
-    "Local changes by you and CBA appear here.",
-    "你和 CBA 的本機改動都會顯示在這裡。",
+  "你和 Clew 的本地改动都会显示在这里。": [
+    "Local changes by you and Clew appear here.",
+    "你和 Clew 的本機改動都會顯示在這裡。",
   ],
   "文件太多，清单仅显示一部分。": [
     "Only part of the file list is shown.",
@@ -68,9 +68,9 @@ const copy: Record<string, [string, string]> = {
     "沒有可顯示的文字差異。",
   ],
   文件差异: ["File diff", "檔案差異"],
-  "告诉 CBA 这行有什么问题": [
-    "Tell CBA what to change on this line",
-    "告訴 CBA 這行有什麼問題",
+  "告诉 Clew 这行有什么问题": [
+    "Tell Clew what to change on this line",
+    "告訴 Clew 這行有什麼問題",
   ],
   取消: ["Cancel", "取消"],
   加入对话草稿: ["Add to conversation draft", "加入對話草稿"],

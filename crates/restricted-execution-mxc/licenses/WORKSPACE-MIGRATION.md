@@ -1,6 +1,6 @@
 # Workspace lock migration audit (2026-10-29)
 
-The module now resolves against CodebaseAgent/Cargo.lock. Its former standalone lock is a historical input, not the active lock. The current helper and host inventories were regenerated offline; all referenced license texts and SHA-256 values were verified. Historical exact-version license directories were retained.
+The module now resolves against Clew/Cargo.lock. Its former standalone lock is a historical input, not the active lock. The current helper and host inventories were regenerated offline; all referenced license texts and SHA-256 values were verified. Historical exact-version license directories were retained.
 
 Host closure: 21 packages including the adapter; no MXC backend crates or tracelogging. Helper closure: 101 packages including the adapter; helper-backend explicitly enabled. These Windows metadata closures include build dependencies and workspace feature unification, not a final binary link map.
 

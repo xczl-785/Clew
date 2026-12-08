@@ -467,7 +467,7 @@ export function SettingsPane({
           onClick={close}
         >
           <Icon n="back" size={16} />
-          {tr("返回 CBA Desktop")}
+          {tr("返回 Clew Desktop")}
         </button>
         {browserActivity}
         <h1

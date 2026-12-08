@@ -1,7 +1,7 @@
 //! Library integration only: independent Agents share real repository access and
 //! an execution domain. Production spawn/inheritance is covered separately.
-use codebase_agent::permissions::{EffectivePermissions, PermissionSettings};
-use codebase_agent::{
+use clew::permissions::{EffectivePermissions, PermissionSettings};
+use clew::{
     Agent, AgentLimits, HistoryEntry, InMemoryHistory, Model, ModelError, ModelRequest,
     ModelResponse, ProviderCallId, RepositoryBinding, SessionIdentity, ToolCallIntent,
     ToolExecutionRuntime, ToolRegistry,

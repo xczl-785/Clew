@@ -1,5 +1,5 @@
 // Native Electron from npm run build, staged Rust sidecar and an isolated HOME.
-// From desktop: CBA_QA_TMPDIR=/absolute/disposable node test/e2e/desktop-archives-check.mjs
+// From desktop: CLEW_QA_TMPDIR=/absolute/disposable node test/e2e/desktop-archives-check.mjs
 import {
   openThreadMenu,
   releaseSession,
@@ -23,7 +23,7 @@ import { observeConfirmations } from "./confirmation.mjs";
 import { newFixture, receipt } from "./fixture.mjs";
 
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
-const scratch = process.env.CBA_QA_TMPDIR;
+const scratch = process.env.CLEW_QA_TMPDIR;
 assert(path.isAbsolute(scratch ?? ""));
 const out = path.join(scratch, "archives-evidence");
 await mkdir(out, { recursive: true });
@@ -40,7 +40,7 @@ let acceptDelete = false;
 function data(op, more = {}) {
   return JSON.parse(
     execFileSync(
-      path.join(desktop, "resources/bin/codebase-agent"),
+      path.join(desktop, "resources/bin/clew"),
       ["desktop-data"],
       {
         env: f.env,
@@ -142,7 +142,7 @@ async function saveReleased(text) {
 // Take the shape of a real synthetic Rust transcript, not anyone's history.
 // New files are isolated; archive state itself is written by production Rust.
 async function seedArchives(repo, baseId, prefix, names, newer) {
-  const threads = path.join(f.home, ".cba", "threads");
+  const threads = path.join(f.home, ".clew", "threads");
   let source;
   for (const part of await readdir(threads)) {
     const file = path.join(threads, part, baseId + ".jsonl");
@@ -191,7 +191,7 @@ try {
   await start();
   await by("project-open").click();
   const project = await page.evaluate(
-    async () => (await window.cba.projects())[0],
+    async () => (await window.clew.projects())[0],
   );
   assert.equal(project.path, f.repo);
   const projectId = project.id;

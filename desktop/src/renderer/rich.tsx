@@ -131,7 +131,7 @@ function WebLink({
         title={url}
         onClick={() => {
           error(false);
-          void window.cba.openWebLink(url).catch(() => error(true));
+          void window.clew.openWebLink(url).catch(() => error(true));
         }}
       >
         {children}

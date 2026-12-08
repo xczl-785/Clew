@@ -73,7 +73,7 @@ try {
       };
     };
     let receiver;
-    window.cba = {
+    window.clew = {
       projects: async () => [project],
       catalogRevision: async () => ({ catalog: "stable", project: "stable" }),
       threads: async () => ({

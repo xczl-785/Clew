@@ -1380,7 +1380,7 @@ async fn retained_window_preserves_recent_results_and_avoids_a_fixture_reread() 
     }
     let (_, tools, hot, _) = agent.into_components();
     let wire = read_capture(route, peer);
-    let expect_b = std::env::var_os("CBA_TEST_EXPECT_RETAINED_WINDOW").as_deref()
+    let expect_b = std::env::var_os("CLEW_TEST_EXPECT_RETAINED_WINDOW").as_deref()
         != Some(std::ffi::OsStr::new("0"));
     let rereads = tools
         .calls
@@ -1545,7 +1545,7 @@ async fn compaction_retains_a_contiguous_recent_transcript_across_calls_and_repl
         let wire = read_capture(route, peer);
         let compactor = item_slots(route, &wire[4]);
         let continuation = item_slots(route, &wire[5]);
-        let keep_tail = std::env::var_os("CBA_TEST_CONTROL_CONTIGUOUS_TAIL").is_none();
+        let keep_tail = std::env::var_os("CLEW_TEST_CONTROL_CONTIGUOUS_TAIL").is_none();
         println!(
             "CONTINUOUS {}: requests={} summary_json_B={} resume_json_B={} tool_executions={}",
             if keep_tail { "candidate" } else { "master" },

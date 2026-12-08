@@ -104,12 +104,12 @@ export function useChildCatalog(
     async () => {
       if (!pid || !parent) return { items: [], truncated: false };
       if (sessionId)
-        return (await window.cba.collaborationView(
+        return (await window.clew.collaborationView(
           sessionId,
           parent,
         )) as ChildCatalog;
       return {
-        ...(await window.cba.childAgents(pid, parent)),
+        ...(await window.clew.childAgents(pid, parent)),
         authority: "read_only_snapshot",
       };
     },
@@ -180,13 +180,13 @@ function ChildLog({
     JSON.stringify([pid, parent, sessionId, child.id, before]),
     async () =>
       sessionId
-        ? ((await window.cba.collaborationView(
+        ? ((await window.clew.collaborationView(
             sessionId,
             parent,
             child.id,
             before,
           )) as ChildView)
-        : await window.cba.childHistory(pid, parent, child.id, before, 16),
+        : await window.clew.childHistory(pid, parent, child.id, before, 16),
     !!sessionId && before === undefined,
   );
   const current = res.value?.child ?? child;

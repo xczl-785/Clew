@@ -11,8 +11,8 @@ assert.equal(
   "This evidence verifies the Mac package",
 );
 assert(
-  path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""),
-  "Set an absolute, isolated CBA_QA_TMPDIR before running the fixture",
+  path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""),
+  "Set an absolute, isolated CLEW_QA_TMPDIR before running the fixture",
 );
 const option = (name) => {
   const index = process.argv.indexOf(name);
@@ -38,14 +38,14 @@ let app, page;
 const evidence = [];
 try {
   await mkdir(output, { recursive: true });
-  const configPath = path.join(f.home, ".cba", "config.json");
+  const configPath = path.join(f.home, ".clew", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
   const original = config.models.profiles.qa;
   config.models.services["qa-missing-models"] = {
     ...config.models.services.qa,
     auth: {
       type: "bearer_env",
-      variable: "CBA_QA_STATEMENT_WITHOUT_CREDENTIAL",
+      variable: "CLEW_QA_STATEMENT_WITHOUT_CREDENTIAL",
     },
   };
   config.models.profiles = Object.fromEntries(
@@ -80,7 +80,7 @@ try {
   }
   if (noDefault) delete config.models.default_profile;
   else config.models.default_profile = mixed ? "qa" : "missing-001";
-  assert.equal(f.env.CBA_QA_STATEMENT_WITHOUT_CREDENTIAL, undefined);
+  assert.equal(f.env.CLEW_QA_STATEMENT_WITHOUT_CREDENTIAL, undefined);
   await writeFile(configPath, JSON.stringify(config));
   app = await _electron.launch({
     executablePath: exe,

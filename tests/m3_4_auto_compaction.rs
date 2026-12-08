@@ -3,7 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, CompactionError, CompactionFailureReason, Compactor, HistoryEntry,
     JsonlThreadStore, ModelCompactor, ModelRequest, ModelResponse, ProviderCallId,
     RepositoryBinding, ScriptedTool, SessionIdentity, ToolCallIntent, ToolResult, TraceEvent,
@@ -11,7 +11,7 @@ use codebase_agent::{
 };
 
 mod support;
-use codebase_agent::{
+use clew::{
     Model, ModelError, ModelErrorKind, ModelRequestTiming, ModelRetryPolicy, TurnCancellation,
 };
 use std::sync::{
@@ -218,7 +218,7 @@ async fn cancellation_during_compaction_backoff_or_second_attempt_stops_retry() 
 
 #[tokio::test(start_paused = true)]
 async fn transient_compaction_requests_retry_without_replaying_tools_or_checkpoint() {
-    use codebase_agent::{ModelError, ModelErrorKind, ModelRequestTiming, ModelRetryPolicy};
+    use clew::{ModelError, ModelErrorKind, ModelRequestTiming, ModelRetryPolicy};
     use std::time::Duration;
 
     let case = TemporaryCase::new("retry-success");
@@ -343,12 +343,12 @@ async fn cancellation_during_candidate_validation_prevents_checkpoint_commit() {
 
 struct CancelAfterCheckpoint(TurnCancellation);
 
-impl codebase_agent::RunObserver for CancelAfterCheckpoint {
+impl clew::RunObserver for CancelAfterCheckpoint {
     fn observe(
         &mut self,
-        observation: &codebase_agent::RunObservation,
-    ) -> Result<(), codebase_agent::ObservationDeliveryError> {
-        if matches!(observation, codebase_agent::RunObservation::Trace(record) if matches!(record.event(), TraceEvent::CompactionSucceeded { .. }))
+        observation: &clew::RunObservation,
+    ) -> Result<(), clew::ObservationDeliveryError> {
+        if matches!(observation, clew::RunObservation::Trace(record) if matches!(record.event(), TraceEvent::CompactionSucceeded { .. }))
         {
             self.0.cancel();
         }
@@ -403,10 +403,8 @@ impl TemporaryCase {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "codebase-agent-m3-4-{name}-{}-{unique}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("clew-m3-4-{name}-{}-{unique}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         Self { root }
     }

@@ -173,7 +173,7 @@ pub fn revision(
         Err(e) => return Err(ioe(e).into()),
     };
     let mut h = ring::digest::Context::new(&ring::digest::SHA256);
-    h.update(b"cba-desktop-catalog-revision-v1");
+    h.update(b"clew-desktop-catalog-revision-v1");
     let Some(threads) = (if app_is_present {
         threads_root(root)?
     } else {
@@ -225,7 +225,7 @@ pub fn revision(
                 return Err(Error::InvalidConversationPath.into());
             }
             let mut one = ring::digest::Context::new(&ring::digest::SHA256);
-            one.update(b"cba-desktop-project-revision-v1");
+            one.update(b"clew-desktop-project-revision-v1");
             hash_directory(&mut one, &key, &meta)?;
             Some(finish(one))
         } else {

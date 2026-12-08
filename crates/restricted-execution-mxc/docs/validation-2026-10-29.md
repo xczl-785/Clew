@@ -1,6 +1,6 @@
 # 复用修正验证记录
 
-> 历史资料：本文保留独立剥离阶段的方案、路径与验证语境；其中“当前”“下一步”不是内置 crate 的活动状态。当前结构与构建见[模块 README](../README.md)，当前工作只看[CBA STATUS](../../../docs/STATUS.md)。历史测试数字和旧产物路径不改写成迁移后的新验证事实。
+> 历史资料：本文保留独立剥离阶段的方案、路径与验证语境；其中“当前”“下一步”不是内置 crate 的活动状态。当前结构与构建见[模块 README](../README.md)，当前工作只看[Clew STATUS](../../../docs/STATUS.md)。历史测试数字和旧产物路径不改写成迁移后的新验证事实。
 
 2026-10-29。对应[忠实度修正计划](extraction-fidelity-review.md)。生产行为变更面仅为 launcher 采用 Codex 来源的属性组件；Job 只有解释注释，执行生命周期、控制帧、helper、请求策略、依赖与锁文件未改。新增测试独立于摘取文件。
 
@@ -14,7 +14,7 @@
 - 新构建 `local/stage-reuse-verified` 核对 700 个文件哈希；`verify-deployment.ps1 -Offline` 使用包内 helper 的实际 smoke 通过，包含参数、业务 exit 1、双路大输出和回收。
 - 从该包 `source` 目录设置独立 target 缓存执行离线 all-targets check 通过。测试不依赖 Codex 源码目录。
 - 应用定向回归前默认缓存缺 MXC，模块缓存缺应用 registry 依赖。按已有锁文件 fetch 到模块 `local/cargo-home` 后继续，未修改全局配置或锁文件；此后应用验证使用该缓存。
-- CodebaseAgent `--lib restricted_execution` 5 项及 `--lib managed_tests` 3 项通过。
+- Clew `--lib restricted_execution` 5 项及 `--lib managed_tests` 3 项通过。
 - 应用 `tool_execution_lifecycle`、`turn_cancellation`、`parallel_tool_scheduling`、`coordination_tools` 共 23 项通过；真实 `restricted_execution_mxc` 集成 1 项通过，使用新 staging helper，覆盖 Agent→Worker→MXC→History 的 echo、业务 exit 1 与超时。
 - `dev-install.ps1 -InstallRoot ../RestrictedExecutionMxc/local/cba-install-reuse -NoPathUpdate` 构建并安装成功；从 AgentLab 顶层运行安装 bin 内的集成测试程序，设置 `MXC_TEST_USE_INSTALLED=1`，真实测试 1 项通过，验证自动 helper 定位。未修改 PATH 或日常全局安装。
 - 最终文档包为 `local/stage-reuse-final`；只更新文档快照，使用与已测试包相同的 helper/capabilities 构建产物。

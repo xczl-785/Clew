@@ -16,9 +16,9 @@ message|zh-Hant|installer-build|建置失敗，已安裝的程式未變更。
 message|en|installer-artifact|No {profile} artifact at {path}. Run without {skip} first.
 message|zh-Hans|installer-artifact|{path} 中没有 {profile} 构建产物，请先去掉 {skip} 运行一次。
 message|zh-Hant|installer-artifact|{path} 沒有 {profile} 建置產物，請先移除 {skip} 執行一次。
-message|en|installer-replace-windows|Install failed; the previous executable was not removed. Close running codebase-agent processes, then retry with {retry} and the same -InstallRoot.
-message|zh-Hans|installer-replace-windows|安装失败，原程序未删除。请关闭运行中的 codebase-agent，再使用 {retry} 和原 -InstallRoot 重试。
-message|zh-Hant|installer-replace-windows|安裝失敗，原程式未刪除。請關閉執行中的 codebase-agent，再以 {retry} 與原 -InstallRoot 重試。
+message|en|installer-replace-windows|Install failed; the previous executable was not removed. Close running clew processes, then retry with {retry} and the same -InstallRoot.
+message|zh-Hans|installer-replace-windows|安装失败，原程序未删除。请关闭运行中的 clew，再使用 {retry} 和原 -InstallRoot 重试。
+message|zh-Hant|installer-replace-windows|安裝失敗，原程式未刪除。請關閉執行中的 clew，再以 {retry} 與原 -InstallRoot 重試。
 message|en|installer-replace-unix|Install failed; the previous executable was not removed. Retry with --skip-build and the same --release/--install-root options.
 message|zh-Hans|installer-replace-unix|安装失败，原程序未删除。请使用 --skip-build 和原 --release/--install-root 选项重试。
 message|zh-Hant|installer-replace-unix|安裝失敗，原程式未刪除。請以 --skip-build 與原 --release/--install-root 選項重試。
@@ -31,9 +31,9 @@ message|zh-Hant|installer-path-updated|PATH 已更新。若透過子 PowerShell 
 message|en|installer-path-failed|Installed successfully, but PATH update failed. Add '{path}' to PATH.
 message|zh-Hans|installer-path-failed|安装成功，但 PATH 更新失败。请将“{path}”加入 PATH。
 message|zh-Hant|installer-path-failed|安裝成功，但 PATH 更新失敗。請將「{path}」加入 PATH。
-message|en|installer-path-missing|codebase-agent is not on this process PATH. Add '{path}' to PATH.
-message|zh-Hans|installer-path-missing|当前进程的 PATH 中没有 codebase-agent。请将“{path}”加入 PATH。
-message|zh-Hant|installer-path-missing|目前處理程序的 PATH 找不到 codebase-agent。請將「{path}」加入 PATH。
+message|en|installer-path-missing|clew is not on this process PATH. Add '{path}' to PATH.
+message|zh-Hans|installer-path-missing|当前进程的 PATH 中没有 clew。请将“{path}”加入 PATH。
+message|zh-Hant|installer-path-missing|目前處理程序的 PATH 找不到 clew。請將「{path}」加入 PATH。
 message|en|installer-path-conflict|Another command takes precedence: {command}. Installed: {path}. Adjust PATH or remove the conflicting alias/function.
 message|zh-Hans|installer-path-conflict|另一个命令优先生效：{command}。已安装程序：{path}。请调整 PATH 或移除冲突的别名/函数。
 message|zh-Hant|installer-path-conflict|另一個命令優先生效：{command}。已安裝程式：{path}。請調整 PATH 或移除衝突的別名／函式。
@@ -52,12 +52,12 @@ message|zh-Hant|installer-missing-value|{option} 需要指定值。
 message|en|installer-invalid-language|Unsupported language: {language}. Choose {choices}, or auto.
 message|zh-Hans|installer-invalid-language|不支持的语言：{language}。可选择 {choices} 或 auto。
 message|zh-Hant|installer-invalid-language|不支援的語言：{language}。可選擇 {choices} 或 auto。
-message|en|installer-invalid-environment|Ignoring unsupported CODEBASE_AGENT_LANG: {language}.
-message|zh-Hans|installer-invalid-environment|已忽略不支持的 CODEBASE_AGENT_LANG：{language}。
-message|zh-Hant|installer-invalid-environment|已忽略不支援的 CODEBASE_AGENT_LANG：{language}。
-message|en|installer-help-unix|Build and install CodebaseAgent. --lang selects the installer language; auto follows the system.
-message|zh-Hans|installer-help-unix|构建并安装 CodebaseAgent。--lang 选择安装器语言，auto 跟随系统。
-message|zh-Hant|installer-help-unix|建置並安裝 CodebaseAgent。--lang 選擇安裝程式語言，auto 跟隨系統。
-message|en|installer-help-windows|Build and install CodebaseAgent. -Language selects the installer language; auto follows the system.
-message|zh-Hans|installer-help-windows|构建并安装 CodebaseAgent。-Language 选择安装器语言，auto 跟随系统。
-message|zh-Hant|installer-help-windows|建置並安裝 CodebaseAgent。-Language 選擇安裝程式語言，auto 跟隨系統。
+message|en|installer-invalid-environment|Ignoring unsupported CLEW_LANG: {language}.
+message|zh-Hans|installer-invalid-environment|已忽略不支持的 CLEW_LANG：{language}。
+message|zh-Hant|installer-invalid-environment|已忽略不支援的 CLEW_LANG：{language}。
+message|en|installer-help-unix|Build and install Clew. --lang selects the installer language; auto follows the system.
+message|zh-Hans|installer-help-unix|构建并安装 Clew。--lang 选择安装器语言，auto 跟随系统。
+message|zh-Hant|installer-help-unix|建置並安裝 Clew。--lang 選擇安裝程式語言，auto 跟隨系統。
+message|en|installer-help-windows|Build and install Clew. -Language selects the installer language; auto follows the system.
+message|zh-Hans|installer-help-windows|构建并安装 Clew。-Language 选择安装器语言，auto 跟随系统。
+message|zh-Hant|installer-help-windows|建置並安裝 Clew。-Language 選擇安裝程式語言，auto 跟隨系統。

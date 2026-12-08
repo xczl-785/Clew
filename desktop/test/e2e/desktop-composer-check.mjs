@@ -26,14 +26,14 @@ const fixtures = optName("--fixtures"),
   artifacts = optName("--artifacts");
 assert.equal(process.platform, "darwin");
 assert(
-  [fixtures, executablePath, bin, process.env.CBA_QA_TMPDIR].every(
+  [fixtures, executablePath, bin, process.env.CLEW_QA_TMPDIR].every(
     (v) => v && path.isAbsolute(v),
   ),
 );
 assert.notEqual(
   await realpath(bin),
   await realpath(
-    path.resolve(executablePath, "../../Resources/bin/codebase-agent"),
+    path.resolve(executablePath, "../../Resources/bin/clew"),
   ),
 );
 const { _electron } = createRequire(
@@ -43,7 +43,7 @@ const from = (name) => pathToFileURL(path.join(fixtures, name));
 const { newFixture, receipt } = await import(from("fixture.mjs"));
 const { deadline } = await import(from("sidecar-check.mjs"));
 const f = await newFixture();
-const configPath = path.join(f.home, ".cba", "config.json");
+const configPath = path.join(f.home, ".clew", "config.json");
 const config = async () => JSON.parse(await readFile(configPath, "utf8"));
 const observed = [],
   errors = [],
@@ -143,7 +143,7 @@ async function finishUser(user) {
   );
 }
 async function durable(input) {
-  const root = path.join(f.home, ".cba", "threads");
+  const root = path.join(f.home, ".clew", "threads");
   for (const part of await readdir(root, { withFileTypes: true })) {
     if (!part.isDirectory()) continue;
     for (const filename of await readdir(path.join(root, part.name))) {
@@ -379,7 +379,7 @@ try {
   await choose(perm, "full_access");
   await wait(
     () => confirmation.records().length > 0,
-    "CBA confirmation rather than changing policy",
+    "Clew confirmation rather than changing policy",
   );
   assert.equal((await config()).permissions.mode, "ask");
   await page.keyboard.press("Escape");

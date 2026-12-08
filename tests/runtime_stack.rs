@@ -3,7 +3,7 @@
 
 #[test]
 fn executable_reserves_stack_for_windows_startup() {
-    let image = std::fs::read(env!("CARGO_BIN_EXE_codebase-agent")).unwrap();
+    let image = std::fs::read(env!("CARGO_BIN_EXE_clew")).unwrap();
     assert_eq!(&image[..2], b"MZ");
     let pe = u32::from_le_bytes(image[0x3c..0x40].try_into().unwrap()) as usize;
     assert_eq!(&image[pe..pe + 4], b"PE\0\0");

@@ -1,4 +1,4 @@
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, HistoryEntry, ModelRequest, ModelResponse, ProviderCallId, ScriptedTool,
     SessionIdentity, ToolCallIntent, ToolResult, TraceEvent, TurnError, TurnFailureKind,
 };

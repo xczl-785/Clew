@@ -8,14 +8,14 @@ import { _electron } from "playwright-core";
 import { newFixture, receipt } from "./fixture.mjs";
 
 assert(
-  path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""),
+  path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""),
   "Use an isolated test root",
 );
 const desktop =
-  process.env.CBA_TERMINAL_DEV_ROOT ||
+  process.env.CLEW_TERMINAL_DEV_ROOT ||
   fileURLToPath(new URL("../..", import.meta.url));
 const f = await newFixture();
-const packaged = process.env.CBA_TERMINAL_PACKAGED_EXECUTABLE;
+const packaged = process.env.CLEW_TERMINAL_PACKAGED_EXECUTABLE;
 const win = process.platform === "win32";
 if (!win)
   await writeFile(
@@ -175,14 +175,14 @@ try {
   await toggle.click();
   // The launcher, not a renderer-provided cwd, creates the native PTY.
   await assert.rejects(
-    page.evaluate((p) => window.cba.terminalOpen(p), f.repo),
+    page.evaluate((p) => window.clew.terminalOpen(p), f.repo),
     /unknown_project|invalid_text/,
   );
   await assert.rejects(
-    page.evaluate(() => window.cba.terminalInput("x", "not-addressed")),
+    page.evaluate(() => window.clew.terminalInput("x", "not-addressed")),
     /terminal_unavailable/,
   );
-  const out = process.env.CBA_TERMINAL_SCREENSHOT;
+  const out = process.env.CLEW_TERMINAL_SCREENSHOT;
   if (out) {
     await right.getByRole("button", { name: "终端", exact: true }).waitFor();
     await page.screenshot({
@@ -334,13 +334,13 @@ try {
   // Sending a long foreground process a physical-style key interrupts it;
   // subsequent marker proves the original shell is still usable.
   await sendCommand(
-    stamped("CBA-foreground-", "running") +
+    stamped("Clew-foreground-", "running") +
       (win ? "; Start-Sleep -Seconds 60" : "; sleep 60"),
   );
-  await textInOutput("CBA-foreground-running");
+  await textInOutput("Clew-foreground-running");
   await page.keyboard.press("Control+c");
-  await sendCommand(stamped("CBA-after-", "interrupt"));
-  await textInOutput("CBA-after-interrupt");
+  await sendCommand(stamped("Clew-after-", "interrupt"));
+  await textInOutput("Clew-after-interrupt");
   const dims = (rel) =>
     win
       ? "$Host.UI.RawUI.BufferSize.Width | Set-Content -Encoding UTF8 -LiteralPath " +
@@ -368,7 +368,7 @@ try {
       ? "Start-Sleep -Seconds 1; 1..4200 | ForEach-Object { Write-Output ('PTY line ' + $_) }"
       : "sleep 1; awk 'BEGIN {for (i=1;i<=4200;i++) print \"PTY line \" i}'") +
       "; " +
-      stamped("CBA-hidden-", "same-PTY"),
+      stamped("Clew-hidden-", "same-PTY"),
   );
   await right
     .getByRole("button", { name: "关闭右侧工作区", exact: true })
@@ -380,7 +380,7 @@ try {
   await page.getByText(receipt, { exact: true }).waitFor();
   await toggle.click();
   await terminalTab(1).waitFor();
-  await textInOutput("CBA-hidden-same-PTY");
+  await textInOutput("Clew-hidden-same-PTY");
 
   await launchTerminal();
   await terminalTab(2).waitFor();
@@ -399,7 +399,7 @@ try {
   const pidB = Number(await waitFile("pid-b.txt"));
   assert(Number.isSafeInteger(pidB) && pidB > 0);
   assert.equal(
-    await termRows().getByText("CBA-hidden-same-PTY", { exact: true }).count(),
+    await termRows().getByText("Clew-hidden-same-PTY", { exact: true }).count(),
     0,
   );
   if (out) {
@@ -423,7 +423,7 @@ try {
   process.kill(pidB, 0);
   await tabClose(2);
   await waitGone(foregroundPid ? [pidB, foregroundPid] : [pidB]);
-  await textInOutput("CBA-hidden-same-PTY");
+  await textInOutput("Clew-hidden-same-PTY");
   console.log(
     "PASS background output and draft promotion keep the original tab; second PTY isolated; direct close stops its attached foreground process",
   );
@@ -438,7 +438,7 @@ try {
   const nav = page.getByRole("navigation", { name: "项目与会话" });
   await nav.getByText(greeting, { exact: true }).click();
   await toggle.click();
-  await textInOutput("CBA-hidden-same-PTY");
+  await textInOutput("Clew-hidden-same-PTY");
 
   await by("project-open").click();
   await toggle.click();
@@ -447,10 +447,10 @@ try {
   assert.ok(samePath(await waitFile("cwd-c.txt"), f.worktree));
   await assert.rejects(
     page.evaluate(async (p) => {
-      const project = (await window.cba.projects()).find(
+      const project = (await window.clew.projects()).find(
         ({ path }) => path === p,
       );
-      return window.cba.removeProject(project.id);
+      return window.clew.removeProject(project.id);
     }, f.worktree),
     /project_has_running_terminals/,
   );

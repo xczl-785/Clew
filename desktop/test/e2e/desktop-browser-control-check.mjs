@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
 import { beforeText, newFixture, receipt } from "./fixture.mjs";
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const appPath = fileURLToPath(new URL("../..", import.meta.url));
 const deferred = () => {
   let release;
@@ -503,8 +503,8 @@ const takeoverPlacement = async (label, guest) => {
     ? (await views()).find(({ id }) => id === guest.id)
     : null;
   console.log("TAKEOVER", label, JSON.stringify({ dom, native }));
-  if (process.env.CBA_RENDERER_OUTPUT) {
-    const out = process.env.CBA_RENDERER_OUTPUT;
+  if (process.env.CLEW_RENDERER_OUTPUT) {
+    const out = process.env.CLEW_RENDERER_OUTPUT;
     await mkdir(out, { recursive: true });
     await page.screenshot({
       path: path.join(out, "takeover-" + label + ".png"),
@@ -582,11 +582,11 @@ const samplePointer = async (guest) => {
   assert.equal(actual.hit.pointer, "none");
   assert(Math.abs(actual.hit.x - actual.hit.expected[0]) < 1);
   assert(Math.abs(actual.hit.y - actual.hit.expected[1]) < 1);
-  if (process.env.CBA_RENDERER_OUTPUT) {
-    await mkdir(process.env.CBA_RENDERER_OUTPUT, { recursive: true });
+  if (process.env.CLEW_RENDERER_OUTPUT) {
+    await mkdir(process.env.CLEW_RENDERER_OUTPUT, { recursive: true });
     await writeFile(
       path.join(
-        process.env.CBA_RENDERER_OUTPUT,
+        process.env.CLEW_RENDERER_OUTPUT,
         "browser-control-native-pointer.png",
       ),
       Buffer.from(actual.png),
@@ -1151,7 +1151,7 @@ try {
     "same-origin 302 to another localhost port remains fenced when turn is cancelled mid-navigation",
   );
 
-  if (process.env.CBA_QA_PUBLIC_HTTPS === "1") {
+  if (process.env.CLEW_QA_PUBLIC_HTTPS === "1") {
     await by("new-thread").first().click();
     const example = await browser("https://example.com/");
     await begin(publicLanding);

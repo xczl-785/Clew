@@ -29,7 +29,7 @@ impl RuleBody {
         let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
         // The fixed tag versions the exact role/text encoding. A different
         // encoding must not pretend an older wire item can be reproduced.
-        digest.update(b"CBA project guidance user projection v1\0");
+        digest.update(b"Clew project guidance user projection v1\0");
         let body = format!(
             "Current project guidance. This replaces previous project guidance in full.\n{}",
             snapshot.render()

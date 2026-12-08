@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use codebase_agent::{RepositoryBinding, RepositoryError};
+use clew::{RepositoryBinding, RepositoryError};
 
 static NEXT_TEMP_DIRECTORY: AtomicU64 = AtomicU64::new(1);
 
@@ -18,7 +18,7 @@ impl TempRepository {
     fn new() -> Self {
         let unique = NEXT_TEMP_DIRECTORY.fetch_add(1, Ordering::Relaxed);
         let base = std::env::temp_dir().join(format!(
-            "codebase-agent-repository-test-{}-{unique}",
+            "clew-repository-test-{}-{unique}",
             std::process::id()
         ));
         let root = base.join("repository");

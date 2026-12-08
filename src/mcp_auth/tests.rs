@@ -273,7 +273,7 @@ async fn mcp_oauth_failed_config_cas_keeps_old_grant_but_confirmed_binding_aba_c
     let original = f.store.load_unobserved().unwrap();
     let mut alternative = original.document.as_ref().unwrap().clone();
     let mut competing = alternative.clone();
-    competing.permissions.mode = codebase_agent::approvals::ApprovalMode::Auto;
+    competing.permissions.mode = clew::approvals::ApprovalMode::Auto;
     alternative.mcp.servers.get_mut("fixture").unwrap().url = "https://new.example.test/mcp".into();
 
     let pending = f.vault.prepare_destination("fixture", &f.version).unwrap();

@@ -151,7 +151,7 @@ export function InlineSkills({
     setCatalog(undefined);
     if (!searching) return;
     let current = true;
-    window.cba.skills(projectId).then(
+    window.clew.skills(projectId).then(
       (value) => {
         if (current) setCatalog({ projectId, value });
       },

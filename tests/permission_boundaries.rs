@@ -1,7 +1,7 @@
 //! Host resolution tests, not a substitute for MXC's native enforcement tests.
 #![cfg(windows)]
 
-use codebase_agent::permissions::{PermissionError, PermissionSettings};
+use clew::permissions::{PermissionError, PermissionSettings};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};

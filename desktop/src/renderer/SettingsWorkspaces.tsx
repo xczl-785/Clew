@@ -56,7 +56,7 @@ function ConfigurationSources() {
     setResult(undefined);
     async function read() {
       try {
-        const value = await window.cba.desktopSources?.();
+        const value = await window.clew.desktopSources?.();
         if (current) setResult(value ?? null);
       } catch {
         if (current) setResult(null);

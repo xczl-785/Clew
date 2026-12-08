@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
 import { newFixture } from "./fixture.mjs";
 
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
 const html =
   "<title>Project validation</title><main><h1>Project validation</h1>" +
@@ -219,7 +219,7 @@ try {
 
   // Use the inherited real permission mode in disposable config. The Browser
   // tool has no new ability to grant command execution or network access.
-  const configPath = path.join(fixture.home, ".cba", "config.json");
+  const configPath = path.join(fixture.home, ".clew", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
   config.permissions.mode = "full_access";
   await writeFile(configPath, JSON.stringify(config));

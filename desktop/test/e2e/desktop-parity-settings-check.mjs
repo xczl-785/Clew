@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { _electron } from "playwright-core";
 import { newFixture, modelProbeQuestion } from "./fixture.mjs";
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const f = await newFixture(),
   require = createRequire(import.meta.url),
   desktop = fileURLToPath(new URL("../..", import.meta.url));
@@ -64,7 +64,7 @@ try {
   await row.getByRole("switch").click();
   await row.getByRole("switch", { checked: false }).waitFor();
   let config = JSON.parse(
-    await readFile(path.join(f.home, ".cba/config.json"), "utf8"),
+    await readFile(path.join(f.home, ".clew/config.json"), "utf8"),
   );
   assert(
     config.skills.disabled.some((p) => p.includes("/qa-workflow")),
@@ -81,7 +81,7 @@ try {
     .getByRole("button", { name: "刷新当前会话技能", exact: true })
     .click();
   await skills.getByText("当前会话技能已刷新。", { exact: true }).waitFor();
-  const output = process.env.CBA_RENDERER_OUTPUT;
+  const output = process.env.CLEW_RENDERER_OUTPUT;
   if (output) {
     await mkdir(output, { recursive: true });
     await page.screenshot({ path: output + "/mac-skills-native.png" });

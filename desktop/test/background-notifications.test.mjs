@@ -135,7 +135,7 @@ test("successful completion requires ordered thread/session/turn trace and an ou
   h.send(result(10), result(11), event(12, "turn_started", facts()));
   assert.equal(h.shown.length, 1);
   assert.deepEqual(h.shown[0].copy, {
-    title: "CBA Desktop",
+    title: "Clew Desktop",
     body: "本轮已完成",
     silent: true,
   });
@@ -183,7 +183,7 @@ test("priority Ask may bind its exact first turn before started, but only on arm
   );
   assert.equal(h.shown.length, 1);
   assert.deepEqual(h.shown[0].copy, {
-    title: "CBA Desktop",
+    title: "Clew Desktop",
     body: "有操作等待审批",
     silent: true,
   });

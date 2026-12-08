@@ -3,10 +3,10 @@
 use crate::config_store::ConfigStore;
 use crate::mcp_auth::McpAuthVault;
 use crate::mcp_management::{self, Destination, Edit, EditError, OAuthDestination};
-use codebase_agent::i18n::{LocaleSnapshot, messages};
-use codebase_agent::local_data_root::LocalDataRoot;
-use codebase_agent::mcp::{McpProbeCleanup, McpProbeStatus, McpResourceCapability};
-use codebase_agent::{RepositoryBinding, TurnCancellation};
+use clew::i18n::{LocaleSnapshot, messages};
+use clew::local_data_root::LocalDataRoot;
+use clew::mcp::{McpProbeCleanup, McpProbeStatus, McpResourceCapability};
+use clew::{RepositoryBinding, TurnCancellation};
 use std::path::PathBuf;
 
 enum Action {

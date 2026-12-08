@@ -51,7 +51,7 @@ try {
           frame: { kind: "disconnected", reason: "测试关闭" },
         }),
     };
-    window.cba = {
+    window.clew = {
       readUI: async () => ({ drafts: {}, theme: "light" }),
       saveUI: async () => {},
       projects: async () => [project],

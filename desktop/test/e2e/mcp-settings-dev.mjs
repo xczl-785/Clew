@@ -1,6 +1,6 @@
 // True Mac Electron + native Rust proof via npm run dev in an independent clone.
 // No credential store, real configuration, workspace, service, or user process.
-// CBA_QA_DEV_ROOT=$PWD CBA_QA_TMPDIR=... CBA_QA_NPM="$(command -v npm)" \
+// CLEW_QA_DEV_ROOT=$PWD CLEW_QA_TMPDIR=... CLEW_QA_NPM="$(command -v npm)" \
 //   node desktop/test/e2e/mcp-settings-dev.mjs ARTIFACTS ISOLATED_CARGO_HOME TOOLCHAIN_BIN
 import { releaseSession, releaseState } from "./thread-menu.mjs";
 import assert from "node:assert/strict";
@@ -28,24 +28,24 @@ import {
 
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
 const [artifacts, cargoHome, toolchain] = process.argv.slice(2);
-const npm = process.env.CBA_QA_NPM;
-const buildTemp = process.env.CBA_QA_BUILD_TMPDIR;
+const npm = process.env.CLEW_QA_NPM;
+const buildTemp = process.env.CLEW_QA_BUILD_TMPDIR;
 for (const value of [
   artifacts,
   cargoHome,
   toolchain,
   npm,
-  process.env.CBA_QA_TMPDIR,
+  process.env.CLEW_QA_TMPDIR,
 ])
   assert(
     path.isAbsolute(value ?? ""),
     "an explicit isolated absolute path is required",
   );
 assert.equal(process.platform, "darwin");
-assert.equal(path.dirname(desktop), process.env.CBA_QA_DEV_ROOT);
+assert.equal(path.dirname(desktop), process.env.CLEW_QA_DEV_ROOT);
 if (buildTemp) {
   assert(path.isAbsolute(buildTemp));
-  const base = path.dirname(process.env.CBA_QA_TMPDIR);
+  const base = path.dirname(process.env.CLEW_QA_TMPDIR);
   assert(!path.relative(base, buildTemp).startsWith(".."));
   assert.notEqual(base, buildTemp);
 }
@@ -68,7 +68,7 @@ async function eventually(probe, expectation, ms = 10000) {
 }
 function cli(args) {
   const run = spawnSync(
-    path.join(desktop, "resources/bin/codebase-agent"),
+    path.join(desktop, "resources/bin/clew"),
     ["mcp", "--config", f.configPath, "--repo", f.repo, ...args],
     { cwd: f.repo, env: f.env, timeout: 12000, encoding: "utf8" },
   );
@@ -79,7 +79,7 @@ function savedServers() {
   return JSON.parse(cli(["list", "--json"])).servers;
 }
 async function history() {
-  const dir = path.join(f.home, ".cba", "threads");
+  const dir = path.join(f.home, ".clew", "threads");
   let data = "";
   for (const d of await readdir(dir, { withFileTypes: true })) {
     if (!d.isDirectory()) continue;
@@ -244,7 +244,7 @@ try {
   assert.deepEqual(savedServers()[0].enabledTools, []);
   await by("mcp-check").click();
   await by("mcp-tool-numbered_receipt").waitFor();
-  if (process.env.CBA_QA_RESOURCE_SETTINGS === "1") {
+  if (process.env.CLEW_QA_RESOURCE_SETTINGS === "1") {
     const noCapability = by("mcp-resource-capability");
     await noCapability.waitFor();
     assert.match(await noCapability.innerText(), /未声明.*资源/);
@@ -372,7 +372,7 @@ try {
   await by("mcp-check").click();
   await eventually(
     () => confirmation.records().length === 1,
-    "no CBA confirmation requested",
+    "no Clew confirmation requested",
   );
   await eventually(
     () => by("mcp-check").isEnabled(),
@@ -436,7 +436,7 @@ try {
     "real GUI STDIO save and native confirmation request, Cancel zero launch, affirmative check reaps actual group",
   );
 
-  if (process.env.CBA_QA_OAUTH_SETTINGS === "1") {
+  if (process.env.CLEW_QA_OAUTH_SETTINGS === "1") {
     // The first-save fence contains no protected record. This real isolated
     // configuration does not open the default macOS Keychain or a browser.
     const id = "oauth-layout-fixture";
@@ -475,7 +475,7 @@ try {
       "native OAuth settings saved stopped; local signed-out/needs-authorization, no login, browser or native vault invoked",
     );
   }
-  if (process.env.CBA_QA_RESOURCE_SETTINGS === "1") {
+  if (process.env.CLEW_QA_RESOURCE_SETTINGS === "1") {
     const id = "resource-only-qa";
     const saved = () => savedServers().find((entry) => entry.id === id);
     await by("mcp-back").click();

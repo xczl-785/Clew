@@ -1,8 +1,8 @@
 # RestrictedExecutionMxc
 
-CodebaseAgent 内置的 Windows MXC 执行 crate，源码位于 `crates/restricted-execution-mxc`，与应用共用 workspace、`Cargo.lock` 和构建目录。它保留独立的请求与执行接口，不依赖 Agent/Turn/History 类型，也不依赖 Codex 安装、源码路径或 workspace。固定 MXC 后端提交为 `6cd3d58f05d3447e67109cfb75e042803b843ca4`。
+Clew 内置的 Windows MXC 执行 crate，源码位于 `crates/restricted-execution-mxc`，与应用共用 workspace、`Cargo.lock` 和构建目录。它保留独立的请求与执行接口，不依赖 Agent/Turn/History 类型，也不依赖 Codex 安装、源码路径或 workspace。固定 MXC 后端提交为 `6cd3d58f05d3447e67109cfb75e042803b843ca4`。
 
-当前进度和下一步只看 [CBA STATUS](../../docs/STATUS.md)。模块工作规则见 [AGENTS](AGENTS.md)，产品权限行为见 [权限执行契约](../../docs/contracts/PERMISSION_EXECUTION_CONTRACT.md)，应用适配与验证入口见 [接入说明](docs/codebase-agent-integration.md)。调查、来源、接口说明和历史验证的职责与阅读路线见 [模块文档索引](docs/README.md)。
+当前进度和下一步只看 [Clew STATUS](../../docs/STATUS.md)。模块工作规则见 [AGENTS](AGENTS.md)，产品权限行为见 [权限执行契约](../../docs/contracts/PERMISSION_EXECUTION_CONTRACT.md)，应用适配与验证入口见 [接入说明](docs/clew-integration.md)。调查、来源、接口说明和历史验证的职责与阅读路线见 [模块文档索引](docs/README.md)。
 
 ## 使用与维护边界
 
@@ -20,7 +20,7 @@ CodebaseAgent 内置的 Windows MXC 执行 crate，源码位于 `crates/restrict
 
 ## 构建与安装
 
-日常安装统一从 **CodebaseAgent 根目录**执行：
+日常安装统一从 **Clew 根目录**执行：
 
 ```powershell
 .\scripts\dev-install.ps1
@@ -28,18 +28,18 @@ CodebaseAgent 内置的 Windows MXC 执行 crate，源码位于 `crates/restrict
 
 应用与 helper 共用锁文件，但必须分两次 Cargo 调用。应用依赖使用 `default-features = false`；SDK 与原生转换仅在 helper 的 `helper-backend` feature 下构建。不要用一次 `--workspace --all-features` 构建两个目标，否则 Cargo feature 统一会破坏宿主依赖边界。
 
-在 CBA 根目录手工构建的等价顺序：
+在 Clew 根目录手工构建的等价顺序：
 
 ```powershell
-cargo build --locked -p codebase-agent
+cargo build --locked -p clew
 cargo build --locked -p restricted-execution-mxc --features helper-backend --bin mxc-helper --bin mxc-capabilities
 ```
 
-依赖缓存齐备后可各自追加 `--offline`。安装脚本负责将 helper 与许可放入应用旁 `mxc/0.1.0/`；运行时只按 `current_exe` 定位，不搜索 PATH、cwd 或源码树。当前构建/安装验证结果归 CBA 状态及交付记录，目录迁移本身不是重新验证的证据。
+依赖缓存齐备后可各自追加 `--offline`。安装脚本负责将 helper 与许可放入应用旁 `mxc/0.1.0/`；运行时只按 `current_exe` 定位，不搜索 PATH、cwd 或源码树。当前构建/安装验证结果归 Clew 状态及交付记录，目录迁移本身不是重新验证的证据。
 
 ## 模块验证
 
-在本 crate 目录执行；脚本定位 CBA workspace 并选择本包，继承调用者的 Cargo 环境：
+在本 crate 目录执行；脚本定位 Clew workspace 并选择本包，继承调用者的 Cargo 环境：
 
 ```powershell
 .\scripts\verify.ps1 -ValidateOnly
@@ -58,7 +58,7 @@ cargo build --locked -p restricted-execution-mxc --features helper-backend --bin
 
 ## 可选导出包与历史资料
 
-`scripts/stage.ps1` 用于生成带 helper、许可和最小源码 workspace 的导出包，不是第二个维护工程，也不是日常安装入口。它复制已有构建产物，不替代构建和运行验证；默认输出位于 CBA 的 `local/mxc-stage`，目标参数相对 CBA 根目录。使用前先构建所需 helper/capabilities，输出到新的目录，避免混用旧产物。
+`scripts/stage.ps1` 用于生成带 helper、许可和最小源码 workspace 的导出包，不是第二个维护工程，也不是日常安装入口。它复制已有构建产物，不替代构建和运行验证；默认输出位于 Clew 的 `local/mxc-stage`，目标参数相对 Clew 根目录。使用前先构建所需 helper/capabilities，输出到新的目录，避免混用旧产物。
 
 ```powershell
 .\scripts\stage.ps1 -ValidateOnly
@@ -67,7 +67,7 @@ cargo build --locked -p restricted-execution-mxc --features helper-backend --bin
 
 stage 在包根保留原应用锁 `workspace.Cargo.lock`，为 `source/` 的最小 workspace 生成裁剪锁，并检查每项 name/version/source/checksum 均来自根锁；因此 staging 需要 Cargo 及已有索引缓存，但不编译、不联网。包内 `BUNDLE.md` 说明导出结构。它不是全依赖 vendor 包，后续源码构建仍需依赖缓存或网络；不能据打包成功宣称业务执行已通过。
 
-原独立工程的 target/local/lock 本机材料已移至 CBA 忽略目录 `local/mxc-preintegration-artifacts/`。下列资料保留原提交、绝对路径、测试数字和阶段语境，不能作为当前源码布局或待办：
+原独立工程的 target/local/lock 本机材料已移至 Clew 忽略目录 `local/mxc-preintegration-artifacts/`。下列资料保留原提交、绝对路径、测试数字和阶段语境，不能作为当前源码布局或待办：
 
 - [原剥离任务书](docs/codex-mxc-extraction-task.md)、[原实施计划](docs/IMPLEMENTATION_PLAN.md)、[原状态快照](docs/extraction-status-history.md)
 - [原交付清单](docs/DELIVERY.md)、[2026-10-28 验证](docs/validation-2026-10-28.md)、[2026-10-29 验证](docs/validation-2026-10-29.md)

@@ -3,13 +3,13 @@
 use crate::app_config::ConfigFile;
 use crate::config_store::{ConfigSnapshot, ConfigStore, ConfigStoreErrorKind};
 use crate::mcp_auth::{AuthorizationStatus, McpAuthVault, ReserveError};
-use codebase_agent::approvals::ApprovalMode;
-use codebase_agent::local_data_root::LocalDataRoot;
-use codebase_agent::mcp::{
+use clew::approvals::ApprovalMode;
+use clew::local_data_root::LocalDataRoot;
+use clew::mcp::{
     McpProbeReport, McpServerConfig, McpSession, McpStdioConfig, McpTransport,
     oauth::{OAuthBinding, OAuthClient, OAuthConfig, OAuthError},
 };
-use codebase_agent::{RepositoryBinding, TurnCancellation};
+use clew::{RepositoryBinding, TurnCancellation};
 use serde::{Deserialize, Serialize};
 use std::{future::Future, sync::Arc};
 use url::Url;
@@ -397,8 +397,7 @@ pub(crate) async fn check(
     let saved = document.mcp.servers.get(id).ok_or(EditError::NotFound)?;
     let permissions = restricted_scope(store, document, repository, data_root)?;
     let vault = data_root.map(|root| {
-        Arc::new(McpAuthVault::system(root, store))
-            as Arc<dyn codebase_agent::mcp::oauth::OAuthAuthContext>
+        Arc::new(McpAuthVault::system(root, store)) as Arc<dyn clew::mcp::oauth::OAuthAuthContext>
     });
     let report = match vault {
         Some(vault) => {
@@ -416,7 +415,7 @@ fn restricted_scope(
     document: &ConfigFile,
     repository: &RepositoryBinding,
     data_root: Option<&LocalDataRoot>,
-) -> Result<codebase_agent::permissions::EffectivePermissions, EditError> {
+) -> Result<clew::permissions::EffectivePermissions, EditError> {
     if store.path().starts_with(repository.root()) || store.ensure_writable().is_err() {
         return Err(EditError::ProtectedPath);
     }
@@ -468,7 +467,7 @@ where
     let doc = document(&snapshot)?;
     let binding = saved_oauth(doc, id)?;
     let permissions = restricted_scope(store, doc, repository, Some(root))?;
-    if permissions.network() != codebase_agent::permissions::NetworkPermission::Allow {
+    if permissions.network() != clew::permissions::NetworkPermission::Allow {
         return Err(EditError::Authorization(OAuthError::PolicyDenied));
     }
     let vault = McpAuthVault::system(root, store);

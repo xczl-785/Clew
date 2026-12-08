@@ -83,10 +83,7 @@ async fn go_generation_uses_gateway_path_own_ua_and_thread_session_across_model_
         let headers = headers.to_ascii_lowercase();
         assert!(headers.starts_with("post /custom/v1/openai/v1/responses "));
         assert!(headers.contains("x-opencode-session: thread-main\r\n"));
-        assert!(headers.contains(concat!(
-            "user-agent: codebase-agent/",
-            env!("CARGO_PKG_VERSION")
-        )));
+        assert!(headers.contains(concat!("user-agent: clew/", env!("CARGO_PKG_VERSION"))));
         assert!(headers.contains("authorization: bearer fixture-go-key"));
         assert!(!headers.contains("different-cache-root"));
         assert!(body.get("prompt_cache_key").is_none());

@@ -1,15 +1,15 @@
 # MXC 模块文档
 
-本目录同时保留内置 crate 的维护说明和原独立剥离阶段的材料。日常构建、安装与模块边界从[模块 README](../README.md)开始；当前动作统一看 [CBA STATUS](../../../docs/STATUS.md)，这里不维护第二份进度。
+本目录同时保留内置 crate 的维护说明和原独立剥离阶段的材料。日常构建、安装与模块边界从[模块 README](../README.md)开始；当前动作统一看 [Clew STATUS](../../../docs/STATUS.md)，这里不维护第二份进度。
 
 ## 维护与使用
 
 | 任务 | 事实来源与用途 |
 | --- | --- |
-| 调整应用适配、输出或资源所有权 | [接入说明](codebase-agent-integration.md)说明现行模块与应用边界；产品行为由 [CBA 权限执行契约](../../../docs/contracts/PERMISSION_EXECUTION_CONTRACT.md)拥有 |
+| 调整应用适配、输出或资源所有权 | [接入说明](clew-integration.md)说明现行模块与应用边界；产品行为由 [Clew 权限执行契约](../../../docs/contracts/PERMISSION_EXECUTION_CONTRACT.md)拥有 |
 | 使用只读卷快照 | [接口、边界与 P0 验证](readonly-volume-snapshot.md)保留请求语义及有限环境实测；其中独立工程时期的验证命令不是当前构建入口 |
 | 追踪派生源码与升级差异 | [SOURCES](SOURCES.md)拥有实际迁入来源、固定版本及本地修改；[第三方声明](../THIRD_PARTY_NOTICES.md)与 [许可迁移记录](../licenses/WORKSPACE-MIGRATION.md)说明许可和依赖库存的范围 |
-| 查找模块状态旧入口 | [STATUS](STATUS.md)仅路由至 CBA 当前状态；[原状态快照](extraction-status-history.md)用于追溯 |
+| 查找模块状态旧入口 | [STATUS](STATUS.md)仅路由至 Clew 当前状态；[原状态快照](extraction-status-history.md)用于追溯 |
 
 ## 原独立剥离工作包
 

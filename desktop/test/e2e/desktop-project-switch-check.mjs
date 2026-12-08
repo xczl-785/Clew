@@ -1,6 +1,6 @@
 // Real desktop, synthetic empty projects and native directory selection override.
 // Build and stage the sidecar normally, then:
-// CBA_QA_TMPDIR=/absolute/disposable node test/e2e/desktop-project-switch-check.mjs
+// CLEW_QA_TMPDIR=/absolute/disposable node test/e2e/desktop-project-switch-check.mjs
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdir } from "node:fs/promises";
@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
 import { newFixture } from "./fixture.mjs";
 
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const require = createRequire(import.meta.url);
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
 const f = await newFixture();
@@ -161,7 +161,7 @@ try {
     assert.equal(await active.button.getAttribute("aria-current"), "true");
     assert.equal(await composer.inputValue(), draft);
     assert.equal(await target.row.isVisible(), true);
-    const artifactDir = process.env.CBA_QA_SCREEN_DIR;
+    const artifactDir = process.env.CLEW_QA_SCREEN_DIR;
     if (artifactDir) {
       await mkdir(artifactDir, { recursive: true });
       await page.screenshot({

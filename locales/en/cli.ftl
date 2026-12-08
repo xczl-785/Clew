@@ -10,10 +10,10 @@ cli-subagent-managed = Subagent records are managed by the parent conversation a
 cli-repository-binding = Repository binding failed: { $error }
 cli-catalog-failed = Conversation catalog unavailable: { $error }
 cli-no-model = No model selected
-cli-thread-usage = Usage: codebase-agent thread <create|show|compact> --state <thread.jsonl> [--repo <repository-root> | --summary-file <summary.md>]
-    codebase-agent thread list --repo <repository-root> [--archived]
-    codebase-agent thread <archive|restore> --id <conversation-id>
-cli-thread-archived = This conversation is archived. Restore it with codebase-agent thread restore --id <conversation-id> before resuming.
+cli-thread-usage = Usage: clew thread <create|show|compact> --state <thread.jsonl> [--repo <repository-root> | --summary-file <summary.md>]
+    clew thread list --repo <repository-root> [--archived]
+    clew thread <archive|restore> --id <conversation-id>
+cli-thread-archived = This conversation is archived. Restore it with clew thread restore --id <conversation-id> before resuming.
 cli-thread-managed-id = --id requires a complete managed conversation ID; file paths are not supported
 cli-archive-active = This conversation is open in another process. Close that session before archiving or restoring it.
 cli-thread-option = Unknown thread option: { $option }
@@ -25,8 +25,8 @@ cli-repo-create-only = --repo is only valid with thread create
 cli-summary-read = Could not read compaction summary: { $error }
 cli-thread-compact = Thread compaction failed: { $error }
 cli-thread-action = Thread command must be create, show, compact, list, archive, or restore
-cli-command-retired = { $command } command retired; use codebase-agent for interactive sessions
-cli-command-unknown = Unknown command; use codebase-agent [tui], thread, config, mcp, or logs
+cli-command-retired = { $command } command retired; use clew for interactive sessions
+cli-command-unknown = Unknown command; use clew [tui], thread, config, mcp, or logs
 cli-config-value = --config requires a file path
 cli-profile-value = --profile requires a value
 cli-repo-value = --repo requires a repository root
@@ -38,13 +38,13 @@ cli-option-unknown = Unknown option: { $option }
 cli-target-repeated = Startup target option may only be specified once: { $option }
 cli-binding-exclusive = --repo and --resume are mutually exclusive
 cli-interactive-question = TUI accepts questions interactively; remove the trailing question
-cli-config-usage = Usage: codebase-agent config <path|restore> [--config <file>] [--repo <read-only-root>]
+cli-config-usage = Usage: clew config <path|restore> [--config <file>] [--repo <read-only-root>]
 cli-config-restored = Application configuration restored: { $path }
 cli-logging-inside-workspace = Diagnostic logs are inside the selected workspace; logging is disabled.
-cli-workspace-contains-data = The selected workspace contains CodebaseAgent's data directory. Change to a project folder before running codebase-agent, or use codebase-agent --repo "<project-directory>".
+cli-workspace-contains-data = The selected workspace contains Clew's data directory. Change to a project folder before running clew, or use clew --repo "<project-directory>".
 
 # MCP CLI; protocol IDs and machine-readable results are not translated.
-cli-mcp-usage = Usage: codebase-agent mcp [--config PATH] [--repo DIR] <command>
+cli-mcp-usage = Usage: clew mcp [--config PATH] [--repo DIR] <command>
     list [--json]
     add ID --url URL [--oauth [--issuer URL] [--client-id ID]]
     add ID [--cwd RELATIVE_DIR] [--env-var NAME]... -- ABSOLUTE_PROGRAM [ARG]...

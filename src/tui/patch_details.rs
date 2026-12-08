@@ -1,6 +1,6 @@
 //! Patch result presentation only. Call/Output remains the source of execution facts.
 use super::ToolDetail;
-use codebase_agent::i18n::{LocaleSnapshot, messages};
+use clew::i18n::{LocaleSnapshot, messages};
 use serde_json::Value;
 
 pub(super) fn summary(

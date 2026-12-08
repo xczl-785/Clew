@@ -37,7 +37,7 @@ p.write_text(s.replace(needle,'''    ) -> Self {
         assert!(ProductionModelConfig::supports_user_image_route(
             config.provider, config.transport.protocol, url.as_str(), &config.transport.model_name),
             "QA fixture refuses non-fixture provider");
-        let url = reqwest::Url::parse(&std::env::var("CBA_IMAGES_QA_LOOPBACK_BASE")
+        let url = reqwest::Url::parse(&std::env::var("CLEW_IMAGES_QA_LOOPBACK_BASE")
             .expect("QA loopback URL required")).expect("QA valid loopback URL");
         assert!(url.scheme() == "http" && url.host_str() == Some("127.0.0.1")
             && url.port().is_some() && url.path() == "/v1/" && url.query().is_none()

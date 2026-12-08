@@ -224,38 +224,34 @@ impl TuiState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use codebase_agent::{AgentLimits, ModelError, ModelRequest, ModelResponse, SessionIdentity};
+    use clew::{AgentLimits, ModelError, ModelRequest, ModelResponse, SessionIdentity};
 
     struct FinalModel(bool);
     impl Model for FinalModel {
         async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
             if self.0 {
                 self.0 = false;
-                return Ok(ModelResponse::tool_call(
-                    codebase_agent::ToolCallIntent::new(
-                        codebase_agent::ProviderCallId::new("call"),
-                        "read_file",
-                        "{}",
-                    ),
-                ));
+                return Ok(ModelResponse::tool_call(clew::ToolCallIntent::new(
+                    clew::ProviderCallId::new("call"),
+                    "read_file",
+                    "{}",
+                )));
             }
             Ok(ModelResponse::final_text("answer"))
         }
     }
-    async fn receipts(tools: bool) -> (Vec<RunObservation>, codebase_agent::FinalAnswer) {
+    async fn receipts(tools: bool) -> (Vec<RunObservation>, clew::FinalAnswer) {
         let (observer, mut events) = observation_channel();
         let mut agent = Agent::with_tool_executor(
             FinalModel(tools),
-            codebase_agent::ScriptedTool::from_results([codebase_agent::ToolResult::success(
-                "result",
-            )]),
+            clew::ScriptedTool::from_results([clew::ToolResult::success("result")]),
             AgentLimits::new(2, 1_000_000).unwrap(),
             SessionIdentity::new("thread", "session").unwrap(),
         )
         .with_run_observer(observer);
         let answer = agent
             .run_turn_with_steering(
-                codebase_agent::TurnInput::new("notice-input", "question").unwrap(),
+                clew::TurnInput::new("notice-input", "question").unwrap(),
                 &TurnCancellation::new(),
             )
             .await
@@ -397,7 +393,7 @@ mod tests {
         assert!(activity.transient_status(true).text(&locale).is_none());
         for event in [
             TraceEvent::TurnStarted {
-                task_kind: codebase_agent::TaskKind::Compact,
+                task_kind: clew::TaskKind::Compact,
             },
             TraceEvent::CompactionStarted {
                 history_entries: 2,

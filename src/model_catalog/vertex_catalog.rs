@@ -5,7 +5,7 @@
 
 use super::{CatalogModel, CatalogScope, RequestFailure, fetch_google_pages, parse};
 use crate::model_facts::{Evidence, EvidenceOrigin, Support};
-use codebase_agent::{
+use clew::{
     ModelErrorKind, ModelFailureFacts, ModelTransportKind, VertexAdcCredentials,
     i18n::{Text, messages},
 };
@@ -370,7 +370,7 @@ async fn fetch_models_dev_vertex(
 ) -> Result<Vec<CatalogModel>, RequestFailure> {
     let expected = store.and_then(|store| store.model_reference_bytes());
     let parsed = reqwest::Url::parse(url).map_err(|_| messages::catalog_invalid_url())?;
-    let mut builder = codebase_agent::http_client_builder()
+    let mut builder = clew::http_client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(5))
         .read_timeout(Duration::from_secs(15));
@@ -489,7 +489,7 @@ pub(super) async fn fetch(
         return fetch_models_dev_vertex(MODELS_DEV_CATALOG_URL, store).await;
     };
     let source = Reference::bundled()?;
-    let failure = |error: codebase_agent::VertexAdcError| {
+    let failure = |error: clew::VertexAdcError| {
         let error = error.into_model_error();
         RequestFailure::model(
             super::failure_message(
@@ -508,9 +508,8 @@ pub(super) async fn fetch(
     }
     let _lease = adc.begin_sampling_scope();
     let headers = adc.request_headers().await.map_err(failure)?;
-    let endpoint =
-        codebase_agent::vertex_publisher_catalog_endpoint(&route.project, &route.location)
-            .ok_or_else(messages::catalog_invalid_url)?;
+    let endpoint = clew::vertex_publisher_catalog_endpoint(&route.project, &route.location)
+        .ok_or_else(messages::catalog_invalid_url)?;
     let url = reqwest::Url::parse(&endpoint).map_err(|_| messages::catalog_invalid_url())?;
     let seen = std::sync::Mutex::new(std::collections::HashSet::new());
     fetch_google_pages(url, headers, |body| {

@@ -13,10 +13,10 @@ const desktop = path.resolve(
   "../..",
 );
 assert(
-  path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""),
-  "Set CBA_QA_TMPDIR to an isolated approved temporary directory",
+  path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""),
+  "Set CLEW_QA_TMPDIR to an isolated approved temporary directory",
 );
-const qaRoot = process.env.CBA_QA_TMPDIR;
+const qaRoot = process.env.CLEW_QA_TMPDIR;
 await mkdir(qaRoot, { recursive: true });
 process.env.TMPDIR = qaRoot;
 process.env.TMP = qaRoot;
@@ -37,7 +37,7 @@ const calls=[];
 function result() { return structuredClone(state); }
 function bump() { state.version='v'+(++rev); state.status='configured'; return result(); }
 function check(version) { if(conflict){conflict=false; bump();throw Error('version_conflict');} if(version!==state.version)throw Error('version_conflict'); }
-window.cba={
+window.clew={
  modelSettings: async()=>{calls.push(['read']); return result();},
  openWebLink: async(url)=>{calls.push(['openWebLink',url]);},
  setProfile: async(project,id,version)=>{calls.push(['setProfile',id]);check(version);state.defaultProfile=id;const value=bump();delete value.services;return value;},
@@ -124,7 +124,7 @@ const checks = [];
 try {
   browser = await chromium.launch({
     executablePath:
-      process.env.CBA_QA_BROWSER ??
+      process.env.CLEW_QA_BROWSER ??
       "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     headless: true,
   });

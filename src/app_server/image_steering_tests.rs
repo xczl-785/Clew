@@ -1,13 +1,13 @@
 //! Real transport admission and durable receipts, without a user account.
 use super::*;
-use codebase_agent::{JsonlThreadStore, NoCompactor, PreparedTurn, RepositoryBinding};
+use clew::{JsonlThreadStore, NoCompactor, PreparedTurn, RepositoryBinding};
 use tokio::sync::Notify;
 
 struct HeldVisualModel {
     ready: bool,
     entered: Arc<Notify>,
     release: Arc<Notify>,
-    histories: Arc<std::sync::Mutex<Vec<Vec<codebase_agent::HistoryEntry>>>>,
+    histories: Arc<std::sync::Mutex<Vec<Vec<clew::HistoryEntry>>>>,
 }
 impl Model for HeldVisualModel {
     fn supports_user_images(&self) -> bool {
@@ -31,7 +31,7 @@ fn picture() -> String {
         .unwrap()
         .write_image_data(&[20, 40, 60])
         .unwrap();
-    codebase_agent::user_image::PreparedUserImage::prepare(&bytes)
+    clew::user_image::PreparedUserImage::prepare(&bytes)
         .unwrap()
         .data_url()
 }

@@ -68,7 +68,7 @@ try {
       ackSecond: () => acceptSecondSteer?.({ accepted: true }),
       rejectThird: () => rejectThirdSteer?.(new Error("steer_rejected")),
     };
-    window.cba = {
+    window.clew = {
       projects: async () => [project],
       readUI: async () => ({ theme: "light", drafts: {}, followUp: "queue" }),
       saveUI: async () => {},

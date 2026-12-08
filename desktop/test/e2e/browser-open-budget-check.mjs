@@ -8,9 +8,9 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const slot = await mkdtemp(
-  path.join(process.env.CBA_QA_TMPDIR, "native-open-budget-"),
+  path.join(process.env.CLEW_QA_TMPDIR, "native-open-budget-"),
 );
 const entry = path.join(slot, "open-budget.cjs");
 try {
@@ -36,7 +36,7 @@ const p = new BrowserPreviews();
 let owner: BrowserWindow | undefined;
 (async () => {
   await app.whenReady();
-  assert.equal(app.getPath("userData"), process.env.CBA_QA_NATIVE_USER_DATA);
+  assert.equal(app.getPath("userData"), process.env.CLEW_QA_NATIVE_USER_DATA);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const origin = "http://127.0.0.1:" + (server.address() as {port:number}).port;
   owner = new BrowserWindow({ show:false, webPreferences:{ sandbox:true } });
@@ -116,7 +116,7 @@ let owner: BrowserWindow | undefined;
       HOME: slot,
       USERPROFILE: slot,
       TMPDIR: slot,
-      CBA_QA_NATIVE_USER_DATA: userData,
+      CLEW_QA_NATIVE_USER_DATA: userData,
     },
     stdio: "inherit",
   });

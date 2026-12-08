@@ -33,8 +33,8 @@ assert(
   "explicit --fixture-sidecar required",
 );
 assert(
-  path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""),
-  "isolated CBA_QA_TMPDIR required",
+  path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""),
+  "isolated CLEW_QA_TMPDIR required",
 );
 assert.equal(
   execFileSync(fixtureBin, ["--qa-image-fixture-identity"], {
@@ -44,17 +44,17 @@ assert.equal(
   "cba-image-loopback-test-only",
 );
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
-const root = await mkdtemp(path.join(process.env.CBA_QA_TMPDIR, "cba-images-"));
+const root = await mkdtemp(path.join(process.env.CLEW_QA_TMPDIR, "cba-images-"));
 const f = {
   root,
   home: path.join(root, "home"),
   repo: path.join(root, "image-project"),
   userData: path.join(root, "app-state"),
 };
-for (const dir of [f.repo, f.userData, path.join(f.home, ".cba")])
+for (const dir of [f.repo, f.userData, path.join(f.home, ".clew")])
   await mkdir(dir, { recursive: true });
 await writeFile(
-  path.join(f.home, ".cba", "settings.json"),
+  path.join(f.home, ".clew", "settings.json"),
   JSON.stringify({ schema_version: 1, ui: { language: "zh-Hans" } }),
 );
 f.env = {
@@ -376,7 +376,7 @@ const cfg = {
     services: {
       openai: {
         backend: "openai_sdk",
-        auth: { type: "bearer_env", variable: "CBA_QA_OPENAI_KEY" },
+        auth: { type: "bearer_env", variable: "CLEW_QA_OPENAI_KEY" },
       },
     },
     profiles: {
@@ -396,7 +396,7 @@ const cfg = {
     },
   },
 };
-await writeFile(path.join(f.home, ".cba", "config.json"), JSON.stringify(cfg));
+await writeFile(path.join(f.home, ".clew", "config.json"), JSON.stringify(cfg));
 const shell = path.join(f.root, "desktop");
 await mkdir(path.join(shell, "resources", "bin"), { recursive: true });
 await cp(path.join(desktop, "dist"), path.join(shell, "dist"), {
@@ -415,7 +415,7 @@ await symlink(
 );
 await symlink(
   await realpath(fixtureBin),
-  path.join(shell, "resources", "bin", "codebase-agent"),
+  path.join(shell, "resources", "bin", "clew"),
 );
 let app, page;
 const by = (id) => page.getByTestId(id);
@@ -437,9 +437,9 @@ const launch = async () => {
     args: [shell, "--user-data-dir=" + f.userData],
     env: {
       ...f.env,
-      CBA_QA_OPENAI_KEY: "cba-image-fixture-not-a-secret",
-      CBA_IMAGES_QA_LOOPBACK_BASE: sdkBase,
-      CBA_QA_CONTROL_FOREGROUND: "1",
+      CLEW_QA_OPENAI_KEY: "cba-image-fixture-not-a-secret",
+      CLEW_IMAGES_QA_LOOPBACK_BASE: sdkBase,
+      CLEW_QA_CONTROL_FOREGROUND: "1",
     },
     cwd: f.repo,
     timeout: 25000,
@@ -504,7 +504,7 @@ const pick = async (file) => {
   );
 };
 const imageRecords = async () => {
-  const root = path.join(f.home, ".cba", "threads");
+  const root = path.join(f.home, ".clew", "threads");
   const rows = [];
   for (const shard of await readdir(root, { withFileTypes: true })) {
     if (!shard.isDirectory()) continue;
@@ -1001,7 +1001,7 @@ async function runAttachmentChecks() {
 
   // Simulate loss of just one owned blob, not a malformed conversation or user file.
   const bottom = (await imageRecords()).at(-1).image_attachments[1];
-  const roots = path.join(f.home, ".cba", "threads");
+  const roots = path.join(f.home, ".clew", "threads");
   let selected = null;
   for (const shard of await readdir(roots, { withFileTypes: true })) {
     if (!shard.isDirectory()) continue;

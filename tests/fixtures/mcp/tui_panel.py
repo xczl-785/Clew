@@ -1,4 +1,4 @@
-"""Mac/unix real CBA TUI visual smoke: /mcp only reads saved state."""
+"""Mac/unix real Clew TUI visual smoke: /mcp only reads saved state."""
 import errno
 import fcntl
 import json
@@ -28,10 +28,10 @@ def main():
 
 def run(cli, root, wire):
     home, temp, repo = (root / name for name in ("home", "temp", "repo"))
-    for dest in (home / ".cba", temp, repo):
+    for dest in (home / ".clew", temp, repo):
         dest.mkdir(parents=True)
     origin = f"http://127.0.0.1:{wire.getsockname()[1]}"
-    config = home / ".cba/config.json"
+    config = home / ".clew/config.json"
     config.write_text(json.dumps({
         "permissions": {"mode": "ask", "network": "allow", "include_temp": False},
         "models": {
@@ -54,7 +54,7 @@ def run(cli, root, wire):
     config_before = config.read_bytes()
     env = {
         "HOME": str(home), "USERPROFILE": str(home), "XDG_DATA_HOME": str(home),
-        "XDG_CONFIG_HOME": str(home), "TMPDIR": str(temp), "CODEBASE_AGENT_LANG": "en",
+        "XDG_CONFIG_HOME": str(home), "TMPDIR": str(temp), "CLEW_LANG": "en",
         "TERM": "xterm-256color", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
         "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": str(home / "no-git"),
         "GIT_TERMINAL_PROMPT": "0",

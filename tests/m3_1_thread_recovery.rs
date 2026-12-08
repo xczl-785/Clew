@@ -3,7 +3,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, HistoryEntry, JsonlThreadStore, Model, ModelError, ModelRequest,
     ModelResponse, ProviderCallId, RepositoryBinding, RepositoryError, SessionIdentity,
     ThreadStoreError, ToolCallIntent, ToolExecutor, ToolRegistry, ToolResult, ToolSpec,
@@ -23,10 +23,8 @@ impl TemporaryCase {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "codebase-agent-{name}-{}-{unique}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("clew-{name}-{}-{unique}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         Self { root }
     }
@@ -99,7 +97,7 @@ impl ToolExecutor for OrderingTool {
         Vec::new()
     }
 
-    fn prepare(&mut self, tool_name: &str, _arguments: &str) -> codebase_agent::ToolJob {
+    fn prepare(&mut self, tool_name: &str, _arguments: &str) -> clew::ToolJob {
         assert_eq!(tool_name, "observe");
         let path = self.log.clone();
         Box::new(move |_| {
@@ -125,9 +123,7 @@ async fn completed_thread_facts_are_rebuilt_for_a_fresh_session() {
         )),
         ModelResponse::final_text("first answer"),
     ]);
-    let first_tool = codebase_agent::ScriptedTool::respond_with(
-        codebase_agent::ToolResult::success("1: fn main() {}"),
-    );
+    let first_tool = clew::ScriptedTool::respond_with(clew::ToolResult::success("1: fn main() {}"));
     let first_identity = SessionIdentity::new("thread-alpha", "session-one").unwrap();
     let mut first_agent = Agent::with_tool_executor(
         first_model,
@@ -398,7 +394,7 @@ async fn a_failed_turn_is_terminal_and_recoverable() {
     let first_identity = SessionIdentity::new("thread-alpha", "session-one").unwrap();
     let mut first_agent = Agent::new(
         ScriptedModel::fail_with(ModelError::new(
-            codebase_agent::ModelErrorKind::Unavailable,
+            clew::ModelErrorKind::Unavailable,
             "deterministic failure",
         )),
         AgentLimits::new(1, 1024 * 1024).unwrap(),

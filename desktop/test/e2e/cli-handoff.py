@@ -17,7 +17,7 @@ def main():
         os.chdir(repo); os.execve(args.binary, [args.binary,"--resume",args.thread], os.environ.copy())
     fcntl.ioctl(fd,termios.TIOCSWINSZ,struct.pack("HHHH",42,152,0,0))
     os.set_blocking(fd, False)
-    trace=lambda s: print(s, file=sys.stderr, flush=True) if os.getenv("CBA_QA_TRACE") else None
+    trace=lambda s: print(s, file=sys.stderr, flush=True) if os.getenv("CLEW_QA_TRACE") else None
     trace("started TUI: "+str(pid))
     buf=b""; sent=False; status=None; started=time.monotonic(); entered_at=None
     def consume():
@@ -33,7 +33,7 @@ def main():
         raw=re.sub(rb"\x1b\][^\x07]*(?:\x07|\x1b\\\\)",b"",buf)
         raw=re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]",b"",raw)
         return raw.decode(errors="replace")
-    records=list((home/".cba"/"threads").glob("*/"+args.thread+".jsonl"))
+    records=list((home/".clew"/"threads").glob("*/"+args.thread+".jsonl"))
     assert len(records)==1
     prior=records[0].stat().st_size
     def has_new_answer():

@@ -1,5 +1,5 @@
-//! Real CBA sidecar, two configured services with the same model ID, no real providers.
-use codebase_agent::app_server_client::{
+//! Real Clew sidecar, two configured services with the same model ID, no real providers.
+use clew::app_server_client::{
     Client,
     wire::{Command, Frame, VERSION},
 };
@@ -13,7 +13,7 @@ use tokio::{
 
 async fn start(root: &Path, profile: &str, resume: Option<&str>) -> Client {
     let home = root.join("home");
-    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_codebase-agent"));
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_clew"));
     command
         .env_clear()
         .env("HOME", &home)
@@ -22,7 +22,7 @@ async fn start(root: &Path, profile: &str, resume: Option<&str>) -> Client {
         .env("XDG_DATA_HOME", &home)
         .env("XDG_CONFIG_HOME", &home)
         .env("APPDATA", &home)
-        .env("CODEBASE_AGENT_LANG", "en")
+        .env("CLEW_LANG", "en")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", home.join("no-config"))
         .env("NO_PROXY", "127.0.0.1")
@@ -174,7 +174,7 @@ async fn cold_and_live_use_exact_previous_service_with_same_remote_model_once() 
         assert_eq!(last["outcome"],"completed", "{last}");
         close(target).await;
         fixture.await.unwrap();
-        let logs = root.path().join("home/.cba/threads");
+        let logs = root.path().join("home/.clew/threads");
         let path = std::fs::read_dir(logs).unwrap().flatten().map(|dir| dir.path().join(format!("{thread}.jsonl")))
             .find(|path| path.is_file()).unwrap();
         let raw = std::fs::read_to_string(path).unwrap();

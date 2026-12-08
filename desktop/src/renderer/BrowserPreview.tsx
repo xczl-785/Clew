@@ -39,7 +39,7 @@ const early = new Map<string, BrowserPreviewState>();
 let observe: (() => void) | undefined;
 
 export function watchBrowsers() {
-  observe ??= window.cba.onBrowserPreview((event) => {
+  observe ??= window.clew.onBrowserPreview((event) => {
     const tab = tabs.get(event.id);
     if (tab) tab.accept(event);
     else if (event.kind === "state") {
@@ -69,12 +69,12 @@ export async function openBrowser(project: string, scope: string) {
   watchBrowsers();
   return adoptBrowser(
     project,
-    await window.cba.browserPreviewOpen(project, scope),
+    await window.clew.browserPreviewOpen(project, scope),
   );
 }
 
 export async function closeBrowser(tab: BrowserTab) {
-  await window.cba.browserPreviewClose(tab.id);
+  await window.clew.browserPreviewClose(tab.id);
   tabs.delete(tab.id);
 }
 
@@ -177,12 +177,12 @@ export function BrowserPreview({
     active,
     browser.id + ":" + handlesEscape,
     (bounds) =>
-      window.cba.browserPreviewPresent(browser.id, bounds, handlesEscape),
+      window.clew.browserPreviewPresent(browser.id, bounds, handlesEscape),
     () => setBridgeProblem(true),
   );
   useLayoutEffect(() => {
     if (!active) return;
-    return window.cba.onBrowserPreview((event) => {
+    return window.clew.onBrowserPreview((event) => {
       if (event.id === browser.id && event.kind === "escape")
         escape.current?.();
     });
@@ -265,7 +265,7 @@ export function BrowserPreview({
     // updates, including redirects and hash changes, otherwise come from Chromium.
     if (action === "address") submitted.current = value;
     else setEdit(undefined);
-    void window.cba
+    void window.clew
       .browserPreviewNavigate(browser.id, action, value)
       .catch(() => setBridgeProblem(true));
   };

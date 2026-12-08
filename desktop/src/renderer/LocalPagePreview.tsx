@@ -11,7 +11,7 @@ export type LocalPageTab = {
 };
 
 export function closeLocalPage(page: LocalPageTab) {
-  return window.cba
+  return window.clew
     .localPageClose(page.project, page.scope, page.id)
     .then((closed) => {
       if (!closed) throw Error("local_page_close_failed");
@@ -36,12 +36,12 @@ export function LocalPagePreview({
   useLayoutEffect(() => {
     let live = true,
       seen = false;
-    const off = window.cba.onLocalPage((event) => {
+    const off = window.clew.onLocalPage((event) => {
       if (event.id !== id) return;
       seen = true;
       update.current(event.state);
     });
-    void window.cba
+    void window.clew
       .localPageState(project, scope, id)
       .then((now) => {
         if (live && now && !seen) update.current(now);
@@ -56,7 +56,7 @@ export function LocalPagePreview({
     viewport,
     active,
     id,
-    (bounds) => window.cba.localPagePresent(project, scope, id, bounds),
+    (bounds) => window.clew.localPagePresent(project, scope, id, bounds),
     () => setBridgeProblem(true),
   );
   const notices = {

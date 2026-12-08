@@ -8,12 +8,12 @@ import { fileURLToPath } from "node:url";
 import { newFixture } from "./fixture.mjs";
 
 const desktop =
-  process.env.CBA_QA_DESKTOP ??
+  process.env.CLEW_QA_DESKTOP ??
   fileURLToPath(new URL("../..", import.meta.url));
 const require = createRequire(path.join(desktop, "package.json"));
 const { _electron } = require("playwright-core");
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
-const artifacts = process.env.CBA_QA_ARTIFACTS;
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
+const artifacts = process.env.CLEW_QA_ARTIFACTS;
 if (artifacts) await mkdir(artifacts, { recursive: true });
 
 const first = "Synthetic edit first retained prompt",
@@ -92,11 +92,11 @@ try {
   assert(sourceTestId?.startsWith("thread-"));
   const threadId = sourceTestId.slice(7);
   const projectId = await page.evaluate(
-    async () => (await window.cba.projects())[0].id,
+    async () => (await window.clew.projects())[0].id,
   );
   const statePath = path.join(f.userData, "desktop-state-v1.json");
   const journal = async () => {
-    const dir = path.join(f.home, ".cba", "threads");
+    const dir = path.join(f.home, ".clew", "threads");
     const file = (await readdir(dir, { recursive: true })).find(
       (name) => path.basename(name) === threadId + ".jsonl",
     );
@@ -181,7 +181,7 @@ try {
   await answer(replacement).waitFor();
   assert.equal(await answer(second).count(), 0);
   assert.equal(await composer().inputValue(), draft);
-  if (!process.env.CBA_EDIT_TEXT_ONLY) {
+  if (!process.env.CLEW_EDIT_TEXT_ONLY) {
     const fork = page
       .locator("article.message.assistant")
       .filter({ has: answer(first) })
@@ -306,7 +306,7 @@ try {
   console.log(
     JSON.stringify({
       passed: true,
-      scenario: process.env.CBA_EDIT_TEXT_ONLY
+      scenario: process.env.CLEW_EDIT_TEXT_ONLY
         ? "edit-sent-text-and-confirmed-readback-retry"
         : "edit-sent-text,confirmed-readback-retry,reply-fork,active-steer,cold-reconcile",
     }),

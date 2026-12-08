@@ -53,7 +53,7 @@ mod platform {
         if !valid_reference(reference) {
             return Err("invalid local credential reference".to_owned());
         }
-        Ok(format!("CodebaseAgent/{reference}")
+        Ok(format!("Clew/{reference}")
             .encode_utf16()
             .chain(Some(0))
             .collect())
@@ -140,8 +140,8 @@ mod macos {
     };
     use security_framework_sys::base::errSecItemNotFound;
 
-    const SERVICE: &str = "CodebaseAgent/model-service";
-    const MCP_SERVICE: &str = "CodebaseAgent/mcp-oauth-v1";
+    const SERVICE: &str = "Clew/model-service";
+    const MCP_SERVICE: &str = "Clew/mcp-oauth-v1";
     const MCP_RECORD_LIMIT: usize = 64 * 1024;
 
     fn check_mcp_account(account: &str) -> Result<(), String> {
@@ -228,7 +228,7 @@ mod macos {
     const MAX_BYTES: usize = 2560;
 
     fn native_error(_: security_framework::base::Error) -> String {
-        "macOS Keychain access failed; check that your user keychain is unlocked and this CBA executable has access".to_owned()
+        "macOS Keychain access failed; check that your user keychain is unlocked and this Clew executable has access".to_owned()
     }
 
     // Keychain Services' UI permission is process-wide. Scope/serialize the no-prompt
@@ -268,7 +268,7 @@ mod macos {
     }
 
     fn insert_exact(keychain: &SecKeychain, reference: &str, secret: &str) -> Result<(), String> {
-        // Add-only (not set/upsert). A collision must never overwrite even another CBA item.
+        // Add-only (not set/upsert). A collision must never overwrite even another Clew item.
         keychain
             .add_generic_password(SERVICE, reference, secret.as_bytes())
             .map_err(native_error)
@@ -427,13 +427,10 @@ mod tests {
     #[ignore = "requires Windows Credential Manager access; run explicitly with --ignored on a supported host"]
     fn protected_store_roundtrip_uses_only_a_new_fake_credential() {
         let store = SystemCredentials;
-        let reference = store.create("codebase-agent-fake-test-key").unwrap();
+        let reference = store.create("clew-fake-test-key").unwrap();
         let read = store.read(&reference);
         let deleted = store.delete(&reference);
-        assert_eq!(
-            read.unwrap().as_deref(),
-            Some("codebase-agent-fake-test-key")
-        );
+        assert_eq!(read.unwrap().as_deref(), Some("clew-fake-test-key"));
         deleted.unwrap();
         assert!(store.read(&reference).unwrap().is_none());
     }

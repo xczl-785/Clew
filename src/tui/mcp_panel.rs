@@ -2,8 +2,8 @@
 //! Opening and scrolling the panel never discovers or probes endpoints.
 use super::{modal, theme, wrap_conversation};
 use crate::mcp_management::Snapshot;
-use codebase_agent::i18n::{LocaleSnapshot, messages};
-use codebase_agent::mcp::McpRuntimeStatus;
+use clew::i18n::{LocaleSnapshot, messages};
+use clew::mcp::McpRuntimeStatus;
 use crossterm::event::{KeyCode, MouseEventKind};
 use ratatui::{Frame, layout::Rect, style::Style, widgets::Paragraph};
 

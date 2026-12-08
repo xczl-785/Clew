@@ -584,7 +584,7 @@ export function useRightWorkspace(scope: string) {
         };
       });
       if (address)
-        await window.cba.browserPreviewNavigate(browser.id, "address", address);
+        await window.clew.browserPreviewNavigate(browser.id, "address", address);
     },
     select: (id: string) =>
       update((old) => ({ ...old, active: id, passive: false })),

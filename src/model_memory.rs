@@ -1,7 +1,7 @@
 //! Rebuildable access memory. Persistent scopes contain salted digests, never authentication.
 use crate::app_config::ResolvedModel;
 use crate::model_catalog::{CatalogModel, CatalogScope};
-use codebase_agent::{ModelAuth, ReasoningPolicy};
+use clew::{ModelAuth, ReasoningPolicy};
 use ring::{
     digest,
     rand::{SecureRandom, SystemRandom},
@@ -138,7 +138,7 @@ impl ModelMemory {
         source: &Path,
         model: &ResolvedModel,
         credentials: &impl crate::credentials::CredentialStore,
-    ) -> Option<codebase_agent::ImageInputFormats> {
+    ) -> Option<clew::ImageInputFormats> {
         // This release only implements the official OpenAI API image transport.
         if model.backend() != crate::app_config::ServiceBackend::OpenaiSdk {
             return None;
@@ -152,7 +152,7 @@ impl ModelMemory {
         source: &Path,
         model: &ResolvedModel,
         scope: &CatalogScope,
-    ) -> Option<codebase_agent::ImageInputFormats> {
+    ) -> Option<clew::ImageInputFormats> {
         if model.backend() != crate::app_config::ServiceBackend::OpenaiSdk {
             return None;
         }
@@ -180,7 +180,7 @@ impl ModelMemory {
         let mut context = digest::Context::new(&digest::SHA256);
         for bytes in [
             &self.salt[..],
-            b"codebase-agent-model-memory-v1",
+            b"clew-model-memory-v1",
             source.to_string_lossy().as_bytes(),
             service.as_bytes(),
             serde_json::to_string(&scope.backend).unwrap().as_bytes(),
@@ -234,9 +234,9 @@ impl ModelMemory {
             model.profile_name,
             model.model,
             match protocol {
-                codebase_agent::ModelProtocol::ChatCompletions => "chat_completions",
-                codebase_agent::ModelProtocol::Responses => "responses",
-                codebase_agent::ModelProtocol::GeminiGenerateContent => "gemini_generate_content",
+                clew::ModelProtocol::ChatCompletions => "chat_completions",
+                clew::ModelProtocol::Responses => "responses",
+                clew::ModelProtocol::GeminiGenerateContent => "gemini_generate_content",
             },
             service.reasoning,
             configured_policy
@@ -321,7 +321,7 @@ mod field_issue_tests {
 mod image_capability_tests {
     use super::*;
     use crate::{app_config::AppConfig, config_store::ConfigStore, model_runtime::ModelSnapshot};
-    use codebase_agent::Model;
+    use clew::Model;
     use serde_json::json;
     struct Key(&'static str);
     impl crate::credentials::CredentialStore for Key {
@@ -366,7 +366,7 @@ mod image_capability_tests {
                 .unwrap(),
             },
         );
-        let denied = codebase_agent::ImageInputFormats::default();
+        let denied = clew::ImageInputFormats::default();
         assert_eq!(memory.image_input_for(&path, &model, &keys), Some(denied));
         assert_eq!(memory.image_input_for(&path, &model, &Key("rotated")), None);
         assert_eq!(
@@ -416,9 +416,7 @@ mod image_capability_tests {
         assert_ne!(projection["userImages"], true);
         assert!(!snapshot.config.supports_user_images());
         assert!(!snapshot.config.supports_tool_images());
-        assert!(
-            !codebase_agent::ProductionModel::new(snapshot.config.clone()).supports_tool_images()
-        );
+        assert!(!clew::ProductionModel::new(snapshot.config.clone()).supports_tool_images());
         // The last successful scoped declaration stays authoritative without a new fetch.
         let restored = store.desktop_model_memory().unwrap();
         assert_eq!(restored.catalogs["s"].updated_at_unix_seconds, Some(123));

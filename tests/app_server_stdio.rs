@@ -1,9 +1,9 @@
 //! Real executable with private stdio and a loopback-only synthetic provider.
-use codebase_agent::app_server_client::{
+use clew::app_server_client::{
     Client,
     wire::{Command, Frame, MAX_FRAME, Request, SkillReference, VERSION, read_frame, write_frame},
 };
-use codebase_agent::approvals::ApprovalMode;
+use clew::approvals::ApprovalMode;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -56,7 +56,7 @@ impl Fixture {
                     }
                 })
         }
-        has_jsonl(&self.0.join("home/.cba/threads"))
+        has_jsonl(&self.0.join("home/.clew/threads"))
     }
 
     fn process(&self) -> Process {
@@ -79,9 +79,9 @@ impl Fixture {
         cmd
     }
     fn command(&self) -> Process {
-        let mut cmd = Process::new(env!("CARGO_BIN_EXE_codebase-agent"));
+        let mut cmd = Process::new(env!("CARGO_BIN_EXE_clew"));
         cmd.current_dir(self.0.join("home"))
-            .env("CODEBASE_AGENT_LANG", "en")
+            .env("CLEW_LANG", "en")
             .env_remove("HTTP_PROXY")
             .env_remove("HTTPS_PROXY")
             .env_remove("ALL_PROXY")
@@ -111,7 +111,7 @@ async fn bounded<T>(future: impl std::future::Future<Output = T>) -> T {
 
 #[tokio::test]
 async fn desktop_selected_skill_rejects_stale_choice_and_loads_exact_same_named_package() {
-    use codebase_agent::skills::{SkillCatalog, SkillRoot, SkillSelection, SkillSource};
+    use clew::skills::{SkillCatalog, SkillRoot, SkillSelection, SkillSource};
 
     let fixture = Fixture::new();
     let root = fixture.0.join("repo/.agents/skills");
@@ -134,7 +134,7 @@ async fn desktop_selected_skill_rejects_stale_choice_and_loads_exact_same_named_
         }],
         &[],
         Default::default(),
-        &codebase_agent::TurnCancellation::new(),
+        &clew::TurnCancellation::new(),
     )
     .unwrap();
     let reference = |description| {
@@ -330,7 +330,7 @@ async fn subprocess_request_correlation_and_stale_commands_without_a_model() {
     assert!(
         bounded(client.request(Command::Approval {
             request_id: 1,
-            decision: codebase_agent::app_server_client::wire::HumanDecision::Once
+            decision: clew::app_server_client::wire::HumanDecision::Once
         }))
         .await
         .is_err()
@@ -598,7 +598,7 @@ async fn slow_presentation_over_real_subprocess_preserves_replies_and_committed_
 
 #[tokio::test]
 async fn archived_managed_id_is_hidden_and_never_resumes_until_explicit_restore() {
-    use codebase_agent::{ConversationCatalog, JsonlThreadStore, local_data_root::LocalDataRoot};
+    use clew::{ConversationCatalog, JsonlThreadStore, local_data_root::LocalDataRoot};
 
     let f = Fixture::new();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -684,7 +684,7 @@ async fn archived_managed_id_is_hidden_and_never_resumes_until_explicit_restore(
         .await
     }
 
-    let root = LocalDataRoot::new(f.0.join("home/.cba"));
+    let root = LocalDataRoot::new(f.0.join("home/.clew"));
     let repo = f.0.join("repo");
     let repo = repo.to_str().unwrap();
     for archived in [false, true] {
@@ -965,7 +965,7 @@ async fn desktop_file_suggestions_are_scoped_paths_not_turns() {
 #[tokio::test]
 async fn desktop_reasoning_cas_is_loaded_only_at_the_next_turn_on_the_same_connection() {
     let f = Fixture::new();
-    let sidecar_config = f.0.join("home/.cba/config.json");
+    let sidecar_config = f.0.join("home/.clew/config.json");
     fs::create_dir_all(sidecar_config.parent().unwrap()).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -1527,11 +1527,11 @@ async fn desktop_titles_use_only_the_first_successful_turn_without_blocking_live
         .await
     }
     fn catalog_path(
-        root: &codebase_agent::local_data_root::LocalDataRoot,
-        binding: &codebase_agent::RepositoryBinding,
+        root: &clew::local_data_root::LocalDataRoot,
+        binding: &clew::RepositoryBinding,
         thread: &str,
     ) -> PathBuf {
-        codebase_agent::ConversationCatalog::with_data_root(root, binding.clone())
+        clew::ConversationCatalog::with_data_root(root, binding.clone())
             .unwrap()
             .list()
             .unwrap()
@@ -1706,8 +1706,8 @@ async fn desktop_titles_use_only_the_first_successful_turn_without_blocking_live
     assert!(!second_serial.contains("Isolated successful question"));
 
     let repo = f.0.join("repo");
-    let root = codebase_agent::local_data_root::LocalDataRoot::new(f.0.join("home/.cba"));
-    let binding = codebase_agent::RepositoryBinding::new(&repo).unwrap();
+    let root = clew::local_data_root::LocalDataRoot::new(f.0.join("home/.clew"));
+    let binding = clew::RepositoryBinding::new(&repo).unwrap();
     let record_a = catalog_path(&root, &binding, first_thread);
     let record_b = catalog_path(&root, &binding, second_thread);
     let a_before = fs::read(&record_a).unwrap();
@@ -1933,7 +1933,7 @@ async fn published_latest_fork_is_readable_during_a_later_turn_without_stopping_
 
 #[tokio::test]
 async fn edit_replaces_the_same_live_thread_and_can_stop_an_active_turn_without_replaying_it() {
-    use codebase_agent::{EditInputAnchor, app_server_client::wire::EditStart};
+    use clew::{EditInputAnchor, app_server_client::wire::EditStart};
     use std::sync::{Arc, Mutex};
 
     let fixture = Fixture::new();
@@ -2119,9 +2119,9 @@ async fn edit_replaces_the_same_live_thread_and_can_stop_an_active_turn_without_
 #[cfg(target_os = "macos")]
 mod explicit_tool_target {
     use super::*;
-    use codebase_agent::app_server_client::wire::HumanDecision;
-    use codebase_agent::local_data_root::LocalDataRoot;
-    use codebase_agent::{ConversationCatalog, JsonlThreadStore, RepositoryBinding};
+    use clew::app_server_client::wire::HumanDecision;
+    use clew::local_data_root::LocalDataRoot;
+    use clew::{ConversationCatalog, JsonlThreadStore, RepositoryBinding};
     use tokio::net::tcp::OwnedWriteHalf;
 
     async fn sample(listener: &TcpListener) -> (Value, OwnedWriteHalf) {
@@ -2417,14 +2417,14 @@ mod explicit_tool_target {
                 .unwrap()
                 .contains("CONFIRMED_PREFIX")
         );
-        let local = LocalDataRoot::new(f.0.join("home/.cba"));
+        let local = LocalDataRoot::new(f.0.join("home/.clew"));
         let found = ConversationCatalog::find_thread(&local, &thread).unwrap();
         let persisted = JsonlThreadStore::open(found.path()).unwrap();
         let raw: Vec<Value> = persisted
             .display_history()
             .iter()
             .filter_map(|entry| {
-                if let codebase_agent::ThreadDisplayEntry::ToolCall(tool) = entry {
+                if let clew::ThreadDisplayEntry::ToolCall(tool) = entry {
                     tool.output
                         .as_deref()
                         .and_then(|content| serde_json::from_str(content).ok())
@@ -2695,7 +2695,7 @@ mod explicit_tool_target {
             tokio::net::TcpStream::connect(address).await.is_err(),
             "fixture listener must be closed"
         );
-        let local = LocalDataRoot::new(f.0.join("home/.cba"));
+        let local = LocalDataRoot::new(f.0.join("home/.clew"));
         let found = ConversationCatalog::find_thread(&local, &thread).unwrap();
         let inspection = JsonlThreadStore::inspect(found.path()).unwrap();
         assert_eq!(inspection.repository().root(), a);
@@ -2937,14 +2937,14 @@ mod explicit_tool_target {
         }
         bounded(client.request(Command::Close)).await.unwrap();
         bounded(client.close()).await.unwrap();
-        let local = LocalDataRoot::new(f.0.join("home/.cba"));
+        let local = LocalDataRoot::new(f.0.join("home/.clew"));
         let found = ConversationCatalog::find_thread(&local, &thread).unwrap();
         let snapshot = JsonlThreadStore::read_display_snapshot(found.path()).unwrap();
         let final_activity: Vec<_> = snapshot
             .entries
             .iter()
             .filter_map(|entry| {
-                if let codebase_agent::ThreadDisplayEntry::CommandActivity(activity) = entry {
+                if let clew::ThreadDisplayEntry::CommandActivity(activity) = entry {
                     activity.resources_reclaimed.then_some(activity)
                 } else {
                     None

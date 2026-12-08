@@ -76,7 +76,7 @@ pub(super) async fn authorize(
             ("code_challenge", &challenge),
         ]);
         if record.client_id.is_none() {
-            q.append_pair("agent_name_hint", "CodebaseAgent");
+            q.append_pair("agent_name_hint", "Clew");
         } else {
             if let Some(id) = record.tokens.as_ref().and_then(|t| t.id.as_deref()) {
                 q.append_pair("id_token_hint", id);
@@ -195,9 +195,9 @@ pub(super) async fn authorize(
 }
 async fn respond(stream: &mut tokio::net::TcpStream, status: u16) {
     let body = if status == 200 {
-        "Authorization received. Return to CodebaseAgent to finish identity verification."
+        "Authorization received. Return to Clew to finish identity verification."
     } else {
-        "This callback could not be accepted. Return to CodebaseAgent."
+        "This callback could not be accepted. Return to Clew."
     };
     let response = format!(
         "HTTP/1.1 {status} {}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n{body}",

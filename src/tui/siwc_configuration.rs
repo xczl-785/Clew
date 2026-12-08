@@ -1,7 +1,7 @@
 //! Account page owns selection and hit regions, never credentials or OAuth.
 use super::theme;
 use crate::siwc_management::{AccountCommand, AccountView, status_messages};
-use codebase_agent::i18n::{LocaleSnapshot, Text, messages};
+use clew::i18n::{LocaleSnapshot, Text, messages};
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     layout::Rect,
@@ -287,11 +287,11 @@ mod tests {
     fn verified_account_without_email_has_an_explicit_identity_and_connection_number() {
         let page = Configuration::new(
             AccountView {
-                connections: vec![codebase_agent::siwc_auth::SavedConnection {
+                connections: vec![clew::siwc_auth::SavedConnection {
                     registration_id: "verified-registration".to_owned(),
                     email: None,
                     client_id: Some("issued-client".to_owned()),
-                    status: codebase_agent::siwc_auth::ConnectionStatus::SignedOut,
+                    status: clew::siwc_auth::ConnectionStatus::SignedOut,
                     generation: 2,
                     usage_notice_pending: false,
                 }],

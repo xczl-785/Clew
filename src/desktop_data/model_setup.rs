@@ -15,7 +15,7 @@ use crate::{
     model_probe::{self, ProbeKind},
     model_runtime::ModelSnapshot,
 };
-use codebase_agent::{ReasoningDeclaration, ReasoningDialect, TurnCancellation};
+use clew::{ReasoningDeclaration, ReasoningDialect, TurnCancellation};
 use serde::Deserialize;
 use std::path::Path;
 use url::{Host, Url};
@@ -1102,7 +1102,7 @@ mod intake_tests {
         document.models.services.insert("account-b".into(), account);
         let mut profile = document.models.profiles["strata-responses"].clone();
         profile.service = "account-a".into();
-        profile.reasoning = codebase_agent::ReasoningPolicy::ServiceDefault;
+        profile.reasoning = clew::ReasoningPolicy::ServiceDefault;
         document
             .models
             .profiles

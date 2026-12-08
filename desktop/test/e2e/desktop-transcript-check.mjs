@@ -17,10 +17,10 @@ import {
   transcriptQuestion,
 } from "./fixture.mjs";
 
-const out = process.env.CBA_RENDERER_OUTPUT;
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+const out = process.env.CLEW_RENDERER_OUTPUT;
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 if (out) await mkdir(out, { recursive: true });
-const baseline = process.env.CBA_QA_BASELINE_DESKTOP;
+const baseline = process.env.CLEW_QA_BASELINE_DESKTOP;
 const desktop = baseline ?? fileURLToPath(new URL("../..", import.meta.url));
 const interruptedWork = "QA: work through split tool results.";
 const followUp = "QA: keep both follow-up messages.";

@@ -1,6 +1,6 @@
 // The real Agent, production Responses HTTP encoder, and JSONL store share
 // one isolated repository. The loopback peer provides only synthetic replies.
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, ConfiguredModelConfig, HistoryEntry, JsonlThreadStore, ModelAuth,
     ModelProtocol, ModelRequestTiming, ModelRetryPolicy, ProductionModel, ProductionModelConfig,
     RepositoryBinding, SessionIdentity, ToolRegistry, TraceEvent,
@@ -333,13 +333,13 @@ async fn same_step_retry_freezes_a_but_new_turn_appends_b_then_no_op() {
 
 #[tokio::test]
 async fn desktop_editor_save_reaches_next_turn_in_same_live_thread() {
-    use codebase_agent::{
+    use clew::{
         local_data_root::LocalDataRoot,
         project_instructions::{GlobalInstructionSource, editor},
     };
 
     let fixture = RepositoryFixture::new();
-    let home = LocalDataRoot::new(fixture.root.path().join(".cba"));
+    let home = LocalDataRoot::new(fixture.root.path().join(".clew"));
     let initial = editor::read(&home).unwrap();
     let saved = editor::save(&home, &initial.version, RULE_A).unwrap();
     let peer = Loopback::start(FirstReply::Normal).await;
@@ -500,7 +500,7 @@ async fn invalid_utf8_stops_before_sampling_and_does_not_advance_the_accepted_ru
 }
 
 fn registry_denying(fixture: &RepositoryFixture, target: &Path) -> ToolRegistry {
-    let settings = codebase_agent::permissions::PermissionSettings {
+    let settings = clew::permissions::PermissionSettings {
         denied: vec![target.to_owned()],
         include_temp: false,
         ..Default::default()

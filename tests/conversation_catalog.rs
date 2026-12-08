@@ -3,8 +3,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use codebase_agent::local_data_root::LocalDataRoot;
-use codebase_agent::{ConversationCatalog, ConversationCatalogError, RepositoryBinding};
+use clew::local_data_root::LocalDataRoot;
+use clew::{ConversationCatalog, ConversationCatalogError, RepositoryBinding};
 
 struct Case {
     root: PathBuf,
@@ -19,7 +19,7 @@ impl Case {
             .unwrap()
             .as_nanos();
         let root = std::env::temp_dir().join(format!(
-            "codebase-agent-conversation-catalog-{}-{nonce}-{sequence}",
+            "clew-conversation-catalog-{}-{nonce}-{sequence}",
             std::process::id()
         ));
         fs::create_dir_all(&root).unwrap();
@@ -96,17 +96,17 @@ fn thread_lookup_rejects_invalid_ids_and_never_creates_missing_data_directories(
 
 #[test]
 fn thread_lookup_does_not_import_external_files_or_descend_into_subagents() {
-    use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+    use clew::subagent_context::{ForkHistory, SubagentOrigin};
     let case = Case::new();
     let root = LocalDataRoot::new(case.root.join("data"));
     let repository = case.repository("repository");
     let catalog = ConversationCatalog::with_data_root(&root, repository.clone()).unwrap();
     let external = case.root.join("external.jsonl");
-    drop(codebase_agent::JsonlThreadStore::create(&external, "external", &repository).unwrap());
+    drop(clew::JsonlThreadStore::create(&external, "external", &repository).unwrap());
     let child_path = catalog.workspace_dir().join("subagents/child.jsonl");
     fs::create_dir(child_path.parent().unwrap()).unwrap();
     drop(
-        codebase_agent::JsonlThreadStore::create_subagent(
+        clew::JsonlThreadStore::create_subagent(
             &child_path,
             "child",
             &repository,
@@ -187,10 +187,7 @@ fn thread_lookup_never_follows_file_partition_or_threads_directory_links() {
     let catalog =
         ConversationCatalog::with_data_root(&root, case.repository("repository")).unwrap();
     let external = case.root.join("external.jsonl");
-    drop(
-        codebase_agent::JsonlThreadStore::create(&external, "linked", catalog.repository())
-            .unwrap(),
-    );
+    drop(clew::JsonlThreadStore::create(&external, "linked", catalog.repository()).unwrap());
     let file_link = catalog.workspace_dir().join("linked.jsonl");
     let other_root = LocalDataRoot::new(case.root.join("other-data"));
     let other_catalog =
@@ -366,7 +363,7 @@ fn catalog_rejects_paths_and_ids_that_could_escape_its_workspace_directory() {
 
 #[tokio::test]
 async fn catalog_user_text_survives_compaction_without_changing_records() {
-    use codebase_agent::{Agent, AgentLimits, JsonlThreadStore, ModelResponse, SessionIdentity};
+    use clew::{Agent, AgentLimits, JsonlThreadStore, ModelResponse, SessionIdentity};
     let case = Case::new();
     let repository = case.repository("titles");
     let catalog = ConversationCatalog::at(case.root.join("application-data"), repository).unwrap();
@@ -520,7 +517,7 @@ fn duplicate_titles_do_not_merge_identity_or_reorder_sessions() {
 
 #[test]
 fn injected_data_roots_isolate_catalogs_without_migrating_existing_threads() {
-    use codebase_agent::local_data_root::LocalDataRoot;
+    use clew::local_data_root::LocalDataRoot;
     let case = Case::new();
     let repository = case.repository("repository");
     let original = LocalDataRoot::new(case.root.join("original"));
@@ -546,7 +543,7 @@ fn injected_data_roots_isolate_catalogs_without_migrating_existing_threads() {
 
 #[test]
 fn archive_and_restore_never_repair_or_rewrite_the_thread() {
-    use codebase_agent::{ConversationArchiveFilter, JsonlThreadStore, ThreadStoreError};
+    use clew::{ConversationArchiveFilter, JsonlThreadStore, ThreadStoreError};
     use std::io::Write;
 
     let case = Case::new();
@@ -641,7 +638,7 @@ fn archive_and_restore_never_repair_or_rewrite_the_thread() {
 
 #[test]
 fn invalid_archive_state_never_becomes_active_or_overwritten() {
-    use codebase_agent::{ConversationArchiveFilter, JsonlThreadStore, ThreadStoreError};
+    use clew::{ConversationArchiveFilter, JsonlThreadStore, ThreadStoreError};
     let case = Case::new();
     let root = LocalDataRoot::new(case.root.join("data"));
     let cat = ConversationCatalog::with_data_root(&root, case.repository("repo")).unwrap();
@@ -697,8 +694,8 @@ fn invalid_archive_state_never_becomes_active_or_overwritten() {
 
 #[test]
 fn archive_paths_are_managed_roots_not_external_or_child_logs() {
-    use codebase_agent::JsonlThreadStore;
-    use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+    use clew::JsonlThreadStore;
+    use clew::subagent_context::{ForkHistory, SubagentOrigin};
     let case = Case::new();
     let root = LocalDataRoot::new(case.root.join("data"));
     let cat = ConversationCatalog::with_data_root(&root, case.repository("repo")).unwrap();
@@ -752,7 +749,7 @@ fn archive_paths_are_managed_roots_not_external_or_child_logs() {
 #[cfg(unix)]
 #[test]
 fn archived_roots_check_canonical_lock_and_archive_marker_never_follows_links() {
-    use codebase_agent::{JsonlThreadStore, ThreadStoreError};
+    use clew::{JsonlThreadStore, ThreadStoreError};
     use std::os::unix::fs::symlink;
     let case = Case::new();
     let root = LocalDataRoot::new(case.root.join("data"));
@@ -908,7 +905,7 @@ fn desktop_permanent_delete_requires_archived_and_rechecks_writer_and_marker() {
 
 #[test]
 fn desktop_search_matches_renamed_title_and_only_original_prompt_per_project() {
-    use codebase_agent::desktop_catalog;
+    use clew::desktop_catalog;
     use std::io::Write;
     let case = Case::new();
     let root = LocalDataRoot::new(case.root.join("data"));
@@ -973,7 +970,7 @@ fn desktop_search_matches_renamed_title_and_only_original_prompt_per_project() {
 
 #[test]
 fn desktop_search_reports_exact_prefix_limit_and_malformed_prompt_as_incomplete() {
-    use codebase_agent::desktop_catalog;
+    use clew::desktop_catalog;
     use std::io::Write;
     let case = Case::new();
     let root = LocalDataRoot::new(case.root.join("data"));

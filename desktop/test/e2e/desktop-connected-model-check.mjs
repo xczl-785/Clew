@@ -1,5 +1,5 @@
 // Actual compiled Electron + Rust sidecar with a disposable loopback provider.
-// CBA_QA_TMPDIR=/absolute/disposable node test/e2e/desktop-connected-model-check.mjs
+// CLEW_QA_TMPDIR=/absolute/disposable node test/e2e/desktop-connected-model-check.mjs
 import { releaseSession, releaseState } from "./thread-menu.mjs";
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
@@ -14,17 +14,17 @@ import {
   usageQuestion,
 } from "./fixture.mjs";
 
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const require = createRequire(import.meta.url);
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
-const packaged = process.env.CBA_QA_PACKAGED;
+const packaged = process.env.CLEW_QA_PACKAGED;
 const f = await newFixture();
 const name = "Fixture Connected Alpha";
 const updated = "Fixture Connected Beta";
 const resumeInput = "QA: resume with the reported model.";
 let app, page;
 try {
-  const configPath = path.join(f.home, ".cba", "config.json");
+  const configPath = path.join(f.home, ".clew", "config.json");
   const config = JSON.parse(await readFile(configPath, "utf8"));
   const service = config.models.services.qa;
   service.reasoning = { dialect: "glm", supported_levels: ["high"] };

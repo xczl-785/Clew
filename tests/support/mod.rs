@@ -2,9 +2,7 @@
 
 use std::collections::VecDeque;
 
-use codebase_agent::{
-    HistoryEntry, Model, ModelError, ModelErrorKind, ModelRequest, ModelResponse,
-};
+use clew::{HistoryEntry, Model, ModelError, ModelErrorKind, ModelRequest, ModelResponse};
 
 /// Deterministic Model test double. It is deliberately owned by the test tree,
 /// not exported by the product library or selectable by the CLI.

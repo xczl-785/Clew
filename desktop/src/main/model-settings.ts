@@ -922,7 +922,7 @@ export function createModelSetupHandlers(input: {
         if (!setup.canRestore) throw Error("backup_unavailable");
         await confirm(
           "从备份恢复共享配置？",
-          "会替换当前 CBA 的全局配置，影响之后使用该配置的操作。不会删除会话历史。",
+          "会替换当前 Clew 的全局配置，影响之后使用该配置的操作。不会删除会话历史。",
         );
         return checkedSetup(
           await query({

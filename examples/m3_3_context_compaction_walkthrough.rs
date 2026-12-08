@@ -3,7 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, HistoryEntry, JsonlThreadStore, Model, ModelError, ModelRequest,
     ModelResponse, RepositoryBinding, SessionIdentity, TraceEvent,
 };
@@ -128,7 +128,7 @@ impl WalkthroughCase {
             .unwrap_or_default()
             .as_nanos();
         let root = std::env::temp_dir().join(format!(
-            "codebase-agent-m3-3-walkthrough-{}-{unique}",
+            "clew-m3-3-walkthrough-{}-{unique}",
             std::process::id()
         ));
         let repository = root.join("repository");
@@ -152,7 +152,7 @@ fn event_names(path: &PathBuf) -> Result<Vec<String>, String> {
         .collect()
 }
 
-fn trace_event_json(record: &codebase_agent::TraceRecord) -> Value {
+fn trace_event_json(record: &clew::TraceRecord) -> Value {
     match record.event() {
         TraceEvent::TurnStarted { .. } => json!({ "event": "turn_started" }),
         TraceEvent::ContextLimitReached {

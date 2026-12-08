@@ -1,5 +1,5 @@
 use super::*;
-use codebase_agent::{
+use clew::{
     AgentLimits, ContentScope, ModelError, ModelRequest, ModelResponse, ProcessContent,
     ProviderCallId, ScriptedTool, SessionIdentity, ToolCallIntent, ToolResult,
 };
@@ -281,7 +281,7 @@ async fn restored_segments_match_live_durable_message_order_and_share_final_outc
         context: None,
         conversation: vec![
             RestoredConversationEntry::TurnStarted {
-                task_kind: codebase_agent::TaskKind::Regular,
+                task_kind: clew::TaskKind::Regular,
                 session_id: "session".into(),
                 turn_id: scope.turn_id.value(),
             },
@@ -292,7 +292,7 @@ async fn restored_segments_match_live_durable_message_order_and_share_final_outc
                 message_id: "before".into(),
                 content: "process-before".into(),
             },
-            RestoredConversationEntry::ToolCall(codebase_agent::ThreadToolCall {
+            RestoredConversationEntry::ToolCall(clew::ThreadToolCall {
                 sequence: 1,
                 session_id: "session".into(),
                 turn_id: scope.turn_id.value(),

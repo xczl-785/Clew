@@ -8,11 +8,11 @@ import { fileURLToPath } from "node:url";
 import { newFixture, receipt } from "./fixture.mjs";
 
 const desktop =
-  process.env.CBA_QA_DESKTOP ??
+  process.env.CLEW_QA_DESKTOP ??
   fileURLToPath(new URL("../..", import.meta.url));
 const require = createRequire(path.join(desktop, "package.json"));
 const { _electron } = require("playwright-core");
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const cases = process.argv.slice(2);
 const modes = [
   "show",

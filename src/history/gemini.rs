@@ -97,7 +97,7 @@ impl GeminiReplyState {
         &self.parts
     }
 
-    /// CBA's adapter-local association. Never emit this in place of Google's
+    /// Clew's adapter-local association. Never emit this in place of Google's
     /// optional functionCall.id; that field stays in the original Part.
     pub fn call_identity(part_index: usize) -> String {
         format!("gemini_part_{part_index}")

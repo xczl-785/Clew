@@ -1,8 +1,8 @@
 #![cfg(target_os = "macos")]
 
-use codebase_agent::permissions::PermissionSettings;
-use codebase_agent::restricted_execution::ExecutionAdapter;
-use codebase_agent::{
+use clew::permissions::PermissionSettings;
+use clew::restricted_execution::ExecutionAdapter;
+use clew::{
     Agent, AgentLimits, HistoryEntry, Model, ModelError, ModelRequest, ModelResponse,
     ProviderCallId, RepositoryBinding, SessionIdentity, ToolCallIntent, ToolConcurrency,
     ToolExecutionRuntime, ToolExecutor, ToolRegistry,

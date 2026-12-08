@@ -1,6 +1,6 @@
 # 剥离忠实度、维护成本与渐进式修正计划
 
-> 历史资料：本文保留独立剥离阶段的方案、路径与验证语境；其中“当前”“下一步”不是内置 crate 的活动状态。当前结构与构建见[模块 README](../README.md)，当前工作只看[CBA STATUS](../../../docs/STATUS.md)。历史测试数字和旧产物路径不改写成迁移后的新验证事实。
+> 历史资料：本文保留独立剥离阶段的方案、路径与验证语境；其中“当前”“下一步”不是内置 crate 的活动状态。当前结构与构建见[模块 README](../README.md)，当前工作只看[Clew STATUS](../../../docs/STATUS.md)。历史测试数字和旧产物路径不改写成迁移后的新验证事实。
 
 2026-10-29。本文前半部分保留初始盘点与方案；用户随后授权实施，结果见末节。初始盘点没有修改执行代码或运行原生验证；后续验证单独记录。既有功能验证见 [交付清单](DELIVERY.md)，它不能替代实现方式审查。
 
@@ -32,7 +32,7 @@
 | 控制编码 | 本地 `src/protocol.rs` 新写 12 字节 MXC1 帧。Codex `windows-sandbox-rs/src/framed_io.rs:17–47` 已有有界长度前缀 JSON 读写 | 结构化事件必要，自定义二进制编码不是必需。可迁移 framing，但必须先证明维护收益超过格式迁移和本地补丁成本，列为条件切片 |
 | 控制状态规则 | 本地 Observer 区分 Rejected、Started、Exited、LaunchFailedUnconfirmed，非法事件撤销可信结果。Codex `elevated/ipc_framed.rs` 有 SpawnReady/Exit/ErrorStage，但含另一套执行、输出、PTY 协议 | 保留必要本地事实规则，不把 framing 复用误称整个协议复用。无需导入 base64 输出及完整请求 DTO |
 | helper 与请求传输 | 当前 helper 调用固定 BaseContainerRunner；stdin JSON 交付请求。Codex `mxc-sandbox/src/native.rs:24` 也是 spawn/wait，但 `lib.rs:152` 错误打印后 exit 1；`transport.rs` 使用环境分块 | helper 是当前隔离与父死纳管的合理选择，不是 SDK 独立化的硬要求。只用退出码会混淆业务 exit 1 与启动错误。当前 stdin 方案简单，改成环境分块无明确维护收益，保留 |
-| 应用接入 | CodebaseAgent 将执行对象接入 Worker、History、取消及容量占位 | 属于消费者职责，不能期待 Codex 底层直接替代。此次不扩大消费者改动 |
+| 应用接入 | Clew 将执行对象接入 Worker、History、取消及容量占位 | 属于消费者职责，不能期待 Codex 底层直接替代。此次不扩大消费者改动 |
 
 注意：Codex `utils/pty/src/win/job.rs:197` 的 spawn_contained 本身是严格路径；带普通执行回退的是其他包装路径。不能把全部上游 Job 实现概括为“无法严格纳管”。同仓库的 `proc_thread_attr.rs` 更已解决原子纳管；此前 [helper 设计记录](helper-ownership-design.md) 对候选的覆盖不足，应以本次对照补充判断。
 

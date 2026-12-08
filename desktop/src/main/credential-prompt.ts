@@ -38,7 +38,7 @@ export async function askProtectedSecret(
     fullscreenable: false,
     skipTaskbar: true,
     autoHideMenuBar: true,
-    title: "CBA Desktop · 本机凭据",
+    title: "Clew Desktop · 本机凭据",
     backgroundColor: "#fafafa",
     webPreferences: {
       preload: path.join(__dirname, "credential-preload.cjs"),

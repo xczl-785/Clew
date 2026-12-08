@@ -1,5 +1,5 @@
 use super::*;
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, HistoryEntry, Model, ModelContentObserver, ModelContentUpdate, ModelError,
     ModelRequest, ModelResponse, ModelSample, SessionIdentity, TurnInput,
 };
@@ -323,7 +323,7 @@ async fn stale_turn_retries_actual_turn_once_and_legacy_rejection_retains_input(
                 .pending_inputs
                 .retry(
                     input.id(),
-                    &codebase_agent::SteerError::ExpectedTurnMismatch {
+                    &clew::SteerError::ExpectedTurnMismatch {
                         expected: old,
                         actual
                     }

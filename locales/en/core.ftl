@@ -27,7 +27,7 @@ settings-write-failed = Settings could not be saved. The previous choice is unch
 
 language-invalid = Unsupported language: { $language }. Choose { $choices }.
 
-language-invalid-env = CODEBASE_AGENT_LANG is invalid; using saved or system preferences.
+language-invalid-env = CLEW_LANG is invalid; using saved or system preferences.
 
 language-source-command = Command line
 

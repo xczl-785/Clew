@@ -1,6 +1,6 @@
 //! Host-owned Mac execution with an explicit restricted or Full Access launch.
 //!
-//! Output capture is reused from CodebaseAgent's locally authored Windows owner.
+//! Output capture is reused from Clew's locally authored Windows owner.
 //! Mac process ownership delegates to the limited Codex-derived process module.
 
 use crate::{policy, protocol::ExecutionFact, request::ExecutionRequest};
@@ -437,7 +437,7 @@ mod unrestricted_tests {
         ExecutionRequest {
             argv: vec!["/bin/sh".into(), "-c".into(), command.into()],
             cwd: std::env::temp_dir().to_string_lossy().into_owned(),
-            environment: Environment::Explicit(vec!["CBA_FULL_ENV=isolated".into()]),
+            environment: Environment::Explicit(vec!["CLEW_FULL_ENV=isolated".into()]),
             filesystem: FileSystemPolicy::default(),
             network: NetworkMode::Allow,
         }
@@ -446,7 +446,7 @@ mod unrestricted_tests {
     #[test]
     fn unrestricted_output_and_exit_without_seatbelt() {
         let mut execution =
-            Execution::start_unrestricted(&request("printf '%s' \"$CBA_FULL_ENV\"; exit 7"), 2048)
+            Execution::start_unrestricted(&request("printf '%s' \"$CLEW_FULL_ENV\"; exit 7"), 2048)
                 .unwrap();
         let snapshot = execution.observe(Duration::from_secs(5)).unwrap();
         assert!(snapshot.resources_reclaimed);

@@ -14,7 +14,7 @@ use crate::model_management::{
     Command, DEFAULT_CONTEXT_TOKENS, DEFAULT_OUTPUT_TOKENS, Effect, ManagementError,
     ManagementErrorKind, ProviderEdit, ServiceEdit, View,
 };
-use codebase_agent::i18n::{LocaleSnapshot, Text, messages};
+use clew::i18n::{LocaleSnapshot, Text, messages};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     layout::Rect,
@@ -1458,9 +1458,9 @@ impl Form {
                 model: String::new(),
                 protocol: "chat_completions".to_owned(),
                 reasoning: if self.protocol == 1 {
-                    codebase_agent::ReasoningPolicy::ServiceDefault
+                    clew::ReasoningPolicy::ServiceDefault
                 } else {
-                    codebase_agent::ReasoningPolicy::Off
+                    clew::ReasoningPolicy::Off
                 },
                 responses_reasoning_levels: Vec::new(),
                 context_mode: crate::app_config::BudgetMode::Manual,
@@ -1490,7 +1490,7 @@ impl Form {
                 && self.protocol == 0
             {
                 profile.responses_reasoning_levels.clear();
-                profile.reasoning = codebase_agent::ReasoningPolicy::Off;
+                profile.reasoning = clew::ReasoningPolicy::Off;
             }
             if profile.context_window_tokens != context || profile.max_output_tokens != output {
                 // Preserve explicit advanced values while they remain valid. Only
@@ -2156,10 +2156,7 @@ mod tests {
         form.protocol = 1;
         let edit = form.edit().unwrap();
         let (_, profile) = edit.model.unwrap();
-        assert_eq!(
-            profile.reasoning,
-            codebase_agent::ReasoningPolicy::ServiceDefault
-        );
+        assert_eq!(profile.reasoning, clew::ReasoningPolicy::ServiceDefault);
         assert!(profile.responses_reasoning_levels.is_empty());
         let mut saved = profile;
         saved.responses_reasoning_levels = vec!["medium".into()];
@@ -2167,7 +2164,7 @@ mod tests {
         form.protocol = 0;
         assert_eq!(
             form.edit().unwrap().model.unwrap().1.reasoning,
-            codebase_agent::ReasoningPolicy::Off
+            clew::ReasoningPolicy::Off
         );
         assert!(
             form.edit()

@@ -1,8 +1,8 @@
-# CodebaseAgent Agent Instructions
+# Clew Agent Instructions
 
 ## 项目定位
 
-CodebaseAgent（CBA）是面向任意本地代码库、长期用于个人本地日常开发的通用编码 Agent。核心 Agent Harness 使用 Rust 实现；**TUI 与 Desktop 不分主副，同为本地 Rust `app-server` 控制面的表现层**，共享配置、历史、权限与工具执行域。详细目标与边界见 [docs/MISSION.md](docs/MISSION.md)。
+Clew（Clew）是面向任意本地代码库、长期用于个人本地日常开发的通用编码 Agent。核心 Agent Harness 使用 Rust 实现；**TUI 与 Desktop 不分主副，同为本地 Rust `app-server` 控制面的表现层**，共享配置、历史、权限与工具执行域。详细目标与边界见 [docs/MISSION.md](docs/MISSION.md)。
 
 ## 开始工作
 
@@ -33,10 +33,10 @@ CodebaseAgent（CBA）是面向任意本地代码库、长期用于个人本地�
 
 ## 工作与验证方式
 
-- CodebaseAgent 的修改完成并通过必要验证后，直接提交并推送到当前交付分支，无需逐次确认（有明确暂缓或分支要求时按当次指示执行）。
+- Clew 的修改完成并通过必要验证后，直接提交并推送到当前交付分支，无需逐次确认（有明确暂缓或分支要求时按当次指示执行）。
 - 日常开发交付构建使用 README 的[构建并安装主入口](README.md#构建并安装日常开发主入口)：Windows 为 `scripts/dev-install.ps1`，Unix 为 `bash scripts/dev-install.sh`。普通 Cargo 测试/检查不覆盖本机安装；隔离验证使用独立安装根。
 - 行为代码变更应运行相关最小自动化测试并执行 `cargo fmt`；真实模型调用不能作为核心行为的唯一证据。
-- 修改 Rust 公共类型（特别是 `app-server` wire）、桌面共享契约或 Cargo 构建配置时，补跑全目标检查：`cargo check --locked -p codebase-agent --all-targets`，以及 `desktop` 下 `npm run typecheck`。改变 wire 行为还需复跑对应 stdio/桌面夹具。
+- 修改 Rust 公共类型（特别是 `app-server` wire）、桌面共享契约或 Cargo 构建配置时，补跑全目标检查：`cargo check --locked -p clew --all-targets`，以及 `desktop` 下 `npm run typecheck`。改变 wire 行为还需复跑对应 stdio/桌面夹具。
 - 纯文档与 fixture 变更只做静态/链接检查，不为此额外运行 Cargo。
 
 ## 文档维护

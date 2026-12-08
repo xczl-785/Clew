@@ -22,7 +22,7 @@ if /I "%~1"=="--status" (
 )
 
 echo ========================================================
-echo  CodebaseAgent Build Cache Cleaner
+echo  Clew Build Cache Cleaner
 echo ========================================================
 call :show_usage
 
@@ -94,6 +94,6 @@ powershell -NoProfile -Command ^
   "$pkg = Get-SizeGB $d;" ^
   "$other = [math]::Round([math]::Max(0, $total - $pkg), 3);" ^
   "Write-Host ('  target total       : ' + $total + ' GB');" ^
-  "Write-Host ('  target\dev-install : ' + $pkg + ' GB (used by package-codebaseagent.cmd)');" ^
+  "Write-Host ('  target\dev-install : ' + $pkg + ' GB (used by package-clew-desktop.cmd)');" ^
   "Write-Host ('  other caches       : ' + $other + ' GB (debug/tests/temp)');"
 exit /b 0

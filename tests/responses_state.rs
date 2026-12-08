@@ -1,4 +1,4 @@
-use codebase_agent::*;
+use clew::*;
 use serde_json::json;
 
 #[test]

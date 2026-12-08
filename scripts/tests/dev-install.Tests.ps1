@@ -5,7 +5,7 @@ $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('cba-install-' + [guid]::NewGu
 $source = Join-Path $testRoot 'source with spaces'
 $scriptDir = Join-Path $source 'scripts'
 $installRoot = Join-Path $testRoot 'installation with spaces'
-$destination = Join-Path $installRoot 'bin/codebase-agent.exe'
+$destination = Join-Path $installRoot 'bin/clew.exe'
 $moduleRoot = Join-Path $source 'crates/restricted-execution-mxc'
 $patchRoot = Join-Path $source 'crates/coding-patch'
 $patchNotices = Join-Path $installRoot 'bin/licenses/coding-patch'
@@ -13,8 +13,8 @@ $helperDestination = Join-Path $installRoot 'bin/mxc/0.1.0/mxc-helper.exe'
 $originalPath = $env:Path
 $persistentPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 $originalTarget = $env:CARGO_BUILD_TARGET
-$originalLanguage = $env:CODEBASE_AGENT_LANG
-$env:CODEBASE_AGENT_LANG = 'en'
+$originalLanguage = $env:CLEW_LANG
+$env:CLEW_LANG = 'en'
 $testState = @{ Calls = 0; FailBuild = $false; FailHelperBuild = $false; Payload = 'first version' }
 function Assert-True($condition, $message) { if (-not $condition) { throw $message } }
 function Expect-Failure([scriptblock]$action, [string]$messagePattern) {
@@ -35,7 +35,7 @@ function cargo {
     Assert-True ($nativeTarget -eq 'x86_64-pc-windows-msvc') 'Must override inherited cross target.'
     $targetDir = $args[[array]::IndexOf($args, '--target-dir') + 1]
     $binary = $args[[array]::IndexOf($args, '--bin') + 1]
-    Assert-True ($binary -in @('codebase-agent', 'mxc-helper')) 'Unexpected build binary.'
+    Assert-True ($binary -in @('clew', 'mxc-helper')) 'Unexpected build binary.'
     Assert-True ($args -contains '--package') 'Build must select one workspace package.'
     $package = $args[[array]::IndexOf($args, '--package') + 1]
     if ($binary -eq 'mxc-helper') {
@@ -46,7 +46,7 @@ function cargo {
         Assert-True ($args -contains '--no-default-features') 'Helper feature set must be explicit.'
         Assert-True ($targetDir -eq (Join-Path $source 'target/dev-install/mxc')) 'Helper target directory must be isolated.'
     } else {
-        Assert-True ($package -eq 'codebase-agent') 'Application must select its own package.'
+        Assert-True ($package -eq 'clew') 'Application must select its own package.'
         Assert-True ($args -notcontains '--features') 'Application must not enable helper backend features.'
     }
     Assert-True ((Get-Location).Path -eq $source) 'Both builds must run at the workspace root.'
@@ -141,7 +141,7 @@ try {
         try { Expect-Failure { & $installer -SkipBuild -InstallRoot $installRoot -NoPathUpdate } 'Install failed' } finally { $lock.Dispose() }
         Assert-True ([IO.File]::ReadAllText($destination) -eq 'second version') 'Locked target lost old file.'
         Assert-True ([IO.File]::ReadAllText($helperDestination) -eq 'second version') 'Locked application did not restore the previous helper.'
-        Assert-True (@(Get-ChildItem -LiteralPath (Split-Path $destination) -Filter '.codebase-agent-*' -Force).Count -eq 0) 'Failed replacement left staging files.'
+        Assert-True (@(Get-ChildItem -LiteralPath (Split-Path $destination) -Filter '.clew-*' -Force).Count -eq 0) 'Failed replacement left staging files.'
         Assert-True (@(Get-ChildItem -LiteralPath (Split-Path (Split-Path $helperDestination)) -Filter '.mxc-*' -Force).Count -eq 0) 'Failed replacement left helper staging or backup files.'
         $testState.Payload = 'release version'
         & $installer -Release -InstallRoot $installRoot -NoPathUpdate
@@ -153,7 +153,7 @@ try {
     Write-Host 'PASS: application/helper first/repeat/skip/release, build failures, missing helper, license tree, rollback, staging cleanup, native target, cwd and PATH isolation.'
 } finally {
     $env:CARGO_BUILD_TARGET = $originalTarget
-    $env:CODEBASE_AGENT_LANG = $originalLanguage
+    $env:CLEW_LANG = $originalLanguage
     # Delete only this test's freshly created, verified temporary directory.
     $resolvedRoot = [IO.Path]::GetFullPath($testRoot)
     $tempPrefix = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'

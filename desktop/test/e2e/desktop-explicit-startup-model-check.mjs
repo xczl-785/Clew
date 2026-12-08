@@ -1,5 +1,5 @@
 // Actual isolated Electron and Rust; fresh setup, never use real credentials.
-// CBA_QA_TMPDIR=/absolute/disposable node test/e2e/desktop-explicit-startup-model-check.mjs
+// CLEW_QA_TMPDIR=/absolute/disposable node test/e2e/desktop-explicit-startup-model-check.mjs
 import { releaseSession, releaseState } from "./thread-menu.mjs";
 import assert from "node:assert/strict";
 import { observeConfirmations } from "./confirmation.mjs";
@@ -10,11 +10,11 @@ import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
 import { modelProbeQuestion, newFixture } from "./fixture.mjs";
 
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const require = createRequire(import.meta.url);
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
 const f = await newFixture();
-const configPath = path.join(f.home, ".cba", "config.json");
+const configPath = path.join(f.home, ".clew", "config.json");
 const config = async () => JSON.parse(await readFile(configPath, "utf8"));
 let app;
 try {

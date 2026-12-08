@@ -1,5 +1,5 @@
 // Cold starts of actual Electron + Rust using a single isolated data root.
-// CBA_QA_TMPDIR=/absolute/disposable node test/e2e/desktop-working-model-check.mjs
+// CLEW_QA_TMPDIR=/absolute/disposable node test/e2e/desktop-working-model-check.mjs
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
@@ -17,10 +17,10 @@ import {
 } from "./fixture.mjs";
 import { peer, deadline } from "./sidecar-check.mjs";
 
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const require = createRequire(import.meta.url);
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
-const bin = path.join(desktop, "resources", "bin", "codebase-agent");
+const bin = path.join(desktop, "resources", "bin", "clew");
 const f = await newFixture();
 let app, page;
 const sessions = [];
@@ -28,7 +28,7 @@ const nameA = "Cold Fixture Alpha";
 const nameB = "Cold Fixture Beta";
 const modelA = "cold-model-a";
 const modelB = "cold-model-b";
-const configPath = path.join(f.home, ".cba", "config.json");
+const configPath = path.join(f.home, ".clew", "config.json");
 const choose = async (name) => {
   await page.getByTestId("composer-model").click();
   await page.getByRole("option", { name }).click();

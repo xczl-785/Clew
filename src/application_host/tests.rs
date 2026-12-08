@@ -1,5 +1,5 @@
 use super::*;
-use codebase_agent::{
+use clew::{
     AgentLimits, JsonlThreadStore, ModelError, ModelRequest, ModelResponse, RunObservation,
     SessionIdentity, TraceEvent,
 };
@@ -119,8 +119,8 @@ async fn single_port_handoff_preserves_snapshot_then_events_in_both_consumers() 
             .entries()
             .iter()
             .filter_map(|entry| match entry {
-                codebase_agent::HistoryEntry::UserMessage(text)
-                | codebase_agent::HistoryEntry::AssistantMessage(text) => Some(text.clone()),
+                clew::HistoryEntry::UserMessage(text)
+                | clew::HistoryEntry::AssistantMessage(text) => Some(text.clone()),
                 _ => None,
             })
             .collect::<Vec<_>>();
@@ -170,12 +170,15 @@ async fn dropping_active_port_clears_escape_route_without_faking_cancellation() 
     .unwrap();
     let mut reopened = SessionPort::new(resumed);
     let view = reopened.take_initial_view().unwrap();
-    assert!(view.conversation.iter().any(|entry| matches!(
-        entry,
-        codebase_agent::RestoredConversationEntry::Interrupted
-    )));
-    assert!(!view.conversation.iter().any(|entry| matches!(
-        entry,
-        codebase_agent::RestoredConversationEntry::TurnCancelled
-    )));
+    assert!(
+        view.conversation
+            .iter()
+            .any(|entry| matches!(entry, clew::RestoredConversationEntry::Interrupted))
+    );
+    assert!(
+        !view
+            .conversation
+            .iter()
+            .any(|entry| matches!(entry, clew::RestoredConversationEntry::TurnCancelled))
+    );
 }

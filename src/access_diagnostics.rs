@@ -1,6 +1,6 @@
 //! Application-owned explanations from bounded facts and explicit access context.
 use crate::app_config::{ResolvedModel, ServiceBackend};
-use codebase_agent::{
+use clew::{
     GeminiFailureReason, ModelErrorKind, ModelFailureFacts, ModelTransportKind, VertexAdcError,
 };
 
@@ -8,18 +8,18 @@ use codebase_agent::{
 /// the localized message or any remote error payload. TUI keeps its rich text.
 #[derive(Clone, Debug)]
 pub(crate) struct RequestFailure {
-    pub text: codebase_agent::i18n::Text,
+    pub text: clew::i18n::Text,
     pub code: &'static str,
 }
 impl RequestFailure {
-    pub fn new(text: impl Into<codebase_agent::i18n::Text>, code: &'static str) -> Self {
+    pub fn new(text: impl Into<clew::i18n::Text>, code: &'static str) -> Self {
         Self {
             text: text.into(),
             code,
         }
     }
     pub fn model(
-        text: impl Into<codebase_agent::i18n::Text>,
+        text: impl Into<clew::i18n::Text>,
         kind: ModelErrorKind,
         facts: Option<ModelFailureFacts>,
     ) -> Self {
@@ -52,18 +52,18 @@ impl RequestFailure {
         Self::new(text, code)
     }
 }
-impl From<codebase_agent::i18n::Text> for RequestFailure {
-    fn from(text: codebase_agent::i18n::Text) -> Self {
+impl From<clew::i18n::Text> for RequestFailure {
+    fn from(text: clew::i18n::Text) -> Self {
         Self::new(text, "model_access_failed")
     }
 }
-impl From<codebase_agent::i18n::Message> for RequestFailure {
-    fn from(text: codebase_agent::i18n::Message) -> Self {
+impl From<clew::i18n::Message> for RequestFailure {
+    fn from(text: clew::i18n::Message) -> Self {
         Self::new(text, "model_access_failed")
     }
 }
 impl std::ops::Deref for RequestFailure {
-    type Target = codebase_agent::i18n::Text;
+    type Target = clew::i18n::Text;
     fn deref(&self) -> &Self::Target {
         &self.text
     }
@@ -159,8 +159,8 @@ pub(crate) fn failure_message(
     facts: Option<ModelFailureFacts>,
     context: AccessContext,
     operation: Operation,
-) -> codebase_agent::i18n::Message {
-    use codebase_agent::i18n::messages;
+) -> clew::i18n::Message {
+    use clew::i18n::messages;
     let operation_name = match operation {
         Operation::Generation => messages::diagnostics_operation_generation(),
         Operation::DraftProbe => messages::diagnostics_operation_probe(),
@@ -255,14 +255,14 @@ pub(crate) fn failure_message(
 
 pub(crate) fn failure_message_with_reason(
     kind: ModelErrorKind,
-    reason: Option<codebase_agent::ModelErrorReason>,
+    reason: Option<clew::ModelErrorReason>,
     facts: Option<ModelFailureFacts>,
     context: AccessContext,
     operation: Operation,
-) -> codebase_agent::i18n::Message {
-    use codebase_agent::i18n::messages;
+) -> clew::i18n::Message {
+    use clew::i18n::messages;
     if kind == ModelErrorKind::RequestRejected
-        && reason == Some(codebase_agent::ModelErrorReason::UnsupportedReasoningEffort)
+        && reason == Some(clew::ModelErrorReason::UnsupportedReasoningEffort)
         && let Some(ModelFailureFacts::HttpStatus(status)) = facts
     {
         let operation_name = match operation {
@@ -285,7 +285,7 @@ pub(crate) fn format_failure(
     context: AccessContext,
     operation: Operation,
 ) -> String {
-    codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+    clew::i18n::LocaleSnapshot::new("zh-Hans")
         .expect("bundled locale")
         .format(&failure_message(kind, facts, context, operation))
 }
@@ -297,7 +297,7 @@ mod tests {
     fn rejected_reasoning_has_actionable_localized_message_and_keeps_http_status() {
         let message = failure_message_with_reason(
             ModelErrorKind::RequestRejected,
-            Some(codebase_agent::ModelErrorReason::UnsupportedReasoningEffort),
+            Some(clew::ModelErrorReason::UnsupportedReasoningEffort),
             Some(ModelFailureFacts::HttpStatus(400)),
             AccessContext::Openai,
             Operation::Generation,
@@ -307,7 +307,7 @@ mod tests {
             ("zh-Hant", "思考參數"),
             ("en", "reasoning parameter"),
         ] {
-            let rendered = codebase_agent::i18n::LocaleSnapshot::new(language)
+            let rendered = clew::i18n::LocaleSnapshot::new(language)
                 .unwrap()
                 .format(&message);
             assert!(rendered.contains("HTTP 400"), "{rendered}");
@@ -328,7 +328,7 @@ mod tests {
             ("zh-Hant", "模型服務回傳錯誤"),
             ("en", "model service returned an unclassified error"),
         ] {
-            let rendered = codebase_agent::i18n::LocaleSnapshot::new(language)
+            let rendered = clew::i18n::LocaleSnapshot::new(language)
                 .unwrap()
                 .format(&message);
             assert!(rendered.contains(text), "{rendered}");
@@ -343,10 +343,10 @@ mod tests {
             AccessContext::Generic,
             Operation::Catalog,
         );
-        let english = codebase_agent::i18n::LocaleSnapshot::new("en")
+        let english = clew::i18n::LocaleSnapshot::new("en")
             .unwrap()
             .format(&failure);
-        let traditional = codebase_agent::i18n::LocaleSnapshot::new("zh-Hant")
+        let traditional = clew::i18n::LocaleSnapshot::new("zh-Hant")
             .unwrap()
             .format(&failure);
         assert!(english.contains("HTTP 404"));

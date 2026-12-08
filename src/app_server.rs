@@ -2,7 +2,7 @@
 pub(crate) mod activity;
 mod children;
 mod server;
-use codebase_agent::app_server_client::wire;
+use clew::app_server_client::wire;
 
 use crate::{
     StartupTarget, app_config,
@@ -10,9 +10,7 @@ use crate::{
     model_management::ModelManagement,
     subagent_tools::CollaborationOwner,
 };
-use codebase_agent::{
-    approvals::ApprovalMode, i18n::LocaleSnapshot, local_data_root::LocalDataRoot,
-};
+use clew::{approvals::ApprovalMode, i18n::LocaleSnapshot, local_data_root::LocalDataRoot};
 use serde_json::{Value, json};
 use server::{SessionLifecycle, Transport};
 
@@ -21,9 +19,9 @@ use server::{SessionLifecycle, Transport};
 const DRAFT_PERMISSION_VERSION: u64 = 1 << 48;
 
 type LivePort = SessionPort<
-    codebase_agent::ProductionModel,
-    crate::subagent_tools::SubagentTools<codebase_agent::ToolRegistry>,
-    codebase_agent::ModelCompactor<codebase_agent::ProductionModel>,
+    clew::ProductionModel,
+    crate::subagent_tools::SubagentTools<clew::ToolRegistry>,
+    clew::ModelCompactor<clew::ProductionModel>,
 >;
 
 struct Host<'app, 'data> {
@@ -74,9 +72,9 @@ impl Host<'_, '_> {
 }
 impl
     SessionLifecycle<
-        codebase_agent::ProductionModel,
-        crate::subagent_tools::SubagentTools<codebase_agent::ToolRegistry>,
-        codebase_agent::ModelCompactor<codebase_agent::ProductionModel>,
+        clew::ProductionModel,
+        crate::subagent_tools::SubagentTools<clew::ToolRegistry>,
+        clew::ModelCompactor<clew::ProductionModel>,
     > for Host<'_, '_>
 {
     fn collaboration_view(
@@ -143,13 +141,7 @@ impl
 
     fn workspace_skills(
         &self,
-    ) -> Result<
-        (
-            codebase_agent::skills::SkillsSession,
-            codebase_agent::ToolExecutionRuntime,
-        ),
-        &'static str,
-    > {
+    ) -> Result<(clew::skills::SkillsSession, clew::ToolExecutionRuntime), &'static str> {
         let session = self
             .app
             .factory
@@ -175,7 +167,7 @@ impl
         port: &mut Option<LivePort>,
         profile: String,
         revision: String,
-        reasoning: Option<codebase_agent::ReasoningPolicy>,
+        reasoning: Option<clew::ReasoningPolicy>,
     ) -> Result<Value, &'static str> {
         let choice = self
             .app
@@ -279,7 +271,7 @@ pub(crate) async fn run(
     if let Some(mode) = initial_permission_mode {
         app.factory = app.factory.with_initial_approval_mode(Some(mode));
     }
-    let (display, display_requests) = codebase_agent::desktop_display::DesktopDisplay::channel();
+    let (display, display_requests) = clew::desktop_display::DesktopDisplay::channel();
     app.desktop_display = Some(display.clone());
     let mut owners = CollaborationOwner::default();
     let result = async {

@@ -9,10 +9,10 @@ import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
 import { newFixture, question, receipt, longQuestion } from "./fixture.mjs";
 
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
 const f = await newFixture();
-const output = process.env.CBA_RENDERER_OUTPUT;
+const output = process.env.CLEW_RENDERER_OUTPUT;
 const errors = [],
   cases = [];
 const server = createServer((_req, res) => {

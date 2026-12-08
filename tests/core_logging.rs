@@ -1,6 +1,6 @@
 //! Exercise real JSONL output with deterministic models and gated workers.
 mod support;
-use codebase_agent::*;
+use clew::*;
 use std::{
     collections::VecDeque,
     fs,
@@ -53,12 +53,8 @@ async fn core_events_preserve_scope_across_retry_compaction_and_late_workers() {
     ));
     fs::create_dir_all(root.join("repo")).unwrap();
     let repository = RepositoryBinding::new(root.join("repo")).unwrap();
-    let mut guard = logging::initialize(
-        &root.join("logs"),
-        &[root.join("repo")],
-        Some("codebase_agent=debug"),
-    )
-    .unwrap();
+    let mut guard =
+        logging::initialize(&root.join("logs"), &[root.join("repo")], Some("clew=debug")).unwrap();
     let limits = AgentLimits::new(2, 1024 * 1024).unwrap();
     let store =
         JsonlThreadStore::create(root.join("retry.jsonl"), "retry-thread", &repository).unwrap();

@@ -151,7 +151,7 @@ import "./workspace-polish.css";
 import "./desktop-preferences.css";
 import "./windows-chrome";
 
-const api = window.cba;
+const api = window.clew;
 const rightViewport = "(max-width: 750px)";
 const isRightNarrow = () => window.matchMedia(rightViewport).matches;
 const subscribeRightViewport = (notify: () => void) => {
@@ -1682,7 +1682,7 @@ function Conversation({
                           ? followUp === "queue"
                             ? tr("添加待发消息…")
                             : tr("添加本轮指示…")
-                          : tr("向 CBA 描述任务…")
+                          : tr("向 Clew 描述任务…")
                       : tr("先打开一个本地项目…")
                   }
                   value={draft}

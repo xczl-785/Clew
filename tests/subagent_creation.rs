@@ -1,5 +1,5 @@
-use codebase_agent::subagents::{SubagentCreationError, SubagentRuntime, SubagentState};
-use codebase_agent::{
+use clew::subagents::{SubagentCreationError, SubagentRuntime, SubagentState};
+use clew::{
     Agent, AgentLimits, Model, ModelError, ModelRequest, ModelResponse, NoCompactor, NoTools,
     SessionIdentity, ToolExecutionRuntime, TurnInput,
 };
@@ -205,13 +205,10 @@ impl Drop for PanicModel {
 }
 
 struct FailingObserver(Arc<std::sync::atomic::AtomicUsize>);
-impl codebase_agent::RunObserver for FailingObserver {
-    fn observe(
-        &mut self,
-        _: &codebase_agent::RunObservation,
-    ) -> Result<(), codebase_agent::ObservationDeliveryError> {
+impl clew::RunObserver for FailingObserver {
+    fn observe(&mut self, _: &clew::RunObservation) -> Result<(), clew::ObservationDeliveryError> {
         self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Err(codebase_agent::ObservationDeliveryError)
+        Err(clew::ObservationDeliveryError)
     }
 }
 
@@ -328,13 +325,11 @@ struct ToolModel(bool);
 impl Model for ToolModel {
     async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
         if std::mem::replace(&mut self.0, false) {
-            Ok(ModelResponse::tool_call(
-                codebase_agent::ToolCallIntent::new(
-                    codebase_agent::ProviderCallId::new("call"),
-                    "gate",
-                    "{}",
-                ),
-            ))
+            Ok(ModelResponse::tool_call(clew::ToolCallIntent::new(
+                clew::ProviderCallId::new("call"),
+                "gate",
+                "{}",
+            )))
         } else {
             Ok(ModelResponse::FinalText("done".into()))
         }
@@ -346,14 +341,14 @@ struct GateTool {
     release: Arc<std::sync::Mutex<std::sync::mpsc::Receiver<()>>>,
     executed: Arc<std::sync::atomic::AtomicUsize>,
 }
-impl codebase_agent::ToolExecutor for GateTool {
-    fn specifications(&self) -> Vec<codebase_agent::ToolSpec> {
+impl clew::ToolExecutor for GateTool {
+    fn specifications(&self) -> Vec<clew::ToolSpec> {
         vec![
-            codebase_agent::ToolSpec::new("gate", "gate", serde_json::json!({}))
-                .with_concurrency(codebase_agent::ToolConcurrency::Shared),
+            clew::ToolSpec::new("gate", "gate", serde_json::json!({}))
+                .with_concurrency(clew::ToolConcurrency::Shared),
         ]
     }
-    fn prepare(&mut self, _: &str, _: &str) -> codebase_agent::ToolJob {
+    fn prepare(&mut self, _: &str, _: &str) -> clew::ToolJob {
         let started = self.started.clone();
         let release = self.release.clone();
         let executed = self.executed.clone();
@@ -361,7 +356,7 @@ impl codebase_agent::ToolExecutor for GateTool {
             executed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             started.notify_one();
             release.lock().unwrap().recv().unwrap();
-            codebase_agent::ToolResult::success("released")
+            clew::ToolResult::success("released")
         })
     }
 }

@@ -1,5 +1,5 @@
 //! Backend facts independent of business stderr or exit-code interpretations.
-//! Enum surface matches CodebaseAgent's independently authored Windows adapter;
+//! Enum surface matches Clew's independently authored Windows adapter;
 //! no helper transport is needed for the directly spawned macOS launcher.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

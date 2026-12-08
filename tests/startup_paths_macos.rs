@@ -16,11 +16,11 @@ impl Fixture {
         Self(path.canonicalize().unwrap())
     }
     fn command(&self, language: &str) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_codebase-agent"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_clew"));
         command
             .current_dir(&self.0)
             .env("HOME", &self.0)
-            .env("CODEBASE_AGENT_LANG", language);
+            .env("CLEW_LANG", language);
         command
     }
 }
@@ -46,14 +46,14 @@ fn starting_in_home_explains_the_project_choice_without_creating_app_data() {
             !error.contains("log_path_inside_repository"),
             "{language}: {error}"
         );
-        assert!(!fixture.0.join(".cba").exists());
+        assert!(!fixture.0.join(".clew").exists());
     }
 }
 
 #[test]
 fn explicit_project_accepts_state_and_logs_under_the_same_home() {
     let fixture = Fixture::new();
-    let state = fixture.0.join(".cba/test-thread.jsonl");
+    let state = fixture.0.join(".clew/test-thread.jsonl");
     let output = fixture
         .command("en")
         .args(["thread", "create", "--repo"])
@@ -68,5 +68,5 @@ fn explicit_project_accepts_state_and_logs_under_the_same_home() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(state.is_file());
-    assert!(fixture.0.join(".cba/logs").is_dir());
+    assert!(fixture.0.join(".clew/logs").is_dir());
 }

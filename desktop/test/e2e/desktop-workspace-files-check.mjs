@@ -6,9 +6,9 @@ import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
 import { newFixture } from "./fixture.mjs";
 
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
-const out = process.env.CBA_RENDERER_OUTPUT;
+const out = process.env.CLEW_RENDERER_OUTPUT;
 const f = await newFixture();
 const plain = path.join(f.root, "Plain workspace");
 const markdown =
@@ -457,13 +457,13 @@ try {
   await rb("重试").click();
   await active().getByText("Restored", { exact: true }).waitFor();
   assert.equal(await readFile(path.join(plain, "README.md"), "utf8"), markdown);
-  const project = (await page.evaluate(() => window.cba.projects())).find(
+  const project = (await page.evaluate(() => window.clew.projects())).find(
     (x) => x.name === "Plain workspace",
   );
   assert(project);
   await assert.rejects(
     page.evaluate(
-      (p) => window.cba.workspaceFilesPreview(p, "../outside.txt"),
+      (p) => window.clew.workspaceFilesPreview(p, "../outside.txt"),
       project.id,
     ),
     /workspace_files_blocked/,

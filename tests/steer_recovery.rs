@@ -3,7 +3,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use codebase_agent::{JsonlThreadStore, RepositoryBinding, ThreadDisplayEntry, ThreadStoreError};
+use clew::{JsonlThreadStore, RepositoryBinding, ThreadDisplayEntry, ThreadStoreError};
 use serde_json::{Value, json};
 
 struct Case {

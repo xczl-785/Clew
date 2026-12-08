@@ -11,7 +11,7 @@ import { newFixture } from "./fixture.mjs";
 import { openThreadMenu } from "./thread-menu.mjs";
 
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
-assert(path.isAbsolute(process.env.CBA_QA_TMPDIR ?? ""));
+assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const require = createRequire(import.meta.url);
 const invalidTurn = "QA first ordinary attempt fails";
 const taskA = "QA successful question A";
@@ -63,7 +63,7 @@ const f = await newFixture({
 });
 let app, page;
 const faults = [];
-const shots = process.env.CBA_QA_TITLE_OUTPUT;
+const shots = process.env.CLEW_QA_TITLE_OUTPUT;
 const by = (id) => page.getByTestId(id);
 const thread = (row) => by("thread-" + row.id);
 const timeline = () => page.getByLabel("会话记录", { exact: true });
@@ -76,7 +76,7 @@ const countTitle = (prompt) =>
 const read = () =>
   JSON.parse(
     execFileSync(
-      path.join(desktop, "resources/bin/codebase-agent"),
+      path.join(desktop, "resources/bin/clew"),
       ["desktop-data"],
       {
         cwd: f.repo,
@@ -137,7 +137,7 @@ try {
   await open();
   await page.evaluate(() => {
     window.qaTitleEvents = [];
-    window.cba.onFrame(({ frame }) => {
+    window.clew.onFrame(({ frame }) => {
       if (frame.event)
         window.qaTitleEvents.push(
           frame.event.type === "turn_result"

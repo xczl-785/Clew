@@ -300,7 +300,7 @@ async fn stdio_exchange<T: DeserializeOwned>(
 pub(super) fn initialize_request() -> ClientRequest {
     let params = InitializeRequestParams::new(
         ClientCapabilities::default(),
-        Implementation::new("codebase-agent", env!("CARGO_PKG_VERSION")),
+        Implementation::new("clew", env!("CARGO_PKG_VERSION")),
     )
     .with_protocol_version(ProtocolVersion::LATEST_WITH_INITIALIZE);
     ClientRequest::InitializeRequest(InitializeRequest::new(params))

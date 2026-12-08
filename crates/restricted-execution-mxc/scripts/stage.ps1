@@ -84,9 +84,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Generated bundle is not a valid locked workspa
 $bundleReadme = @'
 # MXC module delivery bundle
 
-The maintained module is part of the CodebaseAgent workspace. This source/
+The maintained module is part of the Clew workspace. This source/
 directory is a generated minimal workspace for rebuilding the module alone;
-it does not contain the CodebaseAgent application. workspace.Cargo.lock retains
+it does not contain the Clew application. workspace.Cargo.lock retains
 the application lock for provenance. source/Cargo.lock is its offline-resolved
 module subset; every package version/source/checksum is checked against the
 application lock. Staging needs Cargo and its populated dependency index/cache.

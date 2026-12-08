@@ -1,4 +1,4 @@
-//! Native, stateless Google GenerateContent transport. History remains CBA-owned.
+//! Native, stateless Google GenerateContent transport. History remains Clew-owned.
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 use futures::future::BoxFuture;
@@ -302,10 +302,7 @@ impl GeminiModel {
             .post(&self.endpoint)
             .headers(headers)
             .header("Accept", "text/event-stream")
-            .header(
-                "User-Agent",
-                concat!("codebase-agent/", env!("CARGO_PKG_VERSION")),
-            )
+            .header("User-Agent", concat!("clew/", env!("CARGO_PKG_VERSION")))
             .json(&body)
             .send()
             .await
@@ -469,7 +466,7 @@ fn project_history(request: &ModelRequest, scope: &str) -> Result<Vec<Value>, Mo
                 super::history_projection::compaction_summary_context(&text),
             ),
             Entry::Host(text) => {
-                push_text(&mut contents, "user", format!("[CBA host state]\n{text}"))
+                push_text(&mut contents, "user", format!("[Clew host state]\n{text}"))
             }
             Entry::ProjectRule(rule) => push_text(&mut contents, "user", rule.text().to_owned()),
             Entry::ToolCatalog { delta, .. } => {

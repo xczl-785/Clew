@@ -1,6 +1,6 @@
 //! Explicit opt-in comparison; default tests never call a real provider.
-use codebase_agent::skills::{SkillLimits, SkillRoot, SkillSource, SkillsSession};
-use codebase_agent::{
+use clew::skills::{SkillLimits, SkillRoot, SkillSource, SkillsSession};
+use clew::{
     Agent, AgentLimits, ModelRetryPolicy, ProductionModel, RepositoryBinding, SessionIdentity,
     ToolRegistry, TurnCancellation,
 };
@@ -12,8 +12,8 @@ async fn live_skills_recovery_comparison() {
     let path = crate::config_store::default_config_path().expect("default config path");
     let before = std::fs::read(&path).expect("existing configured profile required");
     let settings = crate::app_config::AppConfig::load(&path).expect("configuration must be valid");
-    let profile = std::env::var("CODEBASE_AGENT_SKILLS_PROFILE")
-        .expect("set an explicitly authorized profile");
+    let profile =
+        std::env::var("CLEW_SKILLS_PROFILE").expect("set an explicitly authorized profile");
     let selected = settings
         .resolve_model(Some(&profile))
         .expect("existing authorized profile required")
@@ -82,7 +82,7 @@ async fn live_skills_recovery_comparison() {
             .entries()
             .iter()
             .filter_map(|entry| {
-                if let codebase_agent::HistoryEntry::FunctionCallBatch(batch) = entry {
+                if let clew::HistoryEntry::FunctionCallBatch(batch) = entry {
                     Some(batch.calls())
                 } else {
                     None
@@ -100,7 +100,7 @@ async fn live_skills_recovery_comparison() {
         std::fs::read(path).unwrap() == before,
         "live comparison must not mutate configuration"
     );
-    let destination = std::env::var_os("CODEBASE_AGENT_SKILLS_REPORT")
+    let destination = std::env::var_os("CLEW_SKILLS_REPORT")
         .map(PathBuf::from)
         .expect("set an explicit report path");
     std::fs::write(destination, serde_json::to_vec_pretty(&reports).unwrap()).unwrap();
@@ -152,28 +152,28 @@ impl Drop for CatalogProbeCase {
 
 struct CatalogProbeModel {
     inner: ProductionModel,
-    requests: std::sync::Arc<std::sync::Mutex<Vec<codebase_agent::ModelRequest>>>,
+    requests: std::sync::Arc<std::sync::Mutex<Vec<clew::ModelRequest>>>,
 }
 
-impl codebase_agent::Model for CatalogProbeModel {
+impl clew::Model for CatalogProbeModel {
     async fn sample(
         &mut self,
-        request: codebase_agent::ModelRequest,
-    ) -> Result<codebase_agent::ModelResponse, codebase_agent::ModelError> {
+        request: clew::ModelRequest,
+    ) -> Result<clew::ModelResponse, clew::ModelError> {
         self.requests.lock().unwrap().push(request.clone());
         self.inner.sample(request).await
     }
 
     async fn sample_observed(
         &mut self,
-        request: codebase_agent::ModelRequest,
-        observer: &mut dyn codebase_agent::ModelContentObserver,
-    ) -> Result<codebase_agent::ModelSample, codebase_agent::ModelError> {
+        request: clew::ModelRequest,
+        observer: &mut dyn clew::ModelContentObserver,
+    ) -> Result<clew::ModelSample, clew::ModelError> {
         self.requests.lock().unwrap().push(request.clone());
         self.inner.sample_observed(request, observer).await
     }
 
-    fn estimate_request_tokens(&self, request: &codebase_agent::ModelRequest) -> Option<u64> {
+    fn estimate_request_tokens(&self, request: &clew::ModelRequest) -> Option<u64> {
         self.inner.estimate_request_tokens(request)
     }
 }
@@ -181,8 +181,8 @@ impl codebase_agent::Model for CatalogProbeModel {
 /// Publish the actual host/Skills sources with no executable model tools for this probe.
 struct CatalogProbeTools(ToolRegistry);
 
-impl codebase_agent::ToolExecutor for CatalogProbeTools {
-    fn world_state(&self) -> codebase_agent::world_state::WorldStateSnapshot {
+impl clew::ToolExecutor for CatalogProbeTools {
+    fn world_state(&self) -> clew::world_state::WorldStateSnapshot {
         self.0.world_state()
     }
     fn skills_session(&self) -> Option<SkillsSession> {
@@ -191,24 +191,22 @@ impl codebase_agent::ToolExecutor for CatalogProbeTools {
     fn repository_binding(&self) -> Option<&RepositoryBinding> {
         self.0.repository_binding()
     }
-    fn prepare(&mut self, _: &str, _: &str) -> codebase_agent::ToolJob {
-        Box::new(|_| {
-            codebase_agent::ToolResult::failure("Tools are unavailable in the catalog-only probe")
-        })
+    fn prepare(&mut self, _: &str, _: &str) -> clew::ToolJob {
+        Box::new(|_| clew::ToolResult::failure("Tools are unavailable in the catalog-only probe"))
     }
 }
 
 #[tokio::test]
 #[ignore = "Explicit opt-in: four catalog-only turns against an authorized existing profile; no configuration changes"]
 async fn live_skills_catalog_sync() {
-    use codebase_agent::world_state::WorldStateSectionId;
-    use codebase_agent::{HistoryEntry, ModelRequestTiming, TraceEvent};
+    use clew::world_state::WorldStateSectionId;
+    use clew::{HistoryEntry, ModelRequestTiming, TraceEvent};
     let path = crate::config_store::default_config_path().expect("default config path");
     let before = std::fs::read(&path).expect("existing configured profile required");
     let settings = crate::app_config::AppConfig::load(&path).expect("configuration must be valid");
-    let profile = std::env::var("CODEBASE_AGENT_SKILLS_PROFILE")
-        .expect("explicitly authorized profile required");
-    let destination = std::env::var_os("CODEBASE_AGENT_SKILLS_REPORT")
+    let profile =
+        std::env::var("CLEW_SKILLS_PROFILE").expect("explicitly authorized profile required");
+    let destination = std::env::var_os("CLEW_SKILLS_REPORT")
         .map(PathBuf::from)
         .expect("explicit report path required");
     let selected = settings

@@ -1,6 +1,6 @@
-use codebase_agent::skills::{SkillError, SkillLimits, SkillRoot, SkillSource, SkillsSession};
-use codebase_agent::world_state::WorldStateSectionId;
-use codebase_agent::{
+use clew::skills::{SkillError, SkillLimits, SkillRoot, SkillSource, SkillsSession};
+use clew::world_state::WorldStateSectionId;
+use clew::{
     Agent, AgentLimits, HistoryEntry, JsonlThreadStore, ModelResponse, RepositoryBinding,
     SessionIdentity, ToolCallIntent, ToolRegistry, TurnCancellation, TurnError, TurnInput,
 };
@@ -73,7 +73,7 @@ async fn unchanged_catalog_keeps_request_prefix_across_tools_turns_and_reopen() 
     let id = fs::canonicalize(fixture.0.join("packages/review/SKILL.md")).unwrap();
     let model = ScriptedModel::from_responses([
         ModelResponse::tool_call(ToolCallIntent::new(
-            codebase_agent::ProviderCallId::new("read-prefix"),
+            clew::ProviderCallId::new("read-prefix"),
             "read_skill",
             serde_json::json!({"id":id}).to_string(),
         )),
@@ -182,15 +182,15 @@ async fn changed_catalog_appends_world_state_without_rewriting_the_previous_pref
 #[tokio::test]
 async fn explicit_skill_capacity_check_includes_tool_instructions() {
     struct CheckingModel(ScriptedModel);
-    impl codebase_agent::Model for CheckingModel {
+    impl clew::Model for CheckingModel {
         async fn sample(
             &mut self,
-            request: codebase_agent::ModelRequest,
-        ) -> Result<ModelResponse, codebase_agent::ModelError> {
+            request: clew::ModelRequest,
+        ) -> Result<ModelResponse, clew::ModelError> {
             self.0.sample(request).await
         }
 
-        fn estimate_request_tokens(&self, request: &codebase_agent::ModelRequest) -> Option<u64> {
+        fn estimate_request_tokens(&self, request: &clew::ModelRequest) -> Option<u64> {
             assert!(
                 request.history().iter().any(|entry| {
                     matches!(entry, HistoryEntry::WorldState(update)
@@ -254,7 +254,7 @@ async fn successful_tool_read_receipt_survives_reopen() {
     let id = fs::canonicalize(fixture.0.join("packages/review/SKILL.md")).unwrap();
     let model = ScriptedModel::from_responses([
         ModelResponse::tool_call(ToolCallIntent::new(
-            codebase_agent::ProviderCallId::new("read-1"),
+            clew::ProviderCallId::new("read-1"),
             "read_skill",
             serde_json::json!({"id":id}).to_string(),
         )),
@@ -357,14 +357,11 @@ async fn explicit_group_over_request_capacity_commits_no_method_facts() {
 }
 
 struct SteeringModel {
-    handle: std::sync::Arc<std::sync::Mutex<Option<codebase_agent::TurnInputHandle>>>,
+    handle: std::sync::Arc<std::sync::Mutex<Option<clew::TurnInputHandle>>>,
     samples: usize,
 }
-impl codebase_agent::Model for SteeringModel {
-    async fn sample(
-        &mut self,
-        _: codebase_agent::ModelRequest,
-    ) -> Result<ModelResponse, codebase_agent::ModelError> {
+impl clew::Model for SteeringModel {
+    async fn sample(&mut self, _: clew::ModelRequest) -> Result<ModelResponse, clew::ModelError> {
         self.samples += 1;
         let handle = self.handle.lock().unwrap().clone().unwrap();
         let turn = handle.active_turn_id().unwrap();
@@ -426,7 +423,7 @@ async fn failed_steer_preserves_all_admitted_inputs_and_stops_sampling() {
 
 #[tokio::test]
 async fn cancelled_host_read_keeps_capacity_until_worker_exits_and_never_delivers_late_value() {
-    let runtime = codebase_agent::ToolExecutionRuntime::new(1);
+    let runtime = clew::ToolExecutionRuntime::new(1);
     let cancellation = TurnCancellation::new();
     let (started, observed) = tokio::sync::oneshot::channel();
     let (release, blocked) = std::sync::mpsc::channel();

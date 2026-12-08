@@ -70,7 +70,7 @@ try {
       ack: (id) => acknowledgements[id],
     };
     const review = { kind: "not-repo", files: [], truncated: false };
-    window.cba = {
+    window.clew = {
       readUI: async () => ({ drafts: {}, theme: "light" }),
       saveUI: async () => {},
       projects: async () => [project],

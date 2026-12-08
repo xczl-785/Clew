@@ -36,9 +36,9 @@ fn filtering_safe_fields_span_inheritance_and_shutdown() {
     let directory = temporary();
     let (dispatch, mut guard) = prepare(&directory, &[], Some("trace")).unwrap();
     tracing::dispatcher::with_default(&dispatch, || {
-        let span = tracing::info_span!(target: "codebase_agent::tests", "operation", operation_id = "safe-operation");
+        let span = tracing::info_span!(target: "clew::tests", "operation", operation_id = "safe-operation");
         let _entered = span.enter();
-        tracing::debug!(target: "codebase_agent::tests", event = "debug_decision", count = 3u64, body = "SENSITIVE_MARKER", reason = ?"DEBUG_SECRET", "MESSAGE_SECRET");
+        tracing::debug!(target: "clew::tests", event = "debug_decision", count = 3u64, body = "SENSITIVE_MARKER", reason = ?"DEBUG_SECRET", "MESSAGE_SECRET");
         tracing::error!(target: "third_party", event = "third_party_secret", reason = "SENSITIVE_MARKER");
     });
     guard.shutdown();
@@ -61,8 +61,8 @@ fn default_info_filters_debug_and_invalid_filter_creates_nothing() {
     let directory = temporary();
     let (dispatch, mut guard) = prepare(&directory, &[], None).unwrap();
     tracing::dispatcher::with_default(&dispatch, || {
-        tracing::debug!(target: "codebase_agent::tests", event = "hidden_debug");
-        tracing::info!(target: "codebase_agent::tests", event = "visible_info");
+        tracing::debug!(target: "clew::tests", event = "hidden_debug");
+        tracing::info!(target: "clew::tests", event = "visible_info");
     });
     guard.shutdown();
     let output = contents(&directory);
@@ -78,14 +78,14 @@ fn default_info_filters_debug_and_invalid_filter_creates_nothing() {
 
 #[test]
 fn responses_numeric_details_survive_safe_projection_only_when_debug_enabled() {
-    for filter in [None, Some("codebase_agent=debug")] {
+    for filter in [None, Some("clew=debug")] {
         let directory = temporary();
         let (dispatch, mut guard) = prepare(&directory, &[], filter).unwrap();
         tracing::dispatcher::with_default(&dispatch, || {
-            let span = tracing::info_span!(target: "codebase_agent::tests", "attempt", thread_id="fixture-thread", attempt=2u64);
+            let span = tracing::info_span!(target: "clew::tests", "attempt", thread_id="fixture-thread", attempt=2u64);
             let _entered = span.enter();
-            tracing::warn!(target: "codebase_agent::tests", event="responses_protocol_failure", stage="stream_event", reason="model service returned response.incomplete");
-            tracing::debug!(target: "codebase_agent::tests", event="responses_failure_details", max_output_tokens=8192u64, output_tokens=8192u64, reasoning_tokens=8000u64, body="PRIVATE", encrypted_content="PRIVATE");
+            tracing::warn!(target: "clew::tests", event="responses_protocol_failure", stage="stream_event", reason="model service returned response.incomplete");
+            tracing::debug!(target: "clew::tests", event="responses_failure_details", max_output_tokens=8192u64, output_tokens=8192u64, reasoning_tokens=8000u64, body="PRIVATE", encrypted_content="PRIVATE");
         });
         guard.shutdown();
         let output = contents(&directory);
@@ -122,7 +122,7 @@ fn queue_is_bounded_and_reports_loss_without_blocking() {
     });
     tracing::subscriber::with_default(subscriber, || {
         for _ in 0..100 {
-            tracing::info!(target: "codebase_agent::tests", event = "queue_probe");
+            tracing::info!(target: "clew::tests", event = "queue_probe");
         }
     });
     assert_eq!(counters.dropped.load(Ordering::Relaxed), 99);
@@ -152,14 +152,14 @@ fn storage_initialization_failure_does_not_install_a_subscriber() {
 
 #[test]
 fn finite_default_and_debug_volume_probe() {
-    for filter in ["codebase_agent=info", "codebase_agent=debug"] {
+    for filter in ["clew=info", "clew=debug"] {
         let directory = temporary();
         let start = Instant::now();
         let (dispatch, mut guard) = prepare(&directory, &[], Some(filter)).unwrap();
         tracing::dispatcher::with_default(&dispatch, || {
             for index in 0..100 {
-                tracing::info!(target: "codebase_agent::tests", event = "operation_finished", count = index);
-                tracing::debug!(target: "codebase_agent::tests", event = "operation_decision", count = index);
+                tracing::info!(target: "clew::tests", event = "operation_finished", count = index);
+                tracing::debug!(target: "clew::tests", event = "operation_decision", count = index);
             }
         });
         guard.shutdown();
@@ -186,7 +186,7 @@ fn startup_lock_contention_recovers_within_bounded_initialization() {
         .write(true)
         .create(true)
         .truncate(false)
-        .open(directory.join(".cba-log-cleanup.lock"))
+        .open(directory.join(".clew-log-cleanup.lock"))
         .unwrap();
     lock.lock().unwrap();
     let release = std::thread::spawn(move || {
@@ -198,7 +198,7 @@ fn startup_lock_contention_recovers_within_bounded_initialization() {
     assert!(guard.health().contention_retries > 0);
     tracing::dispatcher::with_default(
         &dispatch,
-        || tracing::info!(target: "codebase_agent::tests", event = "after_startup_contention"),
+        || tracing::info!(target: "clew::tests", event = "after_startup_contention"),
     );
     guard.shutdown();
     assert_eq!(guard.health().write_failures, 0);
@@ -215,12 +215,12 @@ fn worker_retains_current_record_and_queue_during_lock_contention() {
     let lock = fs::OpenOptions::new()
         .read(true)
         .write(true)
-        .open(directory.join(".cba-log-cleanup.lock"))
+        .open(directory.join(".clew-log-cleanup.lock"))
         .unwrap();
     lock.lock().unwrap();
     tracing::dispatcher::with_default(&dispatch, || {
-        tracing::info!(target: "codebase_agent::tests", event = "held_record");
-        tracing::info!(target: "codebase_agent::tests", event = "queued_record");
+        tracing::info!(target: "clew::tests", event = "held_record");
+        tracing::info!(target: "clew::tests", event = "queued_record");
     });
     let deadline = Instant::now() + Duration::from_secs(1);
     while guard.health().contention_retries == 0 && Instant::now() < deadline {
@@ -254,7 +254,7 @@ fn persistent_startup_contention_is_bounded_and_classified() {
         .write(true)
         .create(true)
         .truncate(false)
-        .open(directory.join(".cba-log-cleanup.lock"))
+        .open(directory.join(".clew-log-cleanup.lock"))
         .unwrap();
     lock.lock().unwrap();
     let start = Instant::now();
@@ -275,15 +275,21 @@ fn nested_operations_keep_parent_link_across_async_yields() {
         .unwrap();
     tracing::dispatcher::with_default(&dispatch, || {
         runtime.block_on(async {
-        let outer = tracing::info_span!(target: "codebase_agent::tests", "command", operation_id = "command-1");
-        async {
-            let inner = tracing::info_span!(target: "codebase_agent::tests", "save", operation_id = "save-2");
+            let outer =
+                tracing::info_span!(target: "clew::tests", "command", operation_id = "command-1");
             async {
-                tokio::task::yield_now().await;
-                tracing::info!(target: "codebase_agent::tests", event = "saved");
-            }.instrument(inner).await;
-        }.instrument(outer).await;
-    })
+                let inner =
+                    tracing::info_span!(target: "clew::tests", "save", operation_id = "save-2");
+                async {
+                    tokio::task::yield_now().await;
+                    tracing::info!(target: "clew::tests", event = "saved");
+                }
+                .instrument(inner)
+                .await;
+            }
+            .instrument(outer)
+            .await;
+        })
     });
     guard.shutdown();
     let event: Value = serde_json::from_str(contents(&directory).trim()).unwrap();
@@ -318,12 +324,12 @@ fn persistent_worker_contention_has_bounded_shutdown_and_counts_tail_loss() {
     let lock = fs::OpenOptions::new()
         .read(true)
         .write(true)
-        .open(directory.join(".cba-log-cleanup.lock"))
+        .open(directory.join(".clew-log-cleanup.lock"))
         .unwrap();
     lock.lock().unwrap();
     tracing::dispatcher::with_default(&dispatch, || {
         for _ in 0..30 {
-            tracing::info!(target: "codebase_agent::tests", event = "contended_exit");
+            tracing::info!(target: "clew::tests", event = "contended_exit");
         }
     });
     let start = Instant::now();
@@ -345,20 +351,16 @@ fn persistent_worker_contention_has_bounded_shutdown_and_counts_tail_loss() {
 
 #[test]
 fn warn_and_error_filters_keep_info_span_identity_and_suppress_lower_events() {
-    for filter in [
-        "codebase_agent=warn",
-        "codebase_agent=error",
-        "codebase_agent=off,codebase_agent::tests=error",
-    ] {
+    for filter in ["clew=warn", "clew=error", "clew=off,clew::tests=error"] {
         let directory = temporary();
         let (dispatch, mut guard) = prepare(&directory, &[], Some(filter)).unwrap();
         tracing::dispatcher::with_default(&dispatch, || {
-            let operation = tracing::info_span!(target: "codebase_agent::application", "operation", operation_id = "original-operation");
+            let operation = tracing::info_span!(target: "clew::application", "operation", operation_id = "original-operation");
             let _operation = operation.enter();
-            let turn = tracing::info_span!(target: "codebase_agent::agent", "turn", thread_id = "thread-1", session_id = "session-1", turn_id = 7u64, attempt = 2u64);
+            let turn = tracing::info_span!(target: "clew::agent", "turn", thread_id = "thread-1", session_id = "session-1", turn_id = 7u64, attempt = 2u64);
             let _turn = turn.enter();
-            tracing::info!(target: "codebase_agent::tests", event = "not_visible");
-            tracing::error!(target: "codebase_agent::tests", event = "visible_failure", reason = "safe_reason");
+            tracing::info!(target: "clew::tests", event = "not_visible");
+            tracing::error!(target: "clew::tests", event = "visible_failure", reason = "safe_reason");
             tracing::error!(target: "third_party", event = "SECRET", reason = "SECRET");
         });
         guard.shutdown();

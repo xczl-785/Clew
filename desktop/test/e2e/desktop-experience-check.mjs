@@ -96,7 +96,7 @@ async function shot(name) {
   }
 }
 async function historyFor(input) {
-  const root = path.join(f.home, ".cba", "threads");
+  const root = path.join(f.home, ".clew", "threads");
   for (const shard of await readdir(root, { withFileTypes: true })) {
     if (!shard.isDirectory()) continue;
     for (const name of await readdir(path.join(root, shard.name))) {
@@ -260,7 +260,7 @@ try {
   const historyFixture = await readFile(
     path.join(
       f.home,
-      ".cba",
+      ".clew",
       "threads",
       metered.shard,
       navHistoryId + ".jsonl",

@@ -1,7 +1,7 @@
 //! Verify the shipping (non-cfg-test) OAuth route policy. No user config,
 //! auth browser, credential vault or external service is opened here.
-use codebase_agent::TurnCancellation;
-use codebase_agent::mcp::{
+use clew::TurnCancellation;
+use clew::mcp::{
     McpConfig,
     oauth::{OAuthBinding, OAuthClient, OAuthError},
 };

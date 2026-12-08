@@ -44,7 +44,7 @@ export function code(s: unknown, fallback: string): string {
 }
 // Private process status shared with Rust's application entry. It is not a
 // protocol frame and never comes from a human diagnostic or renderer input.
-const DESKTOP_STARTUP_STATUS_ENV = "CODEBASE_AGENT_DESKTOP_STARTUP_STATUS";
+const DESKTOP_STARTUP_STATUS_ENV = "CLEW_DESKTOP_STARTUP_STATUS";
 const DESKTOP_RESUME_WRITER_ACTIVE = 45;
 export function startupFailure(
   exitCode: number | null,

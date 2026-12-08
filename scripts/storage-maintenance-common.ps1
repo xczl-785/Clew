@@ -58,8 +58,8 @@ function Assert-StorageTree([string]$Path, [string]$Root) {
 }
 
 function Assert-CbaStopped {
-    if (Get-Process -Name 'codebase-agent', 'mxc-helper' -ErrorAction SilentlyContinue) {
-        throw 'Close CodebaseAgent and its command helpers before applying storage maintenance. No process was stopped.'
+    if (Get-Process -Name 'clew', 'mxc-helper' -ErrorAction SilentlyContinue) {
+        throw 'Close Clew and its command helpers before applying storage maintenance. No process was stopped.'
     }
 }
 

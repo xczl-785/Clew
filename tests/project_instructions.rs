@@ -1,4 +1,4 @@
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, CompactionError, Compactor, HistoryEntry, JsonlThreadStore, ModelRequest,
     ModelResponse, ProviderCallId, RepositoryBinding, RepositoryError, SessionIdentity,
     ToolCallIntent, ToolExecutor, ToolRegistry, TurnError,
@@ -32,7 +32,7 @@ fn custom_candidates_reach_empty_session_context_and_survive_permission_reinstal
 
 #[test]
 fn global_rules_precede_project_rules_and_children_inherit_the_applied_global_snapshot() {
-    use codebase_agent::project_instructions::{GlobalInstructionSource, InstructionScope};
+    use clew::project_instructions::{GlobalInstructionSource, InstructionScope};
     let fixture = Fixture::new();
     let application = fixture.0.join("application");
     fs::create_dir(&application).unwrap();
@@ -109,8 +109,8 @@ async fn root_rules_reach_each_request_without_becoming_history_or_permission_fa
     assert!(!tools.permission_context().unwrap().contains("ROOT_RULE"));
     let mut agent = Agent::with_tool_executor(
         ScriptedModel::from_responses([
-            codebase_agent::ModelResponse::final_text("one"),
-            codebase_agent::ModelResponse::final_text("two"),
+            clew::ModelResponse::final_text("one"),
+            clew::ModelResponse::final_text("two"),
         ]),
         tools,
         AgentLimits::new(1, 1024 * 1024).unwrap(),
@@ -245,7 +245,7 @@ fn invalid_text_is_rejected_and_project_budget_truncation_is_explicit() {
 fn project_rules_obey_read_permissions_including_after_permissions_are_replaced() {
     let fixture = Fixture::new();
     fixture.write("ROOT_RULE");
-    let permissions = codebase_agent::permissions::PermissionSettings {
+    let permissions = clew::permissions::PermissionSettings {
         denied: vec![fixture.0.join("repo/AGENTS.md")],
         include_temp: false,
         ..Default::default()
@@ -275,7 +275,7 @@ fn project_rules_obey_read_permissions_including_after_permissions_are_replaced(
 
 #[test]
 fn inherited_global_rules_check_original_target_permissions_without_rereading_the_file() {
-    use codebase_agent::project_instructions::GlobalInstructionSource;
+    use clew::project_instructions::GlobalInstructionSource;
     let fixture = Fixture::new();
     let application = fixture.0.join("application");
     fs::create_dir(&application).unwrap();
@@ -296,7 +296,7 @@ fn inherited_global_rules_check_original_target_permissions_without_rereading_th
         child.project_instructions().unwrap().documents[0].content,
         "APPLIED_GLOBAL_RULE"
     );
-    let permissions = codebase_agent::permissions::PermissionSettings {
+    let permissions = clew::permissions::PermissionSettings {
         denied: vec![original_target],
         include_temp: false,
         ..Default::default()

@@ -15,11 +15,11 @@ function Find-InstallerLocale($Catalog, [string]$Tag) {
 }
 
 function Get-InstallerSystemLanguages {
-    if (-not ('CodebaseAgent.BootstrapLanguages' -as [type])) {
+    if (-not ('Clew.BootstrapLanguages' -as [type])) {
         Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
-namespace CodebaseAgent {
+namespace Clew {
     public static class BootstrapLanguages {
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
         private static extern bool GetUserPreferredUILanguages(uint flags, out uint count, IntPtr buffer, ref uint size);
@@ -37,7 +37,7 @@ namespace CodebaseAgent {
 }
 '@
     }
-    try { [CodebaseAgent.BootstrapLanguages]::Read() } catch { @() }
+    try { [Clew.BootstrapLanguages]::Read() } catch { @() }
 }
 
 function New-InstallerLanguage([string]$Explicit, [bool]$HasExplicit, [string]$EnvironmentLanguage, $SystemLanguages) {

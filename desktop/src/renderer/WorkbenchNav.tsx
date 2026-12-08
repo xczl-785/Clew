@@ -361,7 +361,7 @@ export function WorkbenchNav({
   return (
     <nav className="sidebar nav-workbench" aria-label={tr("项目与会话")}>
       <div className="nav-chrome" aria-hidden="true">
-        CBA
+        Clew
       </div>
       {browserActivity}
       <div className="nav-primary">

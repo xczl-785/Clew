@@ -634,7 +634,7 @@ mod tests {
         .await;
         assert_eq!(report.decision, Decision::Denied);
         let seen = seen.lock().unwrap();
-        assert!(seen[1].history().iter().any(|entry| matches!(entry, HistoryEntry::FunctionCallOutput(output) if !output.is_error() && output.content().contains("codebase-agent"))));
+        assert!(seen[1].history().iter().any(|entry| matches!(entry, HistoryEntry::FunctionCallOutput(output) if !output.is_error() && output.content().contains("clew"))));
         assert!(seen[2].history().iter().any(
             |entry| matches!(entry, HistoryEntry::FunctionCallOutput(output) if output.is_error())
         ));

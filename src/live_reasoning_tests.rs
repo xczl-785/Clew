@@ -1,6 +1,6 @@
 //! Explicitly ignored, bounded live checks. Never persist credentials or user configuration.
 use crate::model_runtime::ModelSnapshot;
-use codebase_agent::*;
+use clew::*;
 use serde_json::json;
 use std::{
     fs,

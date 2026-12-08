@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use codebase_agent::{
+use clew::{
     Agent, AgentLimits, CompactionError, Compactor, HistoryEntry, JsonlThreadStore, Model,
     ModelError, ModelRequest, ModelResponse, ProviderCallId, RepositoryBinding, SessionIdentity,
     ToolCallIntent, ToolExecutor, ToolResult, TurnCancellation, TurnError,
@@ -32,27 +32,21 @@ struct CancelAtCommit {
     before_tools: bool,
 }
 
-impl codebase_agent::RunObserver for CancelAtCommit {
+impl clew::RunObserver for CancelAtCommit {
     fn observe(
         &mut self,
-        observation: &codebase_agent::RunObservation,
-    ) -> Result<(), codebase_agent::ObservationDeliveryError> {
-        if let codebase_agent::RunObservation::Trace(record) = observation {
+        observation: &clew::RunObservation,
+    ) -> Result<(), clew::ObservationDeliveryError> {
+        if let clew::RunObservation::Trace(record) = observation {
             let trigger = if self.before_tools {
-                matches!(
-                    record.event(),
-                    codebase_agent::TraceEvent::CallRecorded { .. }
-                )
+                matches!(record.event(), clew::TraceEvent::CallRecorded { .. })
             } else {
-                matches!(
-                    record.event(),
-                    codebase_agent::TraceEvent::OutputRecorded { .. }
-                )
+                matches!(record.event(), clew::TraceEvent::OutputRecorded { .. })
             };
             if trigger {
                 self.cancellation.cancel();
                 self.cancellation.cancel();
-                return Err(codebase_agent::ObservationDeliveryError);
+                return Err(clew::ObservationDeliveryError);
             }
         }
         Ok(())
@@ -76,7 +70,7 @@ async fn committed_success_or_failure_survives_repeated_cancellation_and_observe
                 ToolCallIntent::new(ProviderCallId::new("second"), "second", "{}"),
             ])
             .unwrap()]),
-            codebase_agent::ScriptedTool::respond_with(result),
+            clew::ScriptedTool::respond_with(result),
             AgentLimits::new(1, 1024 * 1024).unwrap(),
             SessionIdentity::new("cancel-thread", "committed-session").unwrap(),
         )
@@ -124,7 +118,7 @@ async fn cancellation_after_batch_commit_skips_every_tool_before_start() {
             ToolCallIntent::new(ProviderCallId::new("second"), "second", "{}"),
         ])
         .unwrap()]),
-        codebase_agent::ScriptedTool::respond_with(ToolResult::success("must not run")),
+        clew::ScriptedTool::respond_with(ToolResult::success("must not run")),
         AgentLimits::new(1, 1024 * 1024).unwrap(),
         SessionIdentity::new("cancel-thread", "before-tools-session").unwrap(),
     )
@@ -189,7 +183,7 @@ struct CancelDuringFirstTool {
 }
 
 impl ToolExecutor for CancelDuringFirstTool {
-    fn prepare(&mut self, tool_name: &str, _arguments: &str) -> codebase_agent::ToolJob {
+    fn prepare(&mut self, tool_name: &str, _arguments: &str) -> clew::ToolJob {
         self.invocations.push(tool_name.to_owned());
         let cancellation = self.cancellation.clone();
         Box::new(move |_| {
@@ -247,7 +241,7 @@ struct HeldTool {
 }
 
 impl ToolExecutor for HeldTool {
-    fn prepare(&mut self, _tool_name: &str, _arguments: &str) -> codebase_agent::ToolJob {
+    fn prepare(&mut self, _tool_name: &str, _arguments: &str) -> clew::ToolJob {
         let started = self.started.clone();
         let release = self.release.take().unwrap();
         Box::new(move |_| {
@@ -312,11 +306,11 @@ struct QueuedHeldTools {
 }
 
 impl ToolExecutor for QueuedHeldTools {
-    fn concurrency(&self, _tool_name: &str) -> codebase_agent::ToolConcurrency {
-        codebase_agent::ToolConcurrency::Shared
+    fn concurrency(&self, _tool_name: &str) -> clew::ToolConcurrency {
+        clew::ToolConcurrency::Shared
     }
 
-    fn prepare(&mut self, _tool_name: &str, _arguments: &str) -> codebase_agent::ToolJob {
+    fn prepare(&mut self, _tool_name: &str, _arguments: &str) -> clew::ToolJob {
         let started = self.started.clone();
         let release = self
             .releases
@@ -362,7 +356,7 @@ async fn orphaned_workers_retain_explicit_capacity_until_they_exit() {
         AgentLimits::new(1, 1024 * 1024).unwrap(),
         SessionIdentity::new("cancel-thread", "capacity-session").unwrap(),
     )
-    .with_tool_execution_runtime(codebase_agent::ToolExecutionRuntime::new(2));
+    .with_tool_execution_runtime(clew::ToolExecutionRuntime::new(2));
     for question in ["first", "second"] {
         let cancellation = TurnCancellation::new();
         let signal = cancellation.clone();
@@ -391,20 +385,20 @@ async fn orphaned_workers_retain_explicit_capacity_until_they_exit() {
         .trace_records()
         .iter()
         .find_map(|record| match record.event() {
-            codebase_agent::TraceEvent::ToolRejected { call_id } => Some(*call_id),
+            clew::TraceEvent::ToolRejected { call_id } => Some(*call_id),
             _ => None,
         })
         .expect("capacity rejection needs a distinct trace event");
     assert!(!agent.trace_records().iter().any(|record| matches!(
         record.event(),
-        codebase_agent::TraceEvent::ToolStarted { call_id, .. } if *call_id == rejected
+        clew::TraceEvent::ToolStarted { call_id, .. } if *call_id == rejected
     )));
     assert!(
         !agent
             .trace_records()
             .iter()
             .any(|record| matches!(record.event(),
-        codebase_agent::TraceEvent::ToolAdmitted { call_id, .. } if *call_id == rejected))
+        clew::TraceEvent::ToolAdmitted { call_id, .. } if *call_id == rejected))
     );
     let (_, _, history) = agent.into_parts();
     let outputs: Vec<_> = history
@@ -469,10 +463,8 @@ impl TemporaryCase {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "codebase-agent-cancellation-{}-{unique}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("clew-cancellation-{}-{unique}", std::process::id()));
         fs::create_dir_all(root.join("repository")).unwrap();
         Self { root }
     }
@@ -564,7 +556,7 @@ async fn cancellation_during_compaction_keeps_the_completed_tool_output_without_
             )),
             ModelResponse::final_text("must not be sampled"),
         ]),
-        codebase_agent::ScriptedTool::respond_with(ToolResult::success("tool result")),
+        clew::ScriptedTool::respond_with(ToolResult::success("tool result")),
         AgentLimits::new(1, 1024 * 1024).unwrap(),
         identity,
     )

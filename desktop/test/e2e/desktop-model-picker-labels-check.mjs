@@ -7,12 +7,12 @@ import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
 import { newFixture } from "./fixture.mjs";
 
-const qa = process.env.CBA_QA_TMPDIR;
+const qa = process.env.CLEW_QA_TMPDIR;
 assert(path.isAbsolute(qa ?? ""));
 const f = await newFixture();
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
 const require = createRequire(import.meta.url);
-const folder = path.join(f.home, ".cba");
+const folder = path.join(f.home, ".clew");
 const configPath = path.join(folder, "config.json");
 const opaque = "model-385712-1764849801462-";
 const ids = {
@@ -37,7 +37,7 @@ let app;
 try {
   const config = JSON.parse(await readFile(configPath, "utf8"));
   const qaService = config.models.services.qa;
-  const sdkAuth = { type: "bearer_env", variable: "CBA_QA_SYNTHETIC_SDK" };
+  const sdkAuth = { type: "bearer_env", variable: "CLEW_QA_SYNTHETIC_SDK" };
   config.models.services = {
     qa: { ...qaService, display_name: "Primary connection" },
     second: { ...qaService, display_name: "Other connection" },
@@ -45,7 +45,7 @@ try {
     missing: {
       ...qaService,
       display_name: "Missing credential",
-      auth: { type: "bearer_env", variable: "CBA_QA_MISSING_SDK" },
+      auth: { type: "bearer_env", variable: "CLEW_QA_MISSING_SDK" },
     },
     account: {
       backend: "chatgpt_siwc",
@@ -112,7 +112,7 @@ try {
       "--disable-backgrounding-occluded-windows",
     ],
     cwd: f.repo,
-    env: { ...f.env, CBA_QA_SYNTHETIC_SDK: "synthetic-not-a-real-key" },
+    env: { ...f.env, CLEW_QA_SYNTHETIC_SDK: "synthetic-not-a-real-key" },
   });
   const page = await app.firstWindow();
   page.setDefaultTimeout(10000);
@@ -194,7 +194,7 @@ try {
   assert(!results.includes(opaque), "opaque profile ID appeared as user text");
 
   const capture = async (name) => {
-    const output = process.env.CBA_QA_ARTIFACTS;
+    const output = process.env.CLEW_QA_ARTIFACTS;
     if (!output) return;
     assert(path.isAbsolute(output));
     await mkdir(output, { recursive: true });
