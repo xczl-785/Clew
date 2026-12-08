@@ -768,7 +768,7 @@ export function SettingsPane({
                         : undefined
                     }
                     description={tr(
-                      "与 CLI/TUI 共用，仅影响新建会话；已有会话可在输入框下方单独调整。提高权限前会再次确认。",
+                      "仅影响新建会话；已有会话可在输入框下方单独调整。提高权限前会再次确认。",
                     )}
                   >
                     {!project ? (

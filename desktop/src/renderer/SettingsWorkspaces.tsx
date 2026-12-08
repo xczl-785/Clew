@@ -71,17 +71,13 @@ function ConfigurationSources() {
     {
       id: "shared-config",
       title: tr("共享运行配置"),
-      description: tr(
-        "桌面默认使用此位置。CLI / TUI 未指定其他配置时通常共用。",
-      ),
+      description: tr("模型接入、权限与通用配置路径。"),
       path: result?.sharedConfig,
     },
     {
       id: "desktop-state",
       title: tr("桌面本机偏好"),
-      description: tr(
-        "外观、快捷键偏好和草稿等桌面状态。不作为 CLI / TUI 的运行配置。",
-      ),
+      description: tr("主题、布局偏好与本地草稿存储路径。"),
       path: result?.desktopState,
     },
   ];

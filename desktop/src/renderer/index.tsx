@@ -259,7 +259,7 @@ const apiError = (e: unknown) => {
   if (/\b(?:invalid_model_profile|model_profile_unavailable)\b/.test(s))
     return "选择的模型配置已无法打开。草稿仍在，请在「模型配置」里重新选择或使用共享默认。";
   if (isWriterConflict(s))
-    return "本次未能执行：另一个客户端当时在使用。若在此桌面，请在左侧该会话的「…」菜单释放；若在 TUI 或另一客户端，请在那边结束或释放后重试。";
+    return "本次未能执行：该会话正在其他位置使用。若在此桌面，请在左侧该会话的「…」菜单释放；若在其他窗口或终端中打开，请先结束或释放后重试。";
   return s;
 };
 function useLive(sid?: string) {

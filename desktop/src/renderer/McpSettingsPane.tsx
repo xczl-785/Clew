@@ -1316,8 +1316,8 @@ export function McpSettingsPane({
             : editor?.kind === "replace"
               ? st("保留同一服务名称，更换传输地址或启动配置。")
               : detailed
-                ? st("此服务与 CLI、TUI 共用。")
-                : st("连接外部工具和数据源，与 CLI 和 TUI 共用。")}
+                ? st("配置该 MCP 服务的连接与允许使用的工具。")
+                : st("连接外部工具与数据源。")}
         </p>
         {(snapshot || sessionId) &&
           editor?.kind !== "add" &&

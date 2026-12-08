@@ -76,9 +76,9 @@ export function LanguageSettings() {
       </div>
       <p className="cba-settings-footnote">
         {t(
-          "与 TUI 共用语言偏好。环境变量覆盖仍然生效；不翻译消息、工具输出或命令。",
-          "Shares the TUI language preference. Environment overrides still apply. Messages, tool output and commands are not translated.",
-          "與 TUI 共用語言偏好。環境變數覆寫仍然生效；不翻譯訊息、工具輸出或命令。",
+          "仅切换界面显示语言，不影响对话正文与工具输出。",
+          "Changes the interface language only; conversation messages and tool output are not translated.",
+          "僅切換介面顯示語言，不影響對話正文與工具輸出。",
         )}
         {language.source === "Environment" &&
           t(

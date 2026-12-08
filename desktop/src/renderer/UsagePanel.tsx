@@ -39,7 +39,7 @@ function Metrics({ summary }: { summary: UsageTokens }) {
 
 function failure(error: unknown) {
   if (error instanceof Error && /snapshot_too_large/.test(error.message))
-    return "记录较大，桌面无法读取。可以在 Clew TUI 打开此会话后使用 /usage。";
+    return "会话记录较大，暂无法在桌面端读取用量。";
   return "无法读取当前对话的用量。可刷新重试。";
 }
 

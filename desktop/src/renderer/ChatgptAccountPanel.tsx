@@ -84,9 +84,9 @@ export function ChatgptAccountPanel({
       <h3>{st("ChatGPT 账号")}</h3>
       <p>
         {t(
-          "使用 TUI 同一账号登录、重新授权和取消流程。授权不会发送对话。",
-          "Use the same account sign-in, reauthorization and cancellation as TUI. Authorization does not send a conversation.",
-          "使用 TUI 同一帳號登入、重新授權和取消流程。授權不會傳送對話。",
+          "使用浏览器登录、重新授权或管理 ChatGPT 账号。",
+          "Sign in, reauthorize, or manage your ChatGPT account in the browser.",
+          "使用瀏覽器登入、重新授權或管理 ChatGPT 帳號。",
         )}
       </p>
       {!supported ? (

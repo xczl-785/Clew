@@ -1388,9 +1388,9 @@ function ModelVisibilityGroup({
                           ""
                         }
                         title={translate(
-                          "与 TUI 一致，按该服务的可信模型容量采用自动上下文与压缩阈值；不发送模型请求。",
-                          "Use the same trusted model capacity and automatic compaction budget as TUI; no model request is sent.",
-                          "與 TUI 一致，按此服務的可信模型容量採用自動上下文與壓縮閾值；不傳送模型請求。",
+                          "按该服务提供的模型容量自动设置上下文与压缩阈值。",
+                          "Automatically set context and compaction thresholds from this service's model capacity.",
+                          "依此服務提供的模型容量自動設定上下文與壓縮閾值。",
                         )}
                       >
                         {profile.contextMode === "auto" &&

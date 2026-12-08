@@ -641,7 +641,7 @@ export function RenameDialog({
         <p className="nav-meta-help" id={helpId}>
           {project
             ? tr("名称只在本机桌面显示，不会重命名文件夹。留空恢复文件夹名。")
-            : tr("会话名称与 CLI/TUI 共用。留空恢复默认标题。")}
+            : tr("留空恢复默认标题。")}
         </p>
         {error && (
           <p className="inline-error nav-meta-error" id={errorId} role="alert">
