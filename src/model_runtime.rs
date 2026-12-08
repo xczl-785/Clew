@@ -1145,7 +1145,7 @@ mod tests {
             let entry = catalog
                 .entries()
                 .iter()
-                .find(|e| e.package.name() == "cba-docs")
+                .find(|e| e.package.name() == "clew-docs")
                 .unwrap();
             assert_eq!(entry.source, SkillSource::System);
             let id = entry.package.id().path().to_owned();
@@ -1153,9 +1153,9 @@ mod tests {
             let installed = session.read_main(&id, &token).unwrap();
             assert_eq!(
                 installed.content,
-                include_str!("../assets/system-skills/cba-docs/SKILL.md")
+                include_str!("../assets/system-skills/clew-docs/SKILL.md")
             );
-            assert_eq!(session.resolve_mentions("Use $cba-docs").unwrap().len(), 1);
+            assert_eq!(session.resolve_mentions("Use $clew-docs").unwrap().len(), 1);
         }
         let f = Fixture::new();
         let factory = f.factory.clone().with_skill_environment(SkillEnvironment {

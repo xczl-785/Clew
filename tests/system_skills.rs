@@ -54,7 +54,7 @@ const RESOURCE_BODY: &str = "Create a direct child and submit its initial task."
 #[tokio::test]
 async fn bundled_skill_is_read_by_real_tool_call_not_eagerly_injected_and_reopens() {
     let f = Fixture::new();
-    let id = system_cache_root(&f.app()).join("cba-docs/SKILL.md");
+    let id = system_cache_root(&f.app()).join("clew-docs/SKILL.md");
     let model = ScriptedModel::from_responses([
         ModelResponse::tool_call(ToolCallIntent::new(
             ProviderCallId::new("docs"),
@@ -90,7 +90,7 @@ async fn bundled_skill_is_read_by_real_tool_call_not_eagerly_injected_and_reopen
     let requests = model.received_requests();
     assert_eq!(requests.len(), 4);
     assert!(!format!("{:?}", requests[0].history()).contains(BODY));
-    assert!(format!("{:?}", requests[0].history()).contains("cba-docs"));
+    assert!(format!("{:?}", requests[0].history()).contains("clew-docs"));
     assert!(format!("{:?}", requests[1].history()).contains(BODY));
     assert!(!format!("{:?}", requests[0].history()).contains(RESOURCE_BODY));
     assert!(!format!("{:?}", requests[1].history()).contains(RESOURCE_BODY));
@@ -133,7 +133,7 @@ async fn desktop_style_unique_name_submission_loads_bundled_skill_explicitly() {
     let f = Fixture::new();
     let mut agent = f.agent(ScriptedModel::respond_with("documentation available"));
     agent
-        .run_turn("Use $cba-docs to check the available documentation.")
+        .run_turn("Use $clew-docs to check the available documentation.")
         .await
         .unwrap();
     let model = agent.into_model();

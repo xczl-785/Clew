@@ -15,7 +15,7 @@ that the model receives every original message verbatim on every request.
 
 ## Resume, archive, and recovery
 
-`codebase-agent --resume <full-thread-id>` locates a managed root conversation
+`clew --resume <full-thread-id>` locates a managed root conversation
 across stored workspace partitions and uses its saved project. It accepts neither
 an ID prefix nor an arbitrary log path, and it does not search child conversations.
 Missing, ambiguous, damaged, occupied, or invalidly bound conversations fail
@@ -24,10 +24,10 @@ explicitly instead of silently opening an empty one.
 Useful operator commands are:
 
 ```sh
-codebase-agent thread list --repo <project-root>
-codebase-agent thread list --repo <project-root> --archived
-codebase-agent thread archive --id <full-thread-id>
-codebase-agent thread restore --id <full-thread-id>
+clew thread list --repo <project-root>
+clew thread list --repo <project-root> --archived
+clew thread archive --id <full-thread-id>
+clew thread restore --id <full-thread-id>
 ```
 
 Archiving preserves the ID and history but hides the conversation from the active

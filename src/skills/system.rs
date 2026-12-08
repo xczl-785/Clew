@@ -8,28 +8,28 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const OWNER: &str = "cba-system-skills-v1\n";
+const OWNER: &str = "clew-system-skills-v1\n";
 const MARKER: &str = ".clew-system-skills.marker";
 const FILES: &[(&str, &[u8])] = &[
     (
-        "cba-docs/SKILL.md",
-        include_bytes!("../../assets/system-skills/cba-docs/SKILL.md"),
+        "clew-docs/SKILL.md",
+        include_bytes!("../../assets/system-skills/clew-docs/SKILL.md"),
     ),
     (
-        "cba-docs/references/overview.md",
-        include_bytes!("../../assets/system-skills/cba-docs/references/overview.md"),
+        "clew-docs/references/overview.md",
+        include_bytes!("../../assets/system-skills/clew-docs/references/overview.md"),
     ),
     (
-        "cba-docs/references/conversations.md",
-        include_bytes!("../../assets/system-skills/cba-docs/references/conversations.md"),
+        "clew-docs/references/conversations.md",
+        include_bytes!("../../assets/system-skills/clew-docs/references/conversations.md"),
     ),
     (
-        "cba-docs/references/customization.md",
-        include_bytes!("../../assets/system-skills/cba-docs/references/customization.md"),
+        "clew-docs/references/customization.md",
+        include_bytes!("../../assets/system-skills/clew-docs/references/customization.md"),
     ),
     (
-        "cba-docs/references/troubleshooting.md",
-        include_bytes!("../../assets/system-skills/cba-docs/references/troubleshooting.md"),
+        "clew-docs/references/troubleshooting.md",
+        include_bytes!("../../assets/system-skills/clew-docs/references/troubleshooting.md"),
     ),
 ];
 
@@ -179,7 +179,7 @@ mod tests {
     impl Fixture {
         fn new() -> Self {
             let path = std::env::temp_dir().join(format!(
-                "cba-system-skills-{}-{}",
+                "clew-system-skills-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
@@ -216,7 +216,7 @@ mod tests {
         assert!(catalog.is_complete());
         assert!(catalog.diagnostics().is_empty());
         let entry = catalog
-            .select_name("cba-docs", SkillAccess::Implicit)
+            .select_name("clew-docs", SkillAccess::Implicit)
             .unwrap();
         assert_eq!(entry.source, SkillSource::System);
         assert_eq!(catalog.entries().len(), 1);
@@ -241,14 +241,14 @@ mod tests {
         let f = Fixture::new();
         install_system_skills(&f.app()).unwrap();
         let root = system_cache_root(&f.app());
-        let file = root.join("cba-docs/SKILL.md");
+        let file = root.join("clew-docs/SKILL.md");
         let modified = fs::metadata(&file).unwrap().modified().unwrap();
         install_system_skills(&f.app()).unwrap();
         assert_eq!(modified, fs::metadata(&file).unwrap().modified().unwrap());
         fs::remove_file(&file).unwrap();
         install_system_skills(&f.app()).unwrap();
         assert_eq!(fs::read(&file).unwrap(), FILES[0].1);
-        let reference = root.join("cba-docs/references/conversations.md");
+        let reference = root.join("clew-docs/references/conversations.md");
         fs::remove_file(&reference).unwrap();
         install_system_skills(&f.app()).unwrap();
         for (path, bytes) in FILES {
@@ -267,18 +267,18 @@ mod tests {
     #[test]
     fn duplicate_names_keep_distinct_identity_and_disable_is_per_path() {
         let f = Fixture::new();
-        let user = f.0.join("home/.agents/skills/cba-docs");
+        let user = f.0.join("home/.agents/skills/clew-docs");
         fs::create_dir_all(&user).unwrap();
         fs::write(
             user.join("SKILL.md"),
-            "---\nname: cba-docs\ndescription: User documentation\n---\nUser body",
+            "---\nname: clew-docs\ndescription: User documentation\n---\nUser body",
         )
         .unwrap();
         let catalog = f.catalog(&[]);
         assert_eq!(catalog.entries().len(), 2);
         assert_eq!(
             catalog
-                .select_name("cba-docs", SkillAccess::Explicit)
+                .select_name("clew-docs", SkillAccess::Explicit)
                 .unwrap_err(),
             SkillError::AmbiguousName
         );
@@ -307,7 +307,7 @@ mod tests {
         let disabled = f.catalog(&[system]);
         assert_eq!(
             disabled
-                .select_name("cba-docs", SkillAccess::Explicit)
+                .select_name("clew-docs", SkillAccess::Explicit)
                 .unwrap()
                 .source,
             SkillSource::User
@@ -341,7 +341,7 @@ mod tests {
         assert!(catalog.select_name("local", SkillAccess::Implicit).is_ok());
         assert!(
             catalog
-                .select_name("cba-docs", SkillAccess::Implicit)
+                .select_name("clew-docs", SkillAccess::Implicit)
                 .is_err()
         );
         assert_eq!(

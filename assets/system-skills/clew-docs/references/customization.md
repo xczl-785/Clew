@@ -7,21 +7,21 @@
 | One task's goal, constraints, or exception | Current user instruction. |
 | Durable project conventions, commands, and verification expectations | Project `AGENTS.md` and linked project documentation. |
 | Reusable specialized procedure or knowledge | A Skill. |
-| Model connections, profiles, execution settings | CBA application configuration and matching settings UI. |
+| Model connections, profiles, execution settings | Clew application configuration and matching settings UI. |
 | External tools or resources | Configured MCP service plus explicit allowances. |
 | Whether execution is allowed | Host permission and approval controls; prose does not grant access. |
 
 Use the smallest matching owner. A request to "always do this for this task" does
-not by itself request a persistent global rule. CBA does not acquire Codex hooks,
+not by itself request a persistent global rule. Clew does not acquire Codex hooks,
 plugins, automations, or configuration options merely because Codex supports them.
 
 ## Configuration and local data
 
-The default application root is `~/.cba`: USERPROFILE on Windows, HOME on
+The default application root is `~/.clew`: USERPROFILE on Windows, HOME on
 macOS/Linux. Query the selected configuration rather than guessing its filename:
 
 ```sh
-codebase-agent config path
+clew config path
 ```
 
 `--config <file>` selects a different configuration and its associated sidecars;
@@ -65,7 +65,7 @@ from a model name alone.
 
 ## Project instructions
 
-CBA supplies a global/project rule snapshot with sources, scope, and truncation
+Clew supplies a global/project rule snapshot with sources, scope, and truncation
 information. Project discovery depends on the effective directory, root markers,
 and configured fallback filenames. It does not imply every rule in the repository
 has been loaded. More specific applicable directory rules take precedence without
@@ -74,7 +74,7 @@ overriding explicit user intent or host permissions.
 The coding agent checks applicable rules below the effective directory before
 editing those files. The per-directory candidate order is `AGENTS.override.md`,
 `AGENTS.md`, then configured fallbacks; the first regular file wins even if empty.
-At each new turn CBA rereads the bodies of applicable rules within the established
+At each new turn Clew rereads the bodies of applicable rules within the established
 discovery scope, then freezes that snapshot for the turn. An edit does not change
 a request already in flight; reopening a conversation also refreshes discovery
 configuration. Automatic discovery below the effective directory is not provided.
@@ -88,15 +88,15 @@ entry is not evidence that its full body has already reached the model.
 
 Use `$` completion or `/skills` in TUI; `/skills manage` manages enablement and
 refresh. Desktop exposes its Skills extension list and insertion controls. A unique
-`$cba-docs` can select this system package. Different packages with the same name
+`$clew-docs` can select this system package. Different packages with the same name
 remain distinct: do not assume one overrides another. TUI and the reading tools
 can use exact identities; desktop name insertion does not resolve an ambiguous name.
 
 System Skills ship with the binary and are materialized under
-`~/.cba/skills/.system`. That directory is an application-managed cache, not a
+`~/.clew/skills/.system`. That directory is an application-managed cache, not a
 personal editing location; rebuilding or updating the application can replace it.
 User and project packages remain author-owned. Typical package locations are
-`~/.agents/skills/<name>/SKILL.md` (user), `~/.cba/skills/<name>/SKILL.md`
+`~/.agents/skills/<name>/SKILL.md` (user), `~/.clew/skills/<name>/SKILL.md`
 (application), and `.agents/skills/<name>/SKILL.md` along the effective-directory
 ancestor chain within the bound repository (project). Do not assume a project
 package outside that discovery chain is visible. A catalog refresh does not
@@ -105,7 +105,7 @@ remain subject to their actual selection policy.
 
 ## MCP
 
-CBA is an MCP client. Configure services in the user configuration, CLI `mcp`
+Clew is an MCP client. Configure services in the user configuration, CLI `mcp`
 commands, or desktop Settings → MCP services. It does not automatically adopt an
 MCP configuration copied into a project.
 

@@ -34,7 +34,7 @@ just to answer a product question.
 
 ## Configuration changes appear ineffective
 
-First check the actual configuration source with `codebase-agent config path`,
+First check the actual configuration source with `clew config path`,
 including any explicit `--config` override. Then identify the relevant lifecycle:
 
 - A running model Turn retains its configuration snapshot; a new Turn resolves
@@ -43,7 +43,8 @@ including any explicit `--config` override. Then identify the relevant lifecycle
   first model request. The selected adapter and existing model window determine
   which tool definitions the model can see.
 - Child resident-capacity changes require a restart.
-- Rule snapshots are loaded during Session construction; reopening reloads them.
+- Rule bodies within the established discovery scope are reread at each new
+  Turn; reopening refreshes discovery configuration.
 - Skills catalog updates and method-body reads are separate operations.
 
 On a concurrent configuration conflict, reread rather than overwrite unrelated
@@ -89,18 +90,18 @@ capacity and saved model-profile validity. A wait timeout does not cancel the ch
 Use the read-only operator command:
 
 ```sh
-codebase-agent logs
+clew logs
 ```
 
 It reports log location and health for recently completed runs, skipping active
 files. It is not live monitoring of another process. The default application root
-is `~/.cba`; use reported paths rather than assuming older platform locations.
+is `~/.clew`; use reported paths rather than assuming older platform locations.
 
 For a necessary reproduction, the startup prefix `--log-filter` or environment
-variable `CODEBASE_AGENT_LOG` selects logging detail. For example:
+variable `CLEW_LOG` selects logging detail. For example:
 
 ```sh
-codebase-agent --log-filter 'codebase_agent=debug' --repo <project-root>
+clew --log-filter 'clew=debug' --repo <project-root>
 ```
 
 This affects the newly launched process, not an already-running app. Debug cannot

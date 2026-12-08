@@ -259,7 +259,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|entry| entry["name"] == "cba-docs")
+            .find(|entry| entry["name"] == "clew-docs")
             .unwrap();
         assert_eq!(system["source"], "system");
         assert_eq!(system["enabled"], true);
@@ -281,11 +281,11 @@ mod tests {
     #[test]
     fn skill_toggle_uses_exact_identity_and_rejects_stale_version() {
         let f = Fixture::new();
-        let owner = f.repo.root().join(".agents/skills/cba-docs");
+        let owner = f.repo.root().join(".agents/skills/clew-docs");
         fs::create_dir_all(&owner).unwrap();
         fs::write(
             owner.join("SKILL.md"),
-            "---\nname: cba-docs\ndescription: Project docs\n---\nBody",
+            "---\nname: clew-docs\ndescription: Project docs\n---\nBody",
         )
         .unwrap();
         let before = skills_in(&f.root, &f.repo, &f.home).unwrap();
@@ -337,17 +337,17 @@ mod tests {
     #[test]
     fn system_name_collision_is_visible_without_rebinding_desktop_selection() {
         let f = Fixture::new();
-        let owner = f.repo.root().join(".agents/skills/cba-docs");
+        let owner = f.repo.root().join(".agents/skills/clew-docs");
         fs::create_dir_all(&owner).unwrap();
         fs::write(
             owner.join("SKILL.md"),
-            "---\nname: cba-docs\ndescription: Project docs\n---\nProject body",
+            "---\nname: clew-docs\ndescription: Project docs\n---\nProject body",
         )
         .unwrap();
         let result = skills_in(&f.root, &f.repo, &f.home).unwrap();
         let entries = result["items"].as_array().unwrap();
         assert_eq!(entries.len(), 2);
-        assert!(entries.iter().all(|entry| entry["name"] == "cba-docs"));
+        assert!(entries.iter().all(|entry| entry["name"] == "clew-docs"));
         assert!(entries.iter().any(|entry| entry["source"] == "system"));
         assert!(entries.iter().any(|entry| entry["source"] == "project"));
         assert_ne!(entries[0]["id"], entries[1]["id"]);
