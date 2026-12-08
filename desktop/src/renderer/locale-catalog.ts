@@ -368,9 +368,9 @@ export const catalog: Record<string, [string, string]> = {
   ],
   共享默认权限: ["Default permissions", "共用預設權限"],
   默认权限: ["Default permissions", "預設權限"],
-  "与 CLI/TUI 共用，只影响新建会话。提高权限前会再次确认。": [
-    "Shared with CLI/TUI for new conversations only. Raising permissions requires confirmation.",
-    "與 CLI/TUI 共用，只影響新建對話。提高權限前會再次確認。",
+  "与 CLI/TUI 共用，仅影响新建会话；已有会话可在输入框下方单独调整。提高权限前会再次确认。": [
+    "Shared with CLI/TUI for new conversations only; change active conversations below the input. Raising permissions requires confirmation.",
+    "與 CLI/TUI 共用，僅影響新建對話；已有對話可在輸入框下方單獨調整。提高權限前會再次確認。",
   ],
   每次需要时询问: ["Ask when needed", "每次需要時詢問"],
   自动审核: ["Automatic review", "自動審核"],

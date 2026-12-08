@@ -5781,14 +5781,6 @@ function App() {
               (uiLoaded.current ? "" : "无法读取本机通知设置。"),
             change: (enabled) => void changeBackgroundNotifications(enabled),
           }}
-          configMissing={settings?.version === "missing"}
-          hasSession={
-            !!(
-              settingsProject &&
-              visibleView?.sid &&
-              live(visibleView.sid).status !== "closed"
-            )
-          }
           archiveContent={
             <SettingsArchives
               projects={registeredProjects}

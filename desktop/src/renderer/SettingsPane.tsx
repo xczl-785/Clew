@@ -253,69 +253,6 @@ function AppearancePreview() {
   );
 }
 
-function PermissionFacts({
-  project,
-  permission,
-  configMissing,
-  hasSession,
-}: {
-  project?: { label: string; path: string };
-  permission?: string;
-  configMissing: boolean;
-  hasSession: boolean;
-}) {
-  return (
-    <section
-      className="cba-settings-area"
-      aria-labelledby="cba-settings-facts"
-      data-testid="settings-permission-facts"
-    >
-      <div className="cba-settings-group-head">
-        <h3 id="cba-settings-facts">{tr("权限事实")}</h3>
-        <p>{tr("只读。当前会话权限与新会话的共享默认值分开。")}</p>
-      </div>
-      <dl className="cba-settings-card cba-settings-group cba-settings-facts">
-        <div>
-          <dt>{tr("新建会话默认")}</dt>
-          <dd>
-            {tr(
-              permissions.find((item) => item.mode === permission)?.label ??
-                "未读取",
-            )}
-            {configMissing && tr("（内置默认）")}
-          </dd>
-        </div>
-        <div>
-          <dt>
-            {tr("当前会话有效权限")}
-            <small>
-              {hasSession
-                ? tr("桌面未收到此会话的有效权限与路径规则，不能从默认值推断。")
-                : tr("未选中由本桌面持有的会话。")}
-            </small>
-          </dt>
-          <dd>{hasSession ? tr("未报告") : tr("未附着")}</dd>
-        </div>
-        <div>
-          <dt>{tr("已选工作区")}</dt>
-          <dd>
-            {project?.label ?? tr("未选择")}
-            {project && (
-              <details>
-                <summary>{tr("显示绑定的目录")}</summary>
-                <code className="cba-settings-path">{project.path}</code>
-              </details>
-            )}
-          </dd>
-        </div>
-      </dl>
-      <p className="cba-settings-footnote">
-        {tr("配置位置见「工作区与目录」。此处不展开项目规则或实际沙箱授权。")}
-      </p>
-    </section>
-  );
-}
-
 export function SettingsPane({
   browserActivity,
   section,
@@ -342,8 +279,6 @@ export function SettingsPane({
   onPreferences,
   backgroundNotifications,
   archiveContent,
-  configMissing,
-  hasSession,
 }: {
   browserActivity?: ReactNode;
   section: SettingsSection;
@@ -376,8 +311,6 @@ export function SettingsPane({
     change: (enabled: boolean) => void;
   };
   archiveContent: ReactNode;
-  configMissing: boolean;
-  hasSession: boolean;
 }) {
   const notificationUnavailable =
     backgroundNotifications.saving || !backgroundNotifications.available;
@@ -843,7 +776,7 @@ export function SettingsPane({
                         : undefined
                     }
                     description={tr(
-                      "与 CLI/TUI 共用，只影响新建会话。提高权限前会再次确认。",
+                      "与 CLI/TUI 共用，仅影响新建会话；已有会话可在输入框下方单独调整。提高权限前会再次确认。",
                     )}
                   >
                     {!project ? (
@@ -902,16 +835,6 @@ export function SettingsPane({
                   </div>
                 ) : null}
               </section>
-              {section === "permissions" && (
-                <PermissionFacts
-                  project={
-                    project && { label: project.name, path: project.path }
-                  }
-                  permission={permission}
-                  configMissing={configMissing}
-                  hasSession={hasSession}
-                />
-              )}
             </>,
           )}
         </div>
