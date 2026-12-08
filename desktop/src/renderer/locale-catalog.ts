@@ -124,14 +124,14 @@ export const catalog: Record<string, [string, string]> = {
   ],
   复制路径: ["Copy path", "複製路徑"],
   共享运行配置: ["Shared runtime configuration", "共用執行設定"],
-  "桌面默认使用此位置。CLI / TUI 未指定其他配置时通常共用。": [
-    "Desktop uses this location by default. CLI/TUI usually shares it unless another configuration is specified.",
-    "桌面預設使用此位置。CLI / TUI 未指定其他設定時通常共用。",
+  "模型、权限与通用配置的保存位置。": [
+    "Where model connections, permissions, and general settings are stored.",
+    "模型、權限與通用設定的儲存位置。",
   ],
   桌面本机偏好: ["Desktop preferences", "桌面本機偏好"],
-  "外观、快捷键偏好和草稿等桌面状态。不作为 CLI / TUI 的运行配置。": [
-    "Appearance, shortcut preferences, drafts and other desktop state. Not the CLI/TUI runtime configuration.",
-    "外觀、快捷鍵偏好和草稿等桌面狀態。不作為 CLI / TUI 執行設定。",
+  "外观、偏好设置与本地草稿的保存位置。": [
+    "Where appearance, preferences, and local drafts are stored.",
+    "外觀、偏好設定與本機草稿的儲存位置。",
   ],
   配置来源: ["Configuration sources", "設定來源"],
   "只显示桌面报告的位置，不读取文件内容或检查文件是否存在。": [
@@ -197,9 +197,9 @@ export const catalog: Record<string, [string, string]> = {
     "This name appears only in Desktop. It does not rename the folder. Leave blank to use its folder name.",
     "名稱僅在本機桌面顯示，不會重新命名資料夾。留空還原資料夾名稱。",
   ],
-  "会话名称与 CLI/TUI 共用。留空恢复默认标题。": [
-    "Shared with CLI/TUI. Leave blank to restore the default title.",
-    "對話名稱與 CLI/TUI 共用。留空還原預設標題。",
+  "留空则恢复默认标题。": [
+    "Leave blank to restore the default title.",
+    "留空則還原預設標題。",
   ],
   "正在保存…": ["Saving…", "正在儲存…"],
   保存名称: ["Save name", "儲存名稱"],
@@ -322,11 +322,10 @@ export const catalog: Record<string, [string, string]> = {
   排到下一轮: ["Queue for next turn", "排到下一輪"],
   通知: ["Notifications", "通知"],
   后台通知: ["Background notifications", "背景通知"],
-  "窗口未获焦时提醒回合完成或待审批。通知只显示提醒类型，可能被系统屏蔽；关闭应用后不在后台继续运行。":
-    [
-      "Notify when a turn finishes or needs approval while the window is unfocused. Notifications omit content and may be blocked by the OS. No background work continues after quitting.",
-      "視窗未聚焦時提醒回合完成或待審批。通知只顯示提醒類型，可能被系統封鎖；關閉應用程式後不在背景繼續執行。",
-    ],
+  "应用位于后台时，在任务完成或需要审批时发送通知。": [
+    "Send a notification when a task finishes or needs approval while the app is in the background.",
+    "應用程式位於背景時，在任務完成或需要審批時傳送通知。",
+  ],
   "正在保存通知设置…": ["Saving notification settings…", "正在儲存通知設定…"],
   主题预览: ["Theme preview", "主題預覽"],
   主题: ["Theme", "主題"],
@@ -354,9 +353,9 @@ export const catalog: Record<string, [string, string]> = {
     "Show context usage in composer",
     "在輸入框顯示上下文用量",
   ],
-  "只隐藏显示，不改变上下文容量、压缩或用量统计。": [
-    "Hides the indicator only, not context capacity, compaction or usage accounting.",
-    "只隱藏顯示，不改變上下文容量、壓縮或用量統計。",
+  "在输入框旁显示上下文用量指示器。": [
+    "Show the context usage indicator next to the input.",
+    "在輸入框旁顯示上下文用量指示器。",
   ],
   本机快捷键: ["Local shortcuts", "本機快捷鍵"],
   查找快捷键: ["Find shortcuts", "尋找快捷鍵"],
@@ -368,9 +367,9 @@ export const catalog: Record<string, [string, string]> = {
   ],
   共享默认权限: ["Default permissions", "共用預設權限"],
   默认权限: ["Default permissions", "預設權限"],
-  "与 CLI/TUI 共用，只影响新建会话。提高权限前会再次确认。": [
-    "Shared with CLI/TUI for new conversations only. Raising permissions requires confirmation.",
-    "與 CLI/TUI 共用，只影響新建對話。提高權限前會再次確認。",
+  "仅对新会话生效；已有会话可在输入框下方单独调整。放宽权限前会再次确认。": [
+    "Applies to new conversations only; change active conversations below the input. Raising permissions requires confirmation.",
+    "僅對新對話生效；已有對話可在輸入框下方單獨調整。放寬權限前會再次確認。",
   ],
   每次需要时询问: ["Ask when needed", "每次需要時詢問"],
   自动审核: ["Automatic review", "自動審核"],

@@ -358,7 +358,7 @@ const f = await newFixture({
                   : args.fixtureWorkspace
                     ? "workspace_control"
                     : args.fixtureOpen
-                      ? "open_in_cba"
+                      ? "open_in_clew"
                       : "browser_control",
                 arguments: JSON.stringify(
                   args.fixturePatch

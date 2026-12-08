@@ -67,29 +67,17 @@ function ConfigurationSources() {
       current = false;
     };
   }, [retry]);
-  const platform =
-    result?.platform === "darwin"
-      ? "macOS"
-      : result?.platform === "win32"
-        ? "Windows"
-        : result?.platform === "linux"
-          ? "Linux"
-          : undefined;
   const paths = [
     {
       id: "shared-config",
       title: tr("共享运行配置"),
-      description: tr(
-        "桌面默认使用此位置。CLI / TUI 未指定其他配置时通常共用。",
-      ),
+      description: tr("模型、权限与通用配置的保存位置。"),
       path: result?.sharedConfig,
     },
     {
       id: "desktop-state",
       title: tr("桌面本机偏好"),
-      description: tr(
-        "外观、快捷键偏好和草稿等桌面状态。不作为 CLI / TUI 的运行配置。",
-      ),
+      description: tr("外观、偏好设置与本地草稿的保存位置。"),
       path: result?.desktopState,
     },
   ];
@@ -101,7 +89,6 @@ function ConfigurationSources() {
     >
       <div className="cba-settings-group-head">
         <h3 id="settings-config-sources-title">{tr("配置来源")}</h3>
-        <p>{tr("只显示桌面报告的位置，不读取文件内容或检查文件是否存在。")}</p>
       </div>
       <div className="cba-settings-card cba-settings-group cba-settings-source-list">
         {paths.map(({ id, title, description, path }) => (
@@ -144,13 +131,6 @@ function ConfigurationSources() {
             </dd>
           </dl>
         ))}
-        <dl className="cba-settings-row cba-settings-path-row">
-          <dt className="cba-settings-row-title">{tr("宿主平台")}</dt>
-          <dd className="cba-settings-row-control cba-settings-row-value">
-            {platform ??
-              (result === undefined ? tr("正在读取…") : tr("未报告"))}
-          </dd>
-        </dl>
       </div>
       {result === null && (
         <div className="cba-settings-error" role="alert">
@@ -164,13 +144,6 @@ function ConfigurationSources() {
           </button>
         </div>
       )}
-      <p className="cba-settings-footnote">
-        {t(
-          "CLI 的 --config 指向本次启动选用的文件；终端界面偏好也另行保存，不在此列出。",
-          "CLI --config selects the configuration for that launch. Terminal preferences are stored separately and are not listed here.",
-          "CLI 的 --config 指向此次啟動選用的檔案；終端介面偏好也另行儲存，不在此列出。",
-        )}
-      </p>
     </section>
   );
 }
@@ -293,11 +266,6 @@ export function SettingsWorkspaces({
                 );
               })}
             </ul>
-            <p className="cba-settings-footnote">
-              {tr(
-                "设置只显示登记的目录，不检查 Git 状态。可在工作台的「更改」查看当前工作区。",
-              )}
-            </p>
           </>
         ) : (
           <div className="cba-settings-empty">

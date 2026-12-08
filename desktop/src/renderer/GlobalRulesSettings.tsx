@@ -141,9 +141,9 @@ export function GlobalRulesSettings() {
         </h3>
         <p>
           {t(
-            "适用于本机 Clew 的所有项目，保存后从下一轮读取，不改变正在运行的一轮。",
-            "Applies to all Clew projects on this computer. Changes are read on the next turn, not during a running turn.",
-            "適用於本機 Clew 的所有專案，儲存後從下一輪讀取，不改變正在執行的一輪。",
+            "对本机所有项目生效，保存后自下一轮对话起生效。",
+            "Applies to all projects on this computer, starting from the next turn.",
+            "對本機所有專案生效，儲存後自下一輪對話起生效。",
           )}
         </p>
       </div>

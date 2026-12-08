@@ -129,9 +129,9 @@ export function Skills({
       )}
       <p className="ext-notice">
         {t(
-          "启停按完整技能身份保存，与 TUI 共用。目录刷新只重读列表，不代表当前会话已刷新。",
-          "Policy uses the full skill identity shared with TUI. Catalog reload does not refresh an active session.",
-          "啟停按完整技能身分儲存，與 TUI 共用。目錄重新整理只重讀清單，不代表目前工作階段已更新。",
+          "启停本地技能；点击刷新以重新扫描技能目录。",
+          "Enable or disable local skills; refresh to rescan skill directories.",
+          "啟停本機技能；點擊重新整理以重新掃描技能目錄。",
         )}
       </p>
       {insertProblem && (

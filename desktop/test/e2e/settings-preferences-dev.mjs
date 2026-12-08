@@ -617,22 +617,11 @@ try {
   );
 
   await openSettings("permissions");
-  const permissionFacts = by("settings-permission-facts");
-  await permissionFacts.waitFor();
-  await permissionFacts.getByText("每次需要时询问", { exact: true }).waitFor();
+  await page.locator("#settings-default-permission").waitFor();
   assert.equal(
-    await permissionFacts
-      .locator("input,select,textarea,button,[contenteditable=true]")
-      .count(),
-    0,
-    "effective permission facts exposed mutation controls",
+    await page.locator("#settings-default-permission").inputValue(),
+    "ask",
   );
-  const facts = (await permissionFacts.innerText()).trim();
-  assert(facts.length > 16, facts);
-  assert.match(facts, /只读/);
-  assert.match(facts, /当前会话有效权限/);
-  assert.match(facts, /不能从默认值推断/);
-  assert.match(facts, /每次需要时询问/);
   assert.equal(
     await readFile(configPath, "utf8"),
     configBefore,
@@ -643,9 +632,8 @@ try {
   const sources = by("settings-config-sources");
   await sources.getByText(configPath, { exact: true }).waitFor();
   await sources.getByText(statePath, { exact: true }).waitFor();
-  await sources.getByText("macOS", { exact: true }).waitFor();
   mark(
-    "effective permissions shown as read-only facts; no UI preference wrote Rust config",
+    "permissions default select reflects Rust config; no UI preference wrote Rust config",
   );
   const toggle = await selectOptionOwner("settings-context-usage");
   assert.equal(await toggle.isChecked(), true);

@@ -1316,8 +1316,8 @@ export function McpSettingsPane({
             : editor?.kind === "replace"
               ? st("保留同一服务名称，更换传输地址或启动配置。")
               : detailed
-                ? st("此服务与 CLI、TUI 共用。")
-                : st("连接外部工具和数据源，与 CLI 和 TUI 共用。")}
+                ? st("管理此服务的连接配置与可用工具。")
+                : st("连接外部工具和数据源，扩展 Clew 能力。")}
         </p>
         {(snapshot || sessionId) &&
           editor?.kind !== "add" &&
@@ -1345,9 +1345,9 @@ export function McpSettingsPane({
           </h3>
           <p>
             {t(
-              "这是运行时已发布的可调用目录，不等于模型此刻上下文中可见的全部声明；审批和权限仍按实际调用判断。查看不会连接、发现或执行工具。",
-              "This is the runtime-published callable catalog, not a record of every declaration in the model’s current context. Approval and permission checks still apply. Viewing it does not connect, discover or execute tools.",
-              "這是執行時已發布的可呼叫目錄，不等於模型此刻上下文中可見的全部宣告；審批和權限仍按實際呼叫判斷。查看不會連接、探索或執行工具。",
+              "当前会话可用的 MCP 工具。",
+              "MCP tools available in this session.",
+              "目前工作階段可用的 MCP 工具。",
             )}
           </p>
           {runtime?.sessionId !== sessionId ||

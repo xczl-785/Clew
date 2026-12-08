@@ -352,12 +352,6 @@ async function run() {
       (await br.getByTestId("settings-workspace-path").innerText()).trim(),
       f.worktree,
     );
-    await settings()
-      .getByRole("tabpanel")
-      .getByText(
-        /设置不会扫描文件夹.*Git 根目录|设置只显示登记的目录.*不检查 Git 状态/,
-      )
-      .waitFor();
     const sources = by("settings-config-sources");
     await sources.waitFor();
     await sources.getByText(config, { exact: true }).waitFor();

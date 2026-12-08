@@ -124,7 +124,7 @@ async function captureOutput(body) {
       : JSON.parse(last.output.find((x) => x.type === "input_text").text));
   let name, args;
   if (captureStep === 0) {
-    name = "open_in_cba";
+    name = "open_in_clew";
     args = { kind: "web", url: guestOrigin + "/", presentation: "show" };
   } else if (captureStep === 1) {
     assert.equal(receipt.status, "opened", JSON.stringify(receipt));

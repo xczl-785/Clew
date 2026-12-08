@@ -1,151 +1,196 @@
+<div align="center">
+
+<img src="desktop/assets/icon.png" alt="Clew" width="80" height="80" />
+
 # Clew
 
-面向个人本地日常开发的通用编码 Agent。核心 Agent Harness 与本地 `app-server` 控制面使用 Rust 实现，**Clew TUI** 与 **Clew Desktop（Electron / React）** 不分主副、分离分发，共享 `~/.clew` 下的配置、凭据、会话历史、工具执行域与权限语义。
+**本地优先、模型中立、带系统级命令沙箱的编码 Agent**
 
-Clew 在绑定工作区内理解代码、修改文件、在受控权限边界内执行命令并给出可审计的结果；长期只面向个人本地使用，不建设服务端或云端多租户。
+Rust 核心控制面 · TUI 与 Desktop 双端独立分发 · 全部数据留在本地 `~/.clew`
+
+[![Release](https://img.shields.io/github/v/release/xczl-785/Clew?display_name=tag&style=flat-square)](https://github.com/xczl-785/Clew/releases)
+[![Core](https://img.shields.io/badge/Core-Rust%201.85%2B-000000?style=flat-square&logo=rust)](Cargo.toml)
+[![Desktop](https://img.shields.io/badge/Desktop-Electron%20%2B%20React-2F3241?style=flat-square&logo=electron)](desktop/README.md)
+[![Platform](https://img.shields.io/badge/Release-Windows%20%7C%20macOS-4B5563?style=flat-square)](#安装与更新)
+[![License](https://img.shields.io/badge/License-Apache--2.0-2563EB?style=flat-square)](LICENSE)
+
+**中文** · [English](README.en.md)
+
+[安装与更新](#安装与更新) · [核心能力](#核心能力) · [快速上手](#快速上手) · [平台与边界](#平台与边界) · [从源码开发](#从源码开发)
+
+</div>
 
 ---
 
-## 核心特性
+<!-- 实机截图预留位（准备好截图后放入 docs/assets/ 并取消注释即可）：
+<p align="center">
+  <img src="docs/assets/clew-desktop.png" alt="Clew Desktop" width="49%" />
+  <img src="docs/assets/clew-tui.png" alt="Clew TUI" width="49%" />
+</p>
+-->
 
-- **TUI 与 Desktop 双表现层**：各自独立安装与更新，底层共享同一套 Rust 控制面与单写者会话机制。
-- **受控本地执行与沙箱**：只读仓库检索、多文件补丁编辑；命令执行遵循宿主权限与显式审批（Windows 基于内置 MXC helper，macOS 基于 Seatbelt）。
-- **持久化会话与上下文治理**：JSONL 持久对话、中断恢复、上下文压缩、会话分叉（`/fork`）与运行中插话（Queue / Steer）。
-- **规则、Skills 与子 Agent 协作**：支持 `~/.clew` 全局规则与项目 `AGENTS.md` 分层规则、`$skill` 扩展以及受控子 Agent 委派。
-- **多模型接入**：支持 OpenAI、Anthropic、Gemini / Vertex 及自定义兼容端点，密钥与配置文件分离存储。
+> **当前阶段**：`0.1.x` 早期个人日常开发版，核心机制已稳定运行，部分平台细节与发布签名仍在持续完善中。
+
+---
+
+## 核心能力
+
+- **纯本地、模型中立**  
+  不绑定单一模型厂商，不建云端服务。支持 OpenAI、Anthropic、Gemini / Vertex、ChatGPT 账号及自定义兼容端点；API Key 走系统凭据存储、不落明文配置，会话与配置全部保存在本机 `~/.clew`。
+- **系统级命令沙箱与三档权限**  
+  代码检索保持只读，修改通过多文件补丁引擎执行并保留单轮差异；Shell 命令默认运行在系统沙箱中（Windows 内置 MXC 沙箱限制工作区写入且默认禁网，macOS 使用系统 Seatbelt），配合 **每次询问 / 自动审查 / 完全访问** 三档权限与完整执行回执。
+- **TUI 与 Desktop 独立分发、共享会话**  
+  只用终端可单独装轻量 TUI；偏好图形界面可装 Clew Desktop（额外提供只读文件树、Git 工作树差异审阅、内置终端与可供 Agent 操作的隔离浏览器预览）。两者共用本地会话数据，同一对话可随时换端继续，不会互相写坏。
+- **面向真实长任务的工作流**  
+  支持 JSONL 持久历史与中断恢复、上下文自动/手动压缩、执行中途随时插话或排队下一轮、会话分叉（`/fork`）、分层 `AGENTS.md` 规则、`$skill` 扩展、MCP 客户端及受控子 Agent 协作。
 
 ---
 
 ## 安装与更新
 
-### Clew TUI（独立分发）
+TUI 与桌面端分离分发，按需安装其一或同时安装。
 
-无需安装 Rust 环境，**重复执行即可更新到最新版本**：
+### Clew TUI（终端版）
 
-Windows PowerShell（x64）：
+无需安装 Rust 环境，**重复执行同一命令即可更新到最新版本**：
+
+**Windows（PowerShell x64）**
 
 ```powershell
 irm https://raw.githubusercontent.com/xczl-785/Clew/master/scripts/install.ps1 | iex
 ```
 
-macOS（arm64 / x64）：
+**macOS（Apple Silicon / Intel）**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/xczl-785/Clew/master/scripts/install.sh | bash
 ```
 
-> 默认安装位置：Windows 为 `%LOCALAPPDATA%\Clew\bin`，macOS 为 `~/.clew/bin`。也支持通过 `-Archive <zip>` / `--archive <tar.gz>` 离线安装本地压缩包。
+- 默认安装路径：Windows 为 `%LOCALAPPDATA%\Clew\bin`（自动写入用户 PATH），macOS 为 `~/.clew/bin`（首次安装请按脚本提示加入 shell `PATH`）。
+- Windows 更新前请先关闭正在运行的 `clew` 会话，避免文件占用导致替换失败。
+- 如需离线安装或校验，可从 [GitHub Releases](https://github.com/xczl-785/Clew/releases) 下载对应压缩包与 `.sha256`，通过 `install.ps1 -Archive <zip>` 或 `install.sh --archive <tar.gz>` 安装。
 
-### Clew Desktop（桌面端）
+### Clew Desktop（桌面版）
 
-独立桌面应用构建与使用见 [desktop/README.md](desktop/README.md)。本地一键打包安装包：
+从 [GitHub Releases](https://github.com/xczl-785/Clew/releases) 下载安装包：
 
-- **Windows**：双击 [package-clew-desktop.cmd](package-clew-desktop.cmd)（安装包输出至 `desktop/release/`）
-- **macOS**：运行 [package-clew-desktop.command](package-clew-desktop.command)（`.app` 输出至 `desktop/release/`）
+- **Windows (x64)**：`Clew-Desktop-Setup-<version>-windows-x64.exe`
+- **macOS (arm64 / x64)**：`Clew-Desktop-<version>-macos-<arch>.zip`（解压后将 `Clew Desktop.app` 移至应用程序目录）
+
+> 当前发布包尚未进行商业代码签名与 macOS 公证，首次安装/启动可能触发 Windows SmartScreen 或 macOS 隐私安全提示，按系统提示放行即可。桌面端详细说明见 [desktop/README.md](desktop/README.md)。
 
 ---
 
-## 快速开始（TUI）
+## 快速上手
 
-进入任意本地代码库启动：
+进入任意本地代码库启动 TUI：
 
-```powershell
-cd D:\path\to\repository
+```bash
+cd /path/to/your-repo
 clew
 ```
 
-常用启动参数：
+首次使用只需两步：
+1. 输入 `/configure` 添加模型服务（或登录 ChatGPT 账号）；
+2. 输入 `/models` 选择工作模型与思考档位，即可开始对话或下达修改任务。
 
-- `clew --repo <目录>`：显式指定目标代码库（从主目录或磁盘根目录启动时请使用此项）
-- `clew --resume <thread-id>`：跨工作区恢复指定受管会话
-- `clew config path`：查看当前用户级配置文件位置（默认 `~/.clew/config.json`，模板见 [config.example.json](config.example.json)）
+**常用操作速查**
 
-首次使用在 TUI 中输入 `/configure` 配置模型接入，再输入 `/models` 选择模型与思考档位。
-
-| 场景 | 常用操作 |
+| 场景 | 操作 |
 | --- | --- |
-| 发送 / 插话 / 排队 | `Enter` 发送（运行中为 Steer），`Tab` 排入下一轮，`Ctrl+J` / `Shift+Enter` 换行 |
-| 取消与取回输入 | `Esc` 请求取消并等待收尾；空闲时 `Ctrl+U` 取回未发送草稿 |
-| 引用文件与技能 | 输入 `@` 选择工作区路径；输入 `$` 或 `/skills` 选择并管理 Skill |
-| 会话与协作 | `/sessions` 搜索/改名/删除会话，`/new` 新建，`/fork` 分叉，`/agents` 查看子 Agent |
-| 权限与审批 | `/permissions` 调整当前会话权限级别 |
-| 退出 | 空闲时 `Ctrl+Q` 或 `Ctrl+C`（未完成回合下次按中断恢复） |
+| 指定目录 / 恢复会话 | `clew --repo <目录>` · `clew --resume <thread-id>` |
+| 查看配置路径 / 诊断日志 | `clew config path` · `clew logs` |
+| 发送 / 中途插话 / 排队 | `Enter` 发送（运行中为插话），`Tab` 排入下一轮，`Ctrl+J` / `Shift+Enter` 换行 |
+| 取消与取回草稿 | `Esc` 取消当前执行；空闲时 `Ctrl+U` 取回未发送草稿 |
+| 引用文件与技能 | 输入 `@` 搜索工作区路径；输入 `$` 或 `/skills` 选用与管理技能 |
+| 会话、上下文与权限 | `/sessions` · `/new` · `/fork` · `/edit` · `/compact` · `/usage` · `/permissions` · `/agents` |
+| 退出 | 空闲时 `Ctrl+Q` 或 `Ctrl+C`（未完成任务下次自动按中断恢复） |
 
 ---
 
-## 从源码开发与打包
+## 平台与边界
 
-机器需具备 Rust / Cargo 及本机编译工具（Windows 需要 MSVC C++ Build Tools）；构建 Desktop 另需 Node.js 22.18+。
+| 平台 | 预编译发布包 | 命令沙箱后端 | 说明 |
+| --- | --- | --- | --- |
+| **Windows (x64)** | TUI `.zip` + Desktop 安装包 | 内置 MXC helper | 完整支持 |
+| **macOS (arm64 / x64)** | TUI `.tar.gz` + Desktop `.zip` | 系统 Seatbelt | 完整支持（未公证） |
+| **Linux** | 暂未提供 | 暂未实现 | 仅支持从源码构建运行 |
+
+**设计边界**：Clew 长期定位为个人本地工具，不建设服务端/云端多租户；项目规则、Skill 与模型输出均不能绕过宿主权限与审批边界。
+
+---
+
+## 从源码开发
+
+需要 **Rust 1.85+**（`edition = "2024"`）与本机 C/C++ 编译工具链（Windows 需 MSVC Build Tools）；开发桌面端另需 **Node.js 22.18+**。
 
 ### 构建并安装（日常开发主入口）
 
-日常修改源码后快速编译并更新本机开发版 `clew`（Windows 会自动按正确顺序先后构建 `clew` 与 `mxc-helper`）：
-
 ```powershell
-# Windows PowerShell（默认 debug，加 -Release 构建优化版，-SkipBuild 仅重装已有产物）
+# Windows PowerShell（默认 debug；加 -Release 构建优化版，-SkipBuild 仅重装已有产物）
 .\scripts\dev-install.ps1
 
 # macOS / Linux
 bash scripts/dev-install.sh
 ```
 
-从源码直接运行（不安装）：`cargo clew <repository-path>`。
+```bash
+# 不安装，直接从源码运行 TUI（使用 .cargo/config.toml 中定义的 workspace alias）
+cargo clew /path/to/your-repo
 
-### 本地打包独立 TUI 压缩包
-
-产出脱离源码与 Rust 环境的自包含压缩包与 `.sha256`（输出至 `dist/`）：
-
-- **Windows**：双击 [package-clew-tui.cmd](package-clew-tui.cmd) 或运行 `powershell -File scripts/package-tui.ps1 -AlsoLatestAlias`
-- **macOS**：运行 [package-clew-tui.command](package-clew-tui.command) 或 `bash scripts/package-tui.sh --also-latest-alias`
-
-### 常用检查与维护
-
-```powershell
-# Rust 离线确定性测试与全目标检查
-cargo test
-cargo check --locked -p clew --all-targets
-
-# Desktop 类型检查与核心壳测试
-cd desktop
-npm run typecheck
-npm run test:shell
+# 启动 Clew Desktop 开发模式
+cd desktop && npm ci && npm run dev
 ```
 
-清理 `target/` 编译缓存可使用根目录的 [clean-cache.cmd](clean-cache.cmd)（Windows）或 [clean-cache.command](clean-cache.command)（macOS）。
+<details>
+<summary><strong>本地打包、测试与目录结构（展开）</strong></summary>
 
----
+<br/>
 
-## 仓库结构
+**本地打包独立产物**
+- **TUI 压缩包**（输出至 `dist/`）：Windows 运行 [package-clew-tui.cmd](package-clew-tui.cmd) / macOS 运行 [package-clew-tui.command](package-clew-tui.command)
+- **Desktop 安装包**（输出至 `desktop/release/`）：Windows 运行 [package-clew-desktop.cmd](package-clew-desktop.cmd) / macOS 运行 [package-clew-desktop.command](package-clew-desktop.command)（打包脚本未检测到代理变量时默认使用 `http://127.0.0.1:7890` 下载 Electron）
+
+**常用验证与缓存清理**
+
+```bash
+cargo test                                    # Rust 离线确定性测试
+cargo check --locked -p clew --all-targets    # Rust 全目标检查
+cd desktop && npm run typecheck && npm run test:shell
+```
+
+清理 `target/` 编译缓存可运行根目录的 [clean-cache.cmd](clean-cache.cmd) 或 [clean-cache.command](clean-cache.command)。
+
+**仓库目录**
 
 ```text
 Clew/
-├─ src/                         # Rust 核心 Harness、app-server 控制面、CLI 与 TUI
+├─ src/                              # Rust 核心执行循环、app-server 控制面、CLI 与 TUI
 ├─ crates/
-│  ├─ coding-patch/             # 多文件补丁引擎与 Turn 差异算法
-│  ├─ responses-protocol/       # Responses 流协议校验库
-│  ├─ restricted-execution-mxc/ # Windows MXC 沙箱执行与 helper
-│  └─ restricted-execution-seatbelt/ # macOS Seatbelt 沙箱执行
-├─ desktop/                     # Electron / React 桌面端表现层
-├─ scripts/                     # TUI 安装/更新、本地打包、开发安装与维护脚本
-├─ locales/                     # 界面国际化资源
-├─ tests/                       # 确定性集成测试与微型代码库夹具
-├─ docs/                        # 定位、状态、行为契约、架构与使用指南
-├─ AGENTS.md                    # Agent 协作规则与文档路由
-└─ WORKFLOW.md                  # 协作、评审与切片工作流
+│  ├─ coding-patch/                  # 多文件补丁引擎与差异计算
+│  ├─ responses-protocol/            # Responses 流式协议校验
+│  ├─ restricted-execution-mxc/      # Windows MXC 沙箱与 helper
+│  └─ restricted-execution-seatbelt/ # macOS Seatbelt 沙箱
+├─ desktop/                          # Clew Desktop（Electron / React）
+├─ scripts/                          # 独立打包、安装/更新与开发脚本
+├─ locales/                          # 简体中文 / 繁體中文 / English 本地化
+├─ tests/                            # 离线确定性测试与微型代码库夹具
+└─ docs/                             # 架构、契约、能力文档与排障指南
 ```
+
+</details>
 
 ---
 
-## 文档导航
+## 文档
 
-| 主题 | 文档入口 |
-| --- | --- |
-| 当前主线状态与待验事项 | [docs/STATUS.md](docs/STATUS.md) |
-| 项目定位与非目标 | [docs/MISSION.md](docs/MISSION.md) |
-| 行为契约总入口 | [docs/contracts/BEHAVIOR_CONTRACT.md](docs/contracts/BEHAVIOR_CONTRACT.md) |
-| 系统架构与模块边界 | [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) |
-| 已实现能力与回归入口 | [docs/capabilities/README.md](docs/capabilities/README.md) |
-| 桌面端构建与使用说明 | [desktop/README.md](desktop/README.md) |
-| 日志排障与本地数据维护 | [docs/guides/LOGGING.md](docs/guides/LOGGING.md) · [docs/guides/local-data.md](docs/guides/local-data.md) |
-| 文档全目录与延期登记 | [docs/README.md](docs/README.md) · [docs/DEFERRED.md](docs/DEFERRED.md) |
-| 历史实现与归档回溯 | [docs/archive/README.md](docs/archive/README.md) |
+- **项目定位与当前状态**：[docs/MISSION.md](docs/MISSION.md) · [docs/STATUS.md](docs/STATUS.md)
+- **架构与行为契约**：[docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) · [docs/contracts/BEHAVIOR_CONTRACT.md](docs/contracts/BEHAVIOR_CONTRACT.md)
+- **能力索引与使用指南**：[docs/capabilities/README.md](docs/capabilities/README.md) · [desktop/README.md](desktop/README.md) · [配置模板](config.example.json)
+- **排障与数据维护**：[日志指南](docs/guides/LOGGING.md) · [本地数据维护](docs/guides/local-data.md)
+
+---
+
+## 开源协议
+
+本项目基于 [Apache License 2.0](LICENSE) 开源；第三方组件归属说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

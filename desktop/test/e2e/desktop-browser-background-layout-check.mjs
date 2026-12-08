@@ -89,7 +89,7 @@ try {
       switch (++step) {
         case 1:
           await mayOpen;
-          return call("open_in_cba", { kind: "web", url });
+          return call("open_in_clew", { kind: "web", url });
         case 2:
           assert.equal(current.status, "opened", JSON.stringify(current));
           assert.equal(current.reused, false);

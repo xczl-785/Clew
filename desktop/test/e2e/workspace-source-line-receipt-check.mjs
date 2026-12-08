@@ -12,7 +12,7 @@ assert(path.isAbsolute(process.env.CLEW_QA_TMPDIR ?? ""));
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
 const evidence = process.env.CLEW_QA_EVIDENCE_DIR;
 const open = (path, line, presentation = "show") => ({
-  name: "open_in_cba",
+  name: "open_in_clew",
   args: { kind: "file", path, line, presentation },
 });
 const activate = (tab_id, line) => ({

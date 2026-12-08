@@ -295,12 +295,12 @@ fn updated_request_local_display_contract_replaces_the_retired_legacy_slot() {
     // Opening a saved Desktop conversation must discover the current schema
     // without compaction or duplicate declarations by name.
     let original = crate::ToolSpec::new(
-        "open_in_cba",
+        "open_in_clew",
         "legacy file source display",
         json!({"type":"object","properties":{"kind":{"enum":["file","web"]}}}),
     );
     let current = crate::ToolSpec::new(
-        "open_in_cba",
+        "open_in_clew",
         "current view",
         json!({"type":"object","properties":{"kind":{"enum":["file","web","local_page"]}}}),
     );
@@ -337,13 +337,13 @@ fn updated_request_local_display_contract_replaces_the_retired_legacy_slot() {
     assert_eq!(wire["tools"].as_array().unwrap().len(), 1);
     assert!(wire["tools"].to_string().contains("local_page"));
     assert!(wire["input"].to_string().contains("stable_neighbor"));
-    assert!(!wire["input"].to_string().contains("open_in_cba"));
+    assert!(!wire["input"].to_string().contains("open_in_clew"));
 }
 
 #[test]
 fn dormant_desktop_tools_do_not_return_from_a_saved_advertisement() {
     let open = crate::ToolSpec::new(
-        "open_in_cba",
+        "open_in_clew",
         "retired host declaration",
         json!({"type":"object"}),
     );
@@ -359,7 +359,7 @@ fn dormant_desktop_tools_do_not_return_from_a_saved_advertisement() {
     )
     .with_preserved_tool_prefix(true);
     for (wire, _, _) in world_state_wire_bodies(&frozen) {
-        assert!(!wire["tools"].to_string().contains("open_in_cba"));
+        assert!(!wire["tools"].to_string().contains("open_in_clew"));
         assert!(wire["tools"].to_string().contains("stable_neighbor"));
     }
 
@@ -372,7 +372,7 @@ fn dormant_desktop_tools_do_not_return_from_a_saved_advertisement() {
     )
     .with_incremental_tool_declarations(true);
     let wire = crate::model::responses::request_body(&native, "fixture", 100, &json!({})).unwrap();
-    assert!(!wire["input"].to_string().contains("open_in_cba"));
+    assert!(!wire["input"].to_string().contains("open_in_clew"));
     assert!(wire["input"].to_string().contains("stable_neighbor"));
 }
 

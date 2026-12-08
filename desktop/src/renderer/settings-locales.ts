@@ -253,11 +253,10 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "模型目錄更新失敗。",
   ],
   使用自动预算: ["Use automatic budget", "使用自動預算"],
-  "与 TUI 一致，按该服务的可信模型容量采用自动上下文与压缩阈值；不发送模型请求。":
-    [
-      "Like TUI, use trusted service capacity for automatic context and compaction thresholds. Does not send a model request.",
-      "與 TUI 一致，依此服務的可信模型容量採用自動上下文與壓縮閾值；不傳送模型請求。",
-    ],
+  "根据模型容量自动设置上下文上限与压缩阈值。": [
+    "Automatically set context limit and compaction threshold based on model capacity.",
+    "根據模型容量自動設定上下文上限與壓縮閾值。",
+  ],
   自动预算: ["Automatic budget", "自動預算"],
   "编辑模型：": ["Edit model: ", "編輯模型："],
   编辑: ["Edit", "編輯"],
@@ -845,13 +844,13 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "Keep the server name; replace its address or launch configuration.",
     "保留同一服務名稱，更換傳輸位址或啟動設定。",
   ],
-  "此服务与 CLI、TUI 共用。": [
-    "Shared with CLI and TUI.",
-    "此服務與 CLI、TUI 共用。",
+  "管理此服务的连接配置与可用工具。": [
+    "Manage this service's connection and available tools.",
+    "管理此服務的連線設定與可用工具。",
   ],
-  "连接外部工具和数据源，与 CLI 和 TUI 共用。": [
-    "Connect external tools and data sources, shared with CLI and TUI.",
-    "連接外部工具和資料來源，與 CLI 和 TUI 共用。",
+  "连接外部工具和数据源，扩展 Clew 能力。": [
+    "Connect external tools and data sources to extend Clew.",
+    "連接外部工具和資料來源，擴充 Clew 能力。",
   ],
   "当前会话 MCP 工具": ["Current conversation MCP tools", "目前對話 MCP 工具"],
   "当前会话尚未发布 MCP 工具。": [

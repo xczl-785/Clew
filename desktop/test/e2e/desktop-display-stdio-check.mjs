@@ -33,7 +33,7 @@ const f = await newFixture({
     );
     published.set(
       user,
-      (body.tools ?? []).some((x) => x.function?.name === "open_in_cba"),
+      (body.tools ?? []).some((x) => x.function?.name === "open_in_clew"),
     );
     if (toolReply) {
       received.push({ user, content: msgs.at(-1).content });
@@ -47,7 +47,7 @@ const f = await newFixture({
               id: "qa-display-request",
               type: "function",
               function: {
-                name: user === manualList ? "browser_control" : "open_in_cba",
+                name: user === manualList ? "browser_control" : "open_in_clew",
                 arguments: JSON.stringify(
                   user === manualList ? { action: "list" } : fixtures[user],
                 ),

@@ -32,7 +32,7 @@ async function until(predicate, label) {
   throw Error("Timed out: " + label);
 }
 const browser = (action, more = {}) => ["browser_control", { action, ...more }];
-const open = (url) => ["open_in_cba", { kind: "web", url }];
+const open = (url) => ["open_in_clew", { kind: "web", url }];
 const patch = (file, before, after) => [
   "apply_patch",
   {
@@ -124,7 +124,7 @@ const fixture = await newFixture({
       const names = (body.tools ?? []).map((t) => t.function?.name);
       assert(names.includes("read_file"));
       assert(
-        !["browser_control", "workspace_control", "open_in_cba"].some((tool) =>
+        !["browser_control", "workspace_control", "open_in_clew"].some((tool) =>
           names.includes(tool),
         ),
       );
