@@ -13,8 +13,15 @@
 | `architecture/` | 系统总览、模块责任与依赖方向；入口见 [ARCHITECTURE.md](architecture/ARCHITECTURE.md) | 责任边界或核心结构变化时 |
 | `capabilities/` | 当前已实现能力、入口与回归影响面；入口见 [capabilities/README.md](capabilities/README.md) | 已验证能力增删或变化时 |
 | `guides/` | 本地数据维护、日志排障、操作与实机检查步骤 | 使用或排障方式变化时 |
-| `research/` | 仍有参考价值的外部调研与架构评估 | 新证据更新或被实现消化后清理 |
+| `research/` | 尚有未决结论的调研与评估；参考输入不是实施授权，入口见 [调研索引](research/README.md) | 新证据、明确决策或已被实现吸收时更新去向 |
 | `archive/` | 保留用于回溯实现决策与收口边界的历史记录；入口见 [archive/README.md](archive/README.md) | 仅作历史回溯，不代表当前待办 |
+
+## 按问题进入
+
+- “这些问题做完了吗？”先看 [STATUS](STATUS.md)，区分已合主、待用户/平台验收和 [DEFERRED](DEFERRED.md) 的未启动项。
+- “现在应该怎样表现？”从契约与能力进入，不从历史计划反推今天的行为。
+- “以前为什么这样做？”从 [archive](archive/README.md) 查原方案与固定证据；已删除材料可沿 Git 固定版本回溯，不重建一套现行状态。
+- 新实现只更新相应能力/契约/架构及必要状态；没有真实范围变化时不再另开同主题永久计划副本。
 
 ## 核心入口速查
 

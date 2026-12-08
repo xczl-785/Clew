@@ -1,6 +1,6 @@
 # Skill 正文与压缩：方案依据
 
-> 历史材料：本实践已于 2026-10-27 结束。下文保留当时方案与取舍，不是当前实施指令；现行行为见 [Skills 契约](../../contracts/SKILLS_CONTRACT.md)，交付边界见[收口记录](../2026-10-27-skills-practice-closure.md)。
+> 历史材料：本实践已于 2026-10-27 结束。下文保留当时方案与取舍，不是当前实施指令；现行行为见 [Skills 契约](../../contracts/SKILLS_CONTRACT.md)，交付边界见[收口记录](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/archive/2026-10-27-skills-practice-closure.md)。
 
 2026-10-26，external-exploration。问题：如何避免压缩后方法丢失，同时控制上下文占用并保持持久恢复一致。研究仅静态阅读与外部资料检索，没有实现或运行压缩测试。用户最终确认“保留有界使用清单、清理失效项、按需读最新版”；现行目标规则见 [Skills 接入契约](../../contracts/SKILLS_CONTRACT.md)。下文旧方案只保留决策依据，不是实施指令。
 

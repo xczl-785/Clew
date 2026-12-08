@@ -1,13 +1,13 @@
 # CBA 桌面设置：Codex 能力盘点与推进计划
 
-**S1 已获批准实施；阶段与交付结论见 [STATUS](../STATUS.md)。** CBA 规划基线是 macOS 开发入口、GUI 分支 5b3bc91。保留已认可的[设置外观](../capabilities/evidence/codex-settings-visual.md)与 [Ariadne 模型接入](../capabilities/evidence/model-connection-astra6-delivery.md)。[主界面整理](cba-desktop-codex-visual-plan.md)另列，**先做设置**。
+**S1 已获批准实施；阶段与交付结论见 [STATUS](../../STATUS.md)。** CBA 规划基线是 macOS 开发入口、GUI 分支 5b3bc91。保留已认可的[设置外观](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/capabilities/evidence/codex-settings-visual.md)与 [Ariadne 模型接入](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/capabilities/evidence/model-connection-astra6-delivery.md)。[主界面整理](cba-desktop-codex-visual-plan.md)另列，**先做设置**。
 
 **建议第一批做工作区／配置来源、快捷键查询、归档筛选。** 这三件能回答“现在用的是什么目录、配置从哪来、我怎样操作、归档在哪找”，大多只需要整理或复用已有能力。第二批再接有效权限、规则、技能、工具等只读事实。通知、可改键位和高级主题是新桌面行为，单独选，不为凑 Codex 设置页反向开发 CBA 核心。
 
 ## 版式与证据等级
 
 - **现行官方**：[桌面设置](https://learn.chatgpt.com/docs/app/settings)确认通用、外观、键位、通知、个人规则和归档；[键位](https://learn.chatgpt.com/docs/app/commands)、[通知](https://learn.chatgpt.com/docs/notifications#configure-desktop-notifications)、[Git 开发设置](https://learn.chatgpt.com/docs/developer-settings#git)、[工作树](https://learn.chatgpt.com/docs/environments/git-worktrees#worktree-cleanup)、[配置优先级](https://learn.chatgpt.com/docs/config-file/config-basic#configuration-precedence)、[归档操作](https://help.openai.com/en/articles/20001333-archiving-and-deleting-codex-chats-in-the-chatgpt-app)用于核对各项。官方文档或产品示意不等于同一台 Mac 逐屏实拍。
-- **可见版式**：[已采设置证据](../capabilities/evidence/codex-settings-visual.md)列出官方外观示意和公开原版截图；[公开 Codex Handbook](https://downloads.flaviocopes.com/books/codex-handbook.pdf#page=25)第 24–26 页提供 Git/Worktrees 实景补证（第三方，构建号、语言和缩放未知）。当前安装版本只做过只读识别，没有打开用户私有设置、账户或编辑配置，不能把公开版差异说成同版本实测。较新的[第三方通用设置实拍](https://images.flaviocopes.com/codex-guide/settings-general.webp)确实有默认打开目标、非项目任务目录、语言、菜单栏、底部面板；这些未在当前官方通用摘要逐项确认，实拍版号未知。
+- **可见版式**：[已采设置证据](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/capabilities/evidence/codex-settings-visual.md)列出官方外观示意和公开原版截图；[公开 Codex Handbook](https://downloads.flaviocopes.com/books/codex-handbook.pdf#page=25)第 24–26 页提供 Git/Worktrees 实景补证（第三方，构建号、语言和缩放未知）。当前安装版本只做过只读识别，没有打开用户私有设置、账户或编辑配置，不能把公开版差异说成同版本实测。较新的[第三方通用设置实拍](https://images.flaviocopes.com/codex-guide/settings-general.webp)确实有默认打开目标、非项目任务目录、语言、菜单栏、底部面板；这些未在当前官方通用摘要逐项确认，实拍版号未知。
 - **按认可版式添加，不搭设置主页。** 左导航保持低强调，右屏一条内容轴。公开实拍的 Back/Search 固定在左上，Personal/Integrations/Coding/Archived 按需分组；CBA 目前只有七区，不照搬四组或做空页，设置项目增长了再在左上增加查找。采用已有的「组标题→紧凑列表」，每行左侧对象与一句说明、右侧当前值和真实动作；次级事实收进对应分区。明确是「本机偏好／共享默认／当前会话事实／下次启动」，避免在一张表混用，禁止伪开关。
 
 口径：**已有**＝当前 GUI 可用；**直接接入**＝CBA 已有能力或同一个现成桌面动作；**薄读**＝现有底层事实，需加有界只读投影，不能称已有 IPC；**桌面新增**＝不需要 Agent 核心，但仍是新行为，有独立验收；**不做**＝超范围或缺能力。
@@ -23,7 +23,7 @@
 | 高级外观：强调色、背景/前景、两类字体族、对比度、半透明、指针样式、主题复制与导入。官方设置图。 | **桌面新增**。若要加，先有限调色/恢复默认，检查 CJK、明暗对比和状态色。半透明、任意导入、系统对比度事件不作为首批，不把已有字号说成可自定义字体。 |
 | 快捷键：按命令或实际键序搜索，显示平台绑定。现行官方。 | **已有**速查；**直接接入**本机命令名称/键序搜索，不增加 Agent 能力。不列没有入口的终端、浏览器等；查找时不触发正在检索的命令，标清仅在相关焦点生效。 |
 | 可重绑快捷键与重置。现行官方。 | **桌面新增**。CBA renderer/主进程固定绑定和 TUI 键位不是同一个 keymap；需要冲突、系统保留、焦点、平台、恢复策略，不把没有注册的命令变成死键。 |
-| 通知：完成「从不／后台／总是」；待审批、待回答分别设；OS 授权。现行官方。 | **另行实施桌面版**。仅支持本机、默认关的后台完成／待审批通知，不补发历史，不含正文、标题、路径或审批细节；不增加待回答、声音、CLI hook 或云推送。[能力及平台验证边界](../capabilities/evidence/desktop-background-notifications.md)。 |
+| 通知：完成「从不／后台／总是」；待审批、待回答分别设；OS 授权。现行官方。 | **另行实施桌面版**。仅支持本机、默认关的后台完成／待审批通知，不补发历史，不含正文、标题、路径或审批细节；不增加待回答、声音、CLI hook 或云推送。[能力及平台验证边界](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/capabilities/evidence/desktop-background-notifications.md)。 |
 | 项目：登记目录、命名、移除、可关联多个目录/主目录。官方项目指南。 | **已有**选/查/登记、本机别名、本机移除；**直接接入**「工作区与目录」整齐展示当前项、路径、普通目录/已知工作树、复制和已有操作。移除不是删目录/草稿；多目录和切换主根**不做**。 |
 | 默认打开编辑器/目标。较新第三方 General 实拍，当前官方通用摘要未逐项列。 | **已有**实际审阅文件可打开，优先 VS Code，回退系统编辑器；显示既有行为即可。配置默认是**桌面新增**，必须宿主 allowlist，只对验证的对象和路径，不能给 renderer 任意命令、文件或路径。 |
 | Git：分支前缀、force-with-lease、commit/PR 提示、Review Inline/Detached；公开实拍另见 merge 策略、draft PR 与 auto-merge。 | **已有**只读工作树/HEAD 改动、暂存/未暂存与真实行；**直接接入**项目的已知 Git 状态和现有审阅入口，不新增 Git 页凑选项。创建分支、回退、提交、模板、PR、强推**不做**。 |
@@ -45,4 +45,4 @@
 3. **S3：可选桌面新增，不算默认交付。** 优先考虑后台通知，之后按需要选固定编辑器、有限主题，再考虑键位重绑；每项说清默认、权限、重启与回退。需要运行时能力、扩权、Git 写、跨端或管理平台的不排入本期。
 4. **同态验收。** 保留已通过的设置外壳；Mac 真 `npm run dev`，合成工作区、隔离 HOME，亮暗及宽窄，状态前后和可操作焦点。检查本机偏好、共享配置、当前会话不会串。配置无新增写功能时核对文件不变；假数据不声称实测真实账户，更不能据 Mac 宣称 Windows 通过。
 
-CBA 实证入口：桌面 renderer 的 SettingsPane、SettingsArchives、ModelManagement，desktop-preferences、main/index、main/workspace-review、main/model-settings；Rust 的 app_config.rs、config_store.rs、desktop_data.rs、application_host.rs、app_server/server.rs、project_instructions.rs、tools/approval.rs。配置默认位置、数据与密钥区别见[本地数据指南](../guides/local-data.md)，改配置或接新接口前按相关行为契约。本文不操作用户真实设置、钥匙串、项目内容或外部模型。
+CBA 实证入口：桌面 renderer 的 SettingsPane、SettingsArchives、ModelManagement，desktop-preferences、main/index、main/workspace-review、main/model-settings；Rust 的 app_config.rs、config_store.rs、desktop_data.rs、application_host.rs、app_server/server.rs、project_instructions.rs、tools/approval.rs。配置默认位置、数据与密钥区别见[本地数据指南](../../guides/local-data.md)，改配置或接新接口前按相关行为契约。本文不操作用户真实设置、钥匙串、项目内容或外部模型。

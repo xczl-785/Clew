@@ -1,6 +1,6 @@
 # 会话任务结构调整交付（S1–S3）
 
-本记录拥有本次结构段的实现与验证快照。实施范围见[渐进计划](../practice/session-task-compaction-plan.md)，当前门禁看[STATUS](../STATUS.md)，当前责任归[架构](../architecture/ARCHITECTURE.md)。本次不包含独立CompactTask或/compact，也不表示后续功能与用户体验已经验收。
+本记录拥有本次结构段的实现与验证快照。实施范围见[渐进计划](plans/session-task-compaction-plan.md)，当前门禁看[STATUS](../STATUS.md)，当前责任归[架构](../architecture/ARCHITECTURE.md)。本次不包含独立CompactTask或/compact，也不表示后续功能与用户体验已经验收。
 
 ## 实现范围
 

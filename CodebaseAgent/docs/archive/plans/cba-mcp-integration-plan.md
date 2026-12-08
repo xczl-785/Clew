@@ -1,10 +1,10 @@
 # CBA 通用 MCP：渐进式接入
 
-本文保留原接入顺序和后续声明方案。已交付范围与端点边界见 [MCP 能力](../capabilities/mcp-client.md)，实际待验收项见 [STATUS](../STATUS.md#待验收与复验)。文中原分支及验收安排用于追溯当时的实施阶段。
+本文保留原接入顺序和后续声明方案。已交付范围与端点边界见 [MCP 能力](../../capabilities/mcp-client.md)，实际待验收项见 [STATUS](../../STATUS.md)。文中原分支及验收安排用于追溯当时的实施阶段。
 
 目标：用户登记受信任的 MCP 服务，CBA 在正常会话中发现、筛选、请求审批并调用其工具，结果像已有工具一样回到会话；CLI/TUI/桌面共享一个实际配置。桌面用已认可的设置壳，MCP 页的布局以真实可见 Codex 为参照。Ariadne 参考实现分层与失效测试，不复制其 TypeScript/SQLite、项目调度或设置 UI。
 
-基线 `1db0a9a`：现有 `rmcp 3.8.0` 仅支持固定匿名 Parallel 网页检索路径（`src/web/parallel.rs`），不当作通用目录，也不动它的权限、缓存或用户接口。保留 `ConfigStore`、Rust 会话装配、监督 Worker、审批 broker 及持久 Call→Output；桌面 app-server stdio 是 CBA 私有协议，不是 MCP 传输。[关联既有延期边界](../DEFERRED.md#mcp阶段联动评估)。
+基线 `1db0a9a`：现有 `rmcp 3.8.0` 仅支持固定匿名 Parallel 网页检索路径（`src/web/parallel.rs`），不当作通用目录，也不动它的权限、缓存或用户接口。保留 `ConfigStore`、Rust 会话装配、监督 Worker、审批 broker 及持久 Call→Output；桌面 app-server stdio 是 CBA 私有协议，不是 MCP 传输。[关联既有延期边界](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/DEFERRED.md#mcp阶段联动评估)。
 
 ## 必须保住的边界
 
@@ -24,7 +24,7 @@
 
 参考：[Ariadne 现有契约，固定主线 2491c30](https://github.com/xczl-785/Ariadne/blob/2491c306d977522eff9d6cefaa53e1fbfb5916d1/docs/contracts/mcp-integration.md) · [Codex 官方桌面流程](https://learn.chatgpt.com/docs/extend/mcp#configure-in-the-chatgpt-desktop-app) · [11 月 27 日发布方的 Codex 26.1120 MCP 多步实拍](https://brontir.com/setup/codex#codex-mcp-setup-screen-by-screen) · [STDIO 表单](https://qontex.nl/toevoegen/chatgpt-desktop-add-mcp.png) · [HTTP 表单](https://qontex.nl/toevoegen/chatgpt-desktop-add-mcp-http.png)。公开实拍只对其版号和展示场景负责，不冒充本机当前实测。
 
-每批在 `feature/cba-mcp` 以可复验增量推送，Mac 原验收副本只可安全快进，不替用户启动或关闭应用，不合主；跨阶段只为碰到实质安全/数据或行为矛盾重开讨论。实施状态归 [STATUS](../STATUS.md)，已实测事实归能力与证据，不把计划写成已经支持。
+每批在 `feature/cba-mcp` 以可复验增量推送，Mac 原验收副本只可安全快进，不替用户启动或关闭应用，不合主；跨阶段只为碰到实质安全/数据或行为矛盾重开讨论。实施状态归 [STATUS](../../STATUS.md)，已实测事实归能力与证据，不把计划写成已经支持。
 
 ## W4 的交付分界
 
@@ -70,7 +70,7 @@
 
 先分别核对 CBA 的 ChatGPT 额度接入与 OpenAI Responses 请求。固定测试输入，发出初始工具声明，追加一个带参数的工具定义，确认模型返回对应调用、CBA 可以回送结果，以及后续同名定义更新时采用新参数形状。用模拟端点证明请求结构和 Call/Output 因果。用户已确定由其稍后在真实端点试用，验收记录区分公开协议支持、离线验证和实际账号结果。
 
-协议核对确认 CBA 的 ChatGPT 额度接入（SIWC）和普通 OpenAI API 都使用公开的 Responses HTTP 端点，认证方式不同。SIWC 公开支持 `additional_tools`，要求流式、`store: false` 及完整有序 `input`，并且不支持 Responses `tool_search`。Codex 自有 Responses Lite 请求头和功能开关只作为行为参考。有限的 HTTP/SSE 样本、调用参数和旧前缀可使用 [`responses_incremental_tools_check`](../../examples/responses_incremental_tools_check.rs) 复现。回环测试使用假认证，覆盖普通函数和 CBA SIWC 的 `functions` 命名空间两种请求结构。在线模式显式选择 `--api <model>` 或 `--siwc <账号保护目录> <model>`，模型应来自对应账号的可用目录。探针只发合成对话并返回固定工具结果。[SIWC 预览限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) · [Responses 请求定义](https://developers.openai.com/api/reference/resources/responses/methods/create)
+协议核对确认 CBA 的 ChatGPT 额度接入（SIWC）和普通 OpenAI API 都使用公开的 Responses HTTP 端点，认证方式不同。SIWC 公开支持 `additional_tools`，要求流式、`store: false` 及完整有序 `input`，并且不支持 Responses `tool_search`。Codex 自有 Responses Lite 请求头和功能开关只作为行为参考。有限的 HTTP/SSE 样本、调用参数和旧前缀可使用 [`responses_incremental_tools_check`](../../../examples/responses_incremental_tools_check.rs) 复现。回环测试使用假认证，覆盖普通函数和 CBA SIWC 的 `functions` 命名空间两种请求结构。在线模式显式选择 `--api <model>` 或 `--siwc <账号保护目录> <model>`，模型应来自对应账号的可用目录。探针只发合成对话并返回固定工具结果。[SIWC 预览限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) · [Responses 请求定义](https://developers.openai.com/api/reference/resources/responses/methods/create)
 
 #### 1 · World State 增量工具声明
 
@@ -90,11 +90,11 @@
 
 连接预热、未变连接复用及回合内 Step 刷新放在上述闭环后评估。引入时以多服务启动耗时或长回合实际需求为依据，沿用同一发布和声明接纳机制。
 
-现行 CBA 行为见[能力说明](../capabilities/mcp-client.md)。
+现行 CBA 行为见[能力说明](../../capabilities/mcp-client.md)。
 
 ## 旧会话和多协议的后续计划
 
-用户在 TUI 或桌面保存并启用 MCP 后，可以在原对话的下一普通回合使用新工具。旧 Call 和 Output 按原顺序回放，新调用按当前目录、配置及会话权限准入。能保留的模型请求前缀继续复用。现有接入与试用记录见 [MCP-009](../capabilities/mcp-client.md#mcp-009-根会话在下一轮刷新)。
+用户在 TUI 或桌面保存并启用 MCP 后，可以在原对话的下一普通回合使用新工具。旧 Call 和 Output 按原顺序回放，新调用按当前目录、配置及会话权限准入。能保留的模型请求前缀继续复用。现有接入与试用记录见 [MCP-009](../../capabilities/mcp-client.md#mcp-009-根会话在下一轮刷新)。
 
 沿用三处职责。MCP 运行时拥有连接、当前工具目录和执行绑定。World State 接纳并保存模型可见的目录变更，沿用历史、重试和压缩边界。模型适配层依据实际协议、端点和模型能力选择声明格式。持久的历史声明可供回放，当前调用资格由执行层复核。
 
@@ -115,4 +115,4 @@
 - 新窗口预置入口，即使暂时没有 MCP 工具也能在后续回合接入。旧窗口若已声明入口，则直接使用目录变更。若协议不支持追加且旧窗口无入口，继续保留历史，在下一自然建立的模型窗口放入入口。旧窗口里工具目录变更带来的可用性限制需要明确呈现。
 - 验收用同一旧 Thread 走启用、目录变更、调用、拒绝和撤回，检验入口已经存在时请求开头的工具声明保持稳定。第一、第二阶段完成后集中复核一次，兼容入口单独验收。
 
-参考 OpenCode 主线的[协议变更规划](https://github.com/anomalyco/opencode/blob/8b3bb7dda472f62f0d5f5feca9db6d4799eca669/packages/ai/src/tool-updates.ts#L45)、[Responses 声明格式](https://github.com/anomalyco/opencode/blob/8b3bb7dda472f62f0d5f5feca9db6d4799eca669/packages/ai/src/protocols/openai-responses.ts#L177)和[会话目录更新](https://github.com/anomalyco/opencode/blob/8b3bb7dda472f62f0d5f5feca9db6d4799eca669/packages/core/src/codemode/instructions.ts#L40)。原生 [Anthropic Messages 已列为延期](../DEFERRED.md#原生-anthropic-messages-与-mcp-增量声明)。
+参考 OpenCode 主线的[协议变更规划](https://github.com/anomalyco/opencode/blob/8b3bb7dda472f62f0d5f5feca9db6d4799eca669/packages/ai/src/tool-updates.ts#L45)、[Responses 声明格式](https://github.com/anomalyco/opencode/blob/8b3bb7dda472f62f0d5f5feca9db6d4799eca669/packages/ai/src/protocols/openai-responses.ts#L177)和[会话目录更新](https://github.com/anomalyco/opencode/blob/8b3bb7dda472f62f0d5f5feca9db6d4799eca669/packages/core/src/codemode/instructions.ts#L40)。原生 [Anthropic Messages 已列为延期](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/DEFERRED.md#原生-anthropic-messages-与-mcp-增量声明)。

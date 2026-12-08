@@ -1,6 +1,6 @@
 # Chat Completions 是否仍需支持：实施前求证
 
-本文回答用户在其他Agent中没有感知Chat/Responses选择，是否说明CBA可以移除Chat，以及接入方式应如何简化。本轮仅调查和提出建议，未修改协议代码、未访问凭据、未调用真实模型。用户随后已确认官方接入自动确定协议、Custom保留显式两格式；后续执行顺序见[渐进计划](../practice/model-provider-expansion-plan.md)。当前动作归[STATUS](../STATUS.md)，现行规则归[模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md)和[模型协议契约](../contracts/MODEL_PROTOCOL_CONTRACT.md)。
+本文回答用户在其他Agent中没有感知Chat/Responses选择，是否说明CBA可以移除Chat，以及接入方式应如何简化。本轮仅调查和提出建议，未修改协议代码、未访问凭据、未调用真实模型。用户随后已确认官方接入自动确定协议、Custom保留显式两格式；后续执行顺序见[渐进计划](../plans/model-provider-expansion-plan.md)。当前动作归[STATUS](../../STATUS.md)，现行规则归[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)和[模型协议契约](../../contracts/MODEL_PROTOCOL_CONTRACT.md)。
 
 调查日期：2026-11-09。Codex为本机`D:\Program\codex`提交`013972416711fafcc05fee618d42d22d1a4e3c7c`；OpenCode为官方仓库dev提交`30c90b7a19e099a46ca654497928d5be2eaac9c6`（提交日期2026-11-09）。未编译或运行参考仓库。OpenCode本机目录不存在，使用固定提交原始源码和当日官方文档；不把搜索索引中的旧版页面当作当前源码。
 
@@ -23,7 +23,7 @@
 
 界面中的“chat模型”也可能只是可用于会话的模型类型，不代表使用`/chat/completions`。OpenCode当前[Models配置字段](https://opencode.ai/docs/providers/#models)中的`type: chat`属于这种产品分类。
 
-CBA当前[协议架构](../architecture/model-protocols.md#production-adapters)还明确：名为SDK的固定接入，生产推理HTTP由自有`sdk_stream`承接，genai仅保留转换类型。因此新增“官方SDK支持”应先明确是新增官方厂商接入，还是确实采用某语言的官方库，不能混为一项工作。
+CBA当前[协议架构](../../architecture/model-protocols.md#production-adapters)还明确：名为SDK的固定接入，生产推理HTTP由自有`sdk_stream`承接，genai仅保留转换类型。因此新增“官方SDK支持”应先明确是新增官方厂商接入，还是确实采用某语言的官方库，不能混为一项工作。
 
 ## Codex：选择Responses并明确拒绝旧Chat配置
 
@@ -94,7 +94,7 @@ CBA当前[协议架构](../architecture/model-protocols.md#production-adapters)�
 
 需要列出实际目标provider及模型，证明它们都可经Responses直连或经用户接受的翻译网关工作；同时确定旧profile迁移、思考与工具历史投影、使用成本及直接接入能力的变化。在这些前提未成立时，删除已有Chat无法由“用户没看见协议选择”推出。
 
-本轮更适合把原“SDK双协议支持”重新表述为“官方接入默认协议与能力路由、Custom高级覆盖”。是否每个SDK都开放两种协议，不应成为形式目标。新增provider列表和Go必须支持的事实由用户决定；具体批次和旧配置升级由[渐进计划](../practice/model-provider-expansion-plan.md)承接；协议选择方式不再作为未决问题。
+本轮更适合把原“SDK双协议支持”重新表述为“官方接入默认协议与能力路由、Custom高级覆盖”。是否每个SDK都开放两种协议，不应成为形式目标。新增provider列表和Go必须支持的事实由用户决定；具体批次和旧配置升级由[渐进计划](../plans/model-provider-expansion-plan.md)承接；协议选择方式不再作为未决问题。
 
 ## 证据限制
 

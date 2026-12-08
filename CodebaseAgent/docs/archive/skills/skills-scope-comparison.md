@@ -1,8 +1,8 @@
 # Skills 实践：功能面比对与已确认范围
 
-> 历史材料：本实践已于 2026-10-27 结束。下文保留当时方案与取舍，不是当前实施指令；现行行为见 [Skills 契约](../../contracts/SKILLS_CONTRACT.md)，交付边界见[收口记录](../2026-10-27-skills-practice-closure.md)。
+> 历史材料：本实践已于 2026-10-27 结束。下文保留当时方案与取舍，不是当前实施指令；现行行为见 [Skills 契约](../../contracts/SKILLS_CONTRACT.md)，交付边界见[收口记录](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/archive/2026-10-27-skills-practice-closure.md)。
 
-日期：2026-10-26。状态：用户已确认功能面范围；具体行为见已确认的[行为方案](skills-behavior-plan.md)，不代表已经实现。[Skills 延期事项](../../SKILLS_DEFERRED.md)唯一维护延期理由和重新启动条件。当前动作由 [STATUS](../../STATUS.md) 管理。
+日期：2026-10-26。状态：用户已确认功能面范围；具体行为见已确认的[行为方案](skills-behavior-plan.md)，不代表已经实现。[Skills 延期事项](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/SKILLS_DEFERRED.md)唯一维护延期理由和重新启动条件。当前动作由 [STATUS](../../STATUS.md) 管理。
 
 ## 目标与基线
 

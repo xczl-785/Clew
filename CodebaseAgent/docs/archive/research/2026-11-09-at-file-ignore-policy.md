@@ -1,6 +1,6 @@
 # `@` 文件候选与 Git ignore 策略核对
 
-本文回答：用户主动用 `@` 指定文件时，为什么候选还受 `.gitignore` 影响，Codex 实际如何处理，以及 CBA 可以选择怎样的行为。本文保存固定源码调查及候选取舍；用户已于2026-11-09选择方案C，执行与验证见[交付记录](../archive/2026-11-09-rule-discovery-and-file-search.md)；当前动作见 [STATUS](../STATUS.md)，现行语义见[文件路径引用契约](../contracts/FILE_REFERENCES_CONTRACT.md)，延期入口见 [DEFERRED](../DEFERRED.md)。
+本文回答：用户主动用 `@` 指定文件时，为什么候选还受 `.gitignore` 影响，Codex 实际如何处理，以及 CBA 可以选择怎样的行为。本文保存固定源码调查及候选取舍；用户已于2026-11-09选择方案C，执行与验证见[交付记录](../2026-11-09-rule-discovery-and-file-search.md)；当前动作见 [STATUS](../../STATUS.md)，现行语义见[文件路径引用契约](../../contracts/FILE_REFERENCES_CONTRACT.md)，延期入口见 [DEFERRED](../../DEFERRED.md)。
 
 调查日期为 2026-11-09。参考仓库是本机 `D:\Program\codex`，HEAD 为 `013972416711fafcc05fee618d42d22d1a4e3c7c`。下文 Codex 源码位置均相对此仓库；未编译、运行或修改参考仓库，测试只核对断言，不能视为本轮运行通过。固定提交不代表未来上游或用户安装版行为。
 
@@ -83,7 +83,7 @@
 
 ## CBA 的现行差异
 
-下表依据[文件路径引用契约](../contracts/FILE_REFERENCES_CONTRACT.md)，是 CBA 已确认语义与参考实现的比较，不是本轮新的实现验证。
+下表依据[文件路径引用契约](../../contracts/FILE_REFERENCES_CONTRACT.md)，是 CBA 已确认语义与参考实现的比较，不是本轮新的实现验证。
 
 | 维度 | CBA 现行规则 | Codex 参考版本 |
 | --- | --- | --- |

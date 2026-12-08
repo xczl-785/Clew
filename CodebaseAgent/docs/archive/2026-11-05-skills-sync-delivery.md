@@ -15,7 +15,7 @@
 
 fresh-analysis的agents/openai.yaml明确`allow_implicit_invocation: false`。模型自动发现目录按契约不列仅显式包，UI仍可精确选择，显式正文已经送达；“目录未列出”与“未读取”不同，此处不是漏扫描或缺少工具。第二轮有实际缓存读取，但该样本不证明所有Provider或长对话缓存收益，也不能单凭跨Turn目录更新区分watcher与每Turn补扫；原生watcher独立路径证据沿下文确定性测试保留。用户验收不被扩大为所有平台/文件系统无遗漏。
 
-本轮原监控/刷新、目录发布和World State接入没有剩余Deferred欠项。S18、S23、S24-D、S25、S27、S30、S31仍属明确排除的后续增强，范围和启动条件唯一归[Skills Deferred](../SKILLS_DEFERRED.md)。World State字段级更新和持久存储优化亦保留独立条件；不因本次验收自动启动或关闭。文档收口只做静态检查，未重跑Cargo或调用模型。
+本轮原监控/刷新、目录发布和World State接入没有剩余Deferred欠项。S18、S23、S24-D、S25、S27、S30、S31仍属明确排除的后续增强，范围和启动条件唯一归[Skills Deferred](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/SKILLS_DEFERRED.md)。World State字段级更新和持久存储优化亦保留独立条件；不因本次验收自动启动或关闭。文档收口只做静态检查，未重跑Cargo或调用模型。
 
 ## 基线与渐进执行
 

@@ -4,7 +4,7 @@
 
 ## 已确定目标
 
-原实施以用户通过的[H5交互设计稿](../assets/subagent-collaboration/index.html)及[冗余信息清理](../assets/subagent-collaboration/README.md#冗余信息评估与清理)为依据，按[WORKFLOW](../../../WORKFLOW.md)推进；下列决定用于追溯本轮设计，不覆盖现行契约或重新启动范围外功能。
+原实施以用户通过的[H5交互设计稿](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/assets/subagent-collaboration/index.html)及[冗余信息清理](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/assets/subagent-collaboration/README.md#冗余信息评估与清理)为依据，按[WORKFLOW](../../../WORKFLOW.md)推进；下列决定用于追溯本轮设计，不覆盖现行契约或重新启动范围外功能。
 
 目标是在当前主对话内看清直接子方的身份、状态和已提交工作。沿当前CBA视觉与已通过设计实现，不移植H5的模拟数据、场景控制条、播放按钮、像素字号和设计说明；不另建网页式导航或常驻侧栏。
 

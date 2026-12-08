@@ -4,4 +4,4 @@
 
 关闭日期：2026-10-22
 
-已技术交付；验证边界见[登录](../2026-10-22-login-test-isolation.md)、[持久化](../2026-10-22-persistence-fault-injection.md)及[CLI交付](../2026-10-22-development-workflow-delivery.md)，10项忽略测试仍按用户要求不处理
+已技术交付；验证边界见[登录](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/archive/2026-10-22-login-test-isolation.md)、[持久化](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/archive/2026-10-22-persistence-fault-injection.md)及[CLI交付](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/archive/2026-10-22-development-workflow-delivery.md)，10项忽略测试仍按用户要求不处理

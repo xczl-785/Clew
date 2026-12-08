@@ -19,7 +19,7 @@ Codex参考为本地`D:\Program\codex`的`013972416711fafcc05fee618d42d22d1a4e3c
 | 自动审查 | [reviewer](../../../../../codex/codex-rs/ext/guardian-reviewer/src/lib.rs)、[失败处理](../../../../../codex/codex-rs/ext/guardian-reviewer/src/completion.rs)、[政策](../../../../../codex/codex-rs/prompts/templates/guardian/policy_template.md) | 独立受限同步审查、结构化判断、政策与失败分类；使用CBA已有接入 |
 | 父子归属 | [子方配置](../../../../../codex/codex-rs/core/src/agent/child_config.rs)、[审批路由](../../../../../codex/codex-rs/tui/src/app/app_server_events.rs) | 继承父配置，审批汇入父宿主；祖先具体动作批准不转授 |
 
-还包括现有apply_patch／网页联网的统一准入、取消与迟到决定、恢复、World State权限说明及三语交互。仓库读取和apply_patch保留绑定仓库与文本工具限制，Full Access的shell范围不自动扩大它们的路径能力。Skills读取不授予脚本、安装或写入权限，S25专属集成仍独立。持续延期项由[Deferred](../../DEFERRED.md#三级权限审批的范围外增强)维护，不构成本次完成欠项。
+还包括现有apply_patch／网页联网的统一准入、取消与迟到决定、恢复、World State权限说明及三语交互。仓库读取和apply_patch保留绑定仓库与文本工具限制，Full Access的shell范围不自动扩大它们的路径能力。Skills读取不授予脚本、安装或写入权限，S25专属集成仍独立。持续延期项由[Deferred](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/DEFERRED.md#三级权限审批的范围外增强)维护，不构成本次完成欠项。
 
 ## 拆分与工作节奏
 

@@ -2,7 +2,7 @@
 
 历史说明：历史实施计划，阶段已结束，不再拥有推进入口。现行规则见[权限契约](../../contracts/PERMISSION_EXECUTION_CONTRACT.md)和[界面契约](../../contracts/INTERFACE_CONTRACT.md#permissions-and-approvals)，体验验收及独立保留项见[收口记录](../closed/2026-11-06-permission-approval-ui.md)。下文“当前/本轮/待实施”均为原规划时点；初版最小命令策略及默认保存假设已由后续计划/交付替代。
 
-用户于 2026-11-06 确认修订后的 [H5 方向稿](../../assets/permission-design/README.md)，并要求先实施界面，再依次处理自动审查和策略拒绝的展示。原型是方向参考；实际权限、身份与审批事实以现有执行契约为准。进度和推荐动作归 [STATUS](../../STATUS.md)。
+用户于 2026-11-06 确认修订后的 [H5 方向稿](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/assets/permission-design/README.md)，并要求先实施界面，再依次处理自动审查和策略拒绝的展示。原型是方向参考；实际权限、身份与审批事实以现有执行契约为准。进度和推荐动作归 [STATUS](../../STATUS.md)。
 
 三项已按以下顺序技术交付，实际验证及裁剪见[分项交付记录](2026-11-06-permission-ui-delivery.md)。下表“现状”指实施前基线；后两项无需重复实现第一项UI，也不因为旧H5尚有示例弹层而恢复Auto/策略拒绝弹窗。
 

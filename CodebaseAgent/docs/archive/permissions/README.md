@@ -2,7 +2,7 @@
 
 本目录保存2026-11-06权限机制、命令策略和界面改造的原计划、固定版本调查与交付证据，traceback-only。已实现知识已进入现行契约/指南/能力页；本目录不再安排实施，也不把早期缺口、五条白名单或旧Auto弹窗作为当前行为。
 
-现行入口：[权限执行契约](../../contracts/PERMISSION_EXECUTION_CONTRACT.md)、[界面契约](../../contracts/INTERFACE_CONTRACT.md#permissions-and-approvals)、[操作指南](../../guides/permission-approval.md)、[命令能力](../../capabilities/restricted-commands.md)、[TUI能力](../../capabilities/tui-conversation.md)。体验验收与保留边界见[收口记录](../closed/2026-11-06-permission-approval-ui.md)，当前工作只看[STATUS](../../STATUS.md)，后续候选见[Deferred](../../DEFERRED.md#三级权限审批的范围外增强)。
+现行入口：[权限执行契约](../../contracts/PERMISSION_EXECUTION_CONTRACT.md)、[界面契约](../../contracts/INTERFACE_CONTRACT.md#permissions-and-approvals)、[操作指南](../../guides/permission-approval.md)、[命令能力](../../capabilities/restricted-commands.md)、[TUI能力](../../capabilities/tui-conversation.md)。体验验收与保留边界见[收口记录](../closed/2026-11-06-permission-approval-ui.md)，当前工作只看[STATUS](../../STATUS.md)，后续候选见[Deferred](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/DEFERRED.md#三级权限审批的范围外增强)。
 
 | 材料 | 保留用途 |
 | --- | --- |
@@ -17,4 +17,4 @@
 | [界面及反馈交付](2026-11-06-permission-ui-delivery.md) | d9874ca、fcb9a42、951690c分项交付、摘要/空行修正与安装指纹 |
 | [旧H5](ui-prototype/index.html) / [源片段](ui-prototype/permission-preview.html) | 方案讨论原样；Auto/策略拒绝弹层已弃用，不是当前产品规格 |
 
-实际生产绘制与复现脚本保留在[界面样例](../../assets/permission-design/README.md)，因为生产TestBackend导出入口仍写入该目录。旧H5独立归档，不等同真实终端截图。源码链接用于追溯，历史行号与实施前判断不代表当前分支。
+实际生产绘制与复现脚本保留在[界面样例](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/assets/permission-design/README.md)，因为生产TestBackend导出入口仍写入该目录。旧H5独立归档，不等同真实终端截图。源码链接用于追溯，历史行号与实施前判断不代表当前分支。

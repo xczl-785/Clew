@@ -44,4 +44,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/reset-model-access.p
 
 2026-11-12用户明确“通过”，要求治理文档后推送。本轮state/cache拆分、默认`.cba`根及保留数据搬迁按已交付范围验收关闭；不再要求重复体验。不据此推断用户已执行旧模型清理命令，也不扩大为macOS/Linux认证保存、全部模型质量或其他专题理解复核完成。
 
-原计划和固定OpenCode调研归Archive，现行保存位置与维护操作由[本地数据指南](../guides/local-data.md)承接，测试步骤由[模型测试指南](../guides/model-service-testing.md)承接。受保护凭据的非Windows后端继续按[延期条件](../DEFERRED.md#非windows受保护凭据后端)处理，不构成本轮欠项。
+原计划和固定OpenCode调研归Archive，现行保存位置与维护操作由[本地数据指南](../guides/local-data.md)承接，测试步骤由[模型测试指南](../guides/model-service-testing.md)承接。受保护凭据的非Windows后端继续按[延期条件](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/DEFERRED.md#非windows受保护凭据后端)处理，不构成本轮欠项。

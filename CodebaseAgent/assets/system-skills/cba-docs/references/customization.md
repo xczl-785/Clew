@@ -74,9 +74,11 @@ overriding explicit user intent or host permissions.
 The coding agent checks applicable rules below the effective directory before
 editing those files. The per-directory candidate order is `AGENTS.override.md`,
 `AGENTS.md`, then configured fallbacks; the first regular file wins even if empty.
-Reopening a conversation reloads applicable instructions; editing a rule is not a
-guarantee that an already-running Session has adopted it. Do not treat truncated
-or unread rules as complete.
+At each new turn CBA rereads the bodies of applicable rules within the established
+discovery scope, then freezes that snapshot for the turn. An edit does not change
+a request already in flight; reopening a conversation also refreshes discovery
+configuration. Automatic discovery below the effective directory is not provided.
+Do not treat truncated or unread rules as complete.
 
 ## Skills
 

@@ -1,6 +1,6 @@
 # 官方接入渐进交付（2026-11-09）
 
-行为与阶段范围见[渐进计划](../practice/model-provider-expansion-plan.md)，当前动作只看[STATUS](../STATUS.md)。本记录保存实施及验证证据，不代替稳定契约或用户体验验收。
+行为与阶段范围见[渐进计划](plans/model-provider-expansion-plan.md)，当前动作只看[STATUS](../STATUS.md)。本记录保存实施及验证证据，不代替稳定契约或用户体验验收。
 
 ## P0：文档基线
 

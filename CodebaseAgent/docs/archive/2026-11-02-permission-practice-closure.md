@@ -21,8 +21,8 @@
 
 ## 验证与实际修正
 
-- 基础 P0–P3 的工具闭环、原生边界和测试证据见[基础交付](2026-10-29-permission-execution-delivery.md)，内置集成见[迁移记录](2026-10-29-mxc-workspace-integration.md)。
-- 根直属规则、缺失只读路径、别名以及仓库四工具迁移见[原生对照](2026-10-29-permission-migration-native-gap.md)。旧秘密文件名单已被有效权限判定替代，读取工具自身范围和只读职责保留。
+- 基础 P0–P3 的工具闭环、原生边界和测试证据见[基础交付](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/archive/2026-10-29-permission-execution-delivery.md)，内置集成见[迁移记录](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/archive/2026-10-29-mxc-workspace-integration.md)。
+- 根直属规则、缺失只读路径、别名以及仓库四工具迁移见[原生对照](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/archive/2026-10-29-permission-migration-native-gap.md)。旧秘密文件名单已被有效权限判定替代，读取工具自身范围和只读职责保留。
 - CGraph-main 第一轮实机报告覆盖只读、deny、批量过滤/分页、junction、外部路径、根元数据与子方当前快照；宿主核验原文件未被意外修改，原配置和夹具已恢复。原始材料在本机 `local/permission-acceptance-2a7871d/`，不能将其推导为完整生命周期覆盖。
 - 后续 A、OLD/子方、NEW、REOPEN、RESTART 的生命周期验收和清理独立完成，见[验收记录](2026-11-02-permission-lifecycle-acceptance.md)。原会话、子方、新会话与恢复后的差别通过实际工具及宿主文件核验确认。
 - 试用暴露的路径表示、编码、错误分类、语法解析及截断尾部问题在各自责任层修正；输入粘贴传输和[折叠显示](2026-11-02-paste-folding.md)属于已验收支线，不改变权限设计。
@@ -39,7 +39,7 @@
 
 ## 文档收口及下个 thread
 
-当前行为由[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)、[仓库契约](../contracts/REPOSITORY_CONTRACT.md)拥有；结构见[架构总览](../architecture/ARCHITECTURE.md)，实际能力见[受限命令](../capabilities/restricted-commands.md)，复测方法见[清单](../guides/permission-command-checklist.md)。原[提案](2026-10-29-permission-execution-proposal.md)及[分阶段计划](2026-10-29-permission-implementation-plan.md)只作历史追溯，不再成为开工指令。
+当前行为由[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)、[仓库契约](../contracts/REPOSITORY_CONTRACT.md)拥有；结构见[架构总览](../architecture/ARCHITECTURE.md)，实际能力见[受限命令](../capabilities/restricted-commands.md)，复测方法见[清单](../guides/permission-command-checklist.md)。原[提案](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/archive/2026-10-29-permission-execution-proposal.md)及[分阶段计划](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/archive/2026-10-29-permission-implementation-plan.md)只作历史追溯，不再成为开工指令。
 
 本次治理范围限定于009、相关粘贴收口及008交接入口，保留其他Deferred和Closed专题；没有重新审计全工程文档或修改运行代码。检查冷启动入口、历史材料与当前职责分离、被移动材料内容保留及相对链接，不新建并行状态来源。
 

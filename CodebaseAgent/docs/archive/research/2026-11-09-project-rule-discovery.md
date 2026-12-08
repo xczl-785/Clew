@@ -1,8 +1,8 @@
 # 自定义项目根标记与规则文件候选：Codex 调查及 CBA 候选方案
 
-本文回答自定义项目根标记和 fallback 规则文件名分别解决什么问题、Codex 如何实现，以及 CBA 若选择该增强应如何保持现有边界。Codex 部分是固定版本的静态源码结论；CBA部分保存本次调查形成的方案；用户已于2026-11-09明确选择实施，执行与验证见[交付记录](../archive/2026-11-09-rule-discovery-and-file-search.md)。本报告不替代现行契约或当前状态。
+本文回答自定义项目根标记和 fallback 规则文件名分别解决什么问题、Codex 如何实现，以及 CBA 若选择该增强应如何保持现有边界。Codex 部分是固定版本的静态源码结论；CBA部分保存本次调查形成的方案；用户已于2026-11-09明确选择实施，执行与验证见[交付记录](../2026-11-09-rule-discovery-and-file-search.md)。本报告不替代现行契约或当前状态。
 
-调查日期：2026-11-09。参考仓库：`D:\Program\codex`，HEAD 为 `013972416711fafcc05fee618d42d22d1a4e3c7c`。未运行参考仓库测试，未修改其文件。当前 CBA 行为以[项目规则契约](../contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)为准；是否选择实施及当前动作以 [STATUS](../STATUS.md) 为准，延期条件由 [DEFERRED](../DEFERRED.md#项目规则对齐后续本轮不自动启动)维护。
+调查日期：2026-11-09。参考仓库：`D:\Program\codex`，HEAD 为 `013972416711fafcc05fee618d42d22d1a4e3c7c`。未运行参考仓库测试，未修改其文件。当前 CBA 行为以[项目规则契约](../../contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)为准；是否选择实施及当前动作以 [STATUS](../../STATUS.md) 为准，延期条件由 [DEFERRED](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/DEFERRED.md#项目规则对齐后续本轮不自动启动)维护。
 
 ## 两个配置的目的
 

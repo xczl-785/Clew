@@ -17,7 +17,7 @@ OpenCode 已发布 **v2.4.4 / `5b84793faccfc258d866080ae3d9bdc3586c6ae9`**：
 
 对照 dev `793fe4fd055ba94834be98f276d6cc2d8810a6f6`，上述模态判断及不支持媒体处理相同，route/api API 名称/导入及 hook baseURL 等发生变化，不把 dev 专属实现冒充发布版。当前 [attachments](https://opencode.ai/docs/attachments/) / [models](https://opencode.ai/docs/models/) 是 V2 文档，不与旧 V1 Desktop 设置行为混用。
 
-[OpenAI Models list](https://developers.openai.com/api/reference/resources/models/methods/list) 没有正式 modalities 字段，不能从现有标准 `/models` 自动获得视觉能力。[Responses create](https://developers.openai.com/api/reference/resources/responses/methods/create) 的用户 content 与 `function_call_output.output` 可含 `input_image`，只证明具体传输角色，不证明所有型号/账号。模型目录依赖选择为已批准的离线 models.dev 的 OpenAI API 服务相关字段切片，详见[可重现来源](../../third_party/models-dev/README.md)。
+[OpenAI Models list](https://developers.openai.com/api/reference/resources/models/methods/list) 没有正式 modalities 字段，不能从现有标准 `/models` 自动获得视觉能力。[Responses create](https://developers.openai.com/api/reference/resources/responses/methods/create) 的用户 content 与 `function_call_output.output` 可含 `input_image`，只证明具体传输角色，不证明所有型号/账号。模型目录依赖选择为已批准的离线 models.dev 的 OpenAI API 服务相关字段切片，详见[可重现来源](../../../third_party/models-dev/README.md)。
 
 ## 本地职责与边界
 

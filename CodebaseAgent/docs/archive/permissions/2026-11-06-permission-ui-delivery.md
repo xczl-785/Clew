@@ -2,13 +2,13 @@
 
 历史说明：分批交付证据，保留当时测试、限制与安装指纹；其中“待体验/尚未验收”是对应交付时点，不是当前待办。后续用户体验通过与未覆盖范围见[收口记录](../closed/2026-11-06-permission-approval-ui.md)。本次文档整理未重跑这些代码测试。
 
-来源：[分项计划](permission-ui-plan.md)、用户确认的[修订H5](../../assets/permission-design/README.md)。当前状态归[STATUS](../../STATUS.md)，稳定操作规则归[界面契约](../../contracts/INTERFACE_CONTRACT.md#permissions-and-approvals)。
+来源：[分项计划](permission-ui-plan.md)、用户确认的[修订H5](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/assets/permission-design/README.md)。当前状态归[STATUS](../../STATUS.md)，稳定操作规则归[界面契约](../../contracts/INTERFACE_CONTRACT.md#permissions-and-approvals)。
 
 ## 第一项：权限切换与人工审批
 
 `tui/permission_approval.rs`复用现有模态外壳与主题，选择档位和审批决定仍交宿主/broker处理。`details`只属于显示状态，不产生授权；新页面仍从实际ApprovalRequest读取工具、参数、理由和身份。当前标记对应实际模式，待选光标不会伪装成已经切档。完整参数不从摘要重建。新文本加入三语言既有FTL/schema，不增加生产依赖、模型调用或配置入口。
 
-实际区域：宽屏选择66×12、Full确认66×11、人工66×18、详情66×17；40列终端分别36×14、36×16、36×21、36×21。真实生产draw的8组TestBackend缓冲和插图见[实现样例](../../assets/permission-design/implemented/index.html)。插图由字符缓冲渲染，字体观感不代替原生终端；原JSON保留Reset色而不冒充确定RGB。
+实际区域：宽屏选择66×12、Full确认66×11、人工66×18、详情66×17；40列终端分别36×14、36×16、36×21、36×21。真实生产draw的8组TestBackend缓冲和插图见[实现样例](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/assets/permission-design/implemented/index.html)。插图由字符缓冲渲染，字体观感不代替原生终端；原JSON保留Reset色而不冒充确定RGB。
 
 验证：
 
@@ -51,7 +51,7 @@ Windows日常安装入口 `scripts/dev-install.ps1 -NoPathUpdate` 成功，已�
 
 摘要改为宿主实际额外写入位置、网络或完整命令权限及申请理由。ToolRegistry在同一次ResourceDecision/CommandRisk计算处附加 `Action.permission_scope` 和独立 `command_policy_reason`，不是显示层重跑策略或解析英文前缀。真实require_escalated可能因deny仍保留沙箱，故UI不依据原请求字段宣称完整权限。普通扩权命令/JSON/身份进详情；危险+扩权仍显示原命令及宿主风险。数据结构仅呈现用途，不修改授权、缓存匹配、启动门禁、原参数、回执或持久格式。
 
-正文、理由、决策及帮助分区留空行，窄小窗口先保留选中项，长正文增加明确滚动提示，原文长尾可通过End/PgDn访问。真实写入夹具宽/窄摘要为66×15、36×18；10组更新缓冲和插图见[实现样例](../../assets/permission-design/implemented/index.html)。
+正文、理由、决策及帮助分区留空行，窄小窗口先保留选中项，长正文增加明确滚动提示，原文长尾可通过End/PgDn访问。真实写入夹具宽/窄摘要为66×15、36×18；10组更新缓冲和插图见[实现样例](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/assets/permission-design/implemented/index.html)。
 
 验证：旧截图式长命令/长ID夹具先检出摘要泄露技术数据、理由不可见，再通过结构化摘要修复；新增3项UI回归覆盖普通扩权、危险+扩权/实际有限权限与长理由滚动/空行。权限UI31通过、导出显式1通过；最终应用671通过、20条件忽略；库460全部通过；真实Registry/Agent命令策略4项通过、1既有原生夹具未在本轮重复运行。fmt/diff通过，原始参数与权限执行行为保持。
 

@@ -24,4 +24,4 @@ src/web/cache.rs拥有引用/LRU/窗口/find；src/web/parallel.rs消费官方rm
 
 入口存在不表示所有平台已验证。P0真实样本见[验证记录](../archive/2026-11-05-web-retrieval-p0.md)，后续证据由STATUS路由。服务没有全文完整性声明，生产保留unknown；不因样本通过改成complete。未实现本地直接抓取、登录、通用MCP或持久页面缓存。
 
-公开资料研究范围已验收；未来[服务质量/额度/完整性增强](../DEFERRED.md#网络服务质量额度与来源完整性增强)、[跨环境与异常专项验证](../DEFERRED.md#网络跨平台跨模型与异常专项验证)和[能力扩展](../DEFERRED.md#网络后续能力扩展)分别由Deferred维护。登记不把这些候选变为既有能力或本次收口欠账。
+公开资料研究范围已验收；未来[服务质量/额度/完整性增强](../DEFERRED.md#协作skills文件引用与桌面体验候选)、[跨环境与异常专项验证](../DEFERRED.md#协作skills文件引用与桌面体验候选)和[能力扩展](../DEFERRED.md#协作skills文件引用与桌面体验候选)分别由Deferred维护。登记不把这些候选变为既有能力或本次收口欠账。

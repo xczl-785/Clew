@@ -1,8 +1,8 @@
 # Skills 行为方案
 
-> 历史材料：本实践已于 2026-10-27 结束。下文保留当时方案与取舍，不是当前实施指令；现行行为见 [Skills 契约](../../contracts/SKILLS_CONTRACT.md)，交付边界见[收口记录](../2026-10-27-skills-practice-closure.md)。
+> 历史材料：本实践已于 2026-10-27 结束。下文保留当时方案与取舍，不是当前实施指令；现行行为见 [Skills 契约](../../contracts/SKILLS_CONTRACT.md)，交付边界见[收口记录](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/archive/2026-10-27-skills-practice-closure.md)。
 
-日期：2026-10-26。范围以用户已确认的 [功能面清单](skills-scope-comparison.md) 为准；[延期事项](../../SKILLS_DEFERRED.md) 单独维护。默认来源、压缩/重读策略和显式失败停止采样已确认，唯一行为依据已迁入 [Skills 接入契约](../../contracts/SKILLS_CONTRACT.md)。其余实施细节按本方案推进，进度只见 STATUS。
+日期：2026-10-26。范围以用户已确认的 [功能面清单](skills-scope-comparison.md) 为准；[延期事项](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/SKILLS_DEFERRED.md) 单独维护。默认来源、压缩/重读策略和显式失败停止采样已确认，唯一行为依据已迁入 [Skills 接入契约](../../contracts/SKILLS_CONTRACT.md)。其余实施细节按本方案推进，进度只见 STATUS。
 
 ## 目标和不可改变的边界
 

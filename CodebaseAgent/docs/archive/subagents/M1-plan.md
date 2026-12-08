@@ -1,6 +1,6 @@
 # Subagent M1 渐进式计划
 
-本阶段实施计划已结束，原场景、取舍和当时限制保留供追溯，不作为当前开工或安装指令。阶段证据见[交付记录](../2026-10-22-subagent-delivery.md)，当前状态见[STATUS](../../STATUS.md)，现行规则见[协作契约](../../contracts/SUBAGENT_CONTRACT.md)。
+本阶段实施计划已结束，原场景、取舍和当时限制保留供追溯，不作为当前开工或安装指令。阶段证据见[交付记录](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/archive/2026-10-22-subagent-delivery.md)，当前状态见[STATUS](../../STATUS.md)，现行规则见[协作契约](../../contracts/SUBAGENT_CONTRACT.md)。
 
 本文件拥有M1实施顺序与验收组织；行为目标见[协作契约](../../contracts/SUBAGENT_CONTRACT.md)，进度只见[STATUS](../../STATUS.md)。M2/M3/M4分别在阶段开始前制定一份计划，不提前铺开全部代码细节。
 

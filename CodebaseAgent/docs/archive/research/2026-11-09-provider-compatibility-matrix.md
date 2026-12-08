@@ -1,6 +1,6 @@
 # 厂商协议兼容矩阵与 SDK 责任边界
 
-核查日期：2026-11-09。本文是实施前资料评估，回答「复用客户端后还需要哪些厂商适配」，不代表接入已经实现或通过真实端点验收。执行顺序仍归[渐进计划](../practice/model-provider-expansion-plan.md)，CBA 当前实现判断复用[扩展建议](2026-11-09-provider-expansion-proposal.md)及[模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md)。本轮没有读取凭据、请求模型或修改生产代码。
+核查日期：2026-11-09。本文是实施前资料评估，回答「复用客户端后还需要哪些厂商适配」，不代表接入已经实现或通过真实端点验收。执行顺序仍归[渐进计划](../plans/model-provider-expansion-plan.md)，CBA 当前实现判断复用[扩展建议](2026-11-09-provider-expansion-proposal.md)及[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)。本轮没有读取凭据、请求模型或修改生产代码。
 
 结论中的「支持」指当前官方文档明确列出；「建议」是面向 CBA 的选择；「未验证」是资料未建立或本轮未执行的行为。公开文档中的样例不是账号实测，目录也不是协议和权限的完整保证。
 

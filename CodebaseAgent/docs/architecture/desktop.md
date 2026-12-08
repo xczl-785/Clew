@@ -17,6 +17,18 @@ CLI/TUI 仍走原有入口，不依赖 Electron。单写锁与持久化由 Rust 
 
 Renderer 装配仍按窗口拥有一次事件订阅、原会话/写端映射、ShellUI 的持久顺序与当前布局意图，不按选中会话重新创建投递所有者。 `image-draft-owner` 在同一个窗口挂载下管理图片准备顺序、暂存键回收与按真实输入回执移除；`ImageDrafts` 仍是图片草稿的唯一内存事实，历史查看器独立，草稿不变成 ShellUI 持久数据。`workbench-display` 只从最新布局、遮挡与实际 DOM 投影是否已展示，并读回现有工作区的真标签；来源会话/任务校验和展示动作仍由既有入口安排，宿主继续判授权，`RightWorkspace` 仍独占标签与选中状态。两个切面不复制运行态或新增状态库。
 
+桌面核心拆分后的维护入口：
+
+| 所有者 | 责任与不做事项 |
+| --- | --- |
+| `renderer/active-thread-catalog.ts` | 当前项目的会话目录读取、刷新与旧响应隔离；不另持久化会话事实。 |
+| `renderer/shell-ui-persistence.ts` | ShellUI 草稿及界面状态的写入顺序；不成为 Thread 历史所有者。 |
+| `renderer/delivery-coordinator.ts` | 绑定来源会话/连接的用户输入认领与投递协调；以真实记录回执确认，不从接纳推断模型已读。 |
+| `renderer/workspace-presentation.ts` | 用户/工具请求的展现意图；与 `workbench-display` 回读的实际 DOM 可见性分开，仍由宿主判授权。 |
+| `renderer/transcript-viewport.ts` | 对话局部滚动、跟随与阅读位置；不改执行顺序、输入或持久记录。 |
+
+这些模块在 `desktop/src/` 下，入口组合既有 owner；不是新的并行状态库或另一套执行循环。
+
 外部文件是 Agent 在当前合法手动任务中向来源会话展示的结果，不是手动浏览本机的入口。Rust 按已有宿主读取权限核真实绝对路径并准备有界快照；Electron main 通过原一次性私有展示请求转运，不再次读取外部文件。React 原有右侧工作区拥有来源会话及标签，用户可查看、切换或关闭，Agent 继续通过 `workspace_control` 管理；快照不进入模型回执或历史，也不产生新的文件或进程权限。项目内文件浏览仍走 Electron 的项目根路径验证。
 
 V3 的刷新和截图仍属于原主进程 浏览器 Guest / 手动源会话路由。刷新依赖宿主记录的主文档 HTTP 事实，不依赖模型参数；截图不把像素发送给 renderer 或通用日志，独立的一次性 STDIO 回复跟随原调用，Rust 复用已验证的 PNG 与同轮 CallId 媒体投影。持久结果和模型实际收到的媒体是两件事；支持性由实际模型配置与现有管道判断。

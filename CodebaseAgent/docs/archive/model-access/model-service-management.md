@@ -2,7 +2,7 @@
 
 本材料对应的实施阶段已结束，保留调研基线、取舍和历史验证依据（traceback-only）。当前行为以[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)及[架构](../../architecture/ARCHITECTURE.md)为准，启停只看[STATUS](../../STATUS.md)；下文旧计划不构成当前任务。
 
-本文保留2026-10-08/09已接受方案的设计来源；对应管理实现已完成，后续思考与选择/配置分离已演进，本文不再承担实施计划或当前规则职责。2026-10-08用户授权独立subagent实施、主Agent轻量复核。以下“首轮关闭思考”“完整表单”等描述当时基线；当前规则归[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)与[界面契约](../../contracts/INTERFACE_CONTRACT.md)，剩余项只见[STATUS](../../STATUS.md)，阶段证据见[归档](../2026-10-10-model-access-closure.md)。
+本文保留2026-10-08/09已接受方案的设计来源；对应管理实现已完成，后续思考与选择/配置分离已演进，本文不再承担实施计划或当前规则职责。2026-10-08用户授权独立subagent实施、主Agent轻量复核。以下“首轮关闭思考”“完整表单”等描述当时基线；当前规则归[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)与[界面契约](../../contracts/INTERFACE_CONTRACT.md)，剩余项只见[STATUS](../../STATUS.md)，阶段证据见[归档](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/archive/2026-10-10-model-access-closure.md)。
 
 用户明确开发状态不需要兼容旧逻辑，数据可重建；旧provider/model/env-file与导入不保留。2026-10-09进一步澄清：取消旧入口兼容不等于取消厂商专项，目标是SDK专项与自定义服务在新管理体系内共存。SDK适配能力通过统一新入口恢复，不复活原CLI或两套模型库；当前已保存的自定义配置和凭据保留。基线对照中的旧实现只用于定位处置，不构成兼容义务。
 
@@ -240,7 +240,7 @@
 
 ## 12. 后续接入细化与优化
 
-本节保留2026-10-09首次提出细化时的历史快照，表格中的“当前”指当时，不用于判断最新实现。其后Chat思考续接、选择/配置分离与模型发现已落地并获验收；最新剩余项由[模型接入剩余验证和扩展候选](../../DEFERRED.md#接入验证与按需扩展候选)统一维护。思考开启与档位的外部依据见[专项校准](reasoning-controls-calibration.md)。
+本节保留2026-10-09首次提出细化时的历史快照，表格中的“当前”指当时，不用于判断最新实现。其后Chat思考续接、选择/配置分离与模型发现已落地并获验收；最新剩余项由[模型接入剩余验证和扩展候选](https://github.com/xczl-785/AgentLab/blob/829e3b7c72c8f9967ad2eebdcca559e3baee68ec/CodebaseAgent/docs/DEFERRED.md#接入验证与按需扩展候选)统一维护。思考开启与档位的外部依据见[专项校准](reasoning-controls-calibration.md)。
 
 2026-10-09用户确认SDK/自定义共存、MiMo API与Token Plan区分及接入方式首项调整验证通过，并指定下一轮在同一体系内继续细化。以下是当时提出的范围和验收关注；不是另一套接入架构，也不恢复旧CLI或配置迁移。
 
