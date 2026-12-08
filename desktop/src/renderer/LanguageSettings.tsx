@@ -76,9 +76,9 @@ export function LanguageSettings() {
       </div>
       <p className="cba-settings-footnote">
         {t(
-          "仅切换界面显示语言，不影响对话正文与工具输出。",
-          "Changes the interface language only; conversation messages and tool output are not translated.",
-          "僅切換介面顯示語言，不影響對話正文與工具輸出。",
+          "切换界面显示语言，不影响对话内容与工具输出。",
+          "Choose the interface language. Conversation messages and tool output are not translated.",
+          "切換介面顯示語言，不影響對話內容與工具輸出。",
         )}
         {language.source === "Environment" &&
           t(

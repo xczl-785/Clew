@@ -129,9 +129,9 @@ export function Skills({
       )}
       <p className="ext-notice">
         {t(
-          "管理本地技能的启用状态；刷新将重新扫描技能目录。",
-          "Manage enabled local skills; refresh rescans skill directories.",
-          "管理本機技能的啟用狀態；重新整理將重新掃描技能目錄。",
+          "启停本地技能；点击刷新以重新扫描技能目录。",
+          "Enable or disable local skills; refresh to rescan skill directories.",
+          "啟停本機技能；點擊重新整理以重新掃描技能目錄。",
         )}
       </p>
       {insertProblem && (

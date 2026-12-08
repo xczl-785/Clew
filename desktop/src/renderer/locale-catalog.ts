@@ -124,14 +124,14 @@ export const catalog: Record<string, [string, string]> = {
   ],
   复制路径: ["Copy path", "複製路徑"],
   共享运行配置: ["Shared runtime configuration", "共用執行設定"],
-  "模型接入、权限与通用配置路径。": [
-    "Model connections, permissions, and shared settings path.",
-    "模型接入、權限與通用設定路徑。",
+  "模型、权限与通用配置的保存位置。": [
+    "Where model connections, permissions, and general settings are stored.",
+    "模型、權限與通用設定的儲存位置。",
   ],
   桌面本机偏好: ["Desktop preferences", "桌面本機偏好"],
-  "主题、布局偏好与本地草稿存储路径。": [
-    "Theme, layout preferences, and local drafts storage path.",
-    "主題、版面偏好與本機草稿儲存路徑。",
+  "外观、偏好设置与本地草稿的保存位置。": [
+    "Where appearance, preferences, and local drafts are stored.",
+    "外觀、偏好設定與本機草稿的儲存位置。",
   ],
   配置来源: ["Configuration sources", "設定來源"],
   "只显示桌面报告的位置，不读取文件内容或检查文件是否存在。": [
@@ -197,9 +197,9 @@ export const catalog: Record<string, [string, string]> = {
     "This name appears only in Desktop. It does not rename the folder. Leave blank to use its folder name.",
     "名稱僅在本機桌面顯示，不會重新命名資料夾。留空還原資料夾名稱。",
   ],
-  "留空恢复默认标题。": [
+  "留空则恢复默认标题。": [
     "Leave blank to restore the default title.",
-    "留空還原預設標題。",
+    "留空則還原預設標題。",
   ],
   "正在保存…": ["Saving…", "正在儲存…"],
   保存名称: ["Save name", "儲存名稱"],
@@ -322,9 +322,9 @@ export const catalog: Record<string, [string, string]> = {
   排到下一轮: ["Queue for next turn", "排到下一輪"],
   通知: ["Notifications", "通知"],
   后台通知: ["Background notifications", "背景通知"],
-  "应用在后台时，提醒回合完成或待审批。": [
-    "Notify when a turn finishes or needs approval while the app is in the background.",
-    "應用程式在背景時，提醒回合完成或待審批。",
+  "应用位于后台时，在任务完成或需要审批时发送通知。": [
+    "Send a notification when a task finishes or needs approval while the app is in the background.",
+    "應用程式位於背景時，在任務完成或需要審批時傳送通知。",
   ],
   "正在保存通知设置…": ["Saving notification settings…", "正在儲存通知設定…"],
   主题预览: ["Theme preview", "主題預覽"],
@@ -353,9 +353,9 @@ export const catalog: Record<string, [string, string]> = {
     "Show context usage in composer",
     "在輸入框顯示上下文用量",
   ],
-  "在输入框旁显示当前上下文占用进度。": [
+  "在输入框旁显示上下文用量指示器。": [
     "Show the context usage indicator next to the input.",
-    "在輸入框旁顯示目前上下文佔用進度。",
+    "在輸入框旁顯示上下文用量指示器。",
   ],
   本机快捷键: ["Local shortcuts", "本機快捷鍵"],
   查找快捷键: ["Find shortcuts", "尋找快捷鍵"],
@@ -367,9 +367,9 @@ export const catalog: Record<string, [string, string]> = {
   ],
   共享默认权限: ["Default permissions", "共用預設權限"],
   默认权限: ["Default permissions", "預設權限"],
-  "仅影响新建会话；已有会话可在输入框下方单独调整。提高权限前会再次确认。": [
+  "仅对新会话生效；已有会话可在输入框下方单独调整。放宽权限前会再次确认。": [
     "Applies to new conversations only; change active conversations below the input. Raising permissions requires confirmation.",
-    "僅影響新建對話；已有對話可在輸入框下方單獨調整。提高權限前會再次確認。",
+    "僅對新對話生效；已有對話可在輸入框下方單獨調整。放寬權限前會再次確認。",
   ],
   每次需要时询问: ["Ask when needed", "每次需要時詢問"],
   自动审核: ["Automatic review", "自動審核"],

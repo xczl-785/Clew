@@ -253,9 +253,9 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "模型目錄更新失敗。",
   ],
   使用自动预算: ["Use automatic budget", "使用自動預算"],
-  "按该服务提供的模型容量自动设置上下文与压缩阈值。": [
-    "Automatically set context and compaction thresholds from this service's model capacity.",
-    "依此服務提供的模型容量自動設定上下文與壓縮閾值。",
+  "根据模型容量自动设置上下文上限与压缩阈值。": [
+    "Automatically set context limit and compaction threshold based on model capacity.",
+    "根據模型容量自動設定上下文上限與壓縮閾值。",
   ],
   自动预算: ["Automatic budget", "自動預算"],
   "编辑模型：": ["Edit model: ", "編輯模型："],
@@ -844,13 +844,13 @@ export const settingsCatalog: Record<string, [string, string]> = {
     "Keep the server name; replace its address or launch configuration.",
     "保留同一服務名稱，更換傳輸位址或啟動設定。",
   ],
-  "配置该 MCP 服务的连接与允许使用的工具。": [
-    "Configure this MCP service's connection and allowed tools.",
-    "設定此 MCP 服務的連線與允許使用的工具。",
+  "管理此服务的连接配置与可用工具。": [
+    "Manage this service's connection and available tools.",
+    "管理此服務的連線設定與可用工具。",
   ],
-  "连接外部工具与数据源。": [
-    "Connect external tools and data sources.",
-    "連接外部工具與資料來源。",
+  "连接外部工具和数据源，扩展 Clew 能力。": [
+    "Connect external tools and data sources to extend Clew.",
+    "連接外部工具和資料來源，擴充 Clew 能力。",
   ],
   "当前会话 MCP 工具": ["Current conversation MCP tools", "目前對話 MCP 工具"],
   "当前会话尚未发布 MCP 工具。": [

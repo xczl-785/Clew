@@ -1316,8 +1316,8 @@ export function McpSettingsPane({
             : editor?.kind === "replace"
               ? st("保留同一服务名称，更换传输地址或启动配置。")
               : detailed
-                ? st("配置该 MCP 服务的连接与允许使用的工具。")
-                : st("连接外部工具与数据源。")}
+                ? st("管理此服务的连接配置与可用工具。")
+                : st("连接外部工具和数据源，扩展 Clew 能力。")}
         </p>
         {(snapshot || sessionId) &&
           editor?.kind !== "add" &&
@@ -1345,9 +1345,9 @@ export function McpSettingsPane({
           </h3>
           <p>
             {t(
-              "当前会话已加载的 MCP 工具。",
-              "MCP tools currently loaded in this session.",
-              "目前工作階段已載入的 MCP 工具。",
+              "当前会话可用的 MCP 工具。",
+              "MCP tools available in this session.",
+              "目前工作階段可用的 MCP 工具。",
             )}
           </p>
           {runtime?.sessionId !== sessionId ||

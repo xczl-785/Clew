@@ -1388,9 +1388,9 @@ function ModelVisibilityGroup({
                           ""
                         }
                         title={translate(
-                          "按该服务提供的模型容量自动设置上下文与压缩阈值。",
-                          "Automatically set context and compaction thresholds from this service's model capacity.",
-                          "依此服務提供的模型容量自動設定上下文與壓縮閾值。",
+                          "根据模型容量自动设置上下文上限与压缩阈值。",
+                          "Automatically set context limit and compaction threshold based on model capacity.",
+                          "根據模型容量自動設定上下文上限與壓縮閾值。",
                         )}
                       >
                         {profile.contextMode === "auto" &&

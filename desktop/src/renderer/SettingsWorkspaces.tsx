@@ -71,13 +71,13 @@ function ConfigurationSources() {
     {
       id: "shared-config",
       title: tr("共享运行配置"),
-      description: tr("模型接入、权限与通用配置路径。"),
+      description: tr("模型、权限与通用配置的保存位置。"),
       path: result?.sharedConfig,
     },
     {
       id: "desktop-state",
       title: tr("桌面本机偏好"),
-      description: tr("主题、布局偏好与本地草稿存储路径。"),
+      description: tr("外观、偏好设置与本地草稿的保存位置。"),
       path: result?.desktopState,
     },
   ];

@@ -141,9 +141,9 @@ export function GlobalRulesSettings() {
         </h3>
         <p>
           {t(
-            "应用于本机所有项目，保存后下一轮生效。",
-            "Applies to all projects on this computer. Takes effect on the next turn.",
-            "套用於本機所有專案，儲存後下一輪生效。",
+            "对本机所有项目生效，保存后自下一轮对话起生效。",
+            "Applies to all projects on this computer, starting from the next turn.",
+            "對本機所有專案生效，儲存後自下一輪對話起生效。",
           )}
         </p>
       </div>

@@ -526,7 +526,7 @@ export function SettingsPane({
                     input="settings-background-notifications"
                     description={
                       <span id="settings-notification-description">
-                        {tr("应用在后台时，提醒回合完成或待审批。")}
+                        {tr("应用位于后台时，在任务完成或需要审批时发送通知。")}
                       </span>
                     }
                   >
@@ -653,7 +653,7 @@ export function SettingsPane({
                   <SettingRow
                     title={tr("在输入框显示上下文用量")}
                     input="settings-context-usage"
-                    description={tr("在输入框旁显示当前上下文占用进度。")}
+                    description={tr("在输入框旁显示上下文用量指示器。")}
                   >
                     <input
                       id="settings-context-usage"
@@ -768,7 +768,7 @@ export function SettingsPane({
                         : undefined
                     }
                     description={tr(
-                      "仅影响新建会话；已有会话可在输入框下方单独调整。提高权限前会再次确认。",
+                      "仅对新会话生效；已有会话可在输入框下方单独调整。放宽权限前会再次确认。",
                     )}
                   >
                     {!project ? (

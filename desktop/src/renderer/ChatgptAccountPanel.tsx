@@ -84,9 +84,9 @@ export function ChatgptAccountPanel({
       <h3>{st("ChatGPT 账号")}</h3>
       <p>
         {t(
-          "使用浏览器登录、重新授权或管理 ChatGPT 账号。",
-          "Sign in, reauthorize, or manage your ChatGPT account in the browser.",
-          "使用瀏覽器登入、重新授權或管理 ChatGPT 帳號。",
+          "通过浏览器登录或管理你的 ChatGPT 账号。",
+          "Sign in to or manage your ChatGPT account in the browser.",
+          "透過瀏覽器登入或管理你的 ChatGPT 帳號。",
         )}
       </p>
       {!supported ? (

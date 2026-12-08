@@ -39,7 +39,7 @@ function Metrics({ summary }: { summary: UsageTokens }) {
 
 function failure(error: unknown) {
   if (error instanceof Error && /snapshot_too_large/.test(error.message))
-    return "会话记录较大，暂无法在桌面端读取用量。";
+    return "当前会话记录较大，暂无法读取用量。";
   return "无法读取当前对话的用量。可刷新重试。";
 }
 
@@ -68,7 +68,7 @@ export function UsagePanel({ projectId, threadId, close }: Props) {
   return (
     <Dialog
       label="用量"
-      description="当前对话主线程已记录的 token 用量（不含费用估算）。"
+      description="当前对话已记录的 Token 用量（不含费用估算）。"
       size="regular"
       close={close}
     >
