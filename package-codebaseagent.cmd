@@ -7,9 +7,9 @@ if not defined HTTP_PROXY set "HTTP_PROXY=http://127.0.0.1:7890"
 if not defined HTTPS_PROXY set "HTTPS_PROXY=%HTTP_PROXY%"
 set "ELECTRON_GET_USE_PROXY=1"
 
-pushd "%~dp0CodebaseAgent\desktop"
+pushd "%~dp0desktop"
 if errorlevel 1 (
-    echo Could not open the CodebaseAgent desktop directory. 1>&2
+    echo Could not open the desktop directory. 1>&2
     pause
     exit /b 1
 )

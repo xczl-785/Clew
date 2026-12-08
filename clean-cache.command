@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-TARGET_DIR="$SCRIPT_DIR/CodebaseAgent/target"
+TARGET_DIR="$SCRIPT_DIR/target"
 DEV_INSTALL_DIR="$TARGET_DIR/dev-install"
 NON_INTERACTIVE=0
 MODE=""
@@ -81,7 +81,7 @@ if [[ "$NON_INTERACTIVE" -eq 0 ]]; then
     echo
     echo "Choose cleanup mode:"
     echo "  [1] Clean debug/test/temp caches ONLY (keep target/dev-install for fast packaging)"
-    echo "  [2] Clean ENTIRE CodebaseAgent/target (including dev-install; next package rebuilds release)"
+    echo "  [2] Clean ENTIRE target (including dev-install; next package rebuilds release)"
     echo "  [3] Cancel"
     echo
     read -r -p "Enter choice (1/2/3): " choice

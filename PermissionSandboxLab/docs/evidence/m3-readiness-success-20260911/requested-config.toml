@@ -1,9 +1,0 @@
-default_permissions = "m3"
-approval_policy = "never"
-[windows]
-sandbox = "unelevated"
-[permissions.m3.filesystem]
-":root" = "read"
-"D:/Program/AgentLab/PermissionSandboxLab/.lab/m3/20260911T092845Z-28e439e0/allowed" = "write"
-[permissions.m3.network]
-enabled = false

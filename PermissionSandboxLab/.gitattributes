@@ -1,3 +1,0 @@
-# Archived experimental evidence must retain original bytes across checkouts.
-docs/evidence/m3-*/** -text whitespace=cr-at-eol
-docs/history/*-completed-3903ad0.md.txt -text whitespace=cr-at-eol

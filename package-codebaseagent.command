@@ -24,10 +24,10 @@ fi
 export ELECTRON_GET_USE_PROXY=1
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-DESKTOP_DIR="$SCRIPT_DIR/CodebaseAgent/desktop"
+DESKTOP_DIR="$SCRIPT_DIR/desktop"
 
 if ! cd -- "$DESKTOP_DIR"; then
-    echo "Could not open the CodebaseAgent desktop directory." >&2
+    echo "Could not open the desktop directory." >&2
     read -r -p "Press Enter to close..." _
     exit 1
 fi

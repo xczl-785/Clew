@@ -2,7 +2,7 @@
 setlocal EnableExtensions DisableDelayedExpansion
 
 set "ROOT_DIR=%~dp0"
-set "TARGET_DIR=%ROOT_DIR%CodebaseAgent\target"
+set "TARGET_DIR=%ROOT_DIR%target"
 set "DEV_INSTALL_DIR=%TARGET_DIR%\dev-install"
 set "NON_INTERACTIVE=0"
 set "MODE="
@@ -37,7 +37,7 @@ if "%NON_INTERACTIVE%"=="0" (
     echo.
     echo Choose cleanup mode:
     echo   [1] Clean debug/test/temp caches ONLY ^(keep target\dev-install for fast packaging^)
-    echo   [2] Clean ENTIRE CodebaseAgent\target ^(including dev-install; next package rebuilds release^)
+    echo   [2] Clean ENTIRE target ^(including dev-install; next package rebuilds release^)
     echo   [3] Cancel
     echo.
     choice /C 123 /N /M "Enter choice (1/2/3): "

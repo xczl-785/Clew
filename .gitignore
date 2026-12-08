@@ -1,16 +1,21 @@
-# Local credentials and configuration at any project depth.
-.env
-.env.*
-!.env.example
-
-# Local tooling and generated files; project-specific rules live in each project.
-.codegraph/
-.idea/
-.vscode/
+/target/
 target/
 node_modules/
 .venv/
 __pycache__/
+/local/
+/.scratch/
+/.codegraph/
+/.idea/
+/.vscode/
+.env
+.env.*
+!.env.example
+/config.json
+*.siwc/
 *.log
 *.tmp
 /tmp/
+
+# macOS resource-fork sidecars on external volumes
+._*

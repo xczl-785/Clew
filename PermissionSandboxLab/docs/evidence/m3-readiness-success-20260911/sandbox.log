@@ -1,1 +1,0 @@
-[2026-09-11 17:28:46.393 codex.exe] START: C:\windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -Command [Console]::Out.WriteLine('M3_CHILD_STARTED'); exit 0

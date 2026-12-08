@@ -1,3 +1,0 @@
-[2026-09-14 14:17:02.835 codex.exe] START: C:\windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -File D:\Program\AgentLab\PermissionSandboxLab\.lab\m3\20260914T061701Z-8d15c646\probes\allowed.ps1
-[2026-09-14 14:17:06.272 codex.exe] START: C:\windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -File D:\Program\AgentLab\PermissionSandboxLab\.lab\m3\20260914T061701Z-8d15c646\probes\outside.ps1
-[2026-09-14 14:17:07.013 codex.exe] START: C:\windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -File D:\Program\AgentLab\PermissionSandboxLab\.lab\m3\20260914T061701Z-8d15c646\probes\partial.ps1

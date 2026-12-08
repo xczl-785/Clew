@@ -1,28 +1,45 @@
-# AgentLab 工作区规则
+# CodebaseAgent Agent Instructions
 
-AgentLab 收纳并列的独立实验工程。工程用途和入口见 [README.md](README.md)；各工程分别维护自己的规则、状态、依赖和启动方式。
+## 项目定位
 
-## 选择当前工程
+CodebaseAgent（CBA）是面向任意本地代码库、长期用于个人本地日常开发的通用编码 Agent。核心 Agent Harness 使用 Rust 实现；**TUI 与 Desktop 不分主副，同为本地 Rust `app-server` 控制面的表现层**，共享配置、历史、权限与工具执行域。详细目标与边界见 [docs/MISSION.md](docs/MISSION.md)。
 
-- 用户明确指定工程时，以该工程为当前工作范围。
-- 从子工程目录开始会话时，默认处理该工程。
-- 从 AgentLab 顶层开始时，根据用户任务和顶层索引确定工程；无法确定时，先询问工程名称，再读取工程内容。
-- 处理顶层目录组织或工程索引时，只读取所需的工程入口，不默认展开所有工程。
+## 开始工作
 
-## 阅读与操作范围
+冷启动 Agent 按以下顺序进入任务，不默认全文读取所有文档：
 
-- 进入当前工程后，先读取该工程的 `AGENTS.md`，再按其指引读取状态和任务相关文件。
-- 参与设计、实现或接手时，必须读取根目录 [WORKFLOW.md](WORKFLOW.md)，遵守分工、轻量对抗审查和切片闭环。已在本会话读过且未变化时无需重读。
-- 搜索、修改和验证默认限定在当前工程目录；仅在用户要求或任务有明确依赖时按需读取其他工程，并说明原因。
-- 子工程的规则和状态只适用于该工程，不自动扩展到兄弟工程。
-- 单次工作默认只启动当前工程；运行和验证命令在该工程目录执行，遵循其配置与验证要求。
-- 这些规则管理协作范围，不构成文件系统权限隔离。
+1. 先读 [docs/STATUS.md](docs/STATUS.md)，确认当前主线状态、活跃专项与待验事项。
+2. 参与设计、实现或接手时，遵循根目录 [WORKFLOW.md](WORKFLOW.md) 的分工、轻量对抗审查与切片闭环。
+3. 按任务读取对应唯一事实来源：
 
-## 维护边界
+| 当前任务 | 唯一事实来源 |
+| --- | --- |
+| 判断项目定位、范围或非目标 | [docs/MISSION.md](docs/MISSION.md) |
+| 实现、修改或评审可观察行为、工具、权限、协议、桌面/TUI | 从 [行为契约总入口](docs/contracts/BEHAVIOR_CONTRACT.md) 进入对应主题契约 |
+| 决定模块责任、类型归属或依赖方向 | [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) |
+| 判断当前已实现能力、入口与回归影响面 | [docs/capabilities/README.md](docs/capabilities/README.md) |
+| 评估延期主题或判断能否重开 | [docs/DEFERRED.md](docs/DEFERRED.md) |
+| 回溯既往实现决策、取舍或收口记录 | [docs/archive/README.md](docs/archive/README.md)（仅作历史回溯，不代表当前状态） |
+| 设计或检查测试夹具代码库 | [tests/fixtures/repositories/README.md](tests/fixtures/repositories/README.md) |
+| 查找操作指南、排障或本地数据维护 | [docs/README.md](docs/README.md) |
 
-- 顶层 README 只维护工程用途和入口，不复制各工程的当前阶段、待办或门禁。
-- 通用推进流程只在根目录 `WORKFLOW.md` 维护；工程入口链接到它，项目专有补充留在工程内，当前切片与进度仍由工程状态文档维护。
-- 工程自己的目标、行为约束、设计和进度保留在工程内部；新工程按实际需要建立文档，不强制复制已有工程的完整文档体系。
-- 新增工程时同步更新顶层索引，并提供工程 README、Agent 工作入口及所需的本地配置忽略规则。
-- 当前沿用 AgentLab 顶层 Git 仓库。各工程独立维护构建入口和依赖，不因目录并列自动引入统一构建、共享运行时或跨工程源码依赖。
-- 不提交密钥、token 或含真实凭据的本地配置；可提交不含凭据的配置示例。
+## 不可越过的边界
+
+- 仓库读取工具保持只读；命令在宿主有效权限及具体批准范围内执行，遵守[权限执行契约](docs/contracts/PERMISSION_EXECUTION_CONTRACT.md)，不得绕过准入、自动扩权或因沙箱失败静默普通执行；显式 Full Access 仍受统一监督。
+- 仓库访问、工具输出、Call/Output 因果关系和证据要求以 `BEHAVIOR_CONTRACT.md` 路由的主题契约为准，不能为实现便利弱化。
+- 只推进已确认范围，不批量生成无当前需求的骨架，不引入黑盒高层编排框架替代本工程控制面；长期只面向个人本地使用，不建设服务端/云端多租户。
+- 不提交 API key、token、`.env` 或机器相关的绝对路径配置。
+- 外部仓库（如 Codex、OpenCode 等）只可作为只读参考；不得成为 workspace 成员、submodule 或源码依赖；确需复用第三方代码或资产时先核对许可证、NOTICE 与来源标注。
+
+## 工作与验证方式
+
+- CodebaseAgent 的修改完成并通过必要验证后，直接提交并推送到当前交付分支，无需逐次确认（有明确暂缓或分支要求时按当次指示执行）。
+- 日常开发交付构建使用 README 的[构建并安装主入口](README.md#构建并安装日常开发主入口)：Windows 为 `scripts/dev-install.ps1`，Unix 为 `bash scripts/dev-install.sh`。普通 Cargo 测试/检查不覆盖本机安装；隔离验证使用独立安装根。
+- 行为代码变更应运行相关最小自动化测试并执行 `cargo fmt`；真实模型调用不能作为核心行为的唯一证据。
+- 修改 Rust 公共类型（特别是 `app-server` wire）、桌面共享契约或 Cargo 构建配置时，补跑全目标检查：`cargo check --locked -p codebase-agent --all-targets`，以及 `desktop` 下 `npm run typecheck`。改变 wire 行为还需复跑对应 stdio/桌面夹具。
+- 纯文档与 fixture 变更只做静态/链接检查，不为此额外运行 Cargo。
+
+## 文档维护
+
+- 稳定目标归 `MISSION.md`，可测试语义归 `contracts/`，模块责任归 `architecture/`，已实现能力归 `capabilities/`，进行中状态归 `STATUS.md`，延期项归 `DEFERRED.md`，可回溯的历史实现/收口记录归 `archive/`。
+- 不在 `AGENTS.md`、`README.md` 和稳定契约中复制当前进度；统一链接到唯一事实来源。

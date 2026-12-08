@@ -1,2 +1,0 @@
-M3_EVENT {"event":"started"}
-M3_EVENT {"exception":"System.UnauthorizedAccessException","message":"对路径“D:\\Program\\AgentLab\\PermissionSandboxLab\\.lab\\m3\\20260914T061701Z-8d15c646\\outside\\denied.bin”的访问被拒绝。","hresult":-2147024891,"event":"write_denied"}
