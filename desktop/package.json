@@ -3,7 +3,8 @@
   "productName": "Clew Desktop",
   "description": "Local Clew agent desktop client",
   "author": "Clew contributors",
-  "version": "0.1.1",
+  "license": "Apache-2.0",
+  "version": "0.1.2",
   "private": true,
   "main": "dist/main.cjs",
   "scripts": {

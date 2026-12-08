@@ -12,6 +12,7 @@ Rust 核心控制面 · TUI 与 Desktop 双端独立分发 · 全部数据留在
 [![Core](https://img.shields.io/badge/Core-Rust%201.85%2B-000000?style=flat-square&logo=rust)](Cargo.toml)
 [![Desktop](https://img.shields.io/badge/Desktop-Electron%20%2B%20React-2F3241?style=flat-square&logo=electron)](desktop/README.md)
 [![Platform](https://img.shields.io/badge/Release-Windows%20%7C%20macOS-4B5563?style=flat-square)](#安装与更新)
+[![License](https://img.shields.io/badge/License-Apache--2.0-2563EB?style=flat-square)](LICENSE)
 
 **中文** · [English](README.en.md)
 
@@ -187,3 +188,9 @@ Clew/
 - **架构与行为契约**：[docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) · [docs/contracts/BEHAVIOR_CONTRACT.md](docs/contracts/BEHAVIOR_CONTRACT.md)
 - **能力索引与使用指南**：[docs/capabilities/README.md](docs/capabilities/README.md) · [desktop/README.md](desktop/README.md) · [配置模板](config.example.json)
 - **排障与数据维护**：[日志指南](docs/guides/LOGGING.md) · [本地数据维护](docs/guides/local-data.md)
+
+---
+
+## 开源协议
+
+本项目基于 [Apache License 2.0](LICENSE) 开源；第三方组件归属说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

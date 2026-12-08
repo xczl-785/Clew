@@ -12,6 +12,7 @@ Rust core control plane · Independent TUI & Desktop clients · All local state 
 [![Core](https://img.shields.io/badge/Core-Rust%201.85%2B-000000?style=flat-square&logo=rust)](Cargo.toml)
 [![Desktop](https://img.shields.io/badge/Desktop-Electron%20%2B%20React-2F3241?style=flat-square&logo=electron)](desktop/README.md)
 [![Platform](https://img.shields.io/badge/Release-Windows%20%7C%20macOS-4B5563?style=flat-square)](#install--update)
+[![License](https://img.shields.io/badge/License-Apache--2.0-2563EB?style=flat-square)](LICENSE)
 
 [中文](README.md) · **English**
 
@@ -189,3 +190,9 @@ Clew/
 - **Architecture & Contracts**: [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) · [docs/contracts/BEHAVIOR_CONTRACT.md](docs/contracts/BEHAVIOR_CONTRACT.md)
 - **Capabilities & Guides**: [docs/capabilities/README.md](docs/capabilities/README.md) · [desktop/README.md](desktop/README.md) · [Config example](config.example.json)
 - **Logging & Local Data**: [Logging guide](docs/guides/LOGGING.md) · [Local data maintenance](docs/guides/local-data.md)
+
+---
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE). Third-party attributions are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
