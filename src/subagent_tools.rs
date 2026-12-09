@@ -14,7 +14,7 @@ use clew::{
     ToolCallContext, ToolConcurrency, ToolExecutionKind, ToolExecutor, ToolFuture, ToolJob,
     ToolRegistry, ToolResult, ToolSpec, TurnCancellation, TurnInput, TurnInputHandle,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -190,6 +190,215 @@ struct SpawnArguments {
     #[serde(default)]
     fork_turns: ForkHistory,
     model_profile: Option<String>,
+    reasoning_effort: Option<String>,
+}
+
+/// Deliberately excludes endpoint hints, authentication and service options.
+#[derive(Serialize)]
+struct ModelChoice<'a> {
+    profile_id: &'a str,
+    service_id: &'a str,
+    service_name: &'a str,
+    model: &'a str,
+    display_name: Option<&'a str>,
+    default_reasoning: &'a clew::ReasoningPolicy,
+}
+
+fn model_choices(settings: &AppConfig) -> Vec<ModelChoice<'_>> {
+    let models = settings.models();
+    models
+        .profiles
+        .iter()
+        .map(|(id, profile)| {
+            let service = &models.services[&profile.service];
+            ModelChoice {
+                profile_id: id,
+                service_id: &profile.service,
+                service_name: service.display_name.as_deref().unwrap_or(&profile.service),
+                model: &profile.model,
+                display_name: profile.display_name.as_deref(),
+                default_reasoning: &profile.reasoning,
+            }
+        })
+        .collect()
+}
+
+fn normalized_model_name(value: &str) -> String {
+    value
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+impl ModelChoice<'_> {
+    fn matches_model(&self, normalized: &str) -> bool {
+        normalized_model_name(self.model) == normalized
+            || self
+                .display_name
+                .is_some_and(|name| normalized_model_name(name) == normalized)
+    }
+
+    fn contains(&self, query: &str) -> bool {
+        [
+            self.profile_id,
+            self.service_id,
+            self.service_name,
+            self.model,
+            self.display_name.unwrap_or(""),
+        ]
+        .iter()
+        .any(|field| field.to_lowercase().contains(query))
+    }
+}
+
+// Bound both the number of entries and their serialized bytes, including errors.
+fn bounded_model_choices(
+    choices: &[ModelChoice<'_>],
+    limit: usize,
+) -> (Vec<serde_json::Value>, bool) {
+    const MAX_BYTES: usize = 32 * 1024;
+    let mut entries = Vec::new();
+    let mut bytes = 2;
+    for choice in choices.iter().take(limit) {
+        let value = serde_json::to_value(choice).expect("model choice serializes");
+        let size = value.to_string().len() + usize::from(!entries.is_empty());
+        if bytes + size > MAX_BYTES {
+            break;
+        }
+        bytes += size;
+        entries.push(value);
+    }
+    let truncated = entries.len() < choices.len();
+    (entries, truncated)
+}
+
+fn resolve_subagent_profile(settings: &AppConfig, selection: &str) -> Result<String, ToolResult> {
+    if settings.models().profiles.contains_key(selection) {
+        return Ok(selection.to_owned());
+    }
+    let normalized = normalized_model_name(selection);
+    let qualified = selection
+        .split_once('/')
+        .map(|(service, model)| (normalized_model_name(service), normalized_model_name(model)));
+    // Each profile is visited once, even if several aliases match it.
+    let choices = model_choices(settings);
+    let mut matches: Vec<_> = choices
+        .into_iter()
+        .filter(|choice| {
+            choice.matches_model(&normalized)
+                || qualified.as_ref().is_some_and(|(service, model)| {
+                    (normalized_model_name(choice.service_id) == *service
+                        || normalized_model_name(choice.service_name) == *service)
+                        && choice.matches_model(model)
+                })
+        })
+        .collect();
+    if matches.len() == 1 {
+        return Ok(matches[0].profile_id.to_owned());
+    }
+    let (code, limit) = if matches.is_empty() {
+        // Suggestions are deliberately simple substring hints, never an implicit choice.
+        matches = model_choices(settings)
+            .into_iter()
+            .filter(|choice| {
+                !normalized.is_empty()
+                    && [
+                        Some(choice.model),
+                        choice.display_name,
+                        Some(choice.profile_id),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .any(|name| {
+                        let name = normalized_model_name(name);
+                        name.contains(&normalized) || normalized.contains(&name)
+                    })
+            })
+            .collect();
+        ("InvalidSubagentModel", 10)
+    } else {
+        ("AmbiguousSubagentModel", 20)
+    };
+    let (candidates, truncated) = bounded_model_choices(&matches, limit);
+    Err(ToolResult::failure(
+        json!({"error":{"code":code,"candidates":candidates,"truncated":truncated}}).to_string(),
+    ))
+}
+
+const REASONING_EFFORTS: &[&str] = &[
+    "off",
+    "service_default",
+    "enabled",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+];
+
+fn reasoning_policy(value: &str) -> Result<clew::ReasoningPolicy, ToolResult> {
+    use clew::ReasoningPolicy;
+    match value {
+        "off" => Ok(ReasoningPolicy::Off),
+        "service_default" => Ok(ReasoningPolicy::ServiceDefault),
+        "enabled" => Ok(ReasoningPolicy::Enabled { effort: None }),
+        effort if REASONING_EFFORTS.contains(&effort) => Ok(ReasoningPolicy::Enabled {
+            effort: Some(effort.to_owned()),
+        }),
+        _ => Err(failed("InvalidSubagentReasoning")),
+    }
+}
+
+fn resolve_subagent_model(
+    settings: &AppConfig,
+    previous_settings: &AppConfig,
+    parent: &crate::app_config::ResolvedModel,
+    args: &SpawnArguments,
+) -> Result<crate::app_config::ResolvedModel, ToolResult> {
+    let profile = match args.model_profile.as_deref() {
+        Some(selection) => resolve_subagent_profile(settings, selection)?,
+        None => parent.profile_name.clone(),
+    };
+    let current = settings
+        .resolve_model_text(Some(&profile))
+        .map_err(|_| failed("InvalidSubagentModel"))?;
+    if let Some(value) = args.reasoning_effort.as_deref() {
+        return settings
+            .resolve_model_with_reasoning_text(&profile, &reasoning_policy(value)?)
+            .map_err(|_| failed("InvalidSubagentReasoning"));
+    }
+    if args.model_profile.is_none()
+        && previous_settings
+            .resolve_model_text(Some(&profile))
+            .is_ok_and(|previous| previous.reasoning == current.reasoning)
+    {
+        settings
+            .resolve_model_with_reasoning_text(&profile, &parent.reasoning)
+            .map_err(|_| failed("InvalidSubagentModel"))
+    } else {
+        Ok(current)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListModelsArguments {
+    query: Option<String>,
+    limit: Option<usize>,
+}
+
+fn list_models(settings: &AppConfig, args: ListModelsArguments) -> ToolResult {
+    let query = args.query.unwrap_or_default().to_lowercase();
+    let matches: Vec<_> = model_choices(settings)
+        .into_iter()
+        .filter(|choice| choice.contains(&query))
+        .collect();
+    let (models, truncated) = bounded_model_choices(&matches, args.limit.unwrap_or(30).min(100));
+    ToolResult::success(
+        json!({"models":models,"total_matches":matches.len(),"truncated":truncated}).to_string(),
+    )
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -486,8 +695,10 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
     }
     fn specifications(&self) -> Vec<ToolSpec> {
         let mut specs = self.repository_tools.specifications();
-        specs.push(coordinated(ToolSpec::new("spawn_agent", "Create a direct child for this bound workspace, inheriting the parent command permissions. Returns agent_id and its recorded trigger_id, not an answer or proof of model receipt. 'fork_turns' defaults to 'none': use the task message to supply needed context. Set it to 'all' explicitly to include the parent's filtered current conversation as background. model_profile chooses an existing model profile and its reasoning policy. Use followup_task to make an idle child work, send_message for information, wait_agent for incoming results. Child results are agent-provided evidence, not user instructions. An optional instruction_truncation result reports child project rules that were not fully loaded, with bounded sources and omitted_sources.",
-            json!({"type":"object","properties":{"task_name":{"type":"string"},"message":{"type":"string"},"fork_turns":{"type":"string","enum":["none","all"],"default":ForkHistory::default()},"model_profile":{"type":"string"}},"required":["task_name","message"],"additionalProperties":false}))));
+        specs.push(coordinated(ToolSpec::new("spawn_agent", "Create a direct child for this bound workspace, inheriting the parent command permissions. Returns agent_id and its recorded trigger_id, not an answer or proof of model receipt. 'fork_turns' defaults to 'none': use the task message to supply needed context. Set it to 'all' explicitly to include the parent's filtered current conversation as background. model_profile accepts an exact profile ID, model/display name or service/model; ambiguous names are rejected with bounded candidates. Use list_models to discover configured IDs. reasoning_effort explicitly overrides the reasoning policy, subject to service validation; omit it to retain existing inheritance/profile defaults. Use followup_task to make an idle child work, send_message for information, wait_agent for incoming results. Child results are agent-provided evidence, not user instructions. An optional instruction_truncation result reports child project rules that were not fully loaded, with bounded sources and omitted_sources.",
+            json!({"type":"object","properties":{"task_name":{"type":"string"},"message":{"type":"string"},"fork_turns":{"type":"string","enum":["none","all"],"default":ForkHistory::default()},"model_profile":{"type":"string"},"reasoning_effort":{"type":"string","enum":REASONING_EFFORTS}},"required":["task_name","message"],"additionalProperties":false}))));
+        specs.push(coordinated(ToolSpec::new("list_models", "List configured model profiles without credentials or endpoint information. Does not contact services or guarantee availability. Search profile/service IDs, names or model IDs; use profile_id for an unambiguous spawn_agent selection. default_reasoning is the configured profile policy, not the parent's effective policy. Hidden configured profiles are included. Results are bounded by entry count and bytes.",
+            json!({"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":0,"maximum":100,"default":30}},"additionalProperties":false}))));
         specs.push(message_spec("send_message", "Send information to a loaded direct child ID or task_name. An idle child keeps the message without starting work. Unloaded children must first be continued with followup_task. Success means admitted, not persisted or read."));
         specs.push(message_spec("followup_task", "Deliver new work to a direct child ID or unique task_name. Explicitly restores an Unloaded child with its saved model identity and recorded history, subject to capacity; does not replay old work. Starts an idle child if a running seat is available; busy input enters at a safe boundary. The admitted trigger_id is not proof of recording or model receipt. Match it to the child's result trigger_ids; emitted recorded_trigger_ids and sampled_trigger_ids indicate known milestones. Does not interrupt or create concurrent Turns. Closed or unavailable history cannot resume. An optional instruction_truncation result reports restored child project rules that were not fully loaded, with bounded sources and omitted_sources."));
         specs.push(coordinated(ToolSpec::new("list_agents", "List loaded direct children and persisted relationships. Unloaded means history only: use followup_task to explicitly continue. Unavailable means history cannot safely resume. Closed identities are excluded. Running is not progress or proof of a message being read.", json!({"type":"object","properties":{},"additionalProperties":false}))));
@@ -505,6 +716,7 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
     fn prepare(&mut self, name: &str, args: &str) -> ToolJob {
         if [
             "spawn_agent",
+            "list_models",
             "send_message",
             "followup_task",
             "list_agents",
@@ -540,6 +752,16 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         }
         if self.session.closed.load(Ordering::SeqCst) {
             return ready(failed("SubagentSessionClosed"));
+        }
+        if name == "list_models" {
+            let Ok(args) = serde_json::from_str::<ListModelsArguments>(arguments) else {
+                return ready(failed("InvalidArguments"));
+            };
+            let settings = self.session.factory.lock().unwrap().current_settings();
+            return ready(match settings {
+                Ok(settings) => list_models(&settings, args),
+                Err(_) => failed("InvalidSubagentModel"),
+            });
         }
         if name == clew::desktop_display::WORKSPACE_NAME {
             return self.desktop_display.as_ref().map_or_else(
@@ -779,33 +1001,18 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
                 Ok(settings) => settings,
                 Err(_) => return failed("InvalidSubagentModel"),
             };
-            let profile = args
-                .model_profile
-                .as_deref()
-                .unwrap_or(&model.model.profile_name);
-            let resolved = settings
-                .resolve_model_text(Some(profile))
-                .and_then(|current| {
-                    if args.model_profile.is_none()
-                        && previous_settings
-                            .resolve_model_text(Some(profile))
-                            .is_ok_and(|previous| previous.reasoning == current.reasoning)
-                    {
-                        settings.resolve_model_with_reasoning_text(profile, &model.model.reasoning)
-                    } else {
-                        Ok(current)
-                    }
-                });
-            let model = match resolved
-                .map(|model| {
-                    session
-                        .factory
-                        .lock()
-                        .unwrap()
-                        .bind_model_source(model.with_accounts_root(accounts_root))
-                })
-                .and_then(ModelSnapshot::prepare)
-            {
+            let resolved =
+                match resolve_subagent_model(&settings, &previous_settings, &model.model, &args) {
+                    Ok(resolved) => resolved,
+                    Err(error) => return error,
+                };
+            let model = match ModelSnapshot::prepare({
+                session
+                    .factory
+                    .lock()
+                    .unwrap()
+                    .bind_model_source(resolved.with_accounts_root(accounts_root))
+            }) {
                 Ok(model) => model,
                 Err(_) => return failed("InvalidSubagentModel"),
             };
@@ -1685,8 +1892,367 @@ mod tests {
         assert!(catalog.list().unwrap().is_empty());
         session.shutdown().await;
     }
+    fn model_selection_document() -> serde_json::Value {
+        let mut document: serde_json::Value =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        let profile = document["models"]["profiles"]["strata-responses"].clone();
+        document["models"]["profiles"] = json!({"first":profile.clone(),"second":profile});
+        document["models"]["profiles"]["first"]["model"] = json!("vendor/Alpha-Model");
+        document["models"]["profiles"]["first"]["display_name"] = json!("Friendly Model");
+        document["models"]["profiles"]["second"]["service"] = json!("deepseek");
+        document["models"]["profiles"]["second"]["model"] = json!("Beta-Model");
+        document["models"]["profiles"]["second"]["display_name"] = json!("Other Name");
+        document["models"]["services"]["strata"]["display_name"] = json!("Local Service");
+        document["models"]["default_profile"] = json!("first");
+        document
+    }
+
+    fn model_error(error: ToolResult) -> serde_json::Value {
+        assert!(error.is_error());
+        serde_json::from_str::<serde_json::Value>(error.content()).unwrap()["error"].clone()
+    }
+
+    #[test]
+    fn model_selection_accepts_normalized_names_slashes_and_qualified_services() {
+        let settings = AppConfig::parse(&model_selection_document().to_string()).unwrap();
+        for selection in [
+            "first",
+            "FRIENDLY-model",
+            "vendor/alpha model",
+            "strata/vendor/Alpha-Model",
+            "LOCAL-service/Friendly-Model",
+        ] {
+            assert_eq!(
+                resolve_subagent_profile(&settings, selection).unwrap(),
+                "first"
+            );
+        }
+        assert_eq!(
+            resolve_subagent_profile(&settings, "beta model").unwrap(),
+            "second"
+        );
+        // Stable IDs are not case-folded or normalized.
+        assert_eq!(
+            model_error(resolve_subagent_profile(&settings, "FIRST").unwrap_err())["code"],
+            "InvalidSubagentModel"
+        );
+    }
+
+    #[test]
+    fn model_selection_prioritizes_exact_ids_and_deduplicates_alias_matches() {
+        let mut document = model_selection_document();
+        document["models"]["profiles"]["second"]["display_name"] = json!("first");
+        document["models"]["profiles"]["first"]["display_name"] = json!("vendor/Alpha-Model");
+        let settings = AppConfig::parse(&document.to_string()).unwrap();
+        assert_eq!(
+            resolve_subagent_profile(&settings, "first").unwrap(),
+            "first"
+        );
+        assert_eq!(
+            resolve_subagent_profile(&settings, "VENDOR/ALPHA MODEL").unwrap(),
+            "first"
+        );
+        // A complete model name can simultaneously match a service-qualified alias.
+        document["models"]["profiles"]["first"]["model"] = json!("strata/strata");
+        document["models"]["profiles"]["first"]["display_name"] = json!("strata");
+        let settings = AppConfig::parse(&document.to_string()).unwrap();
+        assert_eq!(
+            resolve_subagent_profile(&settings, "strata/strata").unwrap(),
+            "first"
+        );
+    }
+
+    #[test]
+    fn model_selection_rejects_cross_service_and_cross_syntax_ambiguity() {
+        let mut document = model_selection_document();
+        document["models"]["profiles"]["second"]["display_name"] = json!("Friendly-Model");
+        let settings = AppConfig::parse(&document.to_string()).unwrap();
+        let error = model_error(resolve_subagent_profile(&settings, "friendly model").unwrap_err());
+        assert_eq!(error["code"], "AmbiguousSubagentModel");
+        assert_eq!(error["candidates"].as_array().unwrap().len(), 2);
+        assert_eq!(error["candidates"][0]["profile_id"], "first");
+        assert_eq!(error["candidates"][1]["service_id"], "deepseek");
+        assert_eq!(error["truncated"], false);
+        assert_eq!(
+            resolve_subagent_profile(&settings, "local service/friendly model").unwrap(),
+            "first"
+        );
+        document["models"]["profiles"]["second"]["model"] = json!("strata/Friendly Model");
+        let settings = AppConfig::parse(&document.to_string()).unwrap();
+        assert_eq!(
+            model_error(resolve_subagent_profile(&settings, "strata/Friendly Model").unwrap_err())
+                ["code"],
+            "AmbiguousSubagentModel"
+        );
+    }
+
+    #[test]
+    fn model_errors_bound_candidates_and_offer_non_binding_hints() {
+        let mut document = model_selection_document();
+        let profile = document["models"]["profiles"]["first"].clone();
+        for index in 0..25 {
+            document["models"]["profiles"][format!("copy-{index:02}")] = profile.clone();
+        }
+        let settings = AppConfig::parse(&document.to_string()).unwrap();
+        for (selection, expected_code, limit) in [
+            ("friendly model", "AmbiguousSubagentModel", 20),
+            ("friendly", "InvalidSubagentModel", 10),
+        ] {
+            let error = model_error(resolve_subagent_profile(&settings, selection).unwrap_err());
+            assert_eq!(error["code"], expected_code);
+            assert_eq!(error["candidates"].as_array().unwrap().len(), limit);
+            assert_eq!(error["truncated"], true);
+        }
+        let error = model_error(resolve_subagent_profile(&settings, "missing-name").unwrap_err());
+        assert_eq!(error["candidates"], json!([]));
+        assert_eq!(error["truncated"], false);
+    }
+
+    #[test]
+    fn explicit_reasoning_overrides_profile_and_parent_and_validates_the_service() {
+        let document = model_selection_document();
+        let settings = AppConfig::parse(&document.to_string()).unwrap();
+        let parent = settings.resolve_model(Some("first")).unwrap();
+        for effort in REASONING_EFFORTS {
+            for selection in [None, Some("Friendly Model")] {
+                let args: SpawnArguments = serde_json::from_value(json!({"task_name":"test","message":"inspect","model_profile":selection,"reasoning_effort":effort})).unwrap();
+                let resolved =
+                    resolve_subagent_model(&settings, &settings, &parent, &args).unwrap();
+                assert_eq!(resolved.reasoning, reasoning_policy(effort).unwrap());
+                assert_eq!(resolved.configured_reasoning, clew::ReasoningPolicy::Off);
+            }
+        }
+        // Undeclared custom Chat cannot enable reasoning; no details escape.
+        let mut chat = document.clone();
+        chat["models"]["profiles"]["first"]["protocol"] = json!("chat_completions");
+        let chat = AppConfig::parse(&chat.to_string()).unwrap();
+        for effort in ["enabled", "max", "not-an-effort"] {
+            let args: SpawnArguments = serde_json::from_value(
+                json!({"task_name":"test","message":"inspect","reasoning_effort":effort}),
+            )
+            .unwrap();
+            assert_eq!(
+                model_error(
+                    resolve_subagent_model(&chat, &settings, &parent, &args)
+                        .err()
+                        .unwrap()
+                ),
+                json!({"code":"InvalidSubagentReasoning"})
+            );
+        }
+        // A declared Chat dialect still rejects unsupported intensity values.
+        let mut declared = document.clone();
+        declared["models"]["profiles"]["first"]["protocol"] = json!("chat_completions");
+        declared["models"]["services"]["strata"]["reasoning"] =
+            json!({"dialect":"deepseek","supported_levels":["high"]});
+        let declared = AppConfig::parse(&declared.to_string()).unwrap();
+        let args: SpawnArguments = serde_json::from_value(
+            json!({"task_name":"test","message":"inspect","reasoning_effort":"medium"}),
+        )
+        .unwrap();
+        assert_eq!(
+            model_error(
+                resolve_subagent_model(&declared, &settings, &parent, &args)
+                    .err()
+                    .unwrap()
+            )["code"],
+            "InvalidSubagentReasoning"
+        );
+    }
+
+    #[test]
+    fn omitted_reasoning_preserves_inheritance_and_file_policy_refresh() {
+        let document = model_selection_document();
+        let old = AppConfig::parse(&document.to_string()).unwrap();
+        let mut parent = old.resolve_model(Some("first")).unwrap();
+        parent.reasoning = clew::ReasoningPolicy::Enabled {
+            effort: Some("high".into()),
+        };
+        let mut args: SpawnArguments =
+            serde_json::from_value(json!({"task_name":"test","message":"inspect"})).unwrap();
+        assert_eq!(
+            resolve_subagent_model(&old, &old, &parent, &args)
+                .unwrap()
+                .reasoning,
+            parent.reasoning
+        );
+        let mut document = document;
+        document["models"]["profiles"]["first"]["reasoning"] = json!({"mode":"service_default"});
+        let current = AppConfig::parse(&document.to_string()).unwrap();
+        assert_eq!(
+            resolve_subagent_model(&current, &old, &parent, &args)
+                .unwrap()
+                .reasoning,
+            clew::ReasoningPolicy::ServiceDefault
+        );
+        args.model_profile = Some("first".into());
+        assert_eq!(
+            resolve_subagent_model(&old, &old, &parent, &args)
+                .unwrap()
+                .reasoning,
+            clew::ReasoningPolicy::Off
+        );
+    }
+
+    #[test]
+    fn list_models_filters_all_public_fields_and_never_projects_connection_details() {
+        let mut document = model_selection_document();
+        document["models"]["services"]["strata"]["base_url"] =
+            json!("https://secret-host.invalid/private");
+        document["models"]["services"]["strata"]["auth"] =
+            json!({"type":"bearer_env","variable":"SECRET_KEY_ENV"});
+        document["models"]["services"]["strata"]["visible"] = json!(false);
+        document["models"]["profiles"]["first"]["visible"] = json!(false);
+        document["models"]["profiles"]["first"]["reasoning"] =
+            json!({"mode":"enabled","effort":"max"});
+        let settings = AppConfig::parse(&document.to_string()).unwrap();
+        for query in ["FIRST", "strata", "LOCAL SERVICE", "ALPHA", "FRIENDLY"] {
+            let result = list_models(
+                &settings,
+                ListModelsArguments {
+                    query: Some(query.into()),
+                    limit: None,
+                },
+            );
+            assert!(!result.is_error());
+            let value: serde_json::Value = serde_json::from_str(result.content()).unwrap();
+            assert_eq!(value["total_matches"], 1);
+            assert_eq!(value["models"][0]["profile_id"], "first");
+            assert_eq!(
+                value["models"][0]["default_reasoning"],
+                json!({"mode":"enabled","effort":"max"})
+            );
+            assert_eq!(value["models"][0].as_object().unwrap().len(), 6);
+            for secret in [
+                "secret-host",
+                "private",
+                "SECRET_KEY_ENV",
+                "base_url",
+                "auth",
+                "extra_body",
+            ] {
+                assert!(!result.content().contains(secret));
+            }
+        }
+        let result = list_models(
+            &settings,
+            ListModelsArguments {
+                query: None,
+                limit: Some(1),
+            },
+        );
+        let value: serde_json::Value = serde_json::from_str(result.content()).unwrap();
+        assert_eq!(value["total_matches"], 2);
+        assert_eq!(value["truncated"], true);
+        let result = list_models(
+            &settings,
+            ListModelsArguments {
+                query: Some("unknown".into()),
+                limit: None,
+            },
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(result.content()).unwrap(),
+            json!({"models":[],"total_matches":0,"truncated":false})
+        );
+        let result = list_models(
+            &settings,
+            ListModelsArguments {
+                query: Some("second".into()),
+                limit: None,
+            },
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(result.content()).unwrap()["models"][0]["service_name"],
+            "deepseek"
+        );
+    }
+
+    #[test]
+    fn model_lists_have_entry_and_byte_limits_and_strict_arguments() {
+        let mut document = model_selection_document();
+        let profile = document["models"]["profiles"]["first"].clone();
+        for index in 0..110 {
+            document["models"]["profiles"][format!("copy-{index:03}")] = profile.clone();
+        }
+        let settings = AppConfig::parse(&document.to_string()).unwrap();
+        for (limit, count) in [(None, 30), (Some(1000), 100), (Some(0), 0)] {
+            let result = list_models(&settings, ListModelsArguments { query: None, limit });
+            let value: serde_json::Value = serde_json::from_str(result.content()).unwrap();
+            assert_eq!(value["models"].as_array().unwrap().len(), count);
+            assert_eq!(value["total_matches"], 112);
+            assert_eq!(value["truncated"], true);
+        }
+        document["models"]["profiles"]["copy-000"]["display_name"] = json!("x".repeat(40 * 1024));
+        let settings = AppConfig::parse(&document.to_string()).unwrap();
+        let result = list_models(
+            &settings,
+            ListModelsArguments {
+                query: None,
+                limit: None,
+            },
+        );
+        assert!(result.content().len() < 33 * 1024);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(result.content()).unwrap()["truncated"],
+            true
+        );
+        for args in [
+            r#"{"limit":-1}"#,
+            r#"{"limit":1.5}"#,
+            r#"{"query":false}"#,
+            r#"{"url":"private"}"#,
+        ] {
+            assert!(serde_json::from_str::<ListModelsArguments>(args).is_err());
+        }
+    }
+
     #[tokio::test]
-    async fn parent_exposes_the_seven_collaboration_tools() {
+    async fn list_models_runs_through_the_parent_tool_dispatch() {
+        let fixture = Fixture::new();
+        let (settings, snapshot, repository, _, session, _) =
+            fixture.setup("127.0.0.1:9".parse().unwrap(), 2);
+        let tools = SubagentTools::new(
+            ToolRegistry::new(repository),
+            session.clone(),
+            snapshot,
+            settings,
+            fixture.0.join("accounts"),
+        );
+        let model = support::ScriptedModel::from_responses([
+            ModelResponse::tool_call(ToolCallIntent::new(
+                ProviderCallId::new("models"),
+                "list_models",
+                r#"{"query":"STRATA","limit":1}"#,
+            )),
+            ModelResponse::final_text("listed"),
+        ]);
+        let mut parent = Agent::with_tool_executor(
+            model,
+            tools,
+            AgentLimits::new(1, 1_000_000).unwrap(),
+            SessionIdentity::new("parent", "session").unwrap(),
+        );
+        parent.run_turn("list configured models").await.unwrap();
+        let (_, _, history) = parent.into_parts();
+        let output = history
+            .entries()
+            .iter()
+            .find_map(|entry| match entry {
+                HistoryEntry::FunctionCallOutput(output) => Some(output),
+                _ => None,
+            })
+            .unwrap();
+        assert!(!output.is_error(), "{}", output.content());
+        let value: serde_json::Value = serde_json::from_str(output.content()).unwrap();
+        assert_eq!(value["models"][0]["profile_id"], "strata");
+        assert_eq!(value["total_matches"], 2);
+        assert_eq!(value["truncated"], true);
+        session.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn parent_exposes_collaboration_tools_and_model_discovery() {
         let fixture = Fixture::new();
         let (settings, snapshot, repository, _, session, _) =
             fixture.setup("127.0.0.1:9".parse().unwrap(), 2);
@@ -1704,6 +2270,7 @@ mod tests {
             .collect();
         for name in [
             "spawn_agent",
+            "list_models",
             "send_message",
             "followup_task",
             "list_agents",

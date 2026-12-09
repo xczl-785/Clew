@@ -1234,6 +1234,10 @@ impl AppConfig {
         &self.permissions
     }
 
+    pub(crate) fn models(&self) -> &ModelSettings {
+        &self.models
+    }
+
     /// Revalidate an effective policy against the current service without changing disk config.
     pub(crate) fn resolve_model_with_reasoning(
         &self,
