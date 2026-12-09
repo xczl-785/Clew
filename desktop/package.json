@@ -4,7 +4,7 @@
   "description": "Local Clew agent desktop client",
   "author": "Clew contributors",
   "license": "Apache-2.0",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "main": "dist/main.cjs",
   "scripts": {
