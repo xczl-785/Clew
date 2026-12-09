@@ -1,19 +1,48 @@
 .cba-global-rules .cba-global-rules-editor {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
+  gap: 10px;
   padding: 14px 16px;
 }
 
-.cba-global-rules .cba-global-rules-editor label {
-  font-size: 13px;
-  font-weight: 550;
+.cba-global-rules .cba-global-rules-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
-.cba-global-rules .cba-settings-path {
-  display: block;
+.cba-global-rules .cba-global-rules-badge {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--settings-row-muted);
+  background: var(--settings-control-fill);
+  border: 1px solid var(--settings-row-line);
+}
+
+.cba-global-rules .cba-global-rules-badge[data-active="true"] {
+  color: var(--settings-row-ink);
+}
+
+.cba-global-rules .cba-global-rules-meta .cba-settings-path {
+  flex: 1 1 auto;
   min-width: 0;
-  overflow-wrap: anywhere;
+  font-size: 12px;
+  color: var(--settings-row-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+
+.cba-global-rules .cba-global-rules-meta .cba-settings-copy-path {
+  flex: none;
+  min-height: 26px;
+  padding: 2px 8px;
+  font-size: 12px;
 }
 
 .cba-global-rules textarea {

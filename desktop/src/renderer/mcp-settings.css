@@ -83,6 +83,50 @@
   overflow-wrap: anywhere;
 }
 
+.cba-mcp-server-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cba-mcp-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--settings-row-muted);
+  background: var(--settings-control-fill);
+  border: 1px solid var(--settings-row-line);
+}
+
+.cba-settings-page .cba-mcp-setup-btn {
+  min-height: 26px;
+  padding: 2px 9px;
+  font-size: 12px;
+}
+
+.cba-mcp-runtime-card {
+  gap: 6px;
+}
+
+.cba-mcp-runtime-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+}
+
+.cba-mcp-runtime-tools code {
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 12px;
+  background: var(--settings-control-fill);
+  border: 1px solid var(--settings-row-line);
+}
+
 .cba-mcp-server-copy b,
 .cba-mcp-detail-row b,
 .cba-mcp-detail-row h3,

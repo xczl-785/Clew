@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { GlobalRuleFile } from "../shared";
 import { useI18n } from "./i18n";
+import { CopyPath, formatDisplayPath } from "./SettingsWorkspaces";
 import "./global-rules-settings.css";
 
 export function GlobalRulesSettings() {
@@ -129,6 +130,8 @@ export function GlobalRulesSettings() {
     new TextEncoder().encode(draft).byteLength <= 32 * 1024 &&
     !draft.includes("\0");
 
+  const displayPath = file ? formatDisplayPath(file.path) : "";
+
   return (
     <section
       className="cba-settings-area cba-global-rules"
@@ -150,18 +153,42 @@ export function GlobalRulesSettings() {
       <div className="cba-settings-card cba-global-rules-editor">
         {file && (
           <>
-            <label htmlFor={inputId}>
-              {file.active
-                ? t("当前生效文件", "Effective file", "目前生效檔案")
-                : file.exists
-                  ? t("规则为空", "No active rules", "規則為空")
-                  : t("保存时新建文件", "Created on save", "儲存時建立檔案")}
+            <label htmlFor={inputId} className="cba-settings-sr">
+              {t("全局规则正文", "Global rule text", "全域規則正文")}
             </label>
-            <code className="cba-settings-path">{file.path}</code>
+            <div className="cba-global-rules-meta">
+              <span
+                className="cba-global-rules-badge"
+                data-active={file.active ? "true" : "false"}
+              >
+                {file.active
+                  ? t("已生效", "Active", "已生效")
+                  : file.exists
+                    ? t("内容为空", "Empty", "內容為空")
+                    : t("保存时新建", "Created on save", "儲存時建立")}
+              </span>
+              <code className="cba-settings-path" title={displayPath}>
+                {displayPath}
+              </code>
+              <CopyPath
+                path={displayPath}
+                label={t(
+                  "复制全局 AGENTS.md 路径",
+                  "Copy global AGENTS.md path",
+                  "複製全域 AGENTS.md 路徑",
+                )}
+                id="settings-copy-global-rules"
+              />
+            </div>
             <textarea
               id={inputId}
               aria-label={t("全局规则正文", "Global rule text", "全域規則正文")}
-              rows={12}
+              placeholder={t(
+                "在这里写下希望 Clew 在所有项目中遵守的习惯、约束或工作方式…",
+                "Add instructions you want Clew to follow across all projects…",
+                "在這裡寫下希望 Clew 在所有專案中遵守的習慣、約束或工作方式…",
+              )}
+              rows={14}
               wrap="soft"
               spellCheck={false}
               disabled={busy}

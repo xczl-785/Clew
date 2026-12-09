@@ -12,25 +12,23 @@ import {
 import type { Project, ShellUI } from "../shared";
 import {
   codeFont,
-  primaryKey,
   sendKeyLabel,
   sendKeys,
   uiFont,
 } from "../desktop-preferences";
+import { GlobalRulesSettings } from "./GlobalRulesSettings";
 import { Icon } from "./parts";
-import { SettingsFilter } from "./SettingsFilter";
-import { filterSettingsShortcuts, settingsShortcuts } from "./settings-search";
-import { SettingsWorkspaces } from "./SettingsWorkspaces";
+import { settingsShortcuts } from "./settings-search";
+import { ConfigurationSources } from "./SettingsWorkspaces";
 import "./settings-pane.css";
 
 const sections = [
   { id: "general", title: "通用", icon: "settings" },
-  { id: "display", title: "桌面外观", icon: "sun" },
-  { id: "shortcuts", title: "快捷键", icon: "keyboard" },
+  { id: "display", title: "外观", icon: "sun" },
+  { id: "rules", title: "全局指令", icon: "rules" },
   { id: "models", title: "模型与接入", icon: "layers" },
   { id: "mcp", title: "MCP 服务", icon: "plug" },
-  { id: "workspaces", title: "工作区与目录", icon: "folder" },
-  { id: "permissions", title: "权限与执行", icon: "lock" },
+  { id: "permissions", title: "权限与安全", icon: "lock" },
   { id: "archives", title: "已归档会话", icon: "archive" },
 ] as const;
 export type SettingsSection = (typeof sections)[number]["id"];
@@ -49,10 +47,27 @@ const themes = [
 ] as const;
 type Theme = (typeof themes)[number]["id"];
 export type SettingsPermissionMode = "ask" | "auto" | "full_access";
-const permissions: { mode: SettingsPermissionMode; label: string }[] = [
-  { mode: "ask", label: "每次需要时询问" },
-  { mode: "auto", label: "自动审核" },
-  { mode: "full_access", label: "完全访问" },
+const permissions: {
+  mode: SettingsPermissionMode;
+  label: string;
+  description: string;
+}[] = [
+  {
+    mode: "ask",
+    label: "每次需要时询问",
+    description: "编辑文件、执行命令或访问工作区外内容前先征求确认，最稳妥。",
+  },
+  {
+    mode: "auto",
+    label: "自动审核",
+    description: "常规开发操作自动放行，高风险或越界操作仍会询问确认。",
+  },
+  {
+    mode: "full_access",
+    label: "完全访问",
+    description:
+      "跳过常规审批直接执行，适合受信任的本地环境（切换前需二次确认）。",
+  },
 ];
 
 type Preferences = Pick<
@@ -65,7 +80,7 @@ function SettingsNavIcon({
 }: {
   icon: (typeof sections)[number]["icon"];
 }) {
-  if (icon !== "keyboard" && icon !== "archive" && icon !== "plug")
+  if (icon !== "archive" && icon !== "plug" && icon !== "rules")
     return <Icon n={icon} size={16} />;
   return (
     <svg
@@ -81,10 +96,10 @@ function SettingsNavIcon({
     >
       {icon === "plug" ? (
         <path d="M9 7V3m6 4V3M6 7h12m-2 0v4a4 4 0 0 1-8 0V7m4 8v6" />
-      ) : icon === "keyboard" ? (
+      ) : icon === "rules" ? (
         <>
-          <rect x="3" y="6" width="18" height="12" rx="2" />
-          <path d="M7 10h.01m3.3 0h.01m3.3 0h.01m3.3 0h.01M7 14h.01m3 0h4m3 0h.01" />
+          <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+          <path d="M14 3v5h5M9 13h6M9 17h4" />
         </>
       ) : (
         <>
@@ -142,25 +157,49 @@ function FontSizeControl({
   const [draft, setDraft] = useState(String(value));
   useEffect(() => setDraft(String(value)), [value]);
   return (
-    <span className="cba-settings-number">
-      <input
-        id={id}
-        type="number"
-        data-testid={id}
-        min={range.min}
-        max={range.max}
-        step={1}
-        value={draft}
-        onChange={(event) => {
-          const input = event.currentTarget;
-          setDraft(input.value);
-          const next = input.valueAsNumber;
-          if (Number.isInteger(next) && next >= range.min && next <= range.max)
-            change(next);
-        }}
-        onBlur={() => setDraft(String(value))}
-      />
-      <span aria-hidden="true">px</span>
+    <span className="cba-settings-stepper">
+      <button
+        type="button"
+        className="cba-settings-step-btn"
+        aria-label={tr("减小字号")}
+        disabled={value <= range.min}
+        onClick={() => change(Math.max(range.min, value - 1))}
+      >
+        −
+      </button>
+      <span className="cba-settings-number">
+        <input
+          id={id}
+          type="number"
+          data-testid={id}
+          min={range.min}
+          max={range.max}
+          step={1}
+          value={draft}
+          onChange={(event) => {
+            const input = event.currentTarget;
+            setDraft(input.value);
+            const next = input.valueAsNumber;
+            if (
+              Number.isInteger(next) &&
+              next >= range.min &&
+              next <= range.max
+            )
+              change(next);
+          }}
+          onBlur={() => setDraft(String(value))}
+        />
+        <span aria-hidden="true">px</span>
+      </span>
+      <button
+        type="button"
+        className="cba-settings-step-btn"
+        aria-label={tr("增大字号")}
+        disabled={value >= range.max}
+        onClick={() => change(Math.min(range.max, value + 1))}
+      >
+        +
+      </button>
     </span>
   );
 }
@@ -315,13 +354,8 @@ export function SettingsPane({
   const notificationUnavailable =
     backgroundNotifications.saving || !backgroundNotifications.available;
   const mac = /mac/i.test(navigator.platform);
-  const modifier = primaryKey(mac);
-  const t = useI18n();
-  const [shortcutQuery, setShortcutQuery] = useState("");
-  const shortcuts = filterSettingsShortcuts(
-    settingsShortcuts(mac, preferences.sendKey ?? "enter", tr),
-    shortcutQuery,
-  );
+  useI18n();
+  const shortcuts = settingsShortcuts(mac, preferences.sendKey ?? "enter", tr);
   const compact = useSyncExternalStore(subscribeCompact, isCompact);
   const heading = useRef<HTMLHeadingElement>(null);
   const main = useRef<HTMLDivElement>(null);
@@ -464,7 +498,7 @@ export function SettingsPane({
                     title={tr("发送快捷键")}
                     input="settings-send-key"
                     description={tr(
-                      "选择 Enter 发送，或用组合键发送多行或所有消息。设置只影响本机下一次提交。",
+                      "选择按 Enter 直接发送，或使用组合键发送消息。",
                     )}
                   >
                     <select
@@ -490,10 +524,10 @@ export function SettingsPane({
                     </select>
                   </SettingRow>
                   <SettingRow
-                    title={tr("运行中消息")}
+                    title={tr("回复期间发送消息")}
                     input="settings-follow-up"
                     description={tr(
-                      "决定执行期间发送的消息是插入本轮，还是排到下一轮。",
+                      "当 Agent 正在执行时，新消息是立即插话引导，还是排队等本轮结束。",
                     )}
                   >
                     <select
@@ -507,8 +541,8 @@ export function SettingsPane({
                           onPreferences({ followUp: value });
                       }}
                     >
-                      <option value="steer">{tr("插入本轮指示")}</option>
-                      <option value="queue">{tr("排到下一轮")}</option>
+                      <option value="steer">{tr("立即插话引导")}</option>
+                      <option value="queue">{tr("排队等本轮结束")}</option>
                     </select>
                   </SettingRow>
                 </div>
@@ -560,8 +594,59 @@ export function SettingsPane({
                   </p>
                 )}
               </section>
+              <section
+                className="cba-settings-area"
+                aria-labelledby="settings-shortcuts-title"
+              >
+                <details className="cba-settings-advanced">
+                  <summary id="settings-shortcuts-title">
+                    {tr("快捷键一览")}
+                  </summary>
+                  <div className="cba-settings-shortcut-results">
+                    <table className="cba-settings-shortcuts">
+                      <thead>
+                        <tr>
+                          <th scope="col">{tr("命令")}</th>
+                          <th scope="col">{tr("快捷键")}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {shortcuts.map(({ command, explanation, bindings }) => (
+                          <tr
+                            className="cba-settings-shortcut-row"
+                            key={command}
+                          >
+                            <th scope="row">
+                              {command}
+                              <small>{explanation}</small>
+                            </th>
+                            <td>
+                              <div className="cba-settings-keybindings">
+                                {bindings.map((keys) => (
+                                  <kbd
+                                    key={keys.join("+")}
+                                    title={keys.join(" + ")}
+                                  >
+                                    {keys
+                                      .map((key) =>
+                                        mac && key === "Shift" ? "⇧" : key,
+                                      )
+                                      .join(mac ? "" : " + ")}
+                                  </kbd>
+                                ))}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </details>
+              </section>
+              <ConfigurationSources />
             </>,
           )}
+          {panel("rules", section === "rules" ? <GlobalRulesSettings /> : null)}
           {panel(
             "display",
             <>
@@ -571,9 +656,7 @@ export function SettingsPane({
               >
                 <SettingRow
                   title={tr("主题")}
-                  description={tr(
-                    "使用浅色、深色或跟随系统，仅在当前设备生效。",
-                  )}
+                  description={tr("选择浅色、深色，或跟随系统外观。")}
                 >
                   <div
                     className="cba-settings-themes"
@@ -647,13 +730,13 @@ export function SettingsPane({
                 aria-labelledby="settings-conversation-display"
               >
                 <div className="cba-settings-group-head">
-                  <h3 id="settings-conversation-display">{tr("对话显示")}</h3>
+                  <h3 id="settings-conversation-display">{tr("显示选项")}</h3>
                 </div>
                 <div className="cba-settings-card cba-settings-group">
                   <SettingRow
-                    title={tr("在输入框显示上下文用量")}
+                    title={tr("显示上下文用量")}
                     input="settings-context-usage"
-                    description={tr("在输入框旁显示上下文用量指示器。")}
+                    description={tr("在输入框旁显示当前上下文占用比例。")}
                   >
                     <input
                       id="settings-context-usage"
@@ -670,84 +753,7 @@ export function SettingsPane({
               </section>
             </>,
           )}
-          {panel(
-            "shortcuts",
-            <section
-              className="cba-settings-area cba-settings-keyboard"
-              aria-label={tr("本机快捷键")}
-            >
-              <SettingsFilter
-                id="settings-shortcut-search"
-                label={tr("查找快捷键")}
-                placeholder={t(
-                  `输入命令名称或键序，如 ${modifier}+F`,
-                  `Command or shortcut, e.g. ${modifier}+F`,
-                  `輸入命令名稱或按鍵組合，如 ${modifier}+F`,
-                )}
-                value={shortcutQuery}
-                onChange={setShortcutQuery}
-              />
-              <div className="cba-settings-shortcut-results">
-                <table className="cba-settings-shortcuts">
-                  <thead>
-                    <tr>
-                      <th scope="col">{tr("命令")}</th>
-                      <th scope="col">{tr("快捷键")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {shortcuts.map(({ command, explanation, bindings }) => (
-                      <tr className="cba-settings-shortcut-row" key={command}>
-                        <th scope="row">
-                          {command}
-                          <small>{explanation}</small>
-                        </th>
-                        <td>
-                          <div className="cba-settings-keybindings">
-                            {bindings.map((keys) => (
-                              <kbd
-                                key={keys.join("+")}
-                                title={keys.join(" + ")}
-                              >
-                                {keys
-                                  .map((key) =>
-                                    mac && key === "Shift" ? "⇧" : key,
-                                  )
-                                  .join(mac ? "" : " + ")}
-                              </kbd>
-                            ))}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {!shortcuts.length && (
-                  <p
-                    className="cba-settings-empty cba-settings-shortcuts-empty"
-                    role="status"
-                  >
-                    {tr("没有匹配的快捷键。")}
-                  </p>
-                )}
-              </div>
-            </section>,
-          )}
           {panel("archives", section === "archives" ? archiveContent : null)}
-          {panel(
-            "workspaces",
-            section === "workspaces" ? (
-              <SettingsWorkspaces
-                projects={projects}
-                currentId={project?.id}
-                opening={openingWorkspace}
-                disabled={closeDisabled}
-                openProblem={workspaceOpenProblem}
-                open={onOpenWorkspace}
-                rename={onRenameProject}
-              />
-            ) : null,
-          )}
           {panel(
             "permissions",
             <>
@@ -757,61 +763,76 @@ export function SettingsPane({
                 aria-busy={permissionBusy || undefined}
               >
                 <div className="cba-settings-group-head">
-                  <h3 id="cba-settings-permission">{tr("共享默认权限")}</h3>
-                </div>
-                <div className="cba-settings-card cba-settings-group">
-                  <SettingRow
-                    title={tr("默认权限")}
-                    input={
-                      project && permission
-                        ? "settings-default-permission"
-                        : undefined
-                    }
-                    description={tr(
-                      "仅对新会话生效；已有会话可在输入框下方单独调整。放宽权限前会再次确认。",
+                  <h3 id="cba-settings-permission">{tr("默认权限模式")}</h3>
+                  <p>
+                    {tr(
+                      "决定新建会话中 Agent 执行读写与命令时的审批级别；已有会话可在输入框下方单独调整。",
                     )}
-                  >
-                    {!project ? (
-                      <span className="cba-settings-row-value">
-                        {tr("未选择工作区")}
-                      </span>
-                    ) : permission ? (
-                      <select
-                        id="settings-default-permission"
-                        className="cba-settings-select"
-                        value={permission}
-                        disabled={permissionBusy}
-                        onChange={(event) => {
-                          const choice = permissions.find(
-                            (item) => item.mode === event.target.value,
-                          );
-                          if (choice) onPermission(choice.mode);
-                        }}
-                      >
-                        {!permissions.some(
-                          (item) => item.mode === permission,
-                        ) ? (
-                          <option value={permission} disabled>
-                            {tr("未知")}
-                          </option>
-                        ) : null}
-                        {permissions.map((choice) => (
-                          <option key={choice.mode} value={choice.mode}>
-                            {tr(choice.label)}
-                          </option>
-                        ))}
-                      </select>
-                    ) : permissionBusy ? (
-                      <span className="cba-settings-row-value" role="status">
-                        {tr("正在读取本机配置…")}
-                      </span>
-                    ) : null}
-                  </SettingRow>
+                  </p>
                 </div>
                 {!project ? (
-                  <p className="cba-settings-footnote">
-                    {tr("返回工作台打开一个文件夹后，即可查看和修改默认权限。")}
-                  </p>
+                  <div className="cba-settings-card cba-settings-permission-empty">
+                    <p>
+                      {tr("打开一个项目文件夹后，即可查看并调整默认权限。")}
+                    </p>
+                    <button
+                      type="button"
+                      className="cba-settings-secondary"
+                      data-testid="settings-open-workspace"
+                      disabled={closeDisabled || openingWorkspace}
+                      onClick={onOpenWorkspace}
+                    >
+                      {openingWorkspace ? tr("正在打开…") : tr("打开文件夹…")}
+                    </button>
+                    {workspaceOpenProblem && (
+                      <p className="cba-settings-error" role="alert">
+                        {workspaceOpenProblem}
+                      </p>
+                    )}
+                  </div>
+                ) : permission ? (
+                  <div
+                    className="cba-settings-card cba-settings-group cba-settings-permission-list"
+                    role="radiogroup"
+                    aria-labelledby="cba-settings-permission"
+                  >
+                    {permissions.map((choice) => {
+                      const active = permission === choice.mode;
+                      return (
+                        <button
+                          key={choice.mode}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          className="cba-settings-row cba-settings-permission-option"
+                          data-testid={`settings-permission-${choice.mode}`}
+                          disabled={permissionBusy}
+                          onClick={() => {
+                            if (!active) onPermission(choice.mode);
+                          }}
+                        >
+                          <span className="cba-settings-row-copy">
+                            <span className="cba-settings-row-title">
+                              {tr(choice.label)}
+                            </span>
+                            <span className="cba-settings-row-description">
+                              {tr(choice.description)}
+                            </span>
+                          </span>
+                          <span
+                            className="cba-settings-radio-dot"
+                            aria-hidden="true"
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : permissionBusy ? (
+                  <div className="cba-settings-card">
+                    <span className="cba-settings-row-value" role="status">
+                      {tr("正在读取权限配置…")}
+                    </span>
+                  </div>
                 ) : null}
                 {permissionError ? (
                   <div className="cba-settings-error" role="alert">

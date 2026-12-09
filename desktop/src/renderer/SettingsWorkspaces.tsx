@@ -2,9 +2,14 @@ import { tr, useI18n } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import type { DesktopSources, Project } from "../shared";
 import { copyFromGesture } from "./rich";
-import { GlobalRulesSettings } from "./GlobalRulesSettings";
 
-function CopyPath({
+export function formatDisplayPath(raw: string): string {
+  if (raw.startsWith("\\\\?\\UNC\\")) return "\\\\" + raw.slice(8);
+  if (raw.startsWith("\\\\?\\")) return raw.slice(4);
+  return raw;
+}
+
+export function CopyPath({
   path,
   label,
   id,
@@ -13,13 +18,14 @@ function CopyPath({
   label: string;
   id: string;
 }) {
+  const displayPath = formatDisplayPath(path);
   const [status, setStatus] = useState("");
   const reset = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(reset.current), []);
   async function copy() {
     let message: string;
     try {
-      await copyFromGesture(path);
+      await copyFromGesture(displayPath);
       message = "已复制";
     } catch {
       message = "未能复制，可选中路径文字复制";
@@ -47,7 +53,7 @@ function CopyPath({
   );
 }
 
-function ConfigurationSources() {
+export function ConfigurationSources() {
   const t = useI18n();
   const [result, setResult] = useState<DesktopSources | null>();
   const [retry, setRetry] = useState(0);
@@ -70,15 +76,19 @@ function ConfigurationSources() {
   const paths = [
     {
       id: "shared-config",
-      title: tr("共享运行配置"),
-      description: tr("模型、权限与通用配置的保存位置。"),
-      path: result?.sharedConfig,
+      title: tr("共享配置"),
+      description: tr("模型、权限与通用配置（与终端共用）。"),
+      path: result?.sharedConfig
+        ? formatDisplayPath(result.sharedConfig)
+        : undefined,
     },
     {
       id: "desktop-state",
-      title: tr("桌面本机偏好"),
-      description: tr("外观、偏好设置与本地草稿的保存位置。"),
-      path: result?.desktopState,
+      title: tr("桌面偏好"),
+      description: tr("外观、快捷键偏好与未发送草稿。"),
+      path: result?.desktopState
+        ? formatDisplayPath(result.desktopState)
+        : undefined,
     },
   ];
   return (
@@ -87,63 +97,65 @@ function ConfigurationSources() {
       aria-labelledby="settings-config-sources-title"
       data-testid="settings-config-sources"
     >
-      <div className="cba-settings-group-head">
-        <h3 id="settings-config-sources-title">{tr("配置来源")}</h3>
-      </div>
-      <div className="cba-settings-card cba-settings-group cba-settings-source-list">
-        {paths.map(({ id, title, description, path }) => (
-          <dl className="cba-settings-row cba-settings-path-row" key={id}>
-            <dt className="cba-settings-row-copy">
-              <span className="cba-settings-row-title">{tr(title)}</span>
-              <span className="cba-settings-row-description">
-                {tr(description)}
-              </span>
-            </dt>
-            <dd className="cba-settings-path-value">
-              {path ? (
-                <>
-                  <code
-                    className="cba-settings-path"
+      <details className="cba-settings-advanced">
+        <summary id="settings-config-sources-title">
+          {tr("本地数据与配置路径")}
+        </summary>
+        <div className="cba-settings-card cba-settings-group cba-settings-source-list">
+          {paths.map(({ id, title, description, path }) => (
+            <dl className="cba-settings-row cba-settings-path-row" key={id}>
+              <dt className="cba-settings-row-copy">
+                <span className="cba-settings-row-title">{tr(title)}</span>
+                <span className="cba-settings-row-description">
+                  {tr(description)}
+                </span>
+              </dt>
+              <dd className="cba-settings-path-value">
+                {path ? (
+                  <>
+                    <code
+                      className="cba-settings-path"
+                      data-testid={`settings-path-${id}`}
+                    >
+                      {path}
+                    </code>
+                    <CopyPath
+                      path={path}
+                      label={t(
+                        `复制${title}路径`,
+                        `Copy ${tr(title)} path`,
+                        `複製${tr(title)}路徑`,
+                      )}
+                      id={`settings-copy-${id}`}
+                    />
+                  </>
+                ) : (
+                  <span
+                    className="cba-settings-row-value"
                     data-testid={`settings-path-${id}`}
                   >
-                    {path}
-                  </code>
-                  <CopyPath
-                    path={path}
-                    label={t(
-                      `复制${title}路径`,
-                      `Copy ${tr(title)} path`,
-                      `複製${tr(title)}路徑`,
-                    )}
-                    id={`settings-copy-${id}`}
-                  />
-                </>
-              ) : (
-                <span
-                  className="cba-settings-row-value"
-                  data-testid={`settings-path-${id}`}
-                >
-                  {result === undefined
-                    ? tr("正在读取位置…")
-                    : tr("路径未报告")}
-                </span>
-              )}
-            </dd>
-          </dl>
-        ))}
-      </div>
-      {result === null && (
-        <div className="cba-settings-error" role="alert">
-          <p>{tr("未能读取配置位置。")}</p>
-          <button
-            type="button"
-            className="cba-settings-secondary"
-            onClick={() => setRetry((attempt) => attempt + 1)}
-          >
-            重新读取
-          </button>
+                    {result === undefined
+                      ? tr("正在读取位置…")
+                      : tr("路径未报告")}
+                  </span>
+                )}
+              </dd>
+            </dl>
+          ))}
         </div>
-      )}
+        {result === null && (
+          <div className="cba-settings-error" role="alert">
+            <p>{tr("未能读取配置位置。")}</p>
+            <button
+              type="button"
+              className="cba-settings-secondary"
+              onClick={() => setRetry((attempt) => attempt + 1)}
+            >
+              {tr("重新读取")}
+            </button>
+          </div>
+        )}
+      </details>
     </section>
   );
 }
@@ -235,7 +247,7 @@ export function SettingsWorkspaces({
                         className="cba-settings-path"
                         data-testid="settings-workspace-path"
                       >
-                        {project.path}
+                        {formatDisplayPath(project.path)}
                       </code>
                       <div className="cba-settings-workspace-actions">
                         <CopyPath
@@ -273,8 +285,6 @@ export function SettingsWorkspaces({
           </div>
         )}
       </section>
-      <ConfigurationSources />
-      <GlobalRulesSettings />
     </>
   );
 }

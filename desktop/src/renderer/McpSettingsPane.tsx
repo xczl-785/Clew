@@ -1319,61 +1319,16 @@ export function McpSettingsPane({
                 ? st("管理此服务的连接配置与可用工具。")
                 : st("连接外部工具和数据源，扩展 Clew 能力。")}
         </p>
-        {(snapshot || sessionId) &&
-          editor?.kind !== "add" &&
-          editor?.kind !== "replace" && (
-            <p
-              data-testid="mcp-runtime-status"
-              data-state={runtimeStatus?.state}
-              role="status"
-            >
-              {describeRuntime(sessionId, runtimeStatus)}
-            </p>
-          )}
-      </header>
-      {!editor && sessionId && (
-        <section
-          className="cba-settings-area"
-          aria-label={st("当前会话 MCP 工具")}
-        >
-          <h3>
-            {t(
-              "当前会话已发布的工具",
-              "Tools published in this session",
-              "目前工作階段已發布的工具",
-            )}
-          </h3>
-          <p>
-            {t(
-              "当前会话可用的 MCP 工具。",
-              "MCP tools available in this session.",
-              "目前工作階段可用的 MCP 工具。",
-            )}
+        {(snapshot || sessionId) && editor?.kind === "details" && (
+          <p
+            data-testid="mcp-runtime-status"
+            data-state={runtimeStatus?.state}
+            role="status"
+          >
+            {describeRuntime(sessionId, runtimeStatus)}
           </p>
-          {runtime?.sessionId !== sessionId ||
-          runtime?.revision !== revision ||
-          runtime?.generation !== runtimeRevision ||
-          runtime.tools === undefined ? (
-            <p role="status">
-              {t(
-                "运行时目录暂不可用。",
-                "Runtime catalog is unavailable.",
-                "執行時目錄暫不可用。",
-              )}
-            </p>
-          ) : runtime.tools.length ? (
-            <ul>
-              {runtime.tools.map((name) => (
-                <li key={name}>
-                  <code>{name}</code>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>{st("当前会话尚未发布 MCP 工具。")}</p>
-          )}
-        </section>
-      )}
+        )}
+      </header>
       {!editor && (
         <section
           className="cba-settings-area cba-mcp-list"
@@ -1381,7 +1336,9 @@ export function McpSettingsPane({
           aria-busy={working || undefined}
         >
           <div className="cba-settings-group-head cba-mcp-list-head">
-            <h3 id="cba-mcp-list-heading">{st("已登记的服务")}</h3>
+            <h3 id="cba-mcp-list-heading">
+              {t("已配置的服务", "Configured servers", "已設定的服務")}
+            </h3>
             <button
               ref={add}
               type="button"
@@ -1406,7 +1363,13 @@ export function McpSettingsPane({
               <p className="cba-mcp-empty">{st("未能载入服务列表。")}</p>
             )}
             {snapshot?.servers.length === 0 && (
-              <p className="cba-mcp-empty">{st("还没有添加 MCP 服务。")}</p>
+              <p className="cba-mcp-empty">
+                {t(
+                  "还没有添加 MCP 服务。点击右上角「添加服务」连接外部工具或数据源。",
+                  "No MCP servers configured yet. Click Add server to connect external tools or data sources.",
+                  "還沒有新增 MCP 服務。點擊右上角「新增服務」以連接外部工具或資料來源。",
+                )}
+              </p>
             )}
             {snapshot?.servers.map((server) => {
               const report = reportFor(server.id);
@@ -1416,8 +1379,29 @@ export function McpSettingsPane({
               const authorization = savedAuthorization(server);
               const attempt =
                 loginAttempt?.id === server.id ? loginAttempt : undefined;
-              const status = report ? checkLabel(report) : st("本页尚未检查");
+              const needsSetup =
+                !server.enabled &&
+                !server.enabledTools.length &&
+                !allowResourceOnly;
               const description = "cba-mcp-status-" + server.id;
+              const summaryParts: string[] = [];
+              if (server.enabled) summaryParts.push(st("已启用"));
+              else if (needsSetup)
+                summaryParts.push(
+                  t(
+                    "需先检查并选择工具",
+                    "Check and select tools to enable",
+                    "需先檢查並選擇工具",
+                  ),
+                );
+              else summaryParts.push(st("已停用"));
+              if (server.enabledTools.length)
+                summaryParts.push(
+                  "" + server.enabledTools.length + st(" 项工具"),
+                );
+              if (server.allowResources) summaryParts.push(st("已允许资源"));
+              if (report && report.status !== "available")
+                summaryParts.push(checkLabel(report));
               return (
                 <div
                   className="cba-mcp-server"
@@ -1425,41 +1409,23 @@ export function McpSettingsPane({
                   key={server.id}
                 >
                   <div className="cba-mcp-server-copy">
-                    <b>{server.id}</b>
-                    <span id={description}>
-                      {transportName(server.transport)} ·{" "}
-                      {server.enabled ? st("已启用") : st("已停用")} · {status}{" "}
-                      ·{" "}
-                      {server.enabledTools.length
-                        ? "" + server.enabledTools.length + st(" 项工具")
-                        : st("未选择工具")}
-                      {server.allowResources && (
-                        <>
-                          {" "}
-                          ·{" "}
-                          {!server.enabled &&
-                          !server.enabledTools.length &&
-                          !allowResourceOnly
-                            ? resources === "notAdvertised"
-                              ? st("已允许资源，但服务未声明")
-                              : st("已允许资源，启用前请检查")
-                            : st("已允许资源")}
-                        </>
-                      )}
+                    <div className="cba-mcp-server-title">
+                      <b>{server.id}</b>
+                      <span className="cba-mcp-pill">
+                        {transportName(server.transport)}
+                      </span>
                       {authorization && (
-                        <>
-                          {" "}
-                          ·{" "}
-                          <span
-                            tabIndex={-1}
-                            role="status"
-                            data-testid={"mcp-oauth-status-" + server.id}
-                          >
-                            {authorizationLabel(authorization, attempt)}
-                          </span>
-                        </>
+                        <span
+                          className="cba-mcp-pill"
+                          tabIndex={-1}
+                          role="status"
+                          data-testid={"mcp-oauth-status-" + server.id}
+                        >
+                          {authorizationLabel(authorization, attempt)}
+                        </span>
                       )}
-                    </span>
+                    </div>
+                    <span id={description}>{summaryParts.join(" · ")}</span>
                   </div>
                   <div className="cba-mcp-controls">
                     {authorization && (
@@ -1470,17 +1436,31 @@ export function McpSettingsPane({
                         working={working}
                       />
                     )}
-                    <button
-                      type="button"
-                      className="cba-mcp-icon-button"
-                      aria-label={st("配置 ") + server.id}
-                      title={st("服务详情")}
-                      data-testid="mcp-details"
-                      disabled={working}
-                      onClick={() => open({ kind: "details", id: server.id })}
-                    >
-                      <Icon n="settings" size={16} />
-                    </button>
+                    {needsSetup ? (
+                      <button
+                        type="button"
+                        className="cba-settings-secondary cba-mcp-setup-btn"
+                        aria-label={st("配置 ") + server.id}
+                        title={st("服务详情")}
+                        data-testid="mcp-details"
+                        disabled={working}
+                        onClick={() => open({ kind: "details", id: server.id })}
+                      >
+                        {t("配置", "Configure", "設定")}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="cba-mcp-icon-button"
+                        aria-label={st("配置 ") + server.id}
+                        title={st("服务详情")}
+                        data-testid="mcp-details"
+                        disabled={working}
+                        onClick={() => open({ kind: "details", id: server.id })}
+                      >
+                        <Icon n="settings" size={16} />
+                      </button>
+                    )}
                     <input
                       className="cba-settings-switch"
                       type="checkbox"
@@ -1489,11 +1469,15 @@ export function McpSettingsPane({
                       aria-describedby={description}
                       data-testid={"mcp-enabled-" + server.id}
                       checked={server.enabled}
-                      disabled={
-                        working ||
-                        (!server.enabled &&
-                          !server.enabledTools.length &&
-                          !allowResourceOnly)
+                      disabled={working || needsSetup}
+                      title={
+                        needsSetup
+                          ? t(
+                              "请先点击「配置」检查服务并选择允许的工具",
+                              "Click Configure to check the server and choose allowed tools first",
+                              "請先點擊「設定」檢查服務並選擇允許的工具",
+                            )
+                          : undefined
                       }
                       onChange={(event) =>
                         write({
@@ -1538,6 +1522,64 @@ export function McpSettingsPane({
               )}
             </div>
           )}
+        </section>
+      )}
+      {!editor && (snapshot || sessionId) && (
+        <section
+          className="cba-settings-area"
+          aria-label={st("当前会话 MCP 工具")}
+        >
+          <details className="cba-settings-advanced cba-mcp-runtime-details">
+            <summary>
+              {t(
+                "当前会话运行状态",
+                "Current session runtime status",
+                "目前工作階段執行狀態",
+              )}
+              {sessionId &&
+              runtime?.sessionId === sessionId &&
+              runtime?.revision === revision &&
+              runtime?.generation === runtimeRevision &&
+              runtime.tools?.length
+                ? ` (${runtime.tools.length})`
+                : ""}
+            </summary>
+            <div className="cba-settings-card cba-mcp-runtime-card">
+              <p
+                data-testid="mcp-runtime-status"
+                data-state={runtimeStatus?.state}
+                role="status"
+              >
+                {describeRuntime(sessionId, runtimeStatus)}
+              </p>
+              {sessionId && (
+                <>
+                  {runtime?.sessionId !== sessionId ||
+                  runtime?.revision !== revision ||
+                  runtime?.generation !== runtimeRevision ||
+                  runtime.tools === undefined ? (
+                    <p role="status">
+                      {t(
+                        "运行时目录暂不可用。",
+                        "Runtime catalog is unavailable.",
+                        "執行時目錄暫不可用。",
+                      )}
+                    </p>
+                  ) : runtime.tools.length ? (
+                    <ul className="cba-mcp-runtime-tools">
+                      {runtime.tools.map((name) => (
+                        <li key={name}>
+                          <code>{name}</code>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p>{st("当前会话尚未发布 MCP 工具。")}</p>
+                  )}
+                </>
+              )}
+            </div>
+          </details>
         </section>
       )}
       {editor?.kind === "add" && (

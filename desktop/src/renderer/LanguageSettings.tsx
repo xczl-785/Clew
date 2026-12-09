@@ -54,39 +54,46 @@ export function LanguageSettings() {
       </div>
       <div className="cba-settings-card cba-settings-group">
         <div className="cba-settings-row">
-          <label htmlFor="settings-language">
-            {t("语言", "Language", "語言")}
-          </label>
-          <select
-            id="settings-language"
-            data-testid="settings-language"
-            className="cba-settings-select"
-            disabled={busy || !language.writable}
-            value={language.preference}
-            onChange={(e) => void change(e.target.value)}
-          >
-            <option value="auto">
-              {t("跟随系统", "Follow system", "跟隨系統")}
-            </option>
-            <option value="zh-Hans">简体中文</option>
-            <option value="zh-Hant">繁體中文</option>
-            <option value="en">English</option>
-          </select>
+          <div className="cba-settings-row-copy">
+            <label
+              className="cba-settings-row-title"
+              htmlFor="settings-language"
+            >
+              {t("语言", "Language", "語言")}
+            </label>
+            <p className="cba-settings-row-description">
+              {t(
+                "切换界面显示语言，不影响对话内容。",
+                "Choose the interface language. Conversations are not translated.",
+                "切換介面顯示語言，不影響對話內容。",
+              )}
+              {language.source === "Environment" &&
+                t(
+                  " 当前由环境变量指定。",
+                  " Currently set by an environment variable.",
+                  " 目前由環境變數指定。",
+                )}
+            </p>
+          </div>
+          <div className="cba-settings-row-control">
+            <select
+              id="settings-language"
+              data-testid="settings-language"
+              className="cba-settings-select"
+              disabled={busy || !language.writable}
+              value={language.preference}
+              onChange={(e) => void change(e.target.value)}
+            >
+              <option value="auto">
+                {t("跟随系统", "Follow system", "跟隨系統")}
+              </option>
+              <option value="zh-Hans">简体中文</option>
+              <option value="zh-Hant">繁體中文</option>
+              <option value="en">English</option>
+            </select>
+          </div>
         </div>
       </div>
-      <p className="cba-settings-footnote">
-        {t(
-          "切换界面显示语言，不影响对话内容与工具输出。",
-          "Choose the interface language. Conversation messages and tool output are not translated.",
-          "切換介面顯示語言，不影響對話內容與工具輸出。",
-        )}
-        {language.source === "Environment" &&
-          t(
-            " 当前由环境变量指定。",
-            " Currently set by an environment variable.",
-            " 目前由環境變數指定。",
-          )}
-      </p>
       {error && (
         <div role="alert" className="cba-settings-error">
           <p>{error}</p>

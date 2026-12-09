@@ -3101,13 +3101,17 @@ function App() {
     settingsRoute?.section === "permissions" ? settingsProject?.id : undefined;
   const closeSettingsBlocked =
     modelExitBlocked || permissionSaving || isAdd || mcpBusy;
-  const openSettings = (origin?: HTMLElement, modelServiceId?: string) => {
+  const openSettings = (
+    origin?: HTMLElement,
+    modelServiceId?: string,
+    section: SettingsSection = "general",
+  ) => {
     if (!hydrated || settingsRoute || dlg) return;
     setWorkspaceOpenProblem("");
     setSettingsRoute({
       projectId: p?.id,
       viewKey: visibleView?.key,
-      section: "models",
+      section: modelServiceId ? "models" : section,
       modelServiceId,
       drawerWasOpen: drawerOpen,
       origin:
@@ -5456,8 +5460,10 @@ function App() {
           workspace.openChanges();
         }}
         openProject={() => void add()}
-        openModelManagement={() => openSettings()}
-        repairModelService={(serviceId) => openSettings(undefined, serviceId)}
+        openModelManagement={() => openSettings(undefined, undefined, "models")}
+        repairModelService={(serviceId) =>
+          openSettings(undefined, serviceId, "models")
+        }
         openComposerProject={() => void add(true)}
         chooseComposerProject={selectComposerProject}
         composerProjects={projects
