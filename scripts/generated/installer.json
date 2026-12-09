@@ -34,7 +34,7 @@
   ],
   "messages": {
     "en": {
-      "installer-platform": "Use scripts/dev-install.sh on macOS/Linux.",
+      "installer-platform": "Use scripts/package-tui.sh on macOS/Linux.",
       "installer-rustc": "rustc failed; install the Rust toolchain first.",
       "installer-target": "Cannot determine the native Rust target.",
       "installer-build": "Build failed; the installed executable was not changed.",
@@ -56,7 +56,7 @@
       "installer-help-windows": "Build and install Clew. -Language selects the installer language; auto follows the system."
     },
     "zh-Hans": {
-      "installer-platform": "macOS/Linux 请使用 scripts/dev-install.sh。",
+      "installer-platform": "macOS/Linux 请使用 scripts/package-tui.sh。",
       "installer-rustc": "rustc 运行失败，请先安装 Rust 工具链。",
       "installer-target": "无法确定本机 Rust 编译目标。",
       "installer-build": "构建失败，已安装的程序未改动。",
@@ -78,7 +78,7 @@
       "installer-help-windows": "构建并安装 Clew。-Language 选择安装器语言，auto 跟随系统。"
     },
     "zh-Hant": {
-      "installer-platform": "macOS/Linux 請使用 scripts/dev-install.sh。",
+      "installer-platform": "macOS/Linux 請使用 scripts/package-tui.sh。",
       "installer-rustc": "rustc 執行失敗，請先安裝 Rust 工具鏈。",
       "installer-target": "無法判定本機 Rust 編譯目標。",
       "installer-build": "建置失敗，已安裝的程式未變更。",

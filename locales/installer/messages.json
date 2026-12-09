@@ -3,9 +3,9 @@
     "context": "Platform guard",
     "args": [],
     "translations": {
-      "en": "Use scripts/dev-install.sh on macOS/Linux.",
-      "zh-Hans": "macOS/Linux 请使用 scripts/dev-install.sh。",
-      "zh-Hant": "macOS/Linux 請使用 scripts/dev-install.sh。"
+      "en": "Use scripts/package-tui.sh on macOS/Linux.",
+      "zh-Hans": "macOS/Linux 请使用 scripts/package-tui.sh。",
+      "zh-Hant": "macOS/Linux 請使用 scripts/package-tui.sh。"
     }
   },
   "installer-rustc": {

@@ -20,7 +20,7 @@
 - `src/i18n/` 保存不可变资源与显式 `LocaleSnapshot`。`Text` 区分原始文字、结构化消息及独立行列表；产品文本在显示边界解析，没有可变全局语言。不要先翻译再把字符串存进历史或状态。
 - `src/application_settings/` 拥有优先级、系统语言、用户偏好和保存后发布。TUI 负责输入路由和布局失效，不拥有持久事实。
 - 模型/用户正文、路径、模型 ID、协议字段、JSON 键及日志代码保持原值。旧模型缓存的原始出处文字保持兼容；新出处附带结构化来源，展示时翻译说明。
-- 安装器词条在 `locales/installer/messages.json`。修改后运行 `python scripts/generate-installer-locales.py`；生成物供 PowerShell/Bash 直接读取，使用者无须 Python、jq 或运行时下载依赖。模板替换不执行参数。
+- 安装语言库与词条在 `scripts/installer-language.*`、`locales/installer/messages.json`。修改后运行 `python scripts/generate-installer-locales.py`；生成物供 PowerShell/Bash 直接读取，模板替换不执行参数。当前 `package-tui.*` / `install.*` 入口不接入该语言库，不提供安装语言开关；不能将语言库测试等同于这些入口已本地化。
 
 加语言：注册 manifest，补全相同 key 的 FTL 和安装词条，重新生成安装资源，运行下列验证。还需按语言审校术语、复数、长参数及窄窗口；RTL 等新排版方向需要独立验证。
 
@@ -28,7 +28,7 @@
 
 `cargo test --all-targets` 覆盖资源格式、嵌套消息、复数、列宽预算、伪本地化、偏好竞争、保存失败和三语布局。`python scripts/test-localization-extension.py` 在临时资源副本中添加第四种语言，并确认缺词、重复、未知 key、错误参数及引用环会被构建拒绝；先运行 Cargo 以生成构建校验器。
 
-安装器回归在 `scripts/tests/installer-language.Tests.ps1`、`installer-language.test.sh` 与既有 dev-install 测试中；`python scripts/generate-installer-locales.py --check` 检查生成物一致性。
+安装语言库回归在 `scripts/tests/installer-language.Tests.ps1`、`installer-language.test.sh` 中；打包与 staging 回归在 `scripts/tests/package-tui.Tests.ps1`、`package-tui.test.sh` 中；`python scripts/generate-installer-locales.py --check` 检查生成物一致性。
 
 Windows 上的系统获取与安装已经验证；Bash 脚本在本机 Bash 环境验证。macOS/Linux 原生系统语言 API、不同终端字体与真实用户语言体验未由这些离线测试代替。模型请求不参与语言切换，不为翻译调用模型。
 

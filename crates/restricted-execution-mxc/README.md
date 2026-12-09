@@ -23,7 +23,7 @@ Clew 内置的 Windows MXC 执行 crate，源码位于 `crates/restricted-execut
 日常安装统一从 **Clew 根目录**执行：
 
 ```powershell
-.\scripts\dev-install.ps1
+.\scripts\package-tui.ps1 -Install
 ```
 
 应用与 helper 共用锁文件，但必须分两次 Cargo 调用。应用依赖使用 `default-features = false`；SDK 与原生转换仅在 helper 的 `helper-backend` feature 下构建。不要用一次 `--workspace --all-features` 构建两个目标，否则 Cargo feature 统一会破坏宿主依赖边界。

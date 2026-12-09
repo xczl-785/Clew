@@ -4,7 +4,7 @@
 
 - **id**: `cli-views`
 - **summary**: 开发构建安装、普通受管界面、按 ID 续接、会话归档与恢复及其他本机维护入口。
-- **entry_points**: `scripts/dev-install.ps1` / `.sh`、`codebase-agent [tui] [--repo <root> | --resume <thread-id>]`、`thread list/archive/restore/create/show/compact`、`config path/restore`、`logs`
+- **entry_points**: `scripts/package-tui.ps1` / `.sh`、`codebase-agent [tui] [--repo <root> | --resume <thread-id>]`、`thread list/archive/restore/create/show/compact`、`config path/restore`、`logs`
 
 早期 `ask` 与 `trace` 已退役；不再提供单次无界面执行或 CLI JSONL Trace 投影。Agent、TraceRecord、RunObserver 和持久化能力继续由界面与测试消费，未来无界面入口按实际需求重新设计。
 
@@ -18,9 +18,9 @@
 
 ### CV-012: Development build installs a standalone executable
 
-日常构建入口为 `scripts/dev-install.ps1` / `scripts/dev-install.sh`，构建成功后安装到用户级根目录的 `bin`；支持独立安装已有产物及debug/release选择。构建失败不安装旧缓存，替换失败保留原安装程序。安装不迁移应用数据，也不改变启动工作区规则；具体命令与PATH处理以 [README主路径](../../README.md#构建并安装日常开发主入口) 为准。普通Cargo测试/检查不触发安装。
+日常交付入口为根目录 `package-clew-tui.cmd` / `.command`：构建 release、打包归档与校验文件后调用本地安装器。底层 `scripts/package-tui.ps1` / `.sh` 默认只打包，显式 `-Install` / `--install` 才安装；支持跳过构建、debug 以及不安装的 stage-only 模式，Desktop sidecar 使用后者。构建失败不安装旧缓存，安装失败向上传播，保留归档供重试。安装不迁移应用数据，也不改变启动工作区规则；安装目录、旧命令遮挡与 PATH 处理以 [README主路径](../../README.md#构建并安装日常开发主入口) 为准。普通 Cargo 测试/检查不触发安装。
 
-**Evidence**: `scripts/dev-install.ps1` / `scripts/dev-install.sh`；`scripts/tests/dev-install.Tests.ps1` / `scripts/tests/dev-install.test.sh` 的隔离安装回归；`tests/cli_views.rs::startup_workspace_uses_process_directory_or_explicit_relative_override` 使用不同进程目录和相对显式目录验证工作区绑定。实际平台验证范围见 [STATUS](../STATUS.md)。
+**Evidence**: `scripts/package-tui.ps1` / `scripts/package-tui.sh`、`scripts/install.ps1` / `scripts/install.sh`；`scripts/tests/package-tui.Tests.ps1` / `scripts/tests/package-tui.test.sh` 的隔离构建替身、staging、归档与安装调用回归（不替代原生构建/安装验证）；`tests/cli_views.rs::startup_workspace_uses_process_directory_or_explicit_relative_override` 使用不同进程目录和相对显式目录验证工作区绑定。实际平台验证范围见 [STATUS](../STATUS.md)。
 
 ### CV-007: Persistent Thread commands preserve lifecycle boundaries
 

@@ -127,12 +127,16 @@ Requires **Rust 1.85+** (`edition = "2024"`) and native C/C++ build tools (MSVC 
 ### Development Install
 
 ```powershell
-# Windows PowerShell (debug by default; pass -Release for optimized build, -SkipBuild to reinstall)
-.\scripts\dev-install.ps1
+# Windows: package a release archive and install/update the local TUI
+.\package-clew-tui.cmd
 
 # macOS / Linux
-bash scripts/dev-install.sh
+bash scripts/package-tui.sh --also-latest-alias --install
 ```
+
+On macOS you can also double-click `package-clew-tui.command`. Archives and `.sha256` files remain in `dist/`. The underlying `scripts/package-tui.ps1` / `scripts/package-tui.sh` only package by default: add `-Install` / `--install` to install, `-SkipBuild` / `--skip-build` to reuse the `target/dev-install` cache, or `-Debug` / `--debug` for debug instead of the default release profile. `-StageDir <dir>` / `--stage-dir <dir>` writes binaries and notices directly into a private directory without packaging, installing or changing PATH; Desktop sidecar uses this mode.
+
+Installation targets `%LOCALAPPDATA%\Clew\bin` on Windows and `~/.clew/bin` on Unix, not Cargo's `bin`. If an older `~/.cargo/bin/clew` takes precedence, adjust PATH or remove the older version. The Unix installer only prints PATH instructions. Close running Windows TUI sessions if replacement fails, then retry with the existing archive. For isolated installation use `scripts/install.ps1 -Archive <zip> -InstallDir <dir> -NoPathUpdate` / `bash scripts/install.sh --archive <tar.gz> --install-dir <dir>`.
 
 ```bash
 # Run TUI directly from source without installing (workspace alias in .cargo/config.toml)
@@ -148,7 +152,7 @@ cd desktop && npm ci && npm run dev
 <br/>
 
 **Local standalone packaging**
-- **TUI archives** (output in `dist/`): run [package-clew-tui.cmd](package-clew-tui.cmd) on Windows or [package-clew-tui.command](package-clew-tui.command) on macOS.
+- **Package and install/update the local TUI** (archives in `dist/`): run [package-clew-tui.cmd](package-clew-tui.cmd) on Windows or [package-clew-tui.command](package-clew-tui.command) on macOS. For packaging only, call `scripts/package-tui.ps1` / `bash scripts/package-tui.sh` directly without the install switch.
 - **Desktop installers** (output in `desktop/release/`): run [package-clew-desktop.cmd](package-clew-desktop.cmd) on Windows or [package-clew-desktop.command](package-clew-desktop.command) on macOS (packaging scripts default to `http://127.0.0.1:7890` for Electron downloads when no proxy env vars are set).
 
 **Checks & cache cleanup**
@@ -172,7 +176,7 @@ Clew/
 │  ├─ restricted-execution-mxc/      # Windows MXC sandbox & helper
 │  └─ restricted-execution-seatbelt/ # macOS Seatbelt sandbox
 ├─ desktop/                          # Clew Desktop (Electron / React)
-├─ scripts/                          # Packaging, install/update & dev-install scripts
+├─ scripts/                          # Packaging, staging & install/update scripts
 ├─ locales/                          # Simplified Chinese / Traditional Chinese / English locales
 ├─ tests/                            # Deterministic integration tests & fixture repos
 └─ docs/                             # Architecture, behavior contracts, capabilities & guides

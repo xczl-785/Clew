@@ -1,9 +1,9 @@
 locale|en|en|Latn|-|true
 locale|zh-Hans|zh|Hans|CN,SG|true
 locale|zh-Hant|zh|Hant|TW,HK,MO|false
-message|en|installer-platform|Use scripts/dev-install.sh on macOS/Linux.
-message|zh-Hans|installer-platform|macOS/Linux 请使用 scripts/dev-install.sh。
-message|zh-Hant|installer-platform|macOS/Linux 請使用 scripts/dev-install.sh。
+message|en|installer-platform|Use scripts/package-tui.sh on macOS/Linux.
+message|zh-Hans|installer-platform|macOS/Linux 请使用 scripts/package-tui.sh。
+message|zh-Hant|installer-platform|macOS/Linux 請使用 scripts/package-tui.sh。
 message|en|installer-rustc|rustc failed; install the Rust toolchain first.
 message|zh-Hans|installer-rustc|rustc 运行失败，请先安装 Rust 工具链。
 message|zh-Hant|installer-rustc|rustc 執行失敗，請先安裝 Rust 工具鏈。

@@ -13,7 +13,7 @@
 | 独立 Rust 模块 | `RestrictedExecutionMxc` 自有 manifest、lock、构建入口；不依赖 Codex 安装或源码目录 |
 | 执行与 helper | `src/execution.rs`、`src/bin/mxc-helper.rs`；显式策略、双路输出、取消、超时、进程树回收 |
 | 应用适配 | Clew `src/restricted_execution.rs`，经已有 Agent/Worker/History 链调用；结果与资源生命周期分别管理 |
-| 部署 | 模块 `scripts/stage.ps1`；应用 `scripts/dev-install.ps1` 同时部署版本化 helper 与许可材料 |
+| 部署 | 模块 `scripts/stage.ps1`；应用 `scripts/package-tui.ps1` 打包版本化 helper 与许可材料，`-Install` 调用本地安装器，`-StageDir` 仅输出私有 staging |
 | 来源与许可 | [SOURCES](SOURCES.md)、[第三方声明](../THIRD_PARTY_NOTICES.md)、`licenses/`；分别记录独立 helper 与应用消费者的依赖闭包 |
 | 复验入口 | [模块 README](../README.md)、[应用接入说明](clew-integration.md)、[完整验证记录](validation-2026-10-28.md) |
 

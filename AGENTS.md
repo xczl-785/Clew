@@ -34,7 +34,7 @@ Clew（Clew）是面向任意本地代码库、长期用于个人本地日常开
 ## 工作与验证方式
 
 - Clew 的修改完成并通过必要验证后，直接提交并推送到当前交付分支，无需逐次确认（有明确暂缓或分支要求时按当次指示执行）。
-- 日常开发交付构建使用 README 的[构建并安装主入口](README.md#构建并安装日常开发主入口)：Windows 为 `scripts/dev-install.ps1`，Unix 为 `bash scripts/dev-install.sh`。普通 Cargo 测试/检查不覆盖本机安装；隔离验证使用独立安装根。
+- 日常开发交付构建使用 README 的[构建并安装主入口](README.md#构建并安装日常开发主入口)：Windows 为 `package-clew-tui.cmd`，macOS 为 `package-clew-tui.command`；底层 `scripts/package-tui.ps1 -Install` / `bash scripts/package-tui.sh --install` 默认构建 release、打包并调用本地归档安装器。普通 Cargo 测试/检查不覆盖本机安装；隔离验证使用 `-StageDir` / `--stage-dir` 或安装器的独立目标目录，不替换日常安装。
 - 行为代码变更应运行相关最小自动化测试并执行 `cargo fmt`；真实模型调用不能作为核心行为的唯一证据。
 - 修改 Rust 公共类型（特别是 `app-server` wire）、桌面共享契约或 Cargo 构建配置时，补跑全目标检查：`cargo check --locked -p clew --all-targets`，以及 `desktop` 下 `npm run typecheck`。改变 wire 行为还需复跑对应 stdio/桌面夹具。
 - 纯文档与 fixture 变更只做静态/链接检查，不为此额外运行 Cargo。

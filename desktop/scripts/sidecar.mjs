@@ -13,17 +13,16 @@ const args = windows
       "-NoProfile",
       "-NonInteractive",
       "-File",
-      path.join(cwd, "scripts", "dev-install.ps1"),
-      "-InstallRoot",
-      dest,
-      "-NoPathUpdate",
-      ...(release ? ["-Release"] : []),
+      path.join(cwd, "scripts", "package-tui.ps1"),
+      "-StageDir",
+      path.join(dest, "bin"),
+      ...(release ? [] : ["-Debug"]),
     ]
   : [
-      path.join(cwd, "scripts", "dev-install.sh"),
-      "--install-root",
-      dest,
-      ...(release ? ["--release"] : []),
+      path.join(cwd, "scripts", "package-tui.sh"),
+      "--stage-dir",
+      path.join(dest, "bin"),
+      ...(release ? [] : ["--debug"]),
     ];
 const result = spawnSync(windows ? "powershell.exe" : "bash", args, {
   cwd,

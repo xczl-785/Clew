@@ -16,7 +16,7 @@
 
 启动前校验、编码、限长及 helper 预检由模块唯一拥有。应用只检查自身超时选项，并按 `StartError` 映射结果：InvalidRequest/HelperUnavailable/NotStarted 完成一次失败并释放容量，Unconfirmed 保持 quarantine。消费者不再理解内部 JSON 上限。
 
-Clew 在 Windows 引用本 workspace 的 `crates/restricted-execution-mxc`，显式 `default-features = false`；不引用 Codex 源码。应用、模块共用根 `Cargo.lock` 和 `target`，不维护第二份模块锁。Windows dev-install 分两次 Cargo 调用构建应用与 helper，只有后者启用 `helper-backend`，全部产物/许可齐备后安装。不要把两次构建合为一次 `--workspace --all-features` 调用：Cargo feature 统一会把 SDK 加入宿主构建，破坏依赖边界。
+Clew 在 Windows 引用本 workspace 的 `crates/restricted-execution-mxc`，显式 `default-features = false`；不引用 Codex 源码。应用、模块共用根 `Cargo.lock` 和 `target`，不维护第二份模块锁。Windows `scripts/package-tui.ps1` 分两次 Cargo 调用构建应用与 helper，只有后者启用 `helper-backend`，全部产物/许可齐备后 staging，再打包或显式安装。不要把两次构建合为一次 `--workspace --all-features` 调用：Cargo feature 统一会把 SDK 加入宿主构建，破坏依赖边界。
 
 helper 位于应用可执行文件旁 `mxc/0.1.0/mxc-helper.exe`，附带许可、来源和两套依赖库存。定位只按 `current_exe`，不搜索 PATH、cwd 或源码树。helper 缺失明确失败。共享锁文件保存统一解析结果，但应用与 helper 的实际依赖闭包仍不同，见 `licenses/consumer-DEPENDENCIES.md` 和 `licenses/DEPENDENCIES.md`。
 
@@ -38,7 +38,7 @@ cargo test --locked --offline --test restricted_execution_mxc -- --ignored --tes
 
 测试经过真实 Agent、Worker、MXC、History 链路，检查参数环境、exit 1、运行超时与清理、一次 Call/Output。确定性替身另检验未确认清理仍占容量、Exclusive 拒绝、取消及时返回和迟到结果隔离。
 
-安装验证使用 `scripts/dev-install.ps1 -InstallRoot <隔离目录> -NoPathUpdate`。将编译出的 integration-test exe 复制到该安装的 bin，设置测试开关 `MXC_TEST_USE_INSTALLED=1` 后，从其他 cwd 运行同一具名测试，可核对真实安装位置解析；该开关不进入生产适配。
+隔离验证可使用 `scripts/package-tui.ps1 -StageDir <隔离目录>/bin`；若要验证归档安装，先打包，再调用 `scripts/install.ps1 -Archive <zip> -InstallDir <隔离目录>/bin -NoPathUpdate`。将编译出的 integration-test exe 复制到该 bin，设置测试开关 `MXC_TEST_USE_INSTALLED=1` 后，从其他 cwd 运行同一具名测试，可核对真实安装位置解析；该开关不进入生产适配。
 
 ## 收口边界
 

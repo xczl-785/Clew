@@ -40,7 +40,8 @@ cargo test --locked -p restricted-execution-seatbelt
 Pure request/policy tests do not establish OS enforcement. Mac-native fixture tests run only on macOS,
 using new temporary directories and controlled processes. A failing sandbox launch is a failed test,
 not an ignored success or permission to retry without sandboxing. Application installation remains
-owned by `scripts/dev-install.sh`; `.sbpl` assets are embedded at compile time.
+owned by `scripts/package-tui.sh` (staging/packaging) and `scripts/install.sh`
+(explicit installation); `.sbpl` assets are embedded at compile time.
 
 Current progress and remaining decisions belong to [Clew STATUS](../../docs/STATUS.md).
 The extraction and platform-validation record is retained in

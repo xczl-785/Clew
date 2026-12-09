@@ -127,12 +127,16 @@ clew
 ### 构建并安装（日常开发主入口）
 
 ```powershell
-# Windows PowerShell（默认 debug；加 -Release 构建优化版，-SkipBuild 仅重装已有产物）
-.\scripts\dev-install.ps1
+# Windows：打包 release 归档并安装/更新本机 TUI
+.\package-clew-tui.cmd
 
 # macOS / Linux
-bash scripts/dev-install.sh
+bash scripts/package-tui.sh --also-latest-alias --install
 ```
+
+macOS 也可双击根目录的 `package-clew-tui.command`。归档与 `.sha256` 保留在 `dist/`。底层脚本默认只打包：Windows 为 `scripts/package-tui.ps1`，Unix 为 `scripts/package-tui.sh`；加 `-Install` / `--install` 才安装，加 `-SkipBuild` / `--skip-build` 复用 `target/dev-install` 缓存，加 `-Debug` / `--debug` 选择 debug（默认 release）。`-StageDir <dir>` / `--stage-dir <dir>` 只将二进制与 notices 直接放入指定目录，不打包、不安装、不改 PATH；Desktop sidecar 使用此模式。
+
+安装目标为 Windows `%LOCALAPPDATA%\Clew\bin` / Unix `~/.clew/bin`，不再写入 Cargo 的 `bin`。若旧的 `~/.cargo/bin/clew` 优先命中，需调整 PATH 或移除旧版本；Unix 安装器只打印 PATH 配置建议。Windows 替换失败时请关闭正在运行的 TUI，再用已有归档重试。隔离安装可单独调用 `scripts/install.ps1 -Archive <zip> -InstallDir <dir> -NoPathUpdate` / `bash scripts/install.sh --archive <tar.gz> --install-dir <dir>`。
 
 ```bash
 # 不安装，直接从源码运行 TUI（使用 .cargo/config.toml 中定义的 workspace alias）
@@ -148,7 +152,7 @@ cd desktop && npm ci && npm run dev
 <br/>
 
 **本地打包独立产物**
-- **TUI 压缩包**（输出至 `dist/`）：Windows 运行 [package-clew-tui.cmd](package-clew-tui.cmd) / macOS 运行 [package-clew-tui.command](package-clew-tui.command)
+- **TUI 打包并安装/更新本机版本**（归档输出至 `dist/`）：Windows 运行 [package-clew-tui.cmd](package-clew-tui.cmd) / macOS 运行 [package-clew-tui.command](package-clew-tui.command)。仅打包请直接调用 `scripts/package-tui.ps1` / `bash scripts/package-tui.sh`，不要传安装开关。
 - **Desktop 安装包**（输出至 `desktop/release/`）：Windows 运行 [package-clew-desktop.cmd](package-clew-desktop.cmd) / macOS 运行 [package-clew-desktop.command](package-clew-desktop.command)（打包脚本未检测到代理变量时默认使用 `http://127.0.0.1:7890` 下载 Electron）
 
 **常用验证与缓存清理**

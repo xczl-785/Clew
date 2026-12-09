@@ -104,7 +104,7 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8081/health'
 使用`--profile`选择模型，在既有模型/配置页查看所选信息，`/models`空闲时切换。使用项目目录的PowerShell，退出旧程序后通过日常入口构建并安装：
 
 ```powershell
-.\scripts\dev-install.ps1
+.\scripts\package-tui.ps1 -Install
 ```
 
 如果本次需要保留日常安装版本、只测试隔离产物，可单独构建（不安装），并在下文将$manualExe改为隔离exe的绝对路径：
