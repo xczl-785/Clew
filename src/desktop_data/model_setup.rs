@@ -6,7 +6,7 @@ use super::{
     config_store, credential_statuses, json, view_profiles,
 };
 use crate::{
-    app_config::{AppConfig, Authentication, BudgetMode},
+    app_config::{AppConfig, Authentication, BudgetMode, ImageInputPolicy},
     credentials::{CredentialStore, SystemCredentials},
     model_management::{
         Command, DEFAULT_CONTEXT_TOKENS, DEFAULT_OUTPUT_TOKENS, ManagementErrorKind,
@@ -37,6 +37,8 @@ pub(super) struct Draft {
     reasoning_levels: Option<Vec<String>>,
     context_window_tokens: Option<u64>,
     max_output_tokens: Option<u64>,
+    #[serde(default)]
+    image_input: ImageInputPolicy,
     #[serde(default)]
     make_default: bool,
     #[serde(default)]
@@ -556,6 +558,7 @@ fn configure_profile(
         old.is_none_or(|old| old.model != model || old.protocol != draft.protocol.label());
     profile.model = model;
     profile.protocol = draft.protocol.label().to_owned();
+    profile.image_input = draft.image_input;
     if service.backend.is_custom() && matches!(draft.protocol, Protocol::Responses) {
         if let Some(levels) = &draft.reasoning_levels {
             profile.responses_reasoning_levels = levels.clone();
@@ -1081,6 +1084,133 @@ pub(super) async fn probe(
 #[cfg(test)]
 mod intake_tests {
     use super::*;
+
+    #[test]
+    fn image_input_reads_saves_and_defaults_for_legacy_drafts() {
+        use crate::app_config::ImageInputPolicy;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = LocalDataRoot::new(temp.path());
+        let store = config_store(&root, None).unwrap();
+        let mut state = inspect(&root, None).unwrap();
+        let mut draft = json!({
+            "backend": "custom", "baseUrl": "https://example.com/v1/",
+            "model": "gemini 4 neon", "protocol": "responses", "auth": {"kind": "none"}
+        });
+        for policy in [
+            None,
+            Some("enabled"),
+            Some("disabled"),
+            Some("auto"),
+            Some("enabled"),
+            None,
+        ] {
+            if let Some(policy) = policy {
+                draft["imageInput"] = json!(policy);
+            } else {
+                draft.as_object_mut().unwrap().remove("imageInput");
+            }
+            state = save(
+                &root,
+                None,
+                state["version"].as_str().unwrap(),
+                serde_json::from_value(draft.clone()).unwrap(),
+            )
+            .unwrap();
+            let id = state["savedProfileId"].as_str().unwrap().to_owned();
+            let expected = policy.unwrap_or("auto");
+            let loaded = inspect(&root, None).unwrap();
+            let profile = loaded["profiles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|profile| profile["id"] == id)
+                .unwrap();
+            assert_eq!(profile["imageInput"], expected);
+            let persisted = read(&store).unwrap();
+            assert_eq!(
+                persisted.document.as_ref().unwrap().models.profiles[&id].image_input,
+                serde_json::from_value::<ImageInputPolicy>(json!(expected)).unwrap()
+            );
+            draft["profileId"] = json!(id);
+        }
+    }
+
+    #[test]
+    fn image_input_sdk_override_preserves_service_and_model_settings() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = LocalDataRoot::new(temp.path());
+        let store = config_store(&root, None).unwrap();
+        let initial = inspect(&root, None).unwrap();
+        let created = save(
+            &root,
+            None,
+            initial["version"].as_str().unwrap(),
+            serde_json::from_value(json!({
+                "backend": "gemini_developer", "model": "gemini-4-neon",
+                "displayName": "gemini 4 neon",
+                "protocol": "gemini_generate_content",
+                "auth": {"kind": "environment", "variable": "CLEW_FIXTURE_GEMINI_KEY"}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let before = read(&store).unwrap().document.unwrap();
+        let id = created["savedProfileId"].as_str().unwrap();
+        let service_id = created["savedServiceId"].as_str().unwrap();
+        let saved = save(
+            &root,
+            None,
+            created["version"].as_str().unwrap(),
+            serde_json::from_value(json!({
+                "profileId": id, "serviceId": service_id, "model": "gemini-4-neon",
+                "protocol": "gemini_generate_content", "auth": {"kind": "keep"},
+                "imageInput": "enabled"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved["profiles"][0]["imageInput"], "enabled");
+        let after = read(&store).unwrap().document.unwrap();
+        assert!(before.models.services == after.models.services);
+        let mut expected = before.models.profiles[id].clone();
+        expected.image_input = ImageInputPolicy::Enabled;
+        assert!(after.models.profiles[id] == expected);
+    }
+
+    #[test]
+    fn image_input_legacy_config_reads_as_auto_and_invalid_policy_is_rejected() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = LocalDataRoot::new(temp.path());
+        let store = config_store(&root, None).unwrap();
+        let mut document: Value =
+            serde_json::from_str(include_str!("../../config.example.json")).unwrap();
+        for profile in document["models"]["profiles"]
+            .as_object_mut()
+            .unwrap()
+            .values_mut()
+        {
+            profile.as_object_mut().unwrap().remove("image_input");
+        }
+        std::fs::write(store.path(), serde_json::to_vec(&document).unwrap()).unwrap();
+        let loaded = inspect(&root, None).unwrap();
+        assert!(
+            loaded["profiles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|profile| profile["imageInput"] == "auto")
+        );
+        for invalid in [json!("on"), json!(true), json!(1)] {
+            assert!(
+                serde_json::from_value::<Draft>(json!({
+                    "model": "test", "protocol": "responses", "auth": {"kind": "none"},
+                    "imageInput": invalid
+                }))
+                .is_err()
+            );
+        }
+    }
 
     #[tokio::test]
     async fn local_account_detach_does_not_depend_on_provider_or_remove_a_sibling_binding() {

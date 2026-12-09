@@ -97,6 +97,33 @@ test("model setup draft validates every field; raw secrets, paths and confirmati
   );
 });
 
+test("image input policies survive draft validation and the settings bridge", async () => {
+  for (const imageInput of ["auto", "enabled", "disabled"]) {
+    assert.equal(
+      validateModelSetupDraft({ ...draft, imageInput }).imageInput,
+      imageInput,
+    );
+    const f = fixture({
+      query: async () => ({ ...state, profiles: [{ ...profile, imageInput }] }),
+    });
+    const result = await f.handlers.modelSettings(undefined);
+    assert.equal(result.profiles[0].imageInput, imageInput);
+    const saving = fixture();
+    await saving.handlers.saveModelSetup(undefined, "v1", {
+      ...draft,
+      imageInput,
+    });
+    assert.equal(saving.operations.at(-1)[0].draft.imageInput, imageInput);
+  }
+  assert.equal(validateModelSetupDraft(draft).imageInput, undefined);
+  for (const imageInput of ["on", "", true, 1, null]) {
+    assert.throws(
+      () => validateModelSetupDraft({ ...draft, imageInput }),
+      /invalid_model_setup/,
+    );
+  }
+});
+
 test("connection destinations accept HTTPS and only two HTTP loopback literals", () => {
   assert.equal(
     checkedModelEndpoint("https://trusted.example:8043/v1").origin,

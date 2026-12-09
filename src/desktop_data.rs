@@ -1747,6 +1747,7 @@ fn view_profiles(
                 "reasoningChoices": choices, "reasoningSource": reasoning_source,
                 "protocol": p.protocol, "credentialStatus": credentials[p.service.as_str()],
                 "contextWindowTokens":p.context_window_tokens,"maxOutputTokens":p.max_output_tokens,
+                "imageInput":p.image_input,
                 "contextMode":p.context_mode,"compactThresholdMode":p.compact_threshold_mode,
             })
         })

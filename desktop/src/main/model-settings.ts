@@ -60,6 +60,11 @@ export function validateModelSetupDraft(raw: unknown): ModelSetupDraft {
       continue;
     }
     switch (key) {
+      case "imageInput":
+        if (value !== "auto" && value !== "enabled" && value !== "disabled")
+          throw Error("invalid_model_setup");
+        result.imageInput = value;
+        break;
       case "protocol":
         if (
           value !== "chat_completions" &&
@@ -326,6 +331,7 @@ export function checkedSetup(raw: unknown): ModelSetup {
       "compactThresholdMode",
       "contextWindowTokens",
       "maxOutputTokens",
+      "imageInput",
       "visible",
     ]),
     reasoning: object(row.reasoning)

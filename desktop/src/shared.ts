@@ -236,6 +236,7 @@ export type ModelSetup = Omit<Settings, "profiles"> & {
     catalogModels?: { id: string; label: string }[];
   }[];
   profiles: (Settings["profiles"][number] & {
+    imageInput?: "auto" | "enabled" | "disabled";
     visible: boolean;
     contextWindowTokens: number;
     maxOutputTokens: number;
@@ -261,6 +262,7 @@ export type ModelSetupDraft = {
   reasoningLevels?: string[];
   contextWindowTokens?: number;
   maxOutputTokens?: number;
+  imageInput?: "auto" | "enabled" | "disabled";
   makeDefault?: boolean;
 };
 export type SavedModelSetup = ModelSetup & { savedProfileId: string };

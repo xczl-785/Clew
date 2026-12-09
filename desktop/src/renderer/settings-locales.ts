@@ -1,6 +1,10 @@
 // Authored settings UI only. Never translate provider data, names, paths or diagnostics.
 import { translate } from "./i18n";
 export const settingsCatalog: Record<string, [string, string]> = {
+  图片输入: ["Image input", "圖片輸入"],
+  自动: ["Auto", "自動"],
+  开启: ["Enabled", "開啟"],
+  关闭: ["Disabled", "關閉"],
   "使用 Google Cloud Console 中绑定服务账号的 API Key。": [
     "Use a Google Cloud Console API key bound to a service account.",
     "使用 Google Cloud Console 中綁定服務帳號的 API Key。",

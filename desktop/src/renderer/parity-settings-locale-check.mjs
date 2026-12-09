@@ -92,6 +92,7 @@ try {
           credentialStatus: "not_required",
           contextWindowTokens: 65536,
           maxOutputTokens: 4096,
+          imageInput: "enabled",
           contextMode: "manual",
           compactThresholdMode: "manual",
           protocol: "responses",
@@ -172,6 +173,17 @@ try {
   await page
     .getByRole("button", { name: /Use automatic budget.*中文模型/ })
     .waitFor();
+  await page.getByRole("button", { name: /Edit model.*中文模型/ }).click();
+  const profileDialog = page.getByRole("dialog", {
+    name: "Edit model",
+    exact: true,
+  });
+  assert.equal(
+    await profileDialog.getByLabel(/^Image input/).inputValue(),
+    "enabled",
+  );
+  await profileDialog.getByLabel(/^Image input/).selectOption("disabled");
+  await page.keyboard.press("Escape");
   await page
     .getByRole("group", { name: "Models and services" })
     .getByRole("button", { name: "Services", exact: true })
@@ -183,6 +195,15 @@ try {
   const dialog = page.getByRole("dialog", { name: "Add custom service" });
   await dialog.waitFor();
   await dialog.getByLabel("Name", { exact: true }).fill("用户原始名称");
+  await dialog.getByTestId("model-setup-model-id").fill("gemini 4 neon");
+  const imageInput = dialog.getByLabel(/^Image input/);
+  assert.equal(await imageInput.inputValue(), "auto");
+  assert.deepEqual(await imageInput.locator("option").allTextContents(), [
+    "Auto",
+    "Enabled",
+    "Disabled",
+  ]);
+  await imageInput.selectOption("enabled");
   await dialog.getByTestId("model-setup-protocol").waitFor();
   assert.match(
     await dialog.getByTestId("model-setup-protocol").locator("..").innerText(),
@@ -200,6 +221,27 @@ try {
   await page.evaluate(() => window.setTestLanguage("zh-Hant"));
   const traditional = page.getByRole("dialog", { name: "新增自訂服務" });
   await traditional.waitFor();
+  assert.equal(
+    await traditional.getByLabel(/^圖片輸入/).inputValue(),
+    "enabled",
+  );
+  assert.deepEqual(
+    await traditional
+      .getByLabel(/^圖片輸入/)
+      .locator("option")
+      .allTextContents(),
+    ["自動", "開啟", "關閉"],
+  );
+  await page.evaluate(() => window.setTestLanguage("zh-Hans"));
+  const simplified = page.getByRole("dialog", { name: "添加自定义服务" });
+  assert.deepEqual(
+    await simplified
+      .getByLabel(/^图片输入/)
+      .locator("option")
+      .allTextContents(),
+    ["自动", "开启", "关闭"],
+  );
+  await page.evaluate(() => window.setTestLanguage("zh-Hant"));
   assert.equal(
     await traditional.getByLabel("名稱", { exact: true }).inputValue(),
     "用户原始名称",
@@ -219,6 +261,10 @@ try {
     false,
   );
   await snap("settings-hant-custom-narrow");
+  assert.deepEqual(errors, []);
+  console.log(
+    "Model image input: SDK edit, Auto default, three policies and EN/zh-Hans/zh-Hant copy passed.",
+  );
   await page.setViewportSize({ width: 1264, height: 860 });
   await page.keyboard.press("Escape");
   await page.evaluate(() => {

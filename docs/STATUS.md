@@ -21,6 +21,12 @@
 | 右侧工作区、浏览器与桌面结构 | `66064af` 项目行新对话与拖动扩大；`0be23d0` / `d1ae1cd` / `9d61082` 的 Canvas 截图资格、range/select 及有界滚轮，`546754a` 的截图夹具修正已合。桌面目录、输入持久化/投递和视口责任拆分见[桌面架构](architecture/desktop.md)。 | 截图已产生、已展示、已送达模型是不同事实；不承诺任意页面/控件。Mac 既有隔离证据不替代 Windows 焦点、窗口与真实视觉任务验收。 |
 | 仓库产品化、更名与独立 TUI/Desktop 打包 | 已压扁仓库并归档移除 `PermissionSandboxLab`（tag `archive/permission-sandbox-lab`），全量更名为 `Clew` / `Clew Desktop`（数据根 `~/.clew`）；新增独立 TUI 打包（`scripts/package-tui.ps1`/`.sh`）、用户安装/更新脚本（`scripts/install.ps1`/`.sh`）及 `.github/workflows/release-tui.yml`，Windows 本机打包、首次安装与重复更新实测通过。 | macOS Actions 实跑与 GitHub 仓库更名公开后的在线 `install.ps1`/`install.sh` 实测待验；新名 Clew Desktop 安装向导待验。 |
 
+## 本地切片：Desktop 图片输入覆写
+
+- 切片 2 已实现：模型设置读写 `imageInput`、Custom 创建及模型编辑表单三态选择器、非账号型 SDK 编辑入口；能力与证据见[模型服务 MS-008](capabilities/model-services.md#ms-008-provider配置与后台目录补全)。按本次用户要求未提交、未推送。
+- 必要验证通过：`cargo fmt`、`cargo test --locked -p clew --bin clew model_setup`（5 项）、`cargo check --locked -p clew --all-targets`、Desktop typecheck/build；图片字段的主进程定向测试通过。Rust 检查仍有非本片的 unused/dead-code 告警。
+- 附加检查未全绿：主进程完整模型设置测试 9/10，通过图片字段用例，但账号断开确认文案断言不符；设置界面组件脚本通过 SDK 回填、新建默认和简/繁/英图片选项断言，之后在无关 MCP 隐藏元素等待处失败。未修改这两处范围外逻辑；未进行真实供应商调用或原生 Electron 人工验收。
+
 ## 接下来从哪里继续
 
 - 用户体验反馈：按上表对应能力复现，再补最小定向验证；本文件不要求重新遍历已验证全部场景。

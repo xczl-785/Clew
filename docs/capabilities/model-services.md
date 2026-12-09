@@ -94,7 +94,9 @@ Custom Responses与OpenAI Responses一样默认在请求体发送根ThreadId的`
 
 模型管理视图按服务解析可用性和目录认证作用域，同次构建复用结果；模型能力直接从已接受的profile和目录资料派生，不逐模型重新序列化/解析完整配置。复用仅限单次视图，不跨刷新缓存密钥。SIWC周期账号列举在资料不变时不触发全局视图重建，也不显示后台加载跳变；显式刷新和真实状态/用量提示变化仍更新界面。离线回归覆盖5/140/500模型的每服务凭据读取次数及账号不变/变更/失败路径。
 
-旧高级目录/参数向导移除，高级参数通过配置文件设置。默认值不冒充服务实际容量。
+旧高级目录/参数向导移除，其余高级参数通过配置文件设置。Desktop 的 Custom 新建模型表单及模型编辑表单提供「图片输入」选择器；非账号型 SDK 模型也可进入编辑，三态覆写及默认兼容规则见[模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md#配置和选择)。默认值不冒充服务实际容量。
+
+证据：`src/desktop_data/model_setup.rs` — `image_input_reads_saves_and_defaults_for_legacy_drafts`、`image_input_sdk_override_preserves_service_and_model_settings`、`image_input_legacy_config_reads_as_auto_and_invalid_policy_is_rejected`；`desktop/test/model-settings.test.mjs` — `image input policies survive draft validation and the settings bridge`；`desktop/src/renderer/ModelManagement.tsx` — `CustomServiceDialog`、`ModelProfileDialog`。
 
 证据：Provider 保存与目录补缺。
 

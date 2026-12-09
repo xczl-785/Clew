@@ -575,6 +575,8 @@ function CustomServiceDialog({
   const [levels, setLevels] = useState<string[]>([]),
     [context, setContext] = useState(""),
     [output, setOutput] = useState("");
+  const [imageInput, setImageInput] =
+    useState<NonNullable<ModelSetupDraft["imageInput"]>>("auto");
   const [keyReady, setKeyReady] = useState(false),
     [feedback, setFeedback] = useState<Notice>();
   const [conflict, setConflict] = useState(false);
@@ -601,6 +603,7 @@ function CustomServiceDialog({
       ? { reasoningDialect: dialect }
       : {}),
     reasoningLevels: levels,
+    imageInput,
     ...(context ? { contextWindowTokens: Number(context) } : {}),
     ...(output ? { maxOutputTokens: Number(output) } : {}),
     makeDefault: false,
@@ -786,6 +789,19 @@ function CustomServiceDialog({
                   ))}
                 </fieldset>
                 <div className="model-form-grid">
+                  <label className="model-field">
+                    {st("图片输入")}
+                    <select
+                      value={imageInput}
+                      onChange={(e) =>
+                        setImageInput(e.target.value as typeof imageInput)
+                      }
+                    >
+                      <option value="auto">{st("自动")}</option>
+                      <option value="enabled">{st("开启")}</option>
+                      <option value="disabled">{st("关闭")}</option>
+                    </select>
+                  </label>
                   <label className="model-field">
                     {st("上下文窗口（tokens，可选）")}
                     <input
@@ -1003,6 +1019,9 @@ function ModelProfileDialog({
   const [output, setOutput] = useState(
     profile?.maxOutputTokens?.toString() ?? "",
   );
+  const [imageInput, setImageInput] = useState<
+    NonNullable<ModelSetupDraft["imageInput"]>
+  >(profile?.imageInput ?? "auto");
   const [makeDefault, setMakeDefault] = useState(
     !!profile && profile.id === snapshot.defaultProfile,
   );
@@ -1051,6 +1070,7 @@ function ModelProfileDialog({
                 protocol,
                 auth: { kind: "keep" },
                 makeDefault,
+                imageInput,
                 ...(context ? { contextWindowTokens: Number(context) } : {}),
                 ...(output ? { maxOutputTokens: Number(output) } : {}),
                 ...(levelsEdited &&
@@ -1138,6 +1158,19 @@ function ModelProfileDialog({
               </fieldset>
             ) : null}
             <div className="model-form-grid">
+              <label className="model-field">
+                {st("图片输入")}
+                <select
+                  value={imageInput}
+                  onChange={(e) =>
+                    setImageInput(e.target.value as typeof imageInput)
+                  }
+                >
+                  <option value="auto">{st("自动")}</option>
+                  <option value="enabled">{st("开启")}</option>
+                  <option value="disabled">{st("关闭")}</option>
+                </select>
+              </label>
               <label className="model-field">
                 {st("上下文窗口（tokens，可选）")}
                 <input
@@ -1408,7 +1441,7 @@ function ModelVisibilityGroup({
                       </button>
                     )}
 
-                    {isCustom ? (
+                    {service.authKind !== "account" ? (
                       <>
                         <button
                           type="button"
@@ -1419,7 +1452,7 @@ function ModelVisibilityGroup({
                         >
                           {st("编辑")}
                         </button>
-                        {service.probeAvailable ? (
+                        {isCustom && service.probeAvailable ? (
                           <button
                             type="button"
                             className="plain"
