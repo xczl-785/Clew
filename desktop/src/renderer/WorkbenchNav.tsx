@@ -12,7 +12,7 @@ import { Dialog, Icon } from "./parts";
 import "./nav-polish.css";
 
 export type ThreadAction =
-  "rename" | "favorite" | "archive" | "restore" | "fork" | "fork-history";
+  "rename" | "favorite" | "archive" | "restore" | "fork";
 type ProjectAction = "open" | "refresh" | "remove";
 export type NavThread = {
   key: string;
@@ -268,7 +268,6 @@ function ThreadMenu({
           label: "分叉会话",
           mark: <Icon n="branch" size={15} />,
         },
-        { action: "fork-history", label: "从历史轮分叉…", mark: "↳" },
         {
           action: "favorite",
           label: favorite ? tr("取消收藏") : tr("收藏会话"),

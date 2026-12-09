@@ -4834,13 +4834,8 @@ function App() {
       void archiveAction(pid, id, action === "archive");
       return;
     }
-    if (action === "fork" || action === "fork-history") {
-      beginConversationFork(
-        pid,
-        id,
-        name,
-        action === "fork" ? "latest" : "history",
-      );
+    if (action === "fork") {
+      beginConversationFork(pid, id, name, "latest");
       return;
     }
     if (action === "rename") {
