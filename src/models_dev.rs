@@ -92,6 +92,8 @@ pub(crate) struct ModelsDevModel {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
     pub text_input: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_input: Option<clew::ImageInputFormats>,
     pub text_output: Option<bool>,
     pub tools: Option<bool>,
     pub reasoning: ReasoningCapability,
@@ -358,6 +360,9 @@ fn parse_v2_model(key: &str, value: &Value) -> Option<ModelsDevModel> {
         name,
         status,
         text_input,
+        image_input: value
+            .pointer("/modalities/input")
+            .map(clew::ImageInputFormats::from_modalities),
         text_output,
         tools,
         reasoning,
@@ -547,6 +552,62 @@ pub(crate) fn publish_reference(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn image_modalities_preserve_negative_missing_and_legacy_cached_facts() {
+        for (modalities, expected) in [
+            (
+                json!({"input":["image","text"]}),
+                Some(clew::ImageInputFormats {
+                    png: true,
+                    jpeg: true,
+                }),
+            ),
+            (
+                json!({"input":["image/png"]}),
+                Some(clew::ImageInputFormats {
+                    png: true,
+                    jpeg: false,
+                }),
+            ),
+            (
+                json!({"input":["text"]}),
+                Some(clew::ImageInputFormats::default()),
+            ),
+            (
+                json!({"input":["image", 3]}),
+                Some(clew::ImageInputFormats::default()),
+            ),
+            (json!({}), None),
+        ] {
+            assert_eq!(
+                parse_v2_model("fixture", &json!({"modalities":modalities}))
+                    .unwrap()
+                    .image_input,
+                expected
+            );
+        }
+        let legacy = json!({"id":"fixture","name":"fixture","text_input":true,"text_output":true,"tools":true,"reasoning": {"supported":null}});
+        assert_eq!(
+            serde_json::from_value::<ModelsDevModel>(legacy)
+                .unwrap()
+                .image_input,
+            None
+        );
+        for (backend, id) in [
+            (ServiceBackend::OpenaiSdk, "gpt-4.1"),
+            (ServiceBackend::GeminiDeveloper, "gemini-2.5-flash"),
+            (ServiceBackend::GlmSdk, "glm-4.5v"),
+        ] {
+            assert_eq!(
+                lookup_from(None, backend, id).unwrap().0.image_input,
+                Some(clew::ImageInputFormats {
+                    png: true,
+                    jpeg: true
+                })
+            );
+        }
+    }
 
     #[test]
     fn model_reference_publication_is_scoped_atomic_and_rejects_late_replacement() {
@@ -757,6 +818,10 @@ mod tests {
                 8192,
             )
             .unwrap()
+            .with_image_input(Some(clew::ImageInputFormats {
+                png: true,
+                jpeg: true,
+            }))
             .with_thinking(Some(expected))
             .unwrap();
             assert_eq!(actual, ProductionModelConfig::Gemini(desired));

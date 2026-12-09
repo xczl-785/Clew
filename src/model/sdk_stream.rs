@@ -59,16 +59,7 @@ pub(super) fn estimate_request_tokens(
     // Each ≤2048² prepared user image gets a conservative pixel reserve, not Base64 tokens.
     // This is admission accounting, never reported usage or a billing estimate.
     let user_image_tokens = if supports_user_images(config, provider) {
-        request
-            .projected_user_images()
-            .map(|image| {
-                let reference = image.reference();
-                u64::from(reference.width)
-                    .saturating_mul(u64::from(reference.height))
-                    .div_ceil(1024 * 1024)
-                    .saturating_mul(8192)
-            })
-            .sum::<u64>()
+        super::image_capabilities::user_image_tokens(request)
     } else {
         0
     };
@@ -103,12 +94,13 @@ fn request_body_with_images(
         parsed_name
     };
     let mut body = match config.protocol {
-        ModelProtocol::ChatCompletions => super::chat_wire::request_body(
+        ModelProtocol::ChatCompletions => super::chat_wire::request_body_with_images(
             request,
             wire_name,
             config.max_output_tokens,
             &json!({}),
             &config.reasoning,
+            include_user_images,
         )?,
         ModelProtocol::Responses => super::responses::fixed_request_body(
             request,
@@ -187,7 +179,19 @@ pub(super) fn has_mcp_images(body: &Value) -> bool {
 }
 
 pub(super) fn has_images(body: &Value) -> bool {
-    has_mcp_images(body)
+    body["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|entry| {
+            entry["role"] == "user"
+                && entry["content"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|part| part["type"] == "image_url")
+        })
+        || has_mcp_images(body)
         || body["input"].as_array().into_iter().flatten().any(|entry| {
             entry["role"] == "user"
                 && entry["content"]

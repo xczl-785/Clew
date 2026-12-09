@@ -25,6 +25,10 @@ enum GeminiProviderAuth {
 }
 
 impl GeminiProviderConfig {
+    pub fn with_image_input(mut self, input: Option<super::ImageInputFormats>) -> Self {
+        self.wire.image_input = input;
+        self
+    }
     pub fn developer(
         service_id: impl AsRef<str>,
         model: impl AsRef<str>,
@@ -96,6 +100,7 @@ impl GeminiProviderConfig {
                 &key,
             ),
             thinking: None,
+            image_input: None,
         };
         wire.validate()
             .map_err(|_| "invalid Gemini model or request settings")?;
@@ -148,6 +153,7 @@ impl GeminiProviderConfig {
                 credentials.credential_scope(),
             ),
             thinking: None,
+            image_input: None,
         };
         wire.validate()
             .map_err(|_| "invalid Vertex model or request settings")?;

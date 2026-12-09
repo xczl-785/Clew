@@ -10,6 +10,7 @@ use super::{
     ModelAuth, ModelError, ModelErrorKind, ModelErrorReason, ModelRequest, ModelSample, TokenUsage,
 };
 
+#[cfg(test)]
 pub(super) fn request_body(
     request: &ModelRequest,
     model: &str,
@@ -63,7 +64,14 @@ pub(super) fn configured_request_body(
     config: &super::ConfiguredModelConfig,
     model: &str,
 ) -> Result<Value, ModelError> {
-    configured_request_body_for_service(request, config, model, None, false, false)
+    configured_request_body_for_service(
+        request,
+        config,
+        model,
+        None,
+        false,
+        config.image_capabilities.user(),
+    )
 }
 
 pub(super) fn fixed_request_body(
@@ -200,6 +208,13 @@ pub(super) async fn sample(
     let mut response = request.send().await.map_err(transport_error)?;
     if !response.status().is_success() {
         let status = response.status();
+        if status.is_redirection() && super::sdk_stream::has_images(&body) {
+            return Err(ModelError::new(
+                ModelErrorKind::RequestRejected,
+                "model service redirected a request containing images",
+            )
+            .with_facts(super::ModelFailureFacts::HttpStatus(status.as_u16())));
+        }
         if status == reqwest::StatusCode::TOO_MANY_REQUESTS
             && let Some(error) = http_429_permanent_failure(&mut response).await
         {

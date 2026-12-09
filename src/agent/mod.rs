@@ -2993,6 +2993,7 @@ mod tests {
             read_timeout: std::time::Duration::from_secs(1),
             replay_scope: scope,
             thinking: None,
+            image_input: None,
         };
         let request_body = cfg.request_body(&request).unwrap();
         let contents = request_body["contents"].as_array().unwrap();

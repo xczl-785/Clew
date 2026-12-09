@@ -530,6 +530,7 @@ fn configure_profile(
         return Err("invalid_model_setup");
     }
     let mut profile = old.cloned().unwrap_or_else(|| ProfileSettings {
+        image_input: Default::default(),
         visible: true,
         display_name: None,
         service: service_id.to_owned(),

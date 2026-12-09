@@ -2401,6 +2401,8 @@ impl ModelSnapshot {
         credentials: &impl crate::credentials::CredentialStore,
     ) -> Result<Self, Text> {
         let config = model.model_config_with_credentials_text(credentials)?;
+        // Desktop capability projection uses the same resolved evidence as the
+        // connected Custom/SDK/Gemini transport, not a later reference refresh.
         let model = model.with_prepared_image_input(config.image_input());
         Ok(Self { model, config })
     }

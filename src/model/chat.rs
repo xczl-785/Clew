@@ -32,9 +32,18 @@ pub(super) fn to_genai_request(request: &ModelRequest) -> Result<ChatRequest, Mo
     to_genai_request_with_reasoning(request, &super::ReasoningOptions::default())
 }
 
+#[cfg(test)]
 pub(super) fn to_genai_request_with_reasoning(
     request: &ModelRequest,
     reasoning: &super::ReasoningOptions,
+) -> Result<ChatRequest, ModelError> {
+    to_genai_request_with_images(request, reasoning, true)
+}
+
+pub(super) fn to_genai_request_with_images(
+    request: &ModelRequest,
+    reasoning: &super::ReasoningOptions,
+    include_user_images: bool,
 ) -> Result<ChatRequest, ModelError> {
     use super::history_projection::{Entry, Part, project_request, reasoning_text};
     let mut messages = Vec::new();
@@ -63,9 +72,29 @@ pub(super) fn to_genai_request_with_reasoning(
             }
             Entry::User(text) => messages.push(ChatMessage::user(text)),
             Entry::ProjectRule(rule) => messages.push(ChatMessage::user(rule.text())),
-            Entry::UserImages { text, count, .. } => messages.push(ChatMessage::user(
-                super::history_projection::unavailable_images_text(&text, count),
-            )),
+            Entry::UserImages { index, text, count } => {
+                if let Some(images) = include_user_images
+                    .then(|| request.user_images_at(index))
+                    .flatten()
+                {
+                    let mut parts = Vec::new();
+                    if !text.is_empty() {
+                        parts.push(genai::chat::ContentPart::Text(text));
+                    }
+                    parts.extend(images.iter().map(|image| {
+                        genai::chat::ContentPart::Binary(genai::chat::Binary::from_url(
+                            &image.reference().mime,
+                            image.data_url(),
+                            None,
+                        ))
+                    }));
+                    messages.push(ChatMessage::user(parts));
+                } else {
+                    messages.push(ChatMessage::user(
+                        super::history_projection::unavailable_images_text(&text, count),
+                    ));
+                }
+            }
             Entry::Output {
                 id, name, content, ..
             } => messages.push(ChatMessage::from(

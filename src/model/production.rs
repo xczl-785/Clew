@@ -1379,10 +1379,12 @@ impl ProductionModelConfig {
     ) -> bool {
         super::ImageCapabilities::resolve(Some(provider), protocol, endpoint, model, None).user()
     }
-    /// The exact catalog declaration frozen together with this transport's auth/route.
+    /// Resolved image evidence frozen together with this transport's auth/route.
     pub fn image_input(&self) -> Option<super::ImageInputFormats> {
         match self {
             Self::Sdk(config) => config.transport.image_input,
+            Self::Custom(config) => config.image_input,
+            Self::Gemini(config) => config.wire.image_input,
             _ => None,
         }
     }
@@ -1390,7 +1392,15 @@ impl ProductionModelConfig {
         matches!(self, Self::Sdk(config) if config.transport.image_capabilities.tool())
     }
     pub fn supports_user_images(&self) -> bool {
-        matches!(self, Self::Sdk(config) if config.transport.image_capabilities.user())
+        match self {
+            Self::Sdk(config) => config.transport.image_capabilities.user(),
+            Self::Custom(config) => {
+                config.image_capabilities.user()
+                    && config.protocol != ModelProtocol::GeminiGenerateContent
+            }
+            Self::Gemini(config) => config.wire.supports_user_images(),
+            Self::Siwc(_) => false,
+        }
     }
 
     pub fn preference_auth(&self) -> &ModelAuth {
@@ -1532,7 +1542,14 @@ impl Model for ProductionModel {
     }
 
     fn supports_user_images(&self) -> bool {
-        matches!(self, Self::Sdk(model) if super::sdk_stream::supports_user_images(&model.config, model.provider))
+        match self {
+            Self::Sdk(model) => {
+                super::sdk_stream::supports_user_images(&model.config, model.provider)
+            }
+            Self::Custom(model) => model.supports_user_images(),
+            Self::Gemini(Ok(model)) => model.supports_user_images(),
+            _ => false,
+        }
     }
 
     fn supports_tool_images(&self) -> bool {

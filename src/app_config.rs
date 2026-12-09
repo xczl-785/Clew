@@ -348,9 +348,20 @@ impl BudgetMode {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ImageInputPolicy {
+    #[default]
+    Auto,
+    Enabled,
+    Disabled,
+}
+
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ProfileSettings {
+    #[serde(default)]
+    pub image_input: ImageInputPolicy,
     #[serde(default = "visible_profile")]
     pub visible: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -435,6 +446,7 @@ pub(crate) struct ResolvedModel {
     accounts_root: Option<std::path::PathBuf>,
     config_source: Option<std::path::PathBuf>,
     image_prepared: bool,
+    image_policy: ImageInputPolicy,
     image_input: Option<clew::ImageInputFormats>,
 }
 
@@ -445,9 +457,6 @@ impl ResolvedModel {
         self
     }
     fn image_input_with_auth(&self, auth: &clew::ModelAuth) -> Option<clew::ImageInputFormats> {
-        if self.backend() != ServiceBackend::OpenaiSdk {
-            return None;
-        }
         let source = self.config_source.as_ref()?;
         let memory = crate::config_store::ConfigStore::new(source, None)
             .ok()?
@@ -498,12 +507,36 @@ impl ResolvedModel {
         self.image_prepared
     }
     pub(crate) fn image_capabilities(&self) -> clew::ImageCapabilities {
+        if self.backend() == ServiceBackend::ChatgptSiwc {
+            return clew::ImageCapabilities::default();
+        }
+        let input = if self.image_prepared {
+            self.image_input
+        } else {
+            self.resolved_image_input(None)
+        };
         clew::ImageCapabilities::resolve(
             self.backend().provider(),
             self.protocol,
             self.endpoint(),
             &self.model,
-            self.image_input,
+            input,
+        )
+    }
+    fn resolved_image_input(
+        &self,
+        actual: Option<clew::ImageInputFormats>,
+    ) -> Option<clew::ImageInputFormats> {
+        let snapshot = self
+            .config_source
+            .as_deref()
+            .and_then(crate::models_dev::read_reference);
+        crate::model_capabilities::effective_image_input(
+            self.image_policy,
+            &self.service,
+            &self.model,
+            actual,
+            snapshot.as_ref(),
         )
     }
     pub(crate) fn with_accounts_root(mut self, root: std::path::PathBuf) -> Self {
@@ -561,6 +594,7 @@ impl ResolvedModel {
             && self.service.auth == other.service.auth
             && self.accounts_root == other.accounts_root
             && self.image_input == other.image_input
+            && self.image_policy == other.image_policy
             && self.service.extra_body == other.service.extra_body
             && self.context_window_tokens == other.context_window_tokens
             && self.max_output_tokens == other.max_output_tokens
@@ -701,6 +735,11 @@ impl ResolvedModel {
             .map(clew::ProductionModelConfig::Siwc)
             .map_err(|error| Text::from(messages::config_model_invalid(error)));
         }
+        let image_input = self.resolved_image_input(
+            resolved_auth
+                .as_ref()
+                .and_then(|auth| self.image_input_with_auth(auth)),
+        );
         if self.backend() == ServiceBackend::GeminiDeveloper {
             let Some(clew::ModelAuth::Bearer(key)) = resolved_auth else {
                 return Err(messages::config_sdk_key(&self.service_id).into());
@@ -713,7 +752,10 @@ impl ResolvedModel {
                 Duration::from_secs(self.read_timeout_seconds),
                 self.max_output_tokens,
             )
-            .and_then(|cfg| cfg.with_thinking(google_thinking))
+            .and_then(|cfg| {
+                cfg.with_image_input(image_input)
+                    .with_thinking(google_thinking)
+            })
             .map(clew::ProductionModelConfig::Gemini)
             .map_err(|error| Text::from(messages::config_model_invalid(error)));
         }
@@ -733,7 +775,10 @@ impl ResolvedModel {
                     Duration::from_secs(self.read_timeout_seconds),
                     self.max_output_tokens,
                 )
-                .and_then(|cfg| cfg.with_thinking(google_thinking))
+                .and_then(|cfg| {
+                    cfg.with_image_input(image_input)
+                        .with_thinking(google_thinking)
+                })
                 .map(clew::ProductionModelConfig::Gemini)
                 .map_err(|error| Text::from(messages::config_model_invalid(error)));
             }
@@ -751,12 +796,14 @@ impl ResolvedModel {
                 Duration::from_secs(self.read_timeout_seconds),
                 self.max_output_tokens,
             )
-            .and_then(|cfg| cfg.with_thinking(google_thinking))
+            .and_then(|cfg| {
+                cfg.with_image_input(image_input)
+                    .with_thinking(google_thinking)
+            })
             .map(clew::ProductionModelConfig::Gemini)
             .map_err(|error| Text::from(messages::config_model_invalid(error)));
         }
         let auth = resolved_auth.ok_or_else(messages::config_dynamic_auth)?;
-        let image_input = self.image_input_with_auth(&auth);
         clew::ConfiguredModelConfig::new(
             self.model.clone(),
             self.service.effective_url().to_owned(),
@@ -1307,6 +1354,7 @@ impl AppConfig {
                 accounts_root: None,
                 config_source: None,
                 image_input: None,
+                image_policy: profile.image_input,
                 image_prepared: false,
             });
         }

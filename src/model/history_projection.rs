@@ -366,6 +366,12 @@ pub(super) fn check_wire_size(
         .encoded_size_bytes()
         .saturating_mul(8)
         .saturating_add(64 * 1024);
+    if request.has_user_images() && body.to_string().len() > 16 * 1024 * 1024 {
+        return Err(ModelError::new(
+            crate::ModelErrorKind::RequestRejected,
+            "image request exceeds the 16 MiB wire limit",
+        ));
+    }
     if body.to_string().len() > limit {
         return Err(invalid(
             "target request exceeds bounded projection expansion",
@@ -374,6 +380,7 @@ pub(super) fn check_wire_size(
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) fn responses_request_input(
     request: &super::ModelRequest,
     scope: Option<&ResponsesReplayScope>,
@@ -381,6 +388,7 @@ pub(super) fn responses_request_input(
     responses_request_input_with_mcp_images(request, scope, false)
 }
 
+#[cfg(test)]
 pub(super) fn responses_request_input_with_mcp_images(
     request: &super::ModelRequest,
     scope: Option<&ResponsesReplayScope>,

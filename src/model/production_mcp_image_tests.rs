@@ -83,7 +83,7 @@ fn history() -> ModelRequest {
 }
 
 #[test]
-fn model_capability_requires_normalized_fixed_openai_responses_and_exact_catalog_id() {
+fn model_capability_requires_responses_tool_encoding_and_model_evidence_not_official_url() {
     use super::super::ReasoningPolicy;
     let official = SdkProvider::OpenAI.endpoint();
     for (model, base, expected) in [
@@ -93,10 +93,10 @@ fn model_capability_requires_normalized_fixed_openai_responses_and_exact_catalog
         ("gpt-4.1", official, true),
         ("future-unknown-model", official, false),
         ("openai::gpt-5.4", official, false),
-        ("gpt-5.4", "https://api.openai.com.evil.invalid/v1/", false),
-        ("gpt-5.4", "https://api.openai.com:8443/v1/", false),
-        ("gpt-5.4", "http://api.openai.com/v1/", false),
-        ("gpt-5.4", "https://api.openai.com/other/v1/", false),
+        ("gpt-5.4", "https://proxy.invalid/v1/", true),
+        ("gpt-5.4", "https://api.openai.com:8443/v1/", true),
+        ("gpt-5.4", "http://api.openai.com/v1/", true),
+        ("gpt-5.4", "https://api.openai.com/other/v1/", true),
     ] {
         assert_eq!(
             sdk_stream::supports_mcp_images(

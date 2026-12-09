@@ -140,6 +140,11 @@ impl ConfiguredModelConfig {
 
     pub fn with_image_input(mut self, actual: Option<super::ImageInputFormats>) -> Self {
         self.image_input = actual;
+        self.image_capabilities = super::ImageCapabilities::from_formats(
+            self.protocol,
+            actual.unwrap_or_default(),
+            false,
+        );
         self
     }
 
@@ -190,6 +195,11 @@ impl ConfiguredModelConfig {
 
     pub fn with_protocol(mut self, protocol: ModelProtocol) -> Self {
         self.protocol = protocol;
+        self.image_capabilities = super::ImageCapabilities::from_formats(
+            protocol,
+            self.image_input.unwrap_or_default(),
+            false,
+        );
         self
     }
 
@@ -200,6 +210,7 @@ impl ConfiguredModelConfig {
 
 pub struct ConfiguredModel {
     client: reqwest::Client,
+    image_client: Option<reqwest::Client>,
     config: ConfiguredModelConfig,
     endpoint: String,
 }
@@ -239,10 +250,25 @@ impl ConfiguredModel {
             })
             .expect("validated hierarchical URL")
             .into();
+        let image_client = config.image_capabilities.user().then(|| {
+            let mut builder = crate::http_client_builder()
+                .connect_timeout(config.connect_timeout)
+                .read_timeout(config.read_timeout)
+                .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never());
+            if matches!(
+                url.host_str(),
+                Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
+            ) {
+                builder = builder.no_proxy();
+            }
+            builder.build().expect("image model HTTP client")
+        });
         Self {
             client: transport
                 .build()
                 .expect("failed to build model HTTP client"),
+            image_client,
             config,
             endpoint,
         }
@@ -250,6 +276,10 @@ impl ConfiguredModel {
 }
 
 impl Model for ConfiguredModel {
+    fn supports_user_images(&self) -> bool {
+        self.config.image_capabilities.user()
+            && self.config.protocol != ModelProtocol::GeminiGenerateContent
+    }
     fn project_rule_projection_scope(&self) -> Option<String> {
         Some(super::hash_project_rule_route(
             "custom",
@@ -282,12 +312,25 @@ impl Model for ConfiguredModel {
         request: ModelRequest,
         observer: &mut dyn super::ModelContentObserver,
     ) -> Result<ModelSample, ModelError> {
+        if request.has_user_images() && !self.supports_user_images() {
+            return Err(ModelError::new(
+                super::ModelErrorKind::RequestRejected,
+                "selected model does not support user image attachments",
+            ));
+        }
         if self.config.protocol == ModelProtocol::GeminiGenerateContent {
             return Err(ModelError::new(
                 super::ModelErrorKind::RequestRejected,
                 "Gemini requires its dedicated transport",
             ));
         }
+        let client = if request.has_user_images() {
+            self.image_client
+                .as_ref()
+                .expect("image capability creates an image client")
+        } else {
+            &self.client
+        };
         self.config
             .reasoning
             .validate_history(request.history(), !request.tools().is_empty())
@@ -316,14 +359,9 @@ impl Model for ConfiguredModel {
                         0,
                     )
                 })?;
-                let response = super::sdk_stream::send(
-                    &self.client,
-                    &self.endpoint,
-                    &self.config.auth,
-                    &body,
-                    None,
-                )
-                .await?;
+                let response =
+                    super::sdk_stream::send(client, &self.endpoint, &self.config.auth, &body, None)
+                        .await?;
                 return super::responses::read_stream_with_scope(
                     response,
                     observer,
@@ -331,11 +369,10 @@ impl Model for ConfiguredModel {
                 )
                 .await;
             }
-            let body = super::responses::request_body(
+            let body = super::responses::configured_request_body(
                 &request,
+                &self.config,
                 &self.config.model_name,
-                self.config.max_output_tokens,
-                &self.config.extra_body,
             )
             .inspect_err(|error| {
                 super::responses_diagnostics::failure(
@@ -346,7 +383,7 @@ impl Model for ConfiguredModel {
                 )
             })?;
             return super::responses::sample(
-                &self.client,
+                client,
                 &self.endpoint,
                 &self.config.auth,
                 body,
@@ -363,7 +400,7 @@ impl Model for ConfiguredModel {
         )?;
         self.config.reasoning.apply_body(&mut body);
         super::chat_wire::sample_with_reasoning(
-            &self.client,
+            client,
             &self.endpoint,
             &self.config.auth,
             body,
@@ -378,16 +415,17 @@ impl Model for ConfiguredModel {
     }
 
     fn estimate_request_tokens(&self, request: &ModelRequest) -> Option<u64> {
+        let text_only = request.clone().with_user_images(Default::default());
         let mut body = match self.config.protocol {
             ModelProtocol::ChatCompletions => super::chat_wire::request_body(
-                request,
+                &text_only,
                 &self.config.model_name,
                 self.config.max_output_tokens,
                 &self.config.extra_body,
                 &self.config.reasoning,
             ),
             ModelProtocol::Responses => super::responses::configured_request_body(
-                request,
+                &text_only,
                 &self.config,
                 &self.config.model_name,
             ),
@@ -397,7 +435,13 @@ impl Model for ConfiguredModel {
         if self.config.protocol == ModelProtocol::ChatCompletions {
             self.config.reasoning.apply_body(&mut body);
         }
-        Some(super::chat::estimate_wire_tokens(&body))
+        Some(super::chat::estimate_wire_tokens(&body).saturating_add(
+            if self.supports_user_images() {
+                super::image_capabilities::user_image_tokens(request)
+            } else {
+                0
+            },
+        ))
     }
 }
 

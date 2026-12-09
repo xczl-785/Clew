@@ -8,6 +8,10 @@ fn config() -> GeminiModelConfig {
         read_timeout: Duration::from_secs(2),
         replay_scope: "a".repeat(64),
         thinking: None,
+        image_input: Some(super::super::ImageInputFormats {
+            png: true,
+            jpeg: true,
+        }),
     }
 }
 fn event(parts: Value, finish: Option<&str>) -> Value {
@@ -49,6 +53,44 @@ fn google_request_is_native_stateless_and_preserves_schema() {
         assert!(body.get(absent).is_none());
     }
     assert!(body["generationConfig"].get("thinkingConfig").is_none());
+}
+
+#[test]
+fn gemini_user_images_encode_inline_pixels_and_use_pixel_budget() {
+    use crate::user_image::PreparedUserImage;
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use std::collections::HashMap;
+    let mut bytes = Vec::new();
+    png::Encoder::new(&mut bytes, 1, 1)
+        .write_header()
+        .unwrap()
+        .write_image_data(&[17])
+        .unwrap();
+    let image = PreparedUserImage::prepare(&bytes).unwrap();
+    let entry = HistoryEntry::UserMessageWithImages {
+        content: "inspect".into(),
+        attachments: vec![image.reference().clone()],
+    };
+    let request = ModelRequest::new("rules".into(), vec![entry.clone(), entry], vec![])
+        .with_user_images(HashMap::from([(1, vec![image.clone()])]));
+    let cfg = config();
+    let body = cfg.request_body(&request).unwrap();
+    assert_eq!(
+        body["contents"][1]["parts"][1],
+        json!({"inlineData":{"mimeType":image.reference().mime,"data":STANDARD.encode(image.bytes())}})
+    );
+    assert!(
+        body["contents"][0]["parts"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("pixels are not included")
+    );
+    let plain = request.clone().with_user_images(HashMap::new());
+    assert_eq!(
+        cfg.estimate_request_tokens(&request).unwrap()
+            - cfg.estimate_request_tokens(&plain).unwrap(),
+        8192
+    );
 }
 
 #[test]

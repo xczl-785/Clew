@@ -59,44 +59,57 @@ impl ImageCapabilities {
         model: &str,
         actual: Option<ImageInputFormats>,
     ) -> Self {
-        if provider != Some(SdkProvider::OpenAI) || protocol != ModelProtocol::Responses {
+        if normalized_endpoint(endpoint).is_none() {
             return Self::default();
         }
-        let Some(url) = normalized_endpoint(endpoint) else {
-            return Self::default();
-        };
-        if url != "https://api.openai.com/v1/" {
-            return Self::default();
-        }
-        let Some(record) = SNAPSHOT.models.get(model) else {
-            return Self::default();
-        };
-        // Images alone do not turn an embedding/generation/audio model into an Agent model.
-        if record.r#type != "chat"
-            || record.tools != Some(true)
-            || !record.text_output
-            || record
-                .responses_endpoint
-                .as_deref()
-                .and_then(normalized_endpoint)
-                .as_deref()
-                != Some(&url)
-        {
-            return Self::default();
-        }
-        let formats = actual.unwrap_or_else(|| {
-            record
-                .input
-                .as_ref()
-                .map(ImageInputFormats::from_modalities)
-                .unwrap_or_default()
-        });
+        // Application callers supply the resolved catalog/reference declaration.
+        // Retain reviewed OpenAI facts for standalone library callers and old caches.
+        let formats =
+            actual.unwrap_or_else(|| Self::reference_input(provider, model).unwrap_or_default());
+        Self::from_formats(protocol, formats, provider.is_some())
+    }
+
+    pub fn reference_input(
+        provider: Option<SdkProvider>,
+        model: &str,
+    ) -> Option<ImageInputFormats> {
+        let record = (provider == Some(SdkProvider::OpenAI))
+            .then(|| SNAPSHOT.models.get(model))
+            .flatten()?;
+        (record.r#type == "chat" && record.tools == Some(true) && record.text_output)
+            .then(|| {
+                record
+                    .input
+                    .as_ref()
+                    .map(ImageInputFormats::from_modalities)
+            })
+            .flatten()
+    }
+
+    /// Role support is a wire contract, separate from model capability evidence.
+    pub fn from_formats(
+        protocol: ModelProtocol,
+        formats: ImageInputFormats,
+        tool_transport: bool,
+    ) -> Self {
         Self {
-            // Separate roles: user content supports prepared PNG/JPEG; a tool result is PNG only.
             user: formats.png && formats.jpeg,
-            tool: formats.png,
+            tool: tool_transport && protocol == ModelProtocol::Responses && formats.png,
         }
     }
+}
+
+pub(super) fn user_image_tokens(request: &super::ModelRequest) -> u64 {
+    request
+        .projected_user_images()
+        .map(|image| {
+            let reference = image.reference();
+            u64::from(reference.width)
+                .saturating_mul(u64::from(reference.height))
+                .div_ceil(1024 * 1024)
+                .saturating_mul(8192)
+        })
+        .sum()
 }
 fn normalized_endpoint(endpoint: &str) -> Option<String> {
     let mut url = reqwest::Url::parse(endpoint).ok()?;
@@ -120,7 +133,6 @@ struct Snapshot {
 }
 #[derive(Deserialize)]
 struct Record {
-    responses_endpoint: Option<String>,
     input: Option<serde_json::Value>,
     r#type: String,
     tools: Option<bool>,
@@ -195,9 +207,9 @@ mod tests {
                 ImageCapabilities::default()
             );
         }
-        // Modalities alone cannot establish text/tools/Responses for a new unknown ID.
+        // An explicit current declaration does not require a reference-list entry.
         assert!(
-            !resolve(
+            resolve(
                 "future-unknown-model",
                 Some(ImageInputFormats {
                     png: true,
@@ -221,7 +233,7 @@ mod tests {
         );
     }
     #[test]
-    fn route_backend_protocol_are_not_inferred_from_model_names_or_supplied_facts() {
+    fn image_roles_follow_protocol_not_official_endpoint_identity() {
         for endpoint in [
             "https://proxy.example/v1",
             "http://api.openai.com/v1",
@@ -241,7 +253,14 @@ mod tests {
                         jpeg: true
                     })
                 ),
-                ImageCapabilities::default()
+                if endpoint.contains('?') || endpoint.contains('#') || endpoint.contains('@') {
+                    ImageCapabilities::default()
+                } else {
+                    ImageCapabilities {
+                        user: true,
+                        tool: true,
+                    }
+                }
             );
         }
         assert!(
@@ -255,7 +274,7 @@ mod tests {
             .user()
         );
         assert!(
-            !ImageCapabilities::resolve(
+            ImageCapabilities::resolve(
                 Some(SdkProvider::OpenAI),
                 ModelProtocol::ChatCompletions,
                 "https://api.openai.com/v1",

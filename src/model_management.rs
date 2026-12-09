@@ -2701,6 +2701,7 @@ impl ModelManagement {
                 &capacity,
             )?;
             let profile = ProfileSettings {
+                image_input: Default::default(),
                 visible: true,
                 display_name: Some(model.label.clone()),
                 service: service.to_owned(),

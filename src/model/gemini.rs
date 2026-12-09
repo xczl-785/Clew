@@ -39,6 +39,8 @@ pub struct GeminiModelConfig {
     pub replay_scope: String,
     /// Optional native thinking configuration; `None` means `ServiceDefault` (omit `thinkingConfig`).
     pub thinking: Option<GeminiThinkingConfig>,
+    /// Resolved model facts, frozen together with the selected route.
+    pub image_input: Option<super::ImageInputFormats>,
 }
 
 /// Only stable classifications leave this adapter. Never an upstream message.
@@ -110,15 +112,28 @@ impl GeminiModelConfig {
     }
 
     pub fn request_body(&self, request: &ModelRequest) -> Result<Value, ModelError> {
+        self.request_body_with_images(request, true)
+    }
+
+    pub fn supports_user_images(&self) -> bool {
+        let formats = self.image_input.unwrap_or_default();
+        formats.png && formats.jpeg
+    }
+
+    fn request_body_with_images(
+        &self,
+        request: &ModelRequest,
+        include_user_images: bool,
+    ) -> Result<Value, ModelError> {
         self.validate()?;
-        if request.has_user_images() || request.has_mcp_images() {
+        if request.has_mcp_images() || (request.has_user_images() && !self.supports_user_images()) {
             return Err(ModelError::with_reason(
                 ModelErrorKind::RequestRejected,
                 ModelErrorReason::UnsupportedUserImages,
-                "Gemini image input is not supported by this adapter",
+                "selected Gemini model does not support the supplied image role",
             ));
         }
-        let contents = project_history(request, &self.replay_scope)?;
+        let contents = project_history(request, &self.replay_scope, include_user_images)?;
         let mut generation_config = json!({
             "maxOutputTokens": self.max_output_tokens,
             "candidateCount": 1
@@ -163,9 +178,12 @@ impl GeminiModelConfig {
     }
 
     pub fn estimate_request_tokens(&self, request: &ModelRequest) -> Option<u64> {
-        self.request_body(request)
+        self.request_body_with_images(request, false)
             .ok()
-            .map(|body| super::chat::estimate_wire_tokens(&body))
+            .map(|body| {
+                super::chat::estimate_wire_tokens(&body)
+                    .saturating_add(super::image_capabilities::user_image_tokens(request))
+            })
     }
 
     fn endpoint(&self) -> Result<String, ModelError> {
@@ -332,6 +350,9 @@ impl GeminiModel {
 }
 
 impl Model for GeminiModel {
+    fn supports_user_images(&self) -> bool {
+        self.config.supports_user_images()
+    }
     fn sampling_scope(&self) -> Option<Box<dyn Send>> {
         self.headers.sampling_scope()
     }
@@ -364,7 +385,11 @@ impl Model for GeminiModel {
 
 /// The existing projection owns source closure, World State overlays and Skills.
 /// Native replacement is allowed only for an exact compatible Gemini segment.
-fn project_history(request: &ModelRequest, scope: &str) -> Result<Vec<Value>, ModelError> {
+fn project_history(
+    request: &ModelRequest,
+    scope: &str,
+    include_user_images: bool,
+) -> Result<Vec<Value>, ModelError> {
     use super::history_projection::{Entry, Part};
     let projected = super::history_projection::project_request(request, None)?;
     let mut states = request
@@ -455,11 +480,26 @@ fn project_history(request: &ModelRequest, scope: &str) -> Result<Vec<Value>, Mo
                 }
             }
             Entry::User(text) => push_text(&mut contents, "user", text),
-            Entry::UserImages { text, count, .. } => push_text(
-                &mut contents,
-                "user",
-                super::history_projection::unavailable_images_text(&text, count),
-            ),
+            Entry::UserImages { index, text, count } => {
+                if let Some(images) = include_user_images
+                    .then(|| request.user_images_at(index))
+                    .flatten()
+                {
+                    use base64::{Engine, engine::general_purpose::STANDARD};
+                    let mut parts = Vec::new();
+                    if !text.is_empty() {
+                        parts.push(json!({"text":text}));
+                    }
+                    parts.extend(images.iter().map(|image| json!({"inlineData":{"mimeType":image.reference().mime,"data":STANDARD.encode(image.bytes())}})));
+                    contents.push(json!({"role":"user","parts":parts}));
+                } else {
+                    push_text(
+                        &mut contents,
+                        "user",
+                        super::history_projection::unavailable_images_text(&text, count),
+                    );
+                }
+            }
             Entry::Summary(text) => push_text(
                 &mut contents,
                 "user",

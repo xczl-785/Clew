@@ -139,10 +139,6 @@ impl ModelMemory {
         model: &ResolvedModel,
         credentials: &impl crate::credentials::CredentialStore,
     ) -> Option<clew::ImageInputFormats> {
-        // This release only implements the official OpenAI API image transport.
-        if model.backend() != crate::app_config::ServiceBackend::OpenaiSdk {
-            return None;
-        }
         let (service, _) = model.access_settings();
         let scope = CatalogScope::of(service, credentials).ok()?;
         self.image_input_for_scope(source, model, &scope)
@@ -153,9 +149,6 @@ impl ModelMemory {
         model: &ResolvedModel,
         scope: &CatalogScope,
     ) -> Option<clew::ImageInputFormats> {
-        if model.backend() != crate::app_config::ServiceBackend::OpenaiSdk {
-            return None;
-        }
         self.catalog_model_for_scope(source, model, scope)?
             .metadata
             .image_input

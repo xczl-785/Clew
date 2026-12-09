@@ -8,6 +8,183 @@ use serde_json::Value;
 use std::time::Duration;
 
 pub(crate) use crate::model_facts::CapabilityMetadata;
+
+/// Resolve evidence once in the application layer; wire adapters only intersect roles.
+pub(crate) fn effective_image_input(
+    policy: crate::app_config::ImageInputPolicy,
+    service: &crate::app_config::ServiceSettings,
+    model: &str,
+    actual: Option<clew::ImageInputFormats>,
+    snapshot: Option<&crate::models_dev::ModelsDevSnapshot>,
+) -> Option<clew::ImageInputFormats> {
+    use crate::app_config::ImageInputPolicy;
+    match policy {
+        ImageInputPolicy::Enabled => Some(clew::ImageInputFormats {
+            png: true,
+            jpeg: true,
+        }),
+        ImageInputPolicy::Disabled => Some(clew::ImageInputFormats::default()),
+        ImageInputPolicy::Auto => actual
+            .or_else(|| {
+                crate::models_dev::lookup_from(snapshot, service.backend, model)
+                    .and_then(|(entry, _)| entry.image_input)
+            })
+            .or_else(|| {
+                // Older accepted reference caches omitted images; absence is not denial.
+                crate::models_dev::lookup_from(None, service.backend, model)
+                    .and_then(|(entry, _)| entry.image_input)
+            })
+            .or_else(|| {
+                clew::ImageCapabilities::reference_input(service.backend.provider(), model)
+            }),
+    }
+}
+
+#[cfg(test)]
+mod image_policy_tests {
+    use super::*;
+    use crate::app_config::{AppConfig, ImageInputPolicy as Policy};
+    use clew::{ImageInputFormats as Formats, Model};
+    use serde_json::json;
+
+    #[test]
+    fn image_policy_precedence_preserves_absence_denial_and_custom_models() {
+        let config = AppConfig::parse_text(&json!({"models":{"services":{"s":{"backend":"openai_sdk","auth":{"type":"bearer_env","variable":"FIXTURE_KEY"}}},"profiles":{"p":{"service":"s","model":"gpt-4.1","protocol":"responses","context_window_tokens":65536,"max_output_tokens":1024,"output_reserve_tokens":1024,"compact_threshold_tokens":49152}}}}).to_string()).unwrap();
+        let service = &config.models().services["s"];
+        let yes = Formats {
+            png: true,
+            jpeg: true,
+        };
+        let no = Formats::default();
+        assert_eq!(
+            effective_image_input(Policy::Auto, service, "gpt-4.1", None, None),
+            Some(yes)
+        );
+        assert_eq!(
+            effective_image_input(Policy::Auto, service, "gpt-4.1", Some(no), None),
+            Some(no)
+        );
+        assert_eq!(
+            effective_image_input(Policy::Enabled, service, "gpt-4.1", Some(no), None),
+            Some(yes)
+        );
+        assert_eq!(
+            effective_image_input(Policy::Disabled, service, "gpt-4.1", Some(yes), None),
+            Some(no)
+        );
+        assert_eq!(
+            effective_image_input(Policy::Auto, service, "not-in-reference", Some(yes), None),
+            Some(yes)
+        );
+        assert_eq!(
+            effective_image_input(Policy::Auto, service, "not-in-reference", None, None),
+            None
+        );
+        let mut reference = crate::models_dev::ModelsDevSnapshot::default();
+        let mut entry = crate::models_dev::lookup_from(None, service.backend, "gpt-4.1")
+            .unwrap()
+            .0;
+        entry.image_input = Some(no);
+        reference
+            .providers
+            .entry("openai".into())
+            .or_default()
+            .insert(entry.id.clone(), entry.clone());
+        assert_eq!(
+            effective_image_input(Policy::Auto, service, "gpt-4.1", None, Some(&reference)),
+            Some(no)
+        );
+        assert_eq!(
+            effective_image_input(
+                Policy::Auto,
+                service,
+                "gpt-4.1",
+                Some(yes),
+                Some(&reference)
+            ),
+            Some(yes)
+        );
+        entry.image_input = None;
+        reference
+            .providers
+            .get_mut("openai")
+            .unwrap()
+            .insert(entry.id.clone(), entry);
+        assert_eq!(
+            effective_image_input(Policy::Auto, service, "gpt-4.1", None, Some(&reference)),
+            Some(yes)
+        );
+    }
+
+    #[test]
+    fn image_policy_config_round_trip_custom_runtime_and_desktop_stay_aligned() {
+        let mut document = json!({"models":{"default_profile":"p","services":{"s":{"base_url":"https://proxy.example/v1","auth":{"type":"none"}}},"profiles":{"p":{"service":"s","model":"unknown-vision","protocol":"chat_completions","context_window_tokens":65536,"max_output_tokens":1024,"output_reserve_tokens":1024,"compact_threshold_tokens":49152}}}});
+        for (policy, expected) in [
+            (None, false),
+            (Some("auto"), false),
+            (Some("enabled"), true),
+            (Some("disabled"), false),
+        ] {
+            if let Some(policy) = policy {
+                document["models"]["profiles"]["p"]["image_input"] = json!(policy);
+            }
+            let config = AppConfig::parse_text(&document.to_string()).unwrap();
+            let profile = &config.models().profiles["p"];
+            let round_trip: crate::app_config::ProfileSettings =
+                serde_json::from_value(serde_json::to_value(profile).unwrap()).unwrap();
+            assert!(round_trip == *profile);
+            let model = config.resolve_model(Some("p")).unwrap();
+            let snapshot = crate::model_runtime::ModelSnapshot::prepare(model).unwrap();
+            assert_eq!(snapshot.config.supports_user_images(), expected);
+            assert!(!snapshot.config.supports_tool_images());
+            assert_eq!(
+                crate::model_management::desktop_working_model(&snapshot.model)["userImages"]
+                    == true,
+                expected
+            );
+            assert_eq!(
+                clew::ProductionModel::new(snapshot.config).supports_user_images(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn gemini_image_policy_is_frozen_in_config_runtime_and_desktop_projection() {
+        struct Key;
+        impl crate::credentials::CredentialStore for Key {
+            fn read(&self, _: &str) -> Result<Option<String>, String> {
+                Ok(Some("fixture-never-sent".into()))
+            }
+            fn create(&self, _: &str) -> Result<String, String> {
+                unreachable!()
+            }
+            fn delete(&self, _: &str) -> Result<(), String> {
+                unreachable!()
+            }
+        }
+        let mut document = json!({"models":{"default_profile":"p","services":{"s":{"backend":"gemini_developer","auth":{"type":"local_credential","reference":"fixture"}}},"profiles":{"p":{"service":"s","model":"gemini-2.5-flash","protocol":"gemini_generate_content","context_window_tokens":65536,"max_output_tokens":1024,"output_reserve_tokens":1024,"compact_threshold_tokens":49152}}}});
+        for (policy, expected) in [("auto", true), ("disabled", false), ("enabled", true)] {
+            document["models"]["profiles"]["p"]["image_input"] = json!(policy);
+            let model = AppConfig::parse_text(&document.to_string())
+                .unwrap()
+                .resolve_model(Some("p"))
+                .unwrap();
+            let snapshot =
+                crate::model_runtime::ModelSnapshot::prepare_with_credentials(model, &Key).unwrap();
+            assert_eq!(snapshot.config.supports_user_images(), expected);
+            assert!(!snapshot.config.supports_tool_images());
+            assert_eq!(
+                crate::model_management::desktop_working_model(&snapshot.model)["userImages"]
+                    == true,
+                expected
+            );
+            let runtime = clew::ProductionModel::new(snapshot.config);
+            assert_eq!(runtime.supports_user_images(), expected);
+            assert!(!runtime.supports_tool_images());
+        }
+    }
+}
 #[derive(Clone)]
 pub(crate) struct CapabilityView {
     pub available: bool,

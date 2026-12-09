@@ -1452,6 +1452,7 @@ impl Form {
                 return Err(messages::provider_context_invalid().into());
             }
             let mut profile = self.profile.clone().unwrap_or(ProfileSettings {
+                image_input: Default::default(),
                 visible: true,
                 display_name: Some(text(3)),
                 service: String::new(),

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use genai::chat::{ChatRole, ContentPart, ToolCall};
 use serde_json::{Value, json};
 
-use super::chat::{ProviderTurn, map_provider_turn, to_genai_request_with_reasoning};
+use super::chat::{ProviderTurn, map_provider_turn, to_genai_request_with_images};
 use super::{
     ModelAuth, ModelError, ModelErrorKind, ModelErrorReason, ModelRequest, ModelSample, TokenUsage,
 };
@@ -17,7 +17,18 @@ pub(super) fn request_body(
     extra: &Value,
     reasoning: &super::ReasoningOptions,
 ) -> Result<Value, ModelError> {
-    let converted = to_genai_request_with_reasoning(request, reasoning)?;
+    request_body_with_images(request, model, max_output, extra, reasoning, true)
+}
+
+pub(super) fn request_body_with_images(
+    request: &ModelRequest,
+    model: &str,
+    max_output: u32,
+    extra: &Value,
+    reasoning: &super::ReasoningOptions,
+    include_user_images: bool,
+) -> Result<Value, ModelError> {
+    let converted = to_genai_request_with_images(request, reasoning, include_user_images)?;
     let mut messages =
         vec![json!({"role":"system","content":converted.system.unwrap_or_default()})];
     for message in converted.messages {
@@ -31,6 +42,7 @@ pub(super) fn request_body(
         let mut calls = Vec::new();
         let mut output = None;
         let mut reasoning_content = None;
+        let mut images = Vec::new();
         for part in message.content {
             match part {
                 ContentPart::Text(content) => {
@@ -40,10 +52,22 @@ pub(super) fn request_body(
                 ContentPart::ToolCall(call) => calls.push(json!({"id":call.call_id,"type":"function","function":{"name":call.fn_name,"arguments":call.fn_arguments.to_string()}})),
                 ContentPart::ToolResponse(result) => output = Some(result),
                 ContentPart::ReasoningContent(content) => reasoning_content = Some(content),
+                ContentPart::Binary(binary) if role == "user" => {
+                    let genai::chat::BinarySource::Url(url) = binary.source else { return Err(invalid("unsupported image source")); };
+                    images.push(json!({"type":"image_url","image_url":{"url":url}}));
+                },
                 _ => return Err(invalid("unsupported history content")),
             }
         }
         let mut output_message = json!({"role":role,"content":text});
+        if !images.is_empty() {
+            let mut parts = Vec::new();
+            if !text.is_empty() {
+                parts.push(json!({"type":"text","text":text}));
+            }
+            parts.extend(images);
+            output_message["content"] = json!(parts);
+        }
         if let Some(reasoning) = reasoning_content {
             output_message["reasoning_content"] = json!(reasoning);
         }
@@ -96,6 +120,13 @@ pub(super) async fn sample_with_reasoning(
     let response = request.send().await.map_err(transport_error)?;
     if !response.status().is_success() {
         let status = response.status();
+        if status.is_redirection() && super::sdk_stream::has_images(&body) {
+            return Err(ModelError::new(
+                ModelErrorKind::RequestRejected,
+                "model service redirected a request containing images",
+            )
+            .with_facts(super::ModelFailureFacts::HttpStatus(status.as_u16())));
+        }
         let diagnostic = format!("model service returned HTTP {status}");
         let kind = match status.as_u16() {
             401 | 403 => ModelErrorKind::Authentication,
