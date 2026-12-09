@@ -38,10 +38,18 @@
   user-select: text;
 }
 
-.cba-global-rules .cba-global-rules-meta .cba-settings-copy-path {
+.cba-global-rules .cba-global-rules-meta-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.cba-global-rules .cba-global-rules-meta .cba-settings-copy-path,
+.cba-global-rules .cba-global-rules-meta .cba-global-rules-mode-btn {
   flex: none;
   min-height: 26px;
-  padding: 2px 8px;
+  padding: 2px 9px;
   font-size: 12px;
 }
 

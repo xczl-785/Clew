@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { GlobalRuleFile } from "../shared";
 import { useI18n } from "./i18n";
+import { MarkdownRulesEditor } from "./MarkdownRulesEditor";
 import { CopyPath, formatDisplayPath } from "./SettingsWorkspaces";
 import "./global-rules-settings.css";
 
@@ -13,6 +14,7 @@ export function GlobalRulesSettings() {
   const [needsReload, setNeedsReload] = useState(false);
   const [notice, setNotice] = useState<"saved" | "changed" | "reloaded">();
   const [otherSource, setOtherSource] = useState<GlobalRuleFile>();
+  const [mode, setMode] = useState<"preview" | "source">("preview");
   const dirty = file !== undefined && file.content !== draft;
   const inputId = "cba-global-rules-text";
 
@@ -177,42 +179,48 @@ export function GlobalRulesSettings() {
               <code className="cba-settings-path" title={displayPath}>
                 {displayPath}
               </code>
-              <CopyPath
-                path={displayPath}
-                label={t(
-                  "复制全局 AGENTS.md 路径",
-                  "Copy global AGENTS.md path",
-                  "複製全域 AGENTS.md 路徑",
-                )}
-                id="settings-copy-global-rules"
-              />
+              <div className="cba-global-rules-meta-actions">
+                <CopyPath
+                  path={displayPath}
+                  label={t(
+                    "复制全局 AGENTS.md 路径",
+                    "Copy global AGENTS.md path",
+                    "複製全域 AGENTS.md 路徑",
+                  )}
+                  id="settings-copy-global-rules"
+                />
+                <button
+                  type="button"
+                  className="cba-settings-secondary cba-global-rules-mode-btn"
+                  data-testid="global-rules-mode-toggle"
+                  onClick={() =>
+                    setMode((prev) =>
+                      prev === "preview" ? "source" : "preview",
+                    )
+                  }
+                >
+                  {mode === "preview"
+                    ? t("查看源代码", "View source", "檢視原始碼")
+                    : t("实时预览", "Live preview", "即時預覽")}
+                </button>
+              </div>
             </div>
-            <textarea
+            <MarkdownRulesEditor
               id={inputId}
-              aria-label={t("全局规则正文", "Global rule text", "全域規則正文")}
+              ariaLabel={t("全局规则正文", "Global rule text", "全域規則正文")}
               placeholder={t(
                 "在这里写下希望 Clew 在所有项目中遵守的习惯、约束或工作方式…",
                 "Add instructions you want Clew to follow across all projects…",
                 "在這裡寫下希望 Clew 在所有專案中遵守的習慣、約束或工作方式…",
               )}
-              rows={20}
-              wrap="soft"
-              spellCheck={false}
               disabled={busy}
+              mode={mode}
               value={draft}
-              onKeyDown={(event) => {
-                if (
-                  (event.metaKey || event.ctrlKey) &&
-                  event.key.toLowerCase() === "s"
-                ) {
-                  event.preventDefault();
-                  void save();
-                }
-              }}
-              onChange={(event) => {
-                setDraft(event.target.value);
+              onChange={(next) => {
+                setDraft(next);
                 if (notice !== "reloaded") setNotice(undefined);
               }}
+              onSave={() => void save()}
             />
           </>
         )}

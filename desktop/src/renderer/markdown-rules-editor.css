@@ -1,0 +1,188 @@
+.cba-md-editor-shell {
+  position: relative;
+  border: 1px solid var(--settings-row-line);
+  border-radius: 8px;
+  background: var(--settings-control-fill);
+  overflow: hidden;
+  transition: border-color 120ms ease;
+}
+
+.cba-md-editor-shell:focus-within {
+  border-color: var(--accent-ring);
+  box-shadow: 0 0 0 1px var(--accent-ring);
+}
+
+.cba-md-format-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--settings-divider);
+  background: var(--settings-page-fill);
+}
+
+.cba-md-format-bar button {
+  min-width: 28px;
+  height: 24px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--settings-row-muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.cba-md-format-bar button:hover {
+  color: var(--settings-row-ink);
+  background: var(--settings-hover-fill);
+}
+
+.cba-md-editor-host .cm-editor {
+  min-height: clamp(22rem, 52vh, 38rem);
+  max-height: 70vh;
+  color: var(--settings-row-ink);
+  background: transparent;
+  font-family: inherit;
+  font-size: var(--ui-size, 14px);
+}
+
+.cba-md-editor-shell[data-mode="source"] .cba-md-editor-host .cm-editor {
+  font-family: var(--mono, monospace);
+  font-size: var(--code-size, 13px);
+}
+
+.cba-md-editor-host .cm-scroller {
+  overflow: auto;
+  padding: 14px 16px;
+  line-height: 1.65;
+  font-family: inherit;
+  scrollbar-width: thin;
+}
+
+.cba-md-editor-host .cm-focused {
+  outline: none;
+}
+
+.cba-md-editor-host .cm-content {
+  padding: 0;
+  caret-color: var(--settings-row-ink);
+}
+
+.cba-md-editor-host .cm-line {
+  padding: 1px 0;
+}
+
+.cba-md-editor-host .cm-placeholder {
+  color: var(--settings-row-muted);
+  opacity: 0.8;
+}
+
+/* Live Preview typography */
+.cba-md-editor-host .cm-md-h {
+  font-weight: 650;
+  line-height: 1.35;
+  padding-top: 8px;
+  padding-bottom: 3px;
+}
+
+.cba-md-editor-host .cm-md-h1 {
+  font-size: 1.45em;
+}
+
+.cba-md-editor-host .cm-md-h2 {
+  font-size: 1.25em;
+}
+
+.cba-md-editor-host .cm-md-h3 {
+  font-size: 1.1em;
+}
+
+.cba-md-editor-host .cm-md-strong {
+  font-weight: 650;
+}
+
+.cba-md-editor-host .cm-md-em {
+  font-style: italic;
+}
+
+.cba-md-editor-host .cm-md-strike {
+  text-decoration: line-through;
+  opacity: 0.7;
+}
+
+.cba-md-editor-host .cm-md-inline-code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: var(--mono, monospace);
+  font-size: 0.9em;
+  background: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.1));
+}
+
+.cba-md-editor-host .cm-md-bullet {
+  display: inline-block;
+  width: 1em;
+  color: var(--settings-row-muted);
+  font-weight: 600;
+}
+
+.cba-md-editor-host .cm-md-quote-line {
+  padding-left: 12px;
+  border-left: 3px solid var(--settings-row-line);
+  color: var(--settings-row-muted);
+}
+
+.cba-md-editor-host .cm-md-codeblock-line {
+  padding-left: 10px;
+  padding-right: 10px;
+  font-family: var(--mono, monospace);
+  font-size: var(--code-size, 12.5px);
+  background: light-dark(rgba(0, 0, 0, 0.035), rgba(255, 255, 255, 0.05));
+}
+
+.cba-md-editor-host .cm-md-comment {
+  color: var(--settings-row-muted);
+  font-family: var(--mono, monospace);
+  font-size: 0.88em;
+}
+
+.cba-md-editor-host .cm-md-hr {
+  height: 1px;
+  margin: 10px 0;
+  background: var(--settings-row-line);
+}
+
+.cba-md-editor-host .cm-md-table-wrap {
+  margin: 8px 0;
+  overflow-x: auto;
+  cursor: text;
+}
+
+.cba-md-editor-host .cm-md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.cba-md-editor-host .cm-md-table th,
+.cba-md-editor-host .cm-md-table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--settings-row-line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.cba-md-editor-host .cm-md-table th {
+  font-weight: 600;
+  color: var(--settings-row-ink);
+  border-bottom-width: 1.5px;
+}
+
+.cba-md-editor-host .cm-md-table code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-family: var(--mono, monospace);
+  font-size: 0.9em;
+  background: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.1));
+}
