@@ -1967,16 +1967,27 @@ function Conversation({
                           "目前對話正由另一個用戶端佔用",
                         )}
                       </strong>
-                    </div>
-                    <p>
-                      {translate(
-                        "暂时无法在此继续输入。请在原客户端释放会话，或直接从此聊天分叉出新对话继续。",
-                        "You cannot continue typing here right now. Release the conversation in the other client, or fork it into a new conversation.",
-                        "暫時無法在此繼續輸入。請在原用戶端釋放對話，或直接從此聊天分叉出新對話繼續。",
+                      {!!draft.trim() && (
+                        <span className="composer-occupied-draft">
+                          · {composerCopy("未发草稿仍在。")}
+                        </span>
                       )}
-                      {!!draft.trim() && ` ${composerCopy("未发草稿仍在。")}`}
-                    </p>
+                    </div>
                     <div className="composer-occupied-actions">
+                      {onRefreshOccupied && (
+                        <button
+                          type="button"
+                          className="ghost"
+                          data-testid="occupied-refresh"
+                          onClick={onRefreshOccupied}
+                        >
+                          {translate(
+                            "刷新状态",
+                            "Refresh status",
+                            "重新整理狀態",
+                          )}
+                        </button>
+                      )}
                       {onForkOccupied && (
                         <button
                           type="button"
@@ -1992,20 +2003,6 @@ function Conversation({
                               "從此聊天分叉對話",
                             )}
                           </span>
-                        </button>
-                      )}
-                      {onRefreshOccupied && (
-                        <button
-                          type="button"
-                          className="ghost"
-                          data-testid="occupied-refresh"
-                          onClick={onRefreshOccupied}
-                        >
-                          {translate(
-                            "刷新状态",
-                            "Refresh status",
-                            "重新整理狀態",
-                          )}
                         </button>
                       )}
                     </div>

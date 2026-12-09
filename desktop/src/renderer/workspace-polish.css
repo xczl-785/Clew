@@ -537,8 +537,8 @@
 .conversation .composer-lock-wrap.is-occupied > .composer {
   pointer-events: none;
   user-select: none;
-  filter: grayscale(0.45);
-  opacity: 0.45;
+  filter: grayscale(0.3);
+  opacity: 0.22;
 }
 .conversation .composer-occupied-mask {
   position: absolute;
@@ -546,47 +546,50 @@
   z-index: 6;
   display: flex;
   align-items: center;
-  justify-content: center;
-  padding: 12px 16px;
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--surface) 82%, var(--text-muted) 18%);
-  backdrop-filter: blur(2px);
-  border: 1px solid var(--border);
+  padding: 14px 18px;
+  border-radius: var(--desk-radius-composer);
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  backdrop-filter: blur(4px);
+  border: 1px solid var(--workbench-rule);
 }
 .conversation .composer-occupied-body {
+  width: 100%;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 6px;
-  max-width: 520px;
-  text-align: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 16px;
 }
 .conversation .composer-occupied-title {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  color: var(--text-primary);
+  gap: 8px;
+  color: var(--workbench-ink);
   font-size: 13px;
   line-height: 18px;
 }
-.conversation .composer-occupied-body p {
-  margin: 0;
-  color: var(--text-muted);
+.conversation .composer-occupied-title > svg {
+  color: var(--workbench-icon-ink);
+  flex-shrink: 0;
+}
+.conversation .composer-occupied-draft {
+  color: var(--workbench-quiet);
   font-size: 12px;
-  line-height: 18px;
+  font-weight: 400;
 }
 .conversation .composer-occupied-actions {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  margin-top: 4px;
+  margin-left: auto;
 }
 .conversation .composer-occupied-actions > button {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   font-size: 12px;
-  padding: 5px 11px;
+  padding: 6px 12px;
+  white-space: nowrap;
 }
 .conversation .queued {
   margin-block-end: var(--desk-8);
