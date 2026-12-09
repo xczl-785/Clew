@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { GlobalRuleFile } from "../shared";
 import { useI18n } from "./i18n";
 import { MarkdownRulesEditor } from "./MarkdownRulesEditor";
-import { CopyPath, formatDisplayPath } from "./SettingsWorkspaces";
+import { copyFromGesture } from "./rich";
+import { formatDisplayPath } from "./SettingsWorkspaces";
 import "./global-rules-settings.css";
 
 export function GlobalRulesSettings() {
@@ -15,8 +16,23 @@ export function GlobalRulesSettings() {
   const [notice, setNotice] = useState<"saved" | "changed" | "reloaded">();
   const [otherSource, setOtherSource] = useState<GlobalRuleFile>();
   const [mode, setMode] = useState<"preview" | "source">("preview");
+  const [copied, setCopied] = useState(false);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const dirty = file !== undefined && file.content !== draft;
   const inputId = "cba-global-rules-text";
+
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
+
+  async function copyPath(path: string) {
+    try {
+      await copyFromGesture(path);
+      setCopied(true);
+      clearTimeout(copyTimer.current);
+      copyTimer.current = setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  }
 
   function report(error: unknown) {
     const message = error instanceof Error ? error.message : "";
@@ -180,28 +196,108 @@ export function GlobalRulesSettings() {
                 {displayPath}
               </code>
               <div className="cba-global-rules-meta-actions">
-                <CopyPath
-                  path={displayPath}
-                  label={t(
+                <button
+                  type="button"
+                  className="cba-global-rules-icon-btn"
+                  data-testid="settings-copy-global-rules"
+                  data-copied={copied ? "true" : "false"}
+                  data-tooltip={
+                    copied
+                      ? t("已复制", "Copied", "已複製")
+                      : t("复制路径", "Copy path", "複製路徑")
+                  }
+                  aria-label={t(
                     "复制全局 AGENTS.md 路径",
                     "Copy global AGENTS.md path",
                     "複製全域 AGENTS.md 路徑",
                   )}
-                  id="settings-copy-global-rules"
-                />
+                  onClick={() => void copyPath(displayPath)}
+                >
+                  {copied ? (
+                    <svg
+                      width="15"
+                      height="15"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M20 6 9 17l-5-5" />
+                    </svg>
+                  ) : (
+                    <svg
+                      width="15"
+                      height="15"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.75"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <rect x="9" y="9" width="13" height="13" rx="2" />
+                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                    </svg>
+                  )}
+                </button>
                 <button
                   type="button"
-                  className="cba-settings-secondary cba-global-rules-mode-btn"
+                  className="cba-global-rules-icon-btn"
                   data-testid="global-rules-mode-toggle"
+                  aria-pressed={mode === "preview"}
+                  data-tooltip={
+                    mode === "preview"
+                      ? t("切换为源代码", "View source", "切換為原始碼")
+                      : t("切换为实时预览", "Live preview", "切換為即時預覽")
+                  }
+                  aria-label={
+                    mode === "preview"
+                      ? t("切换为源代码", "View source", "切換為原始碼")
+                      : t("切换为实时预览", "Live preview", "切換為即時預覽")
+                  }
                   onClick={() =>
                     setMode((prev) =>
                       prev === "preview" ? "source" : "preview",
                     )
                   }
                 >
-                  {mode === "preview"
-                    ? t("查看源代码", "View source", "檢視原始碼")
-                    : t("实时预览", "Live preview", "即時預覽")}
+                  {mode === "preview" ? (
+                    <svg
+                      width="15"
+                      height="15"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.75"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+                      <circle cx="12" cy="12" r="3" />
+                    </svg>
+                  ) : (
+                    <svg
+                      width="15"
+                      height="15"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.75"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" />
+                      <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
+                      <path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
+                      <line x1="2" y1="2" x2="22" y2="22" />
+                    </svg>
+                  )}
                 </button>
               </div>
             </div>
