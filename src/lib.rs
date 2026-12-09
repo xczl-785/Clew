@@ -85,7 +85,7 @@ pub use thread_store::{
     EditInputDraft, EditReceipt, EditRequest, ForkPoint, ForkPoints, JsonlThreadStore,
     SampledModelContext, ThreadDisplayAction, ThreadDisplayEntry, ThreadDisplaySnapshot,
     ThreadHeaderSnapshot, ThreadInspection, ThreadPermissionStore, ThreadReadHandle,
-    ThreadRecoveryEvent, ThreadStoreError, ThreadToolCall,
+    ThreadRecoveryEvent, ThreadStoreError, ThreadToolCall, is_thread_occupied,
 };
 pub use tools::{
     ManagedToolJob, NoTools, ScriptedTool, ToolAuthorizationFuture, ToolCallContext,

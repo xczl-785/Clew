@@ -114,6 +114,7 @@ export type History = {
   entries: Entry[];
   before: number | null;
   archiveState?: ArchiveState;
+  occupied?: boolean;
 };
 /** Existing recorded main-thread tokens, never price or quota. */
 export type UsageTokens = {

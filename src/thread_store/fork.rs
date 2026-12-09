@@ -109,8 +109,9 @@ struct Source {
     records: Vec<ThreadRecord>,
     active: bool,
     partial_tail: bool,
+    held_elsewhere: bool,
     // An offline or live source cannot be reopened/deleted while copying its blobs.
-    _source_lock: Arc<File>,
+    _source_lock: Option<Arc<File>>,
 }
 
 fn capture_source(
@@ -122,18 +123,23 @@ fn capture_source(
     checked_root(path, id, catalog)?;
     ConversationCatalog::ensure_resumable(path)
         .map_err(|_| ConversationForkError::SourceUnavailable)?;
-    let (bytes, lock) = if let Some(handle) = live {
-        handle.fork_source_bytes(path, id, catalog.repository(), MAX_SOURCE_BYTES)?
+    let (bytes, lock, held_elsewhere) = if let Some(handle) = live {
+        let (bytes, lock) =
+            handle.fork_source_bytes(path, id, catalog.repository(), MAX_SOURCE_BYTES)?;
+        (bytes, Some(lock), false)
     } else {
         let lock_path = thread_lock_path(path);
         if !fs::symlink_metadata(&lock_path).is_ok_and(|metadata| metadata.file_type().is_file()) {
             return Err(ConversationForkError::SourceUnavailable);
         }
         let file = File::open(lock_path).map_err(|_| ConversationForkError::SourceUnavailable)?;
-        file.try_lock_shared().map_err(|error| match error {
-            std::fs::TryLockError::WouldBlock => ConversationForkError::HeldElsewhere,
-            std::fs::TryLockError::Error(_) => ConversationForkError::SourceUnavailable,
-        })?;
+        let (lock, held_elsewhere) = match file.try_lock_shared() {
+            Ok(()) => (Some(Arc::new(file)), false),
+            Err(std::fs::TryLockError::WouldBlock) => (None, true),
+            Err(std::fs::TryLockError::Error(_)) => {
+                return Err(ConversationForkError::SourceUnavailable);
+            }
+        };
         checked_root(path, id, catalog)?;
         ConversationCatalog::ensure_resumable(path)
             .map_err(|_| ConversationForkError::SourceUnavailable)?;
@@ -142,7 +148,7 @@ fn capture_source(
         log.take(MAX_SOURCE_BYTES + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| ConversationForkError::SourceUnavailable)?;
-        (bytes, Arc::new(file))
+        (bytes, lock, held_elsewhere)
     };
     if bytes.len() as u64 > MAX_SOURCE_BYTES {
         return Err(ConversationForkError::TooLarge);
@@ -164,6 +170,7 @@ fn capture_source(
         records,
         active,
         partial_tail: length != bytes.len(),
+        held_elsewhere,
         _source_lock: lock,
     })
 }
@@ -306,7 +313,7 @@ impl ConversationCatalog {
             return Ok(outcome);
         }
         let source = capture_source(self, &source_path, source_id, live)?;
-        if cutoff.is_none() && (source.active || source.partial_tail) {
+        if cutoff.is_none() && !source.held_elsewhere && (source.active || source.partial_tail) {
             return Err(ConversationForkError::Busy);
         }
         let points = list_points(&source.records);
@@ -1254,10 +1261,20 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["later input", "first"]
         );
+        let held_choices = catalog.fork_points("source", None).unwrap();
+        assert!(held_choices.active);
         assert_eq!(
-            catalog.fork_points("source", None),
-            Err(ConversationForkError::HeldElsewhere)
+            held_choices
+                .points
+                .iter()
+                .map(|point| point.label.as_str())
+                .collect::<Vec<_>>(),
+            ["later input", "first"]
         );
+        let held_fork = catalog
+            .fork_conversation("source", "fork-from-held", None, None)
+            .unwrap();
+        assert_eq!(held_fork.cutoff, held_choices.points[0].sequence);
         assert_eq!(
             catalog.fork_conversation("source", "fork-no-tail", None, Some(&live)),
             Err(ConversationForkError::Busy)

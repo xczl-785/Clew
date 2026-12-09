@@ -324,6 +324,8 @@ function Conversation({
   archiveFailure,
   dismissArchiveFailure,
   restoreArchive,
+  onForkOccupied,
+  onRefreshOccupied,
   openForkSource,
   forkSourceTitle,
   forkAt,
@@ -397,6 +399,8 @@ function Conversation({
   archiveFailure?: ArchiveFailure;
   dismissArchiveFailure: () => void;
   restoreArchive?: () => void;
+  onForkOccupied?: () => void;
+  onRefreshOccupied?: () => void;
   openForkSource?: () => void;
   forkSourceTitle?: string;
   forkAt?: (cutoff: number) => void;
@@ -1387,23 +1391,6 @@ function Conversation({
                     )}
                   </div>
                 )}
-                {readOnly && !lockedHistory && v?.writerConflict && (
-                  <div
-                    className="writer-conflict"
-                    role="alert"
-                    data-testid="writer-conflict"
-                  >
-                    <Icon n="lock" size={15} />
-                    <div>
-                      <strong>{tr("本次未能继续")}</strong>
-                      <p>
-                        {tr("上次尝试时，另一个客户端在使用此会话。")}
-                        {!!draft.trim() && composerCopy("未发草稿仍在。")}
-                        {tr("请在原客户端释放会话后重试。")}
-                      </p>
-                    </div>
-                  </div>
-                )}
                 {!lockedHistory && waitingInputCount > 0 && (
                   <div className="compose-receipt" role="status">
                     {running
@@ -1613,8 +1600,20 @@ function Conversation({
                   />
                 ))}
               </div>
+              <div
+                className={`composer-lock-wrap${
+                  readOnly && !lockedHistory && v?.writerConflict
+                    ? " is-occupied"
+                    : ""
+                }`}
+              >
               <form
                 className="composer composer-surface"
+                aria-hidden={
+                  readOnly && !lockedHistory && v?.writerConflict
+                    ? true
+                    : undefined
+                }
                 data-image-drag={imageDrag || undefined}
                 onDragOver={(event) => {
                   if (!event.dataTransfer.types.includes("Files")) return;
@@ -1952,6 +1951,68 @@ function Conversation({
                   }
                 />
               </form>
+              {readOnly && !lockedHistory && v?.writerConflict && (
+                <div
+                  className="composer-occupied-mask"
+                  role="alert"
+                  data-testid="writer-conflict"
+                >
+                  <div className="composer-occupied-body">
+                    <div className="composer-occupied-title">
+                      <Icon n="lock" size={15} />
+                      <strong>
+                        {translate(
+                          "当前会话正由另一个客户端占用",
+                          "This conversation is currently in use by another client",
+                          "目前對話正由另一個用戶端佔用",
+                        )}
+                      </strong>
+                    </div>
+                    <p>
+                      {translate(
+                        "暂时无法在此继续输入。请在原客户端释放会话，或直接从此聊天分叉出新对话继续。",
+                        "You cannot continue typing here right now. Release the conversation in the other client, or fork it into a new conversation.",
+                        "暫時無法在此繼續輸入。請在原用戶端釋放對話，或直接從此聊天分叉出新對話繼續。",
+                      )}
+                      {!!draft.trim() && ` ${composerCopy("未发草稿仍在。")}`}
+                    </p>
+                    <div className="composer-occupied-actions">
+                      {onForkOccupied && (
+                        <button
+                          type="button"
+                          className="primary"
+                          data-testid="occupied-fork"
+                          onClick={onForkOccupied}
+                        >
+                          <Icon n="branch" size={14} />
+                          <span>
+                            {translate(
+                              "从此聊天分叉对话",
+                              "Fork from this conversation",
+                              "從此聊天分叉對話",
+                            )}
+                          </span>
+                        </button>
+                      )}
+                      {onRefreshOccupied && (
+                        <button
+                          type="button"
+                          className="ghost"
+                          data-testid="occupied-refresh"
+                          onClick={onRefreshOccupied}
+                        >
+                          {translate(
+                            "刷新状态",
+                            "Refresh status",
+                            "重新整理狀態",
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+              </div>
             </div>
           </div>
         )}
@@ -3371,6 +3432,7 @@ function App() {
         base: h,
         editHistoryBefore: undefined,
         error: "",
+        writerConflict: Boolean(h.occupied),
         archiveState: current()
           ? h.archiveState || (archived ? "archived" : "active")
           : x.archiveState,
@@ -5448,6 +5510,23 @@ function App() {
             ? () => {
                 if (v.tid) void archiveAction(v.pid, v.tid, false);
               }
+            : undefined
+        }
+        onForkOccupied={
+          v?.tid && p
+            ? () =>
+                beginConversationFork(p.id, v.tid!, v.label || "", "latest")
+            : undefined
+        }
+        onRefreshOccupied={
+          v?.tid && p
+            ? () =>
+                void openHistorical(
+                  p,
+                  v.tid!,
+                  v.label || "",
+                  v.archiveState === "archived",
+                )
             : undefined
         }
         review={() => {

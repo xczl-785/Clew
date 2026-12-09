@@ -709,6 +709,7 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
                 json!({"entries":entries, "before":(from>0).then_some(from), "partialTail":s.partial_tail,
                 "authority":"read_only_snapshot","sequence":s.sequence,
                 "archiveState":catalog::observed_archive_state(&path),
+                "occupied":clew::is_thread_occupied(&path),
                 "forkOrigin":s.fork_origin().map(|(thread_id, cutoff)| json!({"threadId":thread_id,"cutoff":cutoff}))}),
             )
         }

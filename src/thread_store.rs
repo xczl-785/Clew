@@ -2042,6 +2042,22 @@ pub(crate) fn thread_lock_path(path: &Path) -> PathBuf {
     PathBuf::from(lock_path)
 }
 
+/// Non-blocking probe for whether another process currently holds the exclusive
+/// writer lock for `path`. Does not acquire a writer lease.
+pub fn is_thread_occupied(path: &Path) -> bool {
+    let lock_path = thread_lock_path(path);
+    let Ok(metadata) = fs::symlink_metadata(&lock_path) else {
+        return false;
+    };
+    if !metadata.file_type().is_file() {
+        return false;
+    }
+    let Ok(file) = File::open(&lock_path) else {
+        return false;
+    };
+    matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock))
+}
+
 fn ensure_state_outside_repository(
     path: &Path,
     repository: &RepositoryBinding,
