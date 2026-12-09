@@ -320,7 +320,8 @@ export function GlobalRulesSettings() {
             />
           </>
         )}
-        {showFooter && (
+      </div>
+      {showFooter && (
           <div className="cba-global-rules-footer">
             <p role="status" className="cba-global-rules-status">
               {busy
@@ -427,7 +428,6 @@ export function GlobalRulesSettings() {
             )}
           </div>
         )}
-      </div>
     </section>
   );
 }
