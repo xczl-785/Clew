@@ -48,8 +48,8 @@
 .cba-global-rules textarea {
   box-sizing: border-box;
   width: 100%;
-  min-height: 13rem;
-  max-height: 70vh;
+  min-height: clamp(22rem, 52vh, 38rem);
+  max-height: 75vh;
   resize: vertical;
   padding: 12px;
   font: var(--code-size, 12px) / 1.6 var(--mono, monospace);

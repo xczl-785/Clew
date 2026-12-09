@@ -130,7 +130,17 @@ export function GlobalRulesSettings() {
     new TextEncoder().encode(draft).byteLength <= 32 * 1024 &&
     !draft.includes("\0");
 
+  function cancel() {
+    if (!file || busy) return;
+    setDraft(file.content);
+    setProblem("");
+    setNotice(undefined);
+    setNeedsReload(false);
+    setOtherSource(undefined);
+  }
+
   const displayPath = file ? formatDisplayPath(file.path) : "";
+  const showFooter = busy || dirty || Boolean(notice) || needsReload || !file;
 
   return (
     <section
@@ -139,10 +149,7 @@ export function GlobalRulesSettings() {
       aria-busy={busy || undefined}
     >
       <div className="cba-settings-group-head">
-        <h3 id="cba-global-rules-title">
-          {t("全局 AGENTS.md", "Global AGENTS.md", "全域 AGENTS.md")}
-        </h3>
-        <p>
+        <p id="cba-global-rules-title">
           {t(
             "对本机所有项目生效，保存后自下一轮对话起生效。",
             "Applies to all projects on this computer, starting from the next turn.",
@@ -188,11 +195,20 @@ export function GlobalRulesSettings() {
                 "Add instructions you want Clew to follow across all projects…",
                 "在這裡寫下希望 Clew 在所有專案中遵守的習慣、約束或工作方式…",
               )}
-              rows={14}
+              rows={20}
               wrap="soft"
               spellCheck={false}
               disabled={busy}
               value={draft}
+              onKeyDown={(event) => {
+                if (
+                  (event.metaKey || event.ctrlKey) &&
+                  event.key.toLowerCase() === "s"
+                ) {
+                  event.preventDefault();
+                  void save();
+                }
+              }}
               onChange={(event) => {
                 setDraft(event.target.value);
                 if (notice !== "reloaded") setNotice(undefined);
@@ -200,59 +216,69 @@ export function GlobalRulesSettings() {
             />
           </>
         )}
-        <div className="cba-global-rules-footer">
-          <p role="status" className="cba-global-rules-status">
-            {busy
-              ? t("正在处理…", "Working…", "處理中…")
-              : dirty
-                ? t("有未保存的修改", "Unsaved changes", "有未儲存的變更")
-                : notice === "saved"
-                  ? t(
-                      "已保存，下轮读取。",
-                      "Saved. Read on the next turn.",
-                      "已儲存，下一輪讀取。",
-                    )
-                  : notice === "changed"
+        {showFooter && (
+          <div className="cba-global-rules-footer">
+            <p role="status" className="cba-global-rules-status">
+              {busy
+                ? t("正在处理…", "Working…", "處理中…")
+                : dirty
+                  ? t("有未保存的修改", "Unsaved changes", "有未儲存的變更")
+                  : notice === "saved"
                     ? t(
-                        "已保存。下轮按上方文件状态读取。",
-                        "Saved. The next turn uses the source shown above.",
-                        "已儲存。下一輪依上方檔案狀態讀取。",
+                        "已保存，下轮生效。",
+                        "Saved. Takes effect on the next turn.",
+                        "已儲存，下一輪生效。",
                       )
-                    : null}
-          </p>
-          <div className="cba-global-rules-actions">
-            <button
-              type="button"
-              className="cba-settings-secondary"
-              disabled={busy}
-              onClick={() => void reload()}
-            >
-              {dirty
-                ? t(
-                    "重新读取（保留草稿）",
-                    "Reload, keep draft",
-                    "重新讀取（保留草稿）",
-                  )
-                : t("重新读取", "Reload", "重新讀取")}
-            </button>
-            {file && (
-              <button
-                type="button"
-                className="cba-settings-secondary cba-global-rules-save"
-                disabled={
-                  busy ||
-                  !dirty ||
-                  !valid ||
-                  needsReload ||
-                  Boolean(otherSource)
-                }
-                onClick={() => void save()}
-              >
-                {t("保存规则", "Save rules", "儲存規則")}
-              </button>
-            )}
+                    : notice === "changed"
+                      ? t(
+                          "已保存，下轮按当前文件读取。",
+                          "Saved. Next turn will read the current file.",
+                          "已儲存，下一輪依目前檔案讀取。",
+                        )
+                      : null}
+            </p>
+            <div className="cba-global-rules-actions">
+              {(needsReload || !file) && (
+                <button
+                  type="button"
+                  className="cba-settings-secondary"
+                  disabled={busy}
+                  onClick={() => void reload()}
+                >
+                  {dirty
+                    ? t(
+                        "重新读取（保留草稿）",
+                        "Reload, keep draft",
+                        "重新讀取（保留草稿）",
+                      )
+                    : t("重新读取", "Reload", "重新讀取")}
+                </button>
+              )}
+              {file && dirty && (
+                <>
+                  <button
+                    type="button"
+                    className="cba-settings-secondary"
+                    disabled={busy}
+                    onClick={cancel}
+                  >
+                    {t("取消", "Cancel", "取消")}
+                  </button>
+                  <button
+                    type="button"
+                    className="cba-settings-secondary cba-global-rules-save"
+                    disabled={
+                      busy || !valid || needsReload || Boolean(otherSource)
+                    }
+                    onClick={() => void save()}
+                  >
+                    {t("保存", "Save", "儲存")}
+                  </button>
+                </>
+              )}
+            </div>
           </div>
-        </div>
+        )}
         {(!valid || problem || (notice === "reloaded" && dirty)) && (
           <div className="cba-global-rules-feedback">
             {!valid && (
