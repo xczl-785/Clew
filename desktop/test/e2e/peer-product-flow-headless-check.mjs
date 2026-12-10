@@ -159,6 +159,13 @@ model = createServer(async (req, res) => {
     .reverse()
     .find((m) => m.role === "user" || m.role === "tool");
   const txt = content(last);
+  if (
+    last?.role === "user" &&
+    txt === "QA_TARGET_HUMAN 请确认这是人工下一轮。"
+  ) {
+    sendText(res, "TARGET_HUMAN_NEXT_ROUND_OK");
+    return;
+  }
   if (last?.role === "tool") {
     if (txt.includes("QA_TARGET_FILE") && !firstToolReady) {
       firstToolReady = true;
@@ -808,6 +815,54 @@ try {
           !!e.querySelector(".message.user"),
       ),
   );
+  // The target was opened while its Peer turn was still running. A later
+  // explicit human turn must acquire ordinary Desktop display eligibility;
+  // the earlier Peer turn must never inherit it from being viewed.
+  const displayToolNames = [
+    "open_in_clew",
+    "browser_control",
+    "workspace_control",
+  ];
+  const names = (r) => (r.body.tools || []).map((t) => t.function?.name);
+  const firstPeerRequests = requests.filter((r) => {
+    const u = [...r.body.messages].reverse().find((m) => m.role === "user");
+    return (
+      content(u).startsWith("[Peer Thread message;") &&
+      content(u).includes("QA_TARGET_FIRST")
+    );
+  });
+  check(
+    "viewed Peer turn has no manual Desktop display tools",
+    firstPeerRequests.length >= 2 &&
+      firstPeerRequests.every((r) =>
+        displayToolNames.every((n) => !names(r).includes(n)),
+      ),
+  );
+  await submit("QA_TARGET_HUMAN 请确认这是人工下一轮。");
+  const humanNext = await wait(
+    () =>
+      requests.find((r) => {
+        const u = [...r.body.messages].reverse().find((m) => m.role === "user");
+        return content(u) === "QA_TARGET_HUMAN 请确认这是人工下一轮。";
+      }),
+    "explicit human next turn model request",
+  );
+  check(
+    "explicit next human turn has normal Desktop display tools",
+    displayToolNames.every((n) => names(humanNext).includes(n)),
+    { tools: names(humanNext) },
+  );
+  await page.getByText("TARGET_HUMAN_NEXT_ROUND_OK", { exact: true }).waitFor();
+  check(
+    "explicit next human turn visibly completes in same target",
+    (await page
+      .locator('.thread-row[aria-current="page"]')
+      .getAttribute("data-testid")) ===
+      "thread-" + targetId,
+  );
+  await page.screenshot({
+    path: path.join(evidence, "target-human-next-light.png"),
+  });
   await incoming
     .first()
     .getByRole("button", { name: "打开来源会话", exact: true })
