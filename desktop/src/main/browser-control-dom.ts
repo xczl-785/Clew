@@ -84,7 +84,27 @@ type GuestState = {
   };
 };
 
-function browserProgram(input: ProgramCall) {
+export function secretField(el: Element) {
+  // Never read field values. Reject writing to explicit credential-like
+  // controls as well as any specialized/hidden/password/file input.
+  const hints = [
+    el.getAttribute("name"),
+    el.id,
+    el.getAttribute("autocomplete"),
+    el.getAttribute("aria-label"),
+    el.getAttribute("placeholder"),
+  ]
+    .map((value) => value?.slice(0, 130) ?? "")
+    .join(" ");
+  return /pass(?:word|phrase|code)|secret|token|(?:api|access)[-_ ]?key|one[-_ ]?time|credit|card-?number|credit|cv[cv]|验证码|密码|密钥|令牌/iu.test(
+    hints,
+  );
+}
+
+function browserProgram(
+  input: ProgramCall,
+  secretField: (el: Element) => boolean,
+) {
   "use strict";
   const realm = globalThis as typeof globalThis & {
     __cba_browser_actions_v1?: GuestState;
@@ -222,30 +242,17 @@ function browserProgram(input: ProgramCall) {
         inView(parent, false)
       ) {
         const value = node.nodeValue ?? "";
-        if (trackTruncation && value.length > max && value.trimEnd().length > max)
+        if (
+          trackTruncation &&
+          value.length > max &&
+          value.trimEnd().length > max
+        )
           truncated = true;
         out += " " + value.slice(0, max);
       }
     }
-    if (trackTruncation && compact(out, max + 1).length > max)
-      truncated = true;
+    if (trackTruncation && compact(out, max + 1).length > max) truncated = true;
     return { text: compact(out, max), truncated };
-  }
-  function secretField(el: Element) {
-    // Never read field values. Reject writing to explicit credential-like
-    // controls as well as any specialized/hidden/password/file input.
-    const hints = [
-      el.getAttribute("name"),
-      el.id,
-      el.getAttribute("autocomplete"),
-      el.getAttribute("aria-label"),
-      el.getAttribute("placeholder"),
-    ]
-      .map((value) => value?.slice(0, 130) ?? "")
-      .join(" ");
-    return /pass(?:word|phrase|code)|secret|token|(?:api|access)[-_ ]?key|one[-_ ]?time|credit|card-?number|credit|cv[cv]|验证码|密码|密钥|令牌/iu.test(
-      hints,
-    );
   }
   const publicPage = input.zone === "public";
   function publicPath(url: URL) {
@@ -1023,7 +1030,7 @@ function browserProgram(input: ProgramCall) {
 }
 
 const browserCode = "(" + browserProgram.toString() + ")";
-const browserWorld = 847;
+export const browserWorld = 847;
 
 // The host supplies the verified response URL and its prior ordinary anchor.
 // Exact absolute href avoids a document's <base>; replace the fragment
@@ -1067,6 +1074,8 @@ export function runBrowserProgram(
     JSON.stringify(input)
       .replace(/\u2028/g, "\\u2028")
       .replace(/\u2029/g, "\\u2029") +
+    "," +
+    secretField.toString() +
     ")";
   return contents.executeJavaScriptInIsolatedWorld(
     browserWorld,

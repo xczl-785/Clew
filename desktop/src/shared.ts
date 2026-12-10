@@ -62,7 +62,11 @@ export type EditInputCommit = {
   retainedIndexes: number[];
   imageKeys: string[];
 };
-export type PeerTarget = { threadId: string; repo: string; dispatchId?: string };
+export type PeerTarget = {
+  threadId: string;
+  repo: string;
+  dispatchId?: string;
+};
 export type Entry = {
   id: string;
   kind:
@@ -541,9 +545,31 @@ export type LocalPagePreviewState = {
   notice?: "outside" | "other_page" | "popup" | "load";
   omissions: { unavailable: number; unsupported: number; too_large: number };
 };
+export type BrowserAnnotationAnchor = {
+  tag: string;
+  id?: string;
+  classes: string[];
+  selector: string;
+  rect: BrowserPreviewRect;
+  text: string;
+  styles: { display: string; fontSize: string; color: string; padding: string };
+};
+export type BrowserAnnotationSelection = {
+  number: number;
+  anchor: BrowserAnnotationAnchor;
+  image?: string;
+  imageUnavailable?: true;
+};
 export type BrowserPreviewEvent =
   | { id: string; kind: "state"; state: BrowserPreviewState }
-  | { id: string; kind: "escape" };
+  | { id: string; kind: "escape" }
+  | { id: string; kind: "annotation"; active: boolean; reset?: true }
+  | {
+      id: string;
+      kind: "annotation-pick";
+      selection?: BrowserAnnotationSelection;
+    }
+  | { id: string; kind: "annotation-shortcut" };
 
 export type BrowserControlStatus = {
   connection: string;
@@ -690,6 +716,11 @@ export interface DesktopAPI {
     escape?: boolean,
   ): Promise<void>;
   browserPreviewClose(id: string): Promise<void>;
+  browserAnnotation(
+    id: string,
+    action: "start" | "stop" | "parent" | "child",
+    number?: number,
+  ): Promise<boolean>;
   localPagePresent(
     project: string,
     scope: string,

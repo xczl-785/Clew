@@ -244,6 +244,7 @@ export class BrowserControl {
   private bindings = new Map<string, Binding>();
   private lease: Lease | undefined;
   private opening: OpenState | undefined;
+  private annotationScope?: string;
   private refreshing: Lease | undefined;
   private notify?: (state: BrowserControlStatus | null) => void;
 
@@ -358,6 +359,28 @@ export class BrowserControl {
     }
   }
 
+  beginAnnotation(scope: string) {
+    if (this.opening || this.annotationScope) return false;
+    this.annotationScope = scope;
+    const lease = this.lease;
+    if (lease?.binding.task.workspaceScope === scope && !lease.paused) {
+      // Trusted interaction has exclusive pointer use. Also invalidate old
+      // refs and resolve any not-yet-issued action through the existing pause.
+      lease.changed++;
+      lease.paused = true;
+      lease.needsObservation = true;
+      this.clear(lease, "pause");
+      lease.cancelPending?.();
+      this.publish(lease, "running");
+    }
+    return true;
+  }
+
+  endAnnotation(scope: string) {
+    if (this.annotationScope === scope) this.annotationScope = undefined;
+    // Paused stays paused; only the user explicitly returns control.
+  }
+
   reserveOpen(
     connection: string,
     inputId: unknown,
@@ -371,7 +394,11 @@ export class BrowserControl {
     );
     if (!binding) return { problem: "browser_route_unmatched" };
     if (binding.stopped) return { problem: "browser_stopped" };
-    if (this.lease?.paused) return { problem: "client_unavailable" };
+    if (
+      this.lease?.paused ||
+      this.annotationScope === binding.task.workspaceScope
+    )
+      return { problem: "client_unavailable" };
     const opening = this.opening;
     const url = address.href;
     if (
@@ -493,6 +520,7 @@ export class BrowserControl {
       !lease.binding.task.active ||
       lease.binding.stopped ||
       !lease.target.visible() ||
+      (!paused && this.annotationScope === lease.binding.task.workspaceScope) ||
       !!lease.paused === paused
     )
       return;
@@ -512,6 +540,7 @@ export class BrowserControl {
     if (!binding) return;
     binding.stopped = true;
     this.releaseActions(binding);
+    return binding.task.workspaceScope;
   }
 
   reset() {
@@ -725,7 +754,10 @@ export class BrowserControl {
       return respond("listed", tabPage(action.offset));
 
     let lease = this.lease;
-    if (lease?.binding === binding && lease.paused)
+    if (
+      this.annotationScope === binding.task.workspaceScope ||
+      (lease?.binding === binding && lease.paused)
+    )
       return respond("browser_paused", {
         next: "wait_for_user_to_return_control_then_observe",
       });

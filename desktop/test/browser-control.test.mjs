@@ -33,7 +33,12 @@ function scenario(run, visual) {
       async executeJavaScriptInIsolatedWorld(world, [{ code }], gesture) {
         assert.equal(world, 847);
         assert.equal(gesture, false);
-        const args = JSON.parse(code.slice(code.lastIndexOf("})(") + 3, -1));
+        const args = JSON.parse(
+          code.slice(
+            code.lastIndexOf("})(") + 3,
+            code.lastIndexOf(",function secretField"),
+          ),
+        );
         commands.push(args);
         if (args.kind === "overlay") return { status: "ready" };
         if (args.kind === "present" || args.kind === "press")
@@ -644,6 +649,28 @@ test("refresh uses the observed tab and reports dispatch separately from readbac
   f.request(4, { action: "click", reference: 1 });
   await tick();
   assert.equal(f.replies.at(-1).outcome.status, "observe_first");
+});
+
+test("trusted annotation holds browser actions and preserves explicit return-control ownership", async () => {
+  const f = scenario();
+  f.start();
+  f.request(1, { action: "observe" });
+  await tick();
+  const token = f.status.at(-1).stopToken;
+  assert(f.control.beginAnnotation("view A"));
+  assert.equal(f.status.at(-1).phase, "paused");
+  f.request(2, { action: "observe" });
+  await tick();
+  assert.equal(f.replies.at(-1).outcome.status, "browser_paused");
+  f.control.setPaused(token, false);
+  assert.equal(f.status.at(-1).phase, "paused");
+  f.control.endAnnotation("view A");
+  assert.equal(f.status.at(-1).phase, "paused");
+  f.control.setPaused(token, false);
+  assert.equal(f.status.at(-1).phase, "running");
+  f.request(3, { action: "observe" });
+  await tick();
+  assert.equal(f.replies.at(-1).outcome.status, "observed");
 });
 
 test("explicit navigation only uses the current observed tab and rejects late success after a close", async () => {

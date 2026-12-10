@@ -2467,8 +2467,10 @@ function routes() {
       browserPreviews.control.setPaused(token, paused);
     },
     browserControlStop: async (token) => {
-      browserPreviews.control.stop(token);
+      browserPreviews.stopControl(token);
     },
+    browserAnnotation: (id, action, number) =>
+      browserPreviews.annotation(workbenchDocument, id, action, number),
     browserPreviewNavigate: (id, action, address) =>
       browserPreviews.navigate(workbenchDocument, id, action, address),
     browserPreviewPresent: (id, bounds, escape) => {

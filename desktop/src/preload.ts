@@ -19,6 +19,7 @@ const api: DesktopAPI = {
   releaseImages: (...args) => call("releaseImages", ...args),
   browserPreviewOpen: (...args) => call("browserPreviewOpen", ...args),
   browserPreviewNavigate: (...args) => call("browserPreviewNavigate", ...args),
+  browserAnnotation: (...args) => call("browserAnnotation", ...args),
   browserPreviewPresent: (...args) => call("browserPreviewPresent", ...args),
   browserPreviewClose: (id) => call("browserPreviewClose", id),
   localPagePresent: (...args) => call("localPagePresent", ...args),

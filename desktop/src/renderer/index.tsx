@@ -5962,6 +5962,36 @@ function App() {
           }
           close={closeWorkspace}
           returnTo={restoreRightFocus}
+          annotationDelivery={
+            (!v.archiveState || v.archiveState === "active") && dk
+              ? async (text, file, annotationCurrent) => {
+                  const stillCurrent = () => {
+                    const selected = liveSelection.current;
+                    const current = viewRefs.current[selected.sel];
+                    return annotationCurrent() && current && selected.pid === p.id &&
+                      selected.sel === v.key && !selected.settingsRoute && !selected.dlg &&
+                      (!current.archiveState || current.archiveState === "active") &&
+                      !current.busy && !locks.current.has(v.key) && sourceDraftKey(current) === dk;
+                  };
+                  if (!stillCurrent()) return false;
+                  if (file) {
+                    if (imageDrafts.rows(v.key).length >= MAX_DRAFT_IMAGES) return false;
+                    const name = "browser-annotations-" + crypto.randomUUID() + ".png";
+                    await prepareDraftImages([new File([file], name, {type:"image/png"})]);
+                    const row = imageDrafts.rows(v.key).find(item=>item.name===name);
+                    if (!stillCurrent() || row?.status !== "ready") {
+                      if (row) imageDrafts.remove(v.key,row.id);
+                      return false;
+                    }
+                  }
+                  const previous = uiCurrent.current.drafts[dk] ?? "";
+                  editDraft(dk, (previous ? previous + "\n\n" : "") + text);
+                  // Annotation adds ordinary visible user attachments and text;
+                  // the conversation composer owns the final Send decision.
+                  return true;
+                }
+              : undefined
+          }
           feedback={
             (!v.archiveState || v.archiveState === "active") && dk
               ? (s) => {

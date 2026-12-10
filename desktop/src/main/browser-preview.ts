@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as captureDeadline } from "node:timers/promises";
 import {
   BrowserControl,
   type BrowserTarget,
@@ -6,13 +7,18 @@ import {
   type LoadingTaskTab,
   type TaskOpen,
 } from "./browser-control.ts";
-import { navigateBrowserFragment } from "./browser-control-dom.ts";
+import { runBrowserAnnotation } from "./browser-annotation-dom.ts";
+import {
+  navigateBrowserFragment,
+  runBrowserProgram,
+} from "./browser-control-dom.ts";
 import type { DesktopTaskSource } from "./desktop-task-source.ts";
 import { BlockList, isIP } from "node:net";
 import { networkInterfaces } from "node:os";
 import { session, WebContentsView, type BrowserWindow } from "electron";
 import type {
   BrowserPreviewEvent,
+  BrowserAnnotationSelection,
   BrowserPreviewRect,
   BrowserPreviewState,
 } from "../shared";
@@ -106,6 +112,16 @@ type Preview = {
   state: BrowserPreviewState;
   bounds?: BrowserPreviewRect;
   escape: boolean;
+  annotation?: Annotation;
+};
+type Annotation = {
+  guest: Guest;
+  href: string;
+  revision: number;
+  number: number;
+  busy: boolean;
+  locked: boolean;
+  latest?: { x: number; y: number };
 };
 
 type PageAddress = NonNullable<ReturnType<typeof agentOpenAddress>>;
@@ -404,7 +420,58 @@ export class BrowserPreviews {
     });
     // Do not let a webpage hold a manually closed tab or a requested navigation.
     wc.on("will-prevent-unload", (event) => event.preventDefault());
+    wc.on("before-mouse-event", (event, mouse) => {
+      const pick = tab.annotation;
+      if (!pick || !this.currentAnnotation(tab, pick)) return;
+      event.preventDefault(); // before Blink/page listeners, even capture handlers
+      const point = {
+        x: mouse.x / wc.getZoomFactor(),
+        y: mouse.y / wc.getZoomFactor(),
+      };
+      if (mouse.type === "mouseMove" && !pick.locked) {
+        pick.latest = point;
+        void this.hoverAnnotation(tab, pick);
+      } else if (
+        mouse.type === "mouseUp" &&
+        mouse.button === "left" &&
+        !pick.locked
+      ) {
+        pick.locked = true;
+        void this.lockAnnotation(tab, pick, point);
+      }
+    });
     wc.on("before-input-event", (event, input) => {
+      const pick = tab.annotation;
+      if (
+        current() &&
+        this.active === tab &&
+        input.type === "keyDown" &&
+        input.control &&
+        input.shift &&
+        input.code === "Period" &&
+        !input.isComposing
+      ) {
+        event.preventDefault();
+        this.emit(tab, { id: tab.id, kind: "annotation-shortcut" });
+        return;
+      }
+      if (pick && this.currentAnnotation(tab, pick) && !input.isComposing) {
+        event.preventDefault();
+        if (input.type === "keyDown" && input.key === "Escape")
+          this.clearAnnotation(tab);
+        if (
+          input.type === "keyDown" &&
+          !pick.locked &&
+          (input.key === "ArrowUp" || input.key === "ArrowDown")
+        )
+          void runBrowserAnnotation(wc, {
+            kind: "step",
+            href: pick.href,
+            number: pick.number,
+            parent: input.key === "ArrowUp",
+          }).catch(() => {});
+        return;
+      }
       if (
         !current() ||
         this.active !== tab ||
@@ -418,6 +485,7 @@ export class BrowserPreviews {
       this.emit(tab, { id: tab.id, kind: "escape" });
     });
     wc.on("did-start-navigation", (event) => {
+      if (current() && event.isMainFrame) this.clearAnnotation(tab, true);
       if (current() && event.isMainFrame && !event.isSameDocument) {
         const blocked = outsideControlOrigin(event.url);
         // Ordinary same-origin navigation stays in the fresh task guest;
@@ -454,6 +522,7 @@ export class BrowserPreviews {
       committed(url);
     });
     wc.on("did-navigate-in-page", (_event, url, main) => {
+      if (current() && main) this.clearAnnotation(tab, true);
       if (current() && main) {
         if (!this.control.beforePageNavigation(tab.id, url)) return;
         this.control.sameDocumentChange(tab.id);
@@ -487,6 +556,7 @@ export class BrowserPreviews {
     });
     wc.on("render-process-gone", () => {
       if (current()) {
+        this.clearAnnotation(tab, true);
         this.control.closeTab(tab.id);
         this.patch(tab, { url: "", loading: false, problem: "unavailable" });
       }
@@ -1016,8 +1086,224 @@ export class BrowserPreviews {
     }
   }
 
+  annotation(document: number, id: unknown, action: unknown, number: unknown) {
+    const tab = this.get(document, id);
+    if (action === "stop") {
+      this.clearAnnotation(tab);
+      return true;
+    }
+    if (action === "parent" || action === "child") {
+      const pick = tab.annotation;
+      if (!pick || pick.locked || !this.currentAnnotation(tab, pick))
+        return false;
+      void runBrowserAnnotation(pick.guest.view.webContents, {
+        kind: "step",
+        href: pick.href,
+        number: pick.number,
+        parent: action === "parent",
+      }).catch(() => {});
+      return true;
+    }
+    if (
+      action !== "start" ||
+      typeof number !== "number" ||
+      !Number.isInteger(number) ||
+      number < 1 ||
+      number > 5
+    )
+      throw Error("invalid_browser_annotation");
+    const target = this.agentTarget(tab);
+    if (
+      !target?.visible() ||
+      target.captureCurrent() ||
+      tab.state.loading ||
+      !tab.guest ||
+      tab.state.problem ||
+      !this.control.beginAnnotation(tab.scope)
+    )
+      return false;
+    tab.annotation = {
+      guest: tab.guest,
+      href: tab.state.url,
+      revision: tab.documentRevision,
+      number,
+      busy: false,
+      locked: false,
+    };
+    this.emit(tab, { id: tab.id, kind: "annotation", active: true });
+    return true;
+  }
+
+  stopControl(token: unknown) {
+    const scope = this.control.stop(token);
+    if (scope && this.active?.scope === scope)
+      this.clearAnnotation(this.active, true);
+  }
+
+  private currentAnnotation(tab: Preview, pick: Annotation) {
+    return (
+      this.active === tab &&
+      tab.annotation === pick &&
+      this.tabs.get(tab.id) === tab &&
+      tab.guest === pick.guest &&
+      tab.documentRevision === pick.revision &&
+      tab.state.url === pick.href &&
+      !tab.state.loading &&
+      !tab.state.problem &&
+      !tab.owner.isDestroyed() &&
+      tab.owner.isVisible() &&
+      !tab.owner.isMinimized() &&
+      pick.guest.view.getVisible() &&
+      !pick.guest.view.webContents.isDestroyed()
+    );
+  }
+
+  private clearAnnotation(tab: Preview, reset = false) {
+    const pick = tab.annotation;
+    tab.annotation = undefined;
+    if (pick) {
+      this.control.endAnnotation(tab.scope);
+      const wc = pick.guest.view.webContents;
+      if (!wc.isDestroyed())
+        void runBrowserAnnotation(wc, { kind: "clear" }).catch(() => {});
+    }
+    if (pick || reset)
+      this.emit(tab, {
+        id: tab.id,
+        kind: "annotation",
+        active: false,
+        ...(reset ? { reset: true as const } : {}),
+      });
+  }
+
+  private async hoverAnnotation(tab: Preview, pick: Annotation) {
+    if (pick.busy) return;
+    pick.busy = true;
+    try {
+      while (pick.latest && !pick.locked && this.currentAnnotation(tab, pick)) {
+        const point = pick.latest;
+        pick.latest = undefined;
+        await runBrowserAnnotation(pick.guest.view.webContents, {
+          kind: "pick",
+          href: pick.href,
+          number: pick.number,
+          ...point,
+          lock: false,
+        });
+      }
+    } catch {
+    } finally {
+      pick.busy = false;
+    }
+  }
+
+  private async lockAnnotation(
+    tab: Preview,
+    pick: Annotation,
+    point: { x: number; y: number },
+  ) {
+    const wc = pick.guest.view.webContents;
+    try {
+      const target = this.agentTarget(tab);
+      // No extraction from private traffic, even for explicit user attachments.
+      if (
+        !target ||
+        !this.currentAnnotation(tab, pick) ||
+        target.captureCurrent()
+      ) {
+        this.emit(tab, { id: tab.id, kind: "annotation-pick" });
+        this.clearAnnotation(tab);
+        return;
+      }
+      const anchor = await runBrowserAnnotation(wc, {
+        kind: "pick",
+        href: pick.href,
+        number: pick.number,
+        ...point,
+        lock: true,
+      });
+      if (!this.currentAnnotation(tab, pick)) return;
+      if (!anchor || typeof anchor !== "object") {
+        this.emit(tab, { id: tab.id, kind: "annotation-pick" });
+        this.clearAnnotation(tab);
+        return;
+      }
+      const selection: BrowserAnnotationSelection = {
+        number: pick.number,
+        anchor,
+      };
+      const args = {
+        origin: target.origin,
+        zone: target.zone,
+        token: randomUUID(),
+        referenceStart: 1,
+        visible: false,
+        action: { action: "screenshot" as const },
+      };
+      const current = () =>
+        this.currentAnnotation(tab, pick) && target.captureCurrent() === null;
+      // Same sensitive DOM policy and native-pixel verification as ordinary
+      // capture. Only source of authorization differs: this trusted user pick.
+      let captureActive = true;
+      const deadline = new AbortController();
+      const stillCapturing = () => captureActive && current();
+      const pixels = async () => {
+        const check = await runBrowserProgram(wc, { ...args, kind: "check" });
+        if (check.status !== "ready" || !stillCapturing()) return;
+        const painted = await runBrowserAnnotation(wc, {
+          kind: "painted",
+          href: pick.href,
+        });
+        if (painted !== true || !stillCapturing()) return;
+        const image = await target.captureViewport(stillCapturing);
+        if (!stillCapturing()) return;
+        const settled = await runBrowserProgram(wc, {
+          ...args,
+          kind: "perform",
+        });
+        const geometry = await runBrowserAnnotation(wc, {
+          kind: "verify",
+          href: pick.href,
+        });
+        if (
+          image.status === "captured" &&
+          typeof image.capturePng === "string" &&
+          settled.status === "ready" &&
+          geometry === true &&
+          stillCapturing()
+        )
+          return image.capturePng;
+      };
+      try {
+        const png = await Promise.race([
+          pixels(),
+          captureDeadline(1250, undefined, { signal: deadline.signal }),
+        ]);
+        if (png) selection.image = png;
+      } finally {
+        captureActive = false;
+        deadline.abort();
+        if (!wc.isDestroyed())
+          void runBrowserProgram(wc, {
+            kind: "clear",
+            token: args.token,
+          }).catch(() => {});
+      }
+      if (!current()) return;
+      if (!selection.image) selection.imageUnavailable = true;
+      this.emit(tab, { id: tab.id, kind: "annotation-pick", selection });
+      this.clearAnnotation(tab);
+    } catch {
+      if (this.currentAnnotation(tab, pick))
+        this.emit(tab, { id: tab.id, kind: "annotation-pick" });
+    } finally {
+      if (tab.annotation === pick) this.clearAnnotation(tab);
+    }
+  }
+
   async navigate(document: number, id: unknown, action: unknown, raw: unknown) {
     const tab = this.get(document, id);
+    this.clearAnnotation(tab, true);
     if (
       action === "address" ||
       action === "reload" ||
@@ -1108,6 +1394,7 @@ export class BrowserPreviews {
       // A retiring React panel must not hide the following visible tab.
       if (this.active === tab) {
         this.active = undefined;
+        this.clearAnnotation(tab, true);
         this.syncVisibility(tab);
       }
       return;
@@ -1119,6 +1406,7 @@ export class BrowserPreviews {
     if (this.active && this.active !== tab) {
       const previous = this.active;
       this.active = undefined;
+      this.clearAnnotation(previous, true);
       this.syncVisibility(previous);
     }
     tab.bounds = bounds;
@@ -1167,7 +1455,10 @@ export class BrowserPreviews {
   }
 
   hideActiveMarker() {
-    if (this.active) this.control.hidden(this.active.id);
+    if (this.active) {
+      this.clearAnnotation(this.active, true);
+      this.control.hidden(this.active.id);
+    }
   }
 
   close(document: number, id: unknown) {
@@ -1187,6 +1478,7 @@ export class BrowserPreviews {
   }
 
   private dispose(tab: Preview) {
+    this.clearAnnotation(tab, true);
     this.control.closeTab(tab.id);
     this.tabs.delete(tab.id);
     if (this.active === tab) this.active = undefined;

@@ -36,6 +36,7 @@ import {
   openBrowser,
   type BrowserTab,
 } from "./BrowserPreview";
+import type { AnnotationDelivery } from "./BrowserAnnotation";
 import { StaticTurnDiff, type TurnReview } from "./TurnReview";
 import { workspaceHomeAddress } from "./workspace-home-address";
 import {
@@ -584,7 +585,11 @@ export function useRightWorkspace(scope: string) {
         };
       });
       if (address)
-        await window.clew.browserPreviewNavigate(browser.id, "address", address);
+        await window.clew.browserPreviewNavigate(
+          browser.id,
+          "address",
+          address,
+        );
     },
     select: (id: string) =>
       update((old) => ({ ...old, active: id, passive: false })),
@@ -621,6 +626,7 @@ export function RightWorkspace({
   feedback,
   awaitingApproval,
   browserPreviewActivity,
+  annotationDelivery,
   backgroundBrowserActivity,
 }: {
   workspace: ReturnType<typeof useRightWorkspace>;
@@ -636,6 +642,7 @@ export function RightWorkspace({
   feedback?: (text: string) => boolean;
   awaitingApproval: boolean;
   browserPreviewActivity?: ReactNode;
+  annotationDelivery?: AnnotationDelivery;
   backgroundBrowserActivity?: ReactNode;
 }) {
   const t = useI18n();
@@ -1095,6 +1102,7 @@ export function RightWorkspace({
           ) : p.kind === "browser" ? (
             <BrowserPreview
               browser={p.browser}
+              annotationDelivery={annotationDelivery}
               active={open && workspace.active === p.id && !drawerOpen}
               activity={
                 workspace.active === p.id ? browserPreviewActivity : undefined

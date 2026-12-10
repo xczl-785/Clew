@@ -21,7 +21,7 @@ try {
       contents: `
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { app, BrowserWindow } from "electron";
+import { app, BrowserWindow, nativeImage } from "electron";
 import { BrowserPreviews } from "./src/main/browser-preview.ts";
 import { DesktopTaskSource } from "./src/main/desktop-task-source.ts";
 import { agentOpenAddress } from "./src/main/browser-preview-url.ts";
@@ -85,6 +85,11 @@ const room = createServer(async (req, res) => {
   if (req.url === "/cross-origin") {
     res.writeHead(302, {location:"http://localhost:" + room.address().port + "/another"});
     return res.end();
+  }
+  if (req.url === "/annotation" || req.url === "/annotation-sensitive") {
+    res.setHeader("content-type", "text/html");
+    return res.end('<!doctype html><style>button{width:200px;height:80px}</style><button id="pick" onclick="window.pageClicks=(window.pageClicks||0)+1">Pick me</button>'
+      +(req.url.endsWith("sensitive")?'<input type="password" id="sensitive" value="NeverCapture">':""));
   }
   if (req.url === "/bound-next") {
     res.setHeader("content-type", "text/html");
@@ -215,6 +220,78 @@ try {
     q.control.reset();
   }
   console.log("PASS native hidden fixture: private traffic, unverified MIME and oversized viewport refusal");
+  const annotations = new BrowserPreviews();
+  const nativeVisible = win.isVisible;
+  const nativeSend = win.webContents.send;
+  const events = [];
+  // Emulate the owner visibility admission in an otherwise genuinely hidden
+  // Electron window. Pixels/DOM/Guest are real; no OS input or focus is used.
+  win.isVisible = () => true;
+  win.webContents.send = (channel, event) => {
+    if (channel === "cba:browser-preview-event") events.push(event);
+  };
+  try {
+    for (const sensitive of [false,true]) {
+      const tab = annotations.open(win,1,"p","s");
+      await annotations.navigate(1,tab.id,"address",local+(sensitive?"/annotation-sensitive":"/annotation"));
+      await ready(annotations,tab.id);
+      annotations.present(1,tab.id,{x:0,y:0,width:640,height:480},true);
+      const picked = target(annotations,tab.id);
+      picked.contents.setBackgroundThrottling(false);
+      assert.equal(picked.captureSource(null),false,"test started from a user-opened guest");
+      assert.equal(annotations.annotation(1,tab.id,"start",1),true);
+      const prevented = [];
+      const hit = (type,x,y)=>{
+        const event={preventDefault(){prevented.push(type);}};
+        picked.contents.emit("before-mouse-event",event,{type,button:"left",x,y});
+      };
+      hit("mouseMove",50,40);
+      hit("mouseDown",50,40);
+      hit("mouseUp",50,40);
+      assert.deepEqual(prevented,["mouseMove","mouseDown","mouseUp"]);
+      for (let i=0;i<200&&!events.some(event=>event.id===tab.id&&event.kind==="annotation-pick");i++)
+        await new Promise(resolve=>setTimeout(resolve,10));
+      const selected = events.find(event=>event.id===tab.id&&event.kind==="annotation-pick")?.selection;
+      assert(selected&&selected.anchor.id==="pick",JSON.stringify(events));
+      if(sensitive) {
+        assert.equal(selected.imageUnavailable,true);
+        assert(!JSON.stringify(selected).includes("NeverCapture"));
+      } else {
+        assert(selected.image&&!selected.imageUnavailable,"native PNG must have been captured");
+        const bytes = Buffer.from(selected.image,"base64");
+        assert(bytes.subarray(0,4).equals(Buffer.from([137,80,78,71])));
+        const hasBlue = png => {
+          const pixels = nativeImage.createFromBuffer(png).toBitmap();
+          for(let i=0;i+3<pixels.length;i+=4)
+            if(pixels[i]>205 && pixels[i+1]>95 && pixels[i+1]<176 && pixels[i+2]>18 && pixels[i+2]<75) return true;
+          return false;
+        };
+        assert(hasBlue(bytes), "native pixels include the selection outline");
+        const ordinary = await picked.captureViewport(()=>true);
+        assert.equal(ordinary.status,"captured");
+        assert(!hasBlue(Buffer.from(ordinary.capturePng,"base64")), "ordinary pixels after exit have no annotation outline");
+      }
+      const released = prevented.length;
+      hit("mouseDown",50,40);
+      assert.equal(prevented.length,released,"pointer suppression was released");
+      assert.equal(annotations.annotation(1,tab.id,"start",2),true);
+      const escaped=[];
+      picked.contents.emit("before-input-event",{preventDefault:()=>escaped.push(1)},{type:"keyDown",key:"Escape"});
+      assert.deepEqual(escaped,[1]);
+      const afterEscape = prevented.length;
+      hit("mouseDown",50,40);
+      assert.equal(prevented.length,afterEscape,"Esc released pointer suppression");
+      assert.equal(annotations.annotation(1,tab.id,"start",3),true);
+      await annotations.navigate(1,tab.id,"reload");
+      assert(events.some(event=>event.id===tab.id&&event.kind==="annotation"&&event.reset));
+      annotations.close(1,tab.id);
+    }
+  } finally {
+    win.isVisible = nativeVisible;
+    win.webContents.send = nativeSend;
+  }
+  assert.equal(win.isVisible(),false);
+  console.log("PASS hidden native annotation: real Guest/pixels, manually opened source, sensitive no-image, scoped native pointer gate and Esc/reload cleanup");
   if (process.env.CLEW_QA_LIVE_QT === "1") {
     for (const name of ["qscrollarea", "qscreen"]) {
       const q = new BrowserPreviews(() => "en");
@@ -238,7 +315,7 @@ try {
         };
         const link = await linkAtView();
         assert(link, "widgetResizable anchor link was not found after scrolling");
-        const result = await request(q, {action:"click",reference:link.referenceerence});
+        const result = await request(q, {action:"click",reference:link.reference});
         assert.equal(result.status,"action_issued");
       } else {
         const result = await request(q, {action:"scroll",direction:"down"});

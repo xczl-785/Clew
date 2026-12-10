@@ -13,6 +13,10 @@ import type {
 } from "../shared";
 import { useI18n } from "./i18n";
 import { IB, Icon } from "./parts";
+import {
+  useBrowserAnnotation,
+  type AnnotationDelivery,
+} from "./BrowserAnnotation";
 
 export class BrowserTab {
   private listeners = new Set<() => void>();
@@ -172,11 +176,13 @@ export function BrowserPreview({
   active,
   activity,
   onEscape,
+  annotationDelivery,
 }: {
   browser: BrowserTab;
   active: boolean;
   activity?: ReactNode;
   onEscape?: () => void;
+  annotationDelivery?: AnnotationDelivery;
 }) {
   const t = useI18n();
   const viewport = useRef<HTMLDivElement>(null);
@@ -188,6 +194,11 @@ export function BrowserPreview({
   const escape = useRef(onEscape);
   escape.current = onEscape;
   const handlesEscape = !!onEscape;
+  const annotation = useBrowserAnnotation(
+    browser.id,
+    active && !!state.url && !state.loading && !state.problem && !bridgeProblem,
+    annotationDelivery,
+  );
 
   useNativeWorkspaceViewport(
     viewport,
@@ -316,6 +327,7 @@ export function BrowserPreview({
           disabled={!state.attempted}
           onClick={() => run("reload")}
         />
+        {annotation.pickButton}
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -342,8 +354,10 @@ export function BrowserPreview({
             }}
           />
         </form>
+        {annotation.drawerButton}
       </div>
       {activity}
+      {annotation.panel}
       {problem && (
         <div className="browser-preview-status" role="alert">
           {problem}
