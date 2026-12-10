@@ -626,6 +626,17 @@ export function ComposerToolbar({
             data-permission={currentPermission}
             disabled={permissionPending || waiting}
           >
+            <Icon
+              n={
+                currentPermission === "full_access"
+                  ? "permission-full"
+                  : currentPermission === "auto"
+                    ? "permission-auto"
+                    : "permission-ask"
+              }
+              size={16}
+              className="compose-permission-icon"
+            />
             <span>{permissionLabel ?? composerCopy("权限")}</span>
             <Icon n="down" size={12} />
           </button>

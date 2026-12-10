@@ -16,8 +16,12 @@
   align-items: center;
   gap: var(--desk-4);
 }
+.conversation .composer-toolbar {
+  flex-wrap: wrap;
+}
 .composer-toolbar .compose-tools {
   flex: 0 1 auto;
+  min-width: max-content;
 }
 .composer-toolbar .compose-config {
   gap: 0;
@@ -91,12 +95,13 @@
 }
 .composer-toolbar
   .compose-permission-control[data-permission="full_access"]
-  > span {
+  > :is(span, .compose-permission-icon) {
   color: var(--intent-warn);
 }
 .composer-toolbar .compose-phase {
   white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
 }
 .compose-popup {
   position: fixed;
@@ -225,7 +230,13 @@
 .conversation .composer {
   container: compose-width / inline-size;
 }
+.composer-toolbar .compose-permission-icon {
+  display: none;
+}
 @container compose-width (max-width: 420px) {
+  .composer-toolbar .compose-phase {
+    max-width: 16cqw;
+  }
   .conversation .composer-toolbar .compose-project-control {
     width: 32px;
     padding-inline: 0;
@@ -233,15 +244,32 @@
   .composer-toolbar .compose-project-control :is(span, svg:last-child),
   .composer-toolbar .compose-model-control :is(svg, .compose-model-full),
   .composer-toolbar .compose-reasoning-control svg,
-  .composer-toolbar .compose-permission-control svg {
+  .composer-toolbar
+    .compose-permission-control
+    svg:not(.compose-permission-icon) {
     display: none;
   }
   .composer-toolbar .compose-model-compact {
     display: inline;
   }
 }
-@container compose-width (max-width: 260px) {
+@container compose-width (max-width: 365px) {
+  .conversation .composer-toolbar .compose-permission-control {
+    width: 32px;
+    padding-inline: 0;
+  }
+  .composer-toolbar .compose-permission-control > span {
+    display: none;
+  }
+  .composer-toolbar .compose-permission-icon {
+    display: block;
+  }
+}
+@container compose-width (max-width: 290px) {
+  .composer-toolbar .compose-submit {
+    margin-inline-start: auto;
+  }
   .composer-toolbar .compose-phase {
-    max-width: 50px;
+    max-width: 32px;
   }
 }

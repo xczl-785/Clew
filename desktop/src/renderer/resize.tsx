@@ -23,7 +23,7 @@ export function Divider({
       root?.querySelector(".sidebar")?.getBoundingClientRect().width ?? 0;
     const chatMinimum = root
       ? parseFloat(getComputedStyle(root).getPropertyValue("--review-chat-min"))
-      : 280;
+      : 352;
     return [250, Math.max(250, Math.min(4000, width - sidebar - chatMinimum))];
   };
   const clamp = (n: number) => {

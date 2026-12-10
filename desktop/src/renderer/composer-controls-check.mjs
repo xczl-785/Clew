@@ -331,6 +331,97 @@ try {
     1,
     "initial project loads exactly one snapshot for visible composer settings",
   );
+  const permission = by("composer-permission");
+  const compactPermission = permission.locator(".compose-permission-icon");
+  const widePermission = permission.locator(":scope > span");
+  const assertToolbarFit = () =>
+    page.locator(".composer-toolbar").evaluate((bar) => {
+      const toolbar = bar.getBoundingClientRect();
+      const buttons = [...bar.querySelectorAll("button")].map((button) =>
+        button.getBoundingClientRect(),
+      );
+      return buttons.every(
+        (button, index) =>
+          button.left >= toolbar.left - 1 &&
+          button.right <= toolbar.right + 1 &&
+          buttons
+            .slice(index + 1)
+            .every(
+              (next) =>
+                button.right <= next.left + 1 ||
+                next.right <= button.left + 1 ||
+                button.bottom <= next.top + 1 ||
+                next.bottom <= button.top + 1,
+            ),
+      );
+    });
+  assert.equal(await widePermission.isVisible(), true);
+  await by("review-toggle").click();
+  const splitter = page.locator(".splitter.review");
+  const dragSplit = async (dx) => {
+    const box = await splitter.boundingBox();
+    assert(box, "right workspace splitter must be visible");
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2, {
+      steps: 8,
+    });
+    await page.mouse.up();
+  };
+  // Drag to just inside the split limit, not into the intentional fullscreen overshoot.
+  const maximumDrag = await splitter.evaluate((el) => {
+    const app = el.closest(".app");
+    const panel = app.querySelector(".right-workspace");
+    const sidebar =
+      app.querySelector(".sidebar")?.getBoundingClientRect().width ?? 0;
+    const min = parseFloat(
+      getComputedStyle(app).getPropertyValue("--review-chat-min"),
+    );
+    return Math.ceil(
+      panel.getBoundingClientRect().width + sidebar + min - app.clientWidth,
+    );
+  });
+  const halfway = Math.round(maximumDrag * 0.65);
+  await dragSplit(halfway);
+  assert(
+    await assertToolbarFit(),
+    "no controls overlap in an intermediate split",
+  );
+  await dragSplit(maximumDrag - halfway);
+  assert(
+    await compactPermission.isVisible(),
+    "permission icon visible at narrow split",
+  );
+  assert.equal(await widePermission.isVisible(), false);
+  assert(await assertToolbarFit(), "no controls overlap at narrow split");
+  assert.equal(
+    await permission.getAttribute("title"),
+    await permission.getAttribute("aria-label"),
+  );
+  await permission.focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("dialog", { name: "新会话权限", exact: true }).waitFor();
+  await dismiss();
+  await waitFocus("composer-permission");
+  await dragSplit(-maximumDrag);
+  assert(
+    await widePermission.isVisible(),
+    "permission label returns when dragged wider",
+  );
+  assert.equal(await compactPermission.isVisible(), false);
+  assert(
+    await assertToolbarFit(),
+    "no controls overlap when split is restored",
+  );
+  await by("review-toggle").click();
+  checks.push(
+    "splitter live drag collapses permission with no overlap and restores its label",
+  );
+  if (process.env.ONLY_COMPOSER_SPLIT === "1") {
+    console.log(checks[0]);
+    await browser.close();
+    process.exit(0);
+  }
   await by("composer-add").focus();
   await page.keyboard.press("Enter");
   await waitFocus("composer-reference");
@@ -749,7 +840,20 @@ try {
   const visibleLabel = (id) =>
     by(id).locator(":scope > span:visible").innerText();
   assert.equal(await visibleLabel("composer-model"), "模型");
-  assert.equal(await visibleLabel("composer-permission"), "自动审核");
+  assert.equal(
+    await by("composer-permission").locator("span").isVisible(),
+    false,
+  );
+  assert.equal(
+    await by("composer-permission")
+      .locator(".compose-permission-icon")
+      .isVisible(),
+    true,
+  );
+  assert.match(
+    await by("composer-permission").getAttribute("aria-label"),
+    /自动审核/,
+  );
   assert.match(await visibleLabel("composer-reasoning"), /^思考/);
   const footerFit = await page.locator(".composer-toolbar").evaluate((bar) => {
     const viewport = bar.getBoundingClientRect();
@@ -1107,7 +1211,12 @@ try {
     "no shared default is explicit; each credential reason and at least four complete rows stay readable without moving the search header",
   );
   console.log(
-    JSON.stringify({ passed: true, checks, searchGeometry, firstPageDensity }),
+    JSON.stringify({
+      passed: true,
+      checks,
+      searchGeometry,
+      firstPageDensity,
+    }),
   );
 } finally {
   await browser.close();

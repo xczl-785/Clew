@@ -1180,7 +1180,7 @@ dialog::backdrop {
 .app {
   --navw: var(--usernav, var(--desk-nav));
   --review-default: clamp(360px, 30vw, 420px);
-  --review-chat-min: 280px;
+  --review-chat-min: 352px;
   --review-max: min(4000px, calc(100% - var(--review-chat-min)));
   --revieww: clamp(
     250px,

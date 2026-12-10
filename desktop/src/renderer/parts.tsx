@@ -50,6 +50,9 @@ export type IconName =
   | "forward"
   | "check"
   | "lock"
+  | "permission-ask"
+  | "permission-auto"
+  | "permission-full"
   | "more"
   | "arrow"
   | "layers"
@@ -162,6 +165,15 @@ const icons: Record<IconName, React.ReactNode> = {
       <path d="M8 10V7a4 4 0 0 1 8 0v3" />
     </>
   ),
+  "permission-ask": (
+    <path d="M12 22s7-3.3 7-9V5l-7-3-7 3v8c0 5.7 7 9 7 9Zm-2-12a2 2 0 1 1 3 1.7c-.7.4-1 1-1 1.8m0 3h.01" />
+  ),
+  "permission-auto": (
+    <path d="M12 22s7-3.3 7-9V5l-7-3-7 3v8c0 5.7 7 9 7 9Zm-3-10 2 2 4-4" />
+  ),
+  "permission-full": (
+    <path d="M12 22s7-3.3 7-9V5l-7-3-7 3v8c0 5.7 7 9 7 9Zm0-15v6m0 3h.01" />
+  ),
   more: (
     <>
       <circle cx="5" cy="12" r="1" />
@@ -195,9 +207,18 @@ const icons: Record<IconName, React.ReactNode> = {
   ),
   reply: <path d="m8 5-5 6 5 5m-5-5h10c5 0 7 3 7 7" />,
 };
-export function Icon({ n, size = 17 }: { n: IconName; size?: number }) {
+export function Icon({
+  n,
+  size = 17,
+  className,
+}: {
+  n: IconName;
+  size?: number;
+  className?: string;
+}) {
   return (
     <svg
+      className={className}
       width={size}
       height={size}
       viewBox="0 0 24 24"
