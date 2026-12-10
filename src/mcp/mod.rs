@@ -572,6 +572,17 @@ impl McpSession {
         arguments: &str,
         cancellation: &TurnCancellation,
     ) -> ToolResult {
+        self.call_with_saved_binding(tool, arguments, cancellation, None)
+            .await
+    }
+
+    pub(crate) async fn call_with_saved_binding(
+        &self,
+        tool: &McpToolSnapshot,
+        arguments: &str,
+        cancellation: &TurnCancellation,
+        source: Option<&McpConfigSource>,
+    ) -> ToolResult {
         let deadline = Instant::now() + CALL_TIMEOUT;
         let args = match tool.0.arguments_schema.arguments(arguments) {
             Ok(args) => args,
@@ -587,6 +598,14 @@ impl McpSession {
         let Some(connection) = self.bound_connection(tool) else {
             return McpError::StaleTool.tool_failure(false, false);
         };
+        // The model or a pending approval may have outlived a saved edit.
+        // Check after waiting for the actual owner, without rediscovering.
+        if let Some(source) = source
+            && let Err(error) =
+                self.check_saved_binding(source, tool.server_id(), Some(tool.tool_name()))
+        {
+            return error.tool_failure(false, false);
+        }
         if self.0.stopped.is_cancelled()
             || cancellation.is_cancelled()
             || Instant::now() >= deadline

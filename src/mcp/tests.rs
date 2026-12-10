@@ -1782,3 +1782,86 @@ async fn resources_typed_png_uses_exact_opaque_approved_lease_and_response_mime(
     assert!(requests.try_recv().is_err());
     server.abort();
 }
+
+#[tokio::test]
+async fn queued_dispatch_rechecks_saved_binding_after_getting_the_mcp_owner() {
+    let (config, mut requests, server) = fixture(|request| {
+        if request.method == "DELETE" {
+            return Some(response("204 No Content", "", ""));
+        }
+        Some(match request.body["method"].as_str().unwrap() {
+            "initialize" => init_response(request),
+            "notifications/initialized" => response("202 Accepted", "", ""),
+            "tools/list" => json_response(request, json!({"tools":[definition("lookup")]})),
+            "tools/call" => json_response(
+                request,
+                json!({"content":[{"type":"text","text":"verified fixture"}]}),
+            ),
+            _ => panic!("unexpected request in save-revocation fixture"),
+        })
+    })
+    .await;
+    let owner = McpSession::new(config.clone()).unwrap();
+    let stop = TurnCancellation::new();
+    owner.discover(&stop).await.unwrap();
+    let ticket = owner.resolve("mcp__fixture__lookup").unwrap();
+    let saved = Arc::new(Mutex::new(config.clone()));
+    let source: McpConfigSource = {
+        let saved = saved.clone();
+        Arc::new(move || Ok(saved.lock().unwrap().clone()))
+    };
+    {
+        let mut state = saved.lock().unwrap();
+        let extra = state.servers["fixture"].clone();
+        state.servers.insert("unrelated".into(), extra);
+    }
+    let ok = owner
+        .call_with_saved_binding(
+            &ticket,
+            r#"{"query":"unrelated edit"}"#,
+            &stop,
+            Some(&source),
+        )
+        .await;
+    assert!(
+        !ok.is_error(),
+        "independent edits do not revoke this binding"
+    );
+
+    let owner_busy = owner.0.operation.lock().await;
+    let later = owner.call_with_saved_binding(
+        &ticket,
+        r#"{"query":"must not start"}"#,
+        &stop,
+        Some(&source),
+    );
+    tokio::pin!(later);
+    assert!(futures::poll!(later.as_mut()).is_pending());
+    let prior_url = config.servers["fixture"].url.clone();
+    saved
+        .lock()
+        .unwrap()
+        .servers
+        .get_mut("fixture")
+        .unwrap()
+        .url = format!("{prior_url}-different-binding");
+    drop(owner_busy);
+    let rejected = later.await;
+    let rejected: Value = serde_json::from_str(rejected.content()).unwrap();
+    assert_eq!(rejected["error"]["code"], "McpStaleTool");
+    assert_eq!(rejected["started"], false);
+    assert_eq!(rejected["result_unconfirmed"], false);
+    owner.shutdown().await;
+    let mut called = 0;
+    let mut changed_binding_sent = false;
+    while let Ok(request) = requests.try_recv() {
+        if request.body["method"] == "tools/call" {
+            called += 1;
+            changed_binding_sent |=
+                request.body["params"]["arguments"]["query"] == "must not start";
+        }
+    }
+    server.abort();
+    assert_eq!(called, 1);
+    assert!(!changed_binding_sent);
+}

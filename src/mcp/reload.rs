@@ -86,6 +86,44 @@ impl Drop for Refreshing<'_> {
 }
 
 impl McpSession {
+    /// Recheck exact saved admission against the adopted transport without
+    /// changing publication, reconnecting or granting any new binding. A
+    /// missing tool name refers only to an existing resource operation.
+    pub(crate) fn check_saved_binding(
+        &self,
+        source: &McpConfigSource,
+        server: &str,
+        tool: Option<&str>,
+    ) -> Result<(), McpError> {
+        let stale = if tool.is_some() {
+            McpError::StaleTool
+        } else {
+            McpError::StaleResource
+        };
+        let saved = source()?;
+        let desired = saved
+            .servers
+            .get(server)
+            .filter(|config| config.enabled)
+            .ok_or(stale)?
+            .endpoint(server)?;
+        let still_enabled = match tool {
+            Some(tool) => desired.allowed.contains(tool),
+            None => desired.allow_resources,
+        };
+        let state = self.0.state.lock().unwrap();
+        let same_target = state
+            .live
+            .endpoints
+            .iter()
+            .any(|endpoint| endpoint.id == server && endpoint.target == desired.target);
+        if still_enabled && same_target {
+            Ok(())
+        } else {
+            Err(stale)
+        }
+    }
+
     pub(crate) fn remember_initial_config(&self, config: McpConfig) {
         let mut state = self.0.state.lock().unwrap();
         state.live.pinned = Some(config.clone());

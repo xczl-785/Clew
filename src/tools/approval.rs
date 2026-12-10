@@ -5,7 +5,7 @@ use crate::approvals::{
     Action, AdmissionDecision, ApprovalError, ApprovalMode, Authorization, Identity,
     PermissionRequestScope,
 };
-use crate::mcp::{McpResourceRequest, McpSession, McpToolSnapshot};
+use crate::mcp::{McpConfigSource, McpResourceRequest, McpSession, McpToolSnapshot};
 use crate::permissions::{EffectivePermissions, NetworkPermission};
 use coding_patch::Hunk;
 use std::path::Component;
@@ -305,15 +305,31 @@ impl McpTarget {
         }
     }
 
+    fn check_saved(&self, mcp: &McpSession, source: &McpConfigSource) -> Result<(), ApprovalError> {
+        let (server, tool) = match self {
+            Self::Tool(tool) => (tool.server_id(), Some(tool.tool_name())),
+            Self::Resource(resource) => (resource.server_id(), None),
+        };
+        mcp.check_saved_binding(source, server, tool)
+            .map_err(|_| ApprovalError::Forbidden)
+    }
+
     async fn invoke(
         &self,
         mcp: &McpSession,
         arguments: &str,
         cancellation: &TurnCancellation,
+        source: Option<&McpConfigSource>,
     ) -> ToolResult {
         match self {
-            Self::Tool(tool) => mcp.call_async(tool, arguments, cancellation).await,
-            Self::Resource(resource) => mcp.execute_resource(resource, cancellation).await,
+            Self::Tool(tool) => {
+                mcp.call_with_saved_binding(tool, arguments, cancellation, source)
+                    .await
+            }
+            Self::Resource(resource) => {
+                mcp.execute_resource_with_saved_binding(resource, cancellation, source)
+                    .await
+            }
         }
     }
 }
@@ -489,6 +505,9 @@ impl ToolRegistry {
             let session = self.approvals.clone().ok_or(ApprovalError::Forbidden)?;
             let (target, target_args) = self.resolve_mcp_arguments(name, arguments, context)?;
             let invocation = mcp_invocation(mcp, &target, &target_args)?;
+            if let Some(source) = &self.mcp_source {
+                invocation.target.check_saved(mcp, source)?;
+            }
             let payload = Self::mcp_action_payload(name, arguments, &invocation)?;
             let scope = self.mcp_permission_scope(invocation.target.uses_network())?;
             let admission = invocation.admission();
@@ -550,7 +569,7 @@ impl ToolRegistry {
                 runtime,
             ))
         })();
-        let can_reload = self.mcp_source.is_some();
+        let source = self.mcp_source.clone();
         match prepared {
             Ok((mcp, target, arguments, broker, version, runtime)) => {
                 Box::new(move |cancellation| {
@@ -559,10 +578,10 @@ impl ToolRegistry {
                     // sent, a remote effect is unconfirmed; never replay it.
                     runtime.block_on(async move {
                         let invocation_lifetime = TurnCancellation::new();
-                        let operation = target.invoke(&mcp, &arguments, &invocation_lifetime);
+                        let operation = target.invoke(&mcp, &arguments, &invocation_lifetime, source.as_ref());
                         tokio::pin!(operation);
                         let revoke = || {
-                            if can_reload { mcp.suspend_reload(); }
+                            if source.is_some() { mcp.suspend_reload(); }
                             else { mcp.revoke(); }
                         };
                         tokio::select! {

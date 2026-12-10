@@ -243,10 +243,21 @@ impl McpSession {
 
     /// Application host only: execute after approval of the exact opaque ticket.
     /// Same owner, epoch, operation and current resource lease are checked again.
+    #[cfg(test)]
     pub(crate) async fn execute_resource(
         &self,
         request: &McpResourceRequest,
         cancellation: &TurnCancellation,
+    ) -> ToolResult {
+        self.execute_resource_with_saved_binding(request, cancellation, None)
+            .await
+    }
+
+    pub(crate) async fn execute_resource_with_saved_binding(
+        &self,
+        request: &McpResourceRequest,
+        cancellation: &TurnCancellation,
+        source: Option<&super::McpConfigSource>,
     ) -> ToolResult {
         let deadline = Instant::now() + CALL_TIMEOUT;
         let _operation = tokio::select! {
@@ -260,6 +271,11 @@ impl McpSession {
         else {
             return McpError::StaleResource.tool_failure(false, false);
         };
+        if let Some(source) = source
+            && let Err(error) = self.check_saved_binding(source, request.server_id(), None)
+        {
+            return error.tool_failure(false, false);
+        }
         let mut flight = InFlight {
             inner: &self.0,
             server: request.server_id(),

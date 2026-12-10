@@ -112,9 +112,19 @@ impl Route {
 }
 
 async fn model_peer(route: Route) -> Server {
+    model_peer_with_first_request(route, |_| {}).await
+}
+
+async fn model_peer_with_first_request(
+    route: Route,
+    after_send: impl Fn(&Value) + Send + Sync + 'static,
+) -> Server {
     let count = AtomicUsize::new(0);
     Server::listen(move |request| {
         let n = count.fetch_add(1, Ordering::Relaxed);
+        if n == 0 {
+            after_send(&request.body);
+        }
         let input = route.input(&request.body);
         let last = input.iter().rev().find(|item| {
             matches!(item["role"].as_str(), Some("user" | "tool")) || item["type"] == "function_call_output"
@@ -377,4 +387,80 @@ async fn legacy_same_name_schema_rebaselines_without_compacting_history() {
     tokio::time::timeout(Duration::from_secs(12), verify(Route::Legacy))
         .await
         .expect("synthetic Legacy fixture timed out");
+}
+
+#[tokio::test]
+async fn saved_revocation_after_request_rejects_a_current_turn_mcp_binding() {
+    for route in [Route::Native, Route::Legacy, Route::Dispatcher] {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("repo");
+        std::fs::create_dir(&root).unwrap();
+        let repository = RepositoryBinding::new(&root).unwrap();
+        let mcp = mcp_peer("query", "must never be invoked after revocation").await;
+        let initial = config(&mcp);
+        let saved = Arc::new(Mutex::new(initial.clone()));
+        let source: McpConfigSource = {
+            let saved = saved.clone();
+            Arc::new(move || Ok(saved.lock().unwrap().clone()))
+        };
+        let peer = model_peer_with_first_request(route, move |body| {
+            route.assert_live_schema(body, "query", "query");
+            let mut saved = saved.lock().unwrap();
+            // The first provider request already includes this legitimate tool.
+            // A durable config edit withdraws it before the model returns its call.
+            match route {
+                Route::Native => {
+                    saved.servers.remove("fixture");
+                }
+                Route::Legacy => {
+                    saved.servers.get_mut("fixture").unwrap().enabled = false;
+                }
+                Route::Dispatcher => {
+                    saved.servers.get_mut("fixture").unwrap().enabled_tools =
+                        vec!["another-tool".to_owned()];
+                }
+            }
+        })
+        .await;
+        let broker = ApprovalBroker::new(ApprovalMode::Ask, 2);
+        let tools = ToolRegistry::new(repository.clone())
+            .with_permissions(
+                PermissionSettings {
+                    network: NetworkPermission::Allow,
+                    ..Default::default()
+                }
+                .resolve(&root, &[])
+                .unwrap(),
+            )
+            .unwrap()
+            .with_approvals(broker.session("fixture-thread", "fixture-session"))
+            .with_mcp_config_source(initial, None, source)
+            .unwrap();
+        let shutdown = tools.shutdown_tool_catalog().unwrap();
+        let log = directory.path().join("thread.jsonl");
+        let mut agent = Agent::with_tool_executor(
+            ProductionModel::new_fixed_target(ProductionModelConfig::Custom(route.config(&peer))),
+            tools,
+            AgentLimits::new(4, 1024 * 1024).unwrap(),
+            SessionIdentity::new("fixture-thread", "fixture-session").unwrap(),
+        )
+        .with_thread_store(JsonlThreadStore::create(&log, "fixture-thread", &repository).unwrap())
+        .unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(8), agent.run_turn(ORIGINAL)).await;
+        shutdown.await;
+        result.unwrap().unwrap();
+        assert_eq!(
+            calls(&mcp),
+            0,
+            "{route:?}: revoked old binding reached the MCP server"
+        );
+        let latest = latest_tool_output(&log);
+        assert_eq!(latest["is_error"], true, "{route:?} silently succeeded");
+        assert!(
+            latest["content"].as_str().unwrap().contains("Forbidden"),
+            "{route:?}: {latest}"
+        );
+        drop(agent);
+        JsonlThreadStore::open(log).unwrap();
+    }
 }
