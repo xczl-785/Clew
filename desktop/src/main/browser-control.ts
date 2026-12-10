@@ -10,6 +10,16 @@ import {
   runBrowserProgram,
 } from "./browser-control-dom.ts";
 
+export type CaptureRefusal =
+  | "address_policy"
+  | "private_traffic"
+  | "document_revision_mismatch"
+  | "navigation_in_progress"
+  | "document_response_mismatch"
+  | "non_html_or_unverified_document"
+  | "document_unavailable"
+  | "viewport_bounds_exceeded"
+  | "viewport_unavailable";
 export type BrowserTarget = {
   tab: string;
   project: string;
@@ -27,7 +37,7 @@ export type BrowserTarget = {
     started: () => void,
   ) => Promise<ReplyValue>;
   captureSource: (task: DesktopTaskSource) => boolean;
-  captureCurrent: () => boolean;
+  captureCurrent: () => CaptureRefusal | null;
   captureViewport: (current: () => boolean) => Promise<ReplyValue>;
 };
 type Binding = {
@@ -705,13 +715,24 @@ export class BrowserControl {
         next: "wait_for_user_to_return_control_then_observe",
       });
     if (lease?.binding === binding && lease.navigating)
-      return respond("page_loading");
-    if (
-      this.opening ||
-      this.refreshing ||
-      (lease && (lease.binding !== binding || lease.busy))
-    )
-      return respond("busy");
+      return respond("page_loading", {
+        reason: "page_navigating",
+        retry_after_ms: 300,
+      });
+    if (this.opening)
+      return respond("busy", { reason: "page_opening", retry_after_ms: 300 });
+    if (this.refreshing)
+      return respond("busy", { reason: "refreshing", retry_after_ms: 300 });
+    if (lease?.binding !== binding && lease)
+      return respond("busy", {
+        reason: "other_lease_active",
+        retry_after_ms: 500,
+      });
+    if (lease?.busy)
+      return respond("busy", {
+        reason: "action_in_flight",
+        retry_after_ms: 250,
+      });
     if (!lease || (action.tab && action.tab !== lease.target.tab)) {
       if (
         !lease &&
@@ -805,28 +826,41 @@ export class BrowserControl {
         zone: lease.target.zone,
         referenceStart,
         locale: this.locale(),
+        // Coordinates are useful on all admitted DOM views; never project a
+        // fragment for an unverified or private document.
+        hashAllowed:
+          action.action === "observe" && lease.target.captureCurrent() === null,
         action,
       };
       if (!live())
         return { status: binding.stopped ? "browser_stopped" : "page_changed" };
       if (action.action !== "observe") {
-        const captureSource = () =>
-          lease.target.zone === "public" ||
-          lease.target.captureSource(binding.task);
-        if (action.action === "screenshot") {
-          if (!captureSource())
+        const captureProblem = (): ReplyValue | undefined => {
+          const tab = lease.target.tab;
+          if (!live())
             return {
-              status: "capture_source_ineligible",
-              tab: lease.target.tab,
+              status: binding.stopped
+                ? "browser_stopped"
+                : "capture_page_changed",
+              tab,
             };
+          if (
+            lease.target.zone !== "public" &&
+            !lease.target.captureSource(binding.task)
+          )
+            return { status: "capture_source_ineligible", tab };
           if (!lease.target.visible())
             return {
               status: "capture_not_presented",
-              tab: lease.target.tab,
+              tab,
               next: "workspace_control.activate",
             };
-          if (!lease.target.captureCurrent())
-            return { status: "capture_ineligible", tab: lease.target.tab };
+          const reason = lease.target.captureCurrent();
+          if (reason) return { status: "capture_ineligible", reason, tab };
+        };
+        if (action.action === "screenshot") {
+          const problem = captureProblem();
+          if (problem) return problem;
         }
         const checked = await runBrowserProgram(lease.target.contents, {
           ...args,
@@ -853,31 +887,28 @@ export class BrowserControl {
           };
         }
         if (action.action === "screenshot") {
-          const safe = () =>
-            live() &&
-            captureSource() &&
-            lease.target.visible() &&
-            lease.target.captureCurrent();
+          const tab = lease.target.tab;
+          const safe = () => !captureProblem();
           let captured: ReplyValue;
           try {
-            if (!safe()) return { status: "capture_ineligible" };
-            captured = await lease.target.captureViewport(safe);
+            captured =
+              captureProblem() ?? (await lease.target.captureViewport(safe));
           } finally {
-            const same = safe()
+            // Disconnect the guest observer and restore its overlay even if
+            // host eligibility changed, as long as this is the same lease.
+            const same = live()
               ? await runBrowserProgram(lease.target.contents, {
                   ...args,
                   kind: "perform",
                   visible: false,
                 }).catch(() => ({ status: "capture_unavailable" }))
               : { status: "capture_unavailable" };
-            if (!safe() || same.status !== "ready")
-              captured = {
-                status: binding.stopped
-                  ? "browser_stopped"
-                  : "capture_page_changed",
-              };
+            const problem = captureProblem();
+            if (problem) captured = problem;
+            else if (same.status !== "ready")
+              captured = { status: "capture_page_changed", tab };
           }
-          return captured;
+          return { tab, ...captured };
         }
         if (action.action === "refresh") {
           this.refreshing = lease;
@@ -1139,10 +1170,55 @@ function boundedResult(
     .flatMap((item: unknown) =>
       typeof item === "string" ? [item.slice(0, 150)] : [],
     );
+  const source = raw.viewport;
+  const quantized = (value: unknown): value is number =>
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    value <= 100_000_000;
+  const viewport =
+    source &&
+    typeof source === "object" &&
+    "scroll_y" in source &&
+    quantized(source.scroll_y) &&
+    "viewport_height" in source &&
+    quantized(source.viewport_height) &&
+    "scroll_height" in source &&
+    quantized(source.scroll_height)
+      ? {
+          scroll_y: source.scroll_y,
+          viewport_height: source.viewport_height,
+          scroll_height: source.scroll_height,
+          ...("hash" in source &&
+          typeof source.hash === "string" &&
+          /^#[a-z][a-z0-9_.:-]{0,79}$/i.test(source.hash) &&
+          !/(?:secret|token|pass(?:word|code)|credential|oauth|api[-_]?key)/i.test(
+            source.hash,
+          )
+            ? { hash: source.hash }
+            : {}),
+        }
+      : undefined;
+  const reasons = [
+    "viewport_empty",
+    "scan_budget_exhausted",
+    "filtered_by_policy",
+    "no_supported_content",
+  ];
   return {
     status: "observed",
     controls,
     visible,
     limited: raw.limited === true,
+    ...(viewport ? { viewport } : {}),
+    ...(!controls.length && !visible.length
+      ? {
+          empty_reason:
+            typeof raw.empty_reason === "string" &&
+            reasons.includes(raw.empty_reason)
+              ? raw.empty_reason
+              : "no_supported_content",
+        }
+      : {}),
   };
 }
