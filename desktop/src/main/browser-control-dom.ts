@@ -731,9 +731,9 @@ function browserProgram(input: ProgramCall) {
         }
       }
     }
-    // Traverse visible branches first without charging extraction for
-    // off-screen geometry. Keep a separate hard probe ceiling for pages
-    // with thousands of siblings or no eligible content at all.
+    // Do not charge extraction for off-screen geometry. A regular parent
+    // border box does not clip its descendants; only skip a whole hidden
+    // or explicitly paint-contained subtree. Probes have a separate cap.
     const ancestors: Element[] = [];
     let next: Element | null = document.body.firstElementChild;
     while (next && probes++ < 12_000 && extracted <= 1200) {
@@ -744,22 +744,30 @@ function browserProgram(input: ProgramCall) {
         (rect.bottom <= 0 ||
           rect.top >= innerHeight ||
           (rect.width > 0 && (rect.right <= 0 || rect.left >= innerWidth)));
-      if (
-        !outside &&
-        !inert(next) &&
-        !next.matches("script,style,template,noscript")
-      ) {
-        extract(next);
-        if (
-          !sawViewportContent &&
-          !next.closest("textarea,select,option,[contenteditable]") &&
-          (next.matches("img,canvas,svg,video,iframe") ||
-            hasDirectText(next)) &&
-          inView(next, false)
-        )
-          sawViewportContent = true;
+      if (!inert(next) && !next.matches("script,style,template,noscript")) {
+        if (!outside) {
+          extract(next);
+          if (
+            !sawViewportContent &&
+            !next.closest("textarea,select,option,[contenteditable]") &&
+            (next.matches("img,canvas,svg,video,iframe") ||
+              hasDirectText(next)) &&
+            inView(next, false)
+          )
+            sawViewportContent = true;
+        }
         const child: Element | null = next.firstElementChild;
-        if (child) {
+        let clipped = false;
+        if (outside && child) {
+          const style = getComputedStyle(next);
+          // Paint containment clips descendants and establishes their
+          // absolute/fixed containing block. Ordinary overflow alone is
+          // not sufficient: a positioned child can escape it.
+          clipped =
+            /(?:^| )(?:paint|content|strict)(?: |$)/.test(style.contain) &&
+            style.getPropertyValue("overflow-clip-margin") === "0px";
+        }
+        if (child && !clipped) {
           if (next.nextElementSibling) ancestors.push(next.nextElementSibling);
           next = child;
           continue;
@@ -769,9 +777,8 @@ function browserProgram(input: ProgramCall) {
     }
     if (next) limited = true;
     if (!controls.length && !visible.length) {
-      // Fixed/overflow descendants can intersect the view even when the
-      // parent's border box is out of view. A bounded hit-test pass also
-      // gives very deep sibling lists a viewport-first recovery path.
+      // A bounded hit-test pass gives very deep sibling lists a
+      // viewport-first recovery path if traversal found nothing.
       for (let row = 1; row <= 7 && extracted <= 1200; row++) {
         for (let col = 1; col <= 7; col++) {
           let hit = document.elementFromPoint(

@@ -333,6 +333,42 @@ try {
   console.log(
     "PASS bounded Canvas wheel dispatch, exact point hit-testing, scoped readback and public read-only",
   );
+  await open(`
+    <p>Ordinary visible body beside floating controls</p>
+    <div id="offscreen-absolute" style="position:absolute; left:0; top:-1000px; width:200px; height:20px">
+      <button id="overflow-button" style="position:absolute; left:9px; top:1053px">Go</button>
+    </div>
+    <div id="offscreen-fixed" style="position:absolute; left:0; top:-1200px; width:200px; height:20px">
+      <button id="fixed-button" style="position:fixed; left:9px; top:95px">Pin</button>
+    </div>
+    <div style="contain:paint; position:absolute; left:0; top:-1300px; width:200px; height:20px">
+      <button style="position:absolute; left:9px; top:1450px">Clipped</button>
+    </div>`);
+  for (const id of ["overflow-button", "fixed-button"]) {
+    assert(
+      await page.locator("#" + id).evaluate((button) => {
+        const r = button.getBoundingClientRect();
+        const p = button.parentElement.getBoundingClientRect();
+        return (
+          p.bottom < 0 &&
+          document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) ===
+            button
+        );
+      }),
+      id + " is really hit-testable while its parent is offscreen",
+    );
+  }
+  const floating = await action("perform", { action: "observe" });
+  assert(
+    floating.visible.includes("Ordinary visible body beside floating controls"),
+  );
+  assert.deepEqual(
+    floating.controls.map((c) => c.label),
+    ["Go", "Pin"],
+  );
+  console.log(
+    "PASS visible floating controls with offscreen parents and ordinary visible text",
+  );
 } finally {
   await browser.close();
 }
