@@ -28,6 +28,8 @@ const option = (name) => {
 const fixtureBin = option("--fixture-sidecar");
 const fixtureModel = option("--model") ?? "gpt-5.4";
 const captureOnly = process.argv.includes("--capture-only");
+const idleImagesOnly = process.argv.includes("--idle-image-capability-only");
+assert(!(captureOnly && idleImagesOnly), "choose one focused fixture");
 assert(
   path.isAbsolute(fixtureBin ?? ""),
   "explicit --fixture-sidecar required",
@@ -44,7 +46,9 @@ assert.equal(
   "cba-image-loopback-test-only",
 );
 const desktop = fileURLToPath(new URL("../..", import.meta.url));
-const root = await mkdtemp(path.join(process.env.CLEW_QA_TMPDIR, "cba-images-"));
+const root = await mkdtemp(
+  path.join(process.env.CLEW_QA_TMPDIR, "cba-images-"),
+);
 const f = {
   root,
   home: path.join(root, "home"),
@@ -384,6 +388,7 @@ const cfg = {
         service: "openai",
         model: fixtureModel,
         protocol: "responses",
+        ...(idleImagesOnly ? { image_input: "disabled" } : {}),
         context_window_tokens: 65536,
         max_output_tokens: 1024,
         output_reserve_tokens: 1024,
@@ -503,7 +508,7 @@ const pick = async (file) => {
     "prepared thumbnail",
   );
 };
-const imageRecords = async () => {
+const threadRecords = async () => {
   const root = path.join(f.home, ".clew", "threads");
   const rows = [];
   for (const shard of await readdir(root, { withFileTypes: true })) {
@@ -513,17 +518,17 @@ const imageRecords = async () => {
       const text = await readFile(path.join(root, shard.name, name), "utf8");
       assert(!text.includes("data:image/"));
       const lines = text.trim().split("\n").map(JSON.parse);
-      rows.push(
-        ...lines.filter(
-          (row) =>
-            row.event === "image_user_message_submitted" &&
-            row.image_attachments?.length,
-        ),
-      );
+      rows.push(...lines);
     }
   }
   return rows;
 };
+const imageRecords = async () =>
+  (await threadRecords()).filter(
+    (row) =>
+      row.event === "image_user_message_submitted" &&
+      row.image_attachments?.length,
+  );
 async function runCapture() {
   await app.evaluate(({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows()[0];
@@ -544,6 +549,71 @@ async function runCapture() {
   );
   mark(
     "two real Canvas frames reach original typed function_call_output after an ordinary Guest action",
+  );
+}
+async function runIdleImageCapabilityChecks() {
+  const configPath = path.join(f.home, ".clew", "config.json");
+  const setImageInput = async (imageInput) => {
+    const next = JSON.parse(await readFile(configPath, "utf8"));
+    next.models.profiles.fixture.image_input = imageInput;
+    await writeFile(configPath + ".next", JSON.stringify(next));
+    await rename(configPath + ".next", configPath);
+  };
+  const file = path.join(f.root, "idle-capability.png");
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 16;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#457acb";
+    ctx.fillRect(0, 0, 16, 16);
+    return canvas.toDataURL("image/png").split(",")[1];
+  });
+  await writeFile(file, Buffer.from(png, "base64"));
+
+  await pick(file);
+  await page.getByText(/尚未支持用户图片/).waitFor();
+  await input().press("Enter");
+  assert.equal(observations.length, 0);
+  await page.getByRole("button", { name: "移除图片 1" }).click();
+
+  assert.equal((await sendText("QA attach while disabled")).images, 0);
+  const originalTurn = (await threadRecords()).find(
+    (row) => row.event === "turn_started",
+  );
+  const session = originalTurn?.session_id;
+  assert(session, "fixture must exercise an already open session");
+  await setImageInput("enabled");
+  await pick(file);
+  assert.equal((await sendText("QA enabled on same connection")).images, 1);
+  assert.equal(await readyImages().count(), 0);
+
+  await setImageInput("disabled");
+  await pick(file);
+  const beforeRejected = observations.length;
+  const rejectedText = "QA disabled on same connection, then restored";
+  await input().fill(rejectedText);
+  await input().press("Enter");
+  await page.getByText(/当前模型不支持这些图片/).waitFor();
+  // Failed attachment groups are held intact until the user restores them.
+  await by("queue-restore").click();
+  await until(
+    async () =>
+      (await readyImages().count()) === 1 &&
+      (await input().inputValue()) === rejectedText,
+    "rejected image and text return to the editable draft",
+  );
+  assert.equal(observations.length, beforeRejected);
+  await setImageInput("enabled");
+  assert.equal((await sendText(rejectedText)).images, 1);
+  assert.equal(
+    (await sendText("QA later text never reuploads old images")).images,
+    0,
+  );
+  const records = await imageRecords();
+  assert.equal(records.length, 2);
+  assert(records.every((record) => record.session_id === session));
+  mark(
+    "open session permits fresh enabling, rejects fresh disabling without wire, and recovers the same attachment without resending old pixels",
   );
 }
 async function runAttachmentChecks() {
@@ -1071,8 +1141,12 @@ try {
   await launch();
   await by("project-open").click();
   await input().waitFor();
-  if (!captureOnly) await runAttachmentChecks();
-  await runCapture();
+  if (idleImagesOnly) {
+    await runIdleImageCapabilityChecks();
+  } else {
+    if (!captureOnly) await runAttachmentChecks();
+    await runCapture();
+  }
   assert.deepEqual(errors, []);
   await writeFile(
     path.join(artifacts, "results.json"),
@@ -1102,7 +1176,7 @@ try {
   response.closeAllConnections?.();
   await new Promise((resolve) => response.close(resolve));
   if (
-    captureOnly &&
+    (captureOnly || idleImagesOnly) &&
     option("--artifacts") &&
     path.relative(f.root, artifacts).startsWith(".." + path.sep)
   ) {

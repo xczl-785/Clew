@@ -49,6 +49,10 @@ type Props = {
   sharedSettings?: Settings;
   onManageModels: () => void;
   onModelSetupState: (state: "first" | "credential" | null) => void;
+  onColdModel: (projection: {
+    projectId: string;
+    model: WorkingModel | undefined;
+  }) => void;
   contextMeasurement?: ContextMeasurement;
   showContext?: boolean;
   fresh: boolean;
@@ -282,6 +286,7 @@ export function ComposerToolbar({
   sharedSettings,
   onManageModels,
   onModelSetupState,
+  onColdModel,
   contextMeasurement,
   showContext = true,
   fresh,
@@ -381,6 +386,14 @@ export function ComposerToolbar({
   const profileEntries = useMemo(() => settings?.profiles || [], [settings]);
   const choice =
     workingModel ?? (connected ? undefined : settings?.workingModel);
+  // The composer and its toolbar use the same confirmed cold selection.
+  // An attached session's older projection cannot authorize a future turn.
+  useLayoutEffect(() => {
+    onColdModel({
+      projectId: project.id,
+      model: locked || connected ? undefined : choice ?? undefined,
+    });
+  }, [choice, connected, locked, onColdModel, project.id]);
   const sharedProfile = profileEntries.find((p) => p.id === choice?.profile);
   const projectedOptions = reasoningOptions(sharedProfile);
   const onlyDefault =

@@ -619,14 +619,22 @@ function Conversation({
   const permission =
     permissionRead?.key === permissionKey ? permissionRead?.state : undefined;
   const draftPermission = v?.draftPermission?.mode ?? workbenchPermission;
-  const imageModel = hasOwner ? v?.workingModel : workbenchModel;
+  // An attached connection describes its previous preparation, not the
+  // capability Rust will resolve for the next turn. Only the cold selection
+  // is a useful local preflight; the host decides Start, Queue and Steer.
+  const [coldProjection, setColdProjection] = useState<{
+    projectId: string;
+    model: WorkingModel | undefined;
+  }>();
+  const coldModel =
+    !hasOwner && coldProjection?.projectId === project?.id
+      ? coldProjection?.model
+      : undefined;
+  const coldImageUnsupported =
+    !!coldModel && !coldModel.userImages && !coldModel.userImagesPending;
   const imageBlocked =
     imageRows.length > 0 &&
-    (imageRows.some((row) => row.status !== "ready") ||
-      (!(running && followUp !== "queue") &&
-        !!imageModel &&
-        imageModel.userImages !== true &&
-        imageModel.userImagesPending !== true));
+    (imageRows.some((row) => row.status !== "ready") || coldImageUnsupported);
   const [imageDrag, setImageDrag] = useState(false);
   const imageInputDisabled =
     !project || lockedHistory || waiting || historyBusy;
@@ -1739,19 +1747,15 @@ function Conversation({
                   }}
                   disabled={waiting}
                 />
-                {imageRows.length > 0 &&
-                  !(running && followUp !== "queue") &&
-                  !!imageModel &&
-                  !imageModel.userImages &&
-                  !imageModel.userImagesPending && (
-                    <p className="image-note" role="status">
-                      {translate(
-                        "此模型尚未支持用户图片。请选择支持图片的模型，或移除图片后发送文字。",
-                        "User images are not supported by this model. Choose a supported model, or remove images to send text.",
-                        "此模型尚未支援使用者圖片。請選擇支援圖片的模型，或移除圖片後傳送文字。",
-                      )}
-                    </p>
-                  )}
+                {imageRows.length > 0 && coldImageUnsupported && (
+                  <p className="image-note" role="status">
+                    {translate(
+                      "此模型尚未支持用户图片。请选择支持图片的模型，或移除图片后发送文字。",
+                      "User images are not supported by this model. Choose a supported model, or remove images to send text.",
+                      "此模型尚未支援使用者圖片。請選擇支援圖片的模型，或移除圖片後傳送文字。",
+                    )}
+                  </p>
+                )}
                 <span className="desktop-sr-only" id="compose-hint">
                   {sendHint}
                 </span>
@@ -1930,6 +1934,7 @@ function Conversation({
                   showContext={showContext}
                   onManageModels={openModelManagement}
                   onModelSetupState={setSetupNeeded}
+                  onColdModel={setColdProjection}
                   contextMeasurement={
                     hasOwner &&
                     s.contextMeasurement &&
@@ -4035,7 +4040,6 @@ function App() {
     }));
     try {
       let sid = origin.sid;
-      let submissionModel = origin.workingModel;
       const tid = origin.tid || (sid && live(sid).thread) || undefined;
       const draftPermission = tid
         ? undefined
@@ -4049,7 +4053,6 @@ function App() {
           origin.key,
         );
         sid = opened.id;
-        submissionModel = opened.workingModel;
         patchView(k, (o) => ({
           ...o,
           sid,
@@ -4067,19 +4070,6 @@ function App() {
         }
       }
       if (text !== undefined) {
-        if (
-          hasImages &&
-          live(sid).status !== "running" &&
-          submissionModel?.userImages !== true &&
-          submissionModel?.userImagesPending !== true
-        )
-          throw Error(
-            translate(
-              "此模型尚未支持用户图片。请切换模型，或移除图片后发送文字。",
-              "User images are not supported by this model. Switch models, or remove images to send text.",
-              "此模型尚未支援使用者圖片。請切換模型，或移除圖片後傳送文字。",
-            ),
-          );
         const l = live(sid),
           inputId = crypto.randomUUID();
         const actual = sourceDraftKey({ ...origin, sid });
