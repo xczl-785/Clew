@@ -2,10 +2,14 @@ import { randomUUID } from "node:crypto";
 import {
   BrowserControl,
   type BrowserTarget,
+  type CaptureRefusal,
   type LoadingTaskTab,
   type TaskOpen,
 } from "./browser-control.ts";
-import { restoreBrowserFragment } from "./browser-control-dom.ts";
+import {
+  navigateBrowserFragment,
+  restoreBrowserFragment,
+} from "./browser-control-dom.ts";
 import type { DesktopTaskSource } from "./desktop-task-source.ts";
 import { BlockList, isIP } from "node:net";
 import { networkInterfaces } from "node:os";
@@ -564,30 +568,35 @@ export class BrowserPreviews {
     )
       return undefined;
     const revision = tab.documentRevision;
-    const ordinaryDocument = () => {
-      // A fragment change keeps the response evidence and document revision
-      // but updates the committed address of this already-observed Guest.
-      const eligible = readAddress(
-        tab.state.url,
-        guest.zone,
-        address.url.origin,
-      );
+    const documentAdmission = (): { url: URL } | { reason: CaptureRefusal } => {
+      // Keep response proof on the same ordinary HTML GET. In-page
+      // fragments do not create a new main-frame response or revision.
+      const wc = guest.view.webContents;
+      if (tab.guest !== guest || tab.documentRevision !== revision)
+        return { reason: "document_revision_mismatch" };
+      if (guest.privateTraffic) return { reason: "private_traffic" };
+      if (wc.isDestroyed() || wc.isCrashed() || tab.state.problem)
+        return { reason: "document_unavailable" };
+      if (guest.readNavigation || tab.state.loading)
+        return { reason: "navigation_in_progress" };
+      const url = readAddress(tab.state.url, guest.zone, address.url.origin);
+      if (!url) return { reason: "address_policy" };
       const fact = guest.mainDocument;
-      return eligible &&
-        fact?.method === "GET" &&
-        fact.html &&
-        fact.revision === revision &&
-        fact.url === documentURL(eligible.href) &&
-        !guest.privateTraffic &&
-        !guest.readNavigation &&
-        !tab.state.loading &&
-        !tab.state.problem &&
-        tab.state.attempted === eligible.href &&
-        tab.guest === guest &&
-        tab.documentRevision === revision &&
-        guest.view.webContents.getURL() === eligible.href
-        ? eligible
-        : null;
+      if (!fact || fact.method !== "GET" || !fact.html)
+        return { reason: "non_html_or_unverified_document" };
+      if (fact.revision !== revision)
+        return { reason: "document_revision_mismatch" };
+      if (
+        fact.url !== documentURL(url.href) ||
+        tab.state.attempted !== url.href ||
+        wc.getURL() !== url.href
+      )
+        return { reason: "document_response_mismatch" };
+      return { url };
+    };
+    const ordinaryDocument = () => {
+      const admitted = documentAdmission();
+      return "url" in admitted ? admitted.url : null;
     };
     return {
       tab: tab.id,
@@ -700,17 +709,24 @@ export class BrowserPreviews {
       captureSource: (task) =>
         guest.captureSource?.task === task &&
         guest.captureSource.origin === address.url.origin,
-      captureCurrent: () => !!ordinaryDocument(),
+      captureCurrent: () => {
+        const admission = documentAdmission();
+        return "reason" in admission ? admission.reason : null;
+      },
       captureViewport: async (current) => {
         const wc = guest.view.webContents;
         const bounds = guest.view.getBounds();
-        if (
-          !current() ||
-          bounds.width < 1 ||
-          bounds.height < 1 ||
-          bounds.width * bounds.height > 1_500_000
-        )
-          return { status: "capture_ineligible" };
+        if (!current()) return { status: "capture_page_changed" };
+        if (bounds.width < 1 || bounds.height < 1)
+          return {
+            status: "capture_ineligible",
+            reason: "viewport_unavailable",
+          };
+        if (bounds.width * bounds.height > 1_500_000)
+          return {
+            status: "capture_ineligible",
+            reason: "viewport_bounds_exceeded",
+          };
         // Native pixels of this already presented WebContentsView alone.
         // Do not reveal, resize, scroll or focus a different/hidden guest.
         const image = await wc
@@ -813,6 +829,89 @@ export class BrowserPreviews {
     }
 
     if ("loadingTab" in grant) return null;
+    // A verified, settled document in this same workspace can move to an
+    // anchor without a network navigation, opening another Guest or
+    // consuming the task's new-tab budget. Never treat a loading tab as
+    // a committed document or adopt a private guest.
+    const wantedDocument = documentURL(url);
+    if (wantedDocument) {
+      for (const tab of this.tabs.values()) {
+        const guest = tab.guest;
+        const settled = tab.state.url;
+        if (
+          !guest ||
+          guest.privateTraffic ||
+          guest.readNavigation ||
+          guest.zone !== address.zone ||
+          tab.document !== document ||
+          tab.owner !== owner ||
+          tab.project !== grant.project ||
+          tab.scope !== grant.scope ||
+          tab.state.problem ||
+          tab.state.loading ||
+          !settled ||
+          settled === url ||
+          documentURL(settled) !== wantedDocument ||
+          !readAddress(settled, guest.zone, address.url.origin) ||
+          !readAddress(url, guest.zone, address.url.origin) ||
+          guest.mainDocument?.url !== wantedDocument ||
+          guest.mainDocument.method !== "GET" ||
+          !guest.mainDocument.html ||
+          guest.mainDocument.revision !== tab.documentRevision
+        )
+          continue;
+        const target = this.agentTarget(tab);
+        if (!target) continue;
+        const revision = tab.documentRevision;
+        const wc = target.contents;
+        const valid = () =>
+          authorized() &&
+          this.tabs.get(tab.id) === tab &&
+          tab.guest === guest &&
+          tab.documentRevision === revision &&
+          !wc.isDestroyed() &&
+          !guest.privateTraffic &&
+          !tab.state.problem;
+        let settle!: (ok: boolean) => void;
+        const arrived = new Promise<boolean>((resolve) => {
+          settle = resolve;
+        });
+        const inPage = (
+          _event: Electron.Event,
+          next: string,
+          main: boolean,
+        ) => {
+          if (main && next === url) settle(true);
+        };
+        const abort = () => settle(false);
+        wc.on("did-navigate-in-page", inPage);
+        grant.signal.addEventListener("abort", abort, { once: true });
+        const expiry = setTimeout(abort, 350);
+        try {
+          if (
+            !valid() ||
+            !(await navigateBrowserFragment(wc, settled, url)) ||
+            !(await arrived) ||
+            !valid() ||
+            wc.getURL() !== url ||
+            tab.state.url !== url
+          )
+            return null;
+          const matched = this.agentTarget(tab);
+          if (!matched) return null;
+          grant.ready(matched);
+          return { id: tab.id, state: tab.state, reused: true };
+        } catch {
+          return null;
+        } finally {
+          clearTimeout(expiry);
+          grant.signal.removeEventListener("abort", abort);
+          if (!wc.isDestroyed())
+            wc.removeListener("did-navigate-in-page", inPage);
+          grant.release();
+        }
+      }
+    }
     // Only a new Guest can spend the per-task network-open budget. Exact
     // reuse above never allocates a Guest or starts another navigation.
     const problem = grant.newNavigationProblem();

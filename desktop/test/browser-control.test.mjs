@@ -43,6 +43,7 @@ function scenario(run, visual) {
     },
     current: () => live,
     visible: () => visible,
+    captureCurrent: () => null,
   };
   function send(type, fields = {}, connection = "a") {
     control.observe(
@@ -657,7 +658,7 @@ test("local screenshot uses the same active host task and keeps PNG off result m
       status: "captured",
       capturePng: "fixture-png",
     });
-    f.target.captureCurrent = () => true;
+    f.target.captureCurrent = () => null;
     const task = f.start();
     f.target.captureSource = (source) => freshGuest && source === task;
     f.request(1, { action: "observe", tab: "tab-a" });
@@ -688,7 +689,7 @@ test("stop while capture is in flight discards native pixels", async () => {
     new Promise((resolve) => {
       release = resolve;
     });
-  f.target.captureCurrent = () => true;
+  f.target.captureCurrent = () => null;
   const task = f.start();
   f.target.captureSource = (source) => source === task;
   f.request(1, { action: "observe", tab: "tab-a" });
@@ -865,4 +866,58 @@ test("takeover after dispatch reports uncertain outcome once even if the guest l
   finish({ status: "action_issued" });
   await tick();
   assert.equal(f.replies.filter((r) => r.id === 2).length, 1);
+});
+
+test("observe forwards bounded viewport and an explicit reason for an empty result", async () => {
+  const f = scenario((c) =>
+    c.kind === "perform"
+      ? {
+          status: "observed",
+          controls: [],
+          visible: [],
+          limited: true,
+          viewport: {
+            scroll_y: 12000,
+            viewport_height: 720,
+            scroll_height: 44000,
+            hash: "#widgetResizable-prop",
+            url: "never echo raw address",
+          },
+          empty_reason: "scan_budget_exhausted",
+        }
+      : undefined,
+  );
+  f.start();
+  f.request(1, { action: "observe" });
+  await tick();
+  assert.deepEqual(f.replies.at(-1).outcome, {
+    status: "observed",
+    controls: [],
+    visible: [],
+    limited: true,
+    viewport: {
+      scroll_y: 12000,
+      viewport_height: 720,
+      scroll_height: 44000,
+      hash: "#widgetResizable-prop",
+    },
+    empty_reason: "scan_budget_exhausted",
+  });
+});
+
+test("screenshot preserves fixed refusal reasons and never asks the guest after preflight fails", async () => {
+  const f = scenario();
+  f.target.zone = "public";
+  f.target.captureCurrent = () => "private_traffic";
+  f.start();
+  f.request(1, { action: "observe" });
+  await tick();
+  f.request(2, { action: "screenshot" });
+  await tick();
+  assert.deepEqual(f.replies.at(-1).outcome, {
+    status: "capture_ineligible",
+    tab: "tab-a",
+    reason: "private_traffic",
+  });
+  assert(!f.commands.some((x) => x.action?.action === "screenshot"));
 });

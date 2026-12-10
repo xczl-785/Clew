@@ -33,6 +33,7 @@ type ProgramCall =
   | {
       kind: "check" | "present" | "press" | "perform";
       locale?: string;
+      hashAllowed?: boolean;
       token: string;
       origin: string;
       zone: "local" | "public";
@@ -638,10 +639,6 @@ function browserProgram(input: ProgramCall) {
     if (!document.body || document.readyState === "loading")
       return { status: "page_loading" };
     current.refs.clear();
-    const walker = document.createTreeWalker(
-      document.body,
-      NodeFilter.SHOW_ELEMENT,
-    );
     const controls: {
       reference: number;
       role: string;
@@ -651,19 +648,46 @@ function browserProgram(input: ProgramCall) {
       options_limited?: boolean;
     }[] = [];
     const visible: string[] = [];
-    let visited = 0;
+    let probes = 0;
+    let extracted = 0;
     let controlsBytes = 0;
+    let visibleBytes = 0;
     let limited = false;
+    let filtered = false;
+    let sawViewportContent = false;
     const encoder = new TextEncoder();
     let nextReference = input.referenceStart;
-    for (; visited < 1200; visited++) {
-      const next = walker.nextNode();
-      if (!next) break;
-      if (!(next instanceof Element)) continue;
+    const seen = new Set<Element>();
+    const empty =
+      /(?:password|secret|token|(?:api|access)[-_ ]?key|密钥|密鑰|密码|密碼|验证码|驗證碼)\s*[:=：]/iu;
+    const controlSelector =
+      "button,a[href],input,select,canvas,summary,[role=button]";
+    const textSelector =
+      "h1,h2,h3,h4,h5,h6,p,[role=status],[role=alert],output";
+    function hasDirectText(element: Element) {
+      let node = element.firstChild;
+      for (let count = 0; node && count < 12; count++, node = node.nextSibling)
+        if (
+          node.nodeType === Node.TEXT_NODE &&
+          node.nodeValue?.slice(0, 512).trim()
+        )
+          return true;
+      return false;
+    }
+    function extract(next: Element) {
       if (
-        controls.length < 24 &&
-        next.matches("button,a[href],input,select,canvas,summary,[role=button]")
-      ) {
+        seen.has(next) ||
+        !next.matches(controlSelector + "," + textSelector) ||
+        !inView(next, false)
+      )
+        return;
+      seen.add(next);
+      sawViewportContent = true;
+      if (++extracted > 1200) {
+        limited = true;
+        return;
+      }
+      if (controls.length < 24 && next.matches(controlSelector)) {
         const found = control(next, true);
         if (found) {
           const item = {
@@ -683,35 +707,124 @@ function browserProgram(input: ProgramCall) {
               : {}),
           };
           const bytes = encoder.encode(JSON.stringify(item)).byteLength + 1;
-          // Reserve room for the existing eight text snippets in the 12KiB
-          // host receipt. Never make an omitted reference actionable.
+          // Leave room for Unicode text, viewport metadata and envelope.
+          // Never make an omitted reference actionable.
           if (controlsBytes + bytes <= 7_500) {
             controlsBytes += bytes;
             current.refs.set(nextReference++, { element: next, ...found });
             controls.push(item);
           } else limited = true;
-        }
-      } else if (
-        visible.length < 8 &&
-        next.matches("h1,h2,h3,p,[role=status],[role=alert],output") &&
-        inView(next, false)
-      ) {
-        const content = visibleText(next, 150);
-        if (
-          content &&
-          !visible.includes(content) &&
-          !/(?:password|secret|token|(?:api|access)[-_ ]?key|密钥|密鑰|密码|密碼|验证码|驗證碼)\s*[:=：]/iu.test(
-            content,
-          )
+        } else if (
+          (publicPage && !next.matches("a[href]")) ||
+          secretField(next)
         )
-          visible.push(content);
+          filtered = true;
+      } else if (visible.length < 8 && next.matches(textSelector)) {
+        const content = visibleText(next, 150);
+        if (empty.test(content)) filtered = true;
+        else if (content && !visible.includes(content)) {
+          const bytes = encoder.encode(JSON.stringify(content)).byteLength + 1;
+          if (visibleBytes + bytes <= 2800) {
+            visibleBytes += bytes;
+            visible.push(content);
+          } else limited = true;
+        }
       }
     }
+    // Traverse visible branches first without charging extraction for
+    // off-screen geometry. Keep a separate hard probe ceiling for pages
+    // with thousands of siblings or no eligible content at all.
+    const ancestors: Element[] = [];
+    let next: Element | null = document.body.firstElementChild;
+    while (next && probes++ < 12_000 && extracted <= 1200) {
+      if (visible.length >= 8 && controls.length >= 24) break;
+      const rect = next.getBoundingClientRect();
+      const outside =
+        rect.height > 0 &&
+        (rect.bottom <= 0 ||
+          rect.top >= innerHeight ||
+          (rect.width > 0 && (rect.right <= 0 || rect.left >= innerWidth)));
+      if (
+        !outside &&
+        !inert(next) &&
+        !next.matches("script,style,template,noscript")
+      ) {
+        extract(next);
+        if (
+          !sawViewportContent &&
+          !next.closest("textarea,select,option,[contenteditable]") &&
+          (next.matches("img,canvas,svg,video,iframe") ||
+            hasDirectText(next)) &&
+          inView(next, false)
+        )
+          sawViewportContent = true;
+        const child: Element | null = next.firstElementChild;
+        if (child) {
+          if (next.nextElementSibling) ancestors.push(next.nextElementSibling);
+          next = child;
+          continue;
+        }
+      }
+      next = next.nextElementSibling ?? ancestors.pop() ?? null;
+    }
+    if (next) limited = true;
+    if (!controls.length && !visible.length) {
+      // Fixed/overflow descendants can intersect the view even when the
+      // parent's border box is out of view. A bounded hit-test pass also
+      // gives very deep sibling lists a viewport-first recovery path.
+      for (let row = 1; row <= 7 && extracted <= 1200; row++) {
+        for (let col = 1; col <= 7; col++) {
+          let hit = document.elementFromPoint(
+            (innerWidth * col) / 8,
+            (innerHeight * row) / 8,
+          );
+          for (
+            let depth = 0;
+            hit && depth < 8;
+            depth++, hit = hit.parentElement
+          ) {
+            if (hit === document.body || hit === document.documentElement)
+              break;
+            extract(hit);
+          }
+        }
+      }
+    }
+    const anchor = location.hash.slice(1);
+    // Never forward the raw URL or query. A plain fragment is useful only
+    // if it resolves to a real page anchor and is not credential-like.
+    const hash =
+      input.hashAllowed === true &&
+      /^[a-z][a-z0-9_.:-]{0,79}$/i.test(anchor) &&
+      !/(?:secret|token|pass(?:word|code)|credential|oauth|api[-_]?key)/i.test(
+        anchor,
+      ) &&
+      document.getElementById(anchor)
+        ? "#" + anchor
+        : undefined;
     return {
       status: "observed",
       controls,
       visible,
-      limited: limited || visited === 1200 || controls.length === 24,
+      limited: limited || extracted > 1200 || controls.length === 24,
+      viewport: {
+        scroll_y: Math.max(0, Math.round(scrollY)),
+        viewport_height: innerHeight,
+        scroll_height: document.scrollingElement?.scrollHeight ?? innerHeight,
+        ...(hash ? { hash } : {}),
+      },
+      ...(!controls.length && !visible.length
+        ? {
+            empty_reason:
+              limited || extracted > 1200
+                ? "scan_budget_exhausted"
+                : filtered
+                  ? "filtered_by_policy"
+                  : sawViewportContent
+                    ? "no_supported_content"
+                    : "viewport_empty",
+          }
+        : {}),
     };
   }
   if (action.action === "scroll") {
@@ -863,6 +976,8 @@ function browserProgram(input: ProgramCall) {
         );
         if (!section) return { status: "unsupported_target" };
 
+        if (location.href !== destination.href)
+          history.pushState(null, "", destination.href);
         section.scrollIntoView();
         return { status: "action_issued", observation_required: true };
       } catch {
@@ -899,9 +1014,33 @@ export function restoreBrowserFragment(
   documentHref: string,
   fragment: string,
 ): Promise<boolean> {
+  return navigateBrowserFragment(
+    contents,
+    documentHref,
+    documentHref + fragment,
+  );
+}
+
+// Do not enter page handlers or allow a full navigation from this helper.
+// The host separately verifies the committed address on the same guest.
+export function navigateBrowserFragment(
+  contents: Pick<Electron.WebContents, "executeJavaScriptInIsolatedWorld">,
+  currentHref: string,
+  destinationHref: string,
+): Promise<boolean> {
   const code = `(() => {
-      if (location.href !== ${JSON.stringify(documentHref)}) return false;
-      location.replace(${JSON.stringify(documentHref + fragment)});
+      if (location.href !== ${JSON.stringify(currentHref)}) return false;
+      const next = new URL(${JSON.stringify(destinationHref)});
+      const current = new URL(location.href);
+      const hash = next.hash;
+      next.hash = "";
+      current.hash = "";
+      if (next.href !== current.href) return false;
+      if (hash) location.replace(${JSON.stringify(destinationHref)});
+      else {
+        history.replaceState(null, "", next.href);
+        window.scrollTo(0, 0);
+      }
       return true;
     })()`;
   return contents.executeJavaScriptInIsolatedWorld(

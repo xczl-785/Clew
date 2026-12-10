@@ -30,7 +30,7 @@ const hits: [string, string][] = [];
 const server = createServer((req, res) => {
   if (req.url?.startsWith("/page-")) hits.push([req.method!, req.url]);
   res.setHeader("Content-Type","text/html; charset=utf-8");
-  res.end("<title>Budget fixture</title><main>Local fixture " + req.url + "</main>");
+  res.end("<title>Budget fixture</title><main id='body'>Local fixture " + req.url + "</main>");
 });
 const p = new BrowserPreviews();
 let owner: BrowserWindow | undefined;
@@ -45,8 +45,8 @@ let owner: BrowserWindow | undefined;
   const status: Array<{stopToken:string} | null> = [];
   p.control.setStatusListener((state) => status.push(state));
   assert(p.control.beginTurn(new DesktopTaskSource(connection,project,scope,input,turn.thread), []));
-  const open = async (n: number) => {
-    const address = agentReadingAddress(origin + "/page-" + n)!;
+  const open = async (n: number, hash = "") => {
+    const address = agentReadingAddress(origin + "/page-" + n + hash)!;
     const grant = p.control.reserveOpen(connection,input,turn,address.url);
     if ("problem" in grant) return grant;
     return p.openForTask(owner!, document, address, grant, () => true);
@@ -79,6 +79,11 @@ let owner: BrowserWindow | undefined;
   }
   const nativeBefore = webContents.getAllWebContents().length;
   assert.deepEqual(await open(5), {problem:"browser_open_limit"});
+  const anchor = await open(1, "#body");
+  assert(anchor && "id" in anchor);
+  assert.equal(anchor.id, opened[0]);
+  assert.equal(anchor.reused, true);
+  assert.equal(anchor.state.url, origin + "/page-1#body");
   for (let again = 0; again < 8; again++) {
     const n = 1 + again % 4;
     const exact = await open(n);
@@ -93,7 +98,7 @@ let owner: BrowserWindow | undefined;
   p.control.stop(active.stopToken);
   assert.deepEqual(await open(1), {problem:"browser_stopped"});
   assert.equal(owner.isVisible(), false);
-  console.log("PASS native workspace browser budget: four real GET/Guests, no final GET/Guest, exact reuse at cap, Stop kept");
+  console.log("PASS native workspace browser budget: four real GET/Guests, no final GET/Guest, exact URL and anchor reuse at cap, Stop kept");
 })().catch(e=>{ console.error(e); process.exitCode=1; }).finally(async()=>{
   p.drain(); owner?.destroy(); server.closeAllConnections();
   await new Promise<void>(r=>server.close(()=>r()));
