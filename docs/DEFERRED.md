@@ -1,12 +1,12 @@
 # Deferred
 
-本文是 CodebaseAgent 唯一的延期与未决工程项登记表，记录**尚未定位的已知故障、长期架构约束、性能债及按需重启的功能候选**。满足重启条件仅代表可提议立项，不自动授权开工；当前活跃事项只看 [STATUS.md](STATUS.md)。
+本文是 Clew 唯一的延期与未决工程项登记表，记录**尚未定位的已知故障、长期架构约束、性能债及按需重启的功能候选**。满足重启条件仅代表可提议立项，不自动授权开工；当前活跃事项只看 [STATUS.md](STATUS.md)。
 
 ## 未定位故障与安全边界复核
 
 | 主题 | 现状与现场排查 / 审计边界 | 处理与关闭条件 |
 | --- | --- | --- |
-| GPT 账号（SIWC）偶发 Responses 未知事件 / 服务端 error 拒绝 | 曾两次复现（切回账号第二条消息及 `spawn` 后父方请求）：一次为未记录事件名的未知事件拒绝，一次为服务端 `error` 流事件未命中专用分类。公共 `responses_diagnostics` 已正式化（见 [日志契约](contracts/LOGGING_CONTRACT.md) 与 [日志指南](guides/LOGGING.md)），但真实服务端根因仍未定论。 | 再次复现时记录时间、切换顺序与第几条消息，只读检查 `%LOCALAPPDATA%/CodebaseAgent/logs` 中 `responses_diagnostics` 及对应 Thread 历史（必要时开 DEBUG），依据明确分支做最小复现并修源头；未定位前不关闭。 |
+| GPT 账号（SIWC）偶发 Responses 未知事件 / 服务端 error 拒绝 | 曾两次复现（切回账号第二条消息及 `spawn` 后父方请求）：一次为未记录事件名的未知事件拒绝，一次为服务端 `error` 流事件未命中专用分类。公共 `responses_diagnostics` 已正式化（见 [日志契约](contracts/LOGGING_CONTRACT.md) 与 [日志指南](guides/LOGGING.md)），但真实服务端根因仍未定论。 | 再次复现时记录时间、切换顺序与第几条消息，先运行 `clew logs` 确认位置，再只读检查日志目录中的 `responses_diagnostics` 及对应 Thread 历史（必要时开 DEBUG），依据明确分支做最小复现并修源头；未定位前不关闭。 |
 | 桌面内置浏览器安全边界复核 | 复核桌面内置浏览器对公开 HTTPS、回环地址、同 origin、顶层跳转/重定向、子资源/WebSocket 以及账号凭据/表单与桌面应用隔离的实际执行层（Electron 主进程、Rust 还是 Chromium），以及「停止网页操作（Stop）」的生效边界（现行约定见 [桌面契约](contracts/DESKTOP_CONTRACT.md)）。 | 启动专项审计时固定最新可验证版本，逐项以实测而非预期行为核实约束层与缺口。 |
 | MiMo 思考探针 120s 未决验证 | MiMo 默认思考探针曾在 120 秒观察预算后超时停止，未确认是模型耗时还是服务端异常。 | 原场景复现并持续失败时，按新日志继续定位。 |
 

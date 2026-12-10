@@ -36,7 +36,7 @@ subscriber 不格式化 Debug/Display 字段，不接收第三方 target（包�
 
 ## 开启和路径
 
-默认 `codebase_agent=info`。全局命令前缀 `--log-filter <filter>` 优先于 `CODEBASE_AGENT_LOG`，再到默认值。无配置文件内过滤项；不依赖可能损坏的配置启动日志。DEBUG/TRACE 只由显式过滤开启，普通 ERROR 不升级；与 `--debug-compact` 独立。非法过滤使本次日志不可用并显示安全原因，业务仍运行。
+默认 `clew=info`。全局命令前缀 `--log-filter <filter>` 优先于 `CLEW_LOG`，再到默认值。无配置文件内过滤项；不依赖可能损坏的配置启动日志。DEBUG/TRACE 只由显式过滤开启，普通 ERROR 不升级；与 `--debug-compact` 独立。非法过滤使本次日志不可用并显示安全原因，业务仍运行。
 
 `LocalDataRoot::logs_dir()` 派生目录；当前不提供公开日志路径/数据根覆盖参数。测试和内部调用可注入根。创建前解析已有祖先及符号链接并核对目标仓库，创建后复验；失败不回退工作目录。恢复命令先只读识别其仓库，无法确定边界时停用日志而非冒险写入。遵守现有路径模型：不防御其他进程在校验与打开之间恶意替换目录的 TOCTOU。
 

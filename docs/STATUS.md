@@ -19,7 +19,7 @@
 | 上下文压缩与项目规则 | 压缩保留窗口、用户/工具来源和独立计量已合；全局与项目规则新轮重读、轮内冻结、正常编辑追加替代版本。`1ba66bd` 已交付设置中的全局 AGENTS.md 编辑器。见[执行循环](capabilities/agent-runtime.md)、[项目规则契约](contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)。 | 不把回环请求保真当作真实供应商前缀缓存命中。子目录自动规则接纳仍延期，不等于新轮正文刷新未做。 |
 | 会话输入、编辑与附图 | 行内编辑/分叉、Queue/Steer 投递已合；`33da721` 接入运行中图文/纯图，实际图片准入仍受当前模型及每轮预算约束。见[桌面能力](capabilities/desktop-local.md)、[输入契约](contracts/INTERFACE_CONTRACT.md)。 | Mac 自动化与回环已覆盖相应输入链；Windows 原生输入、剪贴板和用户体验待集中验收。 |
 | 右侧工作区、浏览器与桌面结构 | `66064af` 项目行新对话与拖动扩大；`0be23d0` / `d1ae1cd` / `9d61082` 的 Canvas 截图资格、range/select 及有界滚轮，`546754a` 的截图夹具修正已合。桌面目录、输入持久化/投递和视口责任拆分见[桌面架构](architecture/desktop.md)。 | 截图已产生、已展示、已送达模型是不同事实；不承诺任意页面/控件。Mac 既有隔离证据不替代 Windows 焦点、窗口与真实视觉任务验收。 |
-| 仓库产品化、更名与独立 TUI/Desktop 打包 | 已压扁仓库并归档移除 `PermissionSandboxLab`（tag `archive/permission-sandbox-lab`），全量更名为 `Clew` / `Clew Desktop`（数据根 `~/.clew`）；新增独立 TUI 打包（`scripts/package-tui.ps1`/`.sh`）、用户安装/更新脚本（`scripts/install.ps1`/`.sh`）及 `.github/workflows/release-tui.yml`，Windows 本机打包、首次安装与重复更新实测通过。 | macOS Actions 实跑与 GitHub 仓库更名公开后的在线 `install.ps1`/`install.sh` 实测待验；新名 Clew Desktop 安装向导待验。 |
+| 仓库产品化、更名与独立 TUI/Desktop 打包 | 已压扁仓库并归档移除 `PermissionSandboxLab`（tag `archive/permission-sandbox-lab`），全量更名为 `Clew` / `Clew Desktop`（数据根 `~/.clew`）；新增独立 TUI 打包（`scripts/package-tui.ps1`/`.sh`）、用户安装/更新脚本（`scripts/install.ps1`/`.sh`）及统一的 [TUI / Desktop 发布流程](../.github/workflows/release.yml)，Windows 本机打包、首次安装与重复更新实测通过。 | macOS Actions 实跑与 GitHub 仓库更名公开后的在线 `install.ps1`/`install.sh` 实测待验；新名 Clew Desktop 安装向导待验。 |
 
 ## 本地切片：Desktop 图片输入覆写
 

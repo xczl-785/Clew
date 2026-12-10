@@ -1,6 +1,13 @@
 // Real Electron + matching Rust, synthetic local model only. No user profile.
 import assert from "node:assert/strict";
-import { mkdir, readdir, readFile, writeFile, unlink } from "node:fs/promises";
+import {
+  appendFile,
+  mkdir,
+  readdir,
+  readFile,
+  writeFile,
+  unlink,
+} from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -196,6 +203,10 @@ try {
     await page.getByText(`Answer: ${second}`, { exact: true }).count(),
     0,
   );
+  await page
+    .getByTestId("thread-" + historyFork)
+    .and(page.locator("[aria-current=page]"))
+    .waitFor();
   await send("Fork QA independent continuation");
   await done("Fork QA independent continuation");
   const body = requests.at(-1);
@@ -216,39 +227,60 @@ try {
     { projectId, threadId: sourceId, operationId: op, cutoff: earliest },
   ];
   await writeFile(uiFile, JSON.stringify(saved));
+  const forkFiles = async () =>
+    (await readdir(path.join(threadRoot, shard)))
+      .filter((name) => /^fork-.*\.jsonl$/.test(name))
+      .sort();
+  const forksBeforeRetry = await forkFiles();
+  const retriedPath = path.join(threadRoot, shard, "fork-" + op + ".jsonl");
+  const retriedBefore = await readFile(retriedPath);
+  const sourceBeforeRetry = await readFile(sourcePath);
+  const modelRequestsBeforeRetry = f.seen.length;
   page = await launch();
-  await row(first).waitFor();
-  await menu(first, "从历史轮分叉…");
-  await page
-    .getByTestId("fork-point")
-    .locator("option")
-    .nth(3)
-    .waitFor({ state: "attached" });
-  await page.getByTestId("fork-point").selectOption(String(earliest));
-  assert.match(
-    await page.getByTestId("fork-submit").textContent(),
-    /重试同一次/,
-  );
-  await page.getByTestId("fork-submit").click();
+  await row(first).click();
+  const firstReply = page
+    .locator("[data-transcript-entry]")
+    .filter({ has: page.getByText(`Answer: ${first}`, { exact: true }) });
+  await firstReply
+    .getByRole("button", { name: "从此回复分叉", exact: true })
+    .click();
   await page.getByTestId("fork-dialog").waitFor({ state: "detached" });
   await page.getByTestId("fork-origin").waitFor();
-  assert.equal(
-    await page
-      .locator(".thread-row[aria-current=page]")
-      .getAttribute("data-testid"),
-    "thread-fork-" + op,
-  );
+  await page
+    .getByTestId("thread-fork-" + op)
+    .and(page.locator("[aria-current=page]"))
+    .waitFor();
   assert.equal(
     (await page.evaluate(() => window.clew.readUI())).pendingForks?.length || 0,
     0,
   );
+  assert.deepEqual(await forkFiles(), forksBeforeRetry, "no duplicate fork");
+  assert.deepEqual(
+    await readFile(retriedPath),
+    retriedBefore,
+    "same fork bytes",
+  );
+  assert.deepEqual(
+    await readFile(sourcePath),
+    sourceBeforeRetry,
+    "source unchanged",
+  );
+  assert.equal(
+    f.seen.length,
+    modelRequestsBeforeRetry,
+    "retry does not sample",
+  );
+  console.log(
+    "PASS cold lost-receipt recovery via the same reply and operation",
+  );
+
   const header = JSON.parse(original.toString().split("\n")[0]);
   await seedSearchTranscript(f, shard, header);
-  await writeFile(
-    path.join(threadRoot, shard, navHistoryId + ".jsonl.lock"),
-    "",
-    { flag: "wx" },
-  );
+  const navHistoryPath = path.join(threadRoot, shard, navHistoryId + ".jsonl");
+  await writeFile(navHistoryPath + ".lock", "", { flag: "wx" });
+  // A partially written tail still exposes 70 completed turns. Latest must
+  // not guess whether the partial tail belongs to another committed turn.
+  await appendFile(navHistoryPath, '{"sequence":');
   await page.reload();
   await page.getByTestId("thread-" + navHistoryId).waitFor();
   await page.getByTestId("thread-" + navHistoryId).click();
@@ -270,11 +302,16 @@ try {
     .locator(".nav-thread-more");
   await menuButton.focus();
   await page.keyboard.press("Enter");
-  const historyItem = page.getByRole("menuitem", {
-    name: "从历史轮分叉…",
+  const forkItem = page.getByRole("menuitem", {
+    name: "分叉会话",
     exact: true,
   });
-  await historyItem.focus();
+  await forkItem.focus();
+  await page.keyboard.press("Enter");
+  const chooseHistory = page
+    .getByTestId("fork-dialog")
+    .getByRole("button", { name: "选择历史轮", exact: true });
+  await chooseHistory.focus();
   await page.keyboard.press("Enter");
   await page
     .getByTestId("fork-point")
@@ -337,9 +374,11 @@ try {
       path: path.join(artifacts, "fork-narrow-origin.png"),
     });
 
+  console.log("PASS narrow keyboard fork keeps all 70 completed choices");
+
   // The synthetic source is gone; the derivative remains readable and selected.
   const selectedBeforeMissing = await page.locator(".thread-head").innerText();
-  await unlink(path.join(threadRoot, shard, navHistoryId + ".jsonl"));
+  await unlink(navHistoryPath);
   await page.getByRole("button", { name: "打开原会话", exact: true }).click();
   await page.getByTestId("fork-origin").getByRole("status").waitFor();
   assert.equal(
