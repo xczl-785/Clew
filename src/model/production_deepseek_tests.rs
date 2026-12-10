@@ -80,6 +80,64 @@ fn deepseek_responses_config_accepts_off_default_and_real_effort_only() {
 }
 
 #[tokio::test]
+async fn deepseek_automatic_and_explicit_chat_send_different_real_requests() {
+    let provider = SdkProvider::DeepSeek;
+    let id = "deepseek-v4-pro";
+    let (base, peer) = mock_sse_sequence(vec![
+        terminal(
+            "fixture-responses",
+            json!([{
+                "type":"message","id":"reply","role":"assistant",
+                "content":[{"type":"output_text","text":"responses"}]
+            }]),
+        ),
+        sse(
+            json!({"choices":[{"index":0,"delta":{"role":"assistant","content":"chat"},"finish_reason":"stop"}]}),
+        ) + "data: [DONE]\n\n",
+    ]);
+    let selected = provider.automatic_protocol(id, provider.endpoint());
+    assert_eq!(selected, ModelProtocol::Responses);
+    for protocol in [selected, ModelProtocol::ChatCompletions] {
+        let transport = ConfiguredModelConfig::new(
+            id,
+            provider.endpoint(),
+            ModelAuth::Bearer("synthetic".into()),
+            Duration::from_secs(2),
+            Duration::from_secs(3),
+            512,
+            json!({}),
+        )
+        .unwrap()
+        .with_protocol(protocol);
+        let config = SdkModelConfig::new(provider, transport).unwrap();
+        // Resolve the official route first; substitute the isolated peer only at
+        // the transport boundary, without suggesting a proxy automatically opts in.
+        let url = reqwest::Url::parse(&format!("{base}/")).unwrap();
+        let mut model =
+            ProductionModel::Sdk(SdkModel::with_transport_url(config, false, true, url));
+        model
+            .sample(ModelRequest::new(
+                "rules".into(),
+                vec![HistoryEntry::UserMessage("hello".into())],
+                vec![],
+            ))
+            .await
+            .unwrap();
+    }
+    let actual = peer.join().unwrap();
+    assert_eq!(
+        actual[0].0.lines().next(),
+        Some("POST /custom/v1/responses HTTP/1.1")
+    );
+    assert!(actual[0].1.get("input").is_some() && actual[0].1.get("messages").is_none());
+    assert_eq!(
+        actual[1].0.lines().next(),
+        Some("POST /custom/v1/chat/completions HTTP/1.1")
+    );
+    assert!(actual[1].1.get("messages").is_some() && actual[1].1.get("input").is_none());
+}
+
+#[tokio::test]
 async fn deepseek_responses_tools_replay_exact_plaintext_state_and_host_roles() {
     let reasoning = json!({"type":"reasoning","id":"reason-1","content":[{"type":"reasoning_text","text":"private continuation"}]});
     let calls = json!([
