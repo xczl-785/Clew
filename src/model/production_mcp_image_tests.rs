@@ -199,12 +199,30 @@ async fn verified_transport_posts_typed_mcp_images_on_original_call_and_reads_ss
 
 #[tokio::test]
 async fn redirect_cannot_forward_mcp_image_body() {
+    assert_refuses_image_redirect(|base| {
+        fixture_model("gpt-5.4", super::super::ReasoningPolicy::Off, base)
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn custom_tool_opt_in_cannot_forward_png_to_a_redirect() {
+    assert_refuses_image_redirect(|base| {
+        ProductionModel::new_fixed_target(ProductionModelConfig::Custom(
+            transport("customer-model", base, super::super::ReasoningPolicy::Off)
+                .with_tool_image_input(true),
+        ))
+    })
+    .await;
+}
+
+async fn assert_refuses_image_redirect(target: impl FnOnce(&str) -> ProductionModel) {
     let redirected = TcpListener::bind("127.0.0.1:0").unwrap();
     redirected.set_nonblocking(true).unwrap();
     let location = format!("http://{}/unapproved", redirected.local_addr().unwrap());
     let first = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", first.local_addr().unwrap());
-    let mut model = fixture_model("gpt-5.4", super::super::ReasoningPolicy::Off, &base);
+    let mut model = target(&base);
     let worker = std::thread::spawn(move || {
         let (stream, _) = first.accept().unwrap();
         stream

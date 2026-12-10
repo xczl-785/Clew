@@ -18,7 +18,7 @@
 
 ## Gemini 原生 GenerateContent
 
-- 使用无状态 GenerateContent REST/SSE，不使用供应商云端对话指针。固定基础指令进入 `systemInstruction`，宿主事实与独立规则按原历史位置投影；工具契约使用原生 function declaration。首版不提交图像；思考政策在回合准备时按有效能力确定为 `generationConfig.thinkingConfig`；适配器验证并序列化，不重查参考或修改数值。`ServiceDefault` 省略该字段；离散档位用 `thinkingLevel` + `includeThoughts: true`，没有通用的 Level Off；预算型用在已声明范围和输出上限内得到的 `thinkingBudget`，明确支持关闭才发送 `thinkingBudget: 0`。
+- 使用无状态 GenerateContent REST/SSE，不使用供应商云端对话指针。固定基础指令进入 `systemInstruction`，宿主事实与独立规则按原历史位置投影；工具契约使用原生 function declaration。图像角色按下文分开校验；思考政策在回合准备时按有效能力确定为 `generationConfig.thinkingConfig`；适配器验证并序列化，不重查参考或修改数值。`ServiceDefault` 省略该字段；离散档位用 `thinkingLevel` + `includeThoughts: true`，没有通用的 Level Off；预算型用在已声明范围和输出上限内得到的 `thinkingBudget`，明确支持关闭才发送 `thinkingBudget: 0`。
 - 仅接受已闭合的成功样本。截断、拦截、未知终态或未知原生内容不返回成功或部分 Call；本地取消不重试本采样。用量按一次 HTTP 采样的最后累积快照计入，已缓存输入不另加到普通输入。
 - `thoughtSignature` 留在原有序模型 Part；原生状态同已接受批次或最终正文一并持久化。工具结果按来源 Part／CBA Call 身份匹配，以原调用顺序发回，只在供应商确实给出 ID 时回传该 ID。签名不会写入展示或日志。模型、接入、路由和凭据来源等价时才复用；否则由可移植可见正文和真实工具事实继续，不补造签名、参数或历史调用。
 
@@ -100,9 +100,16 @@ Go复用公共Responses终态、完整原生状态和工具批次准入，回放
 
 ## 用户图片请求
 
-用户图片能力按 profile 的 `image_input`（`auto` / `enabled` / `disabled`，缺省 `auto`）、精确同目标/认证作用域的最后成功持久目录、多厂商 models.dev 参考事实依次推导，再与实际载体已实现的角色编码取交集。显式 enabled/disabled 优先于目录；auto 下目录否定/无效不由参考数据覆盖，仅缺字段才回退。桌面和独立 Rust 模型库只共享一份随包参考快照（与思考档共用）；旧缓存缺图片字段时回到同一随包快照，独立库未获得应用层证据时仍只使用精确 OpenAI 默认。中转站和自定义服务不因非官方 URL 被禁用；未知模型可由显式覆写或有效目录声明支持。Responses 用户项编码 `input_image`，Chat Completions 编码 `image_url`，Gemini GenerateContent 编码 `inlineData`；ChatGPT 登录载体仍不支持用户图片。Chat/Gemini 的用户图片支持不开放 MCP 工具图。GUI、轮前预检、轮内工具目录、实际编码和估算共享准备时的冻结事实，角色独立校验。图片以无像素正文估算加像素预算计量，不将 Base64 长度计为文字 token。能力和 token 预留不等于已成功上传、真实用量或计费。请求体大小、上下文估算与桌面帧上限独立；带图无重定向，不能悄悄降为只发文字。不混用 MCP 工具图能力与角色。
+用户图片能力按 profile 的 `image_input`（`auto` / `enabled` / `disabled`，缺省 `auto`）、精确同目标/认证作用域的最后成功持久目录、多厂商 models.dev 参考事实依次推导，再与实际载体已实现的角色编码取交集。显式 enabled/disabled 优先于目录；auto 下目录否定/无效不由参考数据覆盖，仅缺字段才回退。桌面和独立 Rust 模型库只共享一份随包参考快照（与思考档共用）；旧缓存缺图片字段时回到同一随包快照，独立库未获得应用层证据时仍只使用精确 OpenAI 默认。中转站和自定义服务不因非官方 URL 被禁用；未知模型可由显式覆写或有效目录声明支持。Responses 用户项编码 `input_image`，Chat Completions 编码 `image_url`，Gemini GenerateContent 编码 `inlineData`；ChatGPT 登录载体仍不支持用户图片。用户图片能力不授予工具回图，包括同一个模型。GUI、轮前预检、轮内工具目录、实际编码和估算共享准备时的冻结事实，角色独立校验。图片以无像素正文估算加像素预算计量，不将 Base64 长度计为文字 token。能力和 token 预留不等于已成功上传、真实用量或计费。请求体大小、上下文估算与桌面帧上限独立；带图无重定向，不能悄悄降为只发文字。不混用 MCP 工具图能力与角色。
 
 仅本轮保有当前输入附件的模型投影，初始和追加输入各按原提交身份与历史位置匹配，同一轮后续请求可携带已记录的图片。已发请求和它的重试快照不被改写；后续正常轮、冷恢复、手动/自动摘要不携带旧附件字节，只保留必要文本/不可见标记。把本轮未摘要输入移到有效 checkpoint 尾后继续时，逐条核对原始提交与预算，保留各自的正文和附件。具体支持和证据见桌面用户图片。
+
+## 工具结果图片
+
+- 浏览器截图与 MCP 使用同一份经校验、有界、按 CallId 绑定的短期工具图片事实。截图是否可呈现、来源和权限是否合格仍由原桌面宿主独立裁决；模型可收图片不授予页面、会话或内容访问权限。回执元数据不会携带 Base64，持久恢复不重发旧像素。
+- 内置 OpenAI SDK 保持原能力。ChatGPT 登录只在同接入的精确模型有 PNG 能力证据时启用现有 Responses 工具图片编码，不开放该接入的用户图片。Custom Responses 按模型使用独立、默认关闭的显式 `tool_image_input`，不从名称或用户图片能力推断；带工具图片的请求禁止重定向。
+- Gemini 原生仅在对应 Google 路线的随包精确记录确认 PNG/工具、且满足 Google 的 Gemini 3+ 多模态工具结果契约时开放。图片进入原调用的 `functionResponse.parts.inlineData`；结果中引用对应图片文件名、复用真实 Call 身份与提供方 ID，不把工具图片伪装成用户 Part。未知模型、不兼容作用域与旧 Gemini 不获像素。
+- Chat Completions（SDK 和 Custom）不编码工具图片，原 MCP 委派、文本反馈、用户图片能力不变。本轮保留既有图片格式、大小、总量和请求门禁；各路径的本地预留不等于真实计费 token。
 
 ## Responses有序状态基础
 

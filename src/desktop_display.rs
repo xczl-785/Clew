@@ -874,28 +874,52 @@ mod tests {
     }
     #[test]
     fn browser_screenshot_declaration_uses_the_selected_tool_image_transport() {
-        use crate::model::{ConfiguredModelConfig, GeminiProviderConfig, ModelAuth, ModelProtocol,
-            ProductionModelConfig};
+        use crate::model::{
+            ConfiguredModelConfig, GeminiProviderConfig, ModelAuth, ModelProtocol,
+            ProductionModelConfig,
+        };
         let custom = ConfiguredModelConfig::new(
-            "synthetic", "http://127.0.0.1:9/v1/", ModelAuth::None,
-            Duration::from_secs(1), Duration::from_secs(1), 512, json!({}),
-        ).unwrap().with_protocol(ModelProtocol::Responses);
+            "synthetic",
+            "http://127.0.0.1:9/v1/",
+            ModelAuth::None,
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            512,
+            json!({}),
+        )
+        .unwrap()
+        .with_protocol(ModelProtocol::Responses);
         let google = GeminiProviderConfig::developer(
-            "service", "gemini-3-flash-preview", "synthetic".into(),
-            Duration::from_secs(1), Duration::from_secs(1), 512,
-        ).unwrap();
+            "service",
+            "gemini-3-flash-preview",
+            "synthetic".into(),
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            512,
+        )
+        .unwrap();
         let (desktop, _requests) = DesktopDisplay::channel();
         desktop.enable();
         for (source, eligible) in [
             (ProductionModelConfig::Custom(custom.clone()), false),
-            (ProductionModelConfig::Custom(custom.clone().with_tool_image_input(true)), true),
-            (ProductionModelConfig::Custom(custom.with_tool_image_input(true)
-                .with_protocol(ModelProtocol::ChatCompletions)), false),
+            (
+                ProductionModelConfig::Custom(custom.clone().with_tool_image_input(true)),
+                true,
+            ),
+            (
+                ProductionModelConfig::Custom(
+                    custom
+                        .with_tool_image_input(true)
+                        .with_protocol(ModelProtocol::ChatCompletions),
+                ),
+                false,
+            ),
             (ProductionModelConfig::Gemini(google), true),
         ] {
             assert!(!source.supports_user_images());
             desktop.set_manual_input_with_image_capability(
-                Some("manual".into()), Arc::new(move || source.supports_tool_images()),
+                Some("manual".into()),
+                Arc::new(move || source.supports_tool_images()),
             );
             assert_eq!(desktop.can_capture(), eligible);
             assert_eq!(

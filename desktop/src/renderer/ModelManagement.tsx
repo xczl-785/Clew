@@ -185,7 +185,9 @@ function ToolImageInputControl({
         {st("允许工具回图")}
       </label>
       <p id={help} className="model-help">
-        {st("仅在确认此 Responses 模型支持工具返回图片时启用。与用户图片输入分开。")}
+        {st(
+          "仅在确认此 Responses 模型支持工具返回图片时启用。与用户图片输入分开。",
+        )}
       </p>
     </>
   );
@@ -701,7 +703,9 @@ function CustomServiceDialog({
     reasoningLevels: levels,
     additionalTools,
     imageInput,
-    ...(protocol === "responses" && toolImageInput ? { toolImageInput: true } : {}),
+    ...(protocol === "responses" && toolImageInput
+      ? { toolImageInput: true }
+      : {}),
     ...(context ? { contextWindowTokens: Number(context) } : {}),
     ...(output ? { maxOutputTokens: Number(output) } : {}),
     makeDefault: false,
@@ -831,11 +835,17 @@ function CustomServiceDialog({
                 value={model}
                 maxLength={256}
                 data-testid="model-setup-model-id"
-                onChange={(e) => { setToolImageInput(false); setModel(e.target.value); }}
+                onChange={(e) => {
+                  setToolImageInput(false);
+                  setModel(e.target.value);
+                }}
               />
             </label>
             {model.trim() && protocol === "responses" ? (
-              <ToolImageInputControl enabled={toolImageInput} onChange={setToolImageInput} />
+              <ToolImageInputControl
+                enabled={toolImageInput}
+                onChange={setToolImageInput}
+              />
             ) : null}
             <div className="model-field">
               <span>API Key</span>
@@ -1131,9 +1141,12 @@ function ModelProfileDialog({
   const [imageInput, setImageInput] = useState<
     NonNullable<ModelSetupDraft["imageInput"]>
   >(profile?.imageInput ?? "auto");
-  const [toolImageInput, setToolImageInput] = useState(profile?.toolImageInput ?? false);
+  const [toolImageInput, setToolImageInput] = useState(
+    profile?.toolImageInput ?? false,
+  );
   const [toolImageInputEdited, setToolImageInputEdited] = useState(false);
-  const toolImageProfile = service.backend === "custom" && protocol === "responses";
+  const toolImageProfile =
+    service.backend === "custom" && protocol === "responses";
   const [makeDefault, setMakeDefault] = useState(
     !!profile && profile.id === snapshot.defaultProfile,
   );
@@ -1183,7 +1196,9 @@ function ModelProfileDialog({
                 auth: { kind: "keep" },
                 makeDefault,
                 imageInput,
-                ...(toolImageProfile && toolImageInputEdited ? { toolImageInput } : {}),
+                ...(toolImageProfile && toolImageInputEdited
+                  ? { toolImageInput }
+                  : {}),
                 ...(context ? { contextWindowTokens: Number(context) } : {}),
                 ...(output ? { maxOutputTokens: Number(output) } : {}),
                 ...(levelsEdited &&
@@ -1356,8 +1371,13 @@ function ModelProfileDialog({
                     return;
                   }
                   if (!toolImageInputEdited) {
-                    const current = fresh.profiles.find((item) => item.id === profile?.id);
-                    setToolImageInput(current?.model === model && current.toolImageInput === true);
+                    const current = fresh.profiles.find(
+                      (item) => item.id === profile?.id,
+                    );
+                    setToolImageInput(
+                      current?.model === model &&
+                        current.toolImageInput === true,
+                    );
                   }
                   setVersion(fresh.version);
                   setConflict(false);

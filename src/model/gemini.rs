@@ -1,9 +1,5 @@
 //! Native, stateless Google GenerateContent transport. History remains Clew-owned.
-use std::{
-    collections::VecDeque,
-    sync::{Arc, OnceLock},
-    time::Duration,
-};
+use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 use futures::future::BoxFuture;
 use reqwest::header::{HeaderMap, HeaderValue};
@@ -129,20 +125,19 @@ impl GeminiModelConfig {
         // The bundled catalog confirms the exact model on this native route.
         // PNG and tools alone do not prove multimodal function responses:
         // Google's GenerateContent contract extends that role to Gemini 3+.
-        static SNAPSHOT: OnceLock<Value> = OnceLock::new();
         let provider = match self.route {
             GeminiRoute::Developer => "google",
             GeminiRoute::Vertex { .. } | GeminiRoute::VertexApiKey => "google-vertex",
         };
-        let snapshot = SNAPSHOT.get_or_init(|| {
-            serde_json::from_str(include_str!("../../assets/models-dev-v2-snapshot.json"))
-                .expect("bundled models.dev snapshot")
-        });
-        let Some(model) = snapshot["providers"][provider].get(&self.model_name) else {
+        let Some(model) = crate::model_reference::bundled_snapshot()
+            .providers
+            .get(provider)
+            .and_then(|models| models.get(&self.model_name))
+        else {
             return false;
         };
-        model["tools"] == true
-            && model["image_input"]["png"] == true
+        model.tools == Some(true)
+            && model.image_input.is_some_and(|formats| formats.png)
             && self
                 .model_name
                 .strip_prefix("gemini-")
