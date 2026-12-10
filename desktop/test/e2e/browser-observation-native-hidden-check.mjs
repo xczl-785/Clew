@@ -69,7 +69,7 @@ async function ready(p, id) {
   throw Error("no settled native guest");
 }
 const actual = (t) => t.contents.executeJavaScript(
-  "JSON.stringify({ y: scrollY, hash: location.hash, url:location.href, height: innerHeight })"
+  "JSON.stringify({ y: scrollY, hash: location.hash, url:location.href, title:document.title, height: innerHeight })"
 ).then(JSON.parse);
 let release, hit;
 let requests = 0;
@@ -79,6 +79,16 @@ const room = createServer(async (req, res) => {
   if (req.url === "/loading") {
     hit();
     await new Promise(resolve => release = resolve);
+  }
+  if (req.url === "/slow-navigation")
+    await new Promise(resolve => setTimeout(resolve, 3000));
+  if (req.url === "/cross-origin") {
+    res.writeHead(302, {location:"http://localhost:" + room.address().port + "/another"});
+    return res.end();
+  }
+  if (req.url === "/bound-next") {
+    res.setHeader("content-type", "text/html");
+    return res.end('<!doctype html><title>Bound next title</title><p id="chapter">Bound next document</p><a href="#details">More details</a><div style="height:1500px"></div><h2 id="details">Details heading</h2>');
   }
   if (req.url === "/private") res.setHeader("set-cookie", "test-fixture=yes; HttpOnly");
   if (req.url === "/not-html") {
@@ -122,13 +132,75 @@ try {
   assert(deep.visible.includes("Deep nearby anchor"), JSON.stringify(deep));
   assert(JSON.stringify(deep).length < 12 * 1024);
   console.log("PASS native hidden fixture: loading reason, 3100-row deep anchor, identical tab and no extra network");
-  const oldTarget = target(p, loaded.id);
+  const guestBefore = target(p, loaded.id).contents.id;
+  const navigate = (url, tab = loaded.id) => request(p, {action:"navigate", tab, url});
+  assert.equal((await navigate(local + "/bound-next", "wrong-tab")).status, "observe_first");
+  assert.deepEqual(await navigate(local + "/admin?token=secret"), {
+    status:"navigation_ineligible", tab: loaded.id, started:false,
+  });
+  assert.equal((await navigate(local.replace("127.0.0.1", "localhost") + "/bound-next")).status, "navigation_ineligible");
+  assert.equal(requests, count);
+  const moved = await navigate(local + "/bound-next");
+  assert.deepEqual(moved, {
+    status:"navigation_ready", tab:loaded.id, started:true, observation_required:true,
+  });
+  assert.equal(requests, count + 1);
+  await ready(p, loaded.id);
+  assert.equal((await request(p, {action:"scroll",direction:"down"})).status, "observe_first");
+  assert.equal(target(p, loaded.id).contents.id, guestBefore);
+  assert.equal((await request(p, {action:"list"})).tabs.length, 1);
+  const arrived = await actual(target(p, loaded.id));
+  assert.equal(arrived.url, local + "/bound-next");
+  assert.equal(arrived.title, "Bound next title");
+  await request(p, {action:"observe",tab:loaded.id});
+  assert.deepEqual(await navigate(local + "/bound-next"), {
+    status:"navigation_ready", tab:loaded.id, started:false,
+  });
+  assert.equal(requests, count + 1);
+  assert.equal((await request(p, {action:"refresh"})).status, "refresh_ready");
+  await ready(p, loaded.id);
+  assert.equal(requests, count + 2);
+  const readNext = await request(p, {action:"observe",tab:loaded.id});
+  assert(readNext.visible.includes("Bound next document"), JSON.stringify(readNext));
+  const chapter = await navigate(local + "/bound-next#chapter");
+  assert.equal(chapter.status, "navigation_ready", JSON.stringify(chapter));
+  assert.equal(requests, count + 2);
+  const readChapter = await request(p, {action:"observe",tab:loaded.id});
+  const link = readChapter.controls.find(c => c.label === "More details");
+  assert(link, JSON.stringify(readChapter));
+  assert.equal((await request(p, {action:"click",reference:link.reference})).status, "action_issued");
+  assert.equal((await actual(target(p, loaded.id))).hash, "#details");
+  const separate = await controls(p, win, local + "/separate");
+  assert(separate && separate.id !== loaded.id && !separate.reused);
+  await ready(p, separate.id);
+  assert.equal((await request(p, {action:"list"})).tabs.length, 2);
+  await request(p, {action:"observe",tab:loaded.id});
+  assert.equal((await navigate(local + "/bound-next", separate.id)).status, "observe_first");
+  assert.equal((await actual(target(p, separate.id))).url, local + "/separate");
+  await request(p, {action:"observe",tab:separate.id});
+  const beforeRedirect = requests;
+  const redirected = await navigate(local + "/cross-origin", separate.id);
+  assert.notEqual(redirected.status, "navigation_ready", JSON.stringify(redirected));
+  assert.equal(requests, beforeRedirect + 1, "must not reach the other origin");
+  p.close(1, separate.id);
+  await request(p, {action:"observe",tab:loaded.id});
+  const incomplete = await navigate(local + "/slow-navigation");
+  assert.equal(incomplete.status, "action_outcome_unknown", JSON.stringify(incomplete));
+  assert.equal(incomplete.started, true);
+  p.close(1, loaded.id);
+  assert.equal((await navigate(local + "/bound-next")).status, "observe_first");
+  console.log("PASS native hidden bound navigation, ready URL and title, same guest/count, same-document anchor, ordinary click, open, wrong-tab/cross-origin/timeout");
+  // Readback safety cases below get a fresh independent target.
+  const resumed = await controls(p, win, local + "/safe-final");
+  assert(resumed);
+  await ready(p, resumed.id);
+  const oldTarget = target(p, resumed.id);
   const oversized = win.contentView.children[0];
   oversized.setBounds({x:0,y:0,width:2000,height:1000});
   assert.deepEqual(await oldTarget.captureViewport(() => true), {
     status:"capture_ineligible", reason:"viewport_bounds_exceeded",
   });
-  p.close(1, loaded.id);
+  p.close(1, resumed.id);
   p.control.reset();
   for (const [suffix, reason] of [
     ["/private","private_traffic"],
@@ -166,7 +238,7 @@ try {
         };
         const link = await linkAtView();
         assert(link, "widgetResizable anchor link was not found after scrolling");
-        const result = await request(q, {action:"click",reference:link.reference});
+        const result = await request(q, {action:"click",reference:link.referenceerence});
         assert.equal(result.status,"action_issued");
       } else {
         const result = await request(q, {action:"scroll",direction:"down"});

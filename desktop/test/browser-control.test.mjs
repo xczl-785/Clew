@@ -619,7 +619,7 @@ test("refresh uses the observed tab and reports dispatch separately from readbac
     args.kind === "check" ? { status: "ready" } : undefined,
   );
   let issued = 0;
-  f.target.refreshDocument = async (current, started) => {
+  f.target.loadReadingDocument = async (current, started) => {
     assert(current());
     started();
     issued++;
@@ -644,6 +644,46 @@ test("refresh uses the observed tab and reports dispatch separately from readbac
   f.request(4, { action: "click", reference: 1 });
   await tick();
   assert.equal(f.replies.at(-1).outcome.status, "observe_first");
+});
+
+test("explicit navigation only uses the current observed tab and rejects late success after a close", async () => {
+  const f = scenario((args) =>
+    args.kind === "check" ? { status: "ready" } : undefined,
+  );
+  let finish;
+  const url = "http://127.0.0.1:3901/other";
+  f.target.loadReadingDocument = (current, started, destination) => {
+    assert(current());
+    assert.equal(destination, url);
+    started();
+    return new Promise((resolve) => {
+      finish = () => {
+        assert(!current());
+        resolve({ status: "navigation_ready" });
+      };
+    });
+  };
+  f.start();
+  f.request(1, { action: "navigate", tab: "tab-a", url, reference: 1 });
+  await tick();
+  assert.equal(f.replies.at(-1).outcome.status, "invalid_action");
+  f.request(2, { action: "observe", tab: "tab-a" });
+  await tick();
+  f.request(3, { action: "navigate", tab: "another", url });
+  await tick();
+  assert.equal(f.replies.at(-1).outcome.status, "observe_first");
+  assert.equal(finish, undefined);
+  f.request(4, { action: "navigate", tab: "tab-a", url });
+  await tick();
+  assert(finish);
+  f.control.closeTab("tab-a");
+  finish();
+  await tick();
+  assert.deepEqual(f.replies.at(-1).outcome, {
+    status: "action_outcome_unknown",
+    tab: "tab-a",
+    started: true,
+  });
 });
 
 test("local screenshot uses the same active host task and keeps PNG off result metadata", async () => {

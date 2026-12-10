@@ -32,9 +32,10 @@ export type BrowserTarget = {
   visible: () => boolean;
   navigatePublic: (raw: unknown) => Promise<boolean>;
   ordinaryPublicDocument?: () => string | undefined;
-  refreshDocument: (
+  loadReadingDocument: (
     current: () => boolean,
     started: () => void,
+    destination?: string,
   ) => Promise<ReplyValue>;
   captureSource: (task: DesktopTaskSource) => boolean;
   captureCurrent: () => CaptureRefusal | null;
@@ -106,6 +107,7 @@ const SAFE_STRING = (x: unknown): x is string =>
   typeof x === "string" && x.length > 0 && x.length <= 256;
 type RequestedAction =
   | { action: "list"; offset?: number }
+  | { action: "navigate"; tab: string; url: string }
   | (BrowserControlAction & { tab?: string });
 function parsedAction(raw: unknown): RequestedAction | undefined {
   if (!raw || typeof raw !== "object" || !("action" in raw)) return;
@@ -132,6 +134,19 @@ function parsedAction(raw: unknown): RequestedAction | undefined {
     return raw.action === "refresh"
       ? { action: "refresh" }
       : { action: "screenshot" };
+  if (raw.action === "navigate") {
+    if (
+      keys.length === 3 &&
+      "tab" in raw &&
+      SAFE_STRING(raw.tab) &&
+      "url" in raw &&
+      typeof raw.url === "string" &&
+      raw.url.length > 0 &&
+      raw.url.length <= 2048
+    )
+      return { action: "navigate", tab: raw.tab, url: raw.url };
+    return;
+  }
   if (raw.action === "observe") {
     if (keys.length === 1) return { action: "observe" };
     if (keys.length === 2 && "tab" in raw && SAFE_STRING(raw.tab))
@@ -763,6 +778,11 @@ export class BrowserControl {
     if (lease.needsObservation && action.action !== "observe")
       return respond("observe_first");
 
+    const explicitNavigation = action.action === "navigate";
+    const readNavigation = explicitNavigation || action.action === "refresh";
+    const domAction: BrowserControlAction = explicitNavigation
+      ? { action: "refresh" }
+      : action;
     const referenceStart = binding.nextReference;
     if (action.action === "observe") binding.nextReference += 24;
     lease.busy = true;
@@ -816,7 +836,7 @@ export class BrowserControl {
       // Broaden only ordinary DOM access to the actual permitted document.
       // The guest rechecks the exact URL; a later SPA route cannot inherit it.
       const ordinaryDocument =
-        action.action === "refresh" || action.action === "screenshot"
+        readNavigation || action.action === "screenshot"
           ? undefined
           : lease.target.ordinaryPublicDocument?.();
       const args = {
@@ -830,7 +850,7 @@ export class BrowserControl {
         // fragment for an unverified or private document.
         hashAllowed:
           action.action === "observe" && lease.target.captureCurrent() === null,
-        action,
+        action: domAction,
       };
       if (!live())
         return { status: binding.stopped ? "browser_stopped" : "page_changed" };
@@ -910,17 +930,23 @@ export class BrowserControl {
           }
           return { tab, ...captured };
         }
-        if (action.action === "refresh") {
+        if (readNavigation) {
           this.refreshing = lease;
           const current = () =>
             this.refreshing === lease &&
             this.bindings.get(binding.task.connection) === binding &&
             !binding.stopped &&
             !lease.paused &&
+            (!explicitNavigation || this.lease === lease) &&
             expires > Date.now();
-          const outcome = await lease.target.refreshDocument(current, () => {
-            issued = true;
-          });
+          const outcome = await lease.target.loadReadingDocument(
+            current,
+            () => {
+              issued = true;
+              if (explicitNavigation) lease.needsObservation = true;
+            },
+            explicitNavigation ? action.url : undefined,
+          );
           if (issued && !current())
             return {
               status: "action_outcome_unknown",
@@ -1013,7 +1039,7 @@ export class BrowserControl {
         return {
           status: issued ? "action_outcome_unknown" : "observation_revoked",
         };
-      return boundedResult(action, outcome);
+      return boundedResult(domAction, outcome);
     };
     let timeout: ReturnType<typeof setTimeout> | undefined;
     // On expiry revoke the lease, not just the Promise waiter. Otherwise a
@@ -1026,7 +1052,7 @@ export class BrowserControl {
           finishPresentation?.();
           resolve({
             status: issued ? "action_outcome_unknown" : "expired",
-            ...(issued && action.action === "refresh"
+            ...(issued && readNavigation
               ? {
                   tab: lease.target.tab,
                   started: true,
