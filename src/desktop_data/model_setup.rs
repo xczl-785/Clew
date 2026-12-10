@@ -212,6 +212,8 @@ fn providers() -> Vec<Value> {
                 .iter()
                 .map(|protocol| protocol.as_str())
                 .collect()
+        } else if backend == Custom {
+            vec!["chat_completions", "responses"]
         } else {
             vec!["gemini_generate_content"]
         };

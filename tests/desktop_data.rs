@@ -1019,6 +1019,27 @@ fn standalone_model_setup_bootstraps_without_project_preserves_scope_and_restore
             .iter()
             .any(|p| p["backend"] == "openai_sdk")
     );
+    let providers = first["providers"].as_array().unwrap();
+    for (backend, protocols, automatic) in [
+        ("custom", json!(["chat_completions", "responses"]), false),
+        (
+            "gemini_developer",
+            json!(["gemini_generate_content"]),
+            false,
+        ),
+        (
+            "deepseek_sdk",
+            json!(["responses", "chat_completions"]),
+            true,
+        ),
+    ] {
+        let provider = providers
+            .iter()
+            .find(|provider| provider["backend"] == backend)
+            .unwrap();
+        assert_eq!(provider["protocols"], protocols, "{backend}");
+        assert_eq!(provider["protocolAutomatic"], automatic, "{backend}");
+    }
     assert!(
         !c.root.path().exists(),
         "reading setup on first launch is non-mutating"
