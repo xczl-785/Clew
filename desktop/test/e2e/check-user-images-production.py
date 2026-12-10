@@ -8,6 +8,7 @@ import socket
 import struct
 import subprocess
 import tempfile
+import time
 import zlib
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -19,12 +20,14 @@ with tempfile.TemporaryDirectory(prefix="cba-production-image-", dir=args.scratc
     root = Path(temporary)
     home, repo = root / "home", root / "project"
     repo.mkdir()
+    tmp = root / "tmp"
+    tmp.mkdir()
     config = home / ".clew"
     config.mkdir(parents=True)
     environment = {
         "PATH": os.environ["PATH"],
         "HOME": str(home),
-        "TMPDIR": str(root),
+        "TMPDIR": str(tmp),
         "LANG": "en_US.UTF-8",
         "CLEW_QA_OPENAI_KEY": "fixture-value-never-sent-to-an-api",
     }
@@ -80,20 +83,40 @@ with tempfile.TemporaryDirectory(prefix="cba-production-image-", dir=args.scratc
                 "method": "start_images", "input_id": "fixture", "text": "fixture",
                 "images": [image["preview"]],
             })
-        commands.append({"method": "close"})
         with subprocess.Popen(
             [binary, "app-server", "--stdio", "--repo", repo],
-            env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            env=environment, cwd=repo, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            bufsize=0,
         ) as child:
+            def send(identifier, command):
+                child.stdin.write((json.dumps({"id": identifier, "command": command}) + "\n").encode())
+
+            def receive():
+                assert select.select([child.stdout], [], [], 6)[0], "no sidecar response"
+                return json.loads(child.stdout.readline())
+
             try:
                 replies = []
                 for i, command in enumerate(commands, start=1):
-                    child.stdin.write((json.dumps({"id": i, "command": command}) + "\n").encode())
-                    child.stdin.flush()
-                    assert select.select([child.stdout], [], [], 6)[0], "no sidecar response"
-                    response = json.loads(child.stdout.readline())
+                    send(i, command)
+                    response = receive()
                     assert response["id"] == i, response
                     replies.append(response["result"])
+                if url:
+                    assert replies[-1] == {"Ok": {"accepted": True}}, replies[-1]
+                    deadline = time.monotonic() + 6
+                    while time.monotonic() < deadline:
+                        event = receive().get("event", {})
+                        assert event.get("type") not in ("input_recorded", "turn_started"), event
+                        if event.get("type") == "turn_result":
+                            assert event["outcome"] == "failed", event
+                            assert event["failure_kind"] == "model_images_unsupported", event
+                            break
+                    else:
+                        raise AssertionError("no terminal model-images rejection")
+                close_id = len(commands) + 1
+                send(close_id, {"method": "close"})
+                assert receive()["id"] == close_id
                 assert child.wait(timeout=5) == 0
                 return replies
             finally:
@@ -113,11 +136,22 @@ with tempfile.TemporaryDirectory(prefix="cba-production-image-", dir=args.scratc
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sink:
         sink.bind(("127.0.0.1", 0))
         sink.listen(1)
-        custom = exchange("custom", f"http://127.0.0.1:{sink.getsockname()[1]}/v1/")
+        custom = exchange(
+            "custom",
+            f"http://127.0.0.1:{sink.getsockname()[1]}/v1/",
+            model="unverified-custom-image-model",
+        )
         assert "userImages" not in custom[0]["Ok"]["workingModel"]
-        assert custom[1] == {"Err": "model_images_unsupported"}
+        assert custom[1] == {"Ok": {"accepted": True}}
         assert not select.select([sink], [], [], 0)[0], "unsupported model received request"
-    assert not list((config / "threads").rglob("*.jsonl"))
+    # Preparing the session may create a thread header. Rejected input must
+    # not allocate a turn, commit the message, or leave any image blobs.
+    for log in (config / "threads").rglob("*.jsonl"):
+        records = [json.loads(line) for line in log.read_text().splitlines()]
+        assert not any(row.get("turn_id") is not None for row in records), records
+        assert not any(row.get("event") == "image_user_message_submitted" for row in records)
+        assert not any(row.get("image_attachments") for row in records)
+    assert not list((config / "threads").rglob("*.png"))
     probe = subprocess.run(
         [binary, "--qa-image-fixture-identity"], env=environment,
         capture_output=True, timeout=5,
