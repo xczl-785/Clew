@@ -336,6 +336,7 @@ export type PendingDesktopInput = {
   sessionId: string;
   text: string;
   isSteer?: boolean;
+  annotation?: true;
   /** References only; staging keys and image bytes never enter ShellUI. */
   images?: ImageAttachmentRef[];
   skills?: import("./draft-skills").DraftSkill[];
@@ -369,7 +370,7 @@ export type ShellUI = {
   queuedIds?: Record<string, string[]>;
   queuedSteers?: Record<string, QueuedSteerClaim>;
   pendingInputs?: Record<string, PendingDesktopInput[]>;
-  queuedKinds?: Record<string, ("text" | "compact")[]>;
+  queuedKinds?: Record<string, ("text" | "compact" | "annotation")[]>;
   queuedImages?: Record<string, ImageAttachmentRef[][]>;
   /** Navigation only: never a running session, permission, or execution request. */
   lastView?: LastView;
@@ -554,9 +555,19 @@ export type BrowserAnnotationAnchor = {
   text: string;
   styles: { display: string; fontSize: string; color: string; padding: string };
 };
+export type BrowserAnnotationRefusal =
+  | "loading"
+  | "not_presented"
+  | "private_traffic"
+  | "document_unverified"
+  | "busy"
+  | "element_restricted";
+export type BrowserAnnotationResult =
+  { ok: true } | { ok: false; reason: BrowserAnnotationRefusal };
 export type BrowserAnnotationSelection = {
   number: number;
   anchor: BrowserAnnotationAnchor;
+  note?: string;
   image?: string;
   imageUnavailable?: true;
 };
@@ -568,6 +579,7 @@ export type BrowserPreviewEvent =
       id: string;
       kind: "annotation-pick";
       selection?: BrowserAnnotationSelection;
+      reason?: BrowserAnnotationRefusal;
     }
   | { id: string; kind: "annotation-shortcut" };
 
@@ -718,9 +730,10 @@ export interface DesktopAPI {
   browserPreviewClose(id: string): Promise<void>;
   browserAnnotation(
     id: string,
-    action: "start" | "stop" | "parent" | "child",
+    action: "start" | "stop" | "parent" | "child" | "edit" | "remove",
     number?: number,
-  ): Promise<boolean>;
+    note?: string,
+  ): Promise<BrowserAnnotationResult>;
   localPagePresent(
     project: string,
     scope: string,

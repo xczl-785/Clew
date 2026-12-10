@@ -175,7 +175,9 @@ export function checkedUI(v: unknown, includeNotifications = true): ShellUI {
         !safeKey(key) ||
         !Array.isArray(kinds) ||
         kinds.length !== out.queuedDrafts?.[key]?.length ||
-        !kinds.every((k) => k === "text" || k === "compact")
+        !kinds.every(
+          (k) => k === "text" || k === "compact" || k === "annotation",
+        )
       )
         throw Error("invalid_queue_kinds");
       out.queuedKinds![key] = kinds.slice();
@@ -263,6 +265,7 @@ export function checkedUI(v: unknown, includeNotifications = true): ShellUI {
           sessionId: item.sessionId,
           text: item.text,
           isSteer: item.isSteer === true,
+          ...(item.annotation === true ? { annotation: true as const } : {}),
           images: imageRefs(item.images),
           skills: item.skills
             ? checkedDraftSkills(item.text, item.skills)

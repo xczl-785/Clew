@@ -594,28 +594,30 @@
 .browser-annotation-drawer-button:has(b) { border-color: #2788ef66; background: #2788ef21; }
 .browser-ask-clew[aria-pressed="true"] svg { color: #2788ef; }
 .browser-annotation-drawer-button b { font-size: 11px; }
-.browser-annotation-drafts {
-  overflow: auto;
-  max-height: 35%;
-  padding: 7px 10px;
-  border-bottom: 1px solid var(--workbench-rule);
-}
-.browser-annotation-drafts section + section { margin-top: 8px; }
-.browser-annotation-drafts label { display: block; }
-.browser-annotation-drafts code { overflow-wrap: anywhere; }
-.browser-annotation-drafts textarea {
-  display: block;
-  width: 100%;
-  min-height: 43px;
-  margin: 4px 0;
-  padding: 4px;
-  background: transparent;
+.browser-annotation-accepted { align-self:center; color:#168450; font-size:11px; }
+.browser-annotation-buttons { display:flex; gap:3px; flex:none; }
+.browser-annotation-send {
+  background: color-mix(in srgb,#2788ef 14%,transparent);
+  border: 1px solid #2788ef66;
   color: inherit;
-  border: 1px solid var(--workbench-rule);
+  border-radius: 7px;
+  padding: 3px 6px;
+  font-size: 12px;
+  line-height: 1.2;
 }
-.browser-annotation-drafts p { font-size: 12px; }
-.browser-annotation-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-block: 4px; }
+.browser-annotation-send small { display:block; font-size:9px; opacity:.8; }
+.browser-annotation-drafts {
+  overflow:auto;
+  max-height:110px;
+  padding:4px 8px;
+  border-bottom:1px solid var(--workbench-rule);
+}
+.browser-annotation-drafts section { display:flex; align-items:center; gap:6px; min-height:26px; }
+.browser-annotation-note { flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.browser-annotation-drafts section small { flex:none; }
+.browser-annotation-drafts section button {
+  color:inherit; background:transparent; border:1px solid var(--workbench-rule); border-radius:5px;
+}
 @container browser-preview (max-width: 430px) {
   .browser-ask-clew span { display: none; }
 }
-.browser-annotation-thumb { display:block; max-width:96px; max-height:64px; object-fit:contain; }

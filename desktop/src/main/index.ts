@@ -280,7 +280,14 @@ const localTerminals = new LocalTerminals();
 const userImageDrafts = new UserImageDrafts();
 const historyThumbnails = new HistoryThumbnails();
 let browserControlLocale = "zh-CN";
-const browserPreviews = new BrowserPreviews(() => browserControlLocale);
+const browserPreviews = new BrowserPreviews(
+  () => browserControlLocale,
+  () => {
+    const theme = store.ui().theme;
+    return theme === "dark" || (theme !== "light" && nativeTheme.shouldUseDarkColors)
+      ? "dark" : "light";
+  },
+);
 registerLocalPageScheme();
 const localPages = new LocalPagePreviews((ref, state) => {
   if (ref.document === workbenchDocument && readyWorkbenchWindow(ref.owner))
@@ -2469,8 +2476,8 @@ function routes() {
     browserControlStop: async (token) => {
       browserPreviews.stopControl(token);
     },
-    browserAnnotation: (id, action, number) =>
-      browserPreviews.annotation(workbenchDocument, id, action, number),
+    browserAnnotation: (id, action, number, payload) =>
+      browserPreviews.annotation(workbenchDocument, id, action, number, payload),
     browserPreviewNavigate: (id, action, address) =>
       browserPreviews.navigate(workbenchDocument, id, action, address),
     browserPreviewPresent: (id, bounds, escape) => {
@@ -2760,6 +2767,7 @@ function createWindow() {
       w.webContents.send("cba:browser-control", status);
   });
   w.on("minimize", () => browserPreviews.hideActiveMarker());
+  w.on("hide", () => browserPreviews.hideActiveMarker());
   w.on("restore", () => {
     if (readyWorkbenchWindow(w)) w.webContents.send("cba:workbench-restored");
   });

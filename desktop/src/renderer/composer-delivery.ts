@@ -13,7 +13,7 @@ export type ComposerDraft = {
 
 export type DesktopQueueItem = ComposerDraft & {
   id: string;
-  kind: "text" | "compact";
+  kind: "text" | "compact" | "annotation";
 };
 type QueueSteerScope = Omit<QueuedSteerClaim, "id" | "uncertain">;
 
@@ -70,6 +70,18 @@ export function withQueue(
     queuedIds,
     queuedImages,
   };
+}
+
+/** An explicit annotation send may start its own empty lane, not re-arm
+ * unrelated queue items the user previously stopped. */
+export function armAnnotationQueue(
+  armed: boolean,
+  wasArmed: boolean,
+  wasEmpty: boolean,
+  firstId: string | undefined,
+  inputId: string,
+) {
+  return armed || (!wasArmed && wasEmpty && firstId === inputId);
 }
 
 export function claimQueueSteer(
@@ -184,13 +196,15 @@ export function recoverDelivery(
   sessionId: string | null,
   queueKey?: string,
   onlyId?: string,
+  recoverAnnotations = true,
 ): ShellUI {
   for (const [key, list] of Object.entries(state.pendingInputs ?? {})) {
     const images = list.filter(
       (item) =>
         item.sessionId === sessionId &&
         (!onlyId || item.id === onlyId) &&
-        item.images?.length,
+        (!item.annotation || recoverAnnotations) &&
+        (item.images?.length || item.annotation),
     );
     if (!images.length) continue;
     const queue = queueItems(state, key);
@@ -198,7 +212,10 @@ export function recoverDelivery(
     // A full queue leaves the pending copies recoverable rather than truncating.
     if (queue.length + images.length > 32) continue;
     state = withQueue(state, key, [
-      ...images.map((item) => ({ ...item, kind: "text" as const })),
+      ...images.map((item) => ({
+        ...item,
+        kind: item.annotation ? ("annotation" as const) : ("text" as const),
+      })),
       ...queue,
     ]);
     for (const item of images) state = recordInput(state, sessionId!, item.id);
@@ -219,14 +236,16 @@ export function recoverDelivery(
       (x) =>
         x.sessionId === sessionId &&
         (!onlyId || x.id === onlyId) &&
-        !x.images?.length,
+        !x.images?.length &&
+        !x.annotation,
     );
     const queued =
       key === queueKey &&
       !state.queuedSteers?.[key] &&
       !state.queuedImages?.[key]?.some((refs) => refs.length)
         ? (queuedDrafts[key] ?? []).flatMap((text, i) =>
-            queuedKinds[key]?.[i] === "compact"
+            queuedKinds[key]?.[i] === "compact" ||
+            queuedKinds[key]?.[i] === "annotation"
               ? []
               : [{ text, skills: queuedSkills[key]?.[i], index: i }],
           )
@@ -301,7 +320,8 @@ export function recoverAfterRestart(state: ShellUI): ShellUI {
       .flat()
       .map((x) => x.sessionId),
   );
-  for (const sid of sessions) state = recoverDelivery(state, sid);
+  for (const sid of sessions)
+    state = recoverDelivery(state, sid, undefined, undefined, false);
   return state;
 }
 

@@ -8,6 +8,7 @@ import {
   recoverDelivery,
   recoverAfterRestart,
   cancelledSteer,
+  armAnnotationQueue,
 } from "../src/renderer/composer-delivery";
 import {
   localCommand,
@@ -77,6 +78,50 @@ test("unreconciled restart restores to drafts only, never arms or implicitly res
   assert.equal(recovered.pendingInputs?.a, undefined);
   assert.deepEqual(recoverAfterRestart(recovered), recovered);
 });
+test("annotation queue handoff and known rejection never touch the ordinary left draft", () => {
+  const original = { drafts: { a: "unsent left text" } };
+  const row = {
+    id: "annotation-1",
+    text: "detached annotation",
+    kind: "annotation" as const,
+  };
+  let state = checkedUI(withQueue(original, "a", [row]));
+  assert.equal(state.drafts.a, original.drafts.a);
+  assert.equal(queueItems(state, "a")[0].kind, "annotation");
+  state = reserveInput(
+    withQueue(state, "a", []),
+    "a",
+    {
+      id: row.id,
+      sessionId: "session",
+      text: row.text,
+      annotation: true,
+    },
+    false,
+  );
+  state = checkedUI(state);
+  assert.equal(state.pendingInputs?.a?.[0].annotation, true);
+  const ambiguous = recoverAfterRestart(state);
+  assert.equal(ambiguous.pendingInputs?.a?.[0].id, row.id);
+  assert.equal(queueItems(ambiguous, "a").length, 0);
+  assert.equal(ambiguous.drafts.a, original.drafts.a);
+  const knownRefusal = recoverDelivery(state, "session", "a");
+  assert.equal(knownRefusal.drafts.a, original.drafts.a);
+  assert.equal(queueItems(knownRefusal, "a")[0].kind, "annotation");
+  assert.equal(queueItems(knownRefusal, "a")[0].id, row.id);
+  const recorded = recordInput(state, "session", row.id);
+  assert.equal(recorded.pendingInputs?.a, undefined);
+  assert.equal(recorded.drafts.a, original.drafts.a);
+});
+
+test("annotation send does not re-arm unrelated paused queue messages", () => {
+  assert(armAnnotationQueue(false, false, true, "new", "new"));
+  assert(armAnnotationQueue(true, true, false, "old", "new"));
+  assert(!armAnnotationQueue(false, false, false, "old", "new"));
+  assert(!armAnnotationQueue(false, true, true, "new", "new"));
+  assert(!armAnnotationQueue(false, false, true, "another", "new"));
+});
+
 test("slash lexical rules match TUI, aliases and unknown are local while spaces/multiline/path stay raw", () => {
   assert.deepEqual(localCommand("/model"), {
     kind: "command",

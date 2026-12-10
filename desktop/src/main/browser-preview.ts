@@ -7,6 +7,10 @@ import {
   type LoadingTaskTab,
   type TaskOpen,
 } from "./browser-control.ts";
+import {
+  BrowserAnnotationEditor,
+  annotationEditorBounds,
+} from "./browser-annotation-editor.ts";
 import { runBrowserAnnotation } from "./browser-annotation-dom.ts";
 import {
   navigateBrowserFragment,
@@ -19,6 +23,8 @@ import { session, WebContentsView, type BrowserWindow } from "electron";
 import type {
   BrowserPreviewEvent,
   BrowserAnnotationSelection,
+  BrowserAnnotationRefusal,
+  BrowserAnnotationResult,
   BrowserPreviewRect,
   BrowserPreviewState,
 } from "../shared";
@@ -113,6 +119,7 @@ type Preview = {
   bounds?: BrowserPreviewRect;
   escape: boolean;
   annotation?: Annotation;
+  annotationDrafts?: Map<number, BrowserAnnotationSelection>;
 };
 type Annotation = {
   guest: Guest;
@@ -121,6 +128,7 @@ type Annotation = {
   number: number;
   busy: boolean;
   locked: boolean;
+  editor?: BrowserAnnotationEditor;
   latest?: { x: number; y: number };
 };
 
@@ -135,7 +143,10 @@ export class BrowserPreviews {
   private active?: Preview;
   readonly control: BrowserControl;
 
-  constructor(locale?: () => string) {
+  constructor(
+    private readonly locale = () => "zh-CN",
+    private readonly annotationTheme: () => "light" | "dark" = () => "light",
+  ) {
     this.control = new BrowserControl(locale);
   }
 
@@ -1086,52 +1097,155 @@ export class BrowserPreviews {
     }
   }
 
-  annotation(document: number, id: unknown, action: unknown, number: unknown) {
+  private annotationSource(
+    tab: Preview,
+  ): { target: BrowserTarget } | { reason: BrowserAnnotationRefusal } {
+    if (tab.state.loading || tab.guest?.readNavigation)
+      return { reason: "loading" };
+    if (
+      this.active !== tab ||
+      tab.owner.isDestroyed() ||
+      tab.owner.isMinimized() ||
+      !tab.owner.isVisible() ||
+      (tab.guest && !tab.guest.view.getVisible())
+    )
+      return { reason: "not_presented" };
+    const target = this.agentTarget(tab);
+    if (!target || !tab.state.url || tab.state.problem)
+      return { reason: "document_unverified" };
+    const reason = target.captureCurrent();
+    if (reason === "private_traffic") return { reason };
+    if (reason === "navigation_in_progress") return { reason: "loading" };
+    // Source eligibility protects both metadata and pixels. DOM/pixel checks
+    // in lockAnnotation may further refuse the image without refusing safe
+    // text about an ordinary selected element.
+    if (reason) return { reason: "document_unverified" };
+    return { target };
+  }
+
+  annotation(
+    document: number,
+    id: unknown,
+    action: unknown,
+    number: unknown,
+    note?: unknown,
+  ): BrowserAnnotationResult {
     const tab = this.get(document, id);
     if (action === "stop") {
       this.clearAnnotation(tab);
-      return true;
+      return { ok: true };
     }
     if (action === "parent" || action === "child") {
       const pick = tab.annotation;
       if (!pick || pick.locked || !this.currentAnnotation(tab, pick))
-        return false;
+        return { ok: false, reason: "busy" };
       void runBrowserAnnotation(pick.guest.view.webContents, {
         kind: "step",
         href: pick.href,
         number: pick.number,
         parent: action === "parent",
       }).catch(() => {});
-      return true;
+      return { ok: true };
     }
     if (
-      action !== "start" ||
+      (action !== "start" && action !== "edit" && action !== "remove") ||
       typeof number !== "number" ||
       !Number.isInteger(number) ||
       number < 1 ||
       number > 5
     )
       throw Error("invalid_browser_annotation");
-    const target = this.agentTarget(tab);
-    if (
-      !target?.visible() ||
-      target.captureCurrent() ||
-      tab.state.loading ||
-      !tab.guest ||
-      tab.state.problem ||
-      !this.control.beginAnnotation(tab.scope)
-    )
-      return false;
-    tab.annotation = {
-      guest: tab.guest,
+    if (action === "remove") {
+      tab.annotationDrafts?.delete(number);
+      return { ok: true };
+    }
+    const source = this.annotationSource(tab);
+    if ("reason" in source) return { ok: false, reason: source.reason };
+    const saved =
+      action === "edit" ? tab.annotationDrafts?.get(number) : undefined;
+    if (action === "edit" && !saved)
+      return { ok: false, reason: "document_unverified" };
+    if (!this.control.beginAnnotation(tab.scope))
+      return { ok: false, reason: "busy" };
+    const pick: Annotation = {
+      guest: tab.guest!,
       href: tab.state.url,
       revision: tab.documentRevision,
       number,
       busy: false,
-      locked: false,
+      locked: !!saved,
     };
+    tab.annotation = pick;
     this.emit(tab, { id: tab.id, kind: "annotation", active: true });
-    return true;
+    if (saved)
+      void this.editAnnotation(
+        tab,
+        pick,
+        saved,
+        typeof note === "string" ? note.slice(0, 600) : saved.note,
+      );
+    return { ok: true };
+  }
+
+  private async editAnnotation(
+    tab: Preview,
+    pick: Annotation,
+    selection: BrowserAnnotationSelection,
+    note?: string,
+  ) {
+    if (!this.currentAnnotation(tab, pick)) return false;
+    const guest = pick.guest.view.getBounds();
+    const bounds = annotationEditorBounds(
+      guest,
+      selection.anchor.rect,
+      pick.guest.view.webContents.getZoomFactor(),
+    );
+    if (!bounds) {
+      this.emit(tab, {
+        id: tab.id,
+        kind: "annotation-pick",
+        reason: "not_presented",
+      });
+      this.clearAnnotation(tab);
+      return false;
+    }
+    const editor = (pick.editor = new BrowserAnnotationEditor());
+    const done = (text?: string) => {
+      if (tab.annotation !== pick) return;
+      if (
+        text &&
+        this.currentAnnotation(tab, pick) &&
+        !("reason" in this.annotationSource(tab))
+      ) {
+        const draft = { ...selection, note: text };
+        (tab.annotationDrafts ??= new Map()).set(pick.number, draft);
+        this.emit(tab, {
+          id: tab.id,
+          kind: "annotation-pick",
+          selection: draft,
+        });
+      }
+      this.clearAnnotation(tab);
+    };
+    const mounted = await editor.mount(
+      tab.owner,
+      bounds,
+      this.locale(),
+      this.annotationTheme(),
+      !!selection.imageUnavailable,
+      () => this.currentAnnotation(tab, pick),
+      done,
+      note,
+    );
+    if (!mounted && tab.annotation === pick) {
+      this.emit(tab, {
+        id: tab.id,
+        kind: "annotation-pick",
+        reason: "not_presented",
+      });
+      this.clearAnnotation(tab);
+    }
+    return mounted;
   }
 
   stopControl(token: unknown) {
@@ -1161,7 +1275,9 @@ export class BrowserPreviews {
   private clearAnnotation(tab: Preview, reset = false) {
     const pick = tab.annotation;
     tab.annotation = undefined;
+    if (reset) tab.annotationDrafts?.clear();
     if (pick) {
+      pick.editor?.close(tab.owner);
       this.control.endAnnotation(tab.scope);
       const wc = pick.guest.view.webContents;
       if (!wc.isDestroyed())
@@ -1203,18 +1319,18 @@ export class BrowserPreviews {
     point: { x: number; y: number },
   ) {
     const wc = pick.guest.view.webContents;
+    let editing = false;
     try {
-      const target = this.agentTarget(tab);
-      // No extraction from private traffic, even for explicit user attachments.
-      if (
-        !target ||
-        !this.currentAnnotation(tab, pick) ||
-        target.captureCurrent()
-      ) {
-        this.emit(tab, { id: tab.id, kind: "annotation-pick" });
-        this.clearAnnotation(tab);
+      const source = this.annotationSource(tab);
+      if ("reason" in source || !this.currentAnnotation(tab, pick)) {
+        this.emit(tab, {
+          id: tab.id,
+          kind: "annotation-pick",
+          reason: "reason" in source ? source.reason : "not_presented",
+        });
         return;
       }
+      const { target } = source;
       const anchor = await runBrowserAnnotation(wc, {
         kind: "pick",
         href: pick.href,
@@ -1224,7 +1340,11 @@ export class BrowserPreviews {
       });
       if (!this.currentAnnotation(tab, pick)) return;
       if (!anchor || typeof anchor !== "object") {
-        this.emit(tab, { id: tab.id, kind: "annotation-pick" });
+        this.emit(tab, {
+          id: tab.id,
+          kind: "annotation-pick",
+          reason: "element_restricted",
+        });
         this.clearAnnotation(tab);
         return;
       }
@@ -1291,13 +1411,12 @@ export class BrowserPreviews {
       }
       if (!current()) return;
       if (!selection.image) selection.imageUnavailable = true;
-      this.emit(tab, { id: tab.id, kind: "annotation-pick", selection });
-      this.clearAnnotation(tab);
+      editing = await this.editAnnotation(tab, pick, selection);
     } catch {
       if (this.currentAnnotation(tab, pick))
         this.emit(tab, { id: tab.id, kind: "annotation-pick" });
     } finally {
-      if (tab.annotation === pick) this.clearAnnotation(tab);
+      if (!editing && tab.annotation === pick) this.clearAnnotation(tab);
     }
   }
 
@@ -1448,6 +1567,12 @@ export class BrowserPreviews {
       view.setVisible(false);
       return;
     }
+    const old = view.getBounds();
+    if (
+      tab.annotation?.editor &&
+      (old.x !== x || old.y !== y || old.width !== w || old.height !== h)
+    )
+      this.clearAnnotation(tab);
     view.setBounds({ x, y, width: w, height: h });
     const wasVisible = view.getVisible();
     view.setVisible(true);

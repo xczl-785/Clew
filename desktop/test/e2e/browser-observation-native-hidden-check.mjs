@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import { build } from "esbuild";
 
@@ -13,6 +13,9 @@ const slot = await mkdtemp(
 );
 try {
   const script = path.join(slot, "main.cjs");
+  await mkdir(path.join(slot,"renderer"));
+  await copyFile("dist/renderer/browser-annotation-editor.html",path.join(slot,"renderer","browser-annotation-editor.html"));
+  await copyFile("dist/browser-annotation-preload.cjs",path.join(slot,"browser-annotation-preload.cjs"));
   await build({
     stdin: {
       resolveDir: process.cwd(),
@@ -20,9 +23,11 @@ try {
       loader: "ts",
       contents: `
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { app, BrowserWindow, nativeImage } from "electron";
 import { BrowserPreviews } from "./src/main/browser-preview.ts";
+import {annotationEditorBounds} from "./src/main/browser-annotation-editor.ts";
 import { DesktopTaskSource } from "./src/main/desktop-task-source.ts";
 import { agentOpenAddress } from "./src/main/browser-preview-url.ts";
 import { runBrowserProgram } from "./src/main/browser-control-dom.ts";
@@ -220,6 +225,12 @@ try {
     q.control.reset();
   }
   console.log("PASS native hidden fixture: private traffic, unverified MIME and oversized viewport refusal");
+  const compact={x:20,y:30,width:190,height:140};
+  const placed=annotationEditorBounds(compact,{x:150,y:115,width:39,height:24},1);
+  assert(placed && placed.x>=compact.x && placed.y>=compact.y &&
+    placed.x+placed.width<=compact.x+compact.width &&
+    placed.y+placed.height<=compact.y+compact.height);
+  assert.equal(annotationEditorBounds({...compact,width:100},{x:20,y:20,width:50,height:20},1),undefined);
   const annotations = new BrowserPreviews();
   const nativeVisible = win.isVisible;
   const nativeSend = win.webContents.send;
@@ -239,7 +250,7 @@ try {
       const picked = target(annotations,tab.id);
       picked.contents.setBackgroundThrottling(false);
       assert.equal(picked.captureSource(null),false,"test started from a user-opened guest");
-      assert.equal(annotations.annotation(1,tab.id,"start",1),true);
+      assert.deepEqual(annotations.annotation(1,tab.id,"start",1),{ok:true});
       const prevented = [];
       const hit = (type,x,y)=>{
         const event={preventDefault(){prevented.push(type);}};
@@ -249,10 +260,37 @@ try {
       hit("mouseDown",50,40);
       hit("mouseUp",50,40);
       assert.deepEqual(prevented,["mouseMove","mouseDown","mouseUp"]);
+      const editorView=async () => {
+        for(let i=0;i<250;i++){
+          const editor=win.contentView.children.find(view=>view.webContents?.getURL().endsWith("browser-annotation-editor.html")&&view.getVisible());
+          if(editor) return editor;
+          await new Promise(resolve=>setTimeout(resolve,10));
+        }
+        throw Error("annotation editor was not presented");
+      };
+      const editor=await editorView();
+      assert.deepEqual(win.contentView.children[0].getBounds(),{x:0,y:0,width:640,height:480});
+      assert(editor.getBounds().width<320 && editor.getBounds().x>100,"editor is compact and beside the selected element");
+      assert(!events.some(e=>e.id===tab.id&&e.kind==="annotation-pick"),"draft is not delivered before confirming");
+      if(!sensitive && process.env.CLEW_QA_ANNOTATION_ARTIFACTS) {
+        editor.webContents.setBackgroundThrottling(false);
+        await new Promise(resolve=>setTimeout(resolve,60));
+        const view = await picked.contents.capturePage(undefined,{stayHidden:true});
+        const note = await editor.webContents.capturePage(undefined,{stayHidden:true});
+        const base = process.env.CLEW_QA_ANNOTATION_ARTIFACTS;
+        assert(!view.isEmpty()&&!note.isEmpty());
+        await writeFile(base+"/guest.png",view.toPNG());
+        await writeFile(base+"/editor.png",note.toPNG());
+        await writeFile(base+"/anchor-layout.json",JSON.stringify({guest:win.contentView.children[0].getBounds(),editor:editor.getBounds()}));
+      }
+      const save = (view,value)=>view.webContents.executeJavaScript(
+        "const field=document.querySelector('textarea');field.value="+JSON.stringify(value)+";field.dispatchEvent(new Event('input'));document.querySelector('#submit').click();"
+      );
+      await save(editor,"First note");
       for (let i=0;i<200&&!events.some(event=>event.id===tab.id&&event.kind==="annotation-pick");i++)
         await new Promise(resolve=>setTimeout(resolve,10));
       const selected = events.find(event=>event.id===tab.id&&event.kind==="annotation-pick")?.selection;
-      assert(selected&&selected.anchor.id==="pick",JSON.stringify(events));
+      assert(selected&&selected.anchor.id==="pick"&&selected.note==="First note",JSON.stringify(events));
       if(sensitive) {
         assert.equal(selected.imageUnavailable,true);
         assert(!JSON.stringify(selected).includes("NeverCapture"));
@@ -271,27 +309,45 @@ try {
         assert.equal(ordinary.status,"captured");
         assert(!hasBlue(Buffer.from(ordinary.capturePng,"base64")), "ordinary pixels after exit have no annotation outline");
       }
+      assert.deepEqual(annotations.annotation(1,tab.id,"edit",1,"First note"),{ok:true});
+      const revising=await editorView();
+      const text = await revising.webContents.executeJavaScript("document.querySelector('textarea').value");
+      assert.equal(text,"First note");
+      await save(revising,"Updated note");
+      for(let i=0;i<50&&!events.some(e=>e.selection?.note==="Updated note");i++) await new Promise(resolve=>setTimeout(resolve,10));
+      assert(events.some(e=>e.selection?.note==="Updated note"));
+      assert.deepEqual(annotations.annotation(1,tab.id,"remove",1),{ok:true});
+      assert.equal(annotations.annotation(1,tab.id,"edit",1).ok,false);
       const released = prevented.length;
       hit("mouseDown",50,40);
       assert.equal(prevented.length,released,"pointer suppression was released");
-      assert.equal(annotations.annotation(1,tab.id,"start",2),true);
+      assert.equal(annotations.annotation(1,tab.id,"start",2).ok,true);
       const escaped=[];
       picked.contents.emit("before-input-event",{preventDefault:()=>escaped.push(1)},{type:"keyDown",key:"Escape"});
       assert.deepEqual(escaped,[1]);
       const afterEscape = prevented.length;
       hit("mouseDown",50,40);
       assert.equal(prevented.length,afterEscape,"Esc released pointer suppression");
-      assert.equal(annotations.annotation(1,tab.id,"start",3),true);
+      assert.equal(annotations.annotation(1,tab.id,"start",3).ok,true);
       await annotations.navigate(1,tab.id,"reload");
       assert(events.some(event=>event.id===tab.id&&event.kind==="annotation"&&event.reset));
       annotations.close(1,tab.id);
     }
+    const privateTab=annotations.open(win,1,"p","s");
+    await annotations.navigate(1,privateTab.id,"address",local+"/private");
+    await ready(annotations,privateTab.id);
+    const small={x:0,y:0,width:245,height:210};
+    annotations.present(1,privateTab.id,small,true);
+    assert.deepEqual(annotations.annotation(1,privateTab.id,"start",1),{ok:false,reason:"private_traffic"});
+    annotations.present(1,privateTab.id,null,true);
+    assert.deepEqual(annotations.annotation(1,privateTab.id,"start",1),{ok:false,reason:"not_presented"});
+    annotations.close(1,privateTab.id);
   } finally {
     win.isVisible = nativeVisible;
     win.webContents.send = nativeSend;
   }
   assert.equal(win.isVisible(),false);
-  console.log("PASS hidden native annotation: real Guest/pixels, manually opened source, sensitive no-image, scoped native pointer gate and Esc/reload cleanup");
+  console.log("PASS hidden native annotation: compact anchored native editor, no Guest movement, real marked pixels, save/edit/delete, narrow bounds, sensitive no-image and typed refusal, Esc/reload cleanup");
   if (process.env.CLEW_QA_LIVE_QT === "1") {
     for (const name of ["qscrollarea", "qscreen"]) {
       const q = new BrowserPreviews(() => "en");
@@ -379,6 +435,7 @@ try {
       TMPDIR: slot,
       CLEW_FIXTURE_DATA: path.join(slot, "profile"),
       CLEW_QA_LIVE_QT: process.env.CLEW_QA_LIVE_QT,
+      CLEW_QA_ANNOTATION_ARTIFACTS: process.env.CLEW_QA_ANNOTATION_ARTIFACTS,
     },
   });
   const deadline = setTimeout(() => child.kill(), 90_000);

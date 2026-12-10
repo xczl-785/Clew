@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { BrowserPreviewEvent } from "../shared";
+import type { BrowserAnnotationRefusal, BrowserPreviewEvent } from "../shared";
 import { useI18n } from "./i18n";
 import {
   annotationImage,
@@ -23,10 +23,52 @@ export function useBrowserAnnotation(
   const [drafts, setDrafts] = useState<BrowserAnnotationDraft[]>([]);
   const [open, setOpen] = useState(false);
   const [problem, setProblem] = useState("");
+  const [queued, setQueued] = useState(false);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
+  const sending = useRef(false);
   const toggle = useRef<() => void>(() => {});
   const visit = useRef(0);
+  const explain = (reason: BrowserAnnotationRefusal) => {
+    switch (reason) {
+      case "loading":
+        return t(
+          "网页仍在加载，请稍后再点。",
+          "The page is still loading.",
+          "網頁仍在載入，請稍後再點。",
+        );
+      case "not_presented":
+        return t(
+          "网页还没显示在当前面板。",
+          "The page is not yet visible in this panel.",
+          "網頁還沒顯示在目前面板。",
+        );
+      case "private_traffic":
+        return t(
+          "此页流量受保护，不能采集批注。",
+          "This page has protected traffic and cannot be annotated.",
+          "此頁流量受保護，無法擷取批註。",
+        );
+      case "document_unverified":
+        return t(
+          "当前网页版本无法核实，不能点选。",
+          "This page version cannot be verified for picking.",
+          "目前網頁版本無法核實，不能點選。",
+        );
+      case "busy":
+        return t(
+          "有网页操作尚未结束，请稍后再点。",
+          "Another page action is in progress.",
+          "有網頁操作尚未結束，請稍後再點。",
+        );
+      case "element_restricted":
+        return t(
+          "这个元素不适合采集，请试试其他元素。",
+          "This element cannot be collected. Try another.",
+          "這個元素不適合擷取，請試試其他元素。",
+        );
+    }
+  };
   const stopped = () => {
     visit.current++;
     setActive(false);
@@ -48,19 +90,13 @@ export function useBrowserAnnotation(
     const rev = ++visit.current;
     pending.current = true;
     setProblem("");
+    setQueued(false);
     void window.clew
       .browserAnnotation(id, "start", number)
-      .then((ok) => {
+      .then((result) => {
         if (visit.current !== rev) return;
-        if (!ok)
-          setProblem(
-            t(
-              "当前页面还不能点选。",
-              "This page cannot be picked right now.",
-              "目前頁面還不能點選。",
-            ),
-          );
-        setActive(ok);
+        if (!result.ok) setProblem(explain(result.reason));
+        setActive(result.ok);
       })
       .catch(() => {
         if (visit.current === rev)
@@ -83,21 +119,22 @@ export function useBrowserAnnotation(
           setDrafts([]);
           setOpen(false);
           setProblem("");
+          setQueued(false);
         }
       }
       if (event.kind === "annotation-pick") {
-        if (!event.selection) {
-          setProblem(
-            t(
-              "该元素或页面不可取用。",
-              "This element or page cannot be shared.",
-              "該元素或頁面不可取用。",
-            ),
-          );
+        const selection = event.selection;
+        if (!selection || !selection.note) {
+          setProblem(explain(event.reason ?? "element_restricted"));
           return;
         }
-        setDrafts((old) => [...old, { ...event.selection!, note: "" }]);
-        setOpen(true);
+        const note = selection.note;
+        setDrafts((old) =>
+          [
+            ...old.filter((d) => d.number !== selection.number),
+            { ...selection, note },
+          ].sort((a, b) => a.number - b.number),
+        );
       }
     };
     const off = window.clew.onBrowserPreview(listener);
@@ -144,11 +181,13 @@ export function useBrowserAnnotation(
     if (
       !deliver ||
       busy ||
+      sending.current ||
       !selected.length ||
       selected.some((d) => !d.note.trim())
     )
       return;
     const rev = visit.current;
+    sending.current = true;
     setBusy(true);
     setProblem("");
     try {
@@ -164,24 +203,30 @@ export function useBrowserAnnotation(
       setDrafts((old) =>
         old.filter((d) => !selected.some((s) => s.number === d.number)),
       );
+      for (const draft of selected)
+        void window.clew
+          .browserAnnotation(id, "remove", draft.number)
+          .catch(() => {});
       if (selected.length === drafts.length) setOpen(false);
+      setQueued(true);
     } catch {
       if (visit.current === rev)
         setProblem(
           t(
-            "无法加入当前对话，批注已保留。",
-            "Could not add the annotations. Your drafts are still here.",
-            "無法加入目前對話，批註已保留。",
+            "没有提交发送，批注仍保留。",
+            "Could not submit the annotations. Your drafts are still here.",
+            "沒有提交傳送，批註仍保留。",
           ),
         );
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   }
   const hint = t(
-    "点选网页元素以提问或请求修改 · Ctrl+Shift+.",
-    "Point at a page element to ask a question or request a change · Ctrl+Shift+.",
-    "點選網頁元素以提問或請求修改 · Ctrl+Shift+.",
+    "点选网页元素 · ↑ 父级 / ↓ 子级 · Esc 退出 · Ctrl+Shift+.",
+    "Point at an element · ↑ parent / ↓ child · Esc to exit · Ctrl+Shift+.",
+    "點選網頁元素 · ↑ 父層 / ↓ 子層 · Esc 退出 · Ctrl+Shift+.",
   );
   const pickButton = (
     <button
@@ -214,41 +259,70 @@ export function useBrowserAnnotation(
       <span>{t("批注", "Annotate", "批註")}</span>
     </button>
   );
+  const noImages = drafts.filter((d) => d.imageUnavailable).length;
+  const sendLabel = t(
+    `发送 ${drafts.length} 条`,
+    `Send ${drafts.length}`,
+    `傳送 ${drafts.length} 條`,
+  );
+  const textOnly = t("无图", "No image", "無圖");
   const drawerButton = (
-    <button
-      className="browser-annotation-drawer-button"
-      type="button"
-      aria-label={t("批注草稿", "Annotation drafts", "批註草稿")}
-      title={t("批注草稿", "Annotation drafts", "批註草稿")}
-      aria-expanded={open}
-      disabled={!drafts.length}
-      onClick={() => setOpen(!open)}
-    >
-      <svg
-        aria-hidden="true"
-        width="16"
-        height="16"
-        viewBox="0 0 16 16"
-        fill="none"
-        stroke="currentColor"
+    <div className="browser-annotation-buttons">
+      {queued && (
+        <span
+          className="browser-annotation-accepted"
+          role="status"
+          title={t(
+            "已提交发送队列",
+            "Submitted to the send queue",
+            "已提交傳送佇列",
+          )}
+        >
+          ✓
+        </span>
+      )}
+      {!!drafts.length && (
+        <button
+          type="button"
+          className="browser-annotation-send"
+          disabled={busy || active || !deliver}
+          onClick={() => void send(drafts)}
+          title={sendLabel}
+          aria-label={sendLabel}
+        >
+          <span>{sendLabel}</span>
+          {!!noImages && (
+            <small>
+              {noImages} {textOnly}
+            </small>
+          )}
+        </button>
+      )}
+      <button
+        type="button"
+        className="browser-annotation-drawer-button"
+        aria-label={t("批注草稿", "Annotation drafts", "批註草稿")}
+        title={t("管理批注", "Manage annotations", "管理批註")}
+        aria-expanded={open}
+        disabled={!drafts.length || active || busy}
+        onClick={() => setOpen(!open)}
       >
-        <path d="M2 3h12v8H7l-3 3v-3H2z" />
-        <path d="M4 6h8M4 8h5" />
-      </svg>
-      {!!drafts.length && <b>{drafts.length}</b>}
-    </button>
+        <svg
+          aria-hidden="true"
+          width="16"
+          height="16"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+        >
+          <path d="M2 3h12v8H7l-3 3v-3H2z" />
+          <path d="M4 6h8M4 8h5" />
+        </svg>
+      </button>
+    </div>
   );
   const panel = (
     <>
-      {active && (
-        <div className="browser-preview-status" role="status">
-          {t(
-            "点选元素 · ↑ 父级 / ↓ 子级 · Esc 退出",
-            "Pick an element · ↑ parent / ↓ child · Esc to exit",
-            "點選元素 · ↑ 父層 / ↓ 子層 · Esc 退出",
-          )}
-        </div>
-      )}
       {problem && (
         <div className="browser-preview-status" role="alert">
           {problem}
@@ -261,84 +335,42 @@ export function useBrowserAnnotation(
         >
           {drafts.map((d) => (
             <section key={d.number}>
-              <label>
-                #{d.number} <code>{d.anchor.selector}</code>
-                <textarea
-                  maxLength={600}
-                  value={d.note}
-                  placeholder={t(
-                    "写一句修改意见",
-                    "Write a note",
-                    "寫一句修改意見",
-                  )}
-                  onChange={(e) =>
-                    setDrafts((old) =>
-                      old.map((row) =>
-                        row.number === d.number
-                          ? { ...row, note: e.target.value }
-                          : row,
-                      ),
-                    )
-                  }
-                />
-              </label>
-              {d.image && (
-                <img
-                  className="browser-annotation-thumb"
-                  alt={t("带框截图", "Marked screenshot", "帶框截圖")}
-                  src={"data:image/png;base64," + d.image}
-                />
-              )}
-              {d.imageUnavailable && (
-                <p>
-                  {t(
-                    "此页面不允许附图。加入对话时只附安全的文字。",
-                    "This page cannot supply an image. Only safe text will be added.",
-                    "此頁面不允許附圖。加入對話時只附安全的文字。",
-                  )}
-                </p>
-              )}
-              <div className="browser-annotation-actions">
-                <button
-                  type="button"
-                  disabled={busy || !d.note.trim()}
-                  onClick={() => void send([d])}
-                >
-                  {t("加入对话", "Add to chat", "加入對話")}
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() =>
-                    setDrafts((old) =>
-                      old.filter((row) => row.number !== d.number),
-                    )
-                  }
-                >
-                  {t("删除", "Delete", "刪除")}
-                </button>
-              </div>
+              <b>#{d.number}</b>
+              <span className="browser-annotation-note">{d.note}</span>
+              {d.imageUnavailable && <small>{textOnly}</small>}
+              <button
+                type="button"
+                disabled={busy || active}
+                onClick={() => {
+                  void window.clew
+                    .browserAnnotation(id, "edit", d.number, d.note)
+                    .then((result) => {
+                      if (!result.ok) setProblem(explain(result.reason));
+                    })
+                    .catch(() => setProblem(explain("busy")));
+                }}
+              >
+                {t("编辑", "Edit", "編輯")}
+              </button>
+              <button
+                type="button"
+                disabled={busy || active}
+                onClick={() => {
+                  void window.clew
+                    .browserAnnotation(id, "remove", d.number)
+                    .then((result) => {
+                      if (result.ok)
+                        setDrafts((old) =>
+                          old.filter((row) => row.number !== d.number),
+                        );
+                    })
+                    .catch(() => setProblem(explain("busy")));
+                }}
+              >
+                {t("删除", "Delete", "刪除")}
+              </button>
             </section>
           ))}
-          <div className="browser-annotation-actions">
-            <button
-              type="button"
-              disabled={busy || drafts.some((d) => !d.note.trim())}
-              onClick={() => void send(drafts)}
-            >
-              {t("全部加入对话", "Add all to chat", "全部加入對話")}
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                setDrafts([]);
-                setOpen(false);
-              }}
-            >
-              {t("清空", "Clear", "清空")}
-            </button>
-          </div>
         </div>
       )}
     </>

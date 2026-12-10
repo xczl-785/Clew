@@ -65,6 +65,11 @@ const [, , web] = await Promise.all([
   }),
   build({
     ...nodeBase,
+    entryPoints: ["src/browser-annotation-preload.ts"],
+    outfile: "dist/browser-annotation-preload.cjs",
+  }),
+  build({
+    ...nodeBase,
     entryPoints: ["src/confirmation-preload.ts"],
     outfile: "dist/confirmation-preload.cjs",
   }),
@@ -76,6 +81,10 @@ await writeFile(
 await writeFile(
   "dist/renderer/confirmation.html",
   await readFile("src/renderer/confirmation.html"),
+);
+await writeFile(
+  "dist/renderer/browser-annotation-editor.html",
+  await readFile("src/renderer/browser-annotation-editor.html"),
 );
 const html = await readFile("src/renderer/index.html", "utf8");
 if (!/<head[\s>]/i.test(html))

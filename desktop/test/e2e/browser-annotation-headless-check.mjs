@@ -75,7 +75,7 @@ try {
     window.qa={events:[],emit:(event)=>fn(event)};
     window.clew={
       onBrowserPreview:(cb)=>{fn=cb;return()=>{fn=undefined}},
-      browserAnnotation:async(id,action,number)=>{window.qa.events.push({action,number});return true},
+      browserAnnotation:async(id,action,number)=>{window.qa.events.push({action,number});return window.qa.block?{ok:false,reason:"private_traffic"}:{ok:true}},
     };
     function Test(){
       const [eligible,setEligible]=useState(false);
@@ -137,24 +137,61 @@ try {
       window.qa.emit({
         id: "tab",
         kind: "annotation-pick",
-        selection: { number: 1, anchor, image },
+        selection: { number: 1, anchor, image, note: "First user note" },
       });
       window.qa.emit({
         id: "tab",
         kind: "annotation-pick",
-        selection: { number: 2, anchor, imageUnavailable: true },
+        selection: {
+          number: 2,
+          anchor,
+          imageUnavailable: true,
+          note: "Second user note",
+        },
       });
       window.qa.emit({ id: "tab", kind: "annotation", active: false });
     },
     { anchor, image },
   );
-  const notes = page.locator(".browser-annotation-drafts textarea");
-  await notes.nth(0).fill("First user note");
-  await notes.nth(1).fill("Second user note");
-  await page
-    .locator(".browser-annotation-drafts > .browser-annotation-actions button")
-    .first()
-    .click();
+  assert.equal(
+    await page.locator(".browser-annotation-drafts").count(),
+    0,
+    "draft list must not push the page on save",
+  );
+  assert.equal(
+    await page.locator(".browser-preview-status").count(),
+    0,
+    "no picker instruction strip",
+  );
+  assert.match(await page.locator(".browser-annotation-send").innerText(), /2/);
+  await page.locator(".browser-annotation-drawer-button").click();
+  const rows = page.locator(".browser-annotation-drafts section");
+  assert.equal(await rows.count(), 2);
+  await rows.nth(0).locator("button").first().click();
+  assert(
+    await page.evaluate(() =>
+      window.qa.events.some(
+        (event) => event.action === "edit" && event.number === 1,
+      ),
+    ),
+  );
+  await page.evaluate(
+    (anchor) =>
+      window.qa.emit({
+        id: "tab",
+        kind: "annotation-pick",
+        selection: {
+          number: 3,
+          anchor,
+          note: "Delete me",
+          imageUnavailable: true,
+        },
+      }),
+    anchor,
+  );
+  await rows.nth(2).locator("button").last().click();
+  await rows.nth(2).waitFor({ state: "detached" });
+  await page.locator(".browser-annotation-send").click();
   await page.waitForFunction(() =>
     window.qa.events.some((event) => event.text),
   );
@@ -167,9 +204,18 @@ try {
       delivered.text.includes("#card"),
   );
   assert(delivered.size > 0);
+  assert(!delivered.text.includes("Delete me"));
   assert.equal(await page.locator(".browser-annotation-drafts").count(), 0);
+  await page.evaluate(() => {
+    window.qa.block = true;
+  });
+  await pick.click();
+  assert.match(
+    await page.getByRole("alert").innerText(),
+    /受保护|protected traffic/,
+  );
   console.log(
-    "PASS actual renderer: disabled/ready/pressed, narrow, Escape, two notes and one image to visible composer callback",
+    "PASS actual renderer: narrow/disabled, instruction strip removed, scoped edit/delete, one-click send, no-image label and typed refusal",
   );
 } finally {
   await browser.close();

@@ -141,6 +141,7 @@ import {
   assignQueueIds,
   claimQueueSteer,
   queueItems,
+  armAnnotationQueue,
   queueSteerAfterRestart,
   sameQueueSteer,
   settleQueueSteer,
@@ -4321,7 +4322,8 @@ function App() {
     queueLocks.current.add(sid);
     revision((x) => x + 1);
     const inputId = first.id;
-    inputDelivery.beginAttempt(sid);
+    inputDelivery.beginAttempt(sid, first.kind === "annotation" ? inputId : undefined);
+    let issued = false;
     try {
       if (first.kind !== "compact")
         setLocal((state) =>
@@ -4334,6 +4336,7 @@ function App() {
               text: first.text,
               skills: first.skills,
               images: first.images,
+              ...(first.kind === "annotation" ? {annotation:true as const} : {}),
             },
             false,
           ),
@@ -4345,18 +4348,23 @@ function App() {
         compactInFlight.current.add(sid);
         await api.compact(sid);
       } else {
+        issued = true;
+        const registered = owner && projects.find(project=>project.id===owner.pid);
+        const annotationScope = first.kind === "annotation" && registered && owner
+          ? JSON.stringify([registered.id,registered.path,owner.key])
+          : undefined;
         await api.send(
           sid,
           first.text,
           draftSkillReferences(first.skills),
-          undefined,
+          first.kind==="annotation" && !live(sid).thread ? (owner?.draftPermission ?? workbenchPermission) : undefined,
           inputId,
-          undefined,
+          annotationScope,
           first.images?.length
             ? imageDrafts.reserve("input:" + inputId, sid, inputId)
             : undefined,
         );
-        if (first.skills?.length) submittedSkills.current.set(sid, first);
+        if (first.kind === "text" && first.skills?.length) submittedSkills.current.set(sid, {...first,kind:"text"});
       }
     } catch (e) {
       armed.current.delete(sid);
@@ -4364,7 +4372,13 @@ function App() {
       compactInFlight.current.delete(sid);
       compactQueued.current.delete(sid);
       imageDrafts.failed(sid, inputId);
-      setLocal((state) => recoverDelivery(state, sid, key));
+      // An annotation request that may have reached the writer stays pending
+      // with its original ID. Do not claim it was sent or retry automatically.
+      const definitelyRejected = /^(turn_busy|session_not_active|image_draft_unavailable|model_images_unsupported|thread_archived|invalid_session_request)$/.test(errText(e));
+      if (first.kind !== "annotation" || !issued || definitelyRejected) {
+        if (first.kind === "annotation") inputDelivery.forgetManualStart(sid,inputId);
+        setLocal((state) => recoverDelivery(state, sid, key));
+      }
       fail(apiError(e));
     } finally {
       const terminal = inputDelivery.finishAttempt(sid);
@@ -5909,7 +5923,7 @@ function App() {
                   for (const sid of new Set(
                     pending.map((input) => input.sessionId),
                   ))
-                    state = recoverDelivery(state, sid);
+                    state = recoverDelivery(state, sid, undefined, undefined, false);
                   return state;
                 })
         }
@@ -5965,29 +5979,58 @@ function App() {
           annotationDelivery={
             (!v.archiveState || v.archiveState === "active") && dk
               ? async (text, file, annotationCurrent) => {
+                  const origin = v;
                   const stillCurrent = () => {
-                    const selected = liveSelection.current;
-                    const current = viewRefs.current[selected.sel];
-                    return annotationCurrent() && current && selected.pid === p.id &&
-                      selected.sel === v.key && !selected.settingsRoute && !selected.dlg &&
+                    const sel = liveSelection.current;
+                    const current = viewRefs.current[sel.sel];
+                    return annotationCurrent() && current && sel.pid === p.id &&
+                      sel.sel === origin.key && !sel.settingsRoute && !sel.dlg &&
                       (!current.archiveState || current.archiveState === "active") &&
-                      !current.busy && !locks.current.has(v.key) && sourceDraftKey(current) === dk;
+                      !locks.current.has(origin.key) && sourceDraftKey(current) === dk;
                   };
-                  if (!stillCurrent()) return false;
+                  if (origin.busy || !stillCurrent() || queueFor(dk).length >= 32 ||
+                      uiCurrent.current.queuedSteers?.[dk] ||
+                      pendingSentEdit(p.id, origin.tid || (origin.sid && live(origin.sid).thread) || ""))
+                    return false;
+                  let sid = origin.sid;
+                  if (!sid || live(sid).status === "closed") sid = await execute();
+                  if (!sid || !stillCurrent() || !["idle","running"].includes(live(sid).status)) return false;
+                  const id = crypto.randomUUID();
+                  const stage = "annotation:" + id;
+                  let images: DesktopQueueItem["images"];
                   if (file) {
-                    if (imageDrafts.rows(v.key).length >= MAX_DRAFT_IMAGES) return false;
-                    const name = "browser-annotations-" + crypto.randomUUID() + ".png";
-                    await prepareDraftImages([new File([file], name, {type:"image/png"})]);
-                    const row = imageDrafts.rows(v.key).find(item=>item.name===name);
-                    if (!stillCurrent() || row?.status !== "ready") {
-                      if (row) imageDrafts.remove(v.key,row.id);
+                    await imageDrafts.prepare(stage,{
+                      projectId:p.id, threadId:live(sid).thread || origin.tid || undefined,
+                    },[file],fail,1);
+                    const row=imageDrafts.rows(stage)[0];
+                    if (!stillCurrent() || row?.status!=="ready" || !row.image) {
+                      imageDrafts.discard(stage);
                       return false;
                     }
+                    images=[row.image.ref];
                   }
-                  const previous = uiCurrent.current.drafts[dk] ?? "";
-                  editDraft(dk, (previous ? previous + "\n\n" : "") + text);
-                  // Annotation adds ordinary visible user attachments and text;
-                  // the conversation composer owns the final Send decision.
+                  if (queueFor(dk).length>=32 || !stillCurrent() || uiCurrent.current.queuedSteers?.[dk]) {
+                    imageDrafts.discard(stage);
+                    return false;
+                  }
+                  const wasArmed = armed.current.get(sid) === dk;
+                  const wasEmpty = queueFor(dk).length === 0;
+                  if(images) imageDrafts.move(stage,"input:"+id);
+                  setQueue(dk, items=>[...items,{id,text,images,kind:"annotation"}]);
+                  try {
+                    await persistDelivery();
+                  } catch(error) {
+                    setQueue(dk,items=>items.filter(item=>item.id!==id));
+                    imageDrafts.discard("input:"+id);
+                    throw error;
+                  }
+                  // A committed queue row owns delivery. Later transport
+                  // errors stay on the normal writer/receipt path, not in
+                  // the unrelated composer or a second browser send.
+                  if (armAnnotationQueue(armed.current.get(sid)===dk,wasArmed,wasEmpty,queueFor(dk)[0]?.id,id)) {
+                    armed.current.set(sid,dk);
+                    dispatch.current(sid);
+                  }
                   return true;
                 }
               : undefined

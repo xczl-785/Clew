@@ -1,0 +1,31 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<style>
+:root { color-scheme: light dark; font: 13px system-ui,sans-serif; }
+* { box-sizing: border-box; }
+html,body { margin:0; width:100%; height:100%; overflow:hidden; background:transparent; }
+section { margin:1px 3px; padding:5px 6px; border:1px solid color-mix(in srgb, CanvasText 17%, Canvas); background:Canvas; color:CanvasText; border-radius:21px; box-shadow:0 2px 5px #0003; }
+form { display:flex; gap:4px; align-items:center; }
+textarea { border:0; outline:none; flex:1; min-width:0; height:30px; padding:6px 3px 3px 6px; resize:none; background:transparent; color:inherit; font:inherit; }
+button { flex:none; display:grid; place-items:center; height:27px; width:27px; padding:0; border:0; border-radius:100%; font:15px system-ui; cursor:pointer; }
+#cancel { background:transparent; color:inherit; }
+#cancel:hover,#cancel:focus-visible { background:color-mix(in srgb,CanvasText 10%,Canvas); }
+#submit { background:#1572cf; color:#fff; }
+#submit:disabled { cursor:default; background:color-mix(in srgb,CanvasText 20%,Canvas); }
+#status { padding-inline:7px; color:GrayText; font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+</style>
+</head>
+<body>
+<section aria-label="Annotation">
+  <form>
+    <textarea maxlength="600" aria-label="Annotation text" autocomplete="off" spellcheck="false"></textarea>
+    <button type="button" id="cancel" aria-label="Cancel">×</button>
+    <button type="submit" id="submit" aria-label="Save annotation" disabled>✓</button>
+  </form>
+  <div id="status" role="status"></div>
+</section>
+</body>
+</html>
