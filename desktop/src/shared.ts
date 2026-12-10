@@ -209,6 +209,7 @@ export type ModelSetup = Omit<Settings, "profiles"> & {
     label: string;
     baseUrl: string | null;
     protocols: ModelProtocolId[];
+    protocolAutomatic?: boolean;
     authKind?: "key" | "google_adc";
     catalogAvailable?: boolean;
   }[];
@@ -239,6 +240,7 @@ export type ModelSetup = Omit<Settings, "profiles"> & {
   profiles: (Settings["profiles"][number] & {
     imageInput?: "auto" | "enabled" | "disabled";
     toolImageInput?: boolean;
+    protocolChoice?: ModelProtocolId | "auto";
     visible: boolean;
     contextWindowTokens: number;
     maxOutputTokens: number;
@@ -255,7 +257,7 @@ export type ModelSetupDraft = {
   vertex?: { project: string; location: string };
   model: string;
   displayName?: string;
-  protocol: ModelProtocolId;
+  protocol: ModelProtocolId | "auto";
   // No secret or credential handle can enter the main renderer.
   auth:
     | { kind: "keep" | "none" | "protected" | "google_adc" }

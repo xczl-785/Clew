@@ -116,6 +116,7 @@ impl<'a> From<&'a Draft> for ServiceInput<'a> {
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Protocol {
+    Auto,
     ChatCompletions,
     Responses,
     GeminiGenerateContent,
@@ -124,6 +125,7 @@ enum Protocol {
 impl Protocol {
     fn label(self) -> &'static str {
         match self {
+            Self::Auto => "auto",
             Self::ChatCompletions => "chat_completions",
             Self::Responses => "responses",
             Self::GeminiGenerateContent => "gemini_generate_content",
@@ -203,11 +205,15 @@ fn providers() -> Vec<Value> {
     .map(|backend| {
         // These are ingress choices, not membership or capability facts
         // for arbitrary models. AppConfig validates the exact model later.
-        let protocols: &[&str] = match backend {
-            OpenaiSdk | OpencodeGo | KimiSdk => &["responses"],
-            GlmSdk | MinimaxSdk => &["chat_completions"],
-            GeminiDeveloper | GoogleVertex => &["gemini_generate_content"],
-            _ => &["chat_completions", "responses"],
+        let spec = backend.provider();
+        let protocols: Vec<&str> = if let Some(provider) = spec {
+            provider
+                .protocol_priority()
+                .iter()
+                .map(|protocol| protocol.as_str())
+                .collect()
+        } else {
+            vec!["gemini_generate_content"]
         };
         json!({
             "backend":backend,"label":backend.label(),
@@ -219,6 +225,7 @@ fn providers() -> Vec<Value> {
             "authKind":if backend == GoogleVertex { "google_adc" } else { "key" },
             "catalogAvailable":true,
             "protocols":protocols,
+            "protocolAutomatic":spec.is_some(),
         })
     })
     .collect()
@@ -454,13 +461,26 @@ fn configure_service_input(
     } else if draft.additional_tools.is_some() {
         return Err("invalid_model_setup");
     }
-    let protocol_changed = old_profile
-        .is_some_and(|p| protocol.is_some_and(|protocol| p.protocol != protocol.label()));
+    let protocol_changed = old_profile.is_some_and(|profile| {
+        protocol.is_some_and(|preference| {
+            let mut candidate = profile.clone();
+            candidate.protocol = preference.label().to_owned();
+            old.and_then(|before| profile.effective_protocol(before))
+                != candidate.effective_protocol(&target)
+        })
+    });
+    // Both standard SDK protocol paths use the same pinned issuer/endpoint.
+    // Never transfer a saved key to a changed destination or a Custom route.
+    let official_sdk = backend
+        .provider()
+        .is_some_and(|provider| provider.matches_official_endpoint(target.effective_url()));
     let auth_changed = !matches!(draft.auth, Auth::Keep);
     target.auth = match &draft.auth {
         Auth::Keep => {
             let old = old.ok_or("invalid_model_setup")?;
-            if (endpoint_changed || protocol_changed) && !matches!(old.auth, Authentication::None) {
+            if (endpoint_changed || (protocol_changed && !official_sdk))
+                && !matches!(old.auth, Authentication::None)
+            {
                 return Err("invalid_model_setup");
             }
             old.auth.clone()
@@ -570,10 +590,12 @@ fn configure_profile(
         request_deadline_seconds: 300,
     });
     update_label(&mut profile.display_name, draft.display_name.as_deref())?;
-    let changed =
-        old.is_none_or(|old| old.model != model || old.protocol != draft.protocol.label());
     profile.model = model;
     profile.protocol = draft.protocol.label().to_owned();
+    let changed = old.is_none_or(|old| {
+        old.model != profile.model
+            || old.effective_protocol(service) != profile.effective_protocol(service)
+    });
     profile.image_input = draft.image_input;
     profile.tool_image_input = service.backend.is_custom()
         && matches!(draft.protocol, Protocol::Responses)
@@ -1105,6 +1127,63 @@ pub(super) async fn probe(
 #[cfg(test)]
 mod intake_tests {
     use super::*;
+
+    #[test]
+    fn official_sdk_profile_switches_to_auto_and_reads_back_effective_protocol() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = LocalDataRoot::new(temp.path());
+        let mut state = inspect(&root, None).unwrap();
+        let mut body = json!({
+            "backend":"deepseek_sdk","model":"deepseek-v4-pro","protocol":"chat_completions",
+            "auth":{"kind":"environment","variable":"CLEW_ENV_FIXTURE_KEY_UNUSED"}
+        });
+        state = save(
+            &root,
+            None,
+            state["version"].as_str().unwrap(),
+            serde_json::from_value(body.clone()).unwrap(),
+        )
+        .unwrap();
+        let id = state["savedProfileId"].as_str().unwrap().to_owned();
+        let row = state["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == id)
+            .unwrap();
+        assert_eq!(row["protocol"], "chat_completions");
+        assert_eq!(row["protocolChoice"], "chat_completions");
+        body["profileId"] = json!(id);
+        body["auth"] = json!({"kind":"keep"});
+        body["protocol"] = json!("auto");
+        state = save(
+            &root,
+            None,
+            state["version"].as_str().unwrap(),
+            serde_json::from_value(body).unwrap(),
+        )
+        .unwrap();
+        state = inspect(&root, None).unwrap();
+        let row = state["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == id)
+            .unwrap();
+        assert_eq!(row["protocol"], "responses");
+        assert_eq!(row["protocolChoice"], "auto");
+        let store = config_store(&root, None).unwrap();
+        let snapshot = read(&store).unwrap();
+        let document = snapshot.document.unwrap();
+        let settings = AppConfig::from_document_text(&document).unwrap();
+        let run = settings.resolve_model_text(Some(&id)).unwrap();
+        assert_eq!(run.endpoint(), "https://api.deepseek.com/v1/");
+        assert_eq!(document.models.profiles[&id].protocol, "auto");
+        assert!(matches!(
+            document.models.services[&document.models.profiles[&id].service].auth,
+            Authentication::BearerEnv { .. }
+        ));
+    }
 
     #[test]
     fn custom_tool_images_roundtrip_is_independent_from_user_image_input() {

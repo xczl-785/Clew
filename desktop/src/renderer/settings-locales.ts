@@ -2,6 +2,8 @@
 import { translate } from "./i18n";
 export const settingsCatalog: Record<string, [string, string]> = {
   图片输入: ["Image input", "圖片輸入"],
+  "自动（优先 Responses）": ["Automatic (prefer Responses)", "自動（優先 Responses）"],
+  当前协议: ["Current protocol", "目前協議"],
   允许工具回图: ["Allow images from tools", "允許工具回傳圖片"],
   "仅在确认此 Responses 模型支持工具返回图片时启用。与用户图片输入分开。": [
     "Enable only for Responses models that support images from tools. This is separate from user image input.",

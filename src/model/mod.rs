@@ -26,11 +26,13 @@ mod failure_facts;
 pub(crate) mod history_projection;
 pub use failure_facts::{ModelFailureFacts, ModelTransportKind};
 mod production;
+mod provider_spec;
 #[cfg(test)]
 pub(crate) use production::user_image_tests::fixed_responses_test_body;
 mod reasoning;
 mod sdk_stream;
-pub use production::{ProductionModel, ProductionModelConfig, SdkModelConfig, SdkProvider};
+pub use production::{ProductionModel, ProductionModelConfig, SdkModelConfig};
+pub use provider_spec::SdkProvider;
 pub use reasoning::{ReasoningDeclaration, ReasoningOptions, ReasoningPolicy};
 mod responses;
 mod responses_diagnostics;

@@ -1193,8 +1193,11 @@ fn model_detail_localized(
     let protocol = view
         .document
         .as_ref()
-        .and_then(|d| d.models.profiles.get(&row.id))
-        .map(|p| p.protocol.as_str().to_owned())
+        .and_then(|d| {
+            let profile = d.models.profiles.get(&row.id)?;
+            let service = d.models.services.get(&profile.service)?;
+            Some(profile.effective_protocol_label(service).to_owned())
+        })
         .unwrap_or_else(|| locale.format(&messages::panel_protocol_unknown()));
     format!("{} · {} · {protocol}", row.label, row.service_label)
 }

@@ -135,6 +135,31 @@ fn legacy_label<'a>(id: &'a str, prefix: &str) -> Option<&'a str> {
 }
 
 impl ProfileSettings {
+    pub(crate) fn effective_protocol(
+        &self,
+        service: &ServiceSettings,
+    ) -> Option<clew::ModelProtocol> {
+        use clew::ModelProtocol::*;
+        Some(match self.protocol.as_str() {
+            "chat_completions" => ChatCompletions,
+            "responses" => Responses,
+            "gemini_generate_content" => GeminiGenerateContent,
+            "auto" => match service.backend.provider() {
+                Some(provider) => provider.automatic_protocol(&self.model, service.effective_url()),
+                None if service.backend.is_google() => GeminiGenerateContent,
+                None if service.backend == ServiceBackend::ChatgptSiwc => Responses,
+                None => ChatCompletions,
+            },
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn effective_protocol_label(&self, service: &ServiceSettings) -> &str {
+        self.effective_protocol(service)
+            .map(clew::ModelProtocol::as_str)
+            .unwrap_or(&self.protocol)
+    }
+
     pub(crate) fn label<'a>(&'a self, id: &'a str) -> &'a str {
         self.display_name
             .as_deref()
@@ -373,7 +398,7 @@ pub(crate) struct ProfileSettings {
     pub display_name: Option<String>,
     pub service: String,
     pub model: String,
-    #[serde(default = "chat_protocol")]
+    #[serde(default = "automatic_protocol")]
     pub protocol: String,
     #[serde(default)]
     pub reasoning: clew::ReasoningPolicy,
@@ -407,8 +432,8 @@ pub(crate) struct ProfileSettings {
 pub(crate) const RESPONSES_REASONING_LEVELS: &[&str] =
     &["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
-fn chat_protocol() -> String {
-    "chat_completions".to_owned()
+fn automatic_protocol() -> String {
+    "auto".to_owned()
 }
 fn visible_profile() -> bool {
     true
@@ -1120,17 +1145,16 @@ impl AppConfig {
             {
                 return Err(Text::from(messages::config_profile_required(name)));
             }
-            if !matches!(
-                profile.protocol.as_str(),
-                "chat_completions" | "responses" | "gemini_generate_content"
-            ) {
-                return Err(Text::from(messages::config_protocol_unsupported(
+            let service = &file.models.services[&profile.service];
+            let backend = service.backend;
+            let protocol = profile.effective_protocol(service).ok_or_else(|| {
+                Text::from(messages::config_protocol_unsupported(
                     name,
                     &profile.protocol,
-                )));
-            }
-            let backend = file.models.services[&profile.service].backend;
-            if backend.is_google() != (profile.protocol == "gemini_generate_content")
+                ))
+            })?;
+            let protocol_label = protocol.as_str();
+            if backend.is_google() != (protocol == clew::ModelProtocol::GeminiGenerateContent)
                 || backend.is_google()
                     && (!valid_google_resource(&profile.model)
                         || profile.reasoning.effort().is_some_and(|e| {
@@ -1141,19 +1165,11 @@ impl AppConfig {
             {
                 return Err(Text::from(messages::config_protocol_mismatch(name)));
             }
-            if let Some(provider) = file.models.services[&profile.service].backend.provider()
-                && !provider.supports_protocol(
-                    &profile.model,
-                    if profile.protocol == "responses" {
-                        clew::ModelProtocol::Responses
-                    } else {
-                        clew::ModelProtocol::ChatCompletions
-                    },
-                )
+            if let Some(provider) = backend.provider()
+                && !provider.supports_protocol(&profile.model, protocol)
             {
                 return Err(Text::from(messages::config_protocol_mismatch(name)));
             }
-            let service = &file.models.services[&profile.service];
             let dialect = service
                 .backend
                 .provider()
@@ -1165,7 +1181,7 @@ impl AppConfig {
                         .map(|declaration| declaration.dialect)
                 });
             let options = clew::ReasoningOptions {
-                dialect: if profile.protocol == "responses" {
+                dialect: if protocol_label == "responses" {
                     None
                 } else {
                     dialect
@@ -1175,7 +1191,7 @@ impl AppConfig {
             if !profile.responses_reasoning_levels.is_empty() {
                 let mut seen = std::collections::HashSet::new();
                 if !service.backend.is_custom()
-                    || profile.protocol != "responses"
+                    || protocol_label != "responses"
                     || profile.responses_reasoning_levels.iter().any(|level| {
                         !RESPONSES_REASONING_LEVELS.contains(&level.as_str()) || !seen.insert(level)
                     })
@@ -1187,7 +1203,7 @@ impl AppConfig {
                 }
             }
             if service.backend == ServiceBackend::ChatgptSiwc {
-                if profile.protocol != "responses"
+                if protocol_label != "responses"
                     || profile.reasoning.effort().is_some_and(|e| {
                         e.is_empty()
                             || e.len() > 32
@@ -1196,9 +1212,9 @@ impl AppConfig {
                 {
                     return Err(Text::from(messages::config_profile_siwc(name)));
                 }
-            } else if profile.protocol == "gemini_generate_content" {
+            } else if protocol_label == "gemini_generate_content" {
                 // Native defaults were validated above; there is no Chat dialect.
-            } else if profile.protocol == "responses" {
+            } else if protocol_label == "responses" {
                 options
                     .validate_responses()
                     .map_err(|error| Text::from(messages::config_profile_error(error, name)))?;
@@ -1209,20 +1225,12 @@ impl AppConfig {
             }
             if let Some(provider) = service.backend.provider() {
                 provider
-                    .validate_reasoning(
-                        &profile.model,
-                        if profile.protocol == "responses" {
-                            clew::ModelProtocol::Responses
-                        } else {
-                            clew::ModelProtocol::ChatCompletions
-                        },
-                        &profile.reasoning,
-                    )
+                    .validate_reasoning(&profile.model, protocol, &profile.reasoning)
                     .map_err(|error| Text::from(messages::config_profile_error(error, name)))?;
             }
             if let Some(effort) = profile.reasoning.effort()
                 && service.backend.is_custom()
-                && profile.protocol == "chat_completions"
+                && protocol_label == "chat_completions"
                 && !service.reasoning.as_ref().is_some_and(|declaration| {
                     declaration
                         .supported_levels
@@ -1344,12 +1352,9 @@ impl AppConfig {
                 display_name: profile.label(name).to_owned(),
                 service_id: profile.service.clone(),
                 model: profile.model.clone(),
-                protocol: match profile.protocol.as_str() {
-                    "chat_completions" => clew::ModelProtocol::ChatCompletions,
-                    "responses" => clew::ModelProtocol::Responses,
-                    "gemini_generate_content" => clew::ModelProtocol::GeminiGenerateContent,
-                    _ => unreachable!("profile protocol validated while loading"),
-                },
+                protocol: profile
+                    .effective_protocol(&self.models.services[&profile.service])
+                    .expect("profile protocol validated while loading"),
                 service: self.models.services[&profile.service].clone(),
                 reasoning: profile.reasoning.clone(),
                 configured_reasoning: profile.reasoning.clone(),
@@ -1591,6 +1596,52 @@ mod tests {
         document["models"]["profiles"]["deepseek"]["protocol"] = json!("responses");
         document["models"]["services"]["deepseek"]["backend"] = json!("openai_sdk");
         assert!(AppConfig::parse(&document.to_string()).is_err());
+    }
+
+    #[test]
+    fn protocol_preference_keeps_legacy_and_locked_modes_but_resolves_automatic() {
+        use clew::ModelProtocol::{ChatCompletions, Responses};
+        let text = r#"{"models":{
+            "services":{"sdk":{"backend":"deepseek_sdk","auth":{"type":"bearer_env","variable":"CLEW_FIXTURE_KEY"}}},
+            "profiles":{"sdk":{"service":"sdk","model":"deepseek-v4-pro",
+            "context_window_tokens":8192,"max_output_tokens":1024,
+            "output_reserve_tokens":1024,"compact_threshold_tokens":6000}}
+        }}"#;
+        for (choice, endpoint, model, expected) in [
+            (None, "", "deepseek-v4-pro", Responses),
+            (Some("auto"), "", "deepseek-v4-pro", Responses),
+            (Some("auto"), "", "unknown-model", ChatCompletions),
+            (
+                Some("auto"),
+                "http://127.0.0.1:9/v1/",
+                "deepseek-v4-pro",
+                ChatCompletions,
+            ),
+            (
+                Some("chat_completions"),
+                "",
+                "deepseek-v4-pro",
+                ChatCompletions,
+            ),
+            (Some("responses"), "", "deepseek-v4-pro", Responses),
+        ] {
+            let mut encoded: Value = serde_json::from_str(text).unwrap();
+            encoded["models"]["services"]["sdk"]["base_url"] = json!(endpoint);
+            encoded["models"]["profiles"]["sdk"]["model"] = json!(model);
+            if let Some(choice) = choice {
+                encoded["models"]["profiles"]["sdk"]["protocol"] = json!(choice);
+            }
+            let document: ConfigFile = serde_json::from_value(encoded).unwrap();
+            let resolved = AppConfig::from_document(&document)
+                .unwrap()
+                .resolve_model(Some("sdk"))
+                .unwrap();
+            assert_eq!(resolved.protocol, expected, "{choice:?} {endpoint} {model}");
+            assert_eq!(
+                document.models.profiles["sdk"].protocol,
+                choice.unwrap_or("auto")
+            );
+        }
     }
 
     #[test]

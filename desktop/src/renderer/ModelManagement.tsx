@@ -1124,13 +1124,14 @@ function ModelProfileDialog({
     (p) => p.backend === service.backend,
   );
   const [protocol, setProtocol] = useState<ModelSetupDraft["protocol"]>(
-    profile?.protocol === "chat_completions"
-      ? "chat_completions"
-      : profile?.protocol === "gemini_generate_content"
-        ? "gemini_generate_content"
-        : profile?.protocol === "responses"
-          ? "responses"
-          : (provider?.protocols[0] ?? "responses"),
+    (provider?.protocolAutomatic ? profile?.protocolChoice : undefined) ??
+      (profile?.protocol === "chat_completions" ||
+      profile?.protocol === "gemini_generate_content" ||
+      profile?.protocol === "responses"
+        ? profile.protocol
+        : provider?.protocolAutomatic
+          ? "auto"
+          : (provider?.protocols[0] ?? "responses")),
   );
   const [context, setContext] = useState(
     profile?.contextWindowTokens?.toString() ?? "",
@@ -1247,6 +1248,7 @@ function ModelProfileDialog({
             <label className="model-field">
               {st("协议")}
               <select
+                aria-label={st("协议")}
                 value={protocol}
                 onChange={(e) => {
                   setToolImageInput(false);
@@ -1256,6 +1258,9 @@ function ModelProfileDialog({
                   setLevelsEdited(false);
                 }}
               >
+                {provider?.protocolAutomatic ? (
+                  <option value="auto">{st("自动（优先 Responses）")}</option>
+                ) : null}
                 {(provider?.protocols ?? ["responses", "chat_completions"]).map(
                   (value) => (
                     <option value={value} key={value}>
@@ -1269,6 +1274,11 @@ function ModelProfileDialog({
                 )}
               </select>
             </label>
+            {protocol === "auto" && profile?.protocolChoice === "auto" ? (
+              <p className="model-help">
+                {st("当前协议")}：{profile.protocol === "responses" ? "Responses" : "Chat Completions"}
+              </p>
+            ) : null}
             {service.backend === "custom" && protocol === "responses" ? (
               <fieldset className="custom-reasoning-levels">
                 <legend>{st("声明模型支持的思考等级（可选）")}</legend>

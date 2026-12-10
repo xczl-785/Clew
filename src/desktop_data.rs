@@ -1431,8 +1431,11 @@ fn compatible_reasoning(
     profile: &ProfileSettings,
     policy: &ReasoningPolicy,
 ) -> bool {
+    let Some(protocol) = profile.effective_protocol(service) else {
+        return false;
+    };
     if service.backend.is_google() {
-        return profile.protocol == "gemini_generate_content"
+        return protocol == ModelProtocol::GeminiGenerateContent
             && policy.effort().is_none_or(|level| {
                 !level.is_empty()
                     && level.len() <= 32
@@ -1442,7 +1445,7 @@ fn compatible_reasoning(
             });
     }
     if service.backend == ServiceBackend::ChatgptSiwc {
-        return profile.protocol == "responses"
+        return protocol == ModelProtocol::Responses
             && policy.effort().is_none_or(|level| {
                 !level.is_empty()
                     && level.len() <= 32
@@ -1452,11 +1455,6 @@ fn compatible_reasoning(
             });
     }
     let provider = service.backend.provider();
-    let protocol = if profile.protocol == "responses" {
-        ModelProtocol::Responses
-    } else {
-        ModelProtocol::ChatCompletions
-    };
     let options = ReasoningOptions {
         dialect: if protocol == ModelProtocol::Responses {
             None
@@ -1491,6 +1489,7 @@ fn reasoning(
     use ServiceBackend::{ChatgptSiwc, Custom, MimoApiSdk, MimoTokenPlanSdk};
     let profile = &doc.models.profiles[id];
     let service = &doc.models.services[&profile.service];
+    let configured_protocol = profile.effective_protocol_label(service);
     let default_only = || {
         let choices = if (service.backend.is_google() || profile.reasoning != ServiceDefault)
             && compatible_reasoning(service, profile, &ServiceDefault)
@@ -1512,7 +1511,7 @@ fn reasoning(
             actual,
             evidence.as_ref(),
         )
-        .applicability_for(&profile.protocol)
+        .applicability_for(configured_protocol)
             == Support::Unsupported)
     {
         return default_only();
@@ -1522,7 +1521,7 @@ fn reasoning(
     if service.backend.is_google() && !capability.google_has_controls(profile.max_output_tokens) {
         return default_only();
     }
-    let native = profile.protocol == "responses";
+    let native = configured_protocol == "responses";
     let has_chat_switch = !native
         && (service
             .backend
@@ -1745,7 +1744,9 @@ fn view_profiles(
                 "serviceLabel": service_labels[p.service.as_str()],
                 "reasoning": p.reasoning, "reasoningLevels": levels,
                 "reasoningChoices": choices, "reasoningSource": reasoning_source,
-                "protocol": p.protocol, "credentialStatus": credentials[p.service.as_str()],
+                "protocol": p.effective_protocol_label(service),
+                "protocolChoice": p.protocol,
+                "credentialStatus": credentials[p.service.as_str()],
                 "contextWindowTokens":p.context_window_tokens,"maxOutputTokens":p.max_output_tokens,
                 "imageInput":p.image_input,
                 "toolImageInput":p.tool_image_input,

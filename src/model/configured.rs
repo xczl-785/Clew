@@ -10,6 +10,15 @@ pub enum ModelProtocol {
     Responses,
     GeminiGenerateContent,
 }
+impl ModelProtocol {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ChatCompletions => "chat_completions",
+            Self::Responses => "responses",
+            Self::GeminiGenerateContent => "gemini_generate_content",
+        }
+    }
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum ModelAuth {

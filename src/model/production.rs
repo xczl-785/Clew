@@ -1122,195 +1122,12 @@ mod tests {
 use super::chat_wire::complete_turn;
 use super::{
     ConfiguredModel, ConfiguredModelConfig, Model, ModelAuth, ModelError, ModelProtocol,
-    ModelRequest, ModelResponse, ModelSample,
+    ModelRequest, ModelResponse, ModelSample, SdkProvider,
 };
 #[cfg(test)]
 use serde_json::Value;
 use serde_json::json;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SdkProvider {
-    OpenAI,
-    DeepSeek,
-    MimoApi,
-    MimoTokenPlan,
-    OpenCodeGo,
-    Kimi,
-    Glm,
-    MiniMax,
-}
-impl SdkProvider {
-    /// Default for a newly created profile; saved profiles keep their explicit protocol.
-    pub fn recommended_protocol(self, model: &str) -> ModelProtocol {
-        match self {
-            Self::DeepSeek if matches!(model, "deepseek-flash" | "deepseek-v4-pro") => {
-                ModelProtocol::Responses
-            }
-            Self::MimoApi | Self::MimoTokenPlan
-                if matches!(
-                    model,
-                    "mimo-v2.6-flash" | "mimo-v2.6-pro" | "mimo-v2.6-pro-ultraspeed"
-                ) =>
-            {
-                ModelProtocol::Responses
-            }
-            _ => self.protocol(),
-        }
-    }
-
-    pub fn supports_protocol(self, model: &str, protocol: ModelProtocol) -> bool {
-        match (self, protocol) {
-            (Self::OpenAI | Self::OpenCodeGo, protocol) => protocol == ModelProtocol::Responses,
-            (Self::Kimi, protocol) => {
-                protocol == ModelProtocol::Responses
-                    && matches!(
-                        model,
-                        "kimi-k3.1-pro" | "kimi-k3.1-pro-highspeed" | "kimi-k3"
-                    )
-            }
-            (_, ModelProtocol::ChatCompletions) => true,
-            (Self::DeepSeek, ModelProtocol::Responses) => {
-                matches!(model, "deepseek-flash" | "deepseek-v4-pro")
-            }
-            (Self::MimoApi | Self::MimoTokenPlan, ModelProtocol::Responses) => matches!(
-                model,
-                "mimo-v2.6-flash" | "mimo-v2.6-pro" | "mimo-v2.6-pro-ultraspeed"
-            ),
-            (Self::Glm | Self::MiniMax, ModelProtocol::Responses) => false,
-            (_, ModelProtocol::GeminiGenerateContent) => false,
-        }
-    }
-
-    pub fn reasoning_dialect(self) -> Option<crate::ReasoningDialect> {
-        match self {
-            Self::OpenAI | Self::OpenCodeGo | Self::Kimi => None,
-            Self::DeepSeek => Some(crate::ReasoningDialect::Deepseek),
-            Self::MimoApi | Self::MimoTokenPlan => Some(crate::ReasoningDialect::Mimo),
-            Self::Glm => Some(crate::ReasoningDialect::Glm),
-            Self::MiniMax => Some(crate::ReasoningDialect::Minimax),
-        }
-    }
-
-    pub fn protocol(self) -> ModelProtocol {
-        match self {
-            Self::OpenAI | Self::OpenCodeGo | Self::Kimi => ModelProtocol::Responses,
-            _ => ModelProtocol::ChatCompletions,
-        }
-    }
-
-    /// Classify the actual route without duplicating a provider URL or using
-    /// the selected model name as endpoint identity.
-    pub fn matches_official_endpoint(self, endpoint: &str) -> bool {
-        let Ok(actual) = reqwest::Url::parse(endpoint) else {
-            return false;
-        };
-        let expected = reqwest::Url::parse(self.endpoint()).expect("fixed SDK URL");
-        let official_path = actual.path().trim_end_matches('/')
-            == expected.path().trim_end_matches('/')
-            || (self == Self::DeepSeek && actual.path() == "/");
-        actual.scheme() == "https"
-            && actual.host_str() == expected.host_str()
-            && actual.port_or_known_default() == expected.port_or_known_default()
-            && actual.username().is_empty()
-            && actual.password().is_none()
-            && actual.query().is_none()
-            && actual.fragment().is_none()
-            && official_path
-    }
-
-    pub fn endpoint(self) -> &'static str {
-        match self {
-            Self::OpenAI => "https://api.openai.com/v1/",
-            Self::DeepSeek => "https://api.deepseek.com/v1/",
-            Self::MimoApi => "https://api.xiaomimimo.com/v1/",
-            Self::MimoTokenPlan => "https://token-plan-cn.xiaomimimo.com/v1/",
-            Self::OpenCodeGo => "https://opencode.ai/inference/go/",
-            Self::Kimi => "https://api.moonshot.ai/v1/",
-            Self::Glm => "https://open.bigmodel.cn/api/paas/v4/",
-            Self::MiniMax => "https://api.minimax.cn/v1/",
-        }
-    }
-
-    fn generation_path(self, protocol: ModelProtocol) -> &'static str {
-        match (self, protocol) {
-            (Self::OpenCodeGo, _) => "openai/v1/responses",
-            (_, ModelProtocol::ChatCompletions) => "chat/completions",
-            (_, ModelProtocol::Responses) => "responses",
-            (_, ModelProtocol::GeminiGenerateContent) => unreachable!("SDK protocol validated"),
-        }
-    }
-
-    pub fn validate_reasoning(
-        self,
-        model: &str,
-        protocol: ModelProtocol,
-        policy: &super::ReasoningPolicy,
-    ) -> Result<(), &'static str> {
-        if !self.supports_protocol(model, protocol) {
-            return Err("SDK protocol is not supported for this model");
-        }
-        if self == Self::DeepSeek
-            && protocol == ModelProtocol::Responses
-            && policy
-                .effort()
-                .is_some_and(|e| !matches!(e, "low" | "high" | "max"))
-        {
-            return Err("DeepSeek supports low/high/max reasoning effort");
-        }
-        if matches!(self, Self::MimoApi | Self::MimoTokenPlan) && policy.effort().is_some() {
-            return Err("MiMo reasoning is a toggle, not effort levels");
-        }
-        let forced = match self {
-            Self::Kimi => true,
-            Self::Glm => matches!(model, "glm-5.3" | "glm-5.3-flash" | "glm-5.3-flashx"),
-            Self::MiniMax => model == "MiniMax-M3.1-Flash",
-            _ => false,
-        };
-        if forced && matches!(policy, super::ReasoningPolicy::Off) {
-            return Err("this model requires thinking; off is not supported");
-        }
-        if matches!(self, Self::Kimi | Self::Glm)
-            && policy
-                .effort()
-                .is_some_and(|effort| !matches!(effort, "low" | "high" | "max"))
-        {
-            return Err("this model supports low/high/max reasoning effort");
-        }
-        if self == Self::MiniMax
-            && policy.effort().is_some_and(|effort| {
-                model == "MiniMax-M3"
-                    || !matches!(effort, "low" | "medium" | "high" | "xhigh" | "max")
-            })
-        {
-            return Err("MiniMax effort levels are not supported for this model");
-        }
-        Ok(())
-    }
-
-    pub(super) fn responses_scope(
-        self,
-        config: &ConfiguredModelConfig,
-    ) -> crate::ResponsesReplayScope {
-        let mut scope = config.responses_scope();
-        // These products remain distinct even when an explicitly configured proxy
-        // routes them through the same URL and key.
-        match self {
-            Self::MimoApi => scope.connection.push_str(":mimo-api"),
-            Self::MimoTokenPlan => scope.connection.push_str(":mimo-token-plan"),
-            Self::Kimi => scope.connection.push_str(":kimi"),
-            Self::OpenCodeGo => {
-                scope.connection.push_str(":opencode-go");
-                scope.endpoint = reqwest::Url::parse(&config.base_url)
-                    .expect("validated Go base URL")
-                    .join(self.generation_path(config.protocol))
-                    .expect("fixed Go generation path")
-                    .into();
-            }
-            _ => {}
-        }
-        scope
-    }
-}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SdkModelConfig {
     provider: SdkProvider,
@@ -1327,15 +1144,7 @@ impl SdkModelConfig {
         if !matches!(transport.auth, ModelAuth::Bearer(_)) {
             return Err("SDK requires a Bearer key");
         }
-        if matches!(
-            provider,
-            SdkProvider::OpenAI
-                | SdkProvider::OpenCodeGo
-                | SdkProvider::Kimi
-                | SdkProvider::Glm
-                | SdkProvider::MiniMax
-        ) && transport.extra_body != json!({})
-        {
+        if !provider.allows_legacy_thinking_option() && transport.extra_body != json!({}) {
             return Err("this SDK does not accept custom service options");
         }
         if transport.extra_body != json!({})
@@ -1362,10 +1171,8 @@ impl SdkModelConfig {
             transport.reasoning.validate_responses()?;
             // DeepSeek documents /responses at its API root. Preserve custom routes
             // and all existing Chat URLs; freeze the actual endpoint into replay scope.
-            if provider == SdkProvider::DeepSeek
-                && transport.base_url == "https://api.deepseek.com/v1/"
-            {
-                transport.base_url = "https://api.deepseek.com/".to_owned();
+            if let Some(base) = provider.normalize_responses_endpoint(&transport.base_url) {
+                transport.base_url = base.to_owned();
             }
         } else {
             transport.reasoning.validate()?;
@@ -1551,18 +1358,9 @@ impl Model for ProductionModel {
             Self::Siwc(model) => model.project_rule_projection_scope(),
             Self::Gemini(model) => model.as_ref().ok()?.project_rule_projection_scope(),
             Self::Sdk(model) => {
-                let backend = match model.provider {
-                    SdkProvider::OpenAI => "sdk:openai",
-                    SdkProvider::DeepSeek => "sdk:deepseek",
-                    SdkProvider::MimoApi => "sdk:mimo-api",
-                    SdkProvider::MimoTokenPlan => "sdk:mimo-token-plan",
-                    SdkProvider::OpenCodeGo => "sdk:opencode-go",
-                    SdkProvider::Kimi => "sdk:kimi",
-                    SdkProvider::Glm => "sdk:glm",
-                    SdkProvider::MiniMax => "sdk:minimax",
-                };
+                let backend = format!("sdk:{}", model.provider.canonical_backend());
                 Some(super::hash_project_rule_route(
-                    backend,
+                    &backend,
                     model.config.protocol,
                     &model.endpoint,
                     &model.config.model_name,

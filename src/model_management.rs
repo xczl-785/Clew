@@ -564,7 +564,8 @@ impl ModelManagement {
             .get(&choice.profile)
             .ok_or_else(messages::management_choice_removed)?;
         let metadata = self.metadata(&choice.profile, &SystemCredentials);
-        if let Some(error) = metadata.refusal_for(&profile.protocol) {
+        let service = &document.models.services[&profile.service];
+        if let Some(error) = metadata.refusal_for(profile.effective_protocol_label(service)) {
             return Err(error.into());
         }
         // A working effort is not the file baseline. If these are conflated,
@@ -904,7 +905,8 @@ impl ModelManagement {
                     actual,
                     evidence.as_ref(),
                 );
-                let unavailable = unavailable.or_else(|| metadata.refusal_for(&profile.protocol));
+                let effective_protocol = profile.effective_protocol_label(service);
+                let unavailable = unavailable.or_else(|| metadata.refusal_for(effective_protocol));
                 let capability = Self::capability_for_with_reference(
                     service,
                     profile,
@@ -926,8 +928,8 @@ impl ModelManagement {
                                 | crate::app_config::ServiceBackend::OpencodeGo
                         ) && metadata.thinking.state
                             == crate::model_metadata::Support::Unknown))
-                        && (profile.protocol == "chat_completions"
-                            || (profile.protocol == "responses" && service.backend.is_custom())
+                        && (effective_protocol == "chat_completions"
+                            || (effective_protocol == "responses" && service.backend.is_custom())
                             || matches!(
                                 service.backend,
                                 crate::app_config::ServiceBackend::ChatgptSiwc
@@ -979,14 +981,14 @@ impl ModelManagement {
                     } else {
                         None
                     },
-                    protocol: profile.protocol.clone(),
+                    protocol: effective_protocol.to_owned(),
                     working_reasoning,
                     reasoning_available,
                     identity: format!(
                         "{} · {} · {} [{}]",
                         service.display_name.as_deref().unwrap_or(&profile.service),
                         profile.model,
-                        profile.protocol,
+                        effective_protocol,
                         service.backend.label()
                     ),
                     current: self.current_id.as_ref() == Some(id),
@@ -2068,7 +2070,7 @@ impl ModelManagement {
         crate::model_capabilities::effective_reasoning(
             service,
             &profile.model,
-            &profile.protocol,
+            profile.effective_protocol_label(service),
             &profile.responses_reasoning_levels,
             actual,
             reference,
@@ -2632,6 +2634,7 @@ impl ModelManagement {
         let before = document.models.profiles.clone();
         for model in models {
             let settings = &document.models.services[service];
+            let default_automatic = settings.backend.provider().is_some();
             let protocol = settings.backend.provider().map_or(
                 if settings.backend == crate::app_config::ServiceBackend::ChatgptSiwc {
                     clew::ModelProtocol::Responses
@@ -2640,17 +2643,7 @@ impl ModelManagement {
                 } else {
                     clew::ModelProtocol::ChatCompletions
                 },
-                |provider| {
-                    if crate::access_diagnostics::AccessContext::new(
-                        settings.backend,
-                        settings.effective_url(),
-                    ) == crate::access_diagnostics::AccessContext::Generic
-                    {
-                        provider.protocol()
-                    } else {
-                        provider.recommended_protocol(&model.id)
-                    }
-                },
+                |provider| provider.automatic_protocol(&model.id, settings.effective_url()),
             );
             if settings
                 .backend
@@ -2708,7 +2701,11 @@ impl ModelManagement {
                 display_name: Some(model.label.clone()),
                 service: service.to_owned(),
                 model: model.id.clone(),
-                protocol: protocol.to_owned(),
+                protocol: if default_automatic {
+                    "auto".to_owned()
+                } else {
+                    protocol.to_owned()
+                },
                 reasoning: if matches!(
                     document.models.services[service].backend,
                     crate::app_config::ServiceBackend::ChatgptSiwc
@@ -5175,7 +5172,9 @@ mod tests {
                 .filter(|p| p.service == "sdk")
                 .collect();
             assert_eq!(profiles.len(), 2);
-            assert!(profiles.iter().all(|p| p.protocol == "chat_completions"
+            assert!(profiles.iter().all(|p| p.protocol == "auto"
+                && p.effective_protocol_label(&after.models.services["sdk"])
+                    == "chat_completions"
                 && p.reasoning == clew::ReasoningPolicy::ServiceDefault));
         }
     }
@@ -5217,10 +5216,9 @@ mod tests {
             .filter(|p| p.service == "kimi")
             .collect();
         assert_eq!(profiles.len(), 3);
-        assert!(
-            profiles.iter().all(|p| p.protocol == "responses"
-                && p.reasoning == clew::ReasoningPolicy::ServiceDefault)
-        );
+        assert!(profiles.iter().all(|p| p.protocol == "auto"
+            && p.effective_protocol_label(&after.models.services["kimi"]) == "responses"
+            && p.reasoning == clew::ReasoningPolicy::ServiceDefault));
     }
 
     #[test]
@@ -5261,7 +5259,11 @@ mod tests {
             .find(|p| p.service == "go")
             .unwrap();
         assert_eq!(profile.model, "catalog-dynamic-text-model");
-        assert_eq!(profile.protocol, "responses");
+        assert_eq!(profile.protocol, "auto");
+        assert_eq!(
+            profile.effective_protocol_label(&after.models.services[&profile.service]),
+            "responses"
+        );
         assert_eq!(profile.reasoning, clew::ReasoningPolicy::ServiceDefault);
         assert_eq!(
             after
@@ -5342,7 +5344,11 @@ mod tests {
                     .values()
                     .find(|p| p.model == model)
                     .unwrap();
-                assert_eq!(profile.protocol, "responses");
+                assert_eq!(profile.protocol, "auto");
+                assert_eq!(
+                    profile.effective_protocol_label(&after.models.services[&profile.service]),
+                    "responses"
+                );
                 assert_eq!(profile.reasoning, clew::ReasoningPolicy::Off);
                 let reported = crate::model_catalog::parse(&serde_json::json!({"data":[{
                     "id":model, "effort":{"supported_levels":["none","low","high"],"default_level":"high"}
@@ -5364,7 +5370,7 @@ mod tests {
                         .values()
                         .find(|p| p.model == model)
                         .unwrap()
-                        .protocol,
+                        .effective_protocol_label(&after.models.services["deepseek"]),
                     "chat_completions"
                 );
             }
@@ -5397,16 +5403,15 @@ mod tests {
             manager
                 .populate_sdk_profiles("deepseek", &models, "override-scope")
                 .unwrap();
+            let after = manager.document().unwrap();
             assert_eq!(
-                manager
-                    .document()
-                    .unwrap()
+                after
                     .models
                     .profiles
                     .values()
                     .find(|p| p.model == "mimo-v2.6-flash")
                     .unwrap()
-                    .protocol,
+                    .effective_protocol_label(&after.models.services["deepseek"]),
                 "chat_completions"
             );
         }
@@ -5441,7 +5446,11 @@ mod tests {
             .values()
             .find(|p| p.model == "deepseek-flash")
             .unwrap();
-        assert_eq!(profile.protocol, "responses");
+        assert_eq!(profile.protocol, "auto");
+        assert_eq!(
+            profile.effective_protocol_label(&after.models.services[&profile.service]),
+            "responses"
+        );
         assert_eq!(profile.reasoning, clew::ReasoningPolicy::Off);
         assert_eq!(
             after
@@ -5450,7 +5459,7 @@ mod tests {
                 .values()
                 .find(|p| p.model == "unknown-deepseek-model")
                 .unwrap()
-                .protocol,
+                .effective_protocol_label(&after.models.services["deepseek"]),
             "chat_completions"
         );
         let capability =
@@ -5502,16 +5511,15 @@ mod tests {
         manager
             .populate_sdk_profiles("deepseek", &models, "other-scope")
             .unwrap();
+        let after = manager.document().unwrap();
         assert_eq!(
-            manager
-                .document()
-                .unwrap()
+            after
                 .models
                 .profiles
                 .values()
                 .find(|p| p.model == "deepseek-flash")
                 .unwrap()
-                .protocol,
+                .effective_protocol_label(&after.models.services["deepseek"]),
             "chat_completions"
         );
     }
@@ -5557,7 +5565,11 @@ mod tests {
             .values()
             .find(|p| p.model == "gpt-4.1")
             .unwrap();
-        assert_eq!(added.protocol, "responses");
+        assert_eq!(added.protocol, "auto");
+        assert_eq!(
+            added.effective_protocol_label(&after.models.services[&added.service]),
+            "responses"
+        );
         assert_eq!(added.context_window_tokens, 1_047_576);
         assert_eq!(added.max_output_tokens, 8192);
         assert_eq!(added.reasoning, clew::ReasoningPolicy::ServiceDefault);
@@ -5567,7 +5579,11 @@ mod tests {
             .values()
             .find(|p| p.model == "unknown-openai-model")
             .unwrap();
-        assert_eq!(unknown.protocol, "responses");
+        assert_eq!(unknown.protocol, "auto");
+        assert_eq!(
+            unknown.effective_protocol_label(&after.models.services[&unknown.service]),
+            "responses"
+        );
         assert_eq!(unknown.reasoning, clew::ReasoningPolicy::ServiceDefault);
         assert_eq!(unknown.context_window_tokens, 262144);
         assert_eq!(

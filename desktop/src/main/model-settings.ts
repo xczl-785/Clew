@@ -71,6 +71,7 @@ export function validateModelSetupDraft(raw: unknown): ModelSetupDraft {
         break;
       case "protocol":
         if (
+          value !== "auto" &&
           value !== "chat_completions" &&
           value !== "responses" &&
           value !== "gemini_generate_content"
