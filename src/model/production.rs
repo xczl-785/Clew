@@ -1337,7 +1337,7 @@ impl ProductionModelConfig {
             Self::Custom(config) => config.image_input,
             Self::Gemini(config) => config.wire.image_input,
             Self::Anthropic(config) => config.image_input(),
-            _ => None,
+            Self::Siwc(config) => config.image_input(),
         }
     }
     pub fn capabilities(&self) -> super::ModelCapabilities {

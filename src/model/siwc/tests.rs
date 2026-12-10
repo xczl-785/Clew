@@ -805,13 +805,13 @@ async fn verified_tool_image_uses_the_account_responses_call_not_a_user_message(
     );
     let prepared = super::super::ProductionModelConfig::Siwc(config.clone()).capabilities();
     assert!(prepared.tool_images && prepared.incremental_tool_declarations);
-    assert!(!prepared.user_images && !prepared.mcp_tool_dispatch);
+    assert!(prepared.user_images && !prepared.mcp_tool_dispatch);
     let terminal = json!({"type":"response.completed","response":{"status":"completed","id":"fixture","output":[{"type":"message","id":"reply","role":"assistant","status":"completed","content":[{"type":"output_text","text":"handled","annotations":[]}]}]}});
     let (base, peer) = mock(sse(terminal), 200);
     let mut model = super::super::ProductionModel::Siwc(model(config, format!("{base}/responses")));
     assert_eq!(model.capabilities(), prepared);
     assert!(model.supports_tool_images());
-    assert!(!model.supports_user_images());
+    assert!(model.supports_user_images());
     let image = crate::mcp::image::VerifiedMcpImage::from_mcp(
         "image/png", "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z1D/HwAF/gJ+XplHqgAAAABJRU5ErkJggg==",
     ).unwrap();
@@ -851,5 +851,68 @@ async fn verified_tool_image_uses_the_account_responses_call_not_a_user_message(
           {"type":"input_text","text":"result"},
           {"type":"input_image","image_url":image_url,"detail":"high"}
         ])
+    );
+}
+
+#[tokio::test]
+async fn siwc_sol_sends_only_current_user_image_and_keeps_unknown_model_closed() {
+    use super::super::configured::wire_tests::{mock, sse};
+    use crate::user_image::PreparedUserImage;
+
+    let case = Case::new();
+    let unknown = case.config();
+    let mut config = unknown.clone();
+    config.model = "gpt-6.1-sol".into();
+    assert!(SiwcModelConfig::allows_user_images(&config.model));
+    assert!(!SiwcModelConfig::allows_user_images(&unknown.model));
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&[1, 2, 3, 255])
+            .unwrap();
+    }
+    let image = PreparedUserImage::prepare(&bytes).unwrap();
+    let image_url = image.data_url();
+    let entry = HistoryEntry::UserMessageWithImages {
+        content: "same message".into(),
+        attachments: vec![image.reference().clone()],
+    };
+    let plain = ModelRequest::new("system".into(), vec![entry.clone(), entry], vec![]);
+    let request = plain
+        .clone()
+        .with_user_images(std::collections::HashMap::from([(1, vec![image])]));
+    assert!(
+        matches!(request_body(&unknown, &request), Err(error) if error.kind() == ModelErrorKind::RequestRejected)
+    );
+    let disabled = config.clone().with_user_images_disabled(true);
+    assert!(!disabled.capabilities().user_images);
+    assert!(disabled.capabilities().tool_images);
+    assert!(request_body(&disabled, &request).is_err());
+    let terminal = json!({"type":"response.completed","response":{"status":"completed","id":"fixture","output":[{"type":"message","id":"reply","role":"assistant","status":"completed","content":[{"type":"output_text","text":"handled","annotations":[]}]}]}});
+    let (base, peer) = mock(sse(terminal), 200);
+    let mut model = super::super::ProductionModel::Siwc(model(config, format!("{base}/responses")));
+    assert_eq!(
+        model.estimate_request_tokens(&request).unwrap()
+            - model.estimate_request_tokens(&plain).unwrap(),
+        8192
+    );
+    model.sample(request).await.unwrap();
+    let (_, body) = peer.join().unwrap();
+    assert_eq!(body["model"], "gpt-6.1-sol");
+    let items = body["input"].as_array().unwrap();
+    assert!(
+        items[0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("pixels are not included")
+    );
+    assert_eq!(items[1]["role"], "user");
+    assert_eq!(
+        items[1]["content"][1],
+        json!({"type":"input_image","image_url":image_url,"detail":"high"})
     );
 }

@@ -45,6 +45,28 @@ mod image_policy_tests {
     use serde_json::json;
 
     #[test]
+    fn siwc_cold_desktop_projection_uses_the_exact_account_model_slug() {
+        for (slug, policy, expected) in [
+            ("gpt-6.1-sol", "auto", true),
+            ("gpt-6.1-sol", "disabled", false),
+            ("unlisted-siwc-model", "enabled", false),
+            ("GPT-6.1-Sol", "auto", false),
+        ] {
+            let config = AppConfig::parse_text(&json!({
+                "models":{"default_profile":"p",
+                    "services":{"s":{"backend":"chatgpt_siwc","auth":{"type":"siwc_account","registration":"fixture-never-open"}}},
+                    "profiles":{"p":{"service":"s","model":slug,"image_input":policy,"protocol":"responses","context_window_tokens":65536,"max_output_tokens":1024,"output_reserve_tokens":1024,"compact_threshold_tokens":49152}}
+                }
+            }).to_string()).unwrap();
+            let model = config.resolve_model(Some("p")).unwrap();
+            assert_eq!(
+                crate::model_management::desktop_working_model(&model)["userImagesPending"] == true,
+                expected,
+            );
+        }
+    }
+
+    #[test]
     fn image_policy_managed_and_standalone_share_bundled_openai_agent_formats() {
         let config = AppConfig::parse_text(&json!({"models":{"services":{"s":{"backend":"openai_sdk","auth":{"type":"bearer_env","variable":"FIXTURE_KEY"}}},"profiles":{"p":{"service":"s","model":"gpt-4.1","protocol":"responses","context_window_tokens":65536,"max_output_tokens":1024,"output_reserve_tokens":1024,"compact_threshold_tokens":49152}}}}).to_string()).unwrap();
         let service = &config.models().services["s"];

@@ -18,6 +18,7 @@ pub struct SiwcModelConfig {
     connection: TokenSource,
     reasoning_effort: Option<String>,
     additional_tools: bool,
+    user_images_disabled: bool,
     connect_timeout: Duration,
     read_timeout: Duration,
 }
@@ -55,6 +56,7 @@ impl std::fmt::Debug for SiwcModelConfig {
             .field("scope_id", &self.connection.scope_id())
             .field("reasoning_effort", &self.reasoning_effort)
             .field("additional_tools", &self.additional_tools)
+            .field("user_images_disabled", &self.user_images_disabled)
             .field("connect_timeout", &self.connect_timeout)
             .field("read_timeout", &self.read_timeout)
             .finish()
@@ -66,6 +68,7 @@ impl PartialEq for SiwcModelConfig {
             && self.connection.scope_id() == other.connection.scope_id()
             && self.reasoning_effort == other.reasoning_effort
             && self.additional_tools == other.additional_tools
+            && self.user_images_disabled == other.user_images_disabled
             && self.connect_timeout == other.connect_timeout
             && self.read_timeout == other.read_timeout
     }
@@ -88,19 +91,34 @@ impl SiwcModelConfig {
         )
     }
 
+    pub fn with_user_images_disabled(mut self, disabled: bool) -> Self {
+        self.user_images_disabled = disabled;
+        self
+    }
+
+    pub fn image_input(&self) -> Option<super::ImageInputFormats> {
+        if self.user_images_disabled {
+            Some(super::ImageInputFormats::default())
+        } else {
+            Self::reference_image_input(&self.model)
+        }
+    }
+
+    pub fn allows_user_images(model: &str) -> bool {
+        Self::reference_image_input(model).is_some_and(|formats| formats.png && formats.jpeg)
+    }
+
+    fn reference_image_input(model: &str) -> Option<super::ImageInputFormats> {
+        super::ImageCapabilities::reference_input(Some(super::SdkProvider::OpenAI), model)
+    }
+
     pub(super) fn capabilities(&self) -> super::ModelCapabilities {
-        // This restricted Responses adapter carries tool PNGs, not user attachments.
-        // PNG evidence is exact; neither user attachment overrides nor Custom
-        // identities are routed here.
-        let tool_images = super::ImageCapabilities::reference_input(
-            Some(super::SdkProvider::OpenAI),
-            &self.model,
-        )
-        .is_some_and(|formats| formats.png);
+        let formats = Self::reference_image_input(&self.model).unwrap_or_default();
         super::ModelCapabilities::resolve(
             super::ModelProtocol::Responses,
             super::capabilities::CapabilityEvidence {
-                tool_images,
+                user_images: !self.user_images_disabled && formats.png && formats.jpeg,
+                tool_images: formats.png,
                 incremental_tool_declarations: self.additional_tools,
                 ..Default::default()
             },
@@ -136,6 +154,7 @@ impl SiwcModelConfig {
         Ok(Self {
             model,
             additional_tools,
+            user_images_disabled: false,
             connection,
             reasoning_effort,
             connect_timeout,
@@ -201,6 +220,9 @@ impl Model for SiwcModel {
     fn capabilities(&self) -> super::ModelCapabilities {
         self.config.capabilities()
     }
+    fn supports_user_images(&self) -> bool {
+        self.capabilities().user_images
+    }
     fn supports_tool_images(&self) -> bool {
         self.capabilities().tool_images
     }
@@ -261,13 +283,21 @@ impl Model for SiwcModel {
         // Capacity proxy: one unit per byte of the full wire input. This deliberately
         // counts opaque ciphertext as transport size, never as decoded reasoning tokens.
         // Agent applies real provider usage anchors and subsequent growth consistently.
-        let text_only = request.clone().with_mcp_images(Default::default());
+        let text_only = request
+            .clone()
+            .with_mcp_images(Default::default())
+            .with_user_images(Default::default());
         request_body(&self.config, &text_only)
             .ok()
             .and_then(|body| serde_json::to_vec(&body).ok())
             .and_then(|bytes| u64::try_from(bytes.len()).ok())
             .map(|text| {
-                text.saturating_add(if self.supports_tool_images() {
+                text.saturating_add(if self.supports_user_images() {
+                    super::image_capabilities::user_image_tokens(request)
+                } else {
+                    0
+                })
+                .saturating_add(if self.supports_tool_images() {
                     super::image_capabilities::tool_image_tokens(request)
                 } else {
                     0
@@ -306,10 +336,18 @@ fn auth_failure(kind: AuthErrorKind) -> ModelError {
 }
 
 fn request_body(config: &SiwcModelConfig, request: &ModelRequest) -> Result<Value, ModelError> {
-    let input = super::history_projection::responses_request_input_with_tools(
+    let capabilities = config.capabilities();
+    if request.has_user_images() && !capabilities.user_images {
+        return Err(ModelError::new(
+            ModelErrorKind::RequestRejected,
+            "This model transport does not support user images",
+        ));
+    }
+    let input = super::history_projection::responses_request_input_with_options(
         request,
         Some(&config.scope()),
-        config.capabilities().tool_images,
+        capabilities.tool_images,
+        capabilities.user_images,
         Some("functions"),
     )?;
     let mut body = json!({"model":config.model,"instructions":request.instructions(),"input":input,"stream":true,"store":false,"include":["reasoning.encrypted_content"]});

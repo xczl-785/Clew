@@ -591,11 +591,12 @@ impl ResolvedModel {
         self.image_prepared.is_some()
     }
     pub(crate) fn allows_user_images(&self) -> bool {
-        if self.backend() == ServiceBackend::ChatgptSiwc {
-            return false;
-        }
         if let Some(allowed) = self.image_prepared {
             return allowed;
+        }
+        if self.backend() == ServiceBackend::ChatgptSiwc {
+            return self.image_policy != ImageInputPolicy::Disabled
+                && clew::SiwcModelConfig::allows_user_images(&self.model);
         }
         if self.protocol == clew::ModelProtocol::AnthropicMessages {
             // Open the cold composer only for a declared override or a
@@ -829,6 +830,9 @@ impl ResolvedModel {
                 Duration::from_secs(self.connect_timeout_seconds),
                 Duration::from_secs(self.read_timeout_seconds),
             )
+            .map(|config| {
+                config.with_user_images_disabled(self.image_policy == ImageInputPolicy::Disabled)
+            })
             .map(clew::ProductionModelConfig::Siwc)
             .map_err(|error| Text::from(messages::config_model_invalid(error)));
         }

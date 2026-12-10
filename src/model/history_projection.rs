@@ -431,6 +431,7 @@ pub(super) fn responses_request_input_with_images(
     )
 }
 
+#[cfg(test)]
 pub(super) fn responses_request_input_with_tools(
     request: &super::ModelRequest,
     scope: Option<&ResponsesReplayScope>,
@@ -440,7 +441,7 @@ pub(super) fn responses_request_input_with_tools(
     responses_request_input_with_options(request, scope, include_mcp_images, false, namespace)
 }
 
-fn responses_request_input_with_options(
+pub(super) fn responses_request_input_with_options(
     request: &super::ModelRequest,
     scope: Option<&ResponsesReplayScope>,
     include_mcp_images: bool,
