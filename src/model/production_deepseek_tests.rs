@@ -81,8 +81,74 @@ fn deepseek_responses_config_accepts_off_default_and_real_effort_only() {
 
 #[tokio::test]
 async fn deepseek_automatic_and_explicit_chat_send_different_real_requests() {
+    use crate::{
+        Agent, AgentLimits, JsonlThreadStore, RepositoryBinding, SessionIdentity, ToolRegistry,
+    };
     let provider = SdkProvider::DeepSeek;
     let id = "deepseek-v4-pro";
+    let case = tempfile::tempdir().unwrap();
+    let repo_path = case.path().join("repo");
+    std::fs::create_dir_all(&repo_path).unwrap();
+    let repository = RepositoryBinding::new(repo_path).unwrap();
+    std::fs::write(
+        repository.root().join("fixture.txt"),
+        "persisted fixture evidence",
+    )
+    .unwrap();
+    let journal = case.path().join("history.jsonl");
+    let store = JsonlThreadStore::create(&journal, "protocol-fixture", &repository).unwrap();
+    let (old_url, old_peer) = mock_sse_sequence(vec![
+        terminal(
+            "earlier-call",
+            json!([
+                {"type":"reasoning","id":"old-native-reasoning-id","content":[{"type":"reasoning_text","text":"earlier reasoning text"}]},
+                {"type":"function_call","id":"old-function","call_id":"old-call",
+                 "name":"read_file","arguments":"{\"path\":\"fixture.txt\",\"start_line\":1,\"end_line\":1}"}
+            ]),
+        ),
+        terminal(
+            "earlier-answer",
+            json!([{
+                "type":"message","id":"old-reply","role":"assistant",
+                "content":[{"type":"output_text","text":"used fixture"}]
+            }]),
+        ),
+    ]);
+    let mut old = Agent::with_tool_executor(
+        ProductionModel::new(ProductionModelConfig::Sdk(config(
+            &old_url,
+            ReasoningPolicy::Enabled {
+                effort: Some("high".into()),
+            },
+        ))),
+        ToolRegistry::new(repository),
+        AgentLimits::new(2, 1024 * 1024).unwrap(),
+        SessionIdentity::new("protocol-fixture", "old-session").unwrap(),
+    )
+    .with_thread_store(store)
+    .unwrap();
+    old.run_turn("read fixture.txt").await.unwrap();
+    drop(old);
+    let before_switch = old_peer.join().unwrap();
+    assert_eq!(before_switch.len(), 2);
+    assert!(
+        before_switch[1]
+            .1
+            .to_string()
+            .contains("persisted fixture evidence")
+    );
+    let original = std::fs::read(&journal).unwrap();
+    let reopened = JsonlThreadStore::open(&journal).unwrap();
+    assert!(
+        reopened
+            .restored_history()
+            .entries()
+            .iter()
+            .any(|entry| matches!(entry, HistoryEntry::FunctionCallOutput(_)))
+    );
+    let mut restored = reopened.restored_history().entries().to_vec();
+    restored.push(HistoryEntry::UserMessage("summarize the evidence".into()));
+
     let (base, peer) = mock_sse_sequence(vec![
         terminal(
             "fixture-responses",
@@ -116,15 +182,41 @@ async fn deepseek_automatic_and_explicit_chat_send_different_real_requests() {
         let mut model =
             ProductionModel::Sdk(SdkModel::with_transport_url(config, false, true, url));
         model
-            .sample(ModelRequest::new(
-                "rules".into(),
-                vec![HistoryEntry::UserMessage("hello".into())],
-                vec![],
-            ))
+            .sample(ModelRequest::new("rules".into(), restored.clone(), vec![]))
             .await
             .unwrap();
     }
     let actual = peer.join().unwrap();
+    for (_, body) in &actual {
+        let wire = body.to_string();
+        assert!(wire.contains("persisted fixture evidence"));
+        // The native response object stays scoped to the original connection.
+        // Our existing portable projection may keep its allowed plaintext.
+        assert!(!wire.contains("old-native-reasoning-id"));
+        assert!(!wire.contains("old-function"));
+    }
+    let input = actual[0].1["input"].as_array().unwrap();
+    assert!(!input.iter().any(|item| item["type"] == "reasoning"));
+    let response_call = input
+        .iter()
+        .find(|item| item["type"] == "function_call")
+        .unwrap();
+    let response_output = input
+        .iter()
+        .find(|item| item["type"] == "function_call_output")
+        .unwrap();
+    assert_eq!(response_call["call_id"], response_output["call_id"]);
+    let messages = actual[1].1["messages"].as_array().unwrap();
+    let chat_call = messages
+        .iter()
+        .find(|item| item["tool_calls"].is_array())
+        .unwrap();
+    let chat_output = messages.iter().find(|item| item["role"] == "tool").unwrap();
+    assert_eq!(
+        chat_call["tool_calls"][0]["id"],
+        chat_output["tool_call_id"]
+    );
+    assert_eq!(std::fs::read(&journal).unwrap(), original);
     assert_eq!(
         actual[0].0.lines().next(),
         Some("POST /custom/v1/responses HTTP/1.1")
