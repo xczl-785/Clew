@@ -124,7 +124,6 @@ pub struct Action {
     command_policy_reason: Option<String>,
     command_restriction: Option<CommandRestriction>,
     permission_scope: Option<PermissionRequestScope>,
-    peer_workspace_only: bool,
 }
 
 impl Action {
@@ -146,7 +145,6 @@ impl Action {
             command_policy_reason: None,
             command_restriction: None,
             permission_scope: None,
-            peer_workspace_only: false,
         }
     }
 
@@ -177,15 +175,6 @@ impl Action {
     pub(crate) fn with_command_restriction(mut self, restriction: CommandRestriction) -> Self {
         self.command_restriction = Some(restriction);
         self
-    }
-
-    pub(crate) fn within_peer_workspace(mut self) -> Self {
-        self.peer_workspace_only = true;
-        self
-    }
-
-    pub(crate) fn peer_workspace_only(&self) -> bool {
-        self.peer_workspace_only
     }
 
     pub fn permission_scope(&self) -> Option<&PermissionRequestScope> {
@@ -704,7 +693,6 @@ impl ApprovalSession {
             "additional_permissions": action.additional_permissions,
             "mcp_binding": action.mcp_binding,
             "target_directory": action.target_directory,
-            "peer_workspace_only": action.peer_workspace_only,
         });
         key_data.sort_all_objects();
         let encoded = serde_json::to_vec(&key_data).expect("JSON action is serializable");

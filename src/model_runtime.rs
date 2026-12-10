@@ -74,6 +74,23 @@ fn resolve_session_permissions(
         .map_err(|error| error.to_string().into())
 }
 
+/// Initialize a managed top-level conversation without inheriting any
+/// current session override or remembered approval from its dispatch source.
+/// The target policy is composed from the same installed config and protected
+/// paths as an ordinary managed session; the target writer later opens it.
+pub(crate) fn initialize_new_root_permission_mode(
+    store: &JsonlThreadStore,
+    application: &clew::local_data_root::LocalDataRoot,
+    config_path: &Path,
+) -> Result<(), SessionPreparationError> {
+    let repository = store.repository();
+    let (settings, protected) = managed_permission_settings(repository, application, config_path)?;
+    resolve_session_permissions(repository, &settings, store.path(), protected)?;
+    ThreadPermissionStore::create(store, settings.permissions().mode)
+        .map_err(|error| format!("thread permission settings unavailable: {error:?}"))?;
+    Ok(())
+}
+
 pub(crate) fn preview_file_search_source(
     repository: RepositoryBinding,
     application: &clew::local_data_root::LocalDataRoot,

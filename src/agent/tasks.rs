@@ -592,9 +592,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
             dispatch_id: id.to_owned(),
             history_start: self.history.entries().len(),
         });
-        if peer_scope.is_none() {
-            self.refresh_skills(cancellation).await?;
-        }
+        self.refresh_skills(cancellation).await?;
         task.prepare(self)?;
         self.trace_records.clear();
         let started = std::time::Instant::now();

@@ -292,8 +292,8 @@ use crate::peer_thread_journal::{
 };
 use clew::app_server_client::wire::{PeerThreadLiveState, PeerThreadRouteStatus};
 use clew::{
-    ConversationCatalog, ThreadPermissionStore, ToolFuture, approvals::ApprovalMode,
-    desktop_catalog, is_thread_occupied, local_data_root::LocalDataRoot,
+    ConversationCatalog, ThreadPermissionStore, ToolFuture, desktop_catalog, is_thread_occupied,
+    local_data_root::LocalDataRoot,
 };
 use tokio::sync::mpsc;
 
@@ -301,6 +301,7 @@ use tokio::sync::mpsc;
 pub(crate) struct PeerThreadControl {
     data: LocalDataRoot,
     current_repository: PathBuf,
+    config_path: PathBuf,
     grants: DesktopPeerGrants,
     signals: mpsc::Sender<Value>,
     desktop: DesktopRequests,
@@ -312,6 +313,7 @@ impl PeerThreadControl {
     pub(crate) fn new(
         data: LocalDataRoot,
         repository: PathBuf,
+        config_path: PathBuf,
         production: bool,
     ) -> (Self, mpsc::Receiver<Value>) {
         let (signals, received) = mpsc::channel(64);
@@ -319,6 +321,7 @@ impl PeerThreadControl {
             Self {
                 data,
                 current_repository: repository,
+                config_path,
                 grants: DesktopPeerGrants::default(),
                 desktop: DesktopRequests::new(signals.clone()),
                 signals,
@@ -927,8 +930,12 @@ impl PeerThreadControl {
                 .map_err(|_| "peer_catalog_unavailable")?;
             match catalog.create(&target) {
                 Ok(store) => {
-                    ThreadPermissionStore::create(&store, ApprovalMode::Ask)
-                        .map_err(|_| "peer_creation_permission_unavailable")?;
+                    crate::model_runtime::initialize_new_root_permission_mode(
+                        &store,
+                        &self.data,
+                        &self.config_path,
+                    )
+                    .map_err(|_| "peer_creation_permission_unavailable")?;
                 }
                 Err(_) => {
                     // A response lost after creation may be retried with its
@@ -1095,8 +1102,12 @@ mod tests {
         let repository = parent.join("workspace");
         std::fs::create_dir_all(data.join("nested")).unwrap();
         std::fs::create_dir_all(&repository).unwrap();
-        let (control, _) =
-            PeerThreadControl::new(LocalDataRoot::new(data.clone()), repository.clone(), false);
+        let (control, _) = PeerThreadControl::new(
+            LocalDataRoot::new(data.clone()),
+            repository.clone(),
+            data.join("config.json"),
+            false,
+        );
         control
             .enable(
                 1,

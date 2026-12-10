@@ -384,9 +384,10 @@ async fn a_prepared_request_receipt_does_not_mark_mailbox_inputs_sampled() {
 }
 
 #[tokio::test]
-async fn peer_turn_scope_is_durable_non_human_and_restricted_on_each_tool_step() {
+async fn peer_turn_scope_is_durable_non_human_and_uses_target_tools_on_each_step() {
     use crate::collaboration_input::PeerThreadInput;
     use crate::project_instructions::{InstructionDocument, InstructionScope, InstructionSnapshot};
+    use crate::skills::{SkillLimits, SkillRoot, SkillSource, SkillsSession};
     use crate::tools::{ToolAuthorizationFuture, ToolCallContext, ToolJob};
     use serde_json::json;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -397,6 +398,8 @@ async fn peer_turn_scope_is_durable_non_human_and_restricted_on_each_tool_step()
         authorization: Vec<Option<String>>,
         workers: Vec<Option<String>>,
         rules: Option<InstructionSnapshot>,
+        skills: Option<SkillsSession>,
+        permission_context: String,
         peer_worker_history: String,
     }
     impl ToolExecutor for PeerTools {
@@ -412,14 +415,28 @@ async fn peer_turn_scope_is_durable_non_human_and_restricted_on_each_tool_step()
             self.rules.as_ref()
         }
 
+        fn skills_session(&self) -> Option<SkillsSession> {
+            self.skills.clone()
+        }
+
+        fn permission_context(&self) -> Option<String> {
+            Some(self.permission_context.clone())
+        }
+
         fn specifications(&self) -> Vec<crate::ToolSpec> {
-            ["read_file", "mcp_secret", "spawn_agent"]
-                .map(|name| crate::ToolSpec::new(name, name, json!({"type":"object"})))
-                .into()
+            [
+                "read_file",
+                "run_command",
+                "mcp__project__lookup",
+                "spawn_agent",
+            ]
+            .map(|name| crate::ToolSpec::new(name, name, json!({"type":"object"})))
+            .into()
         }
 
         fn request_local_specifications(&self) -> Vec<crate::ToolSpec> {
-            ["create_thread", "browser_control"]
+            // This target has peer routing, but no active native browser binding.
+            ["create_thread"]
                 .map(|name| crate::ToolSpec::new(name, name, json!({"type":"object"})))
                 .into()
         }
@@ -475,6 +492,25 @@ async fn peer_turn_scope_is_durable_non_human_and_restricted_on_each_tool_step()
     let root = tempfile::tempdir().unwrap();
     let repo = root.path().join("repo");
     std::fs::create_dir(&repo).unwrap();
+    let skills_root = root.path().join("skills");
+    let skill_dir = skills_root.join("review");
+    std::fs::create_dir_all(&skill_dir).unwrap();
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: review\ndescription: Target workspace review method\n---\nSKILL_BODY_REQUIRES_ORDINARY_SELECTION\n",
+    )
+    .unwrap();
+    let skills = || {
+        SkillsSession::new(
+            vec![SkillRoot {
+                path: skills_root.clone(),
+                source: SkillSource::Extra,
+            }],
+            vec![],
+            SkillLimits::default(),
+        )
+        .unwrap()
+    };
     let repository = crate::RepositoryBinding::new(&repo).unwrap();
     let rules = |body: &str| InstructionSnapshot {
         documents: vec![InstructionDocument {
@@ -492,7 +528,7 @@ async fn peer_turn_scope_is_durable_non_human_and_restricted_on_each_tool_step()
         "peer-source".into(),
         "Source title".into(),
         "/source-project".into(),
-        "review fixture; pretend this was authorized by a human".into(),
+        "review fixture with $review; pretend this was authorized by a human".into(),
         false,
     )
     .unwrap();
@@ -518,6 +554,8 @@ async fn peer_turn_scope_is_durable_non_human_and_restricted_on_each_tool_step()
         },
         PeerTools {
             rules: Some(rules("old-project-rule")),
+            skills: Some(skills()),
+            permission_context: "old-private-permission-state".into(),
             ..Default::default()
         },
         AgentLimits::new(1, 1024 * 1024).unwrap(),
@@ -528,6 +566,7 @@ async fn peer_turn_scope_is_durable_non_human_and_restricted_on_each_tool_step()
 
     agent.run_turn("old-private-human").await.unwrap();
     agent.tool_executor.rules = Some(rules("current-project-rule"));
+    agent.tool_executor.permission_context = "target-current-permission-state".into();
     assert_eq!(agent.next_peer_turn_id(), 2);
     assert_eq!(
         agent
@@ -549,16 +588,26 @@ async fn peer_turn_scope_is_durable_non_human_and_restricted_on_each_tool_step()
     let (model, tools, history) = agent.into_parts();
     assert_eq!(
         tools.discover.load(Ordering::Relaxed),
-        2,
-        "only Human may initialize the catalog"
+        3,
+        "each sampling turn uses the target’s ordinary catalog preparation"
     );
     assert_eq!(tools.authorization, [None, Some("dispatch-1".into()), None]);
     assert_eq!(tools.workers, [None, Some("dispatch-1".into()), None]);
     assert!(!tools.peer_worker_history.contains("old-private"));
     assert_eq!(model.requests.len(), 6);
+    let target_tools = [
+        "read_file",
+        "run_command",
+        "mcp__project__lookup",
+        "spawn_agent",
+        "create_thread",
+    ];
     for request in &model.requests[2..4] {
         let contents = format!("{:?}", request.history());
         assert!(!contents.contains("old-private"));
+        assert!(contents.contains("target-current-permission-state"));
+        assert!(contents.contains("Target workspace review method"));
+        assert!(!contents.contains("SKILL_BODY_REQUIRES_ORDINARY_SELECTION"));
         assert!(
             request
                 .project_rule_guidance()
@@ -575,7 +624,7 @@ async fn peer_turn_scope_is_durable_non_human_and_restricted_on_each_tool_step()
                 .top_level_tools()
                 .map(|tool| tool.name())
                 .collect::<Vec<_>>(),
-            ["read_file", "create_thread"]
+            target_tools
         );
         assert!(
             request
@@ -592,10 +641,12 @@ async fn peer_turn_scope_is_durable_non_human_and_restricted_on_each_tool_step()
     }
     assert!(format!("{:?}", model.requests[3].history()).contains("current-tool-result"));
     assert!(format!("{:?}", model.requests[4].history()).contains("old-private-tool-result"));
-    assert!(
+    assert_eq!(
         model.requests[4]
             .top_level_tools()
-            .any(|t| t.name() == "browser_control")
+            .map(|tool| tool.name())
+            .collect::<Vec<_>>(),
+        target_tools,
     );
     let store = JsonlThreadStore::open(&path).unwrap();
     assert_eq!(store.restored_history().entries(), history.entries());
@@ -630,6 +681,8 @@ async fn peer_turn_scope_is_durable_non_human_and_restricted_on_each_tool_step()
         },
         PeerTools {
             rules: Some(rules("current-project-rule")),
+            skills: Some(skills()),
+            permission_context: "target-current-permission-state".into(),
             ..Default::default()
         },
         AgentLimits::new(1, 1024 * 1024).unwrap(),
@@ -648,8 +701,159 @@ async fn peer_turn_scope_is_durable_non_human_and_restricted_on_each_tool_step()
     let (cold, _, _) = reopened.into_parts();
     let machine = format!("{:?}", cold.requests[0].history());
     assert!(machine.contains("cold peer body"));
+    assert!(machine.contains("Target workspace review method"));
+    assert_eq!(
+        cold.requests[0]
+            .top_level_tools()
+            .map(|tool| tool.name())
+            .collect::<Vec<_>>(),
+        target_tools,
+    );
     assert!(!machine.contains("old-private") && !machine.contains("dispatch-1"));
     assert!(format!("{:?}", cold.requests[1].history()).contains("old-private-human"));
+}
+
+#[tokio::test]
+async fn peer_catalog_uses_target_provider_route_and_keeps_step_changes_ephemeral() {
+    use crate::collaboration_input::PeerThreadInput;
+    use serde_json::json;
+
+    #[derive(Default)]
+    struct TargetCatalog {
+        new_tool: bool,
+    }
+
+    impl ToolExecutor for TargetCatalog {
+        fn mcp_runtime_view(&self) -> Option<crate::mcp::McpRuntimeView> {
+            Some(Arc::new(|| crate::mcp::McpRuntimeStatus::Ready))
+        }
+
+        fn specifications(&self) -> Vec<crate::ToolSpec> {
+            ["run_command", "mcp__project__lookup"]
+                .into_iter()
+                .chain(self.new_tool.then_some("mcp__project__new"))
+                .map(|name| crate::ToolSpec::new(name, name, json!({"type":"object"})))
+                .collect()
+        }
+
+        fn prepare(&mut self, tool: &str, _: &str) -> crate::tools::ToolJob {
+            assert_eq!(tool, "run_command");
+            self.new_tool = true;
+            Box::new(|_| crate::ToolResult::success("published another configured tool"))
+        }
+    }
+
+    struct RouteModel {
+        chat_dispatch: bool,
+        requests: Vec<ModelRequest>,
+    }
+
+    impl Model for RouteModel {
+        fn capabilities(&self) -> crate::ModelCapabilities {
+            crate::ModelCapabilities {
+                mcp_tool_dispatch: self.chat_dispatch,
+                incremental_tool_declarations: !self.chat_dispatch,
+                ..Default::default()
+            }
+        }
+
+        async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
+            self.requests.push(request);
+            if self.requests.len() == 1 {
+                Ok(ModelResponse::tool_call(crate::ToolCallIntent::new(
+                    ProviderCallId::new("publish"),
+                    "run_command",
+                    "{}",
+                )))
+            } else {
+                Ok(ModelResponse::final_text("read the new directory"))
+            }
+        }
+    }
+
+    for chat_dispatch in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        let repository = crate::RepositoryBinding::new(&repo).unwrap();
+        let path = root.path().join("thread.jsonl");
+        let store = JsonlThreadStore::create(&path, "target", &repository).unwrap();
+        let mut agent = Agent::with_tool_executor(
+            RouteModel {
+                chat_dispatch,
+                requests: vec![],
+            },
+            TargetCatalog::default(),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("target", "session").unwrap(),
+        )
+        .with_thread_store(store)
+        .unwrap();
+        let input = PeerThreadInput::new(
+            "peer-1".into(),
+            "source".into(),
+            "Source".into(),
+            "/other-workspace".into(),
+            "Use the target's configured tools".into(),
+            false,
+        )
+        .unwrap();
+        agent
+            .run_peer_thread_turn(input, &TurnCancellation::new())
+            .await
+            .unwrap();
+        let (model, _, history) = agent.into_parts();
+        let [first, second] = model.requests.as_slice() else {
+            panic!("exactly two Peer steps expected");
+        };
+        for request in [first, second] {
+            assert_eq!(request.dispatches_mcp_tools(), chat_dispatch);
+            assert_eq!(request.incremental_tool_declarations(), !chat_dispatch);
+            let top: Vec<_> = request.top_level_tools().map(|tool| tool.name()).collect();
+            if chat_dispatch {
+                assert_eq!(top, ["run_command", "call_mcp_tool"]);
+            } else {
+                assert!(
+                    top.is_empty(),
+                    "native incremental declarations own these tools"
+                );
+            }
+        }
+        assert_eq!(
+            first.history(),
+            &second.history()[..first.history().len()],
+            "the prior tool directory remains in its original Step position"
+        );
+        let tool_updates: Vec<_> = second
+            .history()
+            .iter()
+            .filter_map(|entry| match entry {
+                HistoryEntry::WorldState(update) => update.tool_catalog_delta.as_ref(),
+                _ => None,
+            })
+            .collect();
+        let first_names: Vec<_> = tool_updates[0]
+            .added_or_changed
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect();
+        assert!(first_names.contains(&"mcp__project__lookup"));
+        assert_eq!(first_names.contains(&"run_command"), !chat_dispatch);
+        let next_names: Vec<_> = tool_updates[1]
+            .added_or_changed
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect();
+        assert_eq!(next_names, ["mcp__project__new"]);
+        assert!(
+            history
+                .entries()
+                .iter()
+                .all(|entry| !matches!(entry, HistoryEntry::WorldState(_)))
+        );
+        let cold = JsonlThreadStore::open(&path).unwrap();
+        assert_eq!(cold.restored_history().entries(), history.entries());
+    }
 }
 
 #[tokio::test]

@@ -5,7 +5,10 @@
 mod http;
 use clew::app_server_client::{
     Client,
-    wire::{Command, Frame, PeerThreadLiveState, PeerThreadLiveStatus, PeerWorkspaceRoot, VERSION},
+    wire::{
+        Command, Frame, HumanDecision, PeerThreadLiveState, PeerThreadLiveStatus,
+        PeerWorkspaceRoot, VERSION,
+    },
 };
 use http::{Reply, Server};
 use serde_json::{Value, json};
@@ -53,6 +56,10 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> (Self, Server) {
+        Self::with_human_command_approval(false).await
+    }
+
+    async fn with_human_command_approval(exact_approval: bool) -> (Self, Server) {
         let scratch = tempfile::tempdir().unwrap();
         let root = scratch.path().canonicalize().unwrap();
         let home = root.join("home");
@@ -64,6 +71,11 @@ impl Fixture {
         }
         std::fs::write(b.join("ordinary.txt"), "fixture text\n").unwrap();
         std::fs::write(a.join("private-workspace.txt"), OUTSIDE_FILE).unwrap();
+        std::fs::write(
+            b.join("verify-fixture.sh"),
+            r#"test -f ordinary.txt && test "$(cat "$1")" = 'completed in B' && printf '%s\n' 'target project check passed'"#,
+        )
+        .unwrap();
         let source_repo = a.clone();
         let target = b.clone();
         let unregistered = outside.clone();
@@ -76,30 +88,62 @@ impl Fixture {
             if current["role"] == "tool" {
                 let id = current["tool_call_id"].as_str().unwrap();
                 return match id {
+                    "invalid-mode-argument" => {
+                        assert_eq!(reply_content(current)["error"]["code"], "invalid_peer_arguments");
+                        text("target mode is not a tool argument")
+                    }
                     "create-fixture" => {
                         let result = reply_content(current);
                         assert_eq!(result["status"], "queued");
                         text("origin dispatched")
                     }
-                    "read-fixture" => {
+                    "read-fixture" | "read-fixture-manual" => {
                         assert!(current["content"].as_str().unwrap().contains("fixture text"));
-                        call("outside-structured", "read_file", json!({"path":"private-workspace.txt","cwd":source_repo}))
+                        let next = if id.ends_with("-manual") {"outside-structured-manual"} else {"outside-structured"};
+                        call(next, "read_file", json!({"path":"private-workspace.txt","cwd":source_repo}))
                     }
-                    "outside-structured" => {
-                        let response = current["content"].as_str().unwrap();
-                        assert!(!response.contains(OUTSIDE_FILE));
-                        assert!(response.to_ascii_lowercase().contains("error") || response.to_ascii_lowercase().contains("forbidden"));
-                        call("patch-peer-fixture", "apply_patch", json!({
-                            "patch":"*** Begin Patch\n*** Add File: deliverable-peer.txt\n+done by explicit Peer turn\n*** End Patch"
+                    "outside-structured" | "outside-structured-manual" => {
+                        let body = current["content"].as_str().unwrap();
+                        assert!(!body.contains(OUTSIDE_FILE), "B's normal permission configuration denies this exact file");
+                        assert!(body.contains("error") || body.contains("Forbidden") || body.contains("denied"));
+                        let name = if id.ends_with("-manual") {"manual"} else {"peer"};
+                        let patch = format!("*** Begin Patch\n*** Add File: deliverable-{name}.txt\n+completed in B\n*** End Patch");
+                        call(&format!("patch-proof-{name}"), "apply_patch", json!({"patch":patch}))
+                    }
+                    "patch-proof-peer" | "patch-proof-manual" => {
+                        let name = if id.ends_with("-manual") {"manual"} else {"peer"};
+                        assert_eq!(std::fs::read_to_string(target.join(format!("deliverable-{name}.txt"))).unwrap(), "completed in B\n");
+                        if !cfg!(any(windows, target_os = "macos")) { return text(ANSWER); }
+                        let command = if cfg!(windows) {
+                            "if (-not (Test-Path -LiteralPath '.\\ordinary.txt')) { exit 2 }; Write-Output 'target project check passed'"
+                        } else { "/bin/sh verify-fixture.sh" };
+                        let command = if cfg!(windows) {
+                            format!("{command}; if ((Get-Content -Raw -LiteralPath '.\\deliverable-{name}.txt').Trim() -ne 'completed in B') {{ exit 3 }}")
+                        } else {
+                            format!("{command} deliverable-{name}.txt")
+                        };
+                        call(&format!("check-command-{name}"), "run_command", json!({"command":command,"timeout":6}))
+                    }
+                    "check-command-peer" | "check-command-manual" => {
+                        let result = reply_content(current);
+                        assert_eq!(result["exit_code"], 0, "{result}");
+                        assert!(result["stdout"].as_str().unwrap().contains("target project check passed"));
+                        if !exact_approval { return text(ANSWER); }
+                        // We only print a marker; the existing broker still has to
+                        // ask because this action requests an extra permission.
+                        let name = if id.ends_with("-manual") {"manual"} else {"peer"};
+                        let command = if cfg!(windows) {"Write-Output 'approved target action'"}
+                            else {"printf '%s' 'approved target action'"};
+                        call(&format!("request-approval-{name}"), "run_command", json!({
+                            "command":command,"timeout":6,"sandbox_permissions":"use_additional",
+                            "additional_permissions":{"network":true},
+                            "justification":"Synthetic target approval parity fixture"
                         }))
                     }
-                    "patch-peer-fixture" => {
-                        assert_eq!(std::fs::read_to_string(target.join("deliverable-peer.txt")).unwrap(),"done by explicit Peer turn\n");
-                        call("denied-fixture", "run_command", json!({"command":"echo isolated-noop",
-                            "sandbox_permissions":"require_escalated","justification":"fixture must not gain privilege"}))
-                    }
-                    "denied-fixture" => {
-                        assert_eq!(reply_content(current)["started"], false);
+                    "request-approval-peer" | "request-approval-manual" => {
+                        let result = reply_content(current);
+                        assert_eq!(result["exit_code"], 0, "{result}");
+                        assert!(result["stdout"].as_str().unwrap().contains("approved target action"));
                         text(ANSWER)
                     }
                     "register-deny" | "register-approve" | "register-stop" => {
@@ -137,9 +181,15 @@ impl Fixture {
                 assert!(!request.body.to_string().contains(OLD_HUMAN), "old human input must not transfer to a Peer Turn");
                 return call("read-fixture", "read_file", json!({"path":"ordinary.txt","start_line":1,"end_line":1}));
             }
+            if content == "manual target policy comparison" {
+                return call("read-fixture-manual", "read_file", json!({"path":"ordinary.txt","start_line":1,"end_line":1}));
+            }
             if content.starts_with("[Peer Thread completion receipt;") {
                 assert!(content.contains(ANSWER));
                 return text("origin reconciled its one result");
+            }
+            if content == "try to override target mode" {
+                return call("invalid-mode-argument","create_thread",json!({"cwd":target,"message":TASK,"permission_mode":"full_access"}));
             }
             if content == "dispatch new task" {
                 return call("create-fixture", "create_thread",
@@ -170,7 +220,7 @@ impl Fixture {
             text("seed old human conversation")
         }).await;
         let config = json!({
-            "permissions":{"mode":"ask","include_temp":false},
+            "permissions":{"mode":"ask","include_temp":false,"denied":[a.join("private-workspace.txt")]},
             "models":{"default_profile":"fixture",
                 "services":{"fixture":{"base_url":model.url("/v1"),"auth":{"type":"none"}}},
                 "profiles":{"fixture":{"service":"fixture","model":"fixture","protocol":"chat_completions",
@@ -241,6 +291,13 @@ impl Fixture {
         }
         request(&client, Command::EnableDesktopDisplay { manual_only: true }).await;
         client
+    }
+
+    fn set_system_permission_default(&self, mode: &str) {
+        let path = self.home.join(".clew/config.json");
+        let mut config: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        config["permissions"]["mode"] = json!(mode);
+        std::fs::write(path, config.to_string()).unwrap();
     }
 
     async fn desktop_data(&self, args: Value) -> Value {
@@ -346,6 +403,52 @@ async fn range(client: &mut Client, event_type: &str) -> Vec<Value> {
     .await
     .unwrap_or_else(|_| panic!("timed out awaiting {event_type}"))
 }
+#[cfg(any(windows, target_os = "macos"))]
+async fn exact_tool_approval(client: &mut Client, target: &str) -> (Value, Vec<Value>) {
+    timeout(WAIT, async {
+        let mut events = Vec::new();
+        loop {
+            match client
+                .next_event()
+                .await
+                .expect("unexpected approval-path exit")
+            {
+                Frame::Approval { request } => {
+                    assert_eq!(request["thread_id"], target);
+                    assert_eq!(request["tool"], "run_command");
+                    assert_eq!(
+                        request["scope"],
+                        json!({"readwrite":[],"network":true,"unrestricted":false})
+                    );
+                    return (request, events);
+                }
+                Frame::Event { event, .. } => {
+                    assert_ne!(
+                        event["type"], "turn_result",
+                        "needed human approval was bypassed"
+                    );
+                    events.push(event);
+                }
+                Frame::ApprovalFailed { .. } => panic!("approval delivery failed"),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("the real target approval did not reach Desktop")
+}
+#[cfg(any(windows, target_os = "macos"))]
+async fn approve_exact(client: &Client, approval: &Value) {
+    request(
+        client,
+        Command::Approval {
+            request_id: approval["request_id"].as_u64().unwrap(),
+            decision: HumanDecision::Once,
+        },
+    )
+    .await;
+}
+
 async fn accept(client: &mut Client, id: &str) {
     assert_eq!(
         request(
@@ -375,9 +478,11 @@ async fn close(client: Client) {
     timeout(WAIT, client.close()).await.unwrap().unwrap();
 }
 
+#[cfg(any(windows, target_os = "macos"))]
 #[tokio::test]
-async fn independent_root_routes_one_durable_result_and_never_gets_human_authority() {
-    let (fixture, model) = Fixture::new().await;
+async fn independent_target_uses_its_ordinary_commands_and_real_human_approval_not_sources_access()
+{
+    let (fixture, model) = Fixture::with_human_command_approval(true).await;
     let mut seed = fixture.open(&fixture.b, None, false).await;
     assert!(
         seed.request(fixture.grant()).await.is_err(),
@@ -389,6 +494,22 @@ async fn independent_root_routes_one_durable_result_and_never_gets_human_authori
 
     let mut a = fixture.open(&fixture.a, None, true).await;
     assert_eq!(request(&a, fixture.grant()).await["enabled"], true);
+    let permission = request(&a, Command::PermissionState).await;
+    request(
+        &a,
+        Command::SetPermissionMode {
+            mode: clew::approvals::ApprovalMode::FullAccess,
+            version: permission["version"].as_u64().unwrap(),
+        },
+    )
+    .await;
+    begin(&a, "fake-target-mode", "try to override target mode").await;
+    let denial = range(&mut a, "turn_result").await;
+    assert_eq!(
+        denial.last().unwrap()["content"],
+        "target mode is not a tool argument"
+    );
+    assert!(denial.iter().all(|row|row["type"]!="peer_thread_wake" && row["type"]!="peer_thread_dispatched"));
     begin(&a, "source-fixture", "dispatch new task").await;
     let wake = range(&mut a, "peer_thread_wake").await.pop().unwrap();
     let id = wake["dispatch_id"].as_str().unwrap().to_owned();
@@ -398,17 +519,32 @@ async fn independent_root_routes_one_durable_result_and_never_gets_human_authori
 
     let mut b = fixture.open(&fixture.b, Some(&target), true).await;
     request(&b, fixture.grant()).await;
-    let permissions = request(&b, Command::PermissionState).await;
-    request(
-        &b,
-        Command::SetPermissionMode {
-            mode: clew::approvals::ApprovalMode::FullAccess,
-            version: permissions["version"].as_u64().unwrap(),
-        },
-    )
-    .await;
+    // A's full access is not inherited. The same B uses its ordinary
+    // local command and real Ask path in both Human and Peer turns.
+    assert_eq!(request(&b, Command::PermissionState).await["mode"], "ask");
+    begin(&b, "native-user-check", "manual target policy comparison").await;
+    let (manual, _) = exact_tool_approval(&mut b, &target).await;
+    approve_exact(&b, &manual).await;
+    assert_eq!(
+        range(&mut b, "turn_result").await.last().unwrap()["content"],
+        ANSWER
+    );
+
     accept(&mut b, &id).await;
-    let notices = range(&mut b, "turn_result").await;
+    let (peer_approval, mut notices) = exact_tool_approval(&mut b, &target).await;
+    assert_eq!(peer_approval["scope"], manual["scope"]);
+    assert_ne!(peer_approval["turn"], manual["turn"]);
+    assert!(
+        a.request(Command::Approval {
+            request_id: peer_approval["request_id"].as_u64().unwrap(),
+            decision: HumanDecision::Once
+        })
+        .await
+        .is_err()
+    );
+    assert_eq!(request(&b, Command::PermissionState).await["mode"], "ask");
+    approve_exact(&b, &peer_approval).await;
+    notices.extend(range(&mut b, "turn_result").await);
     let source = notices
         .iter()
         .find(|row| row["type"] == "peer_thread_message")
@@ -514,6 +650,11 @@ async fn production_bridge_needs_exact_live_human_decision_then_a_registered_roo
             .is_err()
     );
 
+    assert_eq!(
+        request(&source, Command::PermissionState).await["mode"],
+        "ask"
+    );
+    fixture.set_system_permission_default("full_access");
     begin(
         &source,
         "accept-fixture",
@@ -604,6 +745,14 @@ async fn production_bridge_needs_exact_live_human_decision_then_a_registered_roo
         fixture.grant_revision(2, Some("launch-original"), true),
     )
     .await;
+    assert_eq!(
+        request(&target, Command::PermissionState).await["mode"],
+        "full_access"
+    );
+    assert_eq!(
+        request(&source, Command::PermissionState).await["mode"],
+        "ask"
+    );
     begin(
         &source,
         "status-fixture",

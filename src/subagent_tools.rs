@@ -611,11 +611,6 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         if crate::peer_threads::NAMES.contains(&name) {
             return None; // Independently checked by the control plane, no permission arguments.
         }
-        if context.peer_dispatch_id().is_some() && !clew::peer_workspace_tool_allowed(name) {
-            return Some(Box::pin(async {
-                Err(clew::approvals::ApprovalError::Forbidden)
-            }));
-        }
         // This typed presentation request has no command, sandbox or scope
         // arguments. Validate it in its own handler rather than interpreting
         // invalid model fields as a request for additional privileges.

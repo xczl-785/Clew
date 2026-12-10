@@ -739,6 +739,18 @@ async function openBoundSession(
           if (background) throw Error("peer_authority_update_failed");
         }
       }
+      // Notifications can route to an existing writer without giving it
+      // workbench display control or changing the selected conversation.
+      let notificationBound = false;
+      const bindNotification = (owner: BrowserWindow) => {
+        if (notificationBound || !readyWorkbenchWindow(owner) || document !== workbenchDocument) return;
+        notificationBound = true;
+        notifications.bind(child, p.id, owner, tid, () =>
+          sessions.get(id) === child && document === workbenchDocument &&
+          readyWorkbenchWindow(owner) && project(p.id).path === p.path,
+        );
+      };
+      if (background && win) bindNotification(win);
       const bindWorkbench = async (rawView: unknown): Promise<Session> => {
         const owner = win;
         const workspaceScope =
@@ -753,18 +765,7 @@ async function openBoundSession(
         )
           throw Error("workbench_unavailable");
         if (!desktopDisplays.has(id)) {
-          if (owner && readyWorkbenchWindow(owner)) {
-            notifications.bind(
-              child,
-              p.id,
-              owner,
-              tid,
-              () =>
-                sessions.get(id) === child &&
-                readyWorkbenchWindow(owner) &&
-                project(p.id).path === p.path,
-            );
-          }
+          bindNotification(owner);
           if (
             h.desktopDisplay &&
             owner &&
@@ -2250,7 +2251,17 @@ function routes() {
       if (startingSessions.has(p)) return { accepted: false, status: "busy" };
       const binding = peerThreadBindings.get(connection);
       if (!binding) throw Error("peer_thread_offer_required");
-      return peerThreadBridge.claim(binding, text(dispatchId, 256));
+      const dispatch = text(dispatchId, 256);
+      // A host-accepted peer start can deliver Ask before its turn trace.
+      const cancelExpected = notifications.expectStart(p);
+      try {
+        const receipt = await peerThreadBridge.claim(binding, dispatch);
+        if (!receipt.accepted) cancelExpected();
+        return receipt;
+      } catch (error) {
+        cancelExpected();
+        throw error;
+      }
     },
     compact: async (id) => {
       await peer(id).ask({ method: "compact" });

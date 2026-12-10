@@ -1601,13 +1601,19 @@ where
         let (turn_id, cancellation, active, steerable) =
             (task.turn_id, task.cancellation, task.active, task.steerable);
         let peer_scope = task.peer_scope;
-        let history = self.history.entries();
-        let capture_tool_prefix = peer_scope.is_none()
-            && self.tool_executor.mcp_runtime_view().is_some()
+        let history = match peer_scope {
+            Some(scope) => self.peer_history(scope)?,
+            None => self.history.entries(),
+        };
+        let capture_tool_prefix = self.tool_executor.mcp_runtime_view().is_some()
             && !self.incremental_tool_window(history, false)
             && latest_world_state(history)
                 .is_none_or(|state| state.tool_prefix.is_none() && state.tool_catalog.is_none());
         let existing_tool_window = !history.iter().all(first_request_input);
+        // Only this Peer Turn owns these world-state changes. Replay them at
+        // their original Steps on the wire; do not install them in the target's
+        // ordinary tool/rule prefix or use that prefix as this Turn's baseline.
+        let mut peer_world_states = Vec::new();
         // Discovery before admission is transient. Only the accepted World State
         // can supply this prefix to a later Step or Turn.
         let mut pending_tool_prefix = None;
@@ -1622,8 +1628,7 @@ where
                 pending_tool_prefix = Some(self.tool_prefix(false));
             }
         }
-        if peer_scope.is_none()
-            && !cancellation.is_cancelled()
+        if !cancellation.is_cancelled()
             && let Some(discovery) = self
                 .tool_executor
                 .prepare_tool_catalog(cancellation.clone())
@@ -1659,10 +1664,9 @@ where
                         .await?;
                 }
             }
-            if peer_scope.is_none()
-                && self
-                    .skills_session()
-                    .is_some_and(|session| session.needs_refresh())
+            if self
+                .skills_session()
+                .is_some_and(|session| session.needs_refresh())
             {
                 self.refresh_authorized_skills(cancellation).await?;
             }
@@ -1671,7 +1675,11 @@ where
                 self.reconcile_command_activity()?;
             }
             let (plain, plain_estimate) = match peer_scope {
-                Some(scope) => self.build_peer_model_request(scope)?,
+                Some(scope) => self.build_peer_model_request(
+                    scope,
+                    &peer_world_states,
+                    pending_tool_prefix.as_deref(),
+                )?,
                 None => self.build_model_request(
                     self.history.entries().to_vec(),
                     pending_tool_prefix.as_deref(),
@@ -1756,8 +1764,13 @@ where
             if cancellation.is_cancelled() {
                 return Err(TurnError::Cancelled);
             }
-            if peer_scope.is_none() {
-                self.accept_prepared_world_state(turn_id, prepared.world_state.take())?;
+            match (peer_scope, prepared.world_state.take()) {
+                (None, update) => self.accept_prepared_world_state(turn_id, update)?,
+                (Some(_), Some(update)) => {
+                    // The shared projection appends its only new snapshot.
+                    peer_world_states.push((prepared.request.history().len() - 1, update));
+                }
+                (Some(_), None) => {}
             }
 
             pending_tool_prefix = None;
@@ -2213,44 +2226,47 @@ where
         ))
     }
 
+    fn peer_history(&self, scope: &tasks::PeerTurnScope) -> Result<&[HistoryEntry], TurnError> {
+        self.history
+            .entries()
+            .get(scope.history_start..)
+            .filter(|entries| {
+                matches!(
+                    entries.first(),
+                    Some(HistoryEntry::PeerThread(input)) if input.dispatch_id() == scope.dispatch_id
+                )
+            })
+            .ok_or(TurnError::ThreadStore(ThreadStoreError::InvalidRecord))
+    }
+
     fn build_peer_model_request(
         &self,
         scope: &tasks::PeerTurnScope,
+        world_states: &[(usize, crate::world_state::WorldStateUpdate)],
+        pending_tool_prefix: Option<&[crate::world_state::WorldStateToolDeclaration]>,
     ) -> Result<(PreparedModelRequest, Option<u64>), TurnError> {
-        let active = self
-            .history
-            .entries()
-            .get(scope.history_start..)
-            .filter(|entries| matches!(
-                entries.first(),
-                Some(HistoryEntry::PeerThread(input)) if input.dispatch_id() == scope.dispatch_id
-            ))
-            .ok_or(TurnError::ThreadStore(ThreadStoreError::InvalidRecord))?;
-        // The target still uses its current frozen project rules. This is a
-        // wire-only view: never adopt it as the ordinary Thread's checkpoint,
-        // old rule/catalog baseline, or context-capacity estimate.
-        let current = self.project_rules.version_for(&[]);
-        let mut history = Vec::new();
-        let rules = self
-            .project_rules
-            .append_current(&mut history, current.as_ref());
-        history.extend_from_slice(active);
-        let mut request = ModelRequest::new(
-            self.model_instructions(),
-            history,
-            self.tool_executor.specifications(),
-        )
-        .with_request_local_tools(self.tool_executor.request_local_specifications())
-        .with_project_rule_messages(rules)
-        .with_cache_root_thread_id(Some(format!("peer-task-{}", scope.dispatch_id)))
-        .with_conversation_thread_id(Some(self.identity.thread_id().as_str().to_owned()));
-        request.restrict_peer_tool_declarations();
+        self.validate_skill_request().map_err(TurnError::from)?;
+        let mut history = self.peer_history(scope)?.to_vec();
+        for (index, state) in world_states {
+            if *index > history.len() {
+                return Err(TurnError::ThreadStore(ThreadStoreError::InvalidRecord));
+            }
+            history.insert(*index, HistoryEntry::WorldState(state.clone()));
+        }
+        // Use B's current executor and the configured provider's normal tool
+        // route, including its capabilities and project rules. Only the
+        // conversation window and cache affinity are independent of B's history.
+        let (request, world_state) = self
+            .project_model_request(history, pending_tool_prefix)
+            .map_err(TurnError::from)?;
+        let request =
+            request.with_cache_root_thread_id(Some(format!("peer-task-{}", scope.dispatch_id)));
         let encoded_bytes = request.encoded_size_bytes();
         let estimated_tokens = self.model.estimate_request_tokens(&request);
         Ok((
             PreparedModelRequest {
                 request,
-                world_state: None,
+                world_state,
                 encoded_bytes,
                 estimated_tokens,
             },

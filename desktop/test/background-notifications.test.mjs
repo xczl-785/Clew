@@ -382,3 +382,56 @@ test("automatic command continuation has no completion popup; ordinary user turn
   h.turn(4, 2);
   assert.equal(h.shown.length, 1);
 });
+
+test("cold peer wake routes an early normal Ask only to the actual target; click is navigation only", async () => {
+  const h = harness();
+  const target = {},
+    targetThread = "peer-target",
+    targetSession = "target-runtime";
+  h.policy.setEnabled(true);
+  h.policy.bind(target, anotherProjectId, owner, targetThread, h.valid);
+  const reject = h.policy.expectStart(target);
+  reject();
+  const ask = approval(7, 1, {
+    thread_id: targetThread,
+    session_id: targetSession,
+    tool: "run_command",
+    step: 1,
+  });
+  h.policy.observe(target, ask);
+  assert.equal(h.shown.length, 0, "rejected claims cannot arm an Ask ticket");
+  h.policy.expectStart(target);
+  h.policy.observe(target, approval(8));
+  assert.equal(
+    h.shown.length,
+    0,
+    "a source Ask must never get the target route",
+  );
+  h.policy.observe(target, ask);
+  h.policy.observe(
+    target,
+    event(1, "turn_started", {
+      thread: targetThread,
+      session: targetSession,
+      turn: 1,
+      trigger: "peer_thread",
+    }),
+  );
+  assert.deepEqual(
+    h.shown.map((n) => n.copy),
+    [{ title: "Clew Desktop", body: "有操作等待审批", silent: true }],
+  );
+  assert.deepEqual(
+    h.opened,
+    [],
+    "notification delivery itself cannot navigate",
+  );
+  h.shown[0].events.click();
+  await tick();
+  assert.deepEqual(h.opened, [
+    {
+      window: owner,
+      route: { projectId: anotherProjectId, threadId: targetThread },
+    },
+  ]);
+});

@@ -276,10 +276,12 @@ pub(crate) async fn run(
     let (display, display_requests) = clew::desktop_display::DesktopDisplay::channel();
     app.desktop_display = Some(display.clone());
     let peer_desktop = crate::peer_threads::desktop_peer_host();
+    let peer_config_path = app.management.lock().unwrap().view().path.clone();
     let peer_signals = (peer_desktop || crate::peer_threads::test_bridge_requested()).then(|| {
         let (control, receiver) = crate::peer_threads::PeerThreadControl::new(
             app.application_root.clone(),
             std::path::PathBuf::from(&app.repository_root),
+            peer_config_path,
             peer_desktop,
         );
         app.peer_threads = Some(control.clone());

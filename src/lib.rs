@@ -96,5 +96,4 @@ pub use tools::{
     ManagedToolJob, NoTools, ScriptedTool, ToolAuthorizationFuture, ToolCallContext,
     ToolConcurrency, ToolExecutionKind, ToolExecutionRuntime, ToolExecutionSnapshot, ToolExecutor,
     ToolFuture, ToolInvocation, ToolJob, ToolRegistry, ToolResult, ToolResultPublisher, ToolSpec,
-    peer_workspace_tool_allowed,
 };

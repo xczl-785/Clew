@@ -122,7 +122,7 @@ try {
     assert.deepEqual(errors, []);
     await page.close();
   }
-  {
+  for (const entry of ["notification", "sidebar"]) {
     const page = await browser.newPage({ locale: "zh-CN" });
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
@@ -138,6 +138,8 @@ try {
     await page.evaluate(() => {
       const calls = [],
         listeners = [];
+      let notificationOpen;
+      window.qaNotification = (target) => notificationOpen?.(target);
       window.qaCalls = calls;
       window.qaEmit = (n) => listeners.forEach((f) => f(n));
       const project = {
@@ -149,6 +151,12 @@ try {
         onFrame: (f) => {
           listeners.push(f);
           return () => {};
+        },
+        onNotificationOpen: (cb) => {
+          notificationOpen = cb;
+          return () => {
+            notificationOpen = undefined;
+          };
         },
         readUI: async () => ({
           drafts: {},
@@ -224,7 +232,7 @@ try {
             project,
             threadId: t,
             session: {
-              id: "source-sid",
+              id: t === "target" ? "hidden-target" : "source-sid",
               projectId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               threadId: t,
               restored: null,
@@ -351,6 +359,96 @@ try {
     await page
       .getByRole("region", { name: "跨会话目录审批" })
       .waitFor({ state: "detached" });
+    // B is a previously viewed historical record, not the selected live writer.
+    // The Rust Ask can arrive before its turn_started trace; neither frame
+    // turns an approval on by itself or navigates away from the active source.
+    await page.evaluate(() => {
+      const send = (frame) => window.qaEmit({ id: "hidden-target", frame });
+      send({
+        kind: "event",
+        seq: 1,
+        event: {
+          type: "peer_thread_offer",
+          dispatch_id: "d-command",
+          project_id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          thread: "target",
+        },
+      });
+      send({
+        kind: "approval",
+        request: {
+          request_id: 21,
+          thread_id: "target",
+          session_id: "target-runtime",
+          turn: 1,
+          step: 1,
+          call: 3,
+          tool: "run_command",
+          arguments: { command: "echo fixture", cwd: "/synthetic/project" },
+          reason: "Target command requires approval",
+          command_policy_reason: null,
+        },
+      });
+      send({
+        kind: "event",
+        seq: 2,
+        event: {
+          type: "turn_started",
+          thread: "target",
+          session: "target-runtime",
+          turn: 1,
+          trigger: "peer_thread",
+        },
+      });
+    });
+    const targetRow = page.getByTestId("thread-target");
+    await targetRow
+      .locator('[data-activity="approval"]')
+      .waitFor({ timeout: 2500 });
+    assert.equal(await page.getByTestId("approve-once").count(), 0);
+    assert.equal(
+      (await page.evaluate(() => window.qaCalls)).some(
+        (c) => c[0] === "approve",
+      ),
+      false,
+    );
+    assert.equal(
+      await page.getByTestId("thread-source").getAttribute("aria-current"),
+      "page",
+    );
+    // Both explicit navigation routes adopt B's writer, not a new session.
+    if (entry === "sidebar") await targetRow.click();
+    else
+      await page.evaluate(() =>
+        window.qaNotification({
+          projectId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          threadId: "target",
+        }),
+      );
+    await page.getByTestId("approve-once").waitFor({ timeout: 2500 });
+    assert.match(
+      await page.getByRole("group", { name: "待审批的操作" }).innerText(),
+      /Target command requires approval/,
+    );
+    assert.equal(
+      (await page.evaluate(() => window.qaCalls)).some(
+        (c) => c[0] === "approve",
+      ),
+      false,
+    );
+    await page
+      .getByTestId(entry === "sidebar" ? "approve-deny" : "approve-once")
+      .click();
+    assert.deepEqual(
+      (await page.evaluate(() => window.qaCalls)).filter(
+        (c) => c[0] === "approve",
+      ),
+      [["approve", "hidden-target", 21, entry === "sidebar" ? "deny" : "once"]],
+    );
+    await page.getByTestId("approve-once").waitFor({ state: "detached" });
+    console.log(
+      `PASS actual renderer: hidden target Ask badged, ${entry} visits existing writer; only explicit decision applies to exact target request`,
+    );
     await page.getByTestId("settings").click();
     await page.waitForTimeout(100);
     await page

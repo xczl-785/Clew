@@ -159,36 +159,6 @@ impl ResourceDecision {
     }
 }
 
-fn peer_tool_scope(
-    name: &str,
-    request: &Request,
-    resources: &ResourceDecision,
-    base: &EffectivePermissions,
-) -> Result<(), ApprovalError> {
-    if !peer_workspace_tool_allowed(name)
-        || request.sandbox != SandboxPermissions::Default
-        || resources.needs_approval
-        || resources.unrestricted
-    {
-        return Err(ApprovalError::Forbidden);
-    }
-    if let Some(path) = request.clean.get("cwd") {
-        let raw = path.as_str().ok_or(ApprovalError::InvalidTargetDirectory)?;
-        let directory = crate::repository::resolve_tool_directory(base, std::path::Path::new(raw))
-            .map_err(|_| ApprovalError::InvalidTargetDirectory)?;
-        if !directory.starts_with(base.workspace()) {
-            return Err(ApprovalError::Forbidden);
-        }
-    }
-    if name == "apply_patch" {
-        let (_, paths) = patch_paths(request, base)?;
-        if paths.iter().any(|path| !path.starts_with(base.workspace())) {
-            return Err(ApprovalError::Forbidden);
-        }
-    }
-    Ok(())
-}
-
 fn resources(
     name: &str,
     request: &Request,
@@ -731,23 +701,14 @@ impl ToolRegistry {
             step: context.step_id.value(),
             call_id: context.call_id.value(),
         };
-        let peer = context.peer_dispatch_id().is_some();
         let prepared = (|| {
             let request = request(arguments)?;
-            let base = if peer {
-                self.repository
-                    .permissions()
-                    .peer_workspace_view()
-                    .ok_or(ApprovalError::Forbidden)?
-            } else if mode == ApprovalMode::FullAccess {
+            let base = if mode == ApprovalMode::FullAccess {
                 EffectivePermissions::unrestricted(self.repository.root().to_owned())
             } else {
                 self.repository.permissions().clone()
             };
             let resources = resources(name, &request, &base)?;
-            if peer {
-                peer_tool_scope(name, &request, &resources, &base)?;
-            }
             let risk = if name == "run_command" {
                 let command = request
                     .clean
@@ -764,15 +725,10 @@ impl ToolRegistry {
                 CommandRisk::Ordinary
             };
             let admission = match risk {
-                CommandRisk::Dangerous(restriction) if peer || mode == ApprovalMode::FullAccess => {
+                CommandRisk::Dangerous(restriction) if mode == ApprovalMode::FullAccess => {
                     AdmissionDecision::Forbidden {
                         reason: format!(
-                            "{}: {}",
-                            if peer {
-                                "Command policy forbids execution in a Peer Turn"
-                            } else {
-                                "Command policy forbids execution in Full Access"
-                            },
+                            "Command policy forbids execution in Full Access: {}",
                             restriction.description()
                         ),
                     }
@@ -800,9 +756,6 @@ impl ToolRegistry {
             if let CommandRisk::Dangerous(restriction) = risk {
                 action = action.with_command_restriction(restriction);
             }
-            if peer {
-                action = action.within_peer_workspace();
-            }
             Ok((action, admission))
         })();
         Some(Box::pin(async move {
@@ -823,21 +776,12 @@ impl ToolRegistry {
     ) -> Result<(ToolRegistry, String), ToolResult> {
         let action = authorization.action();
         let request = request(&action.arguments().to_string()).map_err(approval_failure)?;
-        let base = if action.peer_workspace_only() {
-            self.repository
-                .permissions()
-                .peer_workspace_view()
-                .ok_or_else(|| approval_failure(ApprovalError::Forbidden))?
-        } else if authorization.mode() == ApprovalMode::FullAccess {
+        let base = if authorization.mode() == ApprovalMode::FullAccess {
             EffectivePermissions::unrestricted(self.repository.root().to_owned())
         } else {
             self.repository.permissions().clone()
         };
         let resources = resources(action.tool_name(), &request, &base).map_err(approval_failure)?;
-        if action.peer_workspace_only() {
-            peer_tool_scope(action.tool_name(), &request, &resources, &base)
-                .map_err(approval_failure)?;
-        }
         if (resources.patch_cwd.is_some() || action.target_directory().is_some())
             && (resources.patch_cwd.as_deref() != action.target_directory()
                 || action.permission_scope() != Some(&resources.scope()))

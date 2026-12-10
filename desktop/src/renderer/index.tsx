@@ -5195,7 +5195,7 @@ function App() {
       .sort((a, b) => Number(b.favorite) - Number(a.favorite));
   };
   const goRow = (proj: Project, row: ReturnType<typeof sideRows>[number]) => {
-    if (row.live && viewRefs.current[row.key]) {
+    if (row.live && viewRefs.current[row.key]?.sid === row.live) {
       setPid(proj.id);
       selectView(proj.id, row.key);
       dialog("");
@@ -5248,6 +5248,16 @@ function App() {
           setPid(projectId);
           selectView(projectId, connected.key);
         }
+        return;
+      }
+      const hiddenPeer = [...peerOwnerConnections.current].some(([sid, target]) =>
+        target.projectId === projectId && target.threadId === threadId &&
+        live(sid).status !== "closed",
+      );
+      if (hiddenPeer) {
+        // A human notification click can visit its existing writer. It still
+        // never starts a new writer or answers the pending request.
+        void openPeerThread(threadId, project.path);
         return;
       }
       const known = matching[0];

@@ -372,22 +372,6 @@ impl ModelRequest {
         &self.tools
     }
 
-    /// A Peer Turn has an independent, restricted live tool surface. Old
-    /// provider history can still describe executed calls; it grants no access.
-    pub(crate) fn restrict_peer_tool_declarations(&mut self) {
-        self.tools
-            .retain(|tool| crate::tools::peer_workspace_tool_allowed(tool.name()));
-        self.request_local_tools.retain(|tool| {
-            crate::tools::peer_workspace_tool_allowed(tool.name())
-                || matches!(
-                    tool.name(),
-                    "list_threads" | "read_thread" | "create_thread" | "message_thread"
-                )
-        });
-        self.incremental_tool_declarations = false;
-        self.preserve_tool_prefix = false;
-    }
-
     pub(crate) fn with_request_local_tools(mut self, tools: Vec<ToolSpec>) -> Self {
         self.request_local_tools = tools;
         self

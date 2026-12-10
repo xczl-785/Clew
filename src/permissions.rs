@@ -291,22 +291,6 @@ impl EffectivePermissions {
         }
     }
 
-    /// Peer orchestration can use the target's ordinary workspace, but never
-    /// copies a human/session grant, unrestricted access, or an external write
-    /// root into an agent-originated Turn.
-    pub(crate) fn peer_workspace_view(&self) -> Option<Self> {
-        if self.unrestricted {
-            return None;
-        }
-        let mut view = self.clone();
-        view.readwrite
-            .retain(|path| path.starts_with(&view.workspace));
-        view.network = NetworkPermission::Deny;
-        view.include_temp = false;
-        view.bound_repository_reads = true;
-        Some(view)
-    }
-
     /// Explicit, action-local grants never remove denied-read restrictions.
     pub fn with_action_grants(
         &self,
