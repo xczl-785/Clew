@@ -345,7 +345,7 @@ mod image_capability_tests {
         memory.catalogs.insert("s".into(), Catalog {
             scope: memory.catalog_scope(&path, "s", &scope),
             updated_at_unix_seconds: Some(123),
-            models: crate::model_catalog::parse(
+            models: crate::model_catalog::parse_custom(
                 &json!({"data":[{"id":"vision-alias","architecture":{"input_modalities":["text","image"]}}]})
             ).unwrap(),
         });

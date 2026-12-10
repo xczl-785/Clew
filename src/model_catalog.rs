@@ -96,6 +96,17 @@ fn catalog_id(value: &Value) -> Option<&str> {
 }
 
 pub(crate) fn parse(body: &Value) -> Result<Vec<CatalogModel>, Text> {
+    parse_compatible(body, false)
+}
+
+pub(crate) fn parse_custom(body: &Value) -> Result<Vec<CatalogModel>, Text> {
+    parse_compatible(body, true)
+}
+
+fn parse_compatible(
+    body: &Value,
+    custom_router_modalities: bool,
+) -> Result<Vec<CatalogModel>, Text> {
     let data = body
         .get("data")
         .or_else(|| body.get("models"))
@@ -172,7 +183,11 @@ pub(crate) fn parse(body: &Value) -> Result<Vec<CatalogModel>, Text> {
                 // keeps its existing precedence over any nested declaration.
                 image_input: item
                     .get("input_modalities")
-                    .or_else(|| item.pointer("/architecture/input_modalities"))
+                    .or_else(|| {
+                        custom_router_modalities
+                            .then(|| item.pointer("/architecture/input_modalities"))
+                            .flatten()
+                    })
                     .map(clew::ImageInputFormats::from_modalities),
                 text_output,
                 ..Default::default()
@@ -713,6 +728,8 @@ async fn fetch_inner(
             parse_kimi(&body)
         } else if scope.backend == ServiceBackend::OpencodeGo {
             parse_go(&body)
+        } else if scope.backend.is_custom() {
+            parse_custom(&body)
         } else {
             parse(&body)
         }
@@ -1372,7 +1389,7 @@ mod tests {
                 None,
             ],
         );
-        let rows = parse(&cases).unwrap();
+        let rows = parse_custom(&cases).unwrap();
         assert_eq!(rows.len(), expected.len());
         for (row, expected) in rows.into_iter().zip(expected) {
             assert_eq!(row.metadata.image_input, expected, "{}", row.id);
