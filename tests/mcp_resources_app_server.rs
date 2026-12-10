@@ -33,6 +33,8 @@ const URI_MARKER: &str = "private-fixture-uri-marker";
 const SERVER_META: &str = "fixture-metadata-not-a-trusted-instruction";
 const PAGE_CURSOR: &str = "fixture-private-cursor";
 const NAME: &str = "synthetic-note.txt";
+const NATIVE_COMMAND_AVAILABLE: bool = cfg!(any(windows, target_os = "macos"));
+const REVIEWER_ONLY: &str = "SYNTHETIC_REVIEWER_RATIONALE_NEVER_IN_MODEL_TOOL_BODY";
 const CONTENT: &str = "Clew read the test note over the approved MCP connection.";
 const FORGED: &str = "r_00000000000000000000000000000000";
 const WAIT: Duration = Duration::from_secs(8);
@@ -146,6 +148,20 @@ fn dynamic_arguments(prompt: &str, resource_id: &Remembered) -> (&'static str, V
     }
 }
 
+fn assert_auto_denial(content: &str) {
+    let output: Value = serde_json::from_str(content).unwrap();
+    assert_eq!(output["started"], false);
+    assert_eq!(output["error"]["reason"], "Denied");
+    assert_eq!(output["error"]["source"], "automatic");
+    assert!(
+        output["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("automatic review")
+    );
+    assert!(!content.contains(REVIEWER_ONLY));
+}
+
 async fn model(expected_resources: bool, resource_id: Remembered) -> Server {
     Server::listen(move |req| {
         assert_eq!(req.method, "POST");
@@ -153,6 +169,16 @@ async fn model(expected_resources: bool, resource_id: Remembered) -> Server {
         assert_eq!(req.body["stream"], true);
         private(&req.body.to_string());
         let messages = req.body["messages"].as_array().unwrap();
+        if messages.iter().any(|part| part["role"] == "system" && part["content"]
+            .as_str().is_some_and(|text| text.contains("You are the independent approval reviewer"))) {
+            let decision = json!({"outcome":"deny","risk":"high","authorization":"unknown",
+                "rationale":REVIEWER_ONLY}).to_string();
+            let chunk = json!({"id":"fixture-automatic-review","object":"chat.completion.chunk","created":1,
+                "model":"fixture","choices":[{"index":0,"delta":{"role":"assistant",
+                "content":decision},"finish_reason":"stop"}]});
+            return Reply::sse(format!("data: {chunk}\n\ndata: [DONE]\n\n"));
+        }
+        assert!(!req.body.to_string().contains(REVIEWER_ONLY), "reviewer prose leaked to executing model");
         // World-state facts can follow the user's message or the tool output
         // as a system item. Route only the fixture's exact conversation prompts.
         let last = messages.iter().rev()
@@ -160,13 +186,25 @@ async fn model(expected_resources: bool, resource_id: Remembered) -> Server {
         let prompt = messages.iter().rev().find(|part| part["role"] == "user")
             .and_then(|part| part["content"].as_str()).unwrap_or_default();
         if !matches!(prompt, "list-deny" | "list-allow" | "read-deny" | "read-allow"
-            | "forged" | "wrong-server" | "raw-uri" | "stale" | "unavailable")
+            | "forged" | "wrong-server" | "raw-uri" | "stale" | "unavailable" | "auto-deny")
         {
             let chunk = json!({"id":"fixture-metadata","object":"chat.completion.chunk","created":1,"model":"fixture",
                 "choices":[{"index":0,"delta":{"role":"assistant","content":"Resource fixture"},"finish_reason":"stop"}]});
             return Reply::sse(format!("data: {chunk}\n\ndata: [DONE]\n\n"));
         }
         let last = last.expect("ordinary tool turn has a user or tool message");
+        if prompt == "stale" {
+            if NATIVE_COMMAND_AVAILABLE {
+                let restored = messages.iter().find(|m| m["role"] == "tool"
+                    && m["tool_call_id"] == "provider-auto-deny").expect("cold request must replay the paired refusal");
+                assert_auto_denial(restored["content"].as_str().unwrap());
+            }
+            let human = messages.iter().find(|m| m["role"] == "tool"
+                && m["tool_call_id"] == "provider-list-deny").expect("cold request retained original ForceAsk Call");
+            let output: Value = serde_json::from_str(human["content"].as_str().unwrap()).unwrap();
+            assert_eq!(output["started"], false);
+            assert_eq!(output["error"]["approval_requirement"], "explicit_human");
+        }
         // Only a later model tool message may carry this text, never a new
         // user message or elevated host instructions.
         assert!(messages.iter().filter(|m| m["role"] != "tool")
@@ -184,6 +222,16 @@ async fn model(expected_resources: bool, resource_id: Remembered) -> Server {
                     byte.is_ascii_digit() || matches!(*byte, b'a'..=b'f')));
                 assert_ne!(id, FORGED);
                 *resource_id.lock().unwrap() = Some(id.into());
+            }
+            if prompt == "auto-deny" {
+                assert_auto_denial(last["content"].as_str().unwrap());
+            }
+            if matches!(prompt, "list-deny" | "read-deny") {
+                let output: Value = serde_json::from_str(last["content"].as_str().unwrap()).unwrap();
+                assert_eq!(output["started"], false);
+                assert_eq!(output["error"]["reason"], "Denied");
+                assert_eq!(output["error"]["source"], "user");
+                assert_eq!(output["error"]["approval_requirement"], "explicit_human");
             }
             if prompt == "read-allow" {
                 assert!(last["content"].as_str().unwrap().contains(CONTENT));
@@ -208,9 +256,20 @@ async fn model(expected_resources: bool, resource_id: Remembered) -> Server {
                     assert!(!published.contains_key(spec), "unavailable resource facility was advertised");
                 }
             }
-            let (name, args) = dynamic_arguments(prompt, &resource_id);
+            let (name, args) = if prompt == "auto-deny" {
+                // Test what the executing model was actually told before calling.
+                let visible = messages.iter().filter_map(|m| m["content"].as_str()).collect::<String>();
+                assert!(visible.contains("apply_patch Delete File"));
+                assert!(visible.contains("avoid force flags"));
+                // No-op script even if the regression incorrectly allowed it; no file operation.
+                ("run_command", json!({"command":"echo isolated-noop","sandbox_permissions":"use_additional",
+                    "additional_permissions":{"network":true},"justification":"synthetic approval fixture"}))
+            } else {
+                let (name, args) = dynamic_arguments(prompt, &resource_id);
+                (DISPATCH, json!({"tool":name,"arguments":args}))
+            };
             (json!({"role":"assistant","tool_calls":[{"index":0,"id":format!("provider-{prompt}"),
-                "type":"function","function":{"name":DISPATCH,"arguments":json!({"tool":name,"arguments":args}).to_string()}}]}),"tool_calls")
+                "type":"function","function":{"name":name,"arguments":args.to_string()}}]}),"tool_calls")
         };
         let chunk = json!({"id":"cba-resource-fixture","object":"chat.completion.chunk","created":1,"model":"fixture",
             "choices":[{"index":0,"delta":delta,"finish_reason":finish}]});
@@ -480,6 +539,10 @@ async fn resource_only_service_uses_real_ask_and_owner_bound_handles_through_mod
     let mut client = connect(&case, None).await;
     assert_eq!(service.accepted(), 0, "idle/open app server is passive");
 
+    if NATIVE_COMMAND_AVAILABLE {
+        start(&client, "auto-deny").await;
+        assert!(terminal(&mut client).await);
+    }
     start(&client, "list-deny").await;
     let denied_list = ask(&mut client, LIST, json!({"server":SERVER})).await;
     assert_eq!(count(&service, "initialize"), 1);
@@ -577,6 +640,18 @@ async fn resource_only_service_uses_real_ask_and_owner_bound_handles_through_mod
     );
 
     let log = case.history(thread);
+    if NATIVE_COMMAND_AVAILABLE {
+        let saved_review = log
+            .iter()
+            .find(|row| {
+                row["event"] == "function_call_output" && row["approval"]["source"] == "automatic"
+            })
+            .expect("durable review receipt must remain present");
+        assert_eq!(saved_review["is_error"], true);
+        assert_eq!(saved_review["approval"]["start_admitted"], false);
+        assert_eq!(saved_review["approval"]["rationale"], REVIEWER_ONLY);
+        assert_auto_denial(saved_review["content"].as_str().unwrap());
+    }
     for (ask, prompt, error) in [
         (&denied_list, "list-deny", true),
         (&allowed_list, "list-allow", false),

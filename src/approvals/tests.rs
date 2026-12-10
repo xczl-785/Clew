@@ -80,6 +80,20 @@ async fn forced_ask_is_human_even_in_auto_non_cacheable_and_refuses_full_access(
             .await,
         Err(ApprovalError::Forbidden),
     ));
+    let observed = session.rejection_for(&identity(1)).unwrap();
+    let failure =
+        crate::tools::approval_failure_for_model(ApprovalError::Forbidden, Some(&observed));
+    let result: serde_json::Value = serde_json::from_str(failure.content()).unwrap();
+    assert_eq!(result["started"], false);
+    assert_eq!(result["error"]["source"], "policy_deny");
+    assert_eq!(result["error"]["approval_requirement"], "explicit_human");
+    assert!(
+        result["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("explicit human approval")
+    );
+    assert!(!failure.content().contains("external operation"));
     assert!(broker.pending().is_empty());
 }
 

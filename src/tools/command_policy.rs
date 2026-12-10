@@ -3,7 +3,36 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum CommandRisk {
     Ordinary,
-    Dangerous(&'static str),
+    Dangerous(CommandRestriction),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CommandRestriction {
+    ForcedFileRemoval,
+    ExternalUrlShellExecute,
+    ExternalUrlHostApplication,
+    WrapperNestingLimit,
+}
+
+impl CommandRestriction {
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::ForcedFileRemoval => "forced_file_removal",
+            Self::ExternalUrlShellExecute | Self::ExternalUrlHostApplication => {
+                "external_url_launch"
+            }
+            Self::WrapperNestingLimit => "wrapper_nesting_limit",
+        }
+    }
+
+    pub(crate) fn description(self) -> &'static str {
+        match self {
+            Self::ForcedFileRemoval => "forced file removal",
+            Self::ExternalUrlShellExecute => "external URL opened through ShellExecute",
+            Self::ExternalUrlHostApplication => "external URL opened by a host application",
+            Self::WrapperNestingLimit => "command wrapper nesting exceeds the analysis limit",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,7 +47,7 @@ pub(super) fn assess(command: &str, platform: CommandPlatform) -> CommandRisk {
 
 fn scan(command: &str, platform: CommandPlatform, cmd: bool, depth: usize) -> CommandRisk {
     if depth > 8 {
-        return CommandRisk::Dangerous("command wrapper nesting exceeds the analysis limit");
+        return CommandRisk::Dangerous(CommandRestriction::WrapperNestingLimit);
     }
     let language = match (platform, cmd) {
         (CommandPlatform::PowerShell, false) => tree_sitter_powershell::LANGUAGE.into(),
@@ -50,7 +79,7 @@ fn scan(command: &str, platform: CommandPlatform, cmd: bool, depth: usize) -> Co
                             .trim_matches(['\'', '"'])
                             .eq_ignore_ascii_case("shellexecute")
                 }) {
-                    return CommandRisk::Dangerous("external URL opened through ShellExecute");
+                    return CommandRisk::Dangerous(CommandRestriction::ExternalUrlShellExecute);
                 }
             }
             let mut cursor = node.walk();
@@ -83,7 +112,7 @@ fn executable(word: &str, platform: CommandPlatform) -> String {
 
 fn classify(argv: &[String], platform: CommandPlatform, cmd: bool, depth: usize) -> CommandRisk {
     if depth > 8 {
-        return CommandRisk::Dangerous("command wrapper nesting exceeds the analysis limit");
+        return CommandRisk::Dangerous(CommandRestriction::WrapperNestingLimit);
     }
     let argv = if platform == CommandPlatform::Posix {
         &argv[argv.iter().take_while(|word| word.contains('=')).count()..]
@@ -107,7 +136,7 @@ fn classify(argv: &[String], platform: CommandPlatform, cmd: bool, depth: usize)
                         .is_some_and(|flags| !flags.starts_with('-') && flags.contains('f'))
             })
     {
-        return CommandRisk::Dangerous("forced file removal");
+        return CommandRisk::Dangerous(CommandRestriction::ForcedFileRemoval);
     }
     if platform == CommandPlatform::PowerShell {
         let lower: Vec<String> = args.iter().map(|arg| arg.to_ascii_lowercase()).collect();
@@ -119,7 +148,7 @@ fn classify(argv: &[String], platform: CommandPlatform, cmd: bool, depth: usize)
             "remove-item" | "ri" | "rm" | "del" | "erase" | "rd" | "rmdir"
         ) && forced
         {
-            return CommandRisk::Dangerous("forced file removal");
+            return CommandRisk::Dangerous(CommandRestriction::ForcedFileRemoval);
         }
         if cmd
             && ((matches!(name.as_str(), "del" | "erase") && lower.iter().any(|arg| arg == "/f"))
@@ -127,7 +156,7 @@ fn classify(argv: &[String], platform: CommandPlatform, cmd: bool, depth: usize)
                     && lower.iter().any(|arg| arg == "/s")
                     && lower.iter().any(|arg| arg == "/q")))
         {
-            return CommandRisk::Dangerous("forced file removal");
+            return CommandRisk::Dangerous(CommandRestriction::ForcedFileRemoval);
         }
         let url = args.iter().any(|arg| has_url(arg));
         if url
@@ -152,7 +181,7 @@ fn classify(argv: &[String], platform: CommandPlatform, cmd: bool, depth: usize)
                     .iter()
                     .any(|arg| arg.contains("url.dll,fileprotocolhandler")))
         {
-            return CommandRisk::Dangerous("external URL opened by a host application");
+            return CommandRisk::Dangerous(CommandRestriction::ExternalUrlHostApplication);
         }
         if name == "cmd" {
             if let Some(index) = args
@@ -404,6 +433,58 @@ mod tests {
                 CommandRisk::Ordinary,
                 "{command}"
             );
+        }
+    }
+
+    #[test]
+    fn policy_feedback_distinguishes_both_shells_external_urls_and_wrapper_limits() {
+        use crate::approvals::{
+            ApprovalError, ApprovalMode, ApprovalSource, Receipt, RejectedApproval,
+        };
+        let nested = format!("{}rm -f target", "env ".repeat(100));
+        for (command, platform, expected) in [
+            (
+                "rm -f -- target",
+                CommandPlatform::Posix,
+                "forced_file_removal",
+            ),
+            (
+                "Remove-Item -LiteralPath target -Force",
+                CommandPlatform::PowerShell,
+                "forced_file_removal",
+            ),
+            (
+                "Start-Process 'https://example.invalid'",
+                CommandPlatform::PowerShell,
+                "external_url_launch",
+            ),
+            (
+                nested.as_str(),
+                CommandPlatform::Posix,
+                "wrapper_nesting_limit",
+            ),
+        ] {
+            let CommandRisk::Dangerous(restriction) = assess(command, platform) else {
+                panic!("fixture did not reach the existing restriction");
+            };
+            let mut receipt =
+                Receipt::from_error(ApprovalMode::FullAccess, 1, ApprovalError::Forbidden)
+                    .with_rationale("fixture-display-only");
+            receipt.source = ApprovalSource::PolicyDeny;
+            let rejection = RejectedApproval {
+                receipt,
+                command_restriction: Some(restriction),
+                requires_human: false,
+            };
+            let failure = super::super::approval_failure_for_model(
+                ApprovalError::Forbidden,
+                Some(&rejection),
+            );
+            let result: serde_json::Value = serde_json::from_str(failure.content()).unwrap();
+            assert_eq!(result["error"]["policy_reason"], expected);
+            assert_eq!(result["started"], false);
+            assert!(!failure.content().contains("example.invalid"));
+            assert!(!failure.content().contains("fixture-display-only"));
         }
     }
 

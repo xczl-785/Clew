@@ -696,10 +696,11 @@ impl ToolRegistry {
                 CommandRisk::Ordinary
             };
             let admission = match risk {
-                CommandRisk::Dangerous(reason) if mode == ApprovalMode::FullAccess => {
+                CommandRisk::Dangerous(restriction) if mode == ApprovalMode::FullAccess => {
                     AdmissionDecision::Forbidden {
                         reason: format!(
-                            "Command policy forbids execution in Full Access: {reason}"
+                            "Command policy forbids execution in Full Access: {}",
+                            restriction.description()
                         ),
                     }
                 }
@@ -707,12 +708,15 @@ impl ToolRegistry {
                 CommandRisk::Ordinary => AdmissionDecision::from(resources.needs_approval),
             };
             let reason = match risk {
-                CommandRisk::Dangerous(policy_reason) => Some(match request.reason.as_deref() {
-                    Some(justification) => format!(
-                        "Host command policy: {policy_reason}.\nRequested justification: {justification}"
-                    ),
-                    None => format!("Host command policy: {policy_reason}."),
-                }),
+                CommandRisk::Dangerous(restriction) => {
+                    let policy_reason = restriction.description();
+                    Some(match request.reason.as_deref() {
+                        Some(justification) => format!(
+                            "Host command policy: {policy_reason}.\nRequested justification: {justification}"
+                        ),
+                        None => format!("Host command policy: {policy_reason}."),
+                    })
+                }
                 CommandRisk::Ordinary => request.reason,
             };
             let mut action = Action::new(name, request.original, reason, resources.additional)
@@ -720,8 +724,8 @@ impl ToolRegistry {
                 .with_policy_version(version)
                 .with_permission_scope(resources.scope())
                 .with_target_directory(resources.patch_cwd);
-            if let CommandRisk::Dangerous(policy_reason) = risk {
-                action = action.with_command_policy_reason(policy_reason);
+            if let CommandRisk::Dangerous(restriction) = risk {
+                action = action.with_command_restriction(restriction);
             }
             Ok((action, admission))
         })();

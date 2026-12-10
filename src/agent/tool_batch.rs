@@ -167,18 +167,19 @@ where
                             if error == crate::approvals::ApprovalError::Abort {
                                 cancellation.cancel();
                             }
-                            let receipt = self
-                                .tool_executor
-                                .approval_session()
-                                .and_then(|session| {
-                                    session.receipt_for(&crate::approvals::Identity {
+                            let rejection =
+                                self.tool_executor.approval_session().and_then(|session| {
+                                    session.rejection_for(&crate::approvals::Identity {
                                         thread_id: self.identity.thread_id().as_str().to_owned(),
                                         session_id: self.identity.session_id().as_str().to_owned(),
                                         turn: turn_id.value(),
                                         step: step_id.value(),
                                         call_id: call.id().value(),
                                     })
-                                })
+                                });
+                            let receipt = rejection
+                                .as_ref()
+                                .map(|rejection| rejection.receipt.clone())
                                 .or_else(|| {
                                     approval_snapshot.map(|(mode, version)| {
                                         crate::approvals::Receipt::from_error(
@@ -188,7 +189,8 @@ where
                                         )
                                     })
                                 });
-                            let mut result = crate::tools::approval_failure(error);
+                            let mut result =
+                                crate::tools::approval_failure_for_model(error, rejection.as_ref());
                             if let Some(receipt) = receipt {
                                 result = result.with_approval(receipt);
                             }

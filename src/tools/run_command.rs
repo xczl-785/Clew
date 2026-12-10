@@ -355,12 +355,26 @@ fn paths(paths: &[PathBuf]) -> Result<Vec<String>, &'static str> {
 
 pub(super) fn specification() -> ToolSpec {
     #[cfg(windows)]
-    let platform = "Windows PowerShell command";
+    let windows = true;
     #[cfg(target_os = "macos")]
-    let platform = "/bin/sh command on macOS";
-    let description = format!(
+    let windows = false;
+    specification_for(windows)
+}
+
+fn specification_for(windows: bool) -> ToolSpec {
+    let platform = if windows {
+        "Windows PowerShell command"
+    } else {
+        "/bin/sh command on macOS"
+    };
+    let mut description = format!(
         "Run a non-interactive {platform} with host-authorized permissions and sandbox mode. Optional yield_time_ms returns after a short observation, with a process_id if ongoing; continue with wait_command for the final result, poll_command for new output, or stop_command. Without yield_time_ms, wait for completion. timeout is the total execution limit, not the observation budget. A confirmed yielded command does not block other tools; the session still owns its process until cleanup. Same-Session continuation survives Turn completion; replacing the Session requests cleanup. The host prepares cwd and a filtered environment; cwd alone never grants access. No automatic retry or implicit unsandboxed fallback. Output is bounded; inspect byte offsets, gaps, diagnostic, reclamation_scope and resource facts. A nonzero exit is not proof of sandbox denial. A failure does not undo completed writes."
     );
+    if windows {
+        description.push_str(
+            "\nWindows PowerShell guidance: Keep destructive file operations in one shell. Use native Remove-Item or Move-Item with -LiteralPath; do not hand paths to cmd /c or construct commands out of strings. Before recursively deleting or moving, resolve the absolute target and verify that it is within the intended workspace or explicitly named directory. When using Start-Process for an authorized background helper or service, pass -WindowStyle Hidden unless the user explicitly asks for a visible interactive window.",
+        );
+    }
     ToolSpec::new(
         "run_command",
         description,
@@ -407,6 +421,25 @@ pub(super) fn control_specifications() -> Vec<ToolSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_shell_guidance_is_published_only_for_powershell() {
+        let windows = specification_for(true);
+        let mac = specification_for(false);
+        for hint in [
+            "-LiteralPath",
+            "one shell",
+            "resolve the absolute target",
+            "-WindowStyle Hidden",
+        ] {
+            assert!(windows.description().contains(hint), "{hint}");
+            assert!(!mac.description().contains(hint), "{hint}");
+        }
+        assert_eq!(
+            specification().description(),
+            specification_for(cfg!(windows)).description()
+        );
+    }
 
     #[test]
     fn command_wait_is_shared_coordination_with_distinct_deadline() {

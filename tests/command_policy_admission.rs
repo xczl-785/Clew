@@ -203,6 +203,23 @@ fn agent(
     .with_tool_execution_runtime(runtime)
 }
 
+#[test]
+fn ordinary_workspace_file_removal_is_guided_proactively_in_host_context() {
+    let fixture = Fixture::new();
+    let broker = ApprovalBroker::new(ApprovalMode::FullAccess, 8);
+    let agent = agent(&fixture, &broker, "{}", ToolExecutionRuntime::new(2));
+    let (_, spy, _) = agent.into_parts();
+    let context = spy
+        .registry
+        .with_file_editing()
+        .permission_context()
+        .unwrap();
+    assert!(context.contains("independently authorized removal"));
+    assert!(context.contains("apply_patch Delete File"));
+    assert!(context.contains("avoid force flags"));
+    assert!(context.contains("Do not switch tools to retry a denied action"));
+}
+
 #[tokio::test]
 async fn full_dangerous_registry_call_is_forbidden_before_worker_admission() {
     let fixture = Fixture::new();
@@ -229,7 +246,7 @@ async fn full_dangerous_registry_call_is_forbidden_before_worker_admission() {
     .await
     .expect("Full policy denial must not wait for approval")
     .unwrap();
-    let (_, spy, history) = agent.into_parts();
+    let (model, spy, history) = agent.into_parts();
     assert_eq!(spy.prepares.load(Ordering::SeqCst), 0);
     assert_eq!(spy.starts.load(Ordering::SeqCst), 0);
     assert_eq!(runtime.snapshot().running, 0);
@@ -265,6 +282,32 @@ async fn full_dangerous_registry_call_is_forbidden_before_worker_admission() {
     let result: Value = serde_json::from_str(outputs[0].content()).unwrap();
     assert_eq!(result["error"]["reason"], "Forbidden");
     assert_eq!(result["started"], false);
+    assert_eq!(result["error"]["policy_reason"], "forced_file_removal");
+    assert_eq!(result["error"]["source"], "policy_deny");
+    assert!(
+        result["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("not started")
+    );
+    assert!(
+        result["error"]["guidance"]
+            .as_str()
+            .unwrap()
+            .contains("Do not retry")
+    );
+    let model_output = model.received_requests()[1]
+        .history()
+        .iter()
+        .find_map(|entry| match entry {
+            HistoryEntry::FunctionCallOutput(output) => Some(output.content()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(serde_json::from_str::<Value>(model_output).unwrap(), result);
+    assert!(!model_output.contains("__never_execute_policy_sample__"));
+    assert!(!model_output.contains("Policy test data"));
+
     let receipt = outputs[0].approval().unwrap();
     assert_eq!(receipt.source, ApprovalSource::PolicyDeny);
     assert_eq!(receipt.failure, Some(ApprovalError::Forbidden));
@@ -403,6 +446,105 @@ async fn ordinary_registry_call_with_network_metadata_still_requires_exact_actio
     assert_eq!(receipt.source, ApprovalSource::User);
     assert_eq!(receipt.decision, Some(Decision::Approved));
     assert!(receipt.start_admitted);
+}
+
+struct DenyingReviewer;
+
+impl ApprovalReviewer for DenyingReviewer {
+    fn review<'a>(
+        &'a self,
+        _: &'a ApprovalRequest,
+        _: &'a TurnCancellation,
+    ) -> futures::future::BoxFuture<'a, Decision> {
+        Box::pin(async { Decision::Denied })
+    }
+
+    fn receipt(&self, _: u64) -> Option<clew::approvals::Receipt> {
+        Some(
+            clew::approvals::Receipt::new(ApprovalMode::Auto, 0, Decision::Denied)
+                .with_rationale("PRIVATE_REVIEWER_TEXT_DO_NOT_FORWARD"),
+        )
+    }
+}
+
+#[tokio::test]
+async fn denied_command_distinguishes_user_review_and_automatic_review_in_next_sample() {
+    for (mode, source) in [
+        (ApprovalMode::Ask, "user"),
+        (ApprovalMode::Auto, "automatic"),
+    ] {
+        let fixture = Fixture::new();
+        let broker = ApprovalBroker::new(mode, 8);
+        broker.set_reviewer(Some(Arc::new(DenyingReviewer)));
+        let command = if cfg!(windows) {
+            "Remove-Item -LiteralPath fixture -Force"
+        } else {
+            "rm -f -- fixture"
+        };
+        let args = json!({"command":command,"justification":"PRIVATE_REQUEST_DO_NOT_FORWARD"});
+        let mut agent = agent(
+            &fixture,
+            &broker,
+            &args.to_string(),
+            ToolExecutionRuntime::new(2),
+        );
+        {
+            let run = agent.run_turn("inspect denied approval");
+            tokio::pin!(run);
+            if mode == ApprovalMode::Ask {
+                let request_id = tokio::time::timeout(Duration::from_secs(3), async {
+                    loop {
+                        tokio::select! {
+                            _ = &mut run => panic!("expected a human approval"),
+                            _ = tokio::task::yield_now() => {}
+                        }
+                        if let Some(request) = broker.pending().first() {
+                            break request.request_id;
+                        }
+                    }
+                })
+                .await
+                .unwrap();
+                broker.respond(request_id, Decision::Denied).unwrap();
+            }
+            tokio::time::timeout(Duration::from_secs(3), run)
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        let (model, spy, history) = agent.into_parts();
+        assert_eq!(spy.prepares.load(Ordering::SeqCst), 0);
+        assert_eq!(spy.starts.load(Ordering::SeqCst), 0);
+        let output = model.received_requests()[1]
+            .history()
+            .iter()
+            .find_map(|entry| match entry {
+                HistoryEntry::FunctionCallOutput(output) => Some(output.content()),
+                _ => None,
+            })
+            .unwrap();
+        let result: Value = serde_json::from_str(output).unwrap();
+        assert_eq!(result["started"], false);
+        assert_eq!(result["error"]["reason"], "Denied");
+        assert_eq!(result["error"]["source"], source);
+        assert_eq!(result["error"]["policy_reason"], "forced_file_removal");
+        assert!(!output.contains("PRIVATE_"));
+        let receipt = history
+            .entries()
+            .iter()
+            .find_map(|entry| match entry {
+                HistoryEntry::FunctionCallOutput(output) => output.approval(),
+                _ => None,
+            })
+            .unwrap();
+        assert!(!receipt.start_admitted);
+        if mode == ApprovalMode::Auto {
+            assert_eq!(
+                receipt.rationale.as_deref(),
+                Some("PRIVATE_REVIEWER_TEXT_DO_NOT_FORWARD")
+            );
+        }
+    }
 }
 
 #[tokio::test]

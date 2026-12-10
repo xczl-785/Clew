@@ -6,7 +6,7 @@ pub use receipt::{ApprovalSource, Receipt};
 #[cfg(test)]
 mod tests;
 
-use crate::TurnCancellation;
+use crate::{TurnCancellation, tools::CommandRestriction};
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -122,6 +122,7 @@ pub struct Action {
     target_directory: Option<std::path::PathBuf>,
     prepared_policy_version: Option<u64>,
     command_policy_reason: Option<String>,
+    command_restriction: Option<CommandRestriction>,
     permission_scope: Option<PermissionRequestScope>,
 }
 
@@ -142,6 +143,7 @@ impl Action {
             target_directory: None,
             prepared_policy_version: None,
             command_policy_reason: None,
+            command_restriction: None,
             permission_scope: None,
         }
     }
@@ -160,11 +162,18 @@ impl Action {
     }
 
     pub fn command_policy_reason(&self) -> Option<&str> {
-        self.command_policy_reason.as_deref()
+        self.command_restriction
+            .map(CommandRestriction::description)
+            .or(self.command_policy_reason.as_deref())
     }
 
     pub fn with_command_policy_reason(mut self, reason: impl Into<String>) -> Self {
         self.command_policy_reason = Some(reason.into());
+        self
+    }
+
+    pub(crate) fn with_command_restriction(mut self, restriction: CommandRestriction) -> Self {
+        self.command_restriction = Some(restriction);
         self
     }
 
@@ -264,8 +273,17 @@ struct Pending {
 
 struct SessionState {
     cache: HashSet<[u8; 32]>,
-    failures: VecDeque<(Identity, Receipt)>,
+    failures: VecDeque<(Identity, RejectedApproval)>,
     turn_reviewer: Option<Arc<dyn ApprovalReviewer>>,
+}
+
+/// Same action-local observation as the display receipt, plus the trusted
+/// policy facts the model may receive. Never copies reviewer rationale into model output.
+#[derive(Clone)]
+pub(crate) struct RejectedApproval {
+    pub(crate) receipt: Receipt,
+    pub(crate) command_restriction: Option<CommandRestriction>,
+    pub(crate) requires_human: bool,
 }
 
 #[derive(Clone)]
@@ -550,6 +568,11 @@ impl ApprovalSession {
         }
     }
     pub fn receipt_for(&self, identity: &Identity) -> Option<Receipt> {
+        self.rejection_for(identity)
+            .map(|rejection| rejection.receipt)
+    }
+
+    pub(crate) fn rejection_for(&self, identity: &Identity) -> Option<RejectedApproval> {
         let state = self.inner.broker.shared.state.lock().unwrap();
         state
             .sessions
@@ -558,16 +581,29 @@ impl ApprovalSession {
             .iter()
             .rev()
             .find(|(saved, _)| saved == identity)
-            .map(|(_, receipt)| receipt.clone())
+            .map(|(_, rejection)| rejection.clone())
     }
 
-    fn record_failure(&self, identity: &Identity, receipt: Receipt) {
+    fn record_failure(
+        &self,
+        identity: &Identity,
+        receipt: Receipt,
+        action: &Action,
+        requires_human: bool,
+    ) {
         let mut state = self.inner.broker.shared.state.lock().unwrap();
         if let Some(session) = state.sessions.get_mut(&self.inner.key) {
             if session.failures.len() == MAX_RECENT_FAILURES {
                 session.failures.pop_front();
             }
-            session.failures.push_back((identity.clone(), receipt));
+            session.failures.push_back((
+                identity.clone(),
+                RejectedApproval {
+                    receipt,
+                    command_restriction: action.command_restriction,
+                    requires_human,
+                },
+            ));
         }
     }
 
@@ -587,7 +623,7 @@ impl ApprovalSession {
         receipt.decision = error.decision();
         receipt.start_admitted = false;
         receipt.failure = Some(error.clone());
-        self.record_failure(identity, receipt);
+        self.record_failure(identity, receipt, &request.action, request.forced_ask);
         error
     }
     pub fn broker(&self) -> ApprovalBroker {
@@ -698,7 +734,7 @@ impl ApprovalSession {
                         .with_rationale(reason);
                 receipt.source = ApprovalSource::PolicyDeny;
                 drop(state);
-                self.record_failure(&identity, receipt);
+                self.record_failure(&identity, receipt, &action, forced_ask);
                 return Err(ApprovalError::Forbidden);
             }
             let immediate = if mode == ApprovalMode::FullAccess || !needs_approval {
