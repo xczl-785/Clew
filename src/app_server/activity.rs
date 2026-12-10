@@ -94,6 +94,11 @@ pub(crate) fn history_page(entries: &[ThreadDisplayEntry], from: usize, end: usi
         if let Some(boundary) = turn_boundary(&entries[i]) {
             scope = boundary;
         }
+        if matches!(entries[i], ThreadDisplayEntry::PeerThreadMessage(_))
+            && let Some((session, turn)) = scope
+        {
+            value["turnKey"] = json!(json!([session, turn]).to_string());
+        }
         if !matches!(
             entries[i],
             ThreadDisplayEntry::AssistantMessage {

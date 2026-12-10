@@ -1288,6 +1288,50 @@ export function statusLabel(s: Live) {
           : s.outcome || "就绪";
 }
 
+// A background writer can already own visible live events when the user
+// attaches to a snapshot of that same session. Keep the persisted copy.
+export function withoutPersistedPeerMessages(
+  history: Item[],
+  live: Item[],
+): Item[] {
+  const persisted = new Map(
+    history
+      .filter((row) => row.kind === "peer_thread")
+      .map((row) => [row.id, row]),
+  );
+  if (!persisted.size) return live;
+  const sharedTurns = new Set<string>();
+  for (const row of live) {
+    if (
+      row.kind === "peer_thread" &&
+      row.turnKey &&
+      persisted.get(row.id)?.turnKey === row.turnKey
+    ) {
+      sharedTurns.add(row.turnKey);
+    }
+  }
+  const finals = new Map(
+    history
+      .filter(
+        (row) =>
+          row.kind === "assistant" &&
+          row.forkCutoff &&
+          row.turnKey &&
+          sharedTurns.has(row.turnKey),
+      )
+      .map((row) => [row.turnKey, row.text]),
+  );
+  return live.filter((row) => {
+    if (row.kind === "peer_thread") return !persisted.has(row.id);
+    return !(
+      row.kind === "assistant" &&
+      row.turnKey &&
+      row.answerIdentity &&
+      finals.get(row.turnKey) === row.text
+    );
+  });
+}
+
 // Project a shared history row into the renderer timeline. Routine transport
 // markers do not become visible entries.
 export function historyItem(item: Entry): Item | null {

@@ -997,7 +997,7 @@ impl PeerThreadControl {
             let _ = self.signals.try_send(json!({
                 "type":"peer_thread_dispatched","dispatch_id":identity.id,"call_id":identity.call.to_string(),
                 "thread":identity.source,"session":identity.session,"turn":identity.turn,"step":identity.step,
-                "target_thread_id":target,"target_repo":repo.root(),
+                "target_thread_id":target,"target_repo":repo.root(),"created":new,
             }));
         }
         if !wake && record.suspended.is_none() && live() {

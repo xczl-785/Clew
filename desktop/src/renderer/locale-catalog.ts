@@ -1,5 +1,6 @@
 // Presentation strings only. Never apply this table to message/tool payloads.
 export const catalog: Record<string, [string, string]> = {
+  协作会话: ["Collaboration thread", "對話協作"],
   分叉会话: ["Fork conversation", "分叉對話"],
   "从历史轮分叉…": ["Fork from a completed turn…", "從歷史輪分叉…"],
   选择历史轮: ["Choose a completed turn", "選擇歷史輪"],

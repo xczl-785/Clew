@@ -883,14 +883,38 @@ async fn default_desktop_create_dispatch_starts_cold_target_and_yields_visible_h
         let sidebar = fixture
             .desktop_data(json!({"op":"list","repo":cwd,"offset":0,"limit":20}))
             .await;
-        assert!(sidebar.to_string().contains(target_id), "{sidebar}");
+        let row = sidebar["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == target_id)
+            .expect("target is in its own sidebar");
+        assert_eq!(row["title"], "synthetic default peer smoke");
+        let local = clew::local_data_root::LocalDataRoot::new(fixture.home.join(".clew"));
+        let (path, _) = clew::desktop_catalog::resolve_peer_thread(&local, target_id).unwrap();
+        assert_eq!(
+            clew::desktop_catalog::peer_title(&path),
+            None,
+            "local title fallback is not peer-readable title metadata"
+        );
         let history = fixture
             .desktop_data(json!({"op":"read","repo":cwd,"id":target_id,"limit":20}))
             .await;
-        assert!(
-            history.to_string().contains("verified default peer result"),
-            "{history}"
+        let rows = history["entries"].as_array().unwrap();
+        let task = rows
+            .iter()
+            .find(|row| row["kind"] == "peer_thread")
+            .unwrap();
+        let answer = rows
+            .iter()
+            .find(|row| row["text"] == "verified default peer result")
+            .unwrap();
+        assert!(task["turnKey"].as_str().is_some());
+        assert_eq!(
+            task["turnKey"], answer["turnKey"],
+            "live and cold can identify the exact same turn"
         );
+        assert!(answer["forkCutoff"].as_u64().is_some());
         begin(
             &origin,
             &format!("read-created-{sequence}"),

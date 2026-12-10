@@ -1253,22 +1253,23 @@ dialog::backdrop {
   min-height: 0;
 }
 
-.peer-thread-message {
-  margin: 12px 0;
-  padding: 12px 16px;
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--muted);
-  border-radius: 10px;
-}
-.peer-thread-message header {
+.peer-message-origin {
   display: flex;
+  align-items: baseline;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-.peer-thread-scope,
-.peer-thread-authority {
-  color: var(--muted);
+  gap: 2px 6px;
+  margin-block-end: 4px;
+  min-width: 0;
   font-size: 12px;
+  line-height: 18px;
+  color: var(--text-muted, var(--muted));
+}
+.peer-message-origin .link {
+  max-width: 100%;
+  padding: 0;
+  text-align: start;
   overflow-wrap: anywhere;
+}
+.peer-message-id {
+  white-space: nowrap;
 }

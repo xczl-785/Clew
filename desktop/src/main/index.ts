@@ -673,9 +673,18 @@ async function openBoundSession(
         return;
       }
       if (f.kind === "event" && f.event.type === "peer_thread_dispatched") {
-        // A display discovery is not persisted registration or authority.
-        if (typeof f.event.target_repo === "string")
-          store.discover(f.event.target_repo);
+        // Rust emits this only after the target exists. Project the known
+        // destination while preserving the event's original routing identity.
+        // This is display discovery, never permission or registration.
+        const repo = f.event.target_repo;
+        if (typeof repo === "string") {
+          store.discover(repo);
+          const targetProject = store
+            .projects()
+            .find((p) => sameProject(p.path, repo));
+          if (targetProject)
+            f = { ...f, event: { ...f.event, target_project: targetProject } };
+        }
       }
       if (f.kind === "event" && f.event.type === "peer_thread_offer") {
         const binding = peerThreadBindings.get(id);

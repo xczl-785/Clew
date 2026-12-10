@@ -218,6 +218,8 @@ import {
   fromWire,
   initial,
   historyItem,
+  withoutPersistedPeerMessages,
+  type Item,
   stopAccepted,
 } from "../src/renderer/session.ts";
 import { liveNotice } from "../src/main/live-notice.ts";
@@ -466,4 +468,43 @@ test("terminal and accepted Stop remove only the live workspace approval", () =>
       .peerWorkspaceApprovals,
     [],
   );
+});
+
+test("attached peer snapshot keeps one delivered input and final, not same-text independent work", () => {
+  const task: Item = {
+    id: "peer:one",
+    kind: "peer_thread",
+    text: "same task",
+    turnKey: "turn-one",
+  };
+  const reply: Item = {
+    id: "history-final",
+    kind: "assistant",
+    text: "same reply",
+    turnKey: "turn-one",
+    forkCutoff: 8,
+  };
+  const liveReply: Item = {
+    ...reply,
+    id: "live-final",
+    forkCutoff: undefined,
+    answerIdentity: { sessionId: "s", turnId: 1, stepId: 2 },
+  };
+  const anotherTask: Item = { ...task, id: "peer:two", turnKey: "turn-two" };
+  const anotherReply: Item = {
+    ...liveReply,
+    id: "live-two",
+    turnKey: "turn-two",
+  };
+  assert.deepEqual(
+    withoutPersistedPeerMessages(
+      [task, reply],
+      [task, liveReply, anotherTask, anotherReply],
+    ),
+    [anotherTask, anotherReply],
+  );
+  // A running turn's as-yet-unpersisted answer and tool details still display.
+  assert.deepEqual(withoutPersistedPeerMessages([task], [task, liveReply]), [
+    liveReply,
+  ]);
 });

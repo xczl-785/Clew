@@ -119,6 +119,7 @@ import {
   type Item,
   type Live,
   liveTranscript,
+  withoutPersistedPeerMessages,
   previewSteer,
   removePendingSteer,
 } from "./session";
@@ -304,9 +305,17 @@ function removeQueuedLabel(position: number) {
   );
 }
 
+function sidebarThreadTitle(threadId: string, title: string) {
+  return /^thread-peer-[0-9a-f]+$/.test(threadId) &&
+    (!title || title === threadId)
+    ? tr("协作会话") + " · #" + threadId.slice(-8)
+    : title;
+}
+
 function conversationTitle(view: View | undefined, liveTitle: string) {
   return (
-    view?.label || liveTitle || (view?.tid ? tr("已保存的会话") : tr("新对话"))
+    sidebarThreadTitle(view?.tid || "", view?.label || liveTitle) ||
+    (view?.tid ? tr("已保存的会话") : tr("新对话"))
   );
 }
 
@@ -505,7 +514,7 @@ function Conversation({
     editor.addEventListener("beforeinput", capture);
     return () => editor.removeEventListener("beforeinput", capture);
   }, [project?.id, v?.key]);
-  const currentRows = React.useMemo(
+  const liveRows = React.useMemo(
     () => liveTranscript(s),
     [s.messages, s.steerPlacements],
   );
@@ -528,8 +537,12 @@ function Conversation({
     readOnly = !!v?.tid && !hasOwner,
     waiting = !!v?.busy,
     running = s.status === "running" || s.status === "finishing",
-    empty = !v?.tid && !s.messages.length && !s.preview && !running,
-    count = history.length + currentRows.length;
+    empty = !v?.tid && !s.messages.length && !s.preview && !running;
+  const currentRows = React.useMemo(
+    () => withoutPersistedPeerMessages(history, liveRows),
+    [history, liveRows],
+  );
+  const count = history.length + currentRows.length;
   const editable = latestEditableInput(history, s.messages);
   const activityItems = React.useMemo(
     () => [
@@ -2235,6 +2248,7 @@ function App() {
   viewRefs.current = views;
   const recentView = useRef(new Map<string, string>());
   // This is sidebar disclosure state, not the active project or saved UI.
+  const manuallyCollapsedProjects = useRef(new Set<string>());
   const setProjectExpanded = (id: string, open: boolean) =>
     setExpandedProjects((old) => {
       if (old.has(id) === open) return old;
@@ -2244,6 +2258,7 @@ function App() {
       return next;
     });
   const selectView = (projectId: string, key: string, remember = true) => {
+    manuallyCollapsedProjects.current.delete(projectId);
     setProjectExpanded(projectId, true);
     if (remember) recentView.current.set(projectId, key);
     select(key);
@@ -2763,6 +2778,8 @@ function App() {
   const toggleProject = (id: string) => {
     if (!canReadProject(id)) return;
     const open = !expandedProjects.has(id);
+    if (open) manuallyCollapsedProjects.current.delete(id);
+    else manuallyCollapsedProjects.current.add(id);
     setProjectExpanded(id, open);
     // First open and reopening are explicit title-page requests; do not
     // navigate, reload the conversation, or stop a running session.
@@ -3059,18 +3076,29 @@ function App() {
           f.seq > prev
         )
           queueMicrotask(() => resumeIdleFollowup.current(id));
-        if (
-          f.kind === "event" &&
-          f.seq > prev &&
-          (f.event.type === "peer_thread_dispatched" ||
-            f.event.type === "peer_thread_offer" ||
-            (f.event.type === "turn_result" && next.peerThreadOwner))
-        ) {
-          void discoverProjects(true, false).then(() => {
-            const target = next.peerThreadOwner?.projectId;
-            if (target) refreshProject(target, true);
-            else void synchronizeCatalog.current();
-          });
+        if (f.kind === "event" && f.seq > prev) {
+          if (f.event.type === "peer_thread_dispatched") {
+            const target = f.event.target_project as Project | undefined;
+            if (target && canReadProject(target.id)) {
+              setProjects((old) =>
+                old.some((p) => p.id === target.id) ? old : [...old, target],
+              );
+              if (
+                f.event.created === true &&
+                !manuallyCollapsedProjects.current.has(target.id)
+              )
+                setProjectExpanded(target.id, true);
+              // Supersede any older catalog read that began before this
+              // identity was committed. Do not switch selection or focus.
+              invalidateList(target.id);
+              void page(target.id, 0, true);
+            }
+          } else if (f.event.type === "turn_result" && next.peerThreadOwner) {
+            const target = next.peerThreadOwner.projectId;
+            // The reply and first local conversation title are now durable.
+            invalidateList(target);
+            void page(target, 0, true);
+          }
         }
         if (f.kind === "disconnected") peerOwnerConnections.current.delete(id);
         if (f.kind === "event" && f.seq > prev) {
@@ -5146,10 +5174,12 @@ function App() {
         key: v.key,
         id: v.tid || live(v.sid!).thread,
         title:
-          titleInCatalog(proj.id, v.tid || live(v.sid!).thread) ||
-          v.label ||
-          live(v.sid!).title ||
-          "新对话",
+          sidebarThreadTitle(
+            v.tid || live(v.sid!).thread,
+            titleInCatalog(proj.id, v.tid || live(v.sid!).thread) ||
+              v.label ||
+              live(v.sid!).title,
+          ) || tr("新对话"),
         live: v.sid,
       })),
       ...(pages[proj.id]?.threads || [])
@@ -5157,7 +5187,7 @@ function App() {
         .map((t) => ({
           key: byThread(proj.id, t.id),
           id: t.id,
-          title: t.title || t.id,
+          title: sidebarThreadTitle(t.id, t.title) || t.id,
           live: [...peerOwnerConnections.current].find(
             ([sid, owner]) =>
               owner.projectId === proj.id &&

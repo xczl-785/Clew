@@ -338,8 +338,20 @@ fn title(path: &Path, part: &Path, id: &str) -> String {
             if n == 0 || !buf.ends_with(b"\n") {
                 break;
             }
-            if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&buf)
-                && matches!(
+            if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&buf) {
+                if id.starts_with("thread-peer-")
+                    && v["event"] == "peer_thread_message"
+                    && v["historical"] != true
+                    && let Ok(input) = serde_json::from_value::<
+                        crate::collaboration_input::PeerThreadInput,
+                    >(v["input"].clone())
+                    && !input.is_result()
+                {
+                    // Desktop's local fallback, just like the first user input.
+                    // peer_title() deliberately does not expose this text.
+                    return short_title(input.body()).unwrap_or_else(|| id.to_owned());
+                }
+                if matches!(
                     v.get("event").and_then(|v| v.as_str()),
                     Some(
                         "user_message"
@@ -347,15 +359,15 @@ fn title(path: &Path, part: &Path, id: &str) -> String {
                             | "skill_user_message_submitted"
                             | "image_user_message_submitted"
                     )
-                )
-            {
-                // A pure-image first input has no text title. Do not silently
-                // use a later question as though it were the initial one.
-                return v
-                    .get("content")
-                    .and_then(|v| v.as_str())
-                    .and_then(short_title)
-                    .unwrap_or_else(|| id.to_owned());
+                ) {
+                    // A pure-image first input has no text title. Do not silently
+                    // use a later question as though it were the initial one.
+                    return v
+                        .get("content")
+                        .and_then(|v| v.as_str())
+                        .and_then(short_title)
+                        .unwrap_or_else(|| id.to_owned());
+                }
             }
             buf.clear();
         }
