@@ -2652,11 +2652,10 @@ impl ModelManagement {
             {
                 continue;
             }
-            let protocol = match protocol {
-                clew::ModelProtocol::Responses => "responses",
-                clew::ModelProtocol::ChatCompletions => "chat_completions",
-                clew::ModelProtocol::GeminiGenerateContent => "gemini_generate_content",
-            };
+            if protocol == clew::ModelProtocol::AnthropicMessages {
+                continue; // No provider registration/import entry point yet.
+            }
+            let protocol = protocol.as_str();
             if crate::model_metadata::project(
                 &document.models.services[service],
                 &model.id,

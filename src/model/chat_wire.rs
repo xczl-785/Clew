@@ -548,6 +548,7 @@ impl StreamTurn {
             text: (!self.calls.is_empty() && !self.text.is_empty()).then(|| self.text.clone()),
             responses: None,
             gemini: None,
+            anthropic: None,
             process_messages: Vec::new(),
         };
         options.validate_received(&assistant_state, requested_tools, !self.calls.is_empty())?;
@@ -659,6 +660,7 @@ pub(super) fn complete_turn(
             text: assistant_text,
             responses: None,
             gemini: None,
+            anthropic: None,
             process_messages: Vec::new(),
         },
     })

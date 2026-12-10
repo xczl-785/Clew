@@ -110,7 +110,7 @@ fn world_state_wire_bodies(request: &ModelRequest) -> Vec<(Value, &'static str, 
                 "input",
                 0,
             ),
-            ModelProtocol::GeminiGenerateContent => {
+            ModelProtocol::GeminiGenerateContent | ModelProtocol::AnthropicMessages => {
                 unreachable!("fixture uses the two compatible protocols")
             }
         };

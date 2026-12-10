@@ -1,6 +1,9 @@
 use crate::skills::{SkillContext, SkillUsageManifest, SkillUse};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+mod anthropic;
+pub(crate) use anthropic::AnthropicBlock;
+pub use anthropic::AnthropicReplyState;
 mod gemini;
 mod responses;
 pub use gemini::GeminiReplyState;
@@ -39,6 +42,8 @@ pub struct AssistantState {
     pub responses: Option<ResponsesReplyState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gemini: Option<GeminiReplyState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anthropic: Option<AnthropicReplyState>,
     /// Accepted public commentary, separate from final text and private reasoning.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub process_messages: Vec<String>,
@@ -49,6 +54,7 @@ impl AssistantState {
             && self.text.is_none()
             && self.responses.is_none()
             && self.gemini.is_none()
+            && self.anthropic.is_none()
             && self.process_messages.is_empty()
     }
     /// Shared live/recovery projection; never interprets reasoning as public text.
@@ -74,6 +80,12 @@ impl AssistantState {
         } else if let Some(native) = &self.gemini {
             if tool_batch {
                 vec![native.text()]
+            } else {
+                Vec::new()
+            }
+        } else if let Some(native) = &self.anthropic {
+            if tool_batch {
+                native.texts().map(str::to_owned).collect()
             } else {
                 Vec::new()
             }
@@ -114,11 +126,19 @@ impl AssistantState {
     }
 
     pub(crate) fn validate_native_fields(&self) -> Result<(), &'static str> {
-        if (self.responses.is_some() || self.gemini.is_some())
-            && (self.reasoning.is_some()
-                || self.text.is_some()
-                || !self.process_messages.is_empty()
-                || (self.responses.is_some() && self.gemini.is_some()))
+        let native_count = [
+            self.responses.is_some(),
+            self.gemini.is_some(),
+            self.anthropic.is_some(),
+        ]
+        .into_iter()
+        .filter(|set| *set)
+        .count();
+        if native_count > 1
+            || (native_count == 1
+                && (self.reasoning.is_some()
+                    || self.text.is_some()
+                    || !self.process_messages.is_empty()))
         {
             return Err("native assistant state cannot be mixed with another protocol");
         }
@@ -133,6 +153,9 @@ impl AssistantState {
         if let Some(state) = &self.gemini {
             state.validate_final(content)?;
         }
+        if let Some(state) = &self.anthropic {
+            state.validate_final(content)?;
+        }
         Ok(())
     }
 
@@ -144,6 +167,8 @@ impl AssistantState {
         if let Some(state) = &self.responses {
             state.validate_calls(calls)?;
         } else if let Some(state) = &self.gemini {
+            state.validate_calls(calls)?;
+        } else if let Some(state) = &self.anthropic {
             state.validate_calls(calls)?;
         }
         Ok(())

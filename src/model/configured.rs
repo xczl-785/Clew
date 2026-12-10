@@ -9,6 +9,7 @@ pub enum ModelProtocol {
     ChatCompletions,
     Responses,
     GeminiGenerateContent,
+    AnthropicMessages,
 }
 impl ModelProtocol {
     pub fn as_str(self) -> &'static str {
@@ -16,6 +17,15 @@ impl ModelProtocol {
             Self::ChatCompletions => "chat_completions",
             Self::Responses => "responses",
             Self::GeminiGenerateContent => "gemini_generate_content",
+            Self::AnthropicMessages => "anthropic_messages",
+        }
+    }
+
+    pub(super) fn dedicated_adapter_error(self) -> Option<&'static str> {
+        match self {
+            Self::GeminiGenerateContent => Some("Gemini requires its dedicated transport"),
+            Self::AnthropicMessages => Some("Anthropic Messages requires its dedicated transport"),
+            Self::ChatCompletions | Self::Responses => None,
         }
     }
 }
@@ -166,7 +176,7 @@ impl ConfiguredModelConfig {
 
     pub(super) fn custom_capabilities(&self) -> super::ModelCapabilities {
         // A ConfiguredModel is not the native Gemini implementation.
-        if self.protocol == ModelProtocol::GeminiGenerateContent {
+        if self.protocol.dedicated_adapter_error().is_some() {
             return super::ModelCapabilities::default();
         }
         super::ModelCapabilities::resolve(
@@ -209,9 +219,7 @@ impl ConfiguredModelConfig {
         match self.protocol {
             ModelProtocol::Responses => reasoning.validate_responses()?,
             ModelProtocol::ChatCompletions => reasoning.validate()?,
-            ModelProtocol::GeminiGenerateContent => {
-                return Err("Gemini requires its dedicated transport");
-            }
+            protocol => return Err(protocol.dedicated_adapter_error().expect("native protocol")),
         }
         self.reasoning = reasoning;
         Ok(self)
@@ -300,7 +308,7 @@ impl ConfiguredModel {
             .join(match config.protocol {
                 ModelProtocol::ChatCompletions => "chat/completions",
                 ModelProtocol::Responses => "responses",
-                ModelProtocol::GeminiGenerateContent => "",
+                ModelProtocol::GeminiGenerateContent | ModelProtocol::AnthropicMessages => "",
             })
             .expect("validated hierarchical URL")
             .into();
@@ -383,10 +391,10 @@ impl Model for ConfiguredModel {
                 "selected model does not support user image attachments",
             ));
         }
-        if self.config.protocol == ModelProtocol::GeminiGenerateContent {
+        if let Some(message) = self.config.protocol.dedicated_adapter_error() {
             return Err(ModelError::new(
                 super::ModelErrorKind::RequestRejected,
-                "Gemini requires its dedicated transport",
+                message,
             ));
         }
         let client = if request.has_user_images()
@@ -499,7 +507,7 @@ impl Model for ConfiguredModel {
                 &self.config,
                 &self.config.model_name,
             ),
-            ModelProtocol::GeminiGenerateContent => return None,
+            ModelProtocol::GeminiGenerateContent | ModelProtocol::AnthropicMessages => return None,
         }
         .ok()?;
         if self.config.protocol == ModelProtocol::ChatCompletions {

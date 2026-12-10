@@ -385,11 +385,12 @@ mod protocol {
         value: &ModelProtocol,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(match value {
-            ModelProtocol::ChatCompletions => "chat_completions",
-            ModelProtocol::Responses => "responses",
-            ModelProtocol::GeminiGenerateContent => "gemini_generate_content",
-        })
+        if *value == ModelProtocol::AnthropicMessages {
+            return Err(serde::ser::Error::custom(
+                "unsupported saved model protocol",
+            ));
+        }
+        serializer.serialize_str(value.as_str())
     }
     pub fn deserialize<'de, D: serde::Deserializer<'de>>(
         deserializer: D,

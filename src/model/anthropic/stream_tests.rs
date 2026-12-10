@@ -1,0 +1,203 @@
+use super::*;
+use serde_json::json;
+
+fn start() -> Value {
+    json!({"type":"message_start","message":{"type":"message","id":"msg_fixture",
+        "role":"assistant","content":[],"stop_reason":null,
+        "usage":{"input_tokens":4,"output_tokens":1,"cache_read_input_tokens":0,
+                 "cache_creation_input_tokens":7}}})
+}
+
+fn begin(index: u64, block: Value) -> Value {
+    json!({"type":"content_block_start","index":index,"content_block":block})
+}
+
+fn delta(index: u64, delta: Value) -> Value {
+    json!({"type":"content_block_delta","index":index,"delta":delta})
+}
+
+fn close(index: u64) -> Value {
+    json!({"type":"content_block_stop","index":index})
+}
+
+fn stop(reason: &str) -> Value {
+    json!({"type":"message_delta","delta":{"stop_reason":reason},"usage":{"output_tokens":3}})
+}
+
+fn complete() -> Value {
+    json!({"type":"message_stop"})
+}
+
+fn feed(
+    turn: &mut Turn,
+    frames: impl IntoIterator<Item = Value>,
+) -> Result<Vec<ModelContentUpdate>, ModelError> {
+    frames
+        .into_iter()
+        .filter_map(|frame| turn.push(&frame.to_string()).transpose())
+        .collect()
+}
+
+#[test]
+fn reassembles_signed_ordered_tools_without_publishing_private_content() {
+    let mut turn = Turn::default();
+    let updates = feed(&mut turn, [
+        start(), json!({"type":"ping"}),
+        begin(0, json!({"type":"thinking","thinking":""})),
+        delta(0, json!({"type":"thinking_delta","thinking":"private"})),
+        delta(0, json!({"type":"signature_delta","signature":"signed"})),
+        close(0),
+        begin(1, json!({"type":"redacted_thinking","data":"redacted"})), close(1),
+        begin(2, json!({"type":"text","text":"", "citations":null})),
+        delta(2, json!({"type":"text_delta","text":"I'll read it."})), close(2),
+        begin(3, json!({"type":"tool_use","id":"toolu_1","name":"read","input":{}})),
+        delta(3, json!({"type":"input_json_delta","partial_json":"{\"path\":"})),
+        delta(3, json!({"type":"input_json_delta","partial_json":"\"a.txt\"}"})), close(3),
+        stop("tool_use"),
+        json!({"type":"message_delta","delta":{"stop_reason":null},"usage":{"output_tokens":5}}),
+        complete(),
+    ]).unwrap();
+    assert!(turn.phase == Phase::Done);
+    assert_eq!(
+        updates,
+        vec![
+            ModelContentUpdate::Snapshot("I'll read it.".into()),
+            ModelContentUpdate::Withdrawn
+        ]
+    );
+    assert!(
+        matches!(&turn.blocks[0], AnthropicBlock::Thinking {thinking, signature} if thinking == "private" && signature == "signed")
+    );
+    assert!(
+        matches!(&turn.blocks[1], AnthropicBlock::RedactedThinking {data} if data == "redacted")
+    );
+    assert!(
+        matches!(&turn.blocks[3], AnthropicBlock::ToolUse {id, name, input}
+        if id == "toolu_1" && name == "read" && input["path"] == "a.txt")
+    );
+    assert_eq!(
+        turn.usage.finish(),
+        Some(TokenUsage::with_cached_and_write(11, Some(0), Some(7), 5))
+    );
+}
+
+#[test]
+fn plain_text_and_absent_cache_counters_are_supported() {
+    let mut turn = Turn::default();
+    let mut first = start();
+    first["message"]["usage"] = json!({"input_tokens":4, "output_tokens":0});
+    let observer = feed(
+        &mut turn,
+        [
+            first,
+            json!({"type":"new_nonsemantic_event","payload":"do not display"}),
+            begin(0, json!({"type":"text","text":"Hello","citations":[]})),
+            delta(0, json!({"type":"text_delta","text":" world."})),
+            close(0),
+            stop("end_turn"),
+            complete(),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        observer.last(),
+        Some(&ModelContentUpdate::Snapshot("Hello world.".into()))
+    );
+    assert_eq!(turn.usage.finish(), Some(TokenUsage::new(4, 3)));
+}
+
+#[test]
+fn refuses_unclosed_blocks_partial_tool_json_or_duplicate_id() {
+    let tool = || json!({"type":"tool_use","id":"toolu_once","name":"read","input":{}});
+    for (frames, expected) in [
+        (
+            vec![start(), begin(0, tool()), stop("tool_use"), complete()],
+            ModelErrorReason::ProviderResponseParse,
+        ),
+        (
+            vec![
+                start(),
+                begin(0, tool()),
+                delta(0, json!({"type":"input_json_delta","partial_json":"[]"})),
+                close(0),
+            ],
+            ModelErrorReason::MalformedToolArguments,
+        ),
+        (
+            vec![start(), begin(0, tool()), close(0), begin(1, tool())],
+            ModelErrorReason::DuplicateToolCallId,
+        ),
+        (
+            vec![
+                start(),
+                begin(0, json!({"type":"thinking","thinking":""})),
+                close(0),
+            ],
+            ModelErrorReason::ProviderResponseParse,
+        ),
+    ] {
+        let mut turn = Turn::default();
+        assert_eq!(
+            feed(&mut turn, frames).unwrap_err().reason(),
+            Some(expected)
+        );
+        assert!(turn.phase != Phase::Done);
+    }
+}
+
+#[test]
+fn failure_after_tool_announcement_never_completes_turn() {
+    for (reason, kind) in [
+        ("refusal", ModelErrorKind::RequestRejected),
+        ("max_tokens", ModelErrorKind::InvalidResponse),
+        ("pause_turn", ModelErrorKind::InvalidResponse),
+        ("end_turn", ModelErrorKind::InvalidResponse),
+    ] {
+        let mut turn = Turn::default();
+        let err = feed(
+            &mut turn,
+            [
+                start(),
+                begin(
+                    0,
+                    json!({"type":"tool_use","id":"toolu_1","name":"read","input":{}}),
+                ),
+                close(0),
+                stop(reason),
+                complete(),
+            ],
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), kind);
+        assert!(!err.is_retryable());
+        assert!(turn.phase != Phase::Done);
+    }
+}
+
+#[test]
+fn retry_classification_is_bounded_and_discards_provider_text() {
+    for (error_type, status, kind) in [
+        ("rate_limit_error", 429, ModelErrorKind::RateLimited),
+        ("overloaded_error", 529, ModelErrorKind::Unavailable),
+        ("authentication_error", 401, ModelErrorKind::Authentication),
+    ] {
+        let mut turn = Turn::default();
+        let err = feed(
+            &mut turn,
+            [
+                start(),
+                json!({"type":"error",
+            "error": {"type":error_type,"message":"PRIVATE_FIXTURE"}}),
+            ],
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), kind);
+        assert_eq!(err.facts(), None, "SSE errors do not invent an HTTP status");
+        assert_eq!(err.is_retryable(), status != 401);
+        let http = http_failure(status);
+        assert_eq!(http.kind(), err.kind());
+        assert_eq!(http.facts(), Some(ModelFailureFacts::HttpStatus(status)));
+        assert_eq!(http.is_retryable(), err.is_retryable());
+        assert!(!format!("{err:?}").contains("PRIVATE_FIXTURE"));
+    }
+}

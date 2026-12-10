@@ -11,6 +11,7 @@ pub enum ReasoningEncoding {
     ChatDialect,
     ResponsesEffort,
     GeminiThinking,
+    AnthropicThinking,
 }
 
 impl ModelProtocol {
@@ -19,6 +20,7 @@ impl ModelProtocol {
             Self::ChatCompletions => ReasoningEncoding::ChatDialect,
             Self::Responses => ReasoningEncoding::ResponsesEffort,
             Self::GeminiGenerateContent => ReasoningEncoding::GeminiThinking,
+            Self::AnthropicMessages => ReasoningEncoding::AnthropicThinking,
         }
     }
 }
@@ -48,7 +50,10 @@ impl ModelCapabilities {
         use ModelProtocol::*;
         Self {
             user_images: route.user_images,
-            tool_images: matches!(protocol, Responses | GeminiGenerateContent) && route.tool_images,
+            tool_images: matches!(
+                protocol,
+                Responses | GeminiGenerateContent | AnthropicMessages
+            ) && route.tool_images,
             incremental_tool_declarations: protocol == Responses
                 && route.incremental_tool_declarations,
             mcp_tool_dispatch: protocol == ChatCompletions && route.mcp_tool_dispatch,
@@ -85,6 +90,11 @@ mod tests {
                 GeminiGenerateContent,
                 (true, true, false, false),
                 ReasoningEncoding::GeminiThinking,
+            ),
+            (
+                AnthropicMessages,
+                (true, true, false, false),
+                ReasoningEncoding::AnthropicThinking,
             ),
         ] {
             let result = ModelCapabilities::resolve(protocol, all);

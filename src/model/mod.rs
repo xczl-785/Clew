@@ -8,6 +8,8 @@ use crate::history::{CallId, HistoryEntry, ProviderCallId};
 use crate::mcp::image::VerifiedMcpImage;
 use crate::tools::ToolSpec;
 
+mod anthropic;
+pub use anthropic::{AnthropicEffort, AnthropicModel, AnthropicModelConfig, AnthropicThinking};
 mod capabilities;
 pub use capabilities::{ModelCapabilities, ReasoningEncoding};
 mod chat;
@@ -882,11 +884,7 @@ fn hash_project_rule_route(
     model: &str,
     credential_identity: &str,
 ) -> String {
-    let protocol = match protocol {
-        ModelProtocol::ChatCompletions => "chat_completions",
-        ModelProtocol::Responses => "responses",
-        ModelProtocol::GeminiGenerateContent => "gemini_generate_content",
-    };
+    let protocol = protocol.as_str();
     let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
     digest.update(b"Clew project rule projection route v1\0");
     for field in [backend, protocol, endpoint, model, credential_identity] {

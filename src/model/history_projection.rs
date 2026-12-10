@@ -301,6 +301,13 @@ fn project_with_rules(
                     if !text.is_empty() {
                         parts.push(Part::Text(text));
                     }
+                } else if let Some(native) = &state.anthropic {
+                    parts.extend(
+                        native
+                            .texts()
+                            .filter(|text| !text.is_empty())
+                            .map(|text| Part::Text(text.to_owned())),
+                    );
                 } else if let Some(text) = &state.text {
                     parts.push(Part::Text(text.clone()));
                 }

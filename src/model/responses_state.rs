@@ -62,7 +62,8 @@ pub(crate) fn normalize_assistant_reply(
     let mut has_native = false;
     while let ModelResponse::WithState { reply, state } = cursor {
         depth += 1;
-        has_native |= state.responses.is_some() || state.gemini.is_some();
+        has_native |=
+            state.responses.is_some() || state.gemini.is_some() || state.anthropic.is_some();
         cursor = reply;
     }
     if has_native && depth > 1 {

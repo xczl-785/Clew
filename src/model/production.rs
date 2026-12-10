@@ -675,6 +675,7 @@ mod tests {
                             text: None,
                             responses: None,
                             gemini: None,
+                            anthropic: None,
                             process_messages: Vec::new(),
                         }))
                     }
@@ -1315,6 +1316,7 @@ pub enum ProductionModelConfig {
     Sdk(SdkModelConfig),
     Siwc(super::SiwcModelConfig),
     Gemini(super::GeminiProviderConfig),
+    Anthropic(super::AnthropicModelConfig),
 }
 impl ProductionModelConfig {
     pub fn supports_user_image_route(
@@ -1331,6 +1333,7 @@ impl ProductionModelConfig {
             Self::Sdk(config) => config.transport.image_input,
             Self::Custom(config) => config.image_input,
             Self::Gemini(config) => config.wire.image_input,
+            Self::Anthropic(config) => config.image_input(),
             _ => None,
         }
     }
@@ -1340,6 +1343,7 @@ impl ProductionModelConfig {
             Self::Siwc(config) => config.capabilities(),
             Self::Custom(config) => config.custom_capabilities(),
             Self::Gemini(config) => config.wire.capabilities(),
+            Self::Anthropic(config) => config.capabilities(),
         }
     }
     pub fn supports_tool_images(&self) -> bool {
@@ -1367,6 +1371,7 @@ impl ProductionModelConfig {
             Self::Sdk(config) => &config.transport,
             Self::Siwc(_) => unreachable!(),
             Self::Gemini(config) => return config.catalog_target(),
+            Self::Anthropic(config) => return (config.base_url(), &ModelAuth::None),
         };
         (&transport.base_url, &transport.auth)
     }
@@ -1378,7 +1383,9 @@ impl ProductionModelConfig {
         match self {
             Self::Custom(config) => config.reasoning.validate_history(history, has_tools),
             Self::Siwc(config) => config.validate_history(history),
-            Self::Gemini(_) => super::history_projection::validate_source(history),
+            Self::Gemini(_) | Self::Anthropic(_) => {
+                super::history_projection::validate_source(history)
+            }
             Self::Sdk(config) => config
                 .transport
                 .reasoning
@@ -1401,6 +1408,7 @@ impl ProductionModelConfig {
             Self::Sdk(config) => config.transport.model_name(),
             Self::Siwc(config) => config.model_name(),
             Self::Gemini(config) => &config.wire.model_name,
+            Self::Anthropic(config) => config.model_name(),
         }
     }
     pub fn protocol(&self) -> ModelProtocol {
@@ -1409,6 +1417,7 @@ impl ProductionModelConfig {
             Self::Sdk(config) => config.transport.protocol(),
             Self::Siwc(_) => ModelProtocol::Responses,
             Self::Gemini(_) => ModelProtocol::GeminiGenerateContent,
+            Self::Anthropic(_) => ModelProtocol::AnthropicMessages,
         }
     }
 }
@@ -1417,6 +1426,7 @@ pub enum ProductionModel {
     Sdk(SdkModel),
     Siwc(super::SiwcModel),
     Gemini(Result<super::GeminiModel, ModelError>),
+    Anthropic(Result<super::AnthropicModel, ModelError>),
 }
 impl ProductionModel {
     pub fn new(config: ProductionModelConfig) -> Self {
@@ -1449,6 +1459,9 @@ impl ProductionModel {
             )),
             ProductionModelConfig::Siwc(config) => Self::Siwc(super::SiwcModel::new(config)),
             ProductionModelConfig::Gemini(config) => Self::Gemini(config.connect()),
+            ProductionModelConfig::Anthropic(config) => {
+                Self::Anthropic(super::AnthropicModel::new(config))
+            }
         }
     }
 }
@@ -1465,6 +1478,7 @@ impl Model for ProductionModel {
             Self::Custom(model) => model.project_rule_projection_scope(),
             Self::Siwc(model) => model.project_rule_projection_scope(),
             Self::Gemini(model) => model.as_ref().ok()?.project_rule_projection_scope(),
+            Self::Anthropic(model) => model.as_ref().ok()?.project_rule_projection_scope(),
             Self::Sdk(model) => {
                 let backend = format!("sdk:{}", model.provider.canonical_backend());
                 Some(super::hash_project_rule_route(
@@ -1484,7 +1498,8 @@ impl Model for ProductionModel {
             Self::Custom(model) => model.capabilities(),
             Self::Siwc(model) => model.capabilities(),
             Self::Gemini(Ok(model)) => model.capabilities(),
-            Self::Gemini(Err(_)) => super::ModelCapabilities::default(),
+            Self::Anthropic(Ok(model)) => model.capabilities(),
+            Self::Gemini(Err(_)) | Self::Anthropic(Err(_)) => super::ModelCapabilities::default(),
         }
     }
 
@@ -1517,11 +1532,12 @@ impl Model for ProductionModel {
             Self::Sdk(model) => model.sample_observed(request, observer).await,
             Self::Siwc(model) => model.sample_observed(request, observer).await,
             Self::Gemini(Ok(model)) => model.sample_observed(request, observer).await,
-            Self::Gemini(Err(error)) => Err(error.clone()),
+            Self::Anthropic(Ok(model)) => model.sample_observed(request, observer).await,
+            Self::Gemini(Err(error)) | Self::Anthropic(Err(error)) => Err(error.clone()),
         }
     }
     fn supports_new_context_compaction(&self) -> bool {
-        !matches!(self, Self::Gemini(_))
+        !matches!(self, Self::Gemini(_) | Self::Anthropic(_))
     }
     async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
         self.sample_with_usage(request)
@@ -1543,13 +1559,15 @@ impl Model for ProductionModel {
             Self::Sdk(model) => model.sample_with_usage(request).await,
             Self::Siwc(model) => model.sample_with_usage(request).await,
             Self::Gemini(Ok(model)) => model.sample_with_usage(request).await,
-            Self::Gemini(Err(error)) => Err(error.clone()),
+            Self::Anthropic(Ok(model)) => model.sample_with_usage(request).await,
+            Self::Gemini(Err(error)) | Self::Anthropic(Err(error)) => Err(error.clone()),
         }
     }
     fn estimate_request_tokens(&self, request: &ModelRequest) -> Option<u64> {
         match self {
             Self::Siwc(model) => model.estimate_request_tokens(request),
             Self::Gemini(model) => model.as_ref().ok()?.estimate_request_tokens(request),
+            Self::Anthropic(model) => model.as_ref().ok()?.estimate_request_tokens(request),
             Self::Custom(model) => model.estimate_request_tokens(request),
             Self::Sdk(model) => {
                 super::sdk_stream::estimate_request_tokens(request, &model.config, model.provider)
@@ -1709,7 +1727,9 @@ impl SdkModel {
                 )
                 .await
             }
-            ModelProtocol::GeminiGenerateContent => unreachable!("SDK protocol validated"),
+            ModelProtocol::GeminiGenerateContent | ModelProtocol::AnthropicMessages => {
+                unreachable!("SDK protocol validated")
+            }
         }
     }
 }

@@ -1995,6 +1995,7 @@ mod tests {
                         text: None,
                         responses: None,
                         gemini: None,
+                        anthropic: None,
                         process_messages: Vec::new(),
                     },
                 ))

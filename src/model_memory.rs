@@ -226,11 +226,7 @@ impl ModelMemory {
             scope,
             model.profile_name,
             model.model,
-            match protocol {
-                clew::ModelProtocol::ChatCompletions => "chat_completions",
-                clew::ModelProtocol::Responses => "responses",
-                clew::ModelProtocol::GeminiGenerateContent => "gemini_generate_content",
-            },
+            protocol.as_str(),
             service.reasoning,
             configured_policy
         ]);

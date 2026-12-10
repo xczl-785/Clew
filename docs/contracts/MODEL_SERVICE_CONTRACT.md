@@ -127,6 +127,13 @@ Kimi/MiniMax使用已文档化的动态目录；GLM官方标准地址采用三�
 - 本机loopback服务请求不被系统云代理转发；云服务保留正常代理环境行为。
 - 连接与读取空闲超时由适配层执行，请求总期限、重试和取消仍由Agent执行。终止等待不等于服务或底层工具立即停止。
 
+## Anthropic Messages 协议（Rust 运行时）
+
+- 原生 `anthropic_messages` 与 Responses、Chat、Gemini 并列，默认只在 Rust 库中可实例化。此阶段没有新增可保存的 Provider/Profile、Custom 下拉选项、Desktop/TUI 或子 Agent 选择入口。沿原工具授权与撤回拦截，只发送当前顶层完整声明；不使用 `additional_tools`、`call_mcp_tool`、服务端工具或第三方中转。
+- [原生 Messages](https://platform.claude.com/docs/en/api/messages/create) 固定 API 版本 `2026-10-21`，由专用适配器发送单个鉴权头。正常/失败/截断/Stop 都不提前接纳流内工具；读取结构化限流与硬用量上限，不透传上游正文。缓存断点是可选、显式系统前缀标记，实际用量计入缓存读写，不以发出标记证明命中。
+- 用户图与成功工具回图各自需要该模型/路线的确切能力。工具图进入已有 ToolResult 的内容，不变成用户附件；使用 Clew 较小的图像与请求预算，不扩大图片持久化。未知禁止，没有替用户推断模型能力。
+- 同路线且重建出的系统、工具和历史前缀一致时，原样保序回放已采信的签名及封存思考；否则保公开内容和合法调用/结果，不重放失效签名。压缩使用现有本地摘要与恢复，不改旧日志或将摘要作为授权。同一已结束 Turn 可按该协议冷开；旧版二进制不能读取含新增原生字段的日志。
+
 ## Google Gemini 接入
 
 - `gemini_developer` 是独立固定接入，使用官方 Gemini Developer API 与原生 `gemini_generate_content`，不通过 Custom 或其他 SDK 地址发送 Key。Key 使用既有受保护凭据或明确的环境来源；不把地址和协议留给表单覆盖。

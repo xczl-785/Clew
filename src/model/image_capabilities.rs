@@ -91,6 +91,9 @@ impl ImageCapabilities {
         formats: ImageInputFormats,
         tool_transport: bool,
     ) -> Self {
+        if protocol == ModelProtocol::AnthropicMessages {
+            return Self::default(); // Native Messages binds the roles in its own configuration.
+        }
         let roles = super::ModelCapabilities::resolve(
             protocol,
             super::capabilities::CapabilityEvidence {

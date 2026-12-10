@@ -76,11 +76,8 @@ fn request_body_with_images(
     include_mcp_images: bool,
     include_user_images: bool,
 ) -> Result<Value, ModelError> {
-    if config.protocol == ModelProtocol::GeminiGenerateContent {
-        return Err(ModelError::new(
-            ModelErrorKind::RequestRejected,
-            "Gemini requires its dedicated transport",
-        ));
+    if let Some(message) = config.protocol.dedicated_adapter_error() {
+        return Err(ModelError::new(ModelErrorKind::RequestRejected, message));
     }
     let name = genai::ModelName::from(config.model_name.as_str());
     let (_, name) = name.namespace_and_name();
@@ -109,7 +106,9 @@ fn request_body_with_images(
             include_mcp_images,
             include_user_images,
         )?,
-        ModelProtocol::GeminiGenerateContent => unreachable!("checked transport"),
+        ModelProtocol::GeminiGenerateContent | ModelProtocol::AnthropicMessages => {
+            unreachable!("checked transport")
+        }
     };
     match config.protocol {
         ModelProtocol::ChatCompletions => {
@@ -161,7 +160,9 @@ fn request_body_with_images(
                 }
             }
         }
-        ModelProtocol::GeminiGenerateContent => unreachable!("checked transport"),
+        ModelProtocol::GeminiGenerateContent | ModelProtocol::AnthropicMessages => {
+            unreachable!("checked transport")
+        }
     }
     Ok(body)
 }

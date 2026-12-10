@@ -2857,6 +2857,7 @@ mod tests {
             text: None,
             responses: None,
             gemini: None,
+            anthropic: None,
             process_messages: Vec::new(),
         };
         let store = failing_thread_store(100);
@@ -3043,6 +3044,7 @@ mod tests {
             text: None,
             responses: None,
             gemini: None,
+            anthropic: None,
             process_messages: Vec::new(),
         });
         let mut agent = Agent::with_tool_executor(
