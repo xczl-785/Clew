@@ -1,3 +1,5 @@
+import { PeerWorkspaceApproval } from "./PeerWorkspaceApproval.tsx";
+import { canClaimPeerThread } from "./peer-thread-admission.ts";
 import { commandHistory } from "./command-activity";
 import { ForkDialog } from "./ConversationFork";
 import {
@@ -339,6 +341,9 @@ function Conversation({
   backgroundBrowserActivity,
   openWorkspace,
   openTurnReview,
+  openPeerThread,
+  peerInbox = [],
+  peerInboxHasMore = false,
   workspaceExpanded,
   drawerOpen,
   openUsage,
@@ -417,6 +422,9 @@ function Conversation({
   backgroundBrowserActivity?: React.ReactNode;
   openWorkspace: () => void;
   openTurnReview?: (report: TurnReview) => void;
+  openPeerThread?: (thread: string, workspace: string) => void;
+  peerInbox?: Item[];
+  peerInboxHasMore?: boolean;
   workspaceExpanded: boolean;
   drawerOpen: boolean;
   openUsage: () => void;
@@ -529,15 +537,16 @@ function Conversation({
     ],
     [history, currentRows],
   );
-  const state = s.asks.length
-    ? "approval"
-    : s.status === "closed"
-      ? "closed"
-      : running
-        ? "busy"
-        : s.outcome === "本轮失败"
-          ? "failed"
-          : "normal";
+  const state =
+    s.asks.length || s.peerWorkspaceApprovals?.length
+      ? "approval"
+      : s.status === "closed"
+        ? "closed"
+        : running
+          ? "busy"
+          : s.outcome === "本轮失败"
+            ? "failed"
+            : "normal";
   const activePhase = lockedHistory ? null : runtimeStatusLabel(s, translate);
   const permissionThread = v?.tid || s.thread || undefined;
   const permissionSession = hasOwner ? v?.sid : undefined;
@@ -762,12 +771,25 @@ function Conversation({
               }
             />
           )}
+        {m.peerTarget && openPeerThread && (
+          <button
+            type="button"
+            className="link"
+            data-testid="peer-target-open"
+            onClick={() =>
+              openPeerThread(m.peerTarget!.threadId, m.peerTarget!.repo)
+            }
+          >
+            {translate("打开目标会话", "Open target thread", "開啟目標對話")}
+          </button>
+        )}
         {(m.pendingSteer || m.text || !m.attachments?.length || canEdit) && (
           <Message
             item={m}
             transcript
             hideElapsed={hideElapsed}
             onTurnReview={openTurnReview}
+            onPeerThreadOpen={openPeerThread}
             actions={
               canEdit ? (
                 <button
@@ -1205,6 +1227,28 @@ function Conversation({
                   {historyBusy ? "正在读取…" : "查看更早的记录"}
                 </button>
               )}
+              {peerInboxHasMore && (
+                <p className="fact">
+                  {translate(
+                    "仅显示最近 12 条协作留言；较早留言仍保留。",
+                    "Showing the latest 12 collaboration messages; older messages remain retained.",
+                    "僅顯示最近 12 則協作留言；較早留言仍保留。",
+                  )}
+                </p>
+              )}
+              {peerInbox
+                .filter(
+                  (item) =>
+                    !history.some((existing) => existing.id === item.id) &&
+                    !currentRows.some((existing) => existing.id === item.id),
+                )
+                .map((item) => (
+                  <Message
+                    key={item.id}
+                    item={item}
+                    onPeerThreadOpen={openPeerThread}
+                  />
+                ))}
               <ActivityRows
                 items={activityItems}
                 first={baseFirst}
@@ -1591,6 +1635,16 @@ function Conversation({
                     )}
                   </div>
                 )}
+                {s.peerWorkspaceApprovals?.map((request) => (
+                  <PeerWorkspaceApproval
+                    key={request.requestId}
+                    request={request}
+                    decide={async (id, approve) => {
+                      if (!v?.sid) throw Error("session_not_active");
+                      await api.approvePeerWorkspace(v.sid, id, approve);
+                    }}
+                  />
+                ))}
                 {s.asks.map((a) => (
                   <Ask
                     key={a.request_id}
@@ -2101,6 +2155,21 @@ function App() {
       .then(applyLanguage)
       .catch(() => {});
   }, []);
+  const [passiveInbox, setPassiveInbox] = useState<{
+    key: string;
+    items: Item[];
+    hasMore?: boolean;
+  }>({ key: "", items: [] });
+  const [passiveRevision, setPassiveRevision] = useState(0);
+  const selectedPeerTarget = useRef<{ thread: string; repo: string } | null>(
+    null,
+  );
+  const peerOwnerConnections = useRef(
+    new Map<string, { projectId: string; threadId: string }>(),
+  );
+  const [peerThreadSaving, setPeerThreadSaving] = useState(false);
+  const [peerThreadProblem, setPeerThreadProblem] = useState("");
+  const peerThreadWriting = useRef(false);
   const [ui, setUi] = useState<ShellUI>({ drafts: {}, theme: "system" }),
     uiLoaded = useRef(false),
     uiCurrent = useRef(ui),
@@ -2390,6 +2459,33 @@ function App() {
     (!visibleView?.archiveState || visibleView.archiveState === "active") &&
     skillDraftIdle();
   const selectedThreadId = v?.tid || (v?.sid && live(v.sid).thread) || "";
+  selectedPeerTarget.current =
+    p && selectedThreadId ? { thread: selectedThreadId, repo: p.path } : null;
+  useEffect(() => {
+    let cancelled = false;
+    setPassiveInbox({ key: "", items: [] });
+    if (ui.peerThreads && p && selectedThreadId && api.peerInbox) {
+      const key = byThread(p.id, selectedThreadId);
+      void api
+        .peerInbox(p.id, selectedThreadId)
+        .then((reply) => {
+          if (!cancelled)
+            setPassiveInbox({
+              key,
+              hasMore: reply.hasMore,
+              items: reply.items.map((item) => ({
+                ...item,
+                kind: "peer_thread",
+                passive: true,
+              })),
+            });
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [p?.id, selectedThreadId, ui.peerThreads, passiveRevision]);
   const pendingSentEdit = (projectId: string, threadId: string) =>
     uiCurrent.current.pendingSentEdits?.find(
       (record) =>
@@ -2960,10 +3056,37 @@ function App() {
         if (
           f.kind === "event" &&
           (f.event.type === "command_activity" ||
-            f.event.type === "collaboration_result_offer") &&
+            f.event.type === "collaboration_result_offer" ||
+            f.event.type === "peer_thread_offer") &&
           f.seq > prev
         )
           queueMicrotask(() => resumeIdleFollowup.current(id));
+        if (
+          f.kind === "event" &&
+          f.seq > prev &&
+          (f.event.type === "peer_thread_dispatched" ||
+            f.event.type === "peer_thread_offer" ||
+            (f.event.type === "turn_result" && next.peerThreadOwner))
+        ) {
+          void discoverProjects(true, false).then(() => {
+            const target = next.peerThreadOwner?.projectId;
+            if (target) refreshProject(target, true);
+            else void synchronizeCatalog.current();
+          });
+        }
+        if (f.kind === "disconnected") peerOwnerConnections.current.delete(id);
+        if (f.kind === "event" && f.seq > prev) {
+          if (next.peerThreadOwner)
+            peerOwnerConnections.current.set(id, next.peerThreadOwner);
+          const selected = selectedPeerTarget.current;
+          if (
+            f.event.type === "peer_thread_passive" &&
+            selected &&
+            f.event.target_thread_id === selected.thread &&
+            f.event.target_repo === selected.repo
+          )
+            setPassiveRevision((n) => n + 1);
+        }
         const action = dispatchPolicy(f, prev);
         if (action !== "none")
           onTerminal.current(
@@ -3329,6 +3452,29 @@ function App() {
       if (seq === settingReq.current) setSettingsBusy(false);
     }
   };
+  const changePeerThreads = async (enabled: boolean) => {
+    if (!uiLoaded.current || peerThreadWriting.current) return;
+    peerThreadWriting.current = true;
+    setPeerThreadSaving(true);
+    setPeerThreadProblem("");
+    try {
+      await api.setPeerThreads(enabled);
+      const next = { ...uiCurrent.current, peerThreads: enabled };
+      uiCurrent.current = next;
+      setUi(next);
+    } catch {
+      setPeerThreadProblem(
+        translate(
+          "未能保存或同步跨会话设置，请重试。",
+          "Could not save or synchronize cross-thread settings. Retry.",
+          "未能儲存或同步跨對話設定，請重試。",
+        ),
+      );
+    } finally {
+      peerThreadWriting.current = false;
+      setPeerThreadSaving(false);
+    }
+  };
   const changeBackgroundNotifications = async (enabled: boolean) => {
     if (!uiLoaded.current || notificationWriteInFlight.current) return;
     notificationWriteInFlight.current = true;
@@ -3384,6 +3530,28 @@ function App() {
       else fail(apiError(e));
     } finally {
       adding(false);
+    }
+  };
+  const openPeerThread = async (thread: string, workspace: string) => {
+    try {
+      const target = await api.peerThreadTarget(thread, workspace);
+      removedProjects.current.delete(target.project.id);
+      setProjects((ps) =>
+        ps.some((p) => p.id === target.project.id)
+          ? ps
+          : [...ps, target.project],
+      );
+      if (await openHistorical(target.project, target.threadId, "")) {
+        if (target.session)
+          patchView(byThread(target.project.id, target.threadId), (v) => ({
+            ...v,
+            sid: target.session!.id,
+            workingModel: v.sid===target.session!.id?v.workingModel:target.session!.workingModel,
+            writerConflict:false,
+          }));
+      }
+    } catch (error) {
+      fail(apiError(error));
     }
   };
   const openHistorical = async (
@@ -4183,31 +4351,41 @@ function App() {
     const owner = Object.values(viewRefs.current).find(
       (view) => view.sid === sid,
     );
-    const key = owner && sourceDraftKey({ ...owner, sid });
+    const projectId = owner?.pid ?? state.peerThreadOwner?.projectId;
+    const key = owner
+      ? sourceDraftKey({ ...owner, sid })
+      : state.peerThreadOwner
+        ? byThread(
+            state.peerThreadOwner.projectId,
+            state.peerThreadOwner.threadId,
+          )
+        : undefined;
+    const peerOffer = state.peerThreadOffer;
     const commandOffer =
       state.commandResumeReady && state.observedModel
         ? {
             session: state.observedModel.session,
             keys: Object.entries(state.commandActivities)
-              .filter(([key, c]) =>
-                c.session === state.observedModel?.session &&
-                c.resources_reclaimed &&
-                c.continuation === "resume" &&
-                !commandOffersHandled.current.has(key),
+              .filter(
+                ([key, c]) =>
+                  c.session === state.observedModel?.session &&
+                  c.resources_reclaimed &&
+                  c.continuation === "resume" &&
+                  !commandOffersHandled.current.has(key),
               )
               .map(([key]) => key),
           }
         : undefined;
     const resultOffer = state.collaborationResultOffer;
     if (
-      !owner ||
+      !projectId ||
       state.status !== "idle" ||
       state.stopping ||
       commandClaims.current.has(sid) ||
       queueLocks.current.has(sid) ||
       inputDelivery.isWaiting(sid) ||
       cancelRequested.current.has(sid) ||
-      pendingSentEdit(owner.pid, state.thread) ||
+      pendingSentEdit(projectId, state.thread) ||
       (key &&
         (queueFor(key).length > 0 || uiCurrent.current.queuedSteers?.[key])) ||
       Object.values(uiCurrent.current.pendingInputs ?? {}).some((items) =>
@@ -4218,12 +4396,36 @@ function App() {
 
     // The GUI coordinates dispatch with its locally persisted FIFO. The Rust
     // writer rechecks the exact offer before it can start a background turn.
+    const peerAdmitted =
+      peerOffer &&
+      canClaimPeerThread({
+        idle: state.status === "idle",
+        stopping: state.stopping,
+        claiming: commandClaims.current.has(sid) || queueLocks.current.has(sid),
+        queued:
+          !!key &&
+          (queueFor(key).length > 0 || !!uiCurrent.current.queuedSteers?.[key]),
+        unknownInput:
+          inputDelivery.isWaiting(sid) ||
+          !!(key && uiCurrent.current.pendingInputs?.[key]?.length),
+        editing: !!pendingSentEdit(projectId, state.thread),
+        cancelRequested: cancelRequested.current.has(sid),
+        approval:
+          state.asks.length > 0 || !!state.peerWorkspaceApprovals?.length,
+      });
     const claimedCommand = commandOffer?.keys.length ? commandOffer : undefined;
     const claim = claimedCommand
       ? () => api.resumeCommandCompletion(sid, claimedCommand.session)
       : resultOffer
-        ? () => api.resumeCollaborationResult(sid, resultOffer.session, resultOffer.resultId)
-        : undefined;
+        ? () =>
+            api.resumeCollaborationResult(
+              sid,
+              resultOffer.session,
+              resultOffer.resultId,
+            )
+        : peerAdmitted
+          ? () => api.claimPeerThread(sid, peerOffer)
+          : undefined;
     if (!claim) return;
     commandClaims.current.add(sid);
     void claim()
@@ -4231,17 +4433,36 @@ function App() {
         // A busy/stale reply did not consume anything. A later terminal or
         // newer offer can re-run admission, not a tight client retry loop.
         const current = live(sid);
-        if (!claimedCommand && receipt.accepted && current.collaborationResultOffer === resultOffer)
+        if (
+          !claimedCommand &&
+          resultOffer &&
+          receipt.accepted &&
+          current.collaborationResultOffer === resultOffer
+        )
           put(sid, { ...current, collaborationResultOffer: undefined });
+        else if (
+          !claimedCommand &&
+          !resultOffer &&
+          receipt.accepted &&
+          current.peerThreadOffer === peerOffer
+        )
+          put(sid, { ...current, peerThreadOffer: undefined });
       })
       .catch((error) => {
         if (live(sid).status !== "closed") fail(apiError(error));
       })
       .finally(() => {
-        claimedCommand?.keys.forEach((key) => commandOffersHandled.current.add(key));
+        claimedCommand?.keys.forEach((key) =>
+          commandOffersHandled.current.add(key),
+        );
         commandClaims.current.delete(sid);
         const newer = live(sid).collaborationResultOffer;
-        if (claimedCommand || (newer && newer !== resultOffer))
+        const newerPeer = live(sid).peerThreadOffer;
+        if (
+          claimedCommand ||
+          (newer && newer !== resultOffer) ||
+          (newerPeer && (newerPeer !== peerOffer || !!resultOffer))
+        )
           queueMicrotask(() => resumeIdleFollowup.current(sid));
       });
   };
@@ -4955,7 +5176,12 @@ function App() {
           key: byThread(proj.id, t.id),
           id: t.id,
           title: t.title || t.id,
-          live: undefined,
+          live: [...peerOwnerConnections.current].find(
+            ([sid, owner]) =>
+              owner.projectId === proj.id &&
+              owner.threadId === t.id &&
+              live(sid).status !== "closed",
+          )?.[0],
         })),
     ]
       .map((row) => {
@@ -4969,12 +5195,13 @@ function App() {
       .sort((a, b) => Number(b.favorite) - Number(a.favorite));
   };
   const goRow = (proj: Project, row: ReturnType<typeof sideRows>[number]) => {
-    if (row.live) {
+    if (row.live && viewRefs.current[row.key]) {
       setPid(proj.id);
       selectView(proj.id, row.key);
       dialog("");
       if (window.innerWidth <= 750) openNav(false);
-    } else void openHistorical(proj, row.id, row.title);
+    } else if (row.live) void openPeerThread(row.id, proj.path);
+    else void openHistorical(proj, row.id, row.title);
   };
   useEffect(() => {
     if (
@@ -5185,12 +5412,15 @@ function App() {
                           v?.pid === pr.id &&
                           (v?.tid === r.id ||
                             (!!v?.sid && live(v.sid).thread === r.id))),
-                      activity: state?.asks.length
-                        ? "approval"
-                        : state?.status === "running" ||
-                            state?.status === "finishing"
-                          ? "busy"
-                          : undefined,
+                      activity:
+                        state &&
+                        (state.asks.length ||
+                          state.peerWorkspaceApprovals?.length)
+                          ? "approval"
+                          : state?.status === "running" ||
+                              state?.status === "finishing"
+                            ? "busy"
+                            : undefined,
                     };
                   },
                 ),
@@ -5270,6 +5500,20 @@ function App() {
           controlSurface === "conversation" ? controlBar : undefined
         }
         openWorkspace={revealWorkspace}
+        openPeerThread={(thread, workspace) =>
+          void openPeerThread(thread, workspace)
+        }
+        peerInboxHasMore={
+          !!visibleView &&
+          passiveInbox.key === byThread(visibleView.pid, visibleThreadId) &&
+          passiveInbox.hasMore
+        }
+        peerInbox={
+          visibleView &&
+          passiveInbox.key === byThread(visibleView.pid, visibleThreadId)
+            ? passiveInbox.items
+            : []
+        }
         openTurnReview={
           workspaceScope
             ? (report) => {
@@ -5874,6 +6118,14 @@ function App() {
               notificationProblem ||
               (uiLoaded.current ? "" : "无法读取本机通知设置。"),
             change: (enabled) => void changeBackgroundNotifications(enabled),
+          }}
+          peerThreads={{
+            enabled: ui.peerThreads === true,
+            available:
+              uiLoaded.current && typeof api.setPeerThreads === "function",
+            saving: peerThreadSaving,
+            problem: peerThreadProblem,
+            change: (enabled) => void changePeerThreads(enabled),
           }}
           archiveContent={
             <SettingsArchives

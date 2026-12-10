@@ -28,6 +28,12 @@ export type Item = {
   inputIdentity?: { inputId: string; sessionId: string; turnId: number };
   answerIdentity?: { sessionId: string; turnId: number; stepId: number };
   feedback?: Entry["feedback"];
+  source_thread_id?: string;
+  source_title?: string;
+  source_workspace?: string;
+  is_result?: boolean;
+  passive?: boolean;
+  peerTarget?: { threadId: string; repo: string };
   detail?: string;
   error?: boolean;
   activity?: ToolActivity;
@@ -82,6 +88,10 @@ export type Live = {
   commandActivities: Record<string, CommandActivity>;
   commandResumeReady: boolean;
   collaborationResultOffer?: { session: string; resultId: string };
+  peerThreadOwner?: { projectId: string; threadId: string };
+  peerThreadOffer?: string;
+  peerTargets?: Record<string, { threadId: string; repo: string }>;
+  peerWorkspaceApprovals?: { requestId: string; repo: string }[];
   steerPlacements: SteerPlacement[];
   preview: string;
   process: string;
@@ -400,6 +410,8 @@ export function fromWire(s: Live, input: unknown): Live {
       status: "closed",
       commandResumeReady: false,
       collaborationResultOffer: undefined,
+      peerThreadOffer: undefined,
+      peerWorkspaceApprovals: [],
       messages: disconnectedCommands(s.messages),
       commandActivities: Object.fromEntries(
         Object.entries(s.commandActivities).map(([k, c]) => [
@@ -534,12 +546,99 @@ export function fromWire(s: Live, input: unknown): Live {
     ],
   });
   switch (t) {
+    case "peer_workspace_approval": {
+      const requestId = txt(e.request_id),
+        repo = txt(e.repo);
+      if (!seq || !requestId || !repo) return next;
+      return {
+        ...next,
+        peerWorkspaceApprovals: [
+          ...(next.peerWorkspaceApprovals ?? []).filter(
+            (a) => a.requestId !== requestId,
+          ),
+          { requestId, repo },
+        ],
+      };
+    }
+    case "peer_workspace_approval_closed":
+      return {
+        ...next,
+        peerWorkspaceApprovals: next.peerWorkspaceApprovals?.filter(
+          (a) => a.requestId !== e.request_id,
+        ),
+      };
+    case "peer_thread_dispatched": {
+      const target = txt(e.target_thread_id),
+        repo = txt(e.target_repo),
+        call = txt(e.call_id);
+      if (!seq || !target || !repo || !call) return next;
+      const key = "tool:" + turn + ":" + e.step + ":" + call;
+      const peerTarget = { threadId: target, repo };
+      return {
+        ...next,
+        peerTargets: {
+          ...next.peerTargets,
+          [JSON.stringify([e.session, turn, e.step, call])]: peerTarget,
+        },
+        messages: next.messages.map((m) =>
+          m.id === key ? { ...m, peerTarget } : m,
+        ),
+      };
+    }
+    case "peer_thread_message": {
+      const dispatch = txt(e.id),
+        source = txt(e.source_thread_id),
+        workspace = txt(e.source_workspace);
+      if (
+        !seq ||
+        !dispatch ||
+        !source ||
+        !workspace ||
+        typeof e.text !== "string"
+      )
+        return next;
+      if (next.messages.some((row) => row.id === "peer:" + dispatch))
+        return next;
+      return append({
+        id: "peer:" + dispatch,
+        kind: "peer_thread",
+        text: e.text,
+        source_thread_id: source,
+        source_title: txt(e.source_title),
+        source_workspace: workspace,
+        is_result: e.is_result === true,
+      });
+    }
+    case "peer_thread_offer": {
+      const projectId = txt(e.project_id),
+        threadId = txt(e.thread);
+      if (!seq || !projectId || !threadId) return next;
+      if (e.dispatch_id === null)
+        return {
+          ...next,
+          peerThreadOwner: { projectId, threadId },
+          peerThreadOffer: undefined,
+        };
+      const dispatch = txt(e.dispatch_id);
+      if (!dispatch || dispatch.length > 256) return next;
+      return {
+        ...next,
+        peerThreadOwner: { projectId, threadId },
+        peerThreadOffer: dispatch,
+      };
+    }
     case "collaboration_result_offer": {
       if (!seq) return next;
       if (e.result_id === null && e.session === null)
         return { ...next, collaborationResultOffer: undefined };
-      const session = txt(e.session), resultId = txt(e.result_id);
-      if (!session || session.length > 256 || !resultId || resultId.length > 256)
+      const session = txt(e.session),
+        resultId = txt(e.result_id);
+      if (
+        !session ||
+        session.length > 256 ||
+        !resultId ||
+        resultId.length > 256
+      )
         return next;
       return { ...next, collaborationResultOffer: { session, resultId } };
     }
@@ -830,6 +929,10 @@ export function fromWire(s: Live, input: unknown): Live {
           id: "tool:" + turn + ":" + e.step + ":" + e.call,
           kind: "tool",
           text: txt(e.tool) || "工具调用",
+          peerTarget:
+            next.peerTargets?.[
+              JSON.stringify([e.session, turn, e.step, String(e.call)])
+            ],
           activity: {
             state: "queued",
             arguments: txt(e.arguments),

@@ -228,9 +228,7 @@ fn one_checkpoint_atomically_rebuilds_summary_skills_world_state_and_pending_inp
     assert!(matches!(entries[0], HistoryEntry::CompactionSummary(_)));
     assert!(matches!(entries[1], HistoryEntry::SkillUsageManifest(_)));
     assert!(matches!(entries[2], HistoryEntry::WorldState(_)));
-    assert!(
-        matches!(&entries[3], HistoryEntry::UserMessage(text) if text == &message.model_content())
-    );
+    assert!(matches!(&entries[3], HistoryEntry::Collaboration(actual) if actual == &message));
     let lines = fs::read_to_string(&path).unwrap();
     assert_eq!(
         lines.lines().count(),

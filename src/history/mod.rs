@@ -427,6 +427,8 @@ pub enum HistoryEntry {
     CompactionSummary(String),
     CommandCompletions(Vec<crate::command_activity::CommandActivity>),
     UserMessage(String),
+    Collaboration(crate::collaboration_input::CollaborationMessage),
+    PeerThread(crate::collaboration_input::PeerThreadInput),
     UserMessageWithImages {
         content: String,
         attachments: Vec<crate::user_image::ImageAttachmentRef>,
@@ -479,6 +481,20 @@ impl InMemoryHistory {
 
     pub(crate) fn has_pending_calls(&self) -> bool {
         self.output_recorded.values().any(|recorded| !recorded)
+    }
+
+    pub(crate) fn append_collaboration(
+        &mut self,
+        message: crate::collaboration_input::CollaborationMessage,
+    ) {
+        self.entries.push(HistoryEntry::Collaboration(message));
+    }
+
+    pub(crate) fn append_peer_thread(
+        &mut self,
+        input: crate::collaboration_input::PeerThreadInput,
+    ) {
+        self.entries.push(HistoryEntry::PeerThread(input));
     }
 
     pub(crate) fn append_command_completions(

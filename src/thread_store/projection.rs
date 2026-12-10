@@ -245,7 +245,7 @@ fn project_history(
                     if !message.is_valid() || !ids.insert(&message.id) {
                         return Err(ThreadStoreError::InvalidRecord);
                     }
-                    history.append_user_message(message.model_content());
+                    history.append_collaboration(message.clone());
                     occurrences.push(collaboration_source(&records[..index], message));
                 }
                 pre_sampling = false;
@@ -302,7 +302,7 @@ fn project_history(
                     history.append_world_state(state.full_update());
                 }
                 for message in pending_collaboration {
-                    history.append_user_message(message.model_content());
+                    history.append_collaboration(message.clone());
                 }
                 for input in preserved_images {
                     history.append_user_message_with_images(
@@ -415,7 +415,7 @@ fn project_history(
                         if !message.is_valid() || !ids.insert(&message.id) {
                             return Err(ThreadStoreError::InvalidRecord);
                         }
-                        history.append_user_message(message.model_content());
+                        history.append_collaboration(message.clone());
                     }
                 }
                 occurrences = vec![None; history.entries().len()];
@@ -452,6 +452,19 @@ fn project_history(
                         &record.thread_id,
                         record.session_id.as_deref(),
                     )
+                {
+                    return Err(ThreadStoreError::InvalidRecord);
+                }
+                pending.push(record.clone());
+            }
+            ThreadEvent::PeerThreadMessage { input, .. } => {
+                ensure_active_scope(record, active_turn.as_ref())?;
+                if !pre_sampling
+                    || origin.is_some()
+                    || record.step_id.is_some()
+                    || !input.is_valid()
+                    || input.source_thread_id() == record.thread_id
+                    || !pending.is_empty()
                 {
                     return Err(ThreadStoreError::InvalidRecord);
                 }
@@ -620,6 +633,9 @@ pub(super) fn project_display_details(
             }
             ThreadEvent::CollaborationMessage { message } => {
                 entries.push(ThreadDisplayEntry::CollaborationMessage(message.clone()))
+            }
+            ThreadEvent::PeerThreadMessage { input, .. } => {
+                entries.push(ThreadDisplayEntry::PeerThreadMessage(input.clone()))
             }
             ThreadEvent::CommandActivity { activity } => {
                 entries.push(ThreadDisplayEntry::CommandActivity(activity.clone()));
@@ -902,6 +918,8 @@ pub(crate) fn append_retained_inputs(history: &mut InMemoryHistory, retained: Ve
             } => {
                 history.append_user_message_with_images(content, attachments);
             }
+            HistoryEntry::Collaboration(message) => history.append_collaboration(message),
+            HistoryEntry::PeerThread(input) => history.append_peer_thread(input),
             HistoryEntry::SkillContext(context) => history.append_skill_context(context),
             HistoryEntry::CommandCompletions(commands) => {
                 history.append_command_completions(commands)
@@ -935,7 +953,10 @@ fn replay_turn(
                 history.append_user_message_with_images(content.clone(), image_attachments.clone());
             }
             ThreadEvent::CollaborationMessage { message } => {
-                history.append_user_message(message.model_content())
+                history.append_collaboration(message.clone())
+            }
+            ThreadEvent::PeerThreadMessage { input, .. } => {
+                history.append_peer_thread(input.clone())
             }
             ThreadEvent::CommandCompletions { commands } => {
                 history.append_command_completions(commands.clone())
@@ -1100,6 +1121,7 @@ fn replay_turn(
                 | ThreadEvent::SkillUserMessageSubmitted { .. }
                 | ThreadEvent::ImageUserMessageSubmitted { .. }
                 | ThreadEvent::CollaborationMessage { .. }
+                | ThreadEvent::PeerThreadMessage { .. }
                 | ThreadEvent::CommandCompletions { .. }
                 | ThreadEvent::FunctionCallBatch { .. }
                 | ThreadEvent::FunctionCallOutput { .. }

@@ -51,6 +51,12 @@ import { checkedWebLink } from "./web-link.ts";
 import { sameProject } from "./identity.ts";
 import { Peer, query, startMcpLogin, startMcpProbe } from "./transport.ts";
 import { DesktopStore } from "./store.ts";
+import {
+  PeerThreadBridge,
+  peerThreadStageAEnabled,
+  registeredPeerTarget,
+  type PeerBinding,
+} from "./peer-thread-bridge.ts";
 import { BackgroundNotifications } from "./background-notifications.ts";
 import { sessionArgs, sessionProfile } from "./session-profile.ts";
 import { readCatalogRevision } from "./catalog-revision.ts";
@@ -114,6 +120,103 @@ const store = new DesktopStore(app.getPath("userData"));
 const sessions = new Map<string, Peer>();
 const sessionProjects = new WeakMap<Peer, string>();
 const sessionThreads = new WeakMap<Peer, string>();
+const peerThreadBindings = new Map<string, PeerBinding>();
+const coldPeerSessions = new Set<string>();
+const adoptPeerSession = new Map<string, (view: unknown) => Promise<Session>>();
+const peerThreadStates = new Map<string, "idle" | "running">();
+const peerWorkspaceApprovals = new Map<
+  string,
+  { peer: Peer; requestId: string; repo: string; source: string }
+>();
+const peerThreadLaunchId = randomUUID();
+let peerThreadRevision = 1;
+let peerThreadPreferenceWriting = false;
+let peerThreadRevoking = false;
+const peerThreadsEnabled = () =>
+  !closing &&
+  !peerThreadRevoking &&
+  (store.ui().peerThreads === true ||
+    peerThreadStageAEnabled(app.isPackaged, process.env));
+const peerThreadRoots = () =>
+  store.registeredProjects().map((p) => ({ project_id: p.id, repo: p.path }));
+const peerThreadBridge = new PeerThreadBridge({
+  enabled: peerThreadsEnabled,
+  target: (repo) => registeredPeerTarget(peerThreadRoots(), repo),
+  find: (thread) =>
+    [...peerThreadBindings.values()].find((b) => b.threadId === thread),
+  open: async (target, thread) => {
+    store.registered(target.project_id);
+    store.discover(target.repo);
+    const shown = store
+      .projects()
+      .find((p) => sameProject(p.path, target.repo));
+    if (!shown) throw Error("target_unavailable");
+    const opened = await openBoundSession(
+      shown,
+      thread,
+      undefined,
+      undefined,
+      undefined,
+      true,
+      target.project_id,
+    );
+    const binding = peerThreadBindings.get(opened.id);
+    if (!binding) throw Error("target_unavailable");
+    return binding;
+  },
+  valid: (binding) =>
+    peerThreadBindings.get(binding.id) === binding && sessions.has(binding.id),
+});
+const peerAuthorityOwners = new WeakSet<Peer>();
+let peerRootPublication: Promise<void> = Promise.resolve();
+function syncPeerThreadRoots() {
+  // Serialize updates and each connection: revocation must not contend across
+  // every sidecar's shared journal or cancel unrelated human writers.
+  const update = peerRootPublication
+    .catch(() => {})
+    .then(async () => {
+      const revision = ++peerThreadRevision,
+        roots = peerThreadRoots(),
+        enabled = peerThreadsEnabled();
+      let failed = false;
+      for (const p of [...sessions.values()]) {
+        if (!enabled && !peerAuthorityOwners.has(p)) continue;
+        let mayOwn = peerAuthorityOwners.has(p);
+        try {
+          if (!enabled) {
+            await p.ask({ method: "disable_peer_threads", revision });
+            peerAuthorityOwners.delete(p);
+            mayOwn = false;
+          } else {
+            mayOwn = true; // lost acknowledgement can mean enabled, so revoke on failure.
+            await p.ask({
+              method: "enable_peer_threads",
+              revision,
+              roots,
+              launch_id: peerThreadLaunchId,
+            });
+            peerAuthorityOwners.add(p);
+          }
+        } catch {
+          failed = true;
+          if (mayOwn) {
+            try {
+              await p.ask({
+                method: "disable_peer_threads",
+                revision: ++peerThreadRevision,
+              });
+              peerAuthorityOwners.delete(p);
+            } catch {
+              await p.dispose();
+            } // only this unrevoked writer, never the other sessions.
+          }
+        }
+      }
+      if (failed) throw Error("peer_authority_update_failed");
+    });
+  peerRootPublication = update;
+  return update;
+}
 const browserControlPeers = new WeakSet<Peer>();
 const conversationForkPeers = new WeakSet<Peer>();
 const editSentInputPeers = new WeakSet<Peer>();
@@ -352,21 +455,65 @@ async function openSession(
   ...extra: unknown[]
 ): Promise<Session> {
   if (extra.length) throw Error("invalid_session_request");
-  const p = project(projectKey);
-  const owner = win;
+  return openBoundSession(
+    project(projectKey),
+    thread,
+    requestedProfile,
+    permission,
+    workbenchView,
+  );
+}
+
+async function openBoundSession(
+  p: { id: string; path: string; name: string },
+  thread?: unknown,
+  requestedProfile?: unknown,
+  permission?: DraftPermission,
+  workbenchView?: unknown,
+  background = false,
+  registeredProjectId = p.id,
+): Promise<Session> {
+  if(background && !peerThreadsEnabled()) throw Error("authority_revoked");
+  const owner = background ? undefined : win;
   const document = workbenchDocument;
   const tid = thread === undefined ? undefined : threadId(thread);
   // An open view's position is pinned to this writer at construction.
   // Identity still comes from the actual peer and accepted Rust Start, not
   // this renderer key or a tab selected after opening.
-  const workspaceScope =
-    workbenchView === undefined
-      ? undefined
-      : JSON.stringify([p.id, p.path, text(workbenchView, 1024)]);
+  if (workbenchView !== undefined) text(workbenchView, 1024);
   if (tid && permission !== undefined) throw Error("invalid_session_request");
   const mode =
     permission === undefined ? undefined : validatedDraftPermission(permission);
-  const finishSession = projectSessions.beginSession(p.id);
+  const releaseGroup = projectSessions.beginSession(registeredProjectId);
+  let releaseShown = () => {};
+  try {
+    if (p.id !== registeredProjectId)
+      releaseShown = projectSessions.beginSession(p.id);
+  } catch (error) {
+    releaseGroup();
+    throw error;
+  }
+  const finishSession = () => {
+    releaseShown();
+    releaseGroup();
+  };
+  if (!background && tid) {
+    const existing = [...peerThreadBindings.values()].find(
+      (b) =>
+        b.threadId === tid &&
+        sameProject(b.repo, p.path) &&
+        coldPeerSessions.has(b.id),
+    );
+    if (existing) {
+      finishSession();
+      if (requestedProfile !== undefined)
+        throw Error("peer_thread_running_model_is_fixed");
+      const adopt = adoptPeerSession.get(existing.id);
+      if (!adopt) throw Error("session_unavailable");
+      return adopt(workbenchView);
+    }
+  }
+
   let childOwnsReservation = false;
   const owns = (id: string) => ownsThread(p.path, id);
   try {
@@ -392,6 +539,16 @@ async function openSession(
         unstartedSessions.delete(child);
         if (f.event.type === "turn_started") {
           sessionThreads.set(child, f.event.thread);
+          peerThreadStates.set(id, "running");
+          if (!peerThreadBindings.has(id))
+            peerThreadBindings.set(id, {
+              id,
+              projectId: p.id,
+              registeredProjectId,
+              threadId: f.event.thread,
+              repo: p.path,
+              ask: (command) => child.ask(command),
+            });
           userImageDrafts.bindThread(id, f.event.thread);
         }
       }
@@ -414,6 +571,77 @@ async function openSession(
             }
           }
         }
+      }
+      if (f.kind === "disconnected") peerThreadStates.delete(id);
+      if (f.kind === "event" && f.event.type === "turn_result")
+        peerThreadStates.set(id, "idle");
+      if (f.kind === "event" && f.event.type === "peer_thread_status_query") {
+        if (peerThreadsEnabled())
+          void child
+            .ask({
+              method: "peer_thread_status_reply",
+              request_id: f.event.request_id,
+              states: [...peerThreadBindings.values()].flatMap((b) => {
+                const state = peerThreadStates.get(b.id),
+                  live = sessions.get(b.id);
+                return state && live && !startingSessions.has(live)
+                  ? [{ thread_id: b.threadId, state }]
+                  : [];
+              }),
+            })
+            .catch(() => {});
+        return;
+      }
+      if (f.kind === "event" && f.event.type === "peer_workspace_approval") {
+        if (
+          !peerThreadsEnabled() ||
+          f.event.source_thread_id !== sessionThreads.get(child)
+        )
+          return;
+        peerWorkspaceApprovals.set(id + ":" + f.event.request_id, {
+          peer: child,
+          requestId: String(f.event.request_id),
+          repo: String(f.event.repo),
+          source: String(f.event.source_thread_id),
+        });
+      }
+      if (
+        f.kind === "event" &&
+        f.event.type === "peer_workspace_approval_closed"
+      )
+        peerWorkspaceApprovals.delete(id + ":" + f.event.request_id);
+      if (f.kind === "event" && f.event.type === "peer_thread_wake") {
+        // Only a validated Rust event on this existing connection may request routing.
+        if (peerThreadsEnabled())
+          void peerThreadBridge
+            .wake(child, {
+              dispatch_id: String(f.event.dispatch_id),
+              target_thread_id: String(f.event.target_thread_id),
+              target_repo: String(f.event.target_repo),
+            })
+            .catch(() => {}); // Durable result remains in Rust if this connection disappears.
+        return;
+      }
+      if (f.kind === "event" && f.event.type === "peer_thread_dispatched") {
+        // A display discovery is not persisted registration or authority.
+        if (typeof f.event.target_repo === "string")
+          store.discover(f.event.target_repo);
+      }
+      if (f.kind === "event" && f.event.type === "peer_thread_offer") {
+        const binding = peerThreadBindings.get(id);
+        if (!binding || !peerThreadsEnabled()) return;
+        const dispatch =
+          typeof f.event.dispatch_id === "string" ? f.event.dispatch_id : null;
+        peerThreadBridge.offer(binding, dispatch);
+        // Renderer receives scope from main-owned binding, never from message text.
+        f = {
+          ...f,
+          event: {
+            ...f.event,
+            project_id: binding.projectId,
+            thread: binding.threadId,
+          },
+        };
       }
       if (f.kind === "event" && f.event.type === "desktop_display_request") {
         // Display snapshots are local private payloads. Never copy them into
@@ -451,11 +679,19 @@ async function openSession(
       desktopDisplays.get(id)?.stop();
       desktopDisplays.delete(id);
       if (sessions.get(id) === child) sessions.delete(id);
+      peerThreadBridge.release(id);
+      peerThreadBindings.delete(id);
+      peerThreadStates.delete(id);
+      for (const [key, pending] of peerWorkspaceApprovals)
+        if (pending.peer === child) peerWorkspaceApprovals.delete(key);
+      coldPeerSessions.delete(id);
+      adoptPeerSession.delete(id);
       finishSession();
     });
     childOwnsReservation = true;
     try {
       const h = await child.hello();
+      if(background && !peerThreadsEnabled()) throw Error("authority_revoked");
       if (h.conversationFork) conversationForkPeers.add(child);
       if (h.editSentInput) editSentInputPeers.add(child);
       if (
@@ -463,108 +699,184 @@ async function openSession(
         (tid ?? null) !== h.thread
       )
         throw Error("session_binding_mismatch");
-      if (owner && readyWorkbenchWindow(owner)) {
-        notifications.bind(
-          child,
-          p.id,
-          owner,
-          tid,
-          () =>
-            sessions.get(id) === child &&
-            readyWorkbenchWindow(owner) &&
-            project(p.id).path === p.path,
-        );
+      if (peerThreadsEnabled()) {
+        try {
+          registeredProjectId = (
+            await registeredPeerTarget(peerThreadRoots(), h.repo)
+          ).project_id;
+        } catch {}
       }
+      if (h.thread)
+        peerThreadBindings.set(id, {
+          id,
+          projectId: p.id,
+          registeredProjectId,
+          threadId: h.thread,
+          repo: h.repo,
+          ask: (command) => child.ask(command),
+        });
+      peerThreadStates.set(id, "idle");
+      if (background) coldPeerSessions.add(id);
+      if (peerThreadsEnabled()) {
+        try {
+          await child.ask({
+            method: "enable_peer_threads",
+            revision: peerThreadRevision,
+            roots: peerThreadRoots(),
+            launch_id: peerThreadLaunchId,
+          });
+          peerAuthorityOwners.add(child);
+        } catch {
+          // Opening a human thread is independent of optional peer publication.
+          try {
+            await child.ask({
+              method: "disable_peer_threads",
+              revision: ++peerThreadRevision,
+            });
+          } catch {
+            throw Error("peer_authority_update_failed");
+          }
+          if (background) throw Error("peer_authority_update_failed");
+        }
+      }
+      const bindWorkbench = async (rawView: unknown): Promise<Session> => {
+        const owner = win;
+        const workspaceScope =
+          rawView === undefined
+            ? undefined
+            : JSON.stringify([p.id, p.path, text(rawView, 1024)]);
+        if (
+          !owner ||
+          !readyWorkbenchWindow(owner) ||
+          document !== workbenchDocument ||
+          sessions.get(id) !== child
+        )
+          throw Error("workbench_unavailable");
+        if (!desktopDisplays.has(id)) {
+          if (owner && readyWorkbenchWindow(owner)) {
+            notifications.bind(
+              child,
+              p.id,
+              owner,
+              tid,
+              () =>
+                sessions.get(id) === child &&
+                readyWorkbenchWindow(owner) &&
+                project(p.id).path === p.path,
+            );
+          }
+          if (
+            h.desktopDisplay &&
+            owner &&
+            readyWorkbenchWindow(owner) &&
+            document === workbenchDocument
+          ) {
+            const valid = () =>
+              !closing &&
+              sessions.get(id) === child &&
+              document === workbenchDocument &&
+              readyWorkbenchWindow(owner) &&
+              project(p.id).path === p.path;
+            const display = new DesktopDisplayOwner({
+              connection: id,
+              projectId: p.id,
+              workspaceScope,
+              valid,
+              windowVisible: () => owner.isVisible() && !owner.isMinimized(),
+              enrich: (receipt, scope, input, turn) => ({
+                ...receipt,
+                tabs: receipt.tabs.map((tab) => {
+                  if (tab.kind === "local_page") {
+                    const local = localPages.workspaceState(
+                      document,
+                      p.id,
+                      scope,
+                      tab.tab_id,
+                    );
+                    return {
+                      ...tab,
+                      label: local?.title ?? tab.label,
+                      content_state: local?.content ?? "failed",
+                      operable: false,
+                      problem: !local
+                        ? "unavailable"
+                        : (local.notice ??
+                          (Object.values(local.omissions).some(Boolean)
+                            ? "assets_omitted"
+                            : undefined)),
+                    };
+                  }
+                  if (tab.kind !== "browser") return tab;
+                  const state = browserPreviews.workspaceState(
+                    document,
+                    p.id,
+                    scope,
+                    tab.tab_id,
+                  );
+                  return {
+                    ...tab,
+                    content_state:
+                      !state || state.problem
+                        ? "failed"
+                        : state.loading
+                          ? "loading"
+                          : state.url
+                            ? "ready"
+                            : "unloaded",
+                    problem:
+                      state?.problem ?? (!state ? "unavailable" : undefined),
+                    operable:
+                      !!state &&
+                      !state.loading &&
+                      !state.problem &&
+                      browserPreviews.control.canOperate(
+                        id,
+                        input,
+                        turn,
+                        tab.tab_id,
+                      ),
+                  };
+                }),
+              }),
+              verify: async (target) => {
+                if (target.kind === "file")
+                  return canPreviewWorkspaceFile(p.path, target.path);
+                if (target.kind === "changes") return isReviewWorktree(p.path);
+                return true;
+              },
+              offer: (notice) =>
+                owner.webContents.send("cba:desktop-display", notice),
+              reply: (request_id, outcome) =>
+                child.ask({
+                  method: "desktop_display_reply",
+                  request_id,
+                  outcome,
+                }),
+            });
+            desktopDisplays.set(id, display);
+            await child.ask({
+              method: "enable_desktop_display",
+              manual_only: true,
+            });
+            if (h.desktopBrowserControl) browserControlPeers.add(child);
+          }
+        }
+        return {
+          id,
+          projectId: p.id,
+          threadId: tid,
+          restored: null,
+          workingModel: h.workingModel,
+        };
+      };
+      adoptPeerSession.set(id, bindWorkbench);
       if (
-        h.desktopDisplay &&
+        !background &&
         owner &&
         readyWorkbenchWindow(owner) &&
         document === workbenchDocument
-      ) {
-        const valid = () =>
-          !closing &&
-          sessions.get(id) === child &&
-          document === workbenchDocument &&
-          readyWorkbenchWindow(owner) &&
-          project(p.id).path === p.path;
-        const display = new DesktopDisplayOwner({
-          connection: id,
-          projectId: p.id,
-          workspaceScope,
-          valid,
-          windowVisible: () => owner.isVisible() && !owner.isMinimized(),
-          enrich: (receipt, scope, input, turn) => ({
-            ...receipt,
-            tabs: receipt.tabs.map((tab) => {
-              if (tab.kind === "local_page") {
-                const local = localPages.workspaceState(
-                  document,
-                  p.id,
-                  scope,
-                  tab.tab_id,
-                );
-                return {
-                  ...tab,
-                  label: local?.title ?? tab.label,
-                  content_state: local?.content ?? "failed",
-                  operable: false,
-                  problem: !local
-                    ? "unavailable"
-                    : (local.notice ??
-                      (Object.values(local.omissions).some(Boolean)
-                        ? "assets_omitted"
-                        : undefined)),
-                };
-              }
-              if (tab.kind !== "browser") return tab;
-              const state = browserPreviews.workspaceState(
-                document,
-                p.id,
-                scope,
-                tab.tab_id,
-              );
-              return {
-                ...tab,
-                content_state:
-                  !state || state.problem
-                    ? "failed"
-                    : state.loading
-                      ? "loading"
-                      : state.url
-                        ? "ready"
-                        : "unloaded",
-                problem: state?.problem ?? (!state ? "unavailable" : undefined),
-                operable:
-                  !!state &&
-                  !state.loading &&
-                  !state.problem &&
-                  browserPreviews.control.canOperate(
-                    id,
-                    input,
-                    turn,
-                    tab.tab_id,
-                  ),
-              };
-            }),
-          }),
-          verify: async (target) => {
-            if (target.kind === "file")
-              return canPreviewWorkspaceFile(p.path, target.path);
-            if (target.kind === "changes") return isReviewWorktree(p.path);
-            return true;
-          },
-          offer: (notice) =>
-            owner.webContents.send("cba:desktop-display", notice),
-          reply: (request_id, outcome) =>
-            child.ask({ method: "desktop_display_reply", request_id, outcome }),
-        });
-        desktopDisplays.set(id, display);
-        await child.ask({
-          method: "enable_desktop_display",
-          manual_only: true,
-        });
-        if (h.desktopBrowserControl) browserControlPeers.add(child);
-      }
+      )
+        await bindWorkbench(workbenchView);
       return {
         id,
         projectId: p.id,
@@ -930,9 +1242,10 @@ function routes() {
         title: "打开项目文件夹",
         properties: ["openDirectory"],
       });
-      return r.canceled || !r.filePaths.length
-        ? null
-        : store.register(r.filePaths[0]);
+      if (r.canceled || !r.filePaths.length) return null;
+      const registered = await store.register(r.filePaths[0]);
+      await syncPeerThreadRoots();
+      return registered;
     },
     removeProject: async (k) => {
       const p = project(k);
@@ -941,6 +1254,7 @@ function routes() {
       const finishRemoval = projectSessions.beginRemoval(p.id);
       try {
         const remaining = await store.remove(p.id);
+        await syncPeerThreadRoots();
         cancelProjectFileQuery(p.id);
         localTerminals.removeProject(p.id);
         browserPreviews.removeProject(p.id);
@@ -1796,10 +2110,155 @@ function routes() {
           result.accepted === true,
       };
     },
+    approvePeerWorkspace: async (connection, rawRequest, approve) => {
+      const id = text(connection, 128),
+        requestId = text(rawRequest, 256),
+        p = peer(id);
+      if (typeof approve !== "boolean" || !peerThreadsEnabled())
+        throw Error("authority_revoked");
+      const key = id + ":" + requestId,
+        pending = peerWorkspaceApprovals.get(key);
+      if (
+        !pending ||
+        pending.peer !== p ||
+        pending.source !== sessionThreads.get(p)
+      )
+        throw Error("approval_expired");
+      let canonical: string | undefined;
+      if (approve) {
+        canonical = await realpath(pending.repo);
+        if (
+          !sameProject(canonical, pending.repo) ||
+          !(await stat(canonical)).isDirectory()
+        )
+          throw Error("approval_path_changed");
+      }
+      const raw = await p.ask({
+        method: "peer_workspace_approval_decision",
+        request_id: requestId,
+        approve,
+      });
+      if (
+        !raw ||
+        typeof raw !== "object" ||
+        !("accepted" in raw) ||
+        raw.accepted !== true
+      )
+        throw Error("approval_expired");
+      if (!approve) {
+        peerWorkspaceApprovals.delete(key);
+        return;
+      }
+      if (
+        !("repo" in raw) ||
+        raw.repo !== pending.repo ||
+        !peerThreadsEnabled() ||
+        peerWorkspaceApprovals.get(key) !== pending
+      )
+        throw Error("approval_expired");
+      if (!sameProject(await realpath(pending.repo), canonical!))
+        throw Error("approval_path_changed");
+      if (
+        !peerThreadsEnabled() ||
+        peerWorkspaceApprovals.get(key) !== pending ||
+        sessions.get(id) !== p
+      )
+        throw Error("approval_expired");
+      // The user explicitly approves both registration and creation. No renderer path is accepted.
+      await store.register(canonical!, (resolved) => {
+        if (!sameProject(resolved, canonical!))
+          throw Error("approval_path_changed");
+        if (
+          !peerThreadsEnabled() ||
+          peerWorkspaceApprovals.get(key) !== pending ||
+          sessions.get(id) !== p
+        )
+          throw Error("approval_expired");
+      });
+      await syncPeerThreadRoots();
+      if (!peerThreadsEnabled() || peerWorkspaceApprovals.get(key) !== pending)
+        throw Error("approval_expired");
+      await p.ask({
+        method: "peer_workspace_approval_registered",
+        request_id: requestId,
+        revision: peerThreadRevision,
+      });
+      peerWorkspaceApprovals.delete(key);
+    },
+    peerInbox: async (rawProject, rawThread) => {
+      if (!peerThreadsEnabled()) throw Error("peer_threads_disabled");
+      const p = project(rawProject),
+        tid = threadId(rawThread),
+        document = workbenchDocument;
+      const target = await registeredPeerTarget(peerThreadRoots(), p.path);
+      const reply = await query(bin, {
+        op: "peer_inbox",
+        repo: target.repo,
+        thread: tid,
+      });
+      if (
+        !peerThreadsEnabled() ||
+        document !== workbenchDocument ||
+        !sameProject(project(rawProject).path, target.repo)
+      )
+        throw Error("peer_threads_disabled");
+      await registeredPeerTarget(peerThreadRoots(), target.repo);
+      return reply;
+    },
+    peerThreadTarget: async (rawThread, rawWorkspace) => {
+      const tid = threadId(rawThread);
+      const target = await registeredPeerTarget(
+        peerThreadRoots(),
+        text(rawWorkspace, 4096),
+      );
+      if (!(await ownsThread(target.repo, tid)).exists)
+        throw Error("missing_thread");
+      store.discover(target.repo);
+      const shown = store
+        .projects()
+        .find((p) => sameProject(p.path, target.repo));
+      if (!shown) throw Error("unknown_project");
+      const binding = [...peerThreadBindings.values()].find(
+        (b) => b.threadId === tid && sameProject(b.repo, target.repo),
+      );
+      const adopt = binding && adoptPeerSession.get(binding.id);
+      const session = adopt ? await adopt(shown.id + ":" + tid) : undefined;
+      return { project: shown, threadId: tid, ...(session ? { session } : {}) };
+    },
+    setPeerThreads: async (enabled, ...extra) => {
+      if (typeof enabled !== "boolean" || extra.length)
+        throw Error("invalid_peer_thread_preference");
+      if (peerThreadPreferenceWriting)
+        throw Error("preference_write_in_progress");
+      peerThreadPreferenceWriting = true;
+      if (!enabled) {
+        peerThreadRevoking = true;
+        peerWorkspaceApprovals.clear();
+      }
+      try {
+        if (!enabled) await syncPeerThreadRoots();
+        await store.setPeerThreads(enabled);
+        peerThreadRevoking = false;
+        await syncPeerThreadRoots();
+      } finally {
+        peerThreadPreferenceWriting = false;
+      }
+    },
+    claimPeerThread: async (id, dispatchId) => {
+      const connection = text(id, 128);
+      const p = peer(connection);
+      if (startingSessions.has(p)) return { accepted: false, status: "busy" };
+      const binding = peerThreadBindings.get(connection);
+      if (!binding) throw Error("peer_thread_offer_required");
+      return peerThreadBridge.claim(binding, text(dispatchId, 256));
+    },
     compact: async (id) => {
       await peer(id).ask({ method: "compact" });
     },
     interrupt: async (id, t) => {
+      const owner = peer(id);
+      for (const [key, pending] of peerWorkspaceApprovals)
+        if (pending.peer === owner) peerWorkspaceApprovals.delete(key);
       const turn = integer(t);
       desktopDisplays.get(text(id, 128))?.cancel(turn);
       browserPreviews.control.cancelConnection(id, turn);

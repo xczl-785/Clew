@@ -192,6 +192,8 @@ impl CompactionProjection {
                 }
                 HistoryEntry::UserMessage(_)
                 | HistoryEntry::UserMessageWithImages { .. }
+                | HistoryEntry::PeerThread(_)
+                | HistoryEntry::Collaboration(_)
                 | HistoryEntry::AssistantMessage(_)
                 | HistoryEntry::AssistantMessageWithState { .. }
                     if self.marker(index).is_some() =>
@@ -338,6 +340,8 @@ impl CompactionProjection {
                 }
                 HistoryEntry::UserMessage(_)
                 | HistoryEntry::UserMessageWithImages { .. }
+                | HistoryEntry::PeerThread(_)
+                | HistoryEntry::Collaboration(_)
                 | HistoryEntry::AssistantMessage(_)
                     if pending.is_empty() =>
                 {

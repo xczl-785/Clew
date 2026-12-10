@@ -141,6 +141,7 @@ impl SampledModelContext {
 #[derive(Debug, Default)]
 struct SampledModelProjection {
     active_selection: Option<SampledModelContext>,
+    active_peer: bool,
     last_sampled: Option<SampledModelContext>,
     unsampled_collaboration: HashSet<String>,
 }
@@ -152,6 +153,7 @@ impl SampledModelProjection {
                 sampled_model_context,
                 ..
             } => {
+                self.active_peer = false;
                 self.active_selection = sampled_model_context
                     .clone()
                     .filter(SampledModelContext::valid);
@@ -159,15 +161,20 @@ impl SampledModelProjection {
             ThreadEvent::FunctionCallBatch { .. }
             | ThreadEvent::AssistantMessage { .. }
             | ThreadEvent::AssistantMessageCommitted { .. }
-                if record.step_id.is_some_and(|step| step > 0) =>
+                if !self.active_peer && record.step_id.is_some_and(|step| step > 0) =>
             {
                 // No authority from a selection alone, compaction, reviewer or a
                 // usage report. Unknown older ordinary samples clear stale authority.
                 self.last_sampled = self.active_selection.clone();
                 self.unsampled_collaboration.clear();
             }
-            ThreadEvent::CollaborationMessage { message } => {
+            ThreadEvent::CollaborationMessage { message }
+                if message.kind != crate::collaboration_input::CollaborationKind::InitialTask =>
+            {
                 self.unsampled_collaboration.insert(message.id.clone());
+            }
+            ThreadEvent::PeerThreadMessage { .. } => {
+                self.active_peer = true;
             }
             ThreadEvent::WorldStateCompactionCheckpoint {
                 pending_collaboration,
@@ -200,6 +207,7 @@ impl SampledModelProjection {
             | ThreadEvent::TurnFailed { .. }
             | ThreadEvent::Interrupted { .. } => {
                 self.active_selection = None;
+                self.active_peer = false;
             }
             _ => {}
         }
@@ -253,6 +261,7 @@ pub enum ThreadDisplayEntry {
         attachments: Vec<ImageAttachmentRef>,
     },
     CollaborationMessage(crate::collaboration_input::CollaborationMessage),
+    PeerThreadMessage(crate::collaboration_input::PeerThreadInput),
     CommandActivity(crate::command_activity::CommandActivity),
     AssistantMessage {
         content: String,
@@ -494,6 +503,12 @@ pub(crate) enum ThreadEvent {
     },
     CollaborationMessage {
         message: crate::collaboration_input::CollaborationMessage,
+    },
+    PeerThreadMessage {
+        input: crate::collaboration_input::PeerThreadInput,
+        /// Materialized history is not a delivery in the forked Thread.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        historical: bool,
     },
     CommandActivity {
         activity: crate::command_activity::CommandActivity,
@@ -1392,8 +1407,7 @@ impl JsonlThreadStore {
             ReplacementTail::None => Vec::new(),
         };
         for message in pending {
-            self.restored_history
-                .append_user_message(message.model_content());
+            self.restored_history.append_collaboration(message);
         }
         for input in preserved_images {
             self.restored_history
@@ -1485,6 +1499,7 @@ impl JsonlThreadStore {
             ThreadEvent::InputReplacement { .. } => "input_replacement",
             ThreadEvent::TurnRevised => return Err(ThreadStoreError::InvalidRecord),
             ThreadEvent::CollaborationMessage { .. } => "collaboration_message",
+            ThreadEvent::PeerThreadMessage { .. } => "peer_thread_message",
             ThreadEvent::CommandActivity { .. } => "command_activity",
             ThreadEvent::CommandCompletions { .. } => "command_completions",
             ThreadEvent::FunctionCallBatch { .. } => "call_batch",
@@ -1587,6 +1602,17 @@ impl JsonlThreadStore {
                     &self.thread_id,
                     session_id.as_deref(),
                 ))
+        {
+            return Err(ThreadStoreError::InvalidRecord);
+        }
+        if let ThreadEvent::PeerThreadMessage { input, historical } = &event
+            && (!active_usage_scope
+                || *historical
+                || self.subagent_origin.is_some()
+                || self.sampled_models.active_peer
+                || step_id.is_some()
+                || !input.is_valid()
+                || input.source_thread_id() == self.thread_id)
         {
             return Err(ThreadStoreError::InvalidRecord);
         }
@@ -2307,6 +2333,7 @@ fn unresolved_call_ids(
             | ThreadEvent::ImageUserMessageSubmitted { .. }
             | ThreadEvent::UserMessageSubmitted { .. }
             | ThreadEvent::CollaborationMessage { .. }
+            | ThreadEvent::PeerThreadMessage { .. }
             | ThreadEvent::CommandCompletions { .. }
             | ThreadEvent::CommandActivity { .. }
             | ThreadEvent::AssistantMessage { .. }

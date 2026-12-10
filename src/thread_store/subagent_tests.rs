@@ -215,7 +215,7 @@ fn collaboration_records_restore_explicit_source_without_becoming_human_display_
     let store = JsonlThreadStore::open(&path).unwrap();
     assert!(store.display_history().iter().any(|e|matches!(e,ThreadDisplayEntry::CollaborationMessage(m) if m.id=="result-1" && m.source.thread_id=="child")));
     assert!(
-        matches!(&store.restored_history().entries()[0],HistoryEntry::UserMessage(text) if text.contains("not a human user") && text.contains("input-1"))
+        matches!(&store.restored_history().entries()[0],HistoryEntry::Collaboration(message) if message.model_content().contains("not a human user") && message.model_content().contains("input-1"))
     );
 }
 

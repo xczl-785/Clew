@@ -20,6 +20,7 @@ pub(crate) struct StartupSession<'a> {
     pub management: Arc<Mutex<model_management::ModelManagement>>,
     pub runtime: model_runtime::ModelRuntime,
     pub desktop_display: Option<clew::desktop_display::DesktopDisplay>,
+    pub peer_threads: Option<crate::peer_threads::PeerThreadControl>,
     pending_model_memory: bool,
 }
 
@@ -89,6 +90,7 @@ impl<'a> StartupSession<'a> {
             management,
             runtime,
             desktop_display: None,
+            peer_threads: None,
             pending_model_memory: false,
         })
     }
@@ -178,6 +180,7 @@ impl<'a> StartupSession<'a> {
                     accounts_root,
                 )
                 .with_desktop_display(self.desktop_display.clone())
+                .with_peer_threads(self.peer_threads.clone())
             })
             .with_collaboration_inbox(inbox);
         if remember {
@@ -259,6 +262,10 @@ pub(crate) enum TurnRequest {
     Steered(TurnInput),
     CommandCompletion,
     CollaborationResult,
+    PeerThread(
+        clew::collaboration_input::PeerThreadInput,
+        crate::peer_thread_journal::TargetTurn,
+    ),
     Edit(clew::EditRequest),
     Compact,
 }
@@ -365,6 +372,10 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
         self.agent.shutdown_tool_catalog()
     }
 
+    pub(crate) fn next_peer_turn_id(&self) -> u64 {
+        self.agent.next_peer_turn_id()
+    }
+
     pub(crate) fn command_session_id(&self) -> &str {
         self.agent.command_session_id()
     }
@@ -449,6 +460,9 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
                 TurnRequest::CollaborationResult => {
                     TurnCompletion::Regular(agent.run_collaboration_turn(&token).await)
                 }
+                TurnRequest::PeerThread(input, _) => {
+                    TurnCompletion::Regular(agent.run_peer_thread_turn(input, &token).await)
+                }
                 TurnRequest::Edit(request) => {
                     TurnCompletion::Regular(agent.run_edited_turn(request, &token).await)
                 }
@@ -482,6 +496,9 @@ impl Drop for ActiveRouteGuard {
 
 pub(crate) struct RunningStatus(TurnCancellation);
 impl RunningStatus {
+    pub(crate) fn cancel_on_close(&self) {
+        self.0.cancel();
+    }
     pub(crate) fn is_cancelled(&self) -> bool {
         self.0.is_cancelled()
     }

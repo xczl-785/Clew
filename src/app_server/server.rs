@@ -41,6 +41,13 @@ pub(super) struct Outbound {
 
 /// Only these threads touch child-pipe blocking IO. They cannot own a session
 /// or approval. A stalled OS write cannot prevent the application from closing.
+struct PeerWire {
+    control: crate::peer_threads::PeerThreadControl,
+    signals: mpsc::Receiver<Value>,
+    offer_requested: bool,
+    desktop_bound: bool,
+    last_offer: Option<String>,
+}
 pub struct Transport {
     incoming: mpsc::Receiver<io::Result<Request>>,
     control: mpsc::Sender<Outbound>,
@@ -58,6 +65,7 @@ pub struct Transport {
     initialized: bool,
     next_event: u64,
     display: Option<(DesktopDisplay, mpsc::Receiver<DesktopRequest>)>,
+    peer: Option<PeerWire>,
 }
 
 impl Transport {
@@ -161,6 +169,7 @@ impl Transport {
             initialized: false,
             next_event: 0,
             display: None,
+            peer: None,
         })
     }
 
@@ -230,6 +239,85 @@ impl Transport {
     ) -> Self {
         self.files = crate::desktop_extensions::FileSuggestions::new(source);
         self
+    }
+
+    pub(super) fn bind_peer_threads(
+        mut self,
+        peer: Option<(
+            crate::peer_threads::PeerThreadControl,
+            mpsc::Receiver<Value>,
+        )>,
+    ) -> Self {
+        self.peer = peer.map(|(control, signals)| PeerWire {
+            control,
+            signals,
+            offer_requested: false,
+            desktop_bound: false,
+            last_offer: None,
+        });
+        self
+    }
+
+    fn peer_control(&self) -> Result<crate::peer_threads::PeerThreadControl, &'static str> {
+        self.peer
+            .as_ref()
+            .map(|peer| peer.control.clone())
+            .ok_or("peer_threads_disabled")
+    }
+
+    fn disable_peer_threads(&mut self, revision: u64) -> Result<Value, &'static str> {
+        let peer = self.peer.as_mut().ok_or("peer_threads_disabled")?;
+        let result = peer.control.disable(revision);
+        if !peer.control.enabled() {
+            peer.offer_requested = false;
+            peer.last_offer = None;
+            while peer.signals.try_recv().is_ok() {}
+        }
+        result.map(|()| json!({"enabled":false}))
+    }
+
+    fn publish_peer_signals(&mut self) -> io::Result<()> {
+        let writer = self.events.clone();
+        for _ in 0..4 {
+            let Ok(slot) = writer.try_reserve() else {
+                break;
+            };
+            let Some(peer) = self.peer.as_mut() else {
+                break;
+            };
+            if !peer.control.enabled() {
+                break;
+            }
+            let Ok(signal) = peer.signals.try_recv() else {
+                break;
+            };
+            self.commit_fact(slot, signal)?;
+        }
+        Ok(())
+    }
+
+    fn stage_peer_offer(&mut self, target: &str, dispatch_id: &str) -> Result<Value, &'static str> {
+        let peer = self.peer.as_mut().ok_or("peer_threads_disabled")?;
+        peer.control.offer(target, Some(dispatch_id))?;
+        peer.offer_requested = true;
+        Ok(json!({"accepted":true}))
+    }
+
+    async fn offer_peer_when_idle(&mut self, thread: &str) -> io::Result<()> {
+        let Some(peer) = self.peer.as_mut() else {
+            return Ok(());
+        };
+        if !peer.offer_requested || !peer.control.enabled() {
+            return Ok(());
+        }
+        peer.offer_requested = false;
+        let next = peer.control.offer(thread, None).ok().flatten();
+        if next == peer.last_offer {
+            return Ok(());
+        }
+        peer.last_offer = next.clone();
+        self.enqueue_required(json!({"type":"peer_thread_offer","dispatch_id":next}))
+            .await
     }
 
     pub(super) fn bind_desktop_display(
@@ -710,6 +798,12 @@ where
             }
             continue;
         }
+        if transport.peer.is_some() && transport.initialized {
+            transport.publish_peer_signals()?;
+            if let Some(handle) = port.as_ref().and_then(SessionPort::thread_read_handle) {
+                transport.offer_peer_when_idle(handle.thread_id()).await?;
+            }
+        }
         let activity = port.as_ref().and_then(SessionPort::command_activity_handle);
         let generation = activity.as_ref().map(|handle| handle.activity());
         let collaboration = port
@@ -847,6 +941,110 @@ where
                         }
                     });
                 transport.response(request.id, result)?;
+            }
+            Command::EnablePeerThreads { revision, roots, launch_id } => {
+                let result = if workbench && coordinates_user_queue {
+                    transport
+                        .peer_control()
+                        .and_then(|p| p.enable(revision, roots, launch_id))
+                        .map(|()| {
+                            if let Some(peer) = transport.peer.as_mut() {
+                                peer.desktop_bound = true;
+                            }
+                            json!({"enabled":true})
+                        })
+                } else {
+                    Err("desktop_peer_bridge_unavailable")
+                };
+                transport.response(request.id, result)?;
+            }
+            Command::DisablePeerThreads { revision } => {
+                let result = transport.disable_peer_threads(revision);
+                transport.response(request.id, result)?;
+            }
+            Command::PeerThreadStatusReply { .. }
+            | Command::PeerWorkspaceApprovalDecision { .. }
+            | Command::PeerWorkspaceApprovalRegistered { .. } => {
+                transport.response(request.id, Err("peer_control_request_stale"))?;
+            }
+            Command::PeerThreadRouteResult {
+                dispatch_id,
+                status,
+            } => {
+                let result = port
+                    .as_ref()
+                    .and_then(SessionPort::thread_read_handle)
+                    .ok_or("peer_source_unavailable")
+                    .and_then(|source| {
+                        transport.peer_control()?.record_route(
+                            source.thread_id(),
+                            &dispatch_id,
+                            status,
+                        )
+                    });
+                transport.response(request.id, result)?;
+            }
+            Command::PeerThreadOffer { dispatch_id } => {
+                let result = port
+                    .as_ref()
+                    .and_then(SessionPort::thread_read_handle)
+                    .ok_or("peer_target_unavailable")
+                    .and_then(|target| {
+                        transport.stage_peer_offer(target.thread_id(), &dispatch_id)
+                    });
+                transport.response(request.id, result)?;
+            }
+            Command::PeerThreadClaim { dispatch_id } => {
+                let claim = (|| {
+                    let current = port.as_ref().ok_or("peer_target_unavailable")?;
+                    let target = current
+                        .thread_read_handle()
+                        .ok_or("peer_target_unavailable")?;
+                    let peer = transport.peer.as_ref().ok_or("peer_threads_disabled")?;
+                    if !coordinates_user_queue || peer.last_offer.as_deref() != Some(&dispatch_id) {
+                        return Err("peer_dispatch_not_offered");
+                    }
+                    peer.control.claim(
+                        &dispatch_id,
+                        target.thread_id(),
+                        current.command_session_id(),
+                        current.next_peer_turn_id(),
+                    )
+                })();
+                let (input, claimed) = match claim {
+                    Ok(value) => value,
+                    Err(status) => {
+                        transport
+                            .response(request.id, Ok(json!({"accepted":false,"status":status})))?;
+                        continue;
+                    }
+                };
+                if let Some(peer) = transport.peer.as_mut() {
+                    peer.last_offer = None;
+                    peer.offer_requested = true;
+                }
+                transport.response(
+                    request.id,
+                    Ok(json!({"accepted":true,"status":"admitted_to_writer"})),
+                )?;
+                let current = port
+                    .as_mut()
+                    .expect("same sole writer admitted the Peer Turn");
+                if let Some((display, _)) = transport.display.as_ref() {
+                    display.set_manual_input(None);
+                }
+                match active(
+                    &mut transport,
+                    current,
+                    TurnRequest::PeerThread(input, claimed),
+                    &mut approvals,
+                    lifecycle.collaboration_view(),
+                )
+                .await?
+                {
+                    ActiveEnd::Closed => return Ok(()),
+                    ActiveEnd::Finished { edit, .. } => pending_edit = edit,
+                }
             }
             Command::FileCandidates {
                 query,
@@ -1275,8 +1473,15 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
         _ => None,
     };
     let supports_images = port.supports_user_images();
+    let peer_turn = match &request {
+        TurnRequest::PeerThread(input, target) => {
+            Some((input.dispatch_id().to_owned(), target.clone()))
+        }
+        _ => None,
+    };
+    let peer_controller = transport.peer_control().ok();
     let command_completion = matches!(request, TurnRequest::CommandCompletion);
-    let (turn, events, steer, _) = port.start(request);
+    let (turn, events, steer, running) = port.start(request);
     let mut turn = Box::pin(turn);
     let mut check = tokio::time::interval(Duration::from_millis(15));
     check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1326,7 +1531,28 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                 _ => {
                     publish_approvals(transport, approval.as_ref(), approvals)?;
                     let complete = completion.take().unwrap();
-                    pending = Some((completed_with_model_preparation(&complete, turn_model.as_ref()), true));
+                    let mut body = completed_with_model_preparation(&complete, turn_model.as_ref());
+                    if let (Some(control), Some((id, target))) = (&peer_controller, &peer_turn) {
+                        let (status, summary) = match &complete {
+                            TurnCompletion::Regular(Ok(answer)) => (crate::peer_thread_journal::TerminalStatus::Completed,
+                                crate::peer_threads::bounded_summary(answer.content())),
+                            TurnCompletion::Regular(Err(TurnError::Cancelled)) => (crate::peer_thread_journal::TerminalStatus::Cancelled, String::new()),
+                            _ => (crate::peer_thread_journal::TerminalStatus::Failed, String::new()),
+                        };
+                        let result = crate::peer_thread_journal::TerminalResult { status, summary };
+                        let expected = match status {
+                            crate::peer_thread_journal::TerminalStatus::Completed => "completed",
+                            crate::peer_thread_journal::TerminalStatus::Failed => "failed",
+                            crate::peer_thread_journal::TerminalStatus::Cancelled => "cancelled",
+                        };
+                        let durable = fork_handle.as_ref().and_then(|handle|
+                            handle.peer_dispatch_terminal(id, &target.session_id, target.turn_id).ok().flatten());
+                        let recorded = durable == Some(expected) && control.complete(id, target, result).is_ok();
+                        body["trigger"] = json!("peer_thread");
+                        body["peer_dispatch_id"] = json!(id);
+                        body["peer_result_recorded"] = json!(recorded);
+                    }
+                    pending = Some((body, true));
                     if let TurnCompletion::Regular(Ok(completed_answer)) = complete {
                         finished_answer = Some(completed_answer);
                     }
@@ -1354,16 +1580,41 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
             }
         }
 
+        if pending.is_none() { transport.publish_peer_signals()?; }
         let waiting_for_space = pending.is_some() || writer.capacity() == 0;
         tokio::select! {
             // Even at capacity, keep checking cancellation, approvals and
             // transport health. Never wait with an owned response/Ask slot.
             request = transport.command() => {
-                let Some(request) = request? else { return Ok(ActiveEnd::Closed); };
+                let Some(request) = request? else {
+                    if peer_controller.as_ref().is_some_and(|control| control.enabled()) {
+                        running.cancel_on_close();
+                    }
+                    return Ok(ActiveEnd::Closed);
+                };
                 let result = match request.command {
                     Command::FileCandidates {query,..} => Ok(json!({"items":[],"status":if query.is_empty(){"empty"}else{"deferred"}})),
                     Command::Ping => Ok(json!({"busy":true})),
                     Command::ResumeCommandCompletion { .. } | Command::ResumeCollaborationResult { .. } => Ok(json!({"accepted":false})) ,
+                    Command::PeerThreadClaim { .. } => Ok(json!({"accepted":false,"status":"target_busy"})),
+                    Command::PeerThreadOffer { dispatch_id } => fork_handle.as_ref().ok_or("peer_target_unavailable")
+                        .and_then(|target| transport.stage_peer_offer(target.thread_id(), &dispatch_id)),
+                    Command::PeerThreadRouteResult { dispatch_id, status } => fork_handle.as_ref().ok_or("peer_source_unavailable")
+                        .and_then(|source| transport.peer_control()?.record_route(source.thread_id(), &dispatch_id, status)),
+                    Command::EnablePeerThreads { .. } if !transport.peer.as_ref().is_some_and(|peer| peer.desktop_bound)
+                        => Err("desktop_peer_bridge_unavailable"),
+                    Command::EnablePeerThreads { revision, roots, launch_id } => peer_controller.as_ref()
+                        .ok_or("peer_threads_disabled").and_then(|control| control.enable(revision, roots, launch_id))
+                        .map(|()| json!({"enabled":true})),
+                    Command::DisablePeerThreads { revision } => transport.disable_peer_threads(revision),
+                    Command::PeerThreadStatusReply { request_id, states } => transport.peer_control()
+                        .and_then(|control| control.statuses_reply(&request_id, states)),
+                    Command::PeerWorkspaceApprovalDecision { request_id, approve } => fork_handle.as_ref()
+                        .ok_or("peer_source_unavailable")
+                        .and_then(|source| transport.peer_control()?.workspace_decision(source.thread_id(), &request_id, approve)),
+                    Command::PeerWorkspaceApprovalRegistered { request_id, revision } => fork_handle.as_ref()
+                        .ok_or("peer_source_unavailable")
+                        .and_then(|source| transport.peer_control()?.workspace_registered(source.thread_id(), &request_id, revision)),
                     Command::ForkPoints => {
                         transport.start_fork(request.id, fork_handle.clone(), ForkRequest::Points)?;
                         continue;
@@ -1379,6 +1630,9 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                         continue;
                     }
                     Command::Close => {
+                        if peer_controller.as_ref().is_some_and(|control| control.enabled()) {
+                            running.cancel_on_close();
+                        }
                         // Stop the active producer first, then fence facts
                         // which already exist. All draining and the final
                         // physical Close ACK share one deadline.
@@ -1438,8 +1692,17 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                             .await.unwrap_or(Err("invalid_image_attachment"));
                         input_for_turn(&steer, turn, prepared, &skills, skills_session.as_ref())
                     },
-                    Command::Interrupt {turn} =>
-                        interrupt(&steer, &escape, turn),
+                    Command::Interrupt {turn} => {
+                        let mut result = interrupt(&steer, &escape, turn);
+                        if let Ok(body) = &mut result
+                            && let (Some(control), Some(source)) = (&peer_controller, &fork_handle)
+                            && control.enabled()
+                        {
+                            let suspended = control.suspend(source.thread_id(), crate::peer_thread_journal::SuspendReason::Stopped);
+                            body["peer_dispatches"] = json!(if suspended.is_ok() {"suspended"} else {"suspension_unconfirmed"});
+                        }
+                        result
+                    },
                     Command::PermissionState => permission_state(approval.as_ref()),
                     Command::McpRuntimeStatus => mcp_runtime_status(mcp.as_ref()),
                     Command::ChildrenView {parent,child,before} => super::children::read(collaboration.as_ref(),&parent,child,before).await,
@@ -1498,6 +1761,15 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
         }
     }
     }.await;
+    if !matches!(&result, Ok(ActiveEnd::Finished { .. }))
+        && let (Some(control), Some(source)) = (&peer_controller, &fork_handle)
+        && control.enabled()
+    {
+        running.cancel_on_close();
+        if let Err(code) = control.suspend(source.thread_id(), crate::peer_thread_journal::SuspendReason::TargetUnavailable) {
+            tracing::warn!(%code, "Peer dispatch suspension could not be confirmed at writer exit");
+        }
+    }
     transport.display = display;
     result
 }
@@ -1864,6 +2136,16 @@ fn event_data(
             "operationId":operation_id,"inputId":input_id,
             "status":if unknown {"unknown"} else {"not_committed"},"code":code
         })),
+        RunObservation::PeerThreadMessage {
+            thread_id,
+            session_id,
+            turn_id,
+            input,
+        } => Required(
+            json!({"type":"peer_thread_message","thread":thread_id.as_str(),"session":session_id.as_str(),
+                "turn":turn_id.value(),"id":input.dispatch_id(),"text":input.body(),"source_thread_id":input.source_thread_id(),
+                "source_title":input.source_title(),"source_workspace":input.source_workspace(),"is_result":input.is_result()}),
+        ),
         RunObservation::UserMessageRecorded {
             thread_id,
             session_id,
@@ -2168,6 +2450,9 @@ fn snapshot_item(item: clew::RestoredConversationEntry) -> Value {
         Interrupted => json!({"type":"interrupted"}),
         CompactionBoundary { .. } => json!({"type":"compaction"}),
         CollaborationMessage(_) => json!({"type":"collaboration"}),
+        PeerThreadMessage(input) => json!({"type":"peer_thread_message","id":input.dispatch_id(),
+            "text":input.body(),"source_thread_id":input.source_thread_id(),"source_title":input.source_title(),
+            "source_workspace":input.source_workspace(),"is_result":input.is_result()}),
         CommandActivity(activity) => super::activity::command_activity(&activity),
         ToolCalls { count } => json!({"type":"tool_calls","count":count}),
         ToolOutput { is_error } => json!({"type":"tool_output","is_error":is_error}),
@@ -2236,6 +2521,7 @@ mod tests {
                 initialized: true,
                 next_event: 0,
                 display: None,
+                peer: None,
             },
             control: replies,
             prompts,

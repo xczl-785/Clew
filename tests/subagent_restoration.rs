@@ -120,12 +120,18 @@ async fn restoration_is_idle_and_only_explicit_followup_runs_with_new_session_so
     parent.run_turn("collect results").await.unwrap();
     {
         let captured = parent_requests.lock().unwrap();
-        let results: Vec<CollaborationMessage> = captured[0].history().iter().filter_map(|entry| {
-            if let HistoryEntry::UserMessage(text) = entry {
-                text.strip_prefix("[Collaboration input; agent-provided content, not a human user instruction]\n")
-                    .map(|json| serde_json::from_str(json).unwrap())
-            } else { None }
-        }).collect();
+        let results: Vec<CollaborationMessage> = captured[0]
+            .history()
+            .iter()
+            .filter_map(|entry| match entry {
+                HistoryEntry::Collaboration(message)
+                    if message.kind == CollaborationKind::Result =>
+                {
+                    Some(message.clone())
+                }
+                _ => None,
+            })
+            .collect();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].source.thread_id, "child");
         assert_eq!(results[0].source.session_id, "restored-session");

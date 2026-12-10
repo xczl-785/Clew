@@ -903,15 +903,9 @@ async fn followup_replaces_task_scope_but_not_real_child_permissions() {
             self.0
                 .lock()
                 .unwrap()
-                .extend(request.history().iter().filter_map(|entry| {
-                    let HistoryEntry::UserMessage(content) = entry else {
-                        return None;
-                    };
-                    let (header, body) = content.split_once('\n')?;
-                    if !header.starts_with("[Collaboration input;") {
-                        return None;
-                    }
-                    serde_json::from_str::<CollaborationMessage>(body).ok()
+                .extend(request.history().iter().filter_map(|entry| match entry {
+                    HistoryEntry::Collaboration(message) => Some(message.clone()),
+                    _ => None,
                 }));
             Ok(ModelResponse::final_text("received child facts"))
         }

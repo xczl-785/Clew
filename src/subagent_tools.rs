@@ -138,6 +138,7 @@ pub(crate) struct SubagentTools<T> {
     settings: AppConfig,
     accounts_root: std::path::PathBuf,
     desktop_display: Option<clew::desktop_display::DesktopDisplay>,
+    peer_threads: Option<crate::peer_threads::PeerThreadControl>,
 }
 impl<T> SubagentTools<T> {
     pub fn new(
@@ -154,6 +155,7 @@ impl<T> SubagentTools<T> {
             settings,
             accounts_root,
             desktop_display: None,
+            peer_threads: None,
         }
     }
     pub fn with_desktop_display(
@@ -161,6 +163,14 @@ impl<T> SubagentTools<T> {
         display: Option<clew::desktop_display::DesktopDisplay>,
     ) -> Self {
         self.desktop_display = display;
+        self
+    }
+
+    pub fn with_peer_threads(
+        mut self,
+        peer_threads: Option<crate::peer_threads::PeerThreadControl>,
+    ) -> Self {
+        self.peer_threads = peer_threads;
         self
     }
 }
@@ -598,6 +608,14 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         context: &ToolCallContext<'_>,
         cancellation: TurnCancellation,
     ) -> Option<clew::ToolAuthorizationFuture> {
+        if crate::peer_threads::NAMES.contains(&name) {
+            return None; // Independently checked by the control plane, no permission arguments.
+        }
+        if context.peer_dispatch_id().is_some() && !clew::peer_workspace_tool_allowed(name) {
+            return Some(Box::pin(async {
+                Err(clew::approvals::ApprovalError::Forbidden)
+            }));
+        }
         // This typed presentation request has no command, sandbox or scope
         // arguments. Validate it in its own handler rather than interpreting
         // invalid model fields as a request for additional privileges.
@@ -660,6 +678,9 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         self.repository_tools.skills_session()
     }
     fn execution_kind(&self, tool_name: &str) -> ToolExecutionKind {
+        if crate::peer_threads::NAMES.contains(&tool_name) {
+            return ToolExecutionKind::Coordination;
+        }
         // A stale provider call after Stop still reaches the explicit
         // authorization rejection, never a repo Worker or a second approval.
         if matches!(
@@ -679,7 +700,8 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
     }
 
     fn request_local_specifications(&self) -> Vec<ToolSpec> {
-        self.desktop_display
+        let mut specs: Vec<_> = self
+            .desktop_display
             .as_ref()
             .map(|display| {
                 [
@@ -691,7 +713,15 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
                 .flatten()
                 .collect()
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if self
+            .peer_threads
+            .as_ref()
+            .is_some_and(crate::peer_threads::PeerThreadControl::current_project_is_registered)
+        {
+            specs.extend(crate::peer_threads::specifications());
+        }
+        specs
     }
     fn specifications(&self) -> Vec<ToolSpec> {
         let mut specs = self.repository_tools.specifications();
@@ -752,6 +782,12 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         }
         if self.session.closed.load(Ordering::SeqCst) {
             return ready(failed("SubagentSessionClosed"));
+        }
+        if crate::peer_threads::NAMES.contains(&name) {
+            return self.peer_threads.as_ref().map_or_else(
+                || ready(crate::peer_threads::failed("peer_threads_disabled")),
+                |control| control.prepare_tool(name, arguments, &context, cancellation),
+            );
         }
         if name == "list_models" {
             let Ok(args) = serde_json::from_str::<ListModelsArguments>(arguments) else {
@@ -986,6 +1022,7 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         ) else {
             return ready(failed("InvalidInheritedContext"));
         };
+        let parent_source = source(&context);
         let model = self.model.clone();
         let previous_settings = self.settings.clone();
         let accounts_root = self.accounts_root.clone();
@@ -1044,35 +1081,41 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
             let parent_inbox = session.inbox();
             let mut instruction_truncation = None;
             let result = children
-                .create_with_inbox(args.task_name, identity, input, |identity, inbox| {
-                    // Idle eviction may have awaited the previous writer. Recheck
-                    // after that await but before creating a new durable child.
-                    if cancellation.is_cancelled() || session.closed.load(Ordering::SeqCst) {
-                        return Err("subagent creation no longer admitted".to_owned());
-                    }
-                    let child_identity = identity.clone();
-                    session
-                        .factory
-                        .lock()
-                        .unwrap()
-                        .clone()
-                        .with_initial_parent_global_rules(initial_global_rules)
-                        .prepare_subagent(&session.catalog, identity, &model, origin)
-                        .map(|prepared| {
-                            prepared.agent.map_tool_executor(|repository_tools| {
-                                instruction_truncation =
-                                    instruction_truncation_metadata(&repository_tools);
-                                ChildTools {
-                                    repository_tools,
-                                    identity: child_identity,
-                                    parent: session.parent.clone(),
-                                    parent_inbox,
-                                    inbox,
-                                }
+                .create_with_inbox_from_source(
+                    args.task_name,
+                    identity,
+                    input,
+                    parent_source,
+                    |identity, inbox| {
+                        // Idle eviction may have awaited the previous writer. Recheck
+                        // after that await but before creating a new durable child.
+                        if cancellation.is_cancelled() || session.closed.load(Ordering::SeqCst) {
+                            return Err("subagent creation no longer admitted".to_owned());
+                        }
+                        let child_identity = identity.clone();
+                        session
+                            .factory
+                            .lock()
+                            .unwrap()
+                            .clone()
+                            .with_initial_parent_global_rules(initial_global_rules)
+                            .prepare_subagent(&session.catalog, identity, &model, origin)
+                            .map(|prepared| {
+                                prepared.agent.map_tool_executor(|repository_tools| {
+                                    instruction_truncation =
+                                        instruction_truncation_metadata(&repository_tools);
+                                    ChildTools {
+                                        repository_tools,
+                                        identity: child_identity,
+                                        parent: session.parent.clone(),
+                                        parent_inbox,
+                                        inbox,
+                                    }
+                                })
                             })
-                        })
-                        .map_err(|error| error.to_string())
-                })
+                            .map_err(|error| error.to_string())
+                    },
+                )
                 .await;
             match result {
                 Ok(child) => {
@@ -2458,11 +2501,19 @@ mod tests {
         assert_eq!(origin.parent_thread_id(), "parent");
         let include_background = expected == ForkHistory::All;
         let request_messages = child_request["messages"].as_array().unwrap();
-        assert!(
-            request_messages
-                .iter()
-                .any(|message| message["role"] == "user" && message["content"] == ASSIGNMENT)
-        );
+        let wire_assignment = request_messages.iter().find_map(|message| {
+            if message["role"] != "user" {
+                return None;
+            }
+            let (label, data) = message["content"].as_str()?.split_once('\n')?;
+            if !label.contains("not a human user instruction") {
+                return None;
+            }
+            serde_json::from_str::<CollaborationMessage>(data).ok()
+                .filter(|message| message.kind == CollaborationKind::InitialTask)
+        }).expect("authenticated initial assignment on the native Chat wire");
+        assert_eq!(wire_assignment.content, ASSIGNMENT);
+        assert_eq!(wire_assignment.source.thread_id, "parent");
         assert_eq!(
             child_request.to_string().contains(PARENT),
             include_background,
@@ -2493,7 +2544,7 @@ mod tests {
         );
         assert!(
             child.restored_history().entries().iter().any(
-                |entry| matches!(entry, HistoryEntry::UserMessage(text) if text == ASSIGNMENT)
+                |entry| matches!(entry, HistoryEntry::Collaboration(message) if message.kind == CollaborationKind::InitialTask && message.content == ASSIGNMENT)
             )
         );
     }

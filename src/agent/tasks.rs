@@ -21,11 +21,19 @@ pub enum CompactionOutcome {
     NothingToCompact,
 }
 
+/// The only prior model facts available to a Peer Turn start at its
+/// own durable input, regardless of which Thread holds the writer.
+pub(super) struct PeerTurnScope {
+    pub(super) dispatch_id: String,
+    pub(super) history_start: usize,
+}
+
 pub(super) struct TaskContext<'a> {
     pub(super) turn_id: TurnId,
     pub(super) cancellation: &'a TurnCancellation,
     pub(super) active: &'a turn_input::ActiveTurnInput,
     pub(super) steerable: bool,
+    pub(super) peer_scope: Option<&'a PeerTurnScope>,
     pub(super) receipt: &'a mut TurnExecutionReceipt,
 }
 
@@ -72,6 +80,9 @@ trait SessionTask<M: Model + Send, T: ToolExecutor, C: Compactor>: Send {
     fn accepts_steering(&self, has_inbox: bool) -> bool;
     fn user_started(&self) -> bool {
         false
+    }
+    fn peer_dispatch_id(&self) -> Option<&str> {
+        None
     }
     fn prepare(&self, agent: &mut Agent<M, T, C>) -> Result<(), TurnError>;
     fn write_start(
@@ -150,7 +161,9 @@ pub(super) enum RegularTask {
     Submitted {
         input: TurnInput,
         committed: Option<Box<dyn FnOnce(TurnId) + Send>>,
+        subagent_source: Option<crate::collaboration_input::CollaborationSource>,
     },
+    PeerThread(crate::collaboration_input::PeerThreadInput),
     Edited(Box<crate::thread_store::PreparedEdit>),
     Collaboration,
     CommandCompletion,
@@ -175,13 +188,31 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
         }
     }
     fn accepts_steering(&self, has_inbox: bool) -> bool {
+        if matches!(self, Self::PeerThread(_)) {
+            return false;
+        }
         matches!(
             self,
             Self::Submitted { .. } | Self::Edited(_) | Self::CommandCompletion
         ) || has_inbox
     }
     fn user_started(&self) -> bool {
-        !matches!(self, Self::Collaboration | Self::CommandCompletion)
+        !matches!(
+            self,
+            Self::Collaboration
+                | Self::CommandCompletion
+                | Self::PeerThread(_)
+                | Self::Submitted {
+                    subagent_source: Some(_),
+                    ..
+                }
+        )
+    }
+    fn peer_dispatch_id(&self) -> Option<&str> {
+        match self {
+            Self::PeerThread(input) => Some(input.dispatch_id()),
+            _ => None,
+        }
     }
     fn prepare(&self, agent: &mut Agent<M, T, C>) -> Result<(), TurnError> {
         let submitted = match self {
@@ -206,7 +237,9 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
                 Self::Submitted { input, .. } => (input.content(), input.skills()),
                 Self::Edited(prepared) => (prepared.input.content(), prepared.input.skills()),
                 Self::Question(question) => (question.as_str(), &[][..]),
-                Self::Collaboration | Self::CommandCompletion => ("", &[][..]),
+                Self::Collaboration | Self::CommandCompletion | Self::PeerThread(_) => {
+                    ("", &[][..])
+                }
             };
             session
                 .select_input(text, choices)
@@ -248,14 +281,44 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
             steerable,
             ..
         } = context;
-        let mut initial_prefix_len =
-            (!matches!(self, Self::Collaboration | Self::CommandCompletion))
-                .then_some(agent.history.entries().len());
+        let mut initial_prefix_len = (!matches!(
+            self,
+            Self::Collaboration
+                | Self::CommandCompletion
+                | Self::PeerThread(_)
+                | Self::Submitted {
+                    subagent_source: Some(_),
+                    ..
+                }
+        ))
+        .then_some(agent.history.entries().len());
         let mut user_images = UserTurnImages::default();
         match self {
-            Self::Submitted { input, committed } => {
+            Self::Submitted {
+                input,
+                committed,
+                subagent_source,
+            } => {
                 let history_index = agent.history.entries().len();
-                agent.record_turn_input(turn_id, input.clone())?;
+                if let Some(source) = subagent_source {
+                    let message = crate::collaboration_input::CollaborationMessage {
+                        id: input.id().into(),
+                        source,
+                        kind: crate::collaboration_input::CollaborationKind::InitialTask,
+                        content: input.content().into(),
+                        trigger_ids: vec![],
+                    };
+                    agent.persist_event(
+                        turn_id,
+                        None,
+                        ThreadEvent::CollaborationMessage {
+                            message: message.clone(),
+                        },
+                    )?;
+                    agent.history.append_collaboration(message);
+                } else {
+                    agent.record_turn_input(turn_id, input.clone())?;
+                }
                 user_images =
                     UserTurnImages::new(history_index, input.id(), input.images().to_vec());
                 if let Some(committed) = committed {
@@ -328,6 +391,23 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
                 {
                     initial_prefix_len = None;
                 }
+            }
+            Self::PeerThread(input) => {
+                agent.persist_event(
+                    turn_id,
+                    None,
+                    ThreadEvent::PeerThreadMessage {
+                        input: input.clone(),
+                        historical: false,
+                    },
+                )?;
+                agent.history.append_peer_thread(input.clone());
+                agent.observe_run(RunObservation::PeerThreadMessage {
+                    thread_id: agent.identity.thread_id.clone(),
+                    session_id: agent.identity.session_id.clone(),
+                    turn_id,
+                    input,
+                });
             }
             Self::Collaboration | Self::CommandCompletion => {}
         }
@@ -508,7 +588,13 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
             self.model.project_rule_projection_scope(),
             model_replaced,
         );
-        self.refresh_skills(cancellation).await?;
+        let peer_scope = task.peer_dispatch_id().map(|id| PeerTurnScope {
+            dispatch_id: id.to_owned(),
+            history_start: self.history.entries().len(),
+        });
+        if peer_scope.is_none() {
+            self.refresh_skills(cancellation).await?;
+        }
         task.prepare(self)?;
         self.trace_records.clear();
         let started = std::time::Instant::now();
@@ -547,6 +633,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
                     cancellation,
                     active: &active,
                     steerable,
+                    peer_scope: peer_scope.as_ref(),
                     receipt,
                 },
             )
@@ -569,6 +656,9 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
             Err(error) => {
                 match &error {
                     TurnError::Cancelled => {
+                        if peer_scope.is_none() {
+                            self.fence_command_followups(turn_id.value());
+                        }
                         self.persist_event(turn_id, None, ThreadEvent::TurnCancelled)?;
                         self.record_trace(turn_id, None, TraceEvent::TurnCancelled);
                     }
@@ -576,6 +666,12 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
                     | TurnError::SessionUnavailableAfterPersistenceFailure => {}
                     _ => {
                         let kind = error.failure_kind();
+                        // Peer Turns own no continuing command delivery. An
+                        // independent failure must not consume an earlier
+                        // Human Turn's background completion.
+                        if peer_scope.is_none() {
+                            self.fence_command_followups(turn_id.value());
+                        }
                         self.persist_turn_failed(turn_id, kind)?;
                         self.record_trace(turn_id, None, TraceEvent::TurnFailed { kind });
                     }

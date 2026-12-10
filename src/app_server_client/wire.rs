@@ -39,6 +39,39 @@ pub enum Command {
         session: String,
         result_id: String,
     },
+    /// Local Desktop Stage A bridge. A typed message is not a capability:
+    /// the host must be enabled before accepting any of these commands.
+    EnablePeerThreads {
+        revision: u64,
+        roots: Vec<PeerWorkspaceRoot>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        launch_id: Option<String>,
+    },
+    PeerThreadOffer {
+        dispatch_id: String,
+    },
+    PeerThreadClaim {
+        dispatch_id: String,
+    },
+    PeerThreadRouteResult {
+        dispatch_id: String,
+        status: PeerThreadRouteStatus,
+    },
+    DisablePeerThreads {
+        revision: u64,
+    },
+    PeerThreadStatusReply {
+        request_id: String,
+        states: Vec<PeerThreadLiveState>,
+    },
+    PeerWorkspaceApprovalDecision {
+        request_id: String,
+        approve: bool,
+    },
+    PeerWorkspaceApprovalRegistered {
+        request_id: String,
+        revision: u64,
+    },
     EnableDesktopDisplay {
         /// The Electron workbench supplies a real matching task for each
         /// manual Start; autonomous delivery has no presentation owner.
@@ -147,6 +180,44 @@ pub enum Command {
         decision: HumanDecision,
     },
     Close,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PeerThreadRouteStatus {
+    Offered,
+    InUseElsewhere,
+    Capacity,
+    TargetUnavailable,
+    AuthorityRevoked,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PeerThreadLiveStatus {
+    Idle,
+    Running,
+}
+impl PeerThreadLiveStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Running => "running",
+        }
+    }
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PeerThreadLiveState {
+    pub thread_id: String,
+    pub state: PeerThreadLiveStatus,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PeerWorkspaceRoot {
+    pub project_id: String,
+    pub repo: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

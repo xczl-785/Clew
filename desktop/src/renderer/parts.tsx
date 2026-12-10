@@ -385,15 +385,19 @@ export const Message = memo(function Message({
   transcript = false,
   hideElapsed = false,
   onTurnReview,
+  onPeerThreadOpen,
   actions,
 }: {
   item: Item;
   transcript?: boolean;
   hideElapsed?: boolean;
   onTurnReview?: (value: TurnReview) => void;
+  onPeerThreadOpen?: (thread: string, workspace: string) => void;
   actions?: React.ReactNode;
 }) {
   const t = useI18n();
+  if (item.kind === "peer_thread")
+    return <PeerThreadMessage item={item} open={onPeerThreadOpen} />;
   if (item.kind === "subagent_feedback")
     return <SubagentFeedback item={item} transcript={transcript} />;
   const presentation = toolPresentation(item, t);
@@ -633,5 +637,63 @@ export function Ask({
         </button>
       </div>
     </section>
+  );
+}
+
+export function PeerThreadMessage({
+  item,
+  open,
+}: {
+  item: Item;
+  open?: (thread: string, workspace: string) => void;
+}) {
+  const t = useI18n();
+  const source = item.source_thread_id,
+    workspace = item.source_workspace;
+  return (
+    <article
+      className="peer-thread-message"
+      data-testid="peer-thread-message"
+      aria-label={t(
+        "会话协作来信",
+        "Cross-thread collaboration",
+        "對話協作來信",
+      )}
+    >
+      <header>
+        <Icon n="branch" size={16} />
+        <strong>
+          {t("来自会话：", "From thread: ", "來自對話：")}
+          {item.source_title ||
+            t("未命名会话", "Untitled thread", "未命名對話")}{" "}
+          {source ? `(#${source.slice(0, 8)})` : ""}
+        </strong>
+        <span>
+          {item.passive
+            ? t(
+                "留言 · 尚未送入运行轮",
+                "Message · not yet sampled",
+                "留言 · 尚未送入執行輪",
+              )
+            : item.is_result
+              ? t("结果回执", "Result receipt", "結果回執")
+              : t("协作消息", "Collaboration message", "協作訊息")}
+        </span>
+      </header>
+      <p className="peer-thread-scope">{workspace}</p>
+      <p className="peer-thread-authority">
+        {t(
+          "其他会话来信，不是人类指令，不改变权限或工作区规则。",
+          "From another thread, not a human instruction. Permissions and workspace rules are unchanged.",
+          "其他對話來信，不是人類指令，不改變權限或工作區規則。",
+        )}
+      </p>
+      <Rich text={item.text} />
+      {source && workspace && open && (
+        <button type="button" onClick={() => open(source, workspace)}>
+          {t("打开来源会话", "Open source thread", "開啟來源對話")}
+        </button>
+      )}
+    </article>
   );
 }

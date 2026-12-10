@@ -104,6 +104,7 @@ pub enum RestoredConversationEntry {
         attachments: Vec<crate::user_image::ImageAttachmentRef>,
     },
     CollaborationMessage(crate::collaboration_input::CollaborationMessage),
+    PeerThreadMessage(crate::collaboration_input::PeerThreadInput),
     CommandActivity(crate::command_activity::CommandActivity),
     AssistantMessage {
         content: String,
@@ -706,6 +707,13 @@ pub enum RunObservation {
         content: String,
         attachments: Vec<crate::user_image::ImageAttachmentRef>,
     },
+    /// A Peer Thread record is committed; no model delivery guarantee yet.
+    PeerThreadMessage {
+        thread_id: ThreadId,
+        session_id: SessionId,
+        turn_id: TurnId,
+        input: crate::collaboration_input::PeerThreadInput,
+    },
     /// The old effective suffix was replaced in the journal. The retained
     /// visible prefix precedes the following turn-start and normal input receipt.
     UserInputEdited {
@@ -1227,6 +1235,12 @@ where
                         HistoryEntry::UserMessage(content) => {
                             RestoredConversationEntry::UserMessage(content.clone())
                         }
+                        HistoryEntry::Collaboration(message) => {
+                            RestoredConversationEntry::CollaborationMessage(message.clone())
+                        }
+                        HistoryEntry::PeerThread(input) => {
+                            RestoredConversationEntry::PeerThreadMessage(input.clone())
+                        }
                         HistoryEntry::UserMessageWithImages {
                             content,
                             attachments,
@@ -1306,6 +1320,9 @@ where
                         }
                         ThreadDisplayEntry::CollaborationMessage(message) => {
                             RestoredConversationEntry::CollaborationMessage(message.clone())
+                        }
+                        ThreadDisplayEntry::PeerThreadMessage(input) => {
+                            RestoredConversationEntry::PeerThreadMessage(input.clone())
                         }
                         ThreadDisplayEntry::AssistantMessage { content, delivered } => {
                             RestoredConversationEntry::AssistantMessage {
@@ -1393,6 +1410,41 @@ where
         &self.identity
     }
 
+    /// A prediction for the control plane's durable admission record. Only the
+    /// single owning SessionPort may compare it with the actual TurnStarted.
+    pub fn next_peer_turn_id(&self) -> u64 {
+        self.next_turn_id
+    }
+
+    /// Starts a separate, non-human top-level Turn. Never enables human Steer,
+    /// commits a UserMessageSubmitted, or authorizes Skills from peer text.
+    pub async fn run_peer_thread_turn(
+        &mut self,
+        input: crate::collaboration_input::PeerThreadInput,
+        cancellation: &TurnCancellation,
+    ) -> Result<FinalAnswer, TurnError> {
+        if !input.is_valid()
+            || input.source_thread_id() == self.identity.thread_id().as_str()
+            || self
+                .thread_store
+                .as_ref()
+                .is_none_or(|store| store.subagent_origin().is_some())
+        {
+            return Err(TurnError::Model {
+                kind: ModelErrorKind::RequestRejected,
+                reason: None,
+                diagnostic: "invalid_peer_thread_input".into(),
+                facts: None,
+            });
+        }
+        self.run_regular_task(
+            tasks::RegularTask::PeerThread(input),
+            cancellation,
+            &mut TurnExecutionReceipt::default(),
+        )
+        .await
+    }
+
     /// Internal creation acknowledgement, separate from best-effort observers.
     pub(crate) async fn run_turn_with_initial_commit(
         &mut self,
@@ -1400,11 +1452,13 @@ where
         cancellation: &TurnCancellation,
         receipt: &mut TurnExecutionReceipt,
         committed: impl FnOnce(TurnId) + Send + 'static,
+        subagent_source: Option<crate::collaboration_input::CollaborationSource>,
     ) -> Result<FinalAnswer, TurnError> {
         self.run_regular_task(
             tasks::RegularTask::Submitted {
                 input,
                 committed: Some(Box::new(committed)),
+                subagent_source,
             },
             cancellation,
             receipt,
@@ -1422,6 +1476,7 @@ where
             tasks::RegularTask::Submitted {
                 input,
                 committed: None,
+                subagent_source: None,
             },
             cancellation,
             &mut TurnExecutionReceipt::default(),
@@ -1545,8 +1600,10 @@ where
     ) -> Result<tasks::TaskOutput, TurnError> {
         let (turn_id, cancellation, active, steerable) =
             (task.turn_id, task.cancellation, task.active, task.steerable);
+        let peer_scope = task.peer_scope;
         let history = self.history.entries();
-        let capture_tool_prefix = self.tool_executor.mcp_runtime_view().is_some()
+        let capture_tool_prefix = peer_scope.is_none()
+            && self.tool_executor.mcp_runtime_view().is_some()
             && !self.incremental_tool_window(history, false)
             && latest_world_state(history)
                 .is_none_or(|state| state.tool_prefix.is_none() && state.tool_catalog.is_none());
@@ -1565,7 +1622,8 @@ where
                 pending_tool_prefix = Some(self.tool_prefix(false));
             }
         }
-        if !cancellation.is_cancelled()
+        if peer_scope.is_none()
+            && !cancellation.is_cancelled()
             && let Some(discovery) = self
                 .tool_executor
                 .prepare_tool_catalog(cancellation.clone())
@@ -1601,18 +1659,24 @@ where
                         .await?;
                 }
             }
-            if self
-                .skills_session()
-                .is_some_and(|session| session.needs_refresh())
+            if peer_scope.is_none()
+                && self
+                    .skills_session()
+                    .is_some_and(|session| session.needs_refresh())
             {
                 self.refresh_authorized_skills(cancellation).await?;
             }
-            self.record_collaboration_input(turn_id)?;
-            self.reconcile_command_activity()?;
-            let (plain, plain_estimate) = self.build_model_request(
-                self.history.entries().to_vec(),
-                pending_tool_prefix.as_deref(),
-            )?;
+            if peer_scope.is_none() {
+                self.record_collaboration_input(turn_id)?;
+                self.reconcile_command_activity()?;
+            }
+            let (plain, plain_estimate) = match peer_scope {
+                Some(scope) => self.build_peer_model_request(scope)?,
+                None => self.build_model_request(
+                    self.history.entries().to_vec(),
+                    pending_tool_prefix.as_deref(),
+                )?,
+            };
             let mut plain = self.user_image_request(plain, plain_estimate, user_images)?;
             let mut plain_estimate = if plain.request.has_user_images() {
                 self.model.estimate_request_tokens(&plain.request)
@@ -1636,12 +1700,14 @@ where
                 use_compacted_request_once = true;
                 continue;
             }
-            if self.should_auto_compact(
-                *step_sequence,
-                use_compacted_request_once,
-                plain.encoded_bytes,
-                plain.estimated_tokens,
-            ) {
+            if peer_scope.is_none()
+                && self.should_auto_compact(
+                    *step_sequence,
+                    use_compacted_request_once,
+                    plain.encoded_bytes,
+                    plain.estimated_tokens,
+                )
+            {
                 self.record_prepared_context(turn_id, &plain);
                 // Compaction only sees portable text and replaces the active
                 // history that owned these image companions.
@@ -1663,7 +1729,7 @@ where
             if cancellation.is_cancelled() {
                 return Err(TurnError::Cancelled);
             }
-            if self.record_command_completions(turn_id)? {
+            if peer_scope.is_none() && self.record_command_completions(turn_id)? {
                 let (request, estimate) = self.build_model_request(
                     self.history.entries().to_vec(),
                     pending_tool_prefix.as_deref(),
@@ -1690,7 +1756,10 @@ where
             if cancellation.is_cancelled() {
                 return Err(TurnError::Cancelled);
             }
-            self.accept_prepared_world_state(turn_id, prepared.world_state.take())?;
+            if peer_scope.is_none() {
+                self.accept_prepared_world_state(turn_id, prepared.world_state.take())?;
+            }
+
             pending_tool_prefix = None;
             *step_sequence += 1;
             let step_id = StepId(*step_sequence);
@@ -1708,7 +1777,14 @@ where
 
             let legacy_tools = prepared.request.frozen_mcp_declarations();
             let (response, assistant_state) = self
-                .sample_step(turn_id, step_id, prepared, cancellation, task.receipt)
+                .sample_step(
+                    turn_id,
+                    step_id,
+                    prepared,
+                    cancellation,
+                    task.receipt,
+                    peer_scope.is_some(),
+                )
                 .await?;
             match response {
                 ModelResponse::WithState { .. } => unreachable!("assistant state normalized"),
@@ -1743,11 +1819,12 @@ where
                     if cancellation.is_cancelled() {
                         return Err(TurnError::Cancelled);
                     }
-                    if active.has_pending()
-                        || self
-                            .collaboration_inbox
-                            .as_ref()
-                            .is_some_and(|inbox| inbox.has_pending_trigger())
+                    if peer_scope.is_none()
+                        && (active.has_pending()
+                            || self
+                                .collaboration_inbox
+                                .as_ref()
+                                .is_some_and(|inbox| inbox.has_pending_trigger()))
                     {
                         continue;
                     }
@@ -1796,6 +1873,7 @@ where
                         cancellation,
                         mcp_images,
                         legacy_tools.as_deref(),
+                        peer_scope,
                     )
                     .await?;
                     if self.thread_store.is_some() {
@@ -2135,6 +2213,51 @@ where
         ))
     }
 
+    fn build_peer_model_request(
+        &self,
+        scope: &tasks::PeerTurnScope,
+    ) -> Result<(PreparedModelRequest, Option<u64>), TurnError> {
+        let active = self
+            .history
+            .entries()
+            .get(scope.history_start..)
+            .filter(|entries| matches!(
+                entries.first(),
+                Some(HistoryEntry::PeerThread(input)) if input.dispatch_id() == scope.dispatch_id
+            ))
+            .ok_or(TurnError::ThreadStore(ThreadStoreError::InvalidRecord))?;
+        // The target still uses its current frozen project rules. This is a
+        // wire-only view: never adopt it as the ordinary Thread's checkpoint,
+        // old rule/catalog baseline, or context-capacity estimate.
+        let current = self.project_rules.version_for(&[]);
+        let mut history = Vec::new();
+        let rules = self
+            .project_rules
+            .append_current(&mut history, current.as_ref());
+        history.extend_from_slice(active);
+        let mut request = ModelRequest::new(
+            self.model_instructions(),
+            history,
+            self.tool_executor.specifications(),
+        )
+        .with_request_local_tools(self.tool_executor.request_local_specifications())
+        .with_project_rule_messages(rules)
+        .with_cache_root_thread_id(Some(format!("peer-task-{}", scope.dispatch_id)))
+        .with_conversation_thread_id(Some(self.identity.thread_id().as_str().to_owned()));
+        request.restrict_peer_tool_declarations();
+        let encoded_bytes = request.encoded_size_bytes();
+        let estimated_tokens = self.model.estimate_request_tokens(&request);
+        Ok((
+            PreparedModelRequest {
+                request,
+                world_state: None,
+                encoded_bytes,
+                estimated_tokens,
+            },
+            estimated_tokens,
+        ))
+    }
+
     fn record_prepared_context(&mut self, turn_id: TurnId, request: &PreparedModelRequest) {
         if let (Some(policy), Some(tokens)) = (self.limits.token_context, request.estimated_tokens)
         {
@@ -2335,7 +2458,7 @@ where
                 },
             )?;
             inbox.recorded(&message.id, self.history.entries().len());
-            self.history.append_user_message(message.model_content());
+            self.history.append_collaboration(message);
         }
         Ok(())
     }
@@ -2403,12 +2526,6 @@ where
         step_id: Option<StepId>,
         event: ThreadEvent,
     ) -> Result<(), TurnError> {
-        if matches!(
-            event,
-            ThreadEvent::TurnFailed { .. } | ThreadEvent::TurnCancelled
-        ) {
-            self.fence_command_followups(turn_id.value());
-        }
         if matches!(
             event,
             ThreadEvent::TurnCompleted { .. }
@@ -2502,6 +2619,11 @@ fn first_request_input(entry: &HistoryEntry) -> bool {
         entry,
         HistoryEntry::UserMessage(_)
             | HistoryEntry::UserMessageWithImages { .. }
+            | HistoryEntry::PeerThread(_)
+            | HistoryEntry::Collaboration(crate::collaboration_input::CollaborationMessage {
+                kind: crate::collaboration_input::CollaborationKind::InitialTask,
+                ..
+            })
             | HistoryEntry::SkillContext(_)
     )
 }

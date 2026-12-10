@@ -363,6 +363,130 @@ fn title(path: &Path, part: &Path, id: &str) -> String {
     id.to_owned()
 }
 
+/// A peer-visible title is metadata, not the sidebar's first-message
+/// fallback. Orchestration never exports another Thread's old human text.
+pub fn peer_title(path: &Path) -> Option<String> {
+    custom_title(path, path.parent()?).and_then(|title| short_title(&title))
+}
+
+/// Resolve one active, managed top-level identity without opening its transcript.
+pub fn resolve_peer_thread(
+    root: &LocalDataRoot,
+    id: &str,
+) -> Result<(PathBuf, RepositoryBinding), Error> {
+    if !valid_thread_id(id) || id.len() > 160 {
+        return Err(Error::InvalidConversationId);
+    }
+    let threads = threads_root(root)?.ok_or(Error::ThreadNotFound)?;
+    let mut found = None;
+    for (index, part) in fs::read_dir(&threads).map_err(ioe)?.enumerate() {
+        if index >= REVISION_PARTITION_LIMIT {
+            return Err(Error::Io(io::ErrorKind::InvalidData));
+        }
+        let part = part.map_err(ioe)?;
+        if !part.file_type().map_err(ioe)?.is_dir() {
+            continue;
+        }
+        let Some(part) = direct(&part.path(), &threads, true)? else {
+            continue;
+        };
+        let Some(path) = direct(&part.join(format!("{id}.jsonl")), &part, false)? else {
+            continue;
+        };
+        let Some((_, repo)) = root_header(&path, &part) else {
+            return Err(Error::InvalidConversationPath);
+        };
+        if archive::read(&path) != Ok(false) {
+            return Err(Error::InvalidConversationPath);
+        }
+        let repository = RepositoryBinding::new(&repo)
+            .map_err(|_| Error::InvalidConversationPath)?;
+        if repository.root() != repo || found.replace((path, repository)).is_some() {
+            return Err(Error::InvalidConversationPath);
+        }
+    }
+    found.ok_or(Error::ThreadNotFound)
+}
+
+#[derive(Serialize)]
+pub struct PeerThreadCatalogEntry {
+    pub thread_id: String,
+    pub title: Option<String>,
+    pub repo: PathBuf,
+    pub status: &'static str,
+}
+
+/// The authorized roots may include subdirectories stored in their own
+/// partitions. Enumerate only managed top-level identities, with no transcript
+/// or preview read. IDs are a stable page order and never act as path input.
+pub fn list_peer_threads(
+    root: &LocalDataRoot,
+    registered: &[PathBuf],
+    after: Option<&str>,
+    limit: usize,
+) -> Result<(Vec<PeerThreadCatalogEntry>, bool), Error> {
+    let Some(threads) = threads_root(root)? else {
+        return Ok((Vec::new(), false));
+    };
+    let mut rows = BTreeMap::new();
+    let mut count = 0;
+    for part in fs::read_dir(&threads).map_err(ioe)? {
+        let part = part.map_err(ioe)?;
+        count += 1;
+        if count > 16_384 {
+            return Err(Error::Io(io::ErrorKind::InvalidData));
+        }
+        if !part.file_type().map_err(ioe)?.is_dir() {
+            continue;
+        }
+        let Some(part) = direct(&part.path(), &threads, true).ok().flatten() else {
+            continue;
+        };
+        for file in fs::read_dir(&part).map_err(ioe)? {
+            let file = file.map_err(ioe)?;
+            count += 1;
+            if count > 16_384 {
+                return Err(Error::Io(io::ErrorKind::InvalidData));
+            }
+            let path = file.path();
+            let Some((id, repo)) = root_header(&path, &part) else {
+                continue;
+            };
+            if repo.starts_with(&threads) || threads.starts_with(&repo)
+                || threads.parent().is_some_and(|data| repo.starts_with(data))
+                || !registered.iter().any(|root| repo.starts_with(root))
+                || after.is_some_and(|cursor| id.as_str() <= cursor)
+                || archive::read(&path) != Ok(false)
+            {
+                continue;
+            }
+            if rows
+                .insert(
+                    id.clone(),
+                    PeerThreadCatalogEntry {
+                        thread_id: id,
+                        title: peer_title(&path),
+                        repo,
+                        status: if crate::is_thread_occupied(&path) {
+                            "writer_attached"
+                        } else {
+                            "not_loaded"
+                        },
+                    },
+                )
+                .is_some()
+            {
+                return Err(Error::AmbiguousThreadId);
+            }
+            if rows.len() > limit + 1 {
+                rows.pop_last();
+            }
+        }
+    }
+    let has_more = rows.len() > limit;
+    Ok((rows.into_values().take(limit).collect(), has_more))
+}
+
 pub fn selected_title(path: &Path, id: &str) -> String {
     path.parent()
         .map_or_else(|| id.to_owned(), |p| title(path, p, id))

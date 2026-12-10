@@ -122,7 +122,10 @@ impl SubagentOrigin {
                                 }),
                             });
                         }
-                        HistoryEntry::CommandCompletions(_)
+                        // Do not recast authenticated machine input as inherited human intent.
+                        HistoryEntry::Collaboration(_)
+                        | HistoryEntry::PeerThread(_)
+                        | HistoryEntry::CommandCompletions(_)
                         | HistoryEntry::FunctionCallBatch(_)
                         | HistoryEntry::WorldState(_) => {
                             return None;

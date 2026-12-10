@@ -39,7 +39,10 @@ where
         cancellation: &TurnCancellation,
         mcp_images: &mut McpTurnImages,
         legacy_tools: Option<&[crate::ToolSpec]>,
+        peer_scope: Option<&tasks::PeerTurnScope>,
     ) -> Result<(), TurnError> {
+        let peer_dispatch_id = peer_scope.map(|scope| scope.dispatch_id.as_str());
+        let history_start = peer_scope.map_or(0, |scope| scope.history_start);
         let limit = self.limits.max_parallel_tool_calls();
         let capabilities: Vec<_> = calls
             .iter()
@@ -149,9 +152,10 @@ where
                         turn_id,
                         step_id,
                         call_id: call.id(),
-                        history: self.history.entries(),
+                        history: &self.history.entries()[history_start..],
                         legacy_tools,
                         turn_input: self.turn_input.clone(),
+                        peer_dispatch_id,
                     },
                     cancellation.clone(),
                 );
@@ -232,9 +236,10 @@ where
                         turn_id,
                         step_id,
                         call_id: call.id(),
-                        history: self.history.entries(),
+                        history: &self.history.entries()[history_start..],
                         legacy_tools,
                         turn_input: self.turn_input.clone(),
+                        peer_dispatch_id,
                     };
                     if kind == ToolExecutionKind::Coordination {
                         let future = self.tool_executor.prepare_coordination(

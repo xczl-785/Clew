@@ -426,6 +426,7 @@ fn portable_records(
                 sampled_model_context,
                 ..
             } => *sampled_model_context = None,
+            ThreadEvent::PeerThreadMessage { historical, .. } => *historical = true,
             // This branch inherits a revised prefix, not a successful old
             // Turn. Only a materialized fork may persist this closure.
             ThreadEvent::TurnRevised => {}
@@ -1408,7 +1409,7 @@ mod tests {
         assert!(matches!(fork.restored_history().entries().first(),
             Some(HistoryEntry::CompactionSummary(text)) if text == "historical summary"));
         assert!(fork.restored_history().entries().iter().any(|entry| matches!(
-            entry, HistoryEntry::UserMessage(text) if text.contains("committed collaboration before cutoff")
+            entry, HistoryEntry::Collaboration(message) if message.content == "committed collaboration before cutoff"
         )));
         assert!(
             !fork
@@ -1418,6 +1419,113 @@ mod tests {
                 .any(|entry| matches!(
                     entry, HistoryEntry::UserMessage(text) if text == "first input"
                 ))
+        );
+    }
+
+    #[test]
+    fn peer_dispatch_stays_typed_after_fork_and_is_never_a_human_compaction_pin() {
+        use crate::collaboration_input::PeerThreadInput;
+        let (_root, catalog, mut source) = fixture();
+        let input = PeerThreadInput::new(
+            "dispatch-1".into(),
+            "other-thread".into(),
+            "Source".into(),
+            "/fixture-source".into(),
+            "same text".into(),
+            false,
+        )
+        .unwrap();
+        start(&mut source, 1, "same text");
+        finish(&mut source, 1, "human answer");
+        source
+            .append(
+                "source-s",
+                2,
+                None,
+                ThreadEvent::TurnStarted {
+                    task_kind: TaskKind::Regular,
+                    sampled_model_context: None,
+                },
+            )
+            .unwrap();
+        source
+            .append(
+                "source-s",
+                2,
+                None,
+                ThreadEvent::PeerThreadMessage {
+                    input: input.clone(),
+                    historical: false,
+                },
+            )
+            .unwrap();
+
+        let live = source.read_handle();
+        assert_eq!(
+            live.peer_dispatch_terminal("dispatch-1", "source-s", 2)
+                .unwrap(),
+            None
+        );
+        let inputs = source.compaction_user_inputs().unwrap();
+        assert_eq!(
+            inputs.entries,
+            [HistoryEntry::UserMessage("same text".into())]
+        );
+        finish(&mut source, 2, "peer answer");
+        assert_eq!(
+            live.peer_dispatch_terminal("dispatch-1", "source-s", 2)
+                .unwrap(),
+            Some("completed")
+        );
+        for (id, session, turn) in [
+            ("other-dispatch", "source-s", 2),
+            ("dispatch-1", "wrong-session", 2),
+            ("dispatch-1", "source-s", 1),
+        ] {
+            assert_eq!(
+                live.peer_dispatch_terminal(id, session, turn).unwrap(),
+                None
+            );
+        }
+
+        let path = source.path().to_path_buf();
+        drop(source);
+        let source = JsonlThreadStore::open(&path).unwrap();
+        assert_eq!(
+            source
+                .restored_history()
+                .entries()
+                .iter()
+                .filter(|e| matches!(
+                    e, HistoryEntry::PeerThread(peer) if peer == &input
+                ))
+                .count(),
+            1
+        );
+        let before = fs::read(&path).unwrap();
+        catalog
+            .fork_conversation("source", "fork-peer", None, Some(&source.read_handle()))
+            .unwrap();
+        assert_eq!(before, fs::read(&path).unwrap());
+        let forked =
+            JsonlThreadStore::open(catalog.workspace_dir().join("fork-peer.jsonl")).unwrap();
+        assert_eq!(
+            forked
+                .restored_history()
+                .entries()
+                .iter()
+                .filter(|e| matches!(
+                    e, HistoryEntry::PeerThread(peer) if peer == &input
+                ))
+                .count(),
+            1
+        );
+        assert_eq!(
+            forked
+                .read_handle()
+                .peer_dispatch_terminal("dispatch-1", "source-s", 2)
+                .unwrap(),
+            None
         );
     }
 

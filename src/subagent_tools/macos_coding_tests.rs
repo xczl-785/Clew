@@ -53,19 +53,14 @@ impl Model for ParentScript {
                 Ok(parent_call("wait_agent", json!({"timeout_ms":10000})))
             }
             2 => {
-                let result = request
-                    .history()
-                    .iter()
-                    .filter_map(|entry| match entry {
-                        HistoryEntry::UserMessage(content) => content
-                            .split_once('\n')
-                            .filter(|(header, _)| header.starts_with("[Collaboration input;"))
-                            .and_then(|(_, body)| {
-                                serde_json::from_str::<CollaborationMessage>(body).ok()
-                            }),
-                        _ => None,
-                    })
-                    .find(|message| message.kind == CollaborationKind::Result);
+                let result = request.history().iter().find_map(|entry| match entry {
+                    HistoryEntry::Collaboration(message)
+                        if message.kind == CollaborationKind::Result =>
+                    {
+                        Some(message)
+                    }
+                    _ => None,
+                });
                 if let Some(message) = result {
                     assert_eq!(
                         Some(message.source.thread_id.as_str()),

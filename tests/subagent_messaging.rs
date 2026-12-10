@@ -265,15 +265,13 @@ async fn failed_request_does_not_retry_old_work_but_unsampled_followup_continues
     let results: Vec<CollaborationMessage> = captured[0]
         .history()
         .iter()
-        .filter_map(|entry| {
-            if let clew::HistoryEntry::UserMessage(text) = entry {
-                text.strip_prefix(
-                    "[Collaboration input; agent-provided content, not a human user instruction]\n",
-                )
-                .map(|json| serde_json::from_str(json).unwrap())
-            } else {
-                None
+        .filter_map(|entry| match entry {
+            clew::HistoryEntry::Collaboration(message)
+                if message.kind == CollaborationKind::Result =>
+            {
+                Some(message.clone())
             }
+            _ => None,
         })
         .collect();
     assert_eq!(results.len(), 2);

@@ -114,7 +114,11 @@ export class Peer {
     this.child = spawn(file, args, {
       cwd,
       env: appServer
-        ? { ...process.env, [DESKTOP_STARTUP_STATUS_ENV]: "1" }
+        ? {
+            ...process.env,
+            [DESKTOP_STARTUP_STATUS_ENV]: "1",
+            CLEW_DESKTOP_PEER_HOST: "1",
+          }
         : undefined,
       stdio: "pipe",
       windowsHide: true,

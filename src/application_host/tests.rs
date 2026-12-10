@@ -78,7 +78,7 @@ async fn collaboration_result_at_turn_finishing_wakes_once_without_duplicate_his
     drop(port);
     let log = JsonlThreadStore::open(path.0.join("history.jsonl")).unwrap();
     assert_eq!(log.restored_history().entries().iter().filter(|entry|
-        matches!(entry, clew::HistoryEntry::UserMessage(text) if text.contains("late-result"))
+        matches!(entry, clew::HistoryEntry::Collaboration(message) if message.id == "late-result" && message.content == "late result")
     ).count(), 1);
 }
 

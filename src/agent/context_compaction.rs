@@ -281,7 +281,7 @@ where
             .cloned()
             .chain(pending_collaboration.iter().map(
                 |message: &crate::collaboration_input::CollaborationMessage| {
-                    HistoryEntry::UserMessage(message.model_content())
+                    HistoryEntry::Collaboration(message.clone())
                 },
             ))
             .chain(
@@ -492,7 +492,7 @@ where
             history.extend(
                 pending_collaboration
                     .iter()
-                    .map(|message| HistoryEntry::UserMessage(message.model_content())),
+                    .map(|message| HistoryEntry::Collaboration(message.clone())),
             );
             self.fits_compaction_tool_window(
                 prepared,
@@ -804,7 +804,7 @@ where
         replacement.extend(
             pending_collaboration
                 .iter()
-                .map(|message| HistoryEntry::UserMessage(message.model_content())),
+                .map(|message| HistoryEntry::Collaboration(message.clone())),
         );
         replacement.extend(
             staged_skill_contexts
@@ -1010,7 +1010,7 @@ where
                 if let Some(inbox) = &self.collaboration_inbox {
                     inbox.recorded(&message.id, self.history.entries().len());
                 }
-                self.history.append_user_message(message.model_content());
+                self.history.append_collaboration(message);
             }
             for (_, input) in preserved_images {
                 self.history

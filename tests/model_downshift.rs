@@ -325,7 +325,16 @@ async fn fixture(
             1
         );
         if queue_collaboration {
-            assert_eq!(request.history().iter().filter(|e| matches!(e, HistoryEntry::UserMessage(text) if text == &collab.model_content())).count(), 1);
+            assert_eq!(
+                request
+                    .history()
+                    .iter()
+                    .filter(
+                        |e| matches!(e, HistoryEntry::Collaboration(message) if message == &collab)
+                    )
+                    .count(),
+                1
+            );
         }
         if compacted {
             assert!(request.history().iter().any(

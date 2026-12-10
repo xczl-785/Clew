@@ -377,6 +377,8 @@ export function checkedUI(v: unknown, includeNotifications = true): ShellUI {
   }
   if (includeNotifications && typeof o.backgroundNotifications === "boolean")
     out.backgroundNotifications = o.backgroundNotifications;
+  if (includeNotifications && typeof o.peerThreads === "boolean")
+    out.peerThreads = o.peerThreads;
   if (Buffer.byteLength(JSON.stringify(out)) > 2 * 1024 * 1024)
     throw Error("draft_storage_limit");
   return out;
@@ -446,6 +448,10 @@ export class DesktopStore {
   projects() {
     return Array.from(this.known.values());
   }
+  // Explicit Desktop registrations only; discover() is not peer authority.
+  registeredProjects() {
+    return this.data.projects.map((p) => ({ ...p }));
+  }
   discover(p: string) {
     if (!path.isAbsolute(p) || p.includes("\0")) return;
     const it = this.item(p);
@@ -458,13 +464,14 @@ export class DesktopStore {
     )
       this.known.set(it.id, it);
   }
-  async register(p: string) {
+  async register(p: string, validate?: (resolved: string) => void) {
     const resolved = await realpath(p);
     if (!(await stat(resolved)).isDirectory()) throw Error("not_a_directory");
     const item = this.item(resolved);
     if (!item) throw Error("invalid_project_path");
     await this.change(
       (existing) => {
+        validate?.(resolved);
         const projects = existing.projects.filter((i) => i.id !== item.id);
         if (projects.length >= 1024) throw Error("project_limit");
         return {
@@ -509,6 +516,7 @@ export class DesktopStore {
       ui: {
         ...ui,
         backgroundNotifications: existing.ui.backgroundNotifications,
+        peerThreads: existing.ui.peerThreads,
       },
     }));
   }
@@ -517,6 +525,13 @@ export class DesktopStore {
     return this.change((existing) => ({
       ...existing,
       ui: { ...existing.ui, backgroundNotifications: enabled },
+    }));
+  }
+  setPeerThreads(enabled: boolean) {
+    if (typeof enabled !== "boolean") throw Error("invalid_boolean");
+    return this.change((existing) => ({
+      ...existing,
+      ui: { ...existing.ui, peerThreads: enabled },
     }));
   }
   private change(fn: (prev: Disk) => Disk, afterCommit?: () => void) {

@@ -275,6 +275,16 @@ pub(crate) async fn run(
     }
     let (display, display_requests) = clew::desktop_display::DesktopDisplay::channel();
     app.desktop_display = Some(display.clone());
+    let peer_desktop = crate::peer_threads::desktop_peer_host();
+    let peer_signals = (peer_desktop || crate::peer_threads::test_bridge_requested()).then(|| {
+        let (control, receiver) = crate::peer_threads::PeerThreadControl::new(
+            app.application_root.clone(),
+            std::path::PathBuf::from(&app.repository_root),
+            peer_desktop,
+        );
+        app.peer_threads = Some(control.clone());
+        (control, receiver)
+    });
     let mut owners = CollaborationOwner::default();
     let result = async {
         let already_open = if let Some(prepared) = app.runtime.take_prepared() {
@@ -300,7 +310,8 @@ pub(crate) async fn run(
             .bind_identity(app.repository_root.clone(), app.runtime.thread_id.clone())
             .bind_fork_catalog(app.catalog.clone())
             .bind_files(files)
-            .bind_desktop_display(display, display_requests);
+            .bind_desktop_display(display, display_requests)
+            .bind_peer_threads(peer_signals);
         server::serve_with_lifecycle(
             transport,
             already_open,

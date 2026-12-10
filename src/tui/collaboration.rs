@@ -1134,6 +1134,7 @@ fn snapshot_view(snapshot: &clew::ThreadDisplaySnapshot) -> RestoredSessionView 
                 attachments: attachments.clone(),
             },
             E::CollaborationMessage(message) => R::CollaborationMessage(message.clone()),
+            E::PeerThreadMessage(input) => R::PeerThreadMessage(input.clone()),
             E::AssistantMessage { content, delivered } => R::AssistantMessage {
                 content: content.clone(),
                 delivered: *delivered,

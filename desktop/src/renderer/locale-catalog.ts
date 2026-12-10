@@ -1,5 +1,13 @@
 // Presentation strings only. Never apply this table to message/tool payloads.
 export const catalog: Record<string, [string, string]> = {
+  会话协作: ["Thread collaboration", "對話協作"],
+  跨会话编排: ["Cross-thread orchestration", "跨對話編排"],
+  "允许 Agent 在已登记的工作区创建独立会话、发送协作消息并读取本次委派结果。不会读取旧会话正文或提升权限；关闭后不再唤醒待处理协作。":
+    [
+      "Allow the Agent to create independent threads in registered workspaces, send collaboration messages, and read results of its own dispatches. It cannot read existing thread bodies or elevate permissions. Turning this off prevents pending collaboration from waking threads.",
+      "允許 Agent 在已登記的工作區建立獨立對話、傳送協作訊息並讀取本次委派結果。不會讀取舊對話正文或提升權限；關閉後不再喚醒待處理協作。",
+    ],
+
   分叉会话: ["Fork conversation", "分叉對話"],
   "从历史轮分叉…": ["Fork from a completed turn…", "從歷史輪分叉…"],
   选择历史轮: ["Choose a completed turn", "選擇歷史輪"],

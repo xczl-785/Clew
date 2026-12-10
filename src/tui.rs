@@ -3918,6 +3918,7 @@ impl TuiState {
                     edit_input::rejected(self, &operation_id, &input_id, &code, unknown);
                 }
             }
+            RunObservation::PeerThreadMessage { .. } => {}
             RunObservation::UserMessageRecorded {
                 thread_id,
                 session_id,
@@ -4539,6 +4540,9 @@ fn project_restored_conversation(
                     activity.continuation = clew::command_activity::CommandContinuation::Notify;
                 }
                 conversation.observe_command_activity(activity);
+                continue;
+            }
+            RestoredConversationEntry::PeerThreadMessage(_) => {
                 continue;
             }
             RestoredConversationEntry::CollaborationMessage(message) => {

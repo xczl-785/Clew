@@ -194,7 +194,7 @@ async fn idle_parent_result(metadata_only: bool) {
         .history()
         .iter()
         .filter_map(|entry| match entry {
-            clew::HistoryEntry::UserMessage(text) => Some(text),
+            clew::HistoryEntry::Collaboration(message) => Some(message.model_content()),
             _ => None,
         })
         .collect::<Vec<_>>();

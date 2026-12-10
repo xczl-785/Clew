@@ -139,6 +139,83 @@ impl ThreadReadHandle {
         Ok((bytes, lock))
     }
 
+    /// A Peer claim is not a terminal, and an interrupted recovery is not a
+    /// result. Prove the exact newly recorded input and scope on the live
+    /// durable boundary before the control plane persists a completion.
+    pub fn peer_dispatch_terminal(
+        &self,
+        dispatch_id: &str,
+        session_id: &str,
+        turn_id: u64,
+    ) -> Result<Option<&'static str>, ThreadStoreError> {
+        if dispatch_id.is_empty() || session_id.is_empty() || turn_id == 0 {
+            return Err(ThreadStoreError::InvalidRecord);
+        }
+        let (bytes, _lease) = self
+            .fork_source_bytes(
+                &self.path,
+                &self.thread_id,
+                &self.repository,
+                64 * 1024 * 1024,
+            )
+            .map_err(|_| ThreadStoreError::InvalidRecord)?;
+        let (records, valid_len) = parse_records(&bytes)?;
+        if valid_len != bytes.len() {
+            return Err(ThreadStoreError::InvalidRecord);
+        }
+        let (thread_id, repository) = validate_thread_header(&records, &self.path)?;
+        if thread_id != self.thread_id || repository != self.repository {
+            return Err(ThreadStoreError::ThreadMismatch);
+        }
+        let mut started = false;
+        let mut matched = false;
+        for record in &records[1..] {
+            if let ThreadEvent::Interrupted {
+                interrupted_session_id,
+                interrupted_turn_id,
+            } = &record.event
+                && interrupted_session_id == session_id
+                && *interrupted_turn_id == turn_id
+            {
+                return Ok(None);
+            }
+            if record.session_id.as_deref() != Some(session_id) || record.turn_id != Some(turn_id) {
+                continue;
+            }
+            match &record.event {
+                ThreadEvent::TurnStarted {
+                    task_kind: crate::TaskKind::Regular,
+                    ..
+                } => {
+                    if started || record.step_id.is_some() {
+                        return Err(ThreadStoreError::InvalidRecord);
+                    }
+                    started = true;
+                }
+                ThreadEvent::PeerThreadMessage { input, historical } => {
+                    if *historical {
+                        return Ok(None);
+                    }
+                    if !started || matched || !input.is_valid() || record.step_id.is_some() {
+                        return Err(ThreadStoreError::InvalidRecord);
+                    }
+                    if input.dispatch_id() != dispatch_id {
+                        return Ok(None);
+                    }
+                    matched = true;
+                }
+                ThreadEvent::TurnCompleted { .. } if started && matched => {
+                    return Ok(Some("completed"));
+                }
+                ThreadEvent::TurnFailed { .. } if started && matched => return Ok(Some("failed")),
+                ThreadEvent::TurnCancelled if started && matched => return Ok(Some("cancelled")),
+                ThreadEvent::TurnRevised => return Ok(None),
+                _ => {}
+            }
+        }
+        Ok(None)
+    }
+
     /// Identity of the writer publishing this handle's commit boundary.
     pub fn same_writer(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.committed_bytes, &other.committed_bytes)
@@ -331,6 +408,11 @@ pub(super) fn display_snapshot(
         | ThreadEvent::UserMessageSubmitted { content, .. }
         | ThreadEvent::SkillUserMessageSubmitted { content, .. }
         | ThreadEvent::ImageUserMessageSubmitted { content, .. } => Some(content.clone()),
+        ThreadEvent::CollaborationMessage { message }
+            if message.kind == crate::collaboration_input::CollaborationKind::InitialTask =>
+        {
+            Some(message.content.clone())
+        }
         _ => None,
     });
     let (entries, entry_sequences, actions) = projection::project_display_details(&effective[1..]);

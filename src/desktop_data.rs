@@ -77,6 +77,8 @@ enum Query {
         #[serde(rename = "beforeEditSequence")]
         before_edit_sequence: Option<u64>,
     },
+    #[serde(rename = "peer_inbox")]
+    PeerInbox { repo: PathBuf, thread: String },
     EditInput {
         repo: PathBuf,
         id: String,
@@ -667,6 +669,27 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             let warning = owner.delete_archived(&path).map_err(error)?;
             Ok(json!({"deleted":true,"cleanupWarning":warning.is_some()}))
         }
+        Query::PeerInbox { repo, thread } => {
+            let repo = binding(&repo)?;
+            let path = catalog::selected_path(root, &repo, &thread).map_err(error)?;
+            if catalog::observed_archive_state(&path) != "active" {
+                return Err("peer_thread_unavailable");
+            }
+            let journal = crate::peer_thread_journal::Journal::open(root.path())
+                .map_err(|failure| failure.code())?;
+            let mut items = journal.list_inbox(&thread).map_err(|failure| failure.code())?
+                .into_iter().filter(|record| !record.dispatch.wake && record.dispatch.target_repo == repo.root())
+                .rev().take(13).map(|record| {
+                    let message = record.dispatch;
+                    json!({"id":format!("peer:{}", message.id),"kind":"peer_thread",
+                        "text":clip(&message.body,MAX_VISIBLE_TEXT),"source_thread_id":message.source_thread_id,
+                        "source_title":message.source_title,"source_workspace":message.source_workspace,
+                        "passive":true,"is_result":false})
+                }).collect::<Vec<_>>();
+            let more = items.len() > 12;
+            items.truncate(12);
+            Ok(json!({"items":items,"hasMore":more}))
+        }
         Query::Read {
             repo,
             id,
@@ -1137,7 +1160,7 @@ fn subagent_feedback(
             Ok(ChildFeedbackResult::Cancelled) => (raw.to_owned(), Some("cancelled")),
             Err(_) => (clip(raw, MAX_VISIBLE_TEXT), None),
         },
-        CollaborationKind::Trigger => return None,
+        CollaborationKind::Trigger | CollaborationKind::InitialTask => return None,
     };
     Some(json!({
         "id":format!("history:{id}"), "kind":"subagent_feedback",
@@ -1148,6 +1171,11 @@ fn subagent_feedback(
 /// Return only the presentational projection, not internal model replay state,
 /// prompts, credentials, or arbitrary JSONL payloads.
 pub(crate) fn display(i: usize, e: &Entry) -> Value {
+    if let Entry::PeerThreadMessage(input) = e {
+        return json!({"id":format!("peer:{}",input.dispatch_id()),"kind":"peer_thread","text":clip(input.body(),MAX_VISIBLE_TEXT),
+            "source_thread_id":input.source_thread_id(),"source_title":input.source_title(),
+            "source_workspace":input.source_workspace(),"is_result":input.is_result()});
+    }
     let (kind, text) = match e {
         Entry::UserMessage(t) => ("user", t.clone()),
         Entry::UserMessageWithImages { content, .. } => ("user", content.clone()),
@@ -1203,6 +1231,7 @@ pub(crate) fn display(i: usize, e: &Entry) -> Value {
             }
             ("status", format!("Agent message: {}", m.content))
         }
+        Entry::PeerThreadMessage(_) => unreachable!("projected without losing source metadata"),
         Entry::CommandActivity(_) => ("command_activity", String::new()),
         Entry::SessionBoundary { .. } => ("status", "Session opened".into()),
         Entry::TurnStarted { .. } => ("status", "Turn started".into()),
@@ -1236,6 +1265,15 @@ pub(crate) fn display(i: usize, e: &Entry) -> Value {
             value["detail"] = json!(clip(output, 16384));
             if let Some(patch) = crate::app_server::activity::patch_details(&t.tool_name, output) {
                 value["patch"] = patch;
+            }
+            // Only a successful, committed invocation of the platform-owned
+            // tool may offer navigation. Main revalidates registration and ID.
+            if !t.is_error
+                && !t.outcome_unknown
+                && matches!(t.tool_name.as_str(), "create_thread" | "message_thread")
+                && let Some(target) = crate::peer_threads::tool_navigation(output)
+            {
+                value["peerTarget"] = target;
             }
         }
         value["error"] = json!(t.is_error);

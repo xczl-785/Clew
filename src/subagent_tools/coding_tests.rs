@@ -76,16 +76,14 @@ fn last_output(request: &ModelRequest) -> Value {
         .unwrap()
 }
 
-fn results(request: &ModelRequest) -> Vec<CollaborationMessage> {
+fn results(request: &ModelRequest) -> Vec<&CollaborationMessage> {
     request
         .history()
         .iter()
         .filter_map(|entry| match entry {
-            HistoryEntry::UserMessage(content) => content
-                .split_once('\n')
-                .filter(|(header, _)| header.starts_with("[Collaboration input;"))
-                .and_then(|(_, body)| serde_json::from_str::<CollaborationMessage>(body).ok())
-                .filter(|message| message.kind == CollaborationKind::Result),
+            HistoryEntry::Collaboration(message) if message.kind == CollaborationKind::Result => {
+                Some(message)
+            }
             _ => None,
         })
         .collect()

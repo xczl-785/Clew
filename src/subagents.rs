@@ -257,11 +257,33 @@ where
         input: TurnInput,
         factory: impl FnOnce(SessionIdentity, CollaborationInbox) -> Result<Agent<M, T, C>, String>,
     ) -> Result<SubagentInfo, SubagentCreationError> {
+        // The library-only caller knows the parent Thread but not its current
+        // execution scope. Preserve that absence rather than invent a session.
+        let source = CollaborationSource {
+            thread_id: self.parent_thread_id.clone(),
+            session_id: String::new(),
+            turn_id: None,
+        };
+        self.create_with_inbox_from_source(name, identity, input, source, factory)
+            .await
+    }
+
+    pub async fn create_with_inbox_from_source(
+        &mut self,
+        name: impl Into<String>,
+        identity: SessionIdentity,
+        input: TurnInput,
+        source: CollaborationSource,
+        factory: impl FnOnce(SessionIdentity, CollaborationInbox) -> Result<Agent<M, T, C>, String>,
+    ) -> Result<SubagentInfo, SubagentCreationError> {
+        if source.thread_id != self.parent_thread_id {
+            return Err(SubagentCreationError::IdentityMismatch);
+        }
         let name = name.into();
         self.reap_finished();
         self.validate_registration(&name, &identity, true)?;
         self.make_room_for_child_turn().await?;
-        let (id, receiver) = self.register(name, identity, Some(input), factory)?;
+        let (id, receiver) = self.register(name, identity, Some((input, source)), factory)?;
         let child = self.children.get_mut(&id).unwrap();
         let committed = tokio::select! {
             biased;
@@ -312,7 +334,7 @@ where
         &mut self,
         name: String,
         identity: SessionIdentity,
-        initial: Option<TurnInput>,
+        initial: Option<(TurnInput, CollaborationSource)>,
         factory: impl FnOnce(SessionIdentity, CollaborationInbox) -> Result<Agent<M, T, C>, String>,
     ) -> Result<(String, oneshot::Receiver<()>), SubagentCreationError> {
         self.reap_finished();
@@ -361,7 +383,7 @@ where
                 identity.clone(),
                 initial
                     .zip(initial_cancellation)
-                    .map(|(input, cancellation)| (input, sender, cancellation)),
+                    .map(|((input, source), cancellation)| (input, source, sender, cancellation)),
                 worker_state.clone(),
                 worker_changed.clone(),
                 worker_inbox.clone(),
@@ -576,7 +598,12 @@ fn child_failure_code(error: &TurnError) -> &'static str {
 async fn drive_child<M, T, C>(
     mut agent: Agent<M, T, C>,
     identity: SessionIdentity,
-    initial: Option<(TurnInput, oneshot::Sender<()>, TurnCancellation)>,
+    initial: Option<(
+        TurnInput,
+        CollaborationSource,
+        oneshot::Sender<()>,
+        TurnCancellation,
+    )>,
     state: Arc<Mutex<ChildState>>,
     changed: Arc<Notify>,
     inbox: CollaborationInbox,
@@ -591,7 +618,9 @@ async fn drive_child<M, T, C>(
     let mut notification_sequence = 0_u64;
     loop {
         let mut receipt = TurnExecutionReceipt::default();
-        let (initial_trigger, outcome) = if let Some((input, committed, token)) = initial.take() {
+        let (initial_trigger, outcome) = if let Some((input, source, committed, token)) =
+            initial.take()
+        {
             let trigger = input.id().to_owned();
             let committed_state = state.clone();
             let committed_changed = changed.clone();
@@ -610,6 +639,7 @@ async fn drive_child<M, T, C>(
                     committed_changed.notify_waiters();
                     let _ = committed.send(());
                 },
+                Some(source),
             ))
             .catch_unwind()
             .await;
@@ -998,6 +1028,9 @@ mod tests {
             runtime.shutdown().await;
             let facts = persisted_turn_facts(&path);
             assert!(facts.contains(&(failed_turn, "turn_started".into())));
+            assert!(facts.contains(&(1, "collaboration_message".into())));
+            assert!(!facts.contains(&(1, "user_message_submitted".into())));
+
             assert!(!facts.iter().any(|(id, kind)| {
                 *id == failed_turn
                     && matches!(
@@ -1064,7 +1097,16 @@ mod tests {
         drive_child(
             agent,
             identity,
-            Some((TurnInput::new("new", "new work").unwrap(), commit, attempt)),
+            Some((
+                TurnInput::new("new", "new work").unwrap(),
+                CollaborationSource {
+                    thread_id: "parent".into(),
+                    session_id: "parent-session".into(),
+                    turn_id: Some(1),
+                },
+                commit,
+                attempt,
+            )),
             state,
             Arc::new(Notify::new()),
             CollaborationInbox::default(),

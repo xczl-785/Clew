@@ -1252,3 +1252,23 @@ dialog::backdrop {
   height: 100%;
   min-height: 0;
 }
+
+.peer-thread-message {
+  margin: 12px 0;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--muted);
+  border-radius: 10px;
+}
+.peer-thread-message header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.peer-thread-scope,
+.peer-thread-authority {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}

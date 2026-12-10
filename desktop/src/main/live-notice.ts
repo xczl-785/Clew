@@ -50,6 +50,44 @@ function validBody(event: WireObject, seq: number): boolean {
   const scopedFact = () =>
     seq > 0 && scoped(event) && (task === undefined || id(task));
   switch (event.type) {
+    case "peer_thread_status_query":
+    case "peer_workspace_approval_closed":
+      return seq > 0 && id(event.request_id);
+    case "peer_workspace_approval":
+      return (
+        seq > 0 &&
+        id(event.request_id) &&
+        id(event.source_thread_id) &&
+        id(event.repo)
+      );
+    case "peer_thread_dispatched":
+      return (
+        seq > 0 &&
+        id(event.dispatch_id) &&
+        id(event.target_thread_id) &&
+        id(event.target_repo) &&
+        id(event.call_id)
+      );
+    case "peer_thread_message":
+      return (
+        seq > 0 &&
+        id(event.id) &&
+        id(event.source_thread_id) &&
+        id(event.source_workspace) &&
+        typeof event.text === "string" &&
+        typeof event.is_result === "boolean"
+      );
+    case "peer_thread_passive":
+      return seq > 0 && id(event.target_thread_id) && id(event.target_repo);
+    case "peer_thread_wake":
+      return (
+        seq > 0 &&
+        id(event.dispatch_id) &&
+        id(event.target_thread_id) &&
+        id(event.target_repo)
+      );
+    case "peer_thread_offer":
+      return seq > 0 && (event.dispatch_id === null || id(event.dispatch_id));
     case "command_activity":
       return seq > 0 && scoped(event) && commandFact(event) !== null;
     case "turn_started":

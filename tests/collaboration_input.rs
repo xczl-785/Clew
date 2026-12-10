@@ -294,7 +294,7 @@ async fn compaction_preserves_unsampled_input_as_original_message_and_checkpoint
     agent.run_turn("large history ".repeat(500)).await.unwrap();
     let (model, _, _) = agent.into_parts();
     let second = model.received_requests()[1].history();
-    assert!(second.iter().any(|entry|matches!(entry,clew::HistoryEntry::UserMessage(text) if text.contains("content-retain-original"))),"original pending input must reach execution sampling outside the summary");
+    assert!(second.iter().any(|entry|matches!(entry,clew::HistoryEntry::Collaboration(message) if message.content.contains("content-retain-original"))),"original pending input must reach execution sampling outside the summary");
     assert_eq!(
         format!("{second:?}")
             .matches("content-retain-original")

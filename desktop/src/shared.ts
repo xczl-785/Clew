@@ -70,9 +70,16 @@ export type Entry = {
     | "tool"
     | "status"
     | "subagent_feedback"
+    | "peer_thread"
     | "command_activity";
   text: string;
   feedback?: SubagentFeedbackKind | null;
+  source_thread_id?: string;
+  source_title?: string;
+  source_workspace?: string;
+  is_result?: boolean;
+  passive?: boolean;
+  peerTarget?: { threadId: string; repo: string };
   detail?: string;
   error?: boolean;
   activity?: ToolActivity;
@@ -196,7 +203,10 @@ export type Settings = {
   permission: string;
 };
 export type ModelProtocolId =
-  "chat_completions" | "responses" | "gemini_generate_content" | "anthropic_messages";
+  | "chat_completions"
+  | "responses"
+  | "gemini_generate_content"
+  | "anthropic_messages";
 export type ModelServiceAuth =
   "none" | "environment" | "protected" | "account" | "google_adc";
 export type ModelSetup = Omit<Settings, "profiles"> & {
@@ -374,6 +384,7 @@ export type ShellUI = {
   codeFontSize?: number;
   showContext?: boolean;
   backgroundNotifications?: boolean;
+  peerThreads?: boolean;
 };
 export type Body = {
   type: string;
@@ -1023,6 +1034,24 @@ export interface DesktopAPI {
     session: string,
     resultId: string,
   ): Promise<{ accepted: boolean }>;
+  approvePeerWorkspace(
+    connection: string,
+    requestId: string,
+    approve: boolean,
+  ): Promise<void>;
+  setPeerThreads(enabled: boolean): Promise<void>;
+  peerInbox(
+    projectId: string,
+    threadId: string,
+  ): Promise<{ items: Entry[]; hasMore?: boolean }>;
+  peerThreadTarget(
+    thread: string,
+    workspace: string,
+  ): Promise<{ project: Project; threadId: string; session?: Session }>;
+  claimPeerThread(
+    id: string,
+    dispatchId: string,
+  ): Promise<{ accepted: boolean; status: string }>;
   compact(id: string): Promise<void>;
   interrupt(id: string, turn: number): Promise<void>;
   approve(id: string, requestId: number, decision: Decision): Promise<void>;

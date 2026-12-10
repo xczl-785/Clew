@@ -14,6 +14,16 @@ use crate::{RepositoryBinding, RepositoryEntryKind, RepositoryError};
 
 pub(crate) const READ_COMMAND_OUTPUT: &str = "read_command_output";
 
+/// Ordinary, workspace-bounded execution in a Stage A peer-originated Turn.
+/// Command continuation, desktop, child and remote capability tools are not
+/// covered by an independent work dispatch.
+pub fn peer_workspace_tool_allowed(name: &str) -> bool {
+    matches!(
+        name,
+        "apply_patch" | "read_file" | "list_files" | "find_files" | "search_text"
+    )
+}
+
 mod approval;
 mod command_policy;
 pub(crate) use command_policy::CommandRestriction;
@@ -279,6 +289,14 @@ pub struct ToolCallContext<'a> {
     pub history: &'a [crate::HistoryEntry],
     pub(crate) legacy_tools: Option<&'a [ToolSpec]>,
     pub turn_input: crate::TurnInputHandle,
+    pub(crate) peer_dispatch_id: Option<&'a str>,
+}
+
+impl ToolCallContext<'_> {
+    /// Host-generated causal identity; tool arguments cannot set it.
+    pub fn peer_dispatch_id(&self) -> Option<&str> {
+        self.peer_dispatch_id
+    }
 }
 
 pub trait ToolExecutor {
