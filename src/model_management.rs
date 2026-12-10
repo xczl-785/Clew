@@ -2267,6 +2267,7 @@ impl ModelManagement {
         document.models.services.insert(
             id.clone(),
             ServiceSettings {
+                additional_tools: false,
                 display_name: Some(label),
                 visible: true,
                 backend: crate::app_config::ServiceBackend::ChatgptSiwc,
@@ -2781,6 +2782,7 @@ mod tests {
         let mut manager = fixture.management();
         let credentials = FakeCredentials::default();
         let service = ServiceSettings {
+            additional_tools: false,
             display_name: Some("Gemini".into()),
             visible: true,
             backend: crate::app_config::ServiceBackend::GeminiDeveloper,
@@ -2924,6 +2926,7 @@ mod tests {
         let mut manager = fixture.management();
         let credentials = FakeCredentials::default();
         let service = ServiceSettings {
+            additional_tools: false,
             display_name: Some("Vertex fixture".into()),
             visible: true,
             backend: crate::app_config::ServiceBackend::GoogleVertex,
@@ -3117,6 +3120,7 @@ mod tests {
         let mut manager = fixture.management();
         let credentials = FakeCredentials::default();
         let base = ServiceSettings {
+            additional_tools: false,
             display_name: Some("Vertex fixtures".into()),
             visible: true,
             backend: crate::app_config::ServiceBackend::GoogleVertex,

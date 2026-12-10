@@ -5,7 +5,7 @@ mod http;
 
 use clew::{
     Agent, AgentLimits, ConfiguredModel, ConfiguredModelConfig, HistoryEntry, JsonlThreadStore,
-    Model, ModelAuth, ModelCompactor, ModelError, ModelProtocol, ModelRequest, ModelResponse,
+    ModelAuth, ModelCompactor, ModelProtocol, ProductionModel, ProductionModelConfig,
     RepositoryBinding, SessionIdentity, ToolExecutor, ToolRegistry,
     approvals::{ApprovalBroker, ApprovalMode},
     mcp::{McpConfig, McpConfigSource},
@@ -54,6 +54,7 @@ impl Route {
         } else {
             ModelProtocol::Responses
         })
+        .with_additional_tools(!matches!(self, Self::Legacy))
     }
 
     fn input(self, body: &Value) -> &[Value] {
@@ -107,27 +108,6 @@ impl Route {
                 "{self:?}"
             );
         }
-    }
-}
-
-struct Adapter {
-    inner: ConfiguredModel,
-    route: Route,
-}
-
-impl Model for Adapter {
-    fn supports_incremental_tool_declarations(&self) -> bool {
-        // Select the native-capable mode with a synthetic model at loopback.
-        // The request is still encoded and sent by the actual adapter.
-        matches!(self.route, Route::Native)
-    }
-
-    fn supports_mcp_tool_dispatch(&self) -> bool {
-        self.inner.supports_mcp_tool_dispatch()
-    }
-
-    async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
-        self.inner.sample(request).await
     }
 }
 
@@ -256,10 +236,7 @@ async fn verify(route: Route) {
     let shutdown = tools.shutdown_tool_catalog().unwrap();
     let log = directory.path().join("thread.jsonl");
     let mut agent = Agent::with_tool_executor(
-        Adapter {
-            inner: ConfiguredModel::new(route.config(&peer)),
-            route,
-        },
+        ProductionModel::new_fixed_target(ProductionModelConfig::Custom(route.config(&peer))),
         tools,
         AgentLimits::new(4, 1024 * 1024).unwrap(),
         SessionIdentity::new("fixture-thread", "fixture-session").unwrap(),
@@ -287,6 +264,14 @@ async fn verify(route: Route) {
     let index = peer.requests().len();
     agent.run_turn(OLD_AFTER_CHANGE).await.unwrap();
     let updated_wire = &peer.requests()[index].body;
+    assert_eq!(
+        route
+            .input(updated_wire)
+            .iter()
+            .any(|item| item["type"] == "additional_tools"),
+        matches!(route, Route::Native),
+        "{route:?}: selection comes from the actual Custom route configuration"
+    );
     assert!(
         route
             .input(updated_wire)
@@ -348,6 +333,34 @@ async fn verify(route: Route) {
     assert!(history.iter().any(|entry| matches!(entry,
         HistoryEntry::FunctionCallOutput(output) if output.content().contains("synthetic original result")
     )));
+    assert_eq!((calls(&v1), calls(&v2)), (1, 1));
+    let source: McpConfigSource = Arc::new(|| Ok(McpConfig::default()));
+    let cold_tools = ToolRegistry::new(repository.clone())
+        .with_permissions(
+            PermissionSettings {
+                network: NetworkPermission::Allow,
+                ..Default::default()
+            }
+            .resolve(&root, &[])
+            .unwrap(),
+        )
+        .unwrap()
+        .with_approvals(broker.session("fixture-thread", "fixture-reopened"))
+        .with_mcp_config_source(McpConfig::default(), None, source)
+        .unwrap();
+    let cold_shutdown = cold_tools.shutdown_tool_catalog().unwrap();
+    let mut cold = Agent::with_tool_executor(
+        ProductionModel::new_fixed_target(ProductionModelConfig::Custom(route.config(&peer))),
+        cold_tools,
+        AgentLimits::new(4, 1024 * 1024).unwrap(),
+        SessionIdentity::new("fixture-thread", "fixture-reopened").unwrap(),
+    )
+    .with_thread_store(reopened)
+    .unwrap();
+    cold.run_turn(AFTER_RETIREMENT).await.unwrap();
+    assert_eq!(latest_tool_output(&log)["is_error"], true);
+    assert_eq!((calls(&v1), calls(&v2)), (1, 1));
+    cold_shutdown.await;
 }
 
 #[tokio::test]

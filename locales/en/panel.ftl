@@ -202,3 +202,6 @@ provider-vertex-auth = Authentication (←/→ change; fixed after saving)
 provider-vertex-auth-adc = Google ADC
 provider-vertex-auth-key = API Key
 provider-vertex-key-local-save = Use a Console key bound to a service account. Save, then choose a model in /models.
+
+provider-additional-tools = Incremental tools (Responses)
+provider-additional-tools-hint = Enable only for endpoints known to support Responses incremental tool declarations.

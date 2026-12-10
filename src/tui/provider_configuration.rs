@@ -67,6 +67,9 @@ pub(super) struct Configuration {
     feedback_scroll: u16,
     feedback_max_scroll: u16,
 }
+const CUSTOM_ADDITIONAL_TOOLS: usize = 10;
+const CUSTOM_FIELDS: [usize; 10] = [0, 1, 2, 3, 4, 5, 6, CUSTOM_ADDITIONAL_TOOLS, 7, 8];
+
 struct Form {
     service_id: Option<String>,
     profile_id: Option<String>,
@@ -75,6 +78,7 @@ struct Form {
     profile: Option<ProfileSettings>,
     fields: Vec<InputEditor>,
     protocol: usize,
+    additional_tools: bool,
     vertex_api_key: bool,
     focus: usize,
     original: Vec<String>,
@@ -632,8 +636,11 @@ impl Configuration {
                     || (key.modifiers.contains(KeyModifiers::CONTROL)
                         && key.code == KeyCode::Char('s'))
                 {
-                    if form.focus < 7 && form.custom() && key.code == KeyCode::Enter {
-                        form.focus += 1;
+                    if form.custom()
+                        && key.code == KeyCode::Enter
+                        && (form.focus < 7 || form.focus == CUSTOM_ADDITIONAL_TOOLS)
+                    {
+                        form.change_focus(false);
                         return Action::Continue;
                     }
                     match form.edit() {
@@ -689,11 +696,12 @@ impl Configuration {
             ) && form.custom()
                 && self.draw_area.contains((mouse.column, mouse.row).into())
             {
-                form.focus = if mouse.kind == MouseEventKind::ScrollDown {
-                    (form.focus + 1).min(8)
-                } else {
-                    form.focus.saturating_sub(1)
-                };
+                let back = mouse.kind == MouseEventKind::ScrollUp;
+                if (back && form.focus != if form.name_read_only() { 1 } else { 0 })
+                    || (!back && form.focus != 8)
+                {
+                    form.change_focus(back);
+                }
                 return Action::Continue;
             }
             if mouse.kind == MouseEventKind::Moved {
@@ -711,10 +719,10 @@ impl Configuration {
             {
                 let index = *index;
                 form.focus = index;
-                if index == 9 {
+                if index == 9 || index == CUSTOM_ADDITIONAL_TOOLS {
                     form.key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
                 }
-                if index >= 7 && form.custom() {
+                if matches!(index, 7 | 8) && form.custom() {
                     return self.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
                 }
             }
@@ -1132,6 +1140,7 @@ impl Form {
             .and_then(|id| view.document.as_ref()?.models.services.get(id))
             .cloned()
             .unwrap_or(ServiceSettings {
+                additional_tools: false,
                 visible: true,
                 display_name: Some(backend.label().to_owned()),
                 backend,
@@ -1191,6 +1200,7 @@ impl Form {
             service_id: id,
             profile_id,
             version: view.version.clone(),
+            additional_tools: backend == ServiceBackend::Custom && service.additional_tools,
             service,
             profile,
             fields,
@@ -1243,6 +1253,7 @@ impl Form {
             .collect::<Vec<_>>();
         values.push(self.clear_key.to_string());
         values.push(self.vertex_api_key.to_string());
+        values.push(self.additional_tools.to_string());
         values.push(self.protocol.to_string());
         values
     }
@@ -1282,10 +1293,19 @@ impl Form {
             self.profile_id.clone(),
             next_revision(),
         );
+        let draft_endpoint = self.fields[1].text.clone();
+        let edited_endpoint = draft_endpoint != self.original[1];
         for index in 0..self.fields.len() {
             if self.fields[index].text != self.original[index] {
                 latest.fields[index] = std::mem::take(&mut self.fields[index]);
             }
+        }
+        let old_additional = &self.original[self.original.len() - 2];
+        if self.custom()
+            && latest.fields[1].text == draft_endpoint
+            && (self.additional_tools.to_string() != *old_additional || edited_endpoint)
+        {
+            latest.additional_tools = self.additional_tools;
         }
         if self.protocol.to_string() != *self.original.last().unwrap() {
             latest.protocol = self.protocol;
@@ -1319,11 +1339,16 @@ impl Form {
         } else if !self.custom() {
             self.focus = if self.focus == 2 { 0 } else { 2 };
         } else {
-            let step = if back { 8 } else { 1 };
-            self.focus = (self.focus + step) % 9;
-            if self.focus == 0 && self.name_read_only() {
-                self.focus = (self.focus + step) % 9;
-            }
+            let fields = if self.name_read_only() {
+                &CUSTOM_FIELDS[1..]
+            } else {
+                &CUSTOM_FIELDS[..]
+            };
+            let at = fields
+                .iter()
+                .position(|index| *index == self.focus)
+                .unwrap_or(0);
+            self.focus = fields[(at + if back { fields.len() - 1 } else { 1 }) % fields.len()];
         }
     }
     fn paste(&mut self, text: &str) {
@@ -1347,6 +1372,9 @@ impl Form {
         }
         self.input_notice.clear();
         if before != self.fields[self.focus].text {
+            if self.custom() && self.focus == 1 {
+                self.additional_tools = false;
+            }
             self.changed();
         }
     }
@@ -1362,6 +1390,11 @@ impl Form {
                 self.vertex_api_key = !self.vertex_api_key;
                 self.fields[2].clear();
             }
+            KeyCode::Left | KeyCode::Right | KeyCode::Char(' ')
+                if self.custom() && self.focus == CUSTOM_ADDITIONAL_TOOLS =>
+            {
+                self.additional_tools = !self.additional_tools;
+            }
             KeyCode::Left | KeyCode::Right if self.focus == 4 => self.protocol = 1 - self.protocol,
             KeyCode::Char(ch)
                 if self.editable_field() && !key.modifiers.contains(KeyModifiers::CONTROL) =>
@@ -1374,6 +1407,9 @@ impl Form {
             _ => {}
         }
         if before != self.values() {
+            if self.custom() && before[1] != self.fields[1].text {
+                self.additional_tools = false;
+            }
             self.changed();
         }
     }
@@ -1420,6 +1456,7 @@ impl Form {
                 service.display_name = Some(text(0));
             }
             service.base_url = text(1);
+            service.additional_tools = self.additional_tools;
             if self.profile_id.is_none() && text(3).is_empty() {
                 return Ok(ProviderEdit {
                     service: ServiceEdit {
@@ -1645,14 +1682,17 @@ impl Form {
         ];
         // Each field has one label row and one input row. Scrolling follows focus
         // in small terminals so the active field and cursor remain visible.
+        let field_row = |index: usize| index * 3 - usize::from(index == 6);
         let logical_focus = if self.focus < 7 {
-            self.focus * 3 + 1
+            field_row(self.focus) + 1
+        } else if self.focus == CUSTOM_ADDITIONAL_TOOLS {
+            20
         } else {
             21
         };
         let offset = logical_focus.saturating_sub(usize::from(area.height).saturating_sub(1));
         for (index, label) in labels.iter().enumerate() {
-            let line = index * 3;
+            let line = field_row(index);
             if line >= offset && line - offset < area.height as usize {
                 frame.render_widget(
                     Paragraph::new(label.as_str()).style(Style::default().fg(theme::TEXT)),
@@ -1690,6 +1730,30 @@ impl Form {
                 };
                 self.draw_input(frame, input, index, &placeholder, index == 2);
             }
+        }
+        for (line, hint) in [(19usize, false), (20usize, true)] {
+            if line < offset || line - offset >= area.height as usize {
+                continue;
+            }
+            let row = Rect::new(area.x, area.y + (line - offset) as u16, area.width, 1);
+            let style = if hint {
+                Style::default().fg(theme::TEXT)
+            } else if self.focus == CUSTOM_ADDITIONAL_TOOLS {
+                Style::default().bg(theme::SELECTED)
+            } else {
+                Style::default()
+            };
+            let label = if hint {
+                locale.format(&messages::provider_additional_tools_hint())
+            } else {
+                self.regions.push((CUSTOM_ADDITIONAL_TOOLS, row));
+                format!(
+                    "{} {}",
+                    if self.additional_tools { "[x]" } else { "[ ]" },
+                    locale.format(&messages::provider_additional_tools()),
+                )
+            };
+            frame.render_widget(Paragraph::new(label).style(style), row);
         }
         if 21 >= offset && 21 - offset < area.height as usize {
             let y = area.y + (21 - offset) as u16;
@@ -2151,6 +2215,72 @@ mod tests {
         ));
         assert!(form.dirty());
     }
+    #[test]
+    fn custom_additional_tools_keyboard_roundtrip_and_hint() {
+        let mut config = Configuration::new(view());
+        let mut form = custom();
+        assert!(!form.edit().unwrap().service.service.additional_tools);
+        form.focus = 6;
+        form.key(key(KeyCode::Tab));
+        assert_eq!(form.focus, CUSTOM_ADDITIONAL_TOOLS);
+        form.confirm_shared = true;
+        form.key(key(KeyCode::Char(' ')));
+        assert!(form.dirty());
+        assert!(!form.confirm_shared);
+        assert!(form.edit().unwrap().service.service.additional_tools);
+        form.protocol = 0;
+        assert!(form.edit().unwrap().service.service.additional_tools);
+        config.page = Page::Form(Box::new(form));
+        let body = text(&draw(&mut config, 100, 28));
+        assert!(body.contains("[x] 增量工具声明"));
+        assert!(body.contains("仅在确认端点支持"));
+        let Page::Form(form) = &mut config.page else {
+            unreachable!()
+        };
+        form.focus = 1;
+        form.paste("changed");
+        assert!(!form.additional_tools);
+    }
+
+    #[test]
+    fn custom_additional_tools_rebase_does_not_transfer_to_concurrently_changed_endpoint() {
+        let old = view();
+        let (id, _) = old
+            .document
+            .as_ref()
+            .unwrap()
+            .models
+            .services
+            .iter()
+            .find(|(_, service)| service.backend.is_custom())
+            .unwrap();
+        let mut form = Form::new(
+            &old,
+            Some(id.clone()),
+            ServiceBackend::Custom,
+            None,
+            next_revision(),
+        );
+        form.focus = CUSTOM_ADDITIONAL_TOOLS;
+        form.key(key(KeyCode::Char(' ')));
+        assert!(form.additional_tools);
+        let mut latest = old.clone();
+        let service = latest
+            .document
+            .as_mut()
+            .unwrap()
+            .models
+            .services
+            .get_mut(id)
+            .unwrap();
+        let endpoint = "https://different.example.test/v1/";
+        service.base_url = endpoint.into();
+        service.additional_tools = false;
+        form.rebase(&latest).unwrap();
+        assert_eq!(form.fields[1].text, endpoint);
+        assert!(!form.edit().unwrap().service.service.additional_tools);
+    }
+
     #[test]
     fn new_custom_responses_defaults_to_service_default() {
         let mut form = custom();

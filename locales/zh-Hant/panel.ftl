@@ -195,3 +195,6 @@ provider-vertex-auth = 驗證方式（←/→ 切換；儲存後固定）
 provider-vertex-auth-adc = Google ADC
 provider-vertex-auth-key = API Key
 provider-vertex-key-local-save = 使用 Console 中綁定服務帳戶的 Key；儲存後在 /models 選擇模型。
+
+provider-additional-tools = 增量工具宣告（Responses）
+provider-additional-tools-hint = 僅在確認端點支援 Responses 增量工具宣告時開啟。

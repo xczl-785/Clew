@@ -224,6 +224,7 @@ export type ModelSetup = Omit<Settings, "profiles"> & {
     catalogSource?:
       "endpoint" | "bundled_reference" | "vertex_publisher" | "models_dev";
     probeAvailable: boolean;
+    additionalTools?: boolean;
     credentialStatus?: Settings["profiles"][number]["credentialStatus"];
     visible: boolean;
     reasoningDialect: string | null;
@@ -263,6 +264,7 @@ export type ModelSetupDraft = {
   contextWindowTokens?: number;
   maxOutputTokens?: number;
   imageInput?: "auto" | "enabled" | "disabled";
+  additionalTools?: boolean;
   makeDefault?: boolean;
 };
 export type SavedModelSetup = ModelSetup & { savedProfileId: string };
@@ -276,6 +278,7 @@ export type ModelServiceDraft = Pick<
   | "auth"
   | "reasoningDialect"
   | "reasoningLevels"
+  | "additionalTools"
 >;
 export type ModelKeyTarget = Pick<
   ModelSetupDraft,

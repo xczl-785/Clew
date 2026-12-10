@@ -4,6 +4,7 @@ import {
   checkedModelEndpoint,
   createModelSetupHandlers,
   validateModelSetupDraft,
+  validateModelServiceDraft,
 } from "../src/main/model-settings.ts";
 
 const service = {
@@ -94,6 +95,43 @@ test("model setup draft validates every field; raw secrets, paths and confirmati
   assert.deepEqual(
     validateModelSetupDraft({ ...draft, auth: { kind: "protected" } }).auth,
     { kind: "protected" },
+  );
+});
+
+test("explicit Custom incremental tool option survives setup and service-only bridge validation", async () => {
+  for (const additionalTools of [true, false, undefined]) {
+    const fields = additionalTools === undefined ? {} : { additionalTools };
+    assert.equal(
+      validateModelSetupDraft({ ...draft, ...fields }).additionalTools,
+      additionalTools,
+    );
+    assert.equal(
+      validateModelServiceDraft({
+        serviceId: "s",
+        auth: { kind: "keep" },
+        ...fields,
+      }).additionalTools,
+      additionalTools,
+    );
+  }
+  assert.throws(
+    () =>
+      validateModelServiceDraft({
+        serviceId: "s",
+        auth: { kind: "keep" },
+        additionalTools: "true",
+      }),
+    /invalid_model_setup/,
+  );
+  const f = fixture({
+    query: async () => ({
+      ...state,
+      services: [{ ...service, additionalTools: true }],
+    }),
+  });
+  assert.equal(
+    (await f.handlers.modelSettings(undefined)).services[0].additionalTools,
+    true,
   );
 });
 

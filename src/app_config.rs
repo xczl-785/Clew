@@ -180,6 +180,9 @@ pub(crate) struct ServiceSettings {
     pub reasoning: Option<clew::ReasoningDeclaration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vertex: Option<VertexSettings>,
+    /// Custom endpoint explicitly supports Responses developer additional_tools.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub additional_tools: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -817,6 +820,9 @@ impl ResolvedModel {
             config
                 .with_protocol(self.protocol)
                 .with_image_input(image_input)
+                .with_additional_tools(
+                    self.service.backend.is_custom() && self.service.additional_tools,
+                )
         })
         .map_err(|error| Text::from(messages::config_model_invalid(format!("{error:?}"))))
         .and_then(|config| {

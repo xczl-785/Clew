@@ -36,6 +36,7 @@ mod responses;
 mod responses_diagnostics;
 mod responses_state;
 mod siwc;
+mod tool_capabilities;
 pub(crate) use responses_state::normalize_assistant_reply;
 pub use responses_state::{accept_responses_reply, replay_responses_history};
 pub use siwc::{SiwcModel, SiwcModelConfig};

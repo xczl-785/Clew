@@ -17,6 +17,7 @@ pub struct SiwcModelConfig {
     model: String,
     connection: TokenSource,
     reasoning_effort: Option<String>,
+    additional_tools: bool,
     connect_timeout: Duration,
     read_timeout: Duration,
 }
@@ -53,6 +54,7 @@ impl std::fmt::Debug for SiwcModelConfig {
             .field("model", &self.model)
             .field("scope_id", &self.connection.scope_id())
             .field("reasoning_effort", &self.reasoning_effort)
+            .field("additional_tools", &self.additional_tools)
             .field("connect_timeout", &self.connect_timeout)
             .field("read_timeout", &self.read_timeout)
             .finish()
@@ -63,6 +65,7 @@ impl PartialEq for SiwcModelConfig {
         self.model == other.model
             && self.connection.scope_id() == other.connection.scope_id()
             && self.reasoning_effort == other.reasoning_effort
+            && self.additional_tools == other.additional_tools
             && self.connect_timeout == other.connect_timeout
             && self.read_timeout == other.read_timeout
     }
@@ -107,8 +110,13 @@ impl SiwcModelConfig {
         }) {
             return Err("invalid SIWC reasoning effort identifier");
         }
+        let additional_tools = super::tool_capabilities::supports_additional_tools(
+            super::tool_capabilities::Connection::ChatGptSiwc,
+            &model,
+        );
         Ok(Self {
             model,
+            additional_tools,
             connection,
             reasoning_effort,
             connect_timeout,
@@ -172,10 +180,7 @@ impl Model for SiwcModel {
     }
 
     fn supports_incremental_tool_declarations(&self) -> bool {
-        matches!(
-            self.config.model.as_str(),
-            "gpt-6.1-sol" | "gpt-6.2-sol" | "gpt-6.2-astra"
-        )
+        self.config.additional_tools
     }
     async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
         self.sample_with_usage(request)

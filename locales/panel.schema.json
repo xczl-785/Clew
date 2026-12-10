@@ -867,6 +867,16 @@
     "context": "Provider lifecycle configuration, preserve running Turns and apply configuration on the next Turn",
     "max_columns": null
   },
+  "provider-additional-tools": {
+    "args": {},
+    "context": "Custom Responses service capability opt-in",
+    "max_columns": null
+  },
+  "provider-additional-tools-hint": {
+    "args": {},
+    "context": "Custom Responses service capability opt-in",
+    "max_columns": null
+  },
   "provider-vertex-required": {
     "args": {},
     "context": "Native Google provider form",

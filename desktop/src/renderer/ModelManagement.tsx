@@ -137,6 +137,34 @@ function Feedback({ notice }: { notice?: Notice }) {
   ) : null;
 }
 
+function AdditionalToolsControl({
+  enabled,
+  onChange,
+}: {
+  enabled: boolean;
+  onChange: (enabled: boolean) => void;
+}) {
+  const helpId = useId();
+  return (
+    <>
+      <label className="model-check">
+        <input
+          type="checkbox"
+          aria-describedby={helpId}
+          checked={enabled}
+          onChange={(event) => onChange(event.target.checked)}
+        />
+        {st("启用增量工具声明")}
+      </label>
+      <p id={helpId} className="model-help">
+        {st(
+          "仅确认端点支持 Responses 增量工具声明时开启，否则中途新增工具可能报错或失效。",
+        )}
+      </p>
+    </>
+  );
+}
+
 function ServiceDialog({
   service,
   provider,
@@ -174,6 +202,12 @@ function ServiceDialog({
   const [baseUrl, setBaseUrl] = useState(
     service?.baseUrl ?? provider?.baseUrl ?? "",
   );
+  const isCustom = service?.backend === "custom";
+  const [additionalTools, setAdditionalTools] = useState(
+    service?.additionalTools ?? false,
+  );
+  const [additionalToolsEdited, setAdditionalToolsEdited] = useState(false);
+  const [customEndpointEdited, setCustomEndpointEdited] = useState(false);
   const [credential, setCredential] = useState<"keep" | "key">("keep");
   const [keyReady, setKeyReady] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -219,6 +253,9 @@ function ServiceDialog({
     setVersion(snapshot.version);
     setBaseUrl(service?.baseUrl ?? provider?.baseUrl ?? "");
     setName(service?.displayName ?? "");
+    setAdditionalTools(service?.additionalTools ?? false);
+    setAdditionalToolsEdited(false);
+    setCustomEndpointEdited(false);
     setVertexProject(service?.vertex?.project ?? "");
     setVertexLocation(service?.vertex?.location ?? "global");
   }, [
@@ -227,6 +264,7 @@ function ServiceDialog({
     snapshot.version,
     service?.baseUrl,
     service?.displayName,
+    service?.additionalTools,
     service?.vertex?.project,
     service?.vertex?.location,
     provider?.baseUrl,
@@ -240,6 +278,7 @@ function ServiceDialog({
     const draft: ModelServiceDraft = {
       ...(service ? { serviceId: service.id } : { backend: provider!.backend }),
       ...(!simple ? { baseUrl } : {}),
+      ...(isCustom && additionalToolsEdited ? { additionalTools } : {}),
       ...(simple && name.trim() ? { serviceName: name.trim() } : {}),
       ...(isVertexAdc
         ? {
@@ -396,9 +435,25 @@ function ServiceDialog({
                     autoComplete="off"
                     data-testid="model-setup-endpoint"
                     value={baseUrl}
-                    onChange={(e) => setBaseUrl(e.target.value)}
+                    onChange={(e) => {
+                      setBaseUrl(e.target.value);
+                      if (isCustom) {
+                        setCustomEndpointEdited(true);
+                        setAdditionalTools(false);
+                        setAdditionalToolsEdited(false);
+                      }
+                    }}
                   />
                 </label>
+                {isCustom ? (
+                  <AdditionalToolsControl
+                    enabled={additionalTools}
+                    onChange={(enabled) => {
+                      setAdditionalTools(enabled);
+                      setAdditionalToolsEdited(true);
+                    }}
+                  />
+                ) : null}
                 <label className="model-field">
                   {st("凭据")}
                   <select
@@ -479,8 +534,21 @@ function ServiceDialog({
                     return;
                   }
                   setVersion(fresh.version);
-                  if (simple)
+                  if (simple) {
                     setBaseUrl(current?.baseUrl ?? provider?.baseUrl ?? "");
+                  } else if (isCustom && current) {
+                    const endpoint = customEndpointEdited
+                      ? baseUrl
+                      : (current.baseUrl ?? "");
+                    if (!additionalToolsEdited || endpoint !== baseUrl) {
+                      setAdditionalTools(
+                        endpoint === current.baseUrl &&
+                          current.additionalTools === true,
+                      );
+                      setAdditionalToolsEdited(false);
+                    }
+                    setBaseUrl(endpoint);
+                  }
                   setConflict(false);
                   setFeedback({
                     kind: "info",
@@ -581,6 +649,7 @@ function CustomServiceDialog({
     [feedback, setFeedback] = useState<Notice>();
   const [conflict, setConflict] = useState(false);
   const [keyRequired, setKeyRequired] = useState(false);
+  const [additionalTools, setAdditionalTools] = useState(false);
   const keyMissing = keyRequired && !keyReady;
   const endpointReady = keyEndpointReady(url);
   useLayoutEffect(() => {
@@ -603,6 +672,7 @@ function CustomServiceDialog({
       ? { reasoningDialect: dialect }
       : {}),
     reasoningLevels: levels,
+    additionalTools,
     imageInput,
     ...(context ? { contextWindowTokens: Number(context) } : {}),
     ...(output ? { maxOutputTokens: Number(output) } : {}),
@@ -641,6 +711,7 @@ function CustomServiceDialog({
                     backend: "custom",
                     serviceName: name,
                     baseUrl: url,
+                    additionalTools,
                     auth: { kind: keyReady ? "protected" : "none" },
                   }),
             st("自定义服务已添加。"),
@@ -680,10 +751,15 @@ function CustomServiceDialog({
                 onChange={(e) => {
                   if (keyReady) setKeyRequired(true);
                   setKeyReady(false);
+                  setAdditionalTools(false);
                   setUrl(e.target.value);
                 }}
               />
             </label>
+            <AdditionalToolsControl
+              enabled={additionalTools}
+              onChange={setAdditionalTools}
+            />
             {model.trim() && (
               <div className="model-form-grid">
                 <label className="model-field">

@@ -2,6 +2,15 @@
 import { translate } from "./i18n";
 export const settingsCatalog: Record<string, [string, string]> = {
   图片输入: ["Image input", "圖片輸入"],
+  启用增量工具声明: [
+    "Enable incremental tool declarations",
+    "啟用增量工具宣告",
+  ],
+  "仅确认端点支持 Responses 增量工具声明时开启，否则中途新增工具可能报错或失效。":
+    [
+      "Enable only if this endpoint supports incremental Responses tool declarations. Otherwise, adding tools mid-conversation may fail.",
+      "僅確認端點支援 Responses 增量工具宣告時啟用，否則對話途中新增工具可能失敗或無效。",
+    ],
   自动: ["Auto", "自動"],
   开启: ["Enabled", "開啟"],
   关闭: ["Disabled", "關閉"],

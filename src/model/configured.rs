@@ -37,6 +37,7 @@ pub struct ConfiguredModelConfig {
     pub(super) extra_body: Value,
     pub(super) protocol: ModelProtocol,
     pub(super) reasoning: super::ReasoningOptions,
+    pub(super) additional_tools: bool,
     pub(super) image_input: Option<super::ImageInputFormats>,
     pub(super) image_capabilities: super::ImageCapabilities,
 }
@@ -133,9 +134,21 @@ impl ConfiguredModelConfig {
             extra_body,
             protocol: ModelProtocol::ChatCompletions,
             reasoning: Default::default(),
+            additional_tools: false,
             image_input: None,
             image_capabilities: Default::default(),
         })
+    }
+
+    /// Explicit opt-in for a Custom connection; SDK construction replaces
+    /// this value with the reviewed official connection/model capability.
+    pub fn with_additional_tools(mut self, enabled: bool) -> Self {
+        self.additional_tools = enabled;
+        self
+    }
+
+    pub(super) fn allows_additional_tools(&self) -> bool {
+        self.protocol == ModelProtocol::Responses && self.additional_tools
     }
 
     pub fn with_image_input(mut self, actual: Option<super::ImageInputFormats>) -> Self {
@@ -288,6 +301,10 @@ impl Model for ConfiguredModel {
             &self.config.model_name,
             &self.config.credential_scope(),
         ))
+    }
+
+    fn supports_incremental_tool_declarations(&self) -> bool {
+        self.config.allows_additional_tools()
     }
 
     fn supports_mcp_tool_dispatch(&self) -> bool {

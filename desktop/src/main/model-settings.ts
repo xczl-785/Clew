@@ -103,8 +103,9 @@ export function validateModelSetupDraft(raw: unknown): ModelSetupDraft {
         result[key] = value.map((level) => modelSetupText(level, 80));
         break;
       case "makeDefault":
+      case "additionalTools":
         if (typeof value !== "boolean") throw Error("invalid_model_setup");
-        result.makeDefault = value;
+        result[key] = value;
         break;
       case "auth":
         break;
@@ -207,6 +208,7 @@ export function validateModelServiceDraft(raw: unknown): ModelServiceDraft {
     "auth",
     "reasoningDialect",
     "reasoningLevels",
+    "additionalTools",
   ]);
   if (Object.keys(raw).some((key) => !allowed.has(key)))
     throw Error("invalid_model_setup");
@@ -363,6 +365,7 @@ export function checkedSetup(raw: unknown): ModelSetup {
         "baseUrl",
         "authKind",
         "probeAvailable",
+        "additionalTools",
         "credentialStatus",
         "visible",
         "reasoningDialect",

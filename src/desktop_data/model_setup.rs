@@ -35,6 +35,7 @@ pub(super) struct Draft {
     auth: Auth,
     reasoning_dialect: Option<ReasoningDialect>,
     reasoning_levels: Option<Vec<String>>,
+    additional_tools: Option<bool>,
     context_window_tokens: Option<u64>,
     max_output_tokens: Option<u64>,
     #[serde(default)]
@@ -56,6 +57,7 @@ pub(super) struct ServiceDraft {
     auth: Auth,
     reasoning_dialect: Option<ReasoningDialect>,
     reasoning_levels: Option<Vec<String>>,
+    additional_tools: Option<bool>,
     #[serde(default)]
     confirm_shared: bool,
 }
@@ -79,6 +81,7 @@ struct ServiceInput<'a> {
     auth: &'a Auth,
     reasoning_dialect: Option<ReasoningDialect>,
     reasoning_levels: Option<&'a [String]>,
+    additional_tools: Option<bool>,
 }
 impl<'a> From<&'a ServiceDraft> for ServiceInput<'a> {
     fn from(draft: &'a ServiceDraft) -> Self {
@@ -90,6 +93,7 @@ impl<'a> From<&'a ServiceDraft> for ServiceInput<'a> {
             auth: &draft.auth,
             reasoning_dialect: draft.reasoning_dialect,
             reasoning_levels: draft.reasoning_levels.as_deref(),
+            additional_tools: draft.additional_tools,
         }
     }
 }
@@ -103,6 +107,7 @@ impl<'a> From<&'a Draft> for ServiceInput<'a> {
             auth: &draft.auth,
             reasoning_dialect: draft.reasoning_dialect,
             reasoning_levels: draft.reasoning_levels.as_deref(),
+            additional_tools: draft.additional_tools,
         }
     }
 }
@@ -247,6 +252,7 @@ fn snapshot(store: &ConfigStore, state: &ConfigSnapshot) -> Reply {
                 "baseUrl":if safe_endpoint { endpoint } else { "" },
                 "probeAvailable":safe_endpoint && service.backend != ServiceBackend::ChatgptSiwc && !service.backend.is_google(),
                 "vertex":service.vertex,
+                "additionalTools":service.backend.is_custom() && service.additional_tools,
                 "catalogAvailable":safe_endpoint,
                 "catalogSource":match (service.backend, &service.auth) {
                     (ServiceBackend::GoogleVertex, Authentication::GoogleAdc) => "vertex_publisher",
@@ -396,6 +402,7 @@ fn configure_service_input(
         return Err("invalid_model_setup");
     }
     let mut target = old.cloned().unwrap_or_else(|| ServiceSettings {
+        additional_tools: false,
         display_name: None,
         visible: true,
         backend,
@@ -439,6 +446,13 @@ fn configure_service_input(
         return Err("invalid_model_setup");
     }
     let endpoint_changed = old.is_none_or(|s| s.effective_url() != target.effective_url());
+    if backend.is_custom() {
+        target.additional_tools = draft
+            .additional_tools
+            .unwrap_or(!endpoint_changed && target.additional_tools);
+    } else if draft.additional_tools.is_some() {
+        return Err("invalid_model_setup");
+    }
     let protocol_changed = old_profile
         .is_some_and(|p| protocol.is_some_and(|protocol| p.protocol != protocol.label()));
     let auth_changed = !matches!(draft.auth, Auth::Keep);
@@ -1084,6 +1098,72 @@ pub(super) async fn probe(
 #[cfg(test)]
 mod intake_tests {
     use super::*;
+
+    #[test]
+    fn custom_additional_tools_is_service_opt_in_roundtrip() {
+        use clew::{Model, ProductionModel};
+        let temp = tempfile::tempdir().unwrap();
+        let root = LocalDataRoot::new(temp.path());
+        let store = config_store(&root, None).unwrap();
+        let initial = inspect(&root, None).unwrap();
+        let draft = |body| serde_json::from_value(body).unwrap();
+        let state = save(
+            &root,
+            None,
+            initial["version"].as_str().unwrap(),
+            draft(json!({
+                "backend": "custom", "baseUrl": "https://example.test/v1/",
+                "model": "ordinary-responses", "protocol": "responses", "auth": {"kind": "none"},
+            })),
+        )
+        .unwrap();
+        let profile = state["savedProfileId"].as_str().unwrap();
+        let services = state["services"].as_array().unwrap();
+        let service = services
+            .iter()
+            .find(|service| service["backend"] == "custom")
+            .unwrap();
+        let id = service["id"].as_str().unwrap();
+        assert_eq!(service["additionalTools"], false);
+        let supports = || {
+            let state = read(&store).unwrap();
+            let app = AppConfig::from_document_text(state.document.as_ref().unwrap()).unwrap();
+            let resolved = app.resolve_model_text(Some(profile)).unwrap();
+            let snapshot =
+                ModelSnapshot::prepare_with_credentials(resolved, &SystemCredentials).unwrap();
+            ProductionModel::new_fixed_target(snapshot.config)
+                .supports_incremental_tool_declarations()
+        };
+        assert!(!supports());
+        let write = |state: &Value, mut body: Value| {
+            body["confirmShared"] = json!(true);
+            save_service(
+                &root,
+                None,
+                state["version"].as_str().unwrap(),
+                serde_json::from_value(body).unwrap(),
+            )
+            .unwrap()
+        };
+        let enabled = write(
+            &state,
+            json!({"backend":"custom","serviceId":id,"auth":{"kind":"keep"},"additionalTools":true}),
+        );
+        assert!(supports());
+        let kept = write(
+            &enabled,
+            json!({"backend":"custom","serviceId":id,"auth":{"kind":"keep"}}),
+        );
+        assert!(supports());
+        write(
+            &kept,
+            json!({"backend":"custom","serviceId":id,"auth":{"kind":"keep"},"baseUrl":"https://different.example.test/v1"}),
+        );
+        assert!(
+            !supports(),
+            "opt-in must not transfer to a changed endpoint without explicit choice"
+        );
+    }
 
     #[test]
     fn image_input_reads_saves_and_defaults_for_legacy_drafts() {

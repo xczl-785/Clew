@@ -93,22 +93,7 @@ impl AccessContext {
         let Some(provider) = backend.provider() else {
             return Self::Generic;
         };
-        let Ok(actual) = reqwest::Url::parse(endpoint) else {
-            return Self::Generic;
-        };
-        let expected = reqwest::Url::parse(provider.endpoint()).expect("fixed SDK URL");
-        let official_path = actual.path().trim_end_matches('/')
-            == expected.path().trim_end_matches('/')
-            || (backend == ServiceBackend::DeepseekSdk && actual.path() == "/");
-        if actual.scheme() != "https"
-            || actual.host_str() != expected.host_str()
-            || actual.port_or_known_default() != expected.port_or_known_default()
-            || !actual.username().is_empty()
-            || actual.password().is_some()
-            || actual.query().is_some()
-            || actual.fragment().is_some()
-            || !official_path
-        {
+        if !provider.matches_official_endpoint(endpoint) {
             return Self::Generic;
         }
         match backend {

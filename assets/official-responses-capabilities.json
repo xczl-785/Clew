@@ -1,0 +1,20 @@
+{
+  "openai_sdk": {
+    "reference": "https://developers.openai.com/api/reference/resources/responses/methods/create",
+    "reviewed_clew_baseline": "c2c9820b2ac1d02c689ec9531fa154408abad605",
+    "models": {
+      "gpt-6.1-sol": { "additional_tools": true },
+      "gpt-6.2-astra": { "additional_tools": true },
+      "gpt-6.2-sol": { "additional_tools": true }
+    }
+  },
+  "chatgpt_siwc": {
+    "reference": "https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations",
+    "reviewed_clew_baseline": "c2c9820b2ac1d02c689ec9531fa154408abad605",
+    "models": {
+      "gpt-6.1-sol": { "additional_tools": true },
+      "gpt-6.2-astra": { "additional_tools": true },
+      "gpt-6.2-sol": { "additional_tools": true }
+    }
+  }
+}

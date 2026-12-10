@@ -17,6 +17,7 @@
 - 默认profile与`--profile`参与启动选择，受管入口的完整优先级见下文“空闲模型选择”。无有效选择时托管TUI进入选择/修复；文件恢复入口`tui --resume`要求有效默认或显式profile。所有厂商都通过具名服务/profile接入。
 - 无效profile、地址、容量和协议明确失败，不自动换服务或协议。认证在创建新Thread前检查；托管空白页可在尚未提供云端key时打开。
 - Desktop 模型表单提供图片输入覆写：`imageInput` 的 `auto` / `enabled` / `disabled` 对应 profile 的 `image_input` 三态策略；旧配置和未传字段的保存草稿默认 `auto`。设置读取返回已保存策略，不以模型名称推测覆写值。
+- Custom 接入可以选择增量工具声明（服务级 `additional_tools`，默认关闭），保存不发探测。仅启用的 Responses 模型使用增量；同一服务上的 Chat 模型仍用固定 MCP 派发入口。替换自定义端点时不默认继承旧端点的选择。官方 OpenAI SDK 只在官方路由按精确模型 ID 读取已核对能力；ChatGPT 登录使用独立条目，不复用 SDK 假设。参考数据见 `assets/official-responses-capabilities.json`；官方模型列表未公开此字段，不猜未知模型或代理端点，普通 Responses 退回完整工具表。
 - 主模型和自动压缩默认使用同一已解析profile与接入类型，但分别持有请求实例。模型容量以客户端配置和服务实际窗口一致为条件，估算不冒充精确tokenizer。
 
 ## 配置提交与恢复

@@ -1198,6 +1198,26 @@ impl SdkProvider {
         }
     }
 
+    /// Classify the actual route without duplicating a provider URL or using
+    /// the selected model name as endpoint identity.
+    pub fn matches_official_endpoint(self, endpoint: &str) -> bool {
+        let Ok(actual) = reqwest::Url::parse(endpoint) else {
+            return false;
+        };
+        let expected = reqwest::Url::parse(self.endpoint()).expect("fixed SDK URL");
+        let official_path = actual.path().trim_end_matches('/')
+            == expected.path().trim_end_matches('/')
+            || (self == Self::DeepSeek && actual.path() == "/");
+        actual.scheme() == "https"
+            && actual.host_str() == expected.host_str()
+            && actual.port_or_known_default() == expected.port_or_known_default()
+            && actual.username().is_empty()
+            && actual.password().is_none()
+            && actual.query().is_none()
+            && actual.fragment().is_none()
+            && official_path
+    }
+
     pub fn endpoint(self) -> &'static str {
         match self {
             Self::OpenAI => "https://api.openai.com/v1/",
@@ -1350,6 +1370,12 @@ impl SdkModelConfig {
         } else {
             transport.reasoning.validate()?;
         }
+        transport.additional_tools = provider == SdkProvider::OpenAI
+            && provider.matches_official_endpoint(&transport.base_url)
+            && super::tool_capabilities::supports_additional_tools(
+                super::tool_capabilities::Connection::OpenAiSdk,
+                &transport.model_name,
+            );
         transport.image_capabilities = super::ImageCapabilities::resolve(
             Some(provider),
             transport.protocol,
@@ -1559,16 +1585,9 @@ impl Model for ProductionModel {
     fn supports_incremental_tool_declarations(&self) -> bool {
         match self {
             Self::Siwc(model) => model.supports_incremental_tool_declarations(),
-            Self::Sdk(model) => {
-                model.provider == SdkProvider::OpenAI
-                    && model.config.protocol == ModelProtocol::Responses
-                    && model.config.base_url == "https://api.openai.com/v1/"
-                    && matches!(
-                        model.config.model_name.as_str(),
-                        "gpt-6.1-sol" | "gpt-6.2-sol" | "gpt-6.2-astra"
-                    )
-            }
-            Self::Custom(_) | Self::Gemini(_) => false,
+            Self::Sdk(model) => model.config.allows_additional_tools(),
+            Self::Custom(model) => model.supports_incremental_tool_declarations(),
+            Self::Gemini(_) => false,
         }
     }
 
