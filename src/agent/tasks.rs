@@ -126,6 +126,7 @@ impl TaskOutput {
         self,
         agent: &mut Agent<M, T, C>,
         turn_id: TurnId,
+        publish_pending_assistant: bool,
     ) -> Self {
         match self {
             Self::Compaction(outcome) => Self::Compaction(outcome),
@@ -135,6 +136,18 @@ impl TaskOutput {
                     agent
                         .history
                         .append_assistant_message_with_state(answer.content.clone(), pending.state);
+                    // Desktop may already be showing this writer while the
+                    // Peer turn is running. Publish its committed answer only
+                    // after the existing durable terminal barrier.
+                    if publish_pending_assistant {
+                        agent.observe_run(RunObservation::AssistantMessageCommitted {
+                            thread_id: agent.identity.thread_id.clone(),
+                            session_id: agent.identity.session_id.clone(),
+                            turn_id,
+                            step_id: pending.step_id,
+                            content: answer.content.clone(),
+                        });
+                    }
                 }
                 Self::Answer {
                     answer,
@@ -636,7 +649,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
                         elapsed_ms: Some(elapsed),
                     },
                 )?;
-                let output = output.install(self, turn_id);
+                let output = output.install(self, turn_id, peer_dispatch_id.is_some());
                 self.record_trace(turn_id, None, TraceEvent::TurnCompleted);
                 Ok(output)
             }

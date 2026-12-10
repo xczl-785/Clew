@@ -110,8 +110,7 @@ const developmentIcon = app.isPackaged
   ? undefined
   : path.join(app.getAppPath(), "assets", "icon.png");
 let viewURL = pathToFileURL(html).href;
-const exe =
-  process.platform === "win32" ? "clew.exe" : "clew";
+const exe = process.platform === "win32" ? "clew.exe" : "clew";
 const bin = app.isPackaged
   ? path.join(process.resourcesPath, "bin", exe)
   : path.join(__dirname, "..", "resources", "bin", exe);
@@ -165,8 +164,14 @@ function cancelPeerWorkspaceApproval(
         peerWorkspaceApprovals.get(key) === pending
       ) {
         await release(pending.connection).catch(() => {});
-        if (pending.document === workbenchDocument && !sessions.has(pending.connection))
-          sendFrame(pending.connection, { kind: "disconnected", reason: "workspace_approval_cancel_unconfirmed" });
+        if (
+          pending.document === workbenchDocument &&
+          !sessions.has(pending.connection)
+        )
+          sendFrame(pending.connection, {
+            kind: "disconnected",
+            reason: "workspace_approval_cancel_unconfirmed",
+          });
       }
     } finally {
       if (peerWorkspaceApprovals.get(key) === pending)
@@ -216,7 +221,8 @@ function syncPeerThreadRoots(only?: Peer) {
     .catch(() => {})
     .then(async () => {
       if (closing) throw Error("authority_revoked");
-      const revision = ++peerThreadRevision, roots = peerThreadRoots();
+      const revision = ++peerThreadRevision,
+        roots = peerThreadRoots();
       let failed = false;
       for (const p of only ? [only] : [...peerRootWriters]) {
         if (!peerRootWriters.has(p)) continue;
@@ -246,6 +252,7 @@ function syncPeerThreadRoots(only?: Peer) {
   peerRootPublication = update;
   return update;
 }
+const desktopDisplayBinds = new WeakMap<Peer, Promise<void>>();
 const browserControlPeers = new WeakSet<Peer>();
 const conversationForkPeers = new WeakSet<Peer>();
 const editSentInputPeers = new WeakSet<Peer>();
@@ -564,6 +571,7 @@ async function openBoundSession(
       throw Error("confirmation_cancelled");
     const id = randomUUID(),
       args = sessionArgs(p.path, tid, profile, mode);
+    let bindDisplayWhenIdle: (() => void) | undefined;
     const child = new Peer(bin, args, p.path, (f) => {
       if (f.kind === "event" && f.event.thread) {
         unstartedSessions.delete(child);
@@ -609,8 +617,15 @@ async function openBoundSession(
       if (f.kind === "event" && f.event.type === "turn_result") {
         peerThreadStates.set(id, "idle");
         const bytes = f.event.committed_bytes;
-        if (typeof bytes === "number" && Number.isSafeInteger(bytes) && bytes > 0)
+        if (
+          typeof bytes === "number" &&
+          Number.isSafeInteger(bytes) &&
+          bytes > 0
+        )
           peerThreadCommittedBytes.set(id, bytes);
+        const bind = bindDisplayWhenIdle;
+        bindDisplayWhenIdle = undefined;
+        bind?.();
       }
       if (f.kind === "event" && f.event.type === "peer_thread_status_query") {
         const target = f.event.target_thread_id;
@@ -625,20 +640,24 @@ async function openBoundSession(
                 if (!state || !live || startingSessions.has(live)) return [];
                 // Use the writer's last synced boundary from its own hello /
                 // turn facts. A read never sends an RPC to the target.
-                const bytes = b.threadId === target
-                  ? peerThreadCommittedBytes.get(b.id)
-                  : undefined;
-                return [{ thread_id: b.threadId, state, ...(bytes !== undefined ? { committed_bytes: bytes } : {}) }];
+                const bytes =
+                  b.threadId === target
+                    ? peerThreadCommittedBytes.get(b.id)
+                    : undefined;
+                return [
+                  {
+                    thread_id: b.threadId,
+                    state,
+                    ...(bytes !== undefined ? { committed_bytes: bytes } : {}),
+                  },
+                ];
               }),
             })
             .catch(() => {});
         return;
       }
       if (f.kind === "event" && f.event.type === "peer_workspace_approval") {
-        if (
-          closing ||
-          f.event.source_thread_id !== sessionThreads.get(child)
-        )
+        if (closing || f.event.source_thread_id !== sessionThreads.get(child))
           return;
         const key = id + ":" + f.event.request_id;
         const pending: PeerWorkspacePending = {
@@ -790,11 +809,23 @@ async function openBoundSession(
       // workbench display control or changing the selected conversation.
       let notificationBound = false;
       const bindNotification = (owner: BrowserWindow) => {
-        if (notificationBound || !readyWorkbenchWindow(owner) || document !== workbenchDocument) return;
+        if (
+          notificationBound ||
+          !readyWorkbenchWindow(owner) ||
+          document !== workbenchDocument
+        )
+          return;
         notificationBound = true;
-        notifications.bind(child, p.id, owner, tid, () =>
-          sessions.get(id) === child && document === workbenchDocument &&
-          readyWorkbenchWindow(owner) && project(p.id).path === p.path,
+        notifications.bind(
+          child,
+          p.id,
+          owner,
+          tid,
+          () =>
+            sessions.get(id) === child &&
+            document === workbenchDocument &&
+            readyWorkbenchWindow(owner) &&
+            project(p.id).path === p.path,
         );
       };
       if (background && win) bindNotification(win);
@@ -811,6 +842,13 @@ async function openBoundSession(
           sessions.get(id) !== child
         )
           throw Error("workbench_unavailable");
+        const result = {
+          id,
+          projectId: p.id,
+          threadId: tid,
+          restored: null,
+          workingModel: h.workingModel,
+        };
         if (!desktopDisplays.has(id)) {
           bindNotification(owner);
           if (
@@ -819,6 +857,22 @@ async function openBoundSession(
             readyWorkbenchWindow(owner) &&
             document === workbenchDocument
           ) {
+            const deferDisplay = () => {
+              bindDisplayWhenIdle = () => {
+                void bindWorkbench(rawView).catch(() => {});
+              };
+            };
+            if (background && peerThreadStates.get(id) === "running") {
+              // A viewer can adopt the current writer without transferring
+              // manual display/browser authority to its in-flight peer turn.
+              deferDisplay();
+              return result;
+            }
+            const installing = desktopDisplayBinds.get(child);
+            if (installing) {
+              await installing;
+              return result;
+            }
             const valid = () =>
               !closing &&
               sessions.get(id) === child &&
@@ -901,21 +955,35 @@ async function openBoundSession(
                   outcome,
                 }),
             });
-            desktopDisplays.set(id, display);
-            await child.ask({
-              method: "enable_desktop_display",
-              manual_only: true,
-            });
-            if (h.desktopBrowserControl) browserControlPeers.add(child);
+            // Order the eventual channel install ahead of any explicit user
+            // send, but allow owned history/status to appear during the turn.
+            const install = (async () => {
+              try {
+                await child.ask({
+                  method: "enable_desktop_display",
+                  manual_only: true,
+                });
+                if (!valid()) return;
+                desktopDisplays.set(id, display);
+                if (h.desktopBrowserControl) browserControlPeers.add(child);
+              } catch (error) {
+                if (!background) throw error;
+                if (
+                  error instanceof Error &&
+                  error.message === "invalid_active_command"
+                )
+                  deferDisplay();
+              }
+            })();
+            desktopDisplayBinds.set(child, install);
+            try {
+              await install;
+            } finally {
+              desktopDisplayBinds.delete(child);
+            }
           }
         }
-        return {
-          id,
-          projectId: p.id,
-          threadId: tid,
-          restored: null,
-          workingModel: h.workingModel,
-        };
+        return result;
       };
       adoptPeerSession.set(id, bindWorkbench);
       if (
@@ -2013,6 +2081,7 @@ function routes() {
         inputId === undefined ? randomUUID() : text(inputId, 160);
       // An explicit send from the trusted workbench is independent of
       // whether this writer also has a usable browser-control binding.
+      if (browserScope !== undefined) await desktopDisplayBinds.get(p);
       const display = desktopDisplays.get(id);
       const fromWorkbench = browserScope !== undefined && display !== undefined;
       const skills = skillReferences(selectedSkills);

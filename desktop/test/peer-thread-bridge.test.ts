@@ -498,8 +498,18 @@ test("attached peer snapshot keeps one delivered input and final, not same-text 
     id: "live-two",
     turnKey: "turn-two",
   };
-  const tool: Item = { id: "tool-1", kind: "tool", text: "read_file", turnKey: "turn-one" };
-  const process: Item = { id: "process-1", kind: "process", text: "Working", turnKey: "turn-one" };
+  const tool: Item = {
+    id: "tool-1",
+    kind: "tool",
+    text: "read_file",
+    turnKey: "turn-one",
+  };
+  const process: Item = {
+    id: "process-1",
+    kind: "process",
+    text: "Working",
+    turnKey: "turn-one",
+  };
   assert.deepEqual(
     mergePeerTranscript(
       [task, tool, process, reply],
@@ -514,12 +524,79 @@ test("attached peer snapshot keeps one delivered input and final, not same-text 
 });
 
 test("opening a running peer uses exact Call identity and live state in one chronological tool slot", () => {
-  const first: Item = { id: "peer:exact", kind: "peer_thread", text: "yes", turnKey: '["s",1]' };
-  const saved: Item = { id: "saved", kind: "tool", text: "read_file", turnKey: first.turnKey, toolCallKey: '["s",1,1,"8"]' };
-  const inFlight: Item = { ...saved, id: "in-flight", detail: "actual read result" };
-  const second: Item = { ...inFlight, id: "second", toolCallKey: '["s",1,1,"9"]' };
+  const first: Item = {
+    id: "peer:exact",
+    kind: "peer_thread",
+    text: "yes",
+    turnKey: '["s",1]',
+  };
+  const saved: Item = {
+    id: "saved",
+    kind: "tool",
+    text: "read_file",
+    turnKey: first.turnKey,
+    toolCallKey: '["s",1,1,"8"]',
+  };
+  const inFlight: Item = {
+    ...saved,
+    id: "in-flight",
+    detail: "actual read result",
+  };
+  const second: Item = {
+    ...inFlight,
+    id: "second",
+    toolCallKey: '["s",1,1,"9"]',
+  };
   const result = mergePeerTranscript([first, saved], [first, inFlight, second]);
   assert.equal(result.history[1].id, "saved");
   assert.equal(result.history[1].detail, "actual read result");
   assert.deepEqual(result.live, [second]);
+});
+
+test("a real invocation frame derives the exact history Call key from its own writer", () => {
+  const event = (seq: number, body: Record<string, unknown>) => ({
+    kind: "event",
+    seq,
+    event: body,
+  });
+  const scope = { thread: "thread", session: "writer", turn: 1 };
+  let state = fromWire(initial(), event(1, { type: "turn_started", ...scope }));
+  state = fromWire(
+    state,
+    event(2, {
+      type: "peer_thread_message",
+      ...scope,
+      id: "delivery",
+      source_thread_id: "other",
+      source_workspace: "/fixture",
+      text: "Task",
+    }),
+  );
+  state = fromWire(
+    state,
+    event(3, {
+      type: "tool_invocation",
+      turn: 1,
+      step: 1,
+      call: 8,
+      tool: "read_file",
+    }),
+  );
+  state = fromWire(
+    state,
+    event(4, {
+      type: "tool_output",
+      turn: 1,
+      step: 1,
+      call: 8,
+      content: "Actual tool result",
+    }),
+  );
+  const [input, tool] = state.messages;
+  assert.equal(tool.toolCallKey, '["writer",1,1,"8"]');
+  const saved = { ...tool, id: "persisted-tool", detail: undefined };
+  const merged = mergePeerTranscript([input, saved], state.messages);
+  assert.equal(merged.history.length, 2);
+  assert.equal(merged.history[1].detail, "Actual tool result");
+  assert.deepEqual(merged.live, []);
 });

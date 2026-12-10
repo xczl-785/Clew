@@ -878,6 +878,17 @@ async fn default_desktop_create_dispatch_starts_cold_target_and_yields_visible_h
             ran.last().unwrap()["content"],
             "verified default peer result"
         );
+        let displayed: Vec<_> = ran
+            .iter()
+            .filter(|row| row["type"] == "assistant_committed")
+            .collect();
+        assert_eq!(
+            displayed.len(),
+            1,
+            "the active Desktop writer shows one durable final answer"
+        );
+        assert_eq!(displayed[0]["thread"], target_id);
+        assert_eq!(displayed[0]["content"], ran.last().unwrap()["content"]);
         close(target).await;
 
         let sidebar = fixture
@@ -915,6 +926,11 @@ async fn default_desktop_create_dispatch_starts_cold_target_and_yields_visible_h
             "live and cold can identify the exact same turn"
         );
         assert!(answer["forkCutoff"].as_u64().is_some());
+        assert_eq!(
+            answer["turnKey"],
+            json!(json!([displayed[0]["session"], displayed[0]["turn"]]).to_string()),
+            "the live answer and durable turn have the same identity"
+        );
         begin(
             &origin,
             &format!("read-created-{sequence}"),
