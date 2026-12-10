@@ -558,6 +558,8 @@ export type BrowserAnnotationAnchor = {
 export type BrowserAnnotationRefusal =
   | "loading"
   | "not_presented"
+  | "viewport_too_small"
+  | "editor_unavailable"
   | "private_traffic"
   | "document_unverified"
   | "busy"

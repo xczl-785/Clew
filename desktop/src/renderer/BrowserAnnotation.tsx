@@ -39,9 +39,21 @@ export function useBrowserAnnotation(
         );
       case "not_presented":
         return t(
-          "网页还没显示在当前面板。",
-          "The page is not yet visible in this panel.",
-          "網頁還沒顯示在目前面板。",
+          "请先显示此网页，再试一次批注。",
+          "Show this page in the panel, then try annotating again.",
+          "請先顯示此網頁，再試一次批註。",
+        );
+      case "viewport_too_small":
+        return t(
+          "面板空间不足以显示批注输入框。请放大面板后重试。",
+          "The panel is too small for the annotation editor. Enlarge it and try again.",
+          "面板空間不足以顯示批註輸入框。請放大面板後重試。",
+        );
+      case "editor_unavailable":
+        return t(
+          "未能打开批注输入框，请重试。",
+          "Could not open the annotation editor. Try again.",
+          "未能開啟批註輸入框，請重試。",
         );
       case "private_traffic":
         return t(
@@ -114,6 +126,7 @@ export function useBrowserAnnotation(
       if (event.kind === "annotation-shortcut") toggle.current();
       if (event.kind === "annotation") {
         setActive(event.active);
+        if (event.active) setProblem("");
         if (event.reset) {
           ++visit.current;
           setDrafts([]);
@@ -342,6 +355,7 @@ export function useBrowserAnnotation(
                 type="button"
                 disabled={busy || active}
                 onClick={() => {
+                  setProblem("");
                   void window.clew
                     .browserAnnotation(id, "edit", d.number, d.note)
                     .then((result) => {

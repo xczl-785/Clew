@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { spawn } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { build } from "esbuild";
 
@@ -13,9 +13,19 @@ const slot = await mkdtemp(
 );
 try {
   const script = path.join(slot, "main.cjs");
-  await mkdir(path.join(slot,"renderer"));
-  await copyFile("dist/renderer/browser-annotation-editor.html",path.join(slot,"renderer","browser-annotation-editor.html"));
-  await copyFile("dist/browser-annotation-preload.cjs",path.join(slot,"browser-annotation-preload.cjs"));
+  await mkdir(path.join(slot, "renderer"));
+  // This fixture uses the same built files as the installable Desktop package.
+  const manifest = JSON.parse(await readFile("package.json", "utf8"));
+  for (const asset of [
+    "renderer/browser-annotation-editor.html",
+    "browser-annotation-preload.cjs",
+  ]) {
+    assert(
+      manifest.build.files.includes("dist/" + asset),
+      "missing packaged annotation asset: " + asset,
+    );
+    await copyFile("dist/" + asset, path.join(slot, asset));
+  }
   await build({
     stdin: {
       resolveDir: process.cwd(),
@@ -256,6 +266,19 @@ try {
         const event={preventDefault(){prevented.push(type);}};
         picked.contents.emit("before-mouse-event",event,{type,button:"left",x,y});
       };
+      if (!sensitive) {
+        annotations.present(1,tab.id,{x:0,y:0,width:110,height:480},true);
+        hit("mouseDown",50,40);
+        hit("mouseUp",50,40);
+        for (let i=0;i<200&&!events.some(e=>e.id===tab.id&&e.reason==="viewport_too_small");i++)
+          await new Promise(r=>setTimeout(r,10));
+        const refusal=events.findIndex(e=>e.id===tab.id&&e.reason==="viewport_too_small");
+        assert(refusal>=0);
+        events.splice(refusal,1);
+        annotations.present(1,tab.id,{x:0,y:0,width:640,height:480},true);
+        assert.deepEqual(annotations.annotation(1,tab.id,"start",1),{ok:true});
+        prevented.length=0;
+      }
       hit("mouseMove",50,40);
       hit("mouseDown",50,40);
       hit("mouseUp",50,40);

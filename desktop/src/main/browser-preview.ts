@@ -1204,7 +1204,7 @@ export class BrowserPreviews {
       this.emit(tab, {
         id: tab.id,
         kind: "annotation-pick",
-        reason: "not_presented",
+        reason: "viewport_too_small",
       });
       this.clearAnnotation(tab);
       return false;
@@ -1241,7 +1241,7 @@ export class BrowserPreviews {
       this.emit(tab, {
         id: tab.id,
         kind: "annotation-pick",
-        reason: "not_presented",
+        reason: "editor_unavailable",
       });
       this.clearAnnotation(tab);
     }
