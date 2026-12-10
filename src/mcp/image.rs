@@ -115,6 +115,11 @@ impl VerifiedMcpImage {
         self.png.len()
     }
 
+    /// For native image-bearing tool response codecs only, never history or logs.
+    pub(crate) fn png_base64(&self) -> String {
+        STANDARD.encode(&self.png)
+    }
+
     /// Construct immediately at the native Responses wire serializer. This
     /// value is not suitable for history, a renderer, diagnostics, or logs.
     pub(crate) fn data_url(&self) -> String {

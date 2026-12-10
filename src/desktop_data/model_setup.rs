@@ -40,6 +40,7 @@ pub(super) struct Draft {
     max_output_tokens: Option<u64>,
     #[serde(default)]
     image_input: ImageInputPolicy,
+    tool_image_input: Option<bool>,
     #[serde(default)]
     make_default: bool,
     #[serde(default)]
@@ -547,6 +548,7 @@ fn configure_profile(
     }
     let mut profile = old.cloned().unwrap_or_else(|| ProfileSettings {
         image_input: Default::default(),
+        tool_image_input: false,
         visible: true,
         display_name: None,
         service: service_id.to_owned(),
@@ -573,6 +575,11 @@ fn configure_profile(
     profile.model = model;
     profile.protocol = draft.protocol.label().to_owned();
     profile.image_input = draft.image_input;
+    profile.tool_image_input = service.backend.is_custom()
+        && matches!(draft.protocol, Protocol::Responses)
+        && draft
+            .tool_image_input
+            .unwrap_or(!changed && profile.tool_image_input);
     if service.backend.is_custom() && matches!(draft.protocol, Protocol::Responses) {
         if let Some(levels) = &draft.reasoning_levels {
             profile.responses_reasoning_levels = levels.clone();
@@ -1098,6 +1105,51 @@ pub(super) async fn probe(
 #[cfg(test)]
 mod intake_tests {
     use super::*;
+
+    #[test]
+    fn custom_tool_images_roundtrip_is_independent_from_user_image_input() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = LocalDataRoot::new(temp.path());
+        let store = config_store(&root, None).unwrap();
+        let mut state = inspect(&root, None).unwrap();
+        let mut body = json!({"backend":"custom","baseUrl":"https://example.test/v1",
+            "model":"tool-vision","protocol":"responses","auth":{"kind":"none"},
+            "imageInput":"disabled","toolImageInput":true});
+        state = save(
+            &root,
+            None,
+            state["version"].as_str().unwrap(),
+            serde_json::from_value(body.clone()).unwrap(),
+        )
+        .unwrap();
+        let id = state["savedProfileId"].as_str().unwrap().to_owned();
+        let active = || {
+            let snapshot = read(&store).unwrap();
+            let app = AppConfig::from_document_text(snapshot.document.as_ref().unwrap()).unwrap();
+            ModelSnapshot::prepare_with_credentials(
+                app.resolve_model_text(Some(&id)).unwrap(),
+                &SystemCredentials,
+            )
+            .unwrap()
+            .config
+        };
+        assert!(active().supports_tool_images());
+        assert!(!active().supports_user_images());
+        assert_eq!(
+            inspect(&root, None).unwrap()["profiles"][0]["toolImageInput"],
+            true
+        );
+        body["profileId"] = json!(&id);
+        body["protocol"] = json!("chat_completions");
+        save(
+            &root,
+            None,
+            state["version"].as_str().unwrap(),
+            serde_json::from_value(body).unwrap(),
+        )
+        .unwrap();
+        assert!(!active().supports_tool_images());
+    }
 
     #[test]
     fn custom_additional_tools_is_service_opt_in_roundtrip() {

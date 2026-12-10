@@ -428,6 +428,140 @@ async fn real_http_two_step_preserves_native_parts_and_correlates_outputs_in_cal
     );
 }
 
+fn tool_png() -> crate::mcp::image::VerifiedMcpImage {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let mut bytes = Vec::new();
+    png::Encoder::new(&mut bytes, 1, 1)
+        .write_header()
+        .unwrap()
+        .write_image_data(&[137])
+        .unwrap();
+    crate::mcp::image::VerifiedMcpImage::from_mcp("image/png", &STANDARD.encode(bytes)).unwrap()
+}
+
+#[tokio::test]
+async fn same_scope_gemini_tool_result_carries_only_verified_successful_png_through_http() {
+    use crate::CallId;
+    use std::collections::HashMap;
+    let mut cfg = config();
+    cfg.model_name = "gemini-3.8-flash".into();
+    // User-attachment overrides are a different capability.
+    cfg.image_input = None;
+    let parts = json!([
+        {"functionCall":{"id":"exact-a","name":"read_file","args":{"path":"A"}},"thoughtSignature":"opaqueA"},
+        {"functionCall":{"id":"exact-b","name":"read_file","args":{"path":"B"}},"thoughtSignature":"opaqueB"}
+    ]);
+    let (endpoint, worker) = fixture(vec![
+        (
+            200,
+            String::new(),
+            sse(vec![event(parts.clone(), Some("STOP"))]),
+        ),
+        (
+            200,
+            String::new(),
+            sse(vec![event(json!([{"text":"finished"}]), Some("STOP"))]),
+        ),
+    ])
+    .await;
+    let mut model = GeminiModel::developer(cfg.clone(), "synthetic-key")
+        .unwrap()
+        .with_test_endpoint(endpoint);
+    assert!(model.supports_tool_images());
+    assert!(!model.supports_user_images());
+    let mut history = request().history().to_vec();
+    accept_tools(model.sample(request()).await.unwrap(), &mut history);
+    let plain = ModelRequest::new("fixture rules".into(), history, vec![]);
+    let image = tool_png();
+    let with_image = plain.clone().with_mcp_images(HashMap::from([
+        (CallId::new(1), vec![image.clone()]),
+        (CallId::new(2), vec![image.clone()]),
+        (CallId::new(999), vec![image.clone()]),
+    ]));
+    let body = cfg
+        .request_body(&with_image)
+        .expect("qualified Gemini native tool image");
+    let delta = cfg.estimate_request_tokens(&with_image).unwrap()
+        - cfg.estimate_request_tokens(&plain).unwrap();
+    assert!(
+        (8192..8448).contains(&delta),
+        "reserve only for the actual image: {delta}"
+    );
+    let expected_blob = json!({"inlineData":{
+        "mimeType":"image/png",
+        "data":image.data_url().strip_prefix("data:image/png;base64,").unwrap(),
+        "displayName":"image-1.png"
+    }});
+    let output = &body["contents"][2]["parts"];
+    assert_eq!(body["contents"][1]["parts"], parts);
+    assert_eq!(output[0]["functionResponse"]["name"], "read_file");
+    assert_eq!(output[0]["functionResponse"]["id"], "exact-a");
+    assert_eq!(
+        output[0]["functionResponse"]["response"]["output"],
+        "A contents"
+    );
+    assert_eq!(
+        output[0]["functionResponse"]["parts"],
+        json!([expected_blob])
+    );
+    assert_eq!(
+        output[0]["functionResponse"]["response"]["images"],
+        json!([{"$ref": "image-1.png"}])
+    );
+    assert!(with_image.encoded_size_bytes() > plain.encoded_size_bytes());
+
+    assert_eq!(
+        output[1],
+        json!({"functionResponse":{"name":"read_file","id":"exact-b","response":{"error":"B rejected"}}})
+    );
+    assert_eq!(
+        body["contents"].as_array().unwrap().len(),
+        cfg.request_body(&plain).unwrap()["contents"]
+            .as_array()
+            .unwrap()
+            .len()
+    );
+    model.sample(with_image.clone()).await.unwrap();
+    let requests = worker.await.unwrap();
+    assert_eq!(requests[1].1, body);
+    for route in [
+        GeminiRoute::VertexApiKey,
+        GeminiRoute::Vertex {
+            project: "test-project".into(),
+            location: "global".into(),
+        },
+    ] {
+        let mut vertex = cfg.clone();
+        vertex.route = route;
+        assert_eq!(vertex.request_body(&with_image).unwrap(), body);
+    }
+    let mut other_scope = cfg.clone();
+    other_scope.replay_scope = "b".repeat(64);
+    let foreign = other_scope.request_body(&with_image).unwrap();
+    assert!(!foreign.to_string().contains("inlineData"));
+    assert!(!foreign.to_string().contains("thoughtSignature"));
+    assert_eq!(
+        other_scope.estimate_request_tokens(&with_image),
+        other_scope.estimate_request_tokens(&plain)
+    );
+    assert!(
+        !cfg.request_body(&plain)
+            .unwrap()
+            .to_string()
+            .contains("inlineData")
+    );
+    for name in [
+        "gemini-2.5-flash",
+        "gemini-3.5-non-catalog",
+        "gemini-pro-latest",
+    ] {
+        let mut unknown = config();
+        unknown.model_name = name.into();
+        assert!(unknown.supports_user_images());
+        assert!(unknown.request_body(&with_image).is_err(), "{name}");
+    }
+}
+
 #[tokio::test]
 async fn eof_with_unterminated_event_after_stop_is_not_accepted() {
     let body = format!(

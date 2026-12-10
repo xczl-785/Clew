@@ -1415,7 +1415,12 @@ impl ProductionModelConfig {
         }
     }
     pub fn supports_tool_images(&self) -> bool {
-        matches!(self, Self::Sdk(config) if config.transport.image_capabilities.tool())
+        match self {
+            Self::Sdk(config) => config.transport.image_capabilities.tool(),
+            Self::Siwc(config) => config.supports_tool_images(),
+            Self::Custom(config) => config.allows_tool_images(),
+            Self::Gemini(config) => config.wire.supports_tool_images(),
+        }
     }
     pub fn supports_user_images(&self) -> bool {
         match self {
@@ -1579,7 +1584,15 @@ impl Model for ProductionModel {
     }
 
     fn supports_tool_images(&self) -> bool {
-        matches!(self, Self::Sdk(model) if super::sdk_stream::supports_mcp_images(&model.config, model.provider))
+        match self {
+            Self::Sdk(model) => {
+                super::sdk_stream::supports_mcp_images(&model.config, model.provider)
+            }
+            Self::Siwc(model) => model.supports_tool_images(),
+            Self::Custom(model) => model.supports_tool_images(),
+            Self::Gemini(Ok(model)) => model.supports_tool_images(),
+            Self::Gemini(Err(_)) => false,
+        }
     }
 
     fn supports_incremental_tool_declarations(&self) -> bool {

@@ -244,3 +244,54 @@ async fn redirect_cannot_forward_mcp_image_body() {
     assert!(!error.is_retryable());
     assert!(!format!("{error:?}").contains("data:image"));
 }
+
+#[tokio::test]
+async fn custom_responses_tool_images_are_opt_in_without_user_images() {
+    use super::super::ReasoningPolicy;
+    let terminal = json!({"type":"response.completed","response":{"status":"completed","id":"fixture-reply","output":[{"type":"message","id":"msg","role":"assistant","content":[{"type":"output_text","text":"fixture answer","annotations":[]}]}],"usage":{"input_tokens":271,"output_tokens":12}}});
+    let (base, worker) = mock(sse(terminal), 200);
+    let config = transport("customer-model", &base, ReasoningPolicy::Off)
+        .with_image_input(Some(super::super::ImageInputFormats::default()));
+    let mut model = ProductionModel::new_fixed_target(ProductionModelConfig::Custom(
+        config.clone().with_tool_image_input(true),
+    ));
+    assert!(model.supports_tool_images());
+    assert!(!model.supports_user_images());
+    let image = png_fixture();
+    let original = image.data_url();
+    let request = history().with_mcp_images(HashMap::from([(CallId::new(2), vec![image])]));
+    let plain = history();
+    assert_eq!(
+        model.estimate_request_tokens(&request).unwrap()
+            - model.estimate_request_tokens(&plain).unwrap(),
+        8192
+    );
+    model.sample_with_usage(request.clone()).await.unwrap();
+    let (_, body) = worker.join().unwrap();
+    let inputs = body["input"].as_array().unwrap();
+    assert_eq!(inputs[2]["output"], "earlier text");
+    assert_eq!(inputs[4]["call_id"], inputs[3]["call_id"]);
+    assert_eq!(
+        inputs[4]["output"],
+        json!([
+            {"type":"input_text","text":"current text"},
+            {"type":"input_image","image_url":original,"detail":"high"}
+        ])
+    );
+    let user_only = ProductionModel::new_fixed_target(ProductionModelConfig::Custom(
+        config
+            .clone()
+            .with_image_input(Some(super::super::ImageInputFormats {
+                png: true,
+                jpeg: true,
+            })),
+    ));
+    assert!(user_only.supports_user_images());
+    assert!(!user_only.supports_tool_images());
+    let chat = ProductionModel::new_fixed_target(ProductionModelConfig::Custom(
+        config
+            .with_protocol(ModelProtocol::ChatCompletions)
+            .with_tool_image_input(true),
+    ));
+    assert!(!chat.supports_tool_images());
+}

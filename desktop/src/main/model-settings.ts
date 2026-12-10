@@ -60,6 +60,10 @@ export function validateModelSetupDraft(raw: unknown): ModelSetupDraft {
       continue;
     }
     switch (key) {
+      case "toolImageInput":
+        if (typeof value !== "boolean") throw Error("invalid_model_setup");
+        result.toolImageInput = value;
+        break;
       case "imageInput":
         if (value !== "auto" && value !== "enabled" && value !== "disabled")
           throw Error("invalid_model_setup");
@@ -334,6 +338,7 @@ export function checkedSetup(raw: unknown): ModelSetup {
       "contextWindowTokens",
       "maxOutputTokens",
       "imageInput",
+      "toolImageInput",
       "visible",
     ]),
     reasoning: object(row.reasoning)

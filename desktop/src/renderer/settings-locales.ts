@@ -2,6 +2,11 @@
 import { translate } from "./i18n";
 export const settingsCatalog: Record<string, [string, string]> = {
   图片输入: ["Image input", "圖片輸入"],
+  允许工具回图: ["Allow images from tools", "允許工具回傳圖片"],
+  "仅在确认此 Responses 模型支持工具返回图片时启用。与用户图片输入分开。": [
+    "Enable only for Responses models that support images from tools. This is separate from user image input.",
+    "僅在確認此 Responses 模型支援工具回傳圖片時啟用。與使用者圖片輸入分開。",
+  ],
   启用增量工具声明: [
     "Enable incremental tool declarations",
     "啟用增量工具宣告",

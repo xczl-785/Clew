@@ -1490,6 +1490,7 @@ impl Form {
             }
             let mut profile = self.profile.clone().unwrap_or(ProfileSettings {
                 image_input: Default::default(),
+                tool_image_input: false,
                 visible: true,
                 display_name: Some(text(3)),
                 service: String::new(),
@@ -1514,7 +1515,11 @@ impl Form {
                 wait_notice_seconds: 30,
                 request_deadline_seconds: 300,
             });
-            profile.model = text(3);
+            let next_model = text(3);
+            if profile.model != next_model || self.protocol == 0 {
+                profile.tool_image_input = false;
+            }
+            profile.model = next_model;
             profile.protocol = if self.protocol == 0 {
                 "chat_completions"
             } else {

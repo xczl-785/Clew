@@ -49,10 +49,9 @@ pub(super) fn estimate_request_tokens(
 ) -> Option<u64> {
     // The provider sees decoded pixels, not base64 text. Keep the existing text
     // estimate and reserve a conservative budget per ≤1 MP image. This is not usage.
-    const MCP_IMAGE_TOKEN_RESERVE: u64 = 8_192;
     let text_only = request_body_with_images(request, config, provider, false, false).ok()?;
-    let images = if supports_mcp_images(config, provider) {
-        request.projected_mcp_images().count() as u64
+    let tool_image_tokens = if supports_mcp_images(config, provider) {
+        super::image_capabilities::tool_image_tokens(request)
     } else {
         0
     };
@@ -65,7 +64,7 @@ pub(super) fn estimate_request_tokens(
     };
     Some(
         super::chat::estimate_wire_tokens(&text_only)
-            .saturating_add(images.saturating_mul(MCP_IMAGE_TOKEN_RESERVE))
+            .saturating_add(tool_image_tokens)
             .saturating_add(user_image_tokens),
     )
 }

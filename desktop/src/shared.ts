@@ -238,6 +238,7 @@ export type ModelSetup = Omit<Settings, "profiles"> & {
   }[];
   profiles: (Settings["profiles"][number] & {
     imageInput?: "auto" | "enabled" | "disabled";
+  toolImageInput?: boolean;
     visible: boolean;
     contextWindowTokens: number;
     maxOutputTokens: number;
@@ -264,6 +265,7 @@ export type ModelSetupDraft = {
   contextWindowTokens?: number;
   maxOutputTokens?: number;
   imageInput?: "auto" | "enabled" | "disabled";
+  toolImageInput?: boolean;
   additionalTools?: boolean;
   makeDefault?: boolean;
 };

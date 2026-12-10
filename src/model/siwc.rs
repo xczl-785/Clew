@@ -88,6 +88,14 @@ impl SiwcModelConfig {
         )
     }
 
+    pub(super) fn supports_tool_images(&self) -> bool {
+        // This adapter is bound to official account-authenticated Responses.
+        // Use reviewed exact PNG input evidence, not a user-attachment override
+        // or a borrowed identity on a Custom endpoint.
+        super::ImageCapabilities::reference_input(Some(super::SdkProvider::OpenAI), &self.model)
+            .is_some_and(|formats| formats.png)
+    }
+
     fn with_source(
         model: String,
         connection: TokenSource,
@@ -179,6 +187,10 @@ impl Model for SiwcModel {
         ))
     }
 
+    fn supports_tool_images(&self) -> bool {
+        self.config.supports_tool_images()
+    }
+
     fn supports_incremental_tool_declarations(&self) -> bool {
         self.config.additional_tools
     }
@@ -235,10 +247,18 @@ impl Model for SiwcModel {
         // Capacity proxy: one unit per byte of the full wire input. This deliberately
         // counts opaque ciphertext as transport size, never as decoded reasoning tokens.
         // Agent applies real provider usage anchors and subsequent growth consistently.
-        request_body(&self.config, request)
+        let text_only = request.clone().with_mcp_images(Default::default());
+        request_body(&self.config, &text_only)
             .ok()
             .and_then(|body| serde_json::to_vec(&body).ok())
             .and_then(|bytes| u64::try_from(bytes.len()).ok())
+            .map(|text| {
+                text.saturating_add(if self.supports_tool_images() {
+                    super::image_capabilities::tool_image_tokens(request)
+                } else {
+                    0
+                })
+            })
     }
 }
 
@@ -275,7 +295,7 @@ fn request_body(config: &SiwcModelConfig, request: &ModelRequest) -> Result<Valu
     let input = super::history_projection::responses_request_input_with_tools(
         request,
         Some(&config.scope()),
-        false,
+        config.supports_tool_images(),
         Some("functions"),
     )?;
     let mut body = json!({"model":config.model,"instructions":request.instructions(),"input":input,"stream":true,"store":false,"include":["reasoning.encrypted_content"]});

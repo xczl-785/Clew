@@ -365,6 +365,8 @@ pub(crate) enum ImageInputPolicy {
 pub(crate) struct ProfileSettings {
     #[serde(default)]
     pub image_input: ImageInputPolicy,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tool_image_input: bool,
     #[serde(default = "visible_profile")]
     pub visible: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -450,6 +452,7 @@ pub(crate) struct ResolvedModel {
     config_source: Option<std::path::PathBuf>,
     image_prepared: bool,
     image_policy: ImageInputPolicy,
+    tool_image_input: bool,
     image_input: Option<clew::ImageInputFormats>,
 }
 
@@ -598,6 +601,7 @@ impl ResolvedModel {
             && self.accounts_root == other.accounts_root
             && self.image_input == other.image_input
             && self.image_policy == other.image_policy
+            && self.tool_image_input == other.tool_image_input
             && self.service.extra_body == other.service.extra_body
             && self.context_window_tokens == other.context_window_tokens
             && self.max_output_tokens == other.max_output_tokens
@@ -820,6 +824,7 @@ impl ResolvedModel {
             config
                 .with_protocol(self.protocol)
                 .with_image_input(image_input)
+                .with_tool_image_input(self.service.backend.is_custom() && self.tool_image_input)
                 .with_additional_tools(
                     self.service.backend.is_custom() && self.service.additional_tools,
                 )
@@ -1361,6 +1366,7 @@ impl AppConfig {
                 config_source: None,
                 image_input: None,
                 image_policy: profile.image_input,
+                tool_image_input: profile.tool_image_input,
                 image_prepared: false,
             });
         }

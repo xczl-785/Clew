@@ -98,6 +98,13 @@ impl ImageCapabilities {
     }
 }
 
+/// Admission reserve for bounded verified tool PNGs only, never billed usage.
+pub(super) const TOOL_IMAGE_TOKEN_RESERVE: u64 = 8_192;
+
+pub(super) fn tool_image_tokens(request: &super::ModelRequest) -> u64 {
+    (request.projected_mcp_images().count() as u64).saturating_mul(TOOL_IMAGE_TOKEN_RESERVE)
+}
+
 pub(super) fn user_image_tokens(request: &super::ModelRequest) -> u64 {
     request
         .projected_user_images()

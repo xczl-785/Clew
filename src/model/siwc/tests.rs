@@ -788,3 +788,60 @@ fn production_connection_reports_platform_unsupported_without_persisting() {
     assert_eq!(err.kind, AuthErrorKind::UnsupportedPlatform);
     assert!(!root.exists());
 }
+
+#[tokio::test]
+async fn verified_tool_image_uses_the_account_responses_call_not_a_user_message() {
+    use super::super::configured::wire_tests::{mock, sse};
+    use crate::{CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, ProviderCallId};
+    use std::collections::HashMap;
+    let case = Case::new();
+    let mut config = case.config();
+    assert!(!config.supports_tool_images());
+    config.model = "gpt-6.2-sol".to_owned();
+    assert!(config.supports_tool_images());
+    let terminal = json!({"type":"response.completed","response":{"status":"completed","id":"fixture","output":[{"type":"message","id":"reply","role":"assistant","status":"completed","content":[{"type":"output_text","text":"handled","annotations":[]}]}]}});
+    let (base, peer) = mock(sse(terminal), 200);
+    let mut model = model(config, format!("{base}/responses"));
+    assert!(model.supports_tool_images());
+    assert!(!model.supports_user_images());
+    let image = crate::mcp::image::VerifiedMcpImage::from_mcp(
+        "image/png", "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z1D/HwAF/gJ+XplHqgAAAABJRU5ErkJggg==",
+    ).unwrap();
+    let image_url = image.data_url();
+    let call = CallId::new(2);
+    let plain = ModelRequest::new(
+        "system".into(),
+        vec![
+            HistoryEntry::UserMessage("fixture".into()),
+            HistoryEntry::FunctionCallBatch(FunctionCallBatch::new(vec![FunctionCall::new(
+                call,
+                ProviderCallId::new("inspection"),
+                "inspect_fixture",
+                "{}",
+            )])),
+            HistoryEntry::FunctionCallOutput(FunctionCallOutput::success(call, "result")),
+        ],
+        vec![],
+    );
+    let request = plain
+        .clone()
+        .with_mcp_images(HashMap::from([(call, vec![image])]));
+    assert_eq!(
+        model.estimate_request_tokens(&request).unwrap()
+            - model.estimate_request_tokens(&plain).unwrap(),
+        8192
+    );
+    model.sample(request).await.unwrap();
+    let (_, body) = peer.join().unwrap();
+    let items = body["input"].as_array().unwrap();
+    let output = items.last().unwrap();
+    assert_eq!(output["type"], "function_call_output");
+    assert_eq!(output["call_id"], items[items.len() - 2]["call_id"]);
+    assert_eq!(
+        output["output"],
+        json!([
+          {"type":"input_text","text":"result"},
+          {"type":"input_image","image_url":image_url,"detail":"high"}
+        ])
+    );
+}

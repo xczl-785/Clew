@@ -2703,6 +2703,7 @@ impl ModelManagement {
             )?;
             let profile = ProfileSettings {
                 image_input: Default::default(),
+                tool_image_input: false,
                 visible: true,
                 display_name: Some(model.label.clone()),
                 service: service.to_owned(),

@@ -1,5 +1,9 @@
 //! Native, stateless Google GenerateContent transport. History remains Clew-owned.
-use std::{collections::VecDeque, sync::Arc, time::Duration};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 use futures::future::BoxFuture;
 use reqwest::header::{HeaderMap, HeaderValue};
@@ -113,6 +117,7 @@ impl GeminiModelConfig {
 
     pub fn request_body(&self, request: &ModelRequest) -> Result<Value, ModelError> {
         self.request_body_with_images(request, true)
+            .map(|(body, _)| body)
     }
 
     pub fn supports_user_images(&self) -> bool {
@@ -120,20 +125,51 @@ impl GeminiModelConfig {
         formats.png && formats.jpeg
     }
 
+    pub fn supports_tool_images(&self) -> bool {
+        // The bundled catalog confirms the exact model on this native route.
+        // PNG and tools alone do not prove multimodal function responses:
+        // Google's GenerateContent contract extends that role to Gemini 3+.
+        static SNAPSHOT: OnceLock<Value> = OnceLock::new();
+        let provider = match self.route {
+            GeminiRoute::Developer => "google",
+            GeminiRoute::Vertex { .. } | GeminiRoute::VertexApiKey => "google-vertex",
+        };
+        let snapshot = SNAPSHOT.get_or_init(|| {
+            serde_json::from_str(include_str!("../../assets/models-dev-v2-snapshot.json"))
+                .expect("bundled models.dev snapshot")
+        });
+        let Some(model) = snapshot["providers"][provider].get(&self.model_name) else {
+            return false;
+        };
+        model["tools"] == true
+            && model["image_input"]["png"] == true
+            && self
+                .model_name
+                .strip_prefix("gemini-")
+                .and_then(|name| name.split(['.', '-']).next())
+                .and_then(|generation| generation.parse::<u8>().ok())
+                .is_some_and(|generation| generation >= 3)
+    }
+
     fn request_body_with_images(
         &self,
         request: &ModelRequest,
-        include_user_images: bool,
-    ) -> Result<Value, ModelError> {
+        include_images: bool,
+    ) -> Result<(Value, u64), ModelError> {
         self.validate()?;
-        if request.has_mcp_images() || (request.has_user_images() && !self.supports_user_images()) {
+        if request.has_mcp_images() && !self.supports_tool_images() {
+            return Err(rejected(
+                "selected Gemini model does not support image tool results",
+            ));
+        }
+        if request.has_user_images() && !self.supports_user_images() {
             return Err(ModelError::with_reason(
                 ModelErrorKind::RequestRejected,
                 ModelErrorReason::UnsupportedUserImages,
                 "selected Gemini model does not support the supplied image role",
             ));
         }
-        let contents = project_history(request, &self.replay_scope, include_user_images)?;
+        let (contents, tool_images) = project_history(request, &self.replay_scope, include_images)?;
         let mut generation_config = json!({
             "maxOutputTokens": self.max_output_tokens,
             "candidateCount": 1
@@ -174,14 +210,20 @@ impl GeminiModelConfig {
             body["tools"] = json!([{"functionDeclarations":declarations}]);
         }
         super::history_projection::check_wire_size(request, &body)?;
-        Ok(body)
+        Ok((body, tool_images))
     }
 
     pub fn estimate_request_tokens(&self, request: &ModelRequest) -> Option<u64> {
         self.request_body_with_images(request, false)
             .ok()
-            .map(|body| {
+            .map(|(body, tool_images)| {
+                // Only actual native function-response images incur the shared
+                // per-image reserve. Base64 bytes are not model text tokens.
                 super::chat::estimate_wire_tokens(&body)
+                    .saturating_add(
+                        tool_images
+                            .saturating_mul(super::image_capabilities::TOOL_IMAGE_TOKEN_RESERVE),
+                    )
                     .saturating_add(super::image_capabilities::user_image_tokens(request))
             })
     }
@@ -353,6 +395,9 @@ impl Model for GeminiModel {
     fn supports_user_images(&self) -> bool {
         self.config.supports_user_images()
     }
+    fn supports_tool_images(&self) -> bool {
+        self.config.supports_tool_images()
+    }
     fn sampling_scope(&self) -> Option<Box<dyn Send>> {
         self.headers.sampling_scope()
     }
@@ -388,8 +433,8 @@ impl Model for GeminiModel {
 fn project_history(
     request: &ModelRequest,
     scope: &str,
-    include_user_images: bool,
-) -> Result<Vec<Value>, ModelError> {
+    include_images: bool,
+) -> Result<(Vec<Value>, u64), ModelError> {
     use super::history_projection::{Entry, Part};
     let projected = super::history_projection::project_request(request, None)?;
     let mut states = request
@@ -405,6 +450,7 @@ fn project_history(
         })
         .collect::<VecDeque<_>>();
     let mut contents = Vec::new();
+    let mut tool_images = 0_u64;
     // Projected identity, original functionCall, collected result. Original order
     // wins even when parallel tool Outputs were committed in completion order.
     let mut pending: Vec<(String, Value, Option<Value>)> = Vec::new();
@@ -469,6 +515,27 @@ fn project_history(
                     if let Some(id) = call.get("id") {
                         response["id"] = id.clone();
                     }
+                    if let Some(images) = successful_call_id
+                        .and_then(|id| request.mcp_images().get(&id))
+                        .filter(|images| !images.is_empty())
+                    {
+                        tool_images = tool_images.saturating_add(images.len() as u64);
+                        if include_images {
+                            let mut parts = Vec::with_capacity(images.len());
+                            let mut refs = Vec::with_capacity(images.len());
+                            for (index, image) in images.iter().enumerate() {
+                                let display_name = format!("image-{}.png", index + 1);
+                                parts.push(json!({"inlineData": {
+                                    "mimeType": "image/png",
+                                    "data": image.png_base64(),
+                                    "displayName": display_name,
+                                }}));
+                                refs.push(json!({"$ref": display_name}));
+                            }
+                            response["response"]["images"] = json!(refs);
+                            response["parts"] = json!(parts);
+                        }
+                    }
                     *result = Some(json!({"functionResponse":response}));
                     if pending.iter().all(|(_, _, result)| result.is_some()) {
                         let parts = pending
@@ -481,7 +548,7 @@ fn project_history(
             }
             Entry::User(text) => push_text(&mut contents, "user", text),
             Entry::UserImages { index, text, count } => {
-                if let Some(images) = include_user_images
+                if let Some(images) = include_images
                     .then(|| request.user_images_at(index))
                     .flatten()
                 {
@@ -522,7 +589,7 @@ fn project_history(
     if !states.is_empty() || !pending.is_empty() {
         return Err(invalid("unclosed Gemini history"));
     }
-    Ok(contents)
+    Ok((contents, tool_images))
 }
 
 fn push_text(contents: &mut Vec<Value>, role: &str, text: String) {

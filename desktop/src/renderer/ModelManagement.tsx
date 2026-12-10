@@ -165,6 +165,32 @@ function AdditionalToolsControl({
   );
 }
 
+function ToolImageInputControl({
+  enabled,
+  onChange,
+}: {
+  enabled: boolean;
+  onChange: (enabled: boolean) => void;
+}) {
+  const help = useId();
+  return (
+    <>
+      <label className="model-check">
+        <input
+          type="checkbox"
+          checked={enabled}
+          aria-describedby={help}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+        {st("允许工具回图")}
+      </label>
+      <p id={help} className="model-help">
+        {st("仅在确认此 Responses 模型支持工具返回图片时启用。与用户图片输入分开。")}
+      </p>
+    </>
+  );
+}
+
 function ServiceDialog({
   service,
   provider,
@@ -645,6 +671,7 @@ function CustomServiceDialog({
     [output, setOutput] = useState("");
   const [imageInput, setImageInput] =
     useState<NonNullable<ModelSetupDraft["imageInput"]>>("auto");
+  const [toolImageInput, setToolImageInput] = useState(false);
   const [keyReady, setKeyReady] = useState(false),
     [feedback, setFeedback] = useState<Notice>();
   const [conflict, setConflict] = useState(false);
@@ -674,6 +701,7 @@ function CustomServiceDialog({
     reasoningLevels: levels,
     additionalTools,
     imageInput,
+    ...(protocol === "responses" && toolImageInput ? { toolImageInput: true } : {}),
     ...(context ? { contextWindowTokens: Number(context) } : {}),
     ...(output ? { maxOutputTokens: Number(output) } : {}),
     makeDefault: false,
@@ -752,6 +780,7 @@ function CustomServiceDialog({
                   if (keyReady) setKeyRequired(true);
                   setKeyReady(false);
                   setAdditionalTools(false);
+                  setToolImageInput(false);
                   setUrl(e.target.value);
                 }}
               />
@@ -768,6 +797,7 @@ function CustomServiceDialog({
                     value={protocol}
                     data-testid="model-setup-protocol"
                     onChange={(e) => {
+                      setToolImageInput(false);
                       setProtocol(e.target.value as typeof protocol);
                       setLevels([]);
                     }}
@@ -801,9 +831,12 @@ function CustomServiceDialog({
                 value={model}
                 maxLength={256}
                 data-testid="model-setup-model-id"
-                onChange={(e) => setModel(e.target.value)}
+                onChange={(e) => { setToolImageInput(false); setModel(e.target.value); }}
               />
             </label>
+            {model.trim() && protocol === "responses" ? (
+              <ToolImageInputControl enabled={toolImageInput} onChange={setToolImageInput} />
+            ) : null}
             <div className="model-field">
               <span>API Key</span>
               {endpointReady ? (
@@ -1098,6 +1131,9 @@ function ModelProfileDialog({
   const [imageInput, setImageInput] = useState<
     NonNullable<ModelSetupDraft["imageInput"]>
   >(profile?.imageInput ?? "auto");
+  const [toolImageInput, setToolImageInput] = useState(profile?.toolImageInput ?? false);
+  const [toolImageInputEdited, setToolImageInputEdited] = useState(false);
+  const toolImageProfile = service.backend === "custom" && protocol === "responses";
   const [makeDefault, setMakeDefault] = useState(
     !!profile && profile.id === snapshot.defaultProfile,
   );
@@ -1147,6 +1183,7 @@ function ModelProfileDialog({
                 auth: { kind: "keep" },
                 makeDefault,
                 imageInput,
+                ...(toolImageProfile && toolImageInputEdited ? { toolImageInput } : {}),
                 ...(context ? { contextWindowTokens: Number(context) } : {}),
                 ...(output ? { maxOutputTokens: Number(output) } : {}),
                 ...(levelsEdited &&
@@ -1177,7 +1214,11 @@ function ModelProfileDialog({
                 required
                 maxLength={256}
                 value={model}
-                onChange={(e) => setModel(e.target.value)}
+                onChange={(e) => {
+                  setToolImageInput(false);
+                  setToolImageInputEdited(false);
+                  setModel(e.target.value);
+                }}
               />
             </label>
             <label className="model-field">
@@ -1193,6 +1234,8 @@ function ModelProfileDialog({
               <select
                 value={protocol}
                 onChange={(e) => {
+                  setToolImageInput(false);
+                  setToolImageInputEdited(false);
                   setProtocol(e.target.value as typeof protocol);
                   setLevels([]);
                   setLevelsEdited(false);
@@ -1268,6 +1311,15 @@ function ModelProfileDialog({
                 />
               </label>
             </div>
+            {toolImageProfile ? (
+              <ToolImageInputControl
+                enabled={toolImageInput}
+                onChange={(enabled) => {
+                  setToolImageInput(enabled);
+                  setToolImageInputEdited(true);
+                }}
+              />
+            ) : null}
             <label className="model-check">
               <input
                 type="checkbox"
@@ -1302,6 +1354,10 @@ function ModelProfileDialog({
                       text: st("原服务或模型已不存在，请从最新列表重新开始。"),
                     });
                     return;
+                  }
+                  if (!toolImageInputEdited) {
+                    const current = fresh.profiles.find((item) => item.id === profile?.id);
+                    setToolImageInput(current?.model === model && current.toolImageInput === true);
                   }
                   setVersion(fresh.version);
                   setConflict(false);

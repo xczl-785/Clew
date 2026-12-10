@@ -38,6 +38,7 @@ pub struct ConfiguredModelConfig {
     pub(super) protocol: ModelProtocol,
     pub(super) reasoning: super::ReasoningOptions,
     pub(super) additional_tools: bool,
+    tool_image_input: bool,
     pub(super) image_input: Option<super::ImageInputFormats>,
     pub(super) image_capabilities: super::ImageCapabilities,
 }
@@ -135,6 +136,7 @@ impl ConfiguredModelConfig {
             protocol: ModelProtocol::ChatCompletions,
             reasoning: Default::default(),
             additional_tools: false,
+            tool_image_input: false,
             image_input: None,
             image_capabilities: Default::default(),
         })
@@ -145,6 +147,16 @@ impl ConfiguredModelConfig {
     pub fn with_additional_tools(mut self, enabled: bool) -> Self {
         self.additional_tools = enabled;
         self
+    }
+
+    /// Explicit Custom Responses model capability, independent of user images.
+    pub fn with_tool_image_input(mut self, enabled: bool) -> Self {
+        self.tool_image_input = enabled;
+        self
+    }
+
+    pub(super) fn allows_tool_images(&self) -> bool {
+        self.protocol == ModelProtocol::Responses && self.tool_image_input
     }
 
     pub(super) fn allows_additional_tools(&self) -> bool {
@@ -263,20 +275,21 @@ impl ConfiguredModel {
             })
             .expect("validated hierarchical URL")
             .into();
-        let image_client = config.image_capabilities.user().then(|| {
-            let mut builder = crate::http_client_builder()
-                .connect_timeout(config.connect_timeout)
-                .read_timeout(config.read_timeout)
-                .redirect(reqwest::redirect::Policy::none())
-                .retry(reqwest::retry::never());
-            if matches!(
-                url.host_str(),
-                Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
-            ) {
-                builder = builder.no_proxy();
-            }
-            builder.build().expect("image model HTTP client")
-        });
+        let image_client =
+            (config.image_capabilities.user() || config.allows_tool_images()).then(|| {
+                let mut builder = crate::http_client_builder()
+                    .connect_timeout(config.connect_timeout)
+                    .read_timeout(config.read_timeout)
+                    .redirect(reqwest::redirect::Policy::none())
+                    .retry(reqwest::retry::never());
+                if matches!(
+                    url.host_str(),
+                    Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
+                ) {
+                    builder = builder.no_proxy();
+                }
+                builder.build().expect("image model HTTP client")
+            });
         Self {
             client: transport
                 .build()
@@ -301,6 +314,10 @@ impl Model for ConfiguredModel {
             &self.config.model_name,
             &self.config.credential_scope(),
         ))
+    }
+
+    fn supports_tool_images(&self) -> bool {
+        self.config.allows_tool_images()
     }
 
     fn supports_incremental_tool_declarations(&self) -> bool {
@@ -341,7 +358,9 @@ impl Model for ConfiguredModel {
                 "Gemini requires its dedicated transport",
             ));
         }
-        let client = if request.has_user_images() {
+        let client = if request.has_user_images()
+            || (request.has_mcp_images() && self.supports_tool_images())
+        {
             self.image_client
                 .as_ref()
                 .expect("image capability creates an image client")
@@ -432,7 +451,10 @@ impl Model for ConfiguredModel {
     }
 
     fn estimate_request_tokens(&self, request: &ModelRequest) -> Option<u64> {
-        let text_only = request.clone().with_user_images(Default::default());
+        let text_only = request
+            .clone()
+            .with_user_images(Default::default())
+            .with_mcp_images(Default::default());
         let mut body = match self.config.protocol {
             ModelProtocol::ChatCompletions => super::chat_wire::request_body(
                 &text_only,
@@ -452,13 +474,19 @@ impl Model for ConfiguredModel {
         if self.config.protocol == ModelProtocol::ChatCompletions {
             self.config.reasoning.apply_body(&mut body);
         }
-        Some(super::chat::estimate_wire_tokens(&body).saturating_add(
-            if self.supports_user_images() {
-                super::image_capabilities::user_image_tokens(request)
-            } else {
-                0
-            },
-        ))
+        Some(
+            super::chat::estimate_wire_tokens(&body)
+                .saturating_add(if self.supports_user_images() {
+                    super::image_capabilities::user_image_tokens(request)
+                } else {
+                    0
+                })
+                .saturating_add(if self.supports_tool_images() {
+                    super::image_capabilities::tool_image_tokens(request)
+                } else {
+                    0
+                }),
+        )
     }
 }
 

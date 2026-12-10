@@ -69,7 +69,7 @@ pub(super) fn configured_request_body(
         config,
         model,
         None,
-        false,
+        config.allows_tool_images(),
         config.image_capabilities.user(),
     )
 }
