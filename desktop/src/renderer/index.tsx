@@ -2189,7 +2189,7 @@ function App() {
     submittedSkills = useRef(new Map<string, QueuedDraft>()),
     steeredSkills = useRef(new Map<string, QueuedDraft[]>()),
     dispatch = useRef<(sid: string) => void>(() => {}),
-    resumeCommands = useRef<(sid: string) => void>(() => {}),
+    resumeIdleFollowup = useRef<(sid: string) => void>(() => {}),
     commandClaims = useRef(new Set<string>()),
     commandOffersHandled = useRef(new Set<string>()),
     onTerminal = useRef<
@@ -2959,10 +2959,11 @@ function App() {
         }
         if (
           f.kind === "event" &&
-          f.event.type === "command_activity" &&
+          (f.event.type === "command_activity" ||
+            f.event.type === "collaboration_result_offer") &&
           f.seq > prev
         )
-          queueMicrotask(() => resumeCommands.current(id));
+          queueMicrotask(() => resumeIdleFollowup.current(id));
         const action = dispatchPolicy(f, prev);
         if (action !== "none")
           onTerminal.current(
@@ -4177,25 +4178,29 @@ function App() {
     }
   };
   dispatch.current = (sid) => void submitQueued(sid);
-  resumeCommands.current = (sid) => {
+  resumeIdleFollowup.current = (sid) => {
     const state = live(sid);
     const owner = Object.values(viewRefs.current).find(
       (view) => view.sid === sid,
     );
     const key = owner && sourceDraftKey({ ...owner, sid });
-    const offered = Object.entries(state.commandActivities)
-      .filter(
-        ([key, c]) =>
-          c.session === state.observedModel?.session &&
-          c.resources_reclaimed &&
-          c.continuation === "resume" &&
-          !commandOffersHandled.current.has(key),
-      )
-      .map(([key]) => key);
+    const commandOffer =
+      state.commandResumeReady && state.observedModel
+        ? {
+            session: state.observedModel.session,
+            keys: Object.entries(state.commandActivities)
+              .filter(([key, c]) =>
+                c.session === state.observedModel?.session &&
+                c.resources_reclaimed &&
+                c.continuation === "resume" &&
+                !commandOffersHandled.current.has(key),
+              )
+              .map(([key]) => key),
+          }
+        : undefined;
+    const resultOffer = state.collaborationResultOffer;
     if (
       !owner ||
-      !state.observedModel ||
-      !state.commandResumeReady ||
       state.status !== "idle" ||
       state.stopping ||
       commandClaims.current.has(sid) ||
@@ -4207,25 +4212,37 @@ function App() {
         (queueFor(key).length > 0 || uiCurrent.current.queuedSteers?.[key])) ||
       Object.values(uiCurrent.current.pendingInputs ?? {}).some((items) =>
         items.some((item) => item.sessionId === sid),
-      ) ||
-      !offered.length
+      )
     )
       return;
+
+    // The GUI coordinates dispatch with its locally persisted FIFO. The Rust
+    // writer rechecks the exact offer before it can start a background turn.
+    const claimedCommand = commandOffer?.keys.length ? commandOffer : undefined;
+    const claim = claimedCommand
+      ? () => api.resumeCommandCompletion(sid, claimedCommand.session)
+      : resultOffer
+        ? () => api.resumeCollaborationResult(sid, resultOffer.session, resultOffer.resultId)
+        : undefined;
+    if (!claim) return;
     commandClaims.current.add(sid);
-    // This is only admission to the existing writer. The host checks pending
-    // committed facts, original Stop/authority and creates the real turn.
-    void api
-      .resumeCommandCompletion(sid, state.observedModel.session)
-      .then(() =>
-        offered.forEach((key) => commandOffersHandled.current.add(key)),
-      )
+    void claim()
+      .then((receipt) => {
+        // A busy/stale reply did not consume anything. A later terminal or
+        // newer offer can re-run admission, not a tight client retry loop.
+        const current = live(sid);
+        if (!claimedCommand && receipt.accepted && current.collaborationResultOffer === resultOffer)
+          put(sid, { ...current, collaborationResultOffer: undefined });
+      })
       .catch((error) => {
-        offered.forEach((key) => commandOffersHandled.current.add(key));
         if (live(sid).status !== "closed") fail(apiError(error));
       })
       .finally(() => {
+        claimedCommand?.keys.forEach((key) => commandOffersHandled.current.add(key));
         commandClaims.current.delete(sid);
-        queueMicrotask(() => resumeCommands.current(sid));
+        const newer = live(sid).collaborationResultOffer;
+        if (claimedCommand || (newer && newer !== resultOffer))
+          queueMicrotask(() => resumeIdleFollowup.current(sid));
       });
   };
   onTerminal.current = (sid, success, cancelled = false) => {
@@ -4321,7 +4338,7 @@ function App() {
     }
     submittedSkills.current.delete(sid);
     if (armed.current.has(sid)) dispatch.current(sid);
-    queueMicrotask(() => resumeCommands.current(sid));
+    queueMicrotask(() => resumeIdleFollowup.current(sid));
   };
   const enqueue = (text: string, kind: "text" | "compact" = "text") => {
     if (!v?.sid || !dk || (!text.trim() && !imageDrafts.rows(v.key).length))

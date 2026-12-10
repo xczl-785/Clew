@@ -34,6 +34,11 @@ pub enum Command {
     ResumeCommandCompletion {
         session: String,
     },
+    /// Claim the current ephemeral child-result offer on this Desktop writer.
+    ResumeCollaborationResult {
+        session: String,
+        result_id: String,
+    },
     EnableDesktopDisplay {
         /// The Electron workbench supplies a real matching task for each
         /// manual Start; autonomous delivery has no presentation owner.

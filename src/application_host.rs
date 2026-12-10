@@ -258,6 +258,7 @@ pub(crate) enum TurnRequest {
     Question(String),
     Steered(TurnInput),
     CommandCompletion,
+    CollaborationResult,
     Edit(clew::EditRequest),
     Compact,
 }
@@ -382,6 +383,36 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
         self.agent.has_command_followup()
     }
 
+    pub(crate) fn collaboration_activity_handle(
+        &self,
+    ) -> Option<clew::collaboration_input::CollaborationInbox> {
+        self.agent.collaboration_inbox()
+    }
+
+    pub(crate) fn collaboration_result_offer(&self) -> Option<String> {
+        if self.agent.is_unavailable() {
+            return None;
+        }
+        self.agent.collaboration_inbox()?.result_wake_offer()
+    }
+
+    pub(crate) fn has_collaboration_followup(&self) -> bool {
+        self.collaboration_result_offer().is_some()
+    }
+
+    pub(crate) fn claim_collaboration_followup(
+        &self,
+        expected: Option<&str>,
+    ) -> Option<TurnRequest> {
+        if self.agent.is_unavailable() {
+            return None;
+        }
+        self.agent
+            .collaboration_inbox()?
+            .claim_result_wake(expected)
+            .then_some(TurnRequest::CollaborationResult)
+    }
+
     pub(crate) fn cancel_route(&self) -> EscapePort {
         EscapePort::new(self.active_cancel.clone(), self.approvals())
     }
@@ -414,6 +445,9 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionPort<M, T, C> {
                 }
                 TurnRequest::CommandCompletion => {
                     TurnCompletion::Regular(agent.run_command_completion_turn(&token).await)
+                }
+                TurnRequest::CollaborationResult => {
+                    TurnCompletion::Regular(agent.run_collaboration_turn(&token).await)
                 }
                 TurnRequest::Edit(request) => {
                     TurnCompletion::Regular(agent.run_edited_turn(request, &token).await)

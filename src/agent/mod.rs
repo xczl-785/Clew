@@ -1038,6 +1038,9 @@ where
     pub fn is_unavailable(&self) -> bool {
         self.persistence_failed
     }
+    pub fn collaboration_inbox(&self) -> Option<crate::collaboration_input::CollaborationInbox> {
+        self.collaboration_inbox.clone()
+    }
     pub async fn run_collaboration_turn(
         &mut self,
         cancellation: &TurnCancellation,

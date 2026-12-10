@@ -152,6 +152,7 @@ const api: DesktopAPI = {
   send: (...a) => call("send", ...a),
   steer: (...a) => call("steer", ...a),
   resumeCommandCompletion: (...a) => call("resumeCommandCompletion", ...a),
+  resumeCollaborationResult: (...a) => call("resumeCollaborationResult", ...a),
   compact: (...a) => call("compact", ...a),
   interrupt: (...a) => call("interrupt", ...a),
   approve: (...a) => call("approve", ...a),

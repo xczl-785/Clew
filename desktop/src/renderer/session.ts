@@ -81,6 +81,7 @@ export type Live = {
   messages: Item[];
   commandActivities: Record<string, CommandActivity>;
   commandResumeReady: boolean;
+  collaborationResultOffer?: { session: string; resultId: string };
   steerPlacements: SteerPlacement[];
   preview: string;
   process: string;
@@ -398,6 +399,7 @@ export function fromWire(s: Live, input: unknown): Live {
       ...s,
       status: "closed",
       commandResumeReady: false,
+      collaborationResultOffer: undefined,
       messages: disconnectedCommands(s.messages),
       commandActivities: Object.fromEntries(
         Object.entries(s.commandActivities).map(([k, c]) => [
@@ -532,6 +534,15 @@ export function fromWire(s: Live, input: unknown): Live {
     ],
   });
   switch (t) {
+    case "collaboration_result_offer": {
+      if (!seq) return next;
+      if (e.result_id === null && e.session === null)
+        return { ...next, collaborationResultOffer: undefined };
+      const session = txt(e.session), resultId = txt(e.result_id);
+      if (!session || session.length > 256 || !resultId || resultId.length > 256)
+        return next;
+      return { ...next, collaborationResultOffer: { session, resultId } };
+    }
     case "command_activity": {
       const fact = commandFact(e);
       if (

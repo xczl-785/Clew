@@ -1,6 +1,8 @@
 //! Opt-in, same-user local application transport; never listens on a socket.
 pub(crate) mod activity;
 mod children;
+#[cfg(test)]
+mod collaboration_tests;
 mod server;
 use clew::app_server_client::wire;
 

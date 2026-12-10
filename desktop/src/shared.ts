@@ -1016,6 +1016,11 @@ export interface DesktopAPI {
     id: string,
     session: string,
   ): Promise<{ accepted: boolean }>;
+  resumeCollaborationResult(
+    id: string,
+    session: string,
+    resultId: string,
+  ): Promise<{ accepted: boolean }>;
   compact(id: string): Promise<void>;
   interrupt(id: string, turn: number): Promise<void>;
   approve(id: string, requestId: number, decision: Decision): Promise<void>;

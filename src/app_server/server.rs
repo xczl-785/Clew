@@ -673,6 +673,7 @@ where
     let mut title_eligible = false;
     let mut workbench = false;
     let mut coordinates_user_queue = false;
+    let mut published_result_offer: Option<(String, String)> = None;
     let mut pending_edit: Option<AdmittedEdit> = None;
     let mut check = tokio::time::interval(Duration::from_millis(15));
     check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -711,6 +712,10 @@ where
         }
         let activity = port.as_ref().and_then(SessionPort::command_activity_handle);
         let generation = activity.as_ref().map(|handle| handle.activity());
+        let collaboration = port
+            .as_ref()
+            .and_then(SessionPort::collaboration_activity_handle);
+        let collaboration_generation = collaboration.as_ref().map(|inbox| inbox.activity());
         if transport.initialized
             && let Some(current) = port.as_mut()
         {
@@ -726,12 +731,40 @@ where
         let auto = transport.initialized
             && !coordinates_user_queue
             && port.as_mut().is_some_and(SessionPort::has_command_followup);
+        let result_offer = port.as_ref().and_then(|current| {
+            Some((
+                current.command_session_id().to_owned(),
+                current.collaboration_result_offer()?,
+            ))
+        });
+        if coordinates_user_queue && result_offer != published_result_offer {
+            // Unlike direct STDIO, Desktop owns a local durable FIFO that may
+            // be writing before its next Start arrives. Offer, never take the
+            // idle slot behind its back.
+            transport
+                .enqueue_required(json!({
+                    "type": "collaboration_result_offer",
+                    "session": result_offer.as_ref().map(|(session, _)| session),
+                    "result_id": result_offer.as_ref().map(|(_, id)| id),
+                }))
+                .await?;
+            published_result_offer = result_offer.clone();
+        }
+        let collaboration_auto =
+            transport.initialized && !coordinates_user_queue && result_offer.is_some();
         let request = tokio::select! {
             biased;
             incoming = transport.command() => incoming?,
-            _ = std::future::ready(()), if auto => {
+            _ = std::future::ready(()), if auto || collaboration_auto => {
+                let request = if auto {
+                    TurnRequest::CommandCompletion
+                } else if let Some(claimed) = port.as_ref().unwrap().claim_collaboration_followup(None) {
+                    claimed
+                } else {
+                    continue;
+                };
                 let result = active(&mut transport, port.as_mut().unwrap(),
-                    TurnRequest::CommandCompletion, &mut approvals,
+                    request, &mut approvals,
                     lifecycle.collaboration_view()).await?;
                 match result {
                     ActiveEnd::Closed => return Ok(()),
@@ -746,6 +779,9 @@ where
                     std::future::pending::<()>().await
                 }
             }, if transport.initialized => continue,
+            _ = async {
+                collaboration.as_ref().unwrap().changed(collaboration_generation.unwrap()).await;
+            }, if transport.initialized && collaboration.is_some() => continue,
             _ = check.tick(), if transport.initialized && port.is_some() => {
                 let approval = port.as_ref().and_then(SessionPort::approvals);
                 publish_approvals(&transport, approval.as_ref(), &mut approvals)?;
@@ -830,6 +866,28 @@ where
                         &mut transport,
                         port.as_mut().unwrap(),
                         TurnRequest::CommandCompletion,
+                        &mut approvals,
+                        lifecycle.collaboration_view(),
+                    )
+                    .await?
+                    {
+                        ActiveEnd::Closed => return Ok(()),
+                        ActiveEnd::Finished { edit, .. } => pending_edit = edit,
+                    }
+                }
+            }
+            Command::ResumeCollaborationResult { session, result_id } => {
+                let claimed = coordinates_user_queue
+                    .then_some(port.as_ref())
+                    .flatten()
+                    .filter(|current| current.command_session_id() == session)
+                    .and_then(|current| current.claim_collaboration_followup(Some(&result_id)));
+                transport.response(request.id, Ok(json!({"accepted":claimed.is_some()})))?;
+                if let Some(claimed) = claimed {
+                    match active(
+                        &mut transport,
+                        port.as_mut().unwrap(),
+                        claimed,
                         &mut approvals,
                         lifecycle.collaboration_view(),
                     )
@@ -1305,7 +1363,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
                 let result = match request.command {
                     Command::FileCandidates {query,..} => Ok(json!({"items":[],"status":if query.is_empty(){"empty"}else{"deferred"}})),
                     Command::Ping => Ok(json!({"busy":true})),
-                    Command::ResumeCommandCompletion { .. } => Ok(json!({"accepted":false})) ,
+                    Command::ResumeCommandCompletion { .. } | Command::ResumeCollaborationResult { .. } => Ok(json!({"accepted":false})) ,
                     Command::ForkPoints => {
                         transport.start_fork(request.id, fork_handle.clone(), ForkRequest::Points)?;
                         continue;

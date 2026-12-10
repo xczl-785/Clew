@@ -29,6 +29,9 @@ try {
       childState = "running",
       childRequests = 0;
     const steers = [];
+    let holdQueuedSave, releaseQueuedSave;
+    window.collaborationClaims = [];
+    window.queuedStarts = [];
     let acceptSecondSteer, rejectThirdSteer;
     const children = [
       {
@@ -67,11 +70,25 @@ try {
       steerInputs: () => steers,
       ackSecond: () => acceptSecondSteer?.({ accepted: true }),
       rejectThird: () => rejectThirdSteer?.(new Error("steer_rejected")),
+      holdQueueWrite: () => {
+        holdQueuedSave = true;
+      },
+      releaseQueueWrite: () => releaseQueuedSave?.(),
     };
     window.clew = {
       projects: async () => [project],
       readUI: async () => ({ theme: "light", drafts: {}, followUp: "queue" }),
-      saveUI: async () => {},
+      saveUI: async (state) => {
+        const pending = Object.values(state.pendingInputs ?? {})
+          .flat()
+          .find((item) => item.text === "queue-save-first");
+        if (!holdQueuedSave || !pending) return;
+        holdQueuedSave = false;
+        window.heldQueueId = pending.id;
+        await new Promise((resolve) => {
+          releaseQueuedSave = resolve;
+        });
+      },
       onBeforeClose: () => () => {},
       onFrame: (f) => {
         receiver = f;
@@ -97,7 +114,12 @@ try {
         window.commandClaims = (window.commandClaims || 0) + 1;
         return { accepted: false };
       },
+      resumeCollaborationResult: async (id, session, resultId) => {
+        window.collaborationClaims.push({ id, session, resultId });
+        return { accepted: false };
+      },
       send: async (_id, text, _skills, _scope, inputId) => {
+        window.queuedStarts.push({ inputId, text });
         window.sentInputs = [...(window.sentInputs || []), text];
         const turn = (window.lastTurn || 0) + 1;
         window.activityFixture.emit("turn_started", { turn });
@@ -308,7 +330,59 @@ try {
     2,
     "claim does not synthesize a user message",
   );
+  await emit("turn_started", { turn: 4 });
+  for (const text of ["queue-save-first", "queue-save-second"]) {
+    await by("composer-input").fill(text);
+    await by("send").click();
+  }
+  const fifo = page.getByRole("region", { name: "待发消息" });
+  await fifo.getByText("queue-save-second", { exact: true }).waitFor();
+  await page.evaluate(() => window.activityFixture.holdQueueWrite());
+  await emit("turn_completed", { turn: 4 });
+  await emit("turn_result", { turn: 4, outcome: "completed" });
+  await page.waitForFunction(() => !!window.heldQueueId);
+  await emit("collaboration_result_offer", { result_id: "child-result-one" });
+  assert.deepEqual(await page.evaluate(() => window.collaborationClaims), []);
+  assert.equal(
+    await page.evaluate(
+      () =>
+        window.queuedStarts.filter((x) => x.text === "queue-save-first").length,
+    ),
+    0,
+  );
+  await page.evaluate(() => window.activityFixture.releaseQueueWrite());
+  await page.waitForFunction(() =>
+    window.queuedStarts.some(
+      (x) => x.inputId === window.heldQueueId && x.text === "queue-save-first",
+    ),
+  );
+  // The first normal queued turn can sample the child result itself; no second claim.
+  await emit("collaboration_result_offer", { result_id: null, session: null });
+  await emit("turn_completed", { turn: 5 });
+  await emit("turn_result", { turn: 5, outcome: "completed" });
+  await page.waitForFunction(() =>
+    window.sentInputs.includes("queue-save-second"),
+  );
+  await emit("turn_completed", { turn: 6 });
+  await emit("turn_result", { turn: 6, outcome: "completed" });
+  assert.deepEqual(await page.evaluate(() => window.collaborationClaims), []);
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.queuedStarts
+        .filter((x) => x.text.startsWith("queue-save-"))
+        .map((x) => x.text),
+    ),
+    ["queue-save-first", "queue-save-second"],
+  );
+  await emit("collaboration_result_offer", { result_id: "child-result-two" });
+  await page.waitForFunction(() => window.collaborationClaims.length === 1);
+  assert.deepEqual(await page.evaluate(() => window.collaborationClaims), [
+    { id: "fixture-session", session: "runtime", resultId: "child-result-two" },
+  ]);
   assert.deepEqual(errors, []);
+  console.log(
+    "PASS real renderer: child Result cannot claim during FIFO persistence, same input ID and FIFO order, freshest idle offer explicitly claimed",
+  );
   console.log(
     "PASS real renderer: continuation stays running beyond final; wait title; original nonzero terminal; notify zero resume IPC",
   );

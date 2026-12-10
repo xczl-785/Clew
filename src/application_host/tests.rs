@@ -8,6 +8,199 @@ use futures::{FutureExt, StreamExt};
 const THREAD: &str = "fixture-thread";
 const SESSION: &str = "fixture-session";
 
+fn child_result(inbox: &clew::collaboration_input::CollaborationInbox, id: &str) {
+    use clew::collaboration_input::*;
+    inbox
+        .send(CollaborationMessage {
+            id: id.into(),
+            source: CollaborationSource {
+                thread_id: "child".into(),
+                session_id: "child-session".into(),
+                turn_id: Some(1),
+            },
+            kind: CollaborationKind::Result,
+            content: "child completed".into(),
+            trigger_ids: vec![],
+        })
+        .unwrap();
+}
+
+#[tokio::test]
+async fn collaboration_result_at_turn_finishing_wakes_once_without_duplicate_history() {
+    use clew::collaboration_input::CollaborationInbox;
+    struct FinishResult(CollaborationInbox);
+    impl clew::RunObserver for FinishResult {
+        fn observe(
+            &mut self,
+            event: &RunObservation,
+        ) -> Result<(), clew::ObservationDeliveryError> {
+            if matches!(event, RunObservation::TurnFinishing { .. }) {
+                let _ = self
+                    .0
+                    .send(clew::collaboration_input::CollaborationMessage {
+                        id: "late-result".into(),
+                        source: clew::collaboration_input::CollaborationSource {
+                            thread_id: "child".into(),
+                            session_id: "child-session".into(),
+                            turn_id: Some(1),
+                        },
+                        kind: clew::collaboration_input::CollaborationKind::Result,
+                        content: "late result".into(),
+                        trigger_ids: vec![],
+                    });
+            }
+            Ok(())
+        }
+    }
+    let path = FixturePath::new();
+    let inbox = CollaborationInbox::default();
+    let mut agent = Agent::new(
+        FixtureModel(Some("answer")),
+        AgentLimits::new(2, 1_000_000).unwrap(),
+        SessionIdentity::new(THREAD, SESSION).unwrap(),
+    )
+    .with_collaboration_inbox(inbox.clone())
+    .with_thread_store(path.create_log())
+    .unwrap()
+    .with_run_observer(FinishResult(inbox.clone()));
+    // The result arrives after the last sampling, while the original Turn still owns the Agent.
+    agent.run_turn("delegate").await.unwrap();
+    assert!(inbox.has_pending());
+    let mut port = SessionPort::new(agent);
+    assert!(port.has_collaboration_followup());
+    let (turn, _, _, _) = {
+        let request = port.claim_collaboration_followup(None).unwrap();
+        port.start(request)
+    };
+    assert!(matches!(turn.await, TurnCompletion::Regular(Ok(_))));
+    assert!(!port.has_collaboration_followup());
+    assert!(!inbox.has_pending());
+    drop(port);
+    let log = JsonlThreadStore::open(path.0.join("history.jsonl")).unwrap();
+    assert_eq!(log.restored_history().entries().iter().filter(|entry|
+        matches!(entry, clew::HistoryEntry::UserMessage(text) if text.contains("late-result"))
+    ).count(), 1);
+}
+
+#[tokio::test]
+async fn cancelled_collaboration_wake_does_not_retry_until_another_result_arrives() {
+    let inbox = clew::collaboration_input::CollaborationInbox::default();
+    child_result(&inbox, "first");
+    let agent = Agent::new(
+        FixtureModel(Some("answer")),
+        AgentLimits::new(2, 1_000_000).unwrap(),
+        SessionIdentity::new(THREAD, SESSION).unwrap(),
+    )
+    .with_collaboration_inbox(inbox.clone());
+    let mut port = SessionPort::new(agent);
+    assert!(port.has_collaboration_followup());
+    let (turn, _, _, cancellation) = {
+        let request = port.claim_collaboration_followup(None).unwrap();
+        port.start(request)
+    };
+    cancellation.0.cancel();
+    assert!(matches!(
+        turn.await,
+        TurnCompletion::Regular(Err(TurnError::Cancelled))
+    ));
+    assert!(!port.has_collaboration_followup());
+    assert!(inbox.has_pending(), "cancelled work was not sampled");
+    // Switching the model reassembles this session port with the same parent mailbox.
+    drop(port);
+    let agent = Agent::new(
+        FixtureModel(Some("replacement model")),
+        AgentLimits::new(2, 1_000_000).unwrap(),
+        SessionIdentity::new(THREAD, "replacement-session").unwrap(),
+    )
+    .with_collaboration_inbox(inbox.clone());
+    let mut port = SessionPort::new(agent);
+    assert!(
+        !port.has_collaboration_followup(),
+        "rebuilding cannot retry the same result"
+    );
+    child_result(&inbox, "second");
+    assert!(port.has_collaboration_followup());
+    let (turn, _, _, _) = {
+        let request = port.claim_collaboration_followup(None).unwrap();
+        port.start(request)
+    };
+    assert!(matches!(turn.await, TurnCompletion::Regular(Ok(_))));
+    assert!(!port.has_collaboration_followup());
+}
+
+#[test]
+fn collaboration_result_claim_does_not_spend_a_newer_or_later_offer() {
+    let inbox = clew::collaboration_input::CollaborationInbox::default();
+    child_result(&inbox, "first");
+    assert_eq!(inbox.result_wake_offer().as_deref(), Some("first"));
+    child_result(&inbox, "superseding");
+    assert!(!inbox.claim_result_wake(Some("first")));
+    assert_eq!(inbox.result_wake_offer().as_deref(), Some("superseding"));
+    assert!(inbox.claim_result_wake(Some("superseding")));
+    assert!(inbox.result_wake_offer().is_none());
+    assert!(inbox.has_pending(), "claim is not model sampling");
+    child_result(&inbox, "arrived-after-admission");
+    assert_eq!(
+        inbox.result_wake_offer().as_deref(),
+        Some("arrived-after-admission")
+    );
+}
+
+#[tokio::test]
+async fn collaboration_result_sampled_by_current_turn_does_not_start_an_extra_turn() {
+    let inbox = clew::collaboration_input::CollaborationInbox::default();
+    let agent = Agent::new(
+        FixtureModel(Some("answer")),
+        AgentLimits::new(2, 1_000_000).unwrap(),
+        SessionIdentity::new(THREAD, SESSION).unwrap(),
+    )
+    .with_collaboration_inbox(inbox.clone());
+    let mut port = SessionPort::new(agent);
+    child_result(&inbox, "completed");
+    let (turn, _, _, _) = port.start(TurnRequest::Question("user input wins scheduling".into()));
+    assert!(matches!(turn.await, TurnCompletion::Regular(Ok(_))));
+    assert!(!port.has_collaboration_followup());
+}
+
+#[tokio::test]
+async fn collaboration_result_during_sampling_waits_for_active_turn_to_finish() {
+    struct GatedModel(Option<Arc<tokio::sync::Notify>>);
+    impl Model for GatedModel {
+        async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
+            if let Some(gate) = self.0.take() {
+                gate.notified().await;
+            }
+            Ok(ModelResponse::final_text("answer"))
+        }
+    }
+    let inbox = clew::collaboration_input::CollaborationInbox::default();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let agent = Agent::new(
+        GatedModel(Some(release.clone())),
+        AgentLimits::new(2, 1_000_000).unwrap(),
+        SessionIdentity::new(THREAD, SESSION).unwrap(),
+    )
+    .with_collaboration_inbox(inbox.clone());
+    let mut port = SessionPort::new(agent);
+    let (turn, _, _, _) = port.start(TurnRequest::Question("delegate".into()));
+    let mut turn = Box::pin(turn);
+    assert!(turn.as_mut().now_or_never().is_none());
+    child_result(&inbox, "while-sampling");
+    assert!(
+        turn.as_mut().now_or_never().is_none(),
+        "mailbox activity cannot interrupt sampling"
+    );
+    release.notify_one();
+    assert!(matches!(turn.await, TurnCompletion::Regular(Ok(_))));
+    assert!(port.has_collaboration_followup());
+    let (turn, _, _, _) = {
+        let request = port.claim_collaboration_followup(None).unwrap();
+        port.start(request)
+    };
+    assert!(matches!(turn.await, TurnCompletion::Regular(Ok(_))));
+    assert!(!port.has_collaboration_followup());
+}
+
 struct FixtureModel(Option<&'static str>);
 
 impl Model for FixtureModel {

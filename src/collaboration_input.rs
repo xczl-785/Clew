@@ -60,6 +60,7 @@ pub enum CollaborationError {
 struct Pending {
     message: CollaborationMessage,
     recorded_at: Option<usize>,
+    wake_attempted: bool,
 }
 #[derive(Default)]
 struct State {
@@ -117,6 +118,7 @@ impl CollaborationInbox {
         state.pending.push_back(Pending {
             message,
             recorded_at: None,
+            wake_attempted: false,
         });
         state.generation += 1;
         self.notify.notify_waiters();
@@ -132,6 +134,44 @@ impl CollaborationInbox {
     }
     pub fn has_pending(&self) -> bool {
         !self.state.lock().unwrap().pending.is_empty()
+    }
+    /// Latest unsampled result eligible to wake the idle owner. This is only an
+    /// offer; it neither consumes nor acknowledges mailbox content.
+    pub fn result_wake_offer(&self) -> Option<String> {
+        Self::latest_result_to_wake(&self.state.lock().unwrap()).map(str::to_owned)
+    }
+
+    fn latest_result_to_wake(state: &State) -> Option<&str> {
+        if state.closed {
+            return None;
+        }
+        state
+            .pending
+            .iter()
+            .rev()
+            .find(|pending| {
+                !pending.wake_attempted && pending.message.kind == CollaborationKind::Result
+            })
+            .map(|pending| pending.message.id.as_str())
+    }
+
+    /// Claim the exact Desktop offer (or the latest direct/TUI offer) and
+    /// mark the current batch in one critical section. A result arriving
+    /// after the claim was not attempted by this admission.
+    pub fn claim_result_wake(&self, expected: Option<&str>) -> bool {
+        let mut state = self.state.lock().unwrap();
+        let Some(latest) = Self::latest_result_to_wake(&state) else {
+            return false;
+        };
+        if expected.is_some_and(|id| id != latest) {
+            return false;
+        }
+        for pending in &mut state.pending {
+            if pending.message.kind == CollaborationKind::Result {
+                pending.wake_attempted = true;
+            }
+        }
+        true
     }
     pub fn activity(&self) -> u64 {
         self.state.lock().unwrap().generation

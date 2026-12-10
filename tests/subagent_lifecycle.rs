@@ -91,9 +91,11 @@ async fn interrupt_then_immediate_followup_uses_a_fresh_token_and_retains_identi
     assert!(!format!("{:?}", captured[0].history()).contains("new requirement"));
     drop(captured);
     assert!(!runtime.interrupt("child").unwrap().interrupted);
+    // The idle child has released its execution seat, but this memory-only
+    // resident cannot be cold-restored and therefore cannot be evicted.
     assert_eq!(
         create(&mut runtime, "other", false, started, requests).await,
-        Err(SubagentCreationError::CapacityReached)
+        Err(SubagentCreationError::ResidentsPinned)
     );
     runtime.shutdown().await;
 }
