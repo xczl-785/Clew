@@ -107,9 +107,9 @@ SOFTWARE.
 
 ## Offline model capability facts
 
-The embedded OpenAI API capability slice is derived from the MIT-licensed
-[models.dev source](third_party/models-dev/README.md). The pinned archive,
-input/output checksums and update procedure are recorded there. The original
-[LICENSE](third_party/models-dev/LICENSE) and generated provenance are installed
-with the CLI/desktop sidecar; the desktop notices also include the MIT text.
+The bundled multi-provider model reference uses MIT-licensed
+[models.dev data](third_party/models-dev/README.md). The snapshot checksum and
+pinned image-input source are recorded in the packaged provenance. The original
+[LICENSE](third_party/models-dev/LICENSE) and provenance are installed with
+the CLI/desktop sidecar; the desktop notices also include the MIT text.
 No runtime catalog service or OpenCode implementation is bundled.

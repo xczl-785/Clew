@@ -20,6 +20,8 @@ pub mod logging;
 mod macos_shell;
 pub mod mcp;
 mod model;
+#[doc(hidden)]
+pub mod model_reference;
 pub mod permissions;
 pub mod project_instructions;
 mod repository;

@@ -425,7 +425,7 @@ pub(crate) fn reference_effort_from(
             AccessContext::Generic | AccessContext::Siwc | AccessContext::OpenCodeGo
         );
     if allowed && let Some(entry) = reference {
-        if let Some(mut meta) = entry.reasoning.to_capability_metadata() {
+        if let Some(mut meta) = crate::models_dev::to_capability_metadata(&entry.reasoning) {
             // Preserve OpenAI gpt-5.4 documented default when models.dev omits it.
             if context == AccessContext::Openai
                 && meta.default_level.is_none()

@@ -115,7 +115,7 @@ for (const root of [...roots].sort()) {
     );
 }
 notices.push(
-  "=== models.dev (offline official OpenAI model facts) ===\n" +
+  "=== models.dev (bundled multi-provider model reference) ===\n" +
     (await readFile("../third_party/models-dev/LICENSE", "utf8")),
 );
 notices.push(

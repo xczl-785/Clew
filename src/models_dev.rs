@@ -5,8 +5,9 @@
 
 use crate::app_config::ServiceBackend;
 use crate::model_facts::CapabilityMetadata;
+use clew::model_reference::{BudgetRange, bundled_snapshot};
+pub(crate) use clew::model_reference::{ModelsDevModel, ModelsDevSnapshot, ReasoningCapability};
 use flate2::read::GzDecoder;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
@@ -35,86 +36,33 @@ pub(crate) const KNOWN_PROVIDERS: &[&str] = &[
     "zhipuai",
 ];
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct BudgetRange {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub min: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max: Option<u64>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct ReasoningCapability {
-    pub supported: Option<bool>,
-    #[serde(default)]
-    pub toggle: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub effort: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_effort: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub budget: Option<BudgetRange>,
-}
-
-impl ReasoningCapability {
-    /// Projects the structured capability into discrete effort levels when applicable.
-    /// Pure toggle models return `None` (no fake effort gradient).
-    pub fn to_capability_metadata(&self) -> Option<CapabilityMetadata> {
-        if self.supported != Some(true) {
-            return None;
-        }
-        if !self.effort.is_empty() {
-            return Some(CapabilityMetadata {
-                levels: self.effort.clone(),
-                default_level: self.default_effort.clone(),
-            });
-        }
-        if self.budget.is_some() {
-            let mut levels = Vec::new();
-            if self.toggle {
-                levels.push("none".to_owned());
-            }
-            levels.push("high".to_owned());
-            levels.push("max".to_owned());
-            return Some(CapabilityMetadata {
-                levels,
-                default_level: None,
-            });
-        }
-        None
+/// Projects the structured capability into discrete effort levels when applicable.
+/// Pure toggle models return `None` (no fake effort gradient).
+pub(crate) fn to_capability_metadata(
+    reasoning: &ReasoningCapability,
+) -> Option<CapabilityMetadata> {
+    if reasoning.supported != Some(true) {
+        return None;
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct ModelsDevModel {
-    pub id: String,
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub status: Option<String>,
-    pub text_input: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub image_input: Option<clew::ImageInputFormats>,
-    pub text_output: Option<bool>,
-    pub tools: Option<bool>,
-    pub reasoning: ReasoningCapability,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub context: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output: Option<u64>,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub(crate) struct ModelsDevSnapshot {
-    pub version: u8,
-    #[serde(default)]
-    pub source: String,
-    #[serde(default)]
-    pub reviewed_at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub etag: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub updated_at_unix_seconds: Option<u64>,
-    pub providers: BTreeMap<String, BTreeMap<String, ModelsDevModel>>,
+    if !reasoning.effort.is_empty() {
+        return Some(CapabilityMetadata {
+            levels: reasoning.effort.clone(),
+            default_level: reasoning.default_effort.clone(),
+        });
+    }
+    if reasoning.budget.is_some() {
+        let mut levels = Vec::new();
+        if reasoning.toggle {
+            levels.push("none".to_owned());
+        }
+        levels.push("high".to_owned());
+        levels.push("max".to_owned());
+        return Some(CapabilityMetadata {
+            levels,
+            default_level: None,
+        });
+    }
+    None
 }
 
 pub(crate) fn provider_key(backend: ServiceBackend) -> Option<&'static str> {
@@ -130,14 +78,6 @@ pub(crate) fn provider_key(backend: ServiceBackend) -> Option<&'static str> {
         ServiceBackend::MimoTokenPlanSdk => Some("xiaomi-token-plan-cn"),
         ServiceBackend::OpencodeGo | ServiceBackend::ChatgptSiwc | ServiceBackend::Custom => None,
     }
-}
-
-fn bundled_snapshot() -> &'static ModelsDevSnapshot {
-    static BUNDLED: OnceLock<ModelsDevSnapshot> = OnceLock::new();
-    BUNDLED.get_or_init(|| {
-        serde_json::from_str(include_str!("../assets/models-dev-v2-snapshot.json"))
-            .expect("bundled models.dev v2 snapshot must be valid JSON")
-    })
 }
 
 fn runtime_overlay() -> &'static RwLock<Option<ModelsDevSnapshot>> {
@@ -859,7 +799,7 @@ mod tests {
         assert_eq!(flash25.reasoning.supported, Some(true));
         assert!(flash25.reasoning.toggle);
         assert!(flash25.reasoning.budget.is_some());
-        let meta = flash25.reasoning.to_capability_metadata().unwrap();
+        let meta = to_capability_metadata(&flash25.reasoning).unwrap();
         assert_eq!(meta.levels, ["none", "high", "max"]);
 
         let (m4, _) = lookup(ServiceBackend::MinimaxSdk, "MiniMax-M4").expect("MiniMax-M4");

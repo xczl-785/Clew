@@ -1,7 +1,6 @@
 //! Reviewed model facts × implemented wire roles. No requests, credentials or UI policy.
 use super::{ModelProtocol, SdkProvider};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, sync::LazyLock};
 
 /// Exact formats the current catalog actually declared. None at the caller
 /// means absent; Some(default()) means a negative/invalid declaration, not a fallback.
@@ -63,7 +62,7 @@ impl ImageCapabilities {
             return Self::default();
         }
         // Application callers supply the resolved catalog/reference declaration.
-        // Retain reviewed OpenAI facts for standalone library callers and old caches.
+        // Standalone callers retain their reviewed OpenAI default from the same bundled reference.
         let formats =
             actual.unwrap_or_else(|| Self::reference_input(provider, model).unwrap_or_default());
         Self::from_formats(protocol, formats, provider.is_some())
@@ -73,16 +72,16 @@ impl ImageCapabilities {
         provider: Option<SdkProvider>,
         model: &str,
     ) -> Option<ImageInputFormats> {
-        let record = (provider == Some(SdkProvider::OpenAI))
-            .then(|| SNAPSHOT.models.get(model))
-            .flatten()?;
-        (record.r#type == "chat" && record.tools == Some(true) && record.text_output)
-            .then(|| {
-                record
-                    .input
-                    .as_ref()
-                    .map(ImageInputFormats::from_modalities)
-            })
+        if provider != Some(SdkProvider::OpenAI) {
+            return None;
+        }
+        let record = crate::model_reference::bundled_snapshot()
+            .providers
+            .get("openai")?
+            .get(model)?;
+        // Do not use non-Agent models (e.g. moderation) as vision evidence.
+        (record.tools == Some(true) && record.text_output == Some(true))
+            .then_some(record.image_input)
             .flatten()
     }
 
@@ -125,29 +124,6 @@ fn normalized_endpoint(endpoint: &str) -> Option<String> {
     }
     Some(url.into())
 }
-#[derive(Deserialize)]
-struct Snapshot {
-    version: u8,
-    provider: String,
-    models: BTreeMap<String, Record>,
-}
-#[derive(Deserialize)]
-struct Record {
-    input: Option<serde_json::Value>,
-    r#type: String,
-    tools: Option<bool>,
-    text_output: bool,
-}
-static SNAPSHOT: LazyLock<Snapshot> = LazyLock::new(|| {
-    let value: Snapshot = serde_json::from_str(include_str!(
-        "../../third_party/models-dev/openai-image-input.json"
-    ))
-    .expect("reviewed embedded model facts");
-    assert_eq!(value.version, 1);
-    assert_eq!(value.provider, "openai");
-    value
-});
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,13 +139,13 @@ mod tests {
     }
     #[test]
     fn all_records_are_model_facts_and_unrelated_model_types_do_not_gain_roles() {
-        assert!(SNAPSHOT.models.len() > 3);
-        for (model, record) in &SNAPSHOT.models {
+        let models = &crate::model_reference::bundled_snapshot().providers["openai"];
+        assert!(models.len() > 3);
+        for (model, record) in models {
             let result = resolve(model, None);
             if result.user() || result.tool() {
-                assert_eq!(record.r#type, "chat");
                 assert_eq!(record.tools, Some(true));
-                assert!(record.text_output);
+                assert_eq!(record.text_output, Some(true));
             }
         }
         for id in [
@@ -186,6 +162,7 @@ mod tests {
             "gpt-3.5-turbo",
             "gpt-image-1",
             "text-embedding-3-small",
+            "omni-moderation-latest",
             "not-listed",
             "GPT-4.1",
             "gpt-4.1-proxy",

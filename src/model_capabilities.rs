@@ -33,9 +33,6 @@ pub(crate) fn effective_image_input(
                 // Older accepted reference caches omitted images; absence is not denial.
                 crate::models_dev::lookup_from(None, service.backend, model)
                     .and_then(|(entry, _)| entry.image_input)
-            })
-            .or_else(|| {
-                clew::ImageCapabilities::reference_input(service.backend.provider(), model)
             }),
     }
 }
@@ -46,6 +43,23 @@ mod image_policy_tests {
     use crate::app_config::{AppConfig, ImageInputPolicy as Policy};
     use clew::{ImageInputFormats as Formats, Model};
     use serde_json::json;
+
+    #[test]
+    fn image_policy_managed_and_standalone_share_bundled_openai_agent_formats() {
+        let config = AppConfig::parse_text(&json!({"models":{"services":{"s":{"backend":"openai_sdk","auth":{"type":"bearer_env","variable":"FIXTURE_KEY"}}},"profiles":{"p":{"service":"s","model":"gpt-4.1","protocol":"responses","context_window_tokens":65536,"max_output_tokens":1024,"output_reserve_tokens":1024,"compact_threshold_tokens":49152}}}}).to_string()).unwrap();
+        let service = &config.models().services["s"];
+        let models = &clew::model_reference::bundled_snapshot().providers["openai"];
+        for (id, entry) in models {
+            if entry.text_output != Some(true) || entry.tools != Some(true) {
+                continue;
+            }
+            assert_eq!(
+                effective_image_input(Policy::Auto, service, id, None, None),
+                clew::ImageCapabilities::reference_input(Some(clew::SdkProvider::OpenAI), id),
+                "{id}",
+            );
+        }
+    }
 
     #[test]
     fn image_policy_precedence_preserves_absence_denial_and_custom_models() {
