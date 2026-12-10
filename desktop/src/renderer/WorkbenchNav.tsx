@@ -27,6 +27,7 @@ export type NavThread = {
 export type NavProject = {
   id: string;
   label: string;
+  distinctPath?: string;
   loading: boolean;
   catalogLoaded: boolean;
   hasMore: boolean;
@@ -440,7 +441,8 @@ export function WorkbenchNav({
                       aria-current={current ? "true" : undefined}
                       aria-controls={panel}
                       aria-expanded={p.expanded}
-                      title={p.label}
+                      title={p.distinctPath || p.label}
+                      aria-label={p.distinctPath && `${p.label} · ${p.distinctPath}`}
                       onClick={() => onToggleProject(p.id)}
                       {...triggers}
                     >

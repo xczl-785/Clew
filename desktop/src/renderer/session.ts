@@ -33,7 +33,8 @@ export type Item = {
   source_workspace?: string;
   is_result?: boolean;
   passive?: boolean;
-  peerTarget?: { threadId: string; repo: string };
+  peerTarget?: Entry["peerTarget"];
+  toolCallKey?: string;
   detail?: string;
   error?: boolean;
   activity?: ToolActivity;
@@ -570,10 +571,11 @@ export function fromWire(s: Live, input: unknown): Live {
     case "peer_thread_dispatched": {
       const target = txt(e.target_thread_id),
         repo = txt(e.target_repo),
-        call = txt(e.call_id);
+        call = txt(e.call_id),
+        dispatchId = txt(e.dispatch_id);
       if (!seq || !target || !repo || !call) return next;
       const key = "tool:" + turn + ":" + e.step + ":" + call;
-      const peerTarget = { threadId: target, repo };
+      const peerTarget = { threadId: target, repo, ...(dispatchId ? { dispatchId } : {}) };
       return {
         ...next,
         peerTargets: {
@@ -929,6 +931,9 @@ export function fromWire(s: Live, input: unknown): Live {
           id: "tool:" + turn + ":" + e.step + ":" + e.call,
           kind: "tool",
           text: txt(e.tool) || "工具调用",
+          toolCallKey: txt(e.session) && positiveSequence(turn) && positiveSequence(e.step)
+            ? JSON.stringify([e.session, turn, e.step, String(e.call)])
+            : undefined,
           peerTarget:
             next.peerTargets?.[
               JSON.stringify([e.session, turn, e.step, String(e.call)])
@@ -1288,48 +1293,47 @@ export function statusLabel(s: Live) {
           : s.outcome || "就绪";
 }
 
-// A background writer can already own visible live events when the user
-// attaches to a snapshot of that same session. Keep the persisted copy.
-export function withoutPersistedPeerMessages(
-  history: Item[],
-  live: Item[],
-): Item[] {
+// Match only the same durable peer dispatch, then reconcile its exact turn.
+// The same text in independent turns or calls is not a duplicate.
+export function mergePeerTranscript(history: Item[], live: Item[]) {
   const persisted = new Map(
-    history
-      .filter((row) => row.kind === "peer_thread")
-      .map((row) => [row.id, row]),
+    history.filter((row) => row.kind === "peer_thread").map((row) => [row.id, row]),
   );
-  if (!persisted.size) return live;
+  if (!persisted.size) return { history, live };
   const sharedTurns = new Set<string>();
   for (const row of live) {
-    if (
-      row.kind === "peer_thread" &&
-      row.turnKey &&
-      persisted.get(row.id)?.turnKey === row.turnKey
-    ) {
+    if (row.kind === "peer_thread" && row.turnKey &&
+        persisted.get(row.id)?.turnKey === row.turnKey) {
       sharedTurns.add(row.turnKey);
     }
   }
-  const finals = new Map(
-    history
-      .filter(
-        (row) =>
-          row.kind === "assistant" &&
-          row.forkCutoff &&
-          row.turnKey &&
-          sharedTurns.has(row.turnKey),
-      )
-      .map((row) => [row.turnKey, row.text]),
+  const covered = new Set(
+    history.flatMap((row) =>
+      row.kind === "assistant" && row.forkCutoff && row.turnKey &&
+      sharedTurns.has(row.turnKey) ? [row.turnKey] : [],
+    ),
   );
-  return live.filter((row) => {
-    if (row.kind === "peer_thread") return !persisted.has(row.id);
-    return !(
-      row.kind === "assistant" &&
-      row.turnKey &&
-      row.answerIdentity &&
-      finals.get(row.turnKey) === row.text
-    );
+  const currentTools = new Map(
+    live.flatMap((row) => row.toolCallKey && row.turnKey &&
+      sharedTurns.has(row.turnKey) && !covered.has(row.turnKey)
+      ? [[row.toolCallKey, row] as const] : []),
+  );
+  const mergedTools = new Set<string>();
+  const base = history.map((row) => {
+    const running = row.toolCallKey && currentTools.get(row.toolCallKey);
+    if (!running || !row.toolCallKey || row.turnKey !== running.turnKey) return row;
+    mergedTools.add(running.id);
+    // An older read may show a started call with no outcome. Keep the exact
+    // live call's presentation in the already-persisted chronological slot.
+    return { ...row, ...running, id: row.id, peerTarget: running.peerTarget ?? row.peerTarget };
   });
+  return { history: base, live: live.filter((row) => {
+    if (row.kind === "peer_thread" && persisted.has(row.id)) return false;
+    if (mergedTools.has(row.id)) return false;
+    // The loaded history contains both accepted input and finished answer:
+    // its transcript is complete across this turn, apart from local previews.
+    return !row.turnKey || !covered.has(row.turnKey) || !!row.pendingSteer;
+  }) };
 }
 
 // Project a shared history row into the renderer timeline. Routine transport

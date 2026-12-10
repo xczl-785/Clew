@@ -1253,23 +1253,68 @@ dialog::backdrop {
   min-height: 0;
 }
 
+.peer-message-rail {
+  margin-block-start: 12px;
+}
+.conversation .transcript .message.user.peer-message {
+  margin-block-start: 4px;
+}
 .peer-message-origin {
+  min-height: 17px;
   display: flex;
+  justify-content: flex-end;
   align-items: baseline;
-  flex-wrap: wrap;
-  gap: 2px 6px;
-  margin-block-end: 4px;
-  min-width: 0;
+  gap: 5px;
   font-size: 12px;
-  line-height: 18px;
+  line-height: 17px;
   color: var(--text-muted, var(--muted));
+  white-space: nowrap;
 }
 .peer-message-origin .link {
-  max-width: 100%;
+  min-width: 0;
   padding: 0;
   text-align: start;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.peer-message-origin > bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .peer-message-id {
+  flex: none;
+}
+.peer-destination {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(100%, 36rem);
+  margin-block: 8px 16px;
+  padding: 10px 12px;
+  text-align: start;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.peer-destination:hover {
+  background: var(--turn-bubble);
+}
+.peer-destination > svg {
+  flex: none;
+  color: var(--text-muted, var(--muted));
+}
+.peer-destination-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.peer-destination-text > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+.peer-destination small {
+  color: var(--text-muted, var(--muted));
 }

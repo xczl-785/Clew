@@ -1,3 +1,6 @@
+import { peerTranscriptLinks } from "./peer-transcript";
+import { PeerDestination } from "./parts";
+import { windowsPathSpelling } from "../path-spelling";
 import { PeerWorkspaceApproval } from "./PeerWorkspaceApproval.tsx";
 import { canClaimPeerThread } from "./peer-thread-admission.ts";
 import { commandHistory } from "./command-activity";
@@ -119,7 +122,7 @@ import {
   type Item,
   type Live,
   liveTranscript,
-  withoutPersistedPeerMessages,
+  mergePeerTranscript,
   previewSteer,
   removePendingSteer,
 } from "./session";
@@ -352,6 +355,8 @@ function Conversation({
   openWorkspace,
   openTurnReview,
   openPeerThread,
+  decidePeerWorkspace,
+  peerTitles,
   peerInbox = [],
   peerInboxHasMore = false,
   workspaceExpanded,
@@ -433,6 +438,8 @@ function Conversation({
   openWorkspace: () => void;
   openTurnReview?: (report: TurnReview) => void;
   openPeerThread?: (thread: string, workspace: string) => void;
+  decidePeerWorkspace: (sid: string, requestId: string, approve: boolean) => Promise<void>;
+  peerTitles: ReadonlyMap<string, string>;
   peerInbox?: Item[];
   peerInboxHasMore?: boolean;
   workspaceExpanded: boolean;
@@ -523,7 +530,7 @@ function Conversation({
     pendingCount -
       s.steerPlacements.filter((entry) => !entry.recordedId).length,
   );
-  const history = React.useMemo(
+  const savedRows = React.useMemo(
       () =>
         commandHistory(v?.base?.entries || [], s.commandActivities)
           .map(historyItem)
@@ -538,9 +545,9 @@ function Conversation({
     waiting = !!v?.busy,
     running = s.status === "running" || s.status === "finishing",
     empty = !v?.tid && !s.messages.length && !s.preview && !running;
-  const currentRows = React.useMemo(
-    () => withoutPersistedPeerMessages(history, liveRows),
-    [history, liveRows],
+  const { history, live: currentRows } = React.useMemo(
+    () => mergePeerTranscript(savedRows, liveRows),
+    [savedRows, liveRows],
   );
   const count = history.length + currentRows.length;
   const editable = latestEditableInput(history, s.messages);
@@ -550,6 +557,10 @@ function Conversation({
       ...currentRows.map((row) => ({ ...row, id: "live:" + row.id })),
     ],
     [history, currentRows],
+  );
+  const peerLinks = React.useMemo(
+    () => peerTranscriptLinks([...activityItems, ...peerInbox]),
+    [activityItems, peerInbox],
   );
   const state =
     s.asks.length || s.peerWorkspaceApprovals?.length
@@ -785,7 +796,7 @@ function Conversation({
               }
             />
           )}
-        {m.peerTarget && openPeerThread && (
+        {m.peerTarget && openPeerThread && !peerLinks.moved.has(m.id) && (
           <button
             type="button"
             className="link"
@@ -804,6 +815,7 @@ function Conversation({
             hideElapsed={hideElapsed}
             onTurnReview={openTurnReview}
             onPeerThreadOpen={openPeerThread}
+            peerSourceTitle={m.source_thread_id ? peerTitles.get(m.source_thread_id) : undefined}
             actions={
               canEdit ? (
                 <button
@@ -837,6 +849,14 @@ function Conversation({
             }
           />
         )}
+        {openPeerThread && peerLinks.links.get(m.id)?.map((link) => (
+          <PeerDestination
+            key={link.target.dispatchId || link.target.threadId}
+            link={link}
+            title={sidebarThreadTitle(link.target.threadId, peerTitles.get(link.target.threadId) || "") || tr("协作会话")}
+            open={openPeerThread}
+          />
+        ))}
       </div>
     );
   };
@@ -1261,6 +1281,7 @@ function Conversation({
                     key={item.id}
                     item={item}
                     onPeerThreadOpen={openPeerThread}
+                    peerSourceTitle={item.source_thread_id ? peerTitles.get(item.source_thread_id) : undefined}
                   />
                 ))}
               <ActivityRows
@@ -1655,7 +1676,7 @@ function Conversation({
                     request={request}
                     decide={async (id, approve) => {
                       if (!v?.sid) throw Error("session_not_active");
-                      await api.approvePeerWorkspace(v.sid, id, approve);
+                      await decidePeerWorkspace(v.sid, id, approve);
                     }}
                   />
                 ))}
@@ -2286,6 +2307,34 @@ function App() {
   );
   const { pages, pendingPages, page, invalidateList, removeActiveRow } =
     catalog;
+  const showPeerProject = (target: Project, reveal: boolean) => {
+    if (!canReadProject(target.id)) return;
+    setProjects((old) =>
+      old.some((p) => p.id === target.id) ? old : [...old, target],
+    );
+    if (reveal && !manuallyCollapsedProjects.current.has(target.id))
+      setProjectExpanded(target.id, true);
+    // Reconcile the target, not the current project; an earlier read may
+    // have started before either the registration or the new thread existed.
+    invalidateList(target.id);
+    void page(target.id, 0, true);
+  };
+  const decidePeerWorkspace = async (sid: string, id: string, approve: boolean) => {
+    const originEpochs = new Map(projectLifecycle.current);
+    const registered = await api.approvePeerWorkspace(sid, id, approve);
+    if (!registered || removing.current === registered.id ||
+      projectLifecycle.current.get(registered.id) !== originEpochs.get(registered.id))
+      return;
+    // Only the exact, confirmed human registration can supersede a prior
+    // removal. An older discovery or dispatch may never resurrect it.
+    if (removedProjects.current.delete(registered.id))
+      manuallyCollapsedProjects.current.delete(registered.id);
+    showPeerProject(registered, true);
+  };
+  const peerTitles = React.useMemo(() => new Map(
+    Object.values(pages).flatMap((page) => page.threads.filter((row) =>
+      row.title && row.title !== row.id).map((row) => [row.id, row.title] as const)),
+  ), [pages]);
   const titleInCatalog = (projectId: string, threadId?: string) =>
     threadId
       ? pages[projectId]?.threads.find((thread) => thread.id === threadId)
@@ -3079,20 +3128,7 @@ function App() {
         if (f.kind === "event" && f.seq > prev) {
           if (f.event.type === "peer_thread_dispatched") {
             const target = f.event.target_project as Project | undefined;
-            if (target && canReadProject(target.id)) {
-              setProjects((old) =>
-                old.some((p) => p.id === target.id) ? old : [...old, target],
-              );
-              if (
-                f.event.created === true &&
-                !manuallyCollapsedProjects.current.has(target.id)
-              )
-                setProjectExpanded(target.id, true);
-              // Supersede any older catalog read that began before this
-              // identity was committed. Do not switch selection or focus.
-              invalidateList(target.id);
-              void page(target.id, 0, true);
-            }
+            if (target) showPeerProject(target, f.event.created === true);
           } else if (f.event.type === "turn_result" && next.peerThreadOwner) {
             const target = next.peerThreadOwner.projectId;
             // The reply and first local conversation title are now durable.
@@ -5160,6 +5196,14 @@ function App() {
       };
     });
   };
+  const sidebarLabels = React.useMemo(() => {
+    const labels = new Map<string, number>();
+    for (const pr of projects) {
+      const label = ui.projectLabels?.[pr.id] || pr.name;
+      labels.set(label, 1 + (labels.get(label) ?? 0));
+    }
+    return labels;
+  }, [projects, ui.projectLabels]);
   const sideRows = (proj: Project) => {
     const owned = Object.values(views).filter(
         (v) =>
@@ -5417,9 +5461,12 @@ function App() {
             activeId={pid}
             projects={projects.map((pr) => {
               const key = pr.id;
+              const label = ui.projectLabels?.[pr.id] || pr.name;
+              const sameLabel = (sidebarLabels.get(label) || 0) > 1;
               return {
                 id: pr.id,
-                label: ui.projectLabels?.[pr.id] || pr.name,
+                label,
+                distinctPath: sameLabel ? windowsPathSpelling(pr.path) : undefined,
                 loading: !!pendingPages[key],
                 catalogLoaded: pages[key] !== undefined,
                 hasMore: pages[key]?.nextOffset != null,
@@ -5530,6 +5577,8 @@ function App() {
         openPeerThread={(thread, workspace) =>
           void openPeerThread(thread, workspace)
         }
+        decidePeerWorkspace={decidePeerWorkspace}
+        peerTitles={peerTitles}
         peerInboxHasMore={
           !!visibleView &&
           passiveInbox.key === byThread(visibleView.pid, visibleThreadId) &&

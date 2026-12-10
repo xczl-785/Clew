@@ -2219,7 +2219,7 @@ function routes() {
         assertCurrent();
         // The user approves both registration and creation, but a saved root
         // does not confirm this dispatch unless its exact request still lives.
-        await store.register(canonical, (resolved) => {
+        const registered = await store.register(canonical, (resolved) => {
           if (!sameProject(resolved, canonical))
             throw Error("approval_path_changed");
           assertCurrent();
@@ -2233,6 +2233,7 @@ function routes() {
         });
         if (peerWorkspaceApprovals.get(key) === pending)
           peerWorkspaceApprovals.delete(key);
+        return registered;
       } catch (error) {
         // A successful decision is not a registration receipt. Cancel this
         // exact still-pending approval rather than leave an unusable card.

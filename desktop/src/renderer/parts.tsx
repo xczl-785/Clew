@@ -1,3 +1,4 @@
+import type { PeerLink } from "./peer-transcript";
 import { windowsPathSpelling } from "../path-spelling";
 import { tr, useI18n } from "./i18n";
 import { useExecutionText } from "./execution-copy";
@@ -387,6 +388,7 @@ export const Message = memo(function Message({
   hideElapsed = false,
   onTurnReview,
   onPeerThreadOpen,
+  peerSourceTitle,
   actions,
 }: {
   item: Item;
@@ -394,11 +396,12 @@ export const Message = memo(function Message({
   hideElapsed?: boolean;
   onTurnReview?: (value: TurnReview) => void;
   onPeerThreadOpen?: (thread: string, workspace: string) => void;
+  peerSourceTitle?: string;
   actions?: React.ReactNode;
 }) {
   const t = useI18n();
   if (item.kind === "peer_thread")
-    return <PeerThreadMessage item={item} open={onPeerThreadOpen} />;
+    return <PeerThreadMessage item={item} open={onPeerThreadOpen} sourceTitle={peerSourceTitle} />;
   if (item.kind === "subagent_feedback")
     return <SubagentFeedback item={item} transcript={transcript} />;
   const presentation = toolPresentation(item, t);
@@ -672,23 +675,27 @@ export function Ask({
 
 export function PeerThreadMessage({
   item,
+  sourceTitle,
   open,
 }: {
   item: Item;
+  sourceTitle?: string;
   open?: (thread: string, workspace: string) => void;
 }) {
   const t = useI18n();
   const source = item.source_thread_id,
     workspace = item.source_workspace;
   const title =
-    item.source_title || t("未命名会话", "Untitled thread", "未命名對話");
+    sourceTitle ||
+    (item.source_title && item.source_title !== source ? item.source_title : "") ||
+    t("协作会话", "Collaboration thread", "對話協作");
   const origin = t("来自会话", "From thread", "來自對話");
   const detail = [workspace ? windowsPathSpelling(workspace) : "", source]
     .filter(Boolean)
     .join(" · ");
   return (
-    <article
-      className="message user peer-message"
+    <div
+      className="peer-message-rail"
       data-testid="peer-thread-message"
       aria-label={t(
         "其他会话来信",
@@ -731,12 +738,47 @@ export function PeerThreadMessage({
           <span>{t("结果回执", "Result receipt", "結果回執")}</span>
         )}
       </header>
-      <Rich text={item.text} />
-      {!!item.text && (
-        <div className="message-actions">
-          <CopyText text={item.text} label={tr("复制消息")} compact />
-        </div>
-      )}
-    </article>
+      <article className="message user peer-message">
+        <Rich text={item.text} />
+        {!!item.text && (
+          <div className="message-actions">
+            <CopyText text={item.text} label={tr("复制消息")} compact />
+          </div>
+        )}
+      </article>
+    </div>
+  );
+}
+
+export function PeerDestination({ link, title, open }: {
+  link: PeerLink;
+  title: string;
+  open: (thread: string, workspace: string) => void;
+}) {
+  const t = useI18n(), { target, reply } = link;
+  const state = reply?.state === "completed"
+    ? t("已完成", "Completed", "已完成")
+    : reply?.state === "failed"
+      ? t("任务失败", "Task failed", "任務失敗")
+      : reply?.state === "cancelled"
+        ? t("任务已停止", "Task stopped", "任務已停止")
+        : reply?.state === "recent"
+          ? t("最近答复", "Recent reply", "最近答覆")
+          : t("已投递 · 暂无结果", "Delivered · no result yet", "已投遞 · 暫無結果");
+  return (
+    <button
+      type="button"
+      className="peer-destination"
+      data-testid="peer-target-open"
+      aria-label={t("打开目标会话", "Open target thread", "開啟目標對話") + " · " + title}
+      title={windowsPathSpelling(target.repo) + " · " + target.threadId}
+      onClick={() => open(target.threadId, target.repo)}
+    >
+      <Icon n="reply" size={16} />
+      <span className="peer-destination-text">
+        <strong>{title}</strong>
+        <small>{reply?.text ? `${state} · ${reply.text}` : state}</small>
+      </span>
+    </button>
   );
 }

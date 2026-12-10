@@ -1097,7 +1097,7 @@ pub(crate) fn tool_navigation(output: &str) -> Option<Value> {
     {
         return None;
     }
-    Some(json!({"threadId":target,"repo":repo}))
+    Some(json!({"threadId":target,"repo":repo,"dispatchId":dispatch}))
 }
 
 fn public_dispatch(record: &Record) -> Value {

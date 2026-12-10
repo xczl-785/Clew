@@ -4,6 +4,7 @@ await build({
   entryPoints: {
     "shell.test": "test/transport.test.ts",
     "peer-thread-bridge.test": "test/peer-thread-bridge.test.ts",
+    "peer-transcript.test": "test/peer-transcript.test.ts",
     "background-notifications.test": "test/background-notifications.test.mjs",
     "user-images-main.test": "test/user-images-main.test.ts",
     "image-drafts.test": "test/image-drafts.test.ts",
@@ -25,6 +26,7 @@ process.exit(
       "--test",
       "dist/tests/shell.test.cjs",
       "dist/tests/peer-thread-bridge.test.cjs",
+      "dist/tests/peer-transcript.test.cjs",
       "dist/tests/background-notifications.test.cjs",
       "dist/tests/user-images-main.test.cjs",
       "dist/tests/image-drafts.test.cjs",

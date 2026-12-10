@@ -62,6 +62,7 @@ export type EditInputCommit = {
   retainedIndexes: number[];
   imageKeys: string[];
 };
+export type PeerTarget = { threadId: string; repo: string; dispatchId?: string };
 export type Entry = {
   id: string;
   kind:
@@ -79,7 +80,8 @@ export type Entry = {
   source_workspace?: string;
   is_result?: boolean;
   passive?: boolean;
-  peerTarget?: { threadId: string; repo: string };
+  peerTarget?: PeerTarget;
+  toolCallKey?: string;
   detail?: string;
   error?: boolean;
   activity?: ToolActivity;
@@ -1038,7 +1040,7 @@ export interface DesktopAPI {
     connection: string,
     requestId: string,
     approve: boolean,
-  ): Promise<void>;
+  ): Promise<Project | undefined>;
   peerInbox(
     projectId: string,
     threadId: string,

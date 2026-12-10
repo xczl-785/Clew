@@ -218,7 +218,7 @@ import {
   fromWire,
   initial,
   historyItem,
-  withoutPersistedPeerMessages,
+  mergePeerTranscript,
   type Item,
   stopAccepted,
 } from "../src/renderer/session.ts";
@@ -364,6 +364,7 @@ test("dispatch navigation survives receipt-before-tool order with exact call ide
   assert.deepEqual(s.messages[0].peerTarget, {
     threadId: "target",
     repo: "/target",
+    dispatchId: "d",
   });
   assert.equal(s.messages[1].peerTarget, undefined);
 });
@@ -488,6 +489,7 @@ test("attached peer snapshot keeps one delivered input and final, not same-text 
     ...reply,
     id: "live-final",
     forkCutoff: undefined,
+    text: "same reply but the live view may be longer",
     answerIdentity: { sessionId: "s", turnId: 1, stepId: 2 },
   };
   const anotherTask: Item = { ...task, id: "peer:two", turnKey: "turn-two" };
@@ -496,15 +498,28 @@ test("attached peer snapshot keeps one delivered input and final, not same-text 
     id: "live-two",
     turnKey: "turn-two",
   };
+  const tool: Item = { id: "tool-1", kind: "tool", text: "read_file", turnKey: "turn-one" };
+  const process: Item = { id: "process-1", kind: "process", text: "Working", turnKey: "turn-one" };
   assert.deepEqual(
-    withoutPersistedPeerMessages(
-      [task, reply],
-      [task, liveReply, anotherTask, anotherReply],
-    ),
+    mergePeerTranscript(
+      [task, tool, process, reply],
+      [task, tool, process, liveReply, anotherTask, anotherReply],
+    ).live,
     [anotherTask, anotherReply],
   );
   // A running turn's as-yet-unpersisted answer and tool details still display.
-  assert.deepEqual(withoutPersistedPeerMessages([task], [task, liveReply]), [
+  assert.deepEqual(mergePeerTranscript([task], [task, liveReply]).live, [
     liveReply,
   ]);
+});
+
+test("opening a running peer uses exact Call identity and live state in one chronological tool slot", () => {
+  const first: Item = { id: "peer:exact", kind: "peer_thread", text: "yes", turnKey: '["s",1]' };
+  const saved: Item = { id: "saved", kind: "tool", text: "read_file", turnKey: first.turnKey, toolCallKey: '["s",1,1,"8"]' };
+  const inFlight: Item = { ...saved, id: "in-flight", detail: "actual read result" };
+  const second: Item = { ...inFlight, id: "second", toolCallKey: '["s",1,1,"9"]' };
+  const result = mergePeerTranscript([first, saved], [first, inFlight, second]);
+  assert.equal(result.history[1].id, "saved");
+  assert.equal(result.history[1].detail, "actual read result");
+  assert.deepEqual(result.live, [second]);
 });

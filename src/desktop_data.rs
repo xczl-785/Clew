@@ -1261,6 +1261,12 @@ pub(crate) fn display(i: usize, e: &Entry) -> Value {
     }
     if let Entry::ToolCall(t) = e {
         value["text"] = json!(t.tool_name);
+        if !t.session_id.is_empty()
+            && let Some(step) = t.step_id
+        {
+            value["toolCallKey"] =
+                json!(json!([t.session_id, t.turn_id, step, t.call_id.to_string()]).to_string());
+        }
         if let Some(output) = &t.output {
             value["detail"] = json!(clip(output, 16384));
             if let Some(patch) = crate::app_server::activity::patch_details(&t.tool_name, output) {
