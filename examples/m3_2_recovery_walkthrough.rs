@@ -218,6 +218,8 @@ fn history_entry_json(entry: &HistoryEntry) -> Value {
             json!({"kind":"command_completions","count":commands.len()})
         }
         HistoryEntry::WorldState(_) => json!({ "kind": "world_state" }),
+        HistoryEntry::Collaboration(_) => json!({ "kind": "subagent_collaboration" }),
+        HistoryEntry::PeerThread(_) => json!({ "kind": "peer_thread_message" }),
         HistoryEntry::SkillContext(context) => {
             json!({"kind":"skill_context","content":context.model_content()})
         }
