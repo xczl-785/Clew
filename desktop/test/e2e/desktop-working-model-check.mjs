@@ -1,3 +1,4 @@
+import { releaseSession, releaseState } from "./thread-menu.mjs";
 // Cold starts of actual Electron + Rust using a single isolated data root.
 // CLEW_QA_TMPDIR=/absolute/disposable node test/e2e/desktop-working-model-check.mjs
 import assert from "node:assert/strict";
@@ -161,7 +162,7 @@ try {
   await shut();
 
   await startup();
-  await byModel(nameA);
+  await byModel(nameB);
   await page.getByText("391", { exact: true }).waitFor(); // read-only historical view
   assert.equal(
     f.seen.filter((request) => request.user === modelProbeQuestion).length,
@@ -174,11 +175,10 @@ try {
       .querySelector('[data-testid="composer-model"]')
       ?.title.includes("最近采用的模型"),
   );
-  assert.equal(latest().model, modelA);
+  assert.equal(latest().model, modelB);
   await shut();
 
-  // Removing the explicit startup preference allows existing TUI-style memory,
-  // not an invented setting, to restore the working model and effort.
+  // Changing startup preference must not rewrite this thread's selection.
   delete config.models.default_profile;
   await writeFile(configPath, JSON.stringify(config));
   await startup();
@@ -307,11 +307,34 @@ try {
   const terminal = JSON.parse(tui.stdout.trim());
   assert(terminal.realTui && !terminal.exitCode && !terminal.recordsCreated);
   await startup();
-  await byModel(nameA);
+  await byModel(nameB); // Changing the default via TUI did not change this old thread.
+  const sidebar = page.locator(".sidebar-toggle");
+  if ((await sidebar.getAttribute("aria-expanded")) !== "true") await sidebar.click();
+  const old = page.locator(".thread-row.selected");
+  await old.waitFor();
+  const oldId = await old.getAttribute("data-testid");
+  assert(oldId);
+  await page.getByTestId("new-thread").click();
+  await byModel(nameA); // A is now the remembered default for newly created conversations.
+  await send(modelProbeQuestion);
+  await page.getByText("391", { exact: true }).waitFor();
+  assert.equal(latest().model, modelA);
+  await releaseState(page, "ready").waitFor();
+  await choose(nameB); // Change this new thread without sampling B.
+  await releaseSession(page);
+  await releaseState(page).waitFor({ state: "hidden" });
+  await byModel(nameB);
+  await page.getByTestId(oldId).click();
+  await byModel(nameB);
+  const before = f.seen.filter((request) => request.user === modelProbeQuestion).length;
+  await send(modelProbeQuestion);
+  await page.waitForFunction(() => document.querySelector('[data-testid="composer-model"]')?.title.includes("最近采用的模型"));
+  assert.equal(f.seen.filter((request) => request.user === modelProbeQuestion).length, before + 1);
+  assert.equal(latest().model, modelB);
   await shut();
   assert.deepEqual(f.errors, []);
   console.log(
-    "PASS native GUI selections, no configuration rewrite, idle same-thread changes, active guard, true cold GUI with/without explicit default TUI and GUI reading the same working-model memory",
+    "PASS native GUI selections, no configuration rewrite, idle same-thread changes, active guard, cold restore uses thread model; new conversation uses the TUI default; release preserves unsampled selection",
   );
 } finally {
   await app?.close().catch(() => {});

@@ -29,6 +29,7 @@ impl<'a> StartupSession<'a> {
         repository: RepositoryBinding,
         resume_path: Option<PathBuf>,
         resume_id: Option<&str>,
+        explicit_profile: bool,
         debug_compact: bool,
         management: model_management::ModelManagement,
         selected_model: Option<app_config::ResolvedModel>,
@@ -64,9 +65,12 @@ impl<'a> StartupSession<'a> {
         let management = std::sync::Arc::new(std::sync::Mutex::new(management));
         let mut runtime = model_runtime::ModelRuntime::new(selected_model);
         if let Some(path) = resume_path {
-            runtime
-                .switch_thread_with_failure(&factory, path)
-                .map_err(|error| match error {
+            let result = if explicit_profile {
+                runtime.switch_thread_with_explicit_profile(&factory, path)
+            } else {
+                runtime.switch_thread_with_failure(&factory, path)
+            };
+            result.map_err(|error| match error {
                     model_runtime::ThreadSwitchFailure::ThreadAlreadyActive(message) => {
                         crate::ApplicationFailure::ResumeWriterActive(locale.text(&message))
                     }
@@ -91,7 +95,7 @@ impl<'a> StartupSession<'a> {
             runtime,
             desktop_display: None,
             peer_threads: None,
-            pending_model_memory: false,
+            pending_model_memory: resume_id.is_some() && explicit_profile,
         })
     }
     /// Daily working selection, shared by TUI and desktop. Only a prepared
@@ -101,7 +105,15 @@ impl<'a> StartupSession<'a> {
         choice: &model_management::ModelChoice,
     ) -> Result<(), model_runtime::ModelSelectionError> {
         let candidate = self.management.lock().unwrap().resolve_choice(choice);
-        if choice.new_thread {
+        self.choose_model_candidate(candidate, choice.new_thread)
+    }
+
+    pub(crate) fn choose_model_candidate(
+        &mut self,
+        candidate: Result<app_config::ResolvedModel, clew::i18n::Text>,
+        new_thread: bool,
+    ) -> Result<(), model_runtime::ModelSelectionError> {
+        if new_thread {
             self.runtime.choose_new_conversation(candidate)?;
         } else {
             self.runtime.choose(&self.factory, candidate)?;
@@ -169,6 +181,10 @@ impl<'a> StartupSession<'a> {
             .expect("prepared session has a frozen model")
             .clone();
         let title_config = snapshot.config.clone();
+        if remember {
+            prepared.agent.persist_working_model_selection(snapshot.saved_identity())
+                .map_err(|error| format!("thread working model could not be saved: {error:?}"))?;
+        }
         let agent = prepared
             .agent
             .map_tool_executor(|tools| {

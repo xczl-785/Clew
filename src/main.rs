@@ -419,10 +419,14 @@ async fn run(
         .unwrap_or_else(config_store::ConfigSnapshot::unreadable);
     let mut management = model_management::ModelManagement::new(config_store, snapshot);
     management.set_debug_compact(arguments.debug_compact);
-    let selected = management
-        .selection(arguments.profile_name.as_deref())
-        .map_err(|error| locale.text(&error))?
-        .map(|model| apply_debug_model(model, arguments.debug_compact));
+    let selection = management.selection(arguments.profile_name.as_deref());
+    let selected = match selection {
+        // A bad global default must not prevent opening a thread with its
+        // own valid selection. Explicit overrides are still validated.
+        Err(_) if arguments.resume_id.is_some() && arguments.profile_name.is_none() => None,
+        result => result.map_err(|error| locale.text(&error))?,
+    }
+    .map(|model| apply_debug_model(model, arguments.debug_compact));
     if local_stdio {
         return Box::pin(app_server::run(
             target, management, selected, data_root, &locale,
@@ -452,6 +456,7 @@ async fn run_managed_tui(
         repository,
         resume_path,
         arguments.resume_id.as_deref(),
+        arguments.profile_name.is_some(),
         arguments.debug_compact,
         management,
         selected_model,
@@ -604,7 +609,11 @@ async fn run_managed_tui(
 
             match outcome {
                 tui::TuiOutcome::Exit => return Ok(()),
-                tui::TuiOutcome::NewConversation => app.runtime.new_conversation(),
+                tui::TuiOutcome::NewConversation => {
+                    let default = app.management.lock().unwrap().selection(None).ok().flatten()
+                        .map(|model| apply_debug_model(model, arguments.debug_compact));
+                    app.runtime.new_conversation_with_default(default);
+                }
                 tui::TuiOutcome::DeleteConversation(path) => {
                     match app
                         .runtime
@@ -654,7 +663,7 @@ async fn run_managed_tui(
                         management.poll();
                         management.resolve(&profile)
                     };
-                    if let Err(error) = app.runtime.choose(&app.factory, candidate) {
+                    if let Err(error) = app.choose_model_candidate(candidate, false) {
                         preferences.model_selection_failed(error.message().into());
                     }
                 }

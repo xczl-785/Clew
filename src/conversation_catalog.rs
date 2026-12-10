@@ -598,6 +598,10 @@ impl ConversationCatalog {
             remove_metadata(&canonical_path.with_extension("permissions.json"))
                 .err()
                 .map(|error| error.kind());
+        let model_warning =
+            remove_metadata(&crate::thread_store::working_model::path(&canonical_path))
+                .err()
+                .map(|error| error.kind());
         let archive_warning = remove_metadata(&archive::path(&canonical_path))
             .err()
             .map(|error| error.kind());
@@ -608,6 +612,7 @@ impl ConversationCatalog {
         Ok(warning
             .or(edit_warning)
             .or(permission_warning)
+            .or(model_warning)
             .or(archive_warning)
             .or(image_warning))
     }

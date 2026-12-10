@@ -728,8 +728,19 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
                 }
             }
             entries.retain(|entry| entry["kind"] != "command_activity");
+            let working_model = (!s.working_model_selection_invalid)
+                .then(|| s.working_model_selection.as_ref().or(s.last_sampled_model_identity.as_ref()))
+                .flatten()
+                .and_then(|choice| {
+                    let store = config_store(root, Some(&repo)).ok()?;
+                    let cfg = store.load().ok()?.document.ok()?;
+                    let settings = crate::app_config::AppConfig::from_document_text(&cfg).ok()?;
+                    crate::model_runtime::resolve_thread_working_model(&settings, Some(store.path()), choice)
+                        .ok()
+                        .map(|model| crate::model_management::desktop_working_model(&model))
+                });
             Ok(
-                json!({"entries":entries, "before":(from>0).then_some(from), "partialTail":s.partial_tail,
+                json!({"entries":entries, "workingModel":working_model, "before":(from>0).then_some(from), "partialTail":s.partial_tail,
                 "authority":"read_only_snapshot","sequence":s.sequence,
                 "archiveState":catalog::observed_archive_state(&path),
                 "occupied":clew::is_thread_occupied(&path),

@@ -1955,7 +1955,9 @@ function Conversation({
                   }
                   waiting={waiting || historyBusy}
                   opening={projectOpening}
-                  workingModel={hasOwner ? v?.workingModel : workbenchModel}
+                  workingModel={
+                    hasOwner ? v?.workingModel : v?.tid ? v?.base?.workingModel ?? undefined : workbenchModel
+                  }
                   running={running}
                   selectModel={chooseWorkingModel}
                   permissionMode={
@@ -3746,7 +3748,7 @@ function App() {
           await api.openSession(
             origin.pid,
             tid,
-            profile,
+            tid ? undefined : profile,
             tid ? undefined : (origin.draftPermission ?? workbenchPermission),
             origin.key,
           )
@@ -3793,7 +3795,13 @@ function App() {
       openedId = undefined; // now owned by this view's normal release path
       return result.remembered
         ? undefined
-        : "已切换模型，但无法保存这次选择。重启时可能不保留。";
+        : tid
+          ? translate(
+              "当前会话的模型已保存，但未能更新新对话的默认选择。",
+              "This conversation’s model was saved, but the default for new conversations was not updated.",
+              "目前對話的模型已儲存，但無法更新新對話的預設選擇。",
+            )
+          : "已切换模型，但无法保存新对话的默认选择。";
     } catch (error) {
       if (isWriterConflict(errText(error)) && origin.tid)
         patchView(origin.key, (view) => ({ ...view, writerConflict: true }));
@@ -3837,7 +3845,7 @@ function App() {
         const reopened = await api.openSession(
           origin.pid,
           tid,
-          workbenchModel?.profile,
+          undefined,
           undefined,
           origin.key,
         );
@@ -3935,7 +3943,7 @@ function App() {
         const opened = await api.openSession(
           project.id,
           threadId,
-          workbenchModel?.profile,
+          undefined,
           undefined,
           origin.key,
         );
@@ -4048,7 +4056,7 @@ function App() {
         const opened: Session = await api.openSession(
           origin.pid,
           tid,
-          workbenchModel?.profile,
+          tid ? undefined : workbenchModel?.profile,
           draftPermission,
           origin.key,
         );

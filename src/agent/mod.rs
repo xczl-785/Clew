@@ -1212,6 +1212,21 @@ where
         self.tool_executor.idle_child_unload_check()
     }
 
+    pub fn owns_root_thread(&self) -> bool {
+        self.thread_store.as_ref().is_some_and(|store| store.subagent_origin().is_none())
+    }
+
+    /// Record an acknowledged host selection in this root thread's owned store.
+    pub fn persist_working_model_selection(
+        &mut self,
+        selection: crate::subagent_catalog::SavedModelIdentity,
+    ) -> Result<(), ThreadStoreError> {
+        self.thread_store
+            .as_mut()
+            .ok_or(ThreadStoreError::ThreadMismatch)?
+            .set_working_model_selection(selection)
+    }
+
     pub fn thread_read_handle(&self) -> Option<crate::thread_store::ThreadReadHandle> {
         self.thread_store
             .as_ref()

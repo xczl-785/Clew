@@ -29,6 +29,7 @@ pub(crate) struct TurnModelSource {
     profile: String,
     file_reasoning: Option<clew::ReasoningPolicy>,
     working_reasoning: clew::ReasoningPolicy,
+    thread_choice: Option<clew::subagent_catalog::SavedModelIdentity>,
     debug_compact: bool,
     pub state: TurnModelState,
 }
@@ -47,13 +48,32 @@ impl TurnModelSource {
             profile: initial.model.profile_name.clone(),
             file_reasoning,
             working_reasoning: initial.model.reasoning.clone(),
+            thread_choice: None,
             debug_compact,
             state: TurnModelState::new(initial.clone()),
         }
     }
 
+    pub fn with_thread_choice(mut self, initial: &ModelSnapshot) -> Self {
+        self.thread_choice = Some(initial.saved_identity());
+        self
+    }
+
     fn resolve(&mut self, credentials: &impl CredentialStore) -> Result<ModelSnapshot, Text> {
         let settings = read_settings(&self.path)?;
+        if let Some(choice) = &self.thread_choice {
+            // Re-read access, credential and capacity settings, but never let
+            // an edited profile silently retarget this thread's chosen model.
+            let model = crate::model_runtime::resolve_thread_working_model(
+                &settings,
+                Some(&self.path),
+                choice,
+            )?;
+            return ModelSnapshot::prepare_with_credentials(
+                crate::apply_debug_model(model, self.debug_compact),
+                credentials,
+            );
+        }
         let saved = settings.resolve_model_text(Some(&self.profile))?;
         let file_reasoning = saved.reasoning.clone();
         let reasoning = if self.file_reasoning.as_ref() == Some(&file_reasoning) {
@@ -304,6 +324,33 @@ mod tests {
                 .is_none()
             );
         }
+    }
+
+    #[test]
+    fn thread_choice_outlives_default_edits_but_does_not_follow_a_retargeted_profile() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.json");
+        let mut document: serde_json::Value =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        document["models"]["services"]["strata"]["reasoning"] =
+            json!({"dialect":"glm","supported_levels":["high"]});
+        document["models"]["profiles"]["strata"]["reasoning"] =
+            json!({"mode":"enabled","effort":"high"});
+        let save = |document: &serde_json::Value| std::fs::write(&path, document.to_string()).unwrap();
+        save(&document);
+        let keys = Keys(Mutex::new("synthetic-key".to_owned()));
+        let configured = read_settings(&path).unwrap().resolve_model(Some("strata")).unwrap();
+        let initial = ModelSnapshot::prepare_with_credentials(configured, &keys).unwrap();
+        let mut source = TurnModelSource::new(path.clone(), &initial, false).with_thread_choice(&initial);
+        document["models"]["profiles"]["strata"]["reasoning"] = json!({"mode":"service_default"});
+        document["models"]["profiles"]["strata"]["display_name"] = json!("Updated title");
+        save(&document);
+        let current = source.resolve(&keys).unwrap();
+        assert_eq!(current.model.reasoning, initial.model.reasoning);
+        assert_eq!(current.model.display_name, "Updated title");
+        document["models"]["profiles"]["strata"]["model"] = json!("different-model");
+        save(&document);
+        assert!(source.resolve(&keys).is_err());
     }
 
     #[test]

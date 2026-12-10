@@ -47,6 +47,12 @@ pub struct ThreadDisplaySnapshot {
     pub partial_tail: bool,
     /// The first input recorded by this thread, excluding inherited background.
     pub initial_task: Option<String>,
+    /// Explicit root Thread settings, never inferred from a sampled response.
+    pub working_model_selection: Option<SavedModelIdentity>,
+    /// Invalid settings must not fall back to a different model.
+    pub working_model_selection_invalid: bool,
+    /// Legacy fallback, only from an ordinary accepted model response.
+    pub last_sampled_model_identity: Option<SavedModelIdentity>,
 }
 
 impl ThreadDisplaySnapshot {
@@ -465,6 +471,8 @@ pub(super) fn display_snapshot(
         _ => None,
     });
     let (entries, entry_sequences, actions) = projection::project_display_details(&effective[1..]);
+    let selected_model =
+        working_model::observe(path, &repository, &thread_id, subagent_origin.is_some());
     Ok(ThreadDisplaySnapshot {
         thread_id,
         repository,
@@ -478,6 +486,11 @@ pub(super) fn display_snapshot(
         active_turn,
         partial_tail: length < bytes.len(),
         initial_task,
+        working_model_selection: selected_model.selection,
+        working_model_selection_invalid: selected_model.invalid,
+        last_sampled_model_identity: sampled_model_projection(&effective)
+            .last_sampled
+            .map(|context| context.model),
     })
 }
 

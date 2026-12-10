@@ -22,6 +22,7 @@ mod permission_tests;
 mod projection;
 pub(crate) use projection::append_retained_inputs;
 mod read;
+pub(crate) mod working_model;
 pub use read::{
     ThreadDisplayAction, ThreadDisplaySnapshot, ThreadHeaderSnapshot, ThreadReadHandle,
 };
@@ -36,6 +37,7 @@ mod usage_tests;
 #[cfg(test)]
 mod world_state_tests;
 
+use crate::subagent_catalog::SavedModelIdentity;
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{BufWriter, ErrorKind, Read, Seek, SeekFrom, Write};
@@ -236,6 +238,8 @@ pub struct JsonlThreadStore {
     pending_compaction_observation: Option<u64>,
     active_turn: Option<(String, u64)>,
     sampled_models: SampledModelProjection,
+    working_model_selection: Option<SavedModelIdentity>,
+    working_model_selection_invalid: bool,
     #[cfg(test)]
     successful_appends_before_failure: Option<usize>,
     #[cfg(test)]
@@ -352,10 +356,25 @@ pub struct ThreadInspection {
     history_len: usize,
     recovery_required: bool,
     user_messages: Vec<String>,
+    working_model_selection: Option<SavedModelIdentity>,
+    working_model_selection_invalid: bool,
+    last_sampled_model_identity: Option<SavedModelIdentity>,
     subagent_origin: Option<SubagentOrigin>,
 }
 
 impl ThreadInspection {
+    pub fn working_model_selection(&self) -> Option<&SavedModelIdentity> {
+        self.working_model_selection.as_ref()
+    }
+
+    pub fn working_model_selection_invalid(&self) -> bool {
+        self.working_model_selection_invalid
+    }
+
+    pub fn last_sampled_model_identity(&self) -> Option<&SavedModelIdentity> {
+        self.last_sampled_model_identity.as_ref()
+    }
+
     pub fn subagent_origin(&self) -> Option<&SubagentOrigin> {
         self.subagent_origin.as_ref()
     }
@@ -728,6 +747,7 @@ impl JsonlThreadStore {
         }
         ensure_state_outside_repository(&path, repository, false)?;
         let lock = Arc::new(acquire_thread_lock(&path)?);
+        working_model::ensure_absent(&path)?;
         let file = OpenOptions::new()
             .create_new(true)
             .read(true)
@@ -766,6 +786,8 @@ impl JsonlThreadStore {
             pending_compaction_observation: None,
             active_turn: None,
             sampled_models: SampledModelProjection::default(),
+            working_model_selection: None,
+            working_model_selection_invalid: false,
             #[cfg(test)]
             successful_appends_before_failure: None,
             #[cfg(test)]
@@ -848,6 +870,8 @@ impl JsonlThreadStore {
         let (records, valid_length) = parse_records(&content)?;
         let (thread_id, repository) = validate_thread_header(&records, &path)?;
         let subagent_origin = header_origin(&records).cloned();
+        let selected_model =
+            working_model::observe(&path, &repository, &thread_id, subagent_origin.is_some());
         let mut recovery_events = Vec::new();
         if valid_length < content.len() {
             recovery_events.push(ThreadRecoveryEvent::TailBytesDiscarded {
@@ -875,10 +899,7 @@ impl JsonlThreadStore {
         let display_history = project_display_history(&virtual_records[1..]);
         let (usage_snapshot, usage_samples) = restore_usage(&records)?;
         let responses_state_seen = responses_state_seen(&virtual_records);
-        let mut sampled_models = SampledModelProjection::default();
-        for record in &virtual_records {
-            sampled_models.record(record);
-        }
+        let sampled_models = sampled_model_projection(&virtual_records);
         let mut store = Self {
             read_handle: ThreadReadHandle::new(
                 &path,
@@ -912,6 +933,8 @@ impl JsonlThreadStore {
             pending_compaction_observation: pending_compaction_observation(&virtual_records)?,
             active_turn: None,
             sampled_models,
+            working_model_selection: selected_model.selection,
+            working_model_selection_invalid: selected_model.invalid,
             #[cfg(test)]
             successful_appends_before_failure: None,
             #[cfg(test)]
@@ -978,6 +1001,12 @@ impl JsonlThreadStore {
         }
         let (history, _) = restore_history(&virtual_records[1..], header_origin(&virtual_records))?;
         restore_usage(&records)?;
+        let selected_model = working_model::observe(
+            &path,
+            &repository,
+            &thread_id,
+            header_origin(&virtual_records).is_some(),
+        );
         Ok(ThreadInspection {
             path,
             thread_id,
@@ -985,6 +1014,11 @@ impl JsonlThreadStore {
             history_len: history.entries().len(),
             recovery_required,
             user_messages,
+            working_model_selection: selected_model.selection,
+            working_model_selection_invalid: selected_model.invalid,
+            last_sampled_model_identity: sampled_model_projection(&virtual_records)
+                .last_sampled
+                .map(|context| context.model),
             subagent_origin: header_origin(&virtual_records).cloned(),
         })
     }
@@ -999,6 +1033,53 @@ impl JsonlThreadStore {
             .unsampled_collaboration
             .iter()
             .any(|id| !live.contains(id.as_str()))
+    }
+
+    /// The latest explicit working-model choice durably accepted by this Thread.
+    pub fn working_model_selection(&self) -> Option<&SavedModelIdentity> {
+        self.working_model_selection.as_ref()
+    }
+
+    /// Damaged settings are not equivalent to an unbound Thread.
+    pub fn working_model_selection_invalid(&self) -> bool {
+        self.working_model_selection_invalid
+    }
+
+    /// Ordinary sampling provenance is a legacy hint, not a settings write.
+    pub fn last_sampled_model_identity(&self) -> Option<&SavedModelIdentity> {
+        self.last_sampled_model().map(|context| &context.model)
+    }
+
+    /// Checkpoint a root Thread's idle selection before publishing it to the caller.
+    pub fn set_working_model_selection(
+        &mut self,
+        selection: SavedModelIdentity,
+    ) -> Result<(), ThreadStoreError> {
+        if self.subagent_origin.is_some()
+            || self.active_turn.is_some()
+            || !valid_working_model_selection(&selection)
+        {
+            return Err(ThreadStoreError::InvalidRecord);
+        }
+        if self.writer.is_none() {
+            return Err(ThreadStoreError::Io(ErrorKind::BrokenPipe));
+        }
+        // Check under the existing writer lease. Only an explicit new choice
+        // can repair malformed settings, and only at the verified Thread path.
+        let header = Self::inspect_header(&self.path)?;
+        if header.thread_id != self.thread_id
+            || header.repository != self.repository
+            || header.subagent_origin.is_some()
+        {
+            return Err(ThreadStoreError::ThreadMismatch);
+        }
+        let existing = working_model::observe(&self.path, &self.repository, &self.thread_id, false);
+        if existing.selection.as_ref() != Some(&selection) {
+            working_model::write(&self.path, &self.repository, &self.thread_id, &selection)?;
+        }
+        self.working_model_selection = Some(selection);
+        self.working_model_selection_invalid = false;
+        Ok(())
     }
 
     pub(crate) fn last_sampled_model(&self) -> Option<&SampledModelContext> {
@@ -2102,6 +2183,28 @@ fn ensure_state_outside_repository(
         return Err(ThreadStoreError::StateInsideRepository);
     }
     Ok(())
+}
+
+fn valid_working_model_selection(selection: &SavedModelIdentity) -> bool {
+    let valid = |value: &str| {
+        !value.trim().is_empty() && value.len() <= 512 && !value.chars().any(char::is_control)
+    };
+    [
+        selection.profile_name.as_str(),
+        selection.service_id.as_str(),
+        selection.model.as_str(),
+    ]
+    .into_iter()
+    .all(valid)
+        && selection.reasoning.effort().is_none_or(valid)
+}
+
+fn sampled_model_projection(records: &[ThreadRecord]) -> SampledModelProjection {
+    let mut projection = SampledModelProjection::default();
+    for record in records {
+        projection.record(record);
+    }
+    projection
 }
 
 fn parse_records(content: &[u8]) -> Result<(Vec<ThreadRecord>, usize), ThreadStoreError> {

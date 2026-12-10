@@ -264,6 +264,7 @@ pub(crate) async fn run(
         target.repository,
         target.resume_path,
         target.arguments.resume_id.as_deref(),
+        target.arguments.profile_name.is_some(),
         target.arguments.debug_compact,
         management,
         selected,

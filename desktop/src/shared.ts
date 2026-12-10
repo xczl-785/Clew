@@ -123,6 +123,7 @@ export type ForkChoices = {
 };
 export type ForkResult = { threadId: string; cutoff: number };
 export type History = {
+  workingModel?: WorkingModel | null;
   forkOrigin?: { threadId: string; cutoff: number } | null;
   entries: Entry[];
   before: number | null;

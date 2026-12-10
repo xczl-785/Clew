@@ -1,4 +1,5 @@
 runtime-select-first = 未选择模型；/models选择模型，/configure配置接入
+runtime-thread-model-reselect = 此对话保存的模型不可用，请为此对话重新选择模型。
 runtime-tools-running = 此会话的工具尚未退出，请稍后再删除
 runtime-other-window = 此对话正在其他窗口使用，请关闭后再删除
 runtime-delete-failed = 删除失败：{ $error }

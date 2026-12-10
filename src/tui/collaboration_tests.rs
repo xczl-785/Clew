@@ -57,6 +57,9 @@ fn snapshot(id: &str) -> ChildViewSnapshot {
     ChildViewSnapshot {
         child: entry(id, ChildViewState::Running),
         history: ThreadDisplaySnapshot {
+        working_model_selection: None,
+        working_model_selection_invalid: false,
+        last_sampled_model_identity: None,
             fork_origin: None,
             entry_sequences: Vec::new(),
             actions: Vec::new(),

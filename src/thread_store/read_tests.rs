@@ -301,3 +301,188 @@ fn live_read_tracks_checkpoint_and_reopened_store_commits() {
         checkpoint.checkpoint_sequence()
     );
 }
+
+fn selection(name: &str) -> SavedModelIdentity {
+    SavedModelIdentity {
+        profile_name: format!("profile-{name}"),
+        service_id: "fixture-service".into(),
+        model: name.into(),
+        protocol: crate::model::ModelProtocol::Responses,
+        reasoning: crate::model::ReasoningPolicy::Enabled {
+            effort: Some("low".into()),
+        },
+    }
+}
+
+#[test]
+fn working_model_is_durable_without_another_turn_or_display_entry() {
+    let fixture = Fixture::new();
+    let mut store = fixture.store();
+    let handle = store.read_handle();
+    let path = store.path().to_path_buf();
+    let old = selection("sampled");
+    let new = selection("explicit");
+    store
+        .append(
+            "session",
+            1,
+            None,
+            ThreadEvent::TurnStarted {
+                task_kind: crate::TaskKind::Regular,
+                sampled_model_context: Some(SampledModelContext {
+                    model: old.clone(),
+                    input_capacity: 2000,
+                }),
+            },
+        )
+        .unwrap();
+    assert!(store.set_working_model_selection(new.clone()).is_err());
+    store
+        .append(
+            "session",
+            1,
+            Some(1),
+            ThreadEvent::AssistantMessageCommitted {
+                content: "answer".into(),
+                assistant_state: Default::default(),
+            },
+        )
+        .unwrap();
+    store
+        .append(
+            "session",
+            1,
+            None,
+            ThreadEvent::TurnCompleted { elapsed_ms: None },
+        )
+        .unwrap();
+    let before = handle.snapshot().unwrap();
+    assert_eq!(before.last_sampled_model_identity, Some(old.clone()));
+
+    store.set_working_model_selection(new.clone()).unwrap();
+    let after = handle.snapshot().unwrap();
+    assert_eq!(after.sequence, before.sequence);
+    assert_eq!(after.working_model_selection, Some(new.clone()));
+    assert_eq!(after.last_sampled_model_identity, Some(old.clone()));
+    assert_eq!(after.entries, before.entries);
+    assert_eq!(after.entry_sequences, before.entry_sequences);
+    store.set_working_model_selection(new.clone()).unwrap();
+    assert_eq!(handle.snapshot().unwrap().sequence, after.sequence);
+
+    let inspected = JsonlThreadStore::inspect(&path).unwrap();
+    assert_eq!(inspected.working_model_selection(), Some(&new));
+    drop(store);
+    let reopened = JsonlThreadStore::open(path).unwrap();
+    assert_eq!(reopened.working_model_selection(), Some(&new));
+    assert_eq!(reopened.last_sampled_model_identity(), Some(&old));
+}
+
+#[test]
+fn working_model_invalid_sidecar_leaves_history_readable_and_needs_reselection() {
+    let fixture = Fixture::new();
+    let mut store = fixture.store();
+    let path = store.path().to_path_buf();
+    let model = selection("accepted");
+    let mut malformed = model.clone();
+    malformed.profile_name = "x".repeat(513);
+    assert_eq!(
+        store.set_working_model_selection(malformed),
+        Err(ThreadStoreError::InvalidRecord)
+    );
+    store.set_working_model_selection(model.clone()).unwrap();
+    let sidecar = working_model::path(&path);
+    let journal = fs::read(&path).unwrap();
+    fs::write(&sidecar, b"{broken").unwrap();
+
+    let view = store.read_handle().snapshot().unwrap();
+    assert!(view.working_model_selection_invalid);
+    assert_eq!(view.working_model_selection, None);
+    assert!(
+        JsonlThreadStore::inspect(&path)
+            .unwrap()
+            .working_model_selection_invalid()
+    );
+    drop(store);
+
+    let mut reopened = JsonlThreadStore::open(&path).unwrap();
+    assert!(reopened.working_model_selection_invalid());
+    assert!(reopened.working_model_selection().is_none());
+    reopened.set_working_model_selection(model.clone()).unwrap();
+    assert_eq!(reopened.working_model_selection(), Some(&model));
+    assert!(!reopened.working_model_selection_invalid());
+    assert!(
+        !reopened
+            .read_handle()
+            .snapshot()
+            .unwrap()
+            .working_model_selection_invalid
+    );
+    assert_eq!(fs::read(path).unwrap(), journal);
+}
+
+#[test]
+fn working_model_survives_edit_that_revises_the_previous_turn() {
+    let fixture = Fixture::new();
+    let mut store = fixture.store();
+    let path = store.path().to_path_buf();
+    start(&mut store);
+    store
+        .append(
+            "session",
+            1,
+            None,
+            ThreadEvent::UserMessageSubmitted {
+                input_id: "old-input".into(),
+                content: "before".into(),
+            },
+        )
+        .unwrap();
+    store
+        .append(
+            "session",
+            1,
+            None,
+            ThreadEvent::TurnCompleted { elapsed_ms: None },
+        )
+        .unwrap();
+    let chosen = selection("remain-after-edit");
+    store.set_working_model_selection(chosen.clone()).unwrap();
+    let prepared = store
+        .prepare_edit(EditRequest {
+            operation_id: "edit-operation".into(),
+            input_id: "new-input".into(),
+            anchor: EditInputAnchor {
+                sequence: 3,
+                input_id: "old-input".into(),
+                session_id: "session".into(),
+                turn_id: 1,
+            },
+            text: "after".into(),
+            retained_indexes: Vec::new(),
+            images: Vec::new(),
+            skills: None,
+        })
+        .unwrap();
+    store
+        .commit_edit(&prepared, "new-session", 1, None)
+        .unwrap();
+    store
+        .append(
+            "new-session",
+            1,
+            None,
+            ThreadEvent::TurnCompleted { elapsed_ms: None },
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .read_handle()
+            .snapshot()
+            .unwrap()
+            .working_model_selection,
+        Some(chosen.clone())
+    );
+    drop(store);
+    let reopened = JsonlThreadStore::open(path).unwrap();
+    assert_eq!(reopened.working_model_selection(), Some(&chosen));
+}

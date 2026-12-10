@@ -312,6 +312,7 @@ impl ConversationCatalog {
         if let Some(outcome) = existing_result(self, &target, source_id, target_id, cutoff)? {
             return Ok(outcome);
         }
+        working_model::ensure_absent(&target).map_err(|_| ConversationForkError::Storage)?;
         let source = capture_source(self, &source_path, source_id, live)?;
         if cutoff.is_none() && !source.held_elsewhere && (source.active || source.partial_tail) {
             return Err(ConversationForkError::Busy);
@@ -890,6 +891,64 @@ mod tests {
         catalog
             .fork_conversation("fork-steer", "fork-steer-again", None, Some(&fork_live))
             .unwrap();
+    }
+
+    #[test]
+    fn working_model_sidecar_archives_with_owner_and_does_not_follow_fork() {
+        let (_root, catalog, mut source) = fixture();
+        let choice = SavedModelIdentity {
+            profile_name: "profile-source".into(),
+            service_id: "fixture-service".into(),
+            model: "source-model".into(),
+            protocol: crate::model::ModelProtocol::Responses,
+            reasoning: crate::model::ReasoningPolicy::Off,
+        };
+        source.set_working_model_selection(choice.clone()).unwrap();
+        let original = source.path().to_path_buf();
+        let original_sidecar = working_model::path(&original);
+        start(&mut source, 1, "first question");
+        finish(&mut source, 1, "first answer");
+
+        let target = catalog.workspace_dir().join("fork-no-model.jsonl");
+        let target_sidecar = working_model::path(&target);
+        fs::write(&target_sidecar, b"orphan metadata").unwrap();
+        let live = source.read_handle();
+        assert_eq!(
+            catalog.fork_conversation("source", "fork-no-model", None, Some(&live)),
+            Err(ConversationForkError::Storage)
+        );
+        assert!(!target.exists());
+        fs::remove_file(&target_sidecar).unwrap();
+        catalog
+            .fork_conversation("source", "fork-no-model", None, Some(&live))
+            .unwrap();
+        assert!(!target_sidecar.exists());
+        assert!(
+            JsonlThreadStore::inspect(&target)
+                .unwrap()
+                .working_model_selection()
+                .is_none()
+        );
+        assert_eq!(source.working_model_selection(), Some(&choice));
+        drop(source);
+
+        catalog.archive(&original).unwrap();
+        assert!(original_sidecar.is_file());
+        assert_eq!(
+            JsonlThreadStore::inspect(&original)
+                .unwrap()
+                .working_model_selection(),
+            Some(&choice)
+        );
+        catalog.restore(&original).unwrap();
+        let revived = JsonlThreadStore::open(&original).unwrap();
+        assert_eq!(revived.working_model_selection(), Some(&choice));
+        drop(revived);
+
+        catalog.archive(&original).unwrap();
+        assert_eq!(catalog.delete_archived(&original).unwrap(), None);
+        assert!(!original_sidecar.exists());
+        assert!(target.is_file());
     }
 
     #[test]

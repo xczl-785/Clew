@@ -1669,6 +1669,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn changing_startup_default_or_switching_threads_does_not_change_the_target_model() {
+        let fixture = Fixture::new();
+        let other = fixture.factory.startup_settings.resolve_model(Some("strata-responses")).unwrap();
+        let a = fixture.active().thread_path.unwrap();
+        let mut second = ModelRuntime::new(Some(other.clone()));
+        second.start_question(&fixture.factory, &fixture.catalog).unwrap();
+        let b = second.thread_path.clone().unwrap();
+        drop(second.take_prepared());
+
+        let mut resumed = ModelRuntime::new(Some(other));
+        resumed.switch_thread(&fixture.factory, a.clone()).unwrap();
+        assert_eq!(resumed.current().unwrap().profile_name, "strata");
+        drop(resumed.take_prepared());
+        resumed.switch_thread(&fixture.factory, b).unwrap();
+        assert_eq!(resumed.current().unwrap().profile_name, "strata-responses");
+        drop(resumed.take_prepared());
+        resumed.switch_thread(&fixture.factory, a).unwrap();
+        assert_eq!(resumed.current().unwrap().profile_name, "strata");
+    }
+
     #[tokio::test]
     async fn resume_without_model_retains_target_until_selection_restores_the_same_thread() {
         struct Reply;
@@ -2426,6 +2447,27 @@ impl ModelSnapshot {
     }
 }
 
+/// Resolve the exactly recorded choice, not a different profile with a similar
+/// display label. No transport/credential secret is stored in the thread.
+pub(crate) fn resolve_thread_working_model(
+    settings: &AppConfig,
+    config_path: Option<&Path>,
+    choice: &clew::subagent_catalog::SavedModelIdentity,
+) -> Result<ResolvedModel, Text> {
+    let mut model =
+        settings.resolve_model_with_reasoning_text(&choice.profile_name, &choice.reasoning)?;
+    if model.service_id != choice.service_id
+        || model.model != choice.model
+        || model.access_settings().1 != choice.protocol
+    {
+        return Err(messages::runtime_thread_model_reselect().into());
+    }
+    if let Some(source) = config_path {
+        model = model.with_config_source(source);
+    }
+    Ok(model)
+}
+
 pub(crate) struct PreparedSession {
     pub agent: ManagedAgent,
     pub turn_model: crate::turn_model::TurnModelState,
@@ -2562,6 +2604,9 @@ impl SessionFactory {
             snapshot,
             self.debug_compact,
         );
+        if agent.owns_root_thread() {
+            source = source.with_thread_choice(snapshot);
+        }
         let state = source.state.clone();
         let startup = self.startup_settings.clone();
         let approval = agent.approval_session();
@@ -3231,6 +3276,7 @@ enum Selection {
 
 pub(crate) struct ModelRuntime {
     selection: Selection,
+    startup_selection: Option<ResolvedModel>,
     pub thread_path: Option<PathBuf>,
     pub thread_id: Option<String>,
     prepared: Option<PreparedSession>,
@@ -3243,6 +3289,7 @@ impl ModelRuntime {
     }
     pub fn new(selected: Option<ResolvedModel>) -> Self {
         Self {
+            startup_selection: selected.clone(),
             selection: selected.map_or(Selection::None, Selection::Unprepared),
             thread_path: None,
             thread_id: None,
@@ -3275,6 +3322,12 @@ impl ModelRuntime {
         self.thread_path = None;
         self.thread_id = None;
         self.error = None;
+        self.selection = self.startup_selection.clone().map_or(Selection::None, Selection::Unprepared);
+    }
+
+    pub fn new_conversation_with_default(&mut self, default: Option<ResolvedModel>) {
+        self.startup_selection = default;
+        self.new_conversation();
     }
 
     pub fn choose_new_conversation(
@@ -3356,7 +3409,11 @@ impl ModelRuntime {
             }
             self.thread_path = Some(store.path().to_owned());
             self.thread_id = Some(store.thread_id().to_owned());
-            factory.assemble(store, &snapshot)
+            factory.assemble(store, &snapshot).and_then(|mut prepared| {
+                prepared.agent.persist_working_model_selection(snapshot.saved_identity())
+                    .map_err(|error| format!("thread working model could not be saved: {error:?}"))?;
+                Ok(prepared)
+            })
         };
         match result {
             Ok(prepared) => {
@@ -3530,7 +3587,7 @@ impl ModelRuntime {
         let _span =
             tracing::info_span!("conversation_switch", operation_id = operation.as_str()).entered();
         tracing::info!(event = "conversation_switch_started");
-        let result = self.switch_thread_inner(factory, path);
+        let result = self.switch_thread_inner(factory, path, false);
         if result.is_ok() {
             tracing::info!(event = "conversation_switch_finished", result = "success");
         } else {
@@ -3543,80 +3600,127 @@ impl ModelRuntime {
         result
     }
 
-    fn switch_thread_inner(
+    /// An explicit startup --profile is an intentional override of this thread,
+    /// unlike an ambient default or another open conversation's choice.
+    pub(crate) fn switch_thread_with_explicit_profile(
         &mut self,
         factory: &SessionFactory,
         path: PathBuf,
     ) -> Result<(), ThreadSwitchFailure> {
+        self.switch_thread_inner(factory, path, true)
+    }
+
+    fn switch_thread_inner(
+        &mut self,
+        factory: &SessionFactory,
+        path: PathBuf,
+        explicit: bool,
+    ) -> Result<(), ThreadSwitchFailure> {
         self.prepared = None;
-        let snapshot = match &self.selection {
-            Selection::Frozen(snapshot) => Some(snapshot.clone()),
-            Selection::Unprepared(model) => ModelSnapshot::prepare(model.clone()).ok(),
-            Selection::None => None,
-        };
-        let Some(snapshot) = snapshot else {
-            let store = match JsonlThreadStore::open(&path) {
-                Ok(store) => store,
-                Err(error) => {
-                    if self.thread_path.is_none() {
-                        self.thread_path = Some(path.clone());
-                    }
-                    let already_active = error == clew::ThreadStoreError::ThreadAlreadyActive;
-                    let cause: Text = match error {
-                        clew::ThreadStoreError::ThreadArchived => {
-                            messages::cli_thread_archived().into()
-                        }
-                        other => format!("{other:?}").into(),
-                    };
-                    let message: Text =
-                        messages::runtime_recovery_path(cause, path.display().to_string()).into();
-                    self.error = Some(message.clone());
-                    return Err(if already_active {
-                        ThreadSwitchFailure::ThreadAlreadyActive(message)
-                    } else {
-                        ThreadSwitchFailure::Other(message)
-                    });
+        let result: Result<
+            (String, Option<ModelSnapshot>, Option<PreparedSession>),
+            SessionPreparationError,
+        > = (|| {
+            // Read settings and assemble under the same writer; a separate
+            // unlocked read could race an accepted selection in another host.
+            let store = JsonlThreadStore::open(&path).map_err(|error| match error {
+                clew::ThreadStoreError::ThreadArchived => {
+                    SessionPreparationError::Other(messages::cli_thread_archived().into())
                 }
-            };
+                clew::ThreadStoreError::ThreadAlreadyActive => {
+                    SessionPreparationError::ThreadAlreadyActive
+                }
+                other => format!("thread reopen failed: {other:?}").into(),
+            })?;
             if store.subagent_origin().is_some() {
-                return Err(ThreadSwitchFailure::Other(
-                    messages::cli_subagent_managed().into(),
-                ));
+                return Err(Text::from(messages::cli_subagent_managed()).into());
             }
             if store.repository().root() != factory.repository.root() {
-                return Err(ThreadSwitchFailure::Other(
-                    messages::runtime_binding_changed().into(),
-                ));
+                return Err(Text::from(messages::runtime_binding_changed()).into());
             }
-            ThreadPermissionStore::open(&store).map_err(|error| {
-                ThreadSwitchFailure::Other(
-                    format!("thread permission settings unavailable: {error:?}").into(),
-                )
-            })?;
-            self.thread_id = Some(store.thread_id().to_owned());
-            self.thread_path = Some(path);
-            self.error = None;
-            return Ok(());
-        };
-        match factory.open(&path, &snapshot) {
-            Ok(prepared) => {
-                self.thread_id = Some(prepared.thread_id.clone());
+            let thread = store.thread_id().to_owned();
+            let saved = store
+                .working_model_selection()
+                .or_else(|| store.last_sampled_model_identity());
+            let snapshot = if explicit {
+                self.current()
+                    .cloned()
+                    .and_then(|model| ModelSnapshot::prepare(model).ok())
+            } else if store.working_model_selection_invalid() {
+                None
+            } else if let Some(saved) = saved {
+                let config_path = factory
+                    .skill_environment
+                    .as_ref()
+                    .map(|env| env.config_path.as_path());
+                let current = config_path
+                    .and_then(|p| std::fs::read_to_string(p).ok())
+                    .and_then(|text| AppConfig::parse_text(&text).ok());
+                let config = if config_path.is_some() {
+                    current.as_ref()
+                } else {
+                    Some(&factory.startup_settings)
+                };
+                config
+                    .and_then(|config| {
+                        resolve_thread_working_model(config, config_path, saved).ok()
+                    })
+                    .map(|model| crate::apply_debug_model(model, factory.debug_compact))
+                    .and_then(|model| ModelSnapshot::prepare(model).ok())
+            } else if store.restored_history().entries().is_empty()
+                || JsonlThreadStore::fork_origin(&path).ok().flatten().is_some()
+            {
+                self.startup_selection
+                    .clone()
+                    .and_then(|model| ModelSnapshot::prepare(model).ok())
+            } else {
+                None
+            };
+            if explicit && snapshot.is_none() {
+                return Err(Text::from(messages::runtime_thread_model_reselect()).into());
+            }
+            let Some(snapshot) = snapshot else {
+                // Keep the destination open for history and a deliberate
+                // reselection. Never fall back to a different model here.
+                ThreadPermissionStore::open(&store).map_err(|error| {
+                    format!("thread permission settings unavailable: {error:?}")
+                })?;
+                return Ok((thread, None, None));
+            };
+            let identity =
+                SessionIdentity::new(store.thread_id(), crate::new_runtime_id("session"))
+                    .expect("generated session identity");
+            let prepared = factory.assemble_with_identity(
+                store,
+                &snapshot,
+                identity,
+                ThreadPermissionSource::Saved,
+            )?;
+            Ok((thread, Some(snapshot), Some(prepared)))
+        })();
+        match result {
+            Ok((thread, snapshot, prepared)) => {
+                self.thread_id = Some(thread);
                 self.thread_path = Some(path);
-                self.selection = Selection::Frozen(snapshot);
-                self.prepared = Some(prepared);
-                self.error = None;
+                self.error = snapshot
+                    .is_none()
+                    .then(|| messages::runtime_thread_model_reselect().into());
+                self.selection = snapshot.map_or(Selection::None, Selection::Frozen);
+                self.prepared = prepared;
                 Ok(())
             }
             Err(error) => {
-                if let Some(old_path) = &self.thread_path {
-                    match factory.open(old_path, &snapshot) {
+                if let (Some(old_path), Selection::Frozen(snapshot)) =
+                    (&self.thread_path, &self.selection)
+                {
+                    match factory.open(old_path, snapshot) {
                         Ok(prepared) => {
                             self.thread_id = Some(prepared.thread_id.clone());
                             self.prepared = Some(prepared);
                             self.error = None;
-                            Err(ThreadSwitchFailure::Other(
+                            return Err(ThreadSwitchFailure::Other(
                                 messages::runtime_switch_restored(error.message()).into(),
-                            ))
+                            ));
                         }
                         Err(fallback_error) => {
                             let message: Text = messages::runtime_switch_recovery(
@@ -3626,25 +3730,21 @@ impl ModelRuntime {
                             )
                             .into();
                             self.error = Some(message.clone());
-                            Err(ThreadSwitchFailure::Other(message))
+                            return Err(ThreadSwitchFailure::Other(message));
                         }
                     }
-                } else {
-                    self.thread_path = Some(path.clone());
-                    let message: Text = messages::runtime_recovery_path(
-                        error.message(),
-                        path.display().to_string(),
-                    )
-                    .into();
-                    self.error = Some(message.clone());
-                    Err(
-                        if matches!(error, SessionPreparationError::ThreadAlreadyActive) {
-                            ThreadSwitchFailure::ThreadAlreadyActive(message)
-                        } else {
-                            ThreadSwitchFailure::Other(message)
-                        },
-                    )
                 }
+                let message: Text =
+                    messages::runtime_recovery_path(error.message(), path.display().to_string())
+                        .into();
+                self.error = Some(message.clone());
+                Err(
+                    if matches!(error, SessionPreparationError::ThreadAlreadyActive) {
+                        ThreadSwitchFailure::ThreadAlreadyActive(message)
+                    } else {
+                        ThreadSwitchFailure::Other(message)
+                    },
+                )
             }
         }
     }

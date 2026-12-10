@@ -88,7 +88,8 @@ try {
   await page.getByText("最近采用：高", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
 
-  // Editing the fixture's shared value cannot change the active presentation.
+  // Shared edits can refresh the display label next turn, not the root
+  // conversation's already chosen reasoning level.
   profile.display_name = updated;
   profile.reasoning = { mode: "service_default" };
   await writeFile(configPath, JSON.stringify(config));
@@ -105,10 +106,10 @@ try {
     .getByText("QA metered response complete.", { exact: true })
     .waitFor();
   assert.match(await model.getAttribute("title"), new RegExp(updated));
-  assert.match(await effort.innerText(), /思考\s*服务默认/);
+  assert.match(await effort.innerText(), /思考\s*高/);
   await effort.click();
   await page
-    .getByText("最近采用：服务默认（未指定档位）", { exact: true })
+    .getByText("最近采用：高", { exact: true })
     .waitFor();
   await page.keyboard.press("Escape");
   await releaseSession(page);
@@ -120,14 +121,14 @@ try {
   await send(resumeInput);
   await page.getByText(receipt, { exact: true }).waitFor();
   assert.match(await model.getAttribute("title"), new RegExp(updated));
-  assert.match(await effort.innerText(), /思考\s*服务默认/);
+  assert.match(await effort.innerText(), /思考\s*高/);
   for (const text of [navStreamQuestion, usageQuestion, resumeInput]) {
     assert.equal(f.seen.filter(({ user }) => user === text).length, 1);
   }
   assert.deepEqual(f.errors, []);
   assert.deepEqual(problems, []);
   console.log(
-    "PASS connected applied model and effort, pending config isolation, next-turn adoption, release and resume",
+    "PASS connected applied model and effort, pending config isolation, next-turn label adoption, thread-owned effort after release and resume",
   );
 } catch (error) {
   if (page) {

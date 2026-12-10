@@ -385,7 +385,7 @@ export function ComposerToolbar({
   };
   const profileEntries = useMemo(() => settings?.profiles || [], [settings]);
   const choice =
-    workingModel ?? (connected ? undefined : settings?.workingModel);
+    workingModel ?? (!connected && fresh ? settings?.workingModel : undefined);
   // The composer and its toolbar use the same confirmed cold selection.
   // An attached session's older projection cannot authorize a future turn.
   useLayoutEffect(() => {
